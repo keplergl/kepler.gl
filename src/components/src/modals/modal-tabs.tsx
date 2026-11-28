@@ -28,6 +28,12 @@ const ModalTab = styled.div`
 
   ${media.portable`
     font-size: 12px;
+
+    .load-data-modal__tab__inner {
+      flex-wrap: wrap;
+      align-items: flex-end;
+      column-gap: 16px;
+    }
   `};
 `;
 
@@ -41,7 +47,7 @@ const StyledLoadDataModalTabItem = styled.div`
   color: ${props => props.theme.subtextColorLT};
 
   ${media.portable`
-    margin-left: 16px;
+    margin-left: 0;
     font-size: 12px;
   `};
 

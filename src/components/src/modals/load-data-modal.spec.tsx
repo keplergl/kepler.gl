@@ -54,7 +54,12 @@ const [, DemoLoadDataModalFactory] = replaceLoadDataModal();
 const DemoLoadDataModal = DemoLoadDataModalFactory(
   ...DemoLoadDataModalFactory.deps.map(factory => appInjector.get(factory))
 );
-const demoStore = createStore(() => ({demo: {app: {}, keplerGl: {map: {uiState: {}}}}}));
+const demoStore = createStore(() => ({
+  demo: {
+    app: {sampleMaps: [{id: 'sample', label: 'Example map', size: 1, visible: true}]},
+    keplerGl: {map: {uiState: {}}}
+  }
+}));
 
 const modalVariants = [
   ['default', LoadDataModal],
@@ -99,6 +104,17 @@ function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true) {
   );
   return {store, addData, ...view};
 }
+
+test('demo Add Data opens the sample gallery and can switch back to an import method', () => {
+  const {getByText, getByRole, queryByText} = renderAddDataDialog(DemoLoadDataModal);
+  expect(queryByText('Example map')).not.toBeInTheDocument();
+  fireEvent.click(getByText('Sample Maps'));
+  expect(getByText('Example map')).toBeInTheDocument();
+
+  fireEvent.click(getByText('Paste'));
+  expect(queryByText('Example map')).not.toBeInTheDocument();
+  expect(getByRole('textbox', {name: 'Paste data'})).toBeInTheDocument();
+});
 
 test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_, LoadData) => {
   const {store, addData, getByRole, getByText, queryByRole} = renderAddDataDialog(LoadData);
