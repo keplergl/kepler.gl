@@ -588,6 +588,7 @@ export default {
     loadData: {
       upload: 'Carregar arxius',
       tileset: 'Conjunt de mosaic',
+      storageShort: 'Emmagatzematge',
       storage: "Carregar des d'emmagatzematge"
     },
     tripInfo: {

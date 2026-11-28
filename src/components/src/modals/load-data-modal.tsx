@@ -217,6 +217,8 @@ const getDefaultMethod = <T,>(methods: T[] = []) =>
 export interface LoadingMethod {
   id: string;
   label: string;
+  /** When set, portable layouts use a text tab with this message ID. */
+  shortLabel?: string;
   elementType: React.ComponentType<any>;
   tabElementType?: React.ComponentType<{onClick: React.MouseEventHandler; intl: IntlShape}>;
 }
@@ -354,6 +356,7 @@ export function LoadDataModalFactory(
     {
       id: LOADING_METHODS.storage,
       label: 'modal.loadData.storage',
+      shortLabel: 'modal.loadData.storageShort',
       elementType: LoadStorageMap
     }
   ];

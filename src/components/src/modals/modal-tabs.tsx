@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback} from 'react';
+import React, {useCallback, useContext, useSyncExternalStore} from 'react';
 import classnames from 'classnames';
-import styled from 'styled-components';
-import {media} from '@kepler.gl/styles';
+import styled, {ThemeContext} from 'styled-components';
+import {breakPointValues, media} from '@kepler.gl/styles';
+import {hasPortableWidth} from '@kepler.gl/utils';
 import {FormattedMessage, useIntl} from 'react-intl';
 import {LoadingMethod} from './load-data-modal';
 
@@ -65,7 +66,13 @@ const noop = () => {
   return;
 };
 
+function subscribeToResize(onResize: () => void) {
+  window.addEventListener('resize', onResize);
+  return () => window.removeEventListener('resize', onResize);
+}
+
 interface ModalTabItemProps {
+  portable?: boolean;
   currentMethod?: string;
   method: LoadingMethod;
   toggleMethod: (method: LoadingMethod) => void;
@@ -78,13 +85,17 @@ interface ModalTabProps {
 }
 export const ModalTabItem: React.FC<ModalTabItemProps> = ({
   currentMethod,
+  portable,
   method,
   toggleMethod
 }) => {
   const onClick = useCallback(() => toggleMethod(method), [method, toggleMethod]);
   const intl = useIntl();
 
-  return method.tabElementType ? (
+  const shortLabel = portable && method.shortLabel;
+  const label = shortLabel || method.label;
+
+  return method.tabElementType && !shortLabel ? (
     <method.tabElementType onClick={onClick} intl={intl} />
   ) : (
     <StyledLoadDataModalTabItem
@@ -93,7 +104,7 @@ export const ModalTabItem: React.FC<ModalTabItemProps> = ({
       })}
       onClick={onClick}
     >
-      <div>{method.label ? <FormattedMessage id={method.label} /> : method.id}</div>
+      <div>{label ? <FormattedMessage id={label} /> : method.id}</div>
     </StyledLoadDataModalTabItem>
   );
 };
@@ -103,20 +114,30 @@ function ModalTabsFactory() {
     currentMethod,
     toggleMethod = noop,
     loadingMethods = []
-  }) => (
-    <ModalTab className="load-data-modal__tab">
-      <div className="load-data-modal__tab__inner">
-        {loadingMethods.map(method => (
-          <ModalTabItem
-            key={method.id}
-            method={method}
-            currentMethod={currentMethod}
-            toggleMethod={toggleMethod}
-          />
-        ))}
-      </div>
-    </ModalTab>
-  );
+  }) => {
+    const breakPoints = useContext(ThemeContext)?.breakPoints || breakPointValues;
+    const portable = useSyncExternalStore(
+      subscribeToResize,
+      () => hasPortableWidth(breakPoints),
+      () => false
+    );
+
+    return (
+      <ModalTab className="load-data-modal__tab">
+        <div className="load-data-modal__tab__inner">
+          {loadingMethods.map(method => (
+            <ModalTabItem
+              key={method.id}
+              method={method}
+              portable={portable}
+              currentMethod={currentMethod}
+              toggleMethod={toggleMethod}
+            />
+          ))}
+        </div>
+      </ModalTab>
+    );
+  };
 
   return ModalTabs;
 }

@@ -7,6 +7,7 @@ import {applyMiddleware, createStore} from 'redux';
 import {IntlProvider} from 'react-intl';
 import {Provider} from 'react-redux';
 
+import {messages as demoMessages} from '../../../../examples/demo-app/src/constants/localization';
 import {replaceLoadDataModal} from '../../../../examples/demo-app/src/factories/load-data-modal';
 
 import {appInjector, LoadDataModalFactory, ModalContainerFactory} from '..';
@@ -15,7 +16,7 @@ import {ADD_DATA_ID} from '@kepler.gl/constants';
 import {keplerGlReducerCore} from '@kepler.gl/reducers';
 import {taskMiddleware} from '@kepler.gl/tasks';
 import type {Datasets} from '@kepler.gl/table';
-import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {getApplicationConfig, hasPortableWidth, initApplicationConfig} from '@kepler.gl/utils';
 import {messages} from '@kepler.gl/localization';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -82,7 +83,7 @@ function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true) {
   const ModalContainer = ModalContainerFactory(...dependencies);
   const state = store.getState();
   const view = renderWithTheme(
-    <IntlProvider locale="en" messages={messages.en}>
+    <IntlProvider locale="en" messages={{...messages.en, ...demoMessages.en}}>
       <Provider store={demoStore}>
         {React.createElement(ModalContainer, {
           ...state,
@@ -108,12 +109,43 @@ function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true) {
 test('demo Add Data opens the sample gallery and can switch back to an import method', () => {
   const {getByText, getByRole, queryByText} = renderAddDataDialog(DemoLoadDataModal);
   expect(queryByText('Example map')).not.toBeInTheDocument();
-  fireEvent.click(getByText('Sample Maps'));
+  fireEvent.click(getByText('Try sample data'));
   expect(getByText('Example map')).toBeInTheDocument();
 
   fireEvent.click(getByText('Paste'));
   expect(queryByText('Example map')).not.toBeInTheDocument();
   expect(getByRole('textbox', {name: 'Paste data'})).toBeInTheDocument();
+});
+
+test('narrow import tabs open the same panels and keep the selected panel on resize', () => {
+  const portable = jest.mocked(hasPortableWidth).mockReturnValue(true);
+  try {
+    const {container, getByText, queryByText, getByRole} = renderAddDataDialog(DemoLoadDataModal);
+    expect(container.querySelector('.demo-map-icon')).not.toBeInTheDocument();
+    expect(queryByText('No data ?')).not.toBeInTheDocument();
+    expect(queryByText('Try sample data')).not.toBeInTheDocument();
+    expect(queryByText('Load Map using URL')).not.toBeInTheDocument();
+    expect(queryByText('Load from Storage')).not.toBeInTheDocument();
+
+    fireEvent.click(getByText('Map'));
+    expect(getByRole('button', {name: 'Fetch'})).toBeInTheDocument();
+    fireEvent.click(getByText('Storage'));
+    expect(getByText('No storage provider available')).toBeInTheDocument();
+    fireEvent.click(getByText('samples'));
+    expect(getByText('Example map')).toBeInTheDocument();
+
+    portable.mockReturnValue(false);
+    fireEvent.resize(window);
+    expect(container.querySelector('.demo-map-icon')).toBeInTheDocument();
+    expect(getByText('No data ?')).toBeInTheDocument();
+    expect(getByText('Try sample data')).toBeInTheDocument();
+    expect(getByText('Load Map using URL')).toBeInTheDocument();
+    expect(getByText('Load from Storage')).toBeInTheDocument();
+    expect(queryByText('samples')).not.toBeInTheDocument();
+    expect(getByText('Example map')).toBeInTheDocument();
+  } finally {
+    portable.mockReset();
+  }
 });
 
 test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_, LoadData) => {
