@@ -77,6 +77,7 @@ export {
   SaveExportDropdownFactory
 } from './side-panel/panel-header';
 export {default as PanelHeaderActionFactory} from './side-panel/panel-header-action';
+export type {PanelHeaderActionProps} from './side-panel/panel-header-action';
 export {default as PanelTabFactory} from './side-panel/panel-tab';
 export {default as PanelToggleFactory} from './side-panel/panel-toggle';
 export {CollapseButtonFactory, default as SidebarFactory} from './side-panel/side-bar';
@@ -131,6 +132,7 @@ export * from './side-panel/layer-panel/dimension-scale-selector';
 
 export {default as LayerListFactory} from './side-panel/layer-panel/layer-list';
 export {default as LayerGroupHeaderFactory} from './side-panel/layer-panel/layer-group-header';
+export type {LayerGroupHeaderProps} from './side-panel/layer-panel/layer-group-header';
 export * from './side-panel/layer-panel/vis-config-by-field-selector';
 export {default as PanelViewListToggleFactory} from './side-panel/panel-view-list-toggle';
 export {default as DatasetInfoFactory} from './side-panel/common/dataset-info';

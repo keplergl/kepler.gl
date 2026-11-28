@@ -3,6 +3,7 @@
 
 import React, {useCallback, useState, useEffect, useRef} from 'react';
 import {useDispatch} from 'react-redux';
+import {useIntl} from 'react-intl';
 import styled from 'styled-components';
 
 import {ActionHandler, VisStateActions} from '@kepler.gl/actions';
@@ -37,6 +38,9 @@ const RemoveAction = styled.div`
   display: flex;
   opacity: 0;
   transition: opacity 0.15s ease;
+  &:focus-within {
+    opacity: 1;
+  }
   .panel--header__action {
     height: 16px;
   }
@@ -151,6 +155,7 @@ function LayerGroupHeaderFactory(
   }) => {
     const {id, label} = layerGroup;
     const dispatch = useDispatch();
+    const intl = useIntl();
     const [showConfirmation, setShowConfirmation] = useState(false);
     const confirmRef = useRef<HTMLDivElement>(null);
 
@@ -249,7 +254,8 @@ function LayerGroupHeaderFactory(
               <PanelHeaderAction
                 className="layer-group__delete"
                 id={`${id}-delete`}
-                tooltip="Remove group"
+                tooltip="tooltip.removeLayerGroup"
+                ariaLabel={intl.formatMessage({id: 'tooltip.removeLayerGroupNamed'}, {name: label})}
                 onClick={onDelete}
                 IconComponent={Trash}
               />
@@ -257,14 +263,18 @@ function LayerGroupHeaderFactory(
             <PanelHeaderAction
               className="layer-group__visibility-toggle"
               id={`${id}-visibility`}
-              tooltip="Toggle group visibility"
+              tooltip="tooltip.toggleLayerGroupVisibility"
+              ariaLabel={intl.formatMessage({id: 'tooltip.showLayerGroupNamed'}, {name: label})}
+              pressed={Boolean(layerGroup.isVisible)}
               onClick={onToggleVisibility}
               IconComponent={VisibilityIcon}
             />
             <PanelHeaderAction
               className="layer-group__section-toggle"
               id={`${id}-collapse`}
-              tooltip="Toggle group content"
+              tooltip="tooltip.toggleLayerGroupContent"
+              ariaLabel={intl.formatMessage({id: 'tooltip.layerGroupContentNamed'}, {name: label})}
+              expanded={Boolean(isLayerGroupContentOpen)}
               onClick={onToggleLayerGroupContent}
               IconComponent={CollapseIcon}
             />
