@@ -129,9 +129,9 @@ test('narrow import tabs open the same panels and keep the selected panel on res
 
     fireEvent.click(getByText('Map'));
     expect(getByRole('button', {name: 'Fetch'})).toBeInTheDocument();
-    fireEvent.click(getByText('Storage'));
+    fireEvent.click(getByText('From Storage'));
     expect(getByText('No storage provider available')).toBeInTheDocument();
-    fireEvent.click(getByText('samples'));
+    fireEvent.click(getByText('Samples'));
     expect(getByText('Example map')).toBeInTheDocument();
 
     portable.mockReturnValue(false);
@@ -141,7 +141,7 @@ test('narrow import tabs open the same panels and keep the selected panel on res
     expect(getByText('Try sample data')).toBeInTheDocument();
     expect(getByText('Load Map using URL')).toBeInTheDocument();
     expect(getByText('Load from Storage')).toBeInTheDocument();
-    expect(queryByText('samples')).not.toBeInTheDocument();
+    expect(queryByText('Samples')).not.toBeInTheDocument();
     expect(getByText('Example map')).toBeInTheDocument();
   } finally {
     portable.mockReset();

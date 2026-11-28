@@ -586,7 +586,7 @@ export default {
     loadData: {
       upload: 'Lataa tiedostot',
       tileset: 'Tiilijoukko',
-      storageShort: 'Tallennustila',
+      storageShort: 'Tallennustilasta',
       storage: 'Lataa tallennustilasta'
     },
     tripInfo: {

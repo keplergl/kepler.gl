@@ -6,7 +6,7 @@
 const en = {
   'modal.loadData.remote': 'Load Map using URL',
   'modal.loadData.remoteShort': 'Map',
-  'sampleMapsTab.samples': 'samples',
+  'sampleMapsTab.samples': 'Samples',
   'sampleMapsTab.noData': 'No data ?',
   'sampleMapsTab.trySampleData': 'Try sample data',
   'sampleDataViewer.rowCount': ' {rowCount} rows',
@@ -29,7 +29,7 @@ export const messages = {
   fi: {
     'modal.loadData.remote': 'Lataa kartta URL-osoitteen avulla',
     'modal.loadData.remoteShort': 'Kartta',
-    'sampleMapsTab.samples': 'esimerkit',
+    'sampleMapsTab.samples': 'Esimerkit',
     'sampleMapsTab.noData': 'Ei aineistoja?',
     'sampleMapsTab.trySampleData': 'Kokeile testiaineistoja',
     'sampleDataViewer.rowCount': ' {rowCount} riviä',
@@ -45,7 +45,7 @@ export const messages = {
   ca: {
     'modal.loadData.remote': 'Carrega mapa mitjançant URL',
     'modal.loadData.remoteShort': 'Mapa',
-    'sampleMapsTab.samples': 'mostres',
+    'sampleMapsTab.samples': 'Mostres',
     'sampleMapsTab.noData': 'Cap dada?',
     'sampleMapsTab.trySampleData': 'Prova dades de mostra',
     'sampleDataViewer.rowCount': ' {rowCount} files',
@@ -61,7 +61,7 @@ export const messages = {
   es: {
     'modal.loadData.remote': 'Cargar mapa usando URL',
     'modal.loadData.remoteShort': 'Mapa',
-    'sampleMapsTab.samples': 'ejemplos',
+    'sampleMapsTab.samples': 'Ejemplos',
     'sampleMapsTab.noData': 'Ningún dato?',
     'sampleMapsTab.trySampleData': 'Prueba datos de muestra',
     'sampleDataViewer.rowCount': ' {rowCount} files',
