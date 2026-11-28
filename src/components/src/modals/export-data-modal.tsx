@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect} from 'react';
+import React, {useEffect, useId} from 'react';
 import styled from 'styled-components';
 import {injectIntl, IntlShape} from 'react-intl';
 
@@ -19,6 +19,21 @@ import {StyledWarning} from './export-map-modal/components';
 
 const CompactExportSection = styled(StyledExportSection)`
   margin: 12px 0;
+`;
+
+const FilterOptionCard = styled(StyledFilteredOption)`
+  &:focus-within {
+    outline: 2px solid ${props => props.theme.activeColor};
+    outline-offset: 1px;
+  }
+`;
+
+const FilterOptionInput = styled.input.attrs({type: 'radio'})`
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  margin: 0;
 `;
 
 const getDataRowCount = (
@@ -82,6 +97,7 @@ const ExportDataModalFactory = () => {
     onChangeExportSelectedDataset,
     intl
   }: ExportDataModalProps) => {
+    const filterOptionsId = useId();
     useEffect(() => {
       const toCPUFilter = selectedDataset || Object.keys(datasets);
       applyCPUFilter(toCPUFilter);
@@ -155,40 +171,42 @@ const ExportDataModalFactory = () => {
           </CompactExportSection>
           <CompactExportSection>
             <div className="description">
-              <div className="title">
+              <div id={filterOptionsId} className="title">
                 <FormattedMessage id={'modal.exportData.filterDataTitle'} />
               </div>
               <div className="subtitle">
                 <FormattedMessage id={'modal.exportData.filterDataSubtitle'} />
               </div>
             </div>
-            <div className="selection">
-              <StyledFilteredOption
-                className="unfiltered-option"
-                selected={!filtered}
-                onClick={() => onChangeExportFiltered(false)}
-              >
-                <div className="filter-option-title">
-                  <FormattedMessage id={'modal.exportData.unfilteredData'} />
-                </div>
-                <div className="filter-option-subtitle">
-                  {getDataRowCount(datasets, selectedDataset, false, intl)}
-                </div>
-                {!filtered && <CheckMark />}
-              </StyledFilteredOption>
-              <StyledFilteredOption
-                className="filtered-option"
-                selected={filtered}
-                onClick={() => onChangeExportFiltered(true)}
-              >
-                <div className="filter-option-title">
-                  <FormattedMessage id={'modal.exportData.filteredData'} />
-                </div>
-                <div className="filter-option-subtitle">
-                  {getDataRowCount(datasets, selectedDataset, true, intl)}
-                </div>
-                {filtered && <CheckMark />}
-              </StyledFilteredOption>
+            <div className="selection" role="radiogroup" aria-labelledby={filterOptionsId}>
+              {[false, true].map(isFiltered => {
+                const option = isFiltered ? 'filtered' : 'unfiltered';
+                const optionId = `${filterOptionsId}-${option}`;
+                const selected = filtered === isFiltered;
+                return (
+                  <FilterOptionCard
+                    as="label"
+                    key={option}
+                    className={`${option}-option`}
+                    selected={selected}
+                  >
+                    <FilterOptionInput
+                      name={filterOptionsId}
+                      checked={selected}
+                      onChange={() => onChangeExportFiltered(isFiltered)}
+                      aria-labelledby={`${optionId}-title`}
+                      aria-describedby={`${optionId}-count`}
+                    />
+                    <span id={`${optionId}-title`} className="filter-option-title">
+                      <FormattedMessage id={`modal.exportData.${option}Data`} />
+                    </span>
+                    <span id={`${optionId}-count`} className="filter-option-subtitle">
+                      {getDataRowCount(datasets, selectedDataset, isFiltered, intl)}
+                    </span>
+                    {selected && <CheckMark aria-hidden="true" />}
+                  </FilterOptionCard>
+                );
+              })}
             </div>
           </CompactExportSection>
           {showTiledDatasetWarning ? (

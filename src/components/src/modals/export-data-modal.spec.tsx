@@ -2,11 +2,12 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent} from '@testing-library/react';
+import {fireEvent, screen, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import {EXPORT_DATA_TYPE, EXPORT_DATA_TYPE_OPTIONS} from '@kepler.gl/constants';
 import {Datasets} from '@kepler.gl/table';
-import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
 import ExportDataModalFactory from './export-data-modal';
 
@@ -15,8 +16,8 @@ const ExportDataModal = ExportDataModalFactory();
 const datasets = {
   trips: {
     label: 'Trips',
-    dataContainer: {numRows: () => 2},
-    filteredIdxCPU: [0]
+    dataContainer: {numRows: () => 3},
+    filteredIdxCPU: [0, 2]
   }
 };
 
@@ -46,5 +47,62 @@ describe('ExportDataModal', () => {
 
     fireEvent.change(dataType, {target: {value: EXPORT_DATA_TYPE.GEOJSON}});
     expect(onChangeExportDataType).toHaveBeenCalledWith(EXPORT_DATA_TYPE.GEOJSON);
+  });
+
+  test('chooses filtered or unfiltered export with the keyboard', async () => {
+    const user = userEvent.setup();
+    const onChangeExportFiltered = jest.fn();
+
+    function ExportOptions() {
+      const [filtered, setFiltered] = React.useState(false);
+      return (
+        <ExportDataModal
+          datasets={datasets as unknown as Datasets}
+          selectedDataset="trips"
+          dataType={EXPORT_DATA_TYPE.CSV}
+          filtered={filtered}
+          applyCPUFilter={jest.fn()}
+          onChangeExportSelectedDataset={jest.fn()}
+          onChangeExportDataType={jest.fn()}
+          onChangeExportFiltered={value => {
+            onChangeExportFiltered(value);
+            setFiltered(value);
+          }}
+        />
+      );
+    }
+
+    renderWithTheme(
+      <IntlWrapper>
+        <ExportOptions />
+      </IntlWrapper>
+    );
+
+    const group = screen.getByRole('radiogroup', {name: 'Filter Data'});
+    const unfiltered = within(group).getByRole('radio', {name: 'Unfiltered Data'});
+    const filtered = within(group).getByRole('radio', {name: 'Filtered data'});
+    expect(unfiltered).toBeChecked();
+    expect(unfiltered).toHaveAccessibleDescription('3 Rows');
+    expect(filtered).not.toBeChecked();
+    expect(filtered).toHaveAccessibleDescription('2 Rows');
+
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(unfiltered).toHaveFocus();
+
+    await user.keyboard('{ArrowRight}');
+    expect(filtered).toHaveFocus();
+    expect(filtered).toBeChecked();
+    expect(onChangeExportFiltered).toHaveBeenLastCalledWith(true);
+
+    await user.keyboard('{ArrowLeft}');
+    expect(unfiltered).toHaveFocus();
+    expect(unfiltered).toBeChecked();
+    expect(onChangeExportFiltered).toHaveBeenLastCalledWith(false);
+
+    await user.click(within(group).getByText('Filtered data'));
+    expect(filtered).toBeChecked();
+    expect(onChangeExportFiltered).toHaveBeenLastCalledWith(true);
   });
 });
