@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useCallback, useReducer, useState} from 'react';
-import {fireEvent, waitFor} from '@testing-library/react';
+import {fireEvent, render, waitFor} from '@testing-library/react';
+import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 
 import {
@@ -14,6 +15,7 @@ import {
 import {EXPORT_IMG_RATIOS, RESOLUTIONS} from '@kepler.gl/constants';
 import {messages} from '@kepler.gl/localization';
 import {INITIAL_UI_STATE, uiStateUpdaters} from '@kepler.gl/reducers';
+import {theme} from '@kepler.gl/styles';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
 import ExportImageModalFactory, {ExportImageModalProps} from './export-image-modal';
@@ -193,13 +195,16 @@ test('announces why Download is unavailable while the preview is preparing', () 
     </IntlProvider>
   );
   const base = {...INITIAL_UI_STATE.exportImage, ratio: EXPORT_IMG_RATIOS.CUSTOM};
-  const {getByRole, rerender} = renderWithTheme(modalWith({...base, processing: true}));
+  const {getByRole, rerender} = render(modalWith({...base, processing: true}), {
+    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+  });
   const status = getByRole('status');
   expect(status).toHaveTextContent(/preparing the image preview.*download/i);
   expect(status).toBeVisible();
 
   rerender(modalWith({...base, processing: false, imageDataUri: 'data:image/png;base64,AA=='}));
-  expect(getByRole('status')).toBeEmptyDOMElement();
+  expect(getByRole('status')).toBe(status);
+  expect(status).toBeEmptyDOMElement();
   expect(getByRole('img', {name: 'Map preview'})).toHaveAttribute(
     'src',
     'data:image/png;base64,AA=='
