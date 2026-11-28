@@ -62,6 +62,44 @@ test('custom dimension help is available on focus and describes both inputs', as
   fireEvent.blur(help);
 });
 
+test('shows actionable errors only for invalid custom dimensions', () => {
+  const {getByRole, getByText, queryByText} = renderWithTheme(<ControlledModal />);
+  fireEvent.click(getByRole('button', {name: 'Custom'}));
+  const width = getByRole('spinbutton', {name: 'Width (px)'});
+  const height = getByRole('spinbutton', {name: 'Height (px)'});
+  const apply = getByRole('button', {name: 'Update preview'});
+
+  fireEvent.change(width, {target: {value: '0'}});
+  expect(getByText('Enter at least 1 pixel.')).toBeVisible();
+  expect(width).toHaveAttribute('aria-invalid', 'true');
+  expect(width).toHaveAccessibleDescription(/Enter at least 1 pixel/);
+  expect(height).toHaveAttribute('aria-invalid', 'false');
+  expect(height).not.toHaveAccessibleDescription(/Enter at least 1 pixel/);
+  expect(apply).toBeDisabled();
+
+  fireEvent.change(width, {target: {value: '8193'}});
+  expect(width).toHaveAccessibleDescription(/Enter at most 8,192 pixels/);
+  expect(queryByText('Enter at least 1 pixel.')).not.toBeInTheDocument();
+  fireEvent.change(width, {target: {value: '5000'}});
+  fireEvent.change(height, {target: {value: '10.5'}});
+  expect(height).toHaveAccessibleDescription(/Enter a whole number of pixels/);
+  expect(width).toHaveAttribute('aria-invalid', 'false');
+
+  fireEvent.change(height, {target: {value: '5001'}});
+  expect(getByText(/Reduce the width or height/)).toBeVisible();
+  expect(width).toHaveAccessibleDescription(/Reduce the width or height/);
+  expect(height).toHaveAccessibleDescription(/Reduce the width or height/);
+  expect(apply).toBeDisabled();
+
+  fireEvent.change(height, {target: {value: '5000'}});
+  expect(queryByText(/Reduce the width or height/)).not.toBeInTheDocument();
+  expect(width).toHaveAttribute('aria-invalid', 'false');
+  expect(height).toHaveAttribute('aria-invalid', 'false');
+  expect(apply).toBeEnabled();
+  fireEvent.click(apply);
+  expect(getByText(/pixel x/)).toHaveTextContent('5000 pixel x 5000 pixel');
+});
+
 test('preset resolution retains its accessible label without a separate heading', () => {
   const {getByRole} = renderWithTheme(<ControlledModal />);
   fireEvent.click(getByRole('button', {name: '4:3'}));

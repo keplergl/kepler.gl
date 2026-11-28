@@ -166,6 +166,13 @@ const ImageOptionList = styled.div`
     }
   }
 
+  .custom-dimensions-errors p {
+    color: ${props => props.theme.errorColor};
+    font-size: 12px;
+    line-height: 1.4;
+    margin: 0 0 4px;
+  }
+
   .resolution-dropdown {
     padding: 0px;
     margin-top: 8px;
@@ -224,6 +231,13 @@ const SIXTEEN_BY_NINE_RESOLUTION_OPTIONS = [
   Resolution2560x1440Option
 ];
 
+function getDimensionError(value: number) {
+  if (value < 1) return 'modal.exportImage.customDimensionMin';
+  if (value > MAX_CUSTOM_PNG_EDGE) return 'modal.exportImage.customDimensionMax';
+  if (!Number.isInteger(value)) return 'modal.exportImage.customDimensionInteger';
+  return null;
+}
+
 function CustomDimensions({
   initialWidth,
   initialHeight,
@@ -238,7 +252,15 @@ function CustomDimensions({
   const helpId = useId();
   const [width, setWidth] = useState(String(initialWidth));
   const [height, setHeight] = useState(String(initialHeight));
-  const valid = isValidCustomPngSize(Number(width), Number(height));
+  const widthPx = Number(width);
+  const heightPx = Number(height);
+  const valid = isValidCustomPngSize(widthPx, heightPx);
+  const widthError = getDimensionError(widthPx);
+  const heightError = getDimensionError(heightPx);
+  const areaError = !valid && !widthError && !heightError;
+  const widthErrorId = `${helpId}-width-error`;
+  const heightErrorId = `${helpId}-height-error`;
+  const areaErrorId = `${helpId}-area-error`;
   return (
     <>
       <div className="custom-dimensions">
@@ -250,8 +272,10 @@ function CustomDimensions({
             max={MAX_CUSTOM_PNG_EDGE}
             step={1}
             value={width}
-            aria-describedby={helpId}
-            aria-invalid={!valid}
+            aria-describedby={`${helpId}${
+              widthError ? ` ${widthErrorId}` : areaError ? ` ${areaErrorId}` : ''
+            }`}
+            aria-invalid={Boolean(widthError || areaError)}
             onChange={event => setWidth(event.target.value)}
           />
         </label>
@@ -263,8 +287,10 @@ function CustomDimensions({
             max={MAX_CUSTOM_PNG_EDGE}
             step={1}
             value={height}
-            aria-describedby={helpId}
-            aria-invalid={!valid}
+            aria-describedby={`${helpId}${
+              heightError ? ` ${heightErrorId}` : areaError ? ` ${areaErrorId}` : ''
+            }`}
+            aria-invalid={Boolean(heightError || areaError)}
             onChange={event => setHeight(event.target.value)}
           />
         </label>
@@ -274,7 +300,7 @@ function CustomDimensions({
           small
           disabled={!valid}
           onClick={() => {
-            if (valid) onApply(Number(width), Number(height));
+            if (valid) onApply(widthPx, heightPx);
           }}
         >
           <FormattedMessage id="modal.exportImage.applyDimensions" />
@@ -284,6 +310,32 @@ function CustomDimensions({
             (?)
           </span>
         </TippyTooltip>
+      </div>
+      <div className="custom-dimensions-errors" aria-live="polite">
+        {widthError && (
+          <p id={widthErrorId}>
+            <FormattedMessage id="modal.exportImage.customWidth" />:{' '}
+            <span>
+              <FormattedMessage id={widthError} values={{edge: MAX_CUSTOM_PNG_EDGE}} />
+            </span>
+          </p>
+        )}
+        {heightError && (
+          <p id={heightErrorId}>
+            <FormattedMessage id="modal.exportImage.customHeight" />:{' '}
+            <span>
+              <FormattedMessage id={heightError} values={{edge: MAX_CUSTOM_PNG_EDGE}} />
+            </span>
+          </p>
+        )}
+        {areaError && (
+          <p id={areaErrorId}>
+            <FormattedMessage
+              id="modal.exportImage.customDimensionArea"
+              values={{pixels: MAX_CUSTOM_PNG_PIXELS}}
+            />
+          </p>
+        )}
       </div>
       <span id={helpId} hidden>
         {limitsHelp}
