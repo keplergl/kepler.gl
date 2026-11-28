@@ -44,9 +44,6 @@ export const DragItem = styled.div`
   display: inline;
 `;
 
-// React 18 does not forward the boolean inert prop. Set the native attribute for both runtimes.
-const makePreviewInert = (node: HTMLDivElement | null) => node?.setAttribute('inert', '');
-
 const nop = () => undefined;
 
 /**
@@ -202,7 +199,7 @@ function DndContextFactory(
             </DragItem>
           ) : null}
           {activeElementType === 'layerGroup' && activeElementObject ? (
-            <DragItem ref={makePreviewInert} aria-hidden="true">
+            <DragItem inert aria-hidden="true">
               <LayerGroupHeader
                 layerGroup={activeElementObject as LayerOrderGroup}
                 updateLayerGroup={nop}
