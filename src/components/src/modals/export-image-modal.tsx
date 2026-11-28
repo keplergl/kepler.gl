@@ -167,7 +167,7 @@ const ImageOptionList = styled.div`
   }
 
   .custom-dimensions-errors p {
-    color: ${props => props.theme.errorColor};
+    color: ${props => props.theme.textColorLT};
     font-size: 12px;
     line-height: 1.4;
     margin: 0 0 4px;
