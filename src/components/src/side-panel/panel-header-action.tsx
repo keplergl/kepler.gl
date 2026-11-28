@@ -19,6 +19,10 @@ export interface PanelHeaderActionProps {
   className?: string;
   active?: boolean;
   pressed?: boolean;
+  /** Expanded state of the content this action controls; renders a native button */
+  expanded?: boolean;
+  /** Accessible name that overrides the tooltip text; renders a native button */
+  ariaLabel?: string;
   flush?: boolean;
   disabled?: boolean;
   onClick?: MouseEventHandler;
@@ -84,6 +88,8 @@ export default function PanelHeaderActionFactory(): React.FC<PanelHeaderActionPr
     id,
     active = false,
     pressed,
+    expanded,
+    ariaLabel,
     flush,
     hoverColor,
     tooltipType,
@@ -102,15 +108,18 @@ export default function PanelHeaderActionFactory(): React.FC<PanelHeaderActionPr
         $hoverColor={hoverColor}
         $flush={flush}
       >
-        {IconComponent && pressed !== undefined && tooltip ? (
+        {IconComponent &&
+        tooltip &&
+        (pressed !== undefined || expanded !== undefined || ariaLabel !== undefined) ? (
           <FormattedMessage id={tooltip}>
             {label => (
               <HeaderActionButton
                 data-testid={testId}
                 data-tip
                 data-for={`${tooltip}_${id}`}
-                aria-label={String(label)}
+                aria-label={ariaLabel ?? String(label)}
                 aria-pressed={pressed}
+                aria-expanded={expanded}
                 disabled={disabled}
                 onClick={onClick}
               >

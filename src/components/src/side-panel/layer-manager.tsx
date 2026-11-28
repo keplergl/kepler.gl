@@ -302,7 +302,8 @@ function LayerManagerFactory(
                 id="new-layer-group"
                 onClick={onAddGroup}
                 IconComponent={Folder}
-                tooltip="Create layer group"
+                tooltip="tooltip.createLayerGroup"
+                ariaLabel={intl.formatMessage({id: 'tooltip.createLayerGroup'})}
               />
             ) : null}
             <AddLayerButton datasets={datasets} onAdd={onAddLayer} />
