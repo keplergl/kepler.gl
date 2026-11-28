@@ -744,8 +744,8 @@ test('#visStateReducer -> terrain snapshots survive vertical edits and invalidat
   state = reducer(state, VisStateActions.updateAnnotation('terrain', {anchorPoint: [2, 3, 5000]}));
   t.deepEqual(
     state.annotations.find(a => a.id === 'terrain').elevation.reference,
-    {source: 'terrain', value: null, unit: 'm', datum: 'MSL'},
-    'moving horizontally clears stale terrain'
+    {source: 'terrain', value: null, unit: 'm', datum: 'MSL', sourceId: 'dem'},
+    'moving horizontally clears stale terrain but retains the DEM associated with its datum'
   );
   t.end();
 });

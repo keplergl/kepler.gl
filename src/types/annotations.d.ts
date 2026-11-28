@@ -121,6 +121,7 @@ export type AnnotationElevationReference = {
   displayZ?: number;
   /** Geographic footprint and DEM source of a saved terrain sample. */
   coordinate?: [number, number];
+  /** DEM associated with the datum; retained when movement invalidates the sample. */
   sourceId?: string;
 };
 
