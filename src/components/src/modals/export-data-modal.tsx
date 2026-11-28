@@ -23,7 +23,7 @@ const CompactExportSection = styled(StyledExportSection)`
 
 const FilterOptionCard = styled(StyledFilteredOption)`
   &:focus-within {
-    outline: 2px solid ${props => props.theme.activeColor};
+    outline: 2px solid ${props => props.theme.textColorLT};
     outline-offset: 1px;
   }
 `;
