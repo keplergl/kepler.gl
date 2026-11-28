@@ -18,8 +18,7 @@ const StyledMapIcon = styled.div`
   border-radius: 2px;
 
   ${media.portable`
-    width: 48px;
-    height: 32px;
+    display: none;
   `};
 `;
 

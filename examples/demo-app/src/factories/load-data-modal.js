@@ -16,13 +16,11 @@ const CustomLoadDataModalFactory = (...deps) => {
     remote: {
       id: LOADING_METHODS.remote,
       label: 'modal.loadData.remote',
-      shortLabel: 'modal.loadData.remoteShort',
       elementType: LoadRemoteMap
     },
     sample: {
       id: LOADING_METHODS.sample,
       label: 'modal.loadData.sample',
-      shortLabel: 'sampleMapsTab.samples',
       elementType: SampleMapGallery,
       tabElementType: SampleMapsTab
     }

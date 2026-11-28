@@ -589,7 +589,6 @@ export default {
     loadData: {
       upload: 'Загрузить файлы',
       tileset: 'Набор тайлов',
-      storageShort: 'Из хранилища',
       storage: 'Загрузить из хранилища'
     },
     tripInfo: {

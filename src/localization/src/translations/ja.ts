@@ -584,7 +584,6 @@ export default {
     loadData: {
       upload: 'ファイルをロード',
       tileset: 'タイルセット',
-      storageShort: 'ストレージから',
       storage: 'ストレージからロード'
     },
     tripInfo: {
