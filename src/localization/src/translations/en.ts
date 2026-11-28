@@ -917,7 +917,8 @@ export default {
       mapLegendTitle: 'Map Legend',
       mapLegendAdd: 'Add legend on map',
       chartsTitle: 'Charts',
-      chartsAdd: 'Add charts on map'
+      chartsAdd: 'Add charts on map',
+      preparingPreview: 'Preparing the image preview. Download is unavailable until it is ready.'
     },
     exportVideo: {
       animation: 'Animation',

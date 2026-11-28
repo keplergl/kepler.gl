@@ -535,6 +535,7 @@ const ExportImageModalFactory = () => {
         <ImagePreview
           exportImage={exportImage}
           showDimension={ratio === EXPORT_IMG_RATIOS.CUSTOM}
+          processingMessage={<FormattedMessage id="modal.exportImage.preparingPreview" />}
         />
       </StyledModalContent>
     );

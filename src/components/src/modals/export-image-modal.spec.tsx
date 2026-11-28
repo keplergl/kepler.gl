@@ -179,3 +179,29 @@ test('switching to and from Custom at the same size accepts an identical PNG and
     expect(state.exportImage).toMatchObject({processing: false, imageDataUri});
   }
 });
+
+test('announces why Download is unavailable while the preview is preparing', () => {
+  const modalWith = (exportImage: typeof INITIAL_UI_STATE.exportImage) => (
+    <IntlProvider locale="en" messages={messages.en}>
+      <ExportImageModal
+        exportImage={exportImage}
+        mapW={800}
+        mapH={901}
+        onUpdateImageSetting={jest.fn()}
+        cleanupExportImage={jest.fn()}
+      />
+    </IntlProvider>
+  );
+  const base = {...INITIAL_UI_STATE.exportImage, ratio: EXPORT_IMG_RATIOS.CUSTOM};
+  const {getByRole, rerender} = renderWithTheme(modalWith({...base, processing: true}));
+  const status = getByRole('status');
+  expect(status).toHaveTextContent(/preparing the image preview.*download/i);
+  expect(status).toBeVisible();
+
+  rerender(modalWith({...base, processing: false, imageDataUri: 'data:image/png;base64,AA=='}));
+  expect(getByRole('status')).toBeEmptyDOMElement();
+  expect(getByRole('img', {name: 'Map preview'})).toHaveAttribute(
+    'src',
+    'data:image/png;base64,AA=='
+  );
+});

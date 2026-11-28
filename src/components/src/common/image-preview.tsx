@@ -85,6 +85,7 @@ interface ImagePreviewProps {
   exportImage?: ExportImage;
   width?: number;
   showDimension?: boolean;
+  processingMessage?: React.ReactNode;
 }
 
 /**
@@ -93,7 +94,11 @@ interface ImagePreviewProps {
  * @param {number} [props.width]
  * @param {boolean} [props.showDimension]
  */
-const ImagePreview = ({exportImage, showDimension = false}: ImagePreviewProps) => {
+const ImagePreview = ({
+  exportImage,
+  showDimension = false,
+  processingMessage
+}: ImagePreviewProps) => {
   const {
     error,
     imageDataUri,
@@ -110,6 +115,11 @@ const ImagePreview = ({exportImage, showDimension = false}: ImagePreviewProps) =
       {showDimension ? (
         <div className="dimension">
           {imageW} pixel x {imageH} pixel
+        </div>
+      ) : null}
+      {processingMessage ? (
+        <div role="status" className={processing ? 'instruction' : undefined}>
+          {processing ? processingMessage : null}
         </div>
       ) : null}
       <div className={`preview-image${transparentBackground ? ' preview-image--transparent' : ''}`}>
