@@ -57,10 +57,6 @@ const Container = styled(StyledPanelHeader)`
 
   border: 1px solid ${props => props.theme.panelBackgroundHover};
 
-  .layer__drag-handle:focus-visible {
-    opacity: 1;
-  }
-
   &:hover {
     cursor: pointer;
     background-color: ${props => props.theme.panelBackgroundHover};
@@ -140,8 +136,6 @@ export type LayerGroupHeaderProps = {
   updateLayerGroup?: ActionHandler<typeof VisStateActions.updateLayerGroup>;
   removeLayerGroup?: ActionHandler<typeof VisStateActions.removeLayerGroup>;
   listeners?: any;
-  /** Spread these sortable attributes and ref on the same handle as listeners. */
-  dragHandleProps?: React.HTMLAttributes<HTMLElement> & {ref?: React.RefCallback<HTMLElement>};
   className?: string;
 };
 
@@ -157,7 +151,6 @@ function LayerGroupHeaderFactory(
     updateLayerGroup,
     removeLayerGroup,
     listeners,
-    dragHandleProps,
     className
   }) => {
     const {id, label} = layerGroup;
@@ -245,20 +238,8 @@ function LayerGroupHeaderFactory(
         <Container className={className} onClick={onToggleLayerGroupContent}>
           <CornerTriangle $color={getGroupColor(id)} />
           <LeftSection>
-            <DragHandle
-              className="layer__drag-handle"
-              listeners={{
-                ...(dragHandleProps && {
-                  'aria-label': intl.formatMessage(
-                    {id: 'tooltip.reorderLayerGroupNamed'},
-                    {name: label}
-                  ),
-                  ...dragHandleProps
-                }),
-                ...listeners
-              }}
-            >
-              <VertDots height="20px" aria-hidden="true" />
+            <DragHandle className="layer__drag-handle" listeners={listeners}>
+              <VertDots height="20px" />
             </DragHandle>
             <GroupLabelInput
               type="text"

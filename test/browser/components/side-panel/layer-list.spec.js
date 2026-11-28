@@ -7,7 +7,7 @@ import {bindActionCreators, createStore} from 'redux';
 import {Provider} from 'react-redux';
 import {ThemeProvider} from 'styled-components';
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {dataTestIds, DatasetType} from '@kepler.gl/constants';
 import {Layer, LayerClasses} from '@kepler.gl/layers';
@@ -132,11 +132,7 @@ const defaultProps = {
 const firstMapId = 'first-map';
 const secondMapId = 'second-map';
 
-function renderLayerListForInstances({
-  emptySharedGroup = false,
-  isSortable = false,
-  List = LayerList
-} = {}) {
+function renderLayerListForInstances({emptySharedGroup = false, isSortable = false} = {}) {
   const firstMap = createInstanceState(firstMapId);
   if (emptySharedGroup) {
     firstMap.visState.layerOrder[0].layerOrder = [];
@@ -157,7 +153,7 @@ function renderLayerListForInstances({
     <Provider store={store}>
       <IntlWrapper>
         <DndContext visState={firstMapVisState}>
-          <List
+          <LayerList
             {...defaultProps}
             datasets={firstMapVisState.datasets}
             layerClasses={firstMapVisState.layerClasses}
@@ -232,57 +228,50 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
     expect(removeLayer).toHaveBeenCalled();
   });
 
-  it('keeps group actions separate from the keyboard drag handle and its preview', async () => {
+  it('tabs directly to the group name and actions in a sortable list', async () => {
     const user = userEvent.setup();
-    const {container} = renderLayerListForInstances({isSortable: true});
+    renderLayerListForInstances({isSortable: true});
     const name = `${firstMapId} shared group`;
-    const handle = screen.getByRole('button', {name: `Reorder group ${name}`});
-    const actions = [`Remove group ${name}`, `Show group ${name}`, `Show layers in group ${name}`];
-    for (const action of actions) {
-      const button = screen.getByRole('button', {name: action});
+    await user.tab();
+    expect(screen.getByDisplayValue(name)).toHaveFocus();
+
+    for (const label of [
+      `Remove group ${name}`,
+      `Show group ${name}`,
+      `Show layers in group ${name}`
+    ]) {
+      const button = screen.getByRole('button', {name: label});
       expect(button.parentElement.closest('button, [role="button"]')).toBeNull();
+      await user.tab();
+      expect(button).toHaveFocus();
     }
-
-    await user.tab();
-    expect(handle).toHaveFocus();
-    await user.keyboard('[Space]');
-    await waitFor(() => expect(handle).toHaveAttribute('aria-pressed', 'true'));
-    expect(container.querySelector('[inert] .layer-group__delete button')).toBeInTheDocument();
-    for (const action of actions) {
-      expect(screen.getAllByRole('button', {name: action})).toHaveLength(1);
-    }
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(container.querySelector('[inert]')).toBeNull());
-    expect(handle).toHaveFocus();
   });
 
-  it('lets a replacement group header use its own drag handle', async () => {
-    const user = userEvent.setup();
-    const CustomList = LayerListFactory(
-      () => null,
-      ({layerGroup, dragHandleProps, listeners}) => (
-        <button type="button" {...dragHandleProps} {...listeners}>
-          Move {layerGroup.label}
-        </button>
-      )
-    );
-    renderLayerListForInstances({isSortable: true, List: CustomList});
-    const handle = screen.getByRole('button', {name: `Move ${firstMapId} shared group`});
-    await user.tab();
-    expect(handle).toHaveFocus();
-    await user.keyboard('[Space]');
-    await waitFor(() => expect(handle).toHaveAttribute('aria-pressed', 'true'));
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(handle).not.toHaveAttribute('aria-pressed'));
-    expect(handle).toHaveFocus();
-  });
-
-  it('omits the reorder control when group sorting is disabled', () => {
-    renderLayerListForInstances();
-    expect(screen.queryByRole('button', {name: /^Reorder group/})).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', {name: `Remove group ${firstMapId} shared group`})
-    ).toBeEnabled();
+  it('keeps only the live group actions accessible during a pointer drag', async () => {
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({advanceTimers: jest.advanceTimersByTime});
+      const {container} = renderLayerListForInstances({isSortable: true});
+      const name = `${firstMapId} shared group`;
+      const handle = screen
+        .getByDisplayValue(name)
+        .parentElement.querySelector('.layer__drag-handle');
+      await user.pointer({keys: '[MouseLeft>]', target: handle});
+      expect(container.querySelector('[inert] .layer-group__delete button')).toBeInTheDocument();
+      for (const label of [
+        `Remove group ${name}`,
+        `Show group ${name}`,
+        `Show layers in group ${name}`
+      ]) {
+        expect(screen.getAllByRole('button', {name: label})).toHaveLength(1);
+      }
+      await user.pointer('[/MouseLeft]');
+      await waitFor(() => expect(container.querySelector('[inert]')).toBeNull());
+    } finally {
+      // The pointer sensor releases its document-level click listener on a timer after drop.
+      act(() => jest.runOnlyPendingTimers());
+      jest.useRealTimers();
+    }
   });
 
   it('keeps grouped-layer visibility isolated between map instances', () => {

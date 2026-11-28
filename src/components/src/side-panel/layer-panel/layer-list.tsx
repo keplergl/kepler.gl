@@ -234,15 +234,7 @@ function LayerListFactory(
     visStateActions: typeof VisStateActions;
     disabled?: boolean;
   }> = ({layerGroup, layers, panelProps, layerActions, visStateActions, disabled}) => {
-    const {
-      attributes,
-      isDragging,
-      listeners,
-      setNodeRef,
-      setActivatorNodeRef,
-      transform,
-      transition
-    } = useSortable({
+    const {isDragging, listeners, setNodeRef, transform, transition} = useSortable({
       id: layerGroup.id,
       data: {type: SORTABLE_LAYER_GROUP_TYPE},
       disabled,
@@ -284,7 +276,6 @@ function LayerListFactory(
             updateLayerGroup={visStateActions.updateLayerGroup}
             removeLayerGroup={visStateActions.removeLayerGroup}
             listeners={listeners}
-            dragHandleProps={disabled ? undefined : {...attributes, ref: setActivatorNodeRef}}
           />
         </div>
         {isOpen ? (
