@@ -716,6 +716,7 @@ export default {
     layerSettings: 'Layer settings',
     moreOptions: 'More options',
     createLayerGroup: 'Create layer group',
+    reorderLayerGroupNamed: 'Reorder group {name}',
     removeLayerGroup: 'Remove group',
     removeLayerGroupNamed: 'Remove group {name}',
     toggleLayerGroupVisibility: 'Toggle group visibility',

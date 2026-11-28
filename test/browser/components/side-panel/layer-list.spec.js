@@ -8,12 +8,13 @@ import {Provider} from 'react-redux';
 import {ThemeProvider} from 'styled-components';
 
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {dataTestIds, DatasetType} from '@kepler.gl/constants';
 import {Layer, LayerClasses} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
-import {appInjector, LayerListFactory} from '@kepler.gl/components';
+import {appInjector, DndContextFactory, LayerListFactory} from '@kepler.gl/components';
 import {
   VisStateActions,
   UIStateActions,
@@ -88,6 +89,7 @@ function mockStateWithMultipleH3Layers() {
 }
 
 const LayerList = appInjector.get(LayerListFactory);
+const DndContext = appInjector.get(DndContextFactory);
 
 const StateWMultiH3Layers = mockStateWithMultipleH3Layers();
 
@@ -130,7 +132,11 @@ const defaultProps = {
 const firstMapId = 'first-map';
 const secondMapId = 'second-map';
 
-function renderLayerListForInstances({emptySharedGroup = false} = {}) {
+function renderLayerListForInstances({
+  emptySharedGroup = false,
+  isSortable = false,
+  List = LayerList
+} = {}) {
   const firstMap = createInstanceState(firstMapId);
   if (emptySharedGroup) {
     firstMap.visState.layerOrder[0].layerOrder = [];
@@ -149,15 +155,19 @@ function renderLayerListForInstances({emptySharedGroup = false} = {}) {
 
   const {container} = renderWithTheme(
     <Provider store={store}>
-      <LayerList
-        {...defaultProps}
-        datasets={firstMapVisState.datasets}
-        layerClasses={firstMapVisState.layerClasses}
-        layerOrder={firstMapVisState.layerOrder}
-        layers={firstMapVisState.layers}
-        visStateActions={firstMapActions}
-        isSortable={false}
-      />
+      <IntlWrapper>
+        <DndContext visState={firstMapVisState}>
+          <List
+            {...defaultProps}
+            datasets={firstMapVisState.datasets}
+            layerClasses={firstMapVisState.layerClasses}
+            layerOrder={firstMapVisState.layerOrder}
+            layers={firstMapVisState.layers}
+            visStateActions={firstMapActions}
+            isSortable={isSortable}
+          />
+        </DndContext>
+      </IntlWrapper>
     </Provider>
   );
 
@@ -220,6 +230,59 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
     fireEvent.click(removeLayerButton);
 
     expect(removeLayer).toHaveBeenCalled();
+  });
+
+  it('keeps group actions separate from the keyboard drag handle and its preview', async () => {
+    const user = userEvent.setup();
+    const {container} = renderLayerListForInstances({isSortable: true});
+    const name = `${firstMapId} shared group`;
+    const handle = screen.getByRole('button', {name: `Reorder group ${name}`});
+    const actions = [`Remove group ${name}`, `Show group ${name}`, `Show layers in group ${name}`];
+    for (const action of actions) {
+      const button = screen.getByRole('button', {name: action});
+      expect(button.parentElement.closest('button, [role="button"]')).toBeNull();
+    }
+
+    await user.tab();
+    expect(handle).toHaveFocus();
+    await user.keyboard('[Space]');
+    await waitFor(() => expect(handle).toHaveAttribute('aria-pressed', 'true'));
+    expect(container.querySelector('[inert] .layer-group__delete button')).toBeInTheDocument();
+    for (const action of actions) {
+      expect(screen.getAllByRole('button', {name: action})).toHaveLength(1);
+    }
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(container.querySelector('[inert]')).toBeNull());
+    expect(handle).toHaveFocus();
+  });
+
+  it('lets a replacement group header use its own drag handle', async () => {
+    const user = userEvent.setup();
+    const CustomList = LayerListFactory(
+      () => null,
+      ({layerGroup, dragHandleProps, listeners}) => (
+        <button type="button" {...dragHandleProps} {...listeners}>
+          Move {layerGroup.label}
+        </button>
+      )
+    );
+    renderLayerListForInstances({isSortable: true, List: CustomList});
+    const handle = screen.getByRole('button', {name: `Move ${firstMapId} shared group`});
+    await user.tab();
+    expect(handle).toHaveFocus();
+    await user.keyboard('[Space]');
+    await waitFor(() => expect(handle).toHaveAttribute('aria-pressed', 'true'));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(handle).not.toHaveAttribute('aria-pressed'));
+    expect(handle).toHaveFocus();
+  });
+
+  it('omits the reorder control when group sorting is disabled', () => {
+    renderLayerListForInstances();
+    expect(screen.queryByRole('button', {name: /^Reorder group/})).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {name: `Remove group ${firstMapId} shared group`})
+    ).toBeEnabled();
   });
 
   it('keeps grouped-layer visibility isolated between map instances', () => {

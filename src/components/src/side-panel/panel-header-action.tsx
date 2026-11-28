@@ -19,9 +19,9 @@ export interface PanelHeaderActionProps {
   className?: string;
   active?: boolean;
   pressed?: boolean;
-  /** Expanded state of the content this action controls; renders a native button */
+  /** Expanded state of the button named by ariaLabel or tooltip. */
   expanded?: boolean;
-  /** Accessible name that overrides the tooltip text; renders a native button */
+  /** Renders a native button with this name, with or without a tooltip. */
   ariaLabel?: string;
   flush?: boolean;
   disabled?: boolean;
@@ -98,6 +98,45 @@ export default function PanelHeaderActionFactory(): React.FC<PanelHeaderActionPr
     IconComponent,
     testId
   }) => {
+    const renderButton = (label: string) => (
+      <HeaderActionButton
+        data-testid={testId}
+        data-tip={tooltip ? true : undefined}
+        data-for={tooltip ? `${tooltip}_${id}` : undefined}
+        aria-label={label}
+        aria-pressed={pressed}
+        aria-expanded={expanded}
+        disabled={disabled}
+        onClick={onClick}
+      >
+        <IconComponent
+          className="panel--header__action__component"
+          height="16px"
+          aria-hidden="true"
+        />
+      </HeaderActionButton>
+    );
+
+    const renderAction = () => {
+      if (!IconComponent) return null;
+      if (ariaLabel !== undefined) return renderButton(ariaLabel);
+      if (tooltip && (pressed !== undefined || expanded !== undefined)) {
+        return (
+          <FormattedMessage id={tooltip}>{label => renderButton(String(label))}</FormattedMessage>
+        );
+      }
+      return (
+        <IconComponent
+          className="panel--header__action__component"
+          data-testid={testId}
+          data-tip
+          data-for={`${tooltip}_${id}`}
+          height="16px"
+          onClick={onClick}
+        />
+      );
+    };
+
     return (
       <HeaderActionWrapper
         className={classnames('panel--header__action', {
@@ -108,39 +147,7 @@ export default function PanelHeaderActionFactory(): React.FC<PanelHeaderActionPr
         $hoverColor={hoverColor}
         $flush={flush}
       >
-        {IconComponent &&
-        tooltip &&
-        (pressed !== undefined || expanded !== undefined || ariaLabel !== undefined) ? (
-          <FormattedMessage id={tooltip}>
-            {label => (
-              <HeaderActionButton
-                data-testid={testId}
-                data-tip
-                data-for={`${tooltip}_${id}`}
-                aria-label={ariaLabel ?? String(label)}
-                aria-pressed={pressed}
-                aria-expanded={expanded}
-                disabled={disabled}
-                onClick={onClick}
-              >
-                <IconComponent
-                  className="panel--header__action__component"
-                  height="16px"
-                  aria-hidden="true"
-                />
-              </HeaderActionButton>
-            )}
-          </FormattedMessage>
-        ) : IconComponent ? (
-          <IconComponent
-            className="panel--header__action__component"
-            data-testid={testId}
-            data-tip
-            data-for={`${tooltip}_${id}`}
-            height="16px"
-            onClick={onClick}
-          />
-        ) : null}
+        {renderAction()}
         {tooltip ? (
           <Tooltip id={`${tooltip}_${id}`} effect="solid" delayShow={500} type={tooltipType}>
             <span>
