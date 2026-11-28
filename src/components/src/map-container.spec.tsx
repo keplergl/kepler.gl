@@ -29,7 +29,13 @@ import {MapViewStateContext, MapViewStateContextProvider} from './map-view-state
 import type {CameraTour} from '@kepler.gl/types';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
-import {createDataContainer, getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {
+  createDataContainer,
+  getApplicationConfig,
+  initApplicationConfig,
+  DEFAULT_ANNOTATION_ELEVATION,
+  normalizeAnnotationElevation
+} from '@kepler.gl/utils';
 
 jest.mock('styled-components', () => ({
   __esModule: true,
@@ -1709,6 +1715,100 @@ test('live terrain resolution waits for tiles, saves a sample once, and respects
   container.props = {...props, isExport: true};
   container._resolveAnnotationTerrain();
   expect(update).not.toHaveBeenCalled();
+});
+
+test.each(['maplibre', 'mapbox'] as const)(
+  '%s terrain rejects a changed source before sampling but accepts an explicit refresh',
+  library => {
+    const map = terrainMapFixture(90);
+    map.getTerrain.mockReturnValue({source: 'new-dem', exaggeration: 3});
+    expect(sampleAnnotationTerrain(map, [2, 3], library, 'old-dem')).toBeNull();
+    expect(map.terrain.getDEMElevation).not.toHaveBeenCalled();
+    expect(map.queryTerrainElevation).not.toHaveBeenCalled();
+    expect(sampleAnnotationTerrain(map, [2, 3], library)).toMatchObject({sourceId: 'new-dem'});
+  }
+);
+
+test('moved terrain waits for its confirmed DEM or an explicit refresh with a new datum', () => {
+  const saved = {
+    ...DEFAULT_ANNOTATION_ELEVATION,
+    source: 'measurement' as const,
+    value: 1000,
+    datum: 'MSL',
+    reference: {
+      source: 'terrain' as const,
+      value: 100,
+      unit: 'm' as const,
+      datum: 'MSL',
+      displayZ: 300,
+      coordinate: [1, 2] as [number, number],
+      sourceId: 'dem'
+    }
+  };
+  const elevation = normalizeAnnotationElevation(saved, [2, 3, 9000]);
+  expect(elevation?.reference).toEqual({
+    source: 'terrain',
+    value: null,
+    unit: 'm',
+    datum: 'MSL',
+    sourceId: 'dem'
+  });
+  const point = {id: 'moved', kind: 'POINT', anchorPoint: [2, 3, 9000], elevation};
+  const update = jest.fn();
+  const props = {
+    visState: {annotations: [point]},
+    mapStyle: {mapStyles: {}, styleType: 'maplibre'},
+    visStateActions: {updateAnnotation: update}
+  };
+  const container = new MapContainer(props);
+  const map = terrainMapFixture(90);
+  map.getTerrain.mockReturnValue({source: 'new-dem', exaggeration: 3});
+  container._map = map;
+  container._resolveAnnotationTerrain();
+  expect(update).not.toHaveBeenCalled();
+  expect(map.terrain.getDEMElevation).not.toHaveBeenCalled();
+
+  // Returning to the confirmed DEM allows the moved sample to resolve normally.
+  map.getTerrain.mockReturnValue({source: 'dem', exaggeration: 3});
+  container._resolveAnnotationTerrain();
+  expect(update).toHaveBeenLastCalledWith('moved', {
+    elevation: {
+      ...elevation,
+      reference: {
+        source: 'terrain',
+        value: 90,
+        unit: 'm',
+        datum: 'MSL',
+        displayZ: 270,
+        coordinate: [2, 3],
+        sourceId: 'dem'
+      }
+    }
+  });
+
+  // MCP refresh replaces the reference, including its old source binding.
+  update.mockClear();
+  map.getTerrain.mockReturnValue({source: 'new-dem', exaggeration: 3});
+  const refreshed = {
+    ...elevation,
+    reference: {source: 'terrain', value: null, unit: 'm', datum: 'NAVD88'}
+  };
+  container.props = {...props, visState: {annotations: [{...point, elevation: refreshed}]}};
+  container._resolveAnnotationTerrain();
+  expect(update).toHaveBeenCalledWith('moved', {
+    elevation: {
+      ...refreshed,
+      reference: {
+        source: 'terrain',
+        value: 90,
+        unit: 'm',
+        datum: 'NAVD88',
+        displayZ: 270,
+        coordinate: [2, 3],
+        sourceId: 'new-dem'
+      }
+    }
+  });
 });
 
 test('unavailable terrain retries are bounded during render frames and resume when tiles load', () => {

@@ -172,7 +172,12 @@ test('terrain references keep unavailable ground explicit and preserve signed me
     '6.46 km above reference'
   ]);
   expect(normalizeAnnotationElevation(sampled, [1, 2, 9000])).toEqual(sampled);
-  expect(normalizeAnnotationElevation(sampled, [2, 3, 9000])?.reference).toEqual(reference);
+  const moved = normalizeAnnotationElevation(sampled, [2, 3, 9000]);
+  expect(moved?.reference).toEqual({...reference, sourceId: 'dem'});
+  expect(normalizeAnnotationElevation(moved, [3, 4, 9000])?.reference).toEqual({
+    ...reference,
+    sourceId: 'dem'
+  });
   expect(
     getAnnotationElevationLabels({
       ...sampled,

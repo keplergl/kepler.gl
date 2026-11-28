@@ -32,13 +32,19 @@ type TerrainMap = {
 export function sampleAnnotationTerrain(
   map: unknown,
   coordinate: [number, number],
-  library: 'maplibre' | 'mapbox'
+  library: 'maplibre' | 'mapbox',
+  expectedSourceId?: string
 ): {value: number; displayZ: number; sourceId: string} | null {
   const terrainMap = map as TerrainMap | null;
   if (!coordinate.every(Number.isFinite) || Math.abs(coordinate[1]) > 85.051129) return null;
   try {
     const options = terrainMap?.getTerrain?.();
-    if (!options?.source || !terrainMap?.isSourceLoaded?.(options.source)) return null;
+    if (
+      !options?.source ||
+      (expectedSourceId !== undefined && options.source !== expectedSourceId) ||
+      !terrainMap?.isSourceLoaded?.(options.source)
+    )
+      return null;
     let value: number | null | undefined;
     let exaggeration = options.exaggeration ?? 1;
     if (library === 'maplibre') {

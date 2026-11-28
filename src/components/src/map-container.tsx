@@ -434,7 +434,9 @@ export default function MapContainerFactory(
           reference.coordinate?.[1] === coordinate[1]
         )
           continue;
-        const sample = sampleAnnotationTerrain(this._map, coordinate, library);
+        // A moved sample may reuse its datum only with the previously confirmed
+        // DEM. An explicit MCP refresh clears this binding and supplies a datum.
+        const sample = sampleAnnotationTerrain(this._map, coordinate, library, reference.sourceId);
         // Keep unavailable terrain explicit and retry as DEM tiles load. Once
         // resolved, the saved sample remains stable until a move or explicit refresh.
         if (!sample) continue;

@@ -113,9 +113,8 @@ export function normalizeAnnotationElevation(
           ...(terrain && !staleTerrain && reference.coordinate
             ? {coordinate: [...reference.coordinate] as [number, number]}
             : {}),
-          ...(terrain && !staleTerrain && reference.sourceId !== undefined
-            ? {sourceId: reference.sourceId}
-            : {})
+          // Movement invalidates the value, not the DEM associated with its datum.
+          ...(terrain && reference.sourceId !== undefined ? {sourceId: reference.sourceId} : {})
         }
       : null,
     display: input.display,

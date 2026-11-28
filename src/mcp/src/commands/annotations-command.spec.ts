@@ -1023,7 +1023,20 @@ test('MCP requests and refreshes terrain without inventing a height, and saved s
   ).toMatchObject({success: true, data: {elevation: {reference: pending}}});
   expect(
     await execute(getUpdateAnnotationCommand(context), {id, anchorPoint: [2, 3, 9000]})
-  ).toMatchObject({success: true, data: {elevation: {reference: pending}}});
+  ).toMatchObject({success: true, data: {elevation: {reference: {...pending, sourceId: 'dem'}}}});
+  const movedContext = roundTrip(context).context;
+  expect(
+    (await execute(getListAnnotationsCommand(movedContext))).data.annotations[0].elevation.reference
+  ).toEqual({
+    ...pending,
+    sourceId: 'dem'
+  });
+  const refreshed = await execute(getUpdateAnnotationCommand(movedContext), {
+    id,
+    elevation: {reference: {source: 'terrain', datum: 'NAVD88'}}
+  });
+  expect(refreshed.success).toBe(true);
+  expect(refreshed.data.elevation.reference).toEqual({...pending, datum: 'NAVD88'});
 });
 
 test('a terrain request converts map-height mode and rejects an explicit conflicting map mode', async () => {
