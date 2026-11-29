@@ -75,6 +75,51 @@ describe('ExportDataModal', () => {
     expect(screen.getByRole('radio', {name: 'Filtered data'})).not.toBeChecked();
   });
 
+  test.each(['available', 'blocked'])(
+    'uses the same picker for Enter and click when the native picker is %s',
+    async availability => {
+      const user = userEvent.setup();
+      renderWithTheme(
+        <IntlWrapper>
+          <ExportDataModal
+            datasets={datasets as unknown as Datasets}
+            dataType={EXPORT_DATA_TYPE.CSV}
+            filtered={false}
+            applyCPUFilter={jest.fn()}
+            onChangeExportSelectedDataset={jest.fn()}
+            onChangeExportDataType={jest.fn()}
+            onChangeExportFiltered={jest.fn()}
+          />
+        </IntlWrapper>
+      );
+
+      for (const name of ['Dataset', 'Data Type']) {
+        const select = screen.getByRole('combobox', {name}) as HTMLSelectElement;
+        const showPicker = jest.fn(() => {
+          if (availability === 'blocked')
+            throw new DOMException('Cross-origin frame', 'SecurityError');
+        });
+        select.showPicker = showPicker;
+        await user.tab();
+        expect(select).toHaveFocus();
+        expect(select).toHaveStyle({outline: `2px solid ${theme.textColorLT}`});
+        await user.keyboard('{Enter}');
+        expect(showPicker).toHaveBeenCalledTimes(1);
+        const role = availability === 'available' ? 'combobox' : 'listbox';
+        expect(screen.getByRole(role, {name})).toBe(select);
+        await user.keyboard('{Escape}');
+        await user.click(select);
+        expect(screen.getByRole(role, {name})).toBe(select);
+        if (availability === 'available') {
+          // A native menu can dispatch a final click to its select after a choice.
+          fireEvent.click(select);
+        }
+        expect(showPicker).toHaveBeenCalledTimes(2);
+        await user.keyboard('{Escape}');
+      }
+    }
+  );
+
   test('opens each dropdown with Enter and applies the highlighted option on confirmation', async () => {
     const user = userEvent.setup();
     const applyCPUFilter = jest.fn();
@@ -131,7 +176,7 @@ describe('ExportDataModal', () => {
     await user.keyboard('{Escape}');
     expect(screen.getByRole('combobox', {name: 'Data Type'})).toHaveValue(EXPORT_DATA_TYPE.CSV);
     expect(onDataType).not.toHaveBeenCalled();
-    await user.keyboard('{Enter}');
+    await user.click(screen.getByRole('combobox', {name: 'Data Type'}));
     fireEvent.change(screen.getByRole('listbox', {name: 'Data Type'}), {
       target: {value: EXPORT_DATA_TYPE.GEOJSON}
     });

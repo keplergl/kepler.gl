@@ -25,6 +25,12 @@ const CompactExportSection = styled(StyledExportSection)`
     min-height: 36px;
   }
 
+  /* Keep the same focus ring on the selects and cards over the shared resets. */
+  && .selection :focus {
+    outline: 2px solid ${props => props.theme.textColorLT};
+    outline-offset: 1px;
+  }
+
   .selection select[size] {
     position: absolute;
     z-index: 1;
@@ -37,12 +43,6 @@ const CompactExportSection = styled(StyledExportSection)`
 const FilterOptionCard = styled(StyledFilteredOption)`
   font-family: inherit;
   line-height: inherit;
-
-  /* Override the app-wide focus reset on either card. */
-  &&:focus {
-    outline: 2px solid ${props => props.theme.textColorLT};
-    outline-offset: 1px;
-  }
 `;
 
 function ExportDropdown({
@@ -55,6 +55,21 @@ function ExportDropdown({
   onValueChange: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<{initial: string; value: string} | null>(null);
+  const openOnClick = useRef(false);
+
+  const openPicker = (select: HTMLSelectElement) => {
+    if (!select.options.length) return;
+    if (typeof select.showPicker === 'function') {
+      try {
+        select.showPicker();
+        return;
+      } catch (error) {
+        // Embedded maps can be denied permission to open the native picker.
+        if (!(error instanceof DOMException)) throw error;
+      }
+    }
+    setDraft({initial: select.value, value: select.value});
+  };
 
   const confirm = (select: HTMLSelectElement) => {
     const option = select.selectedOptions[0];
@@ -71,13 +86,14 @@ function ExportDropdown({
       size={draft ? Math.max(2, Math.min(8, React.Children.count(children))) : undefined}
       onKeyDown={event => {
         if (event.key === 'Enter') {
+          const select = event.currentTarget;
+          if (globalThis.CSS?.supports?.('selector(:open)') && select.matches(':open')) return;
           event.preventDefault();
           if (event.repeat) return;
-          const select = event.currentTarget;
           if (draft) {
             confirm(select);
-          } else if (select.options.length) {
-            setDraft({initial: select.value, value: select.value});
+          } else {
+            openPicker(select);
           }
         } else if (draft && event.key === 'Escape') {
           event.preventDefault();
@@ -99,12 +115,27 @@ function ExportDropdown({
           onValueChange(nextValue);
         }
       }}
+      onMouseDown={event => {
+        if (!draft && event.button === 0) {
+          // Defer the browser's mousedown activation to the shared click/Enter path.
+          event.preventDefault();
+          event.currentTarget.focus();
+          openOnClick.current = true;
+        }
+      }}
       onClick={event => {
-        if (draft && !(event.target instanceof HTMLOptionElement && event.target.disabled)) {
+        if (openOnClick.current) {
+          openOnClick.current = false;
+          event.preventDefault();
+          openPicker(event.currentTarget);
+        } else if (draft && !(event.target instanceof HTMLOptionElement && event.target.disabled)) {
           confirm(event.currentTarget);
         }
       }}
-      onBlur={() => setDraft(null)}
+      onBlur={() => {
+        openOnClick.current = false;
+        setDraft(null);
+      }}
     >
       {children}
     </select>
