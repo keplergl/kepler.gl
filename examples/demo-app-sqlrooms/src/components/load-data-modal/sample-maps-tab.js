@@ -34,6 +34,11 @@ const StyledTrySampleData = styled.div`
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
+
+    ${media.portable`
+      justify-content: flex-start;
+      padding-top: 16px;
+    `};
   }
 
   .demo-map-label {
