@@ -702,6 +702,10 @@ function KeplerGlFactory(
       const plotContainerFields = plotContainerSelector(this.props);
       const bottomWidgetFields = bottomWidgetSelector(this.props, theme);
       const modalContainerFields = modalContainerSelector(this.props, this.root.current);
+      const pasteSidebarWidth =
+        !readOnly && !uiState.readOnly && uiState.activeSidePanel
+          ? sideFields.width + theme.sidePanel.margin.left
+          : 0;
       const geoCoderPanelFields = geoCoderPanelSelector(this.props, dimensions);
       const notificationPanelFields = notificationPanelSelector(this.props);
 
@@ -816,6 +820,7 @@ function KeplerGlFactory(
                       </BottomWidgetOuter>
                       <ModalContainer
                         {...modalContainerFields}
+                        pasteSidebarWidth={pasteSidebarWidth}
                         containerW={dimensions.width}
                         containerH={dimensions.height}
                       />

@@ -51,7 +51,8 @@ import {
   ADD_MAP_STYLE_ID,
   SAVE_MAP_ID,
   SHARE_MAP_ID,
-  OVERWRITE_MAP_ID
+  OVERWRITE_MAP_ID,
+  MapViewMode
 } from '@kepler.gl/constants';
 
 import {
@@ -117,6 +118,7 @@ export type ModalContainerProps = {
   rootNode: React.ReactInstance | null | undefined;
   containerW: number;
   containerH: number;
+  pasteSidebarWidth?: number;
   mapboxApiAccessToken: string;
   mapboxApiUrl?: string;
   mapState: MapState;
@@ -311,9 +313,33 @@ export default function ModalContainerFactory(
           label = `${baseLabel} ${suffix}`;
         }
       }
+      const {mapState, pasteSidebarWidth = 0} = this.props;
+      const inset = 24;
+      // Only use screen-space padding with the north-up, flat, single map fit.
+      // Do not squeeze the fit into a tiny sliver on narrow embedded maps.
+      const canPad =
+        mapState.mapViewMode === MapViewMode.MODE_2D &&
+        !mapState.globe?.enabled &&
+        !mapState.isSplit &&
+        mapState.minZoom === undefined &&
+        mapState.maxZoom === undefined &&
+        !mapState.maxBounds &&
+        !mapState.pitch &&
+        !mapState.bearing &&
+        mapState.width >= (pasteSidebarWidth + inset) * 2 &&
+        mapState.width >= inset * 4 &&
+        mapState.height >= inset * 4;
+      const padding = {
+        top: inset,
+        right: inset,
+        bottom: inset,
+        left: pasteSidebarWidth + inset,
+        // Preserve the legacy unpadded fit's ceiling for single/nearby points.
+        autoFitMaxZoom: 20
+      };
       this.props.visStateActions.updateVisData(
         label === baseLabel ? dataset : {...dataset, info: {...dataset.info, label}},
-        {autoCreateLayers: true, centerMap: true}
+        {autoCreateLayers: true, centerMap: true, ...(canPad && {padding})}
       );
       this._closeModal();
     };

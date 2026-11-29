@@ -3,6 +3,7 @@
 
 import React from 'react';
 import {fireEvent, waitFor} from '@testing-library/react';
+import {WebMercatorViewport} from '@math.gl/web-mercator';
 import {applyMiddleware, createStore} from 'redux';
 import {IntlProvider} from 'react-intl';
 import {Provider} from 'react-redux';
@@ -15,6 +16,7 @@ import {
   clearStagedLoadedFiles,
   renameDataset,
   toggleModal,
+  updateMap,
   updateVisData
 } from '@kepler.gl/actions';
 import {ADD_DATA_ID} from '@kepler.gl/constants';
@@ -76,7 +78,8 @@ function renderAddDataDialog(
   LoadData: typeof LoadDataModal,
   withH3 = true,
   locale = 'en',
-  store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware))
+  store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware)),
+  pasteSidebarWidth?: number
 ) {
   store.dispatch(toggleModal(ADD_DATA_ID));
   const addData = jest.fn((...args: Parameters<typeof updateVisData>) =>
@@ -96,6 +99,7 @@ function renderAddDataDialog(
       <Provider store={demoStore}>
         {React.createElement(ModalContainer, {
           ...state,
+          pasteSidebarWidth,
           visState: withH3
             ? state.visState
             : {
@@ -139,6 +143,77 @@ test('the translated tab row allows wrapping and keeps Samples selectable', () =
   expect(samples.closest('.load-data-modal__tab__inner')).toHaveStyle({flexWrap: 'wrap'});
   fireEvent.click(samples);
   expect(getByText('Example map')).toBeInTheDocument();
+});
+
+test.each([0, 309])(
+  'pasting points frames them away from the edges with sidebar width %s',
+  async sidebarWidth => {
+    const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
+    const width = 1280;
+    const height = 720;
+    const points: [number, number][] = [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1]
+    ];
+    store.dispatch(updateMap({width, height, pitch: 0, bearing: 0}));
+    const modal = renderAddDataDialog(LoadDataModal, true, 'en', store, sidebarWidth);
+    fireEvent.click(modal.getByText('Paste'));
+    fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
+      target: {
+        value: `name,lat,lng,value\n${points
+          .map(([lng, lat], index) => `P${index},${lat},${lng},${index + 1}`)
+          .join('\n')}`
+      }
+    });
+    fireEvent.click(modal.getByRole('button', {name: 'Add Data'}));
+
+    await waitFor(() => {
+      const {mapState, visState} = store.getState();
+      expect(visState.layers).toHaveLength(1);
+      expect(mapState.longitude).not.toBe(0);
+      const viewport = new WebMercatorViewport(mapState);
+      for (const point of points) {
+        const [x, y] = viewport.project(point);
+        expect(x).toBeGreaterThan(sidebarWidth + 16);
+        expect(x).toBeLessThan(width - 16);
+        expect(y).toBeGreaterThan(16);
+        expect(y).toBeLessThan(height - 16);
+      }
+    });
+  }
+);
+
+test('fitting tightly clustered pasted points preserves the zoom ceiling', async () => {
+  const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
+  store.dispatch(updateMap({width: 1280, height: 720, pitch: 0, bearing: 0}));
+  const modal = renderAddDataDialog(LoadDataModal, true, 'en', store, 309);
+  fireEvent.click(modal.getByText('Paste'));
+  fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
+    target: {value: 'name,lat,lng,value\nA,0,0,1\nB,0.000001,0.000001,2'}
+  });
+  fireEvent.click(modal.getByRole('button', {name: 'Add Data'}));
+
+  await waitFor(() => expect(store.getState().mapState.zoom).toBe(20));
+  expect(store.getState().visState.layers).toHaveLength(1);
+});
+
+test.each([
+  ['narrow viewport', {width: 410, height: 720}, 309],
+  ['short viewport', {width: 1280, height: 60}, 0],
+  ['pitched camera', {width: 1280, height: 720, pitch: 40}, 309],
+  ['custom zoom limit', {width: 1280, height: 720, maxZoom: 15}, 309]
+] as const)('does not override the existing fit for a %s', (_, viewport, sidebarWidth) => {
+  const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
+  store.dispatch(updateMap(viewport));
+  const modal = renderAddDataDialog(LoadDataModal, true, 'en', store, sidebarWidth);
+  fireEvent.click(modal.getByText('Paste'));
+  fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
+    target: {value: 'name,lat,lng,value\nA,0,0,1\nB,1,1,2'}
+  });
+  fireEvent.click(modal.getByRole('button', {name: 'Add Data'}));
+  expect(modal.addData.mock.calls[0][1]).toEqual({autoCreateLayers: true, centerMap: true});
 });
 
 test('reopening Add Data assigns distinct default names to equally sized pastes', async () => {

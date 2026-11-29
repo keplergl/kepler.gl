@@ -84,7 +84,13 @@ export function getCenterAndZoomFromBounds(
           [validBounds[0], validBounds[1]],
           [validBounds[2], validBounds[3]]
         ],
-        {padding: normalizedPadding}
+        {
+          padding: normalizedPadding,
+          // The internal auto-fit producer can preserve its legacy zoom ceiling.
+          ...(typeof padding === 'object' &&
+            'autoFitMaxZoom' in padding &&
+            typeof padding.autoFitMaxZoom === 'number' && {maxZoom: padding.autoFitMaxZoom})
+        }
       );
       let zoom = viewport.zoom;
       const center = [viewport.longitude, viewport.latitude];
