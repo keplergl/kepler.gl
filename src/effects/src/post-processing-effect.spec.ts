@@ -6,6 +6,7 @@ import {getAnimatableEffectParameters, validateEffectAnimation} from './animatio
 import {LIGHT_AND_SHADOW_EFFECT, POSTPROCESSING_EFFECTS} from '@kepler.gl/constants';
 import {DeckRenderer, WebMercatorViewport} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
+import {Texture} from '@luma.gl/core';
 
 function getUniforms(effect: PostProcessingEffect) {
   return Object.assign({}, ...Object.values(effect.deckEffect.props.uniforms));
@@ -16,6 +17,26 @@ describe('post-processing effect parameters', () => {
     'renders both %s effects when a second instance is added',
     type => {
       const effects = [new PostProcessingEffect({type}), new PostProcessingEffect({type})];
+      const createFramebuffer = device.createFramebuffer.bind(device);
+      // NullDevice does not populate attachment views used by the fullscreen executor.
+      const framebuffers = jest.spyOn(device, 'createFramebuffer').mockImplementation(props => {
+        const framebuffer = createFramebuffer(props);
+        if (!framebuffer.colorAttachments.length && props?.colorAttachments) {
+          framebuffer.colorAttachments = props.colorAttachments.map(attachment => {
+            if (typeof attachment === 'string') {
+              const texture = device.createTexture({
+                format: attachment,
+                width: framebuffer.width,
+                height: framebuffer.height
+              });
+              framebuffer.attachResource(texture);
+              return texture.view;
+            }
+            return attachment instanceof Texture ? attachment.view : attachment;
+          });
+        }
+        return framebuffer;
+      });
       const renderer = new DeckRenderer(device);
       const drawLayers = jest.spyOn(renderer.drawLayersPass, 'render').mockReturnValue([]);
       const render = (activeEffects: PostProcessingEffect[]) =>
@@ -38,6 +59,7 @@ describe('post-processing effect parameters', () => {
         effects.forEach(effect => effect.deckEffect.cleanup());
         renderer.finalize();
         drawLayers.mockRestore();
+        framebuffers.mockRestore();
       }
     }
   );
