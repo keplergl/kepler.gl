@@ -59,6 +59,32 @@ const noop = () => {
   return;
 };
 
+const FullLabel = styled.span`
+  ${media.portable`display: none;`};
+`;
+
+const ShortLabel = styled.span`
+  display: none;
+  ${media.portable`display: inline;`};
+`;
+
+// Tabs can supply a compact translation by appending "Short" to their message ID.
+export function ModalTabLabel({id, defaultMessage}: {id: string; defaultMessage?: string}) {
+  const {messages} = useIntl();
+  const fullLabel = <FormattedMessage id={id} defaultMessage={defaultMessage} />;
+  const shortId = `${id}Short`;
+  return messages[shortId] ? (
+    <>
+      <FullLabel>{fullLabel}</FullLabel>
+      <ShortLabel>
+        <FormattedMessage id={shortId} />
+      </ShortLabel>
+    </>
+  ) : (
+    fullLabel
+  );
+}
+
 interface ModalTabItemProps {
   currentMethod?: string;
   method: LoadingMethod;
@@ -87,7 +113,7 @@ export const ModalTabItem: React.FC<ModalTabItemProps> = ({
       })}
       onClick={onClick}
     >
-      <div>{method.label ? <FormattedMessage id={method.label} /> : method.id}</div>
+      <div>{method.label ? <ModalTabLabel id={method.label} /> : method.id}</div>
     </StyledLoadDataModalTabItem>
   );
 };

@@ -1073,6 +1073,7 @@ export default {
       h3Invalid:
         '{count, plural, one {# invalid H3 cell ID} other {# invalid H3 cell IDs}}: {examples}',
       pasteTooLong: 'Paste at most {limit, number} characters at a time.',
+      storageShort: 'From Storage',
       storage: 'Load from Storage',
       autoCreateLayers: 'Auto create layers',
       autoCreateLayersInfo:

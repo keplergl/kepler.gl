@@ -221,7 +221,7 @@ export {default as LoadDataModalFactory} from './modals/load-data-modal';
 export {default as LoadTileSetFactory} from './modals/tilesets-modals/load-tileset';
 export {default as LoadStorageMapFactory} from './modals/load-storage-map';
 export {default as ModalDialogFactory} from './modals/modal-dialog';
-export {ModalTabItem, default as ModalTabsFactory} from './modals/modal-tabs';
+export {ModalTabItem, ModalTabLabel, default as ModalTabsFactory} from './modals/modal-tabs';
 export {default as SaveMapModalFactory} from './modals/save-map-modal';
 export {default as StatusPanel} from './modals/status-panel';
 

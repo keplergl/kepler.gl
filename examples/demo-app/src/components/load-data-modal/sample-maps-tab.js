@@ -3,7 +3,7 @@
 
 import React from 'react';
 import styled from 'styled-components';
-import {Icons} from '@kepler.gl/components';
+import {Icons, ModalTabLabel} from '@kepler.gl/components';
 import {media} from '@kepler.gl/styles';
 import {FormattedMessage} from 'react-intl';
 
@@ -40,7 +40,7 @@ const StyledTrySampleData = styled.div`
     font-size: 11px;
 
     ${media.portable`
-      font-size: 10px;
+      display: none;
     `};
   }
 
@@ -59,10 +59,6 @@ const StyledTrySampleData = styled.div`
       color: ${props => props.theme.textColorLT};
     }
 
-    span {
-      white-space: nowrap;
-    }
-
     svg {
       margin-left: 10px;
     }
@@ -78,7 +74,7 @@ const SampleMapsTab = ({onClick}) => {
           <FormattedMessage id={'sampleMapsTab.noData'} defaultMessage="No Data" />
         </div>
         <div className="demo-map-action" onClick={onClick}>
-          <FormattedMessage id={'sampleMapsTab.trySampleData'} defaultMessage="Sample Maps" />
+          <ModalTabLabel id="sampleMapsTab.trySampleData" defaultMessage="Sample Maps" />
           <Icons.ArrowRight height="16px" />
         </div>
       </div>
