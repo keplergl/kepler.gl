@@ -800,6 +800,14 @@ export function buildGroupedBins({
   return truncateBins(bins, numGroups, groupOthers);
 }
 
+function averageIndexes(
+  indexes: number[],
+  dataset: ChartableDataset,
+  valueField: string
+): number | undefined {
+  return mean(indexes, idx => toNumber(dataset.getValue(valueField, idx)) ?? undefined);
+}
+
 /** Numeric callers keep `value`; use `formattedValue` for non-numeric display results. */
 export function buildBigNumber({
   dataset,
@@ -821,7 +829,7 @@ export function buildBigNumber({
     return {value: count, count};
   }
   if (aggregation === 'average') {
-    const value = mean(indexes, idx => toNumber(dataset.getValue(field.name, idx)) ?? undefined);
+    const value = averageIndexes(indexes, dataset, field.name);
     return value === undefined ? {value: 0, count, formattedValue: '—'} : {value, count};
   }
   if (aggregation === 'mode' && field.type === 'string') {
@@ -874,6 +882,17 @@ function pickAxisEntries(
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
 }
 
+function aggregateMatrixCell(
+  indexes: number[],
+  dataset: ChartableDataset,
+  field: string | undefined,
+  aggregation: ChartAggregation
+): number | undefined {
+  return aggregation === 'average' && field
+    ? averageIndexes(indexes, dataset, field)
+    : aggregateIndexes(indexes, dataset, field, aggregation);
+}
+
 export function buildHeatmapCells({
   dataset,
   applyFilters,
@@ -916,17 +935,17 @@ export function buildHeatmapCells({
   const aggregation = (valueAxis?.aggregation as ChartAggregation) || 'count';
   const cells: HeatmapCell[] = [];
 
-  // Full cartesian grid so the view always shows a table (zeros for empty cells).
+  // Keep every combination in the grid, even when an average is undefined.
   xEntries.forEach(([x, xIdxs]) => {
     yKeys.forEach(y => {
       const ySet = ySets.get(y);
       const intersected = ySet ? xIdxs.filter(idx => ySet.has(idx)) : [];
+      const value = aggregateMatrixCell(intersected, dataset, valueField, aggregation);
       cells.push({
         x,
         y,
-        value: intersected.length
-          ? aggregateIndexes(intersected, dataset, valueField, aggregation)
-          : 0,
+        value: value ?? 0,
+        ...(value === undefined ? {isMissing: true} : {}),
         filterValueX: xResult.filterValues.get(x) || [x],
         filterValueY: yResult.filterValues.get(y) || [y]
       });
@@ -990,20 +1009,25 @@ export function buildPivotTable({
 
   const valueField = presentFieldName(dataset, valueAxis?.field?.name);
   const aggregation = (valueAxis?.aggregation as ChartAggregation) || 'count';
-  const values: Record<string, Record<string, number>> = {};
+  const values: PivotTableResult['values'] = {};
+  let missingValues: PivotTableResult['missingValues'];
 
   rowKeys.forEach(row => {
     values[row] = {};
     const rowSet = rowSets.get(row);
     columnEntries.forEach(([col, colIdxs]) => {
       const intersected = rowSet ? colIdxs.filter(idx => rowSet.has(idx)) : [];
-      values[row][col] = intersected.length
-        ? aggregateIndexes(intersected, dataset, valueField, aggregation)
-        : 0;
+      const value = aggregateMatrixCell(intersected, dataset, valueField, aggregation);
+      values[row][col] = value ?? 0;
+      if (value === undefined) {
+        missingValues ??= Object.create(null) as NonNullable<PivotTableResult['missingValues']>;
+        missingValues[row] ??= Object.create(null);
+        missingValues[row][col] = true;
+      }
     });
   });
 
-  return {rowKeys, columnKeys, values};
+  return {rowKeys, columnKeys, values, ...(missingValues ? {missingValues} : {})};
 }
 
 export function buildTimeSeries({

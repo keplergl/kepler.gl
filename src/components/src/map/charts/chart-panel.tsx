@@ -12,6 +12,7 @@ import {
   LayerChartType,
   computeChart,
   getCrossFilterFields,
+  heatmapCellKey,
   isLayerChartConfig,
   toChartableDataset,
   propsForChartDatasetChange,
@@ -202,6 +203,17 @@ function toCrossFilterValue(
     return raw;
   }
   return [fallback];
+}
+
+function selectedChartKey(chart: ChartConfig): string | undefined {
+  const value = chart.crossFilter?.enabled ? chart.crossFilter.value : undefined;
+  if (value?.x == null) {
+    return undefined;
+  }
+  const key = String(value.x);
+  return chart.type === ChartType.heatmapChart && value.y != null
+    ? heatmapCellKey(key, String(value.y))
+    : key;
 }
 
 function chartOwnedFilterIds(chart: ChartConfig): string[] {
@@ -572,9 +584,7 @@ export function ChartPanelContentFactory(
           return;
         }
         const filterId = chart.crossFilter?.filterId || `chart-${chart.id}-${generateHashId(4)}`;
-        const alreadySelected =
-          chart.crossFilter?.enabled && String(chart.crossFilter.value?.x) === key;
-        if (alreadySelected) {
+        if (selectedChartKey(chart) === key) {
           // Disable and drop owned filters (heatmap uses filterId-x / filterId-y).
           visStateActions?.updateChart(chart.id, {
             crossFilter: {
@@ -610,7 +620,7 @@ export function ChartPanelContentFactory(
               enabled: true,
               filterId,
               fieldNames: {x: xField, y: yField},
-              value: {x: key, y: extra.y}
+              value: {x: `${extra.x}|${extra.y}`, y: extra.y}
             }
           });
           return;
@@ -654,10 +664,6 @@ export function ChartPanelContentFactory(
                   formattedValue: formatBigNumberTick(rawView.value, rawView.format)
                 }
               : rawView;
-          const selectedKey =
-            chart.crossFilter?.enabled && chart.crossFilter.value?.x != null
-              ? String(chart.crossFilter.value.x)
-              : undefined;
           return (
             <ChartCard
               key={chart.id}
@@ -786,7 +792,7 @@ export function ChartPanelContentFactory(
               </ChartCardHeader>
               <ChartRenderer
                 data={view}
-                selectedKey={selectedKey}
+                selectedKey={selectedChartKey(chart)}
                 onSelect={(key, extra) => onSelectBin(chart, key, extra)}
                 showCaption={
                   chart.type === ChartType.bigNumber
