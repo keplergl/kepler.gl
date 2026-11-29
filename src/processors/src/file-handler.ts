@@ -8,6 +8,7 @@ import {
   BinaryDataFromGeoArrow
 } from '@loaders.gl/core/geoarrow';
 import * as arrow from 'apache-arrow';
+import {isArrowRecordBatch} from '@loaders.gl/core/schema-utils';
 import {ParseGeoArrowInput, ParseGeoArrowResult} from '@loaders.gl/tables/arrow';
 import {
   isPlainObject,
@@ -440,6 +441,8 @@ function getBatchRows(batch: {
   features?: unknown;
   data?: unknown;
 }): unknown[] | null {
+  if (isArrowRecordBatch(batch)) return [batch];
+  if (isArrowTable(batch)) return batch.batches;
   if (
     Array.isArray(batch?.features) &&
     (batch.shape === 'geojson-table' || batch.type === 'FeatureCollection')
@@ -519,8 +522,14 @@ export async function* makeProgressIterator(
   let rowCount = 0;
 
   for await (const batch of asyncIterator) {
-    // the length could be stored in `batch.length` for arrow batch
-    const rowCountInBatch = (batch.data && (batch.data.length || batch.length)) || 0;
+    const arrowData = isArrowRecordBatch(batch)
+      ? [batch]
+      : isArrowTable(batch)
+      ? batch.batches
+      : null;
+    const rowCountInBatch = arrowData
+      ? batch.numRows
+      : (batch.data && (batch.data.length || batch.length)) || 0;
     rowCount += rowCountInBatch;
     const percent = Number.isFinite(batch.bytesUsed) ? batch.bytesUsed / info.size : null;
 
@@ -531,7 +540,7 @@ export async function* makeProgressIterator(
       ...(Number.isFinite(percent) ? {percent} : {})
     };
 
-    yield {...batch, progress};
+    yield {...batch, ...(arrowData ? {data: arrowData} : {}), progress};
   }
 }
 

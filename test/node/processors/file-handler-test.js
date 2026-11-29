@@ -3,7 +3,6 @@
 
 import test from 'tape';
 import sinon from 'sinon';
-import {TaskRunner} from '@math.gl/tasks';
 import {convertGeoArrowToBinaryFeatureCollection} from '@loaders.gl/core/geoarrow';
 import {KeplerTable} from '@kepler.gl/table';
 import GeoJsonLayer from '../../../src/layers/src/geojson-layer/geojson-layer';
@@ -758,6 +757,8 @@ function geoArrowPointBatches(pointBatches = [[[-122.4, 37.8]], [[-122.5, 37.9]]
 // Replace only worker transport; successful jobs use the same converter as the
 // loaders.gl worker. File processing, table import and layer cache reads stay real.
 async function withGeoArrowWorker(parse, run) {
+  // Match the ESM task runner used by the worker entrypoint.
+  const {TaskRunner} = await import('@math.gl/tasks');
   const originalWorker = globalThis.Worker;
   globalThis.Worker = class {};
   const stub = sinon.stub(TaskRunner.prototype, 'initializeTask').callsFake(async () => ({

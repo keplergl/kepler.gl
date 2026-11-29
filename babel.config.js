@@ -78,6 +78,16 @@ module.exports = function babel(api) {
   return {
     presets: PRESETS,
     plugins: getPlugins(isTest),
+    overrides: [
+      {
+        test: [
+          resolve(srcDir, 'processors/src/file-handler.ts'),
+          resolve(__dirname, 'test/node/processors/file-handler-test.js')
+        ],
+        // The loaders.gl GeoArrow worker is an import-only entry point.
+        presets: [['@babel/preset-env', {exclude: ['@babel/plugin-transform-dynamic-import']}]]
+      }
+    ],
     env: {
       ...ENV,
       test: {
