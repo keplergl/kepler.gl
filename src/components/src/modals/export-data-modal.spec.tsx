@@ -75,6 +75,71 @@ describe('ExportDataModal', () => {
     expect(screen.getByRole('radio', {name: 'Filtered data'})).not.toBeChecked();
   });
 
+  test('opens each dropdown with Enter and applies the highlighted option on confirmation', async () => {
+    const user = userEvent.setup();
+    const applyCPUFilter = jest.fn();
+    const onDataset = jest.fn();
+    const onDataType = jest.fn();
+    renderWithTheme(
+      <IntlWrapper>
+        <ExportDataModal
+          datasets={datasets as unknown as Datasets}
+          dataType={EXPORT_DATA_TYPE.CSV}
+          filtered={false}
+          supportedDataTypes={[
+            {id: EXPORT_DATA_TYPE.CSV, label: 'csv', available: true},
+            {id: EXPORT_DATA_TYPE.KML, label: 'kml', available: false},
+            {id: EXPORT_DATA_TYPE.GEOJSON, label: 'geojson', available: true}
+          ]}
+          applyCPUFilter={applyCPUFilter}
+          onChangeExportSelectedDataset={onDataset}
+          onChangeExportDataType={onDataType}
+          onChangeExportFiltered={jest.fn()}
+        />
+      </IntlWrapper>
+    );
+    applyCPUFilter.mockClear();
+
+    await user.tab();
+    await user.keyboard('{Enter}');
+    const dataset = screen.getByRole('listbox', {name: 'Dataset'});
+    expect(dataset).toHaveFocus();
+    // JSDOM does not implement native listbox arrow navigation. The browser emits
+    // this change when the user moves the highlight to Trips.
+    fireEvent.change(dataset, {target: {value: 'trips'}});
+    expect(onDataset).not.toHaveBeenCalled();
+    expect(applyCPUFilter).not.toHaveBeenCalled();
+    await user.tab();
+    const closedDataset = screen.getByRole('combobox', {name: 'Dataset'});
+    expect(closedDataset).toHaveValue('All');
+    expect(onDataset).not.toHaveBeenCalled();
+    await user.tab({shift: true});
+    await user.keyboard('{Enter}');
+    fireEvent.change(screen.getByRole('listbox', {name: 'Dataset'}), {target: {value: 'trips'}});
+    await user.keyboard('{Enter}');
+    expect(onDataset).toHaveBeenCalledWith('trips');
+    expect(applyCPUFilter).toHaveBeenCalledWith('trips');
+    expect(screen.getByRole('combobox', {name: 'Dataset'})).toHaveFocus();
+
+    await user.tab();
+    await user.keyboard('{Enter}');
+    const format = screen.getByRole('listbox', {name: 'Data Type'});
+    expect(format).toHaveFocus();
+    expect(within(format).getByRole('option', {name: 'kml'})).toBeDisabled();
+    fireEvent.change(format, {target: {value: EXPORT_DATA_TYPE.GEOJSON}});
+    expect(onDataType).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('combobox', {name: 'Data Type'})).toHaveValue(EXPORT_DATA_TYPE.CSV);
+    expect(onDataType).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    fireEvent.change(screen.getByRole('listbox', {name: 'Data Type'}), {
+      target: {value: EXPORT_DATA_TYPE.GEOJSON}
+    });
+    await user.keyboard('{Enter}');
+    expect(onDataType).toHaveBeenCalledWith(EXPORT_DATA_TYPE.GEOJSON);
+    expect(screen.getByRole('combobox', {name: 'Data Type'})).toHaveFocus();
+  });
+
   test('chooses filtered or unfiltered export with the keyboard', async () => {
     const user = userEvent.setup();
     const onChangeExportFiltered = jest.fn();

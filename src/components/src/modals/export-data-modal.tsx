@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useId, useRef} from 'react';
+import React, {useEffect, useId, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {injectIntl, IntlShape} from 'react-intl';
 
@@ -19,6 +19,19 @@ import {StyledWarning} from './export-map-modal/components';
 
 const CompactExportSection = styled(StyledExportSection)`
   margin: 12px 0;
+
+  .dropdown-selection {
+    position: relative;
+    min-height: 36px;
+  }
+
+  .selection select[size] {
+    position: absolute;
+    z-index: 1;
+    height: auto;
+    padding: 0;
+    background-image: none;
+  }
 `;
 
 const FilterOptionCard = styled(StyledFilteredOption)`
@@ -31,6 +44,72 @@ const FilterOptionCard = styled(StyledFilteredOption)`
     outline-offset: 1px;
   }
 `;
+
+function ExportDropdown({
+  value,
+  onValueChange,
+  children,
+  ...props
+}: Pick<React.ComponentProps<'select'>, 'id' | 'className' | 'children'> & {
+  value?: string;
+  onValueChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<{initial: string; value: string} | null>(null);
+
+  const confirm = (select: HTMLSelectElement) => {
+    const option = select.selectedOptions[0];
+    if (option && !option.disabled && option.value !== draft?.initial) {
+      onValueChange(option.value);
+    }
+    setDraft(null);
+  };
+
+  return (
+    <select
+      {...props}
+      value={draft?.value ?? value ?? ''}
+      size={draft ? Math.max(2, Math.min(8, React.Children.count(children))) : undefined}
+      onKeyDown={event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          if (event.repeat) return;
+          const select = event.currentTarget;
+          if (draft) {
+            confirm(select);
+          } else if (select.options.length) {
+            setDraft({initial: select.value, value: select.value});
+          }
+        } else if (draft && event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+      onKeyUp={event => {
+        if (draft && event.key === 'Escape') {
+          // The enclosing modal also listens for Escape on keyup.
+          event.stopPropagation();
+          setDraft(null);
+        }
+      }}
+      onChange={event => {
+        const nextValue = event.currentTarget.value;
+        if (draft) {
+          setDraft({...draft, value: nextValue});
+        } else {
+          onValueChange(nextValue);
+        }
+      }}
+      onClick={event => {
+        if (draft && !(event.target instanceof HTMLOptionElement && event.target.disabled)) {
+          confirm(event.currentTarget);
+        }
+      }}
+      onBlur={() => setDraft(null)}
+    >
+      {children}
+    </select>
+  );
+}
 
 const getDataRowCount = (
   datasets: Datasets,
@@ -93,6 +172,8 @@ const ExportDataModalFactory = () => {
     onChangeExportSelectedDataset,
     intl
   }: ExportDataModalProps) => {
+    const datasetId = useId();
+    const dataTypeId = useId();
     const filterOptionsId = useId();
     const unfilteredCard = useRef<HTMLButtonElement>(null);
     const filteredCard = useRef<HTMLButtonElement>(null);
@@ -102,13 +183,9 @@ const ExportDataModalFactory = () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const onSelectDataset: React.ChangeEventHandler<HTMLSelectElement> = ({target: {value}}) => {
+    const onSelectDataset = (value: string) => {
       applyCPUFilter(value);
       onChangeExportSelectedDataset(value);
-    };
-
-    const onSelectDataType: React.ChangeEventHandler<HTMLSelectElement> = ({target: {value}}) => {
-      onChangeExportDataType(value);
     };
 
     const onFilterKeyDown = (
@@ -141,15 +218,19 @@ const ExportDataModalFactory = () => {
         <div>
           <CompactExportSection>
             <div className="description">
-              <div className="title">
+              <label htmlFor={datasetId} className="title">
                 <FormattedMessage id={'modal.exportData.datasetTitle'} />
-              </div>
+              </label>
               <div className="subtitle">
                 <FormattedMessage id={'modal.exportData.datasetSubtitle'} />
               </div>
             </div>
-            <div className="selection">
-              <select value={selectedDataset} onChange={onSelectDataset}>
+            <div className="selection dropdown-selection">
+              <ExportDropdown
+                id={datasetId}
+                value={selectedDataset}
+                onValueChange={onSelectDataset}
+              >
                 {[intl.formatMessage({id: 'modal.exportData.allDatasets'})]
                   .concat(Object.keys(datasets))
                   .map(d => (
@@ -157,26 +238,31 @@ const ExportDataModalFactory = () => {
                       {(datasets[d] && datasets[d].label) || d}
                     </option>
                   ))}
-              </select>
+              </ExportDropdown>
             </div>
           </CompactExportSection>
           <CompactExportSection>
             <div className="description">
-              <div className="title">
+              <label htmlFor={dataTypeId} className="title">
                 <FormattedMessage id={'modal.exportData.dataTypeTitle'} />
-              </div>
+              </label>
               <div className="subtitle">
                 <FormattedMessage id={'modal.exportData.dataTypeSubtitle'} />
               </div>
             </div>
-            <div className="selection">
-              <select className="data-type-select" value={dataType} onChange={onSelectDataType}>
+            <div className="selection dropdown-selection">
+              <ExportDropdown
+                id={dataTypeId}
+                className="data-type-select"
+                value={dataType}
+                onValueChange={onChangeExportDataType}
+              >
                 {supportedDataTypes.map(op => (
                   <option key={op.id} value={op.id} disabled={!op.available}>
                     {op.label}
                   </option>
                 ))}
-              </select>
+              </ExportDropdown>
             </div>
           </CompactExportSection>
           <CompactExportSection>
