@@ -15,13 +15,18 @@ import {
   StyledModalContent,
   CheckMark
 } from '../common/styled-components';
-import ExportDropdown from './export-data-dropdown';
+import ItemSelector from '../common/item-selector/item-selector';
 import {StyledWarning} from './export-map-modal/components';
 
 const CompactExportSection = styled(StyledExportSection)`
   margin: 12px 0;
 
-  /* Keep the same focus ring on the selects and cards over the shared resets. */
+  .item-selector {
+    width: 250px;
+    max-width: 100%;
+    align-self: flex-start;
+  }
+
   && .selection :focus {
     outline: 2px solid ${props => props.theme.textColorLT};
     outline-offset: 1px;
@@ -32,6 +37,15 @@ const FilterOptionCard = styled(StyledFilteredOption)`
   font-family: inherit;
   line-height: inherit;
 `;
+
+const selectorProps = {
+  multiSelect: false,
+  searchable: false,
+  inputTheme: 'light',
+  showArrow: true,
+  displayOption: 'label',
+  getOptionValue: 'id'
+};
 
 const getDataRowCount = (
   datasets: Datasets,
@@ -97,6 +111,7 @@ const ExportDataModalFactory = () => {
     const datasetId = useId();
     const dataTypeId = useId();
     const filterOptionsId = useId();
+    const escapeFromDropdown = useRef(false);
     const unfilteredCard = useRef<HTMLButtonElement>(null);
     const filteredCard = useRef<HTMLButtonElement>(null);
     useEffect(() => {
@@ -104,11 +119,6 @@ const ExportDataModalFactory = () => {
       applyCPUFilter(toCPUFilter);
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-
-    const onSelectDataset = (value: string) => {
-      applyCPUFilter(value);
-      onChangeExportSelectedDataset(value);
-    };
 
     const onFilterKeyDown = (
       event: React.KeyboardEvent<HTMLButtonElement>,
@@ -124,13 +134,17 @@ const ExportDataModalFactory = () => {
 
     const allDatasets = intl.formatMessage({id: 'modal.exportData.allDatasets'});
     const datasetOptions = [
-      {id: allDatasets, label: allDatasets, available: true},
+      {id: allDatasets, label: allDatasets},
       ...Object.entries(datasets).map(([id, dataset]) => ({
         id,
-        label: dataset.label || id,
-        available: true
+        label: dataset.label || id
       }))
     ];
+    const datasetOption =
+      datasetOptions.find(option => option.id === selectedDataset) ?? datasetOptions[0];
+    const availableDataTypes = supportedDataTypes.filter(option => option.available);
+    const dataTypeOption =
+      supportedDataTypes.find(option => option.id === dataType) ?? availableDataTypes[0];
     const exportAllDatasets = selectedDataset ? !datasets[selectedDataset] : true;
     const showTiledDatasetWarning = Object.keys(datasets).some(datasetId => {
       return (
@@ -145,42 +159,61 @@ const ExportDataModalFactory = () => {
     });
 
     return (
-      <StyledModalContent className="export-data-modal">
+      <StyledModalContent
+        className="export-data-modal"
+        onKeyDownCapture={event => {
+          // The portaled menu handles Escape on keydown. The export dialog closes on keyup.
+          if (event.key === 'Escape') {
+            escapeFromDropdown.current = !event.currentTarget.contains(event.target as Node);
+          }
+        }}
+        onKeyUp={event => {
+          if (event.key === 'Escape' && escapeFromDropdown.current) event.stopPropagation();
+        }}
+      >
         <div>
           <CompactExportSection>
             <div className="description">
-              <label id={`${datasetId}-label`} htmlFor={datasetId} className="title">
+              <div id={datasetId} className="title">
                 <FormattedMessage id={'modal.exportData.datasetTitle'} />
-              </label>
+              </div>
               <div className="subtitle">
                 <FormattedMessage id={'modal.exportData.datasetSubtitle'} />
               </div>
             </div>
-            <div className="selection">
-              <ExportDropdown
-                id={datasetId}
-                value={selectedDataset}
+            <div className="selection" role="group" aria-labelledby={datasetId}>
+              <ItemSelector
+                {...selectorProps}
+                selectedItems={datasetOption}
                 options={datasetOptions}
-                onValueChange={onSelectDataset}
+                onChange={id => {
+                  if (typeof id === 'string' && id !== datasetOption.id) {
+                    applyCPUFilter(id);
+                    onChangeExportSelectedDataset(id);
+                  }
+                }}
               />
             </div>
           </CompactExportSection>
           <CompactExportSection>
             <div className="description">
-              <label id={`${dataTypeId}-label`} htmlFor={dataTypeId} className="title">
+              <div id={dataTypeId} className="title">
                 <FormattedMessage id={'modal.exportData.dataTypeTitle'} />
-              </label>
+              </div>
               <div className="subtitle">
                 <FormattedMessage id={'modal.exportData.dataTypeSubtitle'} />
               </div>
             </div>
-            <div className="selection">
-              <ExportDropdown
-                id={dataTypeId}
-                className="data-type-select"
-                value={dataType}
-                options={supportedDataTypes}
-                onValueChange={onChangeExportDataType}
+            <div className="selection" role="group" aria-labelledby={dataTypeId}>
+              <ItemSelector
+                {...selectorProps}
+                selectedItems={dataTypeOption}
+                options={availableDataTypes}
+                disabled={!availableDataTypes.length}
+                onChange={id => {
+                  if (typeof id === 'string' && id !== dataTypeOption?.id)
+                    onChangeExportDataType(id);
+                }}
               />
             </div>
           </CompactExportSection>
