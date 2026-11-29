@@ -11,7 +11,12 @@ import {messages as demoMessages} from '../../../../examples/demo-app/src/consta
 import {replaceLoadDataModal} from '../../../../examples/demo-app/src/factories/load-data-modal';
 
 import {appInjector, LoadDataModalFactory, ModalContainerFactory} from '..';
-import {clearStagedLoadedFiles, toggleModal, updateVisData} from '@kepler.gl/actions';
+import {
+  clearStagedLoadedFiles,
+  renameDataset,
+  toggleModal,
+  updateVisData
+} from '@kepler.gl/actions';
 import {ADD_DATA_ID} from '@kepler.gl/constants';
 import {keplerGlReducerCore} from '@kepler.gl/reducers';
 import {taskMiddleware} from '@kepler.gl/tasks';
@@ -67,8 +72,12 @@ const modalVariants = [
   ['demo', DemoLoadDataModal]
 ] as const;
 
-function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true, locale = 'en') {
-  const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
+function renderAddDataDialog(
+  LoadData: typeof LoadDataModal,
+  withH3 = true,
+  locale = 'en',
+  store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware))
+) {
   store.dispatch(toggleModal(ADD_DATA_ID));
   const addData = jest.fn((...args: Parameters<typeof updateVisData>) =>
     store.dispatch(updateVisData(...args))
@@ -130,6 +139,41 @@ test('the translated tab row allows wrapping and keeps Samples selectable', () =
   expect(samples.closest('.load-data-modal__tab__inner')).toHaveStyle({flexWrap: 'wrap'});
   fireEvent.click(samples);
   expect(getByText('Example map')).toBeInTheDocument();
+});
+
+test('reopening Add Data assigns distinct default names to equally sized pastes', async () => {
+  const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
+  const paste = async (csv: string, expectedDatasets: number) => {
+    const modal = renderAddDataDialog(LoadDataModal, true, 'en', store);
+    fireEvent.click(modal.getByText('Paste'));
+    fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {target: {value: csv}});
+    fireEvent.click(modal.getByRole('button', {name: 'Add Data'}));
+    await waitFor(() => {
+      expect(Object.keys(store.getState().visState.datasets)).toHaveLength(expectedDatasets);
+    });
+    modal.unmount();
+  };
+
+  await paste('category,count\na,1\nb,2\nc,3', 1);
+  await paste('group,total\nx,4\ny,5\nz,6', 2);
+  const [firstId, secondId] = Object.keys(store.getState().visState.datasets);
+  expect(store.getState().visState.datasets[firstId].label).toBe('Pasted CSV');
+  expect(store.getState().visState.datasets[secondId].label).toBe('Pasted CSV 2');
+
+  store.dispatch(renameDataset(secondId, 'Pasted CSV 3'));
+  await paste('day,value\nMonday,7\nTuesday,8\nFriday,9', 3);
+  await paste('name,age\nA,10\nB,11\nC,12', 4);
+  expect(
+    Object.values(store.getState().visState.datasets as Datasets).map(dataset => [
+      dataset.label,
+      dataset.dataContainer.numRows()
+    ])
+  ).toEqual([
+    ['Pasted CSV', 3],
+    ['Pasted CSV 3', 3],
+    ['Pasted CSV 2', 3],
+    ['Pasted CSV 4', 3]
+  ]);
 });
 
 test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_, LoadData) => {
