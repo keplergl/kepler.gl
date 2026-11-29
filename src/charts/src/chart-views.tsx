@@ -183,30 +183,40 @@ const VerticalBarValue = styled.div`
   text-align: center;
 `;
 
-const VerticalBarTrack = styled.div<{$selected?: boolean}>`
+const VerticalBarTrack = styled.div<{$selected?: boolean; $zero?: number}>`
   flex: 1 1 auto;
   width: 100%;
   max-width: 32px;
   min-height: 0;
-  display: flex;
-  align-items: flex-end;
+  position: relative;
   background: ${props => props.theme.sliderBarBgd};
   border-radius: 2px;
   overflow: ${props => (props.$selected ? 'visible' : 'hidden')};
+  ${props =>
+    props.$zero !== undefined
+      ? `&::before {
+          content: '';
+          position: absolute;
+          inset-inline: 0;
+          bottom: ${props.$zero}%;
+          border-bottom: 1px solid ${props.theme.subtextColor};
+          opacity: 0.5;
+          pointer-events: none;
+        }`
+      : ''}
 `;
 
 const VerticalBarFill = styled.div<{
   $color: string;
-  $height: number;
+  $negative?: boolean;
   $active?: boolean;
   $dimmed?: boolean;
 }>`
   width: 100%;
-  height: ${props => props.$height}%;
   background: ${props => props.$color};
-  border-radius: 2px 2px 0 0;
+  border-radius: ${props => (props.$negative ? '0 0 2px 2px' : '2px 2px 0 0')};
   box-sizing: border-box;
-  position: relative;
+  position: absolute;
   z-index: ${props => (props.$active ? 1 : 0)};
   opacity: ${props => (props.$active ? 1 : props.$dimmed ? 0.4 : 0.85)};
   ${props => (props.$active ? selectedBinRing(props.theme) : '')}
@@ -609,9 +619,20 @@ export function BarChartView({
       </ChartWrap>
     );
   }
-  const max = maxValue(bins);
-
   if (!horizontal) {
+    let min = 0;
+    let max = 0;
+    for (const {value} of bins) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    // Keep the existing scale for positive-only charts, including fractional aggregates.
+    const upperBound = min < 0 ? max : Math.max(1, max);
+    // Normalize before subtracting so even opposite finite extremes have a finite span.
+    const magnitude = Math.max(-min, upperBound);
+    const span = upperBound / magnitude - min / magnitude;
+    const percentOfSpan = (value: number) => (value / magnitude / span) * 100;
+    const zero = percentOfSpan(-min);
     const {rotated, labelBand, padRight, gap} = getVerticalBarLabelLayout(bins);
     return (
       <ChartWrap className="bar-chart">
@@ -622,6 +643,8 @@ export function BarChartView({
                 ? () => onSelect(String(bin.key), {filterValue: bin.filterValue})
                 : undefined;
               const selected = selectedKey === String(bin.key);
+              const negative = bin.value < 0;
+              const height = percentOfSpan(Math.abs(bin.value));
               return (
                 <VerticalBarCol
                   key={bin.key}
@@ -635,10 +658,14 @@ export function BarChartView({
                   onKeyDown={event => onActivateKey(event, activate)}
                 >
                   <VerticalBarValue>{formatNumber(bin.value)}</VerticalBarValue>
-                  <VerticalBarTrack $selected={selected}>
+                  <VerticalBarTrack
+                    $selected={selected}
+                    $zero={min < 0 && max > 0 ? zero : undefined}
+                  >
                     <VerticalBarFill
                       $color={bin.color}
-                      $height={(bin.value / max) * 100}
+                      $negative={negative}
+                      style={{height: `${height}%`, bottom: `${negative ? zero - height : zero}%`}}
                       $active={selected}
                       $dimmed={Boolean(selectedKey) && !selected}
                     />
@@ -661,6 +688,7 @@ export function BarChartView({
     );
   }
 
+  const max = maxValue(bins);
   return (
     <ChartWrap className="horizontal-bar-chart">
       {bins.map(bin => {
