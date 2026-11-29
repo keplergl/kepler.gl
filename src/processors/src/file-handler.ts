@@ -35,7 +35,7 @@ import {
   ProcessorResult
 } from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
-import type {Feature, FeatureCollection} from 'geojson';
+import type {Feature, FeatureCollection, Geometry} from 'geojson';
 
 import {
   processArrowBatches,
@@ -375,13 +375,16 @@ export function isArrowData(data: any): boolean {
   return Array.isArray(data) && Boolean(data.length && data[0].data && data[0].schema);
 }
 
-export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
+type GeoJsonFeature = Feature<Geometry | null>;
+type GeoJsonFeatureCollection = FeatureCollection<Geometry | null>;
+
+export function isGeoJson(json: unknown): json is GeoJsonFeature | GeoJsonFeatureCollection {
   // json can be feature collection
   // or single feature
   return isPlainObject(json) && (isFeature(json) || isFeatureCollection(json));
 }
 
-export function isFeature(json: unknown): json is Feature {
+export function isFeature(json: unknown): json is GeoJsonFeature {
   return (
     isPlainObject(json) &&
     json.type === 'Feature' &&
@@ -389,11 +392,11 @@ export function isFeature(json: unknown): json is Feature {
   );
 }
 
-export function isFeatureCollection(json: unknown): json is FeatureCollection {
+export function isFeatureCollection(json: unknown): json is GeoJsonFeatureCollection {
   return isPlainObject(json) && json.type === 'FeatureCollection' && Boolean(json.features);
 }
 
-export function isGeoJsonFeatureArray(json: unknown): json is Feature[] {
+export function isGeoJsonFeatureArray(json: unknown): json is GeoJsonFeature[] {
   return Array.isArray(json) && json.length > 0 && isFeature(json[0]);
 }
 
@@ -401,7 +404,9 @@ export function isGeoJsonFeatureArray(json: unknown): json is Feature[] {
  * Normalize loaders.gl GIS output (Feature arrays, geojson-table, object-row
  * tables of Features) into a GeoJSON Feature or FeatureCollection Kepler can process.
  */
-export function getGeoJsonFromLoaderResult(data: unknown): Feature | FeatureCollection | null {
+export function getGeoJsonFromLoaderResult(
+  data: unknown
+): GeoJsonFeature | GeoJsonFeatureCollection | null {
   if (isGeoJson(data)) {
     return data;
   }
@@ -412,7 +417,7 @@ export function getGeoJsonFromLoaderResult(data: unknown): Feature | FeatureColl
     return null;
   }
   if (data.shape === 'geojson-table' && Array.isArray(data.features)) {
-    return {type: 'FeatureCollection', features: data.features as Feature[]};
+    return {type: 'FeatureCollection', features: data.features as GeoJsonFeature[]};
   }
   if (data.shape === 'object-row-table' || data.shape === 'row-table') {
     if (isGeoJsonFeatureArray(data.data)) {

@@ -624,10 +624,8 @@ export function getGeojsonBounds(features: GeojsonDataMaps = []): BBox | null {
   const nonEmpty = samples.filter(d => d && d.geometry && validGeometry(d.geometry));
 
   try {
-    return bbox({
-      type: 'FeatureCollection',
-      features: nonEmpty
-    });
+    const bounds = bbox({type: 'FeatureCollection', features: nonEmpty});
+    return bounds.every(Number.isFinite) ? bounds : null;
   } catch (e) {
     return null;
   }
