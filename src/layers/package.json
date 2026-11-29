@@ -28,7 +28,7 @@
     "dist"
   ],
   "dependencies": {
-    "@deck.gl-community/editable-layers": "10.0.0-alpha.3",
+    "@deck.gl-community/editable-layers": "10.0.0-alpha.4",
     "@deck.gl/aggregation-layers": "10.0.0-alpha.3",
     "@deck.gl/core": "10.0.0-alpha.3",
     "@deck.gl/extensions": "10.0.0-alpha.3",

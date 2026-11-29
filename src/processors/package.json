@@ -28,7 +28,7 @@
     "dist"
   ],
   "dependencies": {
-    "@deck.gl-community/editable-layers": "10.0.0-alpha.3",
+    "@deck.gl-community/editable-layers": "10.0.0-alpha.4",
     "@kepler.gl/common-utils": "3.3.0-alpha.29",
     "@kepler.gl/constants": "3.3.0-alpha.29",
     "@kepler.gl/layers": "3.3.0-alpha.29",
