@@ -910,7 +910,12 @@ export default {
       customHeight: 'Height (px)',
       applyDimensions: 'Update preview',
       customResolutionLimits:
-        'Enter whole pixels, up to {edge, number} per side and {pixels, number} total.',
+        'Enter whole pixels, from 1 to {edge, number} per side and up to {pixels, number} total.',
+      customDimensionMin: 'Enter at least 1 pixel.',
+      customDimensionMax: 'Enter at most {edge, number} pixels.',
+      customDimensionInteger: 'Enter a whole number of pixels.',
+      customDimensionArea:
+        'Reduce the width or height to stay within {pixels, number} total pixels.',
       optionsTitle: 'Options',
       transparentBackground: 'Transparent background',
       transparentBackgroundHelp: 'Hide basemap',
