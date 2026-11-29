@@ -125,11 +125,11 @@ export function getSampleData(data, sampleSize = 500, getValue = d => d) {
   return output;
 }
 
-// A format inferred from other rows may omit the zone token, even when this row
-// supplies one. Restrict the override to ISO-style formats and timed strings.
-const ISO_WALL_TIME_FORMAT = /^YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?$/;
-const ISO_OFFSET_TIMESTAMP =
-  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?[+-](?:[01]\d|2[0-3]):?[0-5]\d$/;
+// CSV inference takes the format from one row. Other ISO timestamps in the
+// column can specify a different precision or zone.
+const ISO_DATE_TIME_FORMAT = /^YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?Z{0,2}$/;
+const ISO_ZONED_TIMESTAMP =
+  /^\d{4}-\d{2}-(\d{2})([T ])\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/;
 
 /**
  * Convert different time format to unix milliseconds
@@ -137,21 +137,16 @@ const ISO_OFFSET_TIMESTAMP =
 export function timeToUnixMilli(value: string | number | Date, format: string): Millisecond | null {
   if (notNullorUndefined(value)) {
     if (typeof value === 'string') {
-      if (
-        value.length >= 21 &&
-        ISO_OFFSET_TIMESTAMP.test(value) &&
-        ISO_WALL_TIME_FORMAT.test(format)
-      ) {
-        // The native ISO parser is much faster, but can roll some invalid dates
-        // into the following month. Keep strict validation for those dates and
-        // use Moment for separators and offsets the native spec does not cover.
-        // ECMAScript's form uses seconds and, if present, three fractional digits.
-        const nativeTimeLength = value.length === 25 || value.length === 29;
+      const timestamp = ISO_ZONED_TIMESTAMP.exec(value);
+      if (timestamp && ISO_DATE_TIME_FORMAT.test(format)) {
+        const [, day, separator, fraction, zone] = timestamp;
+        // Date.parse accepts this standard form but can roll invalid month-end
+        // dates forward. Validate those and other ISO variants with Moment.
         if (
-          nativeTimeLength &&
-          value[10] === 'T' &&
-          value[value.length - 3] === ':' &&
-          value.slice(8, 10) <= '28'
+          day <= '28' &&
+          separator === 'T' &&
+          (!fraction || fraction.length === 3) &&
+          (zone === 'Z' || zone.includes(':'))
         ) {
           return Date.parse(value);
         }

@@ -539,35 +539,48 @@ test('filterUtils -> diffFilters', t => {
 });
 
 test('filterUtils -> matches equivalent instants in imported CSV timestamps', t => {
-  const csv = [
-    'id,lat,lng,when',
+  const wholeSeconds = [
     'UTC,37.77,-122.42,2024-01-02T00:00:00Z',
     'PlusTwo,37.78,-122.41,2024-01-02T02:00:00+02:00',
-    'MinusFive,37.76,-122.43,2024-01-01T19:00:00-05:00',
-    'Next,37.75,-122.44,2024-01-03T00:00:00Z'
-  ].join('\n');
-  const dataset = new KeplerTable({info: {id: 'ds'}, color: [0, 0, 0]});
-  dataset.updateSchema(processCsvData(csv));
-  const instant = Date.UTC(2024, 0, 2);
-  const {filter} = validateFilterWithData(
-    {ds: dataset},
-    'ds',
-    {
-      ...getDefaultFilter({dataId: ['ds']}),
-      name: ['when'],
-      type: FILTER_TYPES.timeRange,
-      gpu: false
-    },
-    []
-  );
+    'MinusFive,37.76,-122.43,2024-01-01T19:00:00-05:00'
+  ];
+  const fractionalSeconds = [
+    'FractionPlusTwo,37.78,-122.41,2024-01-02T02:00:00.125+02:00',
+    'FractionUTC,37.77,-122.42,2024-01-02T00:00:00.125Z',
+    'FractionZero,37.76,-122.43,2024-01-02T00:00:00.125+00:00'
+  ];
+  const midnight = Date.UTC(2024, 0, 2);
+  const cases = [
+    ['whole seconds first', [...wholeSeconds, ...fractionalSeconds]],
+    ['fractional seconds first', [...fractionalSeconds, ...wholeSeconds]]
+  ];
 
-  t.equal(filter.domain[0], instant, 'filter domain starts at the instant, not the wall time');
-  dataset.filterTable([{...filter, value: [instant, instant], gpu: false}], []);
-  t.deepEqual(
-    Array.from(dataset.filteredIndex, index => dataset.dataContainer.valueAt(index, 0)),
-    ['UTC', 'PlusTwo', 'MinusFive'],
-    'an exact UTC filter keeps every representation of the instant'
-  );
+  for (const [order, rows] of cases) {
+    const csv = ['id,lat,lng,when', ...rows, 'Next,37.75,-122.44,2024-01-03T00:00:00Z'].join('\n');
+    const dataset = new KeplerTable({info: {id: 'ds'}, color: [0, 0, 0]});
+    dataset.updateSchema(processCsvData(csv));
+    const {filter} = validateFilterWithData(
+      {ds: dataset},
+      'ds',
+      {...getDefaultFilter({dataId: ['ds']}), name: ['when'], type: FILTER_TYPES.timeRange},
+      []
+    );
+    t.equal(filter.domain[0], midnight, `${order}: domain starts at midnight UTC`);
+
+    for (const [instant, ids] of [
+      [midnight, ['UTC', 'PlusTwo', 'MinusFive']],
+      [midnight + 125, ['FractionPlusTwo', 'FractionUTC', 'FractionZero']]
+    ]) {
+      const exact = {...filter, value: [instant, instant]};
+      dataset.filterTable([exact], []);
+      dataset.filterTableCPU([exact], []);
+      t.deepEqual(
+        dataset.filteredIdxCPU.map(index => dataset.dataContainer.valueAt(index, 0)),
+        ids,
+        `${order}: filtered table at ${new Date(instant).toISOString()}`
+      );
+    }
+  }
   t.end();
 });
 
