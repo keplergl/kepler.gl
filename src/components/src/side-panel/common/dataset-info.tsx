@@ -8,6 +8,7 @@ import {useIntl} from 'react-intl';
 
 import {
   DatasetType,
+  FILTER_TYPES,
   DATASET_REFRESH_CUSTOM_VALUE,
   DATASET_REFRESH_DEFAULT_CUSTOM_MS,
   DATASET_REFRESH_INTERVAL_OPTIONS,
@@ -19,16 +20,20 @@ import {
 } from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {DataContainerInterface} from '@kepler.gl/utils';
+import type {Filter, FilterRecord} from '@kepler.gl/types';
 import {VisStateActions, ActionHandler} from '@kepler.gl/actions';
 import {Reset} from '../../common/icons';
 import {Tooltip} from '../../common/styled-components';
 import DatasetRefreshProgressIcon from './dataset-refresh-progress';
 
 const numFormat = format(',');
+const isEnabled = (filter: Filter) => filter.enabled !== false;
 
 type MiniDataset = {
   id: string;
   dataContainer: DataContainerInterface;
+  filteredIndex?: readonly number[];
+  filterRecord?: FilterRecord;
   type?: string;
   metadata?: {
     refreshIntervalMs?: number;
@@ -131,6 +136,20 @@ export default function DatasetInfoFactory() {
   }) => {
     const intl = useIntl();
     const isRemote = dataset.type === DatasetType.EXTERNALLY_HOSTED;
+    const filterRecord = dataset.filterRecord;
+    // Read the already computed indices only when they reflect all active filters.
+    // GPU and layer-specific polygon filters are not represented by this index.
+    const hasUncountedFilters = Boolean(
+      filterRecord?.gpu.some(isEnabled) ||
+        filterRecord?.fixedDomain.some(
+          filter => filter.type === FILTER_TYPES.polygon && isEnabled(filter)
+        )
+    );
+    const filteredCount =
+      !hasUncountedFilters && filterRecord?.cpu.some(isEnabled)
+        ? dataset.filteredIndex?.length
+        : undefined;
+
     const intervalMs = getDatasetRefreshIntervalMs(dataset.metadata);
     const matchingOption = DATASET_REFRESH_INTERVAL_OPTIONS.find(
       option => option.value === intervalMs
@@ -233,9 +252,16 @@ export default function DatasetInfoFactory() {
               ? 'datasetInfo.zarr'
               : isRemote
               ? 'datasetInfo.remoteFile'
+              : filteredCount !== undefined
+              ? 'datasetInfo.filteredRowCount'
+              : hasUncountedFilters
+              ? 'datasetInfo.totalRowCount'
               : 'datasetInfo.rowCount'
           }
-          values={{rowCount: numFormat(dataset.dataContainer.numRows())}}
+          values={{
+            rowCount: numFormat(dataset.dataContainer.numRows()),
+            filteredCount: filteredCount === undefined ? '' : numFormat(filteredCount)
+          }}
         />
         {spinning ? (
           <StyledRefreshing className="dataset-refresh-status">

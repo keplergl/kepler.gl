@@ -5,9 +5,12 @@ import React from 'react';
 import {fireEvent, render} from '@testing-library/react';
 import {IntlProvider} from 'react-intl';
 import {ThemeProvider} from 'styled-components';
-import {DatasetType} from '@kepler.gl/constants';
+import {VisStateActions} from '@kepler.gl/actions';
+import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {messages} from '@kepler.gl/localization';
+import {visStateReducer, visStateUpdaters} from '@kepler.gl/reducers';
 import {theme} from '@kepler.gl/styles';
+import {KeplerTable} from '@kepler.gl/table';
 import {createDataContainer} from '@kepler.gl/utils';
 import DatasetInfoFactory, {DatasetInfoProps} from './dataset-info';
 
@@ -47,6 +50,87 @@ function setup(overrides: Partial<DatasetInfoProps> = {}) {
       view.rerender(<DatasetInfo {...props} {...next} />)
   };
 }
+
+test('shows exact cached counts, falling back to totals for GPU and per-layer filters', () => {
+  const table = new KeplerTable({
+    info: {id: 'points', type: DatasetType.LOCAL},
+    color: [0, 0, 0]
+  }).updateSchema({
+    fields: [
+      {name: 'category', type: ALL_FIELD_TYPES.string},
+      {name: 'value', type: ALL_FIELD_TYPES.integer},
+      {name: 'lat', type: ALL_FIELD_TYPES.real},
+      {name: 'lng', type: ALL_FIELD_TYPES.real}
+    ],
+    rows: [
+      ['A', 10, 37.7749, -122.4194],
+      ['B', 20, 37.7849, -122.4094],
+      ['A', 30, 37.7649, -122.4294]
+    ]
+  });
+  let state: typeof visStateUpdaters.INITIAL_VIS_STATE = {
+    ...visStateUpdaters.INITIAL_VIS_STATE,
+    datasets: {points: table}
+  };
+  const view = setup({dataset: table});
+  const reduceVisState = visStateReducer as (
+    current: typeof state,
+    action: unknown
+  ) => typeof state;
+  const dispatch = (action: unknown) => {
+    state = reduceVisState(state, action);
+    view.rerenderInfo({dataset: state.datasets.points});
+  };
+
+  expect(view.getByText('3 rows')).toBeInTheDocument();
+  dispatch(VisStateActions.createOrUpdateFilter(undefined, table.id, 'category'));
+  dispatch(VisStateActions.setFilter(0, 'value', ['A']));
+  expect(view.getByText('2 of 3 rows')).toBeInTheDocument();
+
+  dispatch(VisStateActions.setFilter(0, 'value', ['missing']));
+  expect(view.getByText('0 of 3 rows')).toBeInTheDocument();
+
+  dispatch(VisStateActions.setFilter(0, 'value', ['A']));
+  dispatch(VisStateActions.createOrUpdateFilter(undefined, table.id, 'value'));
+  dispatch(VisStateActions.setFilter(1, 'value', [10, 20]));
+  expect(view.getByText('3 total rows')).toBeInTheDocument();
+  expect(view.queryByText(/of 3 rows/)).not.toBeInTheDocument();
+
+  dispatch(VisStateActions.setFilter(1, 'enabled', false));
+  expect(view.getByText('2 of 3 rows')).toBeInTheDocument();
+  dispatch(VisStateActions.setFilter(0, 'enabled', false));
+  expect(view.getByText('3 rows')).toBeInTheDocument();
+
+  dispatch(
+    VisStateActions.addLayer({
+      id: 'points-layer',
+      type: 'point',
+      config: {dataId: table.id, columns: {lat: 'lat', lng: 'lng'}}
+    })
+  );
+  const polygon: Parameters<typeof VisStateActions.setPolygonFilterLayer>[1] = {
+    id: 'region',
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-122.43, 37.76],
+          [-122.42, 37.76],
+          [-122.42, 37.77],
+          [-122.43, 37.76]
+        ]
+      ]
+    }
+  };
+  dispatch(VisStateActions.setFeatures([polygon]));
+  dispatch(VisStateActions.setSelectedFeature(polygon));
+  dispatch(VisStateActions.setPolygonFilterLayer(state.layers[0], polygon));
+  expect(view.getByText('3 total rows')).toBeInTheDocument();
+  dispatch(VisStateActions.setFilter(2, 'enabled', false));
+  expect(view.getByText('3 rows')).toBeInTheDocument();
+});
 
 describe('DatasetInfo remote refresh controls', () => {
   test('commits a preset and allows turning automatic refresh off', () => {

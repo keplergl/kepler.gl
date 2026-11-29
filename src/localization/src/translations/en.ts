@@ -690,6 +690,8 @@ export default {
   },
   datasetInfo: {
     rowCount: '{rowCount} rows',
+    filteredRowCount: '{filteredCount} of {rowCount} rows',
+    totalRowCount: '{rowCount} total rows',
     vectorTile: 'Vector tile',
     rasterTile: 'Raster tile',
     wmsTile: 'WMS tile',
