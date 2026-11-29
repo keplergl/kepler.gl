@@ -1202,7 +1202,8 @@ test('Components -> TimeWidget -> step boundaries and unavailable data', t => {
     {value: [domain[0], domain[0] + 1000], disabled: 'Previous interval'},
     {value: [domain[1] - 1000, domain[1]], disabled: 'Next interval'},
     {value: [...domain], disabled: 'both'},
-    {value: [domain[0], domain[0]], disabled: 'both'},
+    {value: [domain[0], domain[0]], disabled: 'Previous interval'},
+    {value: [domain[1], domain[1]], disabled: 'Next interval'},
     {value: [NaN, NaN], disabled: 'both'},
     {value: [...domain], disabled: 'both', isAnimatable: false}
   ].forEach(({value, disabled, isAnimatable = true}) => {
