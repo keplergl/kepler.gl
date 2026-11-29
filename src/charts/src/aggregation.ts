@@ -80,19 +80,20 @@ export function formatNumber(n: number): string {
   return Number(n.toPrecision(4)).toString();
 }
 
-function modeValue<T>(values: T[]): T {
-  const counts = new Map<T, number>();
-  let best = values[0];
-  let bestCount = 0;
-  for (const value of values) {
-    const next = (counts.get(value) || 0) + 1;
-    counts.set(value, next);
-    if (next > bestCount) {
-      best = value;
-      bestCount = next;
+class ModeCounter<T> {
+  private counts = new Map<T, number>();
+  private maxCount = 0;
+
+  constructor(public value: T) {}
+
+  add(value: T): void {
+    const count = (this.counts.get(value) ?? 0) + 1;
+    this.counts.set(value, count);
+    if (count > this.maxCount) {
+      this.value = value;
+      this.maxCount = count;
     }
   }
-  return best;
 }
 
 function aggregateValues(values: number[], technique: ChartAggregation | null | undefined): number {
@@ -120,8 +121,13 @@ function aggregateValues(values: number[], technique: ChartAggregation | null | 
     case 'p75':
     case 'p95':
       return quantile(values, PERCENTILE_AGGREGATIONS[technique] as number) ?? 0;
-    case 'mode':
-      return modeValue(values);
+    case 'mode': {
+      const mode = new ModeCounter(0);
+      for (const value of values) {
+        mode.add(value);
+      }
+      return mode.value;
+    }
     case 'countUnique':
       return new Set(values).size;
     case 'count':
@@ -819,14 +825,21 @@ export function buildBigNumber({
     return value === undefined ? {value: 0, count, formattedValue: '—'} : {value, count};
   }
   if (aggregation === 'mode' && field.type === 'string') {
-    const values: string[] = [];
+    // Preserve category spelling for display and numeric coercion for API callers.
+    const labelMode = new ModeCounter('—');
+    const numericMode = new ModeCounter(0);
     for (const idx of indexes) {
       const value = dataset.getValue(field.name, idx);
-      if (typeof value === 'string' && value !== '') {
-        values.push(value);
+      const label = toKey(value);
+      if (label !== '') {
+        labelMode.add(label);
+      }
+      const number = toNumber(value);
+      if (number !== null) {
+        numericMode.add(number);
       }
     }
-    return {value: 0, count, formattedValue: values.length ? modeValue(values) : '—'};
+    return {value: numericMode.value, count, formattedValue: labelMode.value};
   }
   return {value: aggregateIndexes(indexes, dataset, field.name, aggregation), count};
 }
