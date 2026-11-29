@@ -496,6 +496,46 @@ function renderEditable(chartConfig, datasets = {d1: makeDataset()}) {
 }
 
 describe('chart editing contracts', () => {
+  test('keeps a new big-number title accurate after changing its metric and dataset', () => {
+    const firstDataset = makeDataset();
+    const secondDataset = new KeplerTable({
+      info: {id: 'd2', label: 'Second dataset'},
+      color: [0, 0, 0]
+    }).updateSchema({fields: firstDataset.fields, rows: [[7, 'A']]});
+    const initial = makeState();
+    const AddBigNumber = ({onSelect}) => (
+      <button onClick={() => onSelect(ChartType.bigNumber)}>Add big number</button>
+    );
+    const Manager = ChartManagerFactory(
+      EditableChartPanel,
+      (({children}) => <div>{children}</div>) as any,
+      AddBigNumber as any
+    );
+    const {getByRole, getByLabelText, getByText, store, dispatch} = renderManager(
+      {...initial, charts: [], datasets: {d1: firstDataset, d2: secondDataset}},
+      {},
+      Manager
+    );
+
+    fireEvent.click(getByRole('button', {name: 'Add big number'}));
+    const id = store.getState().visState.charts[0].id;
+    fireEvent.change(getByLabelText('Chart field'), {target: {value: 'value'}});
+    dispatch(
+      VisStateActions.updateChart(id, {
+        axis: {field: {name: 'value', type: 'integer'}, aggregation: 'sum'}
+      })
+    );
+    expect(getByRole('textbox')).toHaveValue('Big number');
+    expect(getByText('sum of value')).toBeInTheDocument();
+    fireEvent.change(getByLabelText('Chart dataset'), {target: {value: 'd2'}});
+    expect(getByRole('textbox')).toHaveValue('Big number');
+    expect(getByText('Count of rows')).toBeInTheDocument();
+
+    fireEvent.change(getByRole('textbox'), {target: {value: 'My custom title'}});
+    fireEvent.change(getByLabelText('Chart dataset'), {target: {value: 'd1'}});
+    expect(getByRole('textbox')).toHaveValue('My custom title');
+  });
+
   test('renames/removes charts and toggles map filtering without replacing other settings', () => {
     const chart = createBigNumberChart({
       id: 'editable',
