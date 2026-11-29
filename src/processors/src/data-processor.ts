@@ -34,7 +34,7 @@ import {
   toArray
 } from '@kepler.gl/common-utils';
 import {KeplerGlSchema, ParsedDataset, SavedMap, LoadedMap} from '@kepler.gl/schemas';
-import {Feature} from '@deck.gl-community/editable-layers';
+import type {Feature} from 'geojson';
 import {processObjectRows} from './object-rows';
 
 // if any of these value occurs in csv, parse it to null;
@@ -508,7 +508,10 @@ export function processKeplerglDataset(
  *   }
  * }));
  */
-export function processArrowTable(arrowTable: {shape?: 'arrow-table'; data: arrow.Table}): ProcessorResult | null {
+export function processArrowTable(arrowTable: {
+  shape?: 'arrow-table';
+  data: arrow.Table;
+}): ProcessorResult | null {
   // @ts-ignore - Unknown data type causing build failures
   return processArrowBatches(arrowTable.data.batches);
 }
