@@ -125,12 +125,33 @@ export function getSampleData(data, sampleSize = 500, getValue = d => d) {
   return output;
 }
 
+// CSV inference takes the format from one row. Other ISO timestamps in the
+// column can specify a different precision or zone.
+const ISO_DATE_TIME_FORMAT = /^YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?Z{0,2}$/;
+const ISO_ZONED_TIMESTAMP =
+  /^\d{4}-\d{2}-(\d{2})([T ])\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/;
+
 /**
  * Convert different time format to unix milliseconds
  */
 export function timeToUnixMilli(value: string | number | Date, format: string): Millisecond | null {
   if (notNullorUndefined(value)) {
     if (typeof value === 'string') {
+      const timestamp = ISO_ZONED_TIMESTAMP.exec(value);
+      if (timestamp && ISO_DATE_TIME_FORMAT.test(format)) {
+        const [, day, separator, fraction, zone] = timestamp;
+        // Date.parse accepts this standard form but can roll invalid month-end
+        // dates forward. Validate those and other ISO variants with Moment.
+        if (
+          day <= '28' &&
+          separator === 'T' &&
+          (!fraction || fraction.length === 3) &&
+          (zone === 'Z' || zone.includes(':'))
+        ) {
+          return Date.parse(value);
+        }
+        return moment.utc(value, moment.ISO_8601, true).valueOf();
+      }
       return moment.utc(value, format).valueOf();
     }
     if (typeof value === 'number') {
