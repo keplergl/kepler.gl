@@ -1035,8 +1035,10 @@ export function HeatmapView({
               const cellKey = `${x}|${y}`;
               const cell = lookup.get(cellKey);
               const value = cell?.value ?? 0;
-              const label = formatNumber(value);
-              const cellLabel = `${displayBinKey(x)} / ${displayBinKey(y)}: ${label}`;
+              const label = cell?.isMissing ? '—' : formatNumber(value);
+              const cellLabel = `${displayBinKey(x)} / ${displayBinKey(y)}: ${
+                cell?.isMissing ? 'No data' : label
+              }`;
               const isSelected = selectedKey === cellKey;
               const isHovered = hovered?.x === x && hovered?.y === y;
               const activate = onSelect
@@ -1126,9 +1128,15 @@ export function PivotTableView({
             {table.rowKeys.map(row => (
               <tr key={row}>
                 <td title={displayBinKey(String(row))}>{displayBinKey(String(row))}</td>
-                {table.columnKeys.map(col => (
-                  <td key={col}>{formatNumber(table.values[row]?.[col] ?? 0)}</td>
-                ))}
+                {table.columnKeys.map(col =>
+                  table.missingValues?.[row]?.[col] === true ? (
+                    <td key={col} aria-label="No data" title="No data">
+                      —
+                    </td>
+                  ) : (
+                    <td key={col}>{formatNumber(table.values[row]?.[col] ?? 0)}</td>
+                  )
+                )}
               </tr>
             ))}
           </tbody>

@@ -9,11 +9,13 @@ import {ThemeProvider} from 'styled-components';
 import {createIntl, IntlProvider} from 'react-intl';
 
 import {
+  BinType,
   ChartType,
   computeChart,
   createBarChart,
   createBigNumberChart,
-  createHeatmapChart
+  createHeatmapChart,
+  createPivotTableChart
 } from '@kepler.gl/charts';
 import {VisStateActions} from '@kepler.gl/actions';
 import {INITIAL_VIS_STATE, visStateReducer, visStateUpdaters} from '@kepler.gl/reducers';
@@ -122,6 +124,63 @@ describe('ChartPanelContent', () => {
     expect(cards[3].getByText('0')).toBeInTheDocument();
     expect(cards[4].getByText('A')).toBeInTheDocument();
     expect(cards[4].getByText('mode of group')).toBeInTheDocument();
+  });
+
+  test('shows missing averages separately from measured zero in matrix charts', () => {
+    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+      fields: [
+        {name: 'name', type: 'string'},
+        {name: 'category', type: 'string'},
+        {name: 'value', type: 'integer'}
+      ] as any,
+      rows: [
+        ['Alpha', 'A', 10],
+        ['Beta', 'B', 0],
+        ['Gamma', 'B', null]
+      ]
+    });
+    const config = {
+      dataId: 'd1',
+      xAxis: {field: {name: 'name', type: 'string'}, aggregation: BinType.uniqueBin},
+      yAxis: {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin},
+      value: {field: {name: 'value', type: 'integer'}, aggregation: 'average'}
+    } as const;
+    const {getByLabelText, getByRole} = renderWithTheme(
+      <IntlProvider locale="en" messages={messages.en}>
+        <ChartPanelContent
+          charts={[
+            createHeatmapChart({...config, id: 'average-heatmap'}),
+            createPivotTableChart({...config, id: 'average-pivot'}),
+            createHeatmapChart({
+              ...config,
+              id: 'count-heatmap',
+              value: {...config.value, aggregation: 'count'}
+            })
+          ]}
+          datasets={{d1: dataset}}
+          layers={[]}
+          readOnly
+        />
+      </IntlProvider>
+    );
+
+    expect(getByLabelText('Alpha / A: 10')).toHaveTextContent('10');
+    expect(getByLabelText('Beta / B: 0')).toHaveTextContent('0');
+    expect(getByLabelText('Beta / A: No data')).toHaveTextContent('—');
+    expect(getByLabelText('Gamma / B: No data')).toHaveTextContent('—');
+    expect(getByLabelText('Beta / A: 0')).toHaveTextContent('0');
+
+    const rows = within(getByRole('table')).getAllByRole('row');
+    expect(
+      within(rows[1])
+        .getAllByRole('cell')
+        .map(cell => cell.textContent)
+    ).toEqual(['A', '10', '—', '—']);
+    expect(
+      within(rows[2])
+        .getAllByRole('cell')
+        .map(cell => cell.textContent)
+    ).toEqual(['B', '—', '0', '—']);
   });
 
   test('renders immutable export charts without pin actions', () => {
