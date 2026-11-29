@@ -5,6 +5,7 @@ import test from 'tape';
 import moment from 'moment';
 
 import {getDatasetFieldIndexForFilter, KeplerTable} from '@kepler.gl/table';
+import {processCsvData} from '@kepler.gl/processors';
 
 import {
   isValidFilterValue,
@@ -534,6 +535,39 @@ test('filterUtils -> diffFilters', t => {
     );
   });
 
+  t.end();
+});
+
+test('filterUtils -> matches equivalent instants in imported CSV timestamps', t => {
+  const csv = [
+    'id,lat,lng,when',
+    'UTC,37.77,-122.42,2024-01-02T00:00:00Z',
+    'PlusTwo,37.78,-122.41,2024-01-02T02:00:00+02:00',
+    'MinusFive,37.76,-122.43,2024-01-01T19:00:00-05:00',
+    'Next,37.75,-122.44,2024-01-03T00:00:00Z'
+  ].join('\n');
+  const dataset = new KeplerTable({info: {id: 'ds'}, color: [0, 0, 0]});
+  dataset.updateSchema(processCsvData(csv));
+  const instant = Date.UTC(2024, 0, 2);
+  const {filter} = validateFilterWithData(
+    {ds: dataset},
+    'ds',
+    {
+      ...getDefaultFilter({dataId: ['ds']}),
+      name: ['when'],
+      type: FILTER_TYPES.timeRange,
+      gpu: false
+    },
+    []
+  );
+
+  t.equal(filter.domain[0], instant, 'filter domain starts at the instant, not the wall time');
+  dataset.filterTable([{...filter, value: [instant, instant], gpu: false}], []);
+  t.deepEqual(
+    Array.from(dataset.filteredIndex, index => dataset.dataContainer.valueAt(index, 0)),
+    ['UTC', 'PlusTwo', 'MinusFive'],
+    'an exact UTC filter keeps every representation of the instant'
+  );
   t.end();
 });
 
