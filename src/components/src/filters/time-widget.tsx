@@ -12,6 +12,7 @@ import React, {
 } from 'react';
 import styled, {DefaultTheme, ThemeProvider, useTheme} from 'styled-components';
 import throttle from 'es-toolkit/compat/throttle';
+import {bisectLeft, bisectRight} from 'd3-array';
 import {
   ANIMATION_WINDOW,
   DEFAULT_TIME_FORMAT,
@@ -687,6 +688,18 @@ function TimeWidgetFactory(
           return intervalBinFromMarks(marks, marks[nextIdx], isTimeFilter ? 1 : 0);
         }
         const windowWidth = filterEnd - filterStart;
+        if (isTimeFilter && windowWidth === 0) {
+          // Navigate between timeline ticks without widening an exact timestamp.
+          const marks = filterTimeline.marks || [];
+          const markIndex =
+            direction > 0 ? bisectRight(marks, filterStart) : bisectLeft(marks, filterStart) - 1;
+          const mark = marks[markIndex];
+          if (!Number.isFinite(mark)) {
+            return null;
+          }
+          const nextTime = clamp(domainRange, mark);
+          return direction * (nextTime - filterStart) > 0 ? [nextTime, nextTime] : null;
+        }
         if (!(windowWidth > 0)) {
           return null;
         }

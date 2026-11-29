@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React from 'react';
+import React, {useState} from 'react';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {IntlProvider} from 'react-intl';
 import {ServerStyleSheet, StyleSheetManager, ThemeProvider} from 'styled-components';
-import {getDefaultFilter, initApplicationConfig} from '@kepler.gl/utils';
+import {getDefaultFilter, getTimelineFromFilter, initApplicationConfig} from '@kepler.gl/utils';
 import {TimeRangeFilter} from '@kepler.gl/types';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
 import {FILTER_VIEW_TYPES} from '@kepler.gl/constants';
-import {INITIAL_VIS_STATE} from '@kepler.gl/reducers';
+import {DEFAULT_ANIMATION_CONFIG, INITIAL_VIS_STATE} from '@kepler.gl/reducers';
 import {IntlWrapper} from 'test/helpers/component-jest-utils';
 import AnimationSpeedSliderFactory from '../common/animation-control/animation-speed-slider';
 import FloatingTimeDisplayFactory from '../common/animation-control/floating-time-display';
@@ -19,6 +19,7 @@ import {
   AnimationJsonEditorFactory,
   AnimationJsonEditorProps
 } from '../common/animation-control/animation-json-editor';
+import TimeWidgetFactory from './time-widget';
 import TimeWidgetTopFactory from './time-widget-top';
 import {TimeWidgetTopProps} from './types';
 
@@ -371,6 +372,77 @@ describe('compact timeline playback controls', () => {
       }
     }
   );
+
+  test('steps an exact time range to adjacent marks without expanding the selection', () => {
+    const TimeWidget = TimeWidgetFactory(
+      React.memo(() => null),
+      FloatingTimeDisplayFactory(),
+      TimeWidgetTop,
+      () => null
+    );
+    const timestamps = [Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 2), Date.UTC(2026, 0, 3)];
+    const [min, selected, max] = timestamps;
+    const setRange = jest.fn();
+    function Timeline() {
+      const [value, setValue] = useState<[number, number]>([min, max]);
+      const timeFilter: TimeRangeFilter = {
+        ...filter,
+        domain: [min, max],
+        value,
+        timezone: 'UTC',
+        plotType: {interval: '1-day'}
+      };
+      return (
+        <TimeWidget
+          datasets={{}}
+          layers={[]}
+          filter={timeFilter}
+          index={0}
+          readOnly={false}
+          showTimeDisplay
+          isAnimatable
+          resetAnimation={jest.fn()}
+          onClose={jest.fn()}
+          onToggleMinify={jest.fn()}
+          setFilterAnimationTime={(index, key, next) => {
+            setRange(index, key, next);
+            if (key === 'value') setValue(next as [number, number]);
+          }}
+          updateAnimationSpeed={jest.fn()}
+          toggleAnimation={jest.fn()}
+          setFilterPlot={jest.fn()}
+          setFilterAnimationTimeConfig={jest.fn()}
+          setFilterAnimationWindow={jest.fn()}
+          setFilterSyncTimelineMode={jest.fn()}
+          timeline={getTimelineFromFilter(timeFilter)}
+          animationConfig={DEFAULT_ANIMATION_CONFIG}
+        />
+      );
+    }
+    render(<Timeline />, {wrapper: HeaderWrapper});
+    fireEvent.click(screen.getByRole('button', {name: 'Edit time range'}));
+    fireEvent.change(screen.getByRole('textbox', {name: 'Start'}), {
+      target: {value: '2026-01-02'}
+    });
+    fireEvent.change(screen.getByRole('textbox', {name: 'End'}), {
+      target: {value: '2026-01-02'}
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Apply'}));
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [selected, selected]);
+
+    const previous = screen.getByRole('button', {name: 'Previous interval'});
+    const next = screen.getByRole('button', {name: 'Next interval'});
+    expect(previous).toBeEnabled();
+    expect(next).toBeEnabled();
+    fireEvent.click(previous);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [min, min]);
+    expect(previous).toBeDisabled();
+    fireEvent.click(next);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [selected, selected]);
+    fireEvent.click(next);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [max, max]);
+    expect(next).toBeDisabled();
+  });
 
   test('disables unavailable steps without blocking the other direction', async () => {
     const user = userEvent.setup();
