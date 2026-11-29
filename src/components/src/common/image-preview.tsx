@@ -22,6 +22,10 @@ const StyledImagePreview = styled.div.attrs({
     padding: 8px 0px;
   }
 
+  .instruction {
+    text-align: center;
+  }
+
   .preview-image {
     background: #e2e2e2;
     border-radius: 4px;
@@ -85,6 +89,7 @@ interface ImagePreviewProps {
   exportImage?: ExportImage;
   width?: number;
   showDimension?: boolean;
+  processingMessage?: React.ReactNode;
 }
 
 /**
@@ -93,7 +98,11 @@ interface ImagePreviewProps {
  * @param {number} [props.width]
  * @param {boolean} [props.showDimension]
  */
-const ImagePreview = ({exportImage, showDimension = false}: ImagePreviewProps) => {
+const ImagePreview = ({
+  exportImage,
+  showDimension = false,
+  processingMessage
+}: ImagePreviewProps) => {
   const {
     error,
     imageDataUri,
@@ -131,6 +140,11 @@ const ImagePreview = ({exportImage, showDimension = false}: ImagePreviewProps) =
           )}
         </div>
       </div>
+      {processingMessage ? (
+        <div role="status" className="instruction">
+          <span style={{visibility: processing ? 'visible' : 'hidden'}}>{processingMessage}</span>
+        </div>
+      ) : null}
     </StyledImagePreview>
   );
 };

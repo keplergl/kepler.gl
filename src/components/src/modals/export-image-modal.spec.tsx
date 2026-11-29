@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useCallback, useReducer, useState} from 'react';
-import {fireEvent, waitFor} from '@testing-library/react';
+import {fireEvent, render, waitFor, within} from '@testing-library/react';
+import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 
 import {
@@ -14,6 +15,7 @@ import {
 import {EXPORT_IMG_RATIOS, RESOLUTIONS} from '@kepler.gl/constants';
 import {messages} from '@kepler.gl/localization';
 import {INITIAL_UI_STATE, uiStateUpdaters} from '@kepler.gl/reducers';
+import {theme} from '@kepler.gl/styles';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
 import ExportImageModalFactory, {ExportImageModalProps} from './export-image-modal';
@@ -178,4 +180,35 @@ test('switching to and from Custom at the same size accepts an identical PNG and
     state = setExportImageDataUriUpdater(state, setExportImageDataUri(imageDataUri));
     expect(state.exportImage).toMatchObject({processing: false, imageDataUri});
   }
+});
+
+test('shows the pending Download message below the preview and preserves its space when ready', () => {
+  const modalWith = (exportImage: typeof INITIAL_UI_STATE.exportImage) => (
+    <IntlProvider locale="en" messages={messages.en}>
+      <ExportImageModal
+        exportImage={exportImage}
+        mapW={800}
+        mapH={901}
+        onUpdateImageSetting={jest.fn()}
+        cleanupExportImage={jest.fn()}
+      />
+    </IntlProvider>
+  );
+  const base = {...INITIAL_UI_STATE.exportImage, ratio: EXPORT_IMG_RATIOS.CUSTOM};
+  const {container, getByRole, rerender} = render(modalWith({...base, processing: true}), {
+    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+  });
+  const status = getByRole('status');
+  const message = within(status).getByText(/preparing the image preview.*download/i);
+  const spinner = container.querySelector('.preview-image-spinner');
+  expect(spinner?.compareDocumentPosition(status)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(message).toBeVisible();
+
+  rerender(modalWith({...base, processing: false, imageDataUri: 'data:image/png;base64,AA=='}));
+  expect(getByRole('status')).toBe(status);
+  expect(message).toBeInTheDocument();
+  expect(message).toHaveStyle({visibility: 'hidden'});
+  const preview = getByRole('img', {name: 'Map preview'});
+  expect(preview).toHaveAttribute('src', 'data:image/png;base64,AA==');
+  expect(preview.compareDocumentPosition(status)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
