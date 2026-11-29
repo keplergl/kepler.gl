@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {act, fireEvent, render} from '@testing-library/react';
+import {act, fireEvent, render, within} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 import {ThemeProvider} from 'styled-components';
@@ -69,6 +69,65 @@ describe('ChartPanelContent', () => {
     expect(getByText('Select a dataset to plot this chart.')).toBeInTheDocument();
   });
 
+  test('distinguishes missing values, row count, numeric zero, and categorical modes', () => {
+    const dataset = makeDataset([[null], [4], [0], [8], [3], [7], [2]]);
+    dataset.filteredIndex = [0];
+    const valueField = {name: 'value', type: 'integer'};
+    const groupField = {name: 'group', type: 'string'};
+    const zeroDataset = makeDataset([[null], [0]], 'd2');
+    const panelCharts = [
+      createBigNumberChart({
+        id: 'missing-average',
+        dataId: 'd1',
+        axis: {field: valueField, aggregation: 'average'}
+      }),
+      createBigNumberChart({
+        id: 'field-count',
+        dataId: 'd1',
+        axis: {field: valueField, aggregation: 'count'}
+      }),
+      createBigNumberChart({id: 'row-count', dataId: 'd1'}),
+      createBigNumberChart({
+        id: 'zero-average',
+        dataId: 'd2',
+        axis: {field: valueField, aggregation: 'average'}
+      }),
+      createBigNumberChart({
+        id: 'zero-field-count',
+        dataId: 'd2',
+        axis: {field: valueField, aggregation: 'count'}
+      }),
+      createBigNumberChart({
+        id: 'categorical-mode',
+        dataId: 'd1',
+        applyFilters: false,
+        axis: {field: groupField, aggregation: 'mode'}
+      })
+    ];
+    const {container} = renderWithTheme(
+      <IntlProvider locale="en" messages={messages.en}>
+        <ChartPanelContent
+          charts={panelCharts}
+          datasets={{d1: dataset, d2: zeroDataset}}
+          layers={[]}
+          readOnly
+        />
+      </IntlProvider>
+    );
+    const cards = Array.from(
+      (container as HTMLElement).querySelectorAll<HTMLElement>('.chart-card')
+    ).map(card => within(card));
+    expect(cards[0].getByText('—')).toBeInTheDocument();
+    expect(cards[0].getByText('average of value')).toBeInTheDocument();
+    expect(cards[1].getByText('0')).toBeInTheDocument();
+    expect(cards[1].getByText('count of value')).toBeInTheDocument();
+    expect(cards[2].getByText('1')).toBeInTheDocument();
+    expect(cards[3].getByText('0')).toBeInTheDocument();
+    expect(cards[4].getByText('1')).toBeInTheDocument();
+    expect(cards[5].getByText('A')).toBeInTheDocument();
+    expect(cards[5].getByText('mode of group')).toBeInTheDocument();
+  });
+
   test('renders immutable export charts without pin actions', () => {
     const {queryByLabelText, getByText} = renderChartPanel(true);
 
@@ -84,8 +143,8 @@ const ChartManager = ChartManagerFactory(
   EmptyControl as any
 );
 
-function makeDataset(rows = [[1], [2], [3], [4]]) {
-  const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]});
+function makeDataset(rows: Array<Array<number | null>> = [[1], [2], [3], [4]], id = 'd1') {
+  const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
   return dataset.updateSchema({
     fields: [
       {name: 'value', type: 'integer'},

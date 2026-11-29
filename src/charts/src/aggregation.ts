@@ -80,8 +80,8 @@ export function formatNumber(n: number): string {
   return Number(n.toPrecision(4)).toString();
 }
 
-function modeValue(values: number[]): number {
-  const counts = new Map<number, number>();
+function modeValue<T>(values: T[]): T {
+  const counts = new Map<T, number>();
   let best = values[0];
   let bestCount = 0;
   for (const value of values) {
@@ -794,6 +794,7 @@ export function buildGroupedBins({
   return truncateBins(bins, numGroups, groupOthers);
 }
 
+/** Numeric callers keep `value`; use `formattedValue` for non-numeric display results. */
 export function buildBigNumber({
   dataset,
   applyFilters,
@@ -802,17 +803,38 @@ export function buildBigNumber({
   dataset: ChartableDataset;
   applyFilters: boolean;
   axis?: ChartAxis;
-}): {value: number; count: number} {
+}): {value: number; count: number; formattedValue?: string} {
   const indexes = getChartIndexes(dataset, applyFilters);
-  return {
-    count: indexes.length,
-    value: aggregateIndexes(
-      indexes,
-      dataset,
-      presentFieldName(dataset, axis?.field?.name),
-      (axis?.aggregation as ChartAggregation) || 'count'
-    )
-  };
+  const count = indexes.length;
+  const field = dataset.fields.find(({name}) => name === axis?.field?.name);
+  const aggregation = (axis?.aggregation as ChartAggregation) || 'count';
+  if (!field) {
+    return {value: count, count};
+  }
+  if (aggregation === 'count') {
+    let value = 0;
+    for (const idx of indexes) {
+      if (dataset.getValue(field.name, idx) != null) {
+        value++;
+      }
+    }
+    return {value, count};
+  }
+  if (aggregation === 'average') {
+    const value = mean(indexes, idx => toNumber(dataset.getValue(field.name, idx)) ?? undefined);
+    return value === undefined ? {value: 0, count, formattedValue: '—'} : {value, count};
+  }
+  if (aggregation === 'mode' && field.type === 'string') {
+    const values: string[] = [];
+    for (const idx of indexes) {
+      const value = dataset.getValue(field.name, idx);
+      if (typeof value === 'string' && value !== '') {
+        values.push(value);
+      }
+    }
+    return {value: 0, count, formattedValue: values.length ? modeValue(values) : '—'};
+  }
+  return {value: aggregateIndexes(indexes, dataset, field.name, aggregation), count};
 }
 
 /**

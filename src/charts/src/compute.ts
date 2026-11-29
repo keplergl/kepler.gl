@@ -170,6 +170,7 @@ export function computeDatasetChart(
       return {
         kind: 'bigNumber',
         value: result.value,
+        ...(result.formattedValue !== undefined ? {formattedValue: result.formattedValue} : {}),
         format: chart.chartDisplay?.format ?? null,
         caption: chart.axis?.field?.name
           ? `${chart.axis.aggregation || 'count'} of ${chart.axis.field.name}`
