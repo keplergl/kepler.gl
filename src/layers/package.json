@@ -39,7 +39,7 @@
     "@developmentseed/geozarr": "0.7.0",
     "@developmentseed/morecantile": "0.7.0",
     "@flowmap.gl/data": "^9.5.0",
-    "@flowmap.gl/layers": "^9.5.0",
+    "@flowmap.gl/layers": "patch:@flowmap.gl/layers@npm%3A9.5.0#~/.yarn/patches/@flowmap.gl-layers-npm-9.5.0-97e38288e5.patch",
     "@kepler.gl/common-utils": "3.3.0-alpha.29",
     "@kepler.gl/constants": "3.3.0-alpha.29",
     "@kepler.gl/deckgl-arrow-layers": "3.3.0-alpha.29",

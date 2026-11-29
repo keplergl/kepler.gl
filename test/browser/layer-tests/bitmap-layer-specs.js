@@ -269,7 +269,7 @@ test('#BitmapOverlayLayer -> renderLayer without bounds outline', t => {
   t.end();
 });
 
-test('#BitmapOverlayLayer -> elevation offset raises the image, bounds and alignment markers', t => {
+test('#BitmapOverlayLayer -> elevation offset raises the image, bounds and alignment markers', async t => {
   for (const globe of [false, true]) {
     const layer = createBitmapLayer({
       visConfig: {
@@ -304,6 +304,9 @@ test('#BitmapOverlayLayer -> elevation offset raises the image, bounds and align
           visible: true
         });
         manager.setLayers(layers);
+        // The globe viewport resolves its source CRS before initializing layers.
+        await new Promise(setImmediate);
+        manager.updateLayers();
         const altitude = Number.isFinite(elevationOffset) ? elevationOffset : 0;
         for (const deckLayer of layers) {
           const positions =

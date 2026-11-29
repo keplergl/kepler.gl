@@ -1,0 +1,41 @@
+diff --git a/dist/FlowmapLayer.js b/dist/FlowmapLayer.js
+index 16458d0e13aab45724a8cce65fd00c71d12168bf..ef5dcb8fa8f788921179d6e7242339507c805899 100644
+--- a/dist/FlowmapLayer.js
++++ b/dist/FlowmapLayer.js
+@@ -275,10 +275,10 @@ class FlowmapLayer extends CompositeLayer {
+             // Occlusion is handled in the shader, without a globe depth buffer.
+             parameters: {
+                 cullMode: 'none',
+-                depthCompare: 'always',
+-                depthWriteEnabled: false,
+                 ...this.typedProps.parameters,
+                 ...sublayerProps.parameters,
++                depthCompare: 'always',
++                depthWriteEnabled: false,
+             },
+         };
+     }
+diff --git a/dist/antimeridian.js b/dist/antimeridian.js
+index 5fa911723d3521b14c026ba4249cfba3e3cd2f3d..bb913a1cd7bd9b80a82d9f9268c1dc619b8ee4f3 100644
+--- a/dist/antimeridian.js
++++ b/dist/antimeridian.js
+@@ -2,7 +2,7 @@
+  * Copyright (c) Flowmap.gl contributors
+  * SPDX-License-Identifier: Apache-2.0
+  */
+-import { COORDINATE_SYSTEM, _GlobeViewport as GlobeViewport, project32, } from '@deck.gl/core';
++import { _GlobeViewport as GlobeViewport, project32, } from '@deck.gl/core';
+ import { Geometry } from '@luma.gl/engine';
+ /**
+  * Shortest-path routes across the antimeridian on flat (Web Mercator) maps,
+@@ -128,8 +128,8 @@ export function drawAntimeridian(layer, model, vertexCount) {
+     const enabled = wrapLongitude &&
+         viewport.isGeospatial &&
+         !(viewport instanceof GlobeViewport) &&
+-        (coordinateSystem === COORDINATE_SYSTEM.LNGLAT ||
+-            coordinateSystem === COORDINATE_SYSTEM.DEFAULT);
++        (coordinateSystem === 'lnglat' || coordinateSystem === 'WGS84' ||
++            coordinateSystem === 'default');
+     const bridge = model.topology === 'triangle-strip' ? 2 : 0;
+     model.setVertexCount(enabled ? 2 * vertexCount + bridge : vertexCount);
+     model.shaderInputs.setProps({

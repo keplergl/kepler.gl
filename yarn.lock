@@ -2934,7 +2934,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@flowmap.gl/layers@npm:^9.5.0":
+"@flowmap.gl/layers@npm:9.5.0":
   version: 9.5.0
   resolution: "@flowmap.gl/layers@npm:9.5.0"
   dependencies:
@@ -2947,6 +2947,22 @@ __metadata:
     "@luma.gl/engine": ^9.4.0
     "@luma.gl/shadertools": ^9.4.0
   checksum: 10c0/b43a86a5e29a3efb4312e1958f38bea9add2b9de699f75867cc251daf73a98fec7366f442d2dd6af7bcf9f7d67f459e429d2854b58d5a1aa04691a114b959215
+  languageName: node
+  linkType: hard
+
+"@flowmap.gl/layers@patch:@flowmap.gl/layers@npm%3A9.5.0#~/.yarn/patches/@flowmap.gl-layers-npm-9.5.0-97e38288e5.patch":
+  version: 9.5.0
+  resolution: "@flowmap.gl/layers@patch:@flowmap.gl/layers@npm%3A9.5.0#~/.yarn/patches/@flowmap.gl-layers-npm-9.5.0-97e38288e5.patch::version=9.5.0&hash=a20952"
+  dependencies:
+    "@flowmap.gl/data": "npm:^9.5.0"
+  peerDependencies:
+    "@deck.gl/core": ^9.4.0
+    "@deck.gl/extensions": ^9.4.1
+    "@deck.gl/layers": ^9.4.0
+    "@luma.gl/core": ^9.4.0
+    "@luma.gl/engine": ^9.4.0
+    "@luma.gl/shadertools": ^9.4.0
+  checksum: 10c0/e7dd654ed8f24f2b728d69cd5941297b5e5d585ebcba78b35902444ab5165008e6116f5dda3253c81d4cd10c1e9ce3f116758f5c93b85baf77606dfb8cc61806
   languageName: node
   linkType: hard
 
@@ -4166,7 +4182,7 @@ __metadata:
     "@developmentseed/geozarr": "npm:0.7.0"
     "@developmentseed/morecantile": "npm:0.7.0"
     "@flowmap.gl/data": "npm:^9.5.0"
-    "@flowmap.gl/layers": "npm:^9.5.0"
+    "@flowmap.gl/layers": "patch:@flowmap.gl/layers@npm%3A9.5.0#~/.yarn/patches/@flowmap.gl-layers-npm-9.5.0-97e38288e5.patch"
     "@kepler.gl/common-utils": "npm:3.3.0-alpha.29"
     "@kepler.gl/constants": "npm:3.3.0-alpha.29"
     "@kepler.gl/deckgl-arrow-layers": "npm:3.3.0-alpha.29"

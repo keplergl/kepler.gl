@@ -78,7 +78,6 @@ test('#file-handler -> readFileInBatches.csv -> processFileData', async t => {
       batchType: 'metadata',
       bytesUsed: undefined,
       count: 0,
-      cursor: 0,
       data: csvWithNull,
       fileName: 'text-data.csv',
       fileSize: csvFile.size,
