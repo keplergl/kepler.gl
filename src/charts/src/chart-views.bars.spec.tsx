@@ -42,7 +42,7 @@ function renderBars(rows: {category: string; value: number}[]) {
   return onSelect;
 }
 
-function geometry(label: string) {
+function geometry(label: string | RegExp) {
   const bar = screen.getByRole('button', {name: label});
   const fill = bar.lastElementChild?.firstElementChild as HTMLDivElement;
   const {height, bottom} = getComputedStyle(fill);
@@ -71,6 +71,18 @@ test('renders negative sums below the same zero that positive bars start from', 
 
   fireEvent.click(screen.getByRole('button', {name: 'C: -5'}));
   expect(onSelect).toHaveBeenCalledWith('C', {filterValue: ['C']});
+});
+
+test('preserves bar heights when the span between finite sums overflows', () => {
+  renderBars([
+    {category: 'A', value: 1e308},
+    {category: 'B', value: -1e308},
+    {category: 'C', value: 5e307}
+  ]);
+
+  expect(geometry(/^A:/)).toEqual([50, 50]);
+  expect(geometry(/^B:/)).toEqual([0, 50]);
+  expect(geometry(/^C:/)).toEqual([50, 25]);
 });
 
 test('renders all-negative bars downward from the top', () => {

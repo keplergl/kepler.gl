@@ -627,8 +627,12 @@ export function BarChartView({
       max = Math.max(max, value);
     }
     // Keep the existing scale for positive-only charts, including fractional aggregates.
-    const span = min < 0 ? max - min : Math.max(1, max);
-    const zero = (-min / span) * 100;
+    const upperBound = min < 0 ? max : Math.max(1, max);
+    // Normalize before subtracting so even opposite finite extremes have a finite span.
+    const magnitude = Math.max(-min, upperBound);
+    const span = upperBound / magnitude - min / magnitude;
+    const percentOfSpan = (value: number) => (value / magnitude / span) * 100;
+    const zero = percentOfSpan(-min);
     const {rotated, labelBand, padRight, gap} = getVerticalBarLabelLayout(bins);
     return (
       <ChartWrap className="bar-chart">
@@ -640,7 +644,7 @@ export function BarChartView({
                 : undefined;
               const selected = selectedKey === String(bin.key);
               const negative = bin.value < 0;
-              const height = (Math.abs(bin.value) / span) * 100;
+              const height = percentOfSpan(Math.abs(bin.value));
               return (
                 <VerticalBarCol
                   key={bin.key}
