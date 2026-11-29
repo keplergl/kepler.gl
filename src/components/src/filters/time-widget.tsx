@@ -694,10 +694,14 @@ function TimeWidgetFactory(
           const markIndex =
             direction > 0 ? bisectRight(marks, filterStart) : bisectLeft(marks, filterStart) - 1;
           const mark = marks[markIndex];
-          if (!Number.isFinite(mark)) {
+          if (!Number.isFinite(mark) || !fullDomain) {
             return null;
           }
-          const nextTime = clamp(domainRange, mark);
+          // Clip padded histogram ticks to the data extent before checking visibility.
+          const nextTime = clamp(fullDomain, mark);
+          if (nextTime < domainRange[0] || nextTime > domainRange[1]) {
+            return null;
+          }
           return direction * (nextTime - filterStart) > 0 ? [nextTime, nextTime] : null;
         }
         if (!(windowWidth > 0)) {

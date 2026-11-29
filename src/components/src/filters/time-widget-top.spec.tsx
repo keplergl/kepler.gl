@@ -373,7 +373,7 @@ describe('compact timeline playback controls', () => {
     }
   );
 
-  test('steps an exact time range to adjacent marks without expanding the selection', () => {
+  function renderDailyTimeline() {
     const TimeWidget = TimeWidgetFactory(
       React.memo(() => null),
       FloatingTimeDisplayFactory(),
@@ -420,14 +420,23 @@ describe('compact timeline playback controls', () => {
       );
     }
     render(<Timeline />, {wrapper: HeaderWrapper});
+    return {min, selected, max, setRange};
+  }
+
+  function selectExactDate(date: string) {
     fireEvent.click(screen.getByRole('button', {name: 'Edit time range'}));
     fireEvent.change(screen.getByRole('textbox', {name: 'Start'}), {
-      target: {value: '2026-01-02'}
+      target: {value: date}
     });
     fireEvent.change(screen.getByRole('textbox', {name: 'End'}), {
-      target: {value: '2026-01-02'}
+      target: {value: date}
     });
     fireEvent.click(screen.getByRole('button', {name: 'Apply'}));
+  }
+
+  test('steps an exact time range to adjacent marks without expanding the selection', () => {
+    const {min, selected, max, setRange} = renderDailyTimeline();
+    selectExactDate('2026-01-02');
     expect(setRange).toHaveBeenLastCalledWith(0, 'value', [selected, selected]);
 
     const previous = screen.getByRole('button', {name: 'Previous interval'});
@@ -443,6 +452,35 @@ describe('compact timeline playback controls', () => {
     expect(setRange).toHaveBeenLastCalledWith(0, 'value', [max, max]);
     expect(next).toBeDisabled();
   });
+
+  test.each([
+    {anchorX: 100, disabledStep: 'Previous interval', enabledStep: 'Next interval', day: 3},
+    {anchorX: 0, disabledStep: 'Next interval', enabledStep: 'Previous interval', day: 1}
+  ])(
+    'disables $disabledStep when its tick is outside the zoomed timeline',
+    ({anchorX, disabledStep, enabledStep, day}) => {
+      const {setRange} = renderDailyTimeline();
+      const chart = screen.getByTestId('time-widget-timeline-container');
+      jest.spyOn(chart, 'getBoundingClientRect').mockReturnValue({
+        ...chart.getBoundingClientRect(),
+        width: 100
+      });
+      fireEvent.wheel(chart, {ctrlKey: true, clientX: anchorX, deltaY: -100});
+      selectExactDate('2026-01-02');
+      setRange.mockClear();
+
+      const unavailable = screen.getByRole('button', {name: disabledStep});
+      expect(unavailable).toBeDisabled();
+      fireEvent.click(unavailable);
+      expect(setRange).not.toHaveBeenCalled();
+
+      const available = screen.getByRole('button', {name: enabledStep});
+      expect(available).toBeEnabled();
+      fireEvent.click(available);
+      const tick = Date.UTC(2026, 0, day);
+      expect(setRange).toHaveBeenLastCalledWith(0, 'value', [tick, tick]);
+    }
+  );
 
   test('disables unavailable steps without blocking the other direction', async () => {
     const user = userEvent.setup();
