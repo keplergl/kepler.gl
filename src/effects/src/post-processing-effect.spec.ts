@@ -6,9 +6,9 @@ import {getAnimatableEffectParameters, validateEffectAnimation} from './animatio
 import {LIGHT_AND_SHADOW_EFFECT, POSTPROCESSING_EFFECTS} from '@kepler.gl/constants';
 import {DeckRenderer, WebMercatorViewport} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
-import {Texture} from '@luma.gl/core';
+import {Texture, type Framebuffer} from '@luma.gl/core';
 
-function getUniforms(effect: PostProcessingEffect) {
+function getUniforms(effect: Pick<PostProcessingEffect, 'deckEffect'>) {
   return Object.assign({}, ...Object.values(effect.deckEffect.props.uniforms));
 }
 
@@ -20,7 +20,7 @@ describe('post-processing effect parameters', () => {
       const createFramebuffer = device.createFramebuffer.bind(device);
       // NullDevice does not populate attachment views used by the fullscreen executor.
       const framebuffers = jest.spyOn(device, 'createFramebuffer').mockImplementation(props => {
-        const framebuffer = createFramebuffer(props);
+        const framebuffer: Framebuffer = createFramebuffer(props);
         if (!framebuffer.colorAttachments.length && props?.colorAttachments) {
           framebuffer.colorAttachments = props.colorAttachments.map(attachment => {
             if (typeof attachment === 'string') {
@@ -35,7 +35,7 @@ describe('post-processing effect parameters', () => {
             return attachment instanceof Texture ? attachment.view : attachment;
           });
         }
-        return framebuffer;
+        return framebuffer as ReturnType<typeof createFramebuffer>;
       });
       const renderer = new DeckRenderer(device);
       const drawLayers = jest.spyOn(renderer.drawLayersPass, 'render').mockReturnValue([]);
