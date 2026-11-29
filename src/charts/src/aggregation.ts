@@ -164,7 +164,7 @@ function toKey(value: unknown): string {
     return '';
   }
   if (value instanceof Date) {
-    return value.toISOString();
+    return Number.isNaN(value.getTime()) ? '' : value.toISOString();
   }
   return String(value);
 }

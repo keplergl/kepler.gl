@@ -129,6 +129,21 @@ test('charts -> big number mode counts numeric rows in an imported string field'
   t.end();
 });
 
+test('charts -> big number mode skips invalid dates in a mixed column', t => {
+  const codes = ['unknown', 7, 7, 'other', 'spare', new Date(NaN)];
+  const table = new KeplerTable({info: {id: 'mixed-dates'}, color: [0, 0, 0]});
+  table.updateSchema(processRowObject(codes.map(code => ({code}))));
+  const dataset = toChartableDataset(table);
+  const chart = createChart({type: ChartType.bigNumber, dataset});
+  chart.axis = {field: {name: 'code', type: 'string'}, aggregation: 'mode'};
+  const view = computeDatasetChart(chart, dataset);
+  t.equal(view.formattedValue, '7', 'displays the most frequent category');
+  t.equal(view.value, 7, 'returns the numeric mode');
+  const invalidOnly = computeDatasetChart(chart, {...dataset, filteredIndex: [codes.length - 1]});
+  t.equal(invalidOnly.formattedValue, '—', 'an invalid date alone has no mode');
+  t.end();
+});
+
 test('charts -> big number mode preserves text labels and the numeric result independently', t => {
   const axis = {field: {name: 'category', type: 'string'}, aggregation: 'mode'};
   for (const [categories, label] of [
