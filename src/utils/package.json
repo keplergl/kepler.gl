@@ -28,12 +28,12 @@
     "dist"
   ],
   "dependencies": {
-    "@deck.gl/core": "10.0.0-alpha.2",
+    "@deck.gl/core": "10.0.0-alpha.3",
     "@kepler.gl/common-utils": "3.3.0-alpha.29",
     "@kepler.gl/constants": "3.3.0-alpha.29",
     "@kepler.gl/types": "3.3.0-alpha.29",
-    "@loaders.gl/core": "5.0.0-rc.2",
-    "@luma.gl/core": "10.0.0-beta.3",
+    "@loaders.gl/core": "5.0.3",
+    "@luma.gl/core": "10.0.0",
     "@mapbox/geo-viewport": "^0.4.1",
     "@math.gl/web-mercator": "5.0.0-beta.8",
     "@turf/boolean-intersects": "^7.2.0",

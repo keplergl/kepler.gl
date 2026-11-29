@@ -34,7 +34,7 @@
     "@kepler.gl/table": "3.3.0-alpha.29",
     "@kepler.gl/types": "3.3.0-alpha.29",
     "@kepler.gl/utils": "3.3.0-alpha.29",
-    "@loaders.gl/core": "5.0.0-rc.2",
+    "@loaders.gl/core": "5.0.3",
     "@types/keymirror": "^0.1.1",
     "apache-arrow": ">=17.0.0",
     "es-toolkit": "^1.39.10",
