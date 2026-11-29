@@ -83,6 +83,7 @@ describe('ChartPanelContent', () => {
       }),
       createBigNumberChart({
         id: 'field-count',
+        title: 'Count with remembered field',
         dataId: 'd1',
         axis: {field: valueField, aggregation: 'count'}
       }),
@@ -91,11 +92,6 @@ describe('ChartPanelContent', () => {
         id: 'zero-average',
         dataId: 'd2',
         axis: {field: valueField, aggregation: 'average'}
-      }),
-      createBigNumberChart({
-        id: 'zero-field-count',
-        dataId: 'd2',
-        axis: {field: valueField, aggregation: 'count'}
       }),
       createBigNumberChart({
         id: 'categorical-mode',
@@ -119,13 +115,13 @@ describe('ChartPanelContent', () => {
     ).map(card => within(card));
     expect(cards[0].getByText('—')).toBeInTheDocument();
     expect(cards[0].getByText('average of value')).toBeInTheDocument();
-    expect(cards[1].getByText('0')).toBeInTheDocument();
-    expect(cards[1].getByText('count of value')).toBeInTheDocument();
+    expect(cards[1].getByText('1')).toBeInTheDocument();
+    expect(cards[1].getByText('Count of rows')).toBeInTheDocument();
+    expect(cards[1].queryByText('count of value')).not.toBeInTheDocument();
     expect(cards[2].getByText('1')).toBeInTheDocument();
     expect(cards[3].getByText('0')).toBeInTheDocument();
-    expect(cards[4].getByText('1')).toBeInTheDocument();
-    expect(cards[5].getByText('A')).toBeInTheDocument();
-    expect(cards[5].getByText('mode of group')).toBeInTheDocument();
+    expect(cards[4].getByText('A')).toBeInTheDocument();
+    expect(cards[4].getByText('mode of group')).toBeInTheDocument();
   });
 
   test('renders immutable export charts without pin actions', () => {

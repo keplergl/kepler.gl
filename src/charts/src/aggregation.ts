@@ -806,19 +806,13 @@ export function buildBigNumber({
 }): {value: number; count: number; formattedValue?: string} {
   const indexes = getChartIndexes(dataset, applyFilters);
   const count = indexes.length;
-  const field = dataset.fields.find(({name}) => name === axis?.field?.name);
   const aggregation = (axis?.aggregation as ChartAggregation) || 'count';
-  if (!field) {
+  if (aggregation === 'count' || !axis?.field?.name) {
     return {value: count, count};
   }
-  if (aggregation === 'count') {
-    let value = 0;
-    for (const idx of indexes) {
-      if (dataset.getValue(field.name, idx) != null) {
-        value++;
-      }
-    }
-    return {value, count};
+  const field = dataset.fields.find(({name}) => name === axis.field?.name);
+  if (!field) {
+    return {value: count, count};
   }
   if (aggregation === 'average') {
     const value = mean(indexes, idx => toNumber(dataset.getValue(field.name, idx)) ?? undefined);

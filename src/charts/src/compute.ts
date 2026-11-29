@@ -167,14 +167,15 @@ export function computeDatasetChart(
         applyFilters: chart.applyFilters,
         axis: chart.axis
       });
+      const aggregation = chart.axis?.aggregation || 'count';
+      const fieldName = chart.axis?.field?.name;
       return {
         kind: 'bigNumber',
         value: result.value,
         ...(result.formattedValue !== undefined ? {formattedValue: result.formattedValue} : {}),
         format: chart.chartDisplay?.format ?? null,
-        caption: chart.axis?.field?.name
-          ? `${chart.axis.aggregation || 'count'} of ${chart.axis.field.name}`
-          : 'Count of rows'
+        caption:
+          aggregation !== 'count' && fieldName ? `${aggregation} of ${fieldName}` : 'Count of rows'
       };
     }
     case ChartType.barChart:
