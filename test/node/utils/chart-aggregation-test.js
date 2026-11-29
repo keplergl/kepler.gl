@@ -3,7 +3,7 @@
 
 import test from 'tape-catch';
 import {timeToUnixMilli} from '@kepler.gl/utils';
-import {processCsvData} from '@kepler.gl/processors';
+import {processCsvData, processRowObject} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
 
 import {
@@ -113,6 +113,48 @@ test('charts -> buildBigNumber count and sum', t => {
     }).value,
     15
   );
+  t.end();
+});
+
+test('charts -> big number mode counts numeric rows in an imported string field', t => {
+  const rows = ['unknown', 7, 7, 'other', 'spare'].map(code => ({code}));
+  const table = new KeplerTable({info: {id: 'mixed-codes'}, color: [0, 0, 0]});
+  table.updateSchema(processRowObject(rows));
+  const dataset = toChartableDataset(table);
+  const field = dataset.fields.find(f => f.name === 'code');
+  t.equal(field.type, 'string');
+  const result = buildBigNumber({dataset, applyFilters: false, axis: {field, aggregation: 'mode'}});
+  t.equal(result.formattedValue, '7', 'the most frequent category includes numeric rows');
+  t.equal(result.value, 7, 'numeric callers receive the mode');
+  t.end();
+});
+
+test('charts -> big number mode skips invalid dates in a mixed column', t => {
+  const codes = ['unknown', 7, 7, 'other', 'spare', new Date(NaN)];
+  const table = new KeplerTable({info: {id: 'mixed-dates'}, color: [0, 0, 0]});
+  table.updateSchema(processRowObject(codes.map(code => ({code}))));
+  const dataset = toChartableDataset(table);
+  const chart = createChart({type: ChartType.bigNumber, dataset});
+  chart.axis = {field: {name: 'code', type: 'string'}, aggregation: 'mode'};
+  const view = computeDatasetChart(chart, dataset);
+  t.equal(view.formattedValue, '7', 'displays the most frequent category');
+  t.equal(view.value, 7, 'returns the numeric mode');
+  const invalidOnly = computeDatasetChart(chart, {...dataset, filteredIndex: [codes.length - 1]});
+  t.equal(invalidOnly.formattedValue, '—', 'an invalid date alone has no mode');
+  t.end();
+});
+
+test('charts -> big number mode preserves text labels and the numeric result independently', t => {
+  const axis = {field: {name: 'category', type: 'string'}, aggregation: 'mode'};
+  for (const [categories, label] of [
+    [['007', '007', 'X'], '007'],
+    [['X', 'X', '007', '7'], 'X']
+  ]) {
+    const dataset = mockDataset(categories.map(category => ({category})));
+    const result = buildBigNumber({dataset, applyFilters: false, axis});
+    t.equal(result.formattedValue, label, 'displays the original category');
+    t.equal(result.value, 7, 'preserves the mode of the numeric values');
+  }
   t.end();
 });
 

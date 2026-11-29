@@ -648,7 +648,7 @@ export function ChartPanelContentFactory(
           const fields = dataset?.fields || [];
           const rawView = computeChart(chart, dataset);
           const view =
-            rawView.kind === 'bigNumber'
+            rawView.kind === 'bigNumber' && rawView.formattedValue === undefined
               ? {
                   ...rawView,
                   formattedValue: formatBigNumberTick(rawView.value, rawView.format)
