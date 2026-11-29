@@ -116,6 +116,27 @@ describe('ExportDataModal', () => {
     await user.tab();
     expect(unfiltered).toHaveFocus();
 
+    await user.tab();
+    expect(filtered).toHaveFocus();
+    expect(unfiltered).toBeChecked();
+    expect(onChangeExportFiltered).not.toHaveBeenCalled();
+
+    await user.keyboard('{Enter}');
+    expect(filtered).toBeChecked();
+    expect(onChangeExportFiltered).toHaveBeenLastCalledWith(true);
+
+    await user.tab();
+    expect(group.contains(document.activeElement)).toBe(false);
+    await user.tab({shift: true});
+    expect(filtered).toHaveFocus();
+    await user.tab({shift: true});
+    expect(unfiltered).toHaveFocus();
+    expect(filtered).toBeChecked();
+
+    await user.keyboard(' ');
+    expect(unfiltered).toBeChecked();
+    expect(onChangeExportFiltered).toHaveBeenLastCalledWith(false);
+
     await user.keyboard('{ArrowRight}');
     expect(filtered).toHaveFocus();
     expect(filtered).toBeChecked();

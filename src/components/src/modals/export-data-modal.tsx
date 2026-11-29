@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useId} from 'react';
+import React, {useEffect, useId, useRef} from 'react';
 import styled from 'styled-components';
 import {injectIntl, IntlShape} from 'react-intl';
 
@@ -22,18 +22,13 @@ const CompactExportSection = styled(StyledExportSection)`
 `;
 
 const FilterOptionCard = styled(StyledFilteredOption)`
-  &:focus-within {
+  font-family: inherit;
+  line-height: inherit;
+
+  &:focus-visible {
     outline: 2px solid ${props => props.theme.textColorLT};
     outline-offset: 1px;
   }
-`;
-
-const FilterOptionInput = styled.input.attrs({type: 'radio'})`
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  margin: 0;
 `;
 
 const getDataRowCount = (
@@ -98,6 +93,8 @@ const ExportDataModalFactory = () => {
     intl
   }: ExportDataModalProps) => {
     const filterOptionsId = useId();
+    const unfilteredCard = useRef<HTMLButtonElement>(null);
+    const filteredCard = useRef<HTMLButtonElement>(null);
     useEffect(() => {
       const toCPUFilter = selectedDataset || Object.keys(datasets);
       applyCPUFilter(toCPUFilter);
@@ -111,6 +108,18 @@ const ExportDataModalFactory = () => {
 
     const onSelectDataType: React.ChangeEventHandler<HTMLSelectElement> = ({target: {value}}) => {
       onChangeExportDataType(value);
+    };
+
+    const onFilterKeyDown = (
+      event: React.KeyboardEvent<HTMLButtonElement>,
+      isFiltered: boolean
+    ) => {
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        const otherCard = isFiltered ? unfilteredCard.current : filteredCard.current;
+        otherCard?.focus();
+        otherCard?.click();
+      }
     };
 
     const exportAllDatasets = selectedDataset ? !datasets[selectedDataset] : true;
@@ -185,18 +194,19 @@ const ExportDataModalFactory = () => {
                 const selected = Boolean(filtered) === isFiltered;
                 return (
                   <FilterOptionCard
-                    as="label"
+                    as="button"
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-labelledby={`${optionId}-title`}
+                    aria-describedby={`${optionId}-count`}
                     key={option}
+                    ref={isFiltered ? filteredCard : unfilteredCard}
                     className={`${option}-option`}
                     selected={selected}
+                    onClick={selected ? undefined : () => onChangeExportFiltered(isFiltered)}
+                    onKeyDown={event => onFilterKeyDown(event, isFiltered)}
                   >
-                    <FilterOptionInput
-                      name={filterOptionsId}
-                      checked={selected}
-                      onChange={() => onChangeExportFiltered(isFiltered)}
-                      aria-labelledby={`${optionId}-title`}
-                      aria-describedby={`${optionId}-count`}
-                    />
                     <span id={`${optionId}-title`} className="filter-option-title">
                       <FormattedMessage id={`modal.exportData.${option}Data`} />
                     </span>
