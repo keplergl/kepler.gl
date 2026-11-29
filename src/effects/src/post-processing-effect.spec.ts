@@ -7,6 +7,10 @@ import {LIGHT_AND_SHADOW_EFFECT, POSTPROCESSING_EFFECTS} from '@kepler.gl/consta
 import {DeckRenderer, WebMercatorViewport} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
 
+function getUniforms(effect: PostProcessingEffect) {
+  return Object.assign({}, ...Object.values(effect.deckEffect.props.uniforms));
+}
+
 describe('post-processing effect parameters', () => {
   test.each(['brightnessContrast', 'triangleBlur'])(
     'renders both %s effects when a second instance is added',
@@ -58,7 +62,7 @@ describe('post-processing effect parameters', () => {
   test('initializes real deck effect uniforms from shader and UI defaults', () => {
     const effect = new PostProcessingEffect({type: 'hueSaturation'});
     expect(effect.parameters).toMatchObject({hue: 0, saturation: 0.25});
-    expect(effect.deckEffect.props).toEqual(effect.parameters);
+    expect(effect.deckEffect.props.uniforms.hueSaturation).toEqual(effect.parameters);
     expect(effect.isValidToSave()).toBe(true);
   });
 
@@ -66,7 +70,7 @@ describe('post-processing effect parameters', () => {
     const parameters = Object.freeze({saturation: 0});
     const effect = new PostProcessingEffect({type: 'hueSaturation', parameters});
     expect(effect.parameters).toMatchObject({hue: 0, saturation: 0});
-    expect(effect.deckEffect.props).toEqual(effect.parameters);
+    expect(getUniforms(effect)).toEqual(effect.parameters);
     expect(parameters).toEqual({saturation: 0});
   });
 
@@ -75,12 +79,12 @@ describe('post-processing effect parameters', () => {
       type: 'brightnessContrast',
       parameters: {brightness: 4, contrast: -4}
     });
-    expect(effect.deckEffect.props).toMatchObject({brightness: 1, contrast: -1});
+    expect(getUniforms(effect)).toMatchObject({brightness: 1, contrast: -1});
     effect.setProps({parameters: {brightness: -4}});
     expect(effect.parameters).toMatchObject({brightness: -1, contrast: -1});
-    expect(effect.deckEffect.props).toEqual(effect.parameters);
+    expect(getUniforms(effect)).toEqual(effect.parameters);
     effect.setProps({parameters: {contrast: 0}});
-    expect(effect.deckEffect.props).toMatchObject({brightness: -1, contrast: 0});
+    expect(getUniforms(effect)).toMatchObject({brightness: -1, contrast: 0});
   });
 
   test('flag-only edits preserve uniforms and honor explicit false values', () => {
@@ -89,7 +93,7 @@ describe('post-processing effect parameters', () => {
     expect(effect.isEnabled).toBe(false);
     expect(effect.isConfigActive).toBe(false);
     expect(effect.isJsonEditorActive).toBe(true);
-    expect(effect.deckEffect.props).toEqual({amount: 0.75});
+    expect(getUniforms(effect)).toEqual({amount: 0.75});
     effect.setProps({isJsonEditorActive: false});
     expect(effect.isJsonEditorActive).toBe(false);
     expect(effect.parameters).toEqual({amount: 0.75});
@@ -116,8 +120,8 @@ describe('post-processing effect parameters', () => {
     expect(clone.deckEffect.id).toBe(effect.deckEffect.id);
     expect(clone.parameters.center).not.toBe(effect.parameters.center);
     clone.setProps({parameters: {center: [0.9, 0.1], size: 8}});
-    expect(clone.deckEffect.props).toMatchObject({center: [0.9, 0.1], size: 8});
-    expect(effect.deckEffect.props).toMatchObject({center: [0.2, 0.8], size: 4});
+    expect(getUniforms(clone)).toMatchObject({center: [0.9, 0.1], size: 8});
+    expect(getUniforms(effect)).toMatchObject({center: [0.2, 0.8], size: 4});
   });
 
   test('unknown effect types do not create a saveable deck effect', () => {
@@ -158,7 +162,7 @@ describe('post-processing effect parameters', () => {
       ]
     });
     expect(effect.parameters).toEqual(parameters);
-    expect(effect.deckEffect.props).toEqual(parameters);
+    expect(getUniforms(effect)).toEqual(parameters);
     effect.setProps({parameters: {contrast: 0.5}});
     expect(effect.animation).toEqual({
       brightness: [
@@ -216,8 +220,8 @@ describe('post-processing effect parameters', () => {
     effect.setProps({parameters: {brightness: 0.5}});
     expect(effect.animation).toEqual(animation);
     expect(effect.clone().animation).toEqual(animation);
-    expect(effect.deckEffect.props.brightness).toBe(0.5);
-    expect(effect.deckEffect.props).not.toHaveProperty('startTimeMs');
+    expect(getUniforms(effect).brightness).toBe(0.5);
+    expect(getUniforms(effect)).not.toHaveProperty('startTimeMs');
   });
 
   test.each([
@@ -325,7 +329,7 @@ describe('post-processing effect parameters', () => {
     });
     effect.setProps({parameters: {brightness: 0.75}});
     expect(effect.parameters.brightness).toBe(0.75);
-    expect(effect.deckEffect.props.brightness).toBe(0.75);
+    expect(getUniforms(effect).brightness).toBe(0.75);
     expect(effect.animation?.brightness).toEqual([
       {
         id: 'brightness-1',
@@ -605,7 +609,7 @@ describe('post-processing effect parameters', () => {
   ])('invalid or absent animation stays static: %j', animation => {
     const effect = new PostProcessingEffect({type: 'dotScreen', animation} as any);
     expect(effect).not.toHaveProperty('animation');
-    expect(effect.deckEffect.props).toEqual(effect.parameters);
+    expect(getUniforms(effect)).toEqual(effect.parameters);
   });
 
   test.each([
@@ -812,7 +816,7 @@ describe('effect animation sequences', () => {
       });
       expect(effect.animation).toBeUndefined();
       expect(effect.parameters.brightness).toBe(0);
-      expect(effect.deckEffect.props.brightness).toBe(0);
+      expect(getUniforms(effect).brightness).toBe(0);
     }
   );
 
@@ -845,7 +849,7 @@ describe('effect animation sequences', () => {
     expect(copied[0].startValue).not.toBe((effect.animation?.center ?? [])[0].startValue);
     effect.setProps({parameters: {center: [0.1, 0.9]}});
     expect(effect.animation?.center).toEqual([first, second]);
-    expect(effect.deckEffect.props.center).toEqual([0.1, 0.9]);
+    expect(getUniforms(effect).center).toEqual([0.1, 0.9]);
   });
   test.each(
     [
