@@ -27,7 +27,7 @@ jest.mock('@kepler.gl/table', () => ({
 }));
 jest.mock('@loaders.gl/tiles/pmtiles', () => ({
   ...jest.requireActual('@loaders.gl/tiles/pmtiles'),
-  PMTilesLoader: {createDataSourceSync: jest.fn()}
+  PMTilesLoaderWithParser: {createDataSourceSync: jest.fn()}
 }));
 
 function setup(datasets = {}) {

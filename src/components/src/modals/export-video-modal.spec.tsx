@@ -11,11 +11,11 @@ import {messages} from '@kepler.gl/localization';
 import {MapSplitMode, NO_MAP_ID} from '@kepler.gl/constants';
 import {WebMercatorViewport, _LayersPass as LayersPass} from '@deck.gl/core';
 import {CanvasContext} from '@luma.gl/core';
-import {isBrowser} from '@probe.gl/env';
+import {isBrowser} from 'probe.gl/env';
 import PointLayer from '../../../layers/src/point-layer/point-layer';
 
-jest.mock('@probe.gl/env', () => {
-  const actual = jest.requireActual('@probe.gl/env');
+jest.mock('probe.gl/env', () => {
+  const actual = jest.requireActual('probe.gl/env');
   return {...actual, isBrowser: jest.fn(actual.isBrowser)};
 });
 

@@ -641,7 +641,7 @@ describe('Draw on Map click timing', () => {
     });
     // Only GPU initialization/picking is stubbed. Event registration, routing,
     // mode edits and the map controller run as they do in the application.
-    layer.context = {deck: {eventManager}};
+    layer.context = {deck: {eventManager}, gl: {canvas: element}};
     jest.spyOn(layer, 'getCurrentLayer').mockReturnValue(layer);
     jest.spyOn(layer as EditableGeoJsonLayer, 'setState').mockImplementation(state => {
       layer.state = {...layer.state, ...state};
@@ -678,7 +678,7 @@ describe('Draw on Map click timing', () => {
           visible: true
         })
         .find(candidate => candidate.id === `${bitmap.id}-edit`);
-      bitmapEditor.context = {deck: {eventManager}};
+      bitmapEditor.context = {deck: {eventManager}, gl: {canvas: element}};
       jest.spyOn(bitmapEditor, 'getCurrentLayer').mockReturnValue(bitmapEditor);
       jest.spyOn(bitmapEditor as EditableGeoJsonLayer, 'setState').mockImplementation(state => {
         bitmapEditor.state = {...bitmapEditor.state, ...state};
@@ -703,22 +703,33 @@ describe('Draw on Map click timing', () => {
       eventManager.destroy();
       element.remove();
     };
-    const pointer = (type: string, coords: number[], pointerType = 'mouse') => {
+    const pointer = (type: string, coords: number[], pointerType = 'mouse', detail = 0) => {
       const [clientX, clientY] = coords.map(n => n * 10);
       const event = new MouseEvent(type, {
         bubbles: true,
         clientX,
         clientY,
         button: 0,
+        detail,
         buttons: type === 'pointerdown' ? 1 : 0
       });
       Object.defineProperties(event, {pointerId: {value: 1}, pointerType: {value: pointerType}});
       element.dispatchEvent(event);
     };
+    let lastClick: {coords: number[]; time: number} | undefined;
     const click = (coords: number[], pointerType = 'mouse') => {
       pointer('pointerdown', coords, pointerType);
       jest.advanceTimersByTime(10);
       pointer('pointerup', coords, pointerType);
+      // Editable layers now consume native click events after pointer gestures.
+      const time = Date.now();
+      const isDouble =
+        lastClick &&
+        time - lastClick.time <= 300 &&
+        coords.every((value, index) => value === lastClick?.coords[index]);
+      pointer('click', coords, pointerType, isDouble ? 2 : 1);
+      if (isDouble) pointer('dblclick', coords, pointerType, 2);
+      lastClick = isDouble ? undefined : {coords, time};
     };
     return {
       click,

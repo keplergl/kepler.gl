@@ -44,7 +44,7 @@ describe('MVTLabelLayer', () => {
     const parameters = {...view.props.parameters, ...glyph.parameters};
 
     expect(parameters.cullMode).toBe('none');
-    expect(parameters).toMatchObject({depthTest: false, depthMask: false});
+    expect(parameters).toMatchObject({depthCompare: 'always', depthWriteEnabled: false});
     expect(glyph.type).toBe(EnhancedMultiIconLayer);
   });
 

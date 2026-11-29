@@ -66,6 +66,15 @@ class EditorLayer extends EditableGeoJsonLayer {
     super._onclick(event);
   }
 
+  onLayerDoubleClick(event: Parameters<EditableGeoJsonLayer['onLayerDoubleClick']>[0]) {
+    const mode = this.getActiveMode();
+    if (mode instanceof DrawPolygonMode || mode instanceof DrawLineStringMode) {
+      const minimumVertices = mode instanceof DrawPolygonMode ? 3 : 2;
+      if (mode.getClickSequence().length < minimumVertices) return;
+    }
+    super.onLayerDoubleClick(event);
+  }
+
   onLayerClick(event: Parameters<EditableGeoJsonLayer['onLayerClick']>[0]) {
     const mode = this.getActiveMode();
     const isPoint = mode instanceof DrawPointMode;

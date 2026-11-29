@@ -25,6 +25,8 @@ const config = {
   // the ESM entry points directly; they are transpiled via
   // transformIgnorePatterns below.
   moduleNameMapper: {
+    // Shared demo source is exercised with the same deck.gl version as the workspaces.
+    '^@deck\\.gl/core$': '<rootDir>/node_modules/@deck.gl/core',
     '^zarrita$': '<rootDir>/node_modules/zarrita/dist/src/index.js',
     '^@zarrita/storage$': '<rootDir>/node_modules/@zarrita/storage/dist/src/index.js',
     '^@zarrita/storage/(.*)$': '<rootDir>/node_modules/@zarrita/storage/dist/src/$1.js',

@@ -9,6 +9,7 @@ import {
 } from '@loaders.gl/core/geoarrow';
 import * as arrow from 'apache-arrow';
 import {isArrowRecordBatch} from '@loaders.gl/core/schema-utils';
+import {_JSONPath} from '@loaders.gl/tables/json/api';
 import {ParseGeoArrowInput, ParseGeoArrowResult} from '@loaders.gl/tables/arrow';
 import {
   isPlainObject,
@@ -600,7 +601,6 @@ export async function* readBatch(
       // Set the streamed data correctly is Batch json path is set
       // and the path streamed is not the top level object (jsonpath = '$')
       if (batch.jsonpath && batch.jsonpath.length > 1) {
-        const {_JSONPath} = await import('@loaders.gl/tables/json/api');
         const streamingPath = new _JSONPath(batch.jsonpath);
         streamingPath.setFieldAtPath(result, batches);
       } else if (batch.jsonpath && batch.jsonpath.length === 1) {

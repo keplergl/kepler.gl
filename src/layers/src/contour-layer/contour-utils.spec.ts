@@ -386,8 +386,6 @@ describe('contour mesh', () => {
         ];
     const source = [feature(coordinates)];
     const original = JSON.stringify(source);
-    const meshOptions = globe ? {resolution: 10, wrapLongitude: false} : {wrapLongitude: true};
-    const {fill} = buildContourMesh(source, meshOptions);
     const viewport = globe
       ? new GlobeViewport({
           width: 200,
@@ -398,6 +396,7 @@ describe('contour mesh', () => {
           resolution: 10
         })
       : new WebMercatorViewport({width: 200, height: 200, longitude: 180, latitude: 85, zoom: 3});
+    let meshOptions = {resolution: 0, wrapLongitude: !globe};
     const onError = jest.fn();
     const manager = new LayerManager(device, {viewport});
     manager.setProps({onError});
@@ -410,6 +409,8 @@ describe('contour mesh', () => {
         extruded: false
       });
       manager.setLayers([legacy]);
+      meshOptions = {...meshOptions, resolution: legacy.getSubdivisionStep()};
+      const {fill} = buildContourMesh(source, meshOptions);
       const tessellator = legacy.state.polygonTesselator;
       const expected = triangles({
         attributes: {
@@ -434,7 +435,9 @@ describe('contour mesh', () => {
         for (const triangle of actual) {
           for (const axis of [0, 1]) {
             const values = triangle.map(point => point[axis]);
-            expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(10);
+            expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(
+              meshOptions.resolution
+            );
           }
         }
       } else {

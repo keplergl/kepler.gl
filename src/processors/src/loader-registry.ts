@@ -46,7 +46,7 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     id: 'json',
     extensions: ['json', 'geojson'],
     mimeTypes: ['application/json', 'application/geo+json'],
-    load: async () => (await import('@loaders.gl/tables/json')).JSONLoader
+    load: async () => (await import('@loaders.gl/tables/json/bundled')).JSONLoader
   },
   {
     id: 'ndjson',

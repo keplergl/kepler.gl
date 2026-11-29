@@ -8,7 +8,7 @@ import {getMVTMetadata, getFieldsFromTile} from '@kepler.gl/table';
 import useFetchVectorTileMetadata from './use-fetch-vector-tile-metadata';
 
 jest.mock('@loaders.gl/tiles/pmtiles', () => ({
-  PMTilesLoader: {createDataSourceSync: jest.fn()}
+  PMTilesLoaderWithParser: {createDataSourceSync: jest.fn()}
 }));
 jest.mock('@kepler.gl/table', () => ({
   getMVTMetadata: jest.fn(),

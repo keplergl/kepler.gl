@@ -50,7 +50,7 @@ describe('local dataset import through the MCP bridge', () => {
     ctx = {
       getVisState: () => ({
         ...(store.getState() as {map: {visState: VisState}}).map.visState,
-        loadOptions: {worker: false}
+        loadOptions: {core: {worker: false}}
       }),
       dispatch: action => store.dispatch(wrapTo('map', action))
     } as unknown as KeplerContext;
@@ -217,7 +217,7 @@ describe('local dataset import through the MCP bridge', () => {
       const getVisState = ctx.getVisState;
       ctx.getVisState = () => ({
         ...getVisState(),
-        loadOptions: {worker: false, mimeType: 'application/json'}
+        loadOptions: {core: {worker: false, mimeType: 'application/json'}}
       });
       const feature = {
         type: 'Feature',
@@ -243,7 +243,7 @@ describe('local dataset import through the MCP bridge', () => {
     const getVisState = ctx.getVisState;
     ctx.getVisState = () => ({
       ...getVisState(),
-      loadOptions: {worker: false, mimeType: 'application/json'}
+      loadOptions: {core: {worker: false, mimeType: 'application/json'}}
     });
     const filePath = join(directory, 'data.txt');
     await writeFile(

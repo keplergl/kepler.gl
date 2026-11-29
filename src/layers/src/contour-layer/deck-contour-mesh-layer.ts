@@ -77,7 +77,7 @@ export default class ContourMeshLayer extends CompositeLayer<ContourMeshLayerPro
 
   renderLayers() {
     const {data, getFillColor, getSurfaceNormal} = this.props;
-    const mesh = this.state.getMesh(this.props, this.context.viewport.resolution);
+    const mesh = this.state.getMesh(this.props, this.getSubdivisionStep());
     if (!mesh.length) return null;
     const FillLayer = getSurfaceNormal ? ContourSurfaceLayer : SolidPolygonLayer;
     return new FillLayer({

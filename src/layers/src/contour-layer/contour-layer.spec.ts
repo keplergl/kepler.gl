@@ -684,7 +684,9 @@ test.each([true, false])(
           // Each pass must explicitly enable testing against that existing depth.
           gl.disable(gl.DEPTH_TEST);
           gl.colorMask(true, true, true, true);
-          setGLParameters(gl, parameters);
+          const {colorMask, ...legacyParameters} = parameters;
+          setGLParameters(gl, legacyParameters);
+          // Device parameters apply the color-write bitmask, unlike the legacy GL setter.
           setDeviceParameters(device, parameters);
           if (!gl.isEnabled(gl.DEPTH_TEST)) throw new Error('Contour depth testing is disabled');
           draw(z, [1, 0, 0, 1]);

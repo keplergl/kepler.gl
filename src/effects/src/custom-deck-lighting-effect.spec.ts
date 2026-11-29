@@ -44,9 +44,11 @@ describe('lighting effect during picking', () => {
       const layer = {
         id,
         props: layerProps,
+        internalState: {},
         context: {
           viewport: new WebMercatorViewport({width: 800, height: 600}),
-          defaultShaderModules: [shadow]
+          defaultShaderModules: [shadow],
+          layerManager: {projectionScaleResources: new Map()}
         }
       };
       const pass = new PickLayersPass(device);

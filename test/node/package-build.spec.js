@@ -254,7 +254,6 @@ test('demo source builds preserve H3 column geometry attributes', () => {
     )
     .map(property => property.getText(source))
     .join(',');
-  const sourceAliases = initializer('getLocalSourceStackAliases').getText(source);
   execFileSync(
     process.execPath,
     [
@@ -267,8 +266,6 @@ import {join} from 'node:path';
 import {build} from 'esbuild';
 
 const __dirname = process.cwd();
-const NODE_MODULES_DIR = '../../node_modules';
-const getLocalSourceStackAliases = ${sourceAliases};
 
 for (const minify of [false, true]) {
   const result = await build({
@@ -277,7 +274,6 @@ for (const minify of [false, true]) {
     format: 'iife',
     bundle: true,
     entryPoints: ['../../node_modules/@deck.gl/layers/src/column-layer/column-geometry.ts'],
-    alias: getLocalSourceStackAliases(),
     write: false,
     minify,
     globalName: 'ColumnGeometryBundle',

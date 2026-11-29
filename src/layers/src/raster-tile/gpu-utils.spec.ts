@@ -93,7 +93,7 @@ describe('NPY texture payloads', () => {
     expect(loadMock).toHaveBeenCalledWith(
       request.url,
       NPYLoader,
-      expect.objectContaining({fetch: fetchOverride})
+      expect.objectContaining({core: {fetch: fetchOverride}})
     );
   });
 
@@ -125,7 +125,7 @@ describe('NPY texture payloads', () => {
     expect(loadMock).toHaveBeenCalledWith(
       request.url,
       NPYLoader,
-      expect.objectContaining({fetch: {signal: controller.signal}})
+      expect.objectContaining({core: {fetch: {signal: controller.signal}}})
     );
   });
 

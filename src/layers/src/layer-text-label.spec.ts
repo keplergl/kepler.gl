@@ -142,14 +142,17 @@ describe('renderTextLabelLayer', () => {
           };
           if (globeEnabled) {
             expect(parameters.cullMode).toBe('none');
-            expect(parameters).toMatchObject({depthTest: true, depthMask: false});
+            expect(parameters).toMatchObject({
+              depthCompare: 'less-equal',
+              depthWriteEnabled: false
+            });
             // Disabling GPU face culling must retain the far-side shader guard.
             expect(props.type).toBe(
               id === 'characters' ? EnhancedMultiIconLayer : EnhancedTextBackgroundLayer
             );
           } else {
-            expect(parameters.cullMode).toBeUndefined();
-            expect(parameters.depthTest).toBe(false);
+            expect(parameters.cullMode ?? 'none').toBe('none');
+            expect(parameters.depthCompare).toBe('always');
             expect(props.type).toBeUndefined();
           }
         }

@@ -151,11 +151,6 @@ function isBinaryGeometry(value: unknown): value is Uint8Array | ArrayBuffer {
 
 /** Keep the existing decoder for ordinary WKB; decode collection envelopes here. */
 function parseWkbGeometry(buffer: ArrayBuffer): Geometry | null {
-  try {
-    return convertWKBToGeometry(buffer);
-  } catch {
-    // loaders.gl does not yet decode WKB GeometryCollection (type 7).
-  }
   const view = new DataView(buffer);
   const header = (offset: number) => {
     const order = view.getUint8(offset);
@@ -213,7 +208,7 @@ function parseWkbGeometry(buffer: ArrayBuffer): Geometry | null {
     return {geometry: {type: 'GeometryCollection', geometries}, end: cursor};
   };
   try {
-    if (header(0).kind !== 7) return null;
+    if (header(0).kind !== 7) return convertWKBToGeometry(buffer);
     const {geometry, end} = readGeometry(0, 0);
     return end === buffer.byteLength ? geometry : null;
   } catch {

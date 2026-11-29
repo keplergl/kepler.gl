@@ -9,7 +9,7 @@ import useFetchJson, {FetchJsonProps} from './use-fetch-raster-tile-metadata';
 
 jest.mock('global', () => ({fetch: jest.fn()}));
 jest.mock('@loaders.gl/tiles/pmtiles', () => ({
-  PMTilesLoader: {createDataSourceSync: jest.fn()}
+  PMTilesLoaderWithParser: {createDataSourceSync: jest.fn()}
 }));
 
 const URL = 'https://example.com/metadata.json';

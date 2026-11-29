@@ -35,6 +35,8 @@ function renderCells(layer: HexagonLayer, latitudes: number[]) {
     Object.assign(deckHexagon.state, update);
   });
   const viewport = new WebMercatorViewport({longitude: 0, latitude: 0, zoom: 4});
+  deckHexagon.internalState = {viewport};
+  deckHexagon.context = {viewport};
   const radiusCommon = viewport.distanceScales.unitsPerMeter[0] * deckHexagon.props.radius;
   const hexOriginCommon = [0, 0];
   deckHexagon.state = {aggregatorViewport: viewport, radiusCommon, hexOriginCommon};
