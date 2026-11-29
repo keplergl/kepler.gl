@@ -382,6 +382,7 @@ function HeaderCellFactory(
             toggleMoreOptions={toggleMoreOptions}
             sortTableColumn={sortTableColumn ? mode => sortTableColumn(column, mode) : undefined}
             pinTableColumn={onPin}
+            isPinned={isPinned}
             hideTableColumn={hideTableColumn ? onHide : undefined}
             copyTableColumn={onCopy}
             setDisplayFormat={setColumnDisplayFormat ? onSetDisplayFormat : undefined}
