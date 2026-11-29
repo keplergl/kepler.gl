@@ -25,7 +25,8 @@ const FilterOptionCard = styled(StyledFilteredOption)`
   font-family: inherit;
   line-height: inherit;
 
-  &:focus-visible {
+  /* Override the app-wide focus reset on either card. */
+  &&:focus {
     outline: 2px solid ${props => props.theme.textColorLT};
     outline-offset: 1px;
   }

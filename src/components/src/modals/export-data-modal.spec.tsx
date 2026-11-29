@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import {registerEntry} from '@kepler.gl/actions';
 import {EXPORT_DATA_TYPE, EXPORT_DATA_TYPE_OPTIONS} from '@kepler.gl/constants';
 import {keplerGlReducer} from '@kepler.gl/reducers';
+import {theme} from '@kepler.gl/styles';
 import {Datasets} from '@kepler.gl/table';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -106,6 +107,7 @@ describe('ExportDataModal', () => {
     const group = screen.getByRole('radiogroup', {name: 'Filter Data'});
     const unfiltered = within(group).getByRole('radio', {name: 'Unfiltered Data'});
     const filtered = within(group).getByRole('radio', {name: 'Filtered data'});
+    const focusRing = {outline: `2px solid ${theme.textColorLT}`};
     expect(unfiltered).toBeChecked();
     expect(unfiltered).toHaveAccessibleDescription('3 Rows');
     expect(filtered).not.toBeChecked();
@@ -115,9 +117,12 @@ describe('ExportDataModal', () => {
     await user.tab();
     await user.tab();
     expect(unfiltered).toHaveFocus();
+    expect(unfiltered).toHaveStyle(focusRing);
 
     await user.tab();
     expect(filtered).toHaveFocus();
+    expect(filtered).toHaveStyle(focusRing);
+    expect(unfiltered).not.toHaveStyle(focusRing);
     expect(unfiltered).toBeChecked();
     expect(onChangeExportFiltered).not.toHaveBeenCalled();
 
