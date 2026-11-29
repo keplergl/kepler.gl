@@ -434,7 +434,7 @@ export default function EffectConfiguratorFactory(
     effect,
     updateEffectConfig
   }) => {
-    const uniforms = effect.deckEffect?.module.propTypes || defaultUniforms;
+    const uniforms = effect.deckEffect?.module?.propTypes || defaultUniforms;
     const parameterDescriptions = effect.getParameterDescriptions();
     const {parameters, id} = effect;
 
@@ -509,7 +509,7 @@ export default function EffectConfiguratorFactory(
 
         const paramName = desc.name;
 
-        const rawUniform = uniforms[desc.name];
+        const rawUniform = uniforms[desc.name] ?? desc.defaultValue ?? parameters[desc.name];
         if (rawUniform && rawUniform.private) {
           return null;
         }

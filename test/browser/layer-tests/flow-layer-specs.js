@@ -659,9 +659,9 @@ test('#FlowLayer -> picking and globe rendering survive filtered data changes', 
     });
     manager.setLayers([composite]);
     // Wait for source CRS initialization, then the provider's binary attributes.
-    await new Promise(setImmediate);
+    await new Promise(resolve => setTimeout(resolve, 0));
     manager.updateLayers();
-    await new Promise(setImmediate);
+    await new Promise(resolve => setTimeout(resolve, 0));
     manager.updateLayers();
     return composite;
   };

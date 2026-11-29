@@ -305,7 +305,7 @@ test('#BitmapOverlayLayer -> elevation offset raises the image, bounds and align
         });
         manager.setLayers(layers);
         // The globe viewport resolves its source CRS before initializing layers.
-        await new Promise(setImmediate);
+        await new Promise(resolve => setTimeout(resolve, 0));
         manager.updateLayers();
         const altitude = Number.isFinite(elevationOffset) ? elevationOffset : 0;
         for (const deckLayer of layers) {
