@@ -84,7 +84,8 @@ const resolveWorkspaceVisgl = {
     build.onResolve(
       {filter: /^(?:@(?:deck|luma|math)\.gl\/|@deck\.gl-community\/|probe\.gl(?:\/|$))/},
       args => {
-        if (args.pluginData?.resolvingWorkspaceVisgl) return;
+        // Legacy dependencies still use the math.gl 4 root export.
+        if (args.path === '@math.gl/core' || args.pluginData?.resolvingWorkspaceVisgl) return;
         return build.resolve(args.path, {
           kind: args.kind,
           resolveDir: join(__dirname, NODE_MODULES_DIR),
