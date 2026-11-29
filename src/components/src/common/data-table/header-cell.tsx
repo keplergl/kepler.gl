@@ -232,7 +232,9 @@ function HeaderCellFactory(
     const column = columns[columnIndex];
 
     const isGhost = Boolean(column.ghost);
-    const isSorted = isGhost ? false : sortColumn[column];
+    const sortDirection = isGhost ? undefined : sortColumn[column];
+    const isAscending = sortDirection === SORT_ORDER.ASCENDING;
+    const isSorted = isAscending || sortDirection === SORT_ORDER.DESCENDING;
     const firstCell = columnIndex === 0;
     const {columnStats, isLoadingStats, type, format} = colMeta[isGhost ? '' : column] || {};
     const isFormatted = isGhost ? false : Boolean(colMeta[column]?.displayFormat);
@@ -373,7 +375,7 @@ function HeaderCellFactory(
                 aria-describedby={isSorted ? sortStatusId : undefined}
               >
                 {isSorted ? (
-                  isSorted === SORT_ORDER.ASCENDING ? (
+                  isAscending ? (
                     <ArrowUp height="14px" />
                   ) : (
                     <ArrowDown height="14px" />
@@ -383,7 +385,7 @@ function HeaderCellFactory(
               {isSorted ? (
                 <span id={sortStatusId} hidden>
                   {actionLabel(
-                    isSorted === SORT_ORDER.ASCENDING
+                    isAscending
                       ? 'modal.dataTable.sortedAscending'
                       : 'modal.dataTable.sortedDescending'
                   )}

@@ -278,12 +278,12 @@ describe('column header menu', () => {
   });
 });
 
-test('names header actions and exposes the current sort direction after keyboard activation', async () => {
+test.each(['region', 'constructor'])('labels %s actions and sort direction', async column => {
   function SortableHeader() {
     const [direction, setDirection] = useState<string>();
     const props = {
-      colMeta,
-      sortColumn: direction ? {region: direction} : {},
+      colMeta: {[column]: {...colMeta.region, name: column}},
+      sortColumn: direction ? {[column]: direction} : {},
       sortTableColumn: () =>
         setDirection(current =>
           current === SORT_ORDER.ASCENDING ? SORT_ORDER.DESCENDING : SORT_ORDER.ASCENDING
@@ -295,14 +295,14 @@ test('names header actions and exposes the current sort direction after keyboard
         <HeaderCell
           cellInfo={{
             columnIndex: 0,
-            key: 'region',
+            key: column,
             style: {},
             isScrolling: false,
             isVisible: true,
             parent: null,
             rowIndex: 0
           }}
-          columns={columns}
+          columns={[column]}
           isPinned={false}
           showStats={false}
           moreOptionsColumn={null}
@@ -316,9 +316,9 @@ test('names header actions and exposes the current sort direction after keyboard
 
   renderWithTheme(<SortableHeader />);
   const user = userEvent.setup();
-  const sortButton = screen.getByRole('button', {name: 'Sort region'});
-  expect(screen.getByRole('button', {name: 'Format region'})).toBeInTheDocument();
-  expect(screen.getByRole('button', {name: 'Options for region'})).toBeInTheDocument();
+  const sortButton = screen.getByRole('button', {name: `Sort ${column}`});
+  expect(screen.getByRole('button', {name: `Format ${column}`})).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: `Options for ${column}`})).toBeInTheDocument();
   expect(sortButton).not.toHaveAccessibleDescription();
 
   await user.tab();
