@@ -16,6 +16,7 @@ import {
   CheckMark
 } from '../common/styled-components';
 import {ItemSelector} from '../common/item-selector/item-selector';
+import {ListItem, ListItemProps} from '../common/item-selector/dropdown-list';
 import {StyledWarning} from './export-map-modal/components';
 
 const CompactExportSection = styled(StyledExportSection)`
@@ -44,9 +45,13 @@ const selectorProps = {
   searchable: false,
   inputTheme: 'light',
   showArrow: true,
-  displayOption: 'label',
   getOptionValue: 'id'
 };
+
+// The selector compares displayOption to highlight a row. Match datasets by ID and render their label.
+const DatasetListItem = (props: ListItemProps<{label: string}>) => (
+  <ListItem {...props} displayOption={dataset => dataset.label} />
+);
 
 const getDataRowCount = (
   datasets: Datasets,
@@ -188,6 +193,8 @@ const ExportDataModalFactory = () => {
                 intl={intl}
                 selectedItems={datasetOption}
                 options={datasetOptions}
+                displayOption="id"
+                DropDownLineItemRenderComponent={DatasetListItem}
                 onChange={id => {
                   if (typeof id === 'string' && id !== datasetOption.id) {
                     applyCPUFilter(id);
@@ -212,6 +219,7 @@ const ExportDataModalFactory = () => {
                 intl={intl}
                 selectedItems={dataTypeOption}
                 options={availableDataTypes}
+                displayOption="label"
                 disabled={!availableDataTypes.length}
                 onChange={id => {
                   if (typeof id === 'string' && id !== dataTypeOption?.id)

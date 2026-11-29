@@ -70,6 +70,42 @@ describe('ExportDataModal', () => {
     expect(onDataType).toHaveBeenCalledWith(EXPORT_DATA_TYPE.GEOJSON);
   });
 
+  test('highlights only the selected dataset when two datasets share a label', async () => {
+    const user = userEvent.setup();
+    const onSelect = jest.fn();
+    const sameLabel = {...datasets, copy: {...datasets.trips}};
+    const modal = (selectedDataset: string) => (
+      <IntlWrapper>
+        <ExportDataModal
+          datasets={sameLabel as unknown as Datasets}
+          selectedDataset={selectedDataset}
+          dataType={EXPORT_DATA_TYPE.CSV}
+          filtered={false}
+          applyCPUFilter={jest.fn()}
+          onChangeExportSelectedDataset={onSelect}
+          onChangeExportDataType={jest.fn()}
+          onChangeExportFiltered={jest.fn()}
+        />
+      </IntlWrapper>
+    );
+    const {rerender} = renderWithTheme(modal('copy'));
+    const openDatasetMenu = async () => {
+      await user.click(within(screen.getByRole('group', {name: 'Dataset'})).getByText('Trips'));
+      return within(screen.getByRole('dialog')).getAllByText('Trips');
+    };
+
+    const [original, copy] = await openDatasetMenu();
+    expect(original.closest('.list__item')).not.toHaveClass('selected');
+    expect(copy.closest('.list__item')).toHaveClass('selected');
+    await user.click(original);
+    expect(onSelect).toHaveBeenCalledWith('trips');
+
+    rerender(modal('trips'));
+    const [selectedOriginal, unselectedCopy] = await openDatasetMenu();
+    expect(selectedOriginal.closest('.list__item')).toHaveClass('selected');
+    expect(unselectedCopy.closest('.list__item')).not.toHaveClass('selected');
+  });
+
   test('selects unfiltered data when custom export settings omit filtered', () => {
     const reducer = keplerGlReducer.initialState({
       uiState: {exportData: {selectedDataset: 'trips', dataType: EXPORT_DATA_TYPE.GEOJSON}}
