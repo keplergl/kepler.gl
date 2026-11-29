@@ -189,6 +189,54 @@ describe('ChartPanelContent', () => {
     expect(queryByLabelText('Unpin chart')).toBeNull();
     expect(getByText('Select a dataset to plot this chart.')).toBeInTheDocument();
   });
+
+  test('keeps heatmap averages and selections distinct when category labels contain pipes', () => {
+    const xField = {name: 'x', type: 'string'};
+    const yField = {name: 'y', type: 'string'};
+    const valueField = {name: 'value', type: 'integer'};
+    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+      fields: [xField, yField, valueField] as any,
+      rows: [
+        ['A', 'B|C', 0],
+        ['A|B', 'B|C', 10],
+        ['A', 'C', 20]
+      ]
+    });
+    const heatmap = createHeatmapChart({
+      id: 'heatmap',
+      dataId: 'd1',
+      pinned: true,
+      xAxis: {field: xField, aggregation: BinType.uniqueBin},
+      yAxis: {field: yField, aggregation: BinType.uniqueBin},
+      value: {field: valueField, aggregation: 'average'},
+      crossFilter: {
+        enabled: true,
+        filterId: 'selection',
+        fieldNames: {x: 'x', y: 'y'},
+        value: {x: 'A|B|C', y: 'B|C'}
+      }
+    });
+    const {getByRole, store} = renderManager({
+      ...INITIAL_VIS_STATE,
+      datasets: {d1: dataset},
+      charts: [heatmap]
+    });
+    const measured = getByRole('button', {name: /^A \/ B\|C:/});
+    const missing = getByRole('button', {name: 'A|B / C: No data'});
+    expect(measured).toHaveTextContent('0');
+    expect(missing).toHaveTextContent('—');
+    expect(measured).toHaveAttribute('aria-pressed', 'true');
+    expect(missing).not.toHaveAttribute('aria-pressed');
+
+    fireEvent.click(missing);
+    expect(missing).toHaveAttribute('aria-pressed', 'true');
+    expect(measured).not.toHaveAttribute('aria-pressed');
+    expect(store.getState().visState.filters.map(filter => filter.value)).toEqual([['A|B'], ['C']]);
+    fireEvent.click(measured);
+    expect(store.getState().visState.filters.map(filter => filter.value)).toEqual([['A'], ['B|C']]);
+    fireEvent.click(measured);
+    expect(store.getState().visState.filters).toHaveLength(0);
+  });
 });
 
 const intl = createIntl({locale: 'en', messages: messages.en});

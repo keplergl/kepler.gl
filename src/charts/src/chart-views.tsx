@@ -947,6 +947,15 @@ function heatLabelColor(value: number, max: number, colors: string[]): string {
   return luminance > 0.55 ? 'rgba(0, 0, 0, 0.85)' : 'rgba(255, 255, 255, 0.95)';
 }
 
+/** Saved heatmap selections contain both the joined axis key and the Y bin. */
+export function heatmapCellKey(joinedKey: string, y: string): string {
+  // A single separator already identifies the pair. Multiple separators need the Y bin
+  // to distinguish e.g. ("A", "B|C") from ("A|B", "C").
+  return joinedKey.indexOf('|') === joinedKey.lastIndexOf('|')
+    ? joinedKey
+    : JSON.stringify([joinedKey, y]);
+}
+
 export function HeatmapView({
   cells,
   colors,
@@ -976,7 +985,7 @@ export function HeatmapView({
   const xs = Array.from(new Set(cells.map(c => c.x)));
   const ys = Array.from(new Set(cells.map(c => c.y)));
   const max = Math.max(1, ...cells.map(c => c.value));
-  const lookup = new Map(cells.map(c => [`${c.x}|${c.y}`, c]));
+  const lookup = new Map(cells.map(c => [heatmapCellKey(`${c.x}|${c.y}`, c.y), c]));
   const hasHover = Boolean(hovered);
   const maxHeaderLen = Math.max(1, ...xs.map(x => displayBinKey(String(x)).length));
   const maxSideLen = Math.max(1, ...ys.map(y => displayBinKey(String(y)).length));
@@ -1032,7 +1041,7 @@ export function HeatmapView({
               </HeatLabelText>
             </HeatLabel>
             {xs.map(x => {
-              const cellKey = `${x}|${y}`;
+              const cellKey = heatmapCellKey(`${x}|${y}`, y);
               const cell = lookup.get(cellKey);
               const value = cell?.value ?? 0;
               const label = cell?.isMissing ? '—' : formatNumber(value);
