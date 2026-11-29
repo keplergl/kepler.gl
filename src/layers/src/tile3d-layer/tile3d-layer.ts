@@ -7,7 +7,7 @@ import {LightingEffect as DeckLightingEffect} from '@deck.gl/core';
 import type {Layer as DeckLayer, LayersList} from '@deck.gl/core';
 import {Tiles3DLoader, resolveCesiumIonTileset} from '@loaders.gl/tiles-3d/3d-tiles';
 import {I3SLoader} from '@loaders.gl/tiles-3d/i3s';
-import {Tileset3D, Tile3D} from '@loaders.gl/tiles-3d';
+import {Tileset3D, Tile3D} from '@loaders.gl/tiles-3d/tileset';
 import {parsePBRMaterial} from '@luma.gl/engine/gltf';
 
 import Layer from '../base-layer';

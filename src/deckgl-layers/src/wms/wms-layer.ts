@@ -14,10 +14,10 @@ import {
 } from '@deck.gl/core';
 import {BitmapLayer} from '@deck.gl/layers';
 import {createDataSourceSync} from '@loaders.gl/core';
-import {ImageSource, WMSLoader} from '@loaders.gl/ogc/wms';
+import {ImageSource, WMSLoader} from '@loaders.gl/ogc/wms/bundled';
 
 import type {ImageSourceMetadata} from '@loaders.gl/core/loader-utils';
-import type {ImageType} from '@loaders.gl/ogc/wms';
+import type {ImageType} from '@loaders.gl/ogc/wms/bundled';
 
 // TODO: This is a modified copy of WMSLayer from deck.gl. Remove this once we upgrade deck.gl and loaders.gl.
 

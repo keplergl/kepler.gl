@@ -13,7 +13,7 @@ import {createDataContainer, validateInputData} from '@kepler.gl/utils';
 import {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
 import * as arrow from 'apache-arrow';
 import {tableFromIPC} from 'apache-arrow';
-import {openZipArchive} from '@loaders.gl/archives/zip';
+import {openZipArchive} from '@loaders.gl/archives/api';
 import {KeplerTable} from '@kepler.gl/table';
 import {arrowSchemaToFields, processArrowTable, processRowObject} from '../data-processor';
 import type {Feature, FeatureCollection, Geometry} from 'geojson';

@@ -8,11 +8,7 @@ import {
   BinaryDataFromGeoArrow
 } from '@loaders.gl/core/geoarrow';
 import * as arrow from 'apache-arrow';
-import {
-  parseGeoArrowOnWorker,
-  ParseGeoArrowInput,
-  ParseGeoArrowResult
-} from '@loaders.gl/tables/arrow';
+import {ParseGeoArrowInput, ParseGeoArrowResult} from '@loaders.gl/tables/arrow';
 import {
   isPlainObject,
   generateHashIdFromString,
@@ -250,10 +246,12 @@ export async function parseGeoArrowBatchesOnWorkers(
     targetChunkCount?: number;
   } = {}
 ): Promise<GeoArrowBinaryData | undefined> {
-  const parseOnWorker = options.parseOnWorker || parseGeoArrowOnWorker;
   if (!options.parseOnWorker && typeof globalThis.Worker === 'undefined') {
     return undefined;
   }
+  const parseOnWorker =
+    options.parseOnWorker ||
+    (await import('@loaders.gl/tables/arrow/triangulate-on-worker')).parseGeoArrowOnWorker;
 
   const jobs: Array<{
     columnIndex: number;
@@ -593,7 +591,7 @@ export async function* readBatch(
       // Set the streamed data correctly is Batch json path is set
       // and the path streamed is not the top level object (jsonpath = '$')
       if (batch.jsonpath && batch.jsonpath.length > 1) {
-        const {_JSONPath} = await import('@loaders.gl/tables/json');
+        const {_JSONPath} = await import('@loaders.gl/tables/json/api');
         const streamingPath = new _JSONPath(batch.jsonpath);
         streamingPath.setFieldAtPath(result, batches);
       } else if (batch.jsonpath && batch.jsonpath.length === 1) {
@@ -692,7 +690,8 @@ export async function readFileInBatches({
     gis: {
       reproject: Boolean(
         companionFiles?.some(
-          file => file.name.toLowerCase() === displayFileName.replace(/\.shp$/i, '.prj').toLowerCase()
+          file =>
+            file.name.toLowerCase() === displayFileName.replace(/\.shp$/i, '.prj').toLowerCase()
         )
       ),
       targetCrs: 'WGS84'

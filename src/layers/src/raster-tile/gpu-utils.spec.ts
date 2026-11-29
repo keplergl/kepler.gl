@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {FetchError, fetchFile, load, parse} from '@loaders.gl/core';
-import {ImageLoader} from '@loaders.gl/images';
+import {ImageLoader} from '@loaders.gl/images/image/bundled';
 import {NPYLoader} from '@loaders.gl/scientific/npy';
 // @ts-ignore GL resolution depends on moduleResolution setting
 import {GL} from '@luma.gl/constants';
