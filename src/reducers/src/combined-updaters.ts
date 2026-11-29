@@ -740,9 +740,10 @@ export const setMapSplitModeUpdater = (
 
   let newUiState = uiStateToggleSplitMapUpdater(state.uiState);
 
-  const isSplit = newVisState.splitMaps.length !== 0;
+  const isEnteringSplit =
+    prevMode === MapSplitMode.SINGLE_MAP && newVisState.splitMaps.length !== 0;
   const isLegendActive = newUiState.mapControls?.mapLegend?.active;
-  if (isSplit && !isLegendActive) {
+  if (isEnteringSplit && !isLegendActive) {
     newUiState = toggleMapControlUpdater(newUiState, {
       payload: {panelId: 'mapLegend', index: 0}
     });
