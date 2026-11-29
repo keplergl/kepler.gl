@@ -15,21 +15,17 @@ function expectGuardAccepts<T>(guard: (input: unknown) => input is T, input: NoI
 }
 
 test('loader results and type guards accept features with null geometry', () => {
-  const feature = {
-    type: 'Feature',
-    geometry: null,
-    properties: {}
-  } satisfies ReturnType<typeof getGeoJsonFromLoaderResult>;
-  const collection = {
-    type: 'FeatureCollection',
-    features: [feature]
-  } satisfies ReturnType<typeof getGeoJsonFromLoaderResult>;
+  const feature = {type: 'Feature', geometry: null, properties: null} as const;
+  const collection = {type: 'FeatureCollection' as const, features: [feature]};
+  const expected: ReturnType<typeof getGeoJsonFromLoaderResult>[] = [feature, collection];
+  expect([getGeoJsonFromLoaderResult(feature), getGeoJsonFromLoaderResult([feature])]).toEqual(
+    expected
+  );
+  expect(isFeature({type: 'Feature', geometry: null, title: 'Map search'})).toBe(false);
 
   expectGuardAccepts(isFeature, feature);
   expectGuardAccepts(isFeatureCollection, collection);
   expectGuardAccepts(isGeoJsonFeatureArray, collection.features);
   expectGuardAccepts(isGeoJson, feature);
   expectGuardAccepts(isGeoJson, collection);
-  expect(getGeoJsonFromLoaderResult(feature)).toBe(feature);
-  expect(getGeoJsonFromLoaderResult(collection.features)).toEqual(collection);
 });

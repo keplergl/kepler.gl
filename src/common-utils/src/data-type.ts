@@ -56,11 +56,7 @@ function toTypeAnalyzerValue(value: unknown): unknown {
 function isGeoJsonGeometry(value: unknown, depth = 0): boolean {
   if (!value || typeof value !== 'object' || depth > 32) return false;
   const geometry = value as Record<string, unknown>;
-  if (geometry.type === 'Feature') {
-    return (
-      (depth === 0 && geometry.geometry === null) || isGeoJsonGeometry(geometry.geometry, depth + 1)
-    );
-  }
+  if (geometry.type === 'Feature') return isGeoJsonGeometry(geometry.geometry, depth + 1);
   if (geometry.type === 'GeometryCollection') {
     return (
       Array.isArray(geometry.geometries) &&

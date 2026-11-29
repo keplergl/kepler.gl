@@ -35,7 +35,7 @@ import {
   ProcessorResult
 } from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
-import type {Feature, FeatureCollection, Geometry} from 'geojson';
+import type * as GeoJSON from 'geojson';
 
 import {
   processArrowBatches,
@@ -375,38 +375,39 @@ export function isArrowData(data: any): boolean {
   return Array.isArray(data) && Boolean(data.length && data[0].data && data[0].schema);
 }
 
-type GeoJsonFeature = Feature<Geometry | null>;
-type GeoJsonFeatureCollection = FeatureCollection<Geometry | null>;
+type Feature = GeoJSON.Feature<GeoJSON.Geometry | null>;
+type FeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Geometry | null>;
 
-export function isGeoJson(json: unknown): json is GeoJsonFeature | GeoJsonFeatureCollection {
+export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
   // json can be feature collection
   // or single feature
   return isPlainObject(json) && (isFeature(json) || isFeatureCollection(json));
 }
 
-export function isFeature(json: unknown): json is GeoJsonFeature {
+export function isFeature(json: unknown): json is Feature {
   return (
     isPlainObject(json) &&
     json.type === 'Feature' &&
-    (json.geometry === null || Boolean(json.geometry))
+    (Boolean(json.geometry) ||
+      (json.geometry === null && (json.properties === null || isPlainObject(json.properties))))
   );
 }
 
-export function isFeatureCollection(json: unknown): json is GeoJsonFeatureCollection {
+export function isFeatureCollection(json: unknown): json is FeatureCollection {
   return isPlainObject(json) && json.type === 'FeatureCollection' && Boolean(json.features);
 }
 
-export function isGeoJsonFeatureArray(json: unknown): json is GeoJsonFeature[] {
-  return Array.isArray(json) && json.length > 0 && isFeature(json[0]);
+export function isGeoJsonFeatureArray(json: unknown): json is Feature[] {
+  if (!Array.isArray(json) || !isFeature(json[0])) return false;
+  // A null-geometry first row can also occur in a generic NDJSON table.
+  return json[0].geometry !== null || json.every(isFeature);
 }
 
 /**
  * Normalize loaders.gl GIS output (Feature arrays, geojson-table, object-row
  * tables of Features) into a GeoJSON Feature or FeatureCollection Kepler can process.
  */
-export function getGeoJsonFromLoaderResult(
-  data: unknown
-): GeoJsonFeature | GeoJsonFeatureCollection | null {
+export function getGeoJsonFromLoaderResult(data: unknown): Feature | FeatureCollection | null {
   if (isGeoJson(data)) {
     return data;
   }
@@ -417,7 +418,7 @@ export function getGeoJsonFromLoaderResult(
     return null;
   }
   if (data.shape === 'geojson-table' && Array.isArray(data.features)) {
-    return {type: 'FeatureCollection', features: data.features as GeoJsonFeature[]};
+    return {type: 'FeatureCollection', features: data.features as Feature[]};
   }
   if (data.shape === 'object-row-table' || data.shape === 'row-table') {
     if (isGeoJsonFeatureArray(data.data)) {

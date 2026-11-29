@@ -220,75 +220,49 @@ test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_
   ]);
 });
 
-const unlocatedFeature = {
-  type: 'Feature',
-  id: 'pending',
-  geometry: null,
-  properties: {name: 'No location'}
-};
-
 test.each([
-  {geometry: {type: 'Point', coordinates: [-122.42, 37.77]}, layerType: 'geojson'},
+  {layerType: 'geojson', geometry: {type: 'Point', coordinates: [-122.42, 37.77]}},
   {
+    layerType: 'trip',
     geometry: {
       type: 'LineString',
       coordinates: [
         [10, 20, 0, 1565577261],
         [11, 21, 0, 1565577321]
       ]
-    },
-    layerType: 'trip'
-  }
+    }
+  },
+  {layerType: 'geojson', geometry: null}
 ])(
-  'retains an unlocated row and renders the located feature in a $layerType layer',
+  'preserves unlocated rows when the companion geometry is $geometry',
   async ({geometry, layerType}) => {
+    const pending = {type: 'Feature', id: 'pending', geometry: null, properties: {name: 'Pending'}};
+    const located = {type: 'Feature', geometry, properties: {name: 'On map'}};
+    const input = geometry ? {type: 'FeatureCollection', features: [pending, located]} : pending;
     const {getByText, getByRole, store} = renderAddDataDialog(LoadDataModal);
+    const {longitude, latitude, zoom} = store.getState().mapState;
     fireEvent.click(getByText('Paste'));
     fireEvent.change(getByRole('textbox', {name: 'Paste data'}), {
-      target: {
-        value: JSON.stringify({
-          type: 'FeatureCollection',
-          features: [unlocatedFeature, {type: 'Feature', geometry, properties: {name: 'On map'}}]
-        })
-      }
+      target: {value: JSON.stringify(input)}
     });
     fireEvent.click(getByRole('button', {name: 'Add Data'}));
 
     await waitFor(() => {
       const {datasets, layers, layerData} = store.getState().visState;
       const [dataset] = Object.values(datasets as Datasets);
-      expect(dataset.dataContainer.numRows()).toBe(2);
-      const nameIndex = dataset.fields.findIndex(field => field.name === 'name');
-      const geojsonIndex = dataset.fields.findIndex(field => field.name === '_geojson');
-      expect(dataset.dataContainer.valueAt(0, nameIndex)).toBe('No location');
-      expect(dataset.dataContainer.valueAt(0, geojsonIndex)).toMatchObject({
-        id: 'pending',
-        geometry: null
-      });
-      const layerIndex = layers.findIndex(layer => layer.type === layerType);
-      expect(layerIndex).toBeGreaterThanOrEqual(0);
-      expect(layerData[layerIndex].data).toEqual([
-        expect.objectContaining({properties: {name: 'On map', index: 1}})
-      ]);
+      expect(dataset.dataContainer.numRows()).toBe(geometry ? 2 : 1);
+      expect(dataset.dataContainer.rowAsArray(0)).toEqual([pending, 'Pending']);
+      if (geometry) {
+        const index = layers.findIndex(layer => layer.type === layerType);
+        expect(layerData[index]?.data).toEqual([
+          expect.objectContaining({properties: {name: 'On map', index: 1}})
+        ]);
+      } else {
+        expect(store.getState().mapState).toMatchObject({longitude, latitude, zoom});
+      }
     });
   }
 );
-
-test('pasting only an unlocated feature preserves the viewport', async () => {
-  const {getByText, getByRole, store} = renderAddDataDialog(LoadDataModal);
-  const {latitude, longitude, zoom} = store.getState().mapState;
-  fireEvent.click(getByText('Paste'));
-  fireEvent.change(getByRole('textbox', {name: 'Paste data'}), {
-    target: {value: JSON.stringify(unlocatedFeature)}
-  });
-  fireEvent.click(getByRole('button', {name: 'Add Data'}));
-
-  await waitFor(() => {
-    const [dataset] = Object.values(store.getState().visState.datasets as Datasets);
-    expect(dataset.dataContainer.numRows()).toBe(1);
-  });
-  expect(store.getState().mapState).toMatchObject({latitude, longitude, zoom});
-});
 
 test.each(modalVariants)(
   '%s Add Data imports CSV and GeoJSON using their existing processors',
