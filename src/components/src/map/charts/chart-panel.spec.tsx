@@ -551,6 +551,49 @@ function renderEditable(chartConfig, datasets = {d1: makeDataset()}) {
 }
 
 describe('chart editing contracts', () => {
+  test('clears the map filter and chart selection together after changing the bin field or removing its filter', () => {
+    const chart = createBarChart({
+      id: 'cross-filter-bars',
+      dataId: 'd1',
+      applyFilters: true,
+      pinned: true,
+      display: {isConfigActive: true},
+      xAxis: {field: {name: 'group', type: 'string'}, aggregation: 'uniqueBin'},
+      yAxis: {field: {name: 'value', type: 'integer'}, aggregation: 'sum'}
+    });
+    const Manager = ChartManagerFactory(
+      EditableChartPanel,
+      (({children}) => <div>{children}</div>) as any,
+      EmptyControl as any
+    );
+    const {container, dispatch, getAllByLabelText, store} = renderManager(
+      {...INITIAL_VIS_STATE, datasets: {d1: makeDataset()}, charts: [chart]},
+      {},
+      Manager
+    );
+    const selectBar = () => {
+      const bar = container.querySelector('.bar-chart [role="button"]')!;
+      fireEvent.click(bar);
+      expect(bar).toHaveAttribute('aria-pressed', 'true');
+      expect(store.getState().visState.filters).toHaveLength(1);
+      expect(store.getState().visState.datasets.d1.filteredIndex).toHaveLength(2);
+    };
+
+    selectBar();
+    fireEvent.change(getAllByLabelText('Chart field')[0], {target: {value: 'value'}});
+    expect(store.getState().visState.filters).toHaveLength(0);
+    expect(store.getState().visState.datasets.d1.filteredIndex).toHaveLength(4);
+    expect(container.querySelector('.bar-chart [aria-pressed="true"]')).toBeNull();
+    expect(store.getState().visState.charts[0].crossFilter?.enabled).toBe(true);
+
+    fireEvent.change(getAllByLabelText('Chart field')[0], {target: {value: 'group'}});
+    selectBar();
+    dispatch(VisStateActions.removeFilter(0));
+    expect(store.getState().visState.filters).toHaveLength(0);
+    expect(store.getState().visState.datasets.d1.filteredIndex).toHaveLength(4);
+    expect(container.querySelector('.bar-chart [aria-pressed="true"]')).toBeNull();
+  });
+
   test('keeps a new big-number title accurate after changing its metric and dataset', () => {
     const firstDataset = makeDataset();
     const secondDataset = new KeplerTable({
