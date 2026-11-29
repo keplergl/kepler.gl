@@ -17,7 +17,12 @@ const ModalTab = styled.div`
 
   .load-data-modal__tab__inner {
     display: flex;
+    flex-wrap: wrap;
+    column-gap: 32px;
+    overflow-wrap: anywhere;
     width: 100%;
+
+    ${media.portable`column-gap: 16px;`};
   }
 
   .load-data-modal__tab__item.active {
@@ -34,21 +39,14 @@ const ModalTab = styled.div`
 const StyledLoadDataModalTabItem = styled.div`
   border-bottom: 3px solid transparent;
   cursor: pointer;
-  margin-left: 32px;
   padding: 16px 0;
   font-size: 14px;
   font-weight: 400;
   color: ${props => props.theme.subtextColorLT};
 
   ${media.portable`
-    margin-left: 16px;
     font-size: 12px;
   `};
-
-  :first-child {
-    margin-left: 0;
-    padding-left: 0;
-  }
 
   &:hover {
     color: ${props => props.theme.textColorLT};

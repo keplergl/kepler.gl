@@ -67,7 +67,7 @@ const modalVariants = [
   ['demo', DemoLoadDataModal]
 ] as const;
 
-function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true) {
+function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true, locale = 'en') {
   const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
   store.dispatch(toggleModal(ADD_DATA_ID));
   const addData = jest.fn((...args: Parameters<typeof updateVisData>) =>
@@ -83,7 +83,7 @@ function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true) {
   const ModalContainer = ModalContainerFactory(...dependencies);
   const state = store.getState();
   const view = renderWithTheme(
-    <IntlProvider locale="en" messages={{...messages.en, ...demoMessages.en}}>
+    <IntlProvider locale={locale} messages={{...messages[locale], ...demoMessages[locale]}}>
       <Provider store={demoStore}>
         {React.createElement(ModalContainer, {
           ...state,
@@ -121,6 +121,14 @@ test('short and full labels share the same import actions', () => {
   fireEvent.click(getByText('From Storage'));
   expect(getByText('No storage provider available')).toBeInTheDocument();
   fireEvent.click(getByText('Samples'));
+  expect(getByText('Example map')).toBeInTheDocument();
+});
+
+test('the translated tab row allows wrapping and keeps Samples selectable', () => {
+  const {getByText} = renderAddDataDialog(DemoLoadDataModal, true, 'es');
+  const samples = getByText(demoMessages.es['sampleMapsTab.trySampleDataShort']);
+  expect(samples.closest('.load-data-modal__tab__inner')).toHaveStyle({flexWrap: 'wrap'});
+  fireEvent.click(samples);
   expect(getByText('Example map')).toBeInTheDocument();
 });
 

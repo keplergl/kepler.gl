@@ -55,6 +55,30 @@ describe('custom locale messages', () => {
     expect(merged.fi['panel.close']).toBe('');
   });
 
+  test('keeps full and compact storage labels together across locale fallbacks', () => {
+    const full = 'modal.loadData.storage';
+    const compact = 'modal.loadData.storageShort';
+    const storageDefaults = {
+      en: {[full]: 'Load from Storage', [compact]: 'From Storage'},
+      fi: {[full]: 'Lataa tallennustilasta', [compact]: 'Tallennustilasta'}
+    };
+
+    const custom = mergeMessages(storageDefaults, {
+      en: {modal: {loadData: {storage: 'Team Library'}}},
+      fi: {[compact]: 'Kirjasto'}
+    });
+    expect(custom.en).toEqual({[full]: 'Team Library'});
+    expect(custom.fi).toEqual({[full]: 'Team Library', [compact]: 'Kirjasto'});
+
+    const localized = mergeMessages(storageDefaults, {
+      en: {[full]: 'Team Library', [compact]: 'Library'},
+      fi: {[full]: 'Tiimin kirjasto'}
+    });
+    expect(localized.en).toEqual({[full]: 'Team Library', [compact]: 'Library'});
+    expect(localized.fi).toEqual({[full]: 'Tiimin kirjasto'});
+    expect(mergeMessages(storageDefaults, {en: {}})).toEqual(storageDefaults);
+  });
+
   test.each([undefined, null, 'invalid', {}, {fi: {}}, {en: null}, {en: 'invalid'}])(
     'keeps defaults and reports invalid custom messages: %p',
     custom => {

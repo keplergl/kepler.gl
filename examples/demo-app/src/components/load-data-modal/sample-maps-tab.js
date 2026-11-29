@@ -37,6 +37,7 @@ const StyledTrySampleData = styled.div`
 
     ${media.portable`
       justify-content: flex-start;
+      margin-left: 0;
       padding-top: 16px;
     `};
   }
