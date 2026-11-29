@@ -289,6 +289,37 @@ test('#loader-registry -> geojsonl files become GeoJSON datasets', async t => {
   t.end();
 });
 
+test('#loader-registry -> geojsonl retains an unlocated first feature', async t => {
+  const feature = {
+    type: 'Feature',
+    id: 'pending',
+    properties: {name: 'alpha'},
+    geometry: null
+  };
+  const file = new File(
+    [
+      [
+        feature,
+        {
+          type: 'Feature',
+          properties: {name: 'beta'},
+          geometry: {type: 'Point', coordinates: [-122.5, 37.9]}
+        }
+      ]
+        .map(row => JSON.stringify(row))
+        .join('\n')
+    ],
+    'places.geojsonl'
+  );
+  const batch = await readLastBatch(file);
+  const [processed] = await processFileData({content: batch, fileCache: []});
+
+  t.equal(processed.info.format, 'geojson', 'unlocated first feature does not change format');
+  t.equal(processed.data.rows.length, 2, 'keeps both features');
+  t.deepEqual(processed.data.rows[0], [feature, 'alpha'], 'keeps its ID and attributes');
+  t.end();
+});
+
 test('#loader-registry -> ndjson row files stay row datasets', async t => {
   const ndjson = '{"name":"alpha","value":1}\n{"name":"beta","value":2}\n';
   const file = new File([ndjson], 'rows.ndjson', {type: ''});

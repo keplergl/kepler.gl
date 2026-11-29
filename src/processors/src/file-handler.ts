@@ -382,7 +382,11 @@ export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
 }
 
 export function isFeature(json: unknown): json is Feature {
-  return isPlainObject(json) && json.type === 'Feature' && Boolean(json.geometry);
+  return (
+    isPlainObject(json) &&
+    json.type === 'Feature' &&
+    (json.geometry === null || Boolean(json.geometry))
+  );
 }
 
 export function isFeatureCollection(json: unknown): json is FeatureCollection {

@@ -220,6 +220,45 @@ test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_
   ]);
 });
 
+test('pastes an unlocated GeoJSON feature as a row without rendering it', async () => {
+  const {getByText, getByRole, store} = renderAddDataDialog(LoadDataModal);
+  fireEvent.click(getByText('Paste'));
+  fireEvent.change(getByRole('textbox', {name: 'Paste data'}), {
+    target: {
+      value: JSON.stringify({
+        type: 'FeatureCollection',
+        features: [
+          {type: 'Feature', id: 'pending', geometry: null, properties: {name: 'No location'}},
+          {
+            type: 'Feature',
+            geometry: {type: 'Point', coordinates: [-122.42, 37.77]},
+            properties: {name: 'On map'}
+          }
+        ]
+      })
+    }
+  });
+  fireEvent.click(getByRole('button', {name: 'Add Data'}));
+
+  await waitFor(() => {
+    const {datasets, layers, layerData} = store.getState().visState;
+    const [dataset] = Object.values(datasets as Datasets);
+    expect(dataset.dataContainer.numRows()).toBe(2);
+    const nameIndex = dataset.fields.findIndex(field => field.name === 'name');
+    const geojsonIndex = dataset.fields.findIndex(field => field.name === '_geojson');
+    expect(dataset.dataContainer.valueAt(0, nameIndex)).toBe('No location');
+    expect(dataset.dataContainer.valueAt(0, geojsonIndex)).toMatchObject({
+      id: 'pending',
+      geometry: null
+    });
+    const layerIndex = layers.findIndex(layer => layer.type === 'geojson');
+    expect(layerIndex).toBeGreaterThanOrEqual(0);
+    expect(layerData[layerIndex].data).toEqual([
+      expect.objectContaining({properties: {name: 'On map', index: 1}})
+    ]);
+  });
+});
+
 test.each(modalVariants)(
   '%s Add Data imports CSV and GeoJSON using their existing processors',
   async (_, LoadData) => {

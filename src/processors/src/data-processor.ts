@@ -397,7 +397,8 @@ export function processGeojson(rawData: unknown): ProcessorResult {
   const allDataRows: Array<{_geojson: Feature} & keyof Feature> = [];
   for (let i = 0; i < normalizedGeojson.features.length; i++) {
     const f = normalizedGeojson.features[i];
-    if (f.geometry) {
+    // RFC 7946 allows unlocated Features; their attributes still form a dataset row.
+    if (f.geometry || (f.type === 'Feature' && f.geometry === null)) {
       const row = {
         // Reserve the first field for geometry to preserve existing field indices.
         _geojson: f,
