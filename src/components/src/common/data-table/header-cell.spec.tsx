@@ -47,7 +47,9 @@ function ColumnHeader({
   deleteTableColumn,
   createFilterFromColumn,
   metadata = colMeta,
-  typeChangeValues
+  typeChangeValues,
+  isPinned = false,
+  pinTableColumn = jest.fn()
 }: {
   renameTableColumn?: (column: string, newName: string) => void;
   changeTableColumnType?: (column: string, newType: string) => void;
@@ -55,6 +57,8 @@ function ColumnHeader({
   createFilterFromColumn?: (column: string) => void;
   metadata?: typeof colMeta;
   typeChangeValues?: unknown[];
+  isPinned?: boolean;
+  pinTableColumn?: HeaderCellProps['props']['pinTableColumn'];
 }) {
   const [moreOptionsColumn, setMoreOptionsColumn] = useState<string | null>(null);
   const props = {
@@ -67,7 +71,7 @@ function ColumnHeader({
         }
       : undefined,
     sortColumn: {},
-    pinTableColumn: jest.fn(),
+    pinTableColumn,
     copyTableColumn: jest.fn(),
     sortTableColumn: jest.fn(),
     renameTableColumn,
@@ -88,7 +92,7 @@ function ColumnHeader({
         rowIndex: 0
       }}
       columns={columns}
-      isPinned={false}
+      isPinned={isPinned}
       showStats={false}
       moreOptionsColumn={moreOptionsColumn}
       toggleMoreOptions={column =>
@@ -109,6 +113,38 @@ function startRename(container: HTMLElement) {
   fireEvent.click(screen.getByText('Rename'));
   return screen.getByLabelText('Rename column') as HTMLInputElement;
 }
+
+test('offers the inverse column action after moving between unpinned and pinned sections', () => {
+  function TableSections() {
+    const [pinned, setPinned] = useState(false);
+    const header = (
+      <ColumnHeader isPinned={pinned} pinTableColumn={() => setPinned(current => !current)} />
+    );
+    return (
+      <>
+        <section aria-label="Pinned columns">{pinned ? header : null}</section>
+        <section aria-label="Unpinned columns">{pinned ? null : header}</section>
+      </>
+    );
+  }
+
+  renderWithTheme(<TableSections />);
+  const pinned = screen.getByRole('region', {name: 'Pinned columns'});
+  const unpinned = screen.getByRole('region', {name: 'Unpinned columns'});
+  openMenu(unpinned);
+  fireEvent.click(screen.getByText('Pin Column'));
+  expect(unpinned).not.toHaveTextContent('region');
+
+  openMenu(pinned);
+  expect(screen.queryByText('Pin Column')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Unpin Column'));
+  expect(pinned).not.toHaveTextContent('region');
+
+  openMenu(unpinned);
+  expect(screen.queryByText('Unpin Column')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Pin Column'));
+  expect(pinned).toHaveTextContent('region');
+});
 
 describe('column header menu', () => {
   test('commits a rename on enter and on blur after an edit', () => {
