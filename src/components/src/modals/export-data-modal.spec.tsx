@@ -105,11 +105,12 @@ describe('ExportDataModal', () => {
         expect(select).toHaveStyle({outline: `2px solid ${theme.textColorLT}`});
         await user.keyboard('{Enter}');
         expect(showPicker).toHaveBeenCalledTimes(1);
-        const role = availability === 'available' ? 'combobox' : 'listbox';
-        expect(screen.getByRole(role, {name})).toBe(select);
+        const fallbackCount = availability === 'available' ? 0 : 1;
+        expect(screen.queryAllByRole('listbox', {name})).toHaveLength(fallbackCount);
+        expect(select).not.toHaveAttribute('size');
         await user.keyboard('{Escape}');
         await user.click(select);
-        expect(screen.getByRole(role, {name})).toBe(select);
+        expect(screen.queryAllByRole('listbox', {name})).toHaveLength(fallbackCount);
         if (availability === 'available') {
           // A native menu can dispatch a final click to its select after a choice.
           fireEvent.click(select);
@@ -119,6 +120,62 @@ describe('ExportDataModal', () => {
       }
     }
   );
+
+  test('uses native touch selection and an on-page keyboard list on a touch-capable device', async () => {
+    const user = userEvent.setup();
+    const onDataset = jest.fn();
+    const onDataType = jest.fn();
+    const activation = jest.fn((event: React.SyntheticEvent) => event.defaultPrevented);
+    renderWithTheme(
+      <IntlWrapper>
+        <div onPointerDown={activation} onMouseDown={activation} onClick={activation}>
+          <ExportDataModal
+            datasets={datasets as unknown as Datasets}
+            dataType={EXPORT_DATA_TYPE.CSV}
+            filtered={false}
+            applyCPUFilter={jest.fn()}
+            onChangeExportSelectedDataset={onDataset}
+            onChangeExportDataType={onDataType}
+            onChangeExportFiltered={jest.fn()}
+          />
+        </div>
+      </IntlWrapper>
+    );
+
+    const touchNavigator = Object.create(navigator, {maxTouchPoints: {value: 5}});
+    const navigatorSpy = jest.spyOn(window, 'navigator', 'get').mockReturnValue(touchNavigator);
+    try {
+      for (const name of ['Dataset', 'Data Type']) {
+        const select = screen.getByRole('combobox', {name}) as HTMLSelectElement;
+        const showPicker = jest.fn();
+        select.showPicker = showPicker;
+        await user.tab();
+        expect(select).toHaveFocus();
+        await user.keyboard('{Enter}');
+        const list = screen.getByRole('listbox', {name});
+        expect(list).toBeVisible();
+        expect(select).toHaveAttribute('aria-expanded', 'true');
+        await user.keyboard('{ArrowDown}{Enter}');
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        expect(select).toHaveFocus();
+
+        activation.mockClear();
+        await user.pointer({keys: '[TouchA]', target: select});
+        expect(activation.mock.results.map(result => result.value)).toEqual([false, false, false]);
+        expect(showPicker).not.toHaveBeenCalled();
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        const value = name === 'Dataset' ? 'trips' : EXPORT_DATA_TYPE.GEOJSON;
+        fireEvent.change(select, {target: {value}});
+      }
+      expect(onDataset.mock.calls).toEqual([['trips'], ['trips']]);
+      expect(onDataType.mock.calls).toEqual([
+        [EXPORT_DATA_TYPE.GEOJSON],
+        [EXPORT_DATA_TYPE.GEOJSON]
+      ]);
+    } finally {
+      navigatorSpy.mockRestore();
+    }
+  });
 
   test('opens each dropdown with Enter and applies the highlighted option on confirmation', async () => {
     const user = userEvent.setup();
@@ -148,10 +205,14 @@ describe('ExportDataModal', () => {
     await user.tab();
     await user.keyboard('{Enter}');
     const dataset = screen.getByRole('listbox', {name: 'Dataset'});
-    expect(dataset).toHaveFocus();
-    // JSDOM does not implement native listbox arrow navigation. The browser emits
-    // this change when the user moves the highlight to Trips.
-    fireEvent.change(dataset, {target: {value: 'trips'}});
+    const datasetControl = screen.getByRole('combobox', {name: 'Dataset'});
+    expect(datasetControl).toHaveFocus();
+    expect(datasetControl).toHaveAttribute('aria-controls', dataset.id);
+    await user.keyboard('{ArrowDown}');
+    expect(datasetControl).toHaveAttribute(
+      'aria-activedescendant',
+      within(dataset).getByRole('option', {name: 'Trips'}).id
+    );
     expect(onDataset).not.toHaveBeenCalled();
     expect(applyCPUFilter).not.toHaveBeenCalled();
     await user.tab();
@@ -160,7 +221,7 @@ describe('ExportDataModal', () => {
     expect(onDataset).not.toHaveBeenCalled();
     await user.tab({shift: true});
     await user.keyboard('{Enter}');
-    fireEvent.change(screen.getByRole('listbox', {name: 'Dataset'}), {target: {value: 'trips'}});
+    await user.keyboard('{ArrowDown}');
     await user.keyboard('{Enter}');
     expect(onDataset).toHaveBeenCalledWith('trips');
     expect(applyCPUFilter).toHaveBeenCalledWith('trips');
@@ -169,20 +230,33 @@ describe('ExportDataModal', () => {
     await user.tab();
     await user.keyboard('{Enter}');
     const format = screen.getByRole('listbox', {name: 'Data Type'});
-    expect(format).toHaveFocus();
-    expect(within(format).getByRole('option', {name: 'kml'})).toBeDisabled();
-    fireEvent.change(format, {target: {value: EXPORT_DATA_TYPE.GEOJSON}});
+    const formatControl = screen.getByRole('combobox', {name: 'Data Type'});
+    expect(formatControl).toHaveFocus();
+    expect(within(format).getByRole('option', {name: 'kml'})).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+    await user.keyboard('{ArrowDown}');
+    expect(formatControl).toHaveAttribute(
+      'aria-activedescendant',
+      within(format).getByRole('option', {name: 'geojson'}).id
+    );
     expect(onDataType).not.toHaveBeenCalled();
     await user.keyboard('{Escape}');
     expect(screen.getByRole('combobox', {name: 'Data Type'})).toHaveValue(EXPORT_DATA_TYPE.CSV);
     expect(onDataType).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('combobox', {name: 'Data Type'}));
-    fireEvent.change(screen.getByRole('listbox', {name: 'Data Type'}), {
-      target: {value: EXPORT_DATA_TYPE.GEOJSON}
-    });
-    await user.keyboard('{Enter}');
+    await user.keyboard('{Enter}{ArrowDown}{Enter}');
     expect(onDataType).toHaveBeenCalledWith(EXPORT_DATA_TYPE.GEOJSON);
     expect(screen.getByRole('combobox', {name: 'Data Type'})).toHaveFocus();
+
+    onDataType.mockClear();
+    await user.click(formatControl);
+    const menu = screen.getByRole('listbox', {name: 'Data Type'});
+    await user.click(within(menu).getByRole('option', {name: 'kml'}));
+    expect(onDataType).not.toHaveBeenCalled();
+    await user.click(within(menu).getByRole('option', {name: 'geojson'}));
+    expect(onDataType).toHaveBeenCalledWith(EXPORT_DATA_TYPE.GEOJSON);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
   test('chooses filtered or unfiltered export with the keyboard', async () => {
