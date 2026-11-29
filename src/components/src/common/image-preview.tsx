@@ -22,6 +22,10 @@ const StyledImagePreview = styled.div.attrs({
     padding: 8px 0px;
   }
 
+  .instruction {
+    text-align: center;
+  }
+
   .preview-image {
     background: #e2e2e2;
     border-radius: 4px;
@@ -117,11 +121,6 @@ const ImagePreview = ({
           {imageW} pixel x {imageH} pixel
         </div>
       ) : null}
-      {processingMessage ? (
-        <div role="status" className={processing ? 'instruction' : undefined}>
-          {processing ? processingMessage : null}
-        </div>
-      ) : null}
       <div className={`preview-image${transparentBackground ? ' preview-image--transparent' : ''}`}>
         <div className="preview-image-container">
           {processing ? (
@@ -141,6 +140,11 @@ const ImagePreview = ({
           )}
         </div>
       </div>
+      {processingMessage ? (
+        <div role="status" className="instruction">
+          <span style={{visibility: processing ? 'visible' : 'hidden'}}>{processingMessage}</span>
+        </div>
+      ) : null}
     </StyledImagePreview>
   );
 };

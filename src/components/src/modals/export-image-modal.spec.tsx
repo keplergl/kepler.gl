@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useCallback, useReducer, useState} from 'react';
-import {fireEvent, render, waitFor} from '@testing-library/react';
+import {fireEvent, render, waitFor, within} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 
@@ -182,7 +182,7 @@ test('switching to and from Custom at the same size accepts an identical PNG and
   }
 });
 
-test('announces why Download is unavailable while the preview is preparing', () => {
+test('shows the pending Download message below the preview and preserves its space when ready', () => {
   const modalWith = (exportImage: typeof INITIAL_UI_STATE.exportImage) => (
     <IntlProvider locale="en" messages={messages.en}>
       <ExportImageModal
@@ -195,18 +195,20 @@ test('announces why Download is unavailable while the preview is preparing', () 
     </IntlProvider>
   );
   const base = {...INITIAL_UI_STATE.exportImage, ratio: EXPORT_IMG_RATIOS.CUSTOM};
-  const {getByRole, rerender} = render(modalWith({...base, processing: true}), {
+  const {container, getByRole, rerender} = render(modalWith({...base, processing: true}), {
     wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
   });
   const status = getByRole('status');
-  expect(status).toHaveTextContent(/preparing the image preview.*download/i);
-  expect(status).toBeVisible();
+  const message = within(status).getByText(/preparing the image preview.*download/i);
+  const spinner = container.querySelector('.preview-image-spinner');
+  expect(spinner?.compareDocumentPosition(status)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(message).toBeVisible();
 
   rerender(modalWith({...base, processing: false, imageDataUri: 'data:image/png;base64,AA=='}));
   expect(getByRole('status')).toBe(status);
-  expect(status).toBeEmptyDOMElement();
-  expect(getByRole('img', {name: 'Map preview'})).toHaveAttribute(
-    'src',
-    'data:image/png;base64,AA=='
-  );
+  expect(message).toBeInTheDocument();
+  expect(message).toHaveStyle({visibility: 'hidden'});
+  const preview = getByRole('img', {name: 'Map preview'});
+  expect(preview).toHaveAttribute('src', 'data:image/png;base64,AA==');
+  expect(preview.compareDocumentPosition(status)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
