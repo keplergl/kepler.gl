@@ -7,6 +7,7 @@ import {applyMiddleware, createStore} from 'redux';
 import {IntlProvider} from 'react-intl';
 import {Provider} from 'react-redux';
 
+import {messages as demoMessages} from '../../../../examples/demo-app/src/constants/localization';
 import {replaceLoadDataModal} from '../../../../examples/demo-app/src/factories/load-data-modal';
 
 import {appInjector, LoadDataModalFactory, ModalContainerFactory} from '..';
@@ -54,14 +55,19 @@ const [, DemoLoadDataModalFactory] = replaceLoadDataModal();
 const DemoLoadDataModal = DemoLoadDataModalFactory(
   ...DemoLoadDataModalFactory.deps.map(factory => appInjector.get(factory))
 );
-const demoStore = createStore(() => ({demo: {app: {}, keplerGl: {map: {uiState: {}}}}}));
+const demoStore = createStore(() => ({
+  demo: {
+    app: {sampleMaps: [{id: 'example', label: 'Example map', size: 1, visible: true}]},
+    keplerGl: {map: {uiState: {}}}
+  }
+}));
 
 const modalVariants = [
   ['default', LoadDataModal],
   ['demo', DemoLoadDataModal]
 ] as const;
 
-function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true) {
+function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true, locale = 'en') {
   const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
   store.dispatch(toggleModal(ADD_DATA_ID));
   const addData = jest.fn((...args: Parameters<typeof updateVisData>) =>
@@ -77,7 +83,7 @@ function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true) {
   const ModalContainer = ModalContainerFactory(...dependencies);
   const state = store.getState();
   const view = renderWithTheme(
-    <IntlProvider locale="en" messages={messages.en}>
+    <IntlProvider locale={locale} messages={{...messages[locale], ...demoMessages[locale]}}>
       <Provider store={demoStore}>
         {React.createElement(ModalContainer, {
           ...state,
@@ -99,6 +105,32 @@ function renderAddDataDialog(LoadData: typeof LoadDataModal, withH3 = true) {
   );
   return {store, addData, ...view};
 }
+
+test('short and full labels share the same import actions', () => {
+  const {getByRole, getByText} = renderAddDataDialog(DemoLoadDataModal);
+  for (const [full, short] of [
+    ['Load Map using URL', 'Map'],
+    ['Load from Storage', 'From Storage'],
+    ['Try sample data', 'Samples']
+  ]) {
+    expect(getByText(short).parentElement).toBe(getByText(full).parentElement);
+  }
+
+  fireEvent.click(getByText('Map'));
+  expect(getByRole('button', {name: 'Fetch'})).toBeInTheDocument();
+  fireEvent.click(getByText('From Storage'));
+  expect(getByText('No storage provider available')).toBeInTheDocument();
+  fireEvent.click(getByText('Samples'));
+  expect(getByText('Example map')).toBeInTheDocument();
+});
+
+test('the translated tab row allows wrapping and keeps Samples selectable', () => {
+  const {getByText} = renderAddDataDialog(DemoLoadDataModal, true, 'es');
+  const samples = getByText(demoMessages.es['sampleMapsTab.trySampleDataShort']);
+  expect(samples.closest('.load-data-modal__tab__inner')).toHaveStyle({flexWrap: 'wrap'});
+  fireEvent.click(samples);
+  expect(getByText('Example map')).toBeInTheDocument();
+});
 
 test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_, LoadData) => {
   const {store, addData, getByRole, getByText, queryByRole} = renderAddDataDialog(LoadData);

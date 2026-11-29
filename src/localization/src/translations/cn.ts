@@ -568,6 +568,7 @@ export default {
     loadData: {
       upload: '上传文件',
       tileset: '瓦片集',
+      storageShort: '从存储加载',
       storage: '从存储中加载'
     },
     tripInfo: {
