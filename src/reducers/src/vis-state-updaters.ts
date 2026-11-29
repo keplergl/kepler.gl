@@ -9,6 +9,7 @@ import {console as Console} from 'global/window';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import get from 'es-toolkit/compat/get';
 import isEqual from 'es-toolkit/compat/isEqual';
+import partition from 'es-toolkit/compat/partition';
 import pick from 'es-toolkit/compat/pick';
 import uniq from 'es-toolkit/compat/uniq';
 import xor from 'es-toolkit/compat/xor';
@@ -2378,54 +2379,30 @@ export const removeFilterUpdater = (
 ): VisState => {
   const {idx} = action;
   const filter = state.filters[idx];
-  const owner = state.charts?.find(chart => chartOwnsFilter(chart, filter.id));
-
-  if (owner?.crossFilter) {
-    const crossFilter = {...owner.crossFilter, value: {}};
-    return removeFiltersMatching(
-      {
-        ...state,
-        charts: state.charts.map(chart => (chart === owner ? {...chart, crossFilter} : chart))
-      },
-      candidate => chartOwnsFilter(owner, candidate.id)
-    );
+  const ownerIdx = (state.charts || []).findIndex(chart =>
+    chartFilterIds(chart).includes(filter.id)
+  );
+  if (ownerIdx >= 0) {
+    const nextState = set(['charts', ownerIdx, 'crossFilter', 'value'], {}, state);
+    return removeChartFilters(nextState, [state.charts[ownerIdx]]);
   }
 
   const newFilters = [...state.filters.slice(0, idx), ...state.filters.slice(idx + 1)];
-  return applyRemovedFilters(state, newFilters, filter.dataId, id => id === filter.id);
+  return applyRemovedFilters(state, [filter], newFilters);
 };
 
-function removeFiltersMatching(state: VisState, matches: (filter: Filter) => boolean): VisState {
-  const removedIds = new Set<string>();
-  const datasetIds = new Set<string>();
-  const newFilters = state.filters.filter(filter => {
-    if (!matches(filter)) {
-      return true;
-    }
-    removedIds.add(filter.id);
-    filter.dataId.forEach(id => datasetIds.add(id));
-    return false;
-  });
-  return removedIds.size
-    ? applyRemovedFilters(state, newFilters, [...datasetIds], id => removedIds.has(id))
-    : state;
-}
-
-function applyRemovedFilters(
-  state: VisState,
-  newFilters: Filter[],
-  dataId: string[],
-  wasRemoved: (id: string) => boolean
-): VisState {
+function applyRemovedFilters<S extends VisState>(
+  state: S,
+  removed: Filter[],
+  newFilters: Filter[]
+): S {
+  const dataId =
+    removed.length === 1 ? removed[0].dataId : uniq(removed.flatMap(filter => filter.dataId));
   const filteredDatasets = applyFiltersToDatasets(dataId, state.datasets, newFilters, state.layers);
   const selectedFilterId = getFilterIdInFeature(state.editor.selectedFeature);
-  const newEditor =
-    selectedFilterId != null && wasRemoved(selectedFilterId)
-      ? {
-          ...state.editor,
-          selectedFeature: null
-        }
-      : state.editor;
+  const newEditor = removed.some(filter => filter.id === selectedFilterId)
+    ? {...state.editor, selectedFeature: null}
+    : state.editor;
 
   let newState = set(['filters'], newFilters, state);
   newState = set(['datasets'], filteredDatasets, newState);
@@ -3015,9 +2992,18 @@ function isLayerChartConfig(chart: ChartConfig): chart is LayerChartConfig {
   return chart.type === 'layerChart';
 }
 
-function chartOwnsFilter(chart: ChartConfig, candidate: string): boolean {
+function chartFilterIds(chart: ChartConfig): string[] {
   const id = chart.crossFilter?.filterId;
-  return Boolean(id && (candidate === id || candidate === `${id}-x` || candidate === `${id}-y`));
+  return id ? [id, `${id}-x`, `${id}-y`] : [];
+}
+
+function removeChartFilters<S extends VisState>(state: S, charts: ChartConfig[]): S {
+  const ids = new Set(charts.flatMap(chartFilterIds));
+  if (!ids.size) {
+    return state;
+  }
+  const [removed, remaining] = partition(state.filters, filter => ids.has(filter.id));
+  return removed.length ? applyRemovedFilters(state, removed, remaining) : state;
 }
 
 function crossFilterAxes(chart: ChartConfig): {x?: string; y?: string} {
@@ -3088,20 +3074,11 @@ function removeChartsAndFilters<T extends VisState>(
     return state;
   }
   const removedIds = new Set(removed.map(chart => chart.id));
-  const filterIds = new Set(
-    removed.flatMap(chart => {
-      const id = chart.crossFilter?.filterId;
-      return id ? [id, `${id}-x`, `${id}-y`] : [];
-    })
-  );
-  let nextState: VisState = {
+  const nextState = {
     ...state,
     charts: charts.filter(chart => !removedIds.has(chart.id))
   };
-  if (filterIds.size) {
-    nextState = removeFiltersMatching(nextState, filter => filterIds.has(filter.id));
-  }
-  return nextState as T;
+  return removeChartFilters(nextState, removed);
 }
 
 /**
@@ -3170,31 +3147,21 @@ export const updateChartUpdater = (
       });
     }
   }
-  const previousCrossFilter = prev.crossFilter;
-  let clearOwnedFilters = previousCrossFilter?.enabled && !next.crossFilter?.enabled;
-  if (
-    previousCrossFilter?.enabled &&
-    next.crossFilter?.enabled &&
-    (next.type !== prev.type || next.xAxis !== prev.xAxis || next.yAxis !== prev.yAxis)
-  ) {
-    const previousAxes = crossFilterAxes(prev);
-    const {x, y} = crossFilterAxes(next);
-    // A heatmap needs both axes even when one map filter serves them both.
-    if (next.type !== prev.type || previousAxes.x !== x || previousAxes.y !== y) {
-      const primary = x || y;
-      const fieldNames: Record<string, string> = primary ? {x: primary} : {};
-      if (x && y && x !== y) {
-        fieldNames.y = y;
-      }
-      next = {...next, crossFilter: {...next.crossFilter, fieldNames, value: {}}};
-      clearOwnedFilters = true;
+  const previousAxes = crossFilterAxes(prev);
+  const {x, y} = crossFilterAxes(next);
+  // A heatmap needs both axes even when one map filter serves them both.
+  const axesChanged = next.type !== prev.type || previousAxes.x !== x || previousAxes.y !== y;
+  if (prev.crossFilter?.enabled && next.crossFilter?.enabled && axesChanged) {
+    const primary = x || y;
+    const fieldNames: Record<string, string> = primary ? {x: primary} : {};
+    if (x && y && x !== y) {
+      fieldNames.y = y;
     }
+    next = {...next, crossFilter: {...next.crossFilter, fieldNames, value: {}}};
   }
-  const charts = [...state.charts];
-  charts[idx] = next;
-  const nextState = {...state, charts};
-  return clearOwnedFilters
-    ? removeFiltersMatching(nextState, filter => chartOwnsFilter(prev, filter.id))
+  const nextState = set(['charts', idx], next, state);
+  return prev.crossFilter?.enabled && (!next.crossFilter?.enabled || axesChanged)
+    ? removeChartFilters(nextState, [prev])
     : nextState;
 };
 

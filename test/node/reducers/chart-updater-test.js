@@ -156,15 +156,33 @@ test('#VisStateUpdater -> removing a heatmap filter clears the selection and bot
       value: {x: 'B', y: 'Beta'}
     }
   };
-  const ownedX = {id: 'chart-c1-f-x', dataId: [], name: ['category'], value: ['B']};
+  const ownedX = {id: 'chart-c1-f-x', dataId: ['d1'], name: ['category'], value: ['B']};
   const independent = {...ownedX, id: 'ordinary-filter'};
   const ownedY = {...ownedX, id: 'chart-c1-f-y', name: ['name'], value: ['Beta']};
-  const state = {...INITIAL_VIS_STATE, charts: [chart], filters: [ownedX, independent, ownedY]};
-  const ordinaryRemoved = reducer(state, VisStateActions.removeFilter(1));
-  t.equal(ordinaryRemoved.charts, state.charts, 'unrelated filter removal leaves charts untouched');
+  const appliedFilters = [];
+  const dataset = {
+    id: 'd1',
+    filterTable(filters) {
+      appliedFilters.push(filters);
+      return this;
+    }
+  };
+  const state = {
+    ...INITIAL_VIS_STATE,
+    datasets: {d1: dataset},
+    charts: [chart],
+    filters: [ownedX, independent, ownedY]
+  };
   const changed = reducer(state, VisStateActions.removeFilter(2));
   t.deepEqual(changed.filters, [independent], 'the other axis cannot keep filtering invisibly');
   t.deepEqual(changed.charts[0].crossFilter, {...chart.crossFilter, value: {}});
+  t.deepEqual(
+    appliedFilters,
+    [[independent]],
+    'refilters the dataset once with the surviving filter'
+  );
+  const ordinaryRemoved = reducer(state, VisStateActions.removeFilter(1));
+  t.equal(ordinaryRemoved.charts, state.charts, 'unrelated filter removal leaves charts untouched');
   t.end();
 });
 
