@@ -37,6 +37,7 @@ async function runConfig(args, env = {}) {
         }
       }
     },
+    '../esbuild/lerc-browser.mjs': require('../../esbuild/lerc-browser.mjs'),
     'esbuild-plugin-replace': {replace: options => ({name: 'replace', options})},
     'node:process': {
       default: {

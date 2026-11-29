@@ -1,0 +1,48 @@
+diff --git a/dist/components/export-video/export-video-panel-preview.js b/dist/components/export-video/export-video-panel-preview.js
+index 5ce85e2fdcaf4cbd8dcae7e22e562b0a8f6b9ade..a1b9b463ba3ceda6a8c68aecad9a68b4a0734e4f 100644
+--- a/dist/components/export-video/export-video-panel-preview.js
++++ b/dist/components/export-video/export-video-panel-preview.js
+@@ -3,7 +3,7 @@
+ // Copyright (c) vis.gl contributors
+ /* global window */
+ import React, { Component, forwardRef } from 'react';
+-import DeckGL from '@deck.gl/react';
++import DeckGL from '@deck.gl/react/legacy';
+ import ReactMapGL, { useControl } from 'react-map-gl';
+ import { MapboxOverlay } from '@deck.gl/mapbox';
+ import isEqual from 'lodash.isequal';
+diff --git a/dist/components/quick-animation.js b/dist/components/quick-animation.js
+index 235349cdad18fe93b79a73f71cbbe8f63347a7fc..62411d16d4b6d18e013ac0bf04a7deff53a18dba 100644
+--- a/dist/components/quick-animation.js
++++ b/dist/components/quick-animation.js
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: MIT
+ // Copyright (c) vis.gl contributors
+ import React, { useState, useRef, useMemo } from 'react';
+-import { DeckGL } from '@deck.gl/react';
++import { DeckGL } from '@deck.gl/react/legacy';
+ import BasicControls from "./basic-controls.js";
+ import { useDeckAdapter, useNextFrame } from "../hooks.js";
+ export const QuickAnimation = ({ initialViewState, animation, timecode, resolution = { width: 640, height: 480 }, formatConfigs = {}, deckProps = {} }) => {
+diff --git a/dist/index.cjs b/dist/index.cjs
+index ed5bf144a0bb52a1d0313368ac17ea4e84541ead..8ee34c8e92ef39a9d141715cf26d7ff70901d79c 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -1083,7 +1083,7 @@ var export_video_panel_settings_default = ThemedExportVideoPanelSettings;
+
+ // dist/components/export-video/export-video-panel-preview.js
+ var import_react16 = __toESM(require("react"), 1);
+-var import_react17 = __toESM(require("@deck.gl/react"), 1);
++var import_react17 = __toESM(require("@deck.gl/react/legacy"), 1);
+ var import_react_map_gl = __toESM(require("react-map-gl"), 1);
+ var import_mapbox = require("@deck.gl/mapbox");
+ var import_lodash2 = __toESM(require("lodash.isequal"), 1);
+@@ -1694,7 +1694,7 @@ ExportVideoPanelContainer.defaultProps = {
+
+ // dist/components/quick-animation.js
+ var import_react21 = __toESM(require("react"), 1);
+-var import_react22 = require("@deck.gl/react");
++var import_react22 = require("@deck.gl/react/legacy");
+
+ // dist/hooks.js
+ var import_react20 = require("react");

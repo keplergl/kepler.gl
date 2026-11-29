@@ -39,7 +39,7 @@
     "@emotion/is-prop-valid": "^1.2.1",
     "@floating-ui/react": "^0.27.0",
     "@hubble.gl/core": "2.0.0-alpha.4",
-    "@hubble.gl/react": "2.0.0-alpha.4",
+    "@hubble.gl/react": "patch:@hubble.gl/react@npm%3A2.0.0-alpha.4#~/.yarn/patches/@hubble.gl-react-npm-2.0.0-alpha.4-cdfef034dc.patch",
     "@kepler.gl/actions": "3.3.0-alpha.29",
     "@kepler.gl/charts": "3.3.0-alpha.29",
     "@kepler.gl/cloud-providers": "3.3.0-alpha.29",

@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import esbuild from 'esbuild';
+import {lercBrowserPlugin} from '../../esbuild/lerc-browser.mjs';
 import {replace} from 'esbuild-plugin-replace';
 import {dotenvRun} from '@dotenv-run/esbuild';
 
@@ -196,6 +197,7 @@ const config = {
     'process.env.NODE_ENV': NODE_ENV
   },
   plugins: [
+    lercBrowserPlugin,
     dotenvRun({
       verbose: true,
       environment: NODE_ENV,

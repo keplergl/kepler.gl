@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import esbuild from 'esbuild';
+import {lercBrowserPlugin} from '../esbuild/lerc-browser.mjs';
 import { replace } from 'esbuild-plugin-replace';
 import process from 'node:process';
 import { dirname, join } from 'node:path';
@@ -122,6 +123,7 @@ const config = {
     'process.env.GoogleDriveClientId': JSON.stringify(process.env.GoogleDriveClientId || '')
   },
   plugins: [
+    lercBrowserPlugin,
     replace({
       __PACKAGE_VERSION__: WebsitePackage.version,
       include: /constants\/src\/default-settings\.ts/

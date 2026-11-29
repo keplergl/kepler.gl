@@ -3248,6 +3248,42 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@hubble.gl/react@patch:@hubble.gl/react@npm%3A2.0.0-alpha.4#~/.yarn/patches/@hubble.gl-react-npm-2.0.0-alpha.4-cdfef034dc.patch":
+  version: 2.0.0-alpha.4
+  resolution: "@hubble.gl/react@patch:@hubble.gl/react@npm%3A2.0.0-alpha.4#~/.yarn/patches/@hubble.gl-react-npm-2.0.0-alpha.4-cdfef034dc.patch::version=2.0.0-alpha.4&hash=d93d21"
+  dependencies:
+    "@kepler.gl/constants": "npm:3.1.0"
+    "@loaders.gl/zip": "npm:^4.3.3"
+    "@turf/helpers": "npm:^5.1.5"
+    "@turf/transform-translate": "npm:^5.1.5"
+    classnames: "npm:^2.3.1"
+    fuzzy: "npm:^0.1.3"
+    global: "npm:^4.4.0"
+    lodash.get: "npm:^4.4.2"
+    lodash.isequal: "npm:^4.5.0"
+    lodash.uniqby: "npm:^4.7.0"
+    popmotion: "npm:9.3.1"
+    prop-types: "npm:^15.7.2"
+    react-lifecycles-compat: "npm:^3.0.4"
+    react-map-gl: "npm:^7.1.8"
+    react-modal: "npm:^3.8.1"
+    react-onclickoutside: "npm:^6.9.0"
+    reselect: "npm:^3.0.0"
+    styled-components: "npm:6.1.8"
+  peerDependencies:
+    "@deck.gl/core": ">=9.1.0"
+    "@deck.gl/mapbox": ">=9.1.0"
+    "@deck.gl/react": ">=9.1.0"
+    "@deck.gl/widgets": ">=9.1.0"
+    "@hubble.gl/core": ^2.0.0-alpha.3
+    "@loaders.gl/core": ^4.3.3
+    mapbox-gl: ">=1.13.1"
+    react: ">=18.2"
+    react-dom: ">=18.2"
+  checksum: 10c0/80aed6bf10f68f932d3378e6b05fa765afffcacc3ac5da7fad0261082d1c468bdece1e6fce305fc01c9c1a59f10c8e66920b7457370f9623f3453c421ca967b3
+  languageName: node
+  linkType: hard
+
 "@humanwhocodes/config-array@npm:^0.11.13":
   version: 0.11.14
   resolution: "@humanwhocodes/config-array@npm:0.11.14"
@@ -3988,7 +4024,7 @@ __metadata:
     "@emotion/is-prop-valid": "npm:^1.2.1"
     "@floating-ui/react": "npm:^0.27.0"
     "@hubble.gl/core": "npm:2.0.0-alpha.4"
-    "@hubble.gl/react": "npm:2.0.0-alpha.4"
+    "@hubble.gl/react": "patch:@hubble.gl/react@npm%3A2.0.0-alpha.4#~/.yarn/patches/@hubble.gl-react-npm-2.0.0-alpha.4-cdfef034dc.patch"
     "@kepler.gl/actions": "npm:3.3.0-alpha.29"
     "@kepler.gl/charts": "npm:3.3.0-alpha.29"
     "@kepler.gl/cloud-providers": "npm:3.3.0-alpha.29"
