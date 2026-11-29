@@ -4,6 +4,7 @@
 import React, {Component} from 'react';
 import {css} from 'styled-components';
 import get from 'es-toolkit/compat/get';
+import isEqual from 'es-toolkit/compat/isEqual';
 import document from 'global/document';
 
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
@@ -111,6 +112,13 @@ export const ExportMapModalStyle = css`
 const DefaultStyle = css`
   max-width: 960px;
 `;
+
+// deck.gl's flat-map controller emits these limits when it initializes.
+const DEFAULT_MAP_MAX_ZOOM = 20;
+const DEFAULT_MAP_BOUNDS = [
+  [-Infinity, -90],
+  [Infinity, 90]
+];
 
 export type ModalContainerProps = {
   appName: string;
@@ -314,6 +322,7 @@ export default function ModalContainerFactory(
         }
       }
       const {mapState, pasteSidebarWidth = 0} = this.props;
+      const {minZoom = 0, maxZoom = DEFAULT_MAP_MAX_ZOOM, maxBounds} = mapState;
       const inset = 24;
       // Only use screen-space padding with the north-up, flat, single map fit.
       // Do not squeeze the fit into a tiny sliver on narrow embedded maps.
@@ -321,9 +330,9 @@ export default function ModalContainerFactory(
         mapState.mapViewMode === MapViewMode.MODE_2D &&
         !mapState.globe?.enabled &&
         !mapState.isSplit &&
-        mapState.minZoom === undefined &&
-        mapState.maxZoom === undefined &&
-        !mapState.maxBounds &&
+        minZoom === 0 &&
+        maxZoom === DEFAULT_MAP_MAX_ZOOM &&
+        (!maxBounds || isEqual(maxBounds, DEFAULT_MAP_BOUNDS)) &&
         !mapState.pitch &&
         !mapState.bearing &&
         mapState.width >= (pasteSidebarWidth + inset) * 2 &&
@@ -335,7 +344,7 @@ export default function ModalContainerFactory(
         bottom: inset,
         left: pasteSidebarWidth + inset,
         // Preserve the legacy unpadded fit's ceiling for single/nearby points.
-        autoFitMaxZoom: 20
+        autoFitMaxZoom: DEFAULT_MAP_MAX_ZOOM
       };
       this.props.visStateActions.updateVisData(
         label === baseLabel ? dataset : {...dataset, info: {...dataset.info, label}},
