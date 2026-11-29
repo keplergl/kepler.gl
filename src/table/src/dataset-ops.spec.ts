@@ -265,6 +265,36 @@ describe('dataset-ops engine', () => {
     expect(byRegion.east).toEqual(['east', 40, 1]);
   });
 
+  test('groupByDataset counts all distinct strings and returns zero for all-null groups', () => {
+    const dataset = makeTable({
+      id: 'categories',
+      fields: [
+        {name: 'region', type: ALL_FIELD_TYPES.string},
+        {name: 'category', type: ALL_FIELD_TYPES.string}
+      ],
+      rows: [
+        ['present', '__proto__'],
+        ['present', 'constructor'],
+        ['present', 'toString'],
+        ['present', 'ordinary'],
+        ['present', 'ordinary'],
+        ['present', null],
+        ['missing', null],
+        ['missing', null]
+      ]
+    });
+
+    const result = groupByDataset(dataset, {
+      fieldName: 'region',
+      aggregations: {category: DATASET_OPS_AGGREGATIONS.countUnique}
+    });
+
+    expect(result.data.rows).toEqual([
+      ['present', 4],
+      ['missing', 0]
+    ]);
+  });
+
   const december = '12/31/2025 10:00:00';
   const january = '01/01/2026 10:00:00';
   const januaryDate = new Date('2026-01-01T10:00:00Z');
