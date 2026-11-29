@@ -276,8 +276,9 @@ test('#loader-registry -> file loading uses the async loader path', async t => {
 });
 
 test('#loader-registry -> geojsonl files become GeoJSON datasets', async t => {
+  const unlocated = {type: 'Feature', geometry: null, id: 'pending', properties: {name: 'alpha'}};
   const geojsonl = [
-    '{"type":"Feature","properties":{"name":"alpha"},"geometry":{"type":"Point","coordinates":[-122.4,37.8]}}',
+    JSON.stringify(unlocated),
     '{"type":"Feature","properties":{"name":"beta"},"geometry":{"type":"Point","coordinates":[-122.5,37.9]}}'
   ].join('\n');
   const file = new File([geojsonl], 'places.geojsonl', {type: ''});
@@ -286,6 +287,7 @@ test('#loader-registry -> geojsonl files become GeoJSON datasets', async t => {
 
   t.equal(processed[0].info.format, 'geojson', 'geojsonl should process as geojson');
   t.equal(processed[0].data.rows.length, 2, 'should keep both features');
+  t.deepEqual(processed[0].data.rows[0], [unlocated, 'alpha'], 'retains the ID and attributes');
   t.end();
 });
 
@@ -297,6 +299,20 @@ test('#loader-registry -> ndjson row files stay row datasets', async t => {
 
   t.equal(processed[0].info.format, 'row', 'generic NDJSON should process as rows');
   t.equal(processed[0].data.rows.length, 2, 'should keep both rows');
+  t.end();
+});
+
+test('#loader-registry -> a null geometry does not turn ordinary NDJSON rows into features', async t => {
+  for (const extra of [{}, {properties: null}]) {
+    const rows = [
+      {type: 'Feature', geometry: null, title: 'Map search', ...extra},
+      {type: 'Bug', geometry: null, title: 'Missing label', ...extra}
+    ];
+    const file = new File([rows.map(row => JSON.stringify(row)).join('\n')], 'items.ndjson');
+    const [result] = await processFileData({content: await readLastBatch(file), fileCache: []});
+    t.equal(result.info.format, 'row');
+    t.deepEqual(result.data.rows, rows.map(Object.values));
+  }
   t.end();
 });
 

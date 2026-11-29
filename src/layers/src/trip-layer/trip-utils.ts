@@ -5,7 +5,7 @@ import {parseGeoJsonRawFeature, getGeojsonFeatureTypes} from '../geojson-layer/g
 import {DataContainerInterface, getSampleContainerData, timeToUnixMilli} from '@kepler.gl/utils';
 import {containValidTime, notNullorUndefined} from '@kepler.gl/common-utils';
 import {Field} from '@kepler.gl/types';
-import type {Feature, GeoJsonProperties, Geometry} from 'geojson';
+import type {Feature} from 'geojson';
 
 /**
  * Parse geojson from string
@@ -43,10 +43,10 @@ export function isTripGeoJsonField(dataContainer: DataContainerInterface, field:
       ? getSampleContainerData(dataContainer, maxCount)
       : dataContainer;
 
-  const features: Feature<Geometry, GeoJsonProperties>[] = sampleRawFeatures
+  const features = sampleRawFeatures
     .mapIndex(field.valueAccessor)
     .map(rawFeature => parseGeoJsonRawFeature(rawFeature))
-    .filter(notNullorUndefined);
+    .filter((feature): feature is Feature => feature?.geometry != null);
   const featureTypes = getGeojsonFeatureTypes(features);
 
   // condition 1: contain line string

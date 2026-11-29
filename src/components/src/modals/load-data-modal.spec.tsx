@@ -220,6 +220,50 @@ test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_
   ]);
 });
 
+test.each([
+  {layerType: 'geojson', geometry: {type: 'Point', coordinates: [-122.42, 37.77]}},
+  {
+    layerType: 'trip',
+    geometry: {
+      type: 'LineString',
+      coordinates: [
+        [10, 20, 0, 1565577261],
+        [11, 21, 0, 1565577321]
+      ]
+    }
+  },
+  {layerType: 'geojson', geometry: null}
+])(
+  'preserves unlocated rows when the companion geometry is $geometry',
+  async ({geometry, layerType}) => {
+    const pending = {type: 'Feature', id: 'pending', geometry: null, properties: {name: 'Pending'}};
+    const located = {type: 'Feature', geometry, properties: {name: 'On map'}};
+    const input = geometry ? {type: 'FeatureCollection', features: [pending, located]} : pending;
+    const {getByText, getByRole, store} = renderAddDataDialog(LoadDataModal);
+    const {longitude, latitude, zoom} = store.getState().mapState;
+    fireEvent.click(getByText('Paste'));
+    fireEvent.change(getByRole('textbox', {name: 'Paste data'}), {
+      target: {value: JSON.stringify(input)}
+    });
+    fireEvent.click(getByRole('button', {name: 'Add Data'}));
+
+    await waitFor(() => {
+      const {datasets, layers, layerData} = store.getState().visState;
+      const [dataset] = Object.values(datasets as Datasets);
+      expect(dataset.dataContainer.numRows()).toBe(geometry ? 2 : 1);
+      expect(dataset.dataContainer.rowAsArray(0)).toEqual([pending, 'Pending']);
+      if (geometry) {
+        const index = layers.findIndex(layer => layer.type === layerType);
+        expect(layerData[index]?.data).toEqual([
+          expect.objectContaining({properties: {name: 'On map', index: 1}})
+        ]);
+      } else {
+        expect(store.getState().mapState).toMatchObject({longitude, latitude, zoom});
+      }
+    });
+  }
+);
+
 test.each(modalVariants)(
   '%s Add Data imports CSV and GeoJSON using their existing processors',
   async (_, LoadData) => {

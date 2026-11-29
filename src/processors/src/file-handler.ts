@@ -35,7 +35,7 @@ import {
   ProcessorResult
 } from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
-import type {Feature, FeatureCollection} from 'geojson';
+import type * as GeoJSON from 'geojson';
 
 import {
   processArrowBatches,
@@ -375,6 +375,9 @@ export function isArrowData(data: any): boolean {
   return Array.isArray(data) && Boolean(data.length && data[0].data && data[0].schema);
 }
 
+type Feature = GeoJSON.Feature<GeoJSON.Geometry | null>;
+type FeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Geometry | null>;
+
 export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
   // json can be feature collection
   // or single feature
@@ -382,7 +385,12 @@ export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
 }
 
 export function isFeature(json: unknown): json is Feature {
-  return isPlainObject(json) && json.type === 'Feature' && Boolean(json.geometry);
+  return (
+    isPlainObject(json) &&
+    json.type === 'Feature' &&
+    (Boolean(json.geometry) ||
+      (json.geometry === null && (json.properties === null || isPlainObject(json.properties))))
+  );
 }
 
 export function isFeatureCollection(json: unknown): json is FeatureCollection {
@@ -390,7 +398,9 @@ export function isFeatureCollection(json: unknown): json is FeatureCollection {
 }
 
 export function isGeoJsonFeatureArray(json: unknown): json is Feature[] {
-  return Array.isArray(json) && json.length > 0 && isFeature(json[0]);
+  if (!Array.isArray(json) || !isFeature(json[0])) return false;
+  // A null-geometry first row can also occur in a generic NDJSON table.
+  return json[0].geometry !== null || json.every(isFeature);
 }
 
 /**
