@@ -182,7 +182,7 @@ const ExportDataModalFactory = () => {
               {[false, true].map(isFiltered => {
                 const option = isFiltered ? 'filtered' : 'unfiltered';
                 const optionId = `${filterOptionsId}-${option}`;
-                const selected = filtered === isFiltered;
+                const selected = Boolean(filtered) === isFiltered;
                 return (
                   <FilterOptionCard
                     as="label"

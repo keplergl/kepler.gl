@@ -5,7 +5,9 @@ import React from 'react';
 import {fireEvent, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import {registerEntry} from '@kepler.gl/actions';
 import {EXPORT_DATA_TYPE, EXPORT_DATA_TYPE_OPTIONS} from '@kepler.gl/constants';
+import {keplerGlReducer} from '@kepler.gl/reducers';
 import {Datasets} from '@kepler.gl/table';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -47,6 +49,29 @@ describe('ExportDataModal', () => {
 
     fireEvent.change(dataType, {target: {value: EXPORT_DATA_TYPE.GEOJSON}});
     expect(onChangeExportDataType).toHaveBeenCalledWith(EXPORT_DATA_TYPE.GEOJSON);
+  });
+
+  test('selects unfiltered data when custom export settings omit filtered', () => {
+    const reducer = keplerGlReducer.initialState({
+      uiState: {exportData: {selectedDataset: 'trips', dataType: EXPORT_DATA_TYPE.GEOJSON}}
+    });
+    const {uiState} = reducer(undefined, registerEntry({id: 'map'})).map;
+
+    renderWithTheme(
+      <IntlWrapper>
+        <ExportDataModal
+          {...uiState.exportData}
+          datasets={datasets as unknown as Datasets}
+          applyCPUFilter={jest.fn()}
+          onChangeExportSelectedDataset={jest.fn()}
+          onChangeExportDataType={jest.fn()}
+          onChangeExportFiltered={jest.fn()}
+        />
+      </IntlWrapper>
+    );
+
+    expect(screen.getByRole('radio', {name: 'Unfiltered Data'})).toBeChecked();
+    expect(screen.getByRole('radio', {name: 'Filtered data'})).not.toBeChecked();
   });
 
   test('chooses filtered or unfiltered export with the keyboard', async () => {
