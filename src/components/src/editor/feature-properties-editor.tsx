@@ -4,7 +4,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {useIntl} from 'react-intl';
 import styled from 'styled-components';
-import {Feature} from '@deck.gl-community/editable-layers';
+import type {Feature} from 'geojson';
 import {getUserFeatureProperties, isReservedEditorProperty} from '@kepler.gl/utils';
 
 import {Input} from '../common/styled-components';

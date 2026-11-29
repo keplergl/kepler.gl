@@ -2,15 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import {HeatmapLayer as DeckGLHeatmapLayer} from '@deck.gl/aggregation-layers';
-import {
-  DefaultProps,
-  Layer,
-  WebMercatorViewport,
-  project32,
-  phongMaterial,
-  COORDINATE_SYSTEM
-} from '@deck.gl/core';
-import {Model} from '@luma.gl/engine';
+import {DefaultProps, Layer, WebMercatorViewport, project32, phongMaterial} from '@deck.gl/core';
+import {Model, TextureTransform, type TextureTransformProps} from '@luma.gl/engine';
 import {editShader, insertBefore} from '@kepler.gl/deckgl-layers';
 import {createHeatmapSurfaceMesh} from './density-surface-mesh';
 
@@ -163,24 +156,32 @@ export default class KeplerHeatmapLayer extends DeckGLHeatmapLayer {
     super._createWeightsTransform(shaders);
   }
 
-  getShaders(shaders: any) {
-    const result = super.getShaders(shaders);
+  _setupResources() {
+    super._setupResources();
+    const {maxWeightTransform, maxWeightsTexture, weightsTexture, textureSize} = this.state;
+    if (!maxWeightTransform || !maxWeightsTexture) return;
+    const {props: modelProps} = maxWeightTransform.model as unknown as {
+      props: TextureTransformProps;
+    };
+    const marker = 'fragColor.g = outTexture.r / max(1.0, outTexture.a);';
+    if (!modelProps.fs?.includes(marker)) return;
 
-    if (result.fs?.includes('outTexture.r / max(1.0, outTexture.a)')) {
-      // Preserve the SUM maximum in blue for surface heights. Red and green
-      // retain the existing SUM and MEAN color normalization for both modes.
-      result.fs = insertBefore(
-        result.fs,
+    // The max reduction is now constructed directly by deck.gl, bypassing getShaders.
+    const transform = new TextureTransform(this.context.device, {
+      ...modelProps,
+      fs: insertBefore(
+        modelProps.fs,
         'fs',
-        'fragColor.g = outTexture.r / max(1.0, outTexture.a);',
+        marker,
         'fragColor.b = outTexture.r;\n  fragColor.r = 1.0;\n  '
-      );
-      if (result.modules) {
-        result.modules = result.modules.filter((m: any) => (m?.name || m) !== 'layer');
-      }
-    }
-
-    return result;
+      ),
+      targetTexture: maxWeightsTexture,
+      targetTextureChannels: 4,
+      targetTextureVarying: 'outTexture'
+    });
+    transform.model.shaderInputs.setProps({maxWeight: {inTexture: weightsTexture, textureSize}});
+    maxWeightTransform.destroy();
+    this.setState({maxWeightTransform: transform});
   }
 
   /**
@@ -539,7 +540,7 @@ export default class KeplerHeatmapLayer extends DeckGLHeatmapLayer {
         // texture because the new visible bounds are contained in the old ones).
         this._densityViewport = null;
         this._densityViewportKey = null;
-        (this.state as any).worldBounds = null;
+        this.setState({worldBounds: undefined, isWeightMapDirty: true});
       }
     }
 
@@ -816,6 +817,21 @@ export default class KeplerHeatmapLayer extends DeckGLHeatmapLayer {
       return super.renderLayers();
     }
 
+    // Alpha.3 defers weight-map work until attributes are ready in renderLayers.
+    if ((this.state as any).isWeightMapDirty) {
+      const viewport = this.context.viewport;
+      const internalViewport = this.internalState?.viewport;
+      const densityViewport = globe ? this._getDensityViewport() : viewport;
+      try {
+        this.context.viewport = densityViewport || viewport;
+        if (this.internalState) this.internalState.viewport = this.context.viewport;
+        this._updateWeightmap();
+      } finally {
+        this.context.viewport = viewport;
+        if (this.internalState) this.internalState.viewport = internalViewport;
+      }
+    }
+
     const {
       weightsTexture,
       maxWeightsTexture,
@@ -906,7 +922,7 @@ export default class KeplerHeatmapLayer extends DeckGLHeatmapLayer {
         updateTriggers
       }),
       {
-        coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+        coordinateSystem: 'lnglat',
         data: {length: 1},
         mesh,
         maxTexture: maxWeightsTexture,

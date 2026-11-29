@@ -23,7 +23,7 @@ import {
 import {cmpField} from '../helpers/comparison-utils';
 
 // Install polyfills required for loaders.gl
-import {installFilePolyfills} from '@loaders.gl/polyfills';
+import {installFilePolyfills} from '@loaders.gl/core/polyfills';
 installFilePolyfills();
 
 test('#file-handler -> readFileInBatches.csv -> processFileData', async t => {
@@ -78,7 +78,6 @@ test('#file-handler -> readFileInBatches.csv -> processFileData', async t => {
       batchType: 'metadata',
       bytesUsed: undefined,
       count: 0,
-      cursor: 0,
       data: csvWithNull,
       fileName: 'text-data.csv',
       fileSize: csvFile.size,

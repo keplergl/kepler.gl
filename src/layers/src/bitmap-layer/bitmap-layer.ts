@@ -9,8 +9,8 @@ import {
   ScatterplotLayer
 } from '@deck.gl/layers';
 import {EditableGeoJsonLayer} from '@deck.gl-community/editable-layers';
-import {WebMercatorViewport} from '@deck.gl/core';
-import {Matrix4} from '@math.gl/core';
+import {WebMercatorViewport, type UpdateParameters} from '@deck.gl/core';
+import {Matrix4} from '@math.gl/core/matrix';
 import {lngLatToWorld, worldToLngLat} from '@math.gl/web-mercator';
 
 import Layer from '../base-layer';
@@ -34,6 +34,26 @@ const CORNER_HANDLE_COLOR: [number, number, number, number] = [255, 200, 0, 255]
 const MOVE_HANDLE_COLOR: [number, number, number, number] = [38, 181, 242, 255];
 const MOVE_HANDLE_RADIUS = 10;
 const CORNER_HANDLE_RADIUS = 6;
+
+class KeplerBitmapLayer extends DeckBitmapLayer {
+  static layerName = 'KeplerBitmapLayer';
+
+  shouldUpdateState(params: UpdateParameters<this>) {
+    return !this.state.model || super.shouldUpdateState(params);
+  }
+
+  updateState(params: UpdateParameters<this>) {
+    // Alpha.3 initializes the model on an extension change, which can be absent on a new layer.
+    super.updateState(
+      this.state.model
+        ? params
+        : {
+            ...params,
+            changeFlags: {...params.changeFlags, extensionsChanged: true, projectionChanged: true}
+          }
+    );
+  }
+}
 
 class BitmapBoundsLayer extends EditableGeoJsonLayer {
   static layerName = 'BitmapBoundsLayer';
@@ -526,7 +546,7 @@ export default class BitmapOverlayLayer extends Layer {
     ];
 
     const layers: any[] = [
-      new DeckBitmapLayer({
+      new KeplerBitmapLayer({
         // BitmapLayer caches its mesh and texture uniforms across viewport changes.
         id: `${this.id}${opts.mapState?.globe?.enabled ? '-globe' : ''}`,
         image: imageUrl,

@@ -18,7 +18,7 @@ import {
 } from '@kepler.gl/constants';
 import {Layer, EditorLayerUtils} from '@kepler.gl/layers';
 import {Filter, FeatureSelectionContext, Feature} from '@kepler.gl/types';
-import {Feature as EditableFeature, Polygon} from '@deck.gl-community/editable-layers';
+import type {Feature as EditableFeature, Polygon} from 'geojson';
 import {Datasets} from '@kepler.gl/table';
 import {isExtractableLayer} from '@kepler.gl/utils';
 

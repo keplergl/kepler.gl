@@ -1031,7 +1031,7 @@ describe('effects panel animation preview', () => {
 
       act(() => view.playback().stop());
       expect(view.parameters()[0].brightness).toBe(0.7);
-      expect(effect.deckEffect.props.brightness).toBe(0.7);
+      expect(effect.deckEffect.props.uniforms.brightnessContrast.brightness).toBe(0.7);
       expect(frames.size).toBe(0);
     }
   );
@@ -1350,12 +1350,12 @@ describe('effects panel animation preview', () => {
     expect(view.parameters()[0].brightness).toBe(0);
     // Mirror deck.gl retaining the original effect while accepting preview uniforms.
     effect.deckEffect.setProps(view.getPreviewEffects()?.[0].deckEffect.props);
-    expect(effect.deckEffect.props.brightness).toBe(0);
+    expect(effect.deckEffect.props.uniforms.brightnessContrast.brightness).toBe(0);
     view.setEnabled(false);
     expect(view.getPreviewEffects()).toBeNull();
     expect(view.parameters()[0].brightness).toBe(0.7);
     expect(effect.parameters.brightness).toBe(0.7);
-    expect(effect.deckEffect.props.brightness).toBe(0.7);
+    expect(effect.deckEffect.props.uniforms.brightnessContrast.brightness).toBe(0.7);
     expect(effect.animation).toEqual(animation);
     expect(frames.size).toBe(0);
   });
@@ -1435,7 +1435,7 @@ describe('effects panel animation preview', () => {
       if (cause === 'edit') effect.setProps({parameters: {brightness: 0.2}});
       // deck.gl reuses the original runtime effect by ID, copying preview props into it.
       effect.deckEffect.setProps(preview?.deckEffect.props);
-      expect(effect.deckEffect.props.brightness).toBe(0.5);
+      expect(effect.deckEffect.props.uniforms.brightnessContrast.brightness).toBe(0.5);
       expect(effect.parameters.brightness).toBe(cause === 'edit' ? 0.2 : 0);
 
       if (cause === 'edit') view.replaceEffects([effect]);
@@ -1443,7 +1443,9 @@ describe('effects panel animation preview', () => {
       else view.unmount();
 
       expect(frames.size).toBe(0);
-      expect(effect.deckEffect.props.brightness).toBe(cause === 'edit' ? 0.2 : 0);
+      expect(effect.deckEffect.props.uniforms.brightnessContrast.brightness).toBe(
+        cause === 'edit' ? 0.2 : 0
+      );
       if (cause !== 'unmount') {
         expect(view.getPreviewEffects()).toBeNull();
         expect(view.parameters()[0].brightness).toBe(cause === 'edit' ? 0.2 : 0);

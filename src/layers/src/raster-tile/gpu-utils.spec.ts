@@ -2,10 +2,10 @@
 // Copyright contributors to the kepler.gl project
 
 import {FetchError, fetchFile, load, parse} from '@loaders.gl/core';
-import {ImageLoader} from '@loaders.gl/images';
-import {NPYLoader} from '@loaders.gl/textures';
+import {ImageLoader} from '@loaders.gl/images/image/bundled';
+import {NPYLoader} from '@loaders.gl/scientific/npy';
 // @ts-ignore GL resolution depends on moduleResolution setting
-import {GL} from '@luma.gl/constants';
+import {GL} from '@luma.gl/core/webgl-constants';
 import {getModules, loadImage, loadNpyArray} from './gpu-utils';
 import {BandCombination, type RenderSubLayersProps} from './types';
 
@@ -93,7 +93,7 @@ describe('NPY texture payloads', () => {
     expect(loadMock).toHaveBeenCalledWith(
       request.url,
       NPYLoader,
-      expect.objectContaining({fetch: fetchOverride})
+      expect.objectContaining({core: {fetch: fetchOverride}})
     );
   });
 
@@ -125,7 +125,7 @@ describe('NPY texture payloads', () => {
     expect(loadMock).toHaveBeenCalledWith(
       request.url,
       NPYLoader,
-      expect.objectContaining({fetch: {signal: controller.signal}})
+      expect.objectContaining({core: {fetch: {signal: controller.signal}}})
     );
   });
 

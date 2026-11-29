@@ -976,12 +976,20 @@ test('#visStateSchema -> v1 -> optional effect animation round trips', t => {
     'saves optional animation, including zero endpoints and explicit elapsed times'
   );
   t.deepEqual(savedEffect.parameters, parameters, 'keeps static parameters separate from Start');
-  t.deepEqual(effect.deckEffect.props, parameters, 'animation endpoints do not reach uniforms');
+  t.deepEqual(
+    effect.deckEffect.props.uniforms.sepia,
+    parameters,
+    'animation endpoints do not reach uniforms'
+  );
   const loaded = SchemaManager.parseSavedConfig(saved);
   const loadedEffect = createEffect(loaded.visState.effects.find(item => item.id === effect.id));
   t.deepEqual(loadedEffect.animation, animation, 'reconstructs animation after loading');
   t.deepEqual(loadedEffect.parameters, parameters, 'restores the separate static parameters');
-  t.deepEqual(loadedEffect.deckEffect.props, parameters, 'loaded uniforms retain static values');
+  t.deepEqual(
+    loadedEffect.deckEffect.props.uniforms.sepia,
+    parameters,
+    'loaded uniforms retain static values'
+  );
 
   effect.setProps({animation: {}});
   const cleared = SchemaManager.getConfigToSave(state);
@@ -1056,7 +1064,11 @@ test('#visStateSchema -> v1 -> untimed experimental effects are discarded on loa
   const loadedEffect = createEffect(loaded.visState.effects.find(item => item.id === effect.id));
   t.notOk(loadedEffect.animation, 'does not infer a duration for untimed metadata');
   t.deepEqual(loadedEffect.parameters, parameters, 'keeps the static effect parameters');
-  t.deepEqual(loadedEffect.deckEffect.props, parameters, 'leaves the rendered effect static');
+  t.deepEqual(
+    loadedEffect.deckEffect.props.uniforms.sepia,
+    parameters,
+    'leaves the rendered effect static'
+  );
   t.end();
 });
 
@@ -1605,6 +1617,10 @@ test('#visStateSchema -> v1 -> multiple effect animation blocks round trip', t =
   const restored = createEffect(loaded.visState.effects.find(item => item.id === effect.id));
   t.deepEqual(restored.animation, animation, 'restores every timed block');
   t.deepEqual(restored.parameters, parameters, 'preserves static parameters');
-  t.deepEqual(restored.deckEffect.props, parameters, 'keeps block metadata out of shader uniforms');
+  t.deepEqual(
+    restored.deckEffect.props.uniforms.sepia,
+    parameters,
+    'keeps block metadata out of shader uniforms'
+  );
   t.end();
 });

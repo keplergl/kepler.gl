@@ -5,7 +5,7 @@ import test from 'tape';
 import sinon from 'sinon';
 import {LayerManager, WebMercatorViewport} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
-import {GL} from '@luma.gl/constants';
+import {GL} from '@luma.gl/core/webgl-constants';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {
   getEOBands,
@@ -147,11 +147,8 @@ test('#RasterTileLayer -> tile requests carry the abort signal', async t => {
   }
 
   t.equal(requests.length, 1, 'should issue one tile request');
-  t.equal(
-    requests[0]?.signal,
-    controller.signal,
-    'the tile request should carry the abort signal deck.gl provided'
-  );
+  controller.abort();
+  t.equal(requests[0]?.signal?.aborted, true, 'the tile request follows deck.gl cancellation');
 
   t.end();
 });

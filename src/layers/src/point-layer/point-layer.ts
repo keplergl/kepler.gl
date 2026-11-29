@@ -215,16 +215,18 @@ class PointFillOpacityExtension extends LayerExtension {
 
   getShaders() {
     return {
-      // deck.gl concatenates direct extension injections as strings. Keep the
-      // ordered hook in a module so it composes with Glow and Pulse/Ripple.
-      modules: [
+      plugins: [
         {
           name: 'pointFillOpacity',
-          inject: {
-            // Discard transparent fill after stroke composition, but before picking
-            // can replace its alpha. Otherwise it can still write depth at altitude.
-            'fs:DECKGL_FILTER_COLOR': {order: -1, injection: 'if (color.a <= 0.0) discard;'}
-          }
+          injections: [
+            {
+              stage: 'fragment' as const,
+              target: 'DECKGL_FILTER_COLOR',
+              // Discard transparent fill before deck.gl's picking hook replaces the alpha.
+              order: 50,
+              glsl: 'if (color.a <= 0.0) discard;'
+            }
+          ]
         }
       ]
     };
@@ -1188,7 +1190,8 @@ export default class PointLayer extends Layer {
           ...(opacityField ? {getFillColor} : {}),
           parameters: {
             // circles will be flat on the map when the altitude column is not used
-            depthTest: (this.config.columns.altitude?.fieldIdx as number) > -1,
+            depthCompare:
+              (this.config.columns.altitude?.fieldIdx as number) > -1 ? 'less-equal' : 'always',
             ...(mapState?.layerParameters ?? {})
           },
           lineWidthUnits: 'pixels',
@@ -1231,7 +1234,8 @@ export default class PointLayer extends Layer {
                 getPulseStartTime: data.getPulseStartTime
               },
               parameters: {
-                depthTest: (this.config.columns.altitude?.fieldIdx as number) > -1,
+                depthCompare:
+                  (this.config.columns.altitude?.fieldIdx as number) > -1 ? 'less-equal' : 'always',
                 ...(mapState?.layerParameters ?? {})
               }
             })

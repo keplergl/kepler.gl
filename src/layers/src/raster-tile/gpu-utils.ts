@@ -6,10 +6,10 @@
  */
 
 import {parse, fetchFile, load, FetchError, Loader} from '@loaders.gl/core';
-import {ImageLoader} from '@loaders.gl/images';
-import {NPYLoader} from '@loaders.gl/textures';
+import {ImageLoader} from '@loaders.gl/images/image/bundled';
+import {NPYLoader} from '@loaders.gl/scientific/npy';
 // @ts-ignore GL resolution depends on moduleResolution setting
-import {GL} from '@luma.gl/constants';
+import {GL} from '@luma.gl/core/webgl-constants';
 
 /**
  * Loose texture data descriptor passed around before actual luma.gl Texture creation.
@@ -308,7 +308,7 @@ export async function loadNpyArray(
             npy: npyOptions,
             // Without the signal the browser keeps downloading a tile deck.gl has
             // already abandoned, and it queues ahead of the tiles still in view.
-            fetch: options?.fetch ?? {signal: request.options?.signal}
+            core: {fetch: options?.fetch ?? {signal: request.options?.signal}}
           })) as NPYLoaderResponse;
 
           if (!response || !response.data || request.options.signal?.aborted) {

@@ -44,7 +44,7 @@ describe('MVTLabelLayer', () => {
     const parameters = {...view.props.parameters, ...glyph.parameters};
 
     expect(parameters.cullMode).toBe('none');
-    expect(parameters).toMatchObject({depthTest: false, depthMask: false});
+    expect(parameters).toMatchObject({depthCompare: 'always', depthWriteEnabled: false});
     expect(glyph.type).toBe(EnhancedMultiIconLayer);
   });
 
@@ -146,9 +146,9 @@ describe('MVTLabelLayer', () => {
       expect(text.props.characterSet).toBe('auto');
       expect(text.props._subLayerProps?.characters?.type).toBe(EnhancedMultiIconLayer);
       expect(text.props.parameters).toMatchObject({
-        cull: false,
-        depthTest: false,
-        depthMask: false
+        cullMode: 'none',
+        depthCompare: 'always',
+        depthWriteEnabled: false
       });
     }
   );

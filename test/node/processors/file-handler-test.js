@@ -3,8 +3,7 @@
 
 import test from 'tape';
 import sinon from 'sinon';
-import {WorkerFarm} from '@loaders.gl/worker-utils';
-import {convertGeoArrowToBinaryFeatureCollection} from '@loaders.gl/gis';
+import {convertGeoArrowToBinaryFeatureCollection} from '@loaders.gl/core/geoarrow';
 import {KeplerTable} from '@kepler.gl/table';
 import GeoJsonLayer from '../../../src/layers/src/geojson-layer/geojson-layer';
 import {
@@ -27,7 +26,7 @@ import {
 import * as arrow from 'apache-arrow';
 // The standalone bundle has distinct constructors, like DuckDB's bundled Arrow.
 import * as foreignArrow from 'apache-arrow/Arrow.es2015.min';
-import {convertArrowToSchema} from '@loaders.gl/schema-utils';
+import {convertArrowToSchema} from '@loaders.gl/core/schema-utils';
 import {parsedFields, parsedRows} from 'test/fixtures/row-object';
 import {
   savedStateV1InteractionCoordinate as keplerglMap,
@@ -758,27 +757,13 @@ function geoArrowPointBatches(pointBatches = [[[-122.4, 37.8]], [[-122.5, 37.9]]
 // Replace only worker transport; successful jobs use the same converter as the
 // loaders.gl worker. File processing, table import and layer cache reads stay real.
 async function withGeoArrowWorker(parse, run) {
+  // Match the ESM task runner used by the worker entrypoint.
+  const {TaskRunner} = await import('@math.gl/tasks');
   const originalWorker = globalThis.Worker;
   globalThis.Worker = class {};
-  const stub = sinon.stub(WorkerFarm, 'getWorkerFarm').callsFake(() => ({
-    getWorkerPool: () => ({
-      startJob: async () => {
-        let resolve;
-        let reject;
-        const result = new Promise((yes, no) => {
-          resolve = yes;
-          reject = no;
-        });
-        return {
-          result,
-          postMessage: (_type, {input}) => {
-            Promise.resolve()
-              .then(() => parse(input))
-              .then(value => resolve({result: value}), reject);
-          }
-        };
-      }
-    })
+  const stub = sinon.stub(TaskRunner.prototype, 'initializeTask').callsFake(async () => ({
+    runTask: async ({value}) => ({value: await parse(value)}),
+    close: async () => {}
   }));
   try {
     await run();

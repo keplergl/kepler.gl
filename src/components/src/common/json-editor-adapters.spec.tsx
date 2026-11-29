@@ -286,7 +286,7 @@ describe('JSON editor section adapters', () => {
     );
     expect(displayedConfig().animation).toEqual(effect.animation);
     expect(displayedConfig().parameters).toEqual({strength: 0.2});
-    expect(effect.deckEffect.props).toEqual({strength: 0.2});
+    expect(effect.deckEffect.props.uniforms.ink).toEqual({strength: 0.2});
     effect.setProps({
       animation: {
         strength: [
@@ -334,14 +334,14 @@ describe('JSON editor section adapters', () => {
     );
     expect(effect.animation).toEqual(animation);
     expect(effect.parameters).toEqual({strength: 0.2});
-    expect(effect.deckEffect.props).toEqual({strength: 0.2});
+    expect(effect.deckEffect.props.uniforms.ink).toEqual({strength: 0.2});
     edit({...displayedConfig(), animation: {}});
     expect(updateEffect).toHaveBeenLastCalledWith(
       effect.id,
       expect.objectContaining({animation: {}})
     );
     expect(effect).not.toHaveProperty('animation');
-    expect(effect.deckEffect.props).toEqual({strength: 0.2});
+    expect(effect.deckEffect.props.uniforms.ink).toEqual({strength: 0.2});
   });
 
   test('animation serialization omits runtime fields without losing falsy configuration', () => {

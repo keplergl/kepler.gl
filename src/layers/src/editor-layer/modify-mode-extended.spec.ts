@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {ModifyMode, Feature, LineString, Point} from '@deck.gl-community/editable-layers';
+import {ModifyMode} from '@deck.gl-community/editable-layers';
 import {Viewport} from '@deck.gl/core';
+import type {Feature, LineString, Point} from 'geojson';
 import {EDITOR_LAYER_PICKING_RADIUS} from '@kepler.gl/constants';
 import {ModifyModeExtended} from './modify-mode-extended';
 

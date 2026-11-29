@@ -631,17 +631,17 @@ test('#FlowLayer -> picking and globe rendering survive filtered data changes', 
     });
   const render = async (flowData, globe, fixture) => {
     const Viewport = globe ? GlobeViewport : WebMercatorViewport;
-    manager.activateViewport(
-      new Viewport({
-        width,
-        height,
-        longitude: fixture.longitude,
-        latitude: 0,
-        zoom: 1,
-        // The antimeridian fixture spans two world copies on a flat map.
-        repeat: !globe
-      })
-    );
+    const viewport = new Viewport({
+      id: 'flow-test-view',
+      width,
+      height,
+      longitude: fixture.longitude,
+      latitude: 0,
+      zoom: 1,
+      repeat: !globe
+    });
+    manager.setViewports([viewport], [{id: viewport.id}]);
+    for (const existing of manager.getLayers()) existing.activateViewport(viewport);
     const [composite] = layer.renderLayer({
       data: {
         layerData: {
@@ -658,8 +658,10 @@ test('#FlowLayer -> picking and globe rendering survive filtered data changes', 
       visible: true
     });
     manager.setLayers([composite]);
-    // LocalFlowmapDataProvider delivers its binary attributes in a microtask.
-    await Promise.resolve();
+    // Wait for source CRS initialization, then the provider's binary attributes.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    manager.updateLayers();
+    await new Promise(resolve => setTimeout(resolve, 0));
     manager.updateLayers();
     return composite;
   };
