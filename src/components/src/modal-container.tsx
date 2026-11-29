@@ -301,10 +301,20 @@ export default function ModalContainerFactory(
     };
 
     _onAddPastedData = (dataset: ProtoDataset) => {
-      this.props.visStateActions.updateVisData(dataset, {
-        autoCreateLayers: true,
-        centerMap: true
-      });
+      const baseLabel = dataset.info.label;
+      let label = baseLabel;
+      if (label) {
+        const usedLabels = new Set(
+          Object.values(this.props.visState.datasets).map(item => item.label)
+        );
+        for (let suffix = 2; usedLabels.has(label); suffix++) {
+          label = `${baseLabel} ${suffix}`;
+        }
+      }
+      this.props.visStateActions.updateVisData(
+        label === baseLabel ? dataset : {...dataset, info: {...dataset.info, label}},
+        {autoCreateLayers: true, centerMap: true}
+      );
       this._closeModal();
     };
 
