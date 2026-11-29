@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React from 'react';
+import React, {useState} from 'react';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {IntlProvider} from 'react-intl';
 import {ServerStyleSheet, StyleSheetManager, ThemeProvider} from 'styled-components';
-import {getDefaultFilter, initApplicationConfig} from '@kepler.gl/utils';
+import {getDefaultFilter, getTimelineFromFilter, initApplicationConfig} from '@kepler.gl/utils';
 import {TimeRangeFilter} from '@kepler.gl/types';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
 import {FILTER_VIEW_TYPES} from '@kepler.gl/constants';
-import {INITIAL_VIS_STATE} from '@kepler.gl/reducers';
+import {DEFAULT_ANIMATION_CONFIG, INITIAL_VIS_STATE} from '@kepler.gl/reducers';
 import {IntlWrapper} from 'test/helpers/component-jest-utils';
 import AnimationSpeedSliderFactory from '../common/animation-control/animation-speed-slider';
 import FloatingTimeDisplayFactory from '../common/animation-control/floating-time-display';
@@ -19,6 +19,7 @@ import {
   AnimationJsonEditorFactory,
   AnimationJsonEditorProps
 } from '../common/animation-control/animation-json-editor';
+import TimeWidgetFactory from './time-widget';
 import TimeWidgetTopFactory from './time-widget-top';
 import {TimeWidgetTopProps} from './types';
 
@@ -369,6 +370,115 @@ describe('compact timeline playback controls', () => {
         await user.click(button);
         expect(callback).toHaveBeenCalledTimes(1);
       }
+    }
+  );
+
+  function renderDailyTimeline() {
+    const TimeWidget = TimeWidgetFactory(
+      React.memo(() => null),
+      FloatingTimeDisplayFactory(),
+      TimeWidgetTop,
+      () => null
+    );
+    const timestamps = [Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 2), Date.UTC(2026, 0, 3)];
+    const [min, selected, max] = timestamps;
+    const setRange = jest.fn();
+    function Timeline() {
+      const [value, setValue] = useState<[number, number]>([min, max]);
+      const timeFilter: TimeRangeFilter = {
+        ...filter,
+        domain: [min, max],
+        value,
+        timezone: 'UTC',
+        plotType: {interval: '1-day'}
+      };
+      return (
+        <TimeWidget
+          datasets={{}}
+          layers={[]}
+          filter={timeFilter}
+          index={0}
+          readOnly={false}
+          showTimeDisplay
+          isAnimatable
+          resetAnimation={jest.fn()}
+          onClose={jest.fn()}
+          onToggleMinify={jest.fn()}
+          setFilterAnimationTime={(index, key, next) => {
+            setRange(index, key, next);
+            if (key === 'value') setValue(next as [number, number]);
+          }}
+          updateAnimationSpeed={jest.fn()}
+          toggleAnimation={jest.fn()}
+          setFilterPlot={jest.fn()}
+          setFilterAnimationTimeConfig={jest.fn()}
+          setFilterAnimationWindow={jest.fn()}
+          setFilterSyncTimelineMode={jest.fn()}
+          timeline={getTimelineFromFilter(timeFilter)}
+          animationConfig={DEFAULT_ANIMATION_CONFIG}
+        />
+      );
+    }
+    render(<Timeline />, {wrapper: HeaderWrapper});
+    return {min, selected, max, setRange};
+  }
+
+  function selectExactDate(date: string) {
+    fireEvent.click(screen.getByRole('button', {name: 'Edit time range'}));
+    fireEvent.change(screen.getByRole('textbox', {name: 'Start'}), {
+      target: {value: date}
+    });
+    fireEvent.change(screen.getByRole('textbox', {name: 'End'}), {
+      target: {value: date}
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Apply'}));
+  }
+
+  test('steps an exact time range to adjacent marks without expanding the selection', () => {
+    const {min, selected, max, setRange} = renderDailyTimeline();
+    selectExactDate('2026-01-02');
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [selected, selected]);
+
+    const previous = screen.getByRole('button', {name: 'Previous interval'});
+    const next = screen.getByRole('button', {name: 'Next interval'});
+    expect(previous).toBeEnabled();
+    expect(next).toBeEnabled();
+    fireEvent.click(previous);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [min, min]);
+    expect(previous).toBeDisabled();
+    fireEvent.click(next);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [selected, selected]);
+    fireEvent.click(next);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [max, max]);
+    expect(next).toBeDisabled();
+  });
+
+  test.each([
+    {anchorX: 100, disabledStep: 'Previous interval', enabledStep: 'Next interval', day: 3},
+    {anchorX: 0, disabledStep: 'Next interval', enabledStep: 'Previous interval', day: 1}
+  ])(
+    'disables $disabledStep when its tick is outside the zoomed timeline',
+    ({anchorX, disabledStep, enabledStep, day}) => {
+      const {setRange} = renderDailyTimeline();
+      const chart = screen.getByTestId('time-widget-timeline-container');
+      jest.spyOn(chart, 'getBoundingClientRect').mockReturnValue({
+        ...chart.getBoundingClientRect(),
+        width: 100
+      });
+      fireEvent.wheel(chart, {ctrlKey: true, clientX: anchorX, deltaY: -100});
+      selectExactDate('2026-01-02');
+      setRange.mockClear();
+
+      const unavailable = screen.getByRole('button', {name: disabledStep});
+      expect(unavailable).toBeDisabled();
+      fireEvent.click(unavailable);
+      expect(setRange).not.toHaveBeenCalled();
+
+      const available = screen.getByRole('button', {name: enabledStep});
+      expect(available).toBeEnabled();
+      fireEvent.click(available);
+      const tick = Date.UTC(2026, 0, day);
+      expect(setRange).toHaveBeenLastCalledWith(0, 'value', [tick, tick]);
     }
   );
 
