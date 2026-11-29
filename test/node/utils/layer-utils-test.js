@@ -21,7 +21,8 @@ import {
   GEOARROW_METADATA_KEY,
   GEOJSON_FIELDS
 } from '@kepler.gl/constants';
-import {getShaderAssembler} from '@deck.gl/core';
+import {getShaderAssembler, WebMercatorViewport} from '@deck.gl/core';
+import {mergeShaderPluginModules, resolveShaderPlugins} from '@luma.gl/shaders';
 import {
   findDefaultLayer,
   getLayerHoverProp,
@@ -1685,9 +1686,22 @@ test('layerUtils -> Point fill opacity field preserves zero, missing values, str
       [event, 'color.a *= pulseOpacity;']
     ]) {
       const scatter = useArrow ? effectFrame.renderLayers()[0] : effectFrame;
-      scatter.context = {device: {type: 'webgl'}, defaultShaderModules: []};
-      const {fs} = getShaderAssembler('glsl').assembleGLSLShaderPair({
-        ...scatter.getShaders(),
+      const assembler = getShaderAssembler('glsl');
+      scatter.context = {
+        device: {type: 'webgl'},
+        viewport: new WebMercatorViewport({width: 1, height: 1}),
+        defaultShaderModules: [],
+        defaultShaderPlugins: [],
+        shaderAssembler: assembler
+      };
+      const shaders = scatter.getShaders();
+      const plugins = resolveShaderPlugins(shaders.plugins, 'glsl');
+      const {fs} = assembler.assembleGLSLShaderPair({
+        ...shaders,
+        modules: mergeShaderPluginModules(shaders.modules, plugins.modules),
+        defines: {...shaders.defines, ...plugins.defines},
+        injectionTargets: plugins.injectionTargets,
+        pluginInjections: plugins.injections,
         platformInfo: {
           type: 'webgl',
           shaderLanguage: 'glsl',
