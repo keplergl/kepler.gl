@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {Component, createRef, ComponentType, MouseEventHandler, RefObject} from 'react';
+import {flushSync} from 'react-dom';
 import classnames from 'classnames';
 import uniqBy from 'es-toolkit/compat/uniqBy';
 import styled, {IStyledComponent, keyframes} from 'styled-components';
@@ -122,7 +123,7 @@ export type ItemSelectorProps<Option> = {
 };
 
 class ItemSelectorUnmemoized extends Component<
-  ItemSelectorProps<any>,
+  ItemSelectorProps<any> & {dismissOnTab?: boolean},
   {showTypeahead: boolean; dimensions?: any; preparing: boolean}
 > {
   static defaultProps = {
@@ -302,6 +303,14 @@ class ItemSelectorUnmemoized extends Component<
     }
   };
 
+  _dismissOnTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return;
+    event.stopPropagation();
+    // Unmount the modal before the browser moves focus from the trigger in either direction.
+    flushSync(this._hideTypeahead);
+    this.root.current?.focus();
+  };
+
   _renderDropdown(intl: IntlShape) {
     const {placement = 'bottom'} = this.props;
     const {dimensions} = this.state;
@@ -314,7 +323,10 @@ class ItemSelectorUnmemoized extends Component<
     return (
       <Portaled left={0} top={0} isOpened={this.state.showTypeahead} onClose={this._hideTypeahead}>
         <DropDownWrapperComponent placement={placement} width={dimensions?.width}>
-          <DropdownFrame $preparing={preparing}>
+          <DropdownFrame
+            $preparing={preparing}
+            onKeyDownCapture={this.props.dismissOnTab ? this._dismissOnTab : undefined}
+          >
             <Typeahead
               customClasses={{
                 results: 'list-selector',
@@ -413,7 +425,9 @@ class ItemSelectorUnmemoized extends Component<
   }
 }
 
-const ItemSelector = React.memo(ItemSelectorUnmemoized);
+export const ItemSelector = React.memo(ItemSelectorUnmemoized);
 ItemSelector.displayName = 'ItemSelector';
 
-export default injectIntl(ItemSelector);
+export default injectIntl<'intl', Omit<React.ComponentProps<typeof ItemSelector>, 'dismissOnTab'>>(
+  ItemSelector
+);

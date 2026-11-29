@@ -160,6 +160,55 @@ describe('ExportDataModal', () => {
     expect(applyCPUFilter.mock.calls).toEqual([['trips']]);
   });
 
+  test('Tab leaves both open selectors without changing the export selection', async () => {
+    const user = userEvent.setup();
+    const onDataset = jest.fn();
+    const onFormat = jest.fn();
+    const applyCPUFilter = jest.fn();
+    renderWithTheme(
+      <IntlWrapper>
+        <ExportDataModal
+          datasets={datasets as unknown as Datasets}
+          selectedDataset="trips"
+          dataType={EXPORT_DATA_TYPE.GEOJSON}
+          filtered={false}
+          applyCPUFilter={applyCPUFilter}
+          onChangeExportSelectedDataset={onDataset}
+          onChangeExportDataType={onFormat}
+          onChangeExportFiltered={jest.fn()}
+        />
+      </IntlWrapper>
+    );
+    applyCPUFilter.mockClear();
+    const dataset = screen.getByRole('button', {name: 'Trips'});
+    const format = screen.getByRole('button', {name: 'geojson'});
+    const unfiltered = screen.getByRole('radio', {name: 'Unfiltered Data'});
+    await user.tab();
+    for (const [field, next, reverse] of [
+      [dataset, format, false],
+      [format, dataset, true],
+      [dataset, format, false],
+      [format, unfiltered, false]
+    ] as const) {
+      expect(field).toHaveFocus();
+      await user.keyboard('{Enter}');
+      const menu = screen.getByRole('dialog');
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement)) throw new Error('Expected focus inside the open menu');
+      expect(menu).toContainElement(focused);
+      if (field === format) fireEvent.keyDown(focused, {key: 'ArrowDown', keyCode: 40});
+      // Supply the legacy keyCode used by the typeahead, then simulate native Tab traversal.
+      expect(fireEvent.keyDown(focused, {key: 'Tab', keyCode: 9, shiftKey: reverse})).toBe(true);
+      expect(menu).not.toBeInTheDocument();
+      expect(field).toHaveFocus();
+      await user.tab({shift: reverse});
+      expect(onDataset).not.toHaveBeenCalled();
+      expect(onFormat).not.toHaveBeenCalled();
+      expect(applyCPUFilter).not.toHaveBeenCalled();
+      expect(next).toHaveFocus();
+    }
+  });
+
   test('chooses filtered or unfiltered export with the keyboard', async () => {
     const user = userEvent.setup();
     const onChangeExportFiltered = jest.fn();

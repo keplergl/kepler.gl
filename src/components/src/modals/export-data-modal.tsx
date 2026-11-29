@@ -15,7 +15,7 @@ import {
   StyledModalContent,
   CheckMark
 } from '../common/styled-components';
-import ItemSelector from '../common/item-selector/item-selector';
+import {ItemSelector} from '../common/item-selector/item-selector';
 import {StyledWarning} from './export-map-modal/components';
 
 const CompactExportSection = styled(StyledExportSection)`
@@ -39,6 +39,7 @@ const FilterOptionCard = styled(StyledFilteredOption)`
 `;
 
 const selectorProps = {
+  dismissOnTab: true,
   multiSelect: false,
   searchable: false,
   inputTheme: 'light',
@@ -184,6 +185,7 @@ const ExportDataModalFactory = () => {
             <div className="selection" role="group" aria-labelledby={datasetId}>
               <ItemSelector
                 {...selectorProps}
+                intl={intl}
                 selectedItems={datasetOption}
                 options={datasetOptions}
                 onChange={id => {
@@ -207,6 +209,7 @@ const ExportDataModalFactory = () => {
             <div className="selection" role="group" aria-labelledby={dataTypeId}>
               <ItemSelector
                 {...selectorProps}
+                intl={intl}
                 selectedItems={dataTypeOption}
                 options={availableDataTypes}
                 disabled={!availableDataTypes.length}
