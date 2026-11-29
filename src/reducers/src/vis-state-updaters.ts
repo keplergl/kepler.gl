@@ -3020,17 +3020,16 @@ function chartOwnsFilter(chart: ChartConfig, candidate: string): boolean {
   return Boolean(id && (candidate === id || candidate === `${id}-x` || candidate === `${id}-y`));
 }
 
-function crossFilterFieldNames(chart: ChartConfig): Record<string, string> {
+function crossFilterAxes(chart: ChartConfig): {x?: string; y?: string} {
   const x = chart.xAxis?.field?.name;
   const y = chart.yAxis?.field?.name;
   if (chart.type === 'horizontalBar') {
-    return y ? {x: y} : {};
+    return {x: y};
   }
   if (chart.type === 'heatmapChart') {
-    const primary = x || y;
-    return primary ? {...(x && y && x !== y ? {y} : {}), x: primary} : {};
+    return {x, y};
   }
-  return chart.type === 'barChart' && x ? {x} : {};
+  return chart.type === 'barChart' || chart.type === 'lineChart' ? {x} : {};
 }
 
 function mergeChartConfig(chart: ChartConfig, props: Partial<ChartConfig>): ChartConfig {
@@ -3178,17 +3177,16 @@ export const updateChartUpdater = (
     next.crossFilter?.enabled &&
     (next.type !== prev.type || next.xAxis !== prev.xAxis || next.yAxis !== prev.yAxis)
   ) {
-    const previousFields = crossFilterFieldNames(prev);
-    const nextFields = crossFilterFieldNames(next);
-    if (
-      next.type !== prev.type ||
-      previousFields.x !== nextFields.x ||
-      previousFields.y !== nextFields.y
-    ) {
-      next = {
-        ...next,
-        crossFilter: {...next.crossFilter, fieldNames: nextFields, value: {}}
-      };
+    const previousAxes = crossFilterAxes(prev);
+    const {x, y} = crossFilterAxes(next);
+    // A heatmap needs both axes even when one map filter serves them both.
+    if (next.type !== prev.type || previousAxes.x !== x || previousAxes.y !== y) {
+      const primary = x || y;
+      const fieldNames: Record<string, string> = primary ? {x: primary} : {};
+      if (x && y && x !== y) {
+        fieldNames.y = y;
+      }
+      next = {...next, crossFilter: {...next.crossFilter, fieldNames, value: {}}};
       clearOwnedFilters = true;
     }
   }
