@@ -3,6 +3,10 @@
 
 import React, {useState} from 'react';
 import {fireEvent, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {IntlProvider} from 'react-intl';
+import {SORT_ORDER} from '@kepler.gl/constants';
+import {messages} from '@kepler.gl/localization';
 
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import HeaderCellFactory, {HeaderCellProps} from './header-cell';
@@ -272,4 +276,55 @@ describe('column header menu', () => {
     openMenu(container);
     expect(screen.queryByText('Change Data Type')).toBeNull();
   });
+});
+
+test('names header actions and exposes the current sort direction after keyboard activation', async () => {
+  function SortableHeader() {
+    const [direction, setDirection] = useState<string>();
+    const props = {
+      colMeta,
+      sortColumn: direction ? {region: direction} : {},
+      sortTableColumn: () =>
+        setDirection(current =>
+          current === SORT_ORDER.ASCENDING ? SORT_ORDER.DESCENDING : SORT_ORDER.ASCENDING
+        )
+    } as unknown as HeaderCellProps['props'];
+
+    return (
+      <IntlProvider locale="en" messages={messages.en}>
+        <HeaderCell
+          cellInfo={{
+            columnIndex: 0,
+            key: 'region',
+            style: {},
+            isScrolling: false,
+            isVisible: true,
+            parent: null,
+            rowIndex: 0
+          }}
+          columns={columns}
+          isPinned={false}
+          showStats={false}
+          moreOptionsColumn={null}
+          toggleMoreOptions={jest.fn()}
+          style={{}}
+          props={props}
+        />
+      </IntlProvider>
+    );
+  }
+
+  renderWithTheme(<SortableHeader />);
+  const user = userEvent.setup();
+  const sortButton = screen.getByRole('button', {name: 'Sort region'});
+  expect(screen.getByRole('button', {name: 'Format region'})).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Options for region'})).toBeInTheDocument();
+  expect(sortButton).not.toHaveAccessibleDescription();
+
+  await user.tab();
+  expect(sortButton).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(sortButton).toHaveAccessibleDescription('Sorted ascending');
+  await user.keyboard('{Enter}');
+  expect(sortButton).toHaveAccessibleDescription('Sorted descending');
 });

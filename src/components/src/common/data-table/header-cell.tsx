@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {CSSProperties, useState, useCallback, useEffect, useRef} from 'react';
+import React, {
+  CSSProperties,
+  useState,
+  useCallback,
+  useEffect,
+  useContext,
+  useId,
+  useRef
+} from 'react';
 import styled from 'styled-components';
+import {IntlContext} from 'react-intl';
 import classnames from 'classnames';
 import Button from './button';
 import {ArrowUp, ArrowDown, VertThreeDots, Hash} from '../../common/icons';
 import {SORT_ORDER} from '@kepler.gl/constants';
+import {messages} from '@kepler.gl/localization';
 import OptionDropdown, {FormatterDropdown} from './option-dropdown';
 import {ColumnStatsType, getFieldFormatLabels} from '@kepler.gl/utils';
 import {ColMeta} from '@kepler.gl/types';
@@ -213,6 +223,8 @@ function HeaderCellFactory(
       deleteTableColumn,
       createFilterFromColumn
     } = props;
+    const intl = useContext(IntlContext);
+    const sortStatusId = useId();
     const [showFormatter, setShowFormatter] = useState(false);
     const [renaming, setRenaming] = useState(false);
     const [renameDraft, setRenameDraft] = useState('');
@@ -303,6 +315,14 @@ function HeaderCellFactory(
       [column, columns, renameDraft, renameTableColumn]
     );
 
+    const columnName = colMeta[column]?.name ?? column;
+    const actionLabel = (id: string) => {
+      const defaultMessage = messages.en[id];
+      return intl
+        ? intl.formatMessage({id, defaultMessage}, {column: columnName})
+        : defaultMessage.replace('{column}', () => columnName);
+    };
+
     const headerDetails = isGhost ? (
       <div />
     ) : (
@@ -346,7 +366,12 @@ function HeaderCellFactory(
               ) : (
                 <div className="col-name__name">{colMeta[column].name}</div>
               )}
-              <Button className="col-name__sort" onClick={onSortTable}>
+              <Button
+                className="col-name__sort"
+                onClick={onSortTable}
+                aria-label={actionLabel('modal.dataTable.sortColumn')}
+                aria-describedby={isSorted ? sortStatusId : undefined}
+              >
                 {isSorted ? (
                   isSorted === SORT_ORDER.ASCENDING ? (
                     <ArrowUp height="14px" />
@@ -355,7 +380,20 @@ function HeaderCellFactory(
                   )
                 ) : null}
               </Button>
-              <Button className="col-name__format" onClick={onToggleDisplayFormat}>
+              {isSorted ? (
+                <span id={sortStatusId} hidden>
+                  {actionLabel(
+                    isSorted === SORT_ORDER.ASCENDING
+                      ? 'modal.dataTable.sortedAscending'
+                      : 'modal.dataTable.sortedDescending'
+                  )}
+                </span>
+              ) : null}
+              <Button
+                className="col-name__format"
+                onClick={onToggleDisplayFormat}
+                aria-label={actionLabel('modal.dataTable.formatColumn')}
+              >
                 {isFormatted ? <Hash height="14px" /> : null}
                 <FormatterDropdown
                   left={0}
@@ -368,7 +406,11 @@ function HeaderCellFactory(
                 />
               </Button>
             </div>
-            <Button className="more" onClick={onToggleOptionMenu}>
+            <Button
+              className="more"
+              onClick={onToggleOptionMenu}
+              aria-label={actionLabel('modal.dataTable.columnOptions')}
+            >
               <VertThreeDots height="14px" />
             </Button>
           </div>
