@@ -520,7 +520,7 @@ export default function EffectConfiguratorFactory(
             ? rawUniform.value
             : rawUniform;
 
-        const prevValue = parameters[paramName];
+        const prevValue = parameters[paramName] ?? desc.defaultValue;
 
         const label = desc.label === false ? false : desc.label || desc.name;
 
