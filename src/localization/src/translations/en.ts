@@ -947,6 +947,11 @@ export default {
       show: 'Show',
       allData: 'All Data',
       filteredData: 'Filtered Data',
+      sortColumn: 'Sort {column}',
+      formatColumn: 'Format {column}',
+      columnOptions: 'Options for {column}',
+      sortedAscending: 'Sorted ascending',
+      sortedDescending: 'Sorted descending',
       rowCount: '{rowCount, plural, one {# row} other {# rows}}'
     },
     deleteData: {
