@@ -125,13 +125,23 @@ test('#loader-registry -> CSV parser is async and dynamically loaded', async t =
   t.end();
 });
 
-async function readLastBatch(file) {
-  const generator = await readFileInBatches({file, fileCache: [], loaders: [], loadOptions: {}});
+async function readLastBatch(file, options = {}) {
+  const generator = await readFileInBatches({file, ...options});
   let last;
   for await (const batch of generator) {
     last = batch;
   }
   return last;
+}
+
+function checkColumn(t, data, name, type, values, source) {
+  const field = data.fields.find(f => f.name === name);
+  t.equal(field?.type, type, `${source} infers ${name} as ${type}`);
+  t.deepEqual(
+    data.rows.map(row => row[field?.fieldIdx]),
+    values,
+    `${source} keeps ${name} values`
+  );
 }
 
 test('#loader-registry -> CSV imports keep mixed integer and fractional values', async t => {
@@ -247,7 +257,7 @@ test('#loader-registry -> CSV number inference does not change JSON row imports'
 });
 
 test('#loader-registry -> extensionless octet-stream Arrow is not parsed as FlatGeobuf', async t => {
-  const bytes = tableToIPC(tableFromJSON([{name: 'alpha', value: 1}]), 'file');
+  const bytes = tableToIPC(tableFromJSON([{name: '001', value: 1}]), 'file');
   const file = new File([bytes], 'abc123', {type: 'application/octet-stream'});
   const batch = await readLastBatch(file);
   const processed = await processFileData({content: batch, fileCache: []});
@@ -256,6 +266,12 @@ test('#loader-registry -> extensionless octet-stream Arrow is not parsed as Flat
   t.ok(
     processed[0].data.fields.some(field => field.name === 'name'),
     'should keep Arrow columns, not GIS features'
+  );
+  const {fields, cols} = processed[0].data;
+  t.equal(
+    cols[fields.find(f => f.name === 'name').fieldIdx].get(0),
+    '001',
+    'keeps the Arrow string'
   );
   t.end();
 });
@@ -291,14 +307,117 @@ test('#loader-registry -> geojsonl files become GeoJSON datasets', async t => {
   t.end();
 });
 
-test('#loader-registry -> ndjson row files stay row datasets', async t => {
-  const ndjson = '{"name":"alpha","value":1}\n{"name":"beta","value":2}\n';
-  const file = new File([ndjson], 'rows.ndjson', {type: ''});
-  const batch = await readLastBatch(file);
-  const processed = await processFileData({content: batch, fileCache: []});
+test('#loader-registry -> GeoJSON files preserve authored string identifiers and values', async t => {
+  const properties = [
+    {identifier: '100', status: '12', mixedCode: 10},
+    {identifier: '001', status: 'NaN', mixedCode: '001'},
+    {identifier: null, status: null, mixedCode: null}
+  ];
+  const features = properties.map((props, index) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [index, index]},
+    properties: props
+  }));
+  const collection = JSON.stringify({type: 'FeatureCollection', features});
+  for (const [name, input, type, loadOptions] of [
+    ['codes.geojson', collection],
+    ['codes.geojsonl', features.map(feature => JSON.stringify(feature)).join('\n')],
+    ['codes', collection, 'application/geo+json', {core: {metadata: false}}]
+  ]) {
+    const batch = await readLastBatch(new File([input], name, {type}), {
+      fileName: 'display.kml',
+      loadOptions
+    });
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+    t.deepEqual(
+      data.rows.map(([feature, ...row]) => [feature.properties, row]),
+      properties.map(props => [props, Object.values(props)]),
+      `${name} retains the literal strings, integer and actual null`
+    );
+    t.deepEqual(
+      data.fields.slice(1).map(field => field.type),
+      ['string', 'string', 'string'],
+      `${name} avoids declaring padded or null-like strings as numbers`
+    );
+  }
+  t.end();
+});
 
-  t.equal(processed[0].info.format, 'row', 'generic NDJSON should process as rows');
-  t.equal(processed[0].data.rows.length, 2, 'should keep both rows');
+test('#loader-registry -> a later batch can establish a native GeoJSON string field', async t => {
+  const codes = [...Array.from({length: 51}, (_, i) => String(100 + i)), '-007', '+008', null];
+  const features = codes.map((code, i) => ({
+    type: 'Feature',
+    id: `station-${i}`,
+    geometry: i === 0 ? null : {type: 'Point', coordinates: [i, 2, 10]},
+    properties: {code, count: String(i + 1), tags: {label: '001'}}
+  }));
+  for (const [name, text, type] of [
+    [
+      'stations.geojson',
+      JSON.stringify({type: 'FeatureCollection', features}),
+      'application/geo+json'
+    ],
+    ['stations.json', JSON.stringify(features), 'application/json'],
+    ['stations', features.map(f => JSON.stringify(f)).join('\n'), 'application/geo+x-ndjson']
+  ]) {
+    const file = new File([text], name, {type});
+    const batches = await readFileInBatches({
+      file,
+      loadOptions: {core: {batchSize: 10, batchDebounceMs: 0, metadata: false}}
+    });
+    let last;
+    let dataBatches = 0;
+    for await (const batch of batches) {
+      if (batch.batchType === 'data') dataBatches++;
+      last = batch;
+    }
+    t.ok(dataBatches > 1, `${name} streamed multiple data batches`);
+    const [dataset] = await processFileData({content: last, fileCache: []});
+    t.equal(dataset.info.format, 'geojson', name);
+    checkColumn(t, dataset.data, 'code', 'string', codes, name);
+    checkColumn(
+      t,
+      dataset.data,
+      'count',
+      'integer',
+      features.map((_, i) => i + 1),
+      name
+    );
+    t.deepEqual(
+      dataset.data.rows.map(([f]) => [f.id, f.geometry, f.properties.tags]),
+      features.map(f => [f.id, f.geometry, f.properties.tags]),
+      `${name} preserves feature IDs, unlocated and 3D geometry, and nested properties`
+    );
+  }
+  t.end();
+});
+
+test('#loader-registry -> a single GeoJSON feature keeps its padded ID', async t => {
+  const feature = {type: 'Feature', geometry: null, properties: {id: '001'}};
+  const batch = await readLastBatch(new File([JSON.stringify(feature)], 'single.geojson'));
+  const [{data}] = await processFileData({content: batch, fileCache: []});
+  t.equal(data.fields[1].type, 'string');
+  t.equal(data.rows[0][1], '001');
+  t.end();
+});
+
+test('#loader-registry -> CSV, JSON and NDJSON rows keep numeric and null inference', async t => {
+  const rows = [
+    {value: '001', count: '10'},
+    {value: '012', count: 'NaN'}
+  ];
+  for (const [name, input] of [
+    ['rows.csv', 'value,count\n001,10\n012,NaN'],
+    ['rows.json', JSON.stringify(rows)],
+    ['rows.ndjson', rows.map(row => JSON.stringify(row)).join('\n')]
+  ]) {
+    const batch = await readLastBatch(new File([input], name));
+    const [dataset] = await processFileData({content: batch, fileCache: []});
+
+    t.equal(dataset.info.format, 'row', name);
+    checkColumn(t, dataset.data, 'value', 'integer', [1, 12], name);
+    checkColumn(t, dataset.data, 'count', 'integer', [10, null], name);
+  }
   t.end();
 });
 
@@ -333,10 +452,42 @@ test('#loader-registry -> kml files become GeoJSON datasets', async t => {
   t.end();
 });
 
+test('#loader-registry -> KML retains integer fields with zero-padded values', async t => {
+  const placemarks = ['001', '012'].map(
+    value => `<Placemark>
+    <ExtendedData><SchemaData schemaUrl="#stations">
+      <SimpleData name="capacity">${value}</SimpleData>
+    </SchemaData></ExtendedData>
+    <Point><coordinates>2,3</coordinates></Point>
+  </Placemark>`
+  );
+  const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+    <Schema name="stations" id="stations"><SimpleField name="capacity" type="int"/></Schema>
+    ${placemarks.join('')}
+  </Document></kml>`;
+  const [kmlLoader] = await getKeplerLoaders({name: 'stations.kml'});
+  for (const [name, options] of [
+    ['stations.kml', {}],
+    ['stations.kml', {fileName: 'stations.geojson', loadOptions: {core: {metadata: false}}}],
+    ['stations.geojson', {loaders: [{...kmlLoader, extensions: ['geojson']}]}]
+  ]) {
+    const batch = await readLastBatch(new File([kml], name), options);
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+    const capacity = data.fields.find(field => field.name === 'capacity');
+    t.equal(capacity.type, 'integer', 'keeps capacity eligible for numeric range filters');
+    t.deepEqual(
+      data.rows.map(row => row[capacity.fieldIdx]),
+      [1, 12],
+      'parses the numeric values'
+    );
+  }
+  t.end();
+});
+
 test('#loader-registry -> gpx files become GeoJSON datasets', async t => {
   const gpx = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="kepler-test">
-  <wpt lat="37.8" lon="-122.4"><name>alpha</name></wpt>
+  <wpt lat="37.8" lon="-122.4"><name>001</name></wpt>
 </gpx>`;
   const file = new File([gpx], 'track.gpx', {type: ''});
   const batch = await readLastBatch(file);
@@ -344,6 +495,7 @@ test('#loader-registry -> gpx files become GeoJSON datasets', async t => {
 
   t.equal(processed[0].info.format, 'geojson', 'GPX should process as geojson');
   t.equal(processed[0].data.rows.length, 1, 'should parse the GPX waypoint');
+  checkColumn(t, processed[0].data, 'name', 'integer', [1], 'GPX');
   t.end();
 });
 
@@ -354,6 +506,7 @@ test('#loader-registry -> tcx files become GeoJSON datasets', async t => {
     <Activity Sport="Running">
       <Id>2020-01-01T00:00:00Z</Id>
       <Lap StartTime="2020-01-01T00:00:00Z">
+        <DistanceMeters>012</DistanceMeters>
         <Track>
           <Trackpoint>
             <Time>2020-01-01T00:00:00Z</Time>
@@ -380,6 +533,7 @@ test('#loader-registry -> tcx files become GeoJSON datasets', async t => {
 
   t.equal(processed[0].info.format, 'geojson', 'TCX should process as geojson');
   t.ok(processed[0].data.rows.length >= 1, 'should parse the TCX track');
+  checkColumn(t, processed[0].data, 'distanceMeters', 'integer', [12], 'TCX');
   t.end();
 });
 
@@ -387,7 +541,7 @@ test('#loader-registry -> excel files become row datasets', async t => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const XLSX = require('xlsx');
   const workbook = XLSX.utils.book_new();
-  const sheet = XLSX.utils.json_to_sheet([{name: 'alpha', value: 1}]);
+  const sheet = XLSX.utils.json_to_sheet([{name: '001', value: 1}]);
   XLSX.utils.book_append_sheet(workbook, sheet, 'Sheet1');
   const buffer = XLSX.write(workbook, {type: 'array', bookType: 'xlsx'});
   const file = new File([buffer], 'table.xlsx', {type: ''});
@@ -396,6 +550,7 @@ test('#loader-registry -> excel files become row datasets', async t => {
 
   t.equal(processed[0].info.format, 'row', 'Excel should process as rows');
   t.equal(processed[0].data.rows.length, 1, 'should keep the spreadsheet row');
+  checkColumn(t, processed[0].data, 'name', 'integer', [1], 'Excel');
   t.end();
 });
 
@@ -406,7 +561,7 @@ test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => 
     features: [
       {
         type: 'Feature',
-        properties: {name: 'alpha'},
+        properties: {name: '001', reading: 'NULL'},
         geometry: {type: 'Point', coordinates: [-122.4, 37.8]}
       }
     ]
@@ -417,6 +572,8 @@ test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => 
 
   t.equal(processed[0].info.format, 'geojson', 'FlatGeobuf should process as geojson');
   t.equal(processed[0].data.rows.length, 1, 'should keep the FlatGeobuf feature');
+  checkColumn(t, processed[0].data, 'name', 'integer', [1], 'FlatGeobuf');
+  checkColumn(t, processed[0].data, 'reading', 'string', [null], 'FlatGeobuf');
   t.end();
 });
 

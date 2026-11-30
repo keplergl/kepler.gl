@@ -39,6 +39,7 @@ import type * as GeoJSON from 'geojson';
 
 import {
   processArrowBatches,
+  processConvertedGeojson,
   processCsvData,
   processGeojson,
   processKeplerglJSON,
@@ -109,6 +110,7 @@ const EXCEL_LOADER_OPTIONS = {
 export type ProcessFileDataContent = {
   data: unknown;
   fileName: string;
+  mimeType?: string;
   length?: number;
   progress?: {rowCount?: number; rowCountInBatch?: number; percent?: number};
   /**  metadata e.g. for arrow data, metadata could be the schema.fields */
@@ -753,7 +755,10 @@ export async function processFileData({
       processor = processKeplerglJSON;
     } else if (geojsonData) {
       format = DATASET_FORMATS.geojson;
-      processor = () => processGeojson(geojsonData);
+      // JSONLoader emits a jsonpath key even for a single, unstreamed Feature.
+      const nativeJson = 'jsonpath' in content || content.mimeType === 'application/x-ndjson';
+      const processFeatures = nativeJson ? processGeojson : processConvertedGeojson;
+      processor = () => processFeatures(geojsonData);
     } else if (isRowObject(data)) {
       format = DATASET_FORMATS.row;
       processor = processTable;

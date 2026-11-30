@@ -31,6 +31,7 @@ import {
   getSampleForTypeAnalyzeArrow,
   getFieldsFromData,
   h3IsValid,
+  isCompleteWkb,
   notNullorUndefined,
   renameDuplicateFields,
   toArray
@@ -385,6 +386,45 @@ export function processRowObject(rawData: unknown[]): ProcessorResult {
  * }));
  */
 export function processGeojson(rawData: unknown): ProcessorResult {
+  return processObjectRows(getGeojsonRows(rawData), processNativeGeojsonRows);
+}
+
+/** @internal Converted GIS features use the original row inference. */
+export function processConvertedGeojson(rawData: unknown): ProcessorResult {
+  return processRowObject(getGeojsonRows(rawData));
+}
+
+function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorResult {
+  // Look beyond the inference sample so a late padded identifier survives parsing.
+  const literalText = /^(?:[+-]?0\d+|null|NULL|Null|NaN|\/N)$/;
+  const columns = new Map<number, 'text' | 'wkb'>();
+  for (const row of rows) {
+    for (let i = 0; i < row.length; i++) {
+      const value = row[i];
+      if (value === '') {
+        row[i] = null;
+      } else if (
+        typeof value === 'string' &&
+        columns.get(i) !== 'text' &&
+        literalText.test(value)
+      ) {
+        columns.set(i, isCompleteWkb(value) ? 'wkb' : 'text');
+      }
+    }
+  }
+
+  const fields = getFieldsFromData(getSampleForTypeAnalyze({fields: keys, rows}), keys);
+  for (const [i, literalType] of columns) {
+    const field = fields[i];
+    if (literalType === 'wkb' && field.type === ALL_FIELD_TYPES.geojson) continue;
+    field.type = ALL_FIELD_TYPES.string;
+    field.analyzerType = AnalyzerDATA_TYPES.STRING;
+    field.format = '';
+  }
+  return {fields, rows: parseRowsByFields(rows, fields)};
+}
+
+function getGeojsonRows(rawData: unknown) {
   const normalizedGeojson = normalize(rawData);
 
   if (!normalizedGeojson || !Array.isArray(normalizedGeojson.features)) {
@@ -431,7 +471,7 @@ export function processGeojson(rawData: unknown): ProcessorResult {
     });
   });
 
-  return processRowObject(allDataRows);
+  return allDataRows;
 }
 
 /**
