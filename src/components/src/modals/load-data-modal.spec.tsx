@@ -203,6 +203,7 @@ test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_
   expect(queryByRole('status')).not.toBeInTheDocument();
   fireEvent.click(add);
   expect(addData).toHaveBeenCalledTimes(1);
+  expect(addData.mock.calls[0][1]).toMatchObject({centerMap: true, padding: 48});
   expect(store.getState().uiState.currentModal).toBeNull();
   await waitFor(() =>
     expect(store.getState().visState.layers).toEqual([
