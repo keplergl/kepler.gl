@@ -55,6 +55,123 @@ function container() {
 }
 
 describe('dataset export', () => {
+  test('preserves imported feature metadata and structured GeoJSON properties', async () => {
+    const source: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          id: 0,
+          bbox: [1, 2, 1, 2],
+          geometry: {type: 'Point', coordinates: [1, 2]},
+          properties: {
+            tags: ['park', 'coast'],
+            detail: {open: true, notes: [null, {ok: false, text: '[1,2]'}]},
+            hidden: ['private']
+          }
+        },
+        {
+          type: 'Feature',
+          id: 'point-b',
+          geometry: null as unknown as Geometry,
+          properties: {tags: [], detail: {nested: {label: 'b'}}, hidden: []}
+        }
+      ]
+    };
+    const {processGeojson} = await import('../data-processor');
+    const processed = processGeojson(source);
+    if (!processed) throw new Error('GeoJSON import failed');
+    const dataset = new KeplerTable({color: [1, 2, 3]});
+    await dataset.importData({data: processed});
+    const shared = {
+      data: dataset.dataContainer,
+      fields: dataset.fields,
+      hiddenColumns: ['hidden', '_geojson'],
+      layerName: 'places'
+    };
+    const encoded = await encodeDatasetExport({...shared, dataType: EXPORT_DATA_TYPE.GEOJSON});
+    expect(JSON.parse(String(encoded.data))).toEqual({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          id: 0,
+          bbox: [1, 2, 1, 2],
+          geometry: {type: 'Point', coordinates: [1, 2]},
+          properties: {
+            tags: ['park', 'coast'],
+            detail: {open: true, notes: [null, {ok: false, text: '[1,2]'}]}
+          }
+        },
+        {
+          type: 'Feature',
+          id: 'point-b',
+          geometry: null,
+          properties: {tags: [], detail: {nested: {label: 'b'}}}
+        }
+      ]
+    });
+
+    const flat = datasetToFeatureCollection(shared.data, shared.fields, shared);
+    expect(flat.features[0]).toEqual({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [1, 2]},
+      properties: {
+        tags: '["park","coast"]',
+        detail: '{"open":true,"notes":[null,{"ok":false,"text":"[1,2]"}]}'
+      }
+    });
+  });
+
+  test('falls back only for non-JSON properties across mixed rows', async () => {
+    const circular: {self?: object} = {};
+    circular.self = circular;
+    const encoded = await encodeDatasetExport({
+      data: createDataContainer([
+        [{open: true}, ['park']],
+        [circular, ['coast']],
+        [{count: BigInt(2)}, []],
+        [{open: false}, [BigInt(3)]]
+      ]),
+      fields: [
+        {name: 'detail', type: ALL_FIELD_TYPES.object},
+        {name: 'tags', type: ALL_FIELD_TYPES.array}
+      ] as Field[],
+      dataType: EXPORT_DATA_TYPE.GEOJSON,
+      layerName: 'non-json'
+    });
+
+    expect(JSON.parse(String(encoded.data)).features.map(feature => feature.properties)).toEqual([
+      {detail: {open: true}, tags: ['park']},
+      {detail: '[object Object]', tags: ['coast']},
+      {detail: '[object Object]', tags: []},
+      {detail: {open: false}, tags: '3'}
+    ]);
+  });
+
+  test.each([
+    {label: 'inverted latitude', bbox: [-1, 10, 1, -10], valid: false},
+    {label: 'inverted 3D latitude', bbox: [-1, 10, 0, 1, -10, 20], valid: false},
+    {label: 'inverted elevation', bbox: [-1, -10, 20, 1, 10, 0], valid: false},
+    {label: 'latitude past the south pole', bbox: [-1, -91, 1, 10], valid: false},
+    {label: 'latitude past the north pole', bbox: [-1, -10, 1, 91], valid: false},
+    {label: 'non-finite coordinate', bbox: [NaN, -10, 1, 10], valid: false},
+    {label: 'antimeridian crossing', bbox: [177, -20, -178, -16], valid: true},
+    {label: '3D antimeridian crossing', bbox: [177, -20, 4, -178, -16, 4], valid: true}
+  ])('exports the feature with the correct bbox for $label', async ({bbox, valid}) => {
+    const geometry = {type: 'Point', coordinates: bbox.length === 4 ? [178, -18] : [178, -18, 4]};
+    const encoded = await encodeDatasetExport({
+      data: createDataContainer([[{type: 'Feature', geometry, bbox, properties: {}}]]),
+      fields: [{name: '_geojson', type: ALL_FIELD_TYPES.geojson}] as Field[],
+      dataType: EXPORT_DATA_TYPE.GEOJSON,
+      layerName: 'bounds'
+    });
+
+    expect(JSON.parse(String(encoded.data)).features).toEqual([
+      {type: 'Feature', geometry, properties: {}, ...(valid ? {bbox} : {})}
+    ]);
+  });
+
   test.each(['DataView', 'Uint16Array', 'Uint8Array', 'ArrayBuffer'])(
     'preserves WKB geometry from %s with bounded byte views',
     async viewType => {
