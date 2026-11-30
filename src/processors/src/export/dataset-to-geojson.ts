@@ -2,15 +2,15 @@
 // Copyright contributors to the kepler.gl project
 
 import {h3IsValid, idToPolygonGeo} from '@kepler.gl/common-utils';
-import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, GEOARROW_EXTENSIONS} from '@kepler.gl/constants';
 import {parseGeoJsonRawFeature} from '@kepler.gl/layers';
 import {parseGeometry} from '@kepler.gl/table';
 import {Field, FieldPair} from '@kepler.gl/types';
-import {DataContainerInterface, parseFieldValue} from '@kepler.gl/utils';
+import {DataContainerInterface, isArrowVector, parseFieldValue} from '@kepler.gl/utils';
 import type {BBox, Feature, FeatureCollection, Geometry, Position} from 'geojson';
 
 type FeatureCollectionOptions = {hiddenColumns?: string[]; fieldPairs?: FieldPair[]};
-type ExportMode = 'flat' | 'geojson' | 'geojson-retry';
+type PropertyMode = 'flat' | 'geojson' | 'geojson-retry';
 
 type GeometryPlan =
   | {kind: 'geo'; fieldIndex: number}
@@ -56,7 +56,7 @@ function recoverGeoJsonProperty(value: object, field: Field): unknown {
   return typeof value.toString === 'function' ? String(value) || null : null;
 }
 
-function attributeValue(value: unknown, field: Field, mode: ExportMode): unknown {
+function attributeValue(value: unknown, field: Field, mode: PropertyMode): unknown {
   if (value == null) {
     return null;
   }
@@ -120,6 +120,25 @@ function pointGeometry(
   return {type: 'Point', coordinates};
 }
 
+/** The WKB decoder flattens XYZ and XYM to the same three-element position. */
+function wkbHasMeasureOnly(raw: unknown): boolean {
+  let bytes: Uint8Array;
+  if (ArrayBuffer.isView(raw)) {
+    bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  } else if (raw instanceof ArrayBuffer) {
+    bytes = new Uint8Array(raw);
+  } else if (typeof raw === 'string' && /^(00|01)[0-9a-f]{8}/i.test(raw)) {
+    // Hex WKB needs only its five-byte header decoded here.
+    bytes = Uint8Array.from({length: 5}, (_, i) => parseInt(raw.slice(2 * i, 2 * i + 2), 16));
+  } else {
+    return false;
+  }
+  if (bytes.byteLength < 5 || bytes[0] > 1) return false;
+  const type = new DataView(bytes.buffer, bytes.byteOffset, 5).getUint32(1, bytes[0] === 1);
+  // ISO WKB uses the 2000 range for XYM. EWKB sets the M bit without the Z bit.
+  return (type >= 2000 && type < 3000) || (type & 0xc0000000) === 0x40000000;
+}
+
 /**
  * Turn dataset rows into a FeatureCollection.
  * Columns listed in `hiddenColumns` are left out of feature properties.
@@ -151,18 +170,28 @@ export function encodeGeoJson(
   }
 }
 
-function buildFeatureCollection(
+export function buildFeatureCollection(
   data: DataContainerInterface,
   fields: Field[],
   options: FeatureCollectionOptions,
-  mode: ExportMode
+  mode: PropertyMode | 'shapefile'
 ): FeatureCollection {
   const hidden = new Set(options.hiddenColumns ?? []);
   const plan = geometryPlan(fields, options.fieldPairs);
   const geometryFieldIndex = plan.kind === 'geo' || plan.kind === 'h3' ? plan.fieldIndex : -1;
+  const encoding = fields[geometryFieldIndex]?.metadata?.get?.('ARROW:extension:name');
+  const shapefile = mode === 'shapefile';
+  const propertyMode = shapefile ? 'flat' : mode;
+  const checkWkbMeasure = !encoding || encoding === GEOARROW_EXTENSIONS.WKB;
+  let nativePointIsXYM = false;
+  if (shapefile && encoding === GEOARROW_EXTENSIONS.POINT) {
+    // A filtered container maps the row back to the source Arrow column.
+    const [column] = data.mapIndex((_, source) => source.getColumn?.(geometryFieldIndex), {end: 1});
+    nativePointIsXYM = isArrowVector(column) && column.type.children?.[0]?.name === 'xym';
+  }
   const features: Feature[] = [];
   // A column named __proto__ is data, not a prototype setter.
-  const useDictionary = mode !== 'flat' && fields.some(field => field.name === '__proto__');
+  const useDictionary = propertyMode !== 'flat' && fields.some(field => field.name === '__proto__');
 
   for (let rowIndex = 0; rowIndex < data.numRows(); rowIndex++) {
     const properties: Record<string, unknown> = useDictionary ? Object.create(null) : {};
@@ -171,14 +200,13 @@ function buildFeatureCollection(
         return;
       }
       const value = data.valueAt(rowIndex, fieldIndex);
-      properties[field.name] = attributeValue(value, field, mode);
+      properties[field.name] = attributeValue(value, field, propertyMode);
     });
 
     let geometry: Geometry | null = null;
     let sourceFeature: Feature | null = null;
     if (plan.kind === 'geo') {
       const raw = data.valueAt(rowIndex, plan.fieldIndex);
-      const encoding = fields[plan.fieldIndex].metadata?.get?.('ARROW:extension:name');
       // Unannotated WKB may use any buffer view; native GeoArrow views contain coordinates.
       const geometryValue =
         !encoding && ArrayBuffer.isView(raw)
@@ -186,6 +214,14 @@ function buildFeatureCollection(
           : raw;
       sourceFeature = parseGeometry(raw) ?? parseGeoJsonRawFeature(geometryValue, encoding);
       geometry = sourceFeature?.geometry ?? null;
+      if (
+        shapefile &&
+        geometry?.type === 'Point' &&
+        geometry.coordinates?.length === 3 &&
+        (nativePointIsXYM || (checkWkbMeasure && wkbHasMeasureOnly(raw)))
+      ) {
+        geometry = {type: 'Point', coordinates: geometry.coordinates.slice(0, 2)};
+      }
     } else if (plan.kind === 'latlng') {
       geometry = pointGeometry(data, rowIndex, plan.pair);
     } else if (plan.kind === 'h3') {
@@ -197,7 +233,7 @@ function buildFeatureCollection(
     }
 
     const feature: Feature = {type: 'Feature', geometry: geometry as Geometry, properties};
-    if (mode !== 'flat' && sourceFeature) {
+    if (propertyMode !== 'flat' && sourceFeature) {
       const {id, bbox} = sourceFeature;
       if (typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))) {
         feature.id = id;

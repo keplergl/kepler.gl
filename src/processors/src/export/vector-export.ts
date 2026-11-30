@@ -7,7 +7,7 @@ import {DataContainerInterface} from '@kepler.gl/utils';
 import {ZipWriter} from '@loaders.gl/zip';
 import type {FeatureCollection} from 'geojson';
 
-import {datasetToFeatureCollection, encodeGeoJson} from './dataset-to-geojson';
+import {buildFeatureCollection, encodeGeoJson} from './dataset-to-geojson';
 import {writeGeoPackage} from './geopackage-writer';
 import {writeGeoParquet} from './geoparquet-writer';
 import {writeKml} from './kml-writer';
@@ -66,7 +66,8 @@ export async function encodeDatasetExport(options: {
       mimeType: 'application/geo+json'
     };
   }
-  const geojson = datasetToFeatureCollection(options.data, options.fields, collectionOptions);
+  const mode = options.dataType === EXPORT_DATA_TYPE.SHAPEFILE ? 'shapefile' : 'flat';
+  const geojson = buildFeatureCollection(options.data, options.fields, collectionOptions, mode);
 
   switch (options.dataType) {
     case EXPORT_DATA_TYPE.KML:

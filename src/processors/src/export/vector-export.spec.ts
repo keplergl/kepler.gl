@@ -8,7 +8,7 @@ import {convertArrowToSchema} from '@loaders.gl/schema-utils';
 import {DBFLoader} from '@loaders.gl/shapefile';
 import {ALL_FIELD_TYPES, EXPORT_DATA_TYPE} from '@kepler.gl/constants';
 import {Field} from '@kepler.gl/types';
-import {createDataContainer, validateInputData} from '@kepler.gl/utils';
+import {createDataContainer, createIndexedDataContainer, validateInputData} from '@kepler.gl/utils';
 import {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
 import * as arrow from 'apache-arrow';
 import {tableFromIPC} from 'apache-arrow';
@@ -1403,6 +1403,125 @@ describe('geometry export fidelity', () => {
     expect(partsOf(views[0])).toEqual([[...shell].reverse(), [...hole].reverse()]);
     expect(partsOf(views[1])).toEqual([[...shell].reverse(), [...hole].reverse(), otherShell]);
     expect(input).toEqual(before);
+  });
+
+  test('Shapefile exports 3D GeoJSON Points as PointZ and reads back elevations', async () => {
+    const {processGeojson} = await import('../data-processor');
+    const {SHPLoader} = await import('@loaders.gl/shapefile');
+    const source = collection(
+      feature({type: 'Point', coordinates: [1, 2, 120]}),
+      feature({type: 'Point', coordinates: [3, 4, 35]})
+    );
+    const dataset = processGeojson(source);
+    if (!dataset) throw new Error('GeoJSON import failed');
+    const table = new KeplerTable({color: [1, 2, 3]}).updateSchema(dataset);
+    const exported = await encodeDatasetExport({
+      data: table.dataContainer,
+      fields: table.fields,
+      dataType: EXPORT_DATA_TYPE.SHAPEFILE,
+      layerName: 'elevations'
+    });
+    const files = await ZipLoader.parse(exported.data);
+    const shp = new DataView(files['elevations.shp']);
+    const shx = new DataView(files['elevations.shx']);
+    for (const header of [shp, shx]) {
+      expect(header.getInt32(32, true)).toBe(11);
+      expect(header.getFloat64(68, true)).toBe(35);
+      expect(header.getFloat64(76, true)).toBe(120);
+      expect(header.getFloat64(84, true)).toBeLessThan(-1e38);
+      expect(header.getFloat64(92, true)).toBeLessThan(-1e38);
+      expect(header.getInt32(24)).toBe(header.byteLength / 2);
+    }
+    expect([100, 108].map(offset => shx.getInt32(offset))).toEqual([50, 72]);
+    expect([104, 112].map(offset => shx.getInt32(offset))).toEqual([18, 18]);
+    const {geometries}: {geometries: {positions: {value: ArrayLike<number>}}[]} =
+      await SHPLoader.parse(files['elevations.shp']);
+    const positions = geometries.map(geometry => Array.from(geometry.positions.value));
+    expect(positions.map(position => position.slice(0, 3))).toEqual([
+      [1, 2, 120],
+      [3, 4, 35]
+    ]);
+    positions.forEach(position => expect(position[3]).toBeLessThan(-1e38));
+  });
+
+  test.each([
+    {encoding: 'geoarrow.wkb', layout: 'xym'},
+    {encoding: 'geoarrow.wkb', layout: 'xyz'},
+    {encoding: 'geoarrow.wkb', layout: 'xyzm'},
+    {encoding: 'geoarrow.point', layout: 'xym'},
+    {encoding: 'geoarrow.point', layout: 'xyz'},
+    {encoding: 'hex WKB', layout: 'xym'}
+  ])('Shapefile uses the $encoding $layout dimensions for PointZ', async ({encoding, layout}) => {
+    const hasZ = layout.includes('z');
+    const hasM = layout.includes('m');
+    const wkb = convertGeometryToWKB({type: 'Point', coordinates: [12, 34, 78, 56]}, {hasZ, hasM});
+    let data;
+    if (encoding === 'hex WKB') {
+      data = processRowObject([{geometry: Buffer.from(wkb).toString('hex')}]);
+    } else {
+      const column =
+        encoding === 'geoarrow.wkb'
+          ? arrow.vectorFromArray([new Uint8Array(wkb)], new arrow.Binary())
+          : arrow.vectorFromArray(
+              [[12, 34, hasZ ? 78 : 56]],
+              new arrow.FixedSizeList(3, new arrow.Field(layout, new arrow.Float64()))
+            );
+      const table = new arrow.Table({geometry: column});
+      table.schema.fields[0].metadata.set('ARROW:extension:name', encoding);
+      data = processArrowTable({shape: 'arrow-table', data: table} as any);
+    }
+    if (!data) throw new Error('Geometry import failed');
+    const dataset = new KeplerTable({color: [1, 2, 3]});
+    await dataset.importData({data});
+
+    const exported = await encodeDatasetExport({
+      data: createIndexedDataContainer(dataset.dataContainer, [0]),
+      fields: dataset.fields,
+      dataType: EXPORT_DATA_TYPE.SHAPEFILE,
+      layerName: 'points'
+    });
+    const files = await ZipLoader.parse(exported.data);
+    const shp = new DataView(files['points.shp']);
+    expect(shp.getInt32(32, true)).toBe(hasZ ? 11 : 1);
+    expect(shp.getInt32(108, true)).toBe(hasZ ? 11 : 1);
+    expect([shp.getFloat64(112, true), shp.getFloat64(120, true)]).toEqual([12, 34]);
+    if (hasZ) {
+      expect(shp.getFloat64(128, true)).toBe(78);
+      expect(shp.getFloat64(136, true)).toBeLessThan(-1e38);
+    } else {
+      expect(shp.getInt32(104)).toBe(10); // 20-byte XY record
+    }
+  });
+
+  test('Shapefile keeps null records and their SHX entries in PointZ output', () => {
+    const parts = writeShapefile(
+      collection(
+        feature({type: 'Point', coordinates: [1, 2, 120]}),
+        feature(null),
+        feature({type: 'Point', coordinates: [3, 4, 35]})
+      )
+    );
+    const shx = new DataView(parts.shx.buffer, parts.shx.byteOffset, parts.shx.byteLength);
+    expect([100, 108, 116].map(offset => shx.getInt32(offset))).toEqual([50, 72, 78]);
+    expect(records(parts).map(record => [record.getInt32(0, true), record.byteLength])).toEqual([
+      [11, 36],
+      [0, 4],
+      [11, 36]
+    ]);
+    expect(new DataView(parts.dbf.buffer, parts.dbf.byteOffset).getUint32(4, true)).toBe(3);
+  });
+
+  test('Shapefile leaves mixed 2D/3D Points and 3D MultiPoints in their existing 2D layout', () => {
+    const point = feature({type: 'Point', coordinates: [1, 2, 120]});
+    const mixed = writeShapefile(collection(point, feature({type: 'Point', coordinates: [3, 4]})));
+    const multi = writeShapefile(
+      collection(point, feature({type: 'MultiPoint', coordinates: [[3, 4, 35]]}))
+    );
+    expect(records(mixed).map(record => [record.getInt32(0, true), record.byteLength])).toEqual([
+      [1, 20],
+      [1, 20]
+    ]);
+    expect(records(multi).map(record => record.getInt32(0, true))).toEqual([8, 8]);
   });
 
   test('Shapefile refuses empty, geometry-free and unsupported geometry collections', () => {
