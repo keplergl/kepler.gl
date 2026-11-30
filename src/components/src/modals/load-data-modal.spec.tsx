@@ -12,9 +12,10 @@ import {Provider} from 'react-redux';
 import {messages as demoMessages} from '../../../../examples/demo-app/src/constants/localization';
 import {replaceLoadDataModal} from '../../../../examples/demo-app/src/factories/load-data-modal';
 
-import {appInjector, LoadDataModalFactory, ModalContainerFactory, SidebarFactory} from '..';
+import {appInjector, LoadDataModalFactory, ModalContainerFactory} from '..';
 import {
   clearStagedLoadedFiles,
+  fitBounds,
   renameDataset,
   toggleModal,
   updateMap,
@@ -37,7 +38,6 @@ jest.mock('../../../../examples/demo-app/src/actions', () => ({
 }));
 
 const LoadDataModal = appInjector.get(LoadDataModalFactory);
-const Sidebar = appInjector.get(SidebarFactory);
 const first = '8928308280fffff';
 const second = '8928308280bffff';
 
@@ -80,8 +80,7 @@ function renderAddDataDialog(
   LoadData: typeof LoadDataModal,
   withH3 = true,
   locale = 'en',
-  store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware)),
-  sidebarWidth = 0
+  store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware))
 ) {
   store.dispatch(toggleModal(ADD_DATA_ID));
   const addData = jest.fn((...args: Parameters<typeof updateVisData>) =>
@@ -96,12 +95,9 @@ function renderAddDataDialog(
     children) as unknown as (typeof dependencies)[9];
   const ModalContainer = ModalContainerFactory(...dependencies);
   const state = store.getState();
-  const root = document.body.appendChild(document.createElement('div'));
-  root.className = 'kepler-gl';
   const view = renderWithTheme(
     <IntlProvider locale={locale} messages={{...messages[locale], ...demoMessages[locale]}}>
       <Provider store={demoStore}>
-        <Sidebar isOpen={sidebarWidth > 0} width={sidebarWidth} shouldShowCollapseButton={false} />
         {React.createElement(ModalContainer, {
           ...state,
           visState: withH3
@@ -110,7 +106,7 @@ function renderAddDataDialog(
                 ...state.visState,
                 layerClasses: {...state.visState.layerClasses, hexagonId: undefined}
               },
-          rootNode: root,
+          rootNode: document.body,
           visStateActions: {
             updateVisData: addData,
             clearStagedLoadedFiles: () => store.dispatch(clearStagedLoadedFiles())
@@ -118,24 +114,8 @@ function renderAddDataDialog(
           uiStateActions: {toggleModal: id => store.dispatch(toggleModal(id))}
         } as React.ComponentProps<typeof ModalContainer>)}
       </Provider>
-    </IntlProvider>,
-    {container: root}
+    </IntlProvider>
   );
-  if (sidebarWidth) {
-    // JSDOM has no layout. Model an embedded map offset by 120 px and scaled to 50%.
-    const rect = root.getBoundingClientRect();
-    const left = 120;
-    jest.spyOn(root, 'getBoundingClientRect').mockReturnValue({
-      ...rect,
-      left,
-      width: state.mapState.width / 2
-    });
-    jest.spyOn(root.querySelector('.side-bar__inner')!, 'getBoundingClientRect').mockReturnValue({
-      ...rect,
-      width: sidebarWidth / 2,
-      right: left + sidebarWidth / 2
-    });
-  }
   return {store, addData, ...view};
 }
 
@@ -170,8 +150,9 @@ type ControllerViewport = Pick<
   'width' | 'height' | 'pitch' | 'minZoom' | 'maxZoom' | 'maxBounds'
 >;
 
-function createInitializedMapStore(viewport: ControllerViewport) {
+function createInitializedMapStore(viewport: ControllerViewport, fitBoundsLeft = 0) {
   const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
+  store.dispatch(updateMap({fitBoundsLeft}));
   const {latitude, longitude, zoom} = store.getState().mapState;
   const updateCamera = jest.fn((camera, index) => store.dispatch(updateMap(camera, index)));
   const MapController = new MapView().ControllerType;
@@ -199,14 +180,14 @@ test.each([0, 309, 500])(
   async sidebarWidth => {
     const width = 1280;
     const height = 720;
-    const store = createInitializedMapStore({width, height});
+    const store = createInitializedMapStore({width, height}, sidebarWidth);
     const points: [number, number][] = [
       [0, 0],
       [1, 0],
       [0, 1],
       [1, 1]
     ];
-    const modal = renderAddDataDialog(LoadDataModal, true, 'en', store, sidebarWidth);
+    const modal = renderAddDataDialog(LoadDataModal, true, 'en', store);
     fireEvent.click(modal.getByText('Paste'));
     fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
       target: {
@@ -236,7 +217,7 @@ test.each([0, 309, 500])(
 test('fitting tightly clustered pasted points preserves the zoom ceiling', async () => {
   const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
   store.dispatch(updateMap({width: 1280, height: 720, pitch: 0, bearing: 0}));
-  const modal = renderAddDataDialog(LoadDataModal, true, 'en', store, 309);
+  const modal = renderAddDataDialog(LoadDataModal, true, 'en', store);
   fireEvent.click(modal.getByText('Paste'));
   fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
     target: {value: 'name,lat,lng,value\nA,0,0,1\nB,0.000001,0.000001,2'}
@@ -267,15 +248,21 @@ test.each([
   ]
 ] satisfies [string, ControllerViewport, number][])(
   'preserves the existing fit with %s',
-  (_, viewport, sidebarWidth) => {
-    const store = createInitializedMapStore(viewport);
-    const modal = renderAddDataDialog(LoadDataModal, true, 'en', store, sidebarWidth);
+  async (_, viewport, sidebarWidth) => {
+    const store = createInitializedMapStore(viewport, sidebarWidth);
+    const {latitude, longitude, zoom} = keplerGlReducerCore(
+      store.getState(),
+      fitBounds([0, 0, 1, 1])
+    ).mapState;
+    const modal = renderAddDataDialog(LoadDataModal, true, 'en', store);
     fireEvent.click(modal.getByText('Paste'));
     fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
       target: {value: 'name,lat,lng,value\nA,0,0,1\nB,1,1,2'}
     });
     fireEvent.click(modal.getByRole('button', {name: 'Add Data'}));
-    expect(modal.addData.mock.calls[0][1]).toEqual({autoCreateLayers: true, centerMap: true});
+    await waitFor(() =>
+      expect(store.getState().mapState).toMatchObject({latitude, longitude, zoom})
+    );
   }
 );
 

@@ -24,6 +24,8 @@ export type MapState = {
   dragRotate: boolean;
   width: number;
   height: number;
+  /** Left inset of the rendered map in CSS pixels, used only for visible-area fits. */
+  fitBoundsLeft?: number;
   minZoom?: number;
   maxZoom?: number;
   maxPitch?: number;
@@ -77,9 +79,10 @@ export type Bounds = [number, number, number, number];
 
 /**
  * Padding in pixels used when fitting the map viewport to bounds.
- * A number applies the same padding on all sides.
+ * A number applies the same padding on all sides. 'visible' fits the unobscured map area.
  */
 export type ViewportPadding =
+  | 'visible'
   | number
   | {
       top?: number;
@@ -721,6 +724,8 @@ export type Viewport = {
   width?: number;
   /**  Height of viewport */
   height?: number;
+  /** Left inset for visible-area fits, in viewport pixels. */
+  fitBoundsLeft?: number;
   /**  Zoom of viewport */
   zoom?: number;
   /**  Camera angle in degrees (0 is straight down) */

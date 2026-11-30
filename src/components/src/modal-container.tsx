@@ -4,7 +4,6 @@
 import React, {Component} from 'react';
 import {css} from 'styled-components';
 import get from 'es-toolkit/compat/get';
-import isEqual from 'es-toolkit/compat/isEqual';
 import document from 'global/document';
 
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
@@ -52,8 +51,7 @@ import {
   ADD_MAP_STYLE_ID,
   SAVE_MAP_ID,
   SHARE_MAP_ID,
-  OVERWRITE_MAP_ID,
-  MapViewMode
+  OVERWRITE_MAP_ID
 } from '@kepler.gl/constants';
 
 import {
@@ -113,13 +111,6 @@ const DefaultStyle = css`
   max-width: 960px;
 `;
 
-// deck.gl's flat-map controller emits these limits when it initializes.
-const DEFAULT_MAP_MAX_ZOOM = 20;
-const DEFAULT_MAP_BOUNDS = [
-  [-Infinity, -90],
-  [Infinity, 90]
-];
-
 export type ModalContainerProps = {
   appName: string;
   appWebsite?: string;
@@ -144,19 +135,6 @@ export type ModalContainerProps = {
   onExportToCloudSuccess?: OnSuccessCallBack;
   onExportToCloudError?: OnErrorCallBack;
 };
-
-function getSidebarOffset(root: ModalContainerProps['rootNode'], mapWidth: number) {
-  if (!root || !('querySelector' in root)) return 0;
-  const sidebar = root.querySelector('.side-panel--container .side-bar__inner');
-  if (!sidebar || sidebar.closest('.kepler-gl') !== root) return 0;
-
-  const panel = sidebar.getBoundingClientRect();
-  const bounds = root.getBoundingClientRect();
-  // Convert screen coordinates to map pixels for offset or scaled embeds.
-  return panel.width && bounds.width
-    ? Math.max(0, ((panel.right - bounds.left) * mapWidth) / bounds.width)
-    : 0;
-}
 
 type ExportDataModalActions = {
   exportData: () => Promise<void>;
@@ -333,35 +311,9 @@ export default function ModalContainerFactory(
           label = `${baseLabel} ${suffix}`;
         }
       }
-      const {mapState, rootNode} = this.props;
-      const sidebarOffset = getSidebarOffset(rootNode, mapState.width);
-      const {minZoom = 0, maxZoom = DEFAULT_MAP_MAX_ZOOM, maxBounds} = mapState;
-      const inset = 24;
-      // Only use screen-space padding with the north-up, flat, single map fit.
-      // Do not squeeze the fit into a tiny sliver on narrow embedded maps.
-      const canPad =
-        mapState.mapViewMode === MapViewMode.MODE_2D &&
-        !mapState.globe?.enabled &&
-        !mapState.isSplit &&
-        minZoom === 0 &&
-        maxZoom === DEFAULT_MAP_MAX_ZOOM &&
-        (!maxBounds || isEqual(maxBounds, DEFAULT_MAP_BOUNDS)) &&
-        !mapState.pitch &&
-        !mapState.bearing &&
-        mapState.width >= (sidebarOffset + inset) * 2 &&
-        mapState.width >= inset * 4 &&
-        mapState.height >= inset * 4;
-      const padding = {
-        top: inset,
-        right: inset,
-        bottom: inset,
-        left: sidebarOffset + inset,
-        // Preserve the legacy unpadded fit's ceiling for single/nearby points.
-        autoFitMaxZoom: DEFAULT_MAP_MAX_ZOOM
-      };
       this.props.visStateActions.updateVisData(
         label === baseLabel ? dataset : {...dataset, info: {...dataset.info, label}},
-        {autoCreateLayers: true, centerMap: true, ...(canPad && {padding})}
+        {autoCreateLayers: true, centerMap: true, padding: 'visible'}
       );
       this._closeModal();
     };

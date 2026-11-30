@@ -279,6 +279,11 @@ export const plotContainerSelector = (props: KeplerGLProps) => ({
 export const isSplitSelector = (props: KeplerGLProps) =>
   props.visState.splitMaps && props.visState.splitMaps.length > 1;
 
+const getSidePanelWidth = (props: KeplerGLProps, theme) =>
+  props.readOnly || props.uiState.readOnly
+    ? 0
+    : (props.sidePanelWidth ?? DIMENSIONS.sidePanel.width) + theme.sidePanel.margin.left;
+
 export const bottomWidgetSelector = (props: KeplerGLProps, theme) => ({
   filters: props.visState.filters,
   datasets: props.visState.datasets,
@@ -287,10 +292,7 @@ export const bottomWidgetSelector = (props: KeplerGLProps, theme) => ({
   animationConfig: props.visState.animationConfig,
   visStateActions: props.visStateActions,
   toggleModal: props.uiStateActions.toggleModal,
-  sidePanelWidth:
-    props.readOnly || props.uiState.readOnly
-      ? 0
-      : props.sidePanelWidth + theme.sidePanel.margin.left
+  sidePanelWidth: getSidePanelWidth(props, theme)
 });
 
 export const modalContainerSelector = (props: KeplerGLProps, rootNode) => ({
@@ -562,11 +564,27 @@ function KeplerGlFactory(
         this._validateMapboxToken();
       }
       this._loadMapStyle();
+      this._updateFitBoundsLayout();
       if (typeof this.props.onKeplerGlInitialized === 'function') {
         this.props.onKeplerGlInitialized();
       }
       if (this.root.current instanceof HTMLElement) {
         observeDimensions(this.root.current, this._handleResize);
+      }
+    }
+
+    componentDidUpdate() {
+      this._updateFitBoundsLayout();
+    }
+
+    _updateFitBoundsLayout() {
+      const {mapState, mapStateActions, uiState} = this.props;
+      const inset = uiState.activeSidePanel
+        ? getSidePanelWidth(this.props, this.availableThemeSelector(this.props))
+        : 0;
+      const fitBoundsLeft = Number.isFinite(inset) ? Math.max(0, inset) : 0;
+      if (fitBoundsLeft !== (mapState.fitBoundsLeft ?? 0)) {
+        mapStateActions.updateMap({fitBoundsLeft});
       }
     }
 

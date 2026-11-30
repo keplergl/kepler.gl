@@ -5,8 +5,10 @@ import geoViewport from '@mapbox/geo-viewport';
 
 import {WebMercatorViewport} from '@math.gl/web-mercator';
 import Console from 'global/console';
+import isEqual from 'es-toolkit/compat/isEqual';
 
-import type {ViewportPadding} from '@kepler.gl/types';
+import {MapViewMode} from '@kepler.gl/constants';
+import type {MapState, ViewportPadding} from '@kepler.gl/types';
 
 export const MAPBOX_TILE_SIZE = 512;
 
@@ -35,12 +37,49 @@ export function validateBounds(bounds) {
   return null;
 }
 
-function normalizeViewportPadding(padding?: ViewportPadding | null): {
+type FitViewport = Pick<MapState, 'width' | 'height'> &
+  Partial<MapState> & {padding?: ViewportPadding};
+
+// deck.gl's initialized flat-map controller supplies these world bounds and a 0–20 zoom range.
+const WORLD_BOUNDS = [
+  [-Infinity, -90],
+  [Infinity, 90]
+];
+const DEFAULT_MAX_ZOOM = 20;
+
+function normalizeViewportPadding(viewport: FitViewport): {
   top: number;
   bottom: number;
   left: number;
   right: number;
 } | null {
+  const {padding} = viewport;
+  if (padding === 'visible') {
+    const {
+      fitBoundsLeft = 0,
+      width,
+      height,
+      mapViewMode = MapViewMode.MODE_2D,
+      minZoom = 0,
+      maxZoom = DEFAULT_MAX_ZOOM
+    } = viewport;
+    const gutter = 24;
+    if (
+      mapViewMode !== MapViewMode.MODE_2D ||
+      viewport.globe?.enabled ||
+      viewport.isSplit ||
+      viewport.pitch ||
+      viewport.bearing ||
+      minZoom !== 0 ||
+      maxZoom !== DEFAULT_MAX_ZOOM ||
+      (viewport.maxBounds && !isEqual(viewport.maxBounds, WORLD_BOUNDS)) ||
+      width < Math.max(4 * gutter, 2 * (fitBoundsLeft + gutter)) ||
+      height < 4 * gutter
+    ) {
+      return null;
+    }
+    return {left: fitBoundsLeft + gutter, right: gutter, top: gutter, bottom: gutter};
+  }
   if (padding == null) {
     return null;
   }
@@ -58,42 +97,26 @@ function normalizeViewportPadding(padding?: ViewportPadding | null): {
     : null;
 }
 
-export function getCenterAndZoomFromBounds(
-  bounds,
-  {
-    width,
-    height,
-    padding
-  }: {
-    width: number;
-    height: number;
-    padding?: ViewportPadding;
-  }
-) {
+export function getCenterAndZoomFromBounds(bounds, viewport: FitViewport) {
+  const {width, height, padding} = viewport;
   const validBounds = validateBounds(bounds);
   if (!validBounds) {
     Console.warn('invalid map bounds provided');
     return null;
   }
 
-  const normalizedPadding = normalizeViewportPadding(padding);
+  const normalizedPadding = normalizeViewportPadding(viewport);
   if (normalizedPadding) {
     try {
-      const viewport = new WebMercatorViewport({width, height, zoom: 0}).fitBounds(
+      const fitted = new WebMercatorViewport({width, height, zoom: 0}).fitBounds(
         [
           [validBounds[0], validBounds[1]],
           [validBounds[2], validBounds[3]]
         ],
-        {
-          padding: normalizedPadding,
-          // The internal auto-fit producer can preserve its legacy zoom ceiling.
-          ...(typeof padding === 'object' &&
-            'autoFitMaxZoom' in padding &&
-            typeof padding.autoFitMaxZoom === 'number' && {maxZoom: padding.autoFitMaxZoom})
-        }
+        {padding: normalizedPadding, maxZoom: padding === 'visible' ? DEFAULT_MAX_ZOOM : undefined}
       );
-      let zoom = viewport.zoom;
-      const center = [viewport.longitude, viewport.latitude];
+      let zoom = padding === 'visible' ? Math.max(0, fitted.zoom) : fitted.zoom;
+      const center = [fitted.longitude, fitted.latitude];
 
       // NOTE: this logic is used in deck.gl normalizeViewportProps
       // This is required in order to prevent projection matrix mismatch between basemap and layers

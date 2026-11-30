@@ -123,7 +123,16 @@ export const updateMapUpdater = (
   state: MapState,
   action: MapStateActions.UpdateMapUpdaterAction
 ): MapState => {
-  const {viewport: inputViewport, mapIndex = 0} = action.payload;
+  const {mapIndex = 0} = action.payload;
+  let inputViewport = action.payload.viewport;
+  // The inset belongs to the whole map. A layout-only update must not move a camera
+  // or copy layout into saved split-map viewports.
+  if (inputViewport.fitBoundsLeft !== undefined) {
+    const {fitBoundsLeft, ...camera} = inputViewport;
+    state = {...state, fitBoundsLeft};
+    if (!Object.keys(camera).length) return state;
+    inputViewport = camera;
+  }
   const viewport = validateViewPort(inputViewport);
 
   if (state.isViewportSynced) {
@@ -247,8 +256,7 @@ export const fitBoundsUpdater = (
   action: MapStateActions.FitBoundsUpdaterAction
 ): MapState => {
   const centerAndZoom = getCenterAndZoomFromBounds(action.payload, {
-    width: state.width,
-    height: state.height,
+    ...state,
     padding: action.meta?.padding
   });
   if (!centerAndZoom) {

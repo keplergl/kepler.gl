@@ -24,6 +24,7 @@ import {
 } from '@kepler.gl/components';
 import {
   DEFAULT_MAP_STYLES,
+  DIMENSIONS,
   EXPORT_IMAGE_ID,
   GEOCODER_DATASET_NAME,
   KEPLER_UNFOLDED_BUCKET
@@ -91,6 +92,7 @@ test('Components -> KeplerGl -> Mount -> readOnly', t => {
     keplerGl: {
       map: {
         ...initialCoreState,
+        mapState: {...initialCoreState.mapState, fitBoundsLeft: 400},
         uiState: {
           ...initialCoreState.uiState,
           readOnly: true
@@ -117,6 +119,11 @@ test('Components -> KeplerGl -> Mount -> readOnly', t => {
 
   t.equal(wrapper.find(KeplerGl).length, 1, 'should render KeplerGl');
   t.equal(wrapper.find(SidePanel).length, 0, 'should not render SidePanel');
+  t.deepEqual(
+    store.getActions().find(action => action.type === ActionTypes.UPDATE_MAP)?.payload.viewport,
+    {fitBoundsLeft: 0},
+    'hiding the sidebar restores the full width for visible-area fits'
+  );
   t.equal(wrapper.find(MapContainer).length, 1, 'should render MapContainer');
   t.equal(wrapper.find(BottomWidget).length, 1, 'should render BottomWidget');
   t.equal(wrapper.find(ModalContainer).length, 1, 'should render ModalContainer');
@@ -242,12 +249,19 @@ test('Components -> KeplerGl -> Mount -> Load default map style task', t => {
         newStyles: getDefaultMapStyles(KEPLER_UNFOLDED_BUCKET),
         onSuccess: undefined
       }
+    },
+    {
+      type: ActionTypes.UPDATE_MAP,
+      payload: {
+        viewport: {fitBoundsLeft: DIMENSIONS.sidePanel.width + DIMENSIONS.sidePanel.margin.left},
+        mapIndex: undefined
+      }
     }
   ];
   t.deepEqual(
     actions,
     expectedActions,
-    'Should mount kepler.gl and dispatch 1 action to load map styles'
+    'Should load map styles and publish the open sidebar inset on mount'
   );
 
   // const tmpState0 = coreReducer(initialCoreState, actions[0]);
@@ -348,6 +362,7 @@ test('Components -> KeplerGl -> Mount -> Load custom map style task', t => {
           selector={state => state.keplerGl.map}
           dispatch={store.dispatch}
           mapStyles={[customStyle1, customStyle2, customStyle3]}
+          sidePanelWidth={450}
         />
       </Provider>
     );
@@ -366,12 +381,19 @@ test('Components -> KeplerGl -> Mount -> Load custom map style task', t => {
         },
         onSuccess: undefined
       }
+    },
+    {
+      type: ActionTypes.UPDATE_MAP,
+      payload: {
+        viewport: {fitBoundsLeft: 450 + DIMENSIONS.sidePanel.margin.left},
+        mapIndex: undefined
+      }
     }
   ];
   t.deepEqual(
     actions,
     expectedActions,
-    'Should mount kepler.gl and dispatch 1 actions to load map styles'
+    'Should load custom map styles and use the configured sidebar width for visible-area fits'
   );
 
   const resultState1 = coreReducer(initialCoreState1, actions[0]);
