@@ -14,7 +14,12 @@ import * as arrow from 'apache-arrow';
 import {tableFromIPC} from 'apache-arrow';
 import {ZipLoader} from '@loaders.gl/zip';
 import {KeplerTable} from '@kepler.gl/table';
-import {arrowSchemaToFields, processArrowTable, processRowObject} from '../data-processor';
+import {
+  arrowSchemaToFields,
+  processArrowTable,
+  processGeojson,
+  processRowObject
+} from '../data-processor';
 import type {Feature, FeatureCollection, Geometry} from 'geojson';
 
 import {datasetToFeatureCollection, encodeDatasetExport} from './vector-export';
@@ -50,6 +55,92 @@ function container() {
 }
 
 describe('dataset export', () => {
+  test('preserves imported feature metadata and structured GeoJSON properties', async () => {
+    const source: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          id: 0,
+          bbox: [1, 2, 1, 2],
+          geometry: {type: 'Point', coordinates: [1, 2]},
+          properties: {
+            tags: ['park', 'coast'],
+            detail: {open: true, notes: [null, {ok: false, text: '[1,2]'}]},
+            hidden: ['private']
+          }
+        },
+        {
+          type: 'Feature',
+          id: 'point-b',
+          geometry: null as unknown as Geometry,
+          properties: {tags: [], detail: {nested: {label: 'b'}}, hidden: []}
+        }
+      ]
+    };
+    const processed = processGeojson(source);
+    if (!processed) throw new Error('GeoJSON import failed');
+    const dataset = new KeplerTable({color: [1, 2, 3]});
+    await dataset.importData({data: processed});
+    const shared = {
+      data: dataset.dataContainer,
+      fields: dataset.fields,
+      hiddenColumns: ['hidden', '_geojson'],
+      layerName: 'places'
+    };
+    const encoded = await encodeDatasetExport({...shared, dataType: EXPORT_DATA_TYPE.GEOJSON});
+    expect(JSON.parse(String(encoded.data))).toEqual({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          id: 0,
+          bbox: [1, 2, 1, 2],
+          geometry: {type: 'Point', coordinates: [1, 2]},
+          properties: {
+            tags: ['park', 'coast'],
+            detail: {open: true, notes: [null, {ok: false, text: '[1,2]'}]}
+          }
+        },
+        {
+          type: 'Feature',
+          id: 'point-b',
+          geometry: null,
+          properties: {tags: [], detail: {nested: {label: 'b'}}}
+        }
+      ]
+    });
+
+    const flat = datasetToFeatureCollection(shared.data, shared.fields, shared);
+    expect(flat.features[0]).toEqual({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [1, 2]},
+      properties: {
+        tags: '["park","coast"]',
+        detail: '{"open":true,"notes":[null,{"ok":false,"text":"[1,2]"}]}'
+      }
+    });
+  });
+
+  test('falls back to previous formatting for non-JSON programmatic attributes', async () => {
+    const circular: {self?: object} = {};
+    circular.self = circular;
+    const encoded = await encodeDatasetExport({
+      data: createDataContainer([[circular, {count: BigInt(2)}]]),
+      fields: [
+        {name: 'circular', type: ALL_FIELD_TYPES.object},
+        {name: 'bigint', type: ALL_FIELD_TYPES.object}
+      ] as Field[],
+      dataType: EXPORT_DATA_TYPE.GEOJSON,
+      layerName: 'non-json'
+    });
+
+    expect(JSON.parse(String(encoded.data)).features[0].properties).toEqual({
+      circular: '[object Object]',
+      bigint: '[object Object]'
+    });
+  });
+
   test.each(['DataView', 'Uint16Array', 'Uint8Array', 'ArrayBuffer'])(
     'preserves WKB geometry from %s with bounded byte views',
     async viewType => {

@@ -9,6 +9,9 @@ import {Field, FieldPair} from '@kepler.gl/types';
 import {DataContainerInterface, parseFieldValue} from '@kepler.gl/utils';
 import type {Feature, FeatureCollection, Geometry, Position} from 'geojson';
 
+type FeatureCollectionOptions = {hiddenColumns?: string[]; fieldPairs?: FieldPair[]};
+type ExportMode = 'flat' | 'geojson' | 'geojson-flat';
+
 type GeometryPlan =
   | {kind: 'geo'; fieldIndex: number}
   | {kind: 'latlng'; pair: FieldPair}
@@ -35,7 +38,7 @@ function geometryPlan(fields: Field[], fieldPairs: FieldPair[] = []): GeometryPl
   return {kind: 'none'};
 }
 
-function attributeValue(value: unknown, field: Field): string | number | boolean | null {
+function attributeValue(value: unknown, field: Field, preserveStructure: boolean): unknown {
   if (value == null) {
     return null;
   }
@@ -47,6 +50,15 @@ function attributeValue(value: unknown, field: Field): string | number | boolean
   }
   if (typeof value === 'bigint') {
     return value.toString();
+  }
+  if (preserveStructure && typeof value === 'object') {
+    if (Array.isArray(value)) {
+      return value;
+    }
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype === Object.prototype || prototype === null) {
+      return value;
+    }
   }
   const formatted = parseFieldValue(value, field.type, field);
   return formatted === '' ? null : formatted;
@@ -89,23 +101,56 @@ function pointGeometry(
 export function datasetToFeatureCollection(
   data: DataContainerInterface,
   fields: Field[],
-  options: {hiddenColumns?: string[]; fieldPairs?: FieldPair[]} = {}
+  options: FeatureCollectionOptions = {}
+): FeatureCollection {
+  return buildFeatureCollection(data, fields, options, 'flat');
+}
+
+/** Serialize JSON-native feature data without using desktop/table display formatting. */
+export function encodeGeoJson(
+  data: DataContainerInterface,
+  fields: Field[],
+  options: FeatureCollectionOptions
+): string {
+  const collection = buildFeatureCollection(data, fields, options, 'geojson');
+  try {
+    return JSON.stringify(collection);
+  } catch (error) {
+    if (!(error instanceof TypeError)) {
+      throw error;
+    }
+    // Programmatic datasets can contain non-JSON values, such as cyclic objects
+    // or nested BigInt. Keep their previous export formatting as a fallback.
+    return JSON.stringify(buildFeatureCollection(data, fields, options, 'geojson-flat'));
+  }
+}
+
+function buildFeatureCollection(
+  data: DataContainerInterface,
+  fields: Field[],
+  options: FeatureCollectionOptions,
+  mode: ExportMode
 ): FeatureCollection {
   const hidden = new Set(options.hiddenColumns ?? []);
   const plan = geometryPlan(fields, options.fieldPairs);
   const geometryFieldIndex = plan.kind === 'geo' || plan.kind === 'h3' ? plan.fieldIndex : -1;
   const features: Feature[] = [];
+  // A column named __proto__ is data, not a prototype setter.
+  const useDictionary = mode !== 'flat' && fields.some(field => field.name === '__proto__');
+  const preserveStructure = mode === 'geojson';
 
   for (let rowIndex = 0; rowIndex < data.numRows(); rowIndex++) {
-    const properties: Record<string, string | number | boolean | null> = {};
+    const properties: Record<string, unknown> = useDictionary ? Object.create(null) : {};
     fields.forEach((field, fieldIndex) => {
       if (hidden.has(field.name) || fieldIndex === geometryFieldIndex) {
         return;
       }
-      properties[field.name] = attributeValue(data.valueAt(rowIndex, fieldIndex), field);
+      const value = data.valueAt(rowIndex, fieldIndex);
+      properties[field.name] = attributeValue(value, field, preserveStructure);
     });
 
     let geometry: Geometry | null = null;
+    let sourceFeature: Feature | null = null;
     if (plan.kind === 'geo') {
       const raw = data.valueAt(rowIndex, plan.fieldIndex);
       const encoding = fields[plan.fieldIndex].metadata?.get?.('ARROW:extension:name');
@@ -114,10 +159,8 @@ export function datasetToFeatureCollection(
         !encoding && ArrayBuffer.isView(raw)
           ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
           : raw;
-      geometry =
-        parseGeometry(raw)?.geometry ??
-        parseGeoJsonRawFeature(geometryValue, encoding)?.geometry ??
-        null;
+      sourceFeature = parseGeometry(raw) ?? parseGeoJsonRawFeature(geometryValue, encoding);
+      geometry = sourceFeature?.geometry ?? null;
     } else if (plan.kind === 'latlng') {
       geometry = pointGeometry(data, rowIndex, plan.pair);
     } else if (plan.kind === 'h3') {
@@ -128,7 +171,21 @@ export function datasetToFeatureCollection(
           : null) ?? null;
     }
 
-    features.push({type: 'Feature', geometry: geometry as Geometry, properties});
+    const feature: Feature = {type: 'Feature', geometry: geometry as Geometry, properties};
+    if (mode !== 'flat' && sourceFeature) {
+      const {id, bbox} = sourceFeature;
+      if (typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))) {
+        feature.id = id;
+      }
+      if (
+        Array.isArray(bbox) &&
+        (bbox.length === 4 || bbox.length === 6) &&
+        bbox.every(Number.isFinite)
+      ) {
+        feature.bbox = bbox;
+      }
+    }
+    features.push(feature);
   }
 
   return {type: 'FeatureCollection', features};
