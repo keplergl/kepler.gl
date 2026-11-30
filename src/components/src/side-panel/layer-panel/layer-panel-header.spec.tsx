@@ -6,7 +6,7 @@ import {fireEvent} from '@testing-library/react';
 import {IntlProvider} from 'react-intl';
 import {messages} from '@kepler.gl/localization';
 
-import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import PanelHeaderActionFactory from '../panel-header-action';
 import LayerPanelHeaderFactory, {
   LayerPanelHeaderActionSectionFactory,
@@ -23,7 +23,15 @@ const noop = jest.fn();
 
 function renderHeader(
   overrides: Partial<
-    Pick<LayerPanelHeaderProps, 'allowDuplicate' | 'showJsonEditor' | 'showRemoveLayer'>
+    Pick<
+      LayerPanelHeaderProps,
+      | 'allowDuplicate'
+      | 'showJsonEditor'
+      | 'showRemoveLayer'
+      | 'hiddenByGroup'
+      | 'isVisible'
+      | 'onToggleVisibility'
+    >
   > = {}
 ) {
   const onToggleEnableConfig = jest.fn();
@@ -32,23 +40,25 @@ function renderHeader(
   const onZoomToLayer = jest.fn();
   const onToggleJsonEditor = jest.fn();
   const view = renderWithTheme(
-    <LayerPanelHeader
-      layerId="taro"
-      isVisible={true}
-      isValid={true}
-      isConfigActive={false}
-      label="Taro"
-      allowDuplicate={true}
-      onToggleVisibility={noop}
-      onUpdateLayerLabel={noop}
-      onResetIsValid={noop}
-      onToggleEnableConfig={onToggleEnableConfig}
-      onRemoveLayer={onRemoveLayer}
-      onDuplicateLayer={onDuplicateLayer}
-      onZoomToLayer={onZoomToLayer}
-      onToggleJsonEditor={onToggleJsonEditor}
-      {...overrides}
-    />
+    <IntlWrapper>
+      <LayerPanelHeader
+        layerId="taro"
+        isVisible={true}
+        isValid={true}
+        isConfigActive={false}
+        label="Taro"
+        allowDuplicate={true}
+        onToggleVisibility={noop}
+        onUpdateLayerLabel={noop}
+        onResetIsValid={noop}
+        onToggleEnableConfig={onToggleEnableConfig}
+        onRemoveLayer={onRemoveLayer}
+        onDuplicateLayer={onDuplicateLayer}
+        onZoomToLayer={onZoomToLayer}
+        onToggleJsonEditor={onToggleJsonEditor}
+        {...overrides}
+      />
+    </IntlWrapper>
   );
 
   return {
@@ -146,4 +156,13 @@ describe('LayerPanelHeader options menu', () => {
     expect(document.querySelector('.layer__json-editor')).toBeNull();
     expect(document.querySelector('.layer__remove-layer')).toBeNull();
   });
+});
+
+test('a layer hidden by its group shows an off, inactive eye', () => {
+  const onToggleVisibility = jest.fn();
+  const {getByRole} = renderHeader({hiddenByGroup: true, isVisible: false, onToggleVisibility});
+  const eye = getByRole('button', {name: 'Show the layer group first', pressed: false});
+  expect(eye).toBeDisabled();
+  fireEvent.click(eye);
+  expect(onToggleVisibility).not.toHaveBeenCalled();
 });

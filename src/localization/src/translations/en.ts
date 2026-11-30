@@ -705,6 +705,7 @@ export default {
   tooltip: {
     hideLayer: 'Hide layer',
     showLayer: 'Show layer',
+    layerHiddenByGroup: 'Show the layer group first',
     hideFeature: 'Hide feature',
     showFeature: 'Show feature',
     hide: 'Hide',

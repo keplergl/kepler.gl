@@ -54,6 +54,7 @@ export type LayerTitleSectionProps = {
 export type LayerPanelHeaderProps = {
   layerId: string;
   isVisible: boolean;
+  hiddenByGroup?: boolean;
   isValid: boolean;
   onToggleVisibility: MouseEventHandler;
   onUpdateLayerLabel: ChangeEventHandler;
@@ -244,6 +245,7 @@ export function LayerPanelHeaderActionSectionFactory(
       isConfigActive,
       allowDuplicate,
       isVisible,
+      hiddenByGroup,
       isValid,
       layerId,
       onToggleVisibility,
@@ -328,7 +330,15 @@ export function LayerPanelHeaderActionSectionFactory(
           <PanelHeaderAction
             className="layer__visibility-toggle"
             id={layerId}
-            tooltip={isVisible ? 'tooltip.hideLayer' : 'tooltip.showLayer'}
+            tooltip={
+              hiddenByGroup
+                ? 'tooltip.layerHiddenByGroup'
+                : isVisible
+                ? 'tooltip.hideLayer'
+                : 'tooltip.showLayer'
+            }
+            disabled={hiddenByGroup}
+            pressed={isVisible}
             onClick={onToggleVisibility}
             IconComponent={isVisible ? actionIcons.visible : actionIcons.hidden}
           />

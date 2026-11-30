@@ -23,7 +23,7 @@ import {LayerVisConfig, LayerOrder, MapState, RGBColor} from '@kepler.gl/types';
 import {getDistanceScales, zoomToScale} from '@math.gl/web-mercator';
 import {ArrowDown, ArrowRight, EyeSeen, EyeUnseen} from '../common/icons';
 import PanelHeaderActionFactory from '../side-panel/panel-header-action';
-import {getFlatLayerOrder, isLayerShownInLegend} from '@kepler.gl/reducers';
+import {getAncestorLayerGroups, getFlatLayerOrder} from '@kepler.gl/reducers';
 
 type ContourLayer = InstanceType<typeof KeplerGlLayers.ContourLayer>;
 
@@ -105,17 +105,24 @@ const StyledLegendHeaderRow = styled.div`
   justify-content: space-between;
 `;
 
-const StyledVisibilityToggle = styled.div<{$isVisible: boolean}>`
+const StyledVisibilityToggle = styled.button.attrs({type: 'button'})<{$isVisible: boolean}>`
   cursor: pointer;
+  border: 0;
+  padding: 0;
+  background: transparent;
   color: ${props => (props.$isVisible ? props.theme.textColor : props.theme.subtextColor)};
   display: flex;
   align-items: center;
   margin-left: 8px;
   opacity: ${props => (props.$isVisible ? 1 : 0.5)};
 
-  &:hover {
+  &:enabled:hover {
     color: ${props => props.theme.textColorHl};
     opacity: 1;
+  }
+
+  &:disabled {
+    cursor: default;
   }
 `;
 
@@ -385,6 +392,7 @@ const isColorChannel = visualChannel =>
 
 export type LayerLegendHeaderProps = {
   layer: Layer;
+  hiddenByGroup?: boolean;
   options?: {
     showLayerName?: boolean;
   };
@@ -404,6 +412,7 @@ export function LayerLegendHeaderFactory() {
   const LayerLegendHeader: React.FC<LayerLegendHeaderProps> = ({
     options,
     layer,
+    hiddenByGroup = false,
     isExport,
     onToggleLayerVisibility,
     isSplit,
@@ -412,7 +421,31 @@ export function LayerLegendHeaderFactory() {
     isExpanded,
     onToggleExpanded
   }) => {
-    const isVisible = layer.config.isVisible;
+    const isVisible = !hiddenByGroup && layer.config.isVisible;
+    const renderVisibilityToggle = (visible: boolean, onClick: () => void) => (
+      <FormattedMessage
+        id={
+          hiddenByGroup
+            ? 'tooltip.layerHiddenByGroup'
+            : visible
+            ? 'tooltip.hideLayer'
+            : 'tooltip.showLayer'
+        }
+      >
+        {label => (
+          <StyledVisibilityToggle
+            $isVisible={visible}
+            onClick={onClick}
+            disabled={hiddenByGroup}
+            aria-label={String(label)}
+            aria-pressed={visible}
+            title={hiddenByGroup ? String(label) : undefined}
+          >
+            {visible ? <EyeSeen height="12px" /> : <EyeUnseen height="12px" />}
+          </StyledVisibilityToggle>
+        )}
+      </FormattedMessage>
+    );
 
     const onToggle = useCallback(() => {
       if (onToggleLayerVisibility) {
@@ -458,18 +491,12 @@ export function LayerLegendHeaderFactory() {
         ) : null}
         {!isExport && onMapToggleLayer && isSplit && splitMaps && splitMaps.length > 1 ? (
           <StyledSplitVisibilityControls>
-            <StyledVisibilityToggle $isVisible={isLeftVisible} onClick={onToggleLeft}>
-              {isLeftVisible ? <EyeSeen height="12px" /> : <EyeUnseen height="12px" />}
-            </StyledVisibilityToggle>
+            {renderVisibilityToggle(isLeftVisible, onToggleLeft)}
             <StyledSplitSeparator $isVisible={isAnyVisible} />
-            <StyledVisibilityToggle $isVisible={isRightVisible} onClick={onToggleRight}>
-              {isRightVisible ? <EyeSeen height="12px" /> : <EyeUnseen height="12px" />}
-            </StyledVisibilityToggle>
+            {renderVisibilityToggle(isRightVisible, onToggleRight)}
           </StyledSplitVisibilityControls>
         ) : !isExport && onToggleLayerVisibility ? (
-          <StyledVisibilityToggle $isVisible={isVisible} onClick={onToggle}>
-            {isVisible ? <EyeSeen height="12px" /> : <EyeUnseen height="12px" />}
-          </StyledVisibilityToggle>
+          renderVisibilityToggle(isVisible, onToggle)
         ) : null}
       </StyledLegendHeaderRow>
     );
@@ -739,6 +766,7 @@ function MapLegendFactory(
     containerW: number;
     isLast: boolean;
     isLayerVisible: boolean;
+    hiddenByGroup: boolean;
     isExport?: boolean;
     options?: {showLayerName?: boolean};
     mapState?: MapState;
@@ -754,6 +782,7 @@ function MapLegendFactory(
     containerW,
     isLast,
     isLayerVisible,
+    hiddenByGroup,
     isExport,
     options,
     mapState,
@@ -774,6 +803,7 @@ function MapLegendFactory(
           isExport={isExport}
           options={options}
           layer={layer}
+          hiddenByGroup={hiddenByGroup}
           onToggleLayerVisibility={onToggleLayerVisibility}
           isSplit={isSplit}
           splitMaps={splitMaps}
@@ -822,37 +852,37 @@ function MapLegendFactory(
         }, [])
       : layers;
 
-    const legendLayers = orderedLayers.filter(layer => {
+    const legendLayers: {layer: Layer; hiddenByGroup: boolean; isLayerVisible: boolean}[] = [];
+    for (const layer of orderedLayers) {
       if (
         !layer.isValidToSave() ||
         layer.config.hidden ||
-        !isLayerShownInLegend(layer, layerOrder)
+        layer.config.isIncludedInLegend === false
       ) {
-        return false;
+        continue;
       }
-      if (!hideInvisibleLayers) {
-        return true;
+      const groups = layerOrder ? getAncestorLayerGroups(layerOrder, layer.id) : [];
+      if (groups.some(group => group.isIncludedInLegend === false)) {
+        continue;
       }
-      if (isSplit && splitMaps && splitMaps.length > 1) {
-        return (
-          layer.config.isVisible &&
-          (Boolean(splitMaps[0]?.layers?.[layer.id]) || Boolean(splitMaps[1]?.layers?.[layer.id]))
-        );
+      const hiddenByGroup = groups.some(group => !group.isVisible);
+      const isLayerVisible =
+        !hiddenByGroup &&
+        layer.config.isVisible &&
+        (!isSplit ||
+          !splitMaps ||
+          splitMaps.length < 2 ||
+          Boolean(splitMaps[0]?.layers?.[layer.id]) ||
+          Boolean(splitMaps[1]?.layers?.[layer.id]));
+      if (!hideInvisibleLayers || isLayerVisible) {
+        legendLayers.push({layer, hiddenByGroup, isLayerVisible});
       }
-      return layer.config.isVisible;
-    });
+    }
 
     return (
       <div className="map-legend">
-        {legendLayers.map((layer, index) => {
+        {legendLayers.map(({layer, hiddenByGroup, isLayerVisible}, index) => {
           const containerW = width || DIMENSIONS.mapControl.width;
-
-          const isLayerVisible =
-            isSplit && splitMaps && splitMaps.length > 1
-              ? layer.config.isVisible &&
-                (Boolean(splitMaps[0]?.layers?.[layer.id]) ||
-                  Boolean(splitMaps[1]?.layers?.[layer.id]))
-              : layer.config.isVisible;
 
           return (
             <LayerLegendItem
@@ -861,6 +891,7 @@ function MapLegendFactory(
               containerW={containerW}
               isLast={index === legendLayers.length - 1}
               isLayerVisible={isLayerVisible}
+              hiddenByGroup={hiddenByGroup}
               isExport={isExport}
               options={options}
               mapState={mapState}
