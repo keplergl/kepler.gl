@@ -125,8 +125,8 @@ test('#loader-registry -> CSV parser is async and dynamically loaded', async t =
   t.end();
 });
 
-async function readLastBatch(file) {
-  const generator = await readFileInBatches({file, fileCache: [], loaders: [], loadOptions: {}});
+async function readLastBatch(file, options = {}) {
+  const generator = await readFileInBatches({file, ...options});
   let last;
   for await (const batch of generator) {
     last = batch;
@@ -302,11 +302,13 @@ test('#loader-registry -> GeoJSON files preserve authored string identifiers and
     geometry: {type: 'Point', coordinates: [index, index]},
     properties: props
   }));
-  for (const [name, input] of [
-    ['codes.geojson', JSON.stringify({type: 'FeatureCollection', features})],
-    ['codes.geojsonl', features.map(feature => JSON.stringify(feature)).join('\n')]
+  const collection = JSON.stringify({type: 'FeatureCollection', features});
+  for (const [name, input, type, loadOptions] of [
+    ['codes.geojson', collection],
+    ['codes.geojsonl', features.map(feature => JSON.stringify(feature)).join('\n')],
+    ['codes', collection, 'application/geo+json', {core: {metadata: false}}]
   ]) {
-    const batch = await readLastBatch(new File([input], name, {type: ''}));
+    const batch = await readLastBatch(new File([input], name, {type}), {loadOptions});
     const [{data}] = await processFileData({content: batch, fileCache: []});
     t.deepEqual(
       data.rows.map(([feature, ...row]) => [feature.properties, row]),
@@ -361,6 +363,37 @@ test('#loader-registry -> kml files become GeoJSON datasets', async t => {
 
   t.equal(processed[0].info.format, 'geojson', 'KML should process as geojson');
   t.equal(processed[0].data.rows.length, 1, 'should parse the KML placemark');
+  t.end();
+});
+
+test('#loader-registry -> KML retains integer fields with zero-padded values', async t => {
+  const placemarks = ['001', '012'].map(
+    value => `<Placemark>
+    <ExtendedData><SchemaData schemaUrl="#stations">
+      <SimpleData name="capacity">${value}</SimpleData>
+    </SchemaData></ExtendedData>
+    <Point><coordinates>2,3</coordinates></Point>
+  </Placemark>`
+  );
+  const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+    <Schema name="stations" id="stations"><SimpleField name="capacity" type="int"/></Schema>
+    ${placemarks.join('')}
+  </Document></kml>`;
+  const file = new File([kml], 'stations.kml');
+  for (const options of [
+    {},
+    {fileName: 'stations.geojson', loadOptions: {core: {metadata: false}}}
+  ]) {
+    const batch = await readLastBatch(file, options);
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+    const capacity = data.fields.find(field => field.name === 'capacity');
+    t.equal(capacity.type, 'integer', 'keeps capacity eligible for numeric range filters');
+    t.deepEqual(
+      data.rows.map(row => row[capacity.fieldIdx]),
+      [1, 12],
+      'parses the numeric values'
+    );
+  }
   t.end();
 });
 

@@ -24,6 +24,7 @@ function getFileExtension(fileName = ''): string {
   return match ? match[1].toLowerCase() : '';
 }
 
+const JSON_MIME_TYPES = ['application/json', 'application/geo+json'];
 const NDJSON_EXTENSIONS = ['ndjson', 'jsonl', 'ndgeojson', 'geojsonl', 'ldgeojson'];
 const NDJSON_MIME_TYPES = [
   'application/x-ndjson',
@@ -45,8 +46,11 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
   {
     id: 'json',
     extensions: ['json', 'geojson'],
-    mimeTypes: ['application/json', 'application/geo+json'],
-    load: async () => (await import('@loaders.gl/json')).JSONLoader
+    mimeTypes: JSON_MIME_TYPES,
+    load: async () => ({
+      ...(await import('@loaders.gl/json')).JSONLoader,
+      mimeTypes: JSON_MIME_TYPES
+    })
   },
   {
     id: 'ndjson',

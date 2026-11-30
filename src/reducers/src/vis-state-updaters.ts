@@ -188,7 +188,7 @@ import {
   isZipFileName,
   loadExternallyHostedDataset,
   needsExternallyHostedHydrate,
-  processGeojson,
+  processConvertedGeojson,
   type FileCacheItem,
   type RemoteLoadProgress,
   ZipArchiveExpansion
@@ -6723,7 +6723,7 @@ export function convertEditorFeaturesToLayerUpdater(
 
   let data;
   try {
-    data = processGeojson(editorFeaturesToFeatureCollection(features));
+    data = processConvertedGeojson(editorFeaturesToFeatureCollection(features));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return withTask(
@@ -6875,7 +6875,7 @@ export function extractDataFromFeatureUpdater(
   try {
     data =
       extracted.kind === 'geojson'
-        ? processGeojson({
+        ? processConvertedGeojson({
             type: 'FeatureCollection',
             features: extracted.features
           })

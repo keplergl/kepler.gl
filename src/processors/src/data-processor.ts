@@ -422,6 +422,15 @@ export function processRowObject(rawData: unknown[]): ProcessorResult {
  * }));
  */
 export function processGeojson(rawData: unknown): ProcessorResult {
+  return processGeojsonFeatures(rawData, 'geojson');
+}
+
+/** @internal GIS loaders and generated features retain the original row inference. */
+export function processConvertedGeojson(rawData: unknown): ProcessorResult {
+  return processGeojsonFeatures(rawData, 'rows');
+}
+
+function processGeojsonFeatures(rawData: unknown, source: 'geojson' | 'rows'): ProcessorResult {
   const normalizedGeojson = normalize(rawData);
 
   if (!normalizedGeojson || !Array.isArray(normalizedGeojson.features)) {
@@ -468,9 +477,7 @@ export function processGeojson(rawData: unknown): ProcessorResult {
     });
   });
 
-  return processObjectRows(allDataRows, (rows, keys) =>
-    processRowsWithHeader(rows, keys, 'geojson')
-  );
+  return processObjectRows(allDataRows, (rows, keys) => processRowsWithHeader(rows, keys, source));
 }
 
 /**
