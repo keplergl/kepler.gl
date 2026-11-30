@@ -69,6 +69,7 @@ import {
   normalizeCameraTour,
   addNewLayersToSplitMap,
   snapToMarks,
+  shouldApplyFilter,
   applyFilterFieldName,
   applyTimeFilterEndFieldName,
   applyFiltersToDatasets,
@@ -76,7 +77,6 @@ import {
   combineSplitMapsByIndex,
   colorMaybeToRGB,
   computeSplitMapLayers,
-  computePolygonFilteredIndexByLayer,
   adjustValueToFilterDomain,
   areFilterFieldTypesCompatible,
   disableGpuIfInverted,
@@ -711,43 +711,6 @@ function updatelayerVisibilty(state: VisState, newLayer: Layer, isVisible?: bool
   return newState;
 }
 
-function refreshFlowPolygonFilter(state: VisState, layer: Layer, previousConfig: Layer['config']) {
-  const {dataId, columns, columnMode} = layer.config;
-  if (layer.type !== LAYER_TYPES.flow || !dataId) return state;
-
-  const dataset = state.datasets[dataId];
-  if (!dataset?.filteredIndexByLayer?.[layer.id]) return state;
-
-  const mode = layer.supportedColumnModes?.find(candidate => candidate.key === columnMode);
-  if (
-    columnMode === previousConfig.columnMode &&
-    !mode?.requiredColumns?.some(
-      key => columns[key]?.fieldIdx !== previousConfig.columns[key]?.fieldIdx
-    )
-  ) {
-    return state;
-  }
-
-  const indexes = computePolygonFilteredIndexByLayer(
-    state.filters,
-    [layer],
-    dataId,
-    dataset.dataContainer,
-    dataset.filteredIndex
-  );
-  const updatedDataset = copyTableAndUpdate(dataset, {
-    filteredIndexByLayer: {...dataset.filteredIndexByLayer, ...indexes},
-    // A previous CPU export may already have removed rows using the old endpoints.
-    filteredIdxCPU: undefined,
-    filterRecordCPU: undefined
-  });
-  let nextState = {...state, datasets: {...state.datasets, [dataId]: updatedDataset}};
-  if (dataset.filteredIdxCPU) {
-    nextState = filterDatasetCPU(nextState, dataId);
-  }
-  return updateFilterPlotsAfterFiltering(nextState, [dataId]);
-}
-
 /**
  * Update layer base config: dataId, label, column, isVisible
  * @memberof visStateUpdaters
@@ -783,8 +746,26 @@ export function layerConfigChangeUpdater(
   let layerData;
 
   if (newLayer.shouldCalculateLayerData(props)) {
-    if ('columns' in action.newConfig || 'columnMode' in action.newConfig) {
-      newState = refreshFlowPolygonFilter(state, newLayer, previousConfig);
+    const {dataId, columns, columnMode} = newLayer.config;
+    if (
+      newLayer.type === LAYER_TYPES.flow &&
+      dataId &&
+      state.datasets[dataId]?.filteredIndexByLayer?.[newLayer.id] &&
+      (columnMode !== previousConfig.columnMode ||
+        newLayer.requiredLayerColumns.some(
+          key => columns[key]?.fieldIdx !== previousConfig.columns[key]?.fieldIdx
+        ))
+    ) {
+      const layers = swap_(newLayer)(state.layers);
+      const filters = state.filters.filter(filter => shouldApplyFilter(filter, dataId));
+      // The cached CPU rows already have the previous polygon result applied.
+      const dataset = copyTableAndUpdate(state.datasets[dataId], {filterRecordCPU: undefined});
+      const filtered = dataset.filterTable(filters, layers);
+      const datasets = {
+        ...state.datasets,
+        [dataId]: dataset.filteredIdxCPU ? filtered.filterTableCPU(filters, layers) : filtered
+      };
+      newState = updateFilterPlotsAfterFiltering({...state, layers, datasets}, [dataId]);
     }
     const oldLayerData = state.layerData[idx];
 
