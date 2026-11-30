@@ -16,6 +16,7 @@ import {
   ANIMATION_WINDOW,
   PLOT_TYPES,
   LAYER_TYPES,
+  EDITOR_AVAILABLE_LAYERS,
   FILTER_VIEW_TYPES,
   GEOARROW_EXTENSIONS,
   GEOARROW_METADATA_KEY
@@ -699,7 +700,13 @@ export function computePolygonFilteredIndexByLayer(
   }
 
   const result: Record<string, number[]> = {};
-  for (const layer of layers.filter(candidate => candidate.config?.dataId === dataId)) {
+  for (const layer of layers) {
+    if (layer.config?.dataId !== dataId || !EDITOR_AVAILABLE_LAYERS.includes(layer.type || '')) {
+      // A legacy filter can target a layer without a spatial predicate. Its unfiltered
+      // rows must not enter the union used by the table, plots, and export.
+      continue;
+    }
+
     const applicableFilters = polygonFilters.filter(
       filter => filter.layerId && filter.layerId.includes(layer.id)
     );

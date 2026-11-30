@@ -7718,6 +7718,125 @@ function layerDataIndexes(state, layer) {
   return state.layerData[state.layers.indexOf(layer)].data.map(d => d.index);
 }
 
+function loadPolygonStateWithFlow() {
+  return reducer(
+    loadDualLonLatPolygonState(),
+    VisStateActions.addLayer({
+      type: 'flow',
+      id: 'test-flow',
+      config: {
+        dataId: 'trips',
+        isVisible: true,
+        columns: {
+          lat0: 'start_point_lat',
+          lng0: 'start_point_lng',
+          lat1: 'end_point_lat',
+          lng1: 'end_point_lng'
+        }
+      }
+    })
+  );
+}
+
+test('#visStateReducer -> POLYGON: rectangle targets supported visible layers only', t => {
+  let state = loadPolygonStateWithFlow();
+  const start = pointLayerByLat(state, 'start_point_lat');
+  const end = pointLayerByLat(state, 'end_point_lat');
+  const flow = state.layers.find(layer => layer.id === 'test-flow');
+
+  t.ok(flow.config.isVisible, 'the dataset also has a visible Flow layer');
+  state = reducer(state, VisStateActions.addFilter('trips'));
+  state = reducer(state, VisStateActions.setFilter(0, 'name', 'start_point_lng'));
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [12, 14]));
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+
+  t.deepEqual(
+    state.filters[1].layerId,
+    [start.id, end.id],
+    'the rectangle only targets layers that can evaluate the polygon'
+  );
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(
+    state.datasets.trips.filteredIdxCPU,
+    [1],
+    'Filtered Data preserves the numeric restriction without restoring outside rows'
+  );
+
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: unsupported legacy targets cannot expand the union', t => {
+  let state = loadPolygonStateWithFlow();
+  const start = pointLayerByLat(state, 'start_point_lat');
+  const end = pointLayerByLat(state, 'end_point_lat');
+  const flow = state.layers.find(layer => layer.id === 'test-flow');
+
+  state = reducer(state, VisStateActions.addFilter('trips'));
+  state = reducer(state, VisStateActions.setFilter(0, 'name', 'start_point_lng'));
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [12, 14]));
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(start, mockStartRegionPolygon));
+  // Model an older config containing both supported and unsupported target IDs.
+  state = reducer(state, VisStateActions.setFilter(1, 'layerId', [start.id, end.id, flow.id]));
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(
+    state.datasets.trips.filteredIdxCPU,
+    [1],
+    'an unsupported legacy target cannot expand the polygon union'
+  );
+  t.equal(
+    state.datasets.trips.filteredIndexByLayer[flow.id],
+    undefined,
+    'an unsupported target does not produce a per-layer polygon index'
+  );
+
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: unsupported legacy target leaves nonpolygon filters intact', t => {
+  let state = loadPolygonStateWithFlow();
+  const start = pointLayerByLat(state, 'start_point_lat');
+  const flow = state.layers.find(layer => layer.id === 'test-flow');
+  state = reducer(state, VisStateActions.addFilter('trips'));
+  state = reducer(state, VisStateActions.setFilter(0, 'name', 'start_point_lng'));
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [12, 14]));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(start, mockStartRegionPolygon));
+  state = reducer(state, VisStateActions.setFilter(1, 'layerId', [flow.id]));
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(
+    state.datasets.trips.filteredIdxCPU,
+    [1, 2, 3],
+    'a legacy filter with no supported targets leaves nonpolygon filtering intact'
+  );
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: rectangle remains a sketch without supported layers', t => {
+  let state = loadPolygonStateWithFlow();
+  for (const id of state.layers.filter(layer => layer.type !== 'flow').map(layer => layer.id)) {
+    const layer = state.layers.find(candidate => candidate.id === id);
+    state = reducer(state, VisStateActions.layerConfigChange(layer, {isVisible: false}));
+  }
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+
+  t.deepEqual(state.filters, [], 'does not create an ineffective filter');
+  t.deepEqual(state.editor.features, [mockStartRegionPolygon], 'preserves the drawn sketch');
+  t.equal(state.editor.selectedFeature.id, mockStartRegionPolygon.id, 'selects the new sketch');
+  t.equal(state.editor.mode, EDITOR_MODES.EDIT, 'the sketch is ready to edit');
+
+  const visibleState = loadPolygonStateWithFlow();
+  const drawn = reducer(visibleState, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  const noVisibleTargets = reducer(drawn, {
+    ...VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon),
+    visibleLayerIds: []
+  });
+  t.deepEqual(noVisibleTargets.filters, [], 'honors an explicitly empty visible-layer list');
+  t.deepEqual(noVisibleTargets.editor.features, drawn.editor.features, 'keeps the sketch');
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');
