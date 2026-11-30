@@ -1152,6 +1152,216 @@ describe('dataset-ops engine', () => {
     expect(result.data.rows[0][2]).toBe(4);
   });
 
+  test.each([
+    {name: 'nested', first: square(0, 0, 4, 4), second: square(1, 1, 3, 3), area: 16},
+    {name: 'overlapping', first: square(0, 0, 3, 3), second: square(1, 1, 4, 4), area: 14},
+    {name: 'shared edge', first: square(0, 0, 2, 2), second: square(2, 0, 4, 2), area: 8},
+    {name: 'duplicate', first: square(0, 0, 3, 3), second: square(0, 0, 3, 3), area: 9}
+  ])('spatialJoinDatasets dissolves $name polygon matches', ({first, second, area}) => {
+    const left = makeTable({
+      id: 'left',
+      fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+      rows: [[square(-1, -1, 5, 5)], [square(-2, -2, 6, 6)], [square(7, 7, 8, 8)]]
+    });
+    const right = makeTable({
+      id: 'right',
+      fields: [{name: '_geojson', type: ALL_FIELD_TYPES.geojson}],
+      rows: [[first], [second]]
+    });
+    const result = spatialJoinDatasets(left, right, {
+      leftGeo: {kind: 'geojson', fieldName: 'geom'},
+      rightGeo: {kind: 'geojson', fieldName: '_geojson'},
+      aggregations: {_geojson: DATASET_OPS_AGGREGATIONS.merge},
+      predicate: 'intersects'
+    });
+    const merged = result.data.rows[0][2];
+    expect(result.data.rows[0][1]).toBe(2);
+    expect(merged).toMatchObject({type: 'Feature', geometry: {type: 'Polygon'}, properties: {}});
+    expect(merged.geometry.coordinates).toHaveLength(1);
+    const ring = merged.geometry.coordinates[0];
+    const twiceSignedArea = ring
+      .slice(1)
+      .reduce((sum, [x, y], i) => sum + ring[i][0] * y - ring[i][1] * x, 0);
+    expect(Math.abs(twiceSignedArea) / 2).toBe(area);
+    expect(result.data.rows[1].slice(1)).toEqual([2, merged]);
+    // The third row notably has a different set of matched inputs.
+    expect(result.data.rows[2].slice(1)).toEqual([0, null]);
+  });
+
+  test('Spatial Join merges the matching rows when consecutive points match different pairs', () => {
+    const geo = {kind: 'geojson', fieldName: 'geom'} as const;
+    const fields = [{name: 'geom', type: ALL_FIELD_TYPES.geojson}];
+    const points = (longitudes: number[]) =>
+      makeTable({
+        id: 'points',
+        fields,
+        rows: longitudes.map(x => [{type: 'Point', coordinates: [x, 1]}])
+      });
+    const regions = makeTable({
+      id: 'regions',
+      fields: [...fields, {name: 'value', type: ALL_FIELD_TYPES.integer}],
+      rows: [
+        [square(0, 0, 4, 2), 1],
+        [square(-2, -1, 2, 3), 10],
+        [square(2, -1, 6, 3), 100]
+      ]
+    });
+    const merged = spatialJoinDatasets(points([1, 3, 1]), regions, {
+      leftGeo: geo,
+      rightGeo: geo,
+      aggregations: {geom: DATASET_OPS_AGGREGATIONS.merge, value: DATASET_OPS_AGGREGATIONS.sum}
+    });
+    expect(merged.data.rows.map(row => [row[1], row[3]])).toEqual([
+      [2, 11],
+      [2, 101],
+      [2, 11]
+    ]);
+    // Only the western merges reach -1 and only the eastern merge reaches 5.
+    const check = spatialJoinDatasets(points([-1, 5]), importDerived(merged), {
+      leftGeo: geo,
+      rightGeo: {kind: 'geojson', fieldName: 'geom_merge'},
+      aggregations: {value_sum: DATASET_OPS_AGGREGATIONS.sum}
+    });
+    expect(check.data.rows.map(row => row.slice(1))).toEqual([
+      [2, 22],
+      [1, 101]
+    ]);
+  });
+
+  test('Spatial Join polygon dissolve retains untouched holes and disjoint parts', () => {
+    const outer = square(0, 0, 8, 8);
+    outer.geometry.coordinates.push(square(2, 2, 6, 6).geometry.coordinates[0].slice().reverse());
+    const matches = [
+      outer,
+      square(0.5, 0.5, 1.5, 1.5),
+      {
+        type: 'MultiPolygon',
+        coordinates: [square(10, 0, 12, 2).geometry.coordinates]
+      }
+    ];
+    const fields = [{name: 'geom', type: ALL_FIELD_TYPES.geojson}];
+    const right = makeTable({id: 'right', fields, rows: matches.map(value => [value])});
+    const left = makeTable({id: 'left', fields, rows: [[square(-1, -1, 13, 9)]]});
+    const result = spatialJoinDatasets(left, right, {
+      leftGeo: {kind: 'geojson', fieldName: 'geom'},
+      rightGeo: {kind: 'geojson', fieldName: 'geom'},
+      aggregations: {geom: DATASET_OPS_AGGREGATIONS.merge},
+      predicate: 'intersects'
+    });
+    const merged = result.data.rows[0][2];
+    expect(result.data.rows[0][1]).toBe(3);
+    expect(merged.geometry.type).toBe('MultiPolygon');
+    expect(merged.geometry.coordinates.map(rings => rings.length).sort()).toEqual([1, 2]);
+    // The output remains usable as the right-side source of a subsequent join.
+    const points = makeTable({
+      id: 'points',
+      fields: [
+        {name: 'lat', type: ALL_FIELD_TYPES.real},
+        {name: 'lng', type: ALL_FIELD_TYPES.real}
+      ],
+      rows: [
+        [4, 4],
+        [1, 1],
+        [1, 11]
+      ]
+    });
+    const check = spatialJoinDatasets(points, importDerived(result), {
+      leftGeo: {kind: 'latlng', latField: 'lat', lngField: 'lng'},
+      rightGeo: {kind: 'geojson', fieldName: 'geom_merge'},
+      aggregations: {},
+      predicate: 'intersects'
+    });
+    expect(check.data.rows.map(row => row[2])).toEqual([0, 1, 1]);
+  });
+
+  test.each([
+    {order: 'west, middle, east', indices: [0, 1, 2]},
+    {order: 'west, east, middle', indices: [0, 2, 1]}
+  ])('disjoint Polygon and MultiPolygon matches remain joinable in order $order', ({indices}) => {
+    const fields = [{name: 'geom', type: ALL_FIELD_TYPES.geojson}];
+    const parts = [
+      square(0, 0, 1, 1),
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          square(2, 0, 3, 1).geometry.coordinates,
+          square(4, 0, 5, 1).geometry.coordinates
+        ]
+      },
+      square(6, 0, 7, 1)
+    ];
+    const geo = {kind: 'geojson', fieldName: 'geom'} as const;
+    const merged = spatialJoinDatasets(
+      makeTable({id: 'left', fields, rows: [[square(-1, -1, 8, 2)]]}),
+      makeTable({id: 'right', fields, rows: indices.map(i => [parts[i]])}),
+      {leftGeo: geo, rightGeo: geo, aggregations: {geom: DATASET_OPS_AGGREGATIONS.merge}}
+    );
+    expect(merged.data.rows[0][1]).toBe(3);
+    expect(merged.data.rows[0][2].geometry.type).toBe('MultiPolygon');
+    const points = makeTable({
+      id: 'points',
+      fields,
+      rows: [0.5, 2.5, 4.5, 6.5, 3.5].map(x => [{type: 'Point', coordinates: [x, 0.5]}])
+    });
+    const next = spatialJoinDatasets(points, importDerived(merged), {
+      leftGeo: geo,
+      rightGeo: {kind: 'geojson', fieldName: 'geom_merge'},
+      aggregations: {}
+    });
+    expect(next.data.rows.map(row => row[1])).toEqual([1, 1, 1, 1, 0]);
+  });
+
+  test.each(['disjoint', 'elevated', 'wrapped', 'antimeridian', 'unclosed', 'mixed'] as const)(
+    'spatialJoinDatasets retains the collection for %s geometry',
+    scenario => {
+      const outer = square(0, 0, 4, 4);
+      const inner = square(1, 1, 3, 3);
+      const elevated = {
+        ...inner,
+        geometry: {
+          ...inner.geometry,
+          coordinates: inner.geometry.coordinates.map(ring => ring.map(([x, y]) => [x, y, 120]))
+        }
+      };
+      const inputs = {
+        disjoint: [outer, square(5, 5, 7, 7)],
+        elevated: [outer, elevated],
+        wrapped: [square(359, 0, 364, 4), square(361, 1, 363, 3)],
+        antimeridian: [square(-179, 0, 179, 4), inner],
+        unclosed: [
+          outer,
+          {type: 'MultiPolygon', coordinates: [[inner.geometry.coordinates[0].slice(0, -1)]]}
+        ],
+        mixed: [outer, {type: 'Point', coordinates: [2, 2]}]
+      }[scenario];
+      // Use a dedicated join-geometry column so even malformed-for-overlay data
+      // can match, without having to depend on how those data are spatially read.
+      const left = makeTable({
+        id: 'left',
+        fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+        rows: [[square(-1, -1, 5, 5)]]
+      });
+      const right = makeTable({
+        id: 'right',
+        fields: [
+          {name: 'geom', type: ALL_FIELD_TYPES.geojson},
+          {name: 'collect', type: ALL_FIELD_TYPES.geojson}
+        ],
+        rows: inputs.map(value => [outer, value])
+      });
+      const result = spatialJoinDatasets(left, right, {
+        leftGeo: {kind: 'geojson', fieldName: 'geom'},
+        rightGeo: {kind: 'geojson', fieldName: 'geom'},
+        aggregations: {collect: DATASET_OPS_AGGREGATIONS.merge},
+        predicate: 'intersects'
+      });
+      expect(result.data.rows[0][1]).toBe(2);
+      expect(result.data.rows[0][2]).toEqual(
+        aggregateValues(inputs, DATASET_OPS_AGGREGATIONS.merge)
+      );
+    }
+  );
+
   test('spatialJoinDatasets intersects overlapping polygons and not disjoint ones', () => {
     const left = makeTable({
       id: 'left',

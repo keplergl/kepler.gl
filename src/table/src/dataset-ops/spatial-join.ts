@@ -11,6 +11,7 @@ import {booleanIntersects} from '@turf/boolean-intersects';
 import {booleanOverlap} from '@turf/boolean-overlap';
 import {booleanTouches} from '@turf/boolean-touches';
 import {difference} from '@turf/difference';
+import {union} from '@turf/union';
 import type {Feature, MultiPolygon, Polygon} from 'geojson';
 
 import {aggregateValues, resultFieldType} from './aggregations';
@@ -20,12 +21,14 @@ import {
   h3ContainsH3,
   h3ContainsPoint,
   isPolygonFeature,
+  mergeGeometries,
   parseGeometry,
   polygonContainsPoint
 } from './geometry';
 import {copyFieldAs, makeResultProtoDataset, uniqueColumnName} from './proto-dataset';
 import {findFieldByName, rowCount, rowValue} from './table-helpers';
 import {
+  DATASET_OPS_AGGREGATIONS,
   DatasetOpsTable,
   SpatialGeoSource,
   SpatialJoinDatasetConfig,
@@ -99,6 +102,111 @@ function hasPolygonCoordinates(feature: Feature): boolean {
         )
     )
   );
+}
+
+/**
+ * A MultiPolygon with overlapping shells (including nested shells or shared
+ * edges) is not valid. Dissolve ordinary XY polygons from Spatial Join so the
+ * result is still a Polygon or MultiPolygon that can be joined and exported.
+ * Other operations keep their geometry-collection semantics.
+ */
+function dissolveSpatialJoinPolygons(feature: Feature | null): Feature | null {
+  const geometry = feature?.geometry;
+  if (!feature || !geometry) {
+    return feature;
+  }
+  const geometries =
+    geometry.type === 'MultiPolygon' && Array.isArray(geometry.coordinates)
+      ? geometry.coordinates.map((coordinates): Polygon => ({type: 'Polygon', coordinates}))
+      : geometry.type === 'GeometryCollection'
+      ? geometry.geometries
+      : [];
+  if (
+    geometries.length < 2 ||
+    !geometries.every(
+      (item): item is Polygon | MultiPolygon =>
+        item.type === 'Polygon' || item.type === 'MultiPolygon'
+    )
+  ) {
+    return feature;
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let mayOverlap = false;
+  // This cheap conservative check can avoid clipping separate polygons. Once
+  // boxes overlap, still inspect the remaining positions before overlaying.
+  for (const item of geometries) {
+    const polygons = item.type === 'Polygon' ? [item.coordinates] : item.coordinates;
+    if (!Array.isArray(polygons) || !polygons.length) {
+      return feature;
+    }
+    for (const polygon of polygons) {
+      if (!Array.isArray(polygon) || !polygon.length) {
+        return feature;
+      }
+      let west = Infinity;
+      let south = Infinity;
+      let east = -Infinity;
+      let north = -Infinity;
+      for (const ring of polygon) {
+        if (!Array.isArray(ring) || ring.length < 4) {
+          return feature;
+        }
+        let previous: number[] | undefined;
+        for (const position of ring) {
+          // The overlay is XY only and doesn't wrap longitude.
+          if (
+            !Array.isArray(position) ||
+            position.length !== 2 ||
+            !Number.isFinite(position[0]) ||
+            !Number.isFinite(position[1]) ||
+            Math.abs(position[0]) > 180 ||
+            Math.abs(position[1]) > 90 ||
+            (previous && Math.abs(position[0] - previous[0]) > 180)
+          ) {
+            return feature;
+          }
+          west = Math.min(west, position[0]);
+          south = Math.min(south, position[1]);
+          east = Math.max(east, position[0]);
+          north = Math.max(north, position[1]);
+          previous = position;
+        }
+        if (previous?.[0] !== ring[0][0] || previous[1] !== ring[0][1]) {
+          return feature;
+        }
+      }
+      mayOverlap ||= west <= maxX && east >= minX && south <= maxY && north >= minY;
+      minX = Math.min(minX, west);
+      minY = Math.min(minY, south);
+      maxX = Math.max(maxX, east);
+      maxY = Math.max(maxY, north);
+    }
+  }
+  if (!mayOverlap) {
+    if (geometry.type === 'MultiPolygon') {
+      return feature;
+    }
+    // A mix of Polygon and MultiPolygon arrives as a GeometryCollection. Even
+    // without clipping, emit polygon geometry so a later join can use it.
+    const coordinates = geometries.flatMap(item =>
+      item.type === 'Polygon' ? [item.coordinates] : item.coordinates
+    );
+    return {...feature, geometry: {type: 'MultiPolygon', coordinates}};
+  }
+  try {
+    const features = geometries.map(geometry => ({
+      type: 'Feature' as const,
+      geometry,
+      properties: {}
+    }));
+    return union({type: 'FeatureCollection', features}) ?? feature;
+  } catch {
+    // Do not make the whole join fail if the input cannot be overlaid.
+    return feature;
+  }
 }
 
 // Coerce numeric strings, but not missing cells, booleans or containers to zero.
@@ -310,7 +418,13 @@ export function spatialJoinDatasets(
     const isTimeExtremum =
       (technique === 'minimum' || technique === 'maximum') &&
       (sourceField.type === ALL_FIELD_TYPES.timestamp || sourceField.type === ALL_FIELD_TYPES.date);
-    return {sourceField, technique, name, isTimeExtremum};
+    return {
+      sourceField,
+      technique,
+      name,
+      isTimeExtremum,
+      lastMerge: undefined as {matched: number[]; value: Feature | null} | undefined
+    };
   });
 
   const fields = [
@@ -338,7 +452,8 @@ export function spatialJoinDatasets(
     }
     const row: unknown[] = includedLeft.map(field => rowValue(left, leftIndex, field));
     row.push(matched.length);
-    for (const {sourceField, technique, isTimeExtremum} of aggMeta) {
+    for (const aggregation of aggMeta) {
+      const {sourceField, technique, isTimeExtremum, lastMerge} = aggregation;
       if (isTimeExtremum) {
         let selectedValue: unknown = null;
         let selectedTime: number | null = null;
@@ -357,6 +472,23 @@ export function spatialJoinDatasets(
           }
         }
         row.push(selectedValue);
+        continue;
+      }
+      if (technique === DATASET_OPS_AGGREGATIONS.merge && matched.length > 1) {
+        // Neighboring left rows often match the same polygons. Limit the cache
+        // to one match set per field rather than keeping every result alive.
+        if (
+          lastMerge &&
+          lastMerge.matched.length === matched.length &&
+          matched.every((index, i) => index === lastMerge.matched[i])
+        ) {
+          row.push(lastMerge.value);
+        } else {
+          const values = matched.map(index => rowValue(right, index, sourceField));
+          const value = dissolveSpatialJoinPolygons(mergeGeometries(values));
+          aggregation.lastMerge = {matched, value};
+          row.push(value);
+        }
         continue;
       }
       const values = matched.map(index => rowValue(right, index, sourceField));
