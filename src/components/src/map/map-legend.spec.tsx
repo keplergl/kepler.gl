@@ -11,7 +11,8 @@ import {IntlWrapper} from 'test/helpers/component-jest-utils';
 
 import MapLegendFactory, {LayerLegendHeaderFactory} from './map-legend';
 
-const MapLegend = MapLegendFactory(LayerLegendHeaderFactory(), () => null);
+const LayerLegendHeader = LayerLegendHeaderFactory();
+const MapLegend = MapLegendFactory(LayerLegendHeader, () => null);
 const wrappers = ({children}: React.PropsWithChildren) => (
   <ThemeProvider theme={theme}>
     <IntlWrapper>{children}</IntlWrapper>
@@ -53,13 +54,14 @@ test('reflects a visible layer being moved into a hidden group without changing 
     />
   );
   const view = renderLegend(legend([layer.id]));
-  expect(screen.getByRole('button', {name: 'Hide layer', pressed: true})).toBeEnabled();
+  fireEvent.click(view.container.querySelector('.data-ex-icons-eyeseen') as SVGElement);
+  expect(onToggleLayerVisibility).toHaveBeenCalledWith(layer);
 
   view.rerender(legend(layerOrder(false)));
   const hidden = screen.getByRole('button', {name: 'Show the layer group first', pressed: false});
   expect(hidden).toBeDisabled();
   fireEvent.click(hidden);
-  expect(onToggleLayerVisibility).not.toHaveBeenCalled();
+  expect(onToggleLayerVisibility).toHaveBeenCalledTimes(1);
   expect(layer.config.isVisible).toBe(true);
 });
 
@@ -96,3 +98,31 @@ test.each([false, true])(
     expect(Boolean(screen.queryByText('Points'))).toBe(isVisible);
   }
 );
+
+test('standalone ungrouped eyes toggle the layer or the selected split map without an IntlProvider', () => {
+  const onToggleLayerVisibility = jest.fn();
+  const onMapToggleLayer = jest.fn();
+  const view = render(
+    <LayerLegendHeader layer={layer} onToggleLayerVisibility={onToggleLayerVisibility} />
+  );
+  const clickEye = (icon: string) =>
+    fireEvent.click(view.container.querySelector(icon) as SVGElement);
+  expect(view.queryByRole('button')).toBeNull();
+  clickEye('.data-ex-icons-eyeseen');
+  expect(onToggleLayerVisibility).toHaveBeenCalledWith(layer);
+
+  view.rerender(
+    <LayerLegendHeader
+      layer={layer}
+      isSplit
+      splitMaps={[{layers: {[layer.id]: false}}, {layers: {[layer.id]: true}}]}
+      onMapToggleLayer={onMapToggleLayer}
+    />
+  );
+  clickEye('.data-ex-icons-eyeunseen');
+  clickEye('.data-ex-icons-eyeseen');
+  expect(onMapToggleLayer.mock.calls).toEqual([
+    [0, layer.id],
+    [1, layer.id]
+  ]);
+});

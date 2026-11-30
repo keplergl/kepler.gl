@@ -3,6 +3,7 @@
 
 import React from 'react';
 import {fireEvent} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {IntlProvider} from 'react-intl';
 import {messages} from '@kepler.gl/localization';
 
@@ -158,11 +159,29 @@ describe('LayerPanelHeader options menu', () => {
   });
 });
 
-test('a layer hidden by its group shows an off, inactive eye', () => {
+test('an ungrouped layer keeps the eye icon as the visibility callback target', () => {
+  const onToggleVisibility = jest.fn((event: React.MouseEvent) => event.currentTarget);
+  const {container} = renderHeader({onToggleVisibility});
+  const eye = container.querySelector('.layer__visibility-toggle svg') as SVGElement;
+  fireEvent.click(eye);
+  expect(onToggleVisibility).toHaveReturnedWith(eye);
+});
+
+test('clicking the hidden group eye or its tooltip target leaves layer visibility and settings alone', async () => {
+  const user = userEvent.setup();
   const onToggleVisibility = jest.fn();
-  const {getByRole} = renderHeader({hiddenByGroup: true, isVisible: false, onToggleVisibility});
-  const eye = getByRole('button', {name: 'Show the layer group first', pressed: false});
+  const {getByRole, getByTitle, onToggleEnableConfig} = renderHeader({
+    hiddenByGroup: true,
+    isVisible: false,
+    onToggleVisibility
+  });
+  const name = 'Show the layer group first';
+  const eye = getByRole('button', {name, pressed: false});
   expect(eye).toBeDisabled();
   fireEvent.click(eye);
+  const target = getByTitle(name);
+  await user.hover(target);
+  await user.click(target);
   expect(onToggleVisibility).not.toHaveBeenCalled();
+  expect(onToggleEnableConfig).not.toHaveBeenCalled();
 });

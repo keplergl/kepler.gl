@@ -141,6 +141,11 @@ const HeaderActionSection = styled.div.withConfig({shouldForwardProp})<HeaderAct
   pointer-events: ${props => (props.isEditingLabel ? 'none' : 'all')};
 `;
 
+const HiddenEyeTarget = styled.span`
+  display: flex;
+  cursor: default;
+`;
+
 const StyledDragHandle = styled.div`
   display: flex;
   align-items: center;
@@ -326,19 +331,25 @@ export function LayerPanelHeaderActionSectionFactory(
             footer={removeAction}
           />
         </Portaled>
-        {isValid ? (
+        {isValid && hiddenByGroup ? (
+          <FormattedMessage id="tooltip.layerHiddenByGroup">
+            {label => (
+              <HiddenEyeTarget title={String(label)} onClick={noOp}>
+                <PanelHeaderAction
+                  className="layer__visibility-toggle"
+                  ariaLabel={String(label)}
+                  pressed={false}
+                  disabled
+                  IconComponent={actionIcons.hidden}
+                />
+              </HiddenEyeTarget>
+            )}
+          </FormattedMessage>
+        ) : isValid ? (
           <PanelHeaderAction
             className="layer__visibility-toggle"
             id={layerId}
-            tooltip={
-              hiddenByGroup
-                ? 'tooltip.layerHiddenByGroup'
-                : isVisible
-                ? 'tooltip.hideLayer'
-                : 'tooltip.showLayer'
-            }
-            disabled={hiddenByGroup}
-            pressed={isVisible}
+            tooltip={isVisible ? 'tooltip.hideLayer' : 'tooltip.showLayer'}
             onClick={onToggleVisibility}
             IconComponent={isVisible ? actionIcons.visible : actionIcons.hidden}
           />
