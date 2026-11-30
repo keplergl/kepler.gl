@@ -7,7 +7,7 @@ import {DataContainerInterface} from '@kepler.gl/utils';
 import {ZipWriter} from '@loaders.gl/zip';
 import type {FeatureCollection} from 'geojson';
 
-import {datasetToFeatureCollection} from './dataset-to-geojson';
+import {buildExportFeatureCollection} from './dataset-to-geojson';
 import {writeGeoPackage} from './geopackage-writer';
 import {writeGeoParquet} from './geoparquet-writer';
 import {writeKml} from './kml-writer';
@@ -58,10 +58,7 @@ export async function encodeDatasetExport(options: {
   layerName: string;
 }): Promise<EncodedDatasetExport> {
   const layerName = sanitizeExportName(options.layerName);
-  const geojson = datasetToFeatureCollection(options.data, options.fields, {
-    hiddenColumns: options.hiddenColumns,
-    fieldPairs: options.fieldPairs
-  });
+  const geojson = buildExportFeatureCollection(options);
 
   switch (options.dataType) {
     case EXPORT_DATA_TYPE.GEOJSON:

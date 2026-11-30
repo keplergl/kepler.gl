@@ -8,7 +8,7 @@ import {convertArrowToSchema} from '@loaders.gl/schema-utils';
 import {DBFLoader} from '@loaders.gl/shapefile';
 import {ALL_FIELD_TYPES, EXPORT_DATA_TYPE} from '@kepler.gl/constants';
 import {Field} from '@kepler.gl/types';
-import {createDataContainer, validateInputData} from '@kepler.gl/utils';
+import {createDataContainer, createIndexedDataContainer, validateInputData} from '@kepler.gl/utils';
 import {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
 import * as arrow from 'apache-arrow';
 import {tableFromIPC} from 'apache-arrow';
@@ -1273,6 +1273,55 @@ describe('geometry export fidelity', () => {
       [3, 4, 35]
     ]);
     positions.forEach(position => expect(position[3]).toBeLessThan(-1e38));
+  });
+
+  test.each([
+    {encoding: 'geoarrow.wkb', layout: 'xym'},
+    {encoding: 'geoarrow.wkb', layout: 'xyz'},
+    {encoding: 'geoarrow.wkb', layout: 'xyzm'},
+    {encoding: 'geoarrow.point', layout: 'xym'},
+    {encoding: 'geoarrow.point', layout: 'xyz'},
+    {encoding: 'hex WKB', layout: 'xym'}
+  ])('Shapefile uses the $encoding $layout dimensions for PointZ', async ({encoding, layout}) => {
+    const hasZ = layout.includes('z');
+    const hasM = layout.includes('m');
+    const wkb = convertGeometryToWKB({type: 'Point', coordinates: [12, 34, 78, 56]}, {hasZ, hasM});
+    let data;
+    if (encoding === 'hex WKB') {
+      data = processRowObject([{geometry: Buffer.from(wkb).toString('hex')}]);
+    } else {
+      const column =
+        encoding === 'geoarrow.wkb'
+          ? arrow.vectorFromArray([new Uint8Array(wkb)], new arrow.Binary())
+          : arrow.vectorFromArray(
+              [[12, 34, hasZ ? 78 : 56]],
+              new arrow.FixedSizeList(3, new arrow.Field(layout, new arrow.Float64()))
+            );
+      const table = new arrow.Table({geometry: column});
+      table.schema.fields[0].metadata.set('ARROW:extension:name', encoding);
+      data = processArrowTable({shape: 'arrow-table', data: table} as any);
+    }
+    if (!data) throw new Error('Geometry import failed');
+    const dataset = new KeplerTable({color: [1, 2, 3]});
+    await dataset.importData({data});
+
+    const exported = await encodeDatasetExport({
+      data: createIndexedDataContainer(dataset.dataContainer, [0]),
+      fields: dataset.fields,
+      dataType: EXPORT_DATA_TYPE.SHAPEFILE,
+      layerName: 'points'
+    });
+    const files = await ZipLoader.parse(exported.data);
+    const shp = new DataView(files['points.shp']);
+    expect(shp.getInt32(32, true)).toBe(hasZ ? 11 : 1);
+    expect(shp.getInt32(108, true)).toBe(hasZ ? 11 : 1);
+    expect([shp.getFloat64(112, true), shp.getFloat64(120, true)]).toEqual([12, 34]);
+    if (hasZ) {
+      expect(shp.getFloat64(128, true)).toBe(78);
+      expect(shp.getFloat64(136, true)).toBeLessThan(-1e38);
+    } else {
+      expect(shp.getInt32(104)).toBe(10); // 20-byte XY record
+    }
   });
 
   test('Shapefile keeps null records and their SHX entries in PointZ output', () => {
