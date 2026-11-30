@@ -835,6 +835,26 @@ describe('dataset export', () => {
     expect(cells).toEqual(['1', 'NaN', 'Infinity', '-Infinity', '']);
   });
 
+  test('writes empty GeoParquet geometry_types when all CSV latitudes are out of range', async () => {
+    const csv = processCsvData('name,lat,lng\nnorth,95,0\nsouth,-95,0');
+    if (!csv) throw new Error('CSV import failed');
+    const table = new KeplerTable({color: [1, 2, 3]}).updateSchema(csv);
+    const exported = await encodeDatasetExport({
+      data: table.dataContainer,
+      fields: table.fields,
+      fieldPairs: table.fieldPairs,
+      dataType: EXPORT_DATA_TYPE.GEOPARQUET,
+      layerName: 'locations'
+    });
+    const {readParquet} = jest.requireActual<typeof import('parquet-wasm')>('parquet-wasm/node');
+    const result = tableFromIPC(readParquet(exported.data as Uint8Array).intoIPCStream());
+    const geo = JSON.parse(result.schema.metadata.get('geo') ?? '{}');
+
+    expect(result.getChild('name')?.toArray()).toEqual(['north', 'south']);
+    expect(result.getChild('geometry')?.toArray()).toEqual([null, null]);
+    expect(geo.columns.geometry.geometry_types).toEqual([]);
+  });
+
   test('writes geoparquet string columns the importer can read', async () => {
     const geoparquet = await encodeDatasetExport({
       data: container(),
