@@ -2791,7 +2791,7 @@ export default function LayerConfiguratorFactory(
             <FieldSelector
               fields={layerConfiguratorProps.fields}
               filterFieldTypes={['integer', 'real']}
-              value={layer.config.columns.count.value}
+              value={layer.config.columns.count?.value}
               erasable
               onSelect={field =>
                 layerConfiguratorProps.onChange({columns: layer.assignColumn('count', field)})

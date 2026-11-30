@@ -5,7 +5,9 @@ import React from 'react';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {appInjector} from '@kepler.gl/components';
-import {KeplerGlLayers} from '@kepler.gl/layers';
+import {layerConfigChange} from '@kepler.gl/actions';
+import {KeplerGlLayers, Layer} from '@kepler.gl/layers';
+import {INITIAL_VIS_STATE, layerConfigChangeUpdater} from '@kepler.gl/reducers';
 import SchemaManager from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
@@ -545,6 +547,27 @@ test('Point opacity keeps its slider visible and reveals field settings from the
   expect(group).toHaveClass('disabled');
 });
 
+function renderFlowConfigurator(layer: Layer, dataset: KeplerTable) {
+  const updateLayerConfig = jest.fn();
+  const view = renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator
+        layer={layer}
+        datasets={{[dataset.id]: dataset}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={updateLayerConfig}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={jest.fn()}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    </IntlWrapper>
+  );
+  return {view, updateLayerConfig};
+}
+
 test.each([
   {columnMode: 'LAT_LNG', endpoint: 'source name', savedCount: null},
   {columnMode: 'H3', endpoint: 'source H3', savedCount: {value: 'route label', fieldIdx: 2}}
@@ -564,23 +587,7 @@ test.each([
       columnMode,
       columns: savedCount ? {count: savedCount} : undefined
     });
-    const updateLayerConfig = jest.fn();
-    const view = renderWithTheme(
-      <IntlWrapper>
-        <LayerConfigurator
-          layer={layer}
-          datasets={{[dataset.id]: dataset}}
-          layerTypeOptions={[]}
-          openModal={jest.fn()}
-          updateLayerConfig={updateLayerConfig}
-          updateLayerType={jest.fn()}
-          updateLayerVisConfig={jest.fn()}
-          updateLayerVisualChannelConfig={jest.fn()}
-          updateLayerColorUI={jest.fn()}
-          updateLayerTextLabel={jest.fn()}
-        />
-      </IntlWrapper>
-    );
+    const {view, updateLayerConfig} = renderFlowConfigurator(layer, dataset);
     const panel = view.container
       .querySelector('.layer-column-mode-panel input:checked')!
       .closest<HTMLElement>('.layer-column-mode-panel')!;
@@ -607,3 +614,33 @@ test.each([
     expect(openPicker(endpointRow).getByText('route label')).toBeInTheDocument();
   }
 );
+
+test('Flow Count can be assigned after an endpoint-only column update', async () => {
+  const fields = [
+    {name: 'origin', type: 'string'},
+    {name: 'destination', type: 'string'},
+    {name: 'trips', type: 'integer'}
+  ].map((field, fieldIdx) => ({...field, displayName: field.name, format: '', fieldIdx}));
+  const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
+  await dataset.importData({data: {fields, rows: [['8928308280fffff', '8928308280bffff', 5]]}});
+  const layer = new KeplerGlLayers.FlowLayer({dataId: dataset.id, columnMode: 'H3'});
+  const endpoints = {
+    sourceH3: {value: 'origin', fieldIdx: 0},
+    targetH3: {value: 'destination', fieldIdx: 1}
+  };
+  const state = layerConfigChangeUpdater(
+    {...INITIAL_VIS_STATE, datasets: {[dataset.id]: dataset}, layers: [layer]},
+    layerConfigChange(layer, {columns: endpoints})
+  );
+  const {updateLayerConfig} = renderFlowConfigurator(state.layers[0], dataset);
+  const count = screen.getByText('count').closest<HTMLElement>('.layer-config-group')!;
+  expect(updateLayerConfig).not.toHaveBeenCalled();
+  fireEvent.click(within(count).getByText('Select a field'));
+  fireEvent.click(screen.getByText('trips'));
+  expect(updateLayerConfig).toHaveBeenCalledWith({
+    columns: expect.objectContaining({
+      ...endpoints,
+      count: expect.objectContaining({value: 'trips', fieldIdx: 2})
+    })
+  });
+});
