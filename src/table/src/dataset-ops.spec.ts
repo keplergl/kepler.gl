@@ -1234,6 +1234,43 @@ describe('dataset-ops engine', () => {
     expect(check.data.rows.map(row => row[2])).toEqual([0, 1, 1]);
   });
 
+  test.each([
+    {order: 'west, middle, east', indices: [0, 1, 2]},
+    {order: 'west, east, middle', indices: [0, 2, 1]}
+  ])('disjoint Polygon and MultiPolygon matches remain joinable in order $order', ({indices}) => {
+    const fields = [{name: 'geom', type: ALL_FIELD_TYPES.geojson}];
+    const parts = [
+      square(0, 0, 1, 1),
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          square(2, 0, 3, 1).geometry.coordinates,
+          square(4, 0, 5, 1).geometry.coordinates
+        ]
+      },
+      square(6, 0, 7, 1)
+    ];
+    const geo = {kind: 'geojson', fieldName: 'geom'} as const;
+    const merged = spatialJoinDatasets(
+      makeTable({id: 'left', fields, rows: [[square(-1, -1, 8, 2)]]}),
+      makeTable({id: 'right', fields, rows: indices.map(i => [parts[i]])}),
+      {leftGeo: geo, rightGeo: geo, aggregations: {geom: DATASET_OPS_AGGREGATIONS.merge}}
+    );
+    expect(merged.data.rows[0][1]).toBe(3);
+    expect(merged.data.rows[0][2].geometry.type).toBe('MultiPolygon');
+    const points = makeTable({
+      id: 'points',
+      fields,
+      rows: [0.5, 2.5, 4.5, 6.5, 3.5].map(x => [{type: 'Point', coordinates: [x, 0.5]}])
+    });
+    const next = spatialJoinDatasets(points, importDerived(merged), {
+      leftGeo: geo,
+      rightGeo: {kind: 'geojson', fieldName: 'geom_merge'},
+      aggregations: {}
+    });
+    expect(next.data.rows.map(row => row[1])).toEqual([1, 1, 1, 1, 0]);
+  });
+
   test.each(['disjoint', 'elevated', 'wrapped', 'antimeridian', 'mixed'] as const)(
     'spatialJoinDatasets retains the collection for %s geometry',
     scenario => {

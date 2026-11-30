@@ -123,15 +123,13 @@ function dissolveSpatialJoinPolygons(feature: Feature | null): Feature | null {
       : [];
   if (
     geometries.length < 2 ||
-    geometries.some(item => item.type !== 'Polygon' && item.type !== 'MultiPolygon')
+    !geometries.every(
+      (item): item is Polygon | MultiPolygon =>
+        item.type === 'Polygon' || item.type === 'MultiPolygon'
+    )
   ) {
     return feature;
   }
-  const features = (geometries as (Polygon | MultiPolygon)[]).map(item => ({
-    type: 'Feature' as const,
-    geometry: item,
-    properties: {}
-  }));
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -139,7 +137,7 @@ function dissolveSpatialJoinPolygons(feature: Feature | null): Feature | null {
   let mayOverlap = false;
   // This cheap conservative check can avoid clipping separate polygons. Once
   // boxes overlap, still inspect the remaining positions before overlaying.
-  for (const {geometry: item} of features) {
+  for (const item of geometries) {
     const polygons = item.type === 'Polygon' ? [item.coordinates] : item.coordinates;
     if (!Array.isArray(polygons) || !polygons.length) {
       return feature;
@@ -188,9 +186,22 @@ function dissolveSpatialJoinPolygons(feature: Feature | null): Feature | null {
     }
   }
   if (!mayOverlap) {
-    return feature;
+    if (geometry.type === 'MultiPolygon') {
+      return feature;
+    }
+    // A mix of Polygon and MultiPolygon arrives as a GeometryCollection. Even
+    // without clipping, emit polygon geometry so a later join can use it.
+    const coordinates = geometries.flatMap(item =>
+      item.type === 'Polygon' ? [item.coordinates] : item.coordinates
+    );
+    return {...feature, geometry: {type: 'MultiPolygon', coordinates}};
   }
   try {
+    const features = geometries.map(geometry => ({
+      type: 'Feature' as const,
+      geometry,
+      properties: {}
+    }));
     return union({type: 'FeatureCollection', features}) ?? feature;
   } catch {
     // Do not make the whole join fail if the input cannot be overlaid.
