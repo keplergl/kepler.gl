@@ -256,7 +256,7 @@ const GEOJSON_LITERAL_TEXT = /^(?:[+-]?0\d+|null|NULL|Null|NaN|\/N)$/;
 function getGeojsonTextColumns(rows: unknown[][]): Set<number> {
   const textColumns = new Set<number>();
   for (const row of rows) {
-    for (let index = 1; index < row.length; index++) {
+    for (let index = 0; index < row.length; index++) {
       const value = row[index];
       if (value === '') {
         row[index] = null;

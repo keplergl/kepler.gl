@@ -1000,16 +1000,16 @@ test('Processor => processGeojson: keeps explicit null-like strings and padded I
   t.end();
 });
 
-test('Processor => processGeojson: protects leading zeros past the type sample', t => {
+test('Processor => processGeojson: protects leading zeros in an integer-named property past the type sample', t => {
   const features = Array.from({length: 60}, (_, i) => ({
     type: 'Feature',
     geometry: {type: 'Point', coordinates: [0, 0]},
-    properties: {code: i === 59 ? '001' : String(i + 100)}
+    properties: {0: i === 59 ? '001' : String(i + 100)}
   }));
   const {fields, rows} = processGeojson({type: 'FeatureCollection', features});
-  t.equal(fields[1].type, 'string', 'the later identifier keeps the field textual');
-  t.equal(rows[0][1], '100', 'preserves other strings in that column');
-  t.equal(rows[59][1], '001', 'does not discard zeros after the first 50 rows');
+  t.equal(fields[0].type, 'string', 'the later identifier keeps the field textual');
+  t.equal(rows[0][0], '100', 'preserves other strings in that column');
+  t.equal(rows[59][0], '001', 'does not discard zeros after the first 50 rows');
   t.end();
 });
 
