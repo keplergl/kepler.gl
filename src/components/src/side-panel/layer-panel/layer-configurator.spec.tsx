@@ -544,3 +544,49 @@ test('Point opacity keeps its slider visible and reveals field settings from the
   view.rerender(<RenderLayer />);
   expect(group).toHaveClass('disabled');
 });
+
+test('Flow Count offers only numeric fields while name selectors still offer text fields', async () => {
+  const fields = [
+    {name: 'weight', type: 'integer'},
+    {name: 'fraction', type: 'real'},
+    {name: 'route label', type: 'string'}
+  ].map((field, fieldIdx) => ({...field, displayName: field.name, format: '', fieldIdx}));
+  const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
+  await dataset.importData({data: {fields, rows: [[5, 0.5, 'A-B']]}});
+  const layer = new KeplerGlLayers.FlowLayer({dataId: dataset.id});
+  const updateLayerConfig = jest.fn();
+
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator
+        layer={layer}
+        datasets={{[dataset.id]: dataset}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={updateLayerConfig}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={jest.fn()}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    </IntlWrapper>
+  );
+
+  const openColumn = (label: string) => {
+    const row = screen.getAllByText(label)[0].closest('.layer-config__column__selector')!;
+    fireEvent.click(within(row as HTMLElement).getByText('Select a field'));
+  };
+  openColumn('count');
+  expect(screen.getByText('weight')).toBeInTheDocument();
+  expect(screen.queryByText('route label')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('fraction'));
+  expect(updateLayerConfig).toHaveBeenCalledWith({
+    columns: expect.objectContaining({
+      count: expect.objectContaining({value: 'fraction', fieldIdx: 1})
+    })
+  });
+
+  openColumn('source name');
+  expect(screen.getByText('route label')).toBeInTheDocument();
+});

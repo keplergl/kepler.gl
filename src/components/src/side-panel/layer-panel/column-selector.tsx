@@ -26,6 +26,7 @@ export type ColumnSelectorProps<FieldOption extends MinimalField> = {
   ) => void;
   fieldPairs: EnhancedFieldPair[] | null;
   isActive?: boolean;
+  filterFieldTypes?: string[];
 };
 
 const ColumnRow = styled.div`
@@ -60,12 +61,21 @@ function ColumnSelectorFactory(FieldSelector: ReturnType<typeof FieldSelectorFac
     allFields,
     onSelect,
     fieldPairs,
+    filterFieldTypes,
     isActive = true
   }) => {
-    const isError = useMemo(
-      () => isActive && !validateColumn(column, columns, allFields),
-      [isActive, column, columns, allFields]
-    );
+    const isError = useMemo(() => {
+      if (!isActive) {
+        return false;
+      }
+      if (filterFieldTypes && column.value) {
+        const selectedField = allFields.find(field => field.name === column.value);
+        if (!selectedField?.type || !filterFieldTypes.includes(selectedField.type)) {
+          return true;
+        }
+      }
+      return !validateColumn(column, columns, allFields);
+    }, [isActive, column, columns, allFields, filterFieldTypes]);
     return (
       <ColumnRow className="layer-config__column__selector">
         <ColumnName className="layer-config__column__name">
@@ -79,6 +89,7 @@ function ColumnSelectorFactory(FieldSelector: ReturnType<typeof FieldSelectorFac
             suggested={fieldPairs as any}
             error={isError}
             fields={allFields}
+            filterFieldTypes={filterFieldTypes}
             value={column.value}
             erasable
             onSelect={onSelect}

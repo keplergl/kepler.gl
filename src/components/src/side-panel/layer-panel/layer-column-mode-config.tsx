@@ -14,12 +14,15 @@ import Checkbox from '../../common/checkbox';
 import {MinimalField} from '../../common/field-selector';
 import PanelHeaderActionFactory from '../panel-header-action';
 import LayerColumnConfigFactory from './layer-column-config';
+import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Layer, LayerInfoModal, LayerBaseConfig} from '@kepler.gl/layers';
 import {SupportedColumnMode, FieldPair, LayerColumns} from '@kepler.gl/types';
 import {BaseComponentProps} from '../../types';
 
 import {Help} from '../../common/icons';
+
+const FLOW_FIELD_TYPES_BY_COLUMN = {count: [ALL_FIELD_TYPES.integer, ALL_FIELD_TYPES.real]};
 
 const TopRow = styled.div`
   display: flex;
@@ -270,6 +273,7 @@ function LayerColumnModeConfigFactory(
           columnLabels={layer.columnLabels}
           columnGroups={columnGroups}
           fields={fields}
+          fieldTypesByColumn={layer.type === 'flow' ? FLOW_FIELD_TYPES_BY_COLUMN : undefined}
           fieldPairs={fieldPairs}
           updateLayerConfig={config =>
             updateLayerConfig({
