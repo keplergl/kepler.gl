@@ -7772,6 +7772,74 @@ test('#visStateReducer -> POLYGON: filter Flow rows by both endpoints', async t 
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: rebinding Flow endpoints refreshes map and table rows', async t => {
+  const inside = latLngToCell(10, 10, 8);
+  const outside = latLngToCell(10, 30, 8);
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'trips'},
+    data: processCsvData(
+      [
+        'lat,lng,destination_lng,alternate_lng,source_h3,target_h3,weight',
+        `10,10,12,30,${inside},${inside},1`,
+        `10,10,30,12,${inside},${outside},2`,
+        `10,10,30,12,${inside},${inside},5`
+      ].join('\n')
+    )
+  });
+  let state = {...INITIAL_VIS_STATE, datasets};
+  const apply = action => {
+    state = reducer(state, action);
+  };
+  apply(
+    VisStateActions.addLayer({
+      type: 'flow',
+      id: 'flow',
+      config: {
+        dataId: 'trips',
+        columns: {
+          lat0: 'lat',
+          lng0: 'lng',
+          lat1: 'lat',
+          lng1: 'destination_lng'
+        }
+      }
+    })
+  );
+  apply(VisStateActions.addFilter('trips'));
+  apply(VisStateActions.setFilter(0, 'name', 'weight'));
+  apply(VisStateActions.setFilter(0, 'value', [1, 2]));
+  apply(VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+  apply(VisStateActions.applyCPUFilter('trips'));
+
+  const checkRows = (expected, message) => {
+    t.deepEqual(
+      state.layerData[0].layerData.flows.map(flow => flow.index),
+      expected,
+      message
+    );
+    t.deepEqual(state.datasets.trips.filteredIdxCPU, expected, `Filtered Data: ${message}`);
+  };
+  checkRows([0], 'original endpoints');
+
+  const bind = (key, fieldName) => {
+    const layer = state.layers[0];
+    const field = state.datasets.trips.getColumnField(fieldName);
+    apply(VisStateActions.layerConfigChange(layer, {columns: layer.assignColumn(key, field)}));
+  };
+  bind('lng1', 'alternate_lng');
+  checkRows([1], 'new destination longitude');
+
+  apply(VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'H3'}));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [], 'unbound H3 endpoints match no rows');
+  bind('sourceH3', 'source_h3');
+  bind('targetH3', 'target_h3');
+  checkRows([0], 'H3 endpoints');
+  apply(VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'LAT_LNG'}));
+  apply(VisStateActions.applyCPUFilter('trips'));
+  checkRows([1], 'switching back to the rebound coordinates');
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');

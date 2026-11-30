@@ -76,6 +76,7 @@ import {
   combineSplitMapsByIndex,
   colorMaybeToRGB,
   computeSplitMapLayers,
+  computePolygonFilteredIndexByLayer,
   adjustValueToFilterDomain,
   areFilterFieldTypesCompatible,
   disableGpuIfInverted,
@@ -710,6 +711,43 @@ function updatelayerVisibilty(state: VisState, newLayer: Layer, isVisible?: bool
   return newState;
 }
 
+function refreshFlowPolygonFilter(state: VisState, layer: Layer, previousConfig: Layer['config']) {
+  const {dataId, columns, columnMode} = layer.config;
+  if (layer.type !== LAYER_TYPES.flow || !dataId) return state;
+
+  const dataset = state.datasets[dataId];
+  if (!dataset?.filteredIndexByLayer?.[layer.id]) return state;
+
+  const mode = layer.supportedColumnModes?.find(candidate => candidate.key === columnMode);
+  if (
+    columnMode === previousConfig.columnMode &&
+    !mode?.requiredColumns?.some(
+      key => columns[key]?.fieldIdx !== previousConfig.columns[key]?.fieldIdx
+    )
+  ) {
+    return state;
+  }
+
+  const indexes = computePolygonFilteredIndexByLayer(
+    state.filters,
+    [layer],
+    dataId,
+    dataset.dataContainer,
+    dataset.filteredIndex
+  );
+  const updatedDataset = copyTableAndUpdate(dataset, {
+    filteredIndexByLayer: {...dataset.filteredIndexByLayer, ...indexes},
+    // A previous CPU export may already have removed rows using the old endpoints.
+    filteredIdxCPU: undefined,
+    filterRecordCPU: undefined
+  });
+  let nextState = {...state, datasets: {...state.datasets, [dataId]: updatedDataset}};
+  if (dataset.filteredIdxCPU) {
+    nextState = filterDatasetCPU(nextState, dataId);
+  }
+  return updateFilterPlotsAfterFiltering(nextState, [dataId]);
+}
+
 /**
  * Update layer base config: dataId, label, column, isVisible
  * @memberof visStateUpdaters
@@ -738,19 +776,23 @@ export function layerConfigChangeUpdater(
       : stateWithDataId;
   }
 
+  const previousConfig = oldLayer.config;
   let newLayer = oldLayer.updateLayerConfig(action.newConfig);
+  let newState = state;
 
   let layerData;
 
   if (newLayer.shouldCalculateLayerData(props)) {
+    if ('columns' in action.newConfig || 'columnMode' in action.newConfig) {
+      newState = refreshFlowPolygonFilter(state, newLayer, previousConfig);
+    }
     const oldLayerData = state.layerData[idx];
 
-    const updateLayerDataResult = calculateLayerData(newLayer, state, oldLayerData);
+    const updateLayerDataResult = calculateLayerData(newLayer, newState, oldLayerData);
     newLayer = updateLayerDataResult.layer;
     layerData = updateLayerDataResult.layerData;
   }
 
-  let newState = state;
   if ('isVisible' in action.newConfig) {
     newState = updatelayerVisibilty(newState, newLayer, action.newConfig.isVisible);
   }

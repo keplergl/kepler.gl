@@ -560,6 +560,10 @@ function hasFiniteLngLat(pos: unknown): pos is number[] {
 }
 
 export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
+  // Switching Flow column modes can leave one or both endpoints unassigned.
+  if (layer.type === LAYER_TYPES.flow && layer.hasAllColumns?.() === false) {
+    return () => false;
+  }
   const getPosition = layer.getPositionAccessor(dataContainer);
 
   switch (layer.type) {
