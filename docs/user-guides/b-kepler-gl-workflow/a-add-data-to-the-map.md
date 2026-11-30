@@ -107,6 +107,8 @@ id,geometry
 
 ### GeoJSON
 
+**Reserved property name:** Kepler.gl uses `_geojson` for its internal geometry column. A feature property named `_geojson` will not appear as a separate dataset field and is omitted from GeoJSON export. To keep the value, rename the key inside each feature's `properties` object to an unused name, such as `source_code`, before importing. Leave the feature's `geometry` unchanged.
+
 #### Coordinate order and legacy arrays
 
 **Use explicit GeoJSON for new data.** Its positions use `[longitude, latitude]`, with optional altitude. Bare arrays are a legacy shorthand with different point and line conventions:
