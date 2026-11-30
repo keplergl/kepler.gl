@@ -409,7 +409,12 @@ export default class FlowLayer extends Layer {
     if (fieldIdx == null || fieldIdx < 0) {
       return 1;
     }
-    return fields[fieldIdx].valueAccessor({index: rowIndex});
+    const value = fields[fieldIdx].valueAccessor({index: rowIndex});
+    if (typeof value === 'string') {
+      const count = Number(value);
+      return Number.isFinite(count) ? count : 0;
+    }
+    return value;
   };
 
   private getSourceName = (dataContainer: DataContainerInterface, d: {index: number}) => {
