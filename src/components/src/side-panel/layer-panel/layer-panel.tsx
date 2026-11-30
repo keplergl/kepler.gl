@@ -35,6 +35,7 @@ type LayerPanelProps = {
     requireData: any; //
   }[];
   isDraggable?: boolean;
+  hiddenByGroup?: boolean;
   idx: number;
   mapState?: MapState;
   openModal: ActionHandler<typeof toggleModal>;
@@ -165,15 +166,23 @@ function LayerPanelFactory(
     };
 
     render() {
-      const {layer, datasets, isDraggable, layerTypeOptions, listeners, splitMap, mapState} =
-        this.props;
+      const {
+        layer,
+        datasets,
+        hiddenByGroup,
+        isDraggable,
+        layerTypeOptions,
+        listeners,
+        splitMap,
+        mapState
+      } = this.props;
       const {config, isValid} = layer;
       const {isConfigActive} = config;
       const allowDuplicate =
         typeof layer.isValidToSave === 'function' && layer.isValidToSave() && isValid;
       const layerVisInSplitMap = splitMap?.layers?.[layer.id];
 
-      const isVisible = layerVisInSplitMap ?? config.isVisible;
+      const isVisible = !hiddenByGroup && (layerVisInSplitMap ?? config.isVisible);
       const globeWarning =
         mapState?.globe?.enabled &&
         isVisible &&
@@ -200,6 +209,7 @@ function LayerPanelFactory(
             isConfigActive={isConfigActive}
             layerId={layer.id}
             isVisible={isVisible}
+            hiddenByGroup={hiddenByGroup}
             isValid={isValid}
             label={config.label}
             labelRCGColorValues={config.dataId ? datasets[config.dataId].color : null}

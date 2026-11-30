@@ -219,6 +219,7 @@ function LayerListFactory(
           key={layer.id}
           idx={idx}
           layer={layer}
+          hiddenByGroup={parent ? !parent.isVisible : false}
           listeners={listeners}
           isDraggable={!disabled}
         />
