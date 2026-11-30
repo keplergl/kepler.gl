@@ -29,7 +29,6 @@ export type LayerColumnConfigProps<FieldOption extends MinimalField> = {
   updateLayerType?: (newType: string) => void;
   columnPairs?: ColumnPairs | null;
   fieldPairs?: FieldPair[];
-  fieldTypesByColumn?: Record<string, string[]>;
   columnLabels: ColumnLabels | null;
   columnGroups?: ColumnGroup[] | null;
   isActive: boolean;
@@ -126,7 +125,6 @@ function LayerColumnConfigFactory(ColumnSelector: ReturnType<typeof ColumnSelect
   const LayerColumnConfig: React.FC<LayerColumnConfigProps<MinimalField & {fieldIdx: number}>> = ({
     columnPairs,
     fieldPairs,
-    fieldTypesByColumn,
     columns,
     columnLabels,
     columnGroups,
@@ -330,7 +328,6 @@ function LayerColumnConfigFactory(ColumnSelector: ReturnType<typeof ColumnSelect
                 label={(columnLabels && columnLabels[key]) || key}
                 key={key}
                 allFields={fields}
-                filterFieldTypes={fieldTypesByColumn?.[key]}
                 fieldPairs={getValidFieldPairsSuggestionsForColumn(
                   enhancedFieldPairs,
                   columnPairs,

@@ -42,7 +42,6 @@ export const StyledDropdownSelect = styled.div
   })<{
   size: DropdownSelectProps<any>['size'];
   inputTheme: DropdownSelectProps<any>['inputTheme'];
-  error?: boolean;
 }>`
   ${props =>
     props.inputTheme === 'secondary'
@@ -103,7 +102,6 @@ function DropdownSelect<Option>({
   className,
   displayOption,
   disabled,
-  error,
   onClick,
   inputTheme,
   size,
@@ -120,7 +118,6 @@ function DropdownSelect<Option>({
   return (
     <StyledDropdownSelect
       className={className}
-      error={error}
       onClick={onClick}
       inputTheme={inputTheme}
       size={size}

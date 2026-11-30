@@ -545,86 +545,64 @@ test('Point opacity keeps its slider visible and reveals field settings from the
   expect(group).toHaveClass('disabled');
 });
 
-async function renderFlowConfigurator(savedTextCountMode?: string) {
-  const fields = [
-    {name: 'weight', type: 'integer'},
-    {name: 'fraction', type: 'real'},
-    {name: 'route label', type: 'string'}
-  ].map((field, fieldIdx) => ({...field, displayName: field.name, format: '', fieldIdx}));
-  const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
-  await dataset.importData({data: {fields, rows: [[5, 0.5, 'A-B']]}});
-  const layer = new KeplerGlLayers.FlowLayer({dataId: dataset.id});
-  if (savedTextCountMode) {
-    layer.updateLayerConfig({
-      columnMode: savedTextCountMode,
-      columns: layer.assignColumn('count', dataset.fields[2])
+test.each([
+  {columnMode: 'LAT_LNG', endpoint: 'source name', savedCount: null},
+  {columnMode: 'H3', endpoint: 'source H3', savedCount: {value: 'route label', fieldIdx: 2}}
+])(
+  'Flow filters only the Count options in $columnMode mode',
+  async ({columnMode, endpoint, savedCount}) => {
+    const fields = [
+      {name: 'weight', type: 'integer'},
+      {name: 'fraction', type: 'real'},
+      {name: 'route label', type: 'string'},
+      {name: 'enabled', type: 'boolean'}
+    ].map((field, fieldIdx) => ({...field, displayName: field.name, format: '', fieldIdx}));
+    const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
+    await dataset.importData({data: {fields, rows: [[5, 0.5, 'A-B', true]]}});
+    const layer = new KeplerGlLayers.FlowLayer({
+      dataId: dataset.id,
+      columnMode,
+      columns: savedCount ? {count: savedCount} : undefined
     });
-  }
-  const updateLayerConfig = jest.fn(config => layer.updateLayerConfig(config));
-
-  const renderLayer = () => (
-    <IntlWrapper>
-      <LayerConfigurator
-        layer={layer}
-        datasets={{[dataset.id]: dataset}}
-        layerTypeOptions={[]}
-        openModal={jest.fn()}
-        updateLayerConfig={updateLayerConfig}
-        updateLayerType={jest.fn()}
-        updateLayerVisConfig={jest.fn()}
-        updateLayerVisualChannelConfig={jest.fn()}
-        updateLayerColorUI={jest.fn()}
-        updateLayerTextLabel={jest.fn()}
-      />
-    </IntlWrapper>
-  );
-
-  const view = render(renderLayer(), {
-    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
-  });
-  const column = (label: string) => {
-    const mode = view.container
+    const updateLayerConfig = jest.fn();
+    const view = renderWithTheme(
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={{[dataset.id]: dataset}}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerConfig={updateLayerConfig}
+          updateLayerType={jest.fn()}
+          updateLayerVisConfig={jest.fn()}
+          updateLayerVisualChannelConfig={jest.fn()}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+        />
+      </IntlWrapper>
+    );
+    const panel = view.container
       .querySelector('.layer-column-mode-panel input:checked')!
       .closest<HTMLElement>('.layer-column-mode-panel')!;
-    const row = within(mode).getByText(label).closest('.layer-config__column__selector');
-    return within(row as HTMLElement);
-  };
-  return {column, updateLayerConfig, rerender: () => view.rerender(renderLayer())};
-}
+    const openColumn = (label: string, selection = 'Select a field') => {
+      const row = within(panel)
+        .getByText(label, {exact: false})
+        .closest<HTMLElement>('.layer-config__column__selector')!;
+      fireEvent.click(within(row).getByText(selection));
+      return within(document.querySelector<HTMLElement>('.list-selector')!);
+    };
 
-test('Flow Count offers only numeric fields while name selectors still offer text fields', async () => {
-  const {column, updateLayerConfig} = await renderFlowConfigurator();
-  fireEvent.click(column('count').getByText('Select a field'));
-  expect(screen.getByText('weight')).toBeInTheDocument();
-  expect(screen.queryByText('route label')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('fraction'));
-  expect(updateLayerConfig).toHaveBeenCalledWith({
-    columns: expect.objectContaining({
-      count: expect.objectContaining({value: 'fraction', fieldIdx: 1})
-    })
-  });
-
-  fireEvent.click(column('source name').getByText('Select a field'));
-  expect(screen.getByText('route label')).toBeInTheDocument();
-});
-
-test.each(['LAT_LNG', 'H3'])(
-  'a saved text Count stays visible until replaced in %s mode',
-  async mode => {
-    const {column, updateLayerConfig, rerender} = await renderFlowConfigurator(mode);
-    const count = column('count');
-    const selected = count.getByText('route label');
-    const errorBorder = {border: `1px solid ${theme.errorColor}`};
-    expect(count.getByRole('button')).toBeInvalid();
-    expect(selected.closest('.item-selector__dropdown')).toHaveStyle(errorBorder);
     expect(updateLayerConfig).not.toHaveBeenCalled();
-
-    fireEvent.click(selected);
-    fireEvent.click(screen.getByText('fraction'));
-    expect(updateLayerConfig).toHaveBeenCalledTimes(1);
-    rerender();
-    const replacement = column('count').getByText('fraction');
-    expect(column('count').getByRole('button')).toBeValid();
-    expect(replacement.closest('.item-selector__dropdown')).not.toHaveStyle(errorBorder);
+    const options = openColumn('count', savedCount?.value);
+    expect(options.getByText('weight')).toBeInTheDocument();
+    expect(options.queryByText('route label')).not.toBeInTheDocument();
+    expect(options.queryByText('enabled')).not.toBeInTheDocument();
+    fireEvent.click(options.getByText('fraction'));
+    expect(updateLayerConfig).toHaveBeenCalledWith({
+      columns: expect.objectContaining({
+        count: expect.objectContaining({value: 'fraction', fieldIdx: 1})
+      })
+    });
+    expect(openColumn(endpoint).getByText('route label')).toBeInTheDocument();
   }
 );
