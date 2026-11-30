@@ -235,6 +235,7 @@ import {
   sortDatasetByColumn
 } from '@kepler.gl/table';
 import {remapChartsForDataset} from './column-edit-reconcile';
+import * as chartFilters from './chart-cross-filter';
 import {
   findFieldsToShow,
   getZoomOpacityAnnotationTargetId,
@@ -2374,24 +2375,21 @@ export const toggleFilterFeatureUpdater = (
  */
 export const removeFilterUpdater = (
   state: VisState,
-  action: VisStateActions.RemoveFilterUpdaterAction
-): VisState => {
-  const {idx} = action;
-  const {dataId, id} = state.filters[idx];
+  {idx}: VisStateActions.RemoveFilterUpdaterAction
+): VisState => refreshAfterFilterRemoval(chartFilters.removeFilterSelection(state, idx));
 
-  const newFilters = [
-    ...state.filters.slice(0, idx),
-    ...state.filters.slice(idx + 1, state.filters.length)
-  ];
-
+function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.FilterRemoval<S>): S {
+  const {state, removed, newFilters} = change;
+  if (!removed.length) {
+    return state;
+  }
+  const dataId =
+    removed.length === 1 ? removed[0].dataId : uniq(removed.flatMap(filter => filter.dataId));
   const filteredDatasets = applyFiltersToDatasets(dataId, state.datasets, newFilters, state.layers);
-  const newEditor =
-    getFilterIdInFeature(state.editor.selectedFeature) === id
-      ? {
-          ...state.editor,
-          selectedFeature: null
-        }
-      : state.editor;
+  const selectedFilterId = getFilterIdInFeature(state.editor.selectedFeature);
+  const newEditor = removed.some(filter => filter.id === selectedFilterId)
+    ? {...state.editor, selectedFeature: null}
+    : state.editor;
 
   let newState = set(['filters'], newFilters, state);
   newState = set(['datasets'], filteredDatasets, newState);
@@ -2399,7 +2397,7 @@ export const removeFilterUpdater = (
   newState = set(['editor'], newEditor, newState);
 
   return updateAllLayerDomainData(newState, dataId, undefined);
-};
+}
 
 /**
  * Add a new layer
@@ -3037,22 +3035,11 @@ function removeChartsAndFilters<T extends VisState>(
     return state;
   }
   const removedIds = new Set(removed.map(chart => chart.id));
-  const filterIds = new Set(
-    removed.flatMap(chart => {
-      const id = chart.crossFilter?.filterId;
-      return id ? [id, `${id}-x`, `${id}-y`] : [];
-    })
-  );
-  let nextState: VisState = {
+  const nextState = {
     ...state,
     charts: charts.filter(chart => !removedIds.has(chart.id))
   };
-  if (filterIds.size) {
-    nextState = nextState.filters.reduceRight((accu, filter, idx) => {
-      return filterIds.has(filter.id) ? removeFilterUpdater(accu, {idx}) : accu;
-    }, nextState);
-  }
-  return nextState as T;
+  return refreshAfterFilterRemoval(chartFilters.removeChartFilters(nextState, removed));
 }
 
 /**
@@ -3106,7 +3093,7 @@ export const updateChartUpdater = (
     return state;
   }
   const prev = state.charts[idx];
-  const dataIdChanged = typeof props.dataId === 'string' && props.dataId !== prev.dataId;
+  const dataIdChanged = props.dataId !== undefined && props.dataId !== prev.dataId;
   const layerIdChanged =
     isLayerChartConfig(prev) &&
     typeof (props as LayerChartConfig).layerId === 'string' &&
@@ -3121,20 +3108,7 @@ export const updateChartUpdater = (
       });
     }
   }
-  const charts = [...state.charts];
-  charts[idx] = next;
-  let nextState: VisState = {
-    ...state,
-    charts
-  };
-  const filterId = next.crossFilter?.filterId || prev.crossFilter?.filterId;
-  if (prev.crossFilter?.enabled && !next.crossFilter?.enabled && filterId) {
-    const ownedFilterIds = new Set([filterId, `${filterId}-x`, `${filterId}-y`]);
-    nextState = nextState.filters.reduceRight((accu, filter, idx) => {
-      return ownedFilterIds.has(filter.id) ? removeFilterUpdater(accu, {idx}) : accu;
-    }, nextState);
-  }
-  return nextState;
+  return refreshAfterFilterRemoval(chartFilters.updateChartSelection(state, idx, next));
 };
 
 /**

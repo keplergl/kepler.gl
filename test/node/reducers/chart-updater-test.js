@@ -4,7 +4,12 @@
 import test from 'tape-catch';
 
 import {VisStateActions} from '@kepler.gl/actions';
-import {ChartType, createBigNumberChart, createBarChart} from '@kepler.gl/charts';
+import {
+  ChartType,
+  createBigNumberChart,
+  createBarChart,
+  createHeatmapChart
+} from '@kepler.gl/charts';
 import {
   visStateReducer as reducer,
   INITIAL_VIS_STATE,
@@ -103,6 +108,81 @@ test('#VisStateUpdater -> disabling cross-filter removes owned filter', t => {
   );
   t.equal(nextState.charts[0].crossFilter.enabled, false);
   t.equal(nextState.filters.length, 0, 'should drop the chart-owned filter');
+  t.end();
+});
+
+test('#VisStateUpdater -> changing cross-filter axis clears the old selection only', t => {
+  const chart = {
+    ...createBarChart({id: 'c1', dataId: 'd1', xAxis: {field: {name: 'category', type: 'string'}}}),
+    crossFilter: {
+      enabled: true,
+      filterId: 'chart-c1-f',
+      fieldNames: {x: 'category'},
+      value: {x: 'B'}
+    }
+  };
+  const owned = {id: 'chart-c1-f', dataId: [], name: ['category'], value: ['B']};
+  const independent = {...owned, id: 'ordinary-filter'};
+  const state = {...INITIAL_VIS_STATE, charts: [chart], filters: [owned, independent]};
+  const renamed = reducer(state, VisStateActions.updateChart('c1', {title: 'Only a title edit'}));
+  t.deepEqual(renamed.charts[0].crossFilter, chart.crossFilter);
+  t.deepEqual(renamed.filters, [owned, independent]);
+
+  const changed = reducer(
+    renamed,
+    VisStateActions.updateChart('c1', {xAxis: {field: {name: 'name', type: 'string'}}})
+  );
+  t.deepEqual(
+    changed.charts[0].crossFilter,
+    {
+      enabled: true,
+      filterId: 'chart-c1-f',
+      fieldNames: {x: 'name'},
+      value: {}
+    },
+    'configured cross-filter stays enabled without a stale selection'
+  );
+  t.deepEqual(changed.filters, [independent], 'only the chart-owned filter is removed');
+  t.end();
+});
+
+test('#VisStateUpdater -> removing a heatmap filter clears the selection and both filters', t => {
+  const chart = {
+    ...createHeatmapChart({id: 'c1', dataId: 'd1'}),
+    crossFilter: {
+      enabled: true,
+      filterId: 'chart-c1-f',
+      fieldNames: {x: 'category', y: 'name'},
+      value: {x: 'B', y: 'Beta'}
+    }
+  };
+  const ownedX = {id: 'chart-c1-f-x', dataId: ['d1'], name: ['category'], value: ['B']};
+  const independent = {...ownedX, id: 'ordinary-filter'};
+  const ownedY = {...ownedX, id: 'chart-c1-f-y', name: ['name'], value: ['Beta']};
+  const appliedFilters = [];
+  const dataset = {
+    id: 'd1',
+    filterTable(filters) {
+      appliedFilters.push(filters);
+      return this;
+    }
+  };
+  const state = {
+    ...INITIAL_VIS_STATE,
+    datasets: {d1: dataset},
+    charts: [chart],
+    filters: [ownedX, independent, ownedY]
+  };
+  const changed = reducer(state, VisStateActions.removeFilter(2));
+  t.deepEqual(changed.filters, [independent], 'the other axis cannot keep filtering invisibly');
+  t.deepEqual(changed.charts[0].crossFilter, {...chart.crossFilter, value: {}});
+  t.deepEqual(
+    appliedFilters,
+    [[independent]],
+    'refilters the dataset once with the surviving filter'
+  );
+  const ordinaryRemoved = reducer(state, VisStateActions.removeFilter(1));
+  t.equal(ordinaryRemoved.charts, state.charts, 'unrelated filter removal leaves charts untouched');
   t.end();
 });
 
