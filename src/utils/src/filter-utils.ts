@@ -16,7 +16,6 @@ import {
   ANIMATION_WINDOW,
   PLOT_TYPES,
   LAYER_TYPES,
-  EDITOR_AVAILABLE_LAYERS,
   FILTER_VIEW_TYPES,
   GEOARROW_EXTENSIONS,
   GEOARROW_METADATA_KEY
@@ -618,6 +617,7 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
         const pos = getPosition(data);
         return hasFiniteLngLat(pos) && isInPolygon(pos, filter.value);
       };
+    case LAYER_TYPES.flow:
     case LAYER_TYPES.arc:
     case LAYER_TYPES.line:
       if (layer.config?.columnMode === 'neighbors') {
@@ -700,13 +700,7 @@ export function computePolygonFilteredIndexByLayer(
   }
 
   const result: Record<string, number[]> = {};
-  for (const layer of layers) {
-    if (layer.config?.dataId !== dataId || !EDITOR_AVAILABLE_LAYERS.includes(layer.type || '')) {
-      // A legacy filter can target a layer without a spatial predicate. Its unfiltered
-      // rows must not enter the union used by the table, plots, and export.
-      continue;
-    }
-
+  for (const layer of layers.filter(candidate => candidate.config?.dataId === dataId)) {
     const applicableFilters = polygonFilters.filter(
       filter => filter.layerId && filter.layerId.includes(layer.id)
     );

@@ -28,7 +28,7 @@ Press **Escape** while a draw tool is active to return to **Select**.
 | **Point**     | Click the map                                                            | Stays in point mode so you can add several points                                                                                          |
 | **Line**      | Click to add vertices, double-click or press **Enter** to finish         | Stays in line mode so you can draw several lines. A length label appears at the cursor while you draw                                      |
 | **Polygon**   | Click to add vertices, click the first vertex (or double-click) to close | Sketch only until you apply it as a filter                                                                                                 |
-| **Rectangle** | Click and drag, or click two opposite corners                            | Filters supported visible layers when you finish drawing                                                                                   |
+| **Rectangle** | Click and drag, or click two opposite corners                            | Applied as a polygon filter when you finish drawing                                                                                        |
 | **Circle**    | Click the center, then click or drag to set the radius                   | Tessellated polygon. A radius label appears at the rim while you draw. Sketch only until you apply it as a filter or convert it to a layer |
 
 ## Select, move, and edit
@@ -48,8 +48,10 @@ Right-click a sketch and choose **Edit Properties** to add, change, or remove na
 
 Polygons, rectangles, and circles can filter other layers so that only features inside the shape remain visible.
 
-- **Rectangle** automatically filters visible layers that support polygon filtering. If there are no eligible visible layers, the rectangle stays a sketch. Layers such as Flow, which do not support polygon filtering, are not affected.
+- **Rectangle** becomes a filter as soon as you finish drawing it.
 - **Polygon** and **Circle** stay a sketch until you right-click and choose **Filter Layers**, then pick the layers to filter.
+
+For a Flow layer, both the origin and destination must fall inside the shape or on its boundary. In H3 mode, the filter uses the cell centers.
 
 Filtered shapes use a dashed outline. A filter icon appears on the shape; click it to select the filter.
 

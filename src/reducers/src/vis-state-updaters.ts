@@ -119,7 +119,6 @@ import {
   COMPARE_TYPES,
   DEFAULT_TEXT_LABEL,
   EDITOR_MODES,
-  EDITOR_AVAILABLE_LAYERS,
   FILTER_TYPES,
   FILTER_VIEW_TYPES,
   LAYER_TYPES,
@@ -6323,20 +6322,6 @@ export function setPolygonFilterAllLayersUpdater(
   payload: VisStateActions.SetPolygonFilterAllLayersUpdaterAction
 ): VisState {
   const {feature} = payload;
-  const visibleLayerIds = get(payload, 'visibleLayerIds');
-  const visibleIds = Array.isArray(visibleLayerIds) ? new Set(visibleLayerIds) : null;
-  const supportedLayerIds = state.layers
-    .filter(
-      layer =>
-        EDITOR_AVAILABLE_LAYERS.includes(layer.type || '') &&
-        (visibleIds ? visibleIds.has(layer.id) : layer.config.isVisible)
-    )
-    .map(layer => layer.id);
-
-  if (!supportedLayerIds.length) {
-    const nextState = setSelectedFeatureUpdater(state, {feature});
-    return {...nextState, editor: {...nextState.editor, mode: EDITOR_MODES.EDIT}};
-  }
 
   const newFilter = generatePolygonFilter([], feature);
   const filterIdx = state.filters.length;
@@ -6352,10 +6337,15 @@ export function setPolygonFilterAllLayersUpdater(
     }
   };
 
+  const visibleLayerIds = get(payload, 'visibleLayerIds');
+  const allLayerIds = Array.isArray(visibleLayerIds)
+    ? visibleLayerIds
+    : state.layers.filter(l => l.config.isVisible).map(l => l.id);
+
   return setFilterUpdater(newState, {
     idx: filterIdx,
     prop: 'layerId',
-    value: supportedLayerIds
+    value: allLayerIds
   });
 }
 
