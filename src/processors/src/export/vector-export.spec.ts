@@ -118,23 +118,53 @@ describe('dataset export', () => {
     });
   });
 
-  test('falls back to previous formatting for non-JSON programmatic attributes', async () => {
+  test('falls back only for non-JSON properties across mixed rows', async () => {
     const circular: {self?: object} = {};
     circular.self = circular;
     const encoded = await encodeDatasetExport({
-      data: createDataContainer([[circular, {count: BigInt(2)}]]),
+      data: createDataContainer([
+        [{open: true}, ['park']],
+        [circular, ['coast']],
+        [{count: BigInt(2)}, []],
+        [{open: false}, [BigInt(3)]]
+      ]),
       fields: [
-        {name: 'circular', type: ALL_FIELD_TYPES.object},
-        {name: 'bigint', type: ALL_FIELD_TYPES.object}
+        {name: 'detail', type: ALL_FIELD_TYPES.object},
+        {name: 'tags', type: ALL_FIELD_TYPES.array}
       ] as Field[],
       dataType: EXPORT_DATA_TYPE.GEOJSON,
       layerName: 'non-json'
     });
 
-    expect(JSON.parse(String(encoded.data)).features[0].properties).toEqual({
-      circular: '[object Object]',
-      bigint: '[object Object]'
+    expect(JSON.parse(String(encoded.data)).features.map(feature => feature.properties)).toEqual([
+      {detail: {open: true}, tags: ['park']},
+      {detail: '[object Object]', tags: ['coast']},
+      {detail: '[object Object]', tags: []},
+      {detail: {open: false}, tags: '3'}
+    ]);
+  });
+
+  test.each([
+    {label: 'inverted latitude', bbox: [-1, 10, 1, -10], valid: false},
+    {label: 'inverted 3D latitude', bbox: [-1, 10, 0, 1, -10, 20], valid: false},
+    {label: 'inverted elevation', bbox: [-1, -10, 20, 1, 10, 0], valid: false},
+    {label: 'latitude past the south pole', bbox: [-1, -91, 1, 10], valid: false},
+    {label: 'latitude past the north pole', bbox: [-1, -10, 1, 91], valid: false},
+    {label: 'non-finite coordinate', bbox: [NaN, -10, 1, 10], valid: false},
+    {label: 'antimeridian crossing', bbox: [177, -20, -178, -16], valid: true},
+    {label: '3D antimeridian crossing', bbox: [177, -20, 4, -178, -16, 4], valid: true}
+  ])('exports the feature with the correct bbox for $label', async ({bbox, valid}) => {
+    const geometry = {type: 'Point', coordinates: bbox.length === 4 ? [178, -18] : [178, -18, 4]};
+    const encoded = await encodeDatasetExport({
+      data: createDataContainer([[{type: 'Feature', geometry, bbox, properties: {}}]]),
+      fields: [{name: '_geojson', type: ALL_FIELD_TYPES.geojson}] as Field[],
+      dataType: EXPORT_DATA_TYPE.GEOJSON,
+      layerName: 'bounds'
     });
+
+    expect(JSON.parse(String(encoded.data)).features).toEqual([
+      {type: 'Feature', geometry, properties: {}, ...(valid ? {bbox} : {})}
+    ]);
   });
 
   test.each(['DataView', 'Uint16Array', 'Uint8Array', 'ArrayBuffer'])(

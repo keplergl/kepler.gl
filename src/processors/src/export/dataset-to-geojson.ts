@@ -7,10 +7,10 @@ import {parseGeoJsonRawFeature} from '@kepler.gl/layers';
 import {parseGeometry} from '@kepler.gl/table';
 import {Field, FieldPair} from '@kepler.gl/types';
 import {DataContainerInterface, parseFieldValue} from '@kepler.gl/utils';
-import type {Feature, FeatureCollection, Geometry, Position} from 'geojson';
+import type {BBox, Feature, FeatureCollection, Geometry, Position} from 'geojson';
 
 type FeatureCollectionOptions = {hiddenColumns?: string[]; fieldPairs?: FieldPair[]};
-type ExportMode = 'flat' | 'geojson' | 'geojson-flat';
+type ExportMode = 'flat' | 'geojson' | 'geojson-retry';
 
 type GeometryPlan =
   | {kind: 'geo'; fieldIndex: number}
@@ -38,7 +38,25 @@ function geometryPlan(fields: Field[], fieldPairs: FieldPair[] = []): GeometryPl
   return {kind: 'none'};
 }
 
-function attributeValue(value: unknown, field: Field, preserveStructure: boolean): unknown {
+function recoverGeoJsonProperty(value: object, field: Field): unknown {
+  try {
+    JSON.stringify(value);
+    return value;
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+  }
+
+  try {
+    const formatted = parseFieldValue(value, field.type, field);
+    if (typeof formatted === 'string') return formatted || null;
+  } catch (error) {
+    // Some field formatters also use JSON.stringify, including the array formatter.
+    if (!(error instanceof TypeError)) throw error;
+  }
+  return typeof value.toString === 'function' ? String(value) || null : null;
+}
+
+function attributeValue(value: unknown, field: Field, mode: ExportMode): unknown {
   if (value == null) {
     return null;
   }
@@ -51,17 +69,25 @@ function attributeValue(value: unknown, field: Field, preserveStructure: boolean
   if (typeof value === 'bigint') {
     return value.toString();
   }
-  if (preserveStructure && typeof value === 'object') {
-    if (Array.isArray(value)) {
-      return value;
-    }
+  if (mode !== 'flat' && typeof value === 'object') {
     const prototype = Object.getPrototypeOf(value);
-    if (prototype === Object.prototype || prototype === null) {
-      return value;
+    if (Array.isArray(value) || prototype === Object.prototype || prototype === null) {
+      return mode === 'geojson-retry' ? recoverGeoJsonProperty(value, field) : value;
     }
   }
   const formatted = parseFieldValue(value, field.type, field);
   return formatted === '' ? null : formatted;
+}
+
+function isValidBbox(bbox: unknown): bbox is BBox {
+  if (!Array.isArray(bbox) || (bbox.length !== 4 && bbox.length !== 6)) return false;
+  for (const coordinate of bbox) {
+    if (!Number.isFinite(coordinate)) return false;
+  }
+  const south = bbox[1];
+  const north = bbox[bbox.length / 2 + 1];
+  // West can exceed east when the box crosses the antimeridian.
+  return south >= -90 && south <= north && north <= 90 && (bbox.length === 4 || bbox[2] <= bbox[5]);
 }
 
 function pointGeometry(
@@ -119,9 +145,8 @@ export function encodeGeoJson(
     if (!(error instanceof TypeError)) {
       throw error;
     }
-    // Programmatic datasets can contain non-JSON values, such as cyclic objects
-    // or nested BigInt. Keep their previous export formatting as a fallback.
-    return JSON.stringify(buildFeatureCollection(data, fields, options, 'geojson-flat'));
+    // Only probe individual properties when a programmatic value prevents serialization.
+    return JSON.stringify(buildFeatureCollection(data, fields, options, 'geojson-retry'));
   }
 }
 
@@ -137,7 +162,6 @@ function buildFeatureCollection(
   const features: Feature[] = [];
   // A column named __proto__ is data, not a prototype setter.
   const useDictionary = mode !== 'flat' && fields.some(field => field.name === '__proto__');
-  const preserveStructure = mode === 'geojson';
 
   for (let rowIndex = 0; rowIndex < data.numRows(); rowIndex++) {
     const properties: Record<string, unknown> = useDictionary ? Object.create(null) : {};
@@ -146,7 +170,7 @@ function buildFeatureCollection(
         return;
       }
       const value = data.valueAt(rowIndex, fieldIndex);
-      properties[field.name] = attributeValue(value, field, preserveStructure);
+      properties[field.name] = attributeValue(value, field, mode);
     });
 
     let geometry: Geometry | null = null;
@@ -177,11 +201,7 @@ function buildFeatureCollection(
       if (typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))) {
         feature.id = id;
       }
-      if (
-        Array.isArray(bbox) &&
-        (bbox.length === 4 || bbox.length === 6) &&
-        bbox.every(Number.isFinite)
-      ) {
+      if (isValidBbox(bbox)) {
         feature.bbox = bbox;
       }
     }
