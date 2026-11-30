@@ -126,7 +126,6 @@ export type ModalContainerProps = {
   rootNode: React.ReactInstance | null | undefined;
   containerW: number;
   containerH: number;
-  pasteSidebarWidth?: number;
   mapboxApiAccessToken: string;
   mapboxApiUrl?: string;
   mapState: MapState;
@@ -145,6 +144,19 @@ export type ModalContainerProps = {
   onExportToCloudSuccess?: OnSuccessCallBack;
   onExportToCloudError?: OnErrorCallBack;
 };
+
+function getSidebarOffset(root: ModalContainerProps['rootNode'], mapWidth: number) {
+  if (!root || !('querySelector' in root)) return 0;
+  const sidebar = root.querySelector('.side-panel--container .side-bar__inner');
+  if (!sidebar || sidebar.closest('.kepler-gl') !== root) return 0;
+
+  const panel = sidebar.getBoundingClientRect();
+  const bounds = root.getBoundingClientRect();
+  // Convert screen coordinates to map pixels for offset or scaled embeds.
+  return panel.width && bounds.width
+    ? Math.max(0, ((panel.right - bounds.left) * mapWidth) / bounds.width)
+    : 0;
+}
 
 type ExportDataModalActions = {
   exportData: () => Promise<void>;
@@ -321,7 +333,8 @@ export default function ModalContainerFactory(
           label = `${baseLabel} ${suffix}`;
         }
       }
-      const {mapState, pasteSidebarWidth = 0} = this.props;
+      const {mapState, rootNode} = this.props;
+      const sidebarOffset = getSidebarOffset(rootNode, mapState.width);
       const {minZoom = 0, maxZoom = DEFAULT_MAP_MAX_ZOOM, maxBounds} = mapState;
       const inset = 24;
       // Only use screen-space padding with the north-up, flat, single map fit.
@@ -335,14 +348,14 @@ export default function ModalContainerFactory(
         (!maxBounds || isEqual(maxBounds, DEFAULT_MAP_BOUNDS)) &&
         !mapState.pitch &&
         !mapState.bearing &&
-        mapState.width >= (pasteSidebarWidth + inset) * 2 &&
+        mapState.width >= (sidebarOffset + inset) * 2 &&
         mapState.width >= inset * 4 &&
         mapState.height >= inset * 4;
       const padding = {
         top: inset,
         right: inset,
         bottom: inset,
-        left: pasteSidebarWidth + inset,
+        left: sidebarOffset + inset,
         // Preserve the legacy unpadded fit's ceiling for single/nearby points.
         autoFitMaxZoom: DEFAULT_MAP_MAX_ZOOM
       };

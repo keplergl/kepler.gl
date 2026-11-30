@@ -12,7 +12,7 @@ import {Provider} from 'react-redux';
 import {messages as demoMessages} from '../../../../examples/demo-app/src/constants/localization';
 import {replaceLoadDataModal} from '../../../../examples/demo-app/src/factories/load-data-modal';
 
-import {appInjector, LoadDataModalFactory, ModalContainerFactory} from '..';
+import {appInjector, LoadDataModalFactory, ModalContainerFactory, SidebarFactory} from '..';
 import {
   clearStagedLoadedFiles,
   renameDataset,
@@ -37,6 +37,7 @@ jest.mock('../../../../examples/demo-app/src/actions', () => ({
 }));
 
 const LoadDataModal = appInjector.get(LoadDataModalFactory);
+const Sidebar = appInjector.get(SidebarFactory);
 const first = '8928308280fffff';
 const second = '8928308280bffff';
 
@@ -80,7 +81,7 @@ function renderAddDataDialog(
   withH3 = true,
   locale = 'en',
   store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware)),
-  pasteSidebarWidth?: number
+  sidebarWidth = 0
 ) {
   store.dispatch(toggleModal(ADD_DATA_ID));
   const addData = jest.fn((...args: Parameters<typeof updateVisData>) =>
@@ -95,19 +96,21 @@ function renderAddDataDialog(
     children) as unknown as (typeof dependencies)[9];
   const ModalContainer = ModalContainerFactory(...dependencies);
   const state = store.getState();
+  const root = document.body.appendChild(document.createElement('div'));
+  root.className = 'kepler-gl';
   const view = renderWithTheme(
     <IntlProvider locale={locale} messages={{...messages[locale], ...demoMessages[locale]}}>
       <Provider store={demoStore}>
+        <Sidebar isOpen={sidebarWidth > 0} width={sidebarWidth} shouldShowCollapseButton={false} />
         {React.createElement(ModalContainer, {
           ...state,
-          pasteSidebarWidth,
           visState: withH3
             ? state.visState
             : {
                 ...state.visState,
                 layerClasses: {...state.visState.layerClasses, hexagonId: undefined}
               },
-          rootNode: document.body,
+          rootNode: root,
           visStateActions: {
             updateVisData: addData,
             clearStagedLoadedFiles: () => store.dispatch(clearStagedLoadedFiles())
@@ -115,8 +118,24 @@ function renderAddDataDialog(
           uiStateActions: {toggleModal: id => store.dispatch(toggleModal(id))}
         } as React.ComponentProps<typeof ModalContainer>)}
       </Provider>
-    </IntlProvider>
+    </IntlProvider>,
+    {container: root}
   );
+  if (sidebarWidth) {
+    // JSDOM has no layout. Model an embedded map offset by 120 px and scaled to 50%.
+    const rect = root.getBoundingClientRect();
+    const left = 120;
+    jest.spyOn(root, 'getBoundingClientRect').mockReturnValue({
+      ...rect,
+      left,
+      width: state.mapState.width / 2
+    });
+    jest.spyOn(root.querySelector('.side-bar__inner')!, 'getBoundingClientRect').mockReturnValue({
+      ...rect,
+      width: sidebarWidth / 2,
+      right: left + sidebarWidth / 2
+    });
+  }
   return {store, addData, ...view};
 }
 
@@ -175,7 +194,7 @@ function createInitializedMapStore(viewport: ControllerViewport) {
   return store;
 }
 
-test.each([0, 309])(
+test.each([0, 309, 500])(
   'pasting points after controller initialization clears the edges with sidebar width %s',
   async sidebarWidth => {
     const width = 1280;
@@ -201,8 +220,8 @@ test.each([0, 309])(
     await waitFor(() => {
       const {mapState, visState} = store.getState();
       expect(visState.layers).toHaveLength(1);
-      expect(mapState.longitude).not.toBe(0);
       const viewport = new WebMercatorViewport(mapState);
+      if (!sidebarWidth) expect(mapState.longitude).toBeCloseTo(0.5);
       for (const point of points) {
         const [x, y] = viewport.project(point);
         expect(x).toBeGreaterThan(sidebarWidth + 16);
