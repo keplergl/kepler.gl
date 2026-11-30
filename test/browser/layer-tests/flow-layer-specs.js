@@ -851,3 +851,116 @@ test('#FlowLayer -> replacing a dataset refreshes rendered flows and hover data'
   }
   t.end();
 });
+
+async function createWeightedFlowState(csvRows) {
+  const datasets = await createNewDataEntryMock({
+    info: {id: dataId},
+    data: processCsvData(['start_lat,start_lng,end_lat,end_lng,weight', ...csvRows].join('\n'))
+  });
+  const layer = new FlowLayer({dataId});
+  layer.updateLayerConfig({
+    columns: {
+      lat0: {value: 'start_lat', fieldIdx: 0},
+      lng0: {value: 'start_lng', fieldIdx: 1},
+      lat1: {value: 'end_lat', fieldIdx: 2},
+      lng1: {value: 'end_lng', fieldIdx: 3},
+      count: {value: 'weight', fieldIdx: 4}
+    }
+  });
+  return {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [layer],
+    layerData: [layer.formatLayerData(datasets, {})],
+    layerOrder: [layer.id]
+  };
+}
+
+async function getFlowMagnitudes(state, clusteringEnabled = true) {
+  const layer = state.layers[0];
+  layer.updateLayerVisConfig({flowClusteringEnabled: clusteringEnabled});
+  const [composite] = layer.renderLayer({
+    data: state.layerData[0],
+    gpuFilter: {},
+    objectHovered: null,
+    mapState: {},
+    layerCallbacks: {},
+    idx: 0,
+    visible: true
+  });
+  const provider = layer.getDataProvider();
+  await provider.setFlowmapState({
+    viewport: {width: 400, height: 400, longitude: -122.41, latitude: 37.78, zoom: 12},
+    settings: {
+      clusteringEnabled: composite.props.clusteringEnabled,
+      clusteringAuto: true,
+      maxTopFlowsDisplayNum: composite.props.maxTopFlowsDisplayNum
+    }
+  });
+  return (provider.getFlowsForFlowmapLayer() || []).map(flow => flow.count);
+}
+
+test('#FlowLayer -> coincident routes use the combined magnitude after filtering', async t => {
+  let state = await createWeightedFlowState([
+    '37.77,-122.42,37.79,-122.40,5',
+    '37.77,-122.42,37.79,-122.40,7',
+    '37.77,-122.42,37.79,-122.40,0',
+    '37.77,-122.42,37.79,-122.40,',
+    '37.79,-122.40,37.77,-122.42,3'
+  ]);
+  const layer = state.layers[0];
+  t.deepEqual(await getFlowMagnitudes(state), [3, 12], 'combines matching direction, not reverse');
+  const provider = layer.getDataProvider();
+  const providerData = provider.getFlowmapData();
+  const route = await provider.getFlowByIndex(1);
+  t.equal(route?.count, 12, 'route picking receives the combined count');
+  t.equal(
+    (await provider.getTotalsForLocation(route?.sourceId))?.outgoingCount,
+    12,
+    'the route and location totals agree'
+  );
+  t.notEqual(state.layerData[0].layerData.flows, providerData.flows, 'raw flow rows stay intact');
+  t.equal(state.layerData[0].layerData.flows[0].count, 5, 'leaves the source flow unchanged');
+  t.deepEqual(
+    await getFlowMagnitudes(state, false),
+    [3, 12],
+    'still aggregates without clustering'
+  );
+  t.equal(layer.getDataProvider().getFlowmapData(), providerData, 'unchanged data is reused');
+  state = reducer(state, VisStateActions.addFilter(dataId));
+  state = reducer(state, VisStateActions.setFilter(0, 'name', 'weight'));
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [3, 7]));
+  t.deepEqual(
+    await getFlowMagnitudes(state),
+    [3, 12],
+    'matching routes still combine in a sparse result'
+  );
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [3, 5]));
+  t.deepEqual(await getFlowMagnitudes(state), [3, 5], 'omits only the filtered row from the sum');
+  state = reducer(state, VisStateActions.removeFilter(0));
+  t.deepEqual(
+    await getFlowMagnitudes(state),
+    [3, 12],
+    'restores both directions and the complete count'
+  );
+  t.end();
+});
+
+test('#FlowLayer -> numeric strings in a mixed CSV weight column', async t => {
+  const state = await createWeightedFlowState([
+    '37.77,-122.42,37.79,-122.40,unknown',
+    '37.77,-122.42,37.79,-122.40,withheld',
+    '37.77,-122.42,37.79,-122.40,9 trips',
+    '37.77,-122.42,37.79,-122.40,Infinity',
+    '37.77,-122.42,37.79,-122.40,5',
+    '37.77,-122.42,37.79,-122.40,7',
+    '37.79,-122.40,37.77,-122.42,3'
+  ]);
+  t.equal(state.datasets[dataId].fields[4].type, 'string', 'CSV imports the weight column as text');
+  t.deepEqual(
+    await getFlowMagnitudes(state),
+    [3, 12],
+    'uses numeric weights for single and repeated routes and ignores invalid text'
+  );
+  t.end();
+});
