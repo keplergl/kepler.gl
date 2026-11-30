@@ -200,22 +200,33 @@ export function processCsvData(rawData: unknown[][] | string, header?: string[])
     throw new Error('invalid input passed to processCsvData');
   }
 
-  return processRowsWithHeader(rows, headerRow, true);
+  return processRowsWithHeader(rows, headerRow, 'csv');
 }
 
 function processRowsWithHeader(
   rows: unknown[][],
   headerRow: string[],
-  isCsv: boolean
+  source: 'csv' | 'rows' | 'geojson'
 ): ProcessorResult {
   // Sampling uses names as object keys, so make them unique before inferring types.
   headerRow = renameDuplicateFields(headerRow).fieldByIndex;
-  cleanUpFalsyCsvValue(rows);
+  // GeoJSON already distinguishes JSON null from quoted strings; detect text that
+  // would otherwise be lost in the same pass used for CSV-style cleanup.
+  const geojsonTextColumns = source === 'geojson' ? getGeojsonTextColumns(rows) : null;
+  if (!geojsonTextColumns) cleanUpFalsyCsvValue(rows);
   // No need to run type detection on every data point
   // here we get a list of none null values to run analyze on
   const sample = getSampleForTypeAnalyze({fields: headerRow, rows});
   const fields = getFieldsFromData(sample, headerRow);
-  if (isCsv) {
+  if (geojsonTextColumns) {
+    for (const index of geojsonTextColumns) {
+      const field = fields[index];
+      field.type = ALL_FIELD_TYPES.string;
+      field.analyzerType = AnalyzerDATA_TYPES.STRING;
+      field.format = '';
+    }
+  }
+  if (source === 'csv') {
     for (const field of fields) {
       // The analyzer tolerates some non-date samples; keep reporting labels as text.
       const {name, type} = field;
@@ -236,6 +247,25 @@ function processRowsWithHeader(
   const parsedRows = parseRowsByFields(rows, fields);
 
   return {fields, rows: parsedRows};
+}
+
+// Only strings whose exact spelling would otherwise be lost. Ordinary numeric
+// and date inference remains unchanged for GeoJSON columns without these values.
+const GEOJSON_LITERAL_TEXT = /^(?:[+-]?0\d+|null|NULL|Null|NaN|\/N)$/;
+
+function getGeojsonTextColumns(rows: unknown[][]): Set<number> {
+  const textColumns = new Set<number>();
+  for (const row of rows) {
+    for (let index = 1; index < row.length; index++) {
+      const value = row[index];
+      if (value === '') {
+        row[index] = null;
+      } else if (typeof value === 'string' && GEOJSON_LITERAL_TEXT.test(value)) {
+        textColumns.add(index);
+      }
+    }
+  }
+  return textColumns;
 }
 
 function isNonDateCsvSample(value: unknown): boolean {
@@ -343,7 +373,7 @@ export function parseCsvRowsByFieldType(
  * }));
  */
 export function processRowObject(rawData: unknown[]): ProcessorResult {
-  return processObjectRows(rawData, (rows, keys) => processRowsWithHeader(rows, keys, false));
+  return processObjectRows(rawData, (rows, keys) => processRowsWithHeader(rows, keys, 'rows'));
 }
 
 /**
@@ -431,7 +461,9 @@ export function processGeojson(rawData: unknown): ProcessorResult {
     });
   });
 
-  return processRowObject(allDataRows);
+  return processObjectRows(allDataRows, (rows, keys) =>
+    processRowsWithHeader(rows, keys, 'geojson')
+  );
 }
 
 /**

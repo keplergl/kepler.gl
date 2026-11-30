@@ -291,6 +291,37 @@ test('#loader-registry -> geojsonl files become GeoJSON datasets', async t => {
   t.end();
 });
 
+test('#loader-registry -> GeoJSON files preserve authored string identifiers and values', async t => {
+  const properties = [
+    {identifier: '100', status: '12', mixedCode: 10},
+    {identifier: '001', status: 'NaN', mixedCode: '001'},
+    {identifier: null, status: null, mixedCode: null}
+  ];
+  const features = properties.map((props, index) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [index, index]},
+    properties: props
+  }));
+  for (const [name, input] of [
+    ['codes.geojson', JSON.stringify({type: 'FeatureCollection', features})],
+    ['codes.geojsonl', features.map(feature => JSON.stringify(feature)).join('\n')]
+  ]) {
+    const batch = await readLastBatch(new File([input], name, {type: ''}));
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+    t.deepEqual(
+      data.rows.map(([feature, ...row]) => [feature.properties, row]),
+      properties.map(props => [props, Object.values(props)]),
+      `${name} retains the literal strings, integer and actual null`
+    );
+    t.deepEqual(
+      data.fields.slice(1).map(field => field.type),
+      ['string', 'string', 'string'],
+      `${name} avoids declaring padded or null-like strings as numbers`
+    );
+  }
+  t.end();
+});
+
 test('#loader-registry -> ndjson row files stay row datasets', async t => {
   const ndjson = '{"name":"alpha","value":1}\n{"name":"beta","value":2}\n';
   const file = new File([ndjson], 'rows.ndjson', {type: ''});

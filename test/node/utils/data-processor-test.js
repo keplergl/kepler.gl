@@ -28,6 +28,7 @@ import {
 import testCsvObjectData, {objCsvFields, objCsvRows} from 'test/fixtures/test-csv-object';
 import testCsvH3Data, {expectedFields as expectedHexFields} from 'test/fixtures/test-hex-id-data';
 import {
+  datasetToFeatureCollection,
   parseCsvRowsByFieldType,
   processCsvData,
   processGeojson,
@@ -956,6 +957,59 @@ test('Processor => processGeojson: reserved property cannot replace the feature'
     );
     t.equal(rows[0][0].properties.count, null, 'fills missing nested properties');
   });
+  t.end();
+});
+
+test('Processor => processGeojson: keeps explicit null-like strings and padded IDs', t => {
+  const cases = [
+    ['001', 'null'],
+    ['002', 'NULL'],
+    ['010', 'NaN'],
+    [null, null]
+  ];
+  const features = cases.map(([id, status], i) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [i, i]},
+    properties: {id, status, number: i, count: String(i + 10)}
+  }));
+  const {fields, rows} = processGeojson({type: 'FeatureCollection', features});
+  t.deepEqual(
+    fields.slice(1).map(field => field.type),
+    ['string', 'string', 'integer', 'integer'],
+    'sets string metadata for padded IDs and literal tokens'
+  );
+  t.deepEqual(
+    rows.map(row => row.slice(1)),
+    cases.map(([id, status], i) => [id, status, i, i + 10]),
+    'retains exact strings and JSON nulls without changing ordinary numeric inference'
+  );
+  t.deepEqual(
+    rows.map(([feature]) => [feature.properties.id, feature.properties.status]),
+    cases,
+    'retains source strings in the stored feature'
+  );
+  const exported = datasetToFeatureCollection(createDataContainer(rows, {fields}), fields);
+  t.deepEqual(
+    JSON.parse(JSON.stringify(exported)).features.map(({properties}) => [
+      properties.id,
+      properties.status
+    ]),
+    cases,
+    'exports the authored strings and genuine nulls unchanged'
+  );
+  t.end();
+});
+
+test('Processor => processGeojson: protects leading zeros past the type sample', t => {
+  const features = Array.from({length: 60}, (_, i) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [0, 0]},
+    properties: {code: i === 59 ? '001' : String(i + 100)}
+  }));
+  const {fields, rows} = processGeojson({type: 'FeatureCollection', features});
+  t.equal(fields[1].type, 'string', 'the later identifier keeps the field textual');
+  t.equal(rows[0][1], '100', 'preserves other strings in that column');
+  t.equal(rows[59][1], '001', 'does not discard zeros after the first 50 rows');
   t.end();
 });
 
