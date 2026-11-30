@@ -308,7 +308,10 @@ test('#loader-registry -> GeoJSON files preserve authored string identifiers and
     ['codes.geojsonl', features.map(feature => JSON.stringify(feature)).join('\n')],
     ['codes', collection, 'application/geo+json', {core: {metadata: false}}]
   ]) {
-    const batch = await readLastBatch(new File([input], name, {type}), {loadOptions});
+    const batch = await readLastBatch(new File([input], name, {type}), {
+      fileName: 'display.kml',
+      loadOptions
+    });
     const [{data}] = await processFileData({content: batch, fileCache: []});
     t.deepEqual(
       data.rows.map(([feature, ...row]) => [feature.properties, row]),
@@ -324,14 +327,28 @@ test('#loader-registry -> GeoJSON files preserve authored string identifiers and
   t.end();
 });
 
-test('#loader-registry -> ndjson row files stay row datasets', async t => {
-  const ndjson = '{"name":"alpha","value":1}\n{"name":"beta","value":2}\n';
-  const file = new File([ndjson], 'rows.ndjson', {type: ''});
-  const batch = await readLastBatch(file);
-  const processed = await processFileData({content: batch, fileCache: []});
+test('#loader-registry -> a single GeoJSON feature keeps its padded ID', async t => {
+  const feature = {type: 'Feature', geometry: null, properties: {id: '001'}};
+  const batch = await readLastBatch(new File([JSON.stringify(feature)], 'single.geojson'));
+  const [{data}] = await processFileData({content: batch, fileCache: []});
+  t.equal(data.fields[1].type, 'string');
+  t.equal(data.rows[0][1], '001');
+  t.end();
+});
 
-  t.equal(processed[0].info.format, 'row', 'generic NDJSON should process as rows');
-  t.equal(processed[0].data.rows.length, 2, 'should keep both rows');
+test('#loader-registry -> plain JSON and NDJSON rows keep numeric inference', async t => {
+  const rows = [{value: '001'}, {value: '012'}];
+  for (const [name, input] of [
+    ['rows.json', JSON.stringify(rows)],
+    ['rows.ndjson', rows.map(row => JSON.stringify(row)).join('\n')]
+  ]) {
+    const batch = await readLastBatch(new File([input], name));
+    const [dataset] = await processFileData({content: batch, fileCache: []});
+
+    t.equal(dataset.info.format, 'row', name);
+    t.equal(dataset.data.fields[0].type, 'integer', name);
+    t.deepEqual(dataset.data.rows, [[1], [12]], name);
+  }
   t.end();
 });
 

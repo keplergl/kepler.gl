@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {parseInBatches, selectLoader} from '@loaders.gl/core';
+import {parseInBatches} from '@loaders.gl/core';
 import {Loader} from '@loaders.gl/loader-utils';
 import {getBinaryGeometriesFromArrow, BinaryDataFromGeoArrow} from '@loaders.gl/gis';
 import * as arrow from 'apache-arrow';
@@ -110,8 +110,7 @@ const EXCEL_LOADER_OPTIONS = {
 export type ProcessFileDataContent = {
   data: unknown;
   fileName: string;
-  /** Actual loader when the display name or remote format would misidentify a feature source. */
-  loaderId?: string;
+  mimeType?: string;
   length?: number;
   progress?: {rowCount?: number; rowCountInBatch?: number; percent?: number};
   /**  metadata e.g. for arrow data, metadata could be the schema.fields */
@@ -637,28 +636,6 @@ export async function* readBatch(
   }
 }
 
-function isNativeJsonSource(format?: string): boolean {
-  return format === 'json' || format === 'ndjson' || format === 'geojson' || format === 'geojsonl';
-}
-
-async function* withSourceLoader(
-  batches: AsyncIterable<any>,
-  fileFormat: string | undefined,
-  selectSourceLoader: () => Promise<Loader | null>
-) {
-  let sourceOverride: string | null | undefined;
-  for await (const batch of batches) {
-    if (sourceOverride === undefined) {
-      // With metadata disabled, resolve the loader once using the parser's inputs.
-      const loaderId = batch.metadata?._loader?.id ?? (await selectSourceLoader())?.id;
-      sourceOverride =
-        isNativeJsonSource(loaderId) !== isNativeJsonSource(fileFormat) ? loaderId ?? null : null;
-    }
-    // Keep ordinary batches intact. Only ambiguous sources need an explicit ID.
-    yield sourceOverride ? {...batch, loaderId: sourceOverride} : batch;
-  }
-}
-
 export async function readFileInBatches({
   file,
   loaders = [],
@@ -720,14 +697,9 @@ export async function readFileInBatches({
   };
 
   const batchIterator = await parseInBatches(file, loaders, loadOptions);
+  const progressIterator = makeProgressIterator(batchIterator, {size: file.size});
   const sourceUrl = (file as File & {keplerSourceUrl?: string}).keplerSourceUrl;
   const keplerFormat = (file as File & {keplerFormat?: string}).keplerFormat;
-  const sourceBatches = withSourceLoader(
-    batchIterator,
-    getPersistedRemoteFormat(keplerFormat, displayFileName),
-    () => selectLoader(file, loaders, loadOptions)
-  );
-  const progressIterator = makeProgressIterator(sourceBatches, {size: file.size});
   const refreshIntervalMs = (file as File & {keplerRefreshIntervalMs?: number})
     .keplerRefreshIntervalMs;
   const etag = (file as File & {keplerEtag?: string}).keplerEtag;
@@ -783,12 +755,10 @@ export async function processFileData({
       processor = processKeplerglJSON;
     } else if (geojsonData) {
       format = DATASET_FORMATS.geojson;
-      // Pre-parsed callers can supply a format or filename without a loader ID.
-      const source = content.loaderId ?? getPersistedRemoteFormat(content.keplerFormat, fileName);
-      processor = () =>
-        isNativeJsonSource(source)
-          ? processGeojson(geojsonData)
-          : processConvertedGeojson(geojsonData);
+      // JSONLoader emits a jsonpath key even for a single, unstreamed Feature.
+      const nativeJson = 'jsonpath' in content || content.mimeType === 'application/x-ndjson';
+      const processFeatures = nativeJson ? processGeojson : processConvertedGeojson;
+      processor = () => processFeatures(geojsonData);
     } else if (isRowObject(data)) {
       format = DATASET_FORMATS.row;
       processor = processTable;

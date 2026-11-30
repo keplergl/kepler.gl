@@ -61,7 +61,12 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
       return {
         ...NDJSONLoader,
         extensions: NDJSON_EXTENSIONS,
-        mimeTypes: NDJSON_MIME_TYPES
+        mimeTypes: NDJSON_MIME_TYPES,
+        async *parseInBatches(...args: Parameters<typeof NDJSONLoader.parseInBatches>) {
+          for await (const batch of NDJSONLoader.parseInBatches(...args)) {
+            yield {...batch, mimeType: 'application/x-ndjson'};
+          }
+        }
       };
     }
   },
