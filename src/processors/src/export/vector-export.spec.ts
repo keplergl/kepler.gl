@@ -14,12 +14,7 @@ import * as arrow from 'apache-arrow';
 import {tableFromIPC} from 'apache-arrow';
 import {ZipLoader} from '@loaders.gl/zip';
 import {KeplerTable} from '@kepler.gl/table';
-import {
-  arrowSchemaToFields,
-  processArrowTable,
-  processGeojson,
-  processRowObject
-} from '../data-processor';
+import {arrowSchemaToFields, processArrowTable, processRowObject} from '../data-processor';
 import type {Feature, FeatureCollection, Geometry} from 'geojson';
 
 import {datasetToFeatureCollection, encodeDatasetExport} from './vector-export';
@@ -78,6 +73,7 @@ describe('dataset export', () => {
         }
       ]
     };
+    const {processGeojson} = await import('../data-processor');
     const processed = processGeojson(source);
     if (!processed) throw new Error('GeoJSON import failed');
     const dataset = new KeplerTable({color: [1, 2, 3]});
