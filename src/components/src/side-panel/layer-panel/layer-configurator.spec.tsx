@@ -7,7 +7,11 @@ import {ThemeProvider} from 'styled-components';
 import {appInjector} from '@kepler.gl/components';
 import {layerConfigChange} from '@kepler.gl/actions';
 import {KeplerGlLayers, Layer} from '@kepler.gl/layers';
-import {INITIAL_VIS_STATE, layerConfigChangeUpdater} from '@kepler.gl/reducers';
+import {
+  INITIAL_VIS_STATE,
+  layerConfigChangeUpdater,
+  validateLayerWithData
+} from '@kepler.gl/reducers';
 import SchemaManager from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
@@ -547,7 +551,7 @@ test('Point opacity keeps its slider visible and reveals field settings from the
   expect(group).toHaveClass('disabled');
 });
 
-function renderFlowConfigurator(layer: Layer, dataset: KeplerTable) {
+function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
   const updateLayerConfig = jest.fn();
   const view = renderWithTheme(
     <IntlWrapper>
@@ -587,7 +591,7 @@ test.each([
       columnMode,
       columns: savedCount ? {count: savedCount} : undefined
     });
-    const {view, updateLayerConfig} = renderFlowConfigurator(layer, dataset);
+    const {view, updateLayerConfig} = renderColumnConfigurator(layer, dataset);
     const panel = view.container
       .querySelector('.layer-column-mode-panel input:checked')!
       .closest<HTMLElement>('.layer-column-mode-panel')!;
@@ -632,7 +636,7 @@ test('Flow Count can be assigned after an endpoint-only column update', async ()
     {...INITIAL_VIS_STATE, datasets: {[dataset.id]: dataset}, layers: [layer]},
     layerConfigChange(layer, {columns: endpoints})
   );
-  const {updateLayerConfig} = renderFlowConfigurator(state.layers[0], dataset);
+  const {updateLayerConfig} = renderColumnConfigurator(state.layers[0], dataset);
   const count = screen.getByText('count').closest<HTMLElement>('.layer-config-group')!;
   expect(updateLayerConfig).not.toHaveBeenCalled();
   fireEvent.click(within(count).getByText('Select a field'));
@@ -641,6 +645,117 @@ test('Flow Count can be assigned after an endpoint-only column update', async ()
     columns: expect.objectContaining({
       ...endpoints,
       count: expect.objectContaining({value: 'trips', fieldIdx: 2})
+    })
+  });
+});
+
+async function makeTripDataset() {
+  const dataset = new KeplerTable({info: {id: 'trips', label: 'Trips'}, color: [0, 0, 0]});
+  const fields = [
+    'origin lat',
+    'origin lng',
+    'destination lat',
+    'destination lng',
+    'passengers'
+  ].map((name, fieldIdx) => ({name, displayName: name, type: 'real', format: '', fieldIdx}));
+  await dataset.importData({data: {fields, rows: [[40, -70, 41, -71, 5]]}});
+  return dataset;
+}
+
+test.each([
+  {
+    LayerClass: KeplerGlLayers.FlowLayer,
+    picker: 'count',
+    column: 'count',
+    position: ['lat0', 'lng0', 'lat1', 'lng1']
+  },
+  {
+    LayerClass: KeplerGlLayers.ContourLayer,
+    picker: 'Weight',
+    column: 'value',
+    position: ['lat', 'lng']
+  }
+])(
+  'restores the $picker field selected in the configurator after saving',
+  async ({LayerClass, picker, column, position}) => {
+    const dataset = await makeTripDataset();
+    const columns = Object.fromEntries(
+      position.map((key, fieldIdx) => [key, {value: dataset.fields[fieldIdx].name, fieldIdx}])
+    );
+    const layer = new LayerClass({dataId: dataset.id, columns});
+    const {view, updateLayerConfig} = renderColumnConfigurator(layer, dataset);
+    updateLayerConfig.mockImplementation(config => layer.updateLayerConfig(config));
+    const group = screen.getByText(picker).closest<HTMLElement>('.layer-config-group')!;
+    fireEvent.keyDown(within(group).getByRole('button'), {key: 'Enter'});
+    fireEvent.click(screen.getByText('passengers'));
+    view.unmount();
+
+    const saved = SchemaManager.getConfigToSave({
+      visState: {layers: [layer], layerOrder: [layer.id]}
+    });
+    const [parsed] = SchemaManager.parseSavedConfig(saved)?.visState?.layers ?? [];
+    const restored = validateLayerWithData(dataset, parsed, INITIAL_VIS_STATE.layerClasses, {
+      throwOnError: true
+    });
+    expect(restored?.config.columns[column]).toMatchObject({value: 'passengers', fieldIdx: 4});
+    renderColumnConfigurator(restored!, dataset);
+    const reopenedGroup = screen.getByText(picker).closest<HTMLElement>('.layer-config-group')!;
+    expect(within(reopenedGroup).getByText('passengers')).toBeInTheDocument();
+  }
+);
+
+test('a custom layer can assign its own count column from the source panel', async () => {
+  class CustomFlowLayer extends KeplerGlLayers.FlowLayer {
+    get type() {
+      return 'custom-flow';
+    }
+  }
+  const dataset = await makeTripDataset();
+  const layer = new CustomFlowLayer({dataId: dataset.id});
+  const {view, updateLayerConfig} = renderColumnConfigurator(layer, dataset);
+  const panel = view.container
+    .querySelector('.layer-column-mode-panel input:checked')!
+    .closest<HTMLElement>('.layer-column-mode-panel')!;
+  const row = within(panel)
+    .getByText('count')
+    .closest<HTMLElement>('.layer-config__column__selector')!;
+  fireEvent.click(within(row).getByText('Select a field'));
+  fireEvent.click(screen.getByText('passengers'));
+  expect(updateLayerConfig).toHaveBeenCalledWith({
+    columns: expect.objectContaining({
+      count: expect.objectContaining({value: 'passengers', fieldIdx: 4})
+    })
+  });
+});
+
+test('a saved text Count can be cleared when there are no numeric fields', async () => {
+  const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
+  const fields = ['origin', 'destination'].map((name, fieldIdx) => ({
+    name,
+    displayName: name,
+    type: 'string',
+    format: '',
+    fieldIdx
+  }));
+  await dataset.importData({data: {fields, rows: [['8928308280fffff', '8928308280bffff']]}});
+  const endpoints = {
+    sourceH3: {value: 'origin', fieldIdx: 0},
+    targetH3: {value: 'destination', fieldIdx: 1}
+  };
+  const layer = new KeplerGlLayers.FlowLayer({
+    dataId: dataset.id,
+    columnMode: 'H3',
+    columns: {...endpoints, count: endpoints.sourceH3}
+  });
+  const {updateLayerConfig} = renderColumnConfigurator(layer, dataset);
+  const group = screen.getByText('count').closest<HTMLElement>('.layer-config-group')!;
+  expect(within(group).getByText('origin')).toBeInTheDocument();
+  expect(updateLayerConfig).not.toHaveBeenCalled();
+  fireEvent.click(group.querySelector('.data-ex-icons-delete')!);
+  expect(updateLayerConfig).toHaveBeenCalledWith({
+    columns: expect.objectContaining({
+      ...endpoints,
+      count: expect.objectContaining({value: null, fieldIdx: -1})
     })
   });
 });
