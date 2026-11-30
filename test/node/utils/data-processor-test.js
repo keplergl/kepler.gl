@@ -965,6 +965,8 @@ test('Processor => processGeojson: keeps explicit null-like strings and padded I
     ['001', 'null'],
     ['002', 'NULL'],
     ['010', 'NaN'],
+    ['+003', 'Null'],
+    ['-002', '/N'],
     [null, null]
   ];
   const features = cases.map(([id, status], i) => ({
@@ -1000,6 +1002,26 @@ test('Processor => processGeojson: keeps explicit null-like strings and padded I
   t.end();
 });
 
+test('Processor => processGeojson: keeps a quoted null beside missing and empty properties', t => {
+  const properties = [null, {}, {code: ''}, {code: null}, {code: 'NULL'}];
+  const features = properties.map((props, i) => ({
+    type: 'Feature',
+    id: i,
+    geometry: null,
+    properties: props
+  }));
+  const {fields, rows} = processGeojson({type: 'FeatureCollection', features});
+  const code = fields.find(field => field.name === 'code');
+  t.equal(code.type, 'string');
+  t.deepEqual(
+    rows.map(row => row[code.fieldIdx]),
+    [null, null, null, null, 'NULL']
+  );
+  t.equal(rows[0][0].properties, null, 'retains an unlocated feature with null properties');
+  t.deepEqual(processGeojson({type: 'FeatureCollection', features: []}), {fields: [], rows: []});
+  t.end();
+});
+
 test('Processor => processGeojson: keeps digit-only WKB properties eligible for geometry layers', t => {
   const pointAtOrigin = '0101000000' + '00'.repeat(16);
   const truncatedWkb = '0101000000';
@@ -1025,6 +1047,30 @@ test('Processor => processGeojson: keeps digit-only WKB properties eligible for 
     ids,
     'preserves all IDs verbatim'
   );
+  t.end();
+});
+
+test('Processor => processGeojson: a padded ID sharing a column with WKB keeps the column textual', t => {
+  const littleEndian = '0101000000' + '00'.repeat(16);
+  const bigEndian = '0000000001' + '00'.repeat(16);
+  const values = [...Array.from({length: 51}, (_, i) => (i % 2 ? littleEndian : bigEndian)), '001'];
+  for (const codes of [values, [...values].reverse()]) {
+    const features = codes.map((code, i) => ({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [i, 0]},
+      properties: {code, shape: i % 2 ? littleEndian : bigEndian}
+    }));
+    const {fields, rows} = processGeojson({type: 'FeatureCollection', features});
+    const code = fields.find(field => field.name === 'code');
+    const shape = fields.find(field => field.name === 'shape');
+    t.equal(code.type, 'string', 'a padded ID before or after the sample keeps a text field');
+    t.deepEqual(
+      rows.map(row => row[code.fieldIdx]),
+      codes,
+      'all source spellings survive'
+    );
+    t.equal(shape.type, 'geojson', 'a column of complete WKB in either byte order stays geometry');
+  }
   t.end();
 });
 

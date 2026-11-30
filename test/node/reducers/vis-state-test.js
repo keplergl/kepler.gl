@@ -8180,7 +8180,7 @@ test('#visStateReducer -> CONVERT_EDITOR_FEATURES_TO_LAYER', t => {
   const lineFeature = {
     type: 'Feature',
     id: 'line-1',
-    properties: {isClosed: false},
+    properties: {isClosed: false, capacity: '012'},
     geometry: {
       type: 'LineString',
       coordinates: [
@@ -8205,11 +8205,12 @@ test('#visStateReducer -> CONVERT_EDITOR_FEATURES_TO_LAYER', t => {
   t.equal(state.editor.selectedFeature, null, 'Should clear selected feature after convert');
   t.equal(state.editor.mode, EDITOR_MODES.EDIT, 'Should switch to select mode after convert');
 
-  const tasks = drainTasksForTesting();
-  t.ok(
-    /Drawn Geometry \d{2}/.test(JSON.stringify(tasks)),
-    'Converted layer should be named Drawn Geometry plus a two-digit number'
-  );
+  const loaded = applyExistingDatasetTasks(reducer, state);
+  const [dataset] = Object.values(loaded.datasets);
+  t.ok(/Drawn Geometry \d{2}/.test(dataset.label), 'uses the drawn geometry label');
+  const capacity = dataset.fields.find(field => field.name === 'capacity');
+  t.equal(capacity.type, 'integer', 'drawn features retain numeric field inference');
+  t.equal(dataset.dataContainer.valueAt(0, capacity.fieldIdx), 12, 'stores the numeric value');
   t.end();
 });
 
@@ -8392,6 +8393,37 @@ test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE empty polygon', t => {
   );
   drainTasksForTesting();
 
+  t.end();
+});
+
+test('#visStateReducer -> extracted vector tile properties retain numeric inference', t => {
+  const feature = {
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [30.5, 12.25]},
+    properties: {capacity: '012'}
+  };
+  const layer = {
+    id: 'stations',
+    type: LAYER_TYPES.vectorTile,
+    config: {dataId: 'tiles'},
+    tileDataset: {getTiles: () => [{content: [feature]}]}
+  };
+  const state = {
+    ...INITIAL_VIS_STATE,
+    layers: [layer],
+    datasets: {tiles: {id: 'tiles', label: 'Stations'}},
+    editor: {...INITIAL_VIS_STATE.editor, selectedFeature: mockPolygonFeature}
+  };
+  drainTasksForTesting();
+  reducer(state, VisStateActions.extractDataFromFeature({layerId: layer.id}));
+  const create = drainTasksForTesting().find(task => task.label.includes('CREATE_TABLE_TASK'));
+  const [{data}] = create.payload;
+  const capacity = data.fields.find(field => field.name === 'capacity');
+  t.equal(capacity.type, 'integer');
+  t.deepEqual(
+    data.rows.map(row => row[capacity.fieldIdx]),
+    [12]
+  );
   t.end();
 });
 
