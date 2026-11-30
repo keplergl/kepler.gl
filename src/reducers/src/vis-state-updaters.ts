@@ -711,6 +711,8 @@ function updatelayerVisibilty(state: VisState, newLayer: Layer, isVisible?: bool
   return newState;
 }
 
+const ENDPOINT_LAYER_TYPES = new Set<string>([LAYER_TYPES.arc, LAYER_TYPES.line, LAYER_TYPES.flow]);
+
 /**
  * Update layer base config: dataId, label, column, isVisible
  * @memberof visStateUpdaters
@@ -748,9 +750,9 @@ export function layerConfigChangeUpdater(
   if (newLayer.shouldCalculateLayerData(props)) {
     const {dataId, columns, columnMode} = newLayer.config;
     if (
-      newLayer.type === LAYER_TYPES.flow &&
       dataId &&
       state.datasets[dataId]?.filteredIndexByLayer?.[newLayer.id] &&
+      ENDPOINT_LAYER_TYPES.has(newLayer.type ?? '') &&
       (columnMode !== previousConfig.columnMode ||
         newLayer.requiredLayerColumns.some(
           key => columns[key]?.fieldIdx !== previousConfig.columns[key]?.fieldIdx
