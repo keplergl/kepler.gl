@@ -7772,86 +7772,25 @@ test('#visStateReducer -> POLYGON: filter Flow rows by both endpoints', async t 
   t.end();
 });
 
-for (const type of ['arc', 'line', 'flow']) {
-  test(`#visStateReducer -> POLYGON: rebind ${type} endpoints`, async t => {
-    const inside = latLngToCell(10, 10, 8);
-    const outside = latLngToCell(10, 30, 8);
-    const datasets = await createNewDataEntryMock({
-      info: {id: 'trips'},
-      data: processCsvData(
-        [
-          'lat,lng,destination_lng,alternate_lng,source_h3,target_h3,weight',
-          `10,10,12,30,${inside},${inside},1`,
-          `10,10,30,12,${inside},${outside},2`,
-          `10,10,30,12,${inside},${inside},5`
-        ].join('\n')
-      )
-    });
-    let state = {...INITIAL_VIS_STATE, datasets};
-    const apply = action => {
-      state = reducer(state, action);
-    };
-    apply(
-      VisStateActions.addLayer({
-        type,
-        id: type,
-        config: {
-          dataId: 'trips',
-          columns: {
-            lat0: 'lat',
-            lng0: 'lng',
-            lat1: 'lat',
-            lng1: 'destination_lng'
-          }
-        }
-      })
-    );
-    apply(VisStateActions.addFilter('trips'));
-    apply(VisStateActions.setFilter(0, 'name', 'weight'));
-    apply(VisStateActions.setFilter(0, 'value', [1, 2]));
-    if (type !== 'flow') {
-      // Evaluate the range on the CPU so the Arc and Line data contains only visible rows.
-      apply(VisStateActions.setFilter(0, 'gpu', false));
-    }
-    apply(VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
-    apply(VisStateActions.applyCPUFilter('trips'));
-
-    const checkRows = (expected, message) => {
-      const layerData = state.layerData[0];
-      const rows = type === 'flow' ? layerData.layerData.flows : layerData.data;
-      t.deepEqual(
-        rows.map(row => row.index),
-        expected,
-        message
-      );
-      t.deepEqual(state.datasets.trips.filteredIdxCPU, expected, `Filtered Data: ${message}`);
-    };
-    checkRows([0], 'original endpoints');
-
-    const bind = (key, fieldName) => {
-      const layer = state.layers[0];
-      const field = state.datasets.trips.getColumnField(fieldName);
-      apply(VisStateActions.layerConfigChange(layer, {columns: layer.assignColumn(key, field)}));
-    };
-    bind('lng1', 'alternate_lng');
-    checkRows([1], 'new destination longitude');
-
-    const originalMode = state.layers[0].config.columnMode;
-    for (const columnMode of type === 'flow' ? ['H3'] : ['neighbors', 'geoarrow']) {
-      apply(VisStateActions.layerConfigChange(state.layers[0], {columnMode}));
-      t.deepEqual(state.datasets.trips.filteredIdxCPU, [], `unbound ${columnMode} matches no rows`);
-    }
-    if (type === 'flow') {
-      bind('sourceH3', 'source_h3');
-      bind('targetH3', 'target_h3');
-      checkRows([0], 'H3 endpoints');
-    }
-    apply(VisStateActions.layerConfigChange(state.layers[0], {columnMode: originalMode}));
-    apply(VisStateActions.applyCPUFilter('trips'));
-    checkRows([1], 'switching back to the rebound coordinates');
-    t.end();
+test('#visStateReducer -> POLYGON: incomplete Flow endpoints on an Arrow dataset', async t => {
+  const table = arrow.tableFromArrays({latitude: Float64Array.of(10)});
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'trips'},
+    data: processArrowBatches(table.batches)
   });
-}
+  let state = reducer(
+    {...INITIAL_VIS_STATE, datasets},
+    VisStateActions.addLayer({
+      type: 'flow',
+      id: 'trips-flow',
+      config: {dataId: 'trips', columns: {lat0: 'latitude'}}
+    })
+  );
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [], 'an unconfigured Flow has no matches');
+  t.end();
+});
 
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();

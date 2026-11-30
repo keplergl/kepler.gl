@@ -69,7 +69,6 @@ import {
   normalizeCameraTour,
   addNewLayersToSplitMap,
   snapToMarks,
-  shouldApplyFilter,
   applyFilterFieldName,
   applyTimeFilterEndFieldName,
   applyFiltersToDatasets,
@@ -711,8 +710,6 @@ function updatelayerVisibilty(state: VisState, newLayer: Layer, isVisible?: bool
   return newState;
 }
 
-const ENDPOINT_LAYER_TYPES = new Set<string>([LAYER_TYPES.arc, LAYER_TYPES.line, LAYER_TYPES.flow]);
-
 /**
  * Update layer base config: dataId, label, column, isVisible
  * @memberof visStateUpdaters
@@ -741,41 +738,19 @@ export function layerConfigChangeUpdater(
       : stateWithDataId;
   }
 
-  const previousConfig = oldLayer.config;
   let newLayer = oldLayer.updateLayerConfig(action.newConfig);
-  let newState = state;
 
   let layerData;
 
   if (newLayer.shouldCalculateLayerData(props)) {
-    const {dataId, columns, columnMode} = newLayer.config;
-    if (
-      dataId &&
-      state.datasets[dataId]?.filteredIndexByLayer?.[newLayer.id] &&
-      ENDPOINT_LAYER_TYPES.has(newLayer.type ?? '') &&
-      (columnMode !== previousConfig.columnMode ||
-        newLayer.requiredLayerColumns.some(
-          key => columns[key]?.fieldIdx !== previousConfig.columns[key]?.fieldIdx
-        ))
-    ) {
-      const layers = swap_(newLayer)(state.layers);
-      const filters = state.filters.filter(filter => shouldApplyFilter(filter, dataId));
-      // The cached CPU rows already have the previous polygon result applied.
-      const dataset = copyTableAndUpdate(state.datasets[dataId], {filterRecordCPU: undefined});
-      const filtered = dataset.filterTable(filters, layers);
-      const datasets = {
-        ...state.datasets,
-        [dataId]: dataset.filteredIdxCPU ? filtered.filterTableCPU(filters, layers) : filtered
-      };
-      newState = updateFilterPlotsAfterFiltering({...state, layers, datasets}, [dataId]);
-    }
     const oldLayerData = state.layerData[idx];
 
-    const updateLayerDataResult = calculateLayerData(newLayer, newState, oldLayerData);
+    const updateLayerDataResult = calculateLayerData(newLayer, state, oldLayerData);
     newLayer = updateLayerDataResult.layer;
     layerData = updateLayerDataResult.layerData;
   }
 
+  let newState = state;
   if ('isVisible' in action.newConfig) {
     newState = updatelayerVisibilty(newState, newLayer, action.newConfig.isVisible);
   }

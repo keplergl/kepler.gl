@@ -560,6 +560,9 @@ function hasFiniteLngLat(pos: unknown): pos is number[] {
 }
 
 export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
+  if (layer.type === LAYER_TYPES.flow && layer.hasAllColumns?.() === false) {
+    return () => false;
+  }
   const getPosition = layer.getPositionAccessor(dataContainer);
 
   switch (layer.type) {
@@ -623,20 +626,10 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
       if (layer.config?.columnMode === 'neighbors') {
         // Neighbor links are expanded from retained source rows, like other row filters.
         // Their position accessor returns only the source, not a second endpoint.
-        const {columns} = layer.config;
-        if (
-          layer.hasColumnValue?.(columns?.lat) === false ||
-          layer.hasColumnValue?.(columns?.lng) === false
-        ) {
-          return () => false;
-        }
         return data => {
           const pos = getPosition(data);
           return hasFiniteLngLat(pos) && isInPolygon(pos, filter.value);
         };
-      }
-      if (layer.hasAllColumns?.() === false) {
-        return () => false;
       }
       return data => {
         const pos = getPosition(data);
