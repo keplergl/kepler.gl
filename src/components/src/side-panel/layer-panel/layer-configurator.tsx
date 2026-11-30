@@ -530,6 +530,25 @@ export const getLayerChannelConfigProps = (props: LayerConfiguratorProps) => ({
   setColorUI: props.updateLayerColorUI
 });
 
+const CONTOUR_WEIGHT_COLUMN = 'value';
+const FLOW_COUNT_COLUMN = 'count';
+// These optional columns have their own picker in the layer's visual settings.
+const VISUAL_CONFIG_COLUMNS = new Map<string | null, string>([
+  [LAYER_TYPES.contour, CONTOUR_WEIGHT_COLUMN],
+  [LAYER_TYPES.flow, FLOW_COUNT_COLUMN]
+]);
+
+function getSourceColumnModes({type, supportedColumnModes}: Layer) {
+  const visualColumn = VISUAL_CONFIG_COLUMNS.get(type);
+  if (!supportedColumnModes || !visualColumn) {
+    return supportedColumnModes;
+  }
+  return supportedColumnModes.map(mode => ({
+    ...mode,
+    optionalColumns: mode.optionalColumns?.filter(key => key !== visualColumn)
+  }));
+}
+
 // Specialized tooltips use picking metadata or composition rather than dataset fields.
 const NON_FIELD_TOOLTIP_LAYERS = new Set<string>([
   LAYER_TYPES.bitmap,
@@ -2534,7 +2553,7 @@ export default function LayerConfiguratorFactory(
     _renderContourLayerConfig({layer, dataset, visConfiguratorProps, layerConfiguratorProps}) {
       const {visConfigSettings: settings, config} = layer;
       const contourColor = colorMaybeToRGB(config.visConfig.contourColor);
-      const valueColumn = config.columns.value.value;
+      const valueColumn = config.columns[CONTOUR_WEIGHT_COLUMN].value;
       let valueRange = layer.meta.contourDomain;
       if (valueColumn) {
         const columnRange = this._contourValueRange(
@@ -2562,7 +2581,9 @@ export default function LayerConfiguratorFactory(
               placeholder="columns.contour.density"
               erasable
               onSelect={field =>
-                layerConfiguratorProps.onChange({columns: layer.assignColumn('value', field)})
+                layerConfiguratorProps.onChange({
+                  columns: layer.assignColumn(CONTOUR_WEIGHT_COLUMN, field)
+                })
               }
             />
           </LayerConfigGroup>
@@ -2773,7 +2794,7 @@ export default function LayerConfiguratorFactory(
       );
     }
 
-    _renderFlowLayerConfig({layer, visConfiguratorProps}) {
+    _renderFlowLayerConfig({layer, visConfiguratorProps, layerConfiguratorProps}) {
       const {visConfig} = layer.config;
       const renderingModeOptions = (
         layer.visConfigSettings.flowLinesRenderingMode?.options || []
@@ -2787,6 +2808,19 @@ export default function LayerConfiguratorFactory(
 
       return (
         <StyledLayerVisualConfigurator>
+          <LayerConfigGroup label="columns.flow.count">
+            <FieldSelector
+              fields={layerConfiguratorProps.fields}
+              filterFieldTypes={['integer', 'real']}
+              value={layer.config.columns[FLOW_COUNT_COLUMN]?.value}
+              erasable
+              onSelect={field =>
+                layerConfiguratorProps.onChange({
+                  columns: layer.assignColumn(FLOW_COUNT_COLUMN, field)
+                })
+              }
+            />
+          </LayerConfigGroup>
           <LayerConfigGroup label={'layer.color'}>
             <LayerColorRangeSelector {...visConfiguratorProps} property="colorRange" />
             <VisConfigSwitch
@@ -2883,13 +2917,6 @@ export default function LayerConfiguratorFactory(
         ? datasets[layer.config.dataId] || {}
         : {};
       const {config} = layer;
-      const sourceColumnModes =
-        layer.type === 'contour'
-          ? layer.supportedColumnModes?.map(mode => ({
-              ...mode,
-              optionalColumns: mode.optionalColumns?.filter(key => key !== 'value')
-            })) ?? null
-          : layer.supportedColumnModes;
 
       const visConfiguratorProps = getVisConfiguratorProps(this.props);
       const layerConfiguratorProps = getLayerConfiguratorProps(this.props);
@@ -2932,7 +2959,7 @@ export default function LayerConfiguratorFactory(
             <ConfigGroupCollapsibleContent>
               <LayerColumnModeConfig
                 layer={layer}
-                supportedColumnModes={sourceColumnModes}
+                supportedColumnModes={getSourceColumnModes(layer)}
                 id={layer.id}
                 layerConfig={layer.config}
                 // TODO figure out handler type. String or return type of layer.layerInfoModal ?

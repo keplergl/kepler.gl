@@ -939,7 +939,7 @@ test('Components -> LayerConfigurator -> contour weight lives before Color and c
         'weight precedes Color'
       );
       t.equal(
-        view.queryAllByText('Weight', {selector: '.layer-config-group__label span'}).length,
+        view.queryAllByText('Weight').length,
         1,
         'Data Source has no duplicate weight selector'
       );
