@@ -68,7 +68,8 @@ function pointGeometry(
   }
   const lat = Number(latValue);
   const lng = Number(lngValue);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+  // Leave the row and its attributes intact, but omit an invalid WGS84 position.
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90) {
     return null;
   }
   const altitudeIndex = pair.pair.altitude?.fieldIdx;

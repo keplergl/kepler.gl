@@ -14,7 +14,12 @@ import * as arrow from 'apache-arrow';
 import {tableFromIPC} from 'apache-arrow';
 import {ZipLoader} from '@loaders.gl/zip';
 import {KeplerTable} from '@kepler.gl/table';
-import {arrowSchemaToFields, processArrowTable, processRowObject} from '../data-processor';
+import {
+  arrowSchemaToFields,
+  processArrowTable,
+  processCsvData,
+  processRowObject
+} from '../data-processor';
 import type {Feature, FeatureCollection, Geometry} from 'geojson';
 
 import {datasetToFeatureCollection, encodeDatasetExport} from './vector-export';
@@ -229,6 +234,33 @@ describe('dataset export', () => {
       type: 'Point',
       coordinates: [Number(lng), Number(lat)]
     });
+  });
+
+  test('exports out-of-range CSV latitudes as unlocated features', async () => {
+    const csv = processCsvData('name,lat,lng\nnorth,95,0\nsouth,-95,0\npole,90,181\nother,-90,0');
+    if (!csv) throw new Error('CSV import failed');
+    const table = new KeplerTable({color: [1, 2, 3]}).updateSchema(csv);
+    const exported = await encodeDatasetExport({
+      data: table.dataContainer,
+      fields: table.fields,
+      fieldPairs: table.fieldPairs,
+      dataType: EXPORT_DATA_TYPE.GEOJSON,
+      layerName: 'locations'
+    });
+    expect(JSON.parse(String(exported.data)).features).toEqual([
+      {type: 'Feature', properties: {name: 'north', lat: 95, lng: 0}, geometry: null},
+      {type: 'Feature', properties: {name: 'south', lat: -95, lng: 0}, geometry: null},
+      {
+        type: 'Feature',
+        properties: {name: 'pole', lat: 90, lng: 181},
+        geometry: {type: 'Point', coordinates: [181, 90]}
+      },
+      {
+        type: 'Feature',
+        properties: {name: 'other', lat: -90, lng: 0},
+        geometry: {type: 'Point', coordinates: [0, -90]}
+      }
+    ]);
   });
 
   test('omits columns hidden in the attribute table', () => {
