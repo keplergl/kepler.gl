@@ -1566,11 +1566,11 @@ describe('suitability engine', () => {
     expect(result.data.rows.map(row => row[3])).toEqual([0, 10, 20]);
   });
 
-  test('a constant column falls back to its raw values', () => {
+  test('a constant range-standardized column contributes zero and keeps missing values', () => {
     const dataset = makeTable({
       id: 'flat',
       fields: [{name: 'value', type: ALL_FIELD_TYPES.integer}],
-      rows: [[3], [3]]
+      rows: [[3], [null], [3]]
     });
 
     const result = suitabilityDataset(dataset, {
@@ -1578,7 +1578,14 @@ describe('suitability engine', () => {
       weightStandardization: 'raw'
     });
 
-    expect(result.data.rows.map(row => row[1])).toEqual([3, 3]);
+    expect(result.data.rows.map(row => row[1])).toEqual([0, null, 0]);
+    for (const dataStandardization of ['raw', 'zScore'] as const) {
+      const unchanged = suitabilityDataset(dataset, {
+        weights: {value: 1},
+        dataStandardization
+      });
+      expect(unchanged.data.rows.map(row => row[1])).toEqual([3, null, 3]);
+    }
   });
 
   test('rows missing a weighted value score null', () => {
@@ -1599,6 +1606,26 @@ describe('suitability engine', () => {
     expect(result.data.rows[1][2]).toBeNull();
     expect(result.data.rows[0][2]).not.toBeNull();
   });
+
+  test.each(['normalize', 'raw'] as const)(
+    'all zero weights score zero without reading excluded factors (%s weights)',
+    weightStandardization => {
+      const dataset = makeTable({
+        id: 'zero-weights',
+        fields: [{name: 'value', type: ALL_FIELD_TYPES.integer}],
+        rows: [[3], [null], [5]]
+      });
+      const read = jest.spyOn(dataset.dataContainer, 'valueAt');
+      const result = suitabilityDataset(dataset, {
+        weights: {value: 0},
+        weightStandardization,
+        columns: []
+      });
+
+      expect(result.data.rows).toEqual([[0], [0], [0]]);
+      expect(read).not.toHaveBeenCalled();
+    }
+  );
 
   test('columns restricts the copied source columns and renames a clashing score column', () => {
     const dataset = makeTable({

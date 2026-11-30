@@ -14,7 +14,12 @@ import * as arrow from 'apache-arrow';
 import {tableFromIPC} from 'apache-arrow';
 import {ZipLoader} from '@loaders.gl/zip';
 import {KeplerTable} from '@kepler.gl/table';
-import {arrowSchemaToFields, processArrowTable, processRowObject} from '../data-processor';
+import {
+  arrowSchemaToFields,
+  processArrowTable,
+  processCsvData,
+  processRowObject
+} from '../data-processor';
 import type {Feature, FeatureCollection, Geometry} from 'geojson';
 
 import {datasetToFeatureCollection, encodeDatasetExport} from './vector-export';
@@ -50,6 +55,123 @@ function container() {
 }
 
 describe('dataset export', () => {
+  test('preserves imported feature metadata and structured GeoJSON properties', async () => {
+    const source: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          id: 0,
+          bbox: [1, 2, 1, 2],
+          geometry: {type: 'Point', coordinates: [1, 2]},
+          properties: {
+            tags: ['park', 'coast'],
+            detail: {open: true, notes: [null, {ok: false, text: '[1,2]'}]},
+            hidden: ['private']
+          }
+        },
+        {
+          type: 'Feature',
+          id: 'point-b',
+          geometry: null as unknown as Geometry,
+          properties: {tags: [], detail: {nested: {label: 'b'}}, hidden: []}
+        }
+      ]
+    };
+    const {processGeojson} = await import('../data-processor');
+    const processed = processGeojson(source);
+    if (!processed) throw new Error('GeoJSON import failed');
+    const dataset = new KeplerTable({color: [1, 2, 3]});
+    await dataset.importData({data: processed});
+    const shared = {
+      data: dataset.dataContainer,
+      fields: dataset.fields,
+      hiddenColumns: ['hidden', '_geojson'],
+      layerName: 'places'
+    };
+    const encoded = await encodeDatasetExport({...shared, dataType: EXPORT_DATA_TYPE.GEOJSON});
+    expect(JSON.parse(String(encoded.data))).toEqual({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          id: 0,
+          bbox: [1, 2, 1, 2],
+          geometry: {type: 'Point', coordinates: [1, 2]},
+          properties: {
+            tags: ['park', 'coast'],
+            detail: {open: true, notes: [null, {ok: false, text: '[1,2]'}]}
+          }
+        },
+        {
+          type: 'Feature',
+          id: 'point-b',
+          geometry: null,
+          properties: {tags: [], detail: {nested: {label: 'b'}}}
+        }
+      ]
+    });
+
+    const flat = datasetToFeatureCollection(shared.data, shared.fields, shared);
+    expect(flat.features[0]).toEqual({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [1, 2]},
+      properties: {
+        tags: '["park","coast"]',
+        detail: '{"open":true,"notes":[null,{"ok":false,"text":"[1,2]"}]}'
+      }
+    });
+  });
+
+  test('falls back only for non-JSON properties across mixed rows', async () => {
+    const circular: {self?: object} = {};
+    circular.self = circular;
+    const encoded = await encodeDatasetExport({
+      data: createDataContainer([
+        [{open: true}, ['park']],
+        [circular, ['coast']],
+        [{count: BigInt(2)}, []],
+        [{open: false}, [BigInt(3)]]
+      ]),
+      fields: [
+        {name: 'detail', type: ALL_FIELD_TYPES.object},
+        {name: 'tags', type: ALL_FIELD_TYPES.array}
+      ] as Field[],
+      dataType: EXPORT_DATA_TYPE.GEOJSON,
+      layerName: 'non-json'
+    });
+
+    expect(JSON.parse(String(encoded.data)).features.map(feature => feature.properties)).toEqual([
+      {detail: {open: true}, tags: ['park']},
+      {detail: '[object Object]', tags: ['coast']},
+      {detail: '[object Object]', tags: []},
+      {detail: {open: false}, tags: '3'}
+    ]);
+  });
+
+  test.each([
+    {label: 'inverted latitude', bbox: [-1, 10, 1, -10], valid: false},
+    {label: 'inverted 3D latitude', bbox: [-1, 10, 0, 1, -10, 20], valid: false},
+    {label: 'inverted elevation', bbox: [-1, -10, 20, 1, 10, 0], valid: false},
+    {label: 'latitude past the south pole', bbox: [-1, -91, 1, 10], valid: false},
+    {label: 'latitude past the north pole', bbox: [-1, -10, 1, 91], valid: false},
+    {label: 'non-finite coordinate', bbox: [NaN, -10, 1, 10], valid: false},
+    {label: 'antimeridian crossing', bbox: [177, -20, -178, -16], valid: true},
+    {label: '3D antimeridian crossing', bbox: [177, -20, 4, -178, -16, 4], valid: true}
+  ])('exports the feature with the correct bbox for $label', async ({bbox, valid}) => {
+    const geometry = {type: 'Point', coordinates: bbox.length === 4 ? [178, -18] : [178, -18, 4]};
+    const encoded = await encodeDatasetExport({
+      data: createDataContainer([[{type: 'Feature', geometry, bbox, properties: {}}]]),
+      fields: [{name: '_geojson', type: ALL_FIELD_TYPES.geojson}] as Field[],
+      dataType: EXPORT_DATA_TYPE.GEOJSON,
+      layerName: 'bounds'
+    });
+
+    expect(JSON.parse(String(encoded.data)).features).toEqual([
+      {type: 'Feature', geometry, properties: {}, ...(valid ? {bbox} : {})}
+    ]);
+  });
+
   test.each(['DataView', 'Uint16Array', 'Uint8Array', 'ArrayBuffer'])(
     'preserves WKB geometry from %s with bounded byte views',
     async viewType => {
@@ -229,6 +351,33 @@ describe('dataset export', () => {
       type: 'Point',
       coordinates: [Number(lng), Number(lat)]
     });
+  });
+
+  test('exports out-of-range CSV latitudes as unlocated features', async () => {
+    const csv = processCsvData('name,lat,lng\nnorth,95,0\nsouth,-95,0\npole,90,181\nother,-90,0');
+    if (!csv) throw new Error('CSV import failed');
+    const table = new KeplerTable({color: [1, 2, 3]}).updateSchema(csv);
+    const exported = await encodeDatasetExport({
+      data: table.dataContainer,
+      fields: table.fields,
+      fieldPairs: table.fieldPairs,
+      dataType: EXPORT_DATA_TYPE.GEOJSON,
+      layerName: 'locations'
+    });
+    expect(JSON.parse(String(exported.data)).features).toEqual([
+      {type: 'Feature', properties: {name: 'north', lat: 95, lng: 0}, geometry: null},
+      {type: 'Feature', properties: {name: 'south', lat: -95, lng: 0}, geometry: null},
+      {
+        type: 'Feature',
+        properties: {name: 'pole', lat: 90, lng: 181},
+        geometry: {type: 'Point', coordinates: [181, 90]}
+      },
+      {
+        type: 'Feature',
+        properties: {name: 'other', lat: -90, lng: 0},
+        geometry: {type: 'Point', coordinates: [0, -90]}
+      }
+    ]);
   });
 
   test('omits columns hidden in the attribute table', () => {
@@ -801,6 +950,26 @@ describe('dataset export', () => {
 
     expect(String.fromCharCode(dbf[32 + 11])).toBe('C');
     expect(cells).toEqual(['1', 'NaN', 'Infinity', '-Infinity', '']);
+  });
+
+  test('writes empty GeoParquet geometry_types when all CSV latitudes are out of range', async () => {
+    const csv = processCsvData('name,lat,lng\nnorth,95,0\nsouth,-95,0');
+    if (!csv) throw new Error('CSV import failed');
+    const table = new KeplerTable({color: [1, 2, 3]}).updateSchema(csv);
+    const exported = await encodeDatasetExport({
+      data: table.dataContainer,
+      fields: table.fields,
+      fieldPairs: table.fieldPairs,
+      dataType: EXPORT_DATA_TYPE.GEOPARQUET,
+      layerName: 'locations'
+    });
+    const {readParquet} = jest.requireActual<typeof import('parquet-wasm')>('parquet-wasm/node');
+    const result = tableFromIPC(readParquet(exported.data as Uint8Array).intoIPCStream());
+    const geo = JSON.parse(result.schema.metadata.get('geo') ?? '{}');
+
+    expect(result.getChild('name')?.toArray()).toEqual(['north', 'south']);
+    expect(result.getChild('geometry')?.toArray()).toEqual([null, null]);
+    expect(geo.columns.geometry.geometry_types).toEqual([]);
   });
 
   test('writes geoparquet string columns the importer can read', async () => {

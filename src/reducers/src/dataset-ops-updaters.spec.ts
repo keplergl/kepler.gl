@@ -524,6 +524,33 @@ describe('suitability vis-state', () => {
     expect(layer?.config.colorField?.name).toBe('score');
   });
 
+  test.each([
+    {cost: [5, 5, 5], weights: {access: 1, cost: 1}, scores: [0, 0.25, 0.5]},
+    {cost: [5, null, 7], weights: {access: 1, cost: 0}, scores: [0, 0.5, 1]}
+  ])('runSuitability scores range factors with weights $weights', ({cost, weights, scores}) => {
+    const sites = makeTable(
+      'sites',
+      [
+        {name: 'access', type: ALL_FIELD_TYPES.integer},
+        {name: 'cost', type: ALL_FIELD_TYPES.integer}
+      ],
+      cost.map((value, i) => [i + 1, value])
+    );
+    let state = reduceVisState(
+      {...INITIAL_VIS_STATE, datasets: {sites}},
+      VisStateActions.addSuitability('sites')
+    );
+    const op = state.suitabilities[0];
+    state = reduceVisState(state, VisStateActions.setSuitabilityConfig(op.id, {weights}));
+    state = reduceVisState(state, VisStateActions.runSuitability(op.id));
+    state = flushCreateTableTasks(state);
+
+    const result = state.datasets[op.resultId];
+    expect(
+      result.dataContainer.getPlainIndex().map(i => result.dataContainer.valueAt(i, 2))
+    ).toEqual(scores);
+  });
+
   test('running without a weighted field surfaces an error instead of a dataset', () => {
     let state = reduceVisState(siteState(), VisStateActions.addSuitability('sites'));
     const op = state.suitabilities[0];
