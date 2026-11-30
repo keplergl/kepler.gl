@@ -851,3 +851,78 @@ test('#FlowLayer -> replacing a dataset refreshes rendered flows and hover data'
   }
   t.end();
 });
+
+test('#FlowLayer -> coincident routes use the combined magnitude after filtering', async t => {
+  const datasets = await createNewDataEntryMock({
+    info: {id: dataId},
+    data: processCsvData(
+      'start_lat,start_lng,end_lat,end_lng,weight\n' +
+        '37.77,-122.42,37.79,-122.40,5\n37.77,-122.42,37.79,-122.40,7\n' +
+        '37.77,-122.42,37.79,-122.40,0\n37.77,-122.42,37.79,-122.40,\n' +
+        '37.79,-122.40,37.77,-122.42,3'
+    )
+  });
+  const layer = new FlowLayer({dataId});
+  layer.updateLayerConfig({
+    columns: {
+      lat0: {value: 'start_lat', fieldIdx: 0},
+      lng0: {value: 'start_lng', fieldIdx: 1},
+      lat1: {value: 'end_lat', fieldIdx: 2},
+      lng1: {value: 'end_lng', fieldIdx: 3},
+      count: {value: 'weight', fieldIdx: 4}
+    }
+  });
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [layer],
+    layerData: [layer.formatLayerData(datasets, {})],
+    layerOrder: [layer.id]
+  };
+  const getMagnitudes = async (clusteringEnabled = true) => {
+    layer.updateLayerVisConfig({flowClusteringEnabled: clusteringEnabled});
+    const [composite] = layer.renderLayer({
+      data: state.layerData[0],
+      gpuFilter: {},
+      objectHovered: null,
+      mapState: {},
+      layerCallbacks: {},
+      idx: 0,
+      visible: true
+    });
+    const provider = layer.getDataProvider();
+    await provider.setFlowmapState({
+      viewport: {width: 400, height: 400, longitude: -122.41, latitude: 37.78, zoom: 12},
+      settings: {
+        clusteringEnabled: composite.props.clusteringEnabled,
+        clusteringAuto: true,
+        maxTopFlowsDisplayNum: composite.props.maxTopFlowsDisplayNum
+      }
+    });
+    return (provider.getFlowsForFlowmapLayer() || []).map(flow => flow.count);
+  };
+
+  t.deepEqual(await getMagnitudes(), [3, 12], 'combines matching direction, not reverse');
+  const provider = layer.getDataProvider();
+  const providerData = provider.getFlowmapData();
+  const route = await provider.getFlowByIndex(1);
+  t.equal(route?.count, 12, 'route picking receives the combined count');
+  t.equal(
+    (await provider.getTotalsForLocation(route?.sourceId))?.outgoingCount,
+    12,
+    'the route and location totals agree'
+  );
+  t.notEqual(state.layerData[0].layerData.flows, providerData.flows, 'raw flow rows stay intact');
+  t.equal(state.layerData[0].layerData.flows[0].count, 5, 'leaves the source flow unchanged');
+  t.deepEqual(await getMagnitudes(false), [3, 12], 'still aggregates without clustering');
+  t.equal(layer.getDataProvider().getFlowmapData(), providerData, 'unchanged data is reused');
+  state = reducer(state, VisStateActions.addFilter(dataId));
+  state = reducer(state, VisStateActions.setFilter(0, 'name', 'weight'));
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [3, 7]));
+  t.deepEqual(await getMagnitudes(), [3, 12], 'matching routes still combine in a sparse result');
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [3, 5]));
+  t.deepEqual(await getMagnitudes(), [3, 5], 'omits only the filtered row from the sum');
+  state = reducer(state, VisStateActions.removeFilter(0));
+  t.deepEqual(await getMagnitudes(), [3, 12], 'restores both directions and the complete count');
+  t.end();
+});
