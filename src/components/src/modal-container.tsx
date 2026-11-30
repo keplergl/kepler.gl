@@ -313,7 +313,7 @@ export default function ModalContainerFactory(
       }
       this.props.visStateActions.updateVisData(
         label === baseLabel ? dataset : {...dataset, info: {...dataset.info, label}},
-        {autoCreateLayers: true, centerMap: true, padding: 'visible'}
+        {autoCreateLayers: true, centerMap: true, padding: 48}
       );
       this._closeModal();
     };

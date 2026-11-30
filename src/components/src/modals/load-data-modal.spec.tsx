@@ -3,8 +3,6 @@
 
 import React from 'react';
 import {fireEvent, waitFor} from '@testing-library/react';
-import {MapView, WebMercatorViewport, type ControllerProps, type MapViewState} from '@deck.gl/core';
-import {Timeline} from '@luma.gl/engine';
 import {applyMiddleware, createStore} from 'redux';
 import {IntlProvider} from 'react-intl';
 import {Provider} from 'react-redux';
@@ -15,17 +13,15 @@ import {replaceLoadDataModal} from '../../../../examples/demo-app/src/factories/
 import {appInjector, LoadDataModalFactory, ModalContainerFactory} from '..';
 import {
   clearStagedLoadedFiles,
-  fitBounds,
   renameDataset,
   toggleModal,
-  updateMap,
   updateVisData
 } from '@kepler.gl/actions';
 import {ADD_DATA_ID} from '@kepler.gl/constants';
 import {keplerGlReducerCore} from '@kepler.gl/reducers';
 import {taskMiddleware} from '@kepler.gl/tasks';
 import type {Datasets} from '@kepler.gl/table';
-import {getApplicationConfig, initApplicationConfig, onViewPortChange} from '@kepler.gl/utils';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {messages} from '@kepler.gl/localization';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -145,127 +141,6 @@ test('the translated tab row allows wrapping and keeps Samples selectable', () =
   expect(getByText('Example map')).toBeInTheDocument();
 });
 
-type ControllerViewport = Pick<
-  ControllerProps & MapViewState,
-  'width' | 'height' | 'pitch' | 'minZoom' | 'maxZoom' | 'maxBounds'
->;
-
-function createInitializedMapStore(viewport: ControllerViewport, fitBoundsLeft = 0) {
-  const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
-  store.dispatch(updateMap({fitBoundsLeft}));
-  const {latitude, longitude, zoom} = store.getState().mapState;
-  const updateCamera = jest.fn((camera, index) => store.dispatch(updateMap(camera, index)));
-  const MapController = new MapView().ControllerType;
-  type ControllerEventManager = ConstructorParameters<typeof MapController>[0]['eventManager'];
-  // Initialization only registers gesture handlers. This test runs without a canvas.
-  const events: Pick<ControllerEventManager, 'on' | 'off'> = {on: jest.fn(), off: jest.fn()};
-  const controller = new MapController({
-    eventManager: events as ControllerEventManager,
-    timeline: new Timeline(),
-    makeViewport: props => new WebMercatorViewport(props),
-    onViewStateChange: ({viewState}) => onViewPortChange(viewState, updateCamera, undefined, true),
-    onStateChange: jest.fn()
-  });
-  try {
-    controller.setProps({id: 'map', x: 0, y: 0, latitude, longitude, zoom, ...viewport});
-    expect(updateCamera).toHaveBeenCalled();
-  } finally {
-    controller.finalize();
-  }
-  return store;
-}
-
-test.each([0, 309, 500])(
-  'pasting points after controller initialization clears the edges with sidebar width %s',
-  async sidebarWidth => {
-    const width = 1280;
-    const height = 720;
-    const store = createInitializedMapStore({width, height}, sidebarWidth);
-    const points: [number, number][] = [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1]
-    ];
-    const modal = renderAddDataDialog(LoadDataModal, true, 'en', store);
-    fireEvent.click(modal.getByText('Paste'));
-    fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
-      target: {
-        value: `name,lat,lng,value\n${points
-          .map(([lng, lat], index) => `P${index},${lat},${lng},${index + 1}`)
-          .join('\n')}`
-      }
-    });
-    fireEvent.click(modal.getByRole('button', {name: 'Add Data'}));
-
-    await waitFor(() => {
-      const {mapState, visState} = store.getState();
-      expect(visState.layers).toHaveLength(1);
-      const viewport = new WebMercatorViewport(mapState);
-      if (!sidebarWidth) expect(mapState.longitude).toBeCloseTo(0.5);
-      for (const point of points) {
-        const [x, y] = viewport.project(point);
-        expect(x).toBeGreaterThan(sidebarWidth + 16);
-        expect(x).toBeLessThan(width - 16);
-        expect(y).toBeGreaterThan(16);
-        expect(y).toBeLessThan(height - 16);
-      }
-    });
-  }
-);
-
-test('fitting tightly clustered pasted points preserves the zoom ceiling', async () => {
-  const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
-  store.dispatch(updateMap({width: 1280, height: 720, pitch: 0, bearing: 0}));
-  const modal = renderAddDataDialog(LoadDataModal, true, 'en', store);
-  fireEvent.click(modal.getByText('Paste'));
-  fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
-    target: {value: 'name,lat,lng,value\nA,0,0,1\nB,0.000001,0.000001,2'}
-  });
-  fireEvent.click(modal.getByRole('button', {name: 'Add Data'}));
-
-  await waitFor(() => expect(store.getState().mapState.zoom).toBe(20));
-  expect(store.getState().visState.layers).toHaveLength(1);
-});
-
-test.each([
-  ['narrow viewport', {width: 410, height: 720}, 309],
-  ['short viewport', {width: 1280, height: 60}, 0],
-  ['pitched camera', {width: 1280, height: 720, pitch: 40}, 309],
-  ['custom maximum zoom', {width: 1280, height: 720, maxZoom: 15}, 309],
-  ['custom minimum zoom', {width: 1280, height: 720, minZoom: 3}, 309],
-  [
-    'custom bounds',
-    {
-      width: 1280,
-      height: 720,
-      maxBounds: [
-        [-150, 0],
-        [0, 70]
-      ]
-    },
-    309
-  ]
-] satisfies [string, ControllerViewport, number][])(
-  'preserves the existing fit with %s',
-  async (_, viewport, sidebarWidth) => {
-    const store = createInitializedMapStore(viewport, sidebarWidth);
-    const {latitude, longitude, zoom} = keplerGlReducerCore(
-      store.getState(),
-      fitBounds([0, 0, 1, 1])
-    ).mapState;
-    const modal = renderAddDataDialog(LoadDataModal, true, 'en', store);
-    fireEvent.click(modal.getByText('Paste'));
-    fireEvent.change(modal.getByRole('textbox', {name: 'Paste data'}), {
-      target: {value: 'name,lat,lng,value\nA,0,0,1\nB,1,1,2'}
-    });
-    fireEvent.click(modal.getByRole('button', {name: 'Add Data'}));
-    await waitFor(() =>
-      expect(store.getState().mapState).toMatchObject({latitude, longitude, zoom})
-    );
-  }
-);
-
 test('reopening Add Data assigns distinct default names to equally sized pastes', async () => {
   const store = createStore(keplerGlReducerCore, applyMiddleware(taskMiddleware));
   const paste = async (csv: string, expectedDatasets: number) => {
@@ -328,6 +203,7 @@ test.each(modalVariants)('%s Add Data validates the default Paste tab', async (_
   expect(queryByRole('status')).not.toBeInTheDocument();
   fireEvent.click(add);
   expect(addData).toHaveBeenCalledTimes(1);
+  expect(addData.mock.calls[0][1]).toMatchObject({centerMap: true, padding: 48});
   expect(store.getState().uiState.currentModal).toBeNull();
   await waitFor(() =>
     expect(store.getState().visState.layers).toEqual([

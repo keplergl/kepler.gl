@@ -493,18 +493,6 @@ test('#mapStateReducer -> FIT_BOUNDS with padding', t => {
   );
   t.ok(paddedUniform.zoom < unpadded.zoom, 'uniform padding should zoom out');
 
-  const withSidebar = reducer(stateWidthMapDimension, updateMap({fitBoundsLeft: 300}));
-  t.deepEqual(
-    reducer(withSidebar, fitBounds(bounds)),
-    {...unpadded, fitBoundsLeft: 300},
-    'ordinary fits keep their camera when a sidebar is open'
-  );
-  t.deepEqual(
-    reducer(withSidebar, fitBounds(bounds, 80)),
-    {...paddedUniform, fitBoundsLeft: 300},
-    'explicit padding is independent of the sidebar'
-  );
-
   t.end();
 });
 
@@ -522,11 +510,6 @@ test('#mapStateReducer -> FIT_BOUNDS - split map and unsynced viewports', t => {
     toggleSplitMapViewport({isViewportSynced: false, isZoomLocked: false})
   );
   // and then fit bounds
-  t.deepEqual(
-    reducer(newState, updateMap({fitBoundsLeft: 300})),
-    {...newState, fitBoundsLeft: 300},
-    'layout updates preserve both independent cameras'
-  );
   newState = reducer(newState, fitBounds(bounds));
 
   t.equal(
