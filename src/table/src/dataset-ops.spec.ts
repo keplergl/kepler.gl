@@ -1188,6 +1188,46 @@ describe('dataset-ops engine', () => {
     expect(result.data.rows[2].slice(1)).toEqual([0, null]);
   });
 
+  test('Spatial Join merges the matching rows when consecutive points match different pairs', () => {
+    const geo = {kind: 'geojson', fieldName: 'geom'} as const;
+    const fields = [{name: 'geom', type: ALL_FIELD_TYPES.geojson}];
+    const points = (longitudes: number[]) =>
+      makeTable({
+        id: 'points',
+        fields,
+        rows: longitudes.map(x => [{type: 'Point', coordinates: [x, 1]}])
+      });
+    const regions = makeTable({
+      id: 'regions',
+      fields: [...fields, {name: 'value', type: ALL_FIELD_TYPES.integer}],
+      rows: [
+        [square(0, 0, 4, 2), 1],
+        [square(-2, -1, 2, 3), 10],
+        [square(2, -1, 6, 3), 100]
+      ]
+    });
+    const merged = spatialJoinDatasets(points([1, 3, 1]), regions, {
+      leftGeo: geo,
+      rightGeo: geo,
+      aggregations: {geom: DATASET_OPS_AGGREGATIONS.merge, value: DATASET_OPS_AGGREGATIONS.sum}
+    });
+    expect(merged.data.rows.map(row => [row[1], row[3]])).toEqual([
+      [2, 11],
+      [2, 101],
+      [2, 11]
+    ]);
+    // Only the western merges reach -1 and only the eastern merge reaches 5.
+    const check = spatialJoinDatasets(points([-1, 5]), importDerived(merged), {
+      leftGeo: geo,
+      rightGeo: {kind: 'geojson', fieldName: 'geom_merge'},
+      aggregations: {value_sum: DATASET_OPS_AGGREGATIONS.sum}
+    });
+    expect(check.data.rows.map(row => row.slice(1))).toEqual([
+      [2, 22],
+      [1, 101]
+    ]);
+  });
+
   test('Spatial Join polygon dissolve retains untouched holes and disjoint parts', () => {
     const outer = square(0, 0, 8, 8);
     outer.geometry.coordinates.push(square(2, 2, 6, 6).geometry.coordinates[0].slice().reverse());
@@ -1271,7 +1311,7 @@ describe('dataset-ops engine', () => {
     expect(next.data.rows.map(row => row[1])).toEqual([1, 1, 1, 1, 0]);
   });
 
-  test.each(['disjoint', 'elevated', 'wrapped', 'antimeridian', 'mixed'] as const)(
+  test.each(['disjoint', 'elevated', 'wrapped', 'antimeridian', 'unclosed', 'mixed'] as const)(
     'spatialJoinDatasets retains the collection for %s geometry',
     scenario => {
       const outer = square(0, 0, 4, 4);
@@ -1288,6 +1328,10 @@ describe('dataset-ops engine', () => {
         elevated: [outer, elevated],
         wrapped: [square(359, 0, 364, 4), square(361, 1, 363, 3)],
         antimeridian: [square(-179, 0, 179, 4), inner],
+        unclosed: [
+          outer,
+          {type: 'MultiPolygon', coordinates: [[inner.geometry.coordinates[0].slice(0, -1)]]}
+        ],
         mixed: [outer, {type: 'Point', coordinates: [2, 2]}]
       }[scenario];
       // Use a dedicated join-geometry column so even malformed-for-overlay data
