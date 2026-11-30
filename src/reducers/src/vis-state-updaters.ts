@@ -2565,6 +2565,9 @@ export const removeLayerGroupUpdater = (
   };
 };
 
+// Keep the pre-toggle choices on the live group only. Saved maps keep their existing format.
+const hiddenBeforeGroupToggle = Symbol('hiddenBeforeGroupToggle');
+
 /**
  * Update a layer group (label, visibility, layer membership)
  * @memberof visStateUpdaters
@@ -2589,15 +2592,26 @@ export const updateLayerGroupUpdater = (
     });
   }
 
-  const newLayerGroup = {
+  const newLayerGroup: typeof layerGroup & {[hiddenBeforeGroupToggle]?: string[]} = {
     ...layerGroup,
     ...options
   };
 
   if (newLayerGroup.isVisible !== layerGroup.isVisible) {
-    const layerIds = getFlatLayerOrder(newLayerGroup.layerOrder);
+    const layerIds = new Set(getFlatLayerOrder(newLayerGroup.layerOrder));
+    if (newLayerGroup.isVisible) {
+      for (const id of newLayerGroup[hiddenBeforeGroupToggle] ?? []) {
+        layerIds.delete(id);
+      }
+      delete newLayerGroup[hiddenBeforeGroupToggle];
+    } else {
+      newLayerGroup[hiddenBeforeGroupToggle] = state.layers
+        .filter(layer => layerIds.has(layer.id) && !layer.config.isVisible)
+        .map(layer => layer.id);
+    }
+
     newState = newState.layers.reduce((acc, layer) => {
-      if (layerIds.includes(layer.id)) {
+      if (layerIds.has(layer.id)) {
         return layerConfigChangeUpdater(acc, {
           oldLayer: layer,
           newConfig: {isVisible: newLayerGroup.isVisible}
