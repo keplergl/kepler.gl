@@ -1000,6 +1000,34 @@ test('Processor => processGeojson: keeps explicit null-like strings and padded I
   t.end();
 });
 
+test('Processor => processGeojson: keeps digit-only WKB properties eligible for geometry layers', t => {
+  const pointAtOrigin = '0101000000' + '00'.repeat(16);
+  const truncatedWkb = '0101000000';
+  const ids = [truncatedWkb, 'London', 'Rome', 'Paris', 'Berlin', 'Oslo'];
+  const features = ids.map((id, i) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [1, 2]},
+    properties: {shape: i === 0 ? pointAtOrigin : null, id}
+  }));
+  const {fields, rows} = processGeojson({
+    type: 'FeatureCollection',
+    features
+  });
+
+  const shape = fields.find(field => field.name === 'shape');
+  t.equal(shape.type, ALL_FIELD_TYPES.geojson, 'infers geometry for the secondary property');
+  t.equal(shape.analyzerType, DATA_TYPES.GEOMETRY, 'retains the geometry analyzer type');
+  t.equal(rows[0][shape.fieldIdx], pointAtOrigin, 'preserves the WKB for rendering');
+  const id = fields.find(field => field.name === 'id');
+  t.equal(id.type, ALL_FIELD_TYPES.string, 'keeps an incomplete WKB header as a text ID');
+  t.deepEqual(
+    rows.map(row => row[id.fieldIdx]),
+    ids,
+    'preserves all IDs verbatim'
+  );
+  t.end();
+});
+
 test('Processor => processGeojson: protects leading zeros in an integer-named property past the type sample', t => {
   const features = Array.from({length: 60}, (_, i) => ({
     type: 'Feature',

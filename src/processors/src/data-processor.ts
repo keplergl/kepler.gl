@@ -31,6 +31,7 @@ import {
   getSampleForTypeAnalyzeArrow,
   getFieldsFromData,
   h3IsValid,
+  isCompleteWkb,
   notNullorUndefined,
   renameDuplicateFields,
   toArray
@@ -219,8 +220,10 @@ function processRowsWithHeader(
   const sample = getSampleForTypeAnalyze({fields: headerRow, rows});
   const fields = getFieldsFromData(sample, headerRow);
   if (geojsonTextColumns) {
-    for (const index of geojsonTextColumns) {
+    for (const [index, literalType] of geojsonTextColumns) {
       const field = fields[index];
+      // Digit-only WKB already retains its source string as a geometry field.
+      if (literalType === 'wkb' && field.type === ALL_FIELD_TYPES.geojson) continue;
       field.type = ALL_FIELD_TYPES.string;
       field.analyzerType = AnalyzerDATA_TYPES.STRING;
       field.format = '';
@@ -253,15 +256,19 @@ function processRowsWithHeader(
 // and date inference remains unchanged for GeoJSON columns without these values.
 const GEOJSON_LITERAL_TEXT = /^(?:[+-]?0\d+|null|NULL|Null|NaN|\/N)$/;
 
-function getGeojsonTextColumns(rows: unknown[][]): Set<number> {
-  const textColumns = new Set<number>();
+function getGeojsonTextColumns(rows: unknown[][]): Map<number, 'text' | 'wkb'> {
+  const textColumns = new Map<number, 'text' | 'wkb'>();
   for (const row of rows) {
     for (let index = 0; index < row.length; index++) {
       const value = row[index];
       if (value === '') {
         row[index] = null;
-      } else if (typeof value === 'string' && GEOJSON_LITERAL_TEXT.test(value)) {
-        textColumns.add(index);
+      } else if (
+        typeof value === 'string' &&
+        textColumns.get(index) !== 'text' &&
+        GEOJSON_LITERAL_TEXT.test(value)
+      ) {
+        textColumns.set(index, isCompleteWkb(value) ? 'wkb' : 'text');
       }
     }
   }
