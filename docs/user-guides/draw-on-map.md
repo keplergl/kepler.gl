@@ -51,6 +51,8 @@ Polygons, rectangles, and circles can filter other layers so that only features 
 - **Rectangle** becomes a filter as soon as you finish drawing it.
 - **Polygon** and **Circle** stay a sketch until you right-click and choose **Filter Layers**, then pick the layers to filter.
 
+For a Flow layer, both the origin and destination must fall inside the shape or on its boundary. In H3 mode, the filter uses the cell centers.
+
 Filtered shapes use a dashed outline. A filter icon appears on the shape; click it to select the filter.
 
 Points and lines cannot be used as filters.

@@ -560,6 +560,9 @@ function hasFiniteLngLat(pos: unknown): pos is number[] {
 }
 
 export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
+  if (layer.type === LAYER_TYPES.flow && layer.hasAllColumns?.() === false) {
+    return () => false;
+  }
   const getPosition = layer.getPositionAccessor(dataContainer);
 
   switch (layer.type) {
@@ -617,6 +620,7 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
         const pos = getPosition(data);
         return hasFiniteLngLat(pos) && isInPolygon(pos, filter.value);
       };
+    case LAYER_TYPES.flow:
     case LAYER_TYPES.arc:
     case LAYER_TYPES.line:
       if (layer.config?.columnMode === 'neighbors') {

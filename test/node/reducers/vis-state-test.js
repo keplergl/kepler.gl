@@ -4,6 +4,7 @@
 /* eslint-disable max-statements */
 import test from 'tape-catch';
 import sinon from 'sinon';
+import {latLngToCell} from 'h3-js';
 import * as arrow from 'apache-arrow';
 import {console as Console} from 'global/window';
 
@@ -75,6 +76,7 @@ import {
   ALL_FIELD_TYPES,
   TIME_INTERVALS,
   DatasetType,
+  EDITOR_AVAILABLE_LAYERS,
   EDITOR_MODES,
   LAYER_VIS_CONFIGS,
   DEFAULT_TEXT_LABEL,
@@ -7717,6 +7719,78 @@ function pointLayerByLat(state, latField) {
 function layerDataIndexes(state, layer) {
   return state.layerData[state.layers.indexOf(layer)].data.map(d => d.index);
 }
+
+test('#visStateReducer -> POLYGON: filter Flow rows by both endpoints', async t => {
+  t.ok(EDITOR_AVAILABLE_LAYERS.includes('flow'), 'Flow is selectable in the polygon layer picker');
+  const origin = latLngToCell(10, 10, 8);
+  const destination = latLngToCell(10, 12, 8);
+  const outside = latLngToCell(10, 30, 8);
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'trips'},
+    data: processCsvData(
+      [
+        'lat0,lng0,lat1,lng1,source_h3,target_h3,weight',
+        `10,10,10,12,${origin},${destination},1`,
+        `10,10,10,30,${origin},${outside},2`,
+        `10,30,10,12,${outside},${destination},3`,
+        `10,30,10,30,${outside},${outside},4`,
+        `10,10,10,12,${origin},${destination},5`,
+        `10,10,10,,${origin},,2`
+      ].join('\n')
+    )
+  });
+  let state = {...INITIAL_VIS_STATE, datasets};
+  for (const [columnMode, columns] of [
+    ['LAT_LNG', {lat0: 'lat0', lng0: 'lng0', lat1: 'lat1', lng1: 'lng1'}],
+    ['H3', {sourceH3: 'source_h3', targetH3: 'target_h3'}]
+  ]) {
+    state = reducer(
+      state,
+      VisStateActions.addLayer({
+        type: 'flow',
+        id: columnMode,
+        config: {dataId: 'trips', columnMode, columns}
+      })
+    );
+  }
+
+  state = reducer(state, VisStateActions.addFilter('trips'));
+  state = reducer(state, VisStateActions.setFilter(0, 'name', 'weight'));
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [1, 4]));
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+
+  for (const [i, layer] of state.layers.entries()) {
+    t.deepEqual(
+      state.layerData[i].layerData.flows.map(flow => flow.index),
+      [0],
+      `${layer.config.columnMode} keeps flows matching both the polygon and weight range`
+    );
+  }
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [0], 'Filtered Data contains the matching flow');
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: incomplete Flow endpoints on an Arrow dataset', async t => {
+  const table = arrow.tableFromArrays({latitude: Float64Array.of(10)});
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'trips'},
+    data: processArrowBatches(table.batches)
+  });
+  let state = reducer(
+    {...INITIAL_VIS_STATE, datasets},
+    VisStateActions.addLayer({
+      type: 'flow',
+      id: 'trips-flow',
+      config: {dataId: 'trips', columns: {lat0: 'latitude'}}
+    })
+  );
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [], 'an unconfigured Flow has no matches');
+  t.end();
+});
 
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();
