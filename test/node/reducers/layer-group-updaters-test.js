@@ -191,6 +191,26 @@ test('#visStateReducer -> UPDATE_LAYER_GROUP -> toggle visibility cascades to la
   t.end();
 });
 
+test('#visStateReducer -> showing a group restores individual layer visibility', t => {
+  let state = createStateWithGroup();
+  const [visible, hidden] = state.layers;
+  state = reducer(state, VisStateActions.layerToggleVisibility(visible.id, true));
+  state = reducer(state, VisStateActions.layerToggleVisibility(hidden.id, false));
+
+  const toggleGroup = isVisible =>
+    VisStateActions.updateLayerGroup({id: 'test_group_1', options: {isVisible}});
+  state = reducer(state, toggleGroup(false));
+  t.notOk(state.layers[0].config.isVisible, 'hiding the group hides the visible member');
+  state = reducer(state, toggleGroup(true));
+  t.ok(state.layers[0].config.isVisible, 'showing the group restores the visible member');
+  t.notOk(state.layers[1].config.isVisible, 'the individually hidden member stays hidden');
+
+  state = reducer(state, VisStateActions.layerToggleVisibility(hidden.id, true));
+  state = reducer(reducer(state, toggleGroup(false)), toggleGroup(true));
+  t.ok(state.layers[1].config.isVisible, 'the next toggle uses the latest individual choice');
+  t.end();
+});
+
 test('#visStateReducer -> UPDATE_LAYER_GROUP -> legend flag does not change map visibility', t => {
   const state = createStateWithGroup();
   const layer0Id = state.layers[0].id;
