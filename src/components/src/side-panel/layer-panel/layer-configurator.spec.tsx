@@ -545,7 +545,7 @@ test('Point opacity keeps its slider visible and reveals field settings from the
   expect(group).toHaveClass('disabled');
 });
 
-test('Flow Count offers only numeric fields while name selectors still offer text fields', async () => {
+async function renderFlowConfigurator(savedTextCountMode?: string) {
   const fields = [
     {name: 'weight', type: 'integer'},
     {name: 'fraction', type: 'real'},
@@ -554,9 +554,15 @@ test('Flow Count offers only numeric fields while name selectors still offer tex
   const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
   await dataset.importData({data: {fields, rows: [[5, 0.5, 'A-B']]}});
   const layer = new KeplerGlLayers.FlowLayer({dataId: dataset.id});
-  const updateLayerConfig = jest.fn();
+  if (savedTextCountMode) {
+    layer.updateLayerConfig({
+      columnMode: savedTextCountMode,
+      columns: layer.assignColumn('count', dataset.fields[2])
+    });
+  }
+  const updateLayerConfig = jest.fn(config => layer.updateLayerConfig(config));
 
-  renderWithTheme(
+  const renderLayer = () => (
     <IntlWrapper>
       <LayerConfigurator
         layer={layer}
@@ -573,11 +579,22 @@ test('Flow Count offers only numeric fields while name selectors still offer tex
     </IntlWrapper>
   );
 
-  const openColumn = (label: string) => {
-    const row = screen.getAllByText(label)[0].closest('.layer-config__column__selector')!;
-    fireEvent.click(within(row as HTMLElement).getByText('Select a field'));
+  const view = render(renderLayer(), {
+    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+  });
+  const column = (label: string) => {
+    const mode = view.container
+      .querySelector('.layer-column-mode-panel input:checked')!
+      .closest<HTMLElement>('.layer-column-mode-panel')!;
+    const row = within(mode).getByText(label).closest('.layer-config__column__selector');
+    return within(row as HTMLElement);
   };
-  openColumn('count');
+  return {column, updateLayerConfig, rerender: () => view.rerender(renderLayer())};
+}
+
+test('Flow Count offers only numeric fields while name selectors still offer text fields', async () => {
+  const {column, updateLayerConfig} = await renderFlowConfigurator();
+  fireEvent.click(column('count').getByText('Select a field'));
   expect(screen.getByText('weight')).toBeInTheDocument();
   expect(screen.queryByText('route label')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('fraction'));
@@ -587,6 +604,27 @@ test('Flow Count offers only numeric fields while name selectors still offer tex
     })
   });
 
-  openColumn('source name');
+  fireEvent.click(column('source name').getByText('Select a field'));
   expect(screen.getByText('route label')).toBeInTheDocument();
 });
+
+test.each(['LAT_LNG', 'H3'])(
+  'a saved text Count stays visible until replaced in %s mode',
+  async mode => {
+    const {column, updateLayerConfig, rerender} = await renderFlowConfigurator(mode);
+    const count = column('count');
+    const selected = count.getByText('route label');
+    const errorBorder = {border: `1px solid ${theme.errorColor}`};
+    expect(count.getByRole('button')).toBeInvalid();
+    expect(selected.closest('.item-selector__dropdown')).toHaveStyle(errorBorder);
+    expect(updateLayerConfig).not.toHaveBeenCalled();
+
+    fireEvent.click(selected);
+    fireEvent.click(screen.getByText('fraction'));
+    expect(updateLayerConfig).toHaveBeenCalledTimes(1);
+    rerender();
+    const replacement = column('count').getByText('fraction');
+    expect(column('count').getByRole('button')).toBeValid();
+    expect(replacement.closest('.item-selector__dropdown')).not.toHaveStyle(errorBorder);
+  }
+);

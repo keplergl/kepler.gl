@@ -391,6 +391,7 @@ class ItemSelectorUnmemoized extends Component<
         tabIndex={!this.props.multiSelect && !disabled ? 0 : undefined}
         aria-expanded={this.props.multiSelect ? undefined : this.state.showTypeahead}
         aria-disabled={this.props.multiSelect ? undefined : Boolean(disabled)}
+        aria-invalid={this.props.multiSelect ? undefined : this.props.isError}
         onKeyDown={this._handleKeyDown}
       >
         <div style={{position: 'relative'}}>
