@@ -584,16 +584,14 @@ test.each([
     const panel = view.container
       .querySelector('.layer-column-mode-panel input:checked')!
       .closest<HTMLElement>('.layer-column-mode-panel')!;
-    const openColumn = (label: string, selection = 'Select a field') => {
-      const row = within(panel)
-        .getByText(label, {exact: false})
-        .closest<HTMLElement>('.layer-config__column__selector')!;
-      fireEvent.click(within(row).getByText(selection));
+    const openPicker = (container: HTMLElement, selection = 'Select a field') => {
+      fireEvent.click(within(container).getByText(selection));
       return within(document.querySelector<HTMLElement>('.list-selector')!);
     };
 
     expect(updateLayerConfig).not.toHaveBeenCalled();
-    const options = openColumn('count', savedCount?.value);
+    const countGroup = screen.getByText('count').closest<HTMLElement>('.layer-config-group')!;
+    const options = openPicker(countGroup, savedCount?.value);
     expect(options.getByText('weight')).toBeInTheDocument();
     expect(options.queryByText('route label')).not.toBeInTheDocument();
     expect(options.queryByText('enabled')).not.toBeInTheDocument();
@@ -603,6 +601,9 @@ test.each([
         count: expect.objectContaining({value: 'fraction', fieldIdx: 1})
       })
     });
-    expect(openColumn(endpoint).getByText('route label')).toBeInTheDocument();
+    const endpointRow = within(panel)
+      .getByText(endpoint, {exact: false})
+      .closest<HTMLElement>('.layer-config__column__selector')!;
+    expect(openPicker(endpointRow).getByText('route label')).toBeInTheDocument();
   }
 );

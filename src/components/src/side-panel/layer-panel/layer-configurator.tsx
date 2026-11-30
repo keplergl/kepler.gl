@@ -2773,7 +2773,7 @@ export default function LayerConfiguratorFactory(
       );
     }
 
-    _renderFlowLayerConfig({layer, visConfiguratorProps}) {
+    _renderFlowLayerConfig({layer, visConfiguratorProps, layerConfiguratorProps}) {
       const {visConfig} = layer.config;
       const renderingModeOptions = (
         layer.visConfigSettings.flowLinesRenderingMode?.options || []
@@ -2787,6 +2787,17 @@ export default function LayerConfiguratorFactory(
 
       return (
         <StyledLayerVisualConfigurator>
+          <LayerConfigGroup label="columns.flow.count">
+            <FieldSelector
+              fields={layerConfiguratorProps.fields}
+              filterFieldTypes={['integer', 'real']}
+              value={layer.config.columns.count.value}
+              erasable
+              onSelect={field =>
+                layerConfiguratorProps.onChange({columns: layer.assignColumn('count', field)})
+              }
+            />
+          </LayerConfigGroup>
           <LayerConfigGroup label={'layer.color'}>
             <LayerColorRangeSelector {...visConfiguratorProps} property="colorRange" />
             <VisConfigSwitch
@@ -2883,13 +2894,14 @@ export default function LayerConfiguratorFactory(
         ? datasets[layer.config.dataId] || {}
         : {};
       const {config} = layer;
-      const sourceColumnModes =
-        layer.type === 'contour'
-          ? layer.supportedColumnModes?.map(mode => ({
-              ...mode,
-              optionalColumns: mode.optionalColumns?.filter(key => key !== 'value')
-            })) ?? null
-          : layer.supportedColumnModes;
+      const valueColumn =
+        layer.type === 'contour' ? 'value' : layer.type === 'flow' ? 'count' : null;
+      const sourceColumnModes = valueColumn
+        ? layer.supportedColumnModes?.map(mode => ({
+            ...mode,
+            optionalColumns: mode.optionalColumns?.filter(key => key !== valueColumn)
+          })) ?? null
+        : layer.supportedColumnModes;
 
       const visConfiguratorProps = getVisConfiguratorProps(this.props);
       const layerConfiguratorProps = getLayerConfiguratorProps(this.props);
