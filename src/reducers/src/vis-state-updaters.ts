@@ -3969,6 +3969,36 @@ function fieldNamesEqual(current: {name: string}[], incoming?: {name: string}[] 
 }
 
 /**
+ * A feed can briefly omit fields. Reject only snapshots that would break a
+ * filter or field encoding; unrelated changes still use the existing rebind path.
+ */
+function getMissingRefreshBindings(
+  state: VisState,
+  dataId: string,
+  incoming: {name: string}[]
+): string[] {
+  const current = new Set(state.datasets[dataId].fields.map(field => field.name));
+  const next = new Set(incoming.map(field => field.name));
+  const missing = new Set<string>();
+  const check = (name: string | null | undefined) => {
+    if (name && current.has(name) && !next.has(name)) missing.add(name);
+  };
+  for (const filter of state.filters) {
+    const index = filter.dataId.indexOf(dataId);
+    if (index >= 0 && filter.type !== FILTER_TYPES.polygon) {
+      check(filter.name[index]);
+      if (filter.type === FILTER_TYPES.timeRange) check(toArray(filter.endName)[index]);
+    }
+  }
+  for (const layer of state.layers) {
+    if (layer.config.dataId !== dataId) continue;
+    Object.values(layer.visualChannels).forEach(({field}) => check(layer.config[field]?.name));
+    layer.config.textLabel?.forEach(label => check(label.field?.name));
+  }
+  return [...missing];
+}
+
+/**
  * When a remote snapshot changes column names, old layer fieldIdx / filter names
  * can point at the wrong column. Re-bind by name and drop configs that no longer fit.
  */
@@ -4073,7 +4103,22 @@ export function refreshDatasetSuccessUpdater(
     ...(typeof result.size === 'number' ? {size: result.size} : {})
   };
 
-  const schemaUnchanged = fieldNamesEqual(dataset.fields, result.data?.fields);
+  const incomingFields = result.data?.fields;
+  const schemaUnchanged = fieldNamesEqual(dataset.fields, incomingFields);
+
+  if (!schemaUnchanged && !result.notModified && incomingFields) {
+    const missing = getMissingRefreshBindings(state, dataId, incomingFields);
+    if (missing.length) {
+      return refreshDatasetErrorUpdater(state, {
+        dataId,
+        error: new Error(
+          `Refresh skipped: missing columns used by this map: ${missing.join(
+            ', '
+          )}. Existing data and settings were kept.`
+        )
+      });
+    }
+  }
 
   // Apply the snapshot to the table currently in the store. Progress may have
   // copied it off the object that started the fetch; the task never mutates it.

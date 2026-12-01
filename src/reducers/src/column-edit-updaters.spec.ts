@@ -750,6 +750,60 @@ describe('column edits', () => {
     ).not.toBe(result);
   });
 
+  test('a transient missing refresh field cannot clear the active filter or layer color', () => {
+    let state = withCities();
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', ['west']));
+    const filter = state.filters[0];
+    const layer = state.layers.find(candidate => candidate.config.colorField?.name === 'region');
+    expect(layer).toBeDefined();
+    const fields = state.datasets.cities.fields;
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {
+        notModified: false,
+        etag: 'invalid-snapshot',
+        data: {
+          fields: fields.filter(field => field.name !== 'region'),
+          rows: [[39, -122, 7]]
+        }
+      })
+    );
+
+    expect(state.filters[0]).toBe(filter);
+    expect(state.layers).toContain(layer);
+    expect(state.datasets.cities.fields.map(field => field.name)).toContain('region');
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)[2]).toBe('west');
+    expect(state.datasets.cities.metadata).toMatchObject({
+      refreshStatus: 'error',
+      refreshError: expect.stringContaining('region')
+    });
+    expect(state.datasets.cities.metadata?.etag).not.toBe('invalid-snapshot');
+
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {
+        notModified: false,
+        etag: 'valid-snapshot',
+        data: {
+          fields,
+          rows: [
+            [39, -122, 'west', 7],
+            [40, -121, 'east', 12]
+          ]
+        }
+      })
+    );
+
+    expect(state.filters[0].value).toEqual(['west']);
+    expect(state.layers).toContain(layer);
+    expect(state.datasets.cities.filteredIndex).toEqual([0]);
+    expect(state.datasets.cities.metadata).toMatchObject({
+      refreshStatus: 'idle',
+      etag: 'valid-snapshot'
+    });
+    expect(state.datasets.cities.metadata?.refreshError).toBeUndefined();
+  });
+
   test.each(['refresh', 'append'])('pending statistics complete after a normal %s', update => {
     let state = withCities();
     const types = state.datasets.cities.fields.map(field => field.type);
