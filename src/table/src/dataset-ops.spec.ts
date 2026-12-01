@@ -1091,6 +1091,101 @@ describe('dataset-ops engine', () => {
     expect(result.data.rows[0]).toHaveLength(3);
   });
 
+  describe('spatial join uses the source geometry', () => {
+    const geo = {kind: 'geojson', fieldName: 'geom'} as const;
+    const table = (id: string, geometries: unknown[]) =>
+      makeTable({
+        id,
+        fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+        rows: geometries.map(geometry => [geometry])
+      });
+    const line = (coordinates: number[][]) => ({type: 'LineString', coordinates});
+    const point = (coordinates: number[]) => ({type: 'Point', coordinates});
+    const area = table('square', [square(-1, -1, 1, 1)]);
+
+    test('intersects the actual line, not where its vertices average out', () => {
+      const lines = table('lines', [
+        line([
+          [-3, 0],
+          [0, 0]
+        ]),
+        line([
+          [-2, -2],
+          [-2, 2],
+          [2, 2],
+          [2, -2]
+        ]),
+        line([
+          [-3, 0],
+          [3, 0]
+        ]),
+        line([
+          [-3, 1],
+          [-1, 1]
+        ]),
+        {
+          type: 'MultiLineString',
+          coordinates: [
+            [
+              [-3, 0],
+              [0, 0]
+            ],
+            [
+              [5, 5],
+              [6, 6]
+            ]
+          ]
+        },
+        line([
+          [-3, 4],
+          [3, 4]
+        ])
+      ]);
+      const config = {leftGeo: geo, rightGeo: geo, aggregations: {}};
+      const forward = spatialJoinDatasets(lines, area, config);
+      const reverse = spatialJoinDatasets(area, lines, config);
+      expect(forward.data.rows.map(row => row[1])).toEqual([1, 0, 1, 1, 1, 0]);
+      expect(reverse.data.rows[0][1]).toBe(4);
+    });
+
+    test('intersects nested collections in either input, counting each row only once', () => {
+      const collections = table('collections', [
+        {
+          type: 'Feature',
+          properties: {label: 'target'},
+          geometry: {
+            type: 'GeometryCollection',
+            geometries: [
+              point([0, 0]),
+              {type: 'GeometryCollection', geometries: [point([0.5, 0]), point([10, 10])]}
+            ]
+          }
+        },
+        {
+          type: 'Feature',
+          geometry: {type: 'GeometryCollection', geometries: [point([10, 10])]},
+          properties: {}
+        },
+        {type: 'Feature', geometry: {type: 'GeometryCollection', geometries: []}, properties: {}},
+        {
+          type: 'Feature',
+          geometry: {type: 'GeometryCollection', geometries: [null]},
+          properties: {}
+        }
+      ]);
+      const config = {
+        leftGeo: geo,
+        rightGeo: geo,
+        predicate: 'intersects',
+        aggregations: {}
+      } as const;
+      const forward = spatialJoinDatasets(collections, area, config);
+      const reverse = spatialJoinDatasets(area, collections, config);
+      expect(forward.data.rows.map(row => row[1])).toEqual([1, 0, 0, 0]);
+      expect(reverse.data.rows[0][1]).toBe(1);
+    });
+  });
+
   test('spatialJoinDatasets joins points contained by H3 cells', () => {
     const cell = latLngToCell(37.77, -122.42, 8);
     const hexes = makeTable({

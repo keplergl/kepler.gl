@@ -12,7 +12,7 @@ import {booleanOverlap} from '@turf/boolean-overlap';
 import {booleanTouches} from '@turf/boolean-touches';
 import {difference} from '@turf/difference';
 import {union} from '@turf/union';
-import type {Feature, MultiPolygon, Polygon} from 'geojson';
+import type {Feature, Geometry, MultiPolygon, Polygon} from 'geojson';
 
 import {aggregateValues, resultFieldType} from './aggregations';
 import {
@@ -209,6 +209,154 @@ function dissolveSpatialJoinPolygons(feature: Feature | null): Feature | null {
   }
 }
 
+type JoinSpatialValue = ParsedSpatialValue | {kind: 'retained'; features: Feature[]};
+type IntersectionBounds = [west: number, south: number, east: number, north: number];
+type BoundedFeature = {
+  feature: Feature;
+  bounds: IntersectionBounds;
+  lineStart: [number, number] | null;
+  isPolygon: boolean;
+};
+type IntersectionCache = WeakMap<NonNullable<JoinSpatialValue>, BoundedFeature[]>;
+
+function isPosition(value: unknown): boolean {
+  return Array.isArray(value) && Number.isFinite(value[0]) && Number.isFinite(value[1]);
+}
+
+function isPath(value: unknown): boolean {
+  return Array.isArray(value) && value.length >= 2 && value.every(isPosition);
+}
+
+function getIntersectionFeatures(feature: Feature): Feature[] {
+  if (feature.geometry.type === 'LineString') {
+    return isPath(feature.geometry.coordinates) ? [feature] : [];
+  }
+  if (feature.geometry.type === 'MultiLineString') {
+    const paths = feature.geometry.coordinates;
+    return Array.isArray(paths) && paths.length && paths.every(isPath) ? [feature] : [];
+  }
+  const features: Feature[] = [];
+  const pending: Geometry[] = [feature.geometry];
+  const visited = new Set<Geometry>();
+  while (pending.length) {
+    const geometry = pending.pop();
+    if (!geometry || typeof geometry !== 'object' || visited.has(geometry)) {
+      continue;
+    }
+    visited.add(geometry);
+    if (geometry.type === 'GeometryCollection') {
+      if (Array.isArray(geometry.geometries)) {
+        for (const child of geometry.geometries) {
+          pending.push(child);
+        }
+      }
+      continue;
+    }
+    const part: Feature = {type: 'Feature', geometry, properties: {}};
+    if (
+      (geometry.type === 'Point' && isPosition(geometry.coordinates)) ||
+      (geometry.type === 'MultiPoint' &&
+        Array.isArray(geometry.coordinates) &&
+        geometry.coordinates.length > 0 &&
+        geometry.coordinates.every(isPosition)) ||
+      (geometry.type === 'LineString' && isPath(geometry.coordinates)) ||
+      (geometry.type === 'MultiLineString' &&
+        Array.isArray(geometry.coordinates) &&
+        geometry.coordinates.length > 0 &&
+        geometry.coordinates.every(isPath)) ||
+      (isPolygonFeature(part) && hasPolygonCoordinates(part))
+    ) {
+      features.push(part);
+    }
+  }
+  return features;
+}
+
+function expandBounds(positions: unknown[], bounds: IntersectionBounds): void {
+  if (typeof positions[0] === 'number' && typeof positions[1] === 'number') {
+    const x = positions[0];
+    const y = positions[1];
+    bounds[0] = Math.min(bounds[0], x);
+    bounds[1] = Math.min(bounds[1], y);
+    bounds[2] = Math.max(bounds[2], x);
+    bounds[3] = Math.max(bounds[3], y);
+  } else {
+    for (const child of positions) {
+      if (Array.isArray(child)) {
+        expandBounds(child, bounds);
+      }
+    }
+  }
+}
+
+function getBoundedFeatures(
+  value: NonNullable<JoinSpatialValue>,
+  cache: IntersectionCache
+): BoundedFeature[] {
+  const cached = cache.get(value);
+  if (cached) {
+    return cached;
+  }
+  const feature = value.kind === 'retained' ? null : toFeature(value);
+  const features = value.kind === 'retained' ? value.features : feature ? [feature] : [];
+  const result = features.map(item => {
+    const bounds: IntersectionBounds = [Infinity, Infinity, -Infinity, -Infinity];
+    const geometry = item.geometry;
+    if (geometry.type !== 'GeometryCollection') {
+      expandBounds(geometry.coordinates, bounds);
+    }
+    const first =
+      geometry.type === 'LineString'
+        ? geometry.coordinates[0]
+        : geometry.type === 'MultiLineString'
+        ? geometry.coordinates[0][0]
+        : null;
+    return {
+      feature: item,
+      bounds,
+      lineStart: first ? [first[0], first[1]] : null,
+      isPolygon: isPolygonFeature(item)
+    } satisfies BoundedFeature;
+  });
+  cache.set(value, result);
+  return result;
+}
+
+function retainedGeometryIntersects(
+  left: JoinSpatialValue,
+  right: JoinSpatialValue,
+  cache: IntersectionCache
+): boolean {
+  if (!left || !right) {
+    return false;
+  }
+  const leftFeatures = getBoundedFeatures(left, cache);
+  const rightFeatures = getBoundedFeatures(right, cache);
+  for (const a of leftFeatures) {
+    for (const b of rightFeatures) {
+      if (
+        a.bounds[0] <= b.bounds[2] &&
+        a.bounds[1] <= b.bounds[3] &&
+        a.bounds[2] >= b.bounds[0] &&
+        a.bounds[3] >= b.bounds[1]
+      ) {
+        try {
+          if (
+            (a.isPolygon && b.lineStart && polygonContainsPoint(a.feature, b.lineStart)) ||
+            (b.isPolygon && a.lineStart && polygonContainsPoint(b.feature, a.lineStart)) ||
+            booleanIntersects(a.feature, b.feature)
+          ) {
+            return true;
+          }
+        } catch {
+          // Ignore a malformed member without dropping other valid matches.
+        }
+      }
+    }
+  }
+  return false;
+}
+
 // Coerce numeric strings, but not missing cells, booleans or containers to zero.
 function readCoordinate(value: unknown): number {
   return typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')
@@ -219,8 +367,9 @@ function readCoordinate(value: unknown): number {
 function readSpatialValue(
   dataset: DatasetOpsTable,
   rowIndex: number,
-  geo: SpatialGeoSource
-): ParsedSpatialValue {
+  geo: SpatialGeoSource,
+  predicate: SpatialJoinPredicate
+): JoinSpatialValue {
   if (geo.kind === 'latlng') {
     const latField = findFieldByName(dataset.fields, geo.latField);
     const lngField = findFieldByName(dataset.fields, geo.lngField);
@@ -251,6 +400,14 @@ function readSpatialValue(
   if (isPolygonFeature(feature)) {
     // Turf predicates may return true for malformed coordinates instead of throwing.
     return hasPolygonCoordinates(feature) ? {kind: 'polygon', feature} : null;
+  }
+  const type = feature.geometry.type;
+  if (
+    predicate === SPATIAL_JOIN_PREDICATES.intersects &&
+    (type === 'LineString' || type === 'MultiLineString' || type === 'GeometryCollection')
+  ) {
+    const features = getIntersectionFeatures(feature);
+    return features.length ? {kind: 'retained', features} : null;
   }
   const lngLat = getLngLat(feature);
   return lngLat ? {kind: 'point', lngLat} : null;
@@ -394,8 +551,9 @@ export function spatialJoinDatasets(
   const nRight = rowCount(right);
   const predicate = config.predicate || SPATIAL_JOIN_PREDICATES.intersects;
   const rightValues = Array.from({length: nRight}, (_, i) =>
-    readSpatialValue(right, i, config.rightGeo)
+    readSpatialValue(right, i, config.rightGeo, predicate)
   );
+  const intersectionCache: IntersectionCache = new WeakMap();
 
   const usedNames = new Set<string>();
   const geoNames = new Set(fieldNamesForGeoSource(config.leftGeo));
@@ -443,10 +601,15 @@ export function spatialJoinDatasets(
   ];
 
   const rows = Array.from({length: nLeft}, (_, leftIndex) => {
-    const leftValue = readSpatialValue(left, leftIndex, config.leftGeo);
+    const leftValue = readSpatialValue(left, leftIndex, config.leftGeo, predicate);
     const matched: number[] = [];
     for (let rightIndex = 0; rightIndex < nRight; rightIndex++) {
-      if (geometriesMatchPredicate(leftValue, rightValues[rightIndex], predicate)) {
+      const rightValue = rightValues[rightIndex];
+      const matches =
+        leftValue?.kind === 'retained' || rightValue?.kind === 'retained'
+          ? retainedGeometryIntersects(leftValue, rightValue, intersectionCache)
+          : geometriesMatchPredicate(leftValue, rightValue, predicate);
+      if (matches) {
         matched.push(rightIndex);
       }
     }
