@@ -90,8 +90,7 @@ export function groupByDataset(
         continue;
       }
       const values = indexes.map(index => rowValue(dataset, index, sourceField));
-      const value = aggregateValues(values, technique);
-      row.push(technique === 'countUnique' && value === null ? 0 : value);
+      row.push(aggregateValues(values, technique));
     }
     return row;
   });

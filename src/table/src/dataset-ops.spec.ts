@@ -1061,6 +1061,57 @@ describe('dataset-ops engine', () => {
     expect(reverse.data.rows.map(row => row[3])).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
+  test('Spatial Join counts zero unique values for unmatched or all-null matches', () => {
+    const points = makeTable({
+      id: 'points',
+      fields: [
+        {name: 'group', type: ALL_FIELD_TYPES.string},
+        {name: 'lat', type: ALL_FIELD_TYPES.real},
+        {name: 'lng', type: ALL_FIELD_TYPES.real}
+      ],
+      rows: [
+        ['all', 0, 0],
+        ['all', 10, 10],
+        ['all', 20, 20]
+      ]
+    });
+    const polygons = makeTable({
+      id: 'polygons',
+      fields: [
+        {name: 'geom', type: ALL_FIELD_TYPES.geojson},
+        {name: 'name', type: ALL_FIELD_TYPES.string},
+        {name: 'value', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [square(-1, -1, 1, 1), 'square', 6],
+        [square(19, 19, 21, 21), null, null]
+      ]
+    });
+
+    const joined = spatialJoinDatasets(points, polygons, {
+      leftGeo: {kind: 'latlng', latField: 'lat', lngField: 'lng'},
+      rightGeo: {kind: 'geojson', fieldName: 'geom'},
+      aggregations: {
+        name: DATASET_OPS_AGGREGATIONS.countUnique,
+        value: DATASET_OPS_AGGREGATIONS.average
+      }
+    });
+    expect(joined.data.rows.map(row => row.slice(-3))).toEqual([
+      [1, 1, 6],
+      [0, 0, null],
+      [1, 0, null]
+    ]);
+
+    const grouped = groupByDataset(importDerived(joined), {
+      fieldName: 'group',
+      aggregations: {
+        count: DATASET_OPS_AGGREGATIONS.average,
+        name_countUnique: DATASET_OPS_AGGREGATIONS.average
+      }
+    });
+    expect(grouped.data.rows).toEqual([['all', 2 / 3, 1 / 3]]);
+  });
+
   test('spatialJoinDatasets leftColumns omits unselected attributes and keeps geometry', () => {
     const polygons = makeTable({
       id: 'polys',
