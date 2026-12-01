@@ -4,7 +4,7 @@
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {getFieldsFromData, latLngToCell} from '@kepler.gl/common-utils';
 import {Binary, Int64, Table, TimestampMillisecond, Uint64, vectorFromArray} from 'apache-arrow';
-import {datasetToFeatureCollection, processArrowTable} from '@kepler.gl/processors';
+import {datasetToFeatureCollection, processArrowTable, processGeojson} from '@kepler.gl/processors';
 import {Response} from 'node-fetch';
 import {ProtoDataset} from '@kepler.gl/types';
 import {getFilterProps, timeToUnixMilli, validateInputData} from '@kepler.gl/utils';
@@ -51,6 +51,21 @@ function makeTable({
     rows
   });
   return table;
+}
+
+function makeProfileTable(id: string, values: [string, unknown][]) {
+  const data = processGeojson({
+    type: 'FeatureCollection',
+    features: values.map(([name, profile], i) => ({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [i, 0]},
+      properties: {name, profile}
+    }))
+  });
+  if (!data) {
+    throw new Error('Could not import the GeoJSON dataset');
+  }
+  return new KeplerTable({info: {id, label: id}, color: [0, 0, 0]}).updateSchema(data);
 }
 
 function makeInt64Data(values: (bigint | null)[], type: Int64 | Uint64 = new Int64()) {
@@ -557,6 +572,51 @@ describe('dataset-ops engine', () => {
       });
     }
   );
+
+  test('grouping imported GeoJSON uses the value of structured keys', () => {
+    const source = makeProfileTable('source', [
+      ['a', {tier: 1, tags: ['a', 'b']}],
+      ['b', {tier: 2, tags: ['a', 'b']}],
+      ['c', {tags: ['a', 'b'], tier: 1}],
+      ['d', {tier: 1, tags: ['b', 'a']}]
+    ]);
+
+    const result = groupByDataset(source, {fieldName: 'profile', aggregations: {name: 'count'}});
+    expect(result.data.rows).toEqual([
+      [{tier: 1, tags: ['a', 'b']}, 2],
+      [{tier: 2, tags: ['a', 'b']}, 1],
+      [{tier: 1, tags: ['b', 'a']}, 1]
+    ]);
+  });
+
+  test('joining imported GeoJSON matches equivalent objects without matching scalar text', () => {
+    const left = makeProfileTable('left', [
+      ['a', {tier: 1, nested: {x: 3, y: 4}}],
+      ['b', {tier: 2, nested: {x: 3, y: 4}}],
+      ['c', {nested: {y: 4, x: 3}, tier: 1}],
+      ['d', {tier: 3}]
+    ]);
+    const right = makeProfileTable('right', [
+      ['one', {nested: {y: 4, x: 3}, tier: 1}],
+      ['two', {tier: 2, nested: {x: 3, y: 4}}],
+      ['text', '[object Object]'],
+      ['serialized-text', '\0{"tier":3}']
+    ]);
+
+    const result = joinDatasets(left, right, {
+      leftField: 'profile',
+      rightField: 'profile',
+      leftColumns: ['name'],
+      rightColumns: ['name'],
+      type: 'LEFT'
+    });
+    expect(result.data.rows).toEqual([
+      ['a', 'one'],
+      ['b', 'two'],
+      ['c', 'one'],
+      ['d', null]
+    ]);
+  });
 
   test('joinDatasets supports LEFT, INNER, and FULL with null keys', () => {
     const left = makeTable({
