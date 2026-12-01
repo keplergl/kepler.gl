@@ -1124,6 +1124,48 @@ describe('dataset-ops engine', () => {
     expect(result.data.rows[0][3]).toBe(3);
   });
 
+  test('H3 cells inside an empty polygon hole do not intersect its filled area', () => {
+    const x = -122.41845932318311;
+    const y = 37.77670234943567;
+    const shell = square(x - 0.006, y - 0.004, x + 0.006, y + 0.004);
+    const hole = [
+      [x + 0.003, y + 0.002],
+      [x + 0.003, y - 0.002],
+      [x - 0.003, y - 0.002],
+      [x - 0.003, y + 0.002],
+      [x + 0.003, y + 0.002]
+    ];
+    const donut = {
+      ...shell,
+      geometry: {...shell.geometry, coordinates: [...shell.geometry.coordinates, hole]}
+    };
+    const insideCell = square(x - 0.0001, y - 0.0001, x + 0.0001, y + 0.0001);
+    const hexes = makeTable({
+      id: 'cells',
+      fields: [{name: 'hex', type: ALL_FIELD_TYPES.h3}],
+      rows: [['8928308280fffff']]
+    });
+    const polygons = makeTable({
+      id: 'areas',
+      fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+      rows: [[donut], [shell], [insideCell], [square(0, 0, 1, 1)]]
+    });
+    const geo = {kind: 'geojson', fieldName: 'geom'} as const;
+    const h3 = {kind: 'h3', fieldName: 'hex'} as const;
+    const forward = spatialJoinDatasets(hexes, polygons, {
+      leftGeo: h3,
+      rightGeo: geo,
+      aggregations: {}
+    });
+    const reverse = spatialJoinDatasets(polygons, hexes, {
+      leftGeo: geo,
+      rightGeo: h3,
+      aggregations: {}
+    });
+    expect(forward.data.rows[0][1]).toBe(2);
+    expect(reverse.data.rows.map(row => row[1])).toEqual([0, 1, 1, 0]);
+  });
+
   test('spatialJoinDatasets joins polygons contained by the left polygon', () => {
     const left = makeTable({
       id: 'outer',

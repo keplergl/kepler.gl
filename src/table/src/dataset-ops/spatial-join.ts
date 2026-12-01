@@ -37,10 +37,14 @@ import {
   fieldNamesForGeoSource
 } from './types';
 
+type Bounds = [west: number, south: number, east: number, north: number];
+type PolygonValue = {kind: 'polygon'; feature: Feature; bounds?: Bounds};
+type H3Value = {kind: 'h3'; index: string; polygon?: PolygonValue | null};
+
 export type ParsedSpatialValue =
-  | {kind: 'polygon'; feature: NonNullable<ReturnType<typeof parseGeometry>>}
+  | PolygonValue
   | {kind: 'point'; lngLat: [number, number]}
-  | {kind: 'h3'; index: string}
+  | H3Value
   | null;
 
 export function suggestSpatialGeo(fields: Field[]): SpatialGeoSource | null {
@@ -320,6 +324,48 @@ function h3ToPolygonFeature(index: string): Feature | null {
   return feature;
 }
 
+function getPolygonBounds(value: PolygonValue): Bounds {
+  if (!value.bounds) {
+    const bounds: Bounds = [Infinity, Infinity, -Infinity, -Infinity];
+    const geometry = value.feature.geometry as Polygon | MultiPolygon;
+    const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    for (const polygon of polygons) {
+      for (const point of polygon[0]) {
+        bounds[0] = Math.min(bounds[0], point[0]);
+        bounds[1] = Math.min(bounds[1], point[1]);
+        bounds[2] = Math.max(bounds[2], point[0]);
+        bounds[3] = Math.max(bounds[3], point[1]);
+      }
+    }
+    value.bounds = bounds;
+  }
+  return value.bounds;
+}
+
+function h3IntersectsPolygon(cell: H3Value, polygon: PolygonValue): boolean | undefined {
+  if (cell.polygon === undefined) {
+    const feature = h3ToPolygonFeature(cell.index);
+    cell.polygon = feature ? {kind: 'polygon', feature} : null;
+  }
+  if (!cell.polygon) {
+    return false;
+  }
+  const c = getPolygonBounds(cell.polygon);
+  if (c[2] - c[0] > 180) {
+    // An unsplit H3 boundary can cross the antimeridian. Keep the previous
+    // predicate there rather than introduce a different planar approximation.
+    return undefined;
+  }
+  const p = getPolygonBounds(polygon);
+  return (
+    c[0] <= p[2] &&
+    c[1] <= p[3] &&
+    c[2] >= p[0] &&
+    c[3] >= p[1] &&
+    turfMatch(booleanIntersects, cell.polygon, polygon)
+  );
+}
+
 function toFeature(value: ParsedSpatialValue): Feature | null {
   if (!value) {
     return null;
@@ -373,7 +419,16 @@ export function geometriesMatchPredicate(
     case SPATIAL_JOIN_PREDICATES.touches:
       return turfMatch(booleanTouches, left, right);
     case SPATIAL_JOIN_PREDICATES.intersects:
-    default:
+    default: {
+      const h3PolygonMatch =
+        left?.kind === 'h3' && right?.kind === 'polygon'
+          ? h3IntersectsPolygon(left, right)
+          : left?.kind === 'polygon' && right?.kind === 'h3'
+          ? h3IntersectsPolygon(right, left)
+          : undefined;
+      if (h3PolygonMatch !== undefined) {
+        return h3PolygonMatch;
+      }
       if (left?.kind === 'polygon' && right?.kind === 'polygon') {
         return turfMatch(booleanIntersects, left, right);
       }
@@ -382,6 +437,7 @@ export function geometriesMatchPredicate(
         leftContainsRight(right, left) ||
         turfMatch(booleanIntersects, left, right)
       );
+    }
   }
 }
 
