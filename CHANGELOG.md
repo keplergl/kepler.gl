@@ -15,6 +15,26 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.31] - Dec 1 2026
+
+- b7e308c6f fix(spatial-join): dissolve overlapping polygon matches (#4520)
+- 430470150 fix(layers): restore individual visibility after a group toggle (#4521)
+- 850492070 fix(legend): reflect hidden layer groups (#4516)
+- bbd365669 fix(flow): combine coincident directed routes (#4519)
+- bfdd3d5ce fix(layers): support polygon filtering for flows (#4517)
+- 919c5e41e docs(import): explain the reserved GeoJSON property (#4518)
+- bb82c2a6c fix(flow): restrict Count to numeric fields (#4515)
+- fdb81e8f2 fix(import): preserve literal GeoJSON strings (#4507)
+- 7ab61ffaa fix(export): preserve elevation in PointZ shapefiles (#4508)
+- 9434254e7 fix(export): preserve GeoJSON feature metadata and property types (#4509)
+- d828c92dc fix(export): omit invalid generated point latitudes (#4506)
+- 6c42c5a57 fix(suitability): score constant and zero-weight factors correctly (#4505)
+- 4e8638063 fix(import): add padding when fitting pasted data (#4504)
+- fe869814e fix(charts): keep cross-filter selections in sync (#4502)
+- 1e53ccb0f fix(timeline): respect numeric offsets in ISO timestamps (#4503)
+- 1002df264 fix(charts): distinguish missing matrix averages from zero (#4501)
+- d9a633613 fix(charts): render negative vertical bars (#4500)
+
 ## [3.3.0-alpha.30] - Nov 29 2026
 
 - eefe607da fix(timeline): step exact time selections between ticks (#4483)
