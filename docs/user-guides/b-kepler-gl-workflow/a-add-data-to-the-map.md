@@ -107,6 +107,8 @@ id,geometry
 
 ### GeoJSON
 
+**Large integer identifiers:** Encode identifiers outside JavaScript’s safe integer range (±9,007,199,254,740,991) as JSON strings in the source file or pasted GeoJSON. For example, use `"record_id": "9007199254740993"` rather than `"record_id": 9007199254740993`. Unquoted values can round during import, making different IDs appear identical. Changing the field type after import cannot recover the original digits.
+
 **Reserved property name:** Kepler.gl uses `_geojson` for its internal geometry column. A feature property named `_geojson` will not appear as a separate dataset field and is omitted from GeoJSON export. To keep the value, rename the key inside each feature's `properties` object to an unused name, such as `source_code`, before importing. Leave the feature's `geometry` unchanged.
 
 #### Coordinate order and legacy arrays
