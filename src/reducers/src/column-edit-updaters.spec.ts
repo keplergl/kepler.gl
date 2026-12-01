@@ -384,6 +384,29 @@ describe('column edits', () => {
     expect(state.charts[0].yAxis?.field).toEqual({name: 'pop', type: 'string'});
   });
 
+  test('changing a filtered integer to string resets the incompatible range and warns', () => {
+    const table = makeTable('values', {
+      fields: [{name: 'value', type: ALL_FIELD_TYPES.integer}],
+      rows: [[10], [15], [20], [30]]
+    });
+    let state = withFilter(withTables(table), 'values', 'value');
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', [10, 20]));
+    drainTasksForTesting();
+    state = changeType(state, 'values', 'value', ALL_FIELD_TYPES.string);
+
+    expect(state.filters[0]).toMatchObject({type: FILTER_TYPES.multiSelect, value: []});
+    expect(state.datasets.values.filteredIndex).toEqual([0, 1, 2, 3]);
+    expect(state.datasets.values.dataContainer.rowAsArray(1)).toEqual(['15']);
+    const [task] = drainTasksForTesting();
+    expect(succeedTaskInTest(task, undefined).payload).toMatchObject({
+      type: 'warning',
+      message: expect.stringContaining('reset its numeric range filter')
+    });
+
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', ['15']));
+    expect(state.datasets.values.filteredIndex).toEqual([1]);
+  });
+
   test('type change preserves polygon filters targeting the dataset', () => {
     let state = withCities();
     const polygonFilter: PolygonFilter = {

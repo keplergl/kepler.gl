@@ -81,6 +81,7 @@ import {
   disableGpuIfInverted,
   filterTypeUsesGpu,
   getPlotBaseIndexByDataId,
+  createNotification,
   errorNotification,
   successNotification,
   editorFeaturesToFeatureCollection,
@@ -5030,6 +5031,7 @@ export function updateDatasetUpdater(
   const datasetIdsToRefilter = new Set<string>([dataId]);
 
   // 2. reconcile filters
+  let resetNumericRange = false;
   let newFilters = state.filters
     .map(filter => {
       const vi = filter.dataId.indexOf(dataId);
@@ -5091,6 +5093,14 @@ export function updateDatasetUpdater(
         yAxis = yAxisField && FILTER_PLOT_Y_AXIS_TYPES.has(yAxisField.type) ? yAxisField : null;
       }
 
+      // Numeric intervals are not categorical selections. Do not copy their
+      // endpoints or create a category chip for every distinct matching value.
+      const rangeBecameString =
+        filter.type === FILTER_TYPES.range &&
+        updated.type === FILTER_TYPES.multiSelect &&
+        newFieldsByName.get(newName)?.type === ALL_FIELD_TYPES.string;
+      resetNumericRange ||= rangeBecameString && filter.enabled !== false;
+
       let nextFilter = {
         ...updated,
         yAxis,
@@ -5099,7 +5109,9 @@ export function updateDatasetUpdater(
           : {}),
         // clamp the user's previous selection into the new domain instead of
         // resetting it to the full range
-        value: adjustValueToFilterDomain(filter.value, updated)
+        ...(rangeBecameString
+          ? {value: [], inverted: false}
+          : {value: adjustValueToFilterDomain(filter.value, updated)})
       };
       if (leavingTimeFilter) {
         nextFilter = clearTimelineFilterState(nextFilter);
@@ -5207,6 +5219,22 @@ export function updateDatasetUpdater(
 
   // 7. recompute layer domains + data for the updated dataset
   nextState = updateAllLayerDomainData(nextState, dataId);
+
+  if (resetNumericRange) {
+    return withTask(
+      nextState,
+      ACTION_TASK_ADD_NOTIFICATION().map(() =>
+        addNotification(
+          createNotification({
+            id: `numeric-range-reset-${dataId}`,
+            type: 'warning',
+            message:
+              'Changing a column to text reset its numeric range filter. Select text values to filter the column again.'
+          })
+        )
+      )
+    );
+  }
 
   return nextState;
 }
