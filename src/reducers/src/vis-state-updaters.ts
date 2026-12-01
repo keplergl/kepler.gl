@@ -5922,6 +5922,7 @@ export function updateAllLayerDomainData<S extends VisState>(
   const dataIds = typeof dataId === 'string' ? [dataId] : dataId;
   const newLayers: Layer[] = [];
   const newLayerData: any[] = [];
+  let {clicked, hoverInfo} = state;
 
   state.layers.forEach((oldLayer, i) => {
     if (oldLayer.config.dataId && dataIds.includes(oldLayer.config.dataId)) {
@@ -5931,7 +5932,22 @@ export function updateAllLayerDomainData<S extends VisState>(
           ? oldLayer
           : oldLayer.updateLayerDomain(state.datasets, updatedFilter);
 
-      const {layerData, layer} = calculateLayerData(newLayer, state, state.layerData[i]);
+      const previousData = state.layerData[i];
+      const {layerData, layer} = calculateLayerData(newLayer, state, previousData);
+
+      // A picked bin is an aggregate snapshot, not a stable feature that can
+      // be reused when its input rows or filter predicate change.
+      if (
+        (oldLayer.type === 'grid' || oldLayer.type === 'hexagon') &&
+        (previousData?.data !== layerData?.data ||
+          previousData?._filterData !== layerData?._filterData)
+      ) {
+        if (oldLayer.isLayerHovered(clicked)) clicked = null;
+        if (oldLayer.isLayerHovered(hoverInfo)) {
+          // Keep the pointer's map and coordinate for the coordinate tooltip.
+          hoverInfo = {...hoverInfo, picked: false, object: null, index: -1, layer: null};
+        }
+      }
 
       newLayers.push(layer);
       newLayerData.push(layerData);
@@ -5944,7 +5960,9 @@ export function updateAllLayerDomainData<S extends VisState>(
   const newState = {
     ...state,
     layers: newLayers,
-    layerData: newLayerData
+    layerData: newLayerData,
+    clicked,
+    hoverInfo
   };
 
   return newState;
