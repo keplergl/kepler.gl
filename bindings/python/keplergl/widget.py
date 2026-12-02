@@ -13,6 +13,15 @@ from ._html_export import export_map_html, DEFAULT_KEPLER_GL_CDN_VERSION
 
 _STATIC_DIR = pathlib.Path(__file__).parent / "static"
 
+
+class _UnspecifiedHeight(int):
+    """Default ``height`` argument, distinct from an explicit ``400``."""
+
+
+# Subclass of int so ``help(KeplerGl)`` still shows ``height=400``.
+_UNSPECIFIED_HEIGHT = _UnspecifiedHeight(400)
+
+
 class KeplerGl(anywidget.AnyWidget):
     """Kepler.gl Jupyter Widget using anywidget."""
 
@@ -26,14 +35,18 @@ class KeplerGl(anywidget.AnyWidget):
     theme = traitlets.Unicode("").tag(sync=True)
     app_name = traitlets.Unicode("kepler.gl").tag(sync=True)
 
-    def __init__(self, data=None, config=None, height=400, mapbox_token="", use_arrow=False, show_docs=False, theme="", app_name="kepler.gl", **kwargs):
+    def __init__(self, data=None, config=None, height=_UNSPECIFIED_HEIGHT, mapbox_token="", use_arrow=False, show_docs=False, theme="", app_name="kepler.gl", **kwargs):
         """
         Initialize KeplerGl widget.
 
         Args:
             data: Dict of dataset name to data (DataFrame, GeoDataFrame, CSV, GeoJSON)
             config: Kepler.gl config dict
-            height: Widget height in pixels
+            height: Widget height in pixels. Defaults to 400. An explicit
+                value, including a later assignment to ``widget.height``,
+                is also used by ``save_to_html()``. Omitting it leaves the
+                notebook widget at 400px and lets the exported HTML fill
+                the browser viewport.
             mapbox_token: Mapbox API access token for Mapbox basemap styles
             use_arrow: If True, serialize DataFrames as Arrow IPC (more compact, preserves types)
             show_docs: Deprecated, kept for compatibility
@@ -47,7 +60,9 @@ class KeplerGl(anywidget.AnyWidget):
         self._use_arrow = use_arrow
         self.theme = theme
         self.app_name = app_name
-        self.height = height
+        self._height_explicit = height is not _UNSPECIFIED_HEIGHT
+        self.height = height if self._height_explicit else 400
+        self.observe(self._mark_height_explicit, names="height")
         self.mapbox_token = mapbox_token
 
         if config:
@@ -55,6 +70,10 @@ class KeplerGl(anywidget.AnyWidget):
 
         if data:
             self._add_data_dict(data)
+
+    def _mark_height_explicit(self, change):
+        """Remember that the caller chose a height after construction."""
+        self._height_explicit = True
 
     def add_data(self, data, name="data", use_arrow=None):
         """Add data to the map.
@@ -89,6 +108,7 @@ class KeplerGl(anywidget.AnyWidget):
         json_encoder=str,
         app_name=None,
         theme=None,
+        height=None,
     ):
         """Export the map to a standalone HTML file.
 
@@ -115,12 +135,22 @@ class KeplerGl(anywidget.AnyWidget):
             theme: UI theme for the kepler.gl component (``"light"``,
                 ``"dark"``, ``"base"``, or ``""``).  If None, uses the value
                 set at widget creation.
+            height: Exported map height in pixels. If omitted, uses the
+                widget height when the caller set one. Otherwise the page
+                fills the browser viewport. Pass an integer to override the
+                widget height for this file.
         """
         data_to_save = data if data is not None else self.data
         config_to_save = config if config is not None else self.config
         token = mapbox_token if mapbox_token is not None else self.mapbox_token
         resolved_theme = theme if theme is not None else self.theme
         resolved_app_name = app_name if app_name is not None else self.app_name
+        if height is not None:
+            resolved_height = height
+        elif self._height_explicit:
+            resolved_height = self.height
+        else:
+            resolved_height = None
 
         html = export_map_html(
             data=data_to_save,
@@ -132,6 +162,7 @@ class KeplerGl(anywidget.AnyWidget):
             json_encoder=json_encoder,
             app_name=resolved_app_name,
             theme=resolved_theme,
+            height=resolved_height,
         )
 
         with open(file_name, "w", encoding="utf-8") as f:
