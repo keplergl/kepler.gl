@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {StructRow, Vector, tableFromIPC} from 'apache-arrow';
+import {parseWKB} from '@math.gl/wkb';
 import GeoJSON from 'ol/format/GeoJSON.js';
 import WKB from 'ol/format/WKB.js';
 import WKT from 'ol/format/WKT.js';
@@ -144,7 +145,20 @@ function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string) | u
       if (typeof value !== 'string' && !(value instanceof Uint8Array)) {
         throw new Error(`Invalid value for ${encoding}`);
       }
-      return writer.writeGeometry(reader.readGeometry(value));
+      try {
+        return writer.writeGeometry(reader.readGeometry(value));
+      } catch (error) {
+        // OpenLayers requires every WKB member to use the root geometry's layout.
+        if (
+          encoding === 'geoarrow.wkb' &&
+          value instanceof Uint8Array &&
+          error instanceof Error &&
+          error.message === 'Inconsistent geometry layout'
+        ) {
+          return JSON.stringify(parseWKB(value).geometry);
+        }
+        throw error;
+      }
     };
   }
 
