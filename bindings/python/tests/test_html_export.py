@@ -495,6 +495,14 @@ class TestExportMapHtml:
         html = export_map_html(data={"d": sample_df}, config={}, mapbox_token="")
         assert 'MAPBOX_TOKEN = ""' in html
 
+    def test_resize_handler_runs_on_mount(self, sample_df):
+        html = export_map_html(data={"d": sample_df}, config={})
+        mount_call = html.find("handleResize();")
+        listener = html.find("window.addEventListener('resize', handleResize);")
+        assert mount_call != -1
+        assert listener != -1
+        assert mount_call < listener
+
 
 class TestSaveToHtml:
     """Tests for the KeplerGl.save_to_html widget method."""

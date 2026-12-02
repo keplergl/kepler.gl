@@ -53,6 +53,22 @@ test('exportUtils -> ExportJson', t => {
   t.end();
 });
 
+test('exportUtils -> ExportHtml measures the viewport on mount', t => {
+  const html = exportMapToHTML({
+    datasets: [],
+    config: {version: 'v1', config: {}},
+    mode: 'READ'
+  });
+
+  const mountCall = html.indexOf('handleResize();');
+  const listener = html.indexOf("window.addEventListener('resize', handleResize);");
+  t.ok(mountCall !== -1, 'exported html should call the resize handler');
+  t.ok(listener !== -1, 'exported html should listen for window resizes');
+  t.ok(mountCall < listener, 'exported html should measure the viewport before the first paint');
+
+  t.end();
+});
+
 test('exportUtils -> ExportHtml includes map info', t => {
   const html = exportMapToHTML({
     datasets: [],

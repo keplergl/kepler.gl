@@ -601,6 +601,8 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 function handleResize() {
                   setDimension({width: window.innerWidth, height: window.innerHeight});
                 };
+                // Measure once on mount so the map fills the viewport before any window resize.
+                handleResize();
                 window.addEventListener('resize', handleResize);
                 return function() {window.removeEventListener('resize', handleResize);};
               }, []);
