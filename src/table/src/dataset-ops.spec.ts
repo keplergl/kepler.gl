@@ -1148,6 +1148,57 @@ describe('dataset-ops engine', () => {
       expect(reverse.data.rows[0][1]).toBe(4);
     });
 
+    test('joins bare collections from GeoJSON objects, JSON text and WKT once per row', () => {
+      const geometry = {type: 'GeometryCollection', geometries: [point([0, 0]), point([0.5, 0])]};
+      const inputs = table('collections', [
+        geometry,
+        JSON.stringify(geometry),
+        'GEOMETRYCOLLECTION (POINT (0 0), POINT (0.5 0))'
+      ]);
+      const config = {leftGeo: geo, rightGeo: geo, aggregations: {}};
+      expect(spatialJoinDatasets(inputs, area, config).data.rows.map(row => row[1])).toEqual([
+        1, 1, 1
+      ]);
+      expect(spatialJoinDatasets(area, inputs, config).data.rows[0][1]).toBe(3);
+    });
+
+    test('retains usable paths in multipart lines and individual points in MultiPoint rows', () => {
+      const multipart = {
+        type: 'MultiLineString',
+        coordinates: [
+          [
+            [-3, 0],
+            [3, 0]
+          ],
+          [[0, 0]]
+        ]
+      };
+      const inputs = table('parts', [
+        multipart,
+        {type: 'GeometryCollection', geometries: [multipart]},
+        {type: 'MultiLineString', coordinates: [[[0, 0]]]},
+        {
+          type: 'MultiPoint',
+          coordinates: [
+            [0, 0],
+            [10, 0]
+          ]
+        },
+        {
+          type: 'MultiPoint',
+          coordinates: [
+            [-2, 0],
+            [2, 0]
+          ]
+        }
+      ]);
+      const config = {leftGeo: geo, rightGeo: geo, aggregations: {}};
+      expect(spatialJoinDatasets(inputs, area, config).data.rows.map(row => row[1])).toEqual([
+        1, 1, 0, 1, 0
+      ]);
+      expect(spatialJoinDatasets(area, inputs, config).data.rows[0][1]).toBe(3);
+    });
+
     test('intersects nested collections in either input, counting each row only once', () => {
       const collections = table('collections', [
         {

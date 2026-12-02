@@ -231,10 +231,6 @@ function getIntersectionFeatures(feature: Feature): Feature[] {
   if (feature.geometry.type === 'LineString') {
     return isPath(feature.geometry.coordinates) ? [feature] : [];
   }
-  if (feature.geometry.type === 'MultiLineString') {
-    const paths = feature.geometry.coordinates;
-    return Array.isArray(paths) && paths.length && paths.every(isPath) ? [feature] : [];
-  }
   const features: Feature[] = [];
   const pending: Geometry[] = [feature.geometry];
   const visited = new Set<Geometry>();
@@ -252,6 +248,20 @@ function getIntersectionFeatures(feature: Feature): Feature[] {
       }
       continue;
     }
+    if (geometry.type === 'MultiLineString') {
+      if (Array.isArray(geometry.coordinates)) {
+        for (const coordinates of geometry.coordinates) {
+          if (isPath(coordinates)) {
+            features.push({
+              type: 'Feature',
+              geometry: {type: 'LineString', coordinates},
+              properties: {}
+            });
+          }
+        }
+      }
+      continue;
+    }
     const part: Feature = {type: 'Feature', geometry, properties: {}};
     if (
       (geometry.type === 'Point' && isPosition(geometry.coordinates)) ||
@@ -260,10 +270,6 @@ function getIntersectionFeatures(feature: Feature): Feature[] {
         geometry.coordinates.length > 0 &&
         geometry.coordinates.every(isPosition)) ||
       (geometry.type === 'LineString' && isPath(geometry.coordinates)) ||
-      (geometry.type === 'MultiLineString' &&
-        Array.isArray(geometry.coordinates) &&
-        geometry.coordinates.length > 0 &&
-        geometry.coordinates.every(isPath)) ||
       (isPolygonFeature(part) && hasPolygonCoordinates(part))
     ) {
       features.push(part);
@@ -305,12 +311,7 @@ function getBoundedFeatures(
     if (geometry.type !== 'GeometryCollection') {
       expandBounds(geometry.coordinates, bounds);
     }
-    const first =
-      geometry.type === 'LineString'
-        ? geometry.coordinates[0]
-        : geometry.type === 'MultiLineString'
-        ? geometry.coordinates[0][0]
-        : null;
+    const first = geometry.type === 'LineString' ? geometry.coordinates[0] : null;
     return {
       feature: item,
       bounds,
@@ -393,7 +394,8 @@ function readSpatialValue(
     return h3IsValid(String(raw)) ? {kind: 'h3', index: String(raw)} : null;
   }
 
-  const feature = parseGeometry(raw);
+  const intersects = predicate === SPATIAL_JOIN_PREDICATES.intersects;
+  const feature = parseGeometry(raw, intersects);
   if (!feature) {
     return null;
   }
@@ -403,8 +405,11 @@ function readSpatialValue(
   }
   const type = feature.geometry.type;
   if (
-    predicate === SPATIAL_JOIN_PREDICATES.intersects &&
-    (type === 'LineString' || type === 'MultiLineString' || type === 'GeometryCollection')
+    intersects &&
+    (type === 'MultiPoint' ||
+      type === 'LineString' ||
+      type === 'MultiLineString' ||
+      type === 'GeometryCollection')
   ) {
     const features = getIntersectionFeatures(feature);
     return features.length ? {kind: 'retained', features} : null;
