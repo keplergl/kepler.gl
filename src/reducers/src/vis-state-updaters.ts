@@ -5031,7 +5031,8 @@ export function updateDatasetUpdater(
   const datasetIdsToRefilter = new Set<string>([dataId]);
 
   // 2. reconcile filters
-  let resetNumericRange = false;
+  const resetRangeIds = new Set<string>();
+  let warnRangeReset = false;
   let newFilters = state.filters
     .map(filter => {
       const vi = filter.dataId.indexOf(dataId);
@@ -5099,7 +5100,10 @@ export function updateDatasetUpdater(
         filter.type === FILTER_TYPES.range &&
         updated.type === FILTER_TYPES.multiSelect &&
         newFieldsByName.get(newName)?.type === ALL_FIELD_TYPES.string;
-      resetNumericRange ||= rangeBecameString && filter.enabled !== false;
+      if (rangeBecameString) {
+        resetRangeIds.add(filter.id);
+        warnRangeReset ||= filter.enabled !== false;
+      }
 
       let nextFilter = {
         ...updated,
@@ -5133,6 +5137,23 @@ export function updateDatasetUpdater(
         : updateFilterPlot(newDatasets, nextFilter, dataId, state.layers);
     })
     .filter(Boolean) as Filter[];
+
+  let charts = remapChartsForDataset(state.charts, dataId, renames, newFieldsByName);
+  if (resetRangeIds.size) {
+    const owners = charts.filter(chart =>
+      chartFilters.chartFilterIds(chart).some(id => resetRangeIds.has(id))
+    );
+    if (owners.length) {
+      const removal = chartFilters.removeChartFilters({...state, filters: newFilters}, owners);
+      newFilters = removal.newFilters;
+      removal.removed.forEach(filter => filter.dataId.forEach(id => datasetIdsToRefilter.add(id)));
+      charts = charts.map(chart =>
+        chart.crossFilter && owners.includes(chart)
+          ? {...chart, crossFilter: {...chart.crossFilter, value: {}}}
+          : chart
+      );
+    }
+  }
 
   // 3. reconcile layers
   const layersToRemove: string[] = [];
@@ -5207,7 +5228,7 @@ export function updateDatasetUpdater(
     filters: newFilters,
     layers: newLayers,
     interactionConfig,
-    charts: remapChartsForDataset(state.charts, dataId, renames, newFieldsByName)
+    charts
   };
 
   // 6. drop layers that lost their required columns
@@ -5220,7 +5241,7 @@ export function updateDatasetUpdater(
   // 7. recompute layer domains + data for the updated dataset
   nextState = updateAllLayerDomainData(nextState, dataId);
 
-  if (resetNumericRange) {
+  if (warnRangeReset) {
     return withTask(
       nextState,
       ACTION_TASK_ADD_NOTIFICATION().map(() =>
