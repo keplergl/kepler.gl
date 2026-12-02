@@ -27,18 +27,27 @@ def _arrow_table_to_base64(table: pa.Table) -> str:
     return base64.b64encode(sink.getvalue().to_pybytes()).decode("utf-8")
 
 
+# Geometry objects are valid GeoJSON documents, same as Feature and FeatureCollection.
+_GEOJSON_TYPES = {
+    "FeatureCollection",
+    "Feature",
+    "Point",
+    "MultiPoint",
+    "LineString",
+    "MultiLineString",
+    "Polygon",
+    "MultiPolygon",
+    "GeometryCollection",
+}
+
+
 def _try_parse_geojson(data: str) -> Optional[dict]:
     """Try to parse a string as GeoJSON. Returns parsed dict if valid GeoJSON, None otherwise."""
     import json
     try:
         parsed = json.loads(data)
-        if isinstance(parsed, dict):
-            # Check for GeoJSON indicators
-            geojson_types = {"FeatureCollection", "Feature", "Point", "MultiPoint",
-                           "LineString", "MultiLineString", "Polygon", "MultiPolygon",
-                           "GeometryCollection"}
-            if parsed.get("type") in geojson_types:
-                return parsed
+        if isinstance(parsed, dict) and parsed.get("type") in _GEOJSON_TYPES:
+            return parsed
     except (json.JSONDecodeError, TypeError):
         pass
     return None
