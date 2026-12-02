@@ -1,6 +1,6 @@
 # Data Formats
 
-kepler.gl supports **CSV**, **GeoJSON**, Pandas **DataFrame** or GeoPandas **GeoDataFrame**.
+kepler.gl supports **CSV**, **GeoJSON**, Pandas **DataFrame**, GeoPandas **GeoDataFrame**, or a PyArrow **Table**.
 
 ## CSV
 
@@ -121,6 +121,23 @@ gdf_empty = gpd.GeoDataFrame({
 map_1.add_data(data=gdf_empty, name='empty_geom')
 ```
 
+## PyArrow Table
+
+The Jupyter widget accepts a [pyarrow.Table][pyarrow_table]. The table is sent as base64-encoded Arrow IPC, which the widget already decodes. A column whose type or `ARROW:extension:name` metadata starts with `geoarrow` is sent as GeoArrow; every other table is sent as Arrow. `use_arrow` does not change this path.
+
+```python
+import geoarrow.pyarrow as ga
+import pyarrow as pa
+
+table = pa.Table.from_arrays(
+    [pa.array([1], type=pa.int64()), ga.as_geoarrow(["POINT (-83.026753 42.513481)"])],
+    ["id", "geometry"],
+)
+map_1.add_data(data=table, name="test", use_arrow=True)
+```
+
+`.save_to_html()` embeds CSV and GeoJSON only, so a PyArrow table on the widget is not included in the exported HTML.
+
 ## WKT
 
 You can embed geometries (Polygon, LineStrings etc) into CSV or DataFrame using [`WKT`][wkt].
@@ -144,3 +161,4 @@ map_1.add_data(df_w_wkt, "df_w_wkt")
 [features]: https://tools.ietf.org/html/rfc7946#section-3.2
 [data_frame]: https://pandas.pydata.org/pandas-docs/stable/reference/api/pandas.DataFrame.html
 [geo_data_frame]: https://geopandas.readthedocs.io/en/latest/data_structures.html#geodataframe
+[pyarrow_table]: https://arrow.apache.org/docs/python/generated/pyarrow.Table.html

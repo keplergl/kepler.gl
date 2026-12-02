@@ -31,7 +31,8 @@ class KeplerGl(anywidget.AnyWidget):
         Initialize KeplerGl widget.
 
         Args:
-            data: Dict of dataset name to data (DataFrame, GeoDataFrame, CSV, GeoJSON)
+            data: Dict of dataset name to data (DataFrame, GeoDataFrame, CSV, GeoJSON,
+                or a PyArrow table)
             config: Kepler.gl config dict
             height: Widget height in pixels
             mapbox_token: Mapbox API access token for Mapbox basemap styles
@@ -60,10 +61,12 @@ class KeplerGl(anywidget.AnyWidget):
         """Add data to the map.
 
         Args:
-            data: DataFrame, GeoDataFrame, CSV string, or GeoJSON dict/string
+            data: DataFrame, GeoDataFrame, CSV string, GeoJSON dict/string, or a
+                PyArrow table
             name: Dataset name/identifier
             use_arrow: If True, serialize DataFrame as Arrow IPC. If None (default),
-                falls back to the widget-level use_arrow setting.
+                falls back to the widget-level use_arrow setting. A PyArrow table
+                is always sent as Arrow IPC.
         """
         updated = copy.deepcopy(self.data)
         updated[name] = data

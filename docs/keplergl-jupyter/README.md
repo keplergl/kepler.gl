@@ -16,7 +16,7 @@ kepler.gl for Jupyter is an advanced geospatial visualization widget for renderi
 
 - [Installation](install.md) – Prerequisites and install instructions
 - [Widget API](widget-api.md) – `KeplerGl()`, `.add_data()`, `.data`
-- [Data Formats](data-formats.md) – CSV, GeoJSON, DataFrame, GeoDataFrame, WKT
+- [Data Formats](data-formats.md) – CSV, GeoJSON, DataFrame, GeoDataFrame, PyArrow Table, WKT
 - [Map Customization](map-customization.md) – Theme, app name, and interactive customization
 - [Save and Load Config](config.md) – `.config`, match config with data
 - [Save and Export Map](save-and-export.md) – `.save_to_html()`

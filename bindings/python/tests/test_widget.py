@@ -71,6 +71,29 @@ def test_add_data_use_arrow_none_preserves_widget_setting(sample_df):
     assert widget._use_arrow is True
 
 
+def test_add_data_pyarrow_table():
+    """add_data accepts a PyArrow table and the widget syncs it as Arrow IPC."""
+    import base64
+    import pyarrow as pa
+    import geoarrow.pyarrow as ga
+    from keplergl.serializers import data_to_json
+
+    points = pa.Table.from_arrays(
+        [pa.array([1], type=pa.int64()), ga.as_geoarrow(["POINT (-83.026753 42.513481)"])],
+        ["id", "geometry"],
+    )
+    widget = KeplerGl()
+    widget.add_data(data=points, name="test", use_arrow=True)
+    widget.add_data(pa.table({"id": [2]}), name="other")
+    assert widget.data["test"].num_rows == 1
+    assert widget.data["other"].num_rows == 1
+
+    payload = data_to_json(widget.data, widget)
+    assert payload["test"]["format"] == "geoarrow"
+    assert b"geoarrow.point" in base64.b64decode(payload["test"]["data"])
+    assert payload["other"]["format"] == "arrow"
+
+
 def test_widget_default_mapbox_token():
     widget = KeplerGl()
     assert widget.mapbox_token == ""
