@@ -606,6 +606,14 @@ class TestEdgeCases:
         assert result["format"] == "geojson"
         assert result["data"]["type"] == "FeatureCollection"
 
+    def test_serialize_geometry_only_geojson_string(self):
+        """A geometry document is GeoJSON, not CSV."""
+        import json
+        geojson_str = json.dumps({"type": "Point", "coordinates": [1, 2]})
+        result = serialize_dataset(geojson_str, "point")
+        assert result["format"] == "geojson"
+        assert result["data"]["type"] == "Point"
+
     def test_serialize_plain_csv_string_is_csv(self):
         """A plain CSV string should not be confused with GeoJSON."""
         csv = "lat,lng\n37.77,-122.42"
