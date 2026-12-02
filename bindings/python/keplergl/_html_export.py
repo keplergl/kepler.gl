@@ -142,20 +142,20 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> str:
     return "\n".join(snippets)
 
 
-def _html_height(height: Optional[int]) -> tuple[str, str]:
-    """Return ``(js_expression, css_height)`` for the exported map.
+def _html_height(height: Optional[int]) -> str:
+    """Return the CSS height of the exported map container.
 
     ``None`` fills the browser viewport. A positive integer is a fixed
     pixel height.
     """
     if height is None:
-        return "window.innerHeight", "100vh"
+        return "100vh"
     if isinstance(height, bool) or not isinstance(height, int) or height <= 0:
         raise ValueError(
             "height must be a positive integer of CSS pixels, or None to fill the viewport; "
             f"got {height!r}"
         )
-    return str(height), f"{height}px"
+    return f"{height}px"
 
 
 def export_map_html(
@@ -195,7 +195,7 @@ def export_map_html(
             the window. Pass a positive integer for a fixed height.
     """
     dataset_js = _serialize_datasets_for_html(data, json_encoder=json_encoder)
-    height_js, height_css = _html_height(height)
+    height_css = _html_height(height)
     overflow_y = "hidden" if height is None else "auto"
     geojson_names = _geojson_dataset_names(data, json_encoder=json_encoder)
     fixed_config = _fixup_geojson_columns(config, geojson_names)
@@ -289,7 +289,8 @@ def export_map_html(
     </script>
 
     <style type="text/css">
-      body {{margin: 0; padding: 0; height: {height_css}; overflow-x: hidden; overflow-y: {overflow_y};}}
+      body {{margin: 0; padding: 0; overflow-x: hidden; overflow-y: {overflow_y};}}
+      #app {{position: relative; height: {height_css};}}
     </style>
 
     <script>
@@ -327,48 +328,39 @@ def export_map_html(
 
       /** COMPONENTS **/
       var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken) {{
-        return function App() {{
-          var _useState = react.useState({{
-            width: document.documentElement.clientWidth,
-            height: {height_js}
-          }});
-          var windowDimension = _useState[0];
-          var setDimension = _useState[1];
-          react.useEffect(function sideEffect() {{
-            function handleResize() {{
-              setDimension({{width: document.documentElement.clientWidth, height: {height_js}}});
-            }}
-            window.addEventListener('resize', handleResize);
-            return function() {{ window.removeEventListener('resize', handleResize); }};
-          }}, []);
+        return function App(dimensions) {{
           return react.createElement(
             'div',
-            {{style: {{position: 'absolute', left: 0, width: '100%', height: '{height_css}'}}}},
+            {{style: {{position: 'absolute', left: 0, width: '100%', height: '100%'}}}},
             react.createElement(keplerGl.KeplerGl, Object.assign({{
               mapboxApiAccessToken: mapboxToken,
               id: "map",
-              width: windowDimension.width,
-              height: windowDimension.height,
+              width: dimensions.width,
+              height: dimensions.height,
               appName: {app_name_json}
             }}, {theme_js} !== undefined ? {{theme: {theme_js}}} : {{}}))
           );
         }};
       }}(React, KeplerGl, MAPBOX_TOKEN));
 
-      const app = (function createReactReduxProvider(react, reactRedux, KeplerElement) {{
-        return react.createElement(
-          reactRedux.Provider,
-          {{store}},
-          react.createElement(KeplerElement, null)
-        );
-      }}(React, ReactRedux, KeplerElement));
-      /** END COMPONENTS **/
-
-      /** Render **/
-      (function render(reactDOM, app) {{
-        const root = reactDOM.createRoot(document.getElementById('app'));
-        root.render(app);
-      }}(ReactDOM, app));
+      /** Render at the size of the laid-out viewport, including on first mount. **/
+      (function mountMap() {{
+        const container = document.getElementById('app');
+        const root = ReactDOM.createRoot(container);
+        let width, height;
+        function renderMap() {{
+          if (width === container.clientWidth && height === container.clientHeight) return;
+          width = container.clientWidth;
+          height = container.clientHeight;
+          root.render(React.createElement(
+            ReactRedux.Provider,
+            {{store}},
+            React.createElement(KeplerElement, {{width, height}})
+          ));
+        }}
+        renderMap();
+        new ResizeObserver(renderMap).observe(container);
+      }}());
     </script>
 
     <script type="text/kepler-bootstrap">

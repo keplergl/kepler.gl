@@ -18,7 +18,8 @@ const config = {
   testMatch: [
     '<rootDir>/src/**/*.spec.(ts|tsx)',
     '<rootDir>/src/**/*.spec.js',
-    '<rootDir>/test/**/*.spec.js'
+    '<rootDir>/test/**/*.spec.js',
+    '<rootDir>/bindings/python/src/**/*.spec.(ts|tsx)'
   ],
   // zarrita and its dependencies publish an `exports` map with only `types` and
   // `import` conditions, which jest's CommonJS resolver cannot match. Point at
