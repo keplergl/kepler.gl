@@ -12,6 +12,8 @@ from typing import Optional
 import pandas as pd
 import geopandas as gpd
 
+from .serializers import _GEOJSON_TYPES, _try_parse_geojson
+
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.18"
 
 REACT_VERSION = "19.1.0"
@@ -57,22 +59,11 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
             data = data.to_crs(4326)
         return json.loads(data.to_json(default=json_encoder))
     elif isinstance(data, dict):
-        geojson_types = {
-            "FeatureCollection", "Feature", "Point", "MultiPoint",
-            "LineString", "MultiLineString", "Polygon", "MultiPolygon",
-            "GeometryCollection",
-        }
-        if data.get("type") in geojson_types:
+        if data.get("type") in _GEOJSON_TYPES:
             return data
     elif isinstance(data, str):
-        try:
-            parsed = json.loads(data)
-            if isinstance(parsed, dict) and parsed.get("type") in {
-                "FeatureCollection", "Feature",
-            }:
-                return parsed
-        except (json.JSONDecodeError, TypeError):
-            pass
+        # Match the widget serializer, including geometry-only documents.
+        return _try_parse_geojson(data)
     return None
 
 
