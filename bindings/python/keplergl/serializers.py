@@ -175,23 +175,37 @@ def _is_geometry_col(series: pd.Series) -> bool:
     return isinstance(series.dtype, gpd.array.GeometryDtype)
 
 
+def _has_geometry_collection(geom_series: gpd.GeoSeries) -> bool:
+    """True when any non-null geometry is a GeometryCollection."""
+    return bool((geom_series.geom_type == "GeometryCollection").any())
+
+
 def _geoseries_to_geoarrow(geom_series: gpd.GeoSeries):
-    """Convert a GeoSeries to a GeoArrow array, handling all-null series."""
+    """Convert a GeoSeries to a GeoArrow array, handling all-null series.
+
+    geoarrow-c rejects the ``geoarrow.geometrycollection`` extension, so a
+    column that contains a GeometryCollection is stored as well-known binary.
+    The widget already decodes ``geoarrow.wkb``.
+    """
     import geoarrow.pyarrow as ga
 
-    if geom_series.notna().any():
-        return ga.as_geoarrow(geom_series)
-    # GeoArrow cannot infer a concrete geometry type from an empty/all-null series.
-    return ga.as_geoarrow(geom_series, type=ga.wkb())
+    # Check collections before notna(). GeoPandas warns when notna() sees an
+    # empty geometry, and an empty GeometryCollection is still a collection.
+    if _has_geometry_collection(geom_series) or not geom_series.notna().any():
+        # geoarrow-c cannot encode a GeometryCollection, and it cannot infer a
+        # concrete geometry type from an empty or all-null series.
+        return ga.as_geoarrow(geom_series, type=ga.wkb())
+    return ga.as_geoarrow(geom_series)
 
 
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     """Serialize GeoDataFrame to GeoArrow format.
 
-    The active geometry column is encoded as GeoArrow. Any additional geometry
-    columns (GeoDataFrames can have more than one) are converted to WKT strings
-    so they round-trip through the Arrow table without serialization errors and
-    remain readable in kepler.gl as text attributes.
+    The active geometry column is encoded as GeoArrow. GeometryCollections are
+    well-known binary: geoarrow-c rejects ``geoarrow.geometrycollection``.
+    Any additional geometry columns (GeoDataFrames can have more than one) are
+    converted to WKT strings so they round-trip through the Arrow table without
+    serialization errors and remain readable in kepler.gl as text attributes.
     """
     active_geom_col = gdf.geometry.name
 
