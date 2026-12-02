@@ -210,6 +210,23 @@ def test_init_with_multiple_datasets(sample_df, sample_gdf):
     assert "geo" in widget.data
 
 
+def test_widget_decimal_state_is_json_serializable():
+    """The synced widget state must survive Jupyter's JSON encoder."""
+    import json
+    from decimal import Decimal
+
+    import pandas as pd
+    from jupyter_client.jsonutil import json_default
+
+    widget = KeplerGl(data={"data": pd.DataFrame({
+        "lat": [1.0],
+        "amount": [Decimal("12.5")],
+    })})
+    state = widget.get_state()["data"]
+    assert state["data"]["data"]["data"] == [[1.0, 12.5]]
+    json.dumps(state, default=json_default, allow_nan=False)
+
+
 def test_add_data_does_not_remove_existing(sample_df):
     import pandas as pd
     widget = KeplerGl(data={"first": sample_df})

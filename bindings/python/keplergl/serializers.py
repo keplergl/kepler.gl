@@ -4,6 +4,8 @@
 """Data serialization for Python <-> JavaScript communication."""
 
 import base64
+import sys
+from decimal import Decimal
 from typing import Any, Optional
 
 import pandas as pd
@@ -120,6 +122,36 @@ def serialize_dataset(data: Any, name: str, use_arrow: bool = False) -> dict:
         raise ValueError(f"Unsupported data type: {type(data)}")
 
 
+# Largest finite value JSON can carry. Larger Decimals become Infinity in
+# JavaScript, and converting them with int() can also exceed the integer digit limit.
+_MAX_JSON_NUMBER = Decimal(sys.float_info.max)
+
+
+def _decimal_to_json_number(value: Decimal, column: str):
+    """Convert a Decimal to a value Jupyter can send as JSON.
+
+    ``decimal.Decimal`` is not a ``numbers.Real``, so the kernel's JSON encoder
+    rejects it. Integral values are sent as ``int`` so the JSON text keeps them
+    exact. Other finite values are sent as ``float``, which is the number the
+    map can plot. Non-finite values are null, matching NaN. A finite value that
+    does not fit in a JSON number fails before sync.
+    """
+    if not value.is_finite():
+        return None
+    if abs(value) > _MAX_JSON_NUMBER:
+        shown = str(value)
+        if len(shown) > 80:
+            shown = shown[:77] + "..."
+        raise ValueError(
+            f"Column '{column}' contains Decimal value {shown}, which is outside "
+            "the range of a JSON number. Convert that column to strings, or scale "
+            "the values, before adding the dataset."
+        )
+    if value == value.to_integral_value():
+        return int(value)
+    return float(value)
+
+
 def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) -> dict:
     """Serialize DataFrame for kepler.gl.
 
@@ -146,6 +178,15 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
     # NaN and NaT are not valid JSON, so send them as null
     for r, c in zip(*df.isna().to_numpy().nonzero()):
         rows[r][c] = None
+    # Decimal stays a Decimal in object columns. Jupyter cannot encode it.
+    for c, dtype in enumerate(df.dtypes):
+        if not (pd.api.types.is_object_dtype(dtype) or "decimal" in str(dtype).lower()):
+            continue
+        column = columns[c]
+        for row in rows:
+            cell = row[c]
+            if isinstance(cell, Decimal):
+                row[c] = _decimal_to_json_number(cell, column)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")

@@ -566,6 +566,44 @@ class TestEdgeCases:
         assert result["format"] == "csv"
         assert result["data"] == csv
 
+    def test_serialize_dataframe_decimal_is_json_safe(self):
+        """Decimal values must be JSON numbers so the notebook comm can sync them."""
+        from decimal import Decimal
+        df = pd.DataFrame({
+            'lat': [1.0, 2.0],
+            'amount': [Decimal('12.5'), Decimal('12.0')],
+            'label': ['a', None],
+            'id': [Decimal('9007199254740993'), Decimal('1')],
+        })
+        result = serialize_dataset(df, "data")
+        rows = result["data"]["data"]
+        assert rows == [
+            [1.0, 12.5, 'a', 9007199254740993],
+            [2.0, 12, None, 1],
+        ]
+        assert isinstance(rows[0][1], float)
+        assert isinstance(rows[1][1], int)
+        assert isinstance(rows[0][3], int)
+        encoded = json.dumps(result, allow_nan=False)
+        assert '12.5' in encoded
+        assert '9007199254740993' in encoded
+        assert 'Decimal' not in encoded
+
+    def test_serialize_dataframe_decimal_nonfinite_and_overflow(self):
+        """Non-finite Decimals become null. Values outside a JSON number fail clearly."""
+        from decimal import Decimal
+        df = pd.DataFrame({
+            'amount': [Decimal('Infinity'), Decimal('-Infinity'), Decimal('NaN'), None, Decimal('3')],
+        })
+        rows = serialize_dataset(df, "data")["data"]["data"]
+        assert rows == [[None], [None], [None], [None], [3]]
+        assert isinstance(rows[4][0], int)
+        json.dumps({"rows": rows}, allow_nan=False)
+
+        huge = pd.DataFrame({'amount': [Decimal('1e10000')]})
+        with pytest.raises(ValueError, match="Column 'amount'"):
+            serialize_dataset(huge, "data")
+
     def test_serialize_dataframe_with_nan(self):
         """NaN values in a DataFrame should not raise during serialization,
         and the row containing NaN should be preserved (not dropped)."""
