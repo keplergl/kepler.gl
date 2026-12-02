@@ -4,6 +4,9 @@
 """Serializer tests."""
 
 import json
+import sys
+from decimal import Decimal, Inexact, localcontext
+
 import pytest
 import pandas as pd
 import geopandas as gpd
@@ -576,7 +579,6 @@ class TestEdgeCases:
 
     def test_serialize_dataframe_decimal_is_json_safe(self):
         """Decimal values must be JSON numbers so the notebook comm can sync them."""
-        from decimal import Decimal
         df = pd.DataFrame({
             'lat': [1.0, 2.0],
             'amount': [Decimal('12.5'), Decimal('12.0')],
@@ -597,20 +599,45 @@ class TestEdgeCases:
         assert '9007199254740993' in encoded
         assert 'Decimal' not in encoded
 
-    def test_serialize_dataframe_decimal_nonfinite_and_overflow(self):
-        """Non-finite Decimals become null. Values outside a JSON number fail clearly."""
-        from decimal import Decimal
+    def test_serialize_dataframe_decimal_with_rounding_trapped(self):
+        limit = Decimal.from_float(sys.float_info.max)
+        df = pd.DataFrame({'amount': [Decimal('12.5'), limit.copy_negate(), Decimal('5e-324')]})
+        with localcontext() as ctx:
+            ctx.prec = 2
+            ctx.traps[Inexact] = True
+            rows = serialize_dataset(df, "data")["data"]["data"]
+        assert rows == [[12.5], [-int(limit)], [5e-324]]
+
+    def test_serialize_dataframe_decimal_extension_columns(self):
+        import pyarrow as pa
+
+        values = [Decimal('12.5'), None, Decimal('3')]
         df = pd.DataFrame({
-            'amount': [Decimal('Infinity'), Decimal('-Infinity'), Decimal('NaN'), None, Decimal('3')],
+            'category': pd.Categorical(values),
+            'arrow': pd.Series(values, dtype=pd.ArrowDtype(pa.decimal128(5, 1))),
         })
         rows = serialize_dataset(df, "data")["data"]["data"]
-        assert rows == [[None], [None], [None], [None], [3]]
-        assert isinstance(rows[4][0], int)
+        assert json.loads(json.dumps(rows, allow_nan=False)) == [
+            [12.5, 12.5], [None, None], [3, 3],
+        ]
+
+    def test_serialize_dataframe_decimal_nonfinite(self):
+        df = pd.DataFrame({
+            'amount': [
+                Decimal('Infinity'), Decimal('-Infinity'), Decimal('NaN'),
+                Decimal('sNaN'), None, Decimal('3'),
+            ],
+        })
+        rows = serialize_dataset(df, "data")["data"]["data"]
+        assert rows == [[None], [None], [None], [None], [None], [3]]
+        assert isinstance(rows[-1][0], int)
         json.dumps({"rows": rows}, allow_nan=False)
 
-        huge = pd.DataFrame({'amount': [Decimal('1e10000')]})
+    @pytest.mark.parametrize("value", ["1e10000", "-1e10000", "1e-10000", "-1e-10000"])
+    def test_serialize_dataframe_decimal_out_of_range(self, value):
+        df = pd.DataFrame({'amount': [Decimal(value)]})
         with pytest.raises(ValueError, match="Column 'amount'"):
-            serialize_dataset(huge, "data")
+            serialize_dataset(df, "data")
 
     def test_serialize_dataframe_with_nan(self):
         """NaN values in a DataFrame should not raise during serialization,

@@ -5,7 +5,7 @@
 
 import base64
 import sys
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Optional
 
 import pandas as pd
@@ -131,9 +131,8 @@ def serialize_dataset(data: Any, name: str, use_arrow: bool = False) -> dict:
         raise ValueError(f"Unsupported data type: {type(data)}")
 
 
-# Largest finite value JSON can carry. Larger Decimals become Infinity in
-# JavaScript, and converting them with int() can also exceed the integer digit limit.
-_MAX_JSON_NUMBER = Decimal(sys.float_info.max)
+# The widget reads JSON numbers as JavaScript doubles.
+_MAX_JSON_NUMBER = Decimal.from_float(sys.float_info.max)
 
 
 def _decimal_to_json_number(value: Decimal, column: str):
@@ -147,18 +146,21 @@ def _decimal_to_json_number(value: Decimal, column: str):
     """
     if not value.is_finite():
         return None
-    if abs(value) > _MAX_JSON_NUMBER:
-        shown = str(value)
-        if len(shown) > 80:
-            shown = shown[:77] + "..."
-        raise ValueError(
-            f"Column '{column}' contains Decimal value {shown}, which is outside "
-            "the range of a JSON number. Convert that column to strings, or scale "
-            "the values, before adding the dataset."
-        )
-    if value == value.to_integral_value():
-        return int(value)
-    return float(value)
+    if value.copy_abs() <= _MAX_JSON_NUMBER:
+        if value == value.to_integral_value():
+            return int(value)
+        number = float(value)
+        if number != 0:
+            return number
+
+    shown = str(value)
+    if len(shown) > 80:
+        shown = shown[:77] + "..."
+    raise ValueError(
+        f"Column '{column}' contains Decimal value {shown}, which is outside "
+        "the range of a JSON number. Convert that column to strings, or scale "
+        "the values, before adding the dataset."
+    )
 
 
 def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) -> dict:
@@ -185,11 +187,15 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             for row, time in zip(rows, times):
                 row[c] = time
     # NaN and NaT are not valid JSON, so send them as null
-    for r, c in zip(*df.isna().to_numpy().nonzero()):
+    # pandas compares object values to detect NaN, which signals on Decimal('sNaN').
+    with localcontext() as ctx:
+        ctx.traps[InvalidOperation] = False
+        missing = df.isna().to_numpy()
+    for r, c in zip(*missing.nonzero()):
         rows[r][c] = None
-    # Decimal stays a Decimal in object columns. Jupyter cannot encode it.
+    # Object, categorical and Arrow decimal columns can all yield Decimal cells.
     for c, dtype in enumerate(df.dtypes):
-        if not (pd.api.types.is_object_dtype(dtype) or "decimal" in str(dtype).lower()):
+        if dtype.kind != "O" or isinstance(dtype, pd.StringDtype):
             continue
         column = columns[c]
         for row in rows:
