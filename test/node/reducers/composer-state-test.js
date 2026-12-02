@@ -2006,6 +2006,59 @@ test('#composerStateReducer - replaceDataInMapUpdater: replacing datasets back t
   t.end();
 });
 
+test('#composerStateReducer - legacy split config can return to single map', t => {
+  const state = keplerGlReducer({}, registerEntry({id: 'test'})).test;
+  const saved = JSON.parse(JSON.stringify(sampleConfig.config));
+  t.equal(saved.config.mapState.mapSplitMode, undefined, 'uses a legacy saved configuration');
+
+  const openSavedMap = config => {
+    const loaded = addDataToMapUpdater(state, {
+      payload: {
+        datasets: {data: processCsvData(testCsvData), info: {id: sampleConfig.dataId}},
+        config,
+        options: {autoCreateLayers: false}
+      }
+    });
+    const visState = applyExistingDatasetTasks(visStateReducer, loaded.visState);
+    drainTasksForTesting();
+    return {...loaded, visState};
+  };
+
+  const legacy = openSavedMap(saved);
+  t.equal(legacy.mapState.mapSplitMode, MapSplitMode.DUAL_MAP, 'restores legacy dual mode');
+  t.deepEqual(
+    legacy.visState.splitMaps,
+    [{layers: {'3zucml7': true, nob639j: false}}, {layers: {'3zucml7': false, nob639j: true}}],
+    'restores the saved pane visibility'
+  );
+
+  const single = combinedUpdaters.setMapSplitModeUpdater(legacy, {
+    payload: {mapSplitMode: MapSplitMode.SINGLE_MAP}
+  });
+  t.equal(single.mapState.isSplit, false, 'native single mode exits the split view');
+  t.equal(single.mapState.width, state.mapState.width, 'restores the full map width');
+  t.deepEqual(single.visState.splitMaps, [], 'clears split pane visibility');
+
+  const modern = openSavedMap({
+    ...saved,
+    config: {
+      ...saved.config,
+      mapState: {...saved.config.mapState, mapSplitMode: MapSplitMode.SWIPE_COMPARE}
+    }
+  });
+  t.equal(
+    modern.mapState.mapSplitMode,
+    MapSplitMode.SWIPE_COMPARE,
+    'keeps an explicit modern mode'
+  );
+
+  const noMapState = addDataToMapUpdater(legacy, {
+    payload: {config: {mapState: {zoom: 7}}}
+  });
+  t.equal(noMapState.mapState.mapSplitMode, MapSplitMode.DUAL_MAP, 'keeps mode on partial updates');
+  t.end();
+});
+
 test('#composerStateReducer - replaceDataInMapUpdater: keeps the right panel of a dual map empty', t => {
   const state = keplerGlReducer({}, registerEntry({id: 'test'})).test;
   const config = {
