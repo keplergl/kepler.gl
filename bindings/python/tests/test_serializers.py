@@ -3,12 +3,21 @@
 
 """Serializer tests."""
 
+import base64
 import json
+
+import pyarrow as pa
 import pytest
 import pandas as pd
 import geopandas as gpd
+import shapely
 from shapely.geometry import Point, Polygon
 from keplergl.serializers import serialize_dataset
+
+
+def _arrow_column(result, name):
+    table = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
+    return table.column(name)
 
 
 class TestDataFrameSerialization:
@@ -139,6 +148,110 @@ class TestGeoDataFrameSerialization:
         result = serialize_dataset(gdf, "test")
         assert result["format"] == "geoarrow"
         assert "data" in result
+
+    def test_serialize_projected_geodataframe_reprojects_to_lonlat(self):
+        """Projected GeoDataFrames are sent as longitude and latitude.
+
+        Regression test for https://github.com/keplergl/kepler.gl/issues/4566.
+        The widget decoder does not transform GeoArrow coordinates, and HTML
+        export already reprojects to EPSG:4326.
+        """
+        gdf = gpd.GeoDataFrame(
+            {"id": [1]},
+            geometry=[Point(-122.4, 37.8)],
+            crs="EPSG:4326",
+        ).to_crs(3857)
+        projected_x = gdf.geometry.iloc[0].x
+
+        result = serialize_dataset(gdf, "data")
+        assert result["format"] == "geoarrow"
+        # The caller's frame stays in the projected CRS.
+        assert gdf.crs.to_epsg() == 3857
+        assert gdf.geometry.iloc[0].x == projected_x
+
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert abs(point["x"] - (-122.4)) < 1e-6
+        assert abs(point["y"] - 37.8) < 1e-6
+
+    def test_serialize_projected_polygon_reprojects_to_lonlat(self):
+        """Polygon rings in a projected CRS are reprojected, not copied through."""
+        gdf = gpd.GeoDataFrame(
+            {"name": ["A"]},
+            geometry=[
+                Polygon([(500000, 4649776), (500100, 4649776), (500100, 4649876), (500000, 4649776)]),
+            ],
+            crs="EPSG:32610",
+        )
+        result = serialize_dataset(gdf, "utm")
+        rings = _arrow_column(result, "geometry")[0].as_py()
+        x, y = rings[0][0]["x"], rings[0][0]["y"]
+        assert -125 < x < -119
+        assert 37 < y < 43
+
+    @pytest.mark.skipif(
+        not hasattr(shapely, "has_m") or shapely.geos_version < (3, 12),
+        reason="Measured geometries require Shapely 2.1 and GEOS 3.12",
+    )
+    def test_reproject_measured_geometries(self):
+        from shapely.geometry import GeometryCollection
+
+        # EPSG:3857 X for one degree of longitude at the equator.
+        x = 111319.49079327357
+        line = shapely.from_wkt(f"LINESTRING M (0 0 42, {x} 0 43)")
+        point = shapely.from_wkt(f"POINT ZM ({x} 0 123 456)")
+        unknown_z = shapely.from_wkt(f"POINT ZM ({x} 0 NaN 789)")
+        cases = [point, None, line, GeometryCollection([point]), Point(x, 0), unknown_z]
+        frame = gpd.GeoDataFrame(geometry=cases, crs=3857, index=[1, 1, 0, 0, 0, 1])
+        column = _arrow_column(serialize_dataset(frame, "mixed"), "geometry")
+        result = shapely.from_wkb(column.to_pylist())
+
+        assert list(result[0].coords[0]) == pytest.approx([1, 0, 123, 456])
+        assert result[1] is None
+        assert list(result[2].coords[0]) == pytest.approx([0, 0, 42])
+        assert list(result[2].coords[1]) == pytest.approx([1, 0, 43])
+        assert list(result[3].geoms[0].coords[0]) == pytest.approx([1, 0, 123, 456])
+        assert list(result[4].coords[0]) == pytest.approx([1, 0])
+        assert result[5].coords[0] == pytest.approx([1, 0, float("nan"), 789], nan_ok=True)
+        assert frame.geometry.iloc[0].coords[0] == (x, 0, 123, 456)
+
+    def test_serialize_projected_geodataframe_without_epsg_code(self):
+        """A CRS with no EPSG code is still reprojected to longitude and latitude."""
+        crs = "+proj=merc +lon_0=10 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs"
+        gdf = gpd.GeoDataFrame(
+            {"id": [1]},
+            geometry=[Point(-122.4, 37.8)],
+            crs="EPSG:4326",
+        ).to_crs(crs)
+        assert gdf.crs.to_epsg() is None
+
+        result = serialize_dataset(gdf, "data")
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert abs(point["x"] - (-122.4)) < 1e-6
+        assert abs(point["y"] - 37.8) < 1e-6
+
+    def test_serialize_geodataframe_4326_keeps_coordinates(self):
+        """EPSG:4326 coordinates are encoded unchanged."""
+        gdf = gpd.GeoDataFrame(
+            {"name": ["SF"]},
+            geometry=[Point(-122.4194, 37.7749)],
+            crs="EPSG:4326",
+        )
+        result = serialize_dataset(gdf, "sf")
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert point["x"] == -122.4194
+        assert point["y"] == 37.7749
+
+    def test_serialize_geodataframe_without_crs_keeps_coordinates(self):
+        """A GeoDataFrame with no CRS is not reprojected."""
+        gdf = gpd.GeoDataFrame(
+            {"name": ["A"]},
+            geometry=[Point(-122.4, 37.8)],
+        )
+        assert gdf.crs is None
+        result = serialize_dataset(gdf, "data")
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert point["x"] == -122.4
+        assert point["y"] == 37.8
 
     def test_serialize_empty_geodataframe(self):
         """Test that an empty GeoDataFrame serializes without error."""

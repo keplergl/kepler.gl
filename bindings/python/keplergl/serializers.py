@@ -213,12 +213,75 @@ def _geoseries_to_geoarrow(geom_series: gpd.GeoSeries):
     return ga.as_geoarrow(geom_series, type=ga.wkb())
 
 
+def _transform_measured_array(native, transformer, has_z):
+    """Keep GeoArrow's validity, offsets and measures while transforming positions."""
+    if has_z:
+        import numpy as np
+
+        *structure, x, y, z, measures = native.geobuffers()
+        # PROJ propagates a missing altitude to longitude and latitude as well.
+        missing_z = np.isnan(z)
+        x, y, z = transformer.transform(x, y, np.where(missing_z, 0, z))
+        z[missing_z] = np.nan
+        return native.type.from_geobuffers(*structure, x, y, z, measures)
+
+    *structure, x, y, measures = native.geobuffers()
+    x, y = transformer.transform(x, y)
+    return native.type.from_geobuffers(*structure, x, y, measures)
+
+
+def _reproject_with_measures(geometry: gpd.GeoSeries, transformer) -> gpd.GeoSeries:
+    """Reproject spatial ordinates while keeping the M buffer of each geometry."""
+    import geoarrow.pyarrow as ga
+    import shapely
+    from shapely.geometry import GeometryCollection
+
+    result = geometry.to_numpy(copy=True)
+    # Native GeoArrow encodes one geometry type and coordinate layout per array.
+    # Null and empty geometries have no coordinates to transform.
+    kinds = geometry.geom_type.mask(geometry.is_empty)
+    groups = geometry.groupby([kinds, geometry.has_z, shapely.has_m(result)])
+    for (kind, has_z, has_m), positions in groups.indices.items():
+        members = geometry.iloc[positions]
+        if not has_m:
+            result[positions] = members.to_crs(4326).to_numpy()
+        elif kind == "GeometryCollection":
+            for pos in positions:
+                parts = gpd.GeoSeries(result[pos].geoms, crs=geometry.crs)
+                projected_parts = _reproject_with_measures(parts, transformer)
+                result[pos] = GeometryCollection(projected_parts.to_numpy())
+        else:
+            transformed = _transform_measured_array(ga.as_geoarrow(members), transformer, has_z)
+            result[positions] = shapely.from_wkb(ga.as_wkb(transformed).storage.to_pylist())
+
+    return gpd.GeoSeries(result, index=geometry.index, name=geometry.name, crs=4326)
+
+
+def _reproject_to_wgs84(geometry: gpd.GeoSeries) -> gpd.GeoSeries:
+    """Return longitude and latitude for the widget's GeoArrow decoder."""
+    if geometry.crs is None or geometry.crs.to_epsg() == 4326:
+        return geometry
+
+    import shapely
+    if (
+        hasattr(shapely, "has_m")
+        and shapely.geos_version >= (3, 12)
+        and shapely.has_m(geometry.array).any()
+    ):
+        # GeoPandas to_crs drops M and can overwrite Z in XYZM geometries.
+        from pyproj import Transformer
+        transformer = Transformer.from_crs(geometry.crs, 4326, always_xy=True)
+        return _reproject_with_measures(geometry, transformer)
+    return geometry.to_crs(4326)
+
+
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     """Serialize GeoDataFrame to GeoArrow format.
 
-    The active geometry column is encoded as GeoArrow. Any additional geometry
-    columns (GeoDataFrames can have more than one) are converted to WKT strings
-    so they round-trip through the Arrow table without serialization errors and
+    Projected coordinates are reprojected to EPSG:4326 first. The active
+    geometry column is encoded as GeoArrow. Any additional geometry columns
+    (GeoDataFrames can have more than one) are converted to WKT strings so
+    they round-trip through the Arrow table without serialization errors and
     remain readable in kepler.gl as text attributes.
     """
     active_geom_col = gdf.geometry.name
@@ -228,7 +291,7 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     for col in gdf.columns:
         series = gdf[col]
         if col == active_geom_col:
-            arrays.append(_geoseries_to_geoarrow(gdf.geometry))
+            arrays.append(_geoseries_to_geoarrow(_reproject_to_wgs84(gdf.geometry)))
         elif _is_geometry_col(series):
             # Secondary geometry columns: convert to WKT strings to avoid
             # pa.array() failing on raw geometry objects.
