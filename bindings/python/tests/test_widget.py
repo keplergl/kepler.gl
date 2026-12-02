@@ -3,6 +3,8 @@
 
 """Widget tests."""
 
+import inspect
+
 import pytest
 from keplergl import KeplerGl
 
@@ -17,6 +19,11 @@ def test_widget_creation():
 def test_widget_with_height():
     widget = KeplerGl(height=600)
     assert widget.height == 600
+
+
+def test_widget_height_parameter_default_is_400():
+    default = inspect.signature(KeplerGl.__init__).parameters["height"].default
+    assert default == 400
 
 
 def test_widget_with_dataframe(sample_df):
