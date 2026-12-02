@@ -750,6 +750,114 @@ describe('column edits', () => {
     ).not.toBe(result);
   });
 
+  test('a transient missing refresh field cannot clear the active filter or layer color', () => {
+    let state = withCities();
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', ['west']));
+    const filter = state.filters[0];
+    const layer = state.layers.find(candidate => candidate.config.colorField?.name === 'region');
+    expect(layer).toBeDefined();
+    const fields = state.datasets.cities.fields;
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {
+        notModified: false,
+        etag: 'invalid-snapshot',
+        data: {
+          fields: fields.filter(field => field.name !== 'region'),
+          rows: [[39, -122, 7]]
+        }
+      })
+    );
+
+    expect(state.filters[0]).toBe(filter);
+    expect(state.layers).toContain(layer);
+    expect(state.datasets.cities.fields.map(field => field.name)).toContain('region');
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)[2]).toBe('west');
+    expect(state.datasets.cities.metadata).toMatchObject({
+      refreshStatus: 'error',
+      refreshError: expect.stringContaining('region')
+    });
+    expect(state.datasets.cities.metadata?.etag).not.toBe('invalid-snapshot');
+
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {
+        notModified: false,
+        etag: 'valid-snapshot',
+        data: {
+          fields,
+          rows: [
+            [39, -122, 'west', 7],
+            [40, -121, 'east', 12]
+          ]
+        }
+      })
+    );
+
+    expect(state.filters[0].value).toEqual(['west']);
+    expect(state.layers).toContain(layer);
+    expect(state.datasets.cities.filteredIndex).toEqual([0]);
+    expect(state.datasets.cities.metadata).toMatchObject({
+      refreshStatus: 'idle',
+      etag: 'valid-snapshot'
+    });
+    expect(state.datasets.cities.metadata?.refreshError).toBeUndefined();
+  });
+
+  test('refresh keeps a field used only for point fill opacity', () => {
+    let state = withCities();
+    state = reduceVisState(
+      state,
+      VisStateActions.layerVisConfigChange(state.layers[0], {fillOpacityField: 'pop'})
+    );
+    const layer = state.layers[0];
+    const fields = state.datasets.cities.fields;
+    const refresh = (data: Parameters<typeof VisStateActions.refreshDatasetSuccess>[1]['data']) =>
+      VisStateActions.refreshDatasetSuccess('cities', {notModified: false, data});
+
+    state = reduceVisState(
+      state,
+      refresh({fields: fields.slice(0, 3), rows: [[39, -122, 'east']]})
+    );
+    expect(state.datasets.cities.metadata?.refreshError).toContain('pop');
+    expect(state.layers[0]).toBe(layer);
+    state = reduceVisState(state, refresh({fields, rows: [[39, -122, 'east', 12]]}));
+    expect(state.layers[0].config.visConfig.fillOpacityField).toBe('pop');
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)[3]).toBe(12);
+  });
+
+  test.each(['amount', 'group'])('refresh keeps the timeline plot binding to %s', missing => {
+    const events = makeTable('events', {
+      fields: [
+        {name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+        {name: 'group', type: ALL_FIELD_TYPES.string},
+        {name: 'amount', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [1700000000, 'west', 10],
+        [1700000020, 'east', 20]
+      ]
+    });
+    let state = withFilter(withTables(events), 'events', 'start');
+    state = reduceVisState(state, VisStateActions.setFilterPlot(0, {yAxis: events.fields[2]}));
+    state = reduceVisState(
+      state,
+      VisStateActions.setFilterPlot(0, {
+        plotType: {groupBy: {fieldName: 'group', numGroups: 'ALL', groupOthers: false}}
+      })
+    );
+    const filter = state.filters[0];
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('events', {
+        notModified: false,
+        data: {fields: events.fields.filter(field => field.name !== missing), rows: []}
+      })
+    );
+    expect(state.datasets.events.metadata?.refreshError).toContain(missing);
+    expect(state.filters[0]).toBe(filter);
+  });
+
   test.each(['refresh', 'append'])('pending statistics complete after a normal %s', update => {
     let state = withCities();
     const types = state.datasets.cities.fields.map(field => field.type);
