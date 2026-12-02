@@ -108,12 +108,12 @@ export function aggregateValues(values: unknown[], technique: DatasetOpAggregati
   if (technique === DATASET_OPS_AGGREGATIONS.merge) {
     return mergeGeometries(values);
   }
-  const defined = values.filter(notNullorUndefined);
   if (technique === DATASET_OPS_AGGREGATIONS.count) {
     return values.length;
   }
+  const defined = values.filter(notNullorUndefined);
   if (!defined.length) {
-    return null;
+    return technique === DATASET_OPS_AGGREGATIONS.countUnique ? 0 : null;
   }
   if (
     technique === DATASET_OPS_AGGREGATIONS.sum ||
