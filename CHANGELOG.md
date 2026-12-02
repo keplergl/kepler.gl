@@ -15,6 +15,32 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.33] - Dec 3 2026
+
+- 947c9c4b2 fix(python): keep schema for empty Arrow datasets (#4584)
+- 3f5aade1a fix(python): serialize GeometryCollection columns as GeoArrow WKB (#4583)
+- 8c23a15df fix(python): update the widget renderer for nested collections (#4586)
+- 027188c84 fix(python): escape script terminators in HTML export (#4581)
+- c9465b513 fix(python): serialize DataFrame Decimal values as JSON numbers (#4579)
+- 755e2e555 fix(python): reproject GeoDataFrames to WGS84 for the widget (#4576)
+- 0be9031bd fix(python): keep add_data arrow overrides on one dataset (#4575)
+- 28fce4bfc fix(python): preserve int64 values in DataFrame serialization (#4573)
+- 8c4944b97 fix(python): isolate widget sizing tests from OpenLayers (#4585)
+- 17247b4d0 fix(python): export geometry-only GeoJSON strings as GeoJSON (#4574)
+- 4bfe7d988 chore(deps-dev): Bump webpack-dev-middleware from 7.4.5 to 7.4.6 (#4582)
+- 983d66959 chore(deps): Bump cross-spawn from 7.0.6 to 7.1.2 in /bindings/python (#4580)
+- 6ea175591 chore(deps): Bump cross-spawn from 7.0.6 to 7.1.2 in /examples/demo-app (#4577)
+- 2a1d65e4e chore(deps): Bump ws from 5.2.5 to 5.2.8 in /examples/demo-app (#4578)
+- ad96fcc01 chore(deps): Bump http-proxy-middleware in /website (#4563)
+- d3196c8d0 chore(deps): Bump cross-spawn from 6.0.6 to 6.0.10 in /website (#4562)
+- 4f92ed305 chore(deps): Bump cross-spawn from 7.0.6 to 7.1.2 (#4559)
+- 644a35462 chore(deps): Bump terser from 5.37.0 to 5.51.4 in /website (#4557)
+- f375969ea chore(deps): Bump http-proxy-middleware from 2.0.10 to 2.0.12 (#4561)
+- 2c9385c5b chore(deps): Bump fast-xml-parser from 5.12.0 to 5.12.1 (#4560)
+- c146f0739 chore(deps): Bump ws from 8.22.0 to 8.23.0 (#4558)
+- cf2f2dcd8 fix(python): export - size maps before the first paint (#4555)
+- 56ba8e89f fix(python): accept a PyArrow table in add_data (#4554)
+
 ## [3.3.0-alpha.32] - Dec 2 2026
 
 - b01cc24b5 fix(spatial-join): intersect source lines and geometry collections (#4552)
