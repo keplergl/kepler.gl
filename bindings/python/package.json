@@ -28,6 +28,7 @@
     "@kepler.gl/styles": "3.3.0-alpha.32",
     "@loaders.gl/terrain": "4.4.5",
     "@loaders.gl/wms": "4.4.5",
+    "@math.gl/wkb": "5.0.0-alpha.18",
     "apache-arrow": "^21.0.0",
     "assert": "^2.1.0",
     "events": "^3.3.0",

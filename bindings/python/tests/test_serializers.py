@@ -13,7 +13,8 @@ import pytest
 import pandas as pd
 import geopandas as gpd
 import shapely
-from shapely.geometry import Point, Polygon
+from shapely import wkb
+from shapely.geometry import GeometryCollection, LineString, Point, Polygon
 from keplergl.serializers import serialize_dataset
 
 
@@ -369,6 +370,60 @@ class TestGeoDataFrameSerialization:
         table = pa.ipc.open_stream(arrow_bytes).read_all()
         assert "empty_geom" in table.column_names
         assert table.num_rows == 2
+
+    def _geometry_wkb(self, gdf, name="data"):
+        result = serialize_dataset(gdf, name)
+        assert result["id"] == name
+        assert result["format"] == "geoarrow"
+        column = _arrow_column(result, gdf.geometry.name)
+        assert column.type.extension_name == "geoarrow.wkb"
+        return [wkb.loads(value) if value is not None else None for value in column.to_pylist()]
+
+    def test_serialize_geodataframe_geometry_collection(self):
+        """GeometryCollection columns serialize as GeoArrow WKB.
+
+        geoarrow-c rejects the geoarrow.geometrycollection extension, so the
+        column is stored as well-known binary, which the widget can decode.
+        https://github.com/keplergl/kepler.gl/issues/4567
+        """
+        collection = GeometryCollection([Point(0, 0), LineString([(0, 0), (1, 1)])])
+        gdf = gpd.GeoDataFrame({"id": [1]}, geometry=[collection], crs="EPSG:4326")
+        assert self._geometry_wkb(gdf) == [collection]
+
+    def test_serialize_geodataframe_geometry_collection_null_and_empty(self):
+        """Null and empty collections stay in the column as WKB nulls and empty collections."""
+        empty = GeometryCollection([])
+        gdf = gpd.GeoDataFrame(geometry=[empty, None])
+        assert self._geometry_wkb(gdf) == [empty, None]
+
+    def test_serialize_geodataframe_nested_and_z_geometry_collection(self):
+        """Nested collections and Z coordinates survive the WKB fallback."""
+        nested = GeometryCollection([
+            Point(1, 2),
+            GeometryCollection([
+                LineString([(3, 4), (5, 6)]),
+                GeometryCollection([]),
+            ]),
+        ])
+        with_z = GeometryCollection([
+            Point(0, 0, 1),
+            LineString([(0, 0, 1), (1, 1, 2)]),
+        ])
+        gdf = gpd.GeoDataFrame(geometry=[nested, with_z])
+        assert self._geometry_wkb(gdf) == [nested, with_z]
+
+    def test_serialize_geodataframe_mixed_geometry_collection(self):
+        """A column mixing a collection with another geometry type is WKB too."""
+        point = Point(1, 2)
+        collection = GeometryCollection([Point(0, 0)])
+        gdf = gpd.GeoDataFrame({"id": [1, 2]}, geometry=[point, collection])
+        assert self._geometry_wkb(gdf) == [point, collection]
+
+    def test_serialize_geodataframe_points_stay_native_geoarrow(self):
+        """Point columns keep the native GeoArrow encoding."""
+        gdf = gpd.GeoDataFrame(geometry=[Point(0, 0), Point(1, 1)])
+        result = serialize_dataset(gdf, "points")
+        assert _arrow_column(result, "geometry").type.extension_name == "geoarrow.point"
 
 
 class TestGeoJSONSerialization:
