@@ -141,6 +141,27 @@ class TestDatasetToGeojson:
         assert result is not None
         assert result["type"] == "FeatureCollection"
 
+    @pytest.mark.parametrize(
+        "geo_type",
+        [
+            "Point",
+            "MultiPoint",
+            "LineString",
+            "MultiLineString",
+            "Polygon",
+            "MultiPolygon",
+            "GeometryCollection",
+        ],
+    )
+    def test_geometry_only_geojson_string(self, geo_type):
+        """Bare geometry documents are GeoJSON, same as the widget serializer."""
+        payload = {"type": geo_type, "coordinates": [1, 2]}
+        result = _dataset_to_geojson(json.dumps(payload))
+        assert result == payload
+
+    def test_non_geojson_json_string_returns_none(self):
+        assert _dataset_to_geojson(json.dumps({"key": "value"})) is None
+
     def test_non_geojson_dict_returns_none(self):
         assert _dataset_to_geojson({"key": "value"}) is None
 
@@ -207,6 +228,17 @@ class TestSerializeDatasetsForHtml:
     def test_csv_string_produces_processCsvData_call(self):
         js = _serialize_datasets_for_html({"csv": "a,b\n1,2"})
         assert "processCsvData" in js
+
+    def test_geometry_only_geojson_string_produces_processGeojson_call(self):
+        value = json.dumps({"type": "Point", "coordinates": [1, 2]})
+        js = _serialize_datasets_for_html({"point": value})
+        assert "processGeojson" in js
+        assert "processCsvData" not in js
+
+    def test_non_geojson_json_string_produces_processCsvData_call(self):
+        js = _serialize_datasets_for_html({"meta": json.dumps({"key": "value"})})
+        assert "processCsvData" in js
+        assert "processGeojson" not in js
 
     def test_multiple_datasets(self, sample_df, sample_gdf):
         js = _serialize_datasets_for_html({
@@ -418,6 +450,13 @@ class TestExportMapHtml:
         html = export_map_html(data={"geo": geojson}, config={})
         assert "processGeojson" in html
         assert "FeatureCollection" in html
+
+    def test_geometry_only_geojson_string_dataset(self):
+        """A geometry string uses processGeojson, matching the widget serializer."""
+        value = json.dumps({"type": "Point", "coordinates": [1, 2]})
+        html = export_map_html({"point": value}, {})
+        assert "keplerGl.processGeojson(" in html
+        assert "keplerGl.processCsvData(" not in html
 
     def test_light_theme(self, sample_df):
         html = export_map_html(data={"d": sample_df}, config={}, theme="light")
