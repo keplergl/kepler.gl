@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {addDataToMap, registerEntry} from '@kepler.gl/actions';
+import {LayerClasses} from '@kepler.gl/layers';
+import {processCsvData} from '@kepler.gl/processors';
+import {KeplerGlSchema} from '@kepler.gl/schemas';
+import {createStore} from '../src/store';
+
+function saveWidgetConfig() {
+  const dataId = 'cities';
+  const columns = {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}};
+  const point = new LayerClasses.point({id: 'locations', dataId, columns});
+  const donut = new LayerClasses.donut({id: 'totals', dataId, columns});
+  donut.updateLayerVisConfig({composition: {categories: [{field: 'value'}]}});
+  return KeplerGlSchema.getConfigToSave({
+    visState: {layers: [point, donut], layerOrder: [point.id, donut.id]}
+  });
+}
+
+async function loadExportedLayers(bootstrap) {
+  const store = createStore();
+  store.dispatch(registerEntry({id: 'map'}));
+  const loaded = new Promise(resolve => {
+    const unsubscribe = store.subscribe(() => {
+      const {datasets, layers} = store.getState().keplerGl.map.visState;
+      if (datasets.cities) {
+        unsubscribe();
+        resolve(layers);
+      }
+    });
+  });
+  runInNewContext(bootstrap, {
+    KeplerGl: {processCsvData, addDataToMap},
+    store,
+    window: {setTimeout: callback => callback()}
+  });
+  const layers = await loaded;
+  const donut = layers.find(layer => layer.type === 'donut');
+  return {
+    layers: Object.fromEntries(layers.map(layer => [layer.id, layer.type])),
+    categories: donut?.config.visConfig.composition.categories.map(category => category.field)
+  };
+}
+
+async function main() {
+  const result = process.argv[2] === 'save'
+    ? saveWidgetConfig()
+    : await loadExportedLayers(readFileSync(0, 'utf8'));
+  process.stdout.write(JSON.stringify(result));
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
