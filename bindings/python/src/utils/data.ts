@@ -67,14 +67,17 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   debug('processGeoArrowData: decoding base64 data, length:', base64Data.length);
   const bytes = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
   debug('processGeoArrowData: decoded to', bytes.length, 'bytes');
-  
-  const table = tableFromIPC(bytes);
-  debug('processGeoArrowData: created table with', table.numRows, 'rows and', table.numCols, 'columns');
-  
-  if (table.numRows === 0) {
-    return null;
-  }
 
+  const table = tableFromIPC(bytes);
+  debug(
+    'processGeoArrowData: created table with',
+    table.numRows,
+    'rows and',
+    table.numCols,
+    'columns'
+  );
+
+  // A zero-row table still has a schema. Dropping it hides empty DataFrames and GeoDataFrames.
   const decoders = table.schema.fields.map(field =>
     getGeoArrowDecoder(field.metadata.get(GEOARROW_METADATA_KEY))
   );
@@ -158,7 +161,7 @@ function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string) | u
  */
 function arrowTypeToKeplerType(arrowType: any): string {
   const typeStr = arrowType.toString();
-  
+
   if (typeStr.startsWith('Int') || typeStr.startsWith('Uint')) {
     return ALL_FIELD_TYPES.integer;
   }
@@ -174,7 +177,7 @@ function arrowTypeToKeplerType(arrowType: any): string {
   if (typeStr === 'Utf8' || typeStr === 'LargeUtf8') {
     return ALL_FIELD_TYPES.string;
   }
-  
+
   return ALL_FIELD_TYPES.string;
 }
 
@@ -183,7 +186,7 @@ function arrowTypeToKeplerType(arrowType: any): string {
  */
 function arrowTypeToAnalyzerType(arrowType: any): string {
   const typeStr = arrowType.toString();
-  
+
   if (typeStr.startsWith('Int') || typeStr.startsWith('Uint')) {
     return 'INT';
   }
@@ -196,7 +199,7 @@ function arrowTypeToAnalyzerType(arrowType: any): string {
   if (typeStr.startsWith('Timestamp') || typeStr.startsWith('Date')) {
     return 'DATETIME';
   }
-  
+
   return 'STRING';
 }
 

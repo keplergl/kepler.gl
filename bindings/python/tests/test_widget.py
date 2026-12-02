@@ -101,32 +101,17 @@ def test_add_data_pyarrow_table():
     assert payload["other"]["format"] == "arrow"
 
 
-def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
-    """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
+def _process_dataset(payload, tmp_path):
+    """Run the widget decoder on one serialized dataset payload."""
     import json
     import shutil
     import subprocess
     from pathlib import Path
 
-    import geoarrow.pyarrow as ga
-    import pyarrow as pa
-
     binding = Path(__file__).resolve().parents[1]
     if not (binding / "node_modules/esbuild/package.json").is_file() or not shutil.which("node"):
         pytest.skip("Widget decoder integration test requires Node and the binding's npm dependencies")
 
-    point = ["POINT (1 2)", None]
-    table = pa.table({
-        "label": ["sample", "missing"],
-        "wkb": ga.as_wkb(point),
-        "wkt": ga.as_wkt(point),
-        "closed_line": ga.as_geoarrow(["LINESTRING (0 0, 1 0, 1 1, 0 0)", None]),
-        "multi": ga.as_geoarrow(["MULTIPOINT ((1 2), (3 4))", None]),
-        "interleaved": ga.with_coord_type(ga.as_geoarrow(point), ga.CoordType.INTERLEAVED),
-        "singleton_wkb": ga.as_wkb(["MULTIPOINT ((1 2))", None]),
-    })
-    widget = KeplerGl(data={"shapes": table})
-    payload = widget.get_state("data")["data"]["shapes"]
     result = subprocess.run(
         ["node", "-e", """
             const bundle = process.argv[1];
@@ -140,7 +125,29 @@ def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
         """, str(tmp_path / "data.cjs")],
         cwd=binding, input=json.dumps(payload), capture_output=True, text=True, check=True,
     )
-    decoded = json.loads(result.stdout)
+    return json.loads(result.stdout)
+
+
+def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
+    """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
+    import json
+
+    import geoarrow.pyarrow as ga
+    import pyarrow as pa
+
+    point = ["POINT (1 2)", None]
+    table = pa.table({
+        "label": ["sample", "missing"],
+        "wkb": ga.as_wkb(point),
+        "wkt": ga.as_wkt(point),
+        "closed_line": ga.as_geoarrow(["LINESTRING (0 0, 1 0, 1 1, 0 0)", None]),
+        "multi": ga.as_geoarrow(["MULTIPOINT ((1 2), (3 4))", None]),
+        "interleaved": ga.with_coord_type(ga.as_geoarrow(point), ga.CoordType.INTERLEAVED),
+        "singleton_wkb": ga.as_wkb(["MULTIPOINT ((1 2))", None]),
+    })
+    widget = KeplerGl(data={"shapes": table})
+    payload = widget.get_state("data")["data"]["shapes"]
+    decoded = _process_dataset(payload, tmp_path)
     assert [field["type"] for field in decoded["fields"]] == ["string"] + ["geojson"] * 6
     row, missing = decoded["rows"]
     assert missing == ["missing"] + [None] * 6
@@ -153,6 +160,43 @@ def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
         {"type": "MultiPoint", "coordinates": [[1, 2], [3, 4]]},
         expected_point,
         {"type": "MultiPoint", "coordinates": [[1, 2]]},
+    ]
+
+
+def test_empty_arrow_dataframe_keeps_schema(tmp_path):
+    """An empty Arrow DataFrame is added with its columns instead of being skipped."""
+    import pandas as pd
+
+    df = pd.DataFrame({
+        "lat": pd.Series(dtype=float),
+        "lng": pd.Series(dtype=float),
+    })
+    widget = KeplerGl(data={"empty": df}, use_arrow=True)
+    decoded = _process_dataset(widget.get_state("data")["data"]["empty"], tmp_path)
+
+    assert decoded["rows"] == []
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in decoded["fields"]] == [
+        ("lat", "real", "FLOAT"),
+        ("lng", "real", "FLOAT"),
+    ]
+
+
+def test_empty_geodataframe_keeps_schema(tmp_path):
+    """An empty GeoDataFrame keeps its attribute and geometry fields."""
+    import geopandas as gpd
+    import pandas as pd
+
+    gdf = gpd.GeoDataFrame(
+        {"name": pd.Series([], dtype="str")},
+        geometry=gpd.GeoSeries([], crs="EPSG:4326"),
+    )
+    widget = KeplerGl(data={"empty": gdf})
+    decoded = _process_dataset(widget.get_state("data")["data"]["empty"], tmp_path)
+
+    assert decoded["rows"] == []
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in decoded["fields"]] == [
+        ("name", "string", "STRING"),
+        ("geometry", "geojson", "GEOMETRY"),
     ]
 
 
