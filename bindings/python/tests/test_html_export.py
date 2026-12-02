@@ -3,8 +3,10 @@
 
 """Tests for save_to_html and HTML export functionality."""
 
+import html
 import json
 import os
+from html.parser import HTMLParser
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,6 +27,56 @@ from keplergl._html_export import (
     REACT_VERSION,
     REDUX_VERSION,
 )
+
+_INJECTED_SCRIPT = "</script><script>globalThis.injected=1</script>"
+
+
+class _ScriptTextParser(HTMLParser):
+    """Collect script bodies the way an HTML parser splits elements."""
+
+    def __init__(self):
+        super().__init__()
+        self.texts = []
+        self._chunks = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self._chunks = []
+
+    def handle_data(self, data):
+        if self._chunks is not None:
+            self._chunks.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._chunks is not None:
+            self.texts.append("".join(self._chunks))
+            self._chunks = None
+
+
+def _script_texts(page):
+    parser = _ScriptTextParser()
+    parser.feed(page)
+    parser.close()
+    return parser.texts
+
+
+def _decode_json_after(page, marker):
+    start = page.index(marker) + len(marker)
+    value, _ = json.JSONDecoder().raw_decode(page[start:])
+    return value
+
+
+def _assert_script_payload_contained(page, payload):
+    """The payload must not create another script element."""
+    texts = _script_texts(page)
+    assert len(texts) == len(_script_texts(export_map_html({}, {})))
+    assert not any(text.strip() == "globalThis.injected=1" for text in texts)
+    assert "<script>globalThis.injected=1" not in page
+    assert "\u2028" not in "".join(texts)
+    assert "\u2029" not in "".join(texts)
+    if "<" in payload:
+        assert "\\u003c" in page
+    return texts
 
 
 class TestDatasetToCsv:
@@ -141,6 +193,26 @@ class TestDatasetToGeojson:
         assert result is not None
         assert result["type"] == "FeatureCollection"
 
+    @pytest.mark.parametrize(
+        "geometry",
+        [
+            {"type": "Point", "coordinates": [1, 2]},
+            {"type": "MultiPoint", "coordinates": [[1, 2], [3, 4]]},
+            {"type": "LineString", "coordinates": [[1, 2], [3, 4]]},
+            {"type": "MultiLineString", "coordinates": [[[1, 2], [3, 4]]]},
+            {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [0, 1], [0, 0]]]},
+            {"type": "MultiPolygon", "coordinates": [[[[0, 0], [1, 0], [0, 1], [0, 0]]]]},
+            {"type": "GeometryCollection", "geometries": [{"type": "Point", "coordinates": [1, 2]}]},
+        ],
+        ids=lambda geometry: geometry["type"],
+    )
+    def test_geometry_only_geojson_string(self, geometry):
+        """Bare geometry documents are GeoJSON, same as the widget serializer."""
+        assert _dataset_to_geojson(json.dumps(geometry)) == geometry
+
+    def test_non_geojson_json_string_returns_none(self):
+        assert _dataset_to_geojson(json.dumps({"key": "value"})) is None
+
     def test_non_geojson_dict_returns_none(self):
         assert _dataset_to_geojson({"key": "value"}) is None
 
@@ -208,6 +280,17 @@ class TestSerializeDatasetsForHtml:
         js = _serialize_datasets_for_html({"csv": "a,b\n1,2"})
         assert "processCsvData" in js
 
+    def test_geometry_only_geojson_string_produces_processGeojson_call(self):
+        value = json.dumps({"type": "Point", "coordinates": [1, 2]})
+        js = _serialize_datasets_for_html({"point": value})
+        assert "processGeojson" in js
+        assert "processCsvData" not in js
+
+    def test_non_geojson_json_string_produces_processCsvData_call(self):
+        js = _serialize_datasets_for_html({"meta": json.dumps({"key": "value"})})
+        assert "processCsvData" in js
+        assert "processGeojson" not in js
+
     def test_multiple_datasets(self, sample_df, sample_gdf):
         js = _serialize_datasets_for_html({
             "tabular": sample_df,
@@ -235,6 +318,25 @@ class TestSerializeDatasetsForHtml:
         js = _serialize_datasets_for_html({"events": gdf})
         assert "processGeojson" in js
         assert "2024" in js
+
+    def test_script_terminator_is_escaped_in_snippet(self):
+        """Dataset names and values stay inside JS strings."""
+        payload = _INJECTED_SCRIPT + "\u2028\u2029"
+        js = _serialize_datasets_for_html({payload: pd.DataFrame({"value": [payload]})})
+        assert "<" not in js
+        assert "\u2028" not in js
+        assert "\u2029" not in js
+        assert _decode_json_after(js, "id: ") == payload
+        assert payload in _decode_json_after(js, "keplerGl.processCsvData(")
+
+        feature = {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [0, 0]},
+            "properties": {"name": payload},
+        }
+        js = _serialize_datasets_for_html({"g": feature})
+        assert "<" not in js
+        assert _decode_json_after(js, "keplerGl.processGeojson(")["properties"]["name"] == payload
 
 
 class TestGeojsonDatasetNames:
@@ -419,6 +521,15 @@ class TestExportMapHtml:
         assert "processGeojson" in html
         assert "FeatureCollection" in html
 
+    def test_geometry_only_geojson_string_dataset(self):
+        """A geometry string uses processGeojson, matching the widget serializer."""
+        value = r'{"type":"Point","coordinates":[1,2],"note":"1 \u003c 2"}'
+        html = export_map_html({"point": value}, {})
+        argument, _ = json.JSONDecoder().raw_decode(html.split("keplerGl.processGeojson(", 1)[1])
+        assert "1 < 2" not in html
+        assert argument == json.loads(value)
+        assert "keplerGl.processCsvData(" not in html
+
     def test_light_theme(self, sample_df):
         html = export_map_html(data={"d": sample_df}, config={}, theme="light")
         assert '"light"' in html
@@ -498,6 +609,63 @@ class TestExportMapHtml:
         html = export_map_html(data={"d": sample_df}, config={}, mapbox_token="")
         assert 'MAPBOX_TOKEN = ""' in html
 
+    def test_dataset_value_cannot_terminate_script_element(self):
+        """A cell containing a script end tag must not become its own element."""
+        payload = _INJECTED_SCRIPT
+        page = export_map_html({"data": pd.DataFrame({"value": [payload]})}, {})
+        _assert_script_payload_contained(page, payload)
+        assert payload in _decode_json_after(page, "keplerGl.processCsvData(")
+
+    def test_script_end_tag_match_is_case_insensitive(self):
+        payload = "</ScRiPt><ScRiPt>globalThis.injected=1</ScRiPt>"
+        page = export_map_html({"data": pd.DataFrame({"value": [payload]})}, {})
+        _assert_script_payload_contained(page, payload)
+        assert payload in _decode_json_after(page, "keplerGl.processCsvData(")
+
+    def test_javascript_line_separators_stay_inside_strings(self):
+        payload = "line\u2028sep\u2029"
+        page = export_map_html({"data": pd.DataFrame({"value": [payload]})}, {})
+        _assert_script_payload_contained(page, payload)
+        assert payload in _decode_json_after(page, "keplerGl.processCsvData(")
+
+    def test_angle_bracket_in_cell_round_trips(self):
+        value = "5 < 10"
+        page = export_map_html({"d": pd.DataFrame({"note": [value]})}, {})
+        assert value in _decode_json_after(page, "keplerGl.processCsvData(")
+        assert "<" not in "".join(_script_texts(page))
+
+    def test_every_script_interpolation_escapes_terminators(self):
+        """Config, tokens, names, theme, and the bundle URL use the same escaping."""
+        payload = _INJECTED_SCRIPT + "\u2028\u2029"
+        version = '1"></script><script>globalThis.injected=1</script>'
+        feature = {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [0, 0]},
+            "properties": {"name": payload},
+        }
+        page = export_map_html(
+            data={payload: feature, "sheet": "h,v\n1," + payload},
+            config={"version": "v1", "config": {"note": payload}},
+            mapbox_token=payload,
+            app_name=payload,
+            theme=payload,
+            kepler_gl_version=version,
+        )
+        _assert_script_payload_contained(page, payload)
+        assert _decode_json_after(page, "info: {id: ") == payload
+        geojson = _decode_json_after(page, "keplerGl.processGeojson(")
+        assert geojson["properties"]["name"] == payload
+        assert payload in _decode_json_after(page, "keplerGl.processCsvData(")
+        assert _decode_json_after(page, "var config = ")["config"]["note"] == payload
+        assert _decode_json_after(page, "const MAPBOX_TOKEN = ") == payload
+        assert _decode_json_after(page, "appName: ") == payload
+        assert _decode_json_after(page, "theme: ") == payload
+        script_url = f"https://unpkg.com/kepler.gl@{version}/umd/keplergl.min.js"
+        style_url = f"https://unpkg.com/kepler.gl@{version}/umd/keplergl.min.css"
+        assert _decode_json_after(page, "\n      loadScript(") == script_url
+        assert f'href="{html.escape(style_url, quote=True)}"' in page
+        assert f"<title>{html.escape(payload)} embedded map</title>" in page
+
     @pytest.mark.skipif(shutil.which("node") is None, reason="the exported script runs in JavaScript")
     @pytest.mark.parametrize("height", [None, 800])
     def test_map_fills_viewport_on_mount_and_resize(self, sample_df, height):
@@ -538,6 +706,15 @@ class TestSaveToHtml:
         assert "<!DOCTYPE html>" in content
         assert "cities" in content
         assert "unpkg.com/kepler.gl@3.3.0-alpha.18/umd/keplergl.min.js" in content
+
+    def test_save_to_html_escapes_script_terminator(self, tmp_path):
+        payload = _INJECTED_SCRIPT
+        widget = KeplerGl(data={"data": pd.DataFrame({"value": [payload]})})
+        out = tmp_path / "map.html"
+        widget.save_to_html(file_name=str(out))
+        page = out.read_text()
+        _assert_script_payload_contained(page, payload)
+        assert payload in _decode_json_after(page, "keplerGl.processCsvData(")
 
     def test_saves_with_config(self, sample_df, tmp_path):
         config = {"version": "v1", "config": {"mapState": {"zoom": 5}}}

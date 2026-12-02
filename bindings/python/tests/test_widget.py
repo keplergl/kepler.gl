@@ -4,6 +4,7 @@
 """Widget tests."""
 
 import inspect
+from unittest.mock import Mock
 
 import pytest
 from keplergl import KeplerGl
@@ -69,13 +70,96 @@ def test_add_data_use_arrow(sample_df):
     assert widget._use_arrow is False
     widget.add_data(sample_df, name="test", use_arrow=True)
     assert "test" in widget.data
-    assert widget._use_arrow is True
+    assert widget._use_arrow is False
+    assert widget.get_state()["data"]["test"]["format"] == "arrow"
 
 
 def test_add_data_use_arrow_none_preserves_widget_setting(sample_df):
     widget = KeplerGl(use_arrow=True)
     widget.add_data(sample_df, name="test")
     assert widget._use_arrow is True
+    assert widget.get_state()["data"]["test"]["format"] == "arrow"
+
+
+def test_add_data_use_arrow_does_not_change_existing_datasets():
+    """An override for a new dataset must not reserialize datasets already on the map."""
+    import pandas as pd
+
+    widget = KeplerGl(data={"first": pd.DataFrame({"v": [1, "two"]})})
+    assert widget.get_state()["data"]["first"]["format"] == "df"
+
+    widget.add_data(pd.DataFrame({"v": [3]}), name="second", use_arrow=True)
+
+    state = widget.get_state()["data"]
+    assert state["first"]["format"] == "df"
+    assert state["second"]["format"] == "arrow"
+    assert widget._use_arrow is False
+
+
+def test_add_data_use_arrow_false_keeps_existing_arrow_datasets(sample_df):
+    import pandas as pd
+
+    widget = KeplerGl(data={"first": sample_df}, use_arrow=True)
+    widget.add_data(pd.DataFrame({"v": [1, "two"]}), name="second", use_arrow=False)
+
+    state = widget.get_state()["data"]
+    assert state["first"]["format"] == "arrow"
+    assert state["second"]["format"] == "df"
+    assert widget._use_arrow is True
+
+
+def test_add_data_without_use_arrow_clears_previous_override(sample_df):
+    import pandas as pd
+
+    widget = KeplerGl()
+    widget.add_data(sample_df, name="cities", use_arrow=True)
+    widget.add_data(pd.DataFrame({"x": [1]}), name="cities")
+
+    assert widget.get_state()["data"]["cities"]["format"] == "df"
+
+
+@pytest.mark.parametrize("default, formats", [(False, ["arrow", "df"]), (True, ["df", "arrow"])])
+def test_same_dataframe_sends_format_changes(sample_df, monkeypatch, default, formats):
+    widget = KeplerGl(data={"cities": sample_df}, use_arrow=default)
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    widget.add_data(sample_df, name="cities", use_arrow=not default)
+    with widget.hold_sync():
+        widget.add_data(sample_df, name="cities")
+        assert send.call_count == 1
+
+    assert [
+        call.kwargs["data"]["state"]["data"]["cities"]["format"]
+        for call in send.call_args_list
+    ] == formats
+
+
+def test_same_arrow_table_keeps_its_encoding_without_another_update(monkeypatch):
+    import pyarrow as pa
+
+    table = pa.table({"v": [3]})
+    widget = KeplerGl(data={"cities": table})
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    widget.add_data(table, name="cities", use_arrow=True)
+    send.assert_not_called()
+
+
+def test_removed_dataset_name_uses_widget_default_when_reused(sample_df):
+    import pandas as pd
+
+    widget = KeplerGl()
+    widget.add_data(sample_df, name="keep", use_arrow=True)
+    widget.add_data(sample_df, name="reuse", use_arrow=True)
+    with widget.hold_trait_notifications():
+        widget.data = {"keep": widget.data["keep"]}
+        widget.data = {**widget.data, "reuse": pd.DataFrame({"v": [1, "two"]})}
+
+    state = widget.get_state("data")["data"]
+    assert state["keep"]["format"] == "arrow"
+    assert state["reuse"]["format"] == "df"
 
 
 def test_add_data_pyarrow_table():
@@ -208,6 +292,23 @@ def test_init_with_multiple_datasets(sample_df, sample_gdf):
     widget = KeplerGl(data={"tab": sample_df, "geo": sample_gdf})
     assert "tab" in widget.data
     assert "geo" in widget.data
+
+
+def test_widget_decimal_state_is_json_serializable():
+    """The synced widget state must survive Jupyter's JSON encoder."""
+    import json
+    from decimal import Decimal
+
+    import pandas as pd
+    from jupyter_client.jsonutil import json_default
+
+    widget = KeplerGl(data={"data": pd.DataFrame({
+        "lat": [1.0],
+        "amount": [Decimal("12.5")],
+    })})
+    state = widget.get_state()["data"]
+    assert state["data"]["data"]["data"] == [[1.0, 12.5]]
+    json.dumps(state, default=json_default, allow_nan=False)
 
 
 def test_add_data_does_not_remove_existing(sample_df):
