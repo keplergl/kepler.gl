@@ -214,13 +214,18 @@ def export_map_html(
     overflow_y = "hidden" if height is None else "auto"
     geojson_names = _geojson_dataset_names(data, json_encoder=json_encoder)
     fixed_config = _fixup_geojson_columns(config, geojson_names)
-    config_json = json.dumps(fixed_config, ensure_ascii=False) if fixed_config else "{}"
-    mapbox_token_json = json.dumps(mapbox_token)
+    config_json = _json_for_script(fixed_config, ensure_ascii=False) if fixed_config else "{}"
+    mapbox_token_json = _json_for_script(mapbox_token)
     read_only_js = "true" if read_only else "false"
     center_map_js = "true" if center_map else "false"
-    app_name_json = json.dumps(app_name)
-    theme_js = json.dumps(theme) if theme else "undefined"
+    app_name_json = _json_for_script(app_name)
+    theme_js = _json_for_script(theme) if theme else "undefined"
     title_html = html.escape(app_name) if app_name else "kepler.gl"
+    kepler_style_url = f"https://unpkg.com/kepler.gl@{kepler_gl_version}/umd/keplergl.min.css"
+    kepler_script_url = f"https://unpkg.com/kepler.gl@{kepler_gl_version}/umd/keplergl.min.js"
+    kepler_style_href = html.escape(kepler_style_url, quote=True)
+    kepler_script_json = _json_for_script(kepler_script_url)
+    es_module_shims_version_json = _json_for_script(ES_MODULE_SHIMS_VERSION)
 
     return f"""\
 <!DOCTYPE html>
@@ -233,7 +238,7 @@ def export_map_html(
     <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
 
     <!--Kepler css-->
-    <link href="https://unpkg.com/kepler.gl@{kepler_gl_version}/umd/keplergl.min.css" rel="stylesheet">
+    <link href="{kepler_style_href}" rel="stylesheet">
 
     <!--MapLibre css-->
     <link href="https://unpkg.com/maplibre-gl@^4/dist/maplibre-gl.css" rel="stylesheet">
@@ -247,7 +252,7 @@ def export_map_html(
       as a local file:// (native import maps are blocked under file://).
     -->
     <script>
-      window.esmsInitOptions = {{shimMode: true, version: '{ES_MODULE_SHIMS_VERSION}'}};
+      window.esmsInitOptions = {{shimMode: true, version: {es_module_shims_version_json}}};
     </script>
     <script async src="https://ga.jspm.io/npm:es-module-shims@{ES_MODULE_SHIMS_VERSION}/dist/es-module-shims.js" crossorigin="anonymous"></script>
 
@@ -292,7 +297,7 @@ def export_map_html(
         }});
       }}
 
-      loadScript('https://unpkg.com/kepler.gl@{kepler_gl_version}/umd/keplergl.min.js')
+      loadScript({kepler_script_json})
         .then(function() {{
           document.querySelectorAll('script[type="text/kepler-bootstrap"]').forEach(function(node) {{
             var s = document.createElement('script');

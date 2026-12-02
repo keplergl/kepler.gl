@@ -4,6 +4,8 @@
 """Data serialization for Python <-> JavaScript communication."""
 
 import base64
+import sys
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Optional
 
 import pandas as pd
@@ -51,13 +53,23 @@ def _try_parse_geojson(data: str) -> Optional[dict]:
     return None
 
 
+def _use_arrow_for_dataset(widget, name: str) -> bool:
+    """Widget-level default, unless add_data set a choice for this dataset."""
+    if widget is None:
+        return False
+    overrides = getattr(widget, "_dataset_use_arrow", None)
+    if isinstance(overrides, dict) and name in overrides:
+        return bool(overrides[name])
+    return bool(getattr(widget, "_use_arrow", False))
+
+
 def data_to_json(data: dict, widget) -> dict:
     """Serialize Python data for JavaScript consumption."""
     _debug(f"data_to_json called with {len(data)} datasets")
-    use_arrow = getattr(widget, '_use_arrow', False) if widget else False
     result = {}
     for name, dataset in data.items():
         _debug(f"  Serializing dataset '{name}' of type {type(dataset).__name__}")
+        use_arrow = _use_arrow_for_dataset(widget, name)
         result[name] = serialize_dataset(dataset, name, use_arrow=use_arrow)
         _debug(f"  Result format: {result[name].get('format')}")
     _debug(f"data_to_json result: {list(result.keys())}")
@@ -129,6 +141,38 @@ def serialize_dataset(data: Any, name: str, use_arrow: bool = False) -> dict:
         raise ValueError(f"Unsupported data type: {type(data)}")
 
 
+# The widget reads JSON numbers as JavaScript doubles.
+_MAX_JSON_NUMBER = Decimal.from_float(sys.float_info.max)
+
+
+def _decimal_to_json_number(value: Decimal, column: str):
+    """Convert a Decimal to a value Jupyter can send as JSON.
+
+    ``decimal.Decimal`` is not a ``numbers.Real``, so the kernel's JSON encoder
+    rejects it. Integral values are sent as ``int`` so the JSON text keeps them
+    exact. Other finite values are sent as ``float``, which is the number the
+    map can plot. Non-finite values are null, matching NaN. A finite value that
+    does not fit in a JSON number fails before sync.
+    """
+    if not value.is_finite():
+        return None
+    if value.copy_abs() <= _MAX_JSON_NUMBER:
+        if value == value.to_integral_value():
+            return int(value)
+        number = float(value)
+        if number != 0:
+            return number
+
+    shown = str(value)
+    if len(shown) > 80:
+        shown = shown[:77] + "..."
+    raise ValueError(
+        f"Column '{column}' contains Decimal value {shown}, which is outside "
+        "the range of a JSON number. Convert that column to strings, or scale "
+        "the values, before adding the dataset."
+    )
+
+
 def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) -> dict:
     """Serialize DataFrame for kepler.gl.
 
@@ -140,21 +184,43 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         return _serialize_dataframe_arrow(df, name)
 
     columns = df.columns.tolist()
-    rows = df.values.tolist()
-    # Jupyter adds the kernel's UTC offset to naive datetimes, which shifts them
-    # in the map, so send datetime columns as ISO strings instead
+    array = df.to_numpy()
+    rows = array.tolist()
     for c, dtype in enumerate(df.dtypes):
-        if pd.api.types.is_datetime64_any_dtype(dtype):
+        value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+        if dtype != array.dtype and pd.api.types.is_integer_dtype(value_dtype):
+            # The common dtype may have rounded integers. Take them from the source column.
+            column = df.iloc[:, c]
+            if isinstance(dtype, pd.SparseDtype):
+                column = column.sparse.to_dense()
+            values = column.tolist()
+        elif pd.api.types.is_datetime64_any_dtype(dtype):
+            # Jupyter adds the kernel's UTC offset to naive datetimes, so send ISO strings.
             # Series.dt.strftime fails on Arrow-backed timestamps, so format each value
-            times = [
+            values = (
                 None if pd.isna(t) else t.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
                 for t in df.iloc[:, c]
-            ]
-            for row, time in zip(rows, times):
-                row[c] = time
+            )
+        else:
+            continue
+        for row, value in zip(rows, values):
+            row[c] = value
     # NaN and NaT are not valid JSON, so send them as null
-    for r, c in zip(*df.isna().to_numpy().nonzero()):
+    # pandas compares object values to detect NaN, which signals on Decimal('sNaN').
+    with localcontext() as ctx:
+        ctx.traps[InvalidOperation] = False
+        missing = df.isna().to_numpy()
+    for r, c in zip(*missing.nonzero()):
         rows[r][c] = None
+    # Object, categorical and Arrow decimal columns can all yield Decimal cells.
+    for c, dtype in enumerate(df.dtypes):
+        if dtype.kind != "O" or isinstance(dtype, pd.StringDtype):
+            continue
+        column = columns[c]
+        for row in rows:
+            cell = row[c]
+            if isinstance(cell, Decimal):
+                row[c] = _decimal_to_json_number(cell, column)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")
@@ -194,12 +260,75 @@ def _geoseries_to_geoarrow(geom_series: gpd.GeoSeries):
     return ga.as_geoarrow(geom_series, type=ga.wkb())
 
 
+def _transform_measured_array(native, transformer, has_z):
+    """Keep GeoArrow's validity, offsets and measures while transforming positions."""
+    if has_z:
+        import numpy as np
+
+        *structure, x, y, z, measures = native.geobuffers()
+        # PROJ propagates a missing altitude to longitude and latitude as well.
+        missing_z = np.isnan(z)
+        x, y, z = transformer.transform(x, y, np.where(missing_z, 0, z))
+        z[missing_z] = np.nan
+        return native.type.from_geobuffers(*structure, x, y, z, measures)
+
+    *structure, x, y, measures = native.geobuffers()
+    x, y = transformer.transform(x, y)
+    return native.type.from_geobuffers(*structure, x, y, measures)
+
+
+def _reproject_with_measures(geometry: gpd.GeoSeries, transformer) -> gpd.GeoSeries:
+    """Reproject spatial ordinates while keeping the M buffer of each geometry."""
+    import geoarrow.pyarrow as ga
+    import shapely
+    from shapely.geometry import GeometryCollection
+
+    result = geometry.to_numpy(copy=True)
+    # Native GeoArrow encodes one geometry type and coordinate layout per array.
+    # Null and empty geometries have no coordinates to transform.
+    kinds = geometry.geom_type.mask(geometry.is_empty)
+    groups = geometry.groupby([kinds, geometry.has_z, shapely.has_m(result)])
+    for (kind, has_z, has_m), positions in groups.indices.items():
+        members = geometry.iloc[positions]
+        if not has_m:
+            result[positions] = members.to_crs(4326).to_numpy()
+        elif kind == "GeometryCollection":
+            for pos in positions:
+                parts = gpd.GeoSeries(result[pos].geoms, crs=geometry.crs)
+                projected_parts = _reproject_with_measures(parts, transformer)
+                result[pos] = GeometryCollection(projected_parts.to_numpy())
+        else:
+            transformed = _transform_measured_array(ga.as_geoarrow(members), transformer, has_z)
+            result[positions] = shapely.from_wkb(ga.as_wkb(transformed).storage.to_pylist())
+
+    return gpd.GeoSeries(result, index=geometry.index, name=geometry.name, crs=4326)
+
+
+def _reproject_to_wgs84(geometry: gpd.GeoSeries) -> gpd.GeoSeries:
+    """Return longitude and latitude for the widget's GeoArrow decoder."""
+    if geometry.crs is None or geometry.crs.to_epsg() == 4326:
+        return geometry
+
+    import shapely
+    if (
+        hasattr(shapely, "has_m")
+        and shapely.geos_version >= (3, 12)
+        and shapely.has_m(geometry.array).any()
+    ):
+        # GeoPandas to_crs drops M and can overwrite Z in XYZM geometries.
+        from pyproj import Transformer
+        transformer = Transformer.from_crs(geometry.crs, 4326, always_xy=True)
+        return _reproject_with_measures(geometry, transformer)
+    return geometry.to_crs(4326)
+
+
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     """Serialize GeoDataFrame to GeoArrow format.
 
-    The active geometry column is encoded as GeoArrow. Any additional geometry
-    columns (GeoDataFrames can have more than one) are converted to WKT strings
-    so they round-trip through the Arrow table without serialization errors and
+    Projected coordinates are reprojected to EPSG:4326 first. The active
+    geometry column is encoded as GeoArrow. Any additional geometry columns
+    (GeoDataFrames can have more than one) are converted to WKT strings so
+    they round-trip through the Arrow table without serialization errors and
     remain readable in kepler.gl as text attributes.
     """
     active_geom_col = gdf.geometry.name
@@ -209,7 +338,7 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     for col in gdf.columns:
         series = gdf[col]
         if col == active_geom_col:
-            arrays.append(_geoseries_to_geoarrow(gdf.geometry))
+            arrays.append(_geoseries_to_geoarrow(_reproject_to_wgs84(gdf.geometry)))
         elif _is_geometry_col(series):
             # Secondary geometry columns: convert to WKT strings to avoid
             # pa.array() failing on raw geometry objects.
