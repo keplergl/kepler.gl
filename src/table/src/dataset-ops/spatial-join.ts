@@ -350,6 +350,10 @@ function turfMatch(
   }
 }
 
+function equalGeometries(left: Feature, right: Feature): boolean {
+  return booleanEqual(left.geometry, right.geometry);
+}
+
 export function geometriesMatchPredicate(
   left: ParsedSpatialValue,
   right: ParsedSpatialValue,
@@ -365,7 +369,7 @@ export function geometriesMatchPredicate(
       if (left?.kind === 'point' && right?.kind === 'point') {
         return left.lngLat[0] === right.lngLat[0] && left.lngLat[1] === right.lngLat[1];
       }
-      return turfMatch(booleanEqual, left, right);
+      return turfMatch(equalGeometries, left, right);
     case SPATIAL_JOIN_PREDICATES.crosses:
       return turfMatch(booleanCrosses, left, right);
     case SPATIAL_JOIN_PREDICATES.overlaps:

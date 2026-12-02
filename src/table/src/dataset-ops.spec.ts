@@ -1451,6 +1451,35 @@ describe('dataset-ops engine', () => {
     expect(result.data.rows[0][2]).toBe(3);
   });
 
+  test('Spatial Join Equals compares geometries without feature properties', () => {
+    const polygon = square(-1, -1, 1, 1);
+    const left = makeTable({
+      id: 'left',
+      fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+      rows: [[{...polygon, id: 'left', properties: {name: 'target'}}]]
+    });
+    const right = makeTable({
+      id: 'right',
+      fields: [
+        {name: 'geom', type: ALL_FIELD_TYPES.geojson},
+        {name: 'value', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [{...polygon, id: 'right', properties: {name: 'join'}}, 3],
+        [{...square(0, 0, 2, 2), properties: {name: 'target'}}, 9]
+      ]
+    });
+
+    const result = spatialJoinDatasets(left, right, {
+      leftGeo: {kind: 'geojson', fieldName: 'geom'},
+      rightGeo: {kind: 'geojson', fieldName: 'geom'},
+      aggregations: {value: DATASET_OPS_AGGREGATIONS.sum},
+      predicate: 'equals'
+    });
+
+    expect(result.data.rows[0].slice(1)).toEqual([1, 3]);
+  });
+
   test('spatialJoinDatasets within matches when the target is inside the join geometry', () => {
     const inner = makeTable({
       id: 'inner',
