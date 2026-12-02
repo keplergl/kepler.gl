@@ -548,6 +548,37 @@ class TestEdgeCases:
         assert result["format"] == "df"
         assert len(result["data"]["columns"]) == 4
 
+    def test_serialize_dataframe_preserves_int64_beside_float(self):
+        """Integer columns stay exact when another column is float.
+
+        DataFrame.values promotes mixed numeric columns to float64 and rounds
+        integers outside the 53-bit mantissa. Regression for
+        https://github.com/keplergl/kepler.gl/issues/4565.
+        """
+        import json
+
+        big = 9007199254740993  # 2**53 + 1
+        negative = -big
+        df = pd.DataFrame({
+            'id': [big, negative, 7],
+            'lat': [37.8, 37.9, 0.0],
+        })
+        result = serialize_dataset(df, "data")
+        rows = result["data"]["data"]
+        assert rows == [[big, 37.8], [negative, 37.9], [7, 0.0]]
+        assert all(isinstance(row[0], int) for row in rows)
+
+        missing = pd.DataFrame({
+            'id': pd.Series([big, pd.NA], dtype='Int64'),
+            'lat': [37.8, float('nan')],
+        })
+        missing_rows = serialize_dataset(missing, "missing")["data"]["data"]
+        assert missing_rows == [[big, 37.8], [None, None]]
+
+        encoded = json.dumps({"rows": rows, "missing": missing_rows}, allow_nan=False)
+        assert str(big) in encoded
+        assert "9007199254740992" not in encoded
+
     def test_serialize_geojson_string_is_detected(self):
         """A valid GeoJSON string should be routed to geojson format, not csv."""
         import json

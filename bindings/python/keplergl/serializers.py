@@ -120,6 +120,21 @@ def serialize_dataset(data: Any, name: str, use_arrow: bool = False) -> dict:
         raise ValueError(f"Unsupported data type: {type(data)}")
 
 
+def _dataframe_rows(df: pd.DataFrame) -> list:
+    """Return row values without casting every column to one NumPy dtype.
+
+    ``DataFrame.values`` is a single ndarray. A float column next to an integer
+    column promotes those integers to float64, which rounds values outside the
+    53-bit mantissa (for example ``2**53 + 1``).
+    """
+    row_count, column_count = df.shape
+    rows = [[] for _ in range(row_count)]
+    for column_index in range(column_count):
+        for row, value in zip(rows, df.iloc[:, column_index].tolist()):
+            row.append(value)
+    return rows
+
+
 def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) -> dict:
     """Serialize DataFrame for kepler.gl.
 
@@ -131,7 +146,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         return _serialize_dataframe_arrow(df, name)
 
     columns = df.columns.tolist()
-    rows = df.values.tolist()
+    rows = _dataframe_rows(df)
     # Jupyter adds the kernel's UTC offset to naive datetimes, which shifts them
     # in the map, so send datetime columns as ISO strings instead
     for c, dtype in enumerate(df.dtypes):
