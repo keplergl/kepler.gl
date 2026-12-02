@@ -956,7 +956,9 @@ export default {
       rowCount: '{rowCount, plural, one {# row} other {# rows}}'
     },
     deleteData: {
-      warning: 'you are going to delete this dataset. It will affect {length} layers'
+      warning: 'you are going to delete this dataset. It will affect {length} layers',
+      syncedRangeReset:
+        'Deleting this dataset will reset a synced numeric filter to the full remaining range.'
     },
     addStyle: {
       publishTitle:
