@@ -5867,6 +5867,7 @@ __metadata:
     url-loader: "npm:^0.5.9"
     webpack: "npm:^5.104.1"
     webpack-cli: "npm:^5.1.4"
+    webpack-dev-middleware: "npm:^7.4.5"
     webpack-dev-server: "npm:^5.2.6"
     webpack-hot-middleware: "npm:^2.25.4"
   peerDependencies:
@@ -8608,7 +8609,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"webpack-dev-middleware@npm:^7.4.2":
+"webpack-dev-middleware@npm:^7.4.2, webpack-dev-middleware@npm:^7.4.5":
   version: 7.4.6
   resolution: "webpack-dev-middleware@npm:7.4.6"
   dependencies:
