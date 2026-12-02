@@ -548,6 +548,53 @@ class TestEdgeCases:
         assert result["format"] == "df"
         assert len(result["data"]["columns"]) == 4
 
+    def test_serialize_dataframe_preserves_int64_beside_float(self):
+        """Integer columns stay exact when another column is float.
+
+        DataFrame.values promotes mixed numeric columns to float64 and rounds
+        integers outside the 53-bit mantissa. Regression for
+        https://github.com/keplergl/kepler.gl/issues/4565.
+        """
+        import json
+
+        big = 9007199254740993  # 2**53 + 1
+        negative = -big
+        df = pd.DataFrame({
+            'id': [big, negative, 7],
+            'lat': [37.8, 37.9, 0.0],
+        })
+        result = serialize_dataset(df, "data")
+        rows = result["data"]["data"]
+        assert rows == [[big, 37.8], [negative, 37.9], [7, 0.0]]
+        assert all(isinstance(row[0], int) for row in rows)
+
+        missing = pd.DataFrame({
+            'id': pd.Series([big, pd.NA], dtype='Int64'),
+            'lat': [37.8, float('nan')],
+        })
+        missing_rows = serialize_dataset(missing, "missing")["data"]["data"]
+        assert missing_rows == [[big, 37.8], [None, None]]
+
+        encoded = json.dumps({"rows": rows, "missing": missing_rows}, allow_nan=False)
+        assert str(big) in encoded
+        assert "9007199254740992" not in encoded
+
+    def test_serialize_nanosecond_durations(self):
+        df = pd.DataFrame({'elapsed': pd.Series([17, pd.NaT], dtype='timedelta64[ns]')})
+        rows = serialize_dataset(df, "durations")["data"]["data"]
+        assert json.loads(json.dumps(rows, allow_nan=False)) == [[17], [None]]
+
+    @pytest.mark.parametrize("dtype", ["Sparse[uint64]", "category"])
+    def test_serialize_integer_extension_columns(self, dtype):
+        big = 2**63 + 1
+        ids = pd.Series([big, 0], dtype=dtype)
+        df = pd.concat([ids, pd.Series([1.5, 2.5])], axis=1)
+        df.columns = ['value', 'value']
+        payload = serialize_dataset(df, "duplicates")["data"]
+        assert json.loads(json.dumps(payload, allow_nan=False)) == {
+            "columns": ["value", "value"], "data": [[big, 1.5], [0, 2.5]]
+        }
+
     def test_serialize_geojson_string_is_detected(self):
         """A valid GeoJSON string should be routed to geojson format, not csv."""
         import json
