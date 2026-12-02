@@ -4,6 +4,7 @@
 """Widget tests."""
 
 import inspect
+from unittest.mock import Mock
 
 import pytest
 from keplergl import KeplerGl
@@ -115,6 +116,50 @@ def test_add_data_without_use_arrow_clears_previous_override(sample_df):
     widget.add_data(pd.DataFrame({"x": [1]}), name="cities")
 
     assert widget.get_state()["data"]["cities"]["format"] == "df"
+
+
+@pytest.mark.parametrize("default, formats", [(False, ["arrow", "df"]), (True, ["df", "arrow"])])
+def test_same_dataframe_sends_format_changes(sample_df, monkeypatch, default, formats):
+    widget = KeplerGl(data={"cities": sample_df}, use_arrow=default)
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    widget.add_data(sample_df, name="cities", use_arrow=not default)
+    with widget.hold_sync():
+        widget.add_data(sample_df, name="cities")
+        assert send.call_count == 1
+
+    assert [
+        call.kwargs["data"]["state"]["data"]["cities"]["format"]
+        for call in send.call_args_list
+    ] == formats
+
+
+def test_same_arrow_table_keeps_its_encoding_without_another_update(monkeypatch):
+    import pyarrow as pa
+
+    table = pa.table({"v": [3]})
+    widget = KeplerGl(data={"cities": table})
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    widget.add_data(table, name="cities", use_arrow=True)
+    send.assert_not_called()
+
+
+def test_removed_dataset_name_uses_widget_default_when_reused(sample_df):
+    import pandas as pd
+
+    widget = KeplerGl()
+    widget.add_data(sample_df, name="keep", use_arrow=True)
+    widget.add_data(sample_df, name="reuse", use_arrow=True)
+    with widget.hold_trait_notifications():
+        widget.data = {"keep": widget.data["keep"]}
+        widget.data = {**widget.data, "reuse": pd.DataFrame({"v": [1, "two"]})}
+
+    state = widget.get_state("data")["data"]
+    assert state["keep"]["format"] == "arrow"
+    assert state["reuse"]["format"] == "df"
 
 
 def test_add_data_pyarrow_table():

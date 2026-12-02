@@ -6,9 +6,11 @@
 import pathlib
 import copy
 import anywidget
+import geopandas as gpd
+import pandas as pd
 import traitlets
 
-from .serializers import data_to_json, data_from_json
+from .serializers import data_to_json, data_from_json, _use_arrow_for_dataset
 from ._html_export import export_map_html, DEFAULT_KEPLER_GL_CDN_VERSION
 
 _STATIC_DIR = pathlib.Path(__file__).parent / "static"
@@ -34,13 +36,21 @@ class _WidgetHeight(traitlets.Int):
             raise
 
 
+class _WidgetData(traitlets.Dict):
+    def set(self, obj, value):
+        super().set(obj, value)
+        # A removed name can be reused, even while notifications are held.
+        for name in obj._dataset_use_arrow.keys() - obj.data.keys():
+            del obj._dataset_use_arrow[name]
+
+
 class KeplerGl(anywidget.AnyWidget):
     """Kepler.gl Jupyter Widget using anywidget."""
 
     _esm = _STATIC_DIR / "widget.js"
     _css = _STATIC_DIR / "widget.css"
 
-    data = traitlets.Dict({}).tag(sync=True, to_json=data_to_json, from_json=data_from_json)
+    data = _WidgetData({}).tag(sync=True, to_json=data_to_json, from_json=data_from_json)
     config = traitlets.Dict({}).tag(sync=True)
     _height_explicit = False
     height = _WidgetHeight(400).tag(sync=True)
@@ -70,11 +80,9 @@ class KeplerGl(anywidget.AnyWidget):
                 and used as HTML ``<title>`` when exporting. Defaults to
                 ``"kepler.gl"``.
         """
-        super().__init__(**kwargs)
         self._use_arrow = use_arrow
-        # Per-dataset overrides. add_data must not change _use_arrow, or the
-        # next sync reserializes datasets that were already on the map.
         self._dataset_use_arrow = {}
+        super().__init__(**kwargs)
         self.theme = theme
         self.app_name = app_name
         if height is not _UNSPECIFIED_HEIGHT:
@@ -100,13 +108,24 @@ class KeplerGl(anywidget.AnyWidget):
                 keep the format they were added with. A PyArrow table is always
                 sent as Arrow IPC.
         """
-        updated = copy.deepcopy(self.data)
-        updated[name] = data
-        # Set before assigning self.data so the trait sync sees this dataset's choice.
+        previous_use_arrow = _use_arrow_for_dataset(self, name)
         if use_arrow is None:
             self._dataset_use_arrow.pop(name, None)
         else:
             self._dataset_use_arrow[name] = use_arrow
+
+        if (
+            self.data.get(name) is data
+            and isinstance(data, pd.DataFrame)
+            and not isinstance(data, gpd.GeoDataFrame)
+            and previous_use_arrow != _use_arrow_for_dataset(self, name)
+        ):
+            # Traitlets sees equal data, but the frontend needs the new encoding.
+            self._notify_trait("data", self.data, self.data)
+            return
+
+        updated = copy.deepcopy(self.data)
+        updated[name] = data
         self.data = updated
 
     def _add_data_dict(self, data_dict):
