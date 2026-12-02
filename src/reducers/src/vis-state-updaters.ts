@@ -3987,11 +3987,19 @@ function getMissingRefreshBindings(
     const index = filter.dataId.indexOf(dataId);
     if (index >= 0 && filter.type !== FILTER_TYPES.polygon) {
       check(filter.name[index]);
-      if (filter.type === FILTER_TYPES.timeRange) check(toArray(filter.endName)[index]);
+      if (filter.type === FILTER_TYPES.timeRange) {
+        check(toArray(filter.endName)[index]);
+        if (index === 0) {
+          check(filter.yAxis?.name);
+          check(filter.plotType?.groupBy?.fieldName);
+        }
+      }
     }
   }
   for (const layer of state.layers) {
     if (layer.config.dataId !== dataId) continue;
+    Object.values(layer.config.columns).forEach(column => check(column.value));
+    if (layer.type === 'point') check(layer.config.visConfig.fillOpacityField);
     Object.values(layer.visualChannels).forEach(({field}) => check(layer.config[field]?.name));
     layer.config.textLabel?.forEach(label => check(label.field?.name));
   }

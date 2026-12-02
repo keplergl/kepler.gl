@@ -11895,7 +11895,7 @@ test('VisStateUpdater -> refreshDataset rebuilds GeoJSON geometry with the same 
   t.end();
 });
 
-test('VisStateUpdater -> refreshDataset rebinds or drops layers when field names change', async t => {
+test('VisStateUpdater -> refreshDataset accepts extra fields and rejects missing layer columns', async t => {
   drainTasksForTesting();
   const initialData = processCsvData('lat,lng\n37.77,-122.42');
   const datasets = await createNewDataEntryMock({
@@ -11937,13 +11937,14 @@ test('VisStateUpdater -> refreshDataset rebinds or drops layers when field names
   const loadingIncompatible = reducer(kept, VisStateActions.refreshDataset('remote-1'));
   const [incompatibleTask] = drainTasksForTesting();
   const renamed = processCsvData('foo,bar\n1,2');
-  const dropped = reducer(
+  const rejected = reducer(
     loadingIncompatible,
     succeedTaskInTest(incompatibleTask, {data: renamed, notModified: false})
   );
-  t.equal(dropped.layers.length, 0, 'should drop the point layer when lat/lng are gone');
-  t.deepEqual(dropped.layerOrder, [], 'should remove the layer from layerOrder');
-  t.equal(dropped.datasets['remote-1'].fields[0].name, 'foo', 'should still apply the snapshot');
+  t.equal(rejected.layers[0], kept.layers[0], 'preserves the bound layer');
+  t.deepEqual(rejected.layerOrder, [layer.id], 'preserves the layer order');
+  t.equal(rejected.datasets['remote-1'].fields[0].name, 'lat', 'keeps the compatible snapshot');
+  t.equal(rejected.datasets['remote-1'].metadata.refreshStatus, 'error', 'reports the rejection');
 
   t.end();
 });
