@@ -113,3 +113,34 @@ test.each(['grid', 'hexagon'] as const)(
     });
   }
 );
+
+test.each(['grid', 'hexagon'] as const)(
+  'a pinned %s bin survives a metadata update and closes when its GPU range changes',
+  type => {
+    let state = createMap(type);
+    state = reduce(
+      state,
+      VisStateActions.createOrUpdateFilter('weights', 'points', 'weight', [10, 30])
+    );
+    const info = pickCell(state);
+    expect(tooltip(state, info)).toMatchObject({points: [{index: 0}, {index: 1}, {index: 2}]});
+    state = reduce(
+      reduce(state, VisStateActions.onLayerHover(info, 0)),
+      VisStateActions.onLayerClick(info)
+    );
+    const data = state.layerData[0].data;
+    state = reduce(
+      state,
+      VisStateActions.updateDatasetProps('points', {metadata: {tile3dAccessToken: 'updated'}})
+    );
+    expect(state.clicked).toBe(info);
+    expect(state.hoverInfo?.picked).toBe(true);
+
+    const index = state.filters.findIndex(filter => filter.id === 'weights');
+    state = reduce(state, VisStateActions.setFilter(index, 'value', [20, 20]));
+    expect(state.layerData[0].data).toBe(data);
+    expect(state.clicked).toBeNull();
+    expect(state.hoverInfo).toMatchObject({picked: false, object: null, mapIndex: 0});
+    expect(tooltip(state, pickCell(state))).toMatchObject({points: [{index: 1}], colorValue: 20});
+  }
+);

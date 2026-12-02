@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import memoize from 'es-toolkit/compat/memoize';
+import {lruMemoize} from 'reselect';
 import Layer, {
   LayerBaseConfig,
   LayerBaseConfigPartial,
@@ -30,7 +31,7 @@ import {
   POINT_COUNT_CHARACTER_SET
 } from './aggregation-count-label';
 import {AnimationConfig, ColorRange, Field, LayerColumn, Merge} from '@kepler.gl/types';
-import {KeplerTable, Datasets} from '@kepler.gl/table';
+import {KeplerTable, Datasets, GpuFilter} from '@kepler.gl/table';
 import {DATA_TYPES} from 'type-analyzer';
 import {booleanWithin} from '@turf/boolean-within';
 import {point as turfPoint} from '@turf/helpers';
@@ -675,6 +676,26 @@ export default class AggregationLayer extends Layer {
     return data;
   }
 
+  // Keep a picked bin valid when a metadata update reformats the same data.
+  private getBinFilter = lruMemoize(
+    (
+      gpuFilter: GpuFilter,
+      dataContainer: DataContainerInterface,
+      getIndex: (point: any) => number
+    ) => {
+      // An active selection at the domain minimum also normalizes to [0, 0].
+      const active = Object.values(gpuFilter.filterValueUpdateTriggers).some(
+        trigger => trigger !== null
+      );
+      return active
+        ? getFilterDataFunc(
+            gpuFilter.filterRange,
+            gpuFilter.filterValueAccessor(dataContainer)(getIndex)
+          )
+        : undefined;
+    }
+  );
+
   formatLayerData(datasets: Datasets, oldLayerData) {
     if (this.config.dataId === null) {
       return {};
@@ -686,15 +707,7 @@ export default class AggregationLayer extends Layer {
       ? (d: {position: number[]}) => d.position
       : this.getPositionAccessor(dataContainer);
 
-    // An active selection at the domain minimum also normalizes to [0, 0].
-    const hasFilter = Object.values(gpuFilter.filterValueUpdateTriggers).some(
-      trigger => trigger !== null
-    );
-
-    const getFilterValue = gpuFilter.filterValueAccessor(dataContainer)(this.gpuFilterGetIndex);
-    const filterData = hasFilter
-      ? getFilterDataFunc(gpuFilter.filterRange, getFilterValue)
-      : undefined;
+    const filterData = this.getBinFilter(gpuFilter, dataContainer, this.gpuFilterGetIndex);
 
     const aggregatePoints = getValueAggrFunc(this.getPointData);
     let getColorValue = aggregatePoints(
