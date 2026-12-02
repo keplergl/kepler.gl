@@ -377,3 +377,36 @@ def test_add_data_does_not_remove_existing(sample_df):
     assert "first" in widget.data
     assert "second" in widget.data
 
+
+def test_widget_layer_draws_nested_geojson_collections(tmp_path):
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    binding = Path(__file__).resolve().parents[1]
+    esbuild = binding / "node_modules/.bin/esbuild"
+    if not esbuild.is_file() or not shutil.which("node"):
+        pytest.skip("Widget layer integration requires Node and the binding's npm dependencies")
+
+    point = {"type": "Point", "coordinates": [1, 2]}
+    line = {"type": "LineString", "coordinates": [[3, 4], [5, 6]]}
+    nested = {"type": "GeometryCollection", "geometries": [line]}
+    geometry = {"type": "GeometryCollection", "geometries": [point, nested]}
+    widget = KeplerGl(data={"shapes": {
+        "type": "FeatureCollection",
+        "features": [{"type": "Feature", "geometry": geometry, "properties": {}}],
+    }})
+    payload = widget.get_state("data")["data"]["shapes"]
+    bundle = tmp_path / "layer.cjs"
+    subprocess.run([esbuild, "tests/check-collection-layer.mjs", "--bundle", "--platform=node",
+                    f"--outfile={bundle}"], cwd=binding, check=True)
+    result = subprocess.run(["node", bundle], input=json.dumps(payload), text=True,
+                            stdout=subprocess.PIPE, check=True)
+    rendered = json.loads(result.stdout)
+    assert rendered["types"] == {"point": True, "line": True}
+    assert rendered["bounds"] == [1, 2, 5, 6]
+    feature, = rendered["features"]
+    assert feature["geometry"] == {"type": "GeometryCollection", "geometries": [point, line]}
+    assert feature["properties"]["index"] == 0
+
