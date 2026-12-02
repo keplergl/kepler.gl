@@ -14,7 +14,7 @@ import geopandas as gpd
 
 from .serializers import _GEOJSON_TYPES, _try_parse_geojson
 
-DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.32"
+DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
 
 REACT_VERSION = "19.1.0"
 REACT_DOM_VERSION = "19.1.0"
