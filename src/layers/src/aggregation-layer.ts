@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import memoize from 'es-toolkit/compat/memoize';
+import {lruMemoize} from 'reselect';
 import Layer, {
   LayerBaseConfig,
   LayerBaseConfigPartial,
@@ -29,8 +30,8 @@ import {
   isPointCountLabel,
   POINT_COUNT_CHARACTER_SET
 } from './aggregation-count-label';
-import {ColorRange, Field, LayerColumn, Merge} from '@kepler.gl/types';
-import {KeplerTable, Datasets} from '@kepler.gl/table';
+import {AnimationConfig, ColorRange, Field, LayerColumn, Merge} from '@kepler.gl/types';
+import {KeplerTable, Datasets, GpuFilter} from '@kepler.gl/table';
 import {DATA_TYPES} from 'type-analyzer';
 import {booleanWithin} from '@turf/boolean-within';
 import {point as turfPoint} from '@turf/helpers';
@@ -373,14 +374,31 @@ export default class AggregationLayer extends Layer {
     };
   }
 
-  getHoverData(object: any, dataContainer: DataContainerInterface, fields: Field[]): any {
+  getHoverData(
+    object: any,
+    dataContainer: DataContainerInterface,
+    fields: Field[],
+    _animationConfig?: AnimationConfig,
+    hoverInfo?: {index: number; layer?: {props?: Record<string, unknown>}}
+  ): any {
     if (!object) return object;
+    // Grid and Hexbin retain the bin's original membership; their visual
+    // aggregations use this same predicate for rows handled by GPU filtering
+    // elsewhere. Cluster already applies it before constructing its bins.
+    const filterData = hoverInfo?.layer?.props?._filterData;
+    const points =
+      Array.isArray(object.points) && typeof filterData === 'function'
+        ? object.points.filter(point => filterData(point))
+        : object.points;
+    if (Array.isArray(object.points) && object.points.length && !points.length) {
+      return null;
+    }
     const measure = this.config.visConfig.colorAggregation;
     // aggregate all fields for the hovered group
     const aggregatedData = fields.reduce((accu, field) => {
       accu[field.name] = {
         measure,
-        value: aggregate(object.points, measure, (d: {index: number}) => {
+        value: aggregate(points, measure, (d: {index: number}) => {
           return field.valueAccessor(d);
         })
       };
@@ -388,7 +406,7 @@ export default class AggregationLayer extends Layer {
     }, {});
 
     // return aggregated object
-    return {aggregatedData, ...object};
+    return {aggregatedData, ...object, points};
   }
 
   getFilteredItemCount() {
@@ -658,6 +676,26 @@ export default class AggregationLayer extends Layer {
     return data;
   }
 
+  // Keep a picked bin valid when a metadata update reformats the same data.
+  private getBinFilter = lruMemoize(
+    (
+      gpuFilter: GpuFilter,
+      dataContainer: DataContainerInterface,
+      getIndex: (point: any) => number
+    ) => {
+      // An active selection at the domain minimum also normalizes to [0, 0].
+      const active = Object.values(gpuFilter.filterValueUpdateTriggers).some(
+        trigger => trigger !== null
+      );
+      return active
+        ? getFilterDataFunc(
+            gpuFilter.filterRange,
+            gpuFilter.filterValueAccessor(dataContainer)(getIndex)
+          )
+        : undefined;
+    }
+  );
+
   formatLayerData(datasets: Datasets, oldLayerData) {
     if (this.config.dataId === null) {
       return {};
@@ -669,15 +707,7 @@ export default class AggregationLayer extends Layer {
       ? (d: {position: number[]}) => d.position
       : this.getPositionAccessor(dataContainer);
 
-    // An active selection at the domain minimum also normalizes to [0, 0].
-    const hasFilter = Object.values(gpuFilter.filterValueUpdateTriggers).some(
-      trigger => trigger !== null
-    );
-
-    const getFilterValue = gpuFilter.filterValueAccessor(dataContainer)(this.gpuFilterGetIndex);
-    const filterData = hasFilter
-      ? getFilterDataFunc(gpuFilter.filterRange, getFilterValue)
-      : undefined;
+    const filterData = this.getBinFilter(gpuFilter, dataContainer, this.gpuFilterGetIndex);
 
     const aggregatePoints = getValueAggrFunc(this.getPointData);
     let getColorValue = aggregatePoints(

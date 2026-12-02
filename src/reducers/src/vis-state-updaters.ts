@@ -5964,6 +5964,32 @@ export function updateFileLoadingProgressUpdater(state, {fileName, progress}) {
   // @ts-expect-error
   return pick_('fileLoadingProgress')(pick_(fileName)(merge_(progress)))(state);
 }
+
+type BinInputs = {data?: unknown; _filterData?: unknown};
+
+function clearStaleBinPicks(
+  picks: Pick<VisState, 'clicked' | 'hoverInfo'>,
+  layer: Layer,
+  previousData: BinInputs | undefined,
+  nextData: BinInputs | undefined
+): Pick<VisState, 'clicked' | 'hoverInfo'> {
+  if (
+    (layer.type !== 'grid' && layer.type !== 'hexagon') ||
+    (previousData?.data === nextData?.data && previousData?._filterData === nextData?._filterData)
+  ) {
+    return picks;
+  }
+
+  const {clicked, hoverInfo} = picks;
+  return {
+    clicked: layer.isLayerHovered(clicked) ? null : clicked,
+    // Keep the pointer's map and coordinate for the coordinate tooltip.
+    hoverInfo: layer.isLayerHovered(hoverInfo)
+      ? {...hoverInfo, picked: false, object: null, index: -1, layer: null}
+      : hoverInfo
+  };
+}
+
 /**
  * Helper function to update layer domains for an array of datasets
  */
@@ -5975,6 +6001,7 @@ export function updateAllLayerDomainData<S extends VisState>(
   const dataIds = typeof dataId === 'string' ? [dataId] : dataId;
   const newLayers: Layer[] = [];
   const newLayerData: any[] = [];
+  let picks = {clicked: state.clicked, hoverInfo: state.hoverInfo};
 
   state.layers.forEach((oldLayer, i) => {
     if (oldLayer.config.dataId && dataIds.includes(oldLayer.config.dataId)) {
@@ -5984,7 +6011,10 @@ export function updateAllLayerDomainData<S extends VisState>(
           ? oldLayer
           : oldLayer.updateLayerDomain(state.datasets, updatedFilter);
 
-      const {layerData, layer} = calculateLayerData(newLayer, state, state.layerData[i]);
+      const previousData = state.layerData[i];
+      const {layerData, layer} = calculateLayerData(newLayer, state, previousData);
+
+      picks = clearStaleBinPicks(picks, oldLayer, previousData, layerData);
 
       newLayers.push(layer);
       newLayerData.push(layerData);
@@ -5994,13 +6024,7 @@ export function updateAllLayerDomainData<S extends VisState>(
     }
   });
 
-  const newState = {
-    ...state,
-    layers: newLayers,
-    layerData: newLayerData
-  };
-
-  return newState;
+  return {...state, layers: newLayers, layerData: newLayerData, ...picks};
 }
 
 export function updateAnimationDomain<S extends VisState>(state: S): S {
