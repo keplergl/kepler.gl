@@ -12,7 +12,7 @@ import {booleanOverlap} from '@turf/boolean-overlap';
 import {booleanTouches} from '@turf/boolean-touches';
 import {difference} from '@turf/difference';
 import {union} from '@turf/union';
-import type {Feature, MultiPolygon, Polygon} from 'geojson';
+import type {Feature, Geometry, MultiPolygon, Polygon} from 'geojson';
 
 import {aggregateValues, resultFieldType} from './aggregations';
 import {
@@ -37,10 +37,14 @@ import {
   fieldNamesForGeoSource
 } from './types';
 
+type Bounds = [west: number, south: number, east: number, north: number];
+type PolygonValue = {kind: 'polygon'; feature: Feature; bounds?: Bounds};
+type H3Value = {kind: 'h3'; index: string; polygon?: PolygonValue | null};
+
 export type ParsedSpatialValue =
-  | {kind: 'polygon'; feature: NonNullable<ReturnType<typeof parseGeometry>>}
+  | PolygonValue
   | {kind: 'point'; lngLat: [number, number]}
-  | {kind: 'h3'; index: string}
+  | H3Value
   | null;
 
 export function suggestSpatialGeo(fields: Field[]): SpatialGeoSource | null {
@@ -209,6 +213,155 @@ function dissolveSpatialJoinPolygons(feature: Feature | null): Feature | null {
   }
 }
 
+type JoinSpatialValue = ParsedSpatialValue | {kind: 'retained'; features: Feature[]};
+type IntersectionBounds = [west: number, south: number, east: number, north: number];
+type BoundedFeature = {
+  feature: Feature;
+  bounds: IntersectionBounds;
+  lineStart: [number, number] | null;
+  isPolygon: boolean;
+};
+type IntersectionCache = WeakMap<NonNullable<JoinSpatialValue>, BoundedFeature[]>;
+
+function isPosition(value: unknown): boolean {
+  return Array.isArray(value) && Number.isFinite(value[0]) && Number.isFinite(value[1]);
+}
+
+function isPath(value: unknown): boolean {
+  return Array.isArray(value) && value.length >= 2 && value.every(isPosition);
+}
+
+function getIntersectionFeatures(feature: Feature): Feature[] {
+  if (feature.geometry.type === 'LineString') {
+    return isPath(feature.geometry.coordinates) ? [feature] : [];
+  }
+  const features: Feature[] = [];
+  const pending: Geometry[] = [feature.geometry];
+  const visited = new Set<Geometry>();
+  while (pending.length) {
+    const geometry = pending.pop();
+    if (!geometry || typeof geometry !== 'object' || visited.has(geometry)) {
+      continue;
+    }
+    visited.add(geometry);
+    if (geometry.type === 'GeometryCollection') {
+      if (Array.isArray(geometry.geometries)) {
+        for (const child of geometry.geometries) {
+          pending.push(child);
+        }
+      }
+      continue;
+    }
+    if (geometry.type === 'MultiLineString') {
+      if (Array.isArray(geometry.coordinates)) {
+        for (const coordinates of geometry.coordinates) {
+          if (isPath(coordinates)) {
+            features.push({
+              type: 'Feature',
+              geometry: {type: 'LineString', coordinates},
+              properties: {}
+            });
+          }
+        }
+      }
+      continue;
+    }
+    const part: Feature = {type: 'Feature', geometry, properties: {}};
+    if (
+      (geometry.type === 'Point' && isPosition(geometry.coordinates)) ||
+      (geometry.type === 'MultiPoint' &&
+        Array.isArray(geometry.coordinates) &&
+        geometry.coordinates.length > 0 &&
+        geometry.coordinates.every(isPosition)) ||
+      (geometry.type === 'LineString' && isPath(geometry.coordinates)) ||
+      (isPolygonFeature(part) && hasPolygonCoordinates(part))
+    ) {
+      features.push(part);
+    }
+  }
+  return features;
+}
+
+function expandBounds(positions: unknown[], bounds: IntersectionBounds): void {
+  if (typeof positions[0] === 'number' && typeof positions[1] === 'number') {
+    const x = positions[0];
+    const y = positions[1];
+    bounds[0] = Math.min(bounds[0], x);
+    bounds[1] = Math.min(bounds[1], y);
+    bounds[2] = Math.max(bounds[2], x);
+    bounds[3] = Math.max(bounds[3], y);
+  } else {
+    for (const child of positions) {
+      if (Array.isArray(child)) {
+        expandBounds(child, bounds);
+      }
+    }
+  }
+}
+
+function getBoundedFeatures(
+  value: NonNullable<JoinSpatialValue>,
+  cache: IntersectionCache
+): BoundedFeature[] {
+  const cached = cache.get(value);
+  if (cached) {
+    return cached;
+  }
+  const feature = value.kind === 'retained' ? null : toFeature(value);
+  const features = value.kind === 'retained' ? value.features : feature ? [feature] : [];
+  const result = features.map(item => {
+    const bounds: IntersectionBounds = [Infinity, Infinity, -Infinity, -Infinity];
+    const geometry = item.geometry;
+    if (geometry.type !== 'GeometryCollection') {
+      expandBounds(geometry.coordinates, bounds);
+    }
+    const first = geometry.type === 'LineString' ? geometry.coordinates[0] : null;
+    return {
+      feature: item,
+      bounds,
+      lineStart: first ? [first[0], first[1]] : null,
+      isPolygon: isPolygonFeature(item)
+    } satisfies BoundedFeature;
+  });
+  cache.set(value, result);
+  return result;
+}
+
+function retainedGeometryIntersects(
+  left: JoinSpatialValue,
+  right: JoinSpatialValue,
+  cache: IntersectionCache
+): boolean {
+  if (!left || !right) {
+    return false;
+  }
+  const leftFeatures = getBoundedFeatures(left, cache);
+  const rightFeatures = getBoundedFeatures(right, cache);
+  for (const a of leftFeatures) {
+    for (const b of rightFeatures) {
+      if (
+        a.bounds[0] <= b.bounds[2] &&
+        a.bounds[1] <= b.bounds[3] &&
+        a.bounds[2] >= b.bounds[0] &&
+        a.bounds[3] >= b.bounds[1]
+      ) {
+        try {
+          if (
+            (a.isPolygon && b.lineStart && polygonContainsPoint(a.feature, b.lineStart)) ||
+            (b.isPolygon && a.lineStart && polygonContainsPoint(b.feature, a.lineStart)) ||
+            booleanIntersects(a.feature, b.feature)
+          ) {
+            return true;
+          }
+        } catch {
+          // Ignore a malformed member without dropping other valid matches.
+        }
+      }
+    }
+  }
+  return false;
+}
+
 // Coerce numeric strings, but not missing cells, booleans or containers to zero.
 function readCoordinate(value: unknown): number {
   return typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')
@@ -219,8 +372,9 @@ function readCoordinate(value: unknown): number {
 function readSpatialValue(
   dataset: DatasetOpsTable,
   rowIndex: number,
-  geo: SpatialGeoSource
-): ParsedSpatialValue {
+  geo: SpatialGeoSource,
+  predicate: SpatialJoinPredicate
+): JoinSpatialValue {
   if (geo.kind === 'latlng') {
     const latField = findFieldByName(dataset.fields, geo.latField);
     const lngField = findFieldByName(dataset.fields, geo.lngField);
@@ -244,13 +398,25 @@ function readSpatialValue(
     return h3IsValid(String(raw)) ? {kind: 'h3', index: String(raw)} : null;
   }
 
-  const feature = parseGeometry(raw);
+  const intersects = predicate === SPATIAL_JOIN_PREDICATES.intersects;
+  const feature = parseGeometry(raw, intersects);
   if (!feature) {
     return null;
   }
   if (isPolygonFeature(feature)) {
     // Turf predicates may return true for malformed coordinates instead of throwing.
     return hasPolygonCoordinates(feature) ? {kind: 'polygon', feature} : null;
+  }
+  const type = feature.geometry.type;
+  if (
+    intersects &&
+    (type === 'MultiPoint' ||
+      type === 'LineString' ||
+      type === 'MultiLineString' ||
+      type === 'GeometryCollection')
+  ) {
+    const features = getIntersectionFeatures(feature);
+    return features.length ? {kind: 'retained', features} : null;
   }
   const lngLat = getLngLat(feature);
   return lngLat ? {kind: 'point', lngLat} : null;
@@ -320,6 +486,48 @@ function h3ToPolygonFeature(index: string): Feature | null {
   return feature;
 }
 
+function getPolygonBounds(value: PolygonValue): Bounds {
+  if (!value.bounds) {
+    const bounds: Bounds = [Infinity, Infinity, -Infinity, -Infinity];
+    const geometry = value.feature.geometry as Polygon | MultiPolygon;
+    const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    for (const polygon of polygons) {
+      for (const point of polygon[0]) {
+        bounds[0] = Math.min(bounds[0], point[0]);
+        bounds[1] = Math.min(bounds[1], point[1]);
+        bounds[2] = Math.max(bounds[2], point[0]);
+        bounds[3] = Math.max(bounds[3], point[1]);
+      }
+    }
+    value.bounds = bounds;
+  }
+  return value.bounds;
+}
+
+function h3IntersectsPolygon(cell: H3Value, polygon: PolygonValue): boolean | undefined {
+  if (cell.polygon === undefined) {
+    const feature = h3ToPolygonFeature(cell.index);
+    cell.polygon = feature ? {kind: 'polygon', feature} : null;
+  }
+  if (!cell.polygon) {
+    return false;
+  }
+  const c = getPolygonBounds(cell.polygon);
+  if (c[2] - c[0] > 180) {
+    // An unsplit H3 boundary can cross the antimeridian. Keep the previous
+    // predicate there rather than introduce a different planar approximation.
+    return undefined;
+  }
+  const p = getPolygonBounds(polygon);
+  return (
+    c[0] <= p[2] &&
+    c[1] <= p[3] &&
+    c[2] >= p[0] &&
+    c[3] >= p[1] &&
+    turfMatch(booleanIntersects, cell.polygon, polygon)
+  );
+}
+
 function toFeature(value: ParsedSpatialValue): Feature | null {
   if (!value) {
     return null;
@@ -350,6 +558,10 @@ function turfMatch(
   }
 }
 
+function equalGeometries(left: Feature, right: Feature): boolean {
+  return booleanEqual(left.geometry, right.geometry);
+}
+
 export function geometriesMatchPredicate(
   left: ParsedSpatialValue,
   right: ParsedSpatialValue,
@@ -365,7 +577,7 @@ export function geometriesMatchPredicate(
       if (left?.kind === 'point' && right?.kind === 'point') {
         return left.lngLat[0] === right.lngLat[0] && left.lngLat[1] === right.lngLat[1];
       }
-      return turfMatch(booleanEqual, left, right);
+      return turfMatch(equalGeometries, left, right);
     case SPATIAL_JOIN_PREDICATES.crosses:
       return turfMatch(booleanCrosses, left, right);
     case SPATIAL_JOIN_PREDICATES.overlaps:
@@ -373,7 +585,16 @@ export function geometriesMatchPredicate(
     case SPATIAL_JOIN_PREDICATES.touches:
       return turfMatch(booleanTouches, left, right);
     case SPATIAL_JOIN_PREDICATES.intersects:
-    default:
+    default: {
+      const h3PolygonMatch =
+        left?.kind === 'h3' && right?.kind === 'polygon'
+          ? h3IntersectsPolygon(left, right)
+          : left?.kind === 'polygon' && right?.kind === 'h3'
+          ? h3IntersectsPolygon(right, left)
+          : undefined;
+      if (h3PolygonMatch !== undefined) {
+        return h3PolygonMatch;
+      }
       if (left?.kind === 'polygon' && right?.kind === 'polygon') {
         return turfMatch(booleanIntersects, left, right);
       }
@@ -382,6 +603,7 @@ export function geometriesMatchPredicate(
         leftContainsRight(right, left) ||
         turfMatch(booleanIntersects, left, right)
       );
+    }
   }
 }
 
@@ -394,8 +616,9 @@ export function spatialJoinDatasets(
   const nRight = rowCount(right);
   const predicate = config.predicate || SPATIAL_JOIN_PREDICATES.intersects;
   const rightValues = Array.from({length: nRight}, (_, i) =>
-    readSpatialValue(right, i, config.rightGeo)
+    readSpatialValue(right, i, config.rightGeo, predicate)
   );
+  const intersectionCache: IntersectionCache = new WeakMap();
 
   const usedNames = new Set<string>();
   const geoNames = new Set(fieldNamesForGeoSource(config.leftGeo));
@@ -443,10 +666,15 @@ export function spatialJoinDatasets(
   ];
 
   const rows = Array.from({length: nLeft}, (_, leftIndex) => {
-    const leftValue = readSpatialValue(left, leftIndex, config.leftGeo);
+    const leftValue = readSpatialValue(left, leftIndex, config.leftGeo, predicate);
     const matched: number[] = [];
     for (let rightIndex = 0; rightIndex < nRight; rightIndex++) {
-      if (geometriesMatchPredicate(leftValue, rightValues[rightIndex], predicate)) {
+      const rightValue = rightValues[rightIndex];
+      const matches =
+        leftValue?.kind === 'retained' || rightValue?.kind === 'retained'
+          ? retainedGeometryIntersects(leftValue, rightValue, intersectionCache)
+          : geometriesMatchPredicate(leftValue, rightValue, predicate);
+      if (matches) {
         matched.push(rightIndex);
       }
     }

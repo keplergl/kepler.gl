@@ -3,6 +3,8 @@
 
 """Widget tests."""
 
+import inspect
+
 import pytest
 from keplergl import KeplerGl
 
@@ -17,6 +19,11 @@ def test_widget_creation():
 def test_widget_with_height():
     widget = KeplerGl(height=600)
     assert widget.height == 600
+
+
+def test_widget_height_parameter_default_is_400():
+    default = inspect.signature(KeplerGl.__init__).parameters["height"].default
+    assert default == 400
 
 
 def test_widget_with_dataframe(sample_df):
@@ -69,6 +76,84 @@ def test_add_data_use_arrow_none_preserves_widget_setting(sample_df):
     widget = KeplerGl(use_arrow=True)
     widget.add_data(sample_df, name="test")
     assert widget._use_arrow is True
+
+
+def test_add_data_pyarrow_table():
+    """add_data accepts a PyArrow table and the widget syncs it as Arrow IPC."""
+    import base64
+    import pyarrow as pa
+    import geoarrow.pyarrow as ga
+    from keplergl.serializers import data_to_json
+
+    points = pa.Table.from_arrays(
+        [pa.array([1], type=pa.int64()), ga.as_geoarrow(["POINT (-83.026753 42.513481)"])],
+        ["id", "geometry"],
+    )
+    widget = KeplerGl()
+    widget.add_data(data=points, name="test", use_arrow=True)
+    widget.add_data(pa.table({"id": [2]}), name="other")
+    assert widget.data["test"].num_rows == 1
+    assert widget.data["other"].num_rows == 1
+
+    payload = data_to_json(widget.data, widget)
+    assert payload["test"]["format"] == "geoarrow"
+    assert b"geoarrow.point" in base64.b64decode(payload["test"]["data"])
+    assert payload["other"]["format"] == "arrow"
+
+
+def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
+    """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import geoarrow.pyarrow as ga
+    import pyarrow as pa
+
+    binding = Path(__file__).resolve().parents[1]
+    if not (binding / "node_modules/esbuild/package.json").is_file() or not shutil.which("node"):
+        pytest.skip("Widget decoder integration test requires Node and the binding's npm dependencies")
+
+    point = ["POINT (1 2)", None]
+    table = pa.table({
+        "label": ["sample", "missing"],
+        "wkb": ga.as_wkb(point),
+        "wkt": ga.as_wkt(point),
+        "closed_line": ga.as_geoarrow(["LINESTRING (0 0, 1 0, 1 1, 0 0)", None]),
+        "multi": ga.as_geoarrow(["MULTIPOINT ((1 2), (3 4))", None]),
+        "interleaved": ga.with_coord_type(ga.as_geoarrow(point), ga.CoordType.INTERLEAVED),
+        "singleton_wkb": ga.as_wkb(["MULTIPOINT ((1 2))", None]),
+    })
+    widget = KeplerGl(data={"shapes": table})
+    payload = widget.get_state("data")["data"]["shapes"]
+    result = subprocess.run(
+        ["node", "-e", """
+            const bundle = process.argv[1];
+            require('esbuild').buildSync({
+                entryPoints: ['src/utils/data.ts'], bundle: true, platform: 'node', outfile: bundle
+            });
+            const {processDataset} = require(bundle);
+            const payload = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+            console.log = console.error;
+            processDataset(payload).then(result => process.stdout.write(JSON.stringify(result)));
+        """, str(tmp_path / "data.cjs")],
+        cwd=binding, input=json.dumps(payload), capture_output=True, text=True, check=True,
+    )
+    decoded = json.loads(result.stdout)
+    assert [field["type"] for field in decoded["fields"]] == ["string"] + ["geojson"] * 6
+    row, missing = decoded["rows"]
+    assert missing == ["missing"] + [None] * 6
+    assert row[0] == "sample"
+    expected_point = {"type": "Point", "coordinates": [1, 2]}
+    assert [json.loads(value) for value in row[1:]] == [
+        expected_point,
+        expected_point,
+        {"type": "LineString", "coordinates": [[0, 0], [1, 0], [1, 1], [0, 0]]},
+        {"type": "MultiPoint", "coordinates": [[1, 2], [3, 4]]},
+        expected_point,
+        {"type": "MultiPoint", "coordinates": [[1, 2]]},
+    ]
 
 
 def test_widget_default_mapbox_token():

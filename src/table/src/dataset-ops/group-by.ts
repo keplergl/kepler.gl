@@ -8,13 +8,14 @@ import {timeToUnixMilli} from '@kepler.gl/utils';
 
 import {aggregateValues, resultFieldType} from './aggregations';
 import {copyFieldAs, makeResultProtoDataset, uniqueColumnName} from './proto-dataset';
+import {datasetMapKey} from './structured-key';
 import {findFieldByName, rowCount, rowValue} from './table-helpers';
 import {DatasetOpsTable, GroupByDatasetConfig} from './types';
 
 const NULL_GROUP_KEY = Symbol('dataset-ops-null-group');
 
-function groupMapKey(key: unknown): string | symbol {
-  return key === null || key === undefined ? NULL_GROUP_KEY : String(key);
+function groupMapKey(key: unknown): string | symbol | object {
+  return key === null || key === undefined ? NULL_GROUP_KEY : datasetMapKey(key);
 }
 
 export function groupByDataset(
@@ -29,7 +30,7 @@ export function groupByDataset(
   const aggregationEntries = Object.entries(config.aggregations).filter(
     ([fieldName]) => fieldName !== groupField.name
   );
-  const grouped = new Map<string | symbol, {key: unknown; indexes: number[]}>();
+  const grouped = new Map<string | symbol | object, {key: unknown; indexes: number[]}>();
   const n = rowCount(dataset);
 
   for (let i = 0; i < n; i++) {
@@ -90,8 +91,7 @@ export function groupByDataset(
         continue;
       }
       const values = indexes.map(index => rowValue(dataset, index, sourceField));
-      const value = aggregateValues(values, technique);
-      row.push(technique === 'countUnique' && value === null ? 0 : value);
+      row.push(aggregateValues(values, technique));
     }
     return row;
   });

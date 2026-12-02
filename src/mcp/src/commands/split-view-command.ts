@@ -3,7 +3,8 @@
 
 import type {RoomCommand} from './types';
 import {z} from 'zod';
-import {toggleSplitMap, toggleLayerForMap} from '@kepler.gl/actions';
+import {setMapSplitMode, toggleSplitMap, toggleLayerForMap} from '@kepler.gl/actions';
+import {MapSplitMode} from '@kepler.gl/constants';
 import type {KeplerContext} from './types';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -19,7 +20,7 @@ export function getSplitViewCommand(ctx: KeplerContext): RoomCommand {
 
 When enabled, the map splits into two panels for side-by-side comparison. Pass layerIdsForMap0 / layerIdsForMap1 to assign which layers show ONLY in the left / right panel; without these, all layers show on both panels (no comparison).
 
-When disabled, the map returns to a single panel.
+When disabled, the map returns to a single panel without changing any layer's global visibility.
 
 Use the SAME colorBy / colorType for the layers being compared, so the comparison is fair.`,
     metadata: {readOnly: false, riskLevel: 'low', idempotent: true},
@@ -90,10 +91,8 @@ Use the SAME colorBy / colorType for the layers being compared, so the compariso
 
         if (action === 'disable') {
           if (isSplit) {
-            // Close the RIGHT panel (index 1) so the LEFT panel (map0) survives:
-            // `closeSpecificMapAtIndex` keeps `1 - payload`, so closing 0 would
-            // keep the right panel and flip layer visibility to map1's config.
-            ctx.dispatch(toggleSplitMap(1));
+            // Use the native Single action rather than inheriting one pane's visibility.
+            ctx.dispatch(setMapSplitMode({mapSplitMode: MapSplitMode.SINGLE_MAP}));
           }
           return {
             success: true,

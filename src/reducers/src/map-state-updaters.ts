@@ -453,10 +453,22 @@ export const receiveMapConfigUpdater = (
    * @type {Partial<MapState>}
    */
   const mapState = (config || {}).mapState || {};
+  // Legacy configs saved only isSplit. Restore the corresponding mode so
+  // the native mode action can leave those imported split maps.
+  const modeIsSplit = state.mapSplitMode !== MapSplitMode.SINGLE_MAP;
+  const receivedMapState =
+    !('mapSplitMode' in mapState) &&
+    typeof mapState.isSplit === 'boolean' &&
+    mapState.isSplit !== modeIsSplit
+      ? {
+          ...mapState,
+          mapSplitMode: mapState.isSplit ? MapSplitMode.DUAL_MAP : MapSplitMode.SINGLE_MAP
+        }
+      : mapState;
   // merged received mapState with previous state
   // state also may include properties that are new to an existing, saved project's mapState
 
-  let mergedState = deepmerge<MapState>(state, mapState, {
+  let mergedState = deepmerge<MapState>(state, receivedMapState, {
     // note: deepmerge by default will merge arrays by concatenating them
     // but we need to overwrite destination arrays with source arrays, if present
     // https://github.com/TehShrike/deepmerge#arraymerge-example-overwrite-target-array

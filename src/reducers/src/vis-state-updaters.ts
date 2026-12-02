@@ -81,6 +81,7 @@ import {
   disableGpuIfInverted,
   filterTypeUsesGpu,
   getPlotBaseIndexByDataId,
+  createNotification,
   errorNotification,
   successNotification,
   editorFeaturesToFeatureCollection,
@@ -3969,6 +3970,44 @@ function fieldNamesEqual(current: {name: string}[], incoming?: {name: string}[] 
 }
 
 /**
+ * A feed can briefly omit fields. Reject only snapshots that would break a
+ * filter or field encoding; unrelated changes still use the existing rebind path.
+ */
+function getMissingRefreshBindings(
+  state: VisState,
+  dataId: string,
+  incoming: {name: string}[]
+): string[] {
+  const current = new Set(state.datasets[dataId].fields.map(field => field.name));
+  const next = new Set(incoming.map(field => field.name));
+  const missing = new Set<string>();
+  const check = (name: string | null | undefined) => {
+    if (name && current.has(name) && !next.has(name)) missing.add(name);
+  };
+  for (const filter of state.filters) {
+    const index = filter.dataId.indexOf(dataId);
+    if (index >= 0 && filter.type !== FILTER_TYPES.polygon) {
+      check(filter.name[index]);
+      if (filter.type === FILTER_TYPES.timeRange) {
+        check(toArray(filter.endName)[index]);
+        if (index === 0) {
+          check(filter.yAxis?.name);
+          check(filter.plotType?.groupBy?.fieldName);
+        }
+      }
+    }
+  }
+  for (const layer of state.layers) {
+    if (layer.config.dataId !== dataId) continue;
+    Object.values(layer.config.columns).forEach(column => check(column.value));
+    if (layer.type === 'point') check(layer.config.visConfig.fillOpacityField);
+    Object.values(layer.visualChannels).forEach(({field}) => check(layer.config[field]?.name));
+    layer.config.textLabel?.forEach(label => check(label.field?.name));
+  }
+  return [...missing];
+}
+
+/**
  * When a remote snapshot changes column names, old layer fieldIdx / filter names
  * can point at the wrong column. Re-bind by name and drop configs that no longer fit.
  */
@@ -4073,7 +4112,22 @@ export function refreshDatasetSuccessUpdater(
     ...(typeof result.size === 'number' ? {size: result.size} : {})
   };
 
-  const schemaUnchanged = fieldNamesEqual(dataset.fields, result.data?.fields);
+  const incomingFields = result.data?.fields;
+  const schemaUnchanged = fieldNamesEqual(dataset.fields, incomingFields);
+
+  if (!schemaUnchanged && !result.notModified && incomingFields) {
+    const missing = getMissingRefreshBindings(state, dataId, incomingFields);
+    if (missing.length) {
+      return refreshDatasetErrorUpdater(state, {
+        dataId,
+        error: new Error(
+          `Refresh skipped: missing columns used by this map: ${missing.join(
+            ', '
+          )}. Existing data and settings were kept.`
+        )
+      });
+    }
+  }
 
   // Apply the snapshot to the table currently in the store. Progress may have
   // copied it off the object that started the fetch; the task never mutates it.
@@ -5030,6 +5084,8 @@ export function updateDatasetUpdater(
   const datasetIdsToRefilter = new Set<string>([dataId]);
 
   // 2. reconcile filters
+  const resetRangeIds = new Set<string>();
+  let warnRangeReset = false;
   let newFilters = state.filters
     .map(filter => {
       const vi = filter.dataId.indexOf(dataId);
@@ -5091,6 +5147,17 @@ export function updateDatasetUpdater(
         yAxis = yAxisField && FILTER_PLOT_Y_AXIS_TYPES.has(yAxisField.type) ? yAxisField : null;
       }
 
+      // Numeric intervals are not categorical selections. Do not copy their
+      // endpoints or create a category chip for every distinct matching value.
+      const rangeBecameString =
+        filter.type === FILTER_TYPES.range &&
+        updated.type === FILTER_TYPES.multiSelect &&
+        newFieldsByName.get(newName)?.type === ALL_FIELD_TYPES.string;
+      if (rangeBecameString) {
+        resetRangeIds.add(filter.id);
+        warnRangeReset ||= filter.enabled !== false;
+      }
+
       let nextFilter = {
         ...updated,
         yAxis,
@@ -5099,7 +5166,9 @@ export function updateDatasetUpdater(
           : {}),
         // clamp the user's previous selection into the new domain instead of
         // resetting it to the full range
-        value: adjustValueToFilterDomain(filter.value, updated)
+        ...(rangeBecameString
+          ? {value: [], inverted: false}
+          : {value: adjustValueToFilterDomain(filter.value, updated)})
       };
       if (leavingTimeFilter) {
         nextFilter = clearTimelineFilterState(nextFilter);
@@ -5121,6 +5190,23 @@ export function updateDatasetUpdater(
         : updateFilterPlot(newDatasets, nextFilter, dataId, state.layers);
     })
     .filter(Boolean) as Filter[];
+
+  let charts = remapChartsForDataset(state.charts, dataId, renames, newFieldsByName);
+  if (resetRangeIds.size) {
+    const owners = charts.filter(chart =>
+      chartFilters.chartFilterIds(chart).some(id => resetRangeIds.has(id))
+    );
+    if (owners.length) {
+      const removal = chartFilters.removeChartFilters({...state, filters: newFilters}, owners);
+      newFilters = removal.newFilters;
+      removal.removed.forEach(filter => filter.dataId.forEach(id => datasetIdsToRefilter.add(id)));
+      charts = charts.map(chart =>
+        chart.crossFilter && owners.includes(chart)
+          ? {...chart, crossFilter: {...chart.crossFilter, value: {}}}
+          : chart
+      );
+    }
+  }
 
   // 3. reconcile layers
   const layersToRemove: string[] = [];
@@ -5195,7 +5281,7 @@ export function updateDatasetUpdater(
     filters: newFilters,
     layers: newLayers,
     interactionConfig,
-    charts: remapChartsForDataset(state.charts, dataId, renames, newFieldsByName)
+    charts
   };
 
   // 6. drop layers that lost their required columns
@@ -5207,6 +5293,22 @@ export function updateDatasetUpdater(
 
   // 7. recompute layer domains + data for the updated dataset
   nextState = updateAllLayerDomainData(nextState, dataId);
+
+  if (warnRangeReset) {
+    return withTask(
+      nextState,
+      ACTION_TASK_ADD_NOTIFICATION().map(() =>
+        addNotification(
+          createNotification({
+            id: `numeric-range-reset-${dataId}`,
+            type: 'warning',
+            message:
+              'Changing a column to text reset its numeric range filter. Select text values to filter the column again.'
+          })
+        )
+      )
+    );
+  }
 
   return nextState;
 }
@@ -5911,6 +6013,32 @@ export function updateFileLoadingProgressUpdater(state, {fileName, progress}) {
   // @ts-expect-error
   return pick_('fileLoadingProgress')(pick_(fileName)(merge_(progress)))(state);
 }
+
+type BinInputs = {data?: unknown; _filterData?: unknown};
+
+function clearStaleBinPicks(
+  picks: Pick<VisState, 'clicked' | 'hoverInfo'>,
+  layer: Layer,
+  previousData: BinInputs | undefined,
+  nextData: BinInputs | undefined
+): Pick<VisState, 'clicked' | 'hoverInfo'> {
+  if (
+    (layer.type !== 'grid' && layer.type !== 'hexagon') ||
+    (previousData?.data === nextData?.data && previousData?._filterData === nextData?._filterData)
+  ) {
+    return picks;
+  }
+
+  const {clicked, hoverInfo} = picks;
+  return {
+    clicked: layer.isLayerHovered(clicked) ? null : clicked,
+    // Keep the pointer's map and coordinate for the coordinate tooltip.
+    hoverInfo: layer.isLayerHovered(hoverInfo)
+      ? {...hoverInfo, picked: false, object: null, index: -1, layer: null}
+      : hoverInfo
+  };
+}
+
 /**
  * Helper function to update layer domains for an array of datasets
  */
@@ -5922,6 +6050,7 @@ export function updateAllLayerDomainData<S extends VisState>(
   const dataIds = typeof dataId === 'string' ? [dataId] : dataId;
   const newLayers: Layer[] = [];
   const newLayerData: any[] = [];
+  let picks = {clicked: state.clicked, hoverInfo: state.hoverInfo};
 
   state.layers.forEach((oldLayer, i) => {
     if (oldLayer.config.dataId && dataIds.includes(oldLayer.config.dataId)) {
@@ -5931,7 +6060,10 @@ export function updateAllLayerDomainData<S extends VisState>(
           ? oldLayer
           : oldLayer.updateLayerDomain(state.datasets, updatedFilter);
 
-      const {layerData, layer} = calculateLayerData(newLayer, state, state.layerData[i]);
+      const previousData = state.layerData[i];
+      const {layerData, layer} = calculateLayerData(newLayer, state, previousData);
+
+      picks = clearStaleBinPicks(picks, oldLayer, previousData, layerData);
 
       newLayers.push(layer);
       newLayerData.push(layerData);
@@ -5941,13 +6073,7 @@ export function updateAllLayerDomainData<S extends VisState>(
     }
   });
 
-  const newState = {
-    ...state,
-    layers: newLayers,
-    layerData: newLayerData
-  };
-
-  return newState;
+  return {...state, layers: newLayers, layerData: newLayerData, ...picks};
 }
 
 export function updateAnimationDomain<S extends VisState>(state: S): S {

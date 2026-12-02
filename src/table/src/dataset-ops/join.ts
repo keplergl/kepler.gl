@@ -7,14 +7,15 @@ import {Field, ProtoDataset} from '@kepler.gl/types';
 import {FIELD_DISPLAY_FORMAT, isArrowVector} from '@kepler.gl/utils';
 
 import {copyFieldAs, makeResultProtoDataset, uniqueColumnName} from './proto-dataset';
+import {datasetMapKey} from './structured-key';
 import {findFieldByName, rowCount, rowValue} from './table-helpers';
 import {DatasetOpsTable, JoinDatasetConfig} from './types';
 
-function joinKey(value: unknown): string | null {
+function joinKey(value: unknown): string | object | null {
   if (value === null || value === undefined || value === '') {
     return null;
   }
-  return String(value);
+  return datasetMapKey(value);
 }
 
 // Native coordinates need their encoding before they leave Arrow containers.
@@ -87,7 +88,7 @@ export function joinDatasets(
     )
   ];
 
-  const rightByKey = new Map<string, number[]>();
+  const rightByKey = new Map<string | object, number[]>();
   const nRight = rowCount(right);
   for (let i = 0; i < nRight; i++) {
     const key = joinKey(rowValue(right, i, rightField));

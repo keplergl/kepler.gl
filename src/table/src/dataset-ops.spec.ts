@@ -4,7 +4,7 @@
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {getFieldsFromData, latLngToCell} from '@kepler.gl/common-utils';
 import {Binary, Int64, Table, TimestampMillisecond, Uint64, vectorFromArray} from 'apache-arrow';
-import {datasetToFeatureCollection, processArrowTable} from '@kepler.gl/processors';
+import {datasetToFeatureCollection, processArrowTable, processGeojson} from '@kepler.gl/processors';
 import {Response} from 'node-fetch';
 import {ProtoDataset} from '@kepler.gl/types';
 import {getFilterProps, timeToUnixMilli, validateInputData} from '@kepler.gl/utils';
@@ -51,6 +51,21 @@ function makeTable({
     rows
   });
   return table;
+}
+
+function makeProfileTable(id: string, values: [string, unknown][]) {
+  const data = processGeojson({
+    type: 'FeatureCollection',
+    features: values.map(([name, profile], i) => ({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [i, 0]},
+      properties: {name, profile}
+    }))
+  });
+  if (!data) {
+    throw new Error('Could not import the GeoJSON dataset');
+  }
+  return new KeplerTable({info: {id, label: id}, color: [0, 0, 0]}).updateSchema(data);
 }
 
 function makeInt64Data(values: (bigint | null)[], type: Int64 | Uint64 = new Int64()) {
@@ -558,6 +573,51 @@ describe('dataset-ops engine', () => {
     }
   );
 
+  test('grouping imported GeoJSON uses the value of structured keys', () => {
+    const source = makeProfileTable('source', [
+      ['a', {tier: 1, tags: ['a', 'b']}],
+      ['b', {tier: 2, tags: ['a', 'b']}],
+      ['c', {tags: ['a', 'b'], tier: 1}],
+      ['d', {tier: 1, tags: ['b', 'a']}]
+    ]);
+
+    const result = groupByDataset(source, {fieldName: 'profile', aggregations: {name: 'count'}});
+    expect(result.data.rows).toEqual([
+      [{tier: 1, tags: ['a', 'b']}, 2],
+      [{tier: 2, tags: ['a', 'b']}, 1],
+      [{tier: 1, tags: ['b', 'a']}, 1]
+    ]);
+  });
+
+  test('joining imported GeoJSON matches equivalent objects without matching scalar text', () => {
+    const left = makeProfileTable('left', [
+      ['a', {tier: 1, nested: {x: 3, y: 4}}],
+      ['b', {tier: 2, nested: {x: 3, y: 4}}],
+      ['c', {nested: {y: 4, x: 3}, tier: 1}],
+      ['d', {tier: 3}]
+    ]);
+    const right = makeProfileTable('right', [
+      ['one', {nested: {y: 4, x: 3}, tier: 1}],
+      ['two', {tier: 2, nested: {x: 3, y: 4}}],
+      ['text', '[object Object]'],
+      ['serialized-text', '\0{"tier":3}']
+    ]);
+
+    const result = joinDatasets(left, right, {
+      leftField: 'profile',
+      rightField: 'profile',
+      leftColumns: ['name'],
+      rightColumns: ['name'],
+      type: 'LEFT'
+    });
+    expect(result.data.rows).toEqual([
+      ['a', 'one'],
+      ['b', 'two'],
+      ['c', 'one'],
+      ['d', null]
+    ]);
+  });
+
   test('joinDatasets supports LEFT, INNER, and FULL with null keys', () => {
     const left = makeTable({
       id: 'orders',
@@ -1061,6 +1121,57 @@ describe('dataset-ops engine', () => {
     expect(reverse.data.rows.map(row => row[3])).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
+  test('Spatial Join counts zero unique values for unmatched or all-null matches', () => {
+    const points = makeTable({
+      id: 'points',
+      fields: [
+        {name: 'group', type: ALL_FIELD_TYPES.string},
+        {name: 'lat', type: ALL_FIELD_TYPES.real},
+        {name: 'lng', type: ALL_FIELD_TYPES.real}
+      ],
+      rows: [
+        ['all', 0, 0],
+        ['all', 10, 10],
+        ['all', 20, 20]
+      ]
+    });
+    const polygons = makeTable({
+      id: 'polygons',
+      fields: [
+        {name: 'geom', type: ALL_FIELD_TYPES.geojson},
+        {name: 'name', type: ALL_FIELD_TYPES.string},
+        {name: 'value', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [square(-1, -1, 1, 1), 'square', 6],
+        [square(19, 19, 21, 21), null, null]
+      ]
+    });
+
+    const joined = spatialJoinDatasets(points, polygons, {
+      leftGeo: {kind: 'latlng', latField: 'lat', lngField: 'lng'},
+      rightGeo: {kind: 'geojson', fieldName: 'geom'},
+      aggregations: {
+        name: DATASET_OPS_AGGREGATIONS.countUnique,
+        value: DATASET_OPS_AGGREGATIONS.average
+      }
+    });
+    expect(joined.data.rows.map(row => row.slice(-3))).toEqual([
+      [1, 1, 6],
+      [0, 0, null],
+      [1, 0, null]
+    ]);
+
+    const grouped = groupByDataset(importDerived(joined), {
+      fieldName: 'group',
+      aggregations: {
+        count: DATASET_OPS_AGGREGATIONS.average,
+        name_countUnique: DATASET_OPS_AGGREGATIONS.average
+      }
+    });
+    expect(grouped.data.rows).toEqual([['all', 2 / 3, 1 / 3]]);
+  });
+
   test('spatialJoinDatasets leftColumns omits unselected attributes and keeps geometry', () => {
     const polygons = makeTable({
       id: 'polys',
@@ -1089,6 +1200,152 @@ describe('dataset-ops engine', () => {
 
     expect(result.data.fields.map(field => field.name)).toEqual(['geom', 'count', 'value_sum']);
     expect(result.data.rows[0]).toHaveLength(3);
+  });
+
+  describe('spatial join uses the source geometry', () => {
+    const geo = {kind: 'geojson', fieldName: 'geom'} as const;
+    const table = (id: string, geometries: unknown[]) =>
+      makeTable({
+        id,
+        fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+        rows: geometries.map(geometry => [geometry])
+      });
+    const line = (coordinates: number[][]) => ({type: 'LineString', coordinates});
+    const point = (coordinates: number[]) => ({type: 'Point', coordinates});
+    const area = table('square', [square(-1, -1, 1, 1)]);
+
+    test('intersects the actual line, not where its vertices average out', () => {
+      const lines = table('lines', [
+        line([
+          [-3, 0],
+          [0, 0]
+        ]),
+        line([
+          [-2, -2],
+          [-2, 2],
+          [2, 2],
+          [2, -2]
+        ]),
+        line([
+          [-3, 0],
+          [3, 0]
+        ]),
+        line([
+          [-3, 1],
+          [-1, 1]
+        ]),
+        {
+          type: 'MultiLineString',
+          coordinates: [
+            [
+              [-3, 0],
+              [0, 0]
+            ],
+            [
+              [5, 5],
+              [6, 6]
+            ]
+          ]
+        },
+        line([
+          [-3, 4],
+          [3, 4]
+        ])
+      ]);
+      const config = {leftGeo: geo, rightGeo: geo, aggregations: {}};
+      const forward = spatialJoinDatasets(lines, area, config);
+      const reverse = spatialJoinDatasets(area, lines, config);
+      expect(forward.data.rows.map(row => row[1])).toEqual([1, 0, 1, 1, 1, 0]);
+      expect(reverse.data.rows[0][1]).toBe(4);
+    });
+
+    test('joins bare collections from GeoJSON objects, JSON text and WKT once per row', () => {
+      const geometry = {type: 'GeometryCollection', geometries: [point([0, 0]), point([0.5, 0])]};
+      const inputs = table('collections', [
+        geometry,
+        JSON.stringify(geometry),
+        'GEOMETRYCOLLECTION (POINT (0 0), POINT (0.5 0))'
+      ]);
+      const config = {leftGeo: geo, rightGeo: geo, aggregations: {}};
+      expect(spatialJoinDatasets(inputs, area, config).data.rows.map(row => row[1])).toEqual([
+        1, 1, 1
+      ]);
+      expect(spatialJoinDatasets(area, inputs, config).data.rows[0][1]).toBe(3);
+    });
+
+    test('retains usable paths in multipart lines and individual points in MultiPoint rows', () => {
+      const multipart = {
+        type: 'MultiLineString',
+        coordinates: [
+          [
+            [-3, 0],
+            [3, 0]
+          ],
+          [[0, 0]]
+        ]
+      };
+      const inputs = table('parts', [
+        multipart,
+        {type: 'GeometryCollection', geometries: [multipart]},
+        {type: 'MultiLineString', coordinates: [[[0, 0]]]},
+        {
+          type: 'MultiPoint',
+          coordinates: [
+            [0, 0],
+            [10, 0]
+          ]
+        },
+        {
+          type: 'MultiPoint',
+          coordinates: [
+            [-2, 0],
+            [2, 0]
+          ]
+        }
+      ]);
+      const config = {leftGeo: geo, rightGeo: geo, aggregations: {}};
+      expect(spatialJoinDatasets(inputs, area, config).data.rows.map(row => row[1])).toEqual([
+        1, 1, 0, 1, 0
+      ]);
+      expect(spatialJoinDatasets(area, inputs, config).data.rows[0][1]).toBe(3);
+    });
+
+    test('intersects nested collections in either input, counting each row only once', () => {
+      const collections = table('collections', [
+        {
+          type: 'Feature',
+          properties: {label: 'target'},
+          geometry: {
+            type: 'GeometryCollection',
+            geometries: [
+              point([0, 0]),
+              {type: 'GeometryCollection', geometries: [point([0.5, 0]), point([10, 10])]}
+            ]
+          }
+        },
+        {
+          type: 'Feature',
+          geometry: {type: 'GeometryCollection', geometries: [point([10, 10])]},
+          properties: {}
+        },
+        {type: 'Feature', geometry: {type: 'GeometryCollection', geometries: []}, properties: {}},
+        {
+          type: 'Feature',
+          geometry: {type: 'GeometryCollection', geometries: [null]},
+          properties: {}
+        }
+      ]);
+      const config = {
+        leftGeo: geo,
+        rightGeo: geo,
+        predicate: 'intersects',
+        aggregations: {}
+      } as const;
+      const forward = spatialJoinDatasets(collections, area, config);
+      const reverse = spatialJoinDatasets(area, collections, config);
+      expect(forward.data.rows.map(row => row[1])).toEqual([1, 0, 0, 0]);
+      expect(reverse.data.rows[0][1]).toBe(1);
+    });
   });
 
   test('spatialJoinDatasets joins points contained by H3 cells', () => {
@@ -1122,6 +1379,48 @@ describe('dataset-ops engine', () => {
 
     expect(result.data.rows[0][2]).toBe(1);
     expect(result.data.rows[0][3]).toBe(3);
+  });
+
+  test('H3 cells inside an empty polygon hole do not intersect its filled area', () => {
+    const x = -122.41845932318311;
+    const y = 37.77670234943567;
+    const shell = square(x - 0.006, y - 0.004, x + 0.006, y + 0.004);
+    const hole = [
+      [x + 0.003, y + 0.002],
+      [x + 0.003, y - 0.002],
+      [x - 0.003, y - 0.002],
+      [x - 0.003, y + 0.002],
+      [x + 0.003, y + 0.002]
+    ];
+    const donut = {
+      ...shell,
+      geometry: {...shell.geometry, coordinates: [...shell.geometry.coordinates, hole]}
+    };
+    const insideCell = square(x - 0.0001, y - 0.0001, x + 0.0001, y + 0.0001);
+    const hexes = makeTable({
+      id: 'cells',
+      fields: [{name: 'hex', type: ALL_FIELD_TYPES.h3}],
+      rows: [['8928308280fffff']]
+    });
+    const polygons = makeTable({
+      id: 'areas',
+      fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+      rows: [[donut], [shell], [insideCell], [square(0, 0, 1, 1)]]
+    });
+    const geo = {kind: 'geojson', fieldName: 'geom'} as const;
+    const h3 = {kind: 'h3', fieldName: 'hex'} as const;
+    const forward = spatialJoinDatasets(hexes, polygons, {
+      leftGeo: h3,
+      rightGeo: geo,
+      aggregations: {}
+    });
+    const reverse = spatialJoinDatasets(polygons, hexes, {
+      leftGeo: geo,
+      rightGeo: h3,
+      aggregations: {}
+    });
+    expect(forward.data.rows[0][1]).toBe(2);
+    expect(reverse.data.rows.map(row => row[1])).toEqual([0, 1, 1, 0]);
   });
 
   test('spatialJoinDatasets joins polygons contained by the left polygon', () => {
@@ -1389,6 +1688,35 @@ describe('dataset-ops engine', () => {
 
     expect(result.data.rows[0][1]).toBe(1);
     expect(result.data.rows[0][2]).toBe(3);
+  });
+
+  test('Spatial Join Equals compares geometries without feature properties', () => {
+    const polygon = square(-1, -1, 1, 1);
+    const left = makeTable({
+      id: 'left',
+      fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+      rows: [[{...polygon, id: 'left', properties: {name: 'target'}}]]
+    });
+    const right = makeTable({
+      id: 'right',
+      fields: [
+        {name: 'geom', type: ALL_FIELD_TYPES.geojson},
+        {name: 'value', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [{...polygon, id: 'right', properties: {name: 'join'}}, 3],
+        [{...square(0, 0, 2, 2), properties: {name: 'target'}}, 9]
+      ]
+    });
+
+    const result = spatialJoinDatasets(left, right, {
+      leftGeo: {kind: 'geojson', fieldName: 'geom'},
+      rightGeo: {kind: 'geojson', fieldName: 'geom'},
+      aggregations: {value: DATASET_OPS_AGGREGATIONS.sum},
+      predicate: 'equals'
+    });
+
+    expect(result.data.rows[0].slice(1)).toEqual([1, 3]);
   });
 
   test('spatialJoinDatasets within matches when the target is inside the join geometry', () => {

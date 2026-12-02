@@ -5,8 +5,8 @@
 const assert = require('node:assert/strict');
 const {runInNewContext} = require('node:vm');
 
-function checkExportViewport(html) {
-  const host = {clientWidth: 960, clientHeight: 540};
+function checkExportViewport(html, fixedHeight) {
+  const host = {clientWidth: 960, clientHeight: fixedHeight ?? 540};
   const dimensions = [];
   let notifyResize;
   const noop = () => {};
@@ -59,15 +59,16 @@ function checkExportViewport(html) {
     }
   });
 
-  assert.deepEqual(dimensions, [[960, 540]], 'first map render should fill the host');
+  assert.deepEqual(dimensions, [[960, fixedHeight ?? 540]], 'first map render should fill the host');
   host.clientWidth = 1200;
-  host.clientHeight = 700;
+  host.clientHeight = fixedHeight ?? 700;
   notifyResize();
-  assert.deepEqual(dimensions.at(-1), [1200, 700], 'map should follow a host resize');
+  assert.deepEqual(dimensions.at(-1), [1200, fixedHeight ?? 700], 'map should follow a host resize');
 }
 
 module.exports = checkExportViewport;
 
 if (require.main === module) {
-  checkExportViewport(require('node:fs').readFileSync(0, 'utf8'));
+  const fixedHeight = process.argv[2] && Number(process.argv[2]);
+  checkExportViewport(require('node:fs').readFileSync(0, 'utf8'), fixedHeight);
 }

@@ -499,10 +499,30 @@ class TestExportMapHtml:
         assert 'MAPBOX_TOKEN = ""' in html
 
     @pytest.mark.skipif(shutil.which("node") is None, reason="the exported script runs in JavaScript")
-    def test_map_fills_viewport_on_mount_and_resize(self, sample_df):
-        html = export_map_html(data={"d": sample_df}, config={})
+    @pytest.mark.parametrize("height", [None, 800])
+    def test_map_fills_viewport_on_mount_and_resize(self, sample_df, height):
+        html = export_map_html(data={"d": sample_df}, config={}, height=height)
         script = Path(__file__).with_name("check-export-viewport.cjs")
-        subprocess.run(["node", script], input=html, text=True, check=True)
+        args = ["node", script] if height is None else ["node", script, str(height)]
+        subprocess.run(args, input=html, text=True, check=True)
+
+    def test_default_height_fills_viewport(self, sample_df):
+        html = export_map_html(data={"d": sample_df}, config={})
+        assert "#app {position: relative; height: 100vh;}" in html
+        assert "overflow-y: hidden" in html
+
+    def test_explicit_height_is_fixed_pixels(self, sample_df):
+        html = export_map_html(data={"d": sample_df}, config={}, height=800)
+        assert "#app {position: relative; height: 800px;}" in html
+        assert "window.innerHeight" not in html
+        assert "100vh" not in html
+        assert "overflow-y: auto" in html
+        assert "width: '100%'" in html
+
+    @pytest.mark.parametrize("height", [0, -1, True, False, 1.5, "800"])
+    def test_rejects_invalid_height(self, sample_df, height):
+        with pytest.raises(ValueError):
+            export_map_html(data={"d": sample_df}, config={}, height=height)
 
 
 class TestSaveToHtml:
@@ -692,4 +712,80 @@ class TestSaveToHtml:
             content = f.read()
         assert "pk.override_token" in content
         assert "pk.widget_token" not in content
+
+    def test_default_widget_export_fills_viewport(self, sample_df, tmp_path):
+        """The notebook default of 400px must not shrink a full-page export."""
+        widget = KeplerGl(data={"d": sample_df})
+        assert widget.height == 400
+        out = str(tmp_path / "map.html")
+        widget.save_to_html(file_name=out)
+        with open(out) as f:
+            content = f.read()
+        assert "#app {position: relative; height: 100vh;}" in content
+        assert "#app {position: relative; height: 400px;}" not in content
+
+    def test_explicit_widget_height_is_exported(self, sample_df, tmp_path):
+        widget = KeplerGl(data={"d": sample_df}, height=800)
+        out = str(tmp_path / "map.html")
+        widget.save_to_html(file_name=out)
+        with open(out) as f:
+            content = f.read()
+        assert "#app {position: relative; height: 800px;}" in content
+        assert "100vh" not in content
+
+    def test_explicit_default_height_is_exported(self, sample_df, tmp_path):
+        """KeplerGl(height=400) is a chosen height, unlike omitting it."""
+        widget = KeplerGl(data={"d": sample_df}, height=400)
+        out = str(tmp_path / "map.html")
+        widget.save_to_html(file_name=out)
+        with open(out) as f:
+            content = f.read()
+        assert "#app {position: relative; height: 400px;}" in content
+        assert "100vh" not in content
+
+    def test_save_to_html_height_argument(self, sample_df, tmp_path):
+        widget = KeplerGl(data={"d": sample_df})
+        out = str(tmp_path / "map.html")
+        widget.save_to_html(file_name=out, height=650)
+        with open(out) as f:
+            content = f.read()
+        assert "#app {position: relative; height: 650px;}" in content
+        assert "100vh" not in content
+
+    def test_save_to_html_height_overrides_widget(self, sample_df, tmp_path):
+        widget = KeplerGl(data={"d": sample_df}, height=800)
+        out = str(tmp_path / "map.html")
+        widget.save_to_html(file_name=out, height=500)
+        with open(out) as f:
+            content = f.read()
+        assert "#app {position: relative; height: 500px;}" in content
+        assert "#app {position: relative; height: 800px;}" not in content
+
+    @pytest.mark.parametrize("height", [720, 400])
+    def test_height_assigned_after_init_is_exported(self, sample_df, tmp_path, height):
+        widget = KeplerGl(data={"d": sample_df})
+        widget.height = height
+        out = str(tmp_path / "map.html")
+        widget.save_to_html(file_name=out)
+        with open(out) as f:
+            content = f.read()
+        assert f"#app {{position: relative; height: {height}px;}}" in content
+        assert "100vh" not in content
+
+    def test_resetting_explicit_height_to_default_stays_fixed(self, sample_df, tmp_path):
+        widget = KeplerGl(data={"d": sample_df}, height=800)
+        widget.height = 400
+        out = str(tmp_path / "map.html")
+        widget.save_to_html(file_name=out)
+        with open(out) as f:
+            content = f.read()
+        assert "#app {position: relative; height: 400px;}" in content
+        assert "100vh" not in content
+
+    def test_save_to_html_rejects_invalid_height(self, sample_df, tmp_path):
+        widget = KeplerGl(data={"d": sample_df}, height=800)
+        out = tmp_path / "map.html"
+        with pytest.raises(ValueError):
+            widget.save_to_html(file_name=str(out), height=0)
+        assert not out.exists()
 

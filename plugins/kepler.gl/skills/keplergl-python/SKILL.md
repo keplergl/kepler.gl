@@ -1,6 +1,6 @@
 ---
 name: keplergl-python
-description: Create interactive map visualizations and export to standalone HTML using the keplergl Python package. Use when the user wants to create maps, visualize geospatial data, plot locations on a map, or generate HTML map files from DataFrames, GeoDataFrames, GeoJSON, or CSV data with coordinates.
+description: Create interactive map visualizations and export to standalone HTML using the keplergl Python package. Use when the user wants to create maps, visualize geospatial data, plot locations on a map, or generate HTML map files from DataFrames, GeoDataFrames, PyArrow tables, GeoJSON, or CSV data with coordinates.
 ---
 
 # Create Maps with keplergl
@@ -33,7 +33,7 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 ## Instructions
 
 1. Import `KeplerGl` from `keplergl`
-2. Load data as a DataFrame, GeoDataFrame, GeoJSON dict, or CSV string
+2. Load data as a DataFrame, GeoDataFrame, PyArrow table, GeoJSON dict, or CSV string
 3. Create a map with `KeplerGl(data={'name': data_object})`
 4. Optionally configure layers, colors, and map state via a `config` dict (default to quantile color scale and a vibrant palette for quantitative color encoding when the user does not specify)
 5. Export with `map.save_to_html(file_name='output.html', center_map=True)`
@@ -56,9 +56,9 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 
 ### `.add_data(data, name="data", use_arrow=None)`
 
-- `data`: DataFrame, GeoDataFrame, CSV string, GeoJSON dict, or GeoJSON string
+- `data`: DataFrame, GeoDataFrame, PyArrow table, CSV string, GeoJSON dict, or GeoJSON string
 - `name`: Dataset identifier (default: `"data"`) — must match `dataId` in config if using a config
-- `use_arrow`: If `True`, serialize this DataFrame as Arrow IPC. If `None` (default), falls back to the widget-level `use_arrow` setting. Has no effect on GeoDataFrames.
+- `use_arrow`: If `True`, serialize this DataFrame as Arrow IPC. If `None` (default), falls back to the widget-level `use_arrow` setting. Has no effect on GeoDataFrames or PyArrow tables. A PyArrow table is always sent as Arrow IPC. `save_to_html()` does not embed Arrow tables.
 
 ### `.save_to_html(file_name="keplergl_map.html", data=None, config=None, read_only=False, center_map=True, mapbox_token="", json_encoder=str, app_name=None, theme=None)`
 
@@ -126,6 +126,7 @@ hex strings — see [Point Map](references/point-map.md) for a complete example.
 | CSV string | Raw CSV text with lat/lng or geometry columns |
 | GeoJSON dict | `Feature` or `FeatureCollection` as Python dict |
 | GeoJSON string | JSON string of GeoJSON |
+| pyarrow.Table | Sent as base64 Arrow IPC. A `geoarrow.*` column keeps its extension metadata. `save_to_html()` does not embed Arrow tables. |
 | WKT in DataFrame | DataFrame column containing WKT geometry strings |
 
 ## Layer Types

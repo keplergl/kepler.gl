@@ -142,6 +142,22 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> str:
     return "\n".join(snippets)
 
 
+def _html_height(height: Optional[int]) -> str:
+    """Return the CSS height of the exported map container.
+
+    ``None`` fills the browser viewport. A positive integer is a fixed
+    pixel height.
+    """
+    if height is None:
+        return "100vh"
+    if isinstance(height, bool) or not isinstance(height, int) or height <= 0:
+        raise ValueError(
+            "height must be a positive integer of CSS pixels, or None to fill the viewport; "
+            f"got {height!r}"
+        )
+    return f"{height}px"
+
+
 def export_map_html(
     data: dict,
     config: Optional[dict],
@@ -152,6 +168,7 @@ def export_map_html(
     json_encoder=str,
     app_name: str = "kepler.gl",
     theme: str = "",
+    height: Optional[int] = None,
 ) -> str:
     """Generate a standalone HTML string that renders a kepler.gl map.
 
@@ -173,8 +190,13 @@ def export_map_html(
         theme: UI theme for the kepler.gl component.  Accepted values
             are ``"light"``, ``"dark"``, ``"base"``, or an empty string
             (default) which uses the built-in dark theme.
+        height: Map height in CSS pixels. ``None`` (default) sizes the
+            map to the browser viewport so a file opened directly fills
+            the window. Pass a positive integer for a fixed height.
     """
     dataset_js = _serialize_datasets_for_html(data, json_encoder=json_encoder)
+    height_css = _html_height(height)
+    overflow_y = "hidden" if height is None else "auto"
     geojson_names = _geojson_dataset_names(data, json_encoder=json_encoder)
     fixed_config = _fixup_geojson_columns(config, geojson_names)
     config_json = json.dumps(fixed_config, ensure_ascii=False) if fixed_config else "{}"
@@ -267,8 +289,8 @@ def export_map_html(
     </script>
 
     <style type="text/css">
-      body {{margin: 0; padding: 0; overflow: hidden;}}
-      #app {{position: fixed; inset: 0;}}
+      body {{margin: 0; padding: 0; overflow-x: hidden; overflow-y: {overflow_y};}}
+      #app {{position: relative; height: {height_css};}}
     </style>
 
     <script>
