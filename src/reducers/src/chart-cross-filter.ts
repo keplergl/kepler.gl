@@ -9,7 +9,7 @@ import {set} from '@kepler.gl/utils';
 /** The reducer applies the remaining filters once, after updating the chart selection. */
 export type FilterRemoval<S extends VisState> = {state: S; removed: Filter[]; newFilters: Filter[]};
 
-function chartFilterIds(chart: ChartConfig): string[] {
+export function chartFilterIds(chart: ChartConfig): string[] {
   const id = chart.crossFilter?.filterId;
   return id ? [id, `${id}-x`, `${id}-y`] : [];
 }

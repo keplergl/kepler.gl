@@ -384,6 +384,81 @@ describe('column edits', () => {
     expect(state.charts[0].yAxis?.field).toEqual({name: 'pop', type: 'string'});
   });
 
+  test('changing a filtered integer to string resets the incompatible range and warns', () => {
+    const table = makeTable('values', {
+      fields: [{name: 'value', type: ALL_FIELD_TYPES.integer}],
+      rows: [[10], [15], [20], [30]]
+    });
+    let state = withFilter(withTables(table), 'values', 'value');
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', [10, 20]));
+    drainTasksForTesting();
+    state = changeType(state, 'values', 'value', ALL_FIELD_TYPES.string);
+
+    expect(state.filters[0]).toMatchObject({type: FILTER_TYPES.multiSelect, value: []});
+    expect(state.datasets.values.filteredIndex).toEqual([0, 1, 2, 3]);
+    expect(state.datasets.values.dataContainer.rowAsArray(1)).toEqual(['15']);
+    const [task] = drainTasksForTesting();
+    expect(succeedTaskInTest(task, undefined).payload).toMatchObject({
+      type: 'warning',
+      message: expect.stringContaining('reset its numeric range filter')
+    });
+
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', ['15']));
+    expect(state.datasets.values.filteredIndex).toEqual([1]);
+  });
+
+  test.each(['barChart', 'heatmapChart'] as const)(
+    'converting a selected %s axis to text clears its selection and owned filters',
+    type => {
+      const table = makeCities();
+      const heatmap = type === 'heatmapChart';
+      const filterId = 'selection';
+      const xId = heatmap ? `${filterId}-x` : filterId;
+      let state = withTables(table);
+      state = reduceVisState(
+        state,
+        VisStateActions.addChart({
+          ...withCities().charts[0],
+          type,
+          xAxis: {field: {name: 'pop', type: 'integer'}, aggregation: 'uniqueBin'},
+          yAxis: {field: {name: 'region', type: 'string'}, aggregation: 'uniqueBin'},
+          crossFilter: {
+            enabled: true,
+            filterId,
+            fieldNames: heatmap ? {x: 'pop', y: 'region'} : {x: 'pop'},
+            value: heatmap ? {x: '10|west', y: 'west'} : {x: '10'}
+          }
+        })
+      );
+      state = reduceVisState(
+        state,
+        VisStateActions.createOrUpdateFilter(xId, 'cities', 'pop', [10, 10])
+      );
+      if (heatmap) {
+        state = reduceVisState(
+          state,
+          VisStateActions.createOrUpdateFilter(`${filterId}-y`, 'cities', 'region', ['west'])
+        );
+      }
+      state = reduceVisState(
+        state,
+        VisStateActions.createOrUpdateFilter('manual', 'cities', 'region', ['west', 'east'])
+      );
+
+      state = changeType(state, 'cities', 'pop', ALL_FIELD_TYPES.string);
+      expect(state.charts[0].crossFilter).toMatchObject({enabled: true, filterId, value: {}});
+      expect(state.charts[0].crossFilter?.value).toEqual({});
+      expect(state.filters.map(filter => filter.id)).toEqual(['manual']);
+      expect(state.datasets.cities.filteredIndex).toEqual([0, 1]);
+
+      state = reduceVisState(
+        state,
+        VisStateActions.createOrUpdateFilter(xId, 'cities', 'pop', ['10'])
+      );
+      expect(state.datasets.cities.filteredIndex).toEqual([0]);
+    }
+  );
+
   test('type change preserves polygon filters targeting the dataset', () => {
     let state = withCities();
     const polygonFilter: PolygonFilter = {
