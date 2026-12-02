@@ -196,6 +196,7 @@ def export_map_html(
     """
     dataset_js = _serialize_datasets_for_html(data, json_encoder=json_encoder)
     height_js, height_css = _html_height(height)
+    overflow_y = "hidden" if height is None else "auto"
     geojson_names = _geojson_dataset_names(data, json_encoder=json_encoder)
     fixed_config = _fixup_geojson_columns(config, geojson_names)
     config_json = json.dumps(fixed_config, ensure_ascii=False) if fixed_config else "{}"
@@ -288,7 +289,7 @@ def export_map_html(
     </script>
 
     <style type="text/css">
-      body {{margin: 0; padding: 0; overflow: hidden;}}
+      body {{margin: 0; padding: 0; height: {height_css}; overflow-x: hidden; overflow-y: {overflow_y};}}
     </style>
 
     <script>
@@ -328,21 +329,21 @@ def export_map_html(
       var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken) {{
         return function App() {{
           var _useState = react.useState({{
-            width: window.innerWidth,
+            width: document.documentElement.clientWidth,
             height: {height_js}
           }});
           var windowDimension = _useState[0];
           var setDimension = _useState[1];
           react.useEffect(function sideEffect() {{
             function handleResize() {{
-              setDimension({{width: window.innerWidth, height: {height_js}}});
+              setDimension({{width: document.documentElement.clientWidth, height: {height_js}}});
             }}
             window.addEventListener('resize', handleResize);
             return function() {{ window.removeEventListener('resize', handleResize); }};
           }}, []);
           return react.createElement(
             'div',
-            {{style: {{position: 'absolute', left: 0, width: '100vw', height: '{height_css}'}}}},
+            {{style: {{position: 'absolute', left: 0, width: '100%', height: '{height_css}'}}}},
             react.createElement(keplerGl.KeplerGl, Object.assign({{
               mapboxApiAccessToken: mapboxToken,
               id: "map",

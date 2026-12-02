@@ -22,6 +22,18 @@ class _UnspecifiedHeight(int):
 _UNSPECIFIED_HEIGHT = _UnspecifiedHeight(400)
 
 
+class _WidgetHeight(traitlets.Int):
+    def set(self, obj, value):
+        # Traitlets suppresses change notifications for equal assignments.
+        was_explicit = obj._height_explicit
+        obj._height_explicit = True
+        try:
+            super().set(obj, value)
+        except traitlets.TraitError:
+            obj._height_explicit = was_explicit
+            raise
+
+
 class KeplerGl(anywidget.AnyWidget):
     """Kepler.gl Jupyter Widget using anywidget."""
 
@@ -30,7 +42,8 @@ class KeplerGl(anywidget.AnyWidget):
 
     data = traitlets.Dict({}).tag(sync=True, to_json=data_to_json, from_json=data_from_json)
     config = traitlets.Dict({}).tag(sync=True)
-    height = traitlets.Int(400).tag(sync=True)
+    _height_explicit = False
+    height = _WidgetHeight(400).tag(sync=True)
     mapbox_token = traitlets.Unicode("").tag(sync=True)
     theme = traitlets.Unicode("").tag(sync=True)
     app_name = traitlets.Unicode("kepler.gl").tag(sync=True)
@@ -60,9 +73,8 @@ class KeplerGl(anywidget.AnyWidget):
         self._use_arrow = use_arrow
         self.theme = theme
         self.app_name = app_name
-        self._height_explicit = height is not _UNSPECIFIED_HEIGHT
-        self.height = height if self._height_explicit else 400
-        self.observe(self._mark_height_explicit, names="height")
+        if height is not _UNSPECIFIED_HEIGHT:
+            self.height = height
         self.mapbox_token = mapbox_token
 
         if config:
@@ -70,10 +82,6 @@ class KeplerGl(anywidget.AnyWidget):
 
         if data:
             self._add_data_dict(data)
-
-    def _mark_height_explicit(self, change):
-        """Remember that the caller chose a height after construction."""
-        self._height_explicit = True
 
     def add_data(self, data, name="data", use_arrow=None):
         """Add data to the map.

@@ -499,6 +499,7 @@ class TestExportMapHtml:
         html = export_map_html(data={"d": sample_df}, config={})
         assert "height: window.innerHeight" in html
         assert "height: '100vh'" in html
+        assert "overflow-y: hidden" in html
 
     def test_explicit_height_is_fixed_pixels(self, sample_df):
         html = export_map_html(data={"d": sample_df}, config={}, height=800)
@@ -506,8 +507,9 @@ class TestExportMapHtml:
         assert "height: '800px'" in html
         assert "window.innerHeight" not in html
         assert "100vh" not in html
-        assert "width: window.innerWidth" in html
-        assert "100vw" in html
+        assert "overflow-y: auto" in html
+        assert "width: document.documentElement.clientWidth" in html
+        assert "width: '100%'" in html
 
     @pytest.mark.parametrize("height", [0, -1, True, False, 1.5, "800"])
     def test_rejects_invalid_height(self, sample_df, height):
@@ -753,14 +755,15 @@ class TestSaveToHtml:
         assert "height: '500px'" in content
         assert "height: '800px'" not in content
 
-    def test_height_assigned_after_init_is_exported(self, sample_df, tmp_path):
+    @pytest.mark.parametrize("height", [720, 400])
+    def test_height_assigned_after_init_is_exported(self, sample_df, tmp_path, height):
         widget = KeplerGl(data={"d": sample_df})
-        widget.height = 720
+        widget.height = height
         out = str(tmp_path / "map.html")
         widget.save_to_html(file_name=out)
         with open(out) as f:
             content = f.read()
-        assert "height: '720px'" in content
+        assert f"height: '{height}px'" in content
         assert "100vh" not in content
 
     def test_resetting_explicit_height_to_default_stays_fixed(self, sample_df, tmp_path):
