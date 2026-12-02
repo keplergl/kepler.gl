@@ -250,14 +250,24 @@ def _is_geometry_col(series: pd.Series) -> bool:
     return isinstance(series.dtype, gpd.array.GeometryDtype)
 
 
+def _has_geometry_collection(geom_series: gpd.GeoSeries) -> bool:
+    """True when any non-null geometry is a GeometryCollection."""
+    return bool((geom_series.geom_type == "GeometryCollection").any())
+
+
 def _geoseries_to_geoarrow(geom_series: gpd.GeoSeries):
-    """Convert a GeoSeries to a GeoArrow array, handling all-null series."""
+    """Convert a GeoSeries to a GeoArrow array, handling all-null series.
+
+    geoarrow-c rejects the ``geoarrow.geometrycollection`` extension, so a
+    column that contains a GeometryCollection is stored as well-known binary.
+    The widget already decodes ``geoarrow.wkb``.
+    """
     import geoarrow.pyarrow as ga
 
-    if geom_series.notna().any():
-        return ga.as_geoarrow(geom_series)
-    # GeoArrow cannot infer a concrete geometry type from an empty/all-null series.
-    return ga.as_geoarrow(geom_series, type=ga.wkb())
+    if _has_geometry_collection(geom_series) or geom_series.isna().all():
+        # Empty and all-null series also have no native type to infer.
+        return ga.as_geoarrow(geom_series, type=ga.wkb())
+    return ga.as_geoarrow(geom_series)
 
 
 def _transform_measured_array(native, transformer, has_z):
@@ -277,8 +287,8 @@ def _transform_measured_array(native, transformer, has_z):
     return native.type.from_geobuffers(*structure, x, y, measures)
 
 
-def _reproject_with_measures(geometry: gpd.GeoSeries, transformer) -> gpd.GeoSeries:
-    """Reproject spatial ordinates while keeping the M buffer of each geometry."""
+def _reproject_by_layout(geometry: gpd.GeoSeries, transformer, supports_m: bool) -> gpd.GeoSeries:
+    """Transform each collection member using its own coordinate layout."""
     import geoarrow.pyarrow as ga
     import shapely
     from shapely.geometry import GeometryCollection
@@ -287,16 +297,18 @@ def _reproject_with_measures(geometry: gpd.GeoSeries, transformer) -> gpd.GeoSer
     # Native GeoArrow encodes one geometry type and coordinate layout per array.
     # Null and empty geometries have no coordinates to transform.
     kinds = geometry.geom_type.mask(geometry.is_empty)
-    groups = geometry.groupby([kinds, geometry.has_z, shapely.has_m(result)])
+    measures = shapely.has_m(result) if supports_m else pd.Series(False, index=geometry.index)
+    groups = geometry.groupby([kinds, geometry.has_z, measures])
     for (kind, has_z, has_m), positions in groups.indices.items():
         members = geometry.iloc[positions]
-        if not has_m:
+        if kind == "GeometryCollection":
+            # Batch this nesting level. Positional parents also work for duplicate indices.
+            parts = members.reset_index(drop=True).explode(index_parts=True)
+            projected_parts = _reproject_by_layout(parts, transformer, supports_m)
+            for parent, children in projected_parts.groupby(level=0, sort=False):
+                result[positions[parent]] = GeometryCollection(children.to_numpy())
+        elif not has_m:
             result[positions] = members.to_crs(4326).to_numpy()
-        elif kind == "GeometryCollection":
-            for pos in positions:
-                parts = gpd.GeoSeries(result[pos].geoms, crs=geometry.crs)
-                projected_parts = _reproject_with_measures(parts, transformer)
-                result[pos] = GeometryCollection(projected_parts.to_numpy())
         else:
             transformed = _transform_measured_array(ga.as_geoarrow(members), transformer, has_z)
             result[positions] = shapely.from_wkb(ga.as_wkb(transformed).storage.to_pylist())
@@ -310,26 +322,22 @@ def _reproject_to_wgs84(geometry: gpd.GeoSeries) -> gpd.GeoSeries:
         return geometry
 
     import shapely
-    if (
-        hasattr(shapely, "has_m")
-        and shapely.geos_version >= (3, 12)
-        and shapely.has_m(geometry.array).any()
-    ):
-        # GeoPandas to_crs drops M and can overwrite Z in XYZM geometries.
+    supports_m = hasattr(shapely, "has_m") and shapely.geos_version >= (3, 12)
+    if (supports_m and shapely.has_m(geometry.array).any()) or _has_geometry_collection(geometry):
+        # GeoPandas drops M and can pass a missing Z to PROJ for a 2D member
+        # of a 3D collection, turning its otherwise valid X and Y into NaN.
         from pyproj import Transformer
         transformer = Transformer.from_crs(geometry.crs, 4326, always_xy=True)
-        return _reproject_with_measures(geometry, transformer)
+        return _reproject_by_layout(geometry, transformer, supports_m)
     return geometry.to_crs(4326)
 
 
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     """Serialize GeoDataFrame to GeoArrow format.
 
-    Projected coordinates are reprojected to EPSG:4326 first. The active
-    geometry column is encoded as GeoArrow. Any additional geometry columns
-    (GeoDataFrames can have more than one) are converted to WKT strings so
-    they round-trip through the Arrow table without serialization errors and
-    remain readable in kepler.gl as text attributes.
+    The active geometry is reprojected to EPSG:4326 when needed and encoded
+    as GeoArrow. Columns containing GeometryCollections use well-known binary.
+    Additional geometry columns are exported as readable WKT attributes.
     """
     active_geom_col = gdf.geometry.name
 

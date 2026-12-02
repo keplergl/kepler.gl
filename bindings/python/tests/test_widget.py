@@ -185,32 +185,17 @@ def test_add_data_pyarrow_table():
     assert payload["other"]["format"] == "arrow"
 
 
-def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
-    """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
+def _decode_widget_dataset(widget, name, tmp_path):
     import json
     import shutil
     import subprocess
     from pathlib import Path
 
-    import geoarrow.pyarrow as ga
-    import pyarrow as pa
-
     binding = Path(__file__).resolve().parents[1]
     if not (binding / "node_modules/esbuild/package.json").is_file() or not shutil.which("node"):
         pytest.skip("Widget decoder integration test requires Node and the binding's npm dependencies")
 
-    point = ["POINT (1 2)", None]
-    table = pa.table({
-        "label": ["sample", "missing"],
-        "wkb": ga.as_wkb(point),
-        "wkt": ga.as_wkt(point),
-        "closed_line": ga.as_geoarrow(["LINESTRING (0 0, 1 0, 1 1, 0 0)", None]),
-        "multi": ga.as_geoarrow(["MULTIPOINT ((1 2), (3 4))", None]),
-        "interleaved": ga.with_coord_type(ga.as_geoarrow(point), ga.CoordType.INTERLEAVED),
-        "singleton_wkb": ga.as_wkb(["MULTIPOINT ((1 2))", None]),
-    })
-    widget = KeplerGl(data={"shapes": table})
-    payload = widget.get_state("data")["data"]["shapes"]
+    payload = widget.get_state("data")["data"][name]
     result = subprocess.run(
         ["node", "-e", """
             const bundle = process.argv[1];
@@ -224,7 +209,27 @@ def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
         """, str(tmp_path / "data.cjs")],
         cwd=binding, input=json.dumps(payload), capture_output=True, text=True, check=True,
     )
-    decoded = json.loads(result.stdout)
+    return json.loads(result.stdout)
+
+
+def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
+    """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
+    import json
+
+    import geoarrow.pyarrow as ga
+    import pyarrow as pa
+
+    point = ["POINT (1 2)", None]
+    table = pa.table({
+        "label": ["sample", "missing"],
+        "wkb": ga.as_wkb(point),
+        "wkt": ga.as_wkt(point),
+        "closed_line": ga.as_geoarrow(["LINESTRING (0 0, 1 0, 1 1, 0 0)", None]),
+        "multi": ga.as_geoarrow(["MULTIPOINT ((1 2), (3 4))", None]),
+        "interleaved": ga.with_coord_type(ga.as_geoarrow(point), ga.CoordType.INTERLEAVED),
+        "singleton_wkb": ga.as_wkb(["MULTIPOINT ((1 2))", None]),
+    })
+    decoded = _decode_widget_dataset(KeplerGl(data={"shapes": table}), "shapes", tmp_path)
     assert [field["type"] for field in decoded["fields"]] == ["string"] + ["geojson"] * 6
     row, missing = decoded["rows"]
     assert missing == ["missing"] + [None] * 6
@@ -238,6 +243,36 @@ def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
         expected_point,
         {"type": "MultiPoint", "coordinates": [[1, 2]]},
     ]
+
+
+@pytest.mark.parametrize(("crs", "x"), [(4326, 1), (3857, 111319.49079327357)])
+def test_geometry_collections_reach_widget_decoder(tmp_path, crs, x):
+    import json
+    import geopandas as gpd
+    from shapely.geometry import GeometryCollection, LineString, Point
+
+    # Both inputs describe one degree of longitude at the equator.
+    simple = GeometryCollection([Point(x, 0), LineString([(0, 0), (x, 0)])])
+    mixed = GeometryCollection([simple, Point(x, 0, 42)])
+    frame = gpd.GeoDataFrame(geometry=[simple, mixed, GeometryCollection(), None], crs=crs)
+    decoded = _decode_widget_dataset(KeplerGl(data={"shapes": frame}), "shapes", tmp_path)
+
+    assert decoded["fields"][0]["type"] == "geojson"
+    simple_row, mixed_row, empty_row, missing_row = decoded["rows"]
+    collection = json.loads(simple_row[0])
+    assert collection["type"] == "GeometryCollection"
+    point, line = collection["geometries"]
+    assert point == {"type": "Point", "coordinates": pytest.approx([1, 0])}
+    assert line["type"] == "LineString"
+    assert line["coordinates"][0] == [0, 0]
+    assert line["coordinates"][1] == pytest.approx([1, 0])
+    assert json.loads(mixed_row[0]) == {
+        "type": "GeometryCollection",
+        "geometries": [collection, {"type": "Point", "coordinates": pytest.approx([1, 0, 42])}],
+    }
+    assert json.loads(empty_row[0]) == {"type": "GeometryCollection", "geometries": []}
+    assert missing_row == [None]
+    assert frame.geometry.iloc[1] == mixed
 
 
 def test_widget_default_mapbox_token():
