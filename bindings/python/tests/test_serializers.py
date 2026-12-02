@@ -5,6 +5,8 @@
 
 import base64
 import json
+import sys
+from decimal import Decimal, Inexact, localcontext
 
 import pyarrow as pa
 import pytest
@@ -733,6 +735,66 @@ class TestEdgeCases:
         result = serialize_dataset(csv, "csv")
         assert result["format"] == "csv"
         assert result["data"] == csv
+
+    def test_serialize_dataframe_decimal_is_json_safe(self):
+        """Decimal values must be JSON numbers so the notebook comm can sync them."""
+        df = pd.DataFrame({
+            'lat': [1.0, 2.0],
+            'amount': [Decimal('12.5'), Decimal('12.0')],
+            'label': ['a', None],
+            'id': [Decimal('9007199254740993'), Decimal('1')],
+        })
+        result = serialize_dataset(df, "data")
+        rows = result["data"]["data"]
+        assert rows == [
+            [1.0, 12.5, 'a', 9007199254740993],
+            [2.0, 12, None, 1],
+        ]
+        assert isinstance(rows[0][1], float)
+        assert isinstance(rows[1][1], int)
+        assert isinstance(rows[0][3], int)
+        encoded = json.dumps(result, allow_nan=False)
+        assert '12.5' in encoded
+        assert '9007199254740993' in encoded
+        assert 'Decimal' not in encoded
+
+    def test_serialize_dataframe_decimal_with_rounding_trapped(self):
+        limit = Decimal.from_float(sys.float_info.max)
+        df = pd.DataFrame({'amount': [Decimal('12.5'), limit.copy_negate(), Decimal('5e-324')]})
+        with localcontext() as ctx:
+            ctx.prec = 2
+            ctx.traps[Inexact] = True
+            rows = serialize_dataset(df, "data")["data"]["data"]
+        assert rows == [[12.5], [-int(limit)], [5e-324]]
+
+    def test_serialize_dataframe_decimal_extension_columns(self):
+        values = [Decimal('12.5'), None, Decimal('3')]
+        df = pd.DataFrame({
+            'category': pd.Categorical(values),
+            'arrow': pd.Series(values, dtype=pd.ArrowDtype(pa.decimal128(5, 1))),
+        })
+        rows = serialize_dataset(df, "data")["data"]["data"]
+        assert json.loads(json.dumps(rows, allow_nan=False)) == [
+            [12.5, 12.5], [None, None], [3, 3],
+        ]
+
+    def test_serialize_dataframe_decimal_nonfinite(self):
+        df = pd.DataFrame({
+            'amount': [
+                Decimal('Infinity'), Decimal('-Infinity'), Decimal('NaN'),
+                Decimal('sNaN'), None, Decimal('3'),
+            ],
+        })
+        rows = serialize_dataset(df, "data")["data"]["data"]
+        assert rows == [[None], [None], [None], [None], [None], [3]]
+        assert isinstance(rows[-1][0], int)
+        json.dumps({"rows": rows}, allow_nan=False)
+
+    @pytest.mark.parametrize("value", ["1e10000", "-1e10000", "1e-10000", "-1e-10000"])
+    def test_serialize_dataframe_decimal_out_of_range(self, value):
+        df = pd.DataFrame({'amount': [Decimal(value)]})
+        with pytest.raises(ValueError, match="Column 'amount'"):
+            serialize_dataset(df, "data")
 
     def test_serialize_dataframe_with_nan(self):
         """NaN values in a DataFrame should not raise during serialization,
