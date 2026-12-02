@@ -24,6 +24,8 @@ export class KeplerGlWidget {
   private el: HTMLElement;
   private root: Root | null = null;
   private store: ReturnType<typeof createStore>;
+  private registered = false;
+  private unsubscribe?: () => void;
   private previousConfigHash = '';
   private mapUpdateCounter = 0;
   private isSyncingConfig = false;
@@ -40,29 +42,39 @@ export class KeplerGlWidget {
     debug('mount() called');
     this.el.style.height = `${this.model.get('height')}px`;
     this.root = createRoot(this.el);
+    this.unsubscribe = this.store.subscribe(() => {
+      const state = this.store.getState() as {keplerGl: Record<string, unknown>};
+      const instanceState = state.keplerGl[KEPLER_ID];
+      if (!instanceState) return;
+      if (!this.registered) {
+        this.registered = true;
+        void this.loadInitial();
+      }
+      this.syncConfigToPython(instanceState);
+    });
     this.root.render(
       React.createElement(Provider, {
         store: this.store,
         children: React.createElement(App, {model: this.model})
       })
     );
-
-    this.loadInitial();
-    this.store.subscribe(() => this.syncConfigToPython());
   }
 
   unmount() {
     debug('unmount() called');
+    this.unsubscribe?.();
+    this.registered = false;
     this.root?.unmount();
     this.root = null;
   }
 
   onDataChange() {
     debug('onDataChange() called');
-    this.loadData();
+    if (this.registered) void this.loadData();
   }
 
   onConfigChange() {
+    if (!this.registered) return;
     debug('onConfigChange() called');
     const config = this.model.get('config');
     const hash = JSON.stringify(config);
@@ -88,9 +100,8 @@ export class KeplerGlWidget {
       !!(config && Object.keys(config).length)
     );
 
-    await this.waitForInstance();
-
     const datasets = await this.processAllDatasets(data);
+    if (!this.registered) return;
 
     if (datasets.length > 0 || (config && Object.keys(config).length > 0)) {
       const hasMapState = !!config?.config?.mapState;
@@ -115,8 +126,6 @@ export class KeplerGlWidget {
     const data = this.model.get('data');
     debug('loadData() called, data keys:', Object.keys(data));
 
-    await this.waitForInstance();
-
     const currentNames = new Set(Object.keys(data));
 
     for (const prevName of this.loadedDatasetHashes.keys()) {
@@ -134,6 +143,7 @@ export class KeplerGlWidget {
       debug(`Processing dataset '${name}'...`);
       try {
         const processed = await processDataset(payload as DatasetPayload);
+        if (!this.registered) return;
         if (!processed) {
           debug(`Dataset '${name}' returned null, skipping`);
           continue;
@@ -178,37 +188,6 @@ export class KeplerGlWidget {
     return datasets;
   }
 
-  private waitForInstance(): Promise<void> {
-    return new Promise(resolve => {
-      const checkInstance = () => {
-        const state = this.store.getState() as {keplerGl?: Record<string, unknown>};
-        if (state.keplerGl && state.keplerGl[KEPLER_ID]) {
-          debug('Instance registered:', KEPLER_ID);
-          resolve();
-          return true;
-        }
-        return false;
-      };
-
-      // Check immediately
-      if (checkInstance()) return;
-
-      // Otherwise subscribe and wait
-      const unsubscribe = this.store.subscribe(() => {
-        if (checkInstance()) {
-          unsubscribe();
-        }
-      });
-
-      // Timeout after 5 seconds
-      setTimeout(() => {
-        unsubscribe();
-        console.warn('[keplergl-widget] Timeout waiting for instance registration');
-        resolve();
-      }, 5000);
-    });
-  }
-
   private loadConfig() {
     const config = this.model.get('config');
     debug('loadConfig() called, config:', config);
@@ -225,14 +204,8 @@ export class KeplerGlWidget {
     }
   }
 
-  private syncConfigToPython() {
+  private syncConfigToPython(instanceState: unknown) {
     if (this.isSyncingConfig) {
-      return;
-    }
-
-    const state = this.store.getState() as {keplerGl?: Record<string, unknown>};
-    const instanceState = state.keplerGl?.[KEPLER_ID];
-    if (!instanceState) {
       return;
     }
 

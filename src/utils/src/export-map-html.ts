@@ -276,6 +276,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
         </script>
         <style type="text/css">
           body {margin: 0; padding: 0; overflow: hidden;}
+          #app {position: fixed; inset: 0;}
           #kepler-load-screen {
             position: fixed;
             top: 0; left: 0;
@@ -589,23 +590,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
             : KeplerGl.KeplerGl;
 
           var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken, branding, BrandLogo) {
-            return function App() {
-              var rootElm = react.useRef(null);
-              var _useState = react.useState({
-                width: window.innerWidth,
-                height: window.innerHeight
-              });
-              var windowDimension = _useState[0];
-              var setDimension = _useState[1];
-              react.useEffect(function sideEffect(){
-                function handleResize() {
-                  setDimension({width: window.innerWidth, height: window.innerHeight});
-                };
-                // Measure once on mount so the map fills the viewport before any window resize.
-                handleResize();
-                window.addEventListener('resize', handleResize);
-                return function() {window.removeEventListener('resize', handleResize);};
-              }, []);
+            return function App(dimensions) {
               // Remove the loading overlay after the first render is painted.
               // useEffect fires post-commit, so this is safe under React 19's
               // concurrent renderer — the map is visible before the overlay goes away.
@@ -615,7 +600,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
               }, []);
               return react.createElement(
                 'div',
-                {style: {position: 'absolute', left: 0, width: '100vw', height: '100vh'}},
+                {style: {position: 'absolute', left: 0, width: '100%', height: '100%'}},
                 ${
                   options.mode === EXPORT_HTML_MAP_MODES.READ
                     ? 'react.createElement(BrandLogo, {fixed: true}),'
@@ -624,8 +609,8 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 react.createElement(KeplerGlComponent, {
                   mapboxApiAccessToken: mapboxToken,
                   id: "map",
-                  width: windowDimension.width,
-                  height: windowDimension.height,
+                  width: dimensions.width,
+                  height: dimensions.height,
                   appName: branding.appName,
                   appWebsite: branding.appWebsite
                 })
@@ -633,21 +618,24 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
             }
           }(React, KeplerGl, MAPBOX_TOKEN, branding, BrandLogo));
 
-          const app = (function createReactReduxProvider(react, reactRedux, KeplerElement) {
-            return react.createElement(
-              reactRedux.Provider,
-              {store},
-              react.createElement(KeplerElement, null)
-            )
-          }(React, ReactRedux, KeplerElement));
-          /** END COMPONENTS **/
-
-          /** Render **/
-          (function render(react, reactDOM, app) {
+          /** Render at the size of the laid-out viewport, including on first mount. **/
+          (function mountMap() {
             const container = document.getElementById('app');
-            const root = reactDOM.createRoot(container);
-            root.render(app);
-          }(React, ReactDOM, app));
+            const root = ReactDOM.createRoot(container);
+            let width, height;
+            function renderMap() {
+              if (width === container.clientWidth && height === container.clientHeight) return;
+              width = container.clientWidth;
+              height = container.clientHeight;
+              root.render(React.createElement(
+                ReactRedux.Provider,
+                {store},
+                React.createElement(KeplerElement, {width, height})
+              ));
+            }
+            renderMap();
+            new ResizeObserver(renderMap).observe(container);
+          }());
 
           /**
            * Customize map.

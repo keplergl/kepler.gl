@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import checkExportViewport from '../../../bindings/python/tests/check-export-viewport.cjs';
 
 import {registerEntry} from '@kepler.gl/actions';
 import keplerGlReducer from '@kepler.gl/reducers';
@@ -60,11 +61,7 @@ test('exportUtils -> ExportHtml measures the viewport on mount', t => {
     mode: 'READ'
   });
 
-  const mountCall = html.indexOf('handleResize();');
-  const listener = html.indexOf("window.addEventListener('resize', handleResize);");
-  t.ok(mountCall !== -1, 'exported html should call the resize handler');
-  t.ok(listener !== -1, 'exported html should listen for window resizes');
-  t.ok(mountCall < listener, 'exported html should measure the viewport before the first paint');
+  t.doesNotThrow(() => checkExportViewport(html), 'map fills the host on mount and resize');
 
   t.end();
 });

@@ -4,12 +4,11 @@
 import React from 'react';
 import {act, render, screen} from '@testing-library/react';
 import {injectComponents} from '@kepler.gl/components';
+import {registerEntry} from '@kepler.gl/actions';
+import * as widgetStore from '../store';
+import {KeplerGlWidget} from '../widget';
 import type {WidgetModel} from '../types';
 import {App} from './App';
-
-jest.mock('../store', () => ({
-  KEPLER_ID: 'jupyter_kepler'
-}));
 
 jest.mock('@kepler.gl/styles', () => ({
   theme: {id: 'dark'},
@@ -106,6 +105,49 @@ describe('notebook widget map width', () => {
     emitWidth(720);
     expect(screen.getByTestId('kepler')).toHaveAttribute('data-width', '720');
     expect(KeplerGl.mock.calls.map(call => call[0].width)).toEqual([720]);
+  });
+
+  test('loads the dataset and saved view when a long-hidden cell becomes visible', async () => {
+    jest.useFakeTimers();
+    containerWidth = 0;
+    const store = widgetStore.createStore();
+    const storeSpy = jest.spyOn(widgetStore, 'createStore').mockReturnValue(store);
+    KeplerGl.mockImplementationOnce(function RegisterMap() {
+      React.useEffect(() => {
+        store.dispatch(registerEntry({id: widgetStore.KEPLER_ID}));
+      }, []);
+      return null;
+    });
+    const values = {
+      height: 400,
+      data: {places: {id: 'places', format: 'df', data: {columns: ['name'], data: [['Kyiv']]}}},
+      config: {version: 'v1', config: {mapState: {zoom: 11}}}
+    };
+    const model = {
+      get: key => values[key],
+      on: jest.fn(),
+      off: jest.fn(),
+      set: jest.fn(),
+      save_changes: jest.fn()
+    } as unknown as WidgetModel;
+    const widget = new KeplerGlWidget(model, document.createElement('div'));
+
+    try {
+      act(() => widget.mount());
+      await act(async () => {
+        jest.advanceTimersByTime(6000);
+      });
+      expect(store.getState().keplerGl[widgetStore.KEPLER_ID]).toBeUndefined();
+
+      await act(async () => emitWidth(720));
+      const {visState, mapState} = store.getState().keplerGl[widgetStore.KEPLER_ID];
+      expect(visState.datasets.places.dataContainer.numRows()).toBe(1);
+      expect(mapState.zoom).toBe(11);
+    } finally {
+      act(() => widget.unmount());
+      storeSpy.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   test('updates the map width when the container is resized', () => {

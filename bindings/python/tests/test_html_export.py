@@ -5,6 +5,9 @@
 
 import json
 import os
+from pathlib import Path
+import shutil
+import subprocess
 import pandas as pd
 import geopandas as gpd
 import pytest
@@ -495,13 +498,11 @@ class TestExportMapHtml:
         html = export_map_html(data={"d": sample_df}, config={}, mapbox_token="")
         assert 'MAPBOX_TOKEN = ""' in html
 
-    def test_resize_handler_runs_on_mount(self, sample_df):
+    @pytest.mark.skipif(shutil.which("node") is None, reason="the exported script runs in JavaScript")
+    def test_map_fills_viewport_on_mount_and_resize(self, sample_df):
         html = export_map_html(data={"d": sample_df}, config={})
-        mount_call = html.find("handleResize();")
-        listener = html.find("window.addEventListener('resize', handleResize);")
-        assert mount_call != -1
-        assert listener != -1
-        assert mount_call < listener
+        script = Path(__file__).with_name("check-export-viewport.cjs")
+        subprocess.run(["node", script], input=html, text=True, check=True)
 
 
 class TestSaveToHtml:

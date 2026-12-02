@@ -268,6 +268,7 @@ def export_map_html(
 
     <style type="text/css">
       body {{margin: 0; padding: 0; overflow: hidden;}}
+      #app {{position: fixed; inset: 0;}}
     </style>
 
     <script>
@@ -305,50 +306,39 @@ def export_map_html(
 
       /** COMPONENTS **/
       var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken) {{
-        return function App() {{
-          var _useState = react.useState({{
-            width: window.innerWidth,
-            height: window.innerHeight
-          }});
-          var windowDimension = _useState[0];
-          var setDimension = _useState[1];
-          react.useEffect(function sideEffect() {{
-            function handleResize() {{
-              setDimension({{width: window.innerWidth, height: window.innerHeight}});
-            }}
-            // Measure once on mount so the map fills the viewport before any window resize.
-            handleResize();
-            window.addEventListener('resize', handleResize);
-            return function() {{ window.removeEventListener('resize', handleResize); }};
-          }}, []);
+        return function App(dimensions) {{
           return react.createElement(
             'div',
-            {{style: {{position: 'absolute', left: 0, width: '100vw', height: '100vh'}}}},
+            {{style: {{position: 'absolute', left: 0, width: '100%', height: '100%'}}}},
             react.createElement(keplerGl.KeplerGl, Object.assign({{
               mapboxApiAccessToken: mapboxToken,
               id: "map",
-              width: windowDimension.width,
-              height: windowDimension.height,
+              width: dimensions.width,
+              height: dimensions.height,
               appName: {app_name_json}
             }}, {theme_js} !== undefined ? {{theme: {theme_js}}} : {{}}))
           );
         }};
       }}(React, KeplerGl, MAPBOX_TOKEN));
 
-      const app = (function createReactReduxProvider(react, reactRedux, KeplerElement) {{
-        return react.createElement(
-          reactRedux.Provider,
-          {{store}},
-          react.createElement(KeplerElement, null)
-        );
-      }}(React, ReactRedux, KeplerElement));
-      /** END COMPONENTS **/
-
-      /** Render **/
-      (function render(reactDOM, app) {{
-        const root = reactDOM.createRoot(document.getElementById('app'));
-        root.render(app);
-      }}(ReactDOM, app));
+      /** Render at the size of the laid-out viewport, including on first mount. **/
+      (function mountMap() {{
+        const container = document.getElementById('app');
+        const root = ReactDOM.createRoot(container);
+        let width, height;
+        function renderMap() {{
+          if (width === container.clientWidth && height === container.clientHeight) return;
+          width = container.clientWidth;
+          height = container.clientHeight;
+          root.render(React.createElement(
+            ReactRedux.Provider,
+            {{store}},
+            React.createElement(KeplerElement, {{width, height}})
+          ));
+        }}
+        renderMap();
+        new ResizeObserver(renderMap).observe(container);
+      }}());
     </script>
 
     <script type="text/kepler-bootstrap">
