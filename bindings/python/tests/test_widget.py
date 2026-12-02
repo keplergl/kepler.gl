@@ -94,6 +94,61 @@ def test_add_data_pyarrow_table():
     assert payload["other"]["format"] == "arrow"
 
 
+def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
+    """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import geoarrow.pyarrow as ga
+    import pyarrow as pa
+
+    binding = Path(__file__).resolve().parents[1]
+    if not (binding / "node_modules/esbuild/package.json").is_file() or not shutil.which("node"):
+        pytest.skip("Widget decoder integration test requires Node and the binding's npm dependencies")
+
+    point = ["POINT (1 2)", None]
+    table = pa.table({
+        "label": ["sample", "missing"],
+        "wkb": ga.as_wkb(point),
+        "wkt": ga.as_wkt(point),
+        "closed_line": ga.as_geoarrow(["LINESTRING (0 0, 1 0, 1 1, 0 0)", None]),
+        "multi": ga.as_geoarrow(["MULTIPOINT ((1 2), (3 4))", None]),
+        "interleaved": ga.with_coord_type(ga.as_geoarrow(point), ga.CoordType.INTERLEAVED),
+        "singleton_wkb": ga.as_wkb(["MULTIPOINT ((1 2))", None]),
+    })
+    widget = KeplerGl(data={"shapes": table})
+    payload = widget.get_state("data")["data"]["shapes"]
+    result = subprocess.run(
+        ["node", "-e", """
+            const bundle = process.argv[1];
+            require('esbuild').buildSync({
+                entryPoints: ['src/utils/data.ts'], bundle: true, platform: 'node', outfile: bundle
+            });
+            const {processDataset} = require(bundle);
+            const payload = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+            console.log = console.error;
+            processDataset(payload).then(result => process.stdout.write(JSON.stringify(result)));
+        """, str(tmp_path / "data.cjs")],
+        cwd=binding, input=json.dumps(payload), capture_output=True, text=True, check=True,
+    )
+    decoded = json.loads(result.stdout)
+    assert [field["type"] for field in decoded["fields"]] == ["string"] + ["geojson"] * 6
+    row, missing = decoded["rows"]
+    assert missing == ["missing"] + [None] * 6
+    assert row[0] == "sample"
+    expected_point = {"type": "Point", "coordinates": [1, 2]}
+    assert [json.loads(value) for value in row[1:]] == [
+        expected_point,
+        expected_point,
+        {"type": "LineString", "coordinates": [[0, 0], [1, 0], [1, 1], [0, 0]]},
+        {"type": "MultiPoint", "coordinates": [[1, 2], [3, 4]]},
+        expected_point,
+        {"type": "MultiPoint", "coordinates": [[1, 2]]},
+    ]
+
+
 def test_widget_default_mapbox_token():
     widget = KeplerGl()
     assert widget.mapbox_token == ""

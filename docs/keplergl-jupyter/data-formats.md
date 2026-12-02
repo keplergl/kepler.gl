@@ -123,7 +123,7 @@ map_1.add_data(data=gdf_empty, name='empty_geom')
 
 ## PyArrow Table
 
-The Jupyter widget accepts a [pyarrow.Table][pyarrow_table]. The table is sent as base64-encoded Arrow IPC, which the widget already decodes. A column whose type or `ARROW:extension:name` metadata starts with `geoarrow` is sent as GeoArrow; every other table is sent as Arrow. `use_arrow` does not change this path.
+The Jupyter widget accepts a [pyarrow.Table][pyarrow_table]. The widget sends the table as Arrow IPC regardless of `use_arrow`. It reads each geometry column using its GeoArrow extension name. It supports WKB, WKT, and native Point, LineString, Polygon, and their multipart types.
 
 ```python
 import geoarrow.pyarrow as ga
