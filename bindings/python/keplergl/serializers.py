@@ -185,14 +185,29 @@ def _geoseries_to_geoarrow(geom_series: gpd.GeoSeries):
     return ga.as_geoarrow(geom_series, type=ga.wkb())
 
 
+def _reproject_to_wgs84(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Return a WGS84 copy when the frame uses another CRS.
+
+    Kepler.gl reads geometry as longitude and latitude. The widget decoder
+    copies GeoArrow coordinates through without transforming them, so a
+    projected frame has to be reprojected here. HTML export does the same.
+    A frame with no CRS is returned unchanged.
+    """
+    if gdf.crs and gdf.crs.to_epsg() != 4326:
+        return gdf.to_crs(4326)
+    return gdf
+
+
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     """Serialize GeoDataFrame to GeoArrow format.
 
-    The active geometry column is encoded as GeoArrow. Any additional geometry
-    columns (GeoDataFrames can have more than one) are converted to WKT strings
-    so they round-trip through the Arrow table without serialization errors and
+    Projected coordinates are reprojected to EPSG:4326 first. The active
+    geometry column is encoded as GeoArrow. Any additional geometry columns
+    (GeoDataFrames can have more than one) are converted to WKT strings so
+    they round-trip through the Arrow table without serialization errors and
     remain readable in kepler.gl as text attributes.
     """
+    gdf = _reproject_to_wgs84(gdf)
     active_geom_col = gdf.geometry.name
 
     arrays = []
