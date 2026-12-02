@@ -74,7 +74,13 @@ function percentNulls(total: number, valid: number): number | null {
 }
 
 function getNumericStats(values: readonly unknown[]): NumericColumnStats {
-  const filtered = values.filter(isNumber);
+  const filtered: number[] = [];
+  for (const value of values) {
+    // Arrow 64-bit integers are BigInts. Numeric summaries use Number precision,
+    // while the underlying cells keep their original values.
+    const number = typeof value === 'bigint' ? Number(value) : value;
+    if (isNumber(number)) filtered.push(number);
+  }
   quickInsertionSort(filtered);
 
   const quantiles = QUANTILE_STOPS.map(p => ({

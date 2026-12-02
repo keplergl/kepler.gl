@@ -1040,6 +1040,14 @@ export class ArrowDataContainer implements DataContainerInterface {
   }
 }
 
+/** Arrow dictionaries store encoded indices, but their logical values may be strings. */
+function isArrowString(arrowType: arrow.DataType): boolean {
+  return (
+    arrow.DataType.isUtf8(arrowType) ||
+    (arrow.DataType.isDictionary(arrowType) && arrow.DataType.isUtf8(arrowType.dictionary))
+  );
+}
+
 /**
  * Convert arrow data type to kepler.gl field types
  *
@@ -1059,7 +1067,7 @@ export function arrowDataTypeToFieldType(arrowType: arrow.DataType): string {
     return ALL_FIELD_TYPES.integer;
   } else if (arrow.DataType.isBool(arrowType)) {
     return ALL_FIELD_TYPES.boolean;
-  } else if (arrow.DataType.isUtf8(arrowType) || arrow.DataType.isNull(arrowType)) {
+  } else if (isArrowString(arrowType) || arrow.DataType.isNull(arrowType)) {
     return ALL_FIELD_TYPES.string;
   } else if (
     arrow.DataType.isBinary(arrowType) ||
@@ -1095,7 +1103,7 @@ export function arrowDataTypeToAnalyzerDataType(
     return AnalyzerDATA_TYPES.INT;
   } else if (arrow.DataType.isBool(arrowType)) {
     return AnalyzerDATA_TYPES.BOOLEAN;
-  } else if (arrow.DataType.isUtf8(arrowType) || arrow.DataType.isNull(arrowType)) {
+  } else if (isArrowString(arrowType) || arrow.DataType.isNull(arrowType)) {
     return AnalyzerDATA_TYPES.STRING;
   } else if (
     arrow.DataType.isBinary(arrowType) ||

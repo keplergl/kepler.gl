@@ -5,7 +5,13 @@ import test from 'tape';
 import moment from 'moment';
 import testData, {numericRangesCsv, testFields} from 'test/fixtures/test-csv-data';
 
-import {preciseRound, getFilterFunction} from '@kepler.gl/utils';
+import {
+  collectColumnValues,
+  ColumnStatsType,
+  computeColumnStats,
+  getFilterFunction,
+  preciseRound
+} from '@kepler.gl/utils';
 import {
   findPointFieldPairs,
   KeplerTable,
@@ -558,6 +564,68 @@ test('KeplerTable -> update with arrow cols keeps gpu filter state', async t => 
   t.deepEqual(table.filteredIndex, [0, 1, 2], 'GPU filtering keeps all rows available to the GPU');
   t.deepEqual(table.filteredIndexForDomain, [1], 'domain filtering uses the refreshed values');
   t.deepEqual(table.filteredIdxCPU, [1], 'CPU evaluation uses the refreshed matching row');
+  t.end();
+});
+
+test('KeplerTable -> dictionary-encoded Arrow UTF-8 uses a categorical filter', async t => {
+  const source = arrow.tableFromArrays({
+    category: ['west', 'west', 'east', null]
+  });
+  t.ok(arrow.DataType.isDictionary(source.schema.fields[0].type), 'fixture uses a dictionary');
+
+  const ipc = arrow.tableFromIPC(arrow.tableToIPC(source, 'file'));
+  const table = new KeplerTable({info: {id: 'categories'}, color: [0, 0, 0]});
+  await table.importData({data: processArrowBatches(ipc.batches)});
+  t.equal(table.fields[0].type, ALL_FIELD_TYPES.string, 'imports the logical string type');
+
+  const filter = {
+    ...table.getColumnFilterProps('category'),
+    id: 'category-filter',
+    dataId: [table.id],
+    name: ['category'],
+    fieldIdx: [0],
+    value: ['west'],
+    enabled: true
+  };
+  t.equal(filter.type, FILTER_TYPES.multiSelect, 'offers categorical selection');
+  if (filter.type === FILTER_TYPES.multiSelect) {
+    t.ok(filter.domain.includes('east') && filter.domain.includes('west'), 'lists decoded labels');
+    table.filterTable([filter], []);
+    table.filterTableCPU([filter], []);
+    t.deepEqual(table.filteredIndex, [0, 1], 'keeps only the selected label on the map');
+    t.deepEqual(table.filteredIdxCPU, [0, 1], 'filtered data contains those same rows');
+  }
+  t.end();
+});
+
+test('KeplerTable -> numeric statistics count imported Arrow Int64 and Uint64 values', async t => {
+  const source = new arrow.Table({
+    signed: arrow.vectorFromArray([-1n, 1n, 3n, null], new arrow.Int64()),
+    unsigned: arrow.vectorFromArray([1n, 2n, 3n, null], new arrow.Uint64())
+  });
+  const ipc = arrow.tableFromIPC(arrow.tableToIPC(source, 'file'));
+  const table = new KeplerTable({info: {id: 'statistics'}, color: [0, 0, 0]});
+  await table.importData({data: processArrowBatches(ipc.batches)});
+
+  for (const [idx, mean, quantiles] of [
+    [0, 1, [-1, 0, 1, 2, 3]],
+    [1, 2, [1, 1.5, 2, 2.5, 3]]
+  ]) {
+    const values = collectColumnValues(table.dataContainer, idx);
+    t.equal(typeof values[0], 'bigint', 'statistics receive the original BigInt cells');
+    const stats = computeColumnStats(values, table.fields[idx].type);
+    t.equal(stats.type, ColumnStatsType.numeric, 'returns numeric statistics');
+    if (stats.type === ColumnStatsType.numeric) {
+      t.equal(stats.percentNulls, 0.25, 'only the missing cell is null');
+      t.equal(stats.mean, mean, 'numeric mean includes valid cells');
+      t.deepEqual(
+        stats.quantiles.map(q => q.value),
+        quantiles,
+        'calculates quantiles'
+      );
+      t.ok(stats.bins.length > 0, 'builds a numeric histogram');
+    }
+  }
   t.end();
 });
 
