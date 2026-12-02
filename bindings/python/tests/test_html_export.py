@@ -31,6 +31,13 @@ from keplergl._html_export import (
 _INJECTED_SCRIPT = "</script><script>globalThis.injected=1</script>"
 
 
+@pytest.fixture
+def widget_renderer_url():
+    manifest = Path(__file__).resolve().parents[1] / "package.json"
+    version = json.loads(manifest.read_text())["dependencies"]["@kepler.gl/components"]
+    return f"https://unpkg.com/kepler.gl@{version}/umd/keplergl.min.js"
+
+
 class _ScriptTextParser(HTMLParser):
     """Collect script bodies the way an HTML parser splits elements."""
 
@@ -447,10 +454,10 @@ class TestExportMapHtml:
         assert "unpkg.com/kepler.gl@3.2.6/umd/keplergl.min.js" in html
         assert "unpkg.com/kepler.gl@3.2.6/umd/keplergl.min.css" in html
 
-    def test_default_cdn_version(self, sample_df):
+    def test_default_cdn_version(self, sample_df, widget_renderer_url):
         html = export_map_html(data={"test": sample_df}, config={})
-        assert "unpkg.com/kepler.gl@3.3.0-alpha.18/umd/keplergl.min.js" in html
-        assert "unpkg.com/kepler.gl@3.3.0-alpha.18/umd/keplergl.min.css" in html
+        assert _decode_json_after(html, "\n      loadScript(") == widget_renderer_url
+        assert "/umd/keplergl.min.css" not in html
 
     def test_contains_react_redux_deps(self, sample_df):
         html = export_map_html(data={"test": sample_df}, config={})
@@ -696,7 +703,7 @@ class TestExportMapHtml:
 class TestSaveToHtml:
     """Tests for the KeplerGl.save_to_html widget method."""
 
-    def test_saves_file(self, sample_df, tmp_path):
+    def test_saves_file(self, sample_df, tmp_path, widget_renderer_url):
         widget = KeplerGl(data={"cities": sample_df})
         out = str(tmp_path / "map.html")
         widget.save_to_html(file_name=out)
@@ -705,7 +712,30 @@ class TestSaveToHtml:
             content = f.read()
         assert "<!DOCTYPE html>" in content
         assert "cities" in content
-        assert "unpkg.com/kepler.gl@3.3.0-alpha.18/umd/keplergl.min.js" in content
+        assert widget_renderer_url in content
+
+    def test_point_and_donut_layers_round_trip(self, sample_df, tmp_path, widget_renderer_url):
+        binding = Path(__file__).resolve().parents[1]
+        esbuild = binding / "node_modules/.bin/esbuild"
+        if not esbuild.is_file() or not shutil.which("node"):
+            pytest.skip("Layer round trip requires Node and the widget's npm dependencies")
+
+        bundle = tmp_path / "export-layers.cjs"
+        subprocess.run([esbuild, "tests/check-export-layers.mjs", "--bundle", "--platform=node",
+                        f"--outfile={bundle}"], cwd=binding, check=True)
+        config = json.loads(subprocess.check_output(["node", bundle, "save"]))
+        widget = KeplerGl(data={"cities": sample_df}, config=config)
+        out = tmp_path / "layers.html"
+        widget.save_to_html(file_name=out)
+        page = out.read_text()
+        assert _decode_json_after(page, "\n      loadScript(") == widget_renderer_url
+
+        bootstrap = next(script for script in _script_texts(page) if "keplerGl.addDataToMap(" in script)
+        restored = json.loads(subprocess.check_output(
+            ["node", bundle, "load"], input=bootstrap, text=True, timeout=30,
+        ))
+        assert restored["layers"] == {"locations": "point", "totals": "donut"}
+        assert restored["categories"] == ["value"]
 
     def test_save_to_html_escapes_script_terminator(self, tmp_path):
         payload = _INJECTED_SCRIPT

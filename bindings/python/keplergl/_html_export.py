@@ -14,7 +14,7 @@ import geopandas as gpd
 
 from .serializers import _GEOJSON_TYPES, _try_parse_geojson
 
-DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.18"
+DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.32"
 
 REACT_VERSION = "19.1.0"
 REACT_DOM_VERSION = "19.1.0"
@@ -221,10 +221,13 @@ def export_map_html(
     app_name_json = _json_for_script(app_name)
     theme_js = _json_for_script(theme) if theme else "undefined"
     title_html = html.escape(app_name) if app_name else "kepler.gl"
-    kepler_style_url = f"https://unpkg.com/kepler.gl@{kepler_gl_version}/umd/keplergl.min.css"
-    kepler_script_url = f"https://unpkg.com/kepler.gl@{kepler_gl_version}/umd/keplergl.min.js"
-    kepler_style_href = html.escape(kepler_style_url, quote=True)
-    kepler_script_json = _json_for_script(kepler_script_url)
+    kepler_umd = f"https://unpkg.com/kepler.gl@{kepler_gl_version}/umd"
+    kepler_script_json = _json_for_script(f"{kepler_umd}/keplergl.min.js")
+    # The widget's release ships a JS-only UMD bundle. Older releases also ship CSS.
+    kepler_stylesheet = ""
+    if kepler_gl_version != DEFAULT_KEPLER_GL_CDN_VERSION:
+        href = html.escape(f"{kepler_umd}/keplergl.min.css", quote=True)
+        kepler_stylesheet = f'<link href="{href}" rel="stylesheet">'
     es_module_shims_version_json = _json_for_script(ES_MODULE_SHIMS_VERSION)
 
     return f"""\
@@ -237,8 +240,7 @@ def export_map_html(
     <!--Uber Font-->
     <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
 
-    <!--Kepler css-->
-    <link href="{kepler_style_href}" rel="stylesheet">
+    {kepler_stylesheet}
 
     <!--MapLibre css-->
     <link href="https://unpkg.com/maplibre-gl@^4/dist/maplibre-gl.css" rel="stylesheet">

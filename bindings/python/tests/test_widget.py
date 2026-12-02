@@ -185,7 +185,9 @@ def test_add_data_pyarrow_table():
     assert payload["other"]["format"] == "arrow"
 
 
-def _decode_widget_dataset(widget, name, tmp_path):
+@pytest.fixture(scope="module")
+def load_widget_datasets(tmp_path_factory):
+    """Decode Python widget payloads and load them through the bundled map table loader."""
     import json
     import shutil
     import subprocess
@@ -193,26 +195,30 @@ def _decode_widget_dataset(widget, name, tmp_path):
 
     binding = Path(__file__).resolve().parents[1]
     if not (binding / "node_modules/esbuild/package.json").is_file() or not shutil.which("node"):
-        pytest.skip("Widget decoder integration test requires Node and the binding's npm dependencies")
+        pytest.skip("Widget integration test requires Node and the binding's npm dependencies")
 
-    payload = widget.get_state("data")["data"][name]
-    result = subprocess.run(
+    bundle = tmp_path_factory.mktemp("widget") / "load-datasets.cjs"
+    subprocess.run(
         ["node", "-e", """
-            const bundle = process.argv[1];
             require('esbuild').buildSync({
-                entryPoints: ['src/utils/data.ts'], bundle: true, platform: 'node', outfile: bundle
+                entryPoints: ['tests/load-widget-datasets.js'],
+                bundle: true, platform: 'node', outfile: process.argv[1]
             });
-            const {processDataset} = require(bundle);
-            const payload = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-            console.log = console.error;
-            processDataset(payload).then(result => process.stdout.write(JSON.stringify(result)));
-        """, str(tmp_path / "data.cjs")],
-        cwd=binding, input=json.dumps(payload), capture_output=True, text=True, check=True,
+        """, str(bundle)],
+        cwd=binding, check=True,
     )
-    return json.loads(result.stdout)
+
+    def load(*payloads):
+        result = subprocess.run(
+            ["node", str(bundle)], input=json.dumps(payloads), capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    return load
 
 
-def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
+def test_geoarrow_geometry_reaches_widget_decoder(load_widget_datasets):
     """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
     import json
 
@@ -229,7 +235,9 @@ def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
         "interleaved": ga.with_coord_type(ga.as_geoarrow(point), ga.CoordType.INTERLEAVED),
         "singleton_wkb": ga.as_wkb(["MULTIPOINT ((1 2))", None]),
     })
-    decoded = _decode_widget_dataset(KeplerGl(data={"shapes": table}), "shapes", tmp_path)
+    widget = KeplerGl(data={"shapes": table})
+    payload = widget.get_state("data")["data"]["shapes"]
+    decoded, = load_widget_datasets(payload)
     assert [field["type"] for field in decoded["fields"]] == ["string"] + ["geojson"] * 6
     row, missing = decoded["rows"]
     assert missing == ["missing"] + [None] * 6
@@ -246,7 +254,7 @@ def test_geoarrow_geometry_reaches_widget_decoder(tmp_path):
 
 
 @pytest.mark.parametrize(("crs", "x"), [(4326, 1), (3857, 111319.49079327357)])
-def test_geometry_collections_reach_widget_decoder(tmp_path, crs, x):
+def test_geometry_collections_reach_widget_decoder(load_widget_datasets, crs, x):
     import json
     import geopandas as gpd
     from shapely.geometry import GeometryCollection, LineString, Point
@@ -255,7 +263,8 @@ def test_geometry_collections_reach_widget_decoder(tmp_path, crs, x):
     simple = GeometryCollection([Point(x, 0), LineString([(0, 0), (x, 0)])])
     mixed = GeometryCollection([simple, Point(x, 0, 42)])
     frame = gpd.GeoDataFrame(geometry=[simple, mixed, GeometryCollection(), None], crs=crs)
-    decoded = _decode_widget_dataset(KeplerGl(data={"shapes": frame}), "shapes", tmp_path)
+    widget = KeplerGl(data={"shapes": frame})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["shapes"])
 
     assert decoded["fields"][0]["type"] == "geojson"
     simple_row, mixed_row, empty_row, missing_row = decoded["rows"]
@@ -273,6 +282,52 @@ def test_geometry_collections_reach_widget_decoder(tmp_path, crs, x):
     assert json.loads(empty_row[0]) == {"type": "GeometryCollection", "geometries": []}
     assert missing_row == [None]
     assert frame.geometry.iloc[1] == mixed
+
+
+def test_empty_arrow_dataframe_keeps_schema(load_widget_datasets):
+    """An empty Arrow DataFrame is added with its columns instead of being skipped."""
+    import pandas as pd
+
+    df = pd.DataFrame({
+        "lat": pd.Series(dtype=float),
+        "lng": pd.Series(dtype=float),
+        "at": pd.Series(dtype="datetime64[ns]"),
+    })
+    widget = KeplerGl(data={"empty": df}, use_arrow=True)
+    initial = widget.get_state("data")["data"]["empty"]
+    widget.add_data(
+        pd.DataFrame({"lat": [37.5], "lng": [-122.5], "at": [pd.Timestamp("2025-01-01")]}),
+        name="empty",
+    )
+    decoded, populated = load_widget_datasets(initial, widget.get_state("data")["data"]["empty"])
+
+    assert decoded["rows"] == []
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in decoded["fields"]] == [
+        ("lat", "real", "FLOAT"),
+        ("lng", "real", "FLOAT"),
+        ("at", "timestamp", "DATETIME"),
+    ]
+    assert populated["rows"] == [[37.5, -122.5, 1735689600000]]
+    assert [field["type"] for field in populated["fields"]] == ["real", "real", "timestamp"]
+
+
+def test_empty_geodataframe_keeps_schema(load_widget_datasets):
+    """An empty GeoDataFrame keeps its attribute and geometry fields."""
+    import geopandas as gpd
+    import pandas as pd
+
+    gdf = gpd.GeoDataFrame(
+        {"name": pd.Series([], dtype="str")},
+        geometry=gpd.GeoSeries([], crs="EPSG:4326"),
+    )
+    widget = KeplerGl(data={"empty": gdf})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["empty"])
+
+    assert decoded["rows"] == []
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in decoded["fields"]] == [
+        ("name", "string", "STRING"),
+        ("geometry", "geojson", "GEOMETRY"),
+    ]
 
 
 def test_widget_default_mapbox_token():
