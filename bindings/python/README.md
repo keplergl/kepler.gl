@@ -34,7 +34,7 @@ map
 
 ## Features
 
-- **Multiple data formats**: Load CSV, GeoJSON, Pandas DataFrame, and GeoPandas GeoDataFrame
+- **Multiple data formats**: Load CSV, GeoJSON, Pandas DataFrame, GeoPandas GeoDataFrame, and PyArrow Table
 - **GeoArrow support**: Use `use_arrow=True` for faster data loading and rendering with large datasets
 - **GeoDataFrame datetime support**: GeoDataFrames with `datetime` columns are serialized automatically — no manual conversion needed
 - **Empty geometry handling**: GeoDataFrames with empty or all-null geometry columns are handled gracefully

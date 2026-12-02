@@ -20,7 +20,7 @@ Create a kepler.gl map widget.
 
 - __`use_arrow`__ `bool` _optional_ default: `False`
 
-    If `True`, serialize DataFrames as Arrow IPC for better performance on large datasets. Has no effect on GeoDataFrames, which always use GeoArrow serialization.
+    If `True`, serialize DataFrames as Arrow IPC for better performance on large datasets. Has no effect on GeoDataFrames, which always use GeoArrow serialization, or on PyArrow tables, which are always sent as Arrow IPC.
 
 - __`config`__ `dict` _optional_
 
@@ -68,13 +68,13 @@ Add data to an existing map.
 
 ### Parameters
 
-- __`data`__ _required_ CSV, GeoJSON, DataFrame or GeoDataFrame. Read more on [Accepted data formats](data-formats.md).
+- __`data`__ _required_ CSV, GeoJSON, DataFrame, GeoDataFrame, or a PyArrow table. Read more on [Accepted data formats](data-formats.md).
 - __`name`__ _optional_ default: `"data"`. Name of the data entry.
-- __`use_arrow`__ _optional_ If `True`, serialize DataFrame as Arrow IPC. If `None` (default), falls back to the widget-level `use_arrow` setting.
+- __`use_arrow`__ _optional_ If `True`, serialize DataFrame as Arrow IPC. If `None` (default), falls back to the widget-level `use_arrow` setting. A PyArrow table is always sent as Arrow IPC.
 
 `name` of the dataset will be saved to the `dataId` property of each `layer`, `filter` and `interactionConfig` in the config.
 
-kepler.gl expects the data to be **CSV**, **GeoJSON**, **DataFrame** or **GeoDataFrame**. You can call `add_data` multiple times to add multiple datasets to kepler.gl.
+kepler.gl expects the data to be **CSV**, **GeoJSON**, **DataFrame**, **GeoDataFrame**, or a **PyArrow table**. You can call `add_data` multiple times to add multiple datasets to kepler.gl.
 
 ```python
 # DataFrame

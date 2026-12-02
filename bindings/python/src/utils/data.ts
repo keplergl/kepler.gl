@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {tableFromIPC} from 'apache-arrow';
+import {StructRow, Vector, tableFromIPC} from 'apache-arrow';
+import GeoJSON from 'ol/format/GeoJSON.js';
+import WKB from 'ol/format/WKB.js';
+import WKT from 'ol/format/WKT.js';
 import {processCsvData, processGeojson} from '@kepler.gl/processors';
 import type {ProcessorResult} from '@kepler.gl/types';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
@@ -72,32 +75,19 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
     return null;
   }
 
-  // Build fields from schema, detecting geoarrow columns from metadata
+  const decoders = table.schema.fields.map(field =>
+    getGeoArrowDecoder(field.metadata.get(GEOARROW_METADATA_KEY))
+  );
   const fields = table.schema.fields.map((field, fieldIndex) => {
-    const extensionName = field.metadata?.get(GEOARROW_METADATA_KEY);
-    const isGeoArrow = extensionName?.startsWith('geoarrow');
-    
-    debug(`Field ${field.name}: type=${field.type.toString()}, extensionName=${extensionName}, isGeoArrow=${isGeoArrow}`);
-
-    let type: string;
-    let analyzerType: string;
-
-    if (isGeoArrow) {
-      type = ALL_FIELD_TYPES.geoarrow;
-      analyzerType = 'GEOMETRY';
-    } else {
-      type = arrowTypeToKeplerType(field.type);
-      analyzerType = arrowTypeToAnalyzerType(field.type);
-    }
-
+    const isGeometry = Boolean(decoders[fieldIndex]);
     return {
       name: field.name,
       id: field.name,
       displayName: field.name,
       format: '',
       fieldIdx: fieldIndex,
-      type,
-      analyzerType
+      type: isGeometry ? ALL_FIELD_TYPES.geojson : arrowTypeToKeplerType(field.type),
+      analyzerType: isGeometry ? 'GEOMETRY' : arrowTypeToAnalyzerType(field.type)
     };
   });
 
@@ -107,15 +97,9 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   for (let rowIdx = 0; rowIdx < table.numRows; rowIdx++) {
     const row: any[] = [];
     for (let colIdx = 0; colIdx < table.numCols; colIdx++) {
-      const field = fields[colIdx];
       const value = table.getChildAt(colIdx)?.get(rowIdx);
-      
-      if (field.type === ALL_FIELD_TYPES.geoarrow && value !== null) {
-        // Convert geoarrow geometry to GeoJSON string
-        row.push(arrowGeometryToGeoJSON(value));
-      } else {
-        row.push(value);
-      }
+      const decode = decoders[colIdx];
+      row.push(decode && value != null ? decode(value) : value);
     }
     rows.push(row);
   }
@@ -123,122 +107,50 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   debug('processGeoArrowData: converted to', rows.length, 'rows');
   debug('processGeoArrowData: first row sample:', rows[0]?.slice(0, 3));
 
-  // Update field types for geometry columns to geojson since we converted them
-  const updatedFields = fields.map(f => {
-    if (f.type === ALL_FIELD_TYPES.geoarrow) {
-      return {...f, type: ALL_FIELD_TYPES.geojson, analyzerType: 'GEOMETRY'};
-    }
-    return f;
-  });
-
-  return {
-    fields: updatedFields,
-    rows
-  };
+  return {fields, rows};
 }
 
-/**
- * Convert Arrow geometry value to GeoJSON string.
- * Handles various geoarrow geometry types (point, polygon, etc.)
- */
-function arrowGeometryToGeoJSON(geom: any): string {
-  try {
-    // The geometry is stored as nested Arrow structures
-    // We need to extract coordinates and build GeoJSON
-    
-    if (geom === null || geom === undefined) {
-      return '';
-    }
+const nativeGeometryTypes = new Map([
+  ['geoarrow.point', 'Point'],
+  ['geoarrow.linestring', 'LineString'],
+  ['geoarrow.polygon', 'Polygon'],
+  ['geoarrow.multipoint', 'MultiPoint'],
+  ['geoarrow.multilinestring', 'MultiLineString'],
+  ['geoarrow.multipolygon', 'MultiPolygon']
+]);
 
-    // For geoarrow polygon type, the structure is:
-    // List<List<Struct<x: Float64, y: Float64>>> for polygon rings
-    // We need to recursively extract the coordinates
-    
-    const coords = extractCoordinates(geom);
-    
-    if (!coords || coords.length === 0) {
-      return '';
-    }
+type Coordinates = number | Coordinates[];
 
-    // Determine geometry type based on structure
-    let geojson: any;
-    
-    if (typeof coords[0] === 'number') {
-      // Point: [x, y]
-      geojson = {type: 'Point', coordinates: coords};
-    } else if (typeof coords[0][0] === 'number') {
-      // LineString or Polygon ring: [[x, y], ...]
-      // Check if it's closed (polygon) or open (linestring)
-      const first = coords[0];
-      const last = coords[coords.length - 1];
-      if (coords.length >= 4 && first[0] === last[0] && first[1] === last[1]) {
-        geojson = {type: 'Polygon', coordinates: [coords]};
-      } else {
-        geojson = {type: 'LineString', coordinates: coords};
-      }
-    } else if (Array.isArray(coords[0][0])) {
-      // Polygon with rings or MultiLineString
-      if (typeof coords[0][0][0] === 'number') {
-        geojson = {type: 'Polygon', coordinates: coords};
-      } else {
-        geojson = {type: 'MultiPolygon', coordinates: coords};
-      }
-    } else {
-      // Fallback - try to make a polygon
-      geojson = {type: 'Polygon', coordinates: coords};
-    }
-
-    return JSON.stringify(geojson);
-  } catch (e) {
-    debug('arrowGeometryToGeoJSON error:', e);
-    return '';
+function readCoordinates(value: unknown): Coordinates {
+  if (value instanceof StructRow) {
+    // Separated GeoArrow positions store their ordinates in schema field order.
+    return value.toArray();
   }
+  if (value instanceof Vector) {
+    // Lists contain positions or other lists. Interleaved positions contain numbers.
+    return Array.from(value, readCoordinates);
+  }
+  if (typeof value === 'number') return value;
+  throw new Error('Invalid native GeoArrow coordinates');
 }
 
-/**
- * Recursively extract coordinates from Arrow geometry structure
- */
-function extractCoordinates(value: any): any {
-  if (value === null || value === undefined) {
-    return null;
-  }
+function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string) | undefined {
+  if (!encoding?.startsWith('geoarrow')) return undefined;
 
-  // If it's a simple object with x, y properties (Point struct)
-  if (typeof value === 'object' && 'x' in value && 'y' in value) {
-    return [value.x, value.y];
-  }
-
-  // If it's an array-like structure (Arrow Vector or Array)
-  if (Array.isArray(value) || (typeof value === 'object' && typeof value.length === 'number')) {
-    const result: any[] = [];
-    const len = value.length;
-    
-    for (let i = 0; i < len; i++) {
-      const item = Array.isArray(value) ? value[i] : value.get?.(i) ?? value[i];
-      const extracted = extractCoordinates(item);
-      if (extracted !== null) {
-        result.push(extracted);
+  if (encoding === 'geoarrow.wkb' || encoding === 'geoarrow.wkt') {
+    const reader = encoding === 'geoarrow.wkb' ? new WKB() : new WKT();
+    const writer = new GeoJSON();
+    return value => {
+      if (typeof value !== 'string' && !(value instanceof Uint8Array)) {
+        throw new Error(`Invalid value for ${encoding}`);
       }
-    }
-    return result;
+      return writer.writeGeometry(reader.readGeometry(value));
+    };
   }
 
-  // If it has a toArray method (Arrow Vector)
-  if (typeof value.toArray === 'function') {
-    return extractCoordinates(value.toArray());
-  }
-
-  // If it has a get method but no length (might be a struct)
-  if (typeof value.get === 'function') {
-    // Try to get x, y from struct
-    const x = value.get('x') ?? value.get(0);
-    const y = value.get('y') ?? value.get(1);
-    if (x !== undefined && y !== undefined) {
-      return [x, y];
-    }
-  }
-
-  return null;
+  const type = nativeGeometryTypes.get(encoding);
+  if (!type) throw new Error(`Unsupported GeoArrow encoding: ${encoding}`);
+  return value => JSON.stringify({type, coordinates: readCoordinates(value)});
 }
 
 /**

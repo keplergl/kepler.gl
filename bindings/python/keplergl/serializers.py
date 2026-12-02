@@ -60,12 +60,54 @@ def data_from_json(data: dict, widget) -> dict:
     return data
 
 
+_GEOARROW_EXTENSION_KEY = b"ARROW:extension:name"
+
+
+def _field_extension_name(field: pa.Field) -> Optional[str]:
+    """Return an Arrow field's extension name, when it has one."""
+    extension_name = getattr(field.type, "extension_name", None)
+    if isinstance(extension_name, str) and extension_name:
+        return extension_name
+    metadata = field.metadata or {}
+    raw = metadata.get(_GEOARROW_EXTENSION_KEY)
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8")
+    if isinstance(raw, str):
+        return raw
+    return None
+
+
+def _arrow_table_format(table: pa.Table) -> str:
+    """Use geoarrow when any column carries GeoArrow extension metadata."""
+    for field in table.schema:
+        extension_name = _field_extension_name(field)
+        if extension_name and extension_name.startswith("geoarrow"):
+            return "geoarrow"
+    return "arrow"
+
+
+def serialize_arrow_table(table: pa.Table, name: str) -> dict:
+    """Serialize a PyArrow table as base64-encoded Arrow IPC.
+
+    The widget already decodes this payload for ``arrow`` and ``geoarrow``.
+    ``use_arrow`` does not apply: a table is already Arrow.
+    """
+    _debug(f"serialize_arrow_table: {table.num_columns} columns, {table.num_rows} rows")
+    return {
+        "id": name,
+        "data": _arrow_table_to_base64(table),
+        "format": _arrow_table_format(table),
+    }
+
+
 def serialize_dataset(data: Any, name: str, use_arrow: bool = False) -> dict:
     """Serialize a single dataset."""
     if isinstance(data, gpd.GeoDataFrame):
         return serialize_geodataframe(data, name)
     elif isinstance(data, pd.DataFrame):
         return serialize_dataframe(data, name, use_arrow=use_arrow)
+    elif isinstance(data, pa.Table):
+        return serialize_arrow_table(data, name)
     elif isinstance(data, str):
         geojson_data = _try_parse_geojson(data)
         if geojson_data is not None:

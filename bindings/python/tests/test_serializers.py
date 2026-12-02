@@ -432,6 +432,86 @@ class TestArrowSerialization:
         result = serialize_dataset(sample_gdf, "test", use_arrow=True)
         assert result["format"] == "geoarrow"
 
+    def test_serialize_pyarrow_table(self):
+        """A PyArrow table is sent as base64 Arrow IPC, even when use_arrow is off."""
+        import base64
+        import pyarrow as pa
+
+        table = pa.table({"id": [1, 2], "lat": [42.5, 43.0], "lng": [-83.0, -84.0]})
+        for use_arrow in (True, False):
+            result = serialize_dataset(table, "cities", use_arrow=use_arrow)
+            assert result["id"] == "cities"
+            assert result["format"] == "arrow"
+            decoded = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
+            assert decoded.column("id").to_pylist() == [1, 2]
+            assert decoded.column("lat").to_pylist() == pytest.approx([42.5, 43.0])
+            assert decoded.column("lng").to_pylist() == pytest.approx([-83.0, -84.0])
+
+    def test_serialize_pyarrow_table_empty(self):
+        """An empty PyArrow table is still a valid Arrow payload."""
+        import base64
+        import pyarrow as pa
+
+        table = pa.table({"id": pa.array([], type=pa.int64())})
+        result = serialize_dataset(table, "empty", use_arrow=True)
+        assert result["format"] == "arrow"
+        decoded = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
+        assert decoded.num_rows == 0
+        assert decoded.column_names == ["id"]
+
+    @pytest.mark.parametrize(
+        "wkt, extension_name, coordinates",
+        [
+            ("POINT (-83.026753 42.513481)", "geoarrow.point", [{"x": -83.026753, "y": 42.513481}]),
+            (
+                "LINESTRING (-83.0 42.5, -83.1 42.6)",
+                "geoarrow.linestring",
+                [[{"x": -83.0, "y": 42.5}, {"x": -83.1, "y": 42.6}]],
+            ),
+        ],
+    )
+    def test_serialize_pyarrow_geoarrow_table(self, wkt, extension_name, coordinates):
+        """GeoArrow columns keep their extension metadata in the IPC payload."""
+        import base64
+        import pyarrow as pa
+        import geoarrow.pyarrow as ga
+
+        table = pa.Table.from_arrays(
+            [pa.array([1], type=pa.int64()), ga.as_geoarrow([wkt])],
+            ["id", "geometry"],
+        )
+        result = serialize_dataset(table, "test", use_arrow=True)
+        assert result["id"] == "test"
+        assert result["format"] == "geoarrow"
+
+        ipc = base64.b64decode(result["data"])
+        assert b"ARROW:extension:name" in ipc
+        assert extension_name.encode("utf-8") in ipc
+        decoded = pa.ipc.open_stream(ipc).read_all()
+        assert decoded.column("id").to_pylist() == [1]
+        assert decoded.schema.field("geometry").type.extension_name == extension_name
+        assert decoded.column("geometry").to_pylist() == coordinates
+
+    def test_serialize_pyarrow_geoarrow_metadata_without_extension_type(self):
+        """Field metadata alone preserves a WKB point as GeoArrow."""
+        import base64
+        import pyarrow as pa
+
+        geometry = pa.field(
+            "geometry",
+            pa.binary(),
+            metadata={b"ARROW:extension:name": b"geoarrow.wkb"},
+        )
+        point_wkb = Point(1, 2).wkb
+        table = pa.Table.from_arrays(
+            [pa.array([point_wkb])],
+            schema=pa.schema([geometry]),
+        )
+        result = serialize_dataset(table, "wkb", use_arrow=False)
+        assert result["format"] == "geoarrow"
+        decoded = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
+        assert decoded.column("geometry").cast(pa.binary()).to_pylist() == [point_wkb]
+
 
 class TestEdgeCases:
     """Tests for edge cases and error handling."""
