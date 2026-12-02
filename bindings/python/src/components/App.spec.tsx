@@ -10,6 +10,11 @@ import {KeplerGlWidget} from '../widget';
 import type {WidgetModel} from '../types';
 import {App} from './App';
 
+// The widget installs OpenLayers separately. These tests load a DataFrame and never use its geometry codecs.
+jest.mock('ol/format/GeoJSON.js', () => ({}), {virtual: true});
+jest.mock('ol/format/WKB.js', () => ({}), {virtual: true});
+jest.mock('ol/format/WKT.js', () => ({}), {virtual: true});
+
 jest.mock('@kepler.gl/styles', () => ({
   theme: {id: 'dark'},
   themeLT: {id: 'light'},
