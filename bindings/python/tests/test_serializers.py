@@ -664,6 +664,19 @@ class TestEdgeCases:
         assert result["tab"]["format"] == "df"
         assert result["geo"]["format"] == "geoarrow"
 
+    def test_data_to_json_use_arrow_is_per_dataset(self, sample_df):
+        """A per-dataset override must not change how the other datasets are serialized."""
+        from keplergl.serializers import data_to_json
+
+        class FakeWidget:
+            _use_arrow = True
+            _dataset_use_arrow = {"second": False}
+
+        second = pd.DataFrame({"v": [1, "two"]})
+        result = data_to_json({"first": sample_df, "second": second}, FakeWidget())
+        assert result["first"]["format"] == "arrow"
+        assert result["second"]["format"] == "df"
+
     def test_data_from_json_passthrough(self, sample_df):
         """data_from_json is a passthrough — returned value equals input."""
         from keplergl.serializers import data_from_json

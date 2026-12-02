@@ -69,13 +69,52 @@ def test_add_data_use_arrow(sample_df):
     assert widget._use_arrow is False
     widget.add_data(sample_df, name="test", use_arrow=True)
     assert "test" in widget.data
-    assert widget._use_arrow is True
+    assert widget._use_arrow is False
+    assert widget.get_state()["data"]["test"]["format"] == "arrow"
 
 
 def test_add_data_use_arrow_none_preserves_widget_setting(sample_df):
     widget = KeplerGl(use_arrow=True)
     widget.add_data(sample_df, name="test")
     assert widget._use_arrow is True
+    assert widget.get_state()["data"]["test"]["format"] == "arrow"
+
+
+def test_add_data_use_arrow_does_not_change_existing_datasets():
+    """An override for a new dataset must not reserialize datasets already on the map."""
+    import pandas as pd
+
+    widget = KeplerGl(data={"first": pd.DataFrame({"v": [1, "two"]})})
+    assert widget.get_state()["data"]["first"]["format"] == "df"
+
+    widget.add_data(pd.DataFrame({"v": [3]}), name="second", use_arrow=True)
+
+    state = widget.get_state()["data"]
+    assert state["first"]["format"] == "df"
+    assert state["second"]["format"] == "arrow"
+    assert widget._use_arrow is False
+
+
+def test_add_data_use_arrow_false_keeps_existing_arrow_datasets(sample_df):
+    import pandas as pd
+
+    widget = KeplerGl(data={"first": sample_df}, use_arrow=True)
+    widget.add_data(pd.DataFrame({"v": [1, "two"]}), name="second", use_arrow=False)
+
+    state = widget.get_state()["data"]
+    assert state["first"]["format"] == "arrow"
+    assert state["second"]["format"] == "df"
+    assert widget._use_arrow is True
+
+
+def test_add_data_without_use_arrow_clears_previous_override(sample_df):
+    import pandas as pd
+
+    widget = KeplerGl()
+    widget.add_data(sample_df, name="cities", use_arrow=True)
+    widget.add_data(pd.DataFrame({"x": [1]}), name="cities")
+
+    assert widget.get_state()["data"]["cities"]["format"] == "df"
 
 
 def test_add_data_pyarrow_table():

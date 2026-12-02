@@ -72,6 +72,9 @@ class KeplerGl(anywidget.AnyWidget):
         """
         super().__init__(**kwargs)
         self._use_arrow = use_arrow
+        # Per-dataset overrides. add_data must not change _use_arrow, or the
+        # next sync reserializes datasets that were already on the map.
+        self._dataset_use_arrow = {}
         self.theme = theme
         self.app_name = app_name
         if height is not _UNSPECIFIED_HEIGHT:
@@ -91,14 +94,19 @@ class KeplerGl(anywidget.AnyWidget):
             data: DataFrame, GeoDataFrame, CSV string, GeoJSON dict/string, or a
                 PyArrow table
             name: Dataset name/identifier
-            use_arrow: If True, serialize DataFrame as Arrow IPC. If None (default),
-                falls back to the widget-level use_arrow setting. A PyArrow table
-                is always sent as Arrow IPC.
+            use_arrow: If True, serialize this DataFrame as Arrow IPC. If False,
+                serialize it as JSON. If None (default), use the widget-level
+                use_arrow setting. Applies only to this dataset; other datasets
+                keep the format they were added with. A PyArrow table is always
+                sent as Arrow IPC.
         """
         updated = copy.deepcopy(self.data)
         updated[name] = data
-        if use_arrow is not None:
-            self._use_arrow = use_arrow
+        # Set before assigning self.data so the trait sync sees this dataset's choice.
+        if use_arrow is None:
+            self._dataset_use_arrow.pop(name, None)
+        else:
+            self._dataset_use_arrow[name] = use_arrow
         self.data = updated
 
     def _add_data_dict(self, data_dict):

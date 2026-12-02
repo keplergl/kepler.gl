@@ -42,13 +42,23 @@ def _try_parse_geojson(data: str) -> Optional[dict]:
     return None
 
 
+def _use_arrow_for_dataset(widget, name: str) -> bool:
+    """Widget-level default, unless add_data set a choice for this dataset."""
+    if widget is None:
+        return False
+    overrides = getattr(widget, "_dataset_use_arrow", None)
+    if isinstance(overrides, dict) and name in overrides:
+        return bool(overrides[name])
+    return bool(getattr(widget, "_use_arrow", False))
+
+
 def data_to_json(data: dict, widget) -> dict:
     """Serialize Python data for JavaScript consumption."""
     _debug(f"data_to_json called with {len(data)} datasets")
-    use_arrow = getattr(widget, '_use_arrow', False) if widget else False
     result = {}
     for name, dataset in data.items():
         _debug(f"  Serializing dataset '{name}' of type {type(dataset).__name__}")
+        use_arrow = _use_arrow_for_dataset(widget, name)
         result[name] = serialize_dataset(dataset, name, use_arrow=use_arrow)
         _debug(f"  Result format: {result[name].get('format')}")
     _debug(f"data_to_json result: {list(result.keys())}")
