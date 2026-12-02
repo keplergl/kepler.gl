@@ -3,13 +3,24 @@
 
 """Serializer tests."""
 
+import base64
 import json
+import sys
+from decimal import Decimal, Inexact, localcontext
+
+import pyarrow as pa
 import pytest
 import pandas as pd
 import geopandas as gpd
+import shapely
+from shapely import wkb
 from shapely.geometry import GeometryCollection, LineString, Point, Polygon
-from shapely import wkb as shapely_wkb
 from keplergl.serializers import serialize_dataset
+
+
+def _arrow_column(result, name):
+    table = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
+    return table.column(name)
 
 
 class TestDataFrameSerialization:
@@ -141,6 +152,110 @@ class TestGeoDataFrameSerialization:
         assert result["format"] == "geoarrow"
         assert "data" in result
 
+    def test_serialize_projected_geodataframe_reprojects_to_lonlat(self):
+        """Projected GeoDataFrames are sent as longitude and latitude.
+
+        Regression test for https://github.com/keplergl/kepler.gl/issues/4566.
+        The widget decoder does not transform GeoArrow coordinates, and HTML
+        export already reprojects to EPSG:4326.
+        """
+        gdf = gpd.GeoDataFrame(
+            {"id": [1]},
+            geometry=[Point(-122.4, 37.8)],
+            crs="EPSG:4326",
+        ).to_crs(3857)
+        projected_x = gdf.geometry.iloc[0].x
+
+        result = serialize_dataset(gdf, "data")
+        assert result["format"] == "geoarrow"
+        # The caller's frame stays in the projected CRS.
+        assert gdf.crs.to_epsg() == 3857
+        assert gdf.geometry.iloc[0].x == projected_x
+
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert abs(point["x"] - (-122.4)) < 1e-6
+        assert abs(point["y"] - 37.8) < 1e-6
+
+    def test_serialize_projected_polygon_reprojects_to_lonlat(self):
+        """Polygon rings in a projected CRS are reprojected, not copied through."""
+        gdf = gpd.GeoDataFrame(
+            {"name": ["A"]},
+            geometry=[
+                Polygon([(500000, 4649776), (500100, 4649776), (500100, 4649876), (500000, 4649776)]),
+            ],
+            crs="EPSG:32610",
+        )
+        result = serialize_dataset(gdf, "utm")
+        rings = _arrow_column(result, "geometry")[0].as_py()
+        x, y = rings[0][0]["x"], rings[0][0]["y"]
+        assert -125 < x < -119
+        assert 37 < y < 43
+
+    @pytest.mark.skipif(
+        not hasattr(shapely, "has_m") or shapely.geos_version < (3, 12),
+        reason="Measured geometries require Shapely 2.1 and GEOS 3.12",
+    )
+    def test_reproject_measured_geometries(self):
+        from shapely.geometry import GeometryCollection
+
+        # EPSG:3857 X for one degree of longitude at the equator.
+        x = 111319.49079327357
+        line = shapely.from_wkt(f"LINESTRING M (0 0 42, {x} 0 43)")
+        point = shapely.from_wkt(f"POINT ZM ({x} 0 123 456)")
+        unknown_z = shapely.from_wkt(f"POINT ZM ({x} 0 NaN 789)")
+        cases = [point, None, line, GeometryCollection([point]), Point(x, 0), unknown_z]
+        frame = gpd.GeoDataFrame(geometry=cases, crs=3857, index=[1, 1, 0, 0, 0, 1])
+        column = _arrow_column(serialize_dataset(frame, "mixed"), "geometry")
+        result = shapely.from_wkb(column.to_pylist())
+
+        assert list(result[0].coords[0]) == pytest.approx([1, 0, 123, 456])
+        assert result[1] is None
+        assert list(result[2].coords[0]) == pytest.approx([0, 0, 42])
+        assert list(result[2].coords[1]) == pytest.approx([1, 0, 43])
+        assert list(result[3].geoms[0].coords[0]) == pytest.approx([1, 0, 123, 456])
+        assert list(result[4].coords[0]) == pytest.approx([1, 0])
+        assert result[5].coords[0] == pytest.approx([1, 0, float("nan"), 789], nan_ok=True)
+        assert frame.geometry.iloc[0].coords[0] == (x, 0, 123, 456)
+
+    def test_serialize_projected_geodataframe_without_epsg_code(self):
+        """A CRS with no EPSG code is still reprojected to longitude and latitude."""
+        crs = "+proj=merc +lon_0=10 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs"
+        gdf = gpd.GeoDataFrame(
+            {"id": [1]},
+            geometry=[Point(-122.4, 37.8)],
+            crs="EPSG:4326",
+        ).to_crs(crs)
+        assert gdf.crs.to_epsg() is None
+
+        result = serialize_dataset(gdf, "data")
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert abs(point["x"] - (-122.4)) < 1e-6
+        assert abs(point["y"] - 37.8) < 1e-6
+
+    def test_serialize_geodataframe_4326_keeps_coordinates(self):
+        """EPSG:4326 coordinates are encoded unchanged."""
+        gdf = gpd.GeoDataFrame(
+            {"name": ["SF"]},
+            geometry=[Point(-122.4194, 37.7749)],
+            crs="EPSG:4326",
+        )
+        result = serialize_dataset(gdf, "sf")
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert point["x"] == -122.4194
+        assert point["y"] == 37.7749
+
+    def test_serialize_geodataframe_without_crs_keeps_coordinates(self):
+        """A GeoDataFrame with no CRS is not reprojected."""
+        gdf = gpd.GeoDataFrame(
+            {"name": ["A"]},
+            geometry=[Point(-122.4, 37.8)],
+        )
+        assert gdf.crs is None
+        result = serialize_dataset(gdf, "data")
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert point["x"] == -122.4
+        assert point["y"] == 37.8
+
     def test_serialize_empty_geodataframe(self):
         """Test that an empty GeoDataFrame serializes without error."""
         gdf = gpd.GeoDataFrame(
@@ -257,16 +372,12 @@ class TestGeoDataFrameSerialization:
         assert table.num_rows == 2
 
     def _geometry_wkb(self, gdf, name="data"):
-        import base64
-        import pyarrow as pa
-
         result = serialize_dataset(gdf, name)
         assert result["id"] == name
         assert result["format"] == "geoarrow"
-        table = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
-        field = table.schema.field(gdf.geometry.name)
-        assert field.type.extension_name == "geoarrow.wkb"
-        return [None if value is None else shapely_wkb.loads(value) for value in table.column(gdf.geometry.name).to_pylist()]
+        column = _arrow_column(result, gdf.geometry.name)
+        assert column.type.extension_name == "geoarrow.wkb"
+        return [wkb.loads(value) if value is not None else None for value in column.to_pylist()]
 
     def test_serialize_geodataframe_geometry_collection(self):
         """GeometryCollection columns serialize as GeoArrow WKB.
@@ -310,13 +421,9 @@ class TestGeoDataFrameSerialization:
 
     def test_serialize_geodataframe_points_stay_native_geoarrow(self):
         """Point columns keep the native GeoArrow encoding."""
-        import base64
-        import pyarrow as pa
-
         gdf = gpd.GeoDataFrame(geometry=[Point(0, 0), Point(1, 1)])
         result = serialize_dataset(gdf, "points")
-        table = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
-        assert table.schema.field("geometry").type.extension_name == "geoarrow.point"
+        assert _arrow_column(result, "geometry").type.extension_name == "geoarrow.point"
 
 
 class TestGeoJSONSerialization:
@@ -611,6 +718,53 @@ class TestEdgeCases:
         assert result["format"] == "df"
         assert len(result["data"]["columns"]) == 4
 
+    def test_serialize_dataframe_preserves_int64_beside_float(self):
+        """Integer columns stay exact when another column is float.
+
+        DataFrame.values promotes mixed numeric columns to float64 and rounds
+        integers outside the 53-bit mantissa. Regression for
+        https://github.com/keplergl/kepler.gl/issues/4565.
+        """
+        import json
+
+        big = 9007199254740993  # 2**53 + 1
+        negative = -big
+        df = pd.DataFrame({
+            'id': [big, negative, 7],
+            'lat': [37.8, 37.9, 0.0],
+        })
+        result = serialize_dataset(df, "data")
+        rows = result["data"]["data"]
+        assert rows == [[big, 37.8], [negative, 37.9], [7, 0.0]]
+        assert all(isinstance(row[0], int) for row in rows)
+
+        missing = pd.DataFrame({
+            'id': pd.Series([big, pd.NA], dtype='Int64'),
+            'lat': [37.8, float('nan')],
+        })
+        missing_rows = serialize_dataset(missing, "missing")["data"]["data"]
+        assert missing_rows == [[big, 37.8], [None, None]]
+
+        encoded = json.dumps({"rows": rows, "missing": missing_rows}, allow_nan=False)
+        assert str(big) in encoded
+        assert "9007199254740992" not in encoded
+
+    def test_serialize_nanosecond_durations(self):
+        df = pd.DataFrame({'elapsed': pd.Series([17, pd.NaT], dtype='timedelta64[ns]')})
+        rows = serialize_dataset(df, "durations")["data"]["data"]
+        assert json.loads(json.dumps(rows, allow_nan=False)) == [[17], [None]]
+
+    @pytest.mark.parametrize("dtype", ["Sparse[uint64]", "category"])
+    def test_serialize_integer_extension_columns(self, dtype):
+        big = 2**63 + 1
+        ids = pd.Series([big, 0], dtype=dtype)
+        df = pd.concat([ids, pd.Series([1.5, 2.5])], axis=1)
+        df.columns = ['value', 'value']
+        payload = serialize_dataset(df, "duplicates")["data"]
+        assert json.loads(json.dumps(payload, allow_nan=False)) == {
+            "columns": ["value", "value"], "data": [[big, 1.5], [0, 2.5]]
+        }
+
     def test_serialize_geojson_string_is_detected(self):
         """A valid GeoJSON string should be routed to geojson format, not csv."""
         import json
@@ -636,6 +790,66 @@ class TestEdgeCases:
         result = serialize_dataset(csv, "csv")
         assert result["format"] == "csv"
         assert result["data"] == csv
+
+    def test_serialize_dataframe_decimal_is_json_safe(self):
+        """Decimal values must be JSON numbers so the notebook comm can sync them."""
+        df = pd.DataFrame({
+            'lat': [1.0, 2.0],
+            'amount': [Decimal('12.5'), Decimal('12.0')],
+            'label': ['a', None],
+            'id': [Decimal('9007199254740993'), Decimal('1')],
+        })
+        result = serialize_dataset(df, "data")
+        rows = result["data"]["data"]
+        assert rows == [
+            [1.0, 12.5, 'a', 9007199254740993],
+            [2.0, 12, None, 1],
+        ]
+        assert isinstance(rows[0][1], float)
+        assert isinstance(rows[1][1], int)
+        assert isinstance(rows[0][3], int)
+        encoded = json.dumps(result, allow_nan=False)
+        assert '12.5' in encoded
+        assert '9007199254740993' in encoded
+        assert 'Decimal' not in encoded
+
+    def test_serialize_dataframe_decimal_with_rounding_trapped(self):
+        limit = Decimal.from_float(sys.float_info.max)
+        df = pd.DataFrame({'amount': [Decimal('12.5'), limit.copy_negate(), Decimal('5e-324')]})
+        with localcontext() as ctx:
+            ctx.prec = 2
+            ctx.traps[Inexact] = True
+            rows = serialize_dataset(df, "data")["data"]["data"]
+        assert rows == [[12.5], [-int(limit)], [5e-324]]
+
+    def test_serialize_dataframe_decimal_extension_columns(self):
+        values = [Decimal('12.5'), None, Decimal('3')]
+        df = pd.DataFrame({
+            'category': pd.Categorical(values),
+            'arrow': pd.Series(values, dtype=pd.ArrowDtype(pa.decimal128(5, 1))),
+        })
+        rows = serialize_dataset(df, "data")["data"]["data"]
+        assert json.loads(json.dumps(rows, allow_nan=False)) == [
+            [12.5, 12.5], [None, None], [3, 3],
+        ]
+
+    def test_serialize_dataframe_decimal_nonfinite(self):
+        df = pd.DataFrame({
+            'amount': [
+                Decimal('Infinity'), Decimal('-Infinity'), Decimal('NaN'),
+                Decimal('sNaN'), None, Decimal('3'),
+            ],
+        })
+        rows = serialize_dataset(df, "data")["data"]["data"]
+        assert rows == [[None], [None], [None], [None], [None], [3]]
+        assert isinstance(rows[-1][0], int)
+        json.dumps({"rows": rows}, allow_nan=False)
+
+    @pytest.mark.parametrize("value", ["1e10000", "-1e10000", "1e-10000", "-1e-10000"])
+    def test_serialize_dataframe_decimal_out_of_range(self, value):
+        df = pd.DataFrame({'amount': [Decimal(value)]})
+        with pytest.raises(ValueError, match="Column 'amount'"):
+            serialize_dataset(df, "data")
 
     def test_serialize_dataframe_with_nan(self):
         """NaN values in a DataFrame should not raise during serialization,
@@ -734,6 +948,19 @@ class TestEdgeCases:
         assert "geo" in result
         assert result["tab"]["format"] == "df"
         assert result["geo"]["format"] == "geoarrow"
+
+    def test_data_to_json_use_arrow_is_per_dataset(self, sample_df):
+        """A per-dataset override must not change how the other datasets are serialized."""
+        from keplergl.serializers import data_to_json
+
+        class FakeWidget:
+            _use_arrow = True
+            _dataset_use_arrow = {"second": False}
+
+        second = pd.DataFrame({"v": [1, "two"]})
+        result = data_to_json({"first": sample_df, "second": second}, FakeWidget())
+        assert result["first"]["format"] == "arrow"
+        assert result["second"]["format"] == "df"
 
     def test_data_from_json_passthrough(self, sample_df):
         """data_from_json is a passthrough — returned value equals input."""
