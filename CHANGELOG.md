@@ -15,6 +15,20 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.32] - Dec 2 2026
+
+- b01cc24b5 fix(spatial-join): intersect source lines and geometry collections (#4552)
+- 02dbdbc2b fix(filters): warn when converting a range filter to text (#4550)
+- 5235585eb fix(layers): keep Grid and Hexbin tooltips consistent with filters (#4548)
+- 676057aa1 fix(datasets): preserve filter and styling bindings on refresh (#4547)
+- 769c1789e fix(spatial-join): respect polygon holes for H3 intersections (#4551)
+- aeb3f71ac fix(arrow): recognize string dictionaries and int64 statistics (#4549)
+- 5c0aeb136 fix(mcp): preserve layer visibility when leaving split view (#4546)
+- 9cb61139d fix(spatial-join): report zero for empty unique counts (#4545)
+- 0d6b11946 fix(spatial-join): compare geometry without feature metadata (#4544)
+- 4f0502feb fix(table): match structured dataset keys by value (#4543)
+- cbe999138 docs(geojson): document large integer identifier precision (#4542)
+
 ## [3.3.0-alpha.31] - Dec 1 2026
 
 - b7e308c6f fix(spatial-join): dissolve overlapping polygon matches (#4520)
