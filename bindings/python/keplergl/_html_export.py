@@ -67,29 +67,95 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
     return None
 
 
-def _geojson_dataset_names(data: dict, json_encoder=str) -> set:
-    """Return the set of dataset names that will be serialized as GeoJSON."""
+def _feature_property_names(geojson: dict) -> set:
+    """Property names ``processGeojson`` keeps besides ``_geojson``.
+
+    ``processGeojson`` stores each feature geometry as ``_geojson`` and copies
+    the feature's other properties onto the row. A property named ``_geojson``
+    is overwritten by that geometry, so it is not a separate column. This
+    follows ``@mapbox/geojson-normalize``: a FeatureCollection is used as-is, a
+    Feature is wrapped, and a bare geometry becomes one feature with no
+    properties.
+    """
+    if not isinstance(geojson, dict):
+        return set()
+
+    geojson_type = geojson.get("type")
+    if geojson_type == "FeatureCollection":
+        features = geojson.get("features")
+        if not isinstance(features, (list, tuple)):
+            return set()
+    elif geojson_type == "Feature":
+        features = [geojson]
+    else:
+        return set()
+
     names: set = set()
-    for name, dataset in data.items():
-        if _dataset_to_geojson(dataset, json_encoder=json_encoder) is not None:
-            names.add(name)
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        geometry = feature.get("geometry")
+        # Keep a feature that has a geometry, and an unlocated Feature whose
+        # geometry is explicitly null. A missing geometry key is not a row.
+        kept = bool(geometry) or (
+            feature.get("type") == "Feature" and "geometry" in feature and geometry is None
+        )
+        if not kept:
+            continue
+        properties = feature.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        for key in properties:
+            if key != "_geojson":
+                # JSON object keys are strings, including Python numeric, bool and None keys.
+                names.add(key if isinstance(key, str) else json.dumps(key))
     return names
 
 
-def _fixup_geojson_columns(config: Optional[dict], geojson_names: set) -> Optional[dict]:
+def _geojson_property_columns(data: dict, json_encoder=str) -> dict:
+    """Map each GeoJSON dataset name to the property columns it keeps.
+
+    The active feature geometry is not included: ``processGeojson`` renames it
+    to ``_geojson``.
+    """
+    columns: dict = {}
+    for name, dataset in data.items():
+        geojson = _dataset_to_geojson(dataset, json_encoder=json_encoder)
+        if geojson is not None:
+            columns[name] = _feature_property_names(geojson)
+    return columns
+
+
+def _geojson_dataset_names(data: dict, json_encoder=str) -> set:
+    """Return the set of dataset names that will be serialized as GeoJSON."""
+    return set(_geojson_property_columns(data, json_encoder=json_encoder))
+
+
+def _fixup_geojson_columns(
+    config: Optional[dict],
+    geojson_names: set,
+    property_columns: Optional[dict] = None,
+) -> Optional[dict]:
     """Rewrite layer column references for GeoJSON datasets.
 
-    ``processGeojson`` stores the geometry as ``_geojson`` regardless of the
-    original column name.  Configs produced by the Jupyter widget use the
-    source GeoDataFrame column name (commonly ``geometry``), so the layer
-    merger cannot match them.  This helper patches those references so the
-    exported HTML applies the full config.
+    ``processGeojson`` stores the feature geometry as ``_geojson`` regardless
+    of the source column name. Configs produced by the Jupyter widget use the
+    GeoDataFrame geometry column (commonly ``geometry``), which is not a
+    property of the exported features, so the layer merger cannot match it.
+
+    A column that still exists as a feature property is left unchanged. That
+    includes a secondary geometry field the layer was explicitly bound to.
+    ``property_columns`` maps a dataset id to those property names. When it is
+    omitted, no property columns are known and every geometry reference is
+    treated as the feature geometry.
     """
     if not config or not geojson_names:
         return config
 
     import copy
     config = copy.deepcopy(config)
+    if property_columns is None:
+        property_columns = {}
     layers = (config
               .get("config", {})
               .get("visState", {})
@@ -100,7 +166,13 @@ def _fixup_geojson_columns(config: Optional[dict], geojson_names: set) -> Option
         if data_id not in geojson_names:
             continue
         columns = layer_cfg.get("columns", {})
-        if "geojson" in columns and columns["geojson"] != "_geojson":
+        if not isinstance(columns, dict) or "geojson" not in columns:
+            continue
+        column = columns["geojson"]
+        preserved = property_columns.get(data_id, ())
+        # Non-string column values (for example a ``{value, fieldIdx}`` object)
+        # are not property names. Keep the previous rewrite for those.
+        if column != "_geojson" and not (isinstance(column, str) and column in preserved):
             columns["geojson"] = "_geojson"
     return config
 
@@ -212,8 +284,8 @@ def export_map_html(
     dataset_js = _serialize_datasets_for_html(data, json_encoder=json_encoder)
     height_css = _html_height(height)
     overflow_y = "hidden" if height is None else "auto"
-    geojson_names = _geojson_dataset_names(data, json_encoder=json_encoder)
-    fixed_config = _fixup_geojson_columns(config, geojson_names)
+    property_columns = _geojson_property_columns(data, json_encoder=json_encoder)
+    fixed_config = _fixup_geojson_columns(config, set(property_columns), property_columns)
     config_json = _json_for_script(fixed_config, ensure_ascii=False) if fixed_config else "{}"
     mapbox_token_json = _json_for_script(mapbox_token)
     read_only_js = "true" if read_only else "false"
