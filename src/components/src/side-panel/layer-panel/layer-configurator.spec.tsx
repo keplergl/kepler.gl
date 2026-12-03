@@ -5,11 +5,12 @@ import React from 'react';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {appInjector} from '@kepler.gl/components';
-import {layerConfigChange} from '@kepler.gl/actions';
+import {layerConfigChange, layerVisConfigChange} from '@kepler.gl/actions';
 import {KeplerGlLayers, Layer} from '@kepler.gl/layers';
 import {
   INITIAL_VIS_STATE,
   layerConfigChangeUpdater,
+  layerVisConfigChangeUpdater,
   validateLayerWithData
 } from '@kepler.gl/reducers';
 import SchemaManager from '@kepler.gl/schemas';
@@ -758,4 +759,55 @@ test('a saved text Count can be cleared when there are no numeric fields', async
       count: expect.objectContaining({value: null, fieldIdx: -1})
     })
   });
+});
+
+test('bitmap controls rotate, refine and reset the active warp', () => {
+  const dataset = new KeplerTable({info: {id: 'scan', label: 'Scan'}, color: [0, 0, 0]});
+  const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+  const other = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+  other.updateLayerVisConfig({editBounds: true});
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets: {[dataset.id]: dataset},
+    layers: [layer, other] as Layer[]
+  };
+  function Controls() {
+    const [, refresh] = React.useReducer(n => n + 1, 0);
+    return (
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={state.datasets}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerType={jest.fn()}
+          updateLayerConfig={jest.fn()}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+          updateLayerVisualChannelConfig={jest.fn()}
+          updateLayerVisConfig={config => {
+            state = layerVisConfigChangeUpdater(state, layerVisConfigChange(layer, config));
+            refresh();
+          }}
+        />
+      </IntlWrapper>
+    );
+  }
+  renderWithTheme(<Controls />);
+  fireEvent.click(screen.getByText('Alignment'));
+  const angle = within(
+    screen.getByText('Rotation (°)').closest('.side-panel-section') as HTMLElement
+  ).getByRole('spinbutton');
+  fireEvent.change(angle, {target: {value: '-37.5'}});
+  fireEvent.blur(angle);
+  expect(layer.config.visConfig.rotation).toBe(-37.5);
+  fireEvent.click(screen.getByLabelText('Edit warp grid'));
+  expect(other.config.visConfig.editBounds).toBe(false);
+  fireEvent.click(screen.getByRole('button', {name: 'Refine to 5 × 5'}));
+  expect(layer.config.visConfig.warpGrid.points).toHaveLength(25);
+  fireEvent.click(screen.getByRole('button', {name: 'Reset warp'}));
+  expect(layer.config.visConfig.warpGrid).toEqual({});
+  expect(angle).toHaveValue(-37.5);
+  fireEvent.click(screen.getByLabelText('Align to map'));
+  expect(screen.getByLabelText('Edit warp grid')).not.toBeChecked();
 });

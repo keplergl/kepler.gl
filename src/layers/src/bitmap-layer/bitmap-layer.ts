@@ -8,7 +8,8 @@ import {
   PathLayer,
   ScatterplotLayer
 } from '@deck.gl/layers';
-import {EditableGeoJsonLayer} from '@deck.gl-community/editable-layers';
+import {lruMemoize} from 'reselect';
+import {EditableGeoJsonLayer, ModifyMode} from '@deck.gl-community/editable-layers';
 import {WebMercatorViewport} from '@deck.gl/core';
 import {Matrix4} from '@math.gl/core';
 import {lngLatToWorld, worldToLngLat} from '@math.gl/web-mercator';
@@ -21,17 +22,20 @@ import {
   LAYER_VIS_CONFIGS,
   LAYER_TYPES,
   DatasetType,
-  BitmapDatasetMetadata,
-  BitmapBounds
+  BitmapDatasetMetadata
 } from '@kepler.gl/constants';
 import {KeplerTable as KeplerDataset, Datasets as KeplerDatasets} from '@kepler.gl/table';
-import {VisConfigNumber, VisConfigBoolean} from '@kepler.gl/types';
+import WarpedBitmapLayer from './warped-bitmap-layer';
+import {BitmapTransform, Bounds, Point, refineWarp, validGrid, WarpGrid} from './bitmap-warp';
+import {VisConfigNumber, VisConfigBoolean, VisConfigObject} from '@kepler.gl/types';
 
 // deck.gl's Mercator shader clamps latitudes outside this range.
 const MAX_BITMAP_LATITUDE = 89.9;
 
 const CORNER_HANDLE_COLOR: [number, number, number, number] = [255, 200, 0, 255];
 const MOVE_HANDLE_COLOR: [number, number, number, number] = [38, 181, 242, 255];
+const WARP_EDIT_MODE = new ModifyMode();
+const SELECTED_WARP_FEATURE = [0];
 const MOVE_HANDLE_RADIUS = 10;
 const CORNER_HANDLE_RADIUS = 6;
 
@@ -90,6 +94,9 @@ export type BitmapLayerVisConfigSettings = {
   showBounds: VisConfigBoolean;
   editBounds: VisConfigBoolean;
   alignMode: VisConfigBoolean;
+  editWarp: VisConfigBoolean;
+  rotation: VisConfigNumber;
+  warpGrid: VisConfigObject;
   boundsWest: VisConfigNumber;
   boundsSouth: VisConfigNumber;
   boundsEast: VisConfigNumber;
@@ -124,6 +131,30 @@ export const bitmapVisConfigs = {
     group: 'display',
     property: 'alignMode'
   } as VisConfigBoolean,
+  rotation: {
+    type: 'number',
+    defaultValue: 0,
+    isRanged: false,
+    range: [-180, 180],
+    step: 0.1,
+    label: 'layerVisConfigs.bitmapRotation',
+    group: 'display',
+    property: 'rotation'
+  } as VisConfigNumber,
+  editWarp: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.editWarp',
+    group: 'display',
+    property: 'editWarp'
+  } as VisConfigBoolean,
+  warpGrid: {
+    type: 'object',
+    defaultValue: {},
+    label: 'layerVisConfigs.editWarp',
+    group: 'display',
+    property: 'warpGrid'
+  } as VisConfigObject,
   boundsWest: {
     type: 'number',
     defaultValue: 0,
@@ -178,6 +209,33 @@ export default class BitmapOverlayLayer extends Layer {
   private _onRedrawNeeded: (() => void) | undefined;
   private _rafId: number | undefined;
 
+  private _transform = lruMemoize(
+    (west: number, south: number, east: number, north: number, rotation: number, grid: WarpGrid) =>
+      new BitmapTransform([west, south, east, north], rotation, grid)
+  );
+
+  private getTransform(bounds: Bounds): BitmapTransform | null {
+    const {rotation, warpGrid, editWarp} = this.config.visConfig;
+    if ((!rotation && !warpGrid?.points && !editWarp) || !bounds.every(Number.isFinite))
+      return null;
+    const [w, s, e, n] = bounds;
+    const south = Math.max(-MAX_BITMAP_LATITUDE, Math.min(s, n));
+    const north = Math.min(MAX_BITMAP_LATITUDE, Math.max(s, n));
+    if (w === e || south >= north) return null;
+    return this._transform(
+      Math.min(w, e),
+      south,
+      Math.max(w, e),
+      north,
+      Number.isFinite(rotation) ? rotation : 0,
+      warpGrid
+    );
+  }
+
+  refineWarpGrid(): WarpGrid {
+    return refineWarp(this.config.visConfig.warpGrid);
+  }
+
   // Alignment mode state
   alignControlPoints: AlignControlPoint[] = [];
   alignWaitingForMap = false;
@@ -187,14 +245,19 @@ export default class BitmapOverlayLayer extends Layer {
     super(props);
     this.registerVisConfig(bitmapVisConfigs);
     if (props.visConfig) {
-      const {alignMode: _, editBounds: __, ...persistedVisConfig} = props.visConfig;
-      super.updateLayerVisConfig(persistedVisConfig);
+      super.updateLayerVisConfig(this.savedPlacement(props.visConfig));
     }
     this.meta = {};
   }
 
   validateVisConfig(_dataset: KeplerDataset, visConfig: Record<string, any>): Record<string, any> {
-    const {alignMode: _, editBounds: __, ...rest} = visConfig;
+    return this.savedPlacement(visConfig);
+  }
+
+  private savedPlacement(visConfig: Record<string, any>) {
+    const {alignMode, editBounds, editWarp, ...rest} = visConfig;
+    if ('warpGrid' in rest && !validGrid(rest.warpGrid?.points)) rest.warpGrid = {};
+    if ('rotation' in rest && !Number.isFinite(rest.rotation)) rest.rotation = 0;
     return rest;
   }
 
@@ -223,17 +286,24 @@ export default class BitmapOverlayLayer extends Layer {
   }
 
   private _computeBoundsFromControlPoints(): void {
+    const {boundsWest, boundsSouth, boundsEast, boundsNorth} = this.config.visConfig;
+    const transform = this.getTransform([boundsWest, boundsSouth, boundsEast, boundsNorth]);
     const pts = this.alignControlPoints;
-    if (pts.length < 2) return;
+    if (
+      pts.length < 2 ||
+      pts.some(
+        p => ![...p.uv, ...p.geo].every(Number.isFinite) || Math.abs(p.geo[1]) > MAX_BITMAP_LATITUDE
+      )
+    )
+      return;
+    const samples = pts.map(p => ({uv: transform?.warpedUV(p.uv) ?? p.uv, geo: p.geo}));
 
     // Image U increases eastward. Anchor the longitude branch to the outermost
     // image points, not click order or the shortest arc: -170 -> 170 remains a
     // 340-degree image, while 170 -> -170 becomes 170 -> 190.
-    let left = pts[0];
-    let right = pts[0];
-    for (const p of pts) {
-      if (![...p.uv, ...p.geo].every(Number.isFinite) || Math.abs(p.geo[1]) > MAX_BITMAP_LATITUDE)
-        return;
+    let left = samples[0];
+    let right = samples[0];
+    for (const p of samples) {
       if (p.uv[0] < left.uv[0]) left = p;
       if (p.uv[0] > right.uv[0]) right = p;
     }
@@ -243,40 +313,44 @@ export default class BitmapOverlayLayer extends Layer {
     const lngSpan = rawLngSpan < 0 ? (rawLngSpan % 360) + 360 : rawLngSpan;
 
     // The bitmap interpolates UVs in Mercator space, so fit projected Y, not latitude.
-    // Solve affine: lng = a * u + b, mercatorY = c * v + d
+    // Fit independent X and Y scales in the image frame.
     // From 2+ points, use least squares (for 2 points, exact solution)
     const n = pts.length;
     let sumU = 0,
-      sumLng = 0,
+      sumX = 0,
       sumUU = 0,
-      sumULng = 0;
+      sumUX = 0;
     let sumV = 0,
       sumY = 0,
       sumVV = 0,
       sumVY = 0;
-    for (const p of pts) {
+    for (const p of samples) {
       const [u, v] = p.uv;
       const [rawLng, lat] = p.geo;
       // Use the same world copy as the endpoint fit. Unlike sequential wrapping,
       // this tolerates repeated U values and small inaccuracies in map clicks.
-      const expectedLng = left.geo[0] + ((u - left.uv[0]) / uSpan) * lngSpan;
+      const expectedLng =
+        transform?.position(p.uv)[0] ?? left.geo[0] + ((u - left.uv[0]) / uSpan) * lngSpan;
       const lng = rawLng + 360 * Math.round((expectedLng - rawLng) / 360);
-      const y = lngLatToWorld([lng, lat])[1];
+      const world = lngLatToWorld([lng, lat]);
+      // Fit the unrotated placement in the image's axes. Rotate its fitted center
+      // back into the map plane below. Keep the selected angle and local offsets.
+      const [x, y] = transform ? transform.toLocal(world) : world;
       sumU += u;
-      sumLng += lng;
+      sumX += x;
       sumUU += u * u;
-      sumULng += u * lng;
+      sumUX += u * x;
       sumV += v;
       sumY += y;
       sumVV += v * v;
       sumVY += v * y;
     }
 
-    // lng = a*u + b (solve for a, b)
+    // x = a*u + b (solve for a, b)
     const detU = n * sumUU - sumU * sumU;
     if (Math.abs(detU) < 1e-12) return;
-    const a = (n * sumULng - sumU * sumLng) / detU;
-    const b = (sumLng - a * sumU) / n;
+    const a = (n * sumUX - sumU * sumX) / detU;
+    const b = (sumX - a * sumU) / n;
 
     // mercatorY = c*v + d (solve for c, d)
     const detV = n * sumVV - sumV * sumV;
@@ -286,10 +360,10 @@ export default class BitmapOverlayLayer extends Layer {
 
     // Bounds: image corners are (0,0), (1,0), (1,1), (0,1)
     // UV origin (0,0) = top-left of image, (1,1) = bottom-right
-    const west = b; // u=0
-    const east = a + b; // u=1
-    const north = worldToLngLat([0, d])[1]; // v=0 (top of image)
-    const south = worldToLngLat([0, c + d])[1]; // v=1 (bottom of image)
+    const midpoint: Point = [b + a / 2, d + c / 2];
+    const center = transform ? transform.fromLocal(midpoint) : midpoint;
+    const [west, north] = worldToLngLat([center[0] - a / 2, center[1] - c / 2]);
+    const [east, south] = worldToLngLat([center[0] + a / 2, center[1] + c / 2]);
 
     // Closely spaced image points can extrapolate across multiple worlds.
     // Allow floating-point roundoff for valid full-world fits.
@@ -313,18 +387,14 @@ export default class BitmapOverlayLayer extends Layer {
   }
 
   updateLayerVisConfig(newVisConfig: Record<string, any>): this {
-    if ('alignMode' in newVisConfig && !newVisConfig.alignMode) {
-      this.resetAlignControlPoints();
+    const modes = ['editBounds', 'editWarp', 'alignMode'];
+    const active = modes.find(mode => newVisConfig[mode] === true);
+    const patch = {...newVisConfig};
+    if (active) {
+      for (const mode of modes) patch[mode] = mode === active;
     }
-    // Make alignMode and editBounds mutually exclusive
-    if (newVisConfig.alignMode && this.config.visConfig.editBounds) {
-      newVisConfig.editBounds = false;
-    }
-    if (newVisConfig.editBounds && this.config.visConfig.alignMode) {
-      newVisConfig.alignMode = false;
-      this.resetAlignControlPoints();
-    }
-    super.updateLayerVisConfig(newVisConfig);
+    if (patch.alignMode === false) this.resetAlignControlPoints();
+    super.updateLayerVisConfig(patch);
     return this;
   }
 
@@ -430,14 +500,15 @@ export default class BitmapOverlayLayer extends Layer {
     const metadata = (dataset.metadata || {}) as BitmapDatasetMetadata;
     const {visConfig} = this.config;
 
-    const bounds: BitmapBounds = [
+    const bounds: Bounds = [
       visConfig.boundsWest,
       visConfig.boundsSouth,
       visConfig.boundsEast,
       visConfig.boundsNorth
     ];
 
-    this.updateMeta({bounds});
+    const transform = this.getTransform(bounds);
+    this.updateMeta({bounds: transform ? transform.extent() : bounds});
 
     return {
       imageUrl: metadata.imageUrl,
@@ -525,29 +596,31 @@ export default class BitmapOverlayLayer extends Layer {
       Math.max(-MAX_BITMAP_LATITUDE, Math.min(MAX_BITMAP_LATITUDE, activeBounds[3]))
     ];
 
-    const layers: any[] = [
-      new DeckBitmapLayer({
-        // BitmapLayer caches its mesh and texture uniforms across viewport changes.
-        id: `${this.id}${opts.mapState?.globe?.enabled ? '-globe' : ''}`,
-        image: imageUrl,
-        // Keep the texture in the alignment solver's Mercator plane, including on a globe.
-        _imageCoordinateSystem: 'cartesian',
-        bounds: bitmapBounds,
-        modelMatrix,
-        opacity: visConfig.opacity ?? 1,
-        pickable: isAligning,
-        visible,
-        onClick: isAligning
-          ? (info: any): boolean | undefined => {
-              if (!this.alignWaitingForMap && info.bitmap?.uv) {
-                this.onAlignImageClick(info.bitmap.uv as [number, number]);
-                this._onRedrawNeeded?.();
-                return true;
-              }
-              return undefined;
+    const transform = this.getTransform(bitmapBounds);
+    const warped = transform && (transform.deformed || visConfig.rotation);
+    const bitmapProps = {
+      id: `${this.id}${warped ? '-warped' : ''}${opts.mapState?.globe?.enabled ? '-globe' : ''}`,
+      image: imageUrl,
+      bounds: bitmapBounds,
+      modelMatrix,
+      opacity: visConfig.opacity ?? 1,
+      pickable: isAligning,
+      visible,
+      onClick: isAligning
+        ? (info: any): boolean | undefined => {
+            if (!this.alignWaitingForMap && info.bitmap?.uv) {
+              this.onAlignImageClick(info.bitmap.uv as Point);
+              this._onRedrawNeeded?.();
+              return true;
             }
-          : undefined
-      })
+            return undefined;
+          }
+        : undefined
+    };
+    const layers: any[] = [
+      warped && transform
+        ? new WarpedBitmapLayer({...bitmapProps, bounds: transform.bounds, transform})
+        : new DeckBitmapLayer({...bitmapProps, _imageCoordinateSystem: 'cartesian'})
     ];
 
     // Visualize alignment control points
@@ -559,7 +632,9 @@ export default class BitmapOverlayLayer extends Layer {
           data: this.alignControlPoints,
           getPosition: (d: AlignControlPoint) => {
             // Keep map-click markers beside the image in flat view as well as globe.
-            const expectedLng = bitmapBounds[0] + d.uv[0] * (bitmapBounds[2] - bitmapBounds[0]);
+            const expectedLng =
+              transform?.position(transform.warpedUV(d.uv))[0] ??
+              bitmapBounds[0] + d.uv[0] * (bitmapBounds[2] - bitmapBounds[0]);
             const worldOffset = 360 * Math.round((expectedLng - d.geo[0]) / 360);
             return [d.geo[0] + worldOffset, d.geo[1]];
           },
@@ -569,7 +644,12 @@ export default class BitmapOverlayLayer extends Layer {
           pickable: false,
           visible,
           updateTriggers: {
-            getPosition: [this.alignControlPoints.length, bitmapBounds[0], bitmapBounds[2]]
+            getPosition: [
+              this.alignControlPoints.length,
+              bitmapBounds[0],
+              bitmapBounds[2],
+              transform
+            ]
           }
         })
       );
@@ -581,7 +661,9 @@ export default class BitmapOverlayLayer extends Layer {
       const [aW, aS, aE, aN] = bitmapBounds;
       const nw = lngLatToWorld([aW, aN]);
       const se = lngLatToWorld([aE, aS]);
-      const position = worldToLngLat([nw[0] + u * (se[0] - nw[0]), nw[1] + v * (se[1] - nw[1])]);
+      const position =
+        transform?.position(transform.warpedUV([u, v])) ??
+        worldToLngLat([nw[0] + u * (se[0] - nw[0]), nw[1] + v * (se[1] - nw[1])]);
       layers.push(
         new ScatterplotLayer({
           id: `${this.id}-align-pending`,
@@ -600,7 +682,79 @@ export default class BitmapOverlayLayer extends Layer {
       );
     }
 
-    if (visConfig.showBounds && !visConfig.editBounds) {
+    if (transform && (visConfig.editWarp || visConfig.showBounds)) {
+      const editing = Boolean(visConfig.editWarp);
+      const steps = transform.subdivisions(opts.mapState?.globe?.enabled ? 5 : undefined);
+      const paths = transform.lines(steps, editing);
+      if (editing) {
+        paths.push([
+          transform.position(transform.warpedUV([0.5, 0])),
+          transform.position(transform.rotationHandle)
+        ]);
+      }
+      layers.push(
+        new PathLayer({
+          id: `${this.id}-warp-lines`,
+          data: paths,
+          getPath: path => path,
+          getColor: [255, 255, 255, 200],
+          getWidth: editing ? 1 : 2,
+          widthUnits: 'pixels',
+          modelMatrix,
+          visible,
+          pickable: false
+        })
+      );
+    }
+
+    if (transform && visConfig.editWarp) {
+      const positions = [...transform.points, transform.rotationHandle].map(p =>
+        transform.position(p)
+      );
+      layers.push(
+        new BitmapBoundsLayer({
+          id: `${this.id}-warp-handles`,
+          data: {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: {type: 'MultiPoint', coordinates: positions}
+              }
+            ]
+          },
+          mode: WARP_EDIT_MODE,
+          selectedFeatureIndexes: SELECTED_WARP_FEATURE,
+          modelMatrix,
+          visible,
+          pickable: true,
+          pickingRadius: 12,
+          billboard: false,
+          getRadius: 0,
+          pointRadiusMinPixels: 0,
+          getEditHandlePointColor: handle =>
+            handle.properties.positionIndexes[0] === transform.points.length
+              ? MOVE_HANDLE_COLOR
+              : CORNER_HANDLE_COLOR,
+          getEditHandlePointRadius: () => CORNER_HANDLE_RADIUS,
+          editHandlePointRadiusUnits: 'pixels',
+          onEdit: ({editType, editContext}) => {
+            if (editType !== 'movePosition' && editType !== 'finishMovePosition') return;
+            const patch = transform.drag(editContext.positionIndexes[0], editContext.position);
+            if (!patch) return;
+            if (layerCallbacks?.onLayerVisConfigChange)
+              layerCallbacks.onLayerVisConfigChange(patch);
+            else {
+              this.updateLayerVisConfig(patch);
+              this._onRedrawNeeded?.();
+            }
+          }
+        })
+      );
+    }
+
+    if (!transform && visConfig.showBounds && !visConfig.editBounds) {
       // Static boundary outline (no interaction)
       const [aW, aS, aE, aN] = activeBounds;
       layers.push(

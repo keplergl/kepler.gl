@@ -4,6 +4,7 @@
 import test from 'tape-catch';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {DatasetType} from '@kepler.gl/constants';
+import {validateLayerWithData} from '@kepler.gl/reducers';
 import {visStateSchema, CURRENT_VERSION} from '@kepler.gl/schemas';
 import {LayerManager, WebMercatorViewport, _GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
@@ -1325,5 +1326,236 @@ test('#BitmapOverlayLayer -> renders saved polar bounds with finite Mercator tex
     }
     t.deepEqual(layer.config.visConfig, savedBounds, 'rendering preserves saved polar bounds');
   }
+  t.end();
+});
+
+function renderWarp(layer, globe = false) {
+  return layer.renderLayer({
+    data: layer.formatLayerData(MOCK_DATASETS),
+    mapState: {globe: {enabled: globe}},
+    visible: true,
+    layerCallbacks: {onLayerVisConfigChange: config => layer.updateLayerVisConfig(config)}
+  });
+}
+
+function dragBitmapHandle(editor, index, position) {
+  const props = {
+    data: editor.props.data,
+    selectedIndexes: editor.props.selectedFeatureIndexes,
+    onEdit: editor.props.onEdit
+  };
+  const mode = editor.props.mode;
+  const handle = mode.getGuides(props).features[index];
+  const event = {
+    pointerDownPicks: [{isGuide: true, object: handle}],
+    mapCoords: position,
+    cancelPan: () => {}
+  };
+  mode.handleDragging(event, props);
+  mode.handleStopDragging(event, props);
+}
+
+function meshLandmark(mesh, u, v) {
+  for (let i = 0; i < mesh.texCoords.length; i += 2) {
+    if (mesh.texCoords[i] === u && mesh.texCoords[i + 1] === v) {
+      return Array.from(mesh.positions.slice((i / 2) * 3, (i / 2) * 3 + 2));
+    }
+  }
+  throw new Error('Expected texture coordinate in mesh');
+}
+
+function closePoint(a, b) {
+  return a.every((value, i) => Math.abs(value - b[i]) < 1e-8);
+}
+
+function restoreBitmap(layer, modifySaved = () => {}) {
+  const saved = visStateSchema[CURRENT_VERSION].save({layers: [layer], layerOrder: [layer.id]});
+  const config = JSON.parse(JSON.stringify(saved.visState));
+  modifySaved(config.layers[0].config.visConfig);
+  const loaded = visStateSchema[CURRENT_VERSION].load(config);
+  return validateLayerWithData(
+    {...MOCK_BITMAP_DATASET, id: 'bitmap-test-data', fields: []},
+    loaded.visState.layers[0],
+    {bitmap: BitmapOverlayLayer}
+  );
+}
+
+test('#BitmapOverlayLayer -> rotate, warp, refine and reopen a bitmap', t => {
+  const layer = createBitmapLayer({
+    visConfig: {
+      boundsWest: 170,
+      boundsEast: 190,
+      boundsSouth: 50,
+      boundsNorth: 65,
+      editWarp: true,
+      elevationOffset: 75
+    }
+  });
+  const handles = () => renderWarp(layer).find(l => l.id.endsWith('-warp-handles'));
+  const locations = editor => editor.props.data.features[0].geometry.coordinates;
+  const before = locations(handles());
+  t.equal(before.length, 10, 'nine editable grid points and a rotation handle');
+  const center = before[4];
+  // A handle due east of the projected center corresponds to 90 degrees clockwise.
+  dragBitmapHandle(handles(), 9, [center[0] + 5, center[1]]);
+  t.equal(layer.config.visConfig.rotation, 90, 'the blue handle sets a clockwise angle');
+  const rotated = locations(handles());
+  t.ok(closePoint(rotated[4], center), 'rotation keeps the projected center fixed');
+  t.ok(
+    rotated[1][0] > center[0] && closePoint([rotated[1][1]], [center[1]]),
+    'top midpoint rotates due east of center'
+  );
+  const target = [181.5, center[1] + 1.5];
+  dragBitmapHandle(handles(), 4, [target[0] - 360, target[1]]);
+  const warped = locations(handles());
+  t.ok(closePoint(warped[4], target), 'the landmark follows a wrapped drag across the dateline');
+  t.ok(
+    warped.slice(0, 9).every((p, i) => i === 4 || closePoint(p, rotated[i])),
+    'the other eight landmarks stay anchored'
+  );
+  const grid = layer.config.visConfig.warpGrid;
+  dragBitmapHandle(handles(), 4, warped[0]);
+  t.deepEqual(layer.config.visConfig.warpGrid, grid, 'a drag through another vertex is rejected');
+
+  layer.updateLayerVisConfig({warpGrid: layer.refineWarpGrid()});
+  const refined = locations(handles());
+  t.equal(refined.length, 26, 'the refined grid has 25 points plus the rotation handle');
+  t.ok(
+    warped
+      .slice(0, 9)
+      .every((p, i) => closePoint(p, refined[10 * Math.floor(i / 3) + 2 * (i % 3)])),
+    'all nine established landmarks keep their positions on refinement'
+  );
+  dragBitmapHandle(handles(), 6, [refined[6][0] + 0.4, refined[6][1] - 0.2]);
+  const expected = locations(handles());
+  const restored = restoreBitmap(layer);
+  t.notOk(restored.config.visConfig.editWarp, 'reopens with editing finished');
+  t.deepEqual(
+    restored.config.visConfig.warpGrid,
+    layer.config.visConfig.warpGrid,
+    'restores refined control points'
+  );
+  t.equal(restored.config.visConfig.rotation, 90, 'restores rotation');
+
+  for (const globe of [false, true]) {
+    const viewport = new (globe ? GlobeViewport : WebMercatorViewport)({
+      width: 800,
+      height: 600,
+      latitude: 55,
+      longitude: 180,
+      zoom: 3,
+      ...(globe && {resolution: 5})
+    });
+    const manager = new LayerManager(device, {viewport});
+    manager.setProps({onError: err => t.error(err, 'transformed bitmap initializes')});
+    try {
+      const [bitmap] = renderWarp(restored, globe);
+      manager.setLayers([bitmap]);
+      const {mesh} = bitmap.state;
+      for (const [index, u, v] of [
+        [0, 0, 0],
+        [6, 0.25, 0.25],
+        [12, 0.5, 0.5],
+        [24, 1, 1]
+      ]) {
+        t.ok(
+          closePoint(meshLandmark(mesh, u, v), expected[index]),
+          `texture landmark ${index} survives reload in ${globe ? 'globe' : 'flat'} view`
+        );
+      }
+      t.equal(bitmap.props.modelMatrix[14], 75, 'warped bitmap retains its elevation');
+      // Reuse the same deck layer id, as during a live rotation from the panel.
+      restored.updateLayerVisConfig({rotation: 0});
+      const [turned] = renderWarp(restored, globe);
+      manager.setLayers([turned]);
+      t.notDeepEqual(
+        meshLandmark(turned.state.mesh, 0, 0),
+        expected[0],
+        'editing the angle updates the visible mesh with the same deck id'
+      );
+      restored.updateLayerVisConfig({rotation: 90});
+    } finally {
+      manager.finalize();
+    }
+  }
+  layer.updateLayerVisConfig({warpGrid: {}});
+  t.equal(layer.config.visConfig.rotation, 90, 'resetting the warp keeps the angle');
+  t.ok(
+    locations(handles()).every((p, i) => closePoint(p, rotated[i])),
+    'reset restores the rotated regular grid'
+  );
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> invalid and older saved warp settings', t => {
+  const layer = createBitmapLayer({
+    visConfig: {boundsWest: 1, boundsSouth: 2, boundsEast: 3, boundsNorth: 4}
+  });
+  for (const change of [
+    vis => {
+      delete vis.rotation;
+      delete vis.warpGrid;
+      delete vis.editWarp;
+    },
+    vis => {
+      vis.rotation = 'invalid';
+      vis.warpGrid = {points: [[0, 0], null]};
+    },
+    vis => {
+      vis.warpGrid = {points: Array(9).fill([0, 0])};
+    }
+  ]) {
+    const restored = restoreBitmap(layer, change);
+    const [bitmap] = renderWarp(restored);
+    t.equal(bitmap.id, restored.id, 'opens with the ordinary bitmap renderer');
+    t.deepEqual(bitmap.props.bounds, [1, 2, 3, 4], 'keeps the original placement');
+    t.equal(restored.config.visConfig.rotation, 0, 'defaults to zero degrees');
+  }
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> aligns landmarks after rotating and warping the scan', t => {
+  const layer = createBitmapLayer({
+    visConfig: {
+      boundsWest: 15,
+      boundsEast: 25,
+      boundsSouth: 55,
+      boundsNorth: 60,
+      rotation: -35,
+      editWarp: true
+    }
+  });
+  const editor = renderWarp(layer).find(l => l.id.endsWith('-warp-handles'));
+  const center = editor.props.data.features[0].geometry.coordinates[4];
+  dragBitmapHandle(editor, 4, [center[0] + 1, center[1]]);
+  layer.updateLayerVisConfig({alignMode: true});
+  const frame = renderWarp(layer)[0].props.transform;
+  const points = [
+    [0.5, 0.5],
+    [1, 1]
+  ];
+  const targets = points.map(uv => {
+    const [x, y] = lngLatToWorld(frame.position(frame.warpedUV(uv)));
+    return worldToLngLat([x + 1, y - 2]);
+  });
+  for (const [index, uv] of points.entries()) {
+    const [bitmap] = renderWarp(layer);
+    bitmap.props.onClick({bitmap: {uv}});
+    const pending = renderWarp(layer).find(l => l.id.endsWith('-align-pending'));
+    t.ok(
+      closePoint(pending.props.data[0].position, frame.position(frame.warpedUV(uv))),
+      'pending marker shows the picked pixel on the transformed image'
+    );
+    layer.onAlignMapClick(targets[index]);
+  }
+  const [aligned] = renderWarp(layer);
+  aligned.context = {viewport: new WebMercatorViewport({width: 800, height: 600, zoom: 4})};
+  const mesh = aligned._createMesh();
+  points.forEach(([u, v], i) =>
+    t.ok(
+      closePoint(meshLandmark(mesh, u, v), targets[i]),
+      'the fitted texture landmark reaches the map target'
+    )
+  );
   t.end();
 });
