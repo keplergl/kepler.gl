@@ -157,6 +157,9 @@ def test_add_data_notifies_after_inplace_dataframe_edit(monkeypatch):
 
 def test_add_data_notifies_after_inplace_geodataframe_edit(sample_gdf, monkeypatch):
     """A GeoDataFrame is stored by identity too, so an in-place edit must notify."""
+    import base64
+    import pyarrow as pa
+
     widget = KeplerGl(data={"places": sample_gdf})
     events = []
     widget.observe(lambda change: events.append(change["name"]), names="data")
@@ -166,9 +169,12 @@ def test_add_data_notifies_after_inplace_geodataframe_edit(sample_gdf, monkeypat
     sample_gdf.loc[0, "name"] = "Oakland"
     widget.add_data(sample_gdf, name="places")
 
-    assert widget.data["places"]["name"].tolist()[0] == "Oakland"
     assert events == ["data"]
-    assert send.call_count == 1
+    send.assert_called_once()
+    sent = send.call_args.kwargs["data"]["state"]["data"]["places"]
+    assert sent["format"] == "geoarrow"
+    table = pa.ipc.open_stream(base64.b64decode(sent["data"])).read_all()
+    assert table["name"].to_pylist() == ["Oakland", "LA"]
 
 
 def test_same_arrow_table_keeps_its_encoding_without_another_update(monkeypatch):
