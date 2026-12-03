@@ -19,7 +19,9 @@ from keplergl import KeplerGl
 from keplergl._html_export import (
     _dataset_to_csv,
     _dataset_to_geojson,
+    _feature_property_names,
     _geojson_dataset_names,
+    _geojson_property_columns,
     _fixup_geojson_columns,
     _serialize_datasets_for_html,
     export_map_html,
@@ -375,6 +377,53 @@ class TestGeojsonDatasetNames:
         assert _geojson_dataset_names({}) == set()
 
 
+class TestFeaturePropertyNames:
+    """Property columns that survive processGeojson, besides ``_geojson``."""
+
+    def test_feature_collection_properties(self):
+        geojson = {
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [1, 2]},
+                "properties": {"other": '{"type":"Point","coordinates":[5,6]}', "name": "a"},
+            }],
+        }
+        assert _feature_property_names(geojson) == {"other", "name"}
+
+    def test_excludes_reserved_geojson_property(self):
+        geojson = {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [1, 2]},
+            "properties": {"_geojson": "hidden", "other": "kept"},
+        }
+        assert _feature_property_names(geojson) == {"other"}
+
+    def test_unlocated_feature_keeps_properties(self):
+        geojson = {
+            "type": "Feature",
+            "geometry": None,
+            "properties": {"other": "kept"},
+        }
+        assert _feature_property_names(geojson) == {"other"}
+
+    def test_feature_without_geometry_key_is_not_a_row(self):
+        geojson = {"type": "Feature", "properties": {"other": "dropped"}}
+        assert _feature_property_names(geojson) == set()
+
+    def test_bare_geometry_has_no_properties(self):
+        assert _feature_property_names({"type": "Point", "coordinates": [1, 2]}) == set()
+
+    def test_geodataframe_excludes_active_geometry_column(self):
+        frame = gpd.GeoDataFrame(
+            {"other": ['{"type":"Point","coordinates":[5,6]}']},
+            geometry=[Point(1, 2)],
+            crs="EPSG:4326",
+        )
+        frame = frame.rename_geometry("shape")
+        assert _geojson_property_columns({"shapes": frame}) == {"shapes": {"other"}}
+
+
 class TestFixupGeojsonColumns:
     """Tests for _fixup_geojson_columns."""
 
@@ -435,6 +484,38 @@ class TestFixupGeojsonColumns:
         skipped = result["config"]["visState"]["layers"][1]["config"]["columns"]["geojson"]
         assert patched == "_geojson"
         assert skipped == "geometry"
+
+    def test_keeps_layer_bound_to_existing_property(self):
+        config = self._config([self._layer("geo", "other")])
+        result = _fixup_geojson_columns(config, {"geo"}, {"geo": {"other"}})
+        col = result["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"]
+        assert col == "other"
+
+    def test_rewrites_only_the_missing_geometry_column(self):
+        layers = [self._layer("geo", "geometry"), self._layer("geo", "other")]
+        config = self._config(layers)
+        result = _fixup_geojson_columns(config, {"geo"}, {"geo": {"other", "name"}})
+        columns = [
+            layer["config"]["columns"]["geojson"]
+            for layer in result["config"]["visState"]["layers"]
+        ]
+        assert columns == ["_geojson", "other"]
+
+    def test_keeps_property_that_is_named_geometry(self):
+        config = self._config([self._layer("geo", "geometry")])
+        result = _fixup_geojson_columns(config, {"geo"}, {"geo": {"geometry"}})
+        col = result["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"]
+        assert col == "geometry"
+
+    def test_preserved_property_does_not_mutate_original(self):
+        layers = [self._layer("geo", "geometry"), self._layer("geo", "other")]
+        config = self._config(layers)
+        _fixup_geojson_columns(config, {"geo"}, {"geo": {"other"}})
+        columns = [
+            layer["config"]["columns"]["geojson"]
+            for layer in config["config"]["visState"]["layers"]
+        ]
+        assert columns == ["geometry", "other"]
 
 
 class TestExportMapHtml:
@@ -607,6 +688,31 @@ class TestExportMapHtml:
         html = export_map_html(data={"places": gdf}, config=config)
         assert '"_geojson"' in html
         assert '"geometry"' not in html.split("var config =")[1]
+
+    def test_secondary_geojson_property_stays_bound(self):
+        """A layer bound to an existing property must not switch to the feature geometry."""
+        secondary = json.dumps({"type": "Point", "coordinates": [5, 6]})
+        data = {
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [1, 2]},
+                "properties": {"other": secondary},
+            }],
+        }
+        config = {"config": {"visState": {"layers": [
+            {"type": "geojson", "config": {"dataId": "shapes", "columns": {"geojson": "geometry"}}},
+            {"type": "geojson", "config": {"dataId": "shapes", "columns": {"geojson": "other"}}},
+        ]}}}
+        html = export_map_html(data={"shapes": data}, config=config)
+        exported = _decode_json_after(html, "var config = ")
+        columns = [
+            layer["config"]["columns"]["geojson"]
+            for layer in exported["config"]["visState"]["layers"]
+        ]
+        assert columns == ["_geojson", "other"]
+        payload, _ = json.JSONDecoder().raw_decode(html.split("keplerGl.processGeojson(", 1)[1])
+        assert payload["features"][0]["properties"]["other"] == secondary
 
     def test_center_map_false_by_default(self, sample_df):
         html = export_map_html(data={"d": sample_df}, config={})
