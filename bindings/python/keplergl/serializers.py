@@ -5,6 +5,7 @@
 
 import base64
 import datetime
+import math
 import sys
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Optional
@@ -213,6 +214,37 @@ def _arrow_duration_values(column, unit):
             yield ns if -(2**63) <= ns < 2**63 else f"{count} {unit}"
 
 
+def _column_name_level(label: Any):
+    """One column label, or one MultiIndex level, in Arrow's string form.
+
+    ``None`` and NaN stay as themselves inside a tuple so ``str(tuple(...))``
+    matches the field names ``pyarrow.Table.from_pandas`` already produces.
+    """
+    if isinstance(label, str):
+        return label
+    if isinstance(label, bytes):
+        return label.decode("utf-8")
+    if isinstance(label, tuple):
+        return str(tuple(_column_name_level(part) for part in label))
+    if label is None or (isinstance(label, float) and math.isnan(label)):
+        return label
+    return str(label)
+
+
+def _column_field_names(columns: pd.Index, *, allow_duplicate_labels=False) -> list[str]:
+    """Preserve column order and reject ambiguous names introduced by conversion."""
+    names = pd.Index([str(_column_name_level(label)) for label in columns])
+    for name in names[names.duplicated()].unique():
+        # JSON rows are positional and already support repeated original labels.
+        if allow_duplicate_labels and len(columns[names == name].unique()) == 1:
+            continue
+        raise ValueError(
+            f"Multiple column labels map to field name {name!r}. "
+            "Rename the columns before adding the dataset."
+        )
+    return names.tolist()
+
+
 def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) -> dict:
     """Serialize DataFrame for kepler.gl.
 
@@ -220,10 +252,10 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
     compact and preserves types better for large numeric datasets.
     When use_arrow=False (default), serializes as JSON columns+rows.
     """
+    columns = _column_field_names(df.columns, allow_duplicate_labels=not use_arrow)
     if use_arrow:
         return _serialize_dataframe_arrow(df, name)
 
-    columns = df.columns.tolist()
     array = df.to_numpy()
     rows = array.tolist()
     for c, dtype in enumerate(df.dtypes):
@@ -398,23 +430,21 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     as GeoArrow. Columns containing GeometryCollections use well-known binary.
     Additional geometry columns are exported as readable WKT attributes.
     """
-    active_geom_col = gdf.geometry.name
+    col_names = _column_field_names(gdf.columns)
+    active_geom_position = gdf.columns.get_loc(gdf.geometry.name)
 
     arrays = []
-    col_names = []
-    for col in gdf.columns:
-        series = gdf[col]
-        if col == active_geom_col:
-            arrays.append(_geoseries_to_geoarrow(_reproject_to_wgs84(gdf.geometry)))
+    for position, (_, series) in enumerate(gdf.items()):
+        if position == active_geom_position:
+            arrays.append(_geoseries_to_geoarrow(_reproject_to_wgs84(series)))
         elif _is_geometry_col(series):
             # Secondary geometry columns: convert to WKT strings to avoid
             # pa.array() failing on raw geometry objects.
             arrays.append(pa.array(series.to_wkt()))
         else:
             arrays.append(pa.array(series))
-        col_names.append(col)
 
-    table = pa.table(dict(zip(col_names, arrays)))
+    table = pa.table(arrays, names=col_names)
     return {
         "id": name,
         "data": _arrow_table_to_base64(table),

@@ -48,6 +48,58 @@ class TestDataFrameSerialization:
         assert result["data"]["columns"] == ['City', 'Country', 'Latitude', 'Longitude', 'Time']
         assert len(result["data"]["data"]) == 5
 
+    def test_serialize_dataframe_integer_column_names(self):
+        """Default integer column labels become string field names.
+
+        Regression for https://github.com/keplergl/kepler.gl/issues/4598.
+        ``DataFrame.columns`` is a RangeIndex of ints. The JSON encoder sends
+        those as numbers, and the widget crashes on ``field.name.toLowerCase``.
+        """
+        df = pd.DataFrame([[-122.4, 37.8]])
+        result = serialize_dataset(df, "data")
+        assert result["format"] == "df"
+        assert result["data"]["columns"] == ["0", "1"]
+        assert result["data"]["data"] == [[-122.4, 37.8]]
+        assert json.loads(json.dumps(result))["data"]["columns"] == ["0", "1"]
+        assert list(df.columns) == [0, 1]
+
+    @pytest.mark.parametrize(
+        "columns",
+        [
+            [0, 1],
+            [1.5, True, None],
+            pd.Index([10**400], dtype=object),
+            [b"lat", b"lng"],
+            pd.MultiIndex.from_tuples([(0, "lat"), (1, "lng")]),
+            pd.MultiIndex.from_tuples([(1, None), (0, "lat")]),
+            [pd.Timestamp("2017-02-01 00:00:00")],
+        ],
+    )
+    def test_serialize_dataframe_column_names_match_arrow(self, columns):
+        """JSON field names match the strings Arrow already sends."""
+        df = pd.DataFrame([[0] * len(columns)], columns=columns)
+        original = [col for col in df.columns]
+        result = serialize_dataset(df, "data")
+        arrow = serialize_dataset(df, "data", use_arrow=True)
+        arrow_names = list(
+            pa.ipc.open_stream(base64.b64decode(arrow["data"])).read_all().schema.names
+        )
+        assert result["data"]["columns"] == arrow_names
+        assert all(isinstance(name, str) for name in arrow_names)
+        assert json.loads(json.dumps(result))["data"]["columns"] == arrow_names
+        assert [col for col in df.columns] == original
+
+    @pytest.mark.parametrize("use_arrow", [False, True])
+    @pytest.mark.parametrize("columns", [
+        [0, "0"],
+        [b"lat", "lat"],
+        pd.MultiIndex.from_tuples([(0, "lat"), ("0", "lat")]),
+    ])
+    def test_rejects_colliding_column_names(self, columns, use_arrow):
+        df = pd.DataFrame([[1, 2]], columns=columns)
+        with pytest.raises(ValueError, match="Multiple column labels map to field name"):
+            serialize_dataset(df, "data", use_arrow=use_arrow)
+
     def test_serialize_dataframe_with_hex_data(self):
         """Test DataFrame with H3 hex IDs and mixed types (from Load kepler.gl.ipynb)."""
         df = pd.DataFrame({
@@ -85,6 +137,33 @@ class TestGeoDataFrameSerialization:
         assert result["id"] == "test"
         assert result["format"] == "geoarrow"
         assert "data" in result
+
+    def test_serialize_geodataframe_integer_column_names(self):
+        """Integer GeoDataFrame labels become Arrow field names.
+
+        ``pa.table`` rejects an integer name (``expected bytes, int found``),
+        so the widget dataset is never created.
+        """
+        gdf = gpd.GeoDataFrame({0: [Point(-122.4, 37.8)], 1: ["pier"]}).set_geometry(0)
+        result = serialize_dataset(gdf, "data")
+        assert result["format"] == "geoarrow"
+        table = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
+        assert list(table.schema.names) == ["0", "1"]
+        assert table.column("0")[0].as_py() == {"x": -122.4, "y": 37.8}
+        assert table.column("1").to_pylist() == ["pier"]
+        assert list(gdf.columns) == [0, 1]
+
+    def test_rejects_attribute_colliding_with_geometry(self):
+        gdf = gpd.GeoDataFrame({0: [Point(1, 2)], "0": ["pier"]}).set_geometry(0)
+        with pytest.raises(ValueError, match="Multiple column labels map to field name '0'"):
+            serialize_dataset(gdf, "data")
+
+    def test_missing_column_labels_preserve_active_geometry(self):
+        geom = float("nan")
+        gdf = gpd.GeoDataFrame({geom: [Point(1, 2)], pd.NA: ["pier"]}).set_geometry(geom)
+        result = serialize_dataset(gdf, "data")
+        assert _arrow_column(result, "nan")[0].as_py() == {"x": 1, "y": 2}
+        assert _arrow_column(result, "<NA>")[0].as_py() == "pier"
 
     def test_serialize_geodataframe_with_timestamp(self):
         """Test GeoDataFrame with pd.Timestamp column.
