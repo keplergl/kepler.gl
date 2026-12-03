@@ -281,9 +281,10 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             if isinstance(dtype, pd.SparseDtype):
                 column = column.sparse.to_dense()
             values = column.tolist()
-        elif pd.api.types.is_datetime64_any_dtype(dtype):
+        elif pd.api.types.is_datetime64_any_dtype(value_dtype):
             # Jupyter adds the kernel's UTC offset to naive datetimes, so send ISO strings.
-            # Series.dt.strftime fails on Arrow-backed timestamps, so format each value
+            # Categorical columns report CategoricalDtype; format their datetime values too.
+            # Series.dt.strftime fails on Arrow-backed timestamps, so format each value.
             values = (
                 None if pd.isna(t) else t.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
                 for t in df.iloc[:, c]

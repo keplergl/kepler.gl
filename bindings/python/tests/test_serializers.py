@@ -1311,6 +1311,25 @@ class TestEdgeCases:
         ]
         json.dumps(result, allow_nan=False)
 
+    @pytest.mark.parametrize("tz, offset", [(None, ""), ("Asia/Taipei", "+0800")])
+    def test_serialize_dataframe_categorical_datetime(self, tz, offset):
+        """Categorical datetimes use the same ISO strings as a datetime Series.
+
+        A categorical column would otherwise stay as Timestamp objects. Jupyter
+        then reads a naive timestamp in the kernel's local time zone.
+        """
+        values = pd.to_datetime(["2024-01-01 00:00:00.000", "2024-01-01 00:00:00.000", None])
+        if tz:
+            values = values.tz_localize(tz)
+        df = pd.DataFrame({"time": pd.Series(pd.Categorical(values))})
+        result = serialize_dataset(df, "categorical_dt")
+        assert result["data"]["data"] == [
+            ["2024-01-01T00:00:00.000000" + offset],
+            ["2024-01-01T00:00:00.000000" + offset],
+            [None],
+        ]
+        json.dumps(result, allow_nan=False)
+
     def test_serialize_dataframe_arrow_with_nan(self):
         """Arrow serialization of a DataFrame containing NaN should not raise,
         and NaN should round-trip as null in Arrow."""
