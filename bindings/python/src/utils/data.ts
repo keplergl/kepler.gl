@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {StructRow, Vector, tableFromIPC} from 'apache-arrow';
+import {DataType, StructRow, Vector, tableFromIPC} from 'apache-arrow';
 import {parseWKB} from '@math.gl/wkb';
 import GeoJSON from 'ol/format/GeoJSON.js';
 import WKB from 'ol/format/WKB.js';
@@ -82,6 +82,8 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   const decoders = table.schema.fields.map(field =>
     getGeoArrowDecoder(field.metadata.get(GEOARROW_METADATA_KEY))
   );
+  // Decimal columns store an unscaled integer. The scale lives only on the type.
+  const decimalScales = table.schema.fields.map(field => decimalScale(field.type));
   const fields = table.schema.fields.map((field, fieldIndex) => {
     const isGeometry = Boolean(decoders[fieldIndex]);
     return {
@@ -103,7 +105,12 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
     for (let colIdx = 0; colIdx < table.numCols; colIdx++) {
       const value = table.getChildAt(colIdx)?.get(rowIdx);
       const decode = decoders[colIdx];
-      row.push(decode && value != null ? decode(value) : value);
+      const scale = decimalScales[colIdx];
+      if (scale !== undefined && value != null) {
+        row.push(decimalToNumber(value, scale, fields[colIdx].name));
+      } else {
+        row.push(decode && value != null ? decode(value) : value);
+      }
     }
     rows.push(row);
   }
@@ -171,15 +178,49 @@ function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string) | u
 }
 
 /**
+ * Decimal scale from the type, including a dictionary whose values are decimals.
+ * Arrow's `toString()` is `Decimal[precision e scale]`, not `Decimal`.
+ */
+function decimalScale(arrowType: DataType): number | undefined {
+  if (DataType.isDecimal(arrowType)) {
+    return arrowType.scale;
+  }
+  if (DataType.isDictionary(arrowType) && DataType.isDecimal(arrowType.dictionary)) {
+    return arrowType.dictionary.scale;
+  }
+  return undefined;
+}
+
+function decimalToNumber(words: Uint32Array, scale: number, column: string): number {
+  // Arrow stores a signed integer in 32-bit words, least significant first.
+  let bits = 0n;
+  for (let i = words.length - 1; i >= 0; i--) {
+    bits = (bits << 32n) | BigInt(words[i]);
+  }
+  const unscaled = BigInt.asIntN(words.length * 32, bits);
+  const number = Number(`${unscaled}e${-scale}`);
+  if (!Number.isFinite(number) || (number === 0 && unscaled !== 0n)) {
+    throw new RangeError(
+      `Column '${column}' contains a decimal outside the range of a JavaScript number. ` +
+        'Convert the column to strings or rescale the values before adding the dataset.'
+    );
+  }
+  return number;
+}
+
+/**
  * Map Arrow data type to Kepler field type
  */
 function arrowTypeToKeplerType(arrowType: any): string {
   const typeStr = arrowType.toString();
 
+  if (decimalScale(arrowType) !== undefined) {
+    return ALL_FIELD_TYPES.real;
+  }
   if (typeStr.startsWith('Int') || typeStr.startsWith('Uint')) {
     return ALL_FIELD_TYPES.integer;
   }
-  if (typeStr.startsWith('Float') || typeStr === 'Decimal') {
+  if (typeStr.startsWith('Float')) {
     return ALL_FIELD_TYPES.real;
   }
   if (typeStr === 'Bool') {
@@ -201,10 +242,13 @@ function arrowTypeToKeplerType(arrowType: any): string {
 function arrowTypeToAnalyzerType(arrowType: any): string {
   const typeStr = arrowType.toString();
 
+  if (decimalScale(arrowType) !== undefined) {
+    return 'FLOAT';
+  }
   if (typeStr.startsWith('Int') || typeStr.startsWith('Uint')) {
     return 'INT';
   }
-  if (typeStr.startsWith('Float') || typeStr === 'Decimal') {
+  if (typeStr.startsWith('Float')) {
     return 'FLOAT';
   }
   if (typeStr === 'Bool') {
