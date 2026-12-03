@@ -6,11 +6,10 @@
 import pathlib
 import copy
 import anywidget
-import geopandas as gpd
 import pandas as pd
 import traitlets
 
-from .serializers import data_to_json, data_from_json, _use_arrow_for_dataset
+from .serializers import data_to_json, data_from_json
 from ._html_export import export_map_html, DEFAULT_KEPLER_GL_CDN_VERSION
 
 _STATIC_DIR = pathlib.Path(__file__).parent / "static"
@@ -108,19 +107,14 @@ class KeplerGl(anywidget.AnyWidget):
                 keep the format they were added with. A PyArrow table is always
                 sent as Arrow IPC.
         """
-        previous_use_arrow = _use_arrow_for_dataset(self, name)
         if use_arrow is None:
             self._dataset_use_arrow.pop(name, None)
         else:
             self._dataset_use_arrow[name] = use_arrow
 
-        if (
-            self.data.get(name) is data
-            and isinstance(data, pd.DataFrame)
-            and not isinstance(data, gpd.GeoDataFrame)
-            and previous_use_arrow != _use_arrow_for_dataset(self, name)
-        ):
-            # Traitlets sees equal data, but the frontend needs the new encoding.
+        if self.data.get(name) is data and isinstance(data, pd.DataFrame):
+            # Dict equality treats identical values as equal before comparing
+            # contents, so an in-place edit or an encoding-only resend is silent.
             self._notify_trait("data", self.data, self.data)
             return
 
