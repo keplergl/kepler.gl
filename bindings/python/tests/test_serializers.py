@@ -764,6 +764,7 @@ class TestEdgeCases:
         """
         import datetime
 
+        import numpy as np
         from jupyter_client.session import json_packer
 
         one_day = 86_400_000_000_000
@@ -795,14 +796,14 @@ class TestEdgeCases:
         json_packer({"rows": rows})
 
         objects = pd.DataFrame({
-            'duration': [datetime.timedelta(days=1), pd.Timedelta(nanoseconds=17), None],
-            'month': [pd.Period('2024-01', freq='M'), None, pd.Period('2024Q1', freq='Q-DEC')],
+            'duration': pd.Series([
+                datetime.timedelta(days=1), pd.Timedelta(nanoseconds=17), None,
+                datetime.timedelta.max, np.timedelta64(2, 'M'), np.timedelta64(12, 'ps'),
+            ], dtype=object),
         })
         object_rows = serialize_dataset(objects, "objects")["data"]["data"]
         assert object_rows == [
-            [one_day, "2024-01"],
-            [17, None],
-            [None, "2024Q1"],
+            [one_day], [17], [None], [str(datetime.timedelta.max)], ["2 months"], ["12 picoseconds"],
         ]
         json_packer({"rows": object_rows})
 
@@ -821,6 +822,20 @@ class TestEdgeCases:
         rows = serialize_dataset(pd.DataFrame({"duration": duration}), "data")["data"]["data"]
         assert rows == [[86_400_000_000_000], [None]]
         json_packer({"rows": rows})
+
+    @pytest.mark.parametrize("unit,count,expected", [
+        ("s", 2**62, "4611686018427387904 s"),
+        ("ns", -(2**63), -(2**63)),
+    ])
+    def test_arrow_duration_extremes(self, unit, count, expected):
+        from jupyter_client.session import json_packer
+
+        dtype = pa.duration(unit)
+        values = pa.array([count, None], type=dtype)
+        duration = pd.Series(values, dtype=pd.ArrowDtype(dtype))
+        payload = serialize_dataset(pd.DataFrame({"duration": duration}), "data")
+        assert payload["data"]["data"] == [[expected], [None]]
+        json_packer(payload)
 
     @pytest.mark.parametrize("dtype", ["Sparse[uint64]", "category"])
     def test_serialize_integer_extension_columns(self, dtype):
