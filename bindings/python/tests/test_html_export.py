@@ -16,7 +16,6 @@ import pytest
 from shapely.geometry import Point
 
 from keplergl import KeplerGl
-from keplergl.serializers import serialize_dataset
 from keplergl._html_export import (
     _dataset_to_csv,
     _dataset_to_geojson,
@@ -72,6 +71,10 @@ def _decode_json_after(page, marker):
     start = page.index(marker) + len(marker)
     value, _ = json.JSONDecoder().raw_decode(page[start:])
     return value
+
+
+def _exported_rows(page):
+    return json.loads(_decode_json_after(page, "keplerGl.processCsvData(JSON.parse("))
 
 
 def _assert_script_payload_contained(page, payload):
@@ -268,55 +271,26 @@ class TestDatasetToGeojson:
 class TestSerializeDatasetsForHtml:
     """Tests for _serialize_datasets_for_html JS snippet generation."""
 
-    def test_dataframe_uses_widget_rows(self, sample_df):
-        js = _serialize_datasets_for_html({"cities": sample_df})
-        assert "data: keplerRows(" in js
-        assert "processCsvData" not in js
-        assert _decode_json_after(js, "data: keplerRows(") == serialize_dataset(sample_df, "cities")["data"]
+    def test_empty_dataframe_keeps_header(self):
+        js = _serialize_datasets_for_html({"empty": pd.DataFrame(columns=["lat", "lng"])})
+        assert _exported_rows(js) == [["lat", "lng"]]
 
-    def test_object_column_matches_widget_payload(self):
-        """Nested cells stay JSON values, not Python repr text inside CSV."""
+    def test_nested_cells_and_timestamps(self):
         df = pd.DataFrame({
-            "lat": [37.8, None],
-            "metadata": [{"category": "food", "rating": 5}, None],
+            "metadata": [{"category": "food"}, None],
             "tags": [["food", "late"], None],
             "when": pd.to_datetime(["2024-01-15 10:30:00", None]),
         })
+        assert _exported_rows(_serialize_datasets_for_html({"places": df})) == [
+            ["metadata", "tags", "when"],
+            [{"category": "food"}, ["food", "late"], "2024-01-15T10:30:00.000000"],
+            [None, None, None],
+        ]
+
+    def test_nested_missing_values(self):
+        df = pd.DataFrame({"metadata": [{"values": [float("nan"), float("inf"), "NaN"]}, None]})
         js = _serialize_datasets_for_html({"places": df})
-        assert "processCsvData" not in js
-        assert "{'category'" not in js
-        table = _decode_json_after(js, "data: keplerRows(")
-        assert table == serialize_dataset(df, "places")["data"]
-        assert table["data"][0][1] == {"category": "food", "rating": 5}
-        assert table["data"][0][2] == ["food", "late"]
-
-    def test_object_column_keeps_field_type(self, tmp_path):
-        """The widget table loader assigns the same object field as the notebook."""
-        binding = Path(__file__).resolve().parents[1]
-        esbuild = binding / "node_modules" / ".bin" / "esbuild"
-        if not esbuild.is_file() or shutil.which("node") is None:
-            pytest.skip("object-column loader requires Node and the widget npm dependencies")
-
-        df = pd.DataFrame({
-            "lat": [37.8],
-            "metadata": [{"category": "food", "rating": 5}],
-        })
-        table = _decode_json_after(_serialize_datasets_for_html({"export": df}), "data: keplerRows(")
-        payloads = [serialize_dataset(df, "widget"), {"id": "export", "format": "df", "data": table}]
-        bundle = tmp_path / "load-widget-datasets.cjs"
-        subprocess.run(
-            [esbuild, "tests/load-widget-datasets.js", "--bundle", "--platform=node", f"--outfile={bundle}"],
-            cwd=binding,
-            check=True,
-        )
-        snapshots = json.loads(subprocess.check_output(
-            ["node", bundle], input=json.dumps(payloads), text=True, timeout=30,
-        ))
-        assert snapshots[0] == snapshots[1]
-        metadata = next(field for field in snapshots[1]["fields"] if field["name"] == "metadata")
-        assert metadata["type"] == "object"
-        assert metadata["analyzerType"] == "OBJECT"
-        assert snapshots[1]["rows"] == [[37.8, {"category": "food", "rating": 5}]]
+        assert _exported_rows(js) == [["metadata"], [{"values": [None, None, "NaN"]}], [None]]
 
     def test_geojson_dict_produces_processGeojson_call(self):
         geojson = {"type": "FeatureCollection", "features": []}
@@ -349,9 +323,8 @@ class TestSerializeDatasetsForHtml:
             "tabular": sample_df,
             "spatial": sample_gdf,
         })
-        assert "data: keplerRows(" in js
+        assert _exported_rows(js)[0] == ["lat", "lng", "value"]
         assert "processGeojson" in js
-        assert "processCsvData" not in js
         assert '"tabular"' in js
         assert '"spatial"' in js
 
@@ -381,7 +354,7 @@ class TestSerializeDatasetsForHtml:
         assert "\u2028" not in js
         assert "\u2029" not in js
         assert _decode_json_after(js, "id: ") == payload
-        assert _decode_json_after(js, "data: keplerRows(")["data"] == [[payload]]
+        assert _exported_rows(js)[1:] == [[payload]]
 
         feature = {
             "type": "Feature",
@@ -521,8 +494,7 @@ class TestExportMapHtml:
     def test_contains_dataset(self, sample_df):
         html = export_map_html(data={"my_data": sample_df}, config={})
         assert "my_data" in html
-        assert "data: keplerRows(" in html
-        assert _decode_json_after(html, "data: keplerRows(")["columns"] == ["lat", "lng", "value"]
+        assert _exported_rows(html)[0] == ["lat", "lng", "value"]
 
     def test_read_only_mode(self, sample_df):
         html = export_map_html(data={"d": sample_df}, config={}, read_only=True)
@@ -669,24 +641,24 @@ class TestExportMapHtml:
         payload = _INJECTED_SCRIPT
         page = export_map_html({"data": pd.DataFrame({"value": [payload]})}, {})
         _assert_script_payload_contained(page, payload)
-        assert _decode_json_after(page, "data: keplerRows(")["data"] == [[payload]]
+        assert _exported_rows(page)[1:] == [[payload]]
 
     def test_script_end_tag_match_is_case_insensitive(self):
         payload = "</ScRiPt><ScRiPt>globalThis.injected=1</ScRiPt>"
         page = export_map_html({"data": pd.DataFrame({"value": [payload]})}, {})
         _assert_script_payload_contained(page, payload)
-        assert _decode_json_after(page, "data: keplerRows(")["data"] == [[payload]]
+        assert _exported_rows(page)[1:] == [[payload]]
 
     def test_javascript_line_separators_stay_inside_strings(self):
         payload = "line\u2028sep\u2029"
         page = export_map_html({"data": pd.DataFrame({"value": [payload]})}, {})
         _assert_script_payload_contained(page, payload)
-        assert _decode_json_after(page, "data: keplerRows(")["data"] == [[payload]]
+        assert _exported_rows(page)[1:] == [[payload]]
 
     def test_angle_bracket_in_cell_round_trips(self):
         value = "5 < 10"
         page = export_map_html({"d": pd.DataFrame({"note": [value]})}, {})
-        assert _decode_json_after(page, "data: keplerRows(")["data"] == [[value]]
+        assert _exported_rows(page)[1:] == [[value]]
         assert "<" not in "".join(_script_texts(page))
 
     def test_every_script_interpolation_escapes_terminators(self):
@@ -772,7 +744,12 @@ class TestSaveToHtml:
         subprocess.run([esbuild, "tests/check-export-layers.mjs", "--bundle", "--platform=node",
                         f"--outfile={bundle}"], cwd=binding, check=True)
         config = json.loads(subprocess.check_output(["node", bundle, "save"]))
-        widget = KeplerGl(data={"cities": sample_df}, config=config)
+        nested = {"__proto__": {"category": "food"}, "rating": 5}
+        df = sample_df.assign(lat=sample_df.lat.astype(str), lng=[-122.4194, "-118.2437"])
+        df[123] = [nested, None]
+        df["tags"] = [["late", "food"], None]
+        df.columns = ["lat", "lng", "value", 123, "value"]
+        widget = KeplerGl(data={"cities": df}, config=config)
         out = tmp_path / "layers.html"
         widget.save_to_html(file_name=out)
         page = out.read_text()
@@ -784,6 +761,14 @@ class TestSaveToHtml:
         ))
         assert restored["layers"] == {"locations": "point", "totals": "donut"}
         assert restored["categories"] == ["value"]
+        assert restored["fields"] == [
+            ["lat", "real"], ["lng", "real"], ["value", "integer"],
+            ["123", "object"], ["value-0", "array"],
+        ]
+        assert restored["rows"] == [
+            [37.7749, -122.4194, 100, nested, ["late", "food"]],
+            [34.0522, -118.2437, 200, None, None],
+        ]
 
     def test_save_to_html_escapes_script_terminator(self, tmp_path):
         payload = _INJECTED_SCRIPT
@@ -792,7 +777,7 @@ class TestSaveToHtml:
         widget.save_to_html(file_name=str(out))
         page = out.read_text()
         _assert_script_payload_contained(page, payload)
-        assert _decode_json_after(page, "data: keplerRows(")["data"] == [[payload]]
+        assert _exported_rows(page)[1:] == [[payload]]
 
     def test_saves_with_config(self, sample_df, tmp_path):
         config = {"version": "v1", "config": {"mapState": {"zoom": 5}}}

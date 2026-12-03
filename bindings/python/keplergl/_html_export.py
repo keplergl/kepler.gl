@@ -132,12 +132,32 @@ def _json_for_script(value, **kwargs) -> str:
     return _escape_script_json(json.dumps(value, **kwargs))
 
 
+def _dataframe_rows_for_script(dataset, name, json_encoder) -> str:
+    table = serialize_dataframe(dataset, name)["data"]
+    # A header row also works for empty tables. processCsvData disambiguates
+    # duplicate names before inference and expects string labels.
+    rows = [[str(label) for label in table["columns"]]]
+    for row in table["data"]:
+        # The scalar parser checks the first non-null cell to decide whether a
+        # column needs parsing. Use consistent input for mixed numbers and text.
+        rows.append([str(cell) if isinstance(cell, (int, float)) else cell for cell in row])
+
+    options = {"ensure_ascii": False, "separators": (",", ":")}
+    rows_json = json.dumps(rows, default=json_encoder, **options)
+    # Nested containers can still contain non-finite floats. Only re-encode
+    # these tables, preserving quoted strings such as "NaN" verbatim.
+    if "NaN" in rows_json or "Infinity" in rows_json:
+        rows = json.loads(rows_json, parse_constant=lambda _: None)
+        rows_json = json.dumps(rows, allow_nan=False, **options)
+    # JSON.parse in the bootstrap preserves own object keys such as __proto__.
+    return _json_for_script(rows_json, ensure_ascii=False)
+
+
 def _serialize_datasets_for_html(data: dict, json_encoder=str) -> str:
     """Serialize datasets dict into JS code that calls addDataToMap.
 
-    GeoJSON uses ``processGeojson``. DataFrames use the widget's column/row
-    JSON, read by ``keplerRows``, so nested cells stay objects. CSV text still
-    uses ``processCsvData``.
+    GeoJSON uses ``processGeojson``. CSV text and DataFrame row arrays both
+    use ``processCsvData`` for field inference and scalar parsing.
 
     Args:
         data: Dict mapping dataset names to data objects.
@@ -154,11 +174,9 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> str:
             )
             continue
         if isinstance(dataset, pd.DataFrame):
-            # Same payload as the widget. CSV would stringify dict and list cells.
-            table = serialize_dataframe(dataset, name)["data"]
             snippets.append(
                 f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
-                f"data: keplerRows({_json_for_script(table, ensure_ascii=False, default=json_encoder)})}});"
+                f"data: keplerGl.processCsvData(JSON.parse({_dataframe_rows_for_script(dataset, name, json_encoder)}))}});"
             )
             continue
         csv_str = _dataset_to_csv(dataset)
@@ -400,12 +418,6 @@ def export_map_html(
 
     <script type="text/kepler-bootstrap">
       (function customize(keplerGl, store) {{
-        function keplerRows(table) {{
-          return {{
-            fields: table.columns.map(function (name) {{ return {{name: name}}; }}),
-            rows: table.data
-          }};
-        }}
         var datasets = [];
 {dataset_js}
 

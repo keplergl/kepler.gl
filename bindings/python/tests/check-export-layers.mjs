@@ -28,7 +28,7 @@ async function loadExportedLayers(bootstrap) {
       const {datasets, layers} = store.getState().keplerGl.map.visState;
       if (datasets.cities) {
         unsubscribe();
-        resolve(layers);
+        resolve({layers, table: datasets.cities});
       }
     });
   });
@@ -37,9 +37,11 @@ async function loadExportedLayers(bootstrap) {
     store,
     window: {setTimeout: callback => callback()}
   });
-  const layers = await loaded;
+  const {layers, table} = await loaded;
   const donut = layers.find(layer => layer.type === 'donut');
   return {
+    fields: table.fields.map(({name, type}) => [name, type]),
+    rows: table.dataContainer.flattenData(),
     layers: Object.fromEntries(layers.map(layer => [layer.id, layer.type])),
     categories: donut?.config.visConfig.composition.categories.map(category => category.field)
   };
