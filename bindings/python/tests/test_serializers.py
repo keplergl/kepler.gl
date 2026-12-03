@@ -833,6 +833,89 @@ class TestEdgeCases:
         rows = serialize_dataset(df, "durations")["data"]["data"]
         assert json.loads(json.dumps(rows, allow_nan=False)) == [[17], [None]]
 
+    def test_serialize_timedelta_and_period_for_jupyter(self):
+        """Durations and periods must survive Jupyter's message packer.
+
+        Every resolution is an integer nanosecond count, including a one-day
+        timedelta that pandas stores as microseconds. Periods use their label.
+        A duration that cannot be expressed in nanoseconds keeps pandas' text.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4599.
+        """
+        import datetime
+
+        import numpy as np
+        from jupyter_client.session import json_packer
+
+        one_day = 86_400_000_000_000
+        frame = pd.DataFrame({
+            'duration': pd.to_timedelta(['1 day']),
+            'month': pd.period_range('2024-01', periods=1, freq='M'),
+        })
+        payload = serialize_dataset(frame, "data")
+        assert payload["data"]["data"] == [[one_day, "2024-01"]]
+        json_packer(payload)
+
+        mixed = pd.DataFrame({
+            'duration': pd.to_timedelta(['1 day', '-1 days +12:30:00.5', None]),
+            'elapsed': pd.Series([17, pd.NaT, pd.Timedelta(0)], dtype='timedelta64[ns]'),
+            'month': pd.Series([
+                pd.Period('2024-01', freq='M'),
+                pd.NaT,
+                pd.Period('2024Q1', freq='Q-DEC'),
+            ]),
+            'lat': [1.5, float('nan'), 3.0],
+        })
+        rows = serialize_dataset(mixed, "mixed")["data"]["data"]
+        assert rows == [
+            [one_day, 17, "2024-01", 1.5],
+            [-41_399_500_000_000, None, None, None],
+            [None, 0, "2024Q1", 3.0],
+        ]
+        assert all(isinstance(row[0], (int, type(None))) for row in rows)
+        json_packer({"rows": rows})
+
+        objects = pd.DataFrame({
+            'duration': pd.Series([
+                datetime.timedelta(days=1), pd.Timedelta(nanoseconds=17), None,
+                datetime.timedelta.max, np.timedelta64(2, 'M'), np.timedelta64(12, 'ps'),
+            ], dtype=object),
+        })
+        object_rows = serialize_dataset(objects, "objects")["data"]["data"]
+        assert object_rows == [
+            [one_day], [17], [None], [str(datetime.timedelta.max)], ["2 months"], ["12 picoseconds"],
+        ]
+        json_packer({"rows": object_rows})
+
+        huge = pd.Series([2**62], dtype="timedelta64[s]")
+        huge_rows = serialize_dataset(pd.DataFrame({"duration": huge}), "huge")["data"]["data"]
+        assert huge_rows == [["53375995583650 days 07:45:04"]]
+        json_packer({"rows": huge_rows})
+
+    @pytest.mark.parametrize("dtype", [None, "category", "duration[us][pyarrow]"])
+    def test_serialize_duration_extension_columns(self, dtype):
+        from jupyter_client.session import json_packer
+
+        duration = pd.to_timedelta(["1 day", None])
+        if dtype is not None:
+            duration = pd.Series(duration, dtype=dtype)
+        rows = serialize_dataset(pd.DataFrame({"duration": duration}), "data")["data"]["data"]
+        assert rows == [[86_400_000_000_000], [None]]
+        json_packer({"rows": rows})
+
+    @pytest.mark.parametrize("unit,count,expected", [
+        ("s", 2**62, "4611686018427387904 s"),
+        ("ns", -(2**63), -(2**63)),
+    ])
+    def test_arrow_duration_extremes(self, unit, count, expected):
+        from jupyter_client.session import json_packer
+
+        dtype = pa.duration(unit)
+        values = pa.array([count, None], type=dtype)
+        duration = pd.Series(values, dtype=pd.ArrowDtype(dtype))
+        payload = serialize_dataset(pd.DataFrame({"duration": duration}), "data")
+        assert payload["data"]["data"] == [[expected], [None]]
+        json_packer(payload)
+
     @pytest.mark.parametrize("dtype", ["Sparse[uint64]", "category"])
     def test_serialize_integer_extension_columns(self, dtype):
         big = 2**63 + 1
