@@ -135,6 +135,48 @@ def test_same_dataframe_sends_format_changes(sample_df, monkeypatch, default, fo
     ] == formats
 
 
+def test_add_data_notifies_after_inplace_dataframe_edit(monkeypatch):
+    """Re-adding a mutated DataFrame must sync the edited values."""
+    import pandas as pd
+
+    df = pd.DataFrame({"lat": [37.8], "lng": [-122.4]})
+    widget = KeplerGl(data={"data": df})
+    events = []
+    widget.observe(lambda change: events.append(change["name"]), names="data")
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    df.loc[0, "lat"] = 40.0
+    widget.add_data(df, name="data")
+
+    assert widget.data["data"]["lat"].tolist() == [40.0]
+    assert events == ["data"]
+    sent = send.call_args.kwargs["data"]["state"]["data"]["data"]
+    assert sent["data"]["data"] == [[40.0, -122.4]]
+
+
+def test_add_data_notifies_after_inplace_geodataframe_edit(sample_gdf, monkeypatch):
+    """A GeoDataFrame is stored by identity too, so an in-place edit must notify."""
+    import base64
+    import pyarrow as pa
+
+    widget = KeplerGl(data={"places": sample_gdf})
+    events = []
+    widget.observe(lambda change: events.append(change["name"]), names="data")
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    sample_gdf.loc[0, "name"] = "Oakland"
+    widget.add_data(sample_gdf, name="places")
+
+    assert events == ["data"]
+    send.assert_called_once()
+    sent = send.call_args.kwargs["data"]["state"]["data"]["places"]
+    assert sent["format"] == "geoarrow"
+    table = pa.ipc.open_stream(base64.b64decode(sent["data"])).read_all()
+    assert table["name"].to_pylist() == ["Oakland", "LA"]
+
+
 def test_same_arrow_table_keeps_its_encoding_without_another_update(monkeypatch):
     import pyarrow as pa
 

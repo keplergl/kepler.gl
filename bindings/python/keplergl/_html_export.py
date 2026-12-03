@@ -128,14 +128,58 @@ def _arrow_payload_for_html(table, json_encoder):
     return "processGeojson", _dataset_to_geojson(frame, json_encoder=json_encoder), active
 
 
-def _fixup_geojson_columns(config: Optional[dict], geometry_columns: dict) -> Optional[dict]:
-    """Rewrite layer column references for GeoJSON datasets.
+def _feature_property_names(geojson: dict) -> set:
+    """Property names ``processGeojson`` keeps besides ``_geojson``.
 
-    ``processGeojson`` stores the geometry as ``_geojson`` regardless of the
-    original column name.  Configs produced by the Jupyter widget use the
-    source GeoDataFrame column name (commonly ``geometry``), so the layer
-    merger cannot match them.  This helper patches those references so the
-    exported HTML applies the full config.
+    ``processGeojson`` stores each feature geometry as ``_geojson`` and copies
+    the feature's other properties onto the row. A property named ``_geojson``
+    is overwritten by that geometry, so it is not a separate column. This
+    follows ``@mapbox/geojson-normalize``: a FeatureCollection is used as-is, a
+    Feature is wrapped, and a bare geometry becomes one feature with no
+    properties.
+    """
+    if not isinstance(geojson, dict):
+        return set()
+
+    geojson_type = geojson.get("type")
+    if geojson_type == "FeatureCollection":
+        features = geojson.get("features")
+        if not isinstance(features, (list, tuple)):
+            return set()
+    elif geojson_type == "Feature":
+        features = [geojson]
+    else:
+        return set()
+
+    names: set = set()
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        geometry = feature.get("geometry")
+        # Keep a feature that has a geometry, and an unlocated Feature whose
+        # geometry is explicitly null. A missing geometry key is not a row.
+        kept = bool(geometry) or (
+            feature.get("type") == "Feature" and "geometry" in feature and geometry is None
+        )
+        if not kept:
+            continue
+        properties = feature.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        for key in properties:
+            if key != "_geojson":
+                # JSON object keys are strings, including Python numeric, bool and None keys.
+                names.add(key if isinstance(key, str) else json.dumps(key))
+    return names
+
+
+def _fixup_geojson_columns(
+    config: Optional[dict], geometry_columns: dict[str, str | set[str]]
+) -> Optional[dict]:
+    """Map a saved layer's source geometry to the exported feature geometry.
+
+    For GeoArrow we know the active geometry column name. Other GeoJSON
+    inputs supply the set of feature properties that keep their names.
     """
     if not config or not geometry_columns:
         return config
@@ -154,11 +198,14 @@ def _fixup_geojson_columns(config: Optional[dict], geometry_columns: dict) -> Op
         columns = layer_cfg.get("columns", {})
         if not isinstance(columns, dict) or "geojson" not in columns:
             continue
-        # GeoArrow names the active geometry. Its secondary WKT properties
-        # keep their own names. Other GeoJSON inputs use the existing remap.
-        active = geometry_columns[data_id]
-        if active is None or columns["geojson"] == active:
-            columns["geojson"] = "_geojson"
+        column = columns["geojson"]
+        source = geometry_columns[data_id]
+        if isinstance(source, str):
+            if column != source:
+                continue
+        elif isinstance(column, str) and column in source:
+            continue
+        columns["geojson"] = "_geojson"
     return config
 
 
@@ -184,8 +231,8 @@ def _json_for_script(value, **kwargs) -> str:
     return _escape_script_json(json.dumps(value, **kwargs))
 
 
-def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dict]:
-    """Build the dataset snippet and record each GeoJSON dataset's active column."""
+def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dict[str, str | set[str]]]:
+    """Build the dataset snippet and collect the columns used to restore its layers."""
     snippets = []
     geometry_columns = {}
     for name, dataset in data.items():
@@ -206,7 +253,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                     continue
 
         if processor == "processGeojson":
-            geometry_columns[name] = active
+            geometry_columns[name] = active if active is not None else _feature_property_names(payload)
         name_js = _json_for_script(name, ensure_ascii=False)
         data_js = _json_for_script(payload, ensure_ascii=False)
         if processor:
