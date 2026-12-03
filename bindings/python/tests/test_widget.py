@@ -284,6 +284,32 @@ def test_geometry_collections_reach_widget_decoder(load_widget_datasets, crs, x)
     assert frame.geometry.iloc[1] == mixed
 
 
+def test_projected_geoarrow_table_reaches_widget_in_lonlat(load_widget_datasets):
+    """A projected GeoArrow table is loaded as longitude and latitude.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4592.
+    """
+    import json
+
+    import geoarrow.pyarrow as ga
+    import geopandas as gpd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    series = gpd.GeoSeries([Point(-122.4, 37.8), None], crs=4326).to_crs(3857)
+    table = pa.table({"geometry": ga.as_geoarrow(series)})
+    projected = table.column("geometry").to_pylist()
+    widget = KeplerGl(data={"projected": table})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["projected"])
+
+    assert decoded["fields"][0]["type"] == "geojson"
+    point = json.loads(decoded["rows"][0][0])
+    assert point["type"] == "Point"
+    assert point["coordinates"] == pytest.approx([-122.4, 37.8])
+    assert decoded["rows"][1] == [None]
+    assert table.column("geometry").to_pylist() == projected
+
+
 def test_empty_arrow_dataframe_keeps_schema(load_widget_datasets):
     """An empty Arrow DataFrame is added with its columns instead of being skipped."""
     import pandas as pd

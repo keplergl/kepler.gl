@@ -111,8 +111,11 @@ def serialize_arrow_table(table: pa.Table, name: str) -> dict:
     """Serialize a PyArrow table as base64-encoded Arrow IPC.
 
     The widget already decodes this payload for ``arrow`` and ``geoarrow``.
-    ``use_arrow`` does not apply: a table is already Arrow.
+    ``use_arrow`` does not apply: a table is already Arrow. GeoArrow columns
+    in another CRS are reprojected to longitude and latitude. The caller's
+    table is left unchanged.
     """
+    table = _reproject_geoarrow_table(table)
     _debug(f"serialize_arrow_table: {table.num_columns} columns, {table.num_rows} rows")
     return {
         "id": name,
@@ -330,6 +333,174 @@ def _reproject_to_wgs84(geometry: gpd.GeoSeries) -> gpd.GeoSeries:
         transformer = Transformer.from_crs(geometry.crs, 4326, always_xy=True)
         return _reproject_by_layout(geometry, transformer, supports_m)
     return geometry.to_crs(4326)
+
+
+def _pyproj_crs(crs):
+    """Return a pyproj CRS, or None when ``crs`` cannot be interpreted."""
+    import pyproj
+
+    try:
+        if hasattr(crs, "to_json_dict"):
+            return pyproj.CRS.from_user_input(crs.to_json_dict())
+        if hasattr(crs, "to_wkt"):
+            return pyproj.CRS.from_user_input(crs.to_wkt())
+        return pyproj.CRS.from_user_input(crs)
+    except Exception:
+        return None
+
+
+def _is_wgs84_lonlat(crs) -> bool:
+    """True when GeoArrow ordinates are already longitude and latitude.
+
+    An omitted CRS is OGC:CRS84, the GeoArrow default. EPSG:4326 is stored
+    with longitude in x, the same way GeoDataFrame export encodes it.
+    """
+    if crs is None:
+        return True
+    import geoarrow.pyarrow as ga
+
+    try:
+        # String CRS equality parses the text, and an unreadable value raises.
+        if crs == ga.OGC_CRS84:
+            return True
+    except Exception:
+        return False
+    proj = _pyproj_crs(crs)
+    if proj is None:
+        return False
+    if proj.to_epsg() == 4326:
+        return True
+    try:
+        import pyproj
+
+        return bool(proj.equals(pyproj.CRS.from_authority("OGC", "CRS84")))
+    except Exception:
+        return False
+
+
+def _crs_text(crs) -> str:
+    try:
+        text = repr(crs)
+    except Exception:
+        text = type(crs).__name__
+    if len(text) > 160:
+        text = text[:157] + "..."
+    return text
+
+
+def _reprojection_error(name: str, crs) -> ValueError:
+    return ValueError(
+        f"Column '{name}' uses coordinate reference system {_crs_text(crs)}, "
+        "which could not be reprojected to longitude and latitude. "
+        "Reproject it to EPSG:4326 before adding the dataset."
+    )
+
+
+def _reproject_geoarrow_column(name: str, column):
+    """Reproject one GeoArrow column to EPSG:4326, or return it unchanged."""
+    crs = getattr(column.type, "crs", None)
+    if _is_wgs84_lonlat(crs):
+        return column
+
+    proj = _pyproj_crs(crs)
+    if proj is None:
+        raise _reprojection_error(name, crs)
+
+    import pandas as pd
+
+    try:
+        # A table column is chunked. Converting the whole column falls back to
+        # WKB and rejects nulls, and GeoPandas cannot read an XYM GeoArrow chunk.
+        chunks = column.chunks if isinstance(column, pa.ChunkedArray) else [column]
+        if len(column) == 0 or not chunks:
+            series = gpd.GeoSeries([], crs=proj)
+        else:
+            parts = [_geoarrow_chunk_to_geoseries(chunk) for chunk in chunks]
+            series = gpd.GeoSeries(pd.concat(parts, ignore_index=True), crs=proj)
+        series = series.set_crs(proj, allow_override=True)
+        return _geoseries_to_geoarrow(_reproject_to_wgs84(series))
+    except Exception as exc:
+        raise _reprojection_error(name, crs) from exc
+
+
+def _geoarrow_chunk_to_geoseries(chunk):
+    """Convert one GeoArrow chunk, including nulls and measured coordinates."""
+    import geoarrow.pyarrow as ga
+
+    try:
+        return ga.to_geopandas(chunk)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # GeoPandas reads XYM as if it had a z field. WKB keeps the measure.
+        return ga.to_geopandas(ga.as_wkb(chunk))
+
+
+def _storage_geoarrow_type(extension_name: str, storage_type):
+    """Return the WKB or WKT extension type for storage that only has metadata."""
+    import geoarrow.pyarrow as ga
+
+    if extension_name == "geoarrow.wkb":
+        options = ((pa.binary(), ga.wkb), (pa.large_binary(), ga.large_wkb))
+        if hasattr(pa, "binary_view"):
+            options = (*options, (pa.binary_view(), ga.wkb_view))
+    elif extension_name == "geoarrow.wkt":
+        options = ((pa.string(), ga.wkt), (pa.large_string(), ga.large_wkt))
+        if hasattr(pa, "string_view"):
+            options = (*options, (pa.string_view(), ga.wkt_view))
+    else:
+        return None
+    for candidate, constructor in options:
+        if storage_type == candidate:
+            return constructor()
+    return None
+
+
+def _wrap_metadata_geoarrow(field: pa.Field, column):
+    """Wrap projected WKB or WKT that is GeoArrow only via field metadata.
+
+    Returns None when the column is not a projected serialized geometry.
+    Native GeoArrow storage without an extension type is rejected, because
+    the projected ordinates would otherwise be sent through unchanged.
+    """
+    extension_name = _field_extension_name(field)
+    if not extension_name or not extension_name.startswith("geoarrow."):
+        return None
+    if getattr(column.type, "extension_name", None):
+        return None
+    metadata = (field.metadata or {}).get(b"ARROW:extension:metadata", b"")
+    if isinstance(metadata, str):
+        metadata = metadata.encode("utf-8")
+    if not metadata:
+        return None
+    try:
+        from geoarrow.types.type_spec import TypeSpec
+
+        crs = TypeSpec.from_extension_metadata(metadata.decode("utf-8")).crs
+    except (ValueError, TypeError, UnicodeError):
+        return None
+    if _is_wgs84_lonlat(crs):
+        return None
+
+    base = _storage_geoarrow_type(extension_name, column.type)
+    if base is None:
+        raise _reprojection_error(field.name, crs)
+    return base.with_metadata(metadata).wrap_array(column)
+
+
+def _reproject_geoarrow_table(table: pa.Table) -> pa.Table:
+    """Return a table whose GeoArrow columns use longitude and latitude."""
+    for index, field in enumerate(table.schema):
+        column = table.column(index)
+        extension_name = getattr(column.type, "extension_name", None)
+        if isinstance(extension_name, str) and extension_name.startswith("geoarrow."):
+            reprojected = _reproject_geoarrow_column(field.name, column)
+        else:
+            wrapped = _wrap_metadata_geoarrow(field, column)
+            if wrapped is None:
+                continue
+            reprojected = _reproject_geoarrow_column(field.name, wrapped)
+        if reprojected is not column:
+            table = table.set_column(index, field.name, reprojected)
+    return table
 
 
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
