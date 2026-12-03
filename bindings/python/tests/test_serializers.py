@@ -761,6 +761,216 @@ class TestArrowSerialization:
         decoded = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
         assert decoded.column("geometry").cast(pa.binary()).to_pylist() == [point_wkb]
 
+    def test_serialize_projected_geoarrow_table_reprojects_to_lonlat(self):
+        """Projected GeoArrow tables are sent as longitude and latitude.
+
+        Regression test for https://github.com/keplergl/kepler.gl/issues/4592.
+        The widget decoder does not transform GeoArrow coordinates.
+        """
+        import geoarrow.pyarrow as ga
+
+        series = gpd.GeoSeries([Point(-122.4, 37.8), None], crs=4326).to_crs(3857)
+        native = ga.as_geoarrow(series)
+        geometry = pa.chunked_array([native.slice(0, 1), native.slice(1, 1)])
+        table = pa.table({
+            "id": pa.array([1, 2], type=pa.int64()),
+            "note": ["sf", None],
+            "geometry": geometry,
+        })
+        projected = geometry.to_pylist()
+
+        result = serialize_dataset(table, "projected")
+        assert result["format"] == "geoarrow"
+        assert table.column("geometry").to_pylist() == projected
+        assert table.column("geometry").type.crs.to_json_dict()["id"]["code"] == 3857
+
+        column = _arrow_column(result, "geometry")
+        point = column[0].as_py()
+        assert abs(point["x"] - (-122.4)) < 1e-6
+        assert abs(point["y"] - 37.8) < 1e-6
+        assert column[1].as_py() is None
+        assert _arrow_column(result, "id").to_pylist() == [1, 2]
+        assert _arrow_column(result, "note").to_pylist() == ["sf", None]
+        assert "3857" not in repr(column.type.crs)
+
+    def test_serialize_projected_geoarrow_polygon_and_custom_crs(self):
+        """Projected polygons and CRS values without an EPSG code are reprojected."""
+        import geoarrow.pyarrow as ga
+
+        polygon = gpd.GeoSeries(
+            [Polygon([(500000, 4649776), (500100, 4649776), (500100, 4649876), (500000, 4649776)])],
+            crs=32610,
+        )
+        utm = serialize_dataset(pa.table({"geometry": ga.as_geoarrow(polygon)}), "utm")
+        ring = _arrow_column(utm, "geometry")[0].as_py()[0]
+        assert -125 < ring[0]["x"] < -119
+        assert 37 < ring[0]["y"] < 43
+
+        crs = "+proj=merc +lon_0=10 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs"
+        mercator = gpd.GeoSeries([Point(-122.4, 37.8)], crs=4326).to_crs(crs)
+        assert mercator.crs.to_epsg() is None
+        result = serialize_dataset(pa.table({"geometry": ga.as_geoarrow(mercator)}), "mercator")
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert abs(point["x"] - (-122.4)) < 1e-6
+        assert abs(point["y"] - 37.8) < 1e-6
+
+    def test_serialize_geoarrow_lonlat_tables_keep_coordinates(self):
+        """EPSG:4326, OGC:CRS84, and an omitted CRS are not reprojected."""
+        import geoarrow.pyarrow as ga
+
+        geographic = ga.as_geoarrow(gpd.GeoSeries([Point(-122.4194, 37.7749)], crs=4326))
+        result = serialize_dataset(pa.table({"geometry": geographic}), "sf")
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert point == {"x": -122.4194, "y": 37.7749}
+
+        crs84 = ga.with_crs(ga.as_geoarrow(["POINT (-122.4 37.8)"]), ga.OGC_CRS84)
+        result = serialize_dataset(pa.table({"geometry": crs84}), "crs84")
+        assert _arrow_column(result, "geometry")[0].as_py() == {"x": -122.4, "y": 37.8}
+
+        unspecified = ga.as_geoarrow(["POINT (-122.4 37.8)"])
+        result = serialize_dataset(pa.table({"geometry": unspecified}), "plain")
+        assert _arrow_column(result, "geometry")[0].as_py() == {"x": -122.4, "y": 37.8}
+
+    def test_serialize_projected_geoarrow_wkb_metadata_reprojects(self):
+        """Field metadata is enough to find and reproject a projected WKB column."""
+        import geoarrow.pyarrow as ga
+
+        series = gpd.GeoSeries([Point(-122.4, 37.8)], crs=4326).to_crs(3857)
+        wkb_array = ga.as_wkb(series)
+        field = pa.field(
+            "geometry",
+            wkb_array.storage.type,
+            nullable=False,
+            metadata={
+                b"description": b"survey station",
+                b"ARROW:extension:name": b"geoarrow.wkb",
+                b"ARROW:extension:metadata": wkb_array.type.__arrow_ext_serialize__(),
+            },
+        )
+        table = pa.Table.from_arrays([wkb_array.storage], schema=pa.schema([field]))
+        result = serialize_dataset(table, "wkb")
+        decoded = pa.ipc.open_stream(base64.b64decode(result["data"])).read_all()
+        field = decoded.schema.field("geometry")
+        assert field.metadata == {b"description": b"survey station"}
+        assert not field.nullable
+        point = shapely.from_wkb(decoded.column("geometry")[0].as_py())
+        assert point.coords[0] == pytest.approx((-122.4, 37.8), abs=1e-6, rel=0)
+        assert table.column("geometry").cast(pa.binary())[0].as_py() == wkb_array.storage[0].as_py()
+
+    def test_serialize_projected_wkb_preserves_mixed_geometry_types(self):
+        import geoarrow.pyarrow as ga
+
+        shapes = ga.as_wkb(["POINT (111319.49079327357 0)", "MULTIPOINT ((0 0))", None])
+        table = pa.table({"geometry": ga.with_crs(shapes, "EPSG:3857")})
+        column = _arrow_column(serialize_dataset(table, "mixed"), "geometry")
+        point, multi, missing = shapely.from_wkb(column.to_pylist())
+        assert point.geom_type == "Point"
+        assert point.coords[0] == pytest.approx((1, 0))
+        assert multi.geom_type == "MultiPoint"
+        assert multi.geoms[0].coords[0] == (0, 0)
+        assert missing is None
+
+    def test_serialize_projected_geoarrow_metadata_without_wkb_is_rejected(self):
+        """Projected native GeoArrow storage without an extension type is rejected."""
+        import geoarrow.pyarrow as ga
+
+        series = gpd.GeoSeries([Point(-122.4, 37.8)], crs=4326).to_crs(3857)
+        native = ga.as_geoarrow(series)
+        field = pa.field(
+            "geometry",
+            native.storage.type,
+            metadata={
+                b"ARROW:extension:name": b"geoarrow.point",
+                b"ARROW:extension:metadata": native.type.__arrow_ext_serialize__(),
+            },
+        )
+        table = pa.Table.from_arrays([native.storage], schema=pa.schema([field]))
+        with pytest.raises(ValueError, match="could not be reprojected"):
+            serialize_dataset(table, "native")
+        assert table.column("geometry").to_pylist() == native.storage.to_pylist()
+
+    @pytest.mark.parametrize("metadata", [b'{"crs":', b"\xff", b"[]", b"null"])
+    def test_serialize_malformed_geoarrow_metadata_is_rejected(self, metadata):
+        field = pa.field("track", pa.binary(), metadata={
+            b"ARROW:extension:name": b"geoarrow.wkb",
+            b"ARROW:extension:metadata": metadata,
+        })
+        point = Point(111319, 0).wkb
+        table = pa.Table.from_arrays([pa.array([point])], schema=pa.schema([field]))
+        with pytest.raises(ValueError, match="Column 'track'.*metadata"):
+            serialize_dataset(table, "bad")
+        assert table.column("track").to_pylist() == [point]
+
+    def test_serialize_unreadable_geoarrow_crs_is_rejected(self):
+        """A GeoArrow CRS that pyproj cannot use fails before the table is sent."""
+        import geoarrow.pyarrow as ga
+
+        geometry = ga.with_crs(ga.as_geoarrow(["POINT (1 2)"]), "not-a-crs")
+        table = pa.table({"geometry": geometry})
+        with pytest.raises(ValueError, match="could not be reprojected"):
+            serialize_dataset(table, "bad")
+        assert table.column("geometry").to_pylist() == geometry.to_pylist()
+
+    def test_serialize_empty_projected_geoarrow_table(self):
+        """An empty projected column is reprojected instead of keeping the old CRS."""
+        import geoarrow.pyarrow as ga
+
+        projected = ga.as_geoarrow(gpd.GeoSeries([Point(0, 0)], crs=3857)).slice(0, 0)
+        result = serialize_dataset(pa.table({"geometry": projected}), "empty")
+        column = _arrow_column(result, "geometry")
+        assert len(column) == 0
+        crs = getattr(column.type, "crs", None)
+        assert crs is None or "3857" not in repr(crs)
+
+    def test_serialize_projected_geoarrow_geometry_collection(self):
+        """A projected geometry collection stored as WKB is reprojected."""
+        import geoarrow.pyarrow as ga
+
+        easting = 111319.49079327357
+        collection = GeometryCollection([
+            Point(easting, 0),
+            LineString([(0, 0), (easting, 0)]),
+        ])
+        geometry = ga.as_wkb(gpd.GeoSeries([collection, None], crs=3857))
+        result = serialize_dataset(pa.table({"geometry": geometry}), "collections")
+        column = _arrow_column(result, "geometry")
+        decoded = shapely.from_wkb(column[0].as_py())
+        assert decoded.geoms[0].x == pytest.approx(1)
+        assert decoded.geoms[0].y == pytest.approx(0)
+        start, end = decoded.geoms[1].coords
+        assert start == pytest.approx((0, 0))
+        assert end[0] == pytest.approx(1)
+        assert end[1] == pytest.approx(0)
+        assert column[1].as_py() is None
+
+    def test_projected_measures_require_geos_support(self, monkeypatch):
+        import geoarrow.pyarrow as ga
+
+        table = pa.table({"track": ga.with_crs(ga.as_wkb(["POINT M (1 2 3)"]), "EPSG:3857")})
+        monkeypatch.setattr(shapely, "geos_version", (3, 11, 0), raising=False)
+        with pytest.raises(ValueError, match="Column 'track'.*Measured coordinates require"):
+            serialize_dataset(table, "measured")
+
+    @pytest.mark.skipif(
+        not hasattr(shapely, "has_m") or shapely.geos_version < (3, 12),
+        reason="Measured geometries require Shapely 2.1 and GEOS 3.12",
+    )
+    @pytest.mark.parametrize("layout, first, second", [
+        ("M", (0, 0, 42), (1, 0, 43)),
+        ("ZM", (0, 0, 8, 42), (1, 0, 9, 43)),
+    ])
+    def test_serialize_projected_geoarrow_measured_linestring(self, layout, first, second):
+        import geoarrow.pyarrow as ga
+
+        start = " ".join(map(str, first))
+        end = " ".join(map(str, (111319.49079327357, *second[1:])))
+        geometry = ga.with_crs(ga.as_geoarrow([f"LINESTRING {layout} ({start}, {end})"]), "EPSG:3857")
+        column = _arrow_column(serialize_dataset(pa.table({"track": geometry}), "measured"), "track")
+        line = shapely.from_wkb(ga.as_wkb(column)[0].as_py())
+        assert line.has_m
+        assert line.coords[0] == pytest.approx(first)
+        assert line.coords[1] == pytest.approx(second)
+
 
 class TestEdgeCases:
     """Tests for edge cases and error handling."""
