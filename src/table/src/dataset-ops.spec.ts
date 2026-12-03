@@ -1457,6 +1457,20 @@ describe('dataset-ops engine', () => {
 
     test.each([
       ['a containing polygon', solid, 1],
+      [
+        'a polygon with XYZ bounds',
+        {
+          ...solid,
+          bbox: [x - 0.006, y - 0.004, -200, x + 0.006, y + 0.004, 100],
+          geometry: {
+            ...solid.geometry,
+            coordinates: [
+              solid.geometry.coordinates[0].map(([lng, lat], i) => [lng, lat, i === 1 ? 100 : -200])
+            ]
+          }
+        },
+        1
+      ],
       ['the same boundary', idToPolygonGeo({id: cell}, {isClosed: true}), 1],
       ['a polygon that only contains the H3 center', tiny, 0],
       ['a hole entirely inside the cell', donut, 0],
@@ -1479,6 +1493,62 @@ describe('dataset-ops engine', () => {
         aggregations: {}
       });
       expect(result.data.rows[0][1]).toBe(expected);
+    });
+
+    test('checks a concave notch that enters between cell vertices', () => {
+      const [sw, se, ne, nw] = solid.geometry.coordinates[0];
+      const notch = {
+        type: 'Polygon',
+        coordinates: [[sw, se, [se[0], y], [x, y], [se[0], y + 0.0001], ne, nw, sw]]
+      };
+      const result = spatialJoinDatasets(hexes, areas(notch), {
+        leftGeo: h3,
+        rightGeo: geo,
+        predicate: 'within',
+        aggregations: {}
+      });
+      expect(result.data.rows[0][1]).toBe(0);
+    });
+
+    test('distinguishes neighboring cells and mixed resolutions at the same boundary', () => {
+      const cells = makeTable({
+        id: 'cells',
+        fields: [{name: 'hex', type: ALL_FIELD_TYPES.h3}],
+        rows: [
+          [cell],
+          ['89283082803ffff'],
+          [latLngToCell(y, x, 7)],
+          [latLngToCell(y, x, 12)],
+          [cell]
+        ]
+      });
+      const polygons = makeTable({
+        id: 'areas',
+        fields: [{name: 'geom', type: ALL_FIELD_TYPES.geojson}],
+        rows: [[solid], [square(x - 0.1, y - 0.1, x + 0.1, y + 0.1)]]
+      });
+      const result = spatialJoinDatasets(cells, polygons, {
+        leftGeo: h3,
+        rightGeo: geo,
+        predicate: 'within',
+        aggregations: {}
+      });
+      expect(result.data.rows.map(row => row[1])).toEqual([2, 1, 1, 2, 2]);
+    });
+
+    test('preserves center matching for an unsplit cell crossing the antimeridian', () => {
+      const cells = makeTable({
+        id: 'cells',
+        fields: [{name: 'hex', type: ALL_FIELD_TYPES.h3}],
+        rows: [['867eb5727ffffff']]
+      });
+      const result = spatialJoinDatasets(cells, areas(square(179.984, -0.012, 179.986, -0.01)), {
+        leftGeo: h3,
+        rightGeo: geo,
+        predicate: 'within',
+        aggregations: {}
+      });
+      expect(result.data.rows[0][1]).toBe(1);
     });
 
     test('does not change Intersects or the reverse Within direction', () => {
