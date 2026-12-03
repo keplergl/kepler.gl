@@ -7,12 +7,17 @@ from __future__ import annotations
 
 import json
 import html
+import math
 from typing import Optional
 
 import pandas as pd
 import geopandas as gpd
+import pyarrow as pa
 
-from .serializers import _GEOJSON_TYPES, _try_parse_geojson, serialize_dataframe
+from .serializers import (
+    _GEOJSON_TYPES, _arrow_table_format, _field_extension_name, _try_parse_geojson,
+    serialize_dataframe,
+)
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
 
@@ -72,25 +77,122 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
     return None
 
 
-def _geojson_dataset_names(data: dict, json_encoder=str) -> set:
-    """Return the set of dataset names that will be serialized as GeoJSON."""
+def _empty_arrow_field(field):
+    """Match the widget's Arrow field types when there are no rows to infer from."""
+    dtype = field.type
+    extension = _field_extension_name(field)
+    if extension and extension.startswith("geoarrow."):
+        kind, analyzer = "geojson", "GEOMETRY"
+    elif pa.types.is_integer(dtype):
+        kind, analyzer = "integer", "INT"
+    elif pa.types.is_floating(dtype) or pa.types.is_decimal(dtype):
+        kind, analyzer = "real", "FLOAT"
+    elif pa.types.is_boolean(dtype):
+        kind, analyzer = "boolean", "BOOLEAN"
+    elif pa.types.is_timestamp(dtype) or pa.types.is_date(dtype):
+        kind, analyzer = "timestamp", "DATETIME"
+    else:
+        kind, analyzer = "string", "STRING"
+    return {"name": field.name, "type": kind, "analyzerType": analyzer}
+
+
+def _arrow_payload_for_html(table, json_encoder):
+    """Return a processor, its input, and the source feature geometry column."""
+    if not table.num_rows:
+        # The CSV text processor rejects a header without rows, and an empty
+        # FeatureCollection loses all fields. addDataToMap also accepts fields and rows.
+        fields = [_empty_arrow_field(field) for field in table.schema]
+        return None, {"fields": fields, "rows": []}, None
+
+    # Both processors ultimately use JavaScript numbers for numeric fields.
+    # Report a lossy conversion while the Arrow integer is still exact.
+    import pyarrow.compute as pc
+
+    for field, column in zip(table.schema, table.columns):
+        if pa.types.is_int64(field.type) or pa.types.is_uint64(field.type):
+            bounds = pc.min_max(column).as_py()
+            if any(value is not None and abs(value) > 2**53 - 1 for value in bounds.values()):
+                raise ValueError(f"column {field.name!r} exceeds the JavaScript safe integer range")
+
+    if _arrow_table_format(table) == "arrow":
+        # Read the physical columns positionally. Converting through pandas can
+        # turn nested Arrow lists into NumPy arrays that the JSON encoder stringifies.
+        rows = zip(*(column.to_pylist() for column in table.columns))
+        return "processCsvData", _table_rows(table.column_names, rows), None
+
+    import geoarrow.pyarrow as ga
+
+    # GeoPandas also calls to_pandas internally. Keep physical index columns
+    # in the payload and retain field-level geometry and CRS metadata.
+    metadata = dict(table.schema.metadata or {})
+    metadata.pop(b"pandas", None)
+    frame = ga.to_geopandas(table.replace_schema_metadata(metadata))
+    active = frame.geometry.name
+    if "_geojson" in frame.columns and active != "_geojson":
+        raise ValueError("the '_geojson' property conflicts with the exported geometry")
+    for column in frame.columns:
+        series = frame[column]
+        if column != active and isinstance(series.dtype, gpd.array.GeometryDtype):
+            if series.crs and series.crs.to_epsg() != 4326:
+                series = series.to_crs(4326)
+            frame[column] = series.to_wkt(rounding_precision=-1)
+    return "processGeojson", _dataset_to_geojson(frame, json_encoder=json_encoder), active
+
+
+def _feature_property_names(geojson: dict) -> set:
+    """Property names ``processGeojson`` keeps besides ``_geojson``.
+
+    ``processGeojson`` stores each feature geometry as ``_geojson`` and copies
+    the feature's other properties onto the row. A property named ``_geojson``
+    is overwritten by that geometry, so it is not a separate column. This
+    follows ``@mapbox/geojson-normalize``: a FeatureCollection is used as-is, a
+    Feature is wrapped, and a bare geometry becomes one feature with no
+    properties.
+    """
+    if not isinstance(geojson, dict):
+        return set()
+
+    geojson_type = geojson.get("type")
+    if geojson_type == "FeatureCollection":
+        features = geojson.get("features")
+        if not isinstance(features, (list, tuple)):
+            return set()
+    elif geojson_type == "Feature":
+        features = [geojson]
+    else:
+        return set()
+
     names: set = set()
-    for name, dataset in data.items():
-        if _dataset_to_geojson(dataset, json_encoder=json_encoder) is not None:
-            names.add(name)
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        geometry = feature.get("geometry")
+        # Keep a feature that has a geometry, and an unlocated Feature whose
+        # geometry is explicitly null. A missing geometry key is not a row.
+        kept = bool(geometry) or (
+            feature.get("type") == "Feature" and "geometry" in feature and geometry is None
+        )
+        if not kept:
+            continue
+        properties = feature.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        for key in properties:
+            if key != "_geojson":
+                # JSON object keys are strings, including Python numeric, bool and None keys.
+                names.add(key if isinstance(key, str) else json.dumps(key))
     return names
 
 
-def _fixup_geojson_columns(config: Optional[dict], geojson_names: set) -> Optional[dict]:
-    """Rewrite layer column references for GeoJSON datasets.
+def _fixup_geojson_columns(
+    config: Optional[dict], geometry_columns: dict[str, str | set[str]]
+) -> Optional[dict]:
+    """Map a saved layer's source geometry to the exported feature geometry.
 
-    ``processGeojson`` stores the geometry as ``_geojson`` regardless of the
-    original column name.  Configs produced by the Jupyter widget use the
-    source GeoDataFrame column name (commonly ``geometry``), so the layer
-    merger cannot match them.  This helper patches those references so the
-    exported HTML applies the full config.
+    For GeoArrow we know the active geometry column name. Other GeoJSON
+    inputs supply the set of feature properties that keep their names.
     """
-    if not config or not geojson_names:
+    if not config or not geometry_columns:
         return config
 
     import copy
@@ -102,11 +204,19 @@ def _fixup_geojson_columns(config: Optional[dict], geojson_names: set) -> Option
     for layer in layers:
         layer_cfg = layer.get("config", {})
         data_id = layer_cfg.get("dataId")
-        if data_id not in geojson_names:
+        if data_id not in geometry_columns:
             continue
         columns = layer_cfg.get("columns", {})
-        if "geojson" in columns and columns["geojson"] != "_geojson":
-            columns["geojson"] = "_geojson"
+        if not isinstance(columns, dict) or "geojson" not in columns:
+            continue
+        column = columns["geojson"]
+        source = geometry_columns[data_id]
+        if isinstance(source, str):
+            if column != source:
+                continue
+        elif isinstance(column, str) and column in source:
+            continue
+        columns["geojson"] = "_geojson"
     return config
 
 
@@ -132,16 +242,27 @@ def _json_for_script(value, **kwargs) -> str:
     return _escape_script_json(json.dumps(value, **kwargs))
 
 
-def _dataframe_rows_for_script(dataset, name, json_encoder) -> str:
-    table = serialize_dataframe(dataset, name)["data"]
+def _table_rows(columns, data):
     # A header row also works for empty tables. processCsvData disambiguates
     # duplicate names before inference and expects string labels.
-    rows = [[str(label) for label in table["columns"]]]
-    for row in table["data"]:
-        # The scalar parser checks the first non-null cell to decide whether a
-        # column needs parsing. Use consistent input for mixed numbers and text.
-        rows.append([str(cell) if isinstance(cell, (int, float)) else cell for cell in row])
+    rows = [columns]
+    for row in data:
+        values = []
+        for cell in row:
+            # DataFrames already normalize missing values. Arrow distinguishes
+            # a floating NaN from a null, but both represent a missing map value.
+            if isinstance(cell, float) and math.isnan(cell):
+                cell = None
+            elif isinstance(cell, (int, float)):
+                # The scalar parser decides whether to parse a whole column from
+                # its first value. Give it consistent input for mixed dtypes.
+                cell = str(cell)
+            values.append(cell)
+        rows.append(values)
+    return rows
 
+
+def _rows_for_script(rows, json_encoder) -> str:
     options = {"ensure_ascii": False, "separators": (",", ":")}
     rows_json = json.dumps(rows, default=json_encoder, **options)
     # Nested containers can still contain non-finite floats. Only re-encode
@@ -153,39 +274,47 @@ def _dataframe_rows_for_script(dataset, name, json_encoder) -> str:
     return _json_for_script(rows_json, ensure_ascii=False)
 
 
-def _serialize_datasets_for_html(data: dict, json_encoder=str) -> str:
-    """Serialize datasets dict into JS code that calls addDataToMap.
-
-    GeoJSON uses ``processGeojson``. CSV text and DataFrame row arrays both
-    use ``processCsvData`` for field inference and scalar parsing.
-
-    Args:
-        data: Dict mapping dataset names to data objects.
-        json_encoder: Fallback encoder for values that are not JSON.
-    """
+def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dict[str, str | set[str]]]:
+    """Build the dataset snippet and collect the columns used to restore its layers."""
     snippets = []
+    geometry_columns = {}
     for name, dataset in data.items():
+        if isinstance(dataset, pa.Table):
+            try:
+                processor, payload, active = _arrow_payload_for_html(dataset, json_encoder)
+            except Exception as exc:
+                raise ValueError(f"Cannot export PyArrow dataset {name!r} to HTML: {exc}") from exc
+        else:
+            payload = _dataset_to_geojson(dataset, json_encoder=json_encoder)
+            if payload is not None:
+                processor = "processGeojson"
+                active = None
+            elif isinstance(dataset, pd.DataFrame):
+                table = serialize_dataframe(dataset, name)["data"]
+                processor = "processCsvData"
+                payload = _table_rows(table["columns"], table["data"])
+            else:
+                processor = "processCsvData"
+                payload = _dataset_to_csv(dataset)
+                if payload is None:
+                    continue
+
+        if processor == "processGeojson":
+            geometry_columns[name] = active if active is not None else _feature_property_names(payload)
         name_js = _json_for_script(name, ensure_ascii=False)
-        geojson = _dataset_to_geojson(dataset, json_encoder=json_encoder)
-        if geojson is not None:
-            snippets.append(
-                f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
-                f"data: keplerGl.processGeojson({_json_for_script(geojson, ensure_ascii=False)})}});"
-            )
-            continue
-        if isinstance(dataset, pd.DataFrame):
-            snippets.append(
-                f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
-                f"data: keplerGl.processCsvData(JSON.parse({_dataframe_rows_for_script(dataset, name, json_encoder)}))}});"
-            )
-            continue
-        csv_str = _dataset_to_csv(dataset)
-        if csv_str is not None:
-            snippets.append(
-                f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
-                f"data: keplerGl.processCsvData({_json_for_script(csv_str, ensure_ascii=False)})}});"
-            )
-    return "\n".join(snippets)
+        if isinstance(payload, list):
+            # Non-spatial Arrow scalar types (e.g. dates and decimals) have
+            # always used their text form in the HTML renderer.
+            encoder = str if isinstance(dataset, pa.Table) else json_encoder
+            data_js = f"JSON.parse({_rows_for_script(payload, encoder)})"
+        else:
+            data_js = _json_for_script(payload, ensure_ascii=False)
+        if processor:
+            data_js = f"keplerGl.{processor}({data_js})"
+        snippets.append(
+            f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, data: {data_js}}});"
+        )
+    return "\n".join(snippets), geometry_columns
 
 
 def _html_height(height: Optional[int]) -> str:
@@ -240,11 +369,10 @@ def export_map_html(
             map to the browser viewport so a file opened directly fills
             the window. Pass a positive integer for a fixed height.
     """
-    dataset_js = _serialize_datasets_for_html(data, json_encoder=json_encoder)
+    dataset_js, geometry_columns = _serialize_datasets_for_html(data, json_encoder=json_encoder)
     height_css = _html_height(height)
     overflow_y = "hidden" if height is None else "auto"
-    geojson_names = _geojson_dataset_names(data, json_encoder=json_encoder)
-    fixed_config = _fixup_geojson_columns(config, geojson_names)
+    fixed_config = _fixup_geojson_columns(config, geometry_columns)
     config_json = _json_for_script(fixed_config, ensure_ascii=False) if fixed_config else "{}"
     mapbox_token_json = _json_for_script(mapbox_token)
     read_only_js = "true" if read_only else "false"
