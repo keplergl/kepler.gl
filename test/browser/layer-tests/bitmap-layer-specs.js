@@ -1640,6 +1640,94 @@ test('#BitmapOverlayLayer -> refined and rotated scans align to the target world
   t.end();
 });
 
+test('#BitmapOverlayLayer -> fitting wrapped landmarks preserves a rotated scan across reload', t => {
+  for (const [west, south, east, north] of [
+    [179, -2, 181, 2],
+    [0, -10, 300, 10]
+  ]) {
+    const base = {boundsWest: west, boundsSouth: south, boundsEast: east, boundsNorth: north};
+    const rotation = 45;
+    for (const shift of [0, 0.25]) {
+      const target = createBitmapLayer({
+        visConfig: {...base, rotation, boundsWest: west + shift, boundsEast: east + shift}
+      });
+      const frame = renderWarp(target)[0].props.transform;
+      const points = [
+        [0.05, 0.05],
+        [0.95, 0.95]
+      ].map(uv => {
+        const [lng, lat] = frame.position(uv);
+        return {uv, geo: [((lng + 540) % 360) - 180, lat]};
+      });
+      for (const reverse of [false, true]) {
+        const layer = createBitmapLayer({visConfig: {...base, rotation}});
+        layer.updateLayerVisConfig({warpGrid: layer.refineWarpGrid(), alignMode: true});
+        for (const {uv, geo} of reverse ? [...points].reverse() : points) {
+          layer.onAlignImageClick(uv);
+          layer.onAlignMapClick(geo);
+        }
+        for (const candidate of [layer, restoreBitmap(layer)]) {
+          const {boundsWest, boundsSouth, boundsEast, boundsNorth} = candidate.config.visConfig;
+          t.ok(
+            closePoint(
+              [boundsWest, boundsSouth, boundsEast, boundsNorth],
+              [west + shift, south, east + shift, north]
+            ),
+            `preserves the ${east - west}° scan with a ${shift}° shift in either click order`
+          );
+        }
+      }
+    }
+  }
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> a third landmark distinguishes narrow and wide rotated fits', t => {
+  const base = {rotation: 45, boundsWest: 140, boundsEast: 160, boundsSouth: -60, boundsNorth: 60};
+  const layer = createBitmapLayer({visConfig: base});
+  layer.updateLayerVisConfig({warpGrid: layer.refineWarpGrid(), alignMode: true});
+  const target = createBitmapLayer({
+    visConfig: {...base, boundsWest: 0, boundsSouth: -10, boundsEast: 300, boundsNorth: 10}
+  });
+  const frame = renderWarp(target)[0].props.transform;
+  for (const uv of [
+    [0.05, 0.05],
+    [0.95, 0.95],
+    [0.75, 0.25]
+  ]) {
+    const [lng, lat] = frame.position(uv);
+    layer.onAlignImageClick(uv);
+    layer.onAlignMapClick([((lng + 540) % 360) - 180, lat]);
+  }
+  const {boundsWest, boundsSouth, boundsEast, boundsNorth} = restoreBitmap(layer).config.visConfig;
+  t.ok(
+    closePoint([boundsWest, boundsSouth, boundsEast, boundsNorth], [0, -10, 300, 10]),
+    'recovers the wide placement from the three landmarks despite the narrow starting bounds'
+  );
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> repeated map targets cannot scale a rotated scan', t => {
+  const layer = createBitmapLayer({
+    visConfig: {boundsWest: 179, boundsSouth: -2, boundsEast: 181, boundsNorth: 2, rotation: -45}
+  });
+  layer.updateLayerVisConfig({warpGrid: layer.refineWarpGrid(), alignMode: true});
+  const before = {...layer.config.visConfig};
+  for (const uv of [
+    [0, 0],
+    [1, 1]
+  ]) {
+    layer.onAlignImageClick(uv);
+    layer.onAlignMapClick([179, 0]);
+  }
+  t.deepEqual(
+    layer.config.visConfig,
+    before,
+    'clicking one map location twice keeps the placement'
+  );
+  t.end();
+});
+
 test('#BitmapOverlayLayer -> move and resize handles track the rotated and warped image', t => {
   for (const deformed of [false, true]) {
     const layer = createBitmapLayer({

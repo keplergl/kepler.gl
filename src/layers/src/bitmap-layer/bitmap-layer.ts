@@ -203,6 +203,28 @@ export type AlignControlPoint = {
   geo: [number, number]; // [lng, lat]
 };
 
+// Least-squares scale and midpoint for one projected image axis.
+function fitImageAxis(samples: {uv: Point; xy: Point}[], axis: 0 | 1) {
+  const n = samples.length;
+  const meanUV = samples.reduce((sum, p) => sum + p.uv[axis], 0) / n;
+  const meanXY = samples.reduce((sum, p) => sum + p.xy[axis], 0) / n;
+  let variance = 0;
+  let covariance = 0;
+  for (const {uv, xy} of samples) {
+    const offset = uv[axis] - meanUV;
+    variance += offset * offset;
+    covariance += offset * (xy[axis] - meanXY);
+  }
+  if (n * variance < 1e-12) return null;
+  const scale = covariance / variance;
+  const midpoint = meanXY + (0.5 - meanUV) * scale;
+  const squaredError = samples.reduce(
+    (sum, {uv, xy}) => sum + (xy[axis] - midpoint - (uv[axis] - 0.5) * scale) ** 2,
+    0
+  );
+  return {scale, midpoint, squaredError};
+}
+
 export default class BitmapOverlayLayer extends Layer {
   declare visConfigSettings: BitmapLayerVisConfigSettings;
   private _editFeatureCollection: any = null;
@@ -292,6 +314,7 @@ export default class BitmapOverlayLayer extends Layer {
     const pts = this.alignControlPoints;
     if (
       pts.length < 2 ||
+      pts.every(p => p.geo[0] === pts[0].geo[0] && p.geo[1] === pts[0].geo[1]) ||
       pts.some(
         p => ![...p.uv, ...p.geo].every(Number.isFinite) || Math.abs(p.geo[1]) > MAX_BITMAP_LATITUDE
       )
@@ -299,7 +322,7 @@ export default class BitmapOverlayLayer extends Layer {
       return;
     // Choose the more east-west image axis. After subtracting the part of
     // world X explained by world Y, easting increases along this axis even
-    // for rotated scans. The target landmarks determine the longitude branch.
+    // for rotated scans.
     const cosine = transform?.cosine ?? 1;
     const sine = transform?.sine ?? 0;
     const useU = Math.abs(cosine) >= Math.abs(sine);
@@ -322,73 +345,85 @@ export default class BitmapOverlayLayer extends Layer {
     const eastwardSpan =
       rawSpan < 0 ? (rawSpan % MERCATOR_WORLD_WIDTH) + MERCATOR_WORLD_WIDTH : rawSpan;
 
-    // The bitmap interpolates UVs in Mercator space, so fit projected Y, not latitude.
-    // Fit independent X and Y scales in the image frame.
-    // From 2+ points, use least squares (for 2 points, exact solution)
-    const n = pts.length;
-    let sumU = 0,
-      sumX = 0,
-      sumUU = 0,
-      sumUX = 0;
-    let sumV = 0,
-      sumY = 0,
-      sumVV = 0,
-      sumVY = 0;
-    for (const p of samples) {
-      const [u, v] = p.uv;
-      const expectedEasting = left.easting + ((p.axis - left.axis) / axisSpan) * eastwardSpan;
-      const worldCopy = Math.round((expectedEasting - p.easting) / MERCATOR_WORLD_WIDTH);
-      const world: Point = [p.world[0] + MERCATOR_WORLD_WIDTH * worldCopy, p.world[1]];
-      // Fit the unrotated placement in the image's axes. Rotate its fitted center
-      // back into the map plane below. Keep the selected angle and local offsets.
-      const [x, y] = transform ? transform.toLocal(world) : world;
-      sumU += u;
-      sumX += x;
-      sumUU += u * u;
-      sumUX += u * x;
-      sumV += v;
-      sumY += y;
-      sumVV += v * v;
-      sumVY += v * y;
+    // A rotated scan can cross the dateline in either direction between two
+    // pixels. Wrapped map clicks can therefore describe more than one scale.
+    const wrappedRotation =
+      transform && Math.abs(sine) > 1e-12 && pts.every(p => Math.abs(p.geo[0]) <= 180);
+    const spans = new Set([eastwardSpan]);
+    if (wrappedRotation) {
+      const currentSpan =
+        axisSpan * (useU ? transform.width / Math.abs(cosine) : transform.height / Math.abs(sine));
+      // Test a dateline crossing in either direction, as well as the winding
+      // implied by the existing placement of a particularly wide or tall scan.
+      spans.add(rawSpan - MERCATOR_WORLD_WIDTH);
+      spans.add(rawSpan + MERCATOR_WORLD_WIDTH);
+      spans.add(rawSpan);
+      spans.add(
+        rawSpan + MERCATOR_WORLD_WIDTH * Math.round((currentSpan - rawSpan) / MERCATOR_WORLD_WIDTH)
+      );
     }
 
-    // x = a*u + b (solve for a, b)
-    const detU = n * sumUU - sumU * sumU;
-    if (Math.abs(detU) < 1e-12) return;
-    const a = (n * sumUX - sumU * sumX) / detU;
-    const b = (sumX - a * sumU) / n;
+    let best: {bounds: Bounds; error: number; scaleChange: number} | undefined;
+    for (const span of spans) {
+      if (span < 0) continue;
+      const localSamples = samples.map(p => {
+        const expectedEasting = left.easting + ((p.axis - left.axis) / axisSpan) * span;
+        const worldCopy = Math.round((expectedEasting - p.easting) / MERCATOR_WORLD_WIDTH);
+        const world: Point = [p.world[0] + MERCATOR_WORLD_WIDTH * worldCopy, p.world[1]];
+        return {uv: p.uv, xy: transform ? transform.toLocal(world) : world};
+      });
+      const x = fitImageAxis(localSamples, 0);
+      const y = fitImageAxis(localSamples, 1);
+      if (!x || !y) continue;
+      const width = x.scale;
+      const height = -y.scale;
+      const midpoint: Point = [x.midpoint, y.midpoint];
+      if (wrappedRotation && height <= 0) continue;
+      const center = transform ? transform.fromLocal(midpoint) : midpoint;
+      if (wrappedRotation) {
+        // Canonical longitudes identify a location in every world copy. Keep
+        // the fitted image in the copy the user is currently editing.
+        center[0] +=
+          MERCATOR_WORLD_WIDTH *
+          Math.round((transform.center[0] - center[0]) / MERCATOR_WORLD_WIDTH);
+      }
+      const [west, north] = worldToLngLat([center[0] - width / 2, center[1] + height / 2]);
+      const [east, south] = worldToLngLat([center[0] + width / 2, center[1] - height / 2]);
+      if (
+        ![west, east, north, south].every(Number.isFinite) ||
+        east <= west ||
+        east - west > 360 + 1e-8 ||
+        Math.abs(north) > MAX_BITMAP_LATITUDE ||
+        Math.abs(south) > MAX_BITMAP_LATITUDE
+      )
+        continue;
 
-    // mercatorY = c*v + d (solve for c, d)
-    const detV = n * sumVV - sumV * sumV;
-    if (Math.abs(detV) < 1e-12) return;
-    const c = (n * sumVY - sumV * sumY) / detV;
-    const d = (sumY - c * sumV) / n;
-
-    // Bounds: image corners are (0,0), (1,0), (1,1), (0,1)
-    // UV origin (0,0) = top-left of image, (1,1) = bottom-right
-    const midpoint: Point = [b + a / 2, d + c / 2];
-    const center = transform ? transform.fromLocal(midpoint) : midpoint;
-    const [west, north] = worldToLngLat([center[0] - a / 2, center[1] - c / 2]);
-    const [east, south] = worldToLngLat([center[0] + a / 2, center[1] + c / 2]);
-
-    // Closely spaced image points can extrapolate across multiple worlds.
-    // Allow floating-point roundoff for valid full-world fits.
-    if (
-      ![west, east, north, south].every(Number.isFinite) ||
-      east <= west ||
-      east - west > 360 + 1e-8 ||
-      Math.abs(north) > MAX_BITMAP_LATITUDE ||
-      Math.abs(south) > MAX_BITMAP_LATITUDE
-    )
-      return;
-
+      // If multiple placements match the landmarks equally well, prefer the
+      // one that changes the current width and height the least, proportionally.
+      const error = Math.sqrt((x.squaredError + y.squaredError) / samples.length);
+      const scaleChange = transform
+        ? Math.hypot(width / transform.width - 1, height / transform.height - 1)
+        : 0;
+      if (
+        !best ||
+        error < best.error - 1e-8 ||
+        (Math.abs(error - best.error) <= 1e-8 && scaleChange < best.scaleChange)
+      ) {
+        best = {
+          bounds: [west, Math.min(south, north), east, Math.max(south, north)],
+          error,
+          scaleChange
+        };
+      }
+    }
+    if (!best) return;
+    const [west, south, east, north] = best.bounds;
     this.updateLayerVisConfig({
       boundsWest: west,
       boundsEast: east,
-      boundsSouth: Math.min(south, north),
-      boundsNorth: Math.max(south, north)
+      boundsSouth: south,
+      boundsNorth: north
     });
-
     this._onRedrawNeeded?.();
   }
 
