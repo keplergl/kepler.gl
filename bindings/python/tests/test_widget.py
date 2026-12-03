@@ -483,6 +483,141 @@ def test_arrow_decimal_rejects_overflow_and_underflow(load_widget_datasets, scal
         load_widget_datasets(widget.get_state("data")["data"]["table"])
 
 
+def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
+    """Arrow time and duration load as clock and duration text, not raw storage counts."""
+    import datetime
+
+    import pyarrow as pa
+
+    def text(array):
+        return [None if value is None else str(value) for value in array.to_pylist()]
+
+    columns = {
+        "lat": pa.array([37.8, None, 37.8, 37.8, 37.8]),
+        "time_us": pa.array(
+            [datetime.time(12, 34, 56), None, datetime.time(0, 0, 1, 4), datetime.time(23, 59, 59), datetime.time(0, 0)],
+            type=pa.time64("us"),
+        ),
+        "time_s": pa.array(
+            [datetime.time(0, 0, 1), datetime.time(23, 59, 59), None, datetime.time(0, 0), datetime.time(12, 0)],
+            type=pa.time32("s"),
+        ),
+        "time_ms": pa.array(
+            [
+                datetime.time(12, 34, 56, 123000),
+                None,
+                datetime.time(0, 0),
+                datetime.time(0, 0, 0, 1000),
+                datetime.time(23, 59, 59, 999000),
+            ],
+            type=pa.time32("ms"),
+        ),
+        "time_ns": pa.array(
+            [123, 12 * 3600 * 10**9 + 34 * 60 * 10**9 + 56 * 10**9 + 123456 * 1000, None, 0, 86399999999999],
+            type=pa.time64("ns"),
+        ),
+        "duration_ms": pa.array(
+            [
+                datetime.timedelta(days=1),
+                None,
+                datetime.timedelta(milliseconds=-1),
+                datetime.timedelta(0),
+                datetime.timedelta(milliseconds=1),
+            ],
+            type=pa.duration("ms"),
+        ),
+        "duration_s": pa.array(
+            [
+                datetime.timedelta(hours=2, minutes=30),
+                datetime.timedelta(seconds=-90),
+                None,
+                datetime.timedelta(0),
+                datetime.timedelta(days=1),
+            ],
+            type=pa.duration("s"),
+        ),
+        "duration_us": pa.array(
+            [
+                datetime.timedelta(microseconds=1),
+                None,
+                datetime.timedelta(0),
+                datetime.timedelta(microseconds=-1),
+                datetime.timedelta(microseconds=1500),
+            ],
+            type=pa.duration("us"),
+        ),
+        "duration_ns": pa.array([0, 1, 1500, -1500, 86400 * 10**9 + 1500], type=pa.duration("ns")),
+        "coded_time": pa.array(
+            [
+                datetime.time(1, 2, 3),
+                datetime.time(1, 2, 3),
+                None,
+                datetime.time(1, 2, 3),
+                datetime.time(4, 5, 6),
+            ],
+            type=pa.time32("s"),
+        ).dictionary_encode(),
+        "coded_duration": pa.array(
+            [
+                datetime.timedelta(days=1),
+                None,
+                datetime.timedelta(days=1),
+                datetime.timedelta(seconds=1),
+                datetime.timedelta(0),
+            ],
+            type=pa.duration("ms"),
+        ).dictionary_encode(),
+    }
+    wrapped = pa.array([86_400 * 10**6, -1, None], type=pa.time64("us"))
+    empty = pa.table({
+        "at": pa.array([], type=pa.time64("us")),
+        "elapsed": pa.array([], type=pa.duration("ns")),
+    })
+    widget = KeplerGl(data={"clocks": pa.table(columns), "wrap": pa.table({"time": wrapped}), "empty": empty})
+    clocks, wrap, empty_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["clocks"],
+        widget.get_state("data")["data"]["wrap"],
+        widget.get_state("data")["data"]["empty"],
+    )
+
+    time_formats = {
+        "time_us": "H:m:s",
+        "time_s": "H:m:s",
+        "time_ms": "HH:mm:ss.SSSS",
+        "time_ns": "H:m:s",
+        "coded_time": "H:m:s",
+    }
+    assert [
+        (field["name"], field["type"], field["analyzerType"], field["format"])
+        for field in clocks["fields"]
+    ] == [
+        (
+            name,
+            "timestamp" if name in time_formats else "real" if name == "lat" else "string",
+            "TIME" if name in time_formats else "FLOAT" if name == "lat" else "STRING",
+            time_formats.get(name, ""),
+        )
+        for name in columns
+    ]
+    expected_rows = []
+    for index in range(len(columns["lat"])):
+        row = []
+        for name, array in columns.items():
+            value = array.to_pylist()[index]
+            row.append(value if name == "lat" or value is None else str(value))
+        expected_rows.append(row)
+    assert clocks["rows"] == expected_rows
+    assert [(field["type"], field["analyzerType"], field["format"]) for field in wrap["fields"]] == [
+        ("timestamp", "TIME", "H:m:s")
+    ]
+    assert wrap["rows"] == [[value] for value in text(wrapped)]
+    assert empty_decoded["rows"] == []
+    assert [(field["name"], field["type"], field["analyzerType"], field["format"]) for field in empty_decoded["fields"]] == [
+        ("at", "timestamp", "TIME", "H:m:s"),
+        ("elapsed", "string", "STRING", ""),
+    ]
+
+
 def test_arrow_decimal_preserves_subnormal_and_zero(load_widget_datasets):
     import pyarrow as pa
 

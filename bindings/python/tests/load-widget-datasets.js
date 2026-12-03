@@ -17,7 +17,12 @@ async function loadDatasets(payloads) {
     });
     datasets[id] = table;
     snapshots.push({
-      fields: table.fields.map(({name, type, analyzerType}) => ({name, type, analyzerType})),
+      fields: table.fields.map(({name, type, analyzerType, format}) => ({
+        name,
+        type,
+        analyzerType,
+        format
+      })),
       rows: table.dataContainer.flattenData()
     });
   }
