@@ -499,6 +499,89 @@ class TestSerializeDatasetsForHtml:
         assert _decode_json_after(js, "keplerGl.processGeojson(")["properties"]["name"] == payload
 
 
+def _processed_html_datasets(js: str):
+    """Run a dataset snippet with the binding's locked processCsvData."""
+    if shutil.which("node") is None:
+        pytest.skip("the exported script runs in JavaScript")
+    binding = Path(__file__).resolve().parents[1]
+    script = """
+const {processCsvData} = require('@kepler.gl/processors');
+const datasets = [];
+const keplerGl = {processCsvData};
+eval(require('fs').readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(datasets.map(function(dataset) {
+  return {
+    fields: dataset.data.fields.map(function(field) { return [field.name, field.type]; }),
+    rows: dataset.data.rows
+  };
+})));
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        input=js,
+        cwd=binding,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+class TestHtmlExportLeadingZeroText:
+    """Digit strings that lose spelling under parseInt stay text."""
+
+    def test_dataframe_codes_survive_locked_processor(self):
+        df = pd.DataFrame({"code": ["001", "002", "012"]})
+        js, _ = _serialize_datasets_for_html({"data": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [["001"], ["002"], ["012"]]
+
+    def test_leading_zero_column_does_not_block_numeric_parsing(self):
+        df = pd.DataFrame({
+            "code": ["001", None, "+002", "-012", "00"],
+            "count": ["10", "11", "12", "13", "14"],
+            "lat": [37.5, 38.5, 39.5, 40.5, 41.5],
+            "when": pd.to_datetime(["2024-01-15 10:30:00"] * 5),
+        })
+        js, _ = _serialize_datasets_for_html({"places": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [
+            ["code", "string"],
+            ["count", "integer"],
+            ["lat", "real"],
+            ["when", "timestamp"],
+        ]
+        assert [row[0] for row in processed["rows"]] == ["001", None, "+002", "-012", "00"]
+        assert [row[1] for row in processed["rows"]] == [10, 11, 12, 13, 14]
+        assert processed["rows"][0][2] == 37.5
+        assert processed["rows"][0][3] == "2024-01-15T10:30:00.000000"
+
+    def test_later_leading_zero_keeps_the_whole_column_as_text(self):
+        df = pd.DataFrame({"code": ["10", "001"]})
+        js, _ = _serialize_datasets_for_html({"data": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [["10"], ["001"]]
+
+    def test_plain_digit_strings_still_use_processCsvData(self):
+        js, _ = _serialize_datasets_for_html({"n": pd.DataFrame({"n": ["10", "11"]})})
+        assert "keplerGl.processCsvData(JSON.parse(" in js
+        assert "field.type='string'" not in js
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["n", "integer"]]
+        assert processed["rows"] == [[10], [11]]
+
+    def test_arrow_string_codes_survive_locked_processor(self):
+        pa = pytest.importorskip("pyarrow")
+        table = pa.table({"code": ["001", "012"], "count": [10, 11]})
+        js, _ = _serialize_datasets_for_html({"data": table})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"], ["count", "integer"]]
+        assert processed["rows"] == [["001", 10], ["012", 11]]
+
+
 class TestExportedGeometryColumns:
     """Only GeoJSON datasets need layer column remapping."""
 

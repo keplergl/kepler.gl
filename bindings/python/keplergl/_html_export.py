@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import html
 import math
+import re
 from typing import Optional
 
 import pandas as pd
@@ -242,6 +243,63 @@ def _json_for_script(value, **kwargs) -> str:
     return _escape_script_json(json.dumps(value, **kwargs))
 
 
+# A zero followed by more digits is text. parseInt("001") is 1, so processCsvData
+# cannot receive that column as an integer. The same pattern is literal text in
+# processGeojson. "0" and "10" do not match and can still be parsed as numbers.
+_LEADING_ZERO_TEXT = re.compile(r"[+-]?0\d+")
+
+
+def _leading_zero_text_columns(rows: list) -> list[int]:
+    """Return data columns whose original spelling would not survive numeric parsing."""
+    columns = []
+    width = max(
+        (len(row) for row in rows[1:] if isinstance(row, (list, tuple))),
+        default=0,
+    )
+    for index in range(width):
+        for row in rows[1:]:
+            if not isinstance(row, (list, tuple)) or index >= len(row):
+                continue
+            cell = row[index]
+            if isinstance(cell, str) and _LEADING_ZERO_TEXT.fullmatch(cell):
+                columns.append(index)
+                break
+    return columns
+
+
+def _process_csv_rows_expression(rows_js: str, text_columns: list[int]) -> str:
+    """Turn row JSON into a dataset, preserving text that only looks numeric.
+
+    Exported DataFrame and Arrow rows are header plus values. ``processCsvData``
+    infers an integer column from ``"001"`` and stores ``1``. Copy those cells
+    first, then put them back and mark the field as text so ``addDataToMap``
+    keeps the original spelling. Columns without this pattern use
+    ``processCsvData`` directly.
+    """
+    if not text_columns:
+        return f"keplerGl.processCsvData({rows_js})"
+    columns = json.dumps(text_columns)
+    return (
+        "(function(rows){"
+        f"var columns={columns};"
+        "var saved=rows.slice(1).map(function(row){"
+        "return columns.map(function(column){return row[column];});"
+        "});"
+        "var data=keplerGl.processCsvData(rows);"
+        "columns.forEach(function(column,index){"
+        "var field=data.fields[column];"
+        "field.type='string';"
+        "field.analyzerType='STRING';"
+        "field.format='';"
+        "data.rows.forEach(function(row,rowIndex){row[column]=saved[rowIndex][index];});"
+        "});"
+        "return data;"
+        "})("
+        + rows_js
+        + ")"
+    )
+
+
 def _table_rows(columns, data):
     # A header row also works for empty tables. processCsvData disambiguates
     # duplicate names before inference and expects string labels.
@@ -307,6 +365,11 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
             # always used their text form in the HTML renderer.
             encoder = str if isinstance(dataset, pa.Table) else json_encoder
             data_js = f"JSON.parse({_rows_for_script(payload, encoder)})"
+            if processor == "processCsvData":
+                data_js = _process_csv_rows_expression(
+                    data_js, _leading_zero_text_columns(payload)
+                )
+                processor = None
         else:
             data_js = _json_for_script(payload, ensure_ascii=False)
         if processor:
