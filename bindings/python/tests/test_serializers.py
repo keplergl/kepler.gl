@@ -1112,6 +1112,52 @@ class TestEdgeCases:
         assert rows == [[86_400_000_000_000], [None]]
         json_packer({"rows": rows})
 
+    def test_serialize_interval_categories_for_jupyter(self):
+        """Interval bins must survive Jupyter's message packer.
+
+        ``pd.cut`` stores bins as ``pandas.Interval`` categories. The kernel
+        rejects those objects while syncing the widget, so each bin is sent
+        as the label pandas displays. Missing bins stay null.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4615.
+        """
+        from jupyter_client.session import json_packer
+
+        cut = pd.DataFrame({
+            "lat": [37.8],
+            "range": pd.cut([5], bins=[0, 10]),
+        })
+        rows = serialize_dataset(cut, "data")["data"]["data"]
+        assert rows == [[37.8, "(0, 10]"]]
+        json_packer({"rows": rows})
+
+        bins = pd.Series(pd.cut([5, float("nan")], bins=[0, 10, 20]))
+        native = pd.Series(pd.arrays.IntervalArray([
+            pd.Interval(0, 1, closed="left"),
+            None,
+        ]))
+        objects = pd.Series([
+            pd.Interval(2, 3, closed="neither"),
+            "keep",
+        ], dtype=object)
+        mixed = pd.DataFrame({
+            "cut": bins,
+            "native": native,
+            "obj": objects,
+            "lat": [1.5, float("nan")],
+        })
+        mixed_rows = serialize_dataset(mixed, "mixed")["data"]["data"]
+        assert mixed_rows == [
+            ["(0, 10]", "[0.0, 1.0)", "(2, 3)", 1.5],
+            [None, None, "keep", None],
+        ]
+        json_packer({"rows": mixed_rows})
+
+        coded = pd.DataFrame({"bin": pd.cut([5, 15], bins=[0, 10, 20], labels=False)})
+        assert serialize_dataset(coded, "codes")["data"]["data"] == [[0], [1]]
+
+        empty = pd.DataFrame({"range": pd.Series([], dtype="interval")})
+        assert serialize_dataset(empty, "empty")["data"]["data"] == []
+
     @pytest.mark.parametrize("unit,count,expected", [
         ("s", 2**62, "4611686018427387904 s"),
         ("ns", -(2**63), -(2**63)),

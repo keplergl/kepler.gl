@@ -180,6 +180,24 @@ def _decimal_to_json_number(value: Decimal, column: str):
     )
 
 
+def _interval_labels(column, dtype):
+    """Yield bin labels Jupyter can send as JSON.
+
+    ``pandas.Interval`` is not a JSON value. ``pd.cut`` stores those bins as
+    categories, and the kernel rejects them while syncing the widget. Missing
+    bins stay null. Labels come from the categories themselves: iterating a
+    categorical series turns integer endpoints into floats when a bin is
+    missing, so ``(0, 10]`` would be sent as ``(0.0, 10.0]``.
+    """
+    if isinstance(dtype, pd.CategoricalDtype):
+        labels = [str(category) for category in column.cat.categories]
+        for code in column.cat.codes.to_numpy():
+            yield None if code < 0 else labels[int(code)]
+    else:
+        for value in column:
+            yield None if pd.isna(value) else str(value)
+
+
 def _is_duration_dtype(dtype) -> bool:
     """True for NumPy timedelta64 and Arrow duration dtypes."""
     if pd.api.types.is_timedelta64_dtype(dtype):
@@ -297,6 +315,8 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 values = (_duration_to_json(v) for v in column)
         elif isinstance(value_dtype, pd.PeriodDtype):
             values = (None if pd.isna(v) else str(v) for v in df.iloc[:, c])
+        elif isinstance(value_dtype, pd.IntervalDtype):
+            values = _interval_labels(df.iloc[:, c], dtype)
         else:
             continue
         for row, value in zip(rows, values):
@@ -328,6 +348,8 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             if isinstance(cell, Decimal):
                 row[c] = _decimal_to_json_number(cell, column)
             elif isinstance(cell, pd.Period):
+                row[c] = str(cell)
+            elif isinstance(cell, pd.Interval):
                 row[c] = str(cell)
             elif isinstance(cell, (datetime.timedelta, np.timedelta64)):
                 row[c] = _duration_to_json(cell)

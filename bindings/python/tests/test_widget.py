@@ -582,6 +582,21 @@ def test_widget_timedelta_and_period_state_is_json_serializable():
     json_packer(state)
 
 
+def test_widget_interval_category_state_is_json_serializable():
+    """pd.cut bins must survive Jupyter's message packer.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4615.
+    """
+    from jupyter_client.session import json_packer
+
+    import pandas as pd
+
+    df = pd.DataFrame({"lat": [37.8], "range": pd.cut([5], bins=[0, 10])})
+    state = KeplerGl(data={"data": df}).get_state()["data"]
+    assert state["data"]["data"]["data"] == [[37.8, "(0, 10]"]]
+    json_packer(state)
+
+
 def test_widget_decimal_state_is_json_serializable():
     """The synced widget state must survive Jupyter's JSON encoder."""
     import json
