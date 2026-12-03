@@ -219,9 +219,32 @@ function decimalToNumber(words: Uint32Array, scale: number, column: string): num
 }
 
 /**
+ * Dictionary columns store indices. Classify the encoded values, as decimals do.
+ */
+function dictionaryValueType(arrowType: DataType): DataType {
+  return DataType.isDictionary(arrowType) ? arrowType.dictionary : arrowType;
+}
+
+/** Variable, large, and fixed-size lists are kepler arrays. */
+function isArrowListType(arrowType: DataType): boolean {
+  const valueType = dictionaryValueType(arrowType);
+  return (
+    DataType.isList(valueType) ||
+    DataType.isLargeList(valueType) ||
+    DataType.isFixedSizeList(valueType)
+  );
+}
+
+/** Structs and maps are kepler objects. */
+function isArrowObjectType(arrowType: DataType): boolean {
+  const valueType = dictionaryValueType(arrowType);
+  return DataType.isStruct(valueType) || DataType.isMap(valueType);
+}
+
+/**
  * Map Arrow data type to Kepler field type
  */
-function arrowTypeToKeplerType(arrowType: any): string {
+function arrowTypeToKeplerType(arrowType: DataType): string {
   const typeStr = arrowType.toString();
 
   if (decimalScale(arrowType) !== undefined) {
@@ -242,6 +265,14 @@ function arrowTypeToKeplerType(arrowType: any): string {
   if (typeStr === 'Utf8' || typeStr === 'LargeUtf8') {
     return ALL_FIELD_TYPES.string;
   }
+  // The table loader keeps a declared string type. Lists and structs must be
+  // declared as array and object or they never match the JSON classification.
+  if (isArrowListType(arrowType)) {
+    return ALL_FIELD_TYPES.array;
+  }
+  if (isArrowObjectType(arrowType)) {
+    return ALL_FIELD_TYPES.object;
+  }
 
   return ALL_FIELD_TYPES.string;
 }
@@ -249,7 +280,7 @@ function arrowTypeToKeplerType(arrowType: any): string {
 /**
  * Map Arrow data type to type-analyzer type
  */
-function arrowTypeToAnalyzerType(arrowType: any): string {
+function arrowTypeToAnalyzerType(arrowType: DataType): string {
   const typeStr = arrowType.toString();
 
   if (decimalScale(arrowType) !== undefined) {
@@ -266,6 +297,12 @@ function arrowTypeToAnalyzerType(arrowType: any): string {
   }
   if (typeStr.startsWith('Timestamp') || typeStr.startsWith('Date')) {
     return 'DATETIME';
+  }
+  if (isArrowListType(arrowType)) {
+    return 'ARRAY';
+  }
+  if (isArrowObjectType(arrowType)) {
+    return 'OBJECT';
   }
 
   return 'STRING';

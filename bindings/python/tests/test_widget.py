@@ -492,6 +492,80 @@ def test_arrow_decimal_preserves_subnormal_and_zero(load_widget_datasets):
     assert decoded["rows"] == [[5e-324], [0]]
 
 
+def test_arrow_list_and_struct_keep_nested_types(load_widget_datasets):
+    """Arrow lists and structs load as array and object, matching JSON rows."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    frame = pd.DataFrame({
+        "lat": [37.8, None],
+        "tags": [["food", "bar"], None],
+        "metadata": [{"category": "food"}, None],
+    })
+    table = pa.table({
+        "lat": pa.array([37.8, None], type=pa.float64()),
+        "tags": pa.array([["food", "bar"], []], type=pa.list_(pa.string())),
+        "metadata": pa.array([{"category": "food"}, None]),
+        "large": pa.array([["a", None], None], type=pa.large_list(pa.string())),
+        "fixed": pa.array([[1.0, 2.0], None], type=pa.list_(pa.float64(), 2)),
+        "mapping": pa.array([[("k", "v")], None], type=pa.map_(pa.string(), pa.string())),
+        "coded": pa.DictionaryArray.from_arrays(
+            pa.array([0, None], type=pa.int32()),
+            pa.array([["food"]], type=pa.list_(pa.string())),
+        ),
+    })
+    geodata = gpd.GeoDataFrame(
+        {"tags": [["food", "bar"]], "metadata": [{"category": "food"}]},
+        geometry=[Point(-122.4, 37.8)],
+        crs="EPSG:4326",
+    )
+    json_widget = KeplerGl(data={"rows": frame})
+    arrow_widget = KeplerGl(data={"rows": frame}, use_arrow=True)
+    arrow_widget.add_data(table, name="table")
+    arrow_widget.add_data(geodata, name="places")
+    datasets = arrow_widget.get_state("data")["data"]
+    json_decoded, arrow_decoded, table_decoded, geo_decoded = load_widget_datasets(
+        json_widget.get_state("data")["data"]["rows"],
+        datasets["rows"],
+        datasets["table"],
+        datasets["places"],
+    )
+
+    nested_fields = [
+        ("lat", "real", "FLOAT"),
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+    ]
+    nested_rows = [[37.8, ["food", "bar"], {"category": "food"}], [None, None, None]]
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in json_decoded["fields"]] == nested_fields
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in arrow_decoded["fields"]] == nested_fields
+    assert json_decoded["rows"] == nested_rows
+    assert arrow_decoded["rows"] == nested_rows
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in table_decoded["fields"]] == [
+        ("lat", "real", "FLOAT"),
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+        ("large", "array", "ARRAY"),
+        ("fixed", "array", "ARRAY"),
+        ("mapping", "object", "OBJECT"),
+        ("coded", "array", "ARRAY"),
+    ]
+    assert table_decoded["rows"] == [
+        [37.8, ["food", "bar"], {"category": "food"}, ["a", None], [1, 2], {"k": "v"}, ["food"]],
+        [None, [], None, None, None, None, None],
+    ]
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in geo_decoded["fields"]] == [
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+        ("geometry", "geojson", "GEOMETRY"),
+    ]
+    assert geo_decoded["rows"] == [
+        [["food", "bar"], {"category": "food"}, '{"type":"Point","coordinates":[-122.4,37.8]}']
+    ]
+
+
 def test_empty_geodataframe_keeps_schema(load_widget_datasets):
     """An empty GeoDataFrame keeps its attribute and geometry fields."""
     import geopandas as gpd
