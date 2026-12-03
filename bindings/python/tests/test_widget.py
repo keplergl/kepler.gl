@@ -582,6 +582,26 @@ def test_widget_timedelta_and_period_state_is_json_serializable():
     json_packer(state)
 
 
+def test_widget_nested_pandas_and_decimal_state_is_json_serializable():
+    """Nested Decimal, missing, and timedelta cells must survive widget sync."""
+    from decimal import Decimal
+
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    one_day = 86_400_000_000_000
+    cases = [
+        ({"price": Decimal("12.34")}, {"price": 12.34}),
+        ({"value": pd.NA}, {"value": None}),
+        ({"age": pd.Timedelta("1 day")}, {"age": one_day}),
+    ]
+    for value, expected in cases:
+        frame = pd.DataFrame({"lat": [37.8], "metadata": [value]})
+        state = KeplerGl(data={"data": frame}).get_state()["data"]
+        assert state["data"]["data"]["data"] == [[37.8, expected]]
+        json_packer(state)
+
+
 def test_widget_decimal_state_is_json_serializable():
     """The synced widget state must survive Jupyter's JSON encoder."""
     import json
