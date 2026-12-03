@@ -528,13 +528,8 @@ def _reproject_geoarrow_table(table: pa.Table) -> pa.Table:
     return table
 
 
-def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
-    """Serialize GeoDataFrame to GeoArrow format.
-
-    The active geometry is reprojected to EPSG:4326 when needed and encoded
-    as GeoArrow. Columns containing GeometryCollections use well-known binary.
-    Additional geometry columns are exported as readable WKT attributes.
-    """
+def _geodataframe_to_arrow_table(gdf: gpd.GeoDataFrame) -> pa.Table:
+    """Build the GeoArrow table the widget sends for a GeoDataFrame."""
     col_names = _column_field_names(gdf.columns)
     active_geom_position = gdf.columns.get_loc(gdf.geometry.name)
 
@@ -549,7 +544,17 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
         else:
             arrays.append(pa.array(series))
 
-    table = pa.table(arrays, names=col_names)
+    return pa.table(arrays, names=col_names)
+
+
+def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
+    """Serialize GeoDataFrame to GeoArrow format.
+
+    The active geometry is reprojected to EPSG:4326 when needed and encoded
+    as GeoArrow. Columns containing GeometryCollections use well-known binary.
+    Additional geometry columns are exported as readable WKT attributes.
+    """
+    table = _geodataframe_to_arrow_table(gdf)
     return {
         "id": name,
         "data": _arrow_table_to_base64(table),

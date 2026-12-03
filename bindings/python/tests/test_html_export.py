@@ -394,6 +394,78 @@ class TestSerializeDatasetsForHtml:
         assert data["rows"] == []
         assert [(f["name"], f["type"]) for f in data["fields"]] == [("lat", "real"), ("lng", "real")]
 
+    def test_empty_geodataframe_keeps_schema(self):
+        """A zero-row GeoDataFrame keeps the columns the widget loads."""
+        gdf = gpd.GeoDataFrame(
+            {"name": pd.Series(dtype=str)},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        js, columns = _serialize_datasets_for_html({"cities": gdf})
+        assert "processGeojson" not in js
+        assert "cities" not in columns
+        data = _decode_json_after(js, "data: ")
+        assert data["rows"] == []
+        assert [(field["name"], field["type"], field["analyzerType"]) for field in data["fields"]] == [
+            ("name", "string", "STRING"),
+            ("geometry", "geojson", "GEOMETRY"),
+        ]
+
+    def test_empty_geodataframe_keeps_attribute_types_and_geometry_name(self):
+        frame = gpd.GeoDataFrame(
+            {
+                "name": pd.Series(dtype=str),
+                "count": pd.Series(dtype="int64"),
+                "score": pd.Series(dtype="float64"),
+                "active": pd.Series(dtype=bool),
+                "at": pd.Series(dtype="datetime64[ns]"),
+            },
+            geometry=gpd.GeoSeries([], crs=3857),
+        ).rename_geometry("shape")
+        frame["other"] = gpd.GeoSeries([], crs=3857)
+        js, columns = _serialize_datasets_for_html({"shapes": frame})
+        assert "processGeojson" not in js
+        assert columns == {}
+        data = _decode_json_after(js, "data: ")
+        assert data["rows"] == []
+        assert [(field["name"], field["type"], field["analyzerType"]) for field in data["fields"]] == [
+            ("name", "string", "STRING"),
+            ("count", "integer", "INT"),
+            ("score", "real", "FLOAT"),
+            ("active", "boolean", "BOOLEAN"),
+            ("at", "timestamp", "DATETIME"),
+            ("shape", "geojson", "GEOMETRY"),
+            ("other", "string", "STRING"),
+        ]
+
+    def test_empty_geodataframe_stringifies_column_labels(self):
+        frame = gpd.GeoDataFrame(
+            {0: gpd.GeoSeries([], crs=4326), 1: pd.Series(dtype=str)}
+        ).set_geometry(0)
+        js, _ = _serialize_datasets_for_html({"cities": frame})
+        data = _decode_json_after(js, "data: ")
+        assert [(field["name"], field["type"]) for field in data["fields"]] == [
+            ("0", "geojson"),
+            ("1", "string"),
+        ]
+
+    def test_empty_geodataframe_rejects_colliding_column_names(self):
+        frame = gpd.GeoDataFrame(
+            {0: gpd.GeoSeries([], crs=4326), "0": pd.Series(dtype=str)}
+        ).set_geometry(0)
+        with pytest.raises(ValueError, match="GeoDataFrame dataset 'cities'.*field name '0'") as exc_info:
+            _serialize_datasets_for_html({"cities": frame})
+        assert exc_info.value.__cause__ is not None
+
+    def test_empty_geodataframe_escapes_script_terminator(self):
+        frame = gpd.GeoDataFrame(
+            {_INJECTED_SCRIPT: pd.Series(dtype=str)},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        js, _ = _serialize_datasets_for_html({"cities": frame})
+        assert "<" not in js
+        data = _decode_json_after(js, "data: ")
+        assert data["fields"][0]["name"] == _INJECTED_SCRIPT
+
     def test_pyarrow_script_terminator_is_escaped(self):
         pa = pytest.importorskip("pyarrow")
         payload = _INJECTED_SCRIPT
@@ -864,6 +936,28 @@ class TestExportMapHtml:
         assert '"_geojson"' in html
         assert '"geometry"' not in html.split("var config =")[1]
 
+    def test_empty_geodataframe_keeps_layer_geometry_column(self):
+        """A saved layer still names the geometry column, which the schema retains."""
+        gdf = gpd.GeoDataFrame(
+            {"name": pd.Series(dtype=str)},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        config = {
+            "config": {"visState": {"layers": [{
+                "id": "l1",
+                "config": {
+                    "dataId": "cities",
+                    "columns": {"geojson": "geometry"},
+                },
+            }]}}
+        }
+        page = export_map_html(data={"cities": gdf}, config=config)
+        assert "processGeojson" not in page
+        data = _decode_json_after(page, "data: ")
+        assert [field["name"] for field in data["fields"]] == ["name", "geometry"]
+        layer = _decode_json_after(page, "var config = ")["config"]["visState"]["layers"][0]
+        assert layer["config"]["columns"]["geojson"] == "geometry"
+
     @pytest.mark.parametrize(("features_type", "property_key", "field_name"), [
         (list, "other", "other"),
         (tuple, "other", "other"),
@@ -1036,6 +1130,34 @@ class TestSaveToHtml:
             [37.7749, -122.4194, 100, nested, ["late", "food"]],
             [34.0522, -118.2437, 200, None, None],
         ]
+
+    def test_empty_geodataframe_schema_survives_the_store(self, tmp_path):
+        """The bootstrap keeps an empty GeoDataFrame schema, so a geometry layer can use it."""
+        binding = Path(__file__).resolve().parents[1]
+        esbuild = binding / "node_modules/.bin/esbuild"
+        if not esbuild.is_file() or not shutil.which("node"):
+            pytest.skip("Layer round trip requires Node and the widget's npm dependencies")
+
+        gdf = gpd.GeoDataFrame(
+            {"name": pd.Series(dtype=str)},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        page = export_map_html({"cities": gdf}, config={}, center_map=False)
+        bundle = tmp_path / "export-layers.cjs"
+        subprocess.run(
+            [esbuild, "tests/check-export-layers.mjs", "--bundle", "--platform=node",
+             f"--outfile={bundle}"],
+            cwd=binding,
+            check=True,
+        )
+        bootstrap = next(script for script in _script_texts(page) if "keplerGl.addDataToMap(" in script)
+        restored = json.loads(subprocess.check_output(
+            ["node", bundle, "load"], input=bootstrap, text=True, timeout=30,
+        ))
+        assert restored["fields"] == [["name", "string"], ["geometry", "geojson"]]
+        assert restored["rows"] == []
+        assert list(restored["layers"].values()) == ["geojson"]
+        assert list(restored["geometryColumns"].values()) == ["geometry"]
 
     def test_save_to_html_escapes_script_terminator(self, tmp_path):
         payload = _INJECTED_SCRIPT

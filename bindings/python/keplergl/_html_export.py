@@ -15,8 +15,8 @@ import geopandas as gpd
 import pyarrow as pa
 
 from .serializers import (
-    _GEOJSON_TYPES, _arrow_table_format, _field_extension_name, _try_parse_geojson,
-    serialize_dataframe,
+    _GEOJSON_TYPES, _arrow_table_format, _field_extension_name, _geodataframe_to_arrow_table,
+    _try_parse_geojson, serialize_dataframe,
 )
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
@@ -284,6 +284,18 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 processor, payload, active = _arrow_payload_for_html(dataset, json_encoder)
             except Exception as exc:
                 raise ValueError(f"Cannot export PyArrow dataset {name!r} to HTML: {exc}") from exc
+        elif isinstance(dataset, gpd.GeoDataFrame) and len(dataset) == 0:
+            # to_json() on a zero-row frame is a FeatureCollection with no features.
+            # processGeojson drops every field, so a saved layer can no longer
+            # name them. Load the same GeoArrow schema the widget keeps.
+            try:
+                processor, payload, active = _arrow_payload_for_html(
+                    _geodataframe_to_arrow_table(dataset), json_encoder
+                )
+            except Exception as exc:
+                raise ValueError(
+                    f"Cannot export GeoDataFrame dataset {name!r} to HTML: {exc}"
+                ) from exc
         else:
             payload = _dataset_to_geojson(dataset, json_encoder=json_encoder)
             if payload is not None:
