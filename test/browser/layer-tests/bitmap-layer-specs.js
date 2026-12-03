@@ -1559,3 +1559,172 @@ test('#BitmapOverlayLayer -> aligns landmarks after rotating and warping the sca
   );
   t.end();
 });
+
+test('#BitmapOverlayLayer -> refining a valid compressed cell preserves the fitted image on reload', t => {
+  const layer = createBitmapLayer({
+    visConfig: {boundsWest: -10, boundsSouth: -5, boundsEast: 10, boundsNorth: 5, editWarp: true}
+  });
+  const editor = renderWarp(layer).find(l => l.id.endsWith('-warp-handles'));
+  const nw = lngLatToWorld([-10, 5]);
+  const se = lngLatToWorld([10, -5]);
+  const landmark = worldToLngLat([
+    nw[0] + (se[0] - nw[0]) * 0.25000004,
+    nw[1] + (se[1] - nw[1]) * 0.25
+  ]);
+  dragBitmapHandle(editor, 4, landmark);
+  const meshOf = candidate => {
+    const [bitmap] = renderWarp(candidate);
+    bitmap.context = {viewport: new WebMercatorViewport({width: 800, height: 600, zoom: 4})};
+    return bitmap._createMesh();
+  };
+  const before = meshOf(layer);
+  t.ok(
+    closePoint(meshLandmark(before, 0.5, 0.5), landmark),
+    'the original 3x3 warp accepts the drag'
+  );
+  layer.updateLayerVisConfig({warpGrid: layer.refineWarpGrid()});
+  for (const candidate of [layer, restoreBitmap(layer)]) {
+    const mesh = meshOf(candidate);
+    t.equal(candidate.config.visConfig.warpGrid?.points?.length, 25, 'all refined points survive');
+    for (const [u, v] of [
+      [0.25, 0.25],
+      [0.5, 0.5],
+      [0.75, 0.75]
+    ]) {
+      const index = mesh.texCoords.findIndex(
+        (value, i) => i % 2 === 0 && value === u && mesh.texCoords[i + 1] === v
+      );
+      t.ok(
+        index >= 0 && closePoint(meshLandmark(mesh, u, v), meshLandmark(before, u, v)),
+        'the refined texture retains its landmark'
+      );
+    }
+  }
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> refined and rotated scans align to the target world across the dateline', t => {
+  for (const rotation of [0, 90, 180, -35]) {
+    const base = {boundsWest: -170, boundsSouth: -10, boundsEast: 170, boundsNorth: 10, rotation};
+    const desired = createBitmapLayer({visConfig: {...base, boundsWest: 170, boundsEast: 190}});
+    const [targetBitmap] = renderWarp(desired);
+    const points = [
+      [0, 0],
+      [1, 1],
+      [0.5, 0.5]
+    ].map(uv => {
+      const geo =
+        targetBitmap.props.transform?.position(uv) ??
+        worldToLngLat([
+          lngLatToWorld([170 + uv[0] * 20, 0])[0],
+          (1 - uv[1]) * lngLatToWorld([0, 10])[1] + uv[1] * lngLatToWorld([0, -10])[1]
+        ]);
+      return {uv, geo: [((geo[0] + 540) % 360) - 180, geo[1]]};
+    });
+    for (const reverse of [false, true]) {
+      const layer = createBitmapLayer({visConfig: base});
+      layer.updateLayerVisConfig({warpGrid: layer.refineWarpGrid(), alignMode: true});
+      for (const {uv, geo} of reverse ? [...points].reverse() : points) {
+        layer.onAlignImageClick(uv);
+        layer.onAlignMapClick(geo);
+      }
+      const {boundsWest, boundsEast, boundsSouth, boundsNorth} = layer.config.visConfig;
+      t.ok(
+        Math.abs(boundsEast - boundsWest - 20) < 1e-8 &&
+          Math.abs(boundsWest - 170 - Math.round((boundsWest - 170) / 360) * 360) < 1e-8 &&
+          closePoint([boundsSouth, boundsNorth], [-10, 10]),
+        `restores the narrow target at ${rotation} degrees in either click order`
+      );
+    }
+  }
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> move and resize handles track the rotated and warped image', t => {
+  for (const deformed of [false, true]) {
+    const layer = createBitmapLayer({
+      visConfig: {boundsWest: 170, boundsSouth: 54, boundsEast: 190, boundsNorth: 56, rotation: 90}
+    });
+    if (deformed) {
+      layer.updateLayerVisConfig({editWarp: true});
+      const warp = renderWarp(layer).find(l => l.id.endsWith('-warp-handles'));
+      const corner = warp.props.data.features[0].geometry.coordinates[0];
+      dragBitmapHandle(warp, 0, [corner[0] + 0.1, corner[1] + 0.25]);
+    }
+    layer.updateLayerVisConfig({editBounds: true, showBounds: false});
+    const controls = () => {
+      const layers = renderWarp(layer, true);
+      const bitmap = layers[0];
+      bitmap.context = {
+        viewport: new GlobeViewport({width: 800, height: 600, zoom: 3, resolution: 5})
+      };
+      const mesh = bitmap._createMesh();
+      const editable = layers.find(l => l.id.endsWith('-edit'));
+      const guides = editable.props.mode.getGuides({
+        data: editable.props.data,
+        selectedIndexes: [0],
+        modeConfig: editable.props.modeConfig
+      }).features;
+      return {
+        editable,
+        handles: guides.map(f => f.geometry.coordinates),
+        image: [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+          [0.5, 0.5]
+        ].map(([u, v]) => meshLandmark(mesh, u, v)),
+        icon: layers.find(l => l.id.endsWith('-move-handle'))
+      };
+    };
+    const initial = controls();
+    const matched =
+      initial.handles.length === 5 &&
+      initial.handles.every((p, i) => closePoint(p, initial.image[i]));
+    t.ok(matched, 'all four resize handles and the move handle lie on the displayed image');
+    if (!matched) continue;
+    const warp = layer.config.visConfig.warpGrid;
+    const [lng, lat] = initial.image[0];
+    const target = [lng + 0.3, lat + 0.3];
+    dragBitmapHandle(initial.editable, 0, [target[0] - 360, target[1]]);
+    const resized = controls();
+    t.ok(closePoint(resized.image[0], target), 'the rendered corner follows the wrapped pointer');
+    t.ok(
+      closePoint(resized.image[2], initial.image[2]),
+      'the opposite rendered corner stays anchored'
+    );
+    const center = resized.handles[4];
+    const newCenter = [center[0] + 1, center[1] + 0.5];
+    dragBitmapHandle(resized.editable, 4, [newCenter[0] - 360, newCenter[1]]);
+    const moved = controls();
+    t.ok(
+      closePoint(moved.icon.props.data[0].position, newCenter),
+      'move icon follows the center of the translated image'
+    );
+    const start = lngLatToWorld(center),
+      end = lngLatToWorld(newCenter);
+    for (const [i, p] of resized.image.entries()) {
+      const world = lngLatToWorld(p);
+      t.ok(
+        closePoint(
+          moved.image[i],
+          worldToLngLat([world[0] + end[0] - start[0], world[1] + end[1] - start[1]])
+        ),
+        'translation preserves the shape in the projected plane'
+      );
+    }
+    const restored = restoreBitmap(layer);
+    t.deepEqual(
+      restored.config.visConfig.warpGrid,
+      warp,
+      'resizing and moving preserve saved warp points'
+    );
+    const frame = renderWarp(restored)[0].props.transform;
+    t.ok(
+      closePoint(frame.position(frame.warpedUV([0, 0])), moved.image[0]),
+      'edited placement survives reload'
+    );
+  }
+  t.end();
+});

@@ -17,6 +17,13 @@ function regularGrid(size: number): Point[] {
   ]);
 }
 const DEFAULT_POINTS = regularGrid(3);
+const PLACEMENT_HANDLES: Point[] = [
+  [0, 0],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [0.5, 0.5]
+];
 
 function area(a: Point, b: Point, c: Point) {
   return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -28,13 +35,16 @@ export function validGrid(points: unknown): points is Point[] {
     return false;
   }
   const size = Math.sqrt(points.length);
+  // Subdividing a cell into quarters scales its corner areas by 1/4.
+  // Measure against the undeformed cell area to keep the same fold margin.
+  const minimumArea = 4e-8 / (size - 1) ** 2;
   // A bilinear cell stays upright if its Jacobian is positive at all four corners.
   for (let row = 0; row < size - 1; row++) {
     for (let col = 0; col < size - 1; col++) {
       const i = row * size + col;
       const [a, b, c, d] = [points[i], points[i + 1], points[i + size + 1], points[i + size]];
       const turns = [area(a, b, c), area(b, c, d), area(c, d, a), area(d, a, b)];
-      if (!turns.every(turn => Number.isFinite(turn) && turn > 1e-8)) return false;
+      if (!turns.every(turn => Number.isFinite(turn) && turn > minimumArea)) return false;
     }
   }
   // A warped outer edge can also cross a distant cell without flipping a triangle.
@@ -84,7 +94,9 @@ function interpolate(points: Point[], u: number, v: number): Point {
 
 export function refineWarp(grid: WarpGrid): WarpGrid {
   const points = validGrid(grid?.points) ? grid.points : DEFAULT_POINTS;
-  return {points: regularGrid(5).map(([u, v]) => interpolate(points, u, v))};
+  const refined = regularGrid(5).map(([u, v]) => interpolate(points, u, v));
+  // Keep the accepted fit if a near-degenerate cell loses precision during subdivision.
+  return {points: validGrid(refined) ? refined : points};
 }
 
 export class BitmapTransform {
@@ -147,6 +159,42 @@ export class BitmapTransform {
   private worldAtHandle([lng, lat]: Point, handle: Point): Point {
     const reference = this.position(handle)[0];
     return lngLatToWorld([lng + 360 * Math.round((reference - lng) / 360), lat]);
+  }
+
+  get placementHandles(): Point[] {
+    return PLACEMENT_HANDLES.map(uv => this.warpedUV(uv));
+  }
+
+  // Solve the bounds in the image's rotated axes. The warp coordinates stay
+  // fixed. A corner scales about its opposite; the center translates the image.
+  dragPlacement(index: number, geo: Point) {
+    const handles = this.placementHandles;
+    const handle = handles[index];
+    if (!handle || !geo?.every(Number.isFinite) || Math.abs(geo[1]) > 89.9) return null;
+    const [x, y] = this.toLocal(this.worldAtHandle(geo, handle));
+    const dx = x - (handle[0] - 0.5) * this.width;
+    const dy = y - (0.5 - handle[1]) * this.height;
+    let width = this.width,
+      height = this.height;
+    let shift: Point = [dx, dy];
+    if (index < 4) {
+      const opposite = handles[(index + 2) % 4];
+      const du = handle[0] - opposite[0],
+        dv = opposite[1] - handle[1];
+      // A warped diagonal may lie along one axis; preserve its other dimension.
+      if (Math.abs(du) > 1e-12) width += dx / du;
+      if (Math.abs(dv) > 1e-12) height += dy / dv;
+      shift = [
+        (opposite[0] - 0.5) * (this.width - width),
+        (0.5 - opposite[1]) * (this.height - height)
+      ];
+    }
+    if (width <= 0 || height <= 0) return null;
+    const center = this.fromLocal(shift);
+    const [west, south] = worldToLngLat([center[0] - width / 2, center[1] - height / 2]);
+    const [east, north] = worldToLngLat([center[0] + width / 2, center[1] + height / 2]);
+    if (east - west > 360 + 1e-8 || south < -89.9 || north > 89.9) return null;
+    return {boundsWest: west, boundsSouth: south, boundsEast: east, boundsNorth: north};
   }
 
   get rotationHandle(): Point {
