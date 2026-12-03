@@ -2363,9 +2363,36 @@ export default function LayerConfiguratorFactory(
             <VisConfigSwitch {...layer.visConfigSettings.showBounds} {...visConfiguratorProps} />
           </LayerConfigGroup>
           <LayerConfigGroup label={'layer.alignment'} collapsible>
+            <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
             <VisConfigSwitch {...layer.visConfigSettings.alignMode} {...visConfiguratorProps} />
             {layer.config.visConfig.alignMode && (
               <BitmapAlignModeUI layer={layer} onChange={visConfiguratorProps.onChange} />
+            )}
+            <VisConfigSwitch {...layer.visConfigSettings.editWarp} {...visConfiguratorProps} />
+            {layer.config.visConfig.editWarp && (
+              <AlignModeContainer>
+                <AlignModeStatus $highlight>
+                  <FormattedMessage id="layerVisConfigs.bitmapWarpHelp" />
+                </AlignModeStatus>
+                {layer.config.visConfig.warpGrid?.points?.length !== 25 && (
+                  <AlignModeResetButton
+                    type="button"
+                    onClick={() =>
+                      visConfiguratorProps.onChange({warpGrid: layer.refineWarpGrid()})
+                    }
+                  >
+                    <FormattedMessage id="layerVisConfigs.refineBitmapGrid" />
+                  </AlignModeResetButton>
+                )}
+                {layer.config.visConfig.warpGrid?.points && (
+                  <AlignModeResetButton
+                    type="button"
+                    onClick={() => visConfiguratorProps.onChange({warpGrid: {}})}
+                  >
+                    <FormattedMessage id="layerVisConfigs.resetBitmapGrid" />
+                  </AlignModeResetButton>
+                )}
+              </AlignModeContainer>
             )}
           </LayerConfigGroup>
         </StyledLayerVisualConfigurator>

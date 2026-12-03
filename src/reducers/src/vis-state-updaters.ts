@@ -1423,18 +1423,18 @@ function updateBitmapEditingForVisConfig(
   idx: number,
   newVisConfig: VisStateActions.LayerVisConfigChangeUpdaterAction['newVisConfig']
 ): VisState {
-  // Exclusive bitmap editing: when editBounds is turned on for one bitmap layer,
-  // turn it off for all other bitmap layers
-  if (layer.type === 'bitmap' && newVisConfig.editBounds === true) {
+  if (
+    layer.type === 'bitmap' &&
+    (newVisConfig.editWarp || newVisConfig.editBounds || newVisConfig.alignMode)
+  ) {
     return {
       ...state,
-      layers: state.layers.map((l, i) => {
-        if (i !== idx && l.type === 'bitmap' && l.config.visConfig.editBounds) {
-          return l.updateLayerConfig({
-            visConfig: {...l.config.visConfig, editBounds: false}
-          });
+      layers: state.layers.map((other, i) => {
+        const {editWarp, editBounds, alignMode} = other.config.visConfig;
+        if (i !== idx && other.type === 'bitmap' && (editWarp || editBounds || alignMode)) {
+          return other.updateLayerVisConfig({editWarp: false, editBounds: false, alignMode: false});
         }
-        return l;
+        return other;
       })
     };
   }
@@ -1477,12 +1477,12 @@ export function layerVisConfigChangeUpdater(
   const idx = state.layers.findIndex(l => l.id === oldLayer.id);
   const props = Object.keys(action.newVisConfig);
 
-  const newVisConfig = {
-    ...oldLayer.config.visConfig,
-    ...action.newVisConfig
-  };
-
-  const newLayer = oldLayer.updateLayerConfig({visConfig: newVisConfig});
+  const newLayer =
+    oldLayer.type === 'bitmap'
+      ? oldLayer.updateLayerVisConfig(action.newVisConfig)
+      : oldLayer.updateLayerConfig({
+          visConfig: {...oldLayer.config.visConfig, ...action.newVisConfig}
+        });
 
   updateJenksDomainsForVisConfig(state, newLayer, oldLayer.config.dataId, action.newVisConfig);
   const nextState = updateBitmapEditingForVisConfig(state, newLayer, idx, action.newVisConfig);

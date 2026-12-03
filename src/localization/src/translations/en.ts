@@ -256,6 +256,12 @@ export default {
     showBounds: 'Show Bounds',
     editBounds: 'Move / resize image',
     alignMode: 'Align to map',
+    bitmapRotation: 'Rotation (°)',
+    editWarp: 'Edit warp grid',
+    bitmapWarpHelp:
+      'Drag a grid point to match a landmark. Drag the blue handle above the grid to rotate the image.',
+    refineBitmapGrid: 'Refine to 5 × 5',
+    resetBitmapGrid: 'Reset warp',
     boundsWest: 'West',
     boundsSouth: 'South',
     boundsEast: 'East',
