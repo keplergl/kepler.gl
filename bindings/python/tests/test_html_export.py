@@ -19,7 +19,6 @@ from keplergl import KeplerGl
 from keplergl._html_export import (
     _dataset_to_csv,
     _dataset_to_geojson,
-    _geojson_dataset_names,
     _fixup_geojson_columns,
     _serialize_datasets_for_html,
     export_map_html,
@@ -268,38 +267,38 @@ class TestSerializeDatasetsForHtml:
     """Tests for _serialize_datasets_for_html JS snippet generation."""
 
     def test_dataframe_produces_processCsvData_call(self, sample_df):
-        js = _serialize_datasets_for_html({"cities": sample_df})
+        js, _ = _serialize_datasets_for_html({"cities": sample_df})
         assert "processCsvData" in js
         assert '"cities"' in js
 
     def test_geojson_dict_produces_processGeojson_call(self):
         geojson = {"type": "FeatureCollection", "features": []}
-        js = _serialize_datasets_for_html({"geo": geojson})
+        js, _ = _serialize_datasets_for_html({"geo": geojson})
         assert "processGeojson" in js
         assert '"geo"' in js
 
     def test_geodataframe_produces_processGeojson_call(self, sample_gdf):
-        js = _serialize_datasets_for_html({"points": sample_gdf})
+        js, _ = _serialize_datasets_for_html({"points": sample_gdf})
         assert "processGeojson" in js
         assert '"points"' in js
 
     def test_csv_string_produces_processCsvData_call(self):
-        js = _serialize_datasets_for_html({"csv": "a,b\n1,2"})
+        js, _ = _serialize_datasets_for_html({"csv": "a,b\n1,2"})
         assert "processCsvData" in js
 
     def test_geometry_only_geojson_string_produces_processGeojson_call(self):
         value = json.dumps({"type": "Point", "coordinates": [1, 2]})
-        js = _serialize_datasets_for_html({"point": value})
+        js, _ = _serialize_datasets_for_html({"point": value})
         assert "processGeojson" in js
         assert "processCsvData" not in js
 
     def test_non_geojson_json_string_produces_processCsvData_call(self):
-        js = _serialize_datasets_for_html({"meta": json.dumps({"key": "value"})})
+        js, _ = _serialize_datasets_for_html({"meta": json.dumps({"key": "value"})})
         assert "processCsvData" in js
         assert "processGeojson" not in js
 
     def test_multiple_datasets(self, sample_df, sample_gdf):
-        js = _serialize_datasets_for_html({
+        js, _ = _serialize_datasets_for_html({
             "tabular": sample_df,
             "spatial": sample_gdf,
         })
@@ -309,17 +308,17 @@ class TestSerializeDatasetsForHtml:
         assert '"spatial"' in js
 
     def test_empty_data(self):
-        js = _serialize_datasets_for_html({})
+        js, _ = _serialize_datasets_for_html({})
         assert js == ""
 
     def test_unsupported_value_is_omitted(self):
-        assert _serialize_datasets_for_html({"n": 12345}) == ""
+        assert _serialize_datasets_for_html({"n": 12345}) == ("", {})
 
     def test_pyarrow_table_produces_processCsvData_call(self):
         """A lat/lng Arrow table is the dataset the widget shows, as CSV."""
         pa = pytest.importorskip("pyarrow")
         table = pa.table({"lat": [37.8], "lng": [-122.4]})
-        js = _serialize_datasets_for_html({"cities": table})
+        js, _ = _serialize_datasets_for_html({"cities": table})
         assert "processCsvData" in js
         assert "processGeojson" not in js
         csv = _decode_json_after(js, "keplerGl.processCsvData(")
@@ -327,22 +326,46 @@ class TestSerializeDatasetsForHtml:
         assert "37.8" in csv
         assert "-122.4" in csv
 
+    def test_pyarrow_preserves_physical_index_column(self):
+        import pyarrow as pa
+
+        frame = pd.DataFrame({"lat": [37.8], "lng": [-122.4]}).set_index("lat")
+        page = export_map_html({"cities": pa.Table.from_pandas(frame)}, config={})
+        csv = _decode_json_after(page, "keplerGl.processCsvData(")
+        assert csv.splitlines() == ["lng,lat", "-122.4,37.8"]
+
+    def test_pyarrow_reserved_property_fails_with_dataset_name(self):
+        import pyarrow as pa
+        import geoarrow.pyarrow as ga
+
+        table = pa.table({"main": ga.as_geoarrow(["POINT (0 1)"]), "_geojson": ["mine"]})
+        with pytest.raises(ValueError, match="PyArrow dataset 'places'.*'_geojson'"):
+            export_map_html({"places": table}, config={})
+
+    @pytest.mark.parametrize("dtype, value", [("int64", -(2**53 + 1)), ("uint64", 2**63 + 1)])
+    def test_pyarrow_unsafe_integer_names_dataset_and_field(self, dtype, value):
+        import pyarrow as pa
+
+        table = pa.table({"id": pa.array([value, None], type=dtype)})
+        with pytest.raises(ValueError, match="PyArrow dataset 'cities'.*column 'id'.*safe integer"):
+            export_map_html({"cities": table}, config={})
+
     def test_empty_pyarrow_table_keeps_columns(self):
         pa = pytest.importorskip("pyarrow")
         table = pa.table({
             "lat": pa.array([], type=pa.float64()),
             "lng": pa.array([], type=pa.float64()),
         })
-        js = _serialize_datasets_for_html({"empty": table})
-        csv = _decode_json_after(js, "keplerGl.processCsvData(")
-        assert "lat" in csv
-        assert "lng" in csv
+        js, _ = _serialize_datasets_for_html({"empty": table})
+        data = _decode_json_after(js, "data: ")
+        assert data["rows"] == []
+        assert [(f["name"], f["type"]) for f in data["fields"]] == [("lat", "real"), ("lng", "real")]
 
     def test_pyarrow_script_terminator_is_escaped(self):
         pa = pytest.importorskip("pyarrow")
         payload = _INJECTED_SCRIPT
         table = pa.table({"value": [payload], "lat": [1.0], "lng": [2.0]})
-        js = _serialize_datasets_for_html({"cities": table})
+        js, _ = _serialize_datasets_for_html({"cities": table})
         assert "<" not in js
         assert payload in _decode_json_after(js, "keplerGl.processCsvData(")
 
@@ -353,7 +376,7 @@ class TestSerializeDatasetsForHtml:
             "id": pa.array([1], type=pa.int64()),
             "geometry": ga.as_geoarrow(["POINT (-122.4 37.8)"]),
         })
-        js = _serialize_datasets_for_html({"places": table})
+        js, _ = _serialize_datasets_for_html({"places": table})
         assert "processGeojson" in js
         assert "processCsvData" not in js
         geojson = _decode_json_after(js, "keplerGl.processGeojson(")
@@ -374,7 +397,7 @@ class TestSerializeDatasetsForHtml:
             [pa.array([Point(1, 2).wkb])],
             schema=pa.schema([geometry]),
         )
-        js = _serialize_datasets_for_html({"wkb": table})
+        js, _ = _serialize_datasets_for_html({"wkb": table})
         geojson = _decode_json_after(js, "keplerGl.processGeojson(")
         coords = geojson["features"][0]["geometry"]["coordinates"]
         assert coords[0] == pytest.approx(1)
@@ -387,7 +410,7 @@ class TestSerializeDatasetsForHtml:
             "geometry": ga.as_geoarrow(["POINT (0 1)"]),
             "other": ga.as_geoarrow(["POINT (2 3)"]),
         })
-        js = _serialize_datasets_for_html({"places": table})
+        js, _ = _serialize_datasets_for_html({"places": table})
         geojson = _decode_json_after(js, "keplerGl.processGeojson(")
         feature = geojson["features"][0]
         assert feature["geometry"]["coordinates"] == pytest.approx([0, 1])
@@ -419,14 +442,14 @@ class TestSerializeDatasetsForHtml:
             geometry=[Point(-122.4, 37.8)],
             crs="EPSG:4326",
         )
-        js = _serialize_datasets_for_html({"events": gdf})
+        js, _ = _serialize_datasets_for_html({"events": gdf})
         assert "processGeojson" in js
         assert "2024" in js
 
     def test_script_terminator_is_escaped_in_snippet(self):
         """Dataset names and values stay inside JS strings."""
         payload = _INJECTED_SCRIPT + "\u2028\u2029"
-        js = _serialize_datasets_for_html({payload: pd.DataFrame({"value": [payload]})})
+        js, _ = _serialize_datasets_for_html({payload: pd.DataFrame({"value": [payload]})})
         assert "<" not in js
         assert "\u2028" not in js
         assert "\u2029" not in js
@@ -438,38 +461,38 @@ class TestSerializeDatasetsForHtml:
             "geometry": {"type": "Point", "coordinates": [0, 0]},
             "properties": {"name": payload},
         }
-        js = _serialize_datasets_for_html({"g": feature})
+        js, _ = _serialize_datasets_for_html({"g": feature})
         assert "<" not in js
         assert _decode_json_after(js, "keplerGl.processGeojson(")["properties"]["name"] == payload
 
 
-class TestGeojsonDatasetNames:
-    """Tests for _geojson_dataset_names."""
+class TestExportedGeometryColumns:
+    """Only GeoJSON datasets need layer column remapping."""
 
     def test_identifies_geodataframe(self, sample_gdf):
-        names = _geojson_dataset_names({"geo": sample_gdf})
+        _, names = _serialize_datasets_for_html({"geo": sample_gdf})
         assert "geo" in names
 
     def test_identifies_geojson_dict(self):
         geojson = {"type": "FeatureCollection", "features": []}
-        names = _geojson_dataset_names({"fc": geojson})
+        _, names = _serialize_datasets_for_html({"fc": geojson})
         assert "fc" in names
 
     def test_excludes_dataframe(self, sample_df):
-        names = _geojson_dataset_names({"df": sample_df})
+        _, names = _serialize_datasets_for_html({"df": sample_df})
         assert "df" not in names
 
     def test_excludes_csv_string(self):
-        names = _geojson_dataset_names({"csv": "a,b\n1,2"})
+        _, names = _serialize_datasets_for_html({"csv": "a,b\n1,2"})
         assert "csv" not in names
 
     def test_mixed_datasets(self, sample_df, sample_gdf):
-        names = _geojson_dataset_names({"tab": sample_df, "geo": sample_gdf})
+        _, names = _serialize_datasets_for_html({"tab": sample_df, "geo": sample_gdf})
         assert "geo" in names
         assert "tab" not in names
 
     def test_empty_dict(self):
-        assert _geojson_dataset_names({}) == set()
+        assert _serialize_datasets_for_html({}) == ("", {})
 
 
 class TestFixupGeojsonColumns:
@@ -489,45 +512,45 @@ class TestFixupGeojsonColumns:
 
     def test_patches_geometry_column(self):
         config = self._config([self._layer("geo")])
-        result = _fixup_geojson_columns(config, {"geo"})
+        result = _fixup_geojson_columns(config, {"geo": "geometry"})
         col = result["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"]
         assert col == "_geojson"
 
     def test_skips_non_geojson_dataset(self, sample_df):
         config = self._config([self._layer("tabular")])
-        result = _fixup_geojson_columns(config, {"geo"})
+        result = _fixup_geojson_columns(config, {"geo": "geometry"})
         col = result["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"]
         assert col == "geometry"
 
     def test_skips_already_correct_column(self):
         config = self._config([self._layer("geo", "_geojson")])
-        result = _fixup_geojson_columns(config, {"geo"})
+        result = _fixup_geojson_columns(config, {"geo": "geometry"})
         col = result["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"]
         assert col == "_geojson"
 
     def test_returns_none_config_unchanged(self):
-        assert _fixup_geojson_columns(None, {"geo"}) is None
+        assert _fixup_geojson_columns(None, {"geo": "geometry"}) is None
 
     def test_returns_empty_config_unchanged(self):
-        result = _fixup_geojson_columns({}, {"geo"})
+        result = _fixup_geojson_columns({}, {"geo": "geometry"})
         assert result == {}
 
     def test_returns_config_unchanged_for_empty_geojson_names(self):
         config = self._config([self._layer("geo")])
-        result = _fixup_geojson_columns(config, set())
+        result = _fixup_geojson_columns(config, {})
         col = result["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"]
         assert col == "geometry"
 
     def test_does_not_mutate_original(self):
         config = self._config([self._layer("geo")])
         original_col = config["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"]
-        _fixup_geojson_columns(config, {"geo"})
+        _fixup_geojson_columns(config, {"geo": "geometry"})
         assert config["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"] == original_col
 
     def test_multiple_layers(self):
         layers = [self._layer("geo"), self._layer("other", "geometry")]
         config = self._config(layers)
-        result = _fixup_geojson_columns(config, {"geo"})
+        result = _fixup_geojson_columns(config, {"geo": "geometry"})
         patched = result["config"]["visState"]["layers"][0]["config"]["columns"]["geojson"]
         skipped = result["config"]["visState"]["layers"][1]["config"]["columns"]["geojson"]
         assert patched == "_geojson"
@@ -685,23 +708,28 @@ class TestExportMapHtml:
         assert "<!DOCTYPE html>" in html
         assert "var datasets = [];" in html
 
-    def test_pyarrow_geoarrow_column_is_patched_in_export(self):
-        """A GeoArrow table uses processGeojson, so geometry becomes _geojson."""
-        pa = pytest.importorskip("pyarrow")
-        ga = pytest.importorskip("geoarrow.pyarrow")
-        table = pa.table({"geometry": ga.as_geoarrow(["POINT (-122.4 37.8)"])})
-        config = {
-            "config": {"visState": {"layers": [{
-                "id": "l1",
-                "config": {
-                    "dataId": "places",
-                    "columns": {"geojson": "geometry"},
-                },
-            }]}}
-        }
+    def test_pyarrow_export_keeps_each_layers_geometry(self):
+        import pyarrow as pa
+        import geoarrow.pyarrow as ga
+        from pyproj import CRS
+        from shapely import wkt
+
+        indexed = pa.Table.from_pandas(pd.DataFrame({"id": [42]}).set_index("id"))
+        table = indexed.append_column("main", ga.as_geoarrow(["POINT (0 1)"]))
+        projected = ga.with_crs(ga.as_geoarrow(["POINT (111319.490793 0)"]), CRS(3857))
+        table = table.append_column("other", projected)
+        config = {"config": {"visState": {"layers": [
+            {"config": {"dataId": "places", "columns": {"geojson": name}}}
+            for name in ("main", "other")
+        ]}}}
+
         page = export_map_html(data={"places": table}, config=config)
-        assert "processGeojson" in page
-        assert '"_geojson"' in page.split("var config =", 1)[1]
+        layers = _decode_json_after(page, "var config = ")["config"]["visState"]["layers"]
+        assert [layer["config"]["columns"]["geojson"] for layer in layers] == ["_geojson", "other"]
+        feature = _decode_json_after(page, "keplerGl.processGeojson(")["features"][0]
+        assert feature["geometry"]["coordinates"] == [0, 1]
+        assert feature["properties"]["id"] == 42
+        assert wkt.loads(feature["properties"]["other"]).coords[0] == pytest.approx((1, 0))
 
     def test_fixup_geojson_columns_applied_in_export(self):
         """GeoDataFrame export should patch geometry column ref to _geojson."""
