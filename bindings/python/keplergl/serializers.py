@@ -4,10 +4,12 @@
 """Data serialization for Python <-> JavaScript communication."""
 
 import base64
+import datetime
 import sys
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Optional
 
+import numpy as np
 import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
@@ -173,6 +175,38 @@ def _decimal_to_json_number(value: Decimal, column: str):
     )
 
 
+def _is_duration_dtype(dtype) -> bool:
+    """True for NumPy timedelta64 and Arrow duration dtypes."""
+    if pd.api.types.is_timedelta64_dtype(dtype):
+        return True
+    arrow_type = getattr(dtype, "pyarrow_dtype", None)
+    return arrow_type is not None and pa.types.is_duration(arrow_type)
+
+
+def _duration_to_json(value):
+    """Return a duration as integer nanoseconds, or a string if that overflows.
+
+    ``datetime.timedelta`` and ``pandas.Timedelta`` are not JSON values, and
+    Jupyter rejects them while syncing the widget. Nanoseconds match the
+    integers NumPy already produces for ``timedelta64[ns]``. A duration that
+    cannot be expressed in nanoseconds keeps pandas' own text form.
+    """
+    if value is None or value is pd.NA or value is pd.NaT or pd.isna(value):
+        return None
+    duration = value if isinstance(value, pd.Timedelta) else pd.Timedelta(value)
+    try:
+        return int(duration.value)
+    except (OverflowError, pd.errors.OutOfBoundsTimedelta):
+        return str(duration)
+
+
+def _temporal_scalar_to_json(value):
+    """JSON form for a period or duration stored in an object cell."""
+    if isinstance(value, pd.Period):
+        return str(value)
+    return _duration_to_json(value)
+
+
 def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) -> dict:
     """Serialize DataFrame for kepler.gl.
 
@@ -201,6 +235,12 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 None if pd.isna(t) else t.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
                 for t in df.iloc[:, c]
             )
+        elif _is_duration_dtype(value_dtype):
+            # tolist() depends on the resolution: ns becomes an int, while
+            # us/ms/s become datetime.timedelta or a count in that coarser unit.
+            values = (_duration_to_json(v) for v in df.iloc[:, c])
+        elif isinstance(value_dtype, pd.PeriodDtype):
+            values = (None if pd.isna(v) else str(v) for v in df.iloc[:, c])
         else:
             continue
         for row, value in zip(rows, values):
@@ -212,15 +252,23 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         missing = df.isna().to_numpy()
     for r, c in zip(*missing.nonzero()):
         rows[r][c] = None
-    # Object, categorical and Arrow decimal columns can all yield Decimal cells.
+    # Object cells can still hold Decimal, Period, or timedelta values.
+    # Duration and period columns were normalized above.
     for c, dtype in enumerate(df.dtypes):
-        if dtype.kind != "O" or isinstance(dtype, pd.StringDtype):
+        value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+        if (
+            isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype))
+            or _is_duration_dtype(value_dtype)
+            or value_dtype.kind != "O"
+        ):
             continue
         column = columns[c]
         for row in rows:
             cell = row[c]
             if isinstance(cell, Decimal):
                 row[c] = _decimal_to_json_number(cell, column)
+            elif isinstance(cell, (pd.Period, datetime.timedelta, np.timedelta64)):
+                row[c] = _temporal_scalar_to_json(cell)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")
