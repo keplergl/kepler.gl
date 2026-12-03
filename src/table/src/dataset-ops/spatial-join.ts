@@ -38,7 +38,13 @@ import {
 } from './types';
 
 type Bounds = [west: number, south: number, east: number, north: number];
-type PolygonValue = {kind: 'polygon'; feature: Feature; bounds?: Bounds};
+type BoundaryBlock = {ring: number[][]; start: number; end: number; bounds: Bounds};
+type PolygonValue = {
+  kind: 'polygon';
+  feature: Feature;
+  bounds?: Bounds;
+  withinBoundaryBlocks?: BoundaryBlock[];
+};
 type H3Value = {kind: 'h3'; index: string; polygon?: PolygonValue | null};
 
 export type ParsedSpatialValue =
@@ -504,6 +510,90 @@ function getPolygonBounds(value: PolygonValue): Bounds {
   return value.bounds;
 }
 
+// Only indexed by H3 Within. Group nearby edges so interior cells can usually
+// skip whole sections of a complex boundary, including the boundaries of holes.
+function getWithinBoundaryBlocks(polygon: PolygonValue): BoundaryBlock[] {
+  if (!polygon.withinBoundaryBlocks) {
+    const geometry = polygon.feature.geometry as Polygon | MultiPolygon;
+    const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    const blocks: BoundaryBlock[] = [];
+    for (const rings of polygons) {
+      for (const ring of rings) {
+        for (let start = 0; start < ring.length - 1; start += 16) {
+          const end = Math.min(start + 16, ring.length - 1);
+          const bounds: Bounds = [Infinity, Infinity, -Infinity, -Infinity];
+          for (let i = start; i <= end; i++) {
+            const [x, y] = ring[i];
+            bounds[0] = Math.min(bounds[0], x);
+            bounds[1] = Math.min(bounds[1], y);
+            bounds[2] = Math.max(bounds[2], x);
+            bounds[3] = Math.max(bounds[3], y);
+          }
+          blocks.push({ring, start, end, bounds});
+        }
+      }
+    }
+    polygon.withinBoundaryBlocks = blocks;
+  }
+  return polygon.withinBoundaryBlocks;
+}
+
+function h3WithinPolygon(cell: H3Value, polygon: PolygonValue): boolean {
+  if (cell.polygon === undefined) {
+    const feature = h3ToPolygonFeature(cell.index);
+    cell.polygon = feature ? {kind: 'polygon', feature} : null;
+  }
+  if (!cell.polygon) {
+    return false;
+  }
+  const [west, south, east, north] = getPolygonBounds(cell.polygon);
+  if (east - west > 180) {
+    // Preserve the old result for unsplit cells crossing the antimeridian.
+    return leftContainsRight(polygon, cell);
+  }
+  const outer = getPolygonBounds(polygon);
+  if (west < outer[0] || south < outer[1] || east > outer[2] || north > outer[3]) {
+    return false;
+  }
+  for (const {ring, start, end, bounds} of getWithinBoundaryBlocks(polygon)) {
+    if (west > bounds[2] || south > bounds[3] || east < bounds[0] || north < bounds[1]) {
+      continue;
+    }
+    for (let i = start + 1; i <= end; i++) {
+      const a = ring[i - 1];
+      const b = ring[i];
+      if (
+        (a[0] >= west || b[0] >= west) &&
+        (a[1] >= south || b[1] >= south) &&
+        (a[0] <= east || b[0] <= east) &&
+        (a[1] <= north || b[1] <= north)
+      ) {
+        // Their bounding boxes overlap. A diagonal edge can still miss the
+        // cell bounds if the box lies wholly on one side of the edge's line.
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const cross = dx * ((south + north) / 2 - a[1]) - dy * ((west + east) / 2 - a[0]);
+        const radius = (Math.abs(dx) * (north - south) + Math.abs(dy) * (east - west)) / 2;
+        if (Math.abs(cross) <= radius + 1e-12) {
+          return turfMatch(
+            (target, container) =>
+              difference({
+                type: 'FeatureCollection',
+                features: [target, container] as Feature<Polygon | MultiPolygon>[]
+              }) === null,
+            cell.polygon,
+            polygon
+          );
+        }
+      }
+    }
+  }
+  // Without any polygon boundary crossing the bounds or lying inside them,
+  // every point of the cell is on the same side. Test one point.
+  const [x, y] = (cell.polygon.feature.geometry as Polygon).coordinates[0][0];
+  return polygonContainsPoint(polygon.feature, [x, y]);
+}
+
 function h3IntersectsPolygon(cell: H3Value, polygon: PolygonValue): boolean | undefined {
   if (cell.polygon === undefined) {
     const feature = h3ToPolygonFeature(cell.index);
@@ -569,7 +659,9 @@ export function geometriesMatchPredicate(
 ): boolean {
   switch (predicate) {
     case SPATIAL_JOIN_PREDICATES.within:
-      return leftContainsRight(right, left);
+      return left?.kind === 'h3' && right?.kind === 'polygon'
+        ? h3WithinPolygon(left, right)
+        : leftContainsRight(right, left);
     case SPATIAL_JOIN_PREDICATES.equals:
       if (left?.kind === 'h3' && right?.kind === 'h3') {
         return left.index === right.index;
