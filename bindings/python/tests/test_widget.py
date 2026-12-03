@@ -212,7 +212,8 @@ def load_widget_datasets(tmp_path_factory):
         result = subprocess.run(
             ["node", str(bundle)], input=json.dumps(payloads), capture_output=True, text=True,
         )
-        assert result.returncode == 0, result.stderr
+        if result.returncode:
+            raise RuntimeError(result.stderr)
         return json.loads(result.stdout)
 
     return load
@@ -309,6 +310,92 @@ def test_empty_arrow_dataframe_keeps_schema(load_widget_datasets):
     ]
     assert populated["rows"] == [[37.5, -122.5, 1735689600000]]
     assert [field["type"] for field in populated["fields"]] == ["real", "real", "timestamp"]
+
+
+def test_arrow_decimal_keeps_scale_and_numeric_type(load_widget_datasets):
+    """Arrow decimals keep their scale and load as numbers, not quoted unscaled text."""
+    from decimal import Decimal
+
+    import pandas as pd
+    import pyarrow as pa
+
+    frame = pd.DataFrame({"lat": [37.8], "price": [Decimal("12.34")]})
+    table = pa.table({
+        "price": pa.array(
+            [Decimal("-0.50"), None, Decimal("0.04"), Decimal("-0.04"), Decimal("7.00")],
+            type=pa.decimal128(10, 2),
+        ),
+        "hundreds": pa.array(
+            [Decimal("120"), None, Decimal("-30"), Decimal("0"), Decimal("1200")],
+            type=pa.decimal128(6, -1),
+        ),
+        "coded": pa.array(
+            [Decimal("1.50"), Decimal("1.50"), None, Decimal("-2.50"), Decimal("1.50")],
+            type=pa.decimal128(4, 2),
+        ).dictionary_encode(),
+    })
+    widget = KeplerGl(data={"frame": frame}, use_arrow=True)
+    widget.add_data(table, name="table")
+    frame_decoded, table_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["frame"],
+        widget.get_state("data")["data"]["table"],
+    )
+
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in frame_decoded["fields"]] == [
+        ("lat", "real", "FLOAT"),
+        ("price", "real", "FLOAT"),
+    ]
+    assert frame_decoded["rows"] == [[37.8, 12.34]]
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in table_decoded["fields"]] == [
+        ("price", "real", "FLOAT"),
+        ("hundreds", "real", "FLOAT"),
+        ("coded", "real", "FLOAT"),
+    ]
+    assert table_decoded["rows"] == [
+        [-0.5, 120, 1.5],
+        [None, None, 1.5],
+        [0.04, -30, None],
+        [-0.04, 0, -2.5],
+        [7, 1200, 1.5],
+    ]
+
+
+@pytest.mark.parametrize(("width", "precision"), [(32, 9), (64, 18), (128, 38), (256, 76)])
+def test_arrow_decimal_storage_widths(load_widget_datasets, width, precision):
+    from decimal import Decimal
+
+    import pyarrow as pa
+
+    decimal_type = getattr(pa, f"decimal{width}", None)
+    if decimal_type is None:
+        pytest.skip(f"This PyArrow version does not support decimal{width}")
+    large = "9" * (precision - 2) + ".75"
+    values = [Decimal("12.34"), Decimal("-12.34"), Decimal(large), Decimal("-" + large)]
+    table = pa.table({"value": pa.array(values, type=decimal_type(precision, 2))})
+    widget = KeplerGl(data={"table": table})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
+
+    assert decoded["rows"] == [[float(value)] for value in values]
+
+
+@pytest.mark.parametrize("scale", [-400, 400])
+def test_arrow_decimal_rejects_overflow_and_underflow(load_widget_datasets, scale):
+    import pyarrow as pa
+
+    # Keep the stored coefficient at 1 while changing its power of ten.
+    values = pa.array([1], type=pa.decimal128(1, 0)).view(pa.decimal128(1, scale))
+    widget = KeplerGl(data={"table": pa.table({"amount": values})})
+    with pytest.raises(RuntimeError, match="Column 'amount'.*outside the range"):
+        load_widget_datasets(widget.get_state("data")["data"]["table"])
+
+
+def test_arrow_decimal_preserves_subnormal_and_zero(load_widget_datasets):
+    import pyarrow as pa
+
+    values = pa.array([5, 0], type=pa.decimal128(1, 0)).view(pa.decimal128(1, 324))
+    widget = KeplerGl(data={"table": pa.table({"amount": values})})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
+    assert decoded["rows"] == [[5e-324], [0]]
 
 
 def test_empty_geodataframe_keeps_schema(load_widget_datasets):
