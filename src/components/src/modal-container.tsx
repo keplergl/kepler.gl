@@ -529,7 +529,12 @@ export default function ModalContainerFactory(
             // validate options
             if (datasetKeyToRemove && datasets && datasets[datasetKeyToRemove]) {
               template = (
-                <DeleteDatasetModal dataset={datasets[datasetKeyToRemove]} layers={layers} />
+                <DeleteDatasetModal
+                  dataset={datasets[datasetKeyToRemove]}
+                  layers={layers}
+                  filters={visState.filters}
+                  datasets={datasets}
+                />
               );
               modalProps = {
                 title: 'modal.title.deleteDataset',
