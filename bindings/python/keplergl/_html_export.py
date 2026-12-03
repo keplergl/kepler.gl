@@ -7,13 +7,17 @@ from __future__ import annotations
 
 import json
 import html
+import math
 from typing import Optional
 
 import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
 
-from .serializers import _GEOJSON_TYPES, _arrow_table_format, _field_extension_name, _try_parse_geojson
+from .serializers import (
+    _GEOJSON_TYPES, _arrow_table_format, _field_extension_name, _try_parse_geojson,
+    serialize_dataframe,
+)
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
 
@@ -26,7 +30,12 @@ ES_MODULE_SHIMS_VERSION = "2.8.1"
 
 
 def _dataset_to_csv(data) -> Optional[str]:
-    """Convert a dataset value to CSV string for kepler.gl processCsvData."""
+    """Convert CSV text, or a GeoDataFrame, to a CSV string.
+
+    Plain DataFrames are exported as row JSON. ``DataFrame.to_csv`` turns dict
+    and list cells into Python text, so HTML export does not use this helper
+    for them.
+    """
     if isinstance(data, gpd.GeoDataFrame):
         import shapely.wkt
 
@@ -106,8 +115,10 @@ def _arrow_payload_for_html(table, json_encoder):
                 raise ValueError(f"column {field.name!r} exceeds the JavaScript safe integer range")
 
     if _arrow_table_format(table) == "arrow":
-        frame = table.to_pandas(ignore_metadata=True)
-        return "processCsvData", _dataset_to_csv(frame), None
+        # Read the physical columns positionally. Converting through pandas can
+        # turn nested Arrow lists into NumPy arrays that the JSON encoder stringifies.
+        rows = zip(*(column.to_pylist() for column in table.columns))
+        return "processCsvData", _table_rows(table.column_names, rows), None
 
     import geoarrow.pyarrow as ga
 
@@ -231,6 +242,38 @@ def _json_for_script(value, **kwargs) -> str:
     return _escape_script_json(json.dumps(value, **kwargs))
 
 
+def _table_rows(columns, data):
+    # A header row also works for empty tables. processCsvData disambiguates
+    # duplicate names before inference and expects string labels.
+    rows = [columns]
+    for row in data:
+        values = []
+        for cell in row:
+            # DataFrames already normalize missing values. Arrow distinguishes
+            # a floating NaN from a null, but both represent a missing map value.
+            if isinstance(cell, float) and math.isnan(cell):
+                cell = None
+            elif isinstance(cell, (int, float)):
+                # The scalar parser decides whether to parse a whole column from
+                # its first value. Give it consistent input for mixed dtypes.
+                cell = str(cell)
+            values.append(cell)
+        rows.append(values)
+    return rows
+
+
+def _rows_for_script(rows, json_encoder) -> str:
+    options = {"ensure_ascii": False, "separators": (",", ":")}
+    rows_json = json.dumps(rows, default=json_encoder, **options)
+    # Nested containers can still contain non-finite floats. Only re-encode
+    # these tables, preserving quoted strings such as "NaN" verbatim.
+    if "NaN" in rows_json or "Infinity" in rows_json:
+        rows = json.loads(rows_json, parse_constant=lambda _: None)
+        rows_json = json.dumps(rows, allow_nan=False, **options)
+    # JSON.parse in the bootstrap preserves own object keys such as __proto__.
+    return _json_for_script(rows_json, ensure_ascii=False)
+
+
 def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dict[str, str | set[str]]]:
     """Build the dataset snippet and collect the columns used to restore its layers."""
     snippets = []
@@ -246,6 +289,10 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
             if payload is not None:
                 processor = "processGeojson"
                 active = None
+            elif isinstance(dataset, pd.DataFrame):
+                table = serialize_dataframe(dataset, name)["data"]
+                processor = "processCsvData"
+                payload = _table_rows(table["columns"], table["data"])
             else:
                 processor = "processCsvData"
                 payload = _dataset_to_csv(dataset)
@@ -255,7 +302,13 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
         if processor == "processGeojson":
             geometry_columns[name] = active if active is not None else _feature_property_names(payload)
         name_js = _json_for_script(name, ensure_ascii=False)
-        data_js = _json_for_script(payload, ensure_ascii=False)
+        if isinstance(payload, list):
+            # Non-spatial Arrow scalar types (e.g. dates and decimals) have
+            # always used their text form in the HTML renderer.
+            encoder = str if isinstance(dataset, pa.Table) else json_encoder
+            data_js = f"JSON.parse({_rows_for_script(payload, encoder)})"
+        else:
+            data_js = _json_for_script(payload, ensure_ascii=False)
         if processor:
             data_js = f"keplerGl.{processor}({data_js})"
         snippets.append(
