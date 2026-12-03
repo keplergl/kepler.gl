@@ -249,6 +249,17 @@ def _column_field_names(columns: pd.Index, *, allow_duplicate_labels=False) -> l
     return names.tolist()
 
 
+def _normalize_object_floats(value):
+    """Replace non-finite floats in a JSON cell, including nested arrays and objects."""
+    if isinstance(value, (float, np.floating)):
+        return value if np.isfinite(value) else None
+    if isinstance(value, (list, tuple)):
+        return [_normalize_object_floats(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _normalize_object_floats(item) for key, item in value.items()}
+    return value
+
+
 def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) -> dict:
     """Serialize DataFrame for kepler.gl.
 
@@ -297,10 +308,14 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         missing = df.isna().to_numpy()
     for r, c in zip(*missing.nonzero()):
         rows[r][c] = None
-    # Object cells can still hold Decimal, Period, or timedelta values.
-    # Duration and period columns were normalized above.
     for c, dtype in enumerate(df.dtypes):
         value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+        if pd.api.types.is_float_dtype(value_dtype):
+            # Jupyter's fallback encoder would send infinities as strings.
+            values = df.iloc[:, c].to_numpy(dtype=value_dtype.type, na_value=np.nan)
+            for r in np.flatnonzero(~np.isfinite(values)):
+                rows[r][c] = None
+            continue
         if (
             isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype))
             or _is_duration_dtype(value_dtype)
@@ -316,6 +331,8 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 row[c] = str(cell)
             elif isinstance(cell, (datetime.timedelta, np.timedelta64)):
                 row[c] = _duration_to_json(cell)
+            else:
+                row[c] = _normalize_object_floats(cell)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")

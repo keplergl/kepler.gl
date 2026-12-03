@@ -270,6 +270,23 @@ def test_default_integer_columns_reach_widget_table(load_widget_datasets):
     assert decoded["rows"] == [[-122.4, 37.8]]
 
 
+@pytest.mark.filterwarnings("error:Message serialization failed")
+def test_infinite_floats_reach_widget_table_as_null(load_widget_datasets):
+    import json
+
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    df = pd.DataFrame({"value": [1.2, float("inf"), float("-inf"), 3.4]})
+    state = KeplerGl(data={"points": df}).get_state("data")["data"]
+    payload = json.loads(json_packer(state))["points"]
+    expected = [[1.2], [None], [None], [3.4]]
+    assert payload["data"]["data"] == expected
+    decoded, = load_widget_datasets(payload)
+    assert decoded["fields"][0]["type"] == "real"
+    assert decoded["rows"] == expected
+
+
 def test_geoarrow_geometry_reaches_widget_decoder(load_widget_datasets):
     """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
     import json
