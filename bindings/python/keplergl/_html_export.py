@@ -12,7 +12,7 @@ from typing import Optional
 import pandas as pd
 import geopandas as gpd
 
-from .serializers import _GEOJSON_TYPES, _try_parse_geojson
+from .serializers import _GEOJSON_TYPES, _try_parse_geojson, serialize_dataframe
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
 
@@ -25,7 +25,12 @@ ES_MODULE_SHIMS_VERSION = "2.8.1"
 
 
 def _dataset_to_csv(data) -> Optional[str]:
-    """Convert a dataset value to CSV string for kepler.gl processCsvData."""
+    """Convert CSV text, or a GeoDataFrame, to a CSV string.
+
+    Plain DataFrames are exported as row JSON. ``DataFrame.to_csv`` turns dict
+    and list cells into Python text, so HTML export does not use this helper
+    for them.
+    """
     if isinstance(data, gpd.GeoDataFrame):
         import shapely.wkt
 
@@ -130,30 +135,38 @@ def _json_for_script(value, **kwargs) -> str:
 def _serialize_datasets_for_html(data: dict, json_encoder=str) -> str:
     """Serialize datasets dict into JS code that calls addDataToMap.
 
-    Generates a JS snippet that processes each dataset using kepler.gl's
-    processCsvData or processGeojson, then dispatches addDataToMap.
+    GeoJSON uses ``processGeojson``. DataFrames use the widget's column/row
+    JSON, read by ``keplerRows``, so nested cells stay objects. CSV text still
+    uses ``processCsvData``.
 
     Args:
         data: Dict mapping dataset names to data objects.
-        json_encoder: Fallback encoder passed to ``_dataset_to_geojson``.
+        json_encoder: Fallback encoder for values that are not JSON.
     """
     snippets = []
     for name, dataset in data.items():
+        name_js = _json_for_script(name, ensure_ascii=False)
         geojson = _dataset_to_geojson(dataset, json_encoder=json_encoder)
         if geojson is not None:
-            name_js = _json_for_script(name, ensure_ascii=False)
             snippets.append(
                 f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
                 f"data: keplerGl.processGeojson({_json_for_script(geojson, ensure_ascii=False)})}});"
             )
-        else:
-            csv_str = _dataset_to_csv(dataset)
-            if csv_str is not None:
-                name_js = _json_for_script(name, ensure_ascii=False)
-                snippets.append(
-                    f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
-                    f"data: keplerGl.processCsvData({_json_for_script(csv_str, ensure_ascii=False)})}});"
-                )
+            continue
+        if isinstance(dataset, pd.DataFrame):
+            # Same payload as the widget. CSV would stringify dict and list cells.
+            table = serialize_dataframe(dataset, name)["data"]
+            snippets.append(
+                f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
+                f"data: keplerRows({_json_for_script(table, ensure_ascii=False, default=json_encoder)})}});"
+            )
+            continue
+        csv_str = _dataset_to_csv(dataset)
+        if csv_str is not None:
+            snippets.append(
+                f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
+                f"data: keplerGl.processCsvData({_json_for_script(csv_str, ensure_ascii=False)})}});"
+            )
     return "\n".join(snippets)
 
 
@@ -387,6 +400,12 @@ def export_map_html(
 
     <script type="text/kepler-bootstrap">
       (function customize(keplerGl, store) {{
+        function keplerRows(table) {{
+          return {{
+            fields: table.columns.map(function (name) {{ return {{name: name}}; }}),
+            rows: table.data
+          }};
+        }}
         var datasets = [];
 {dataset_js}
 
