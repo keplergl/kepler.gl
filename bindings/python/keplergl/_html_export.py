@@ -67,11 +67,69 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
     return None
 
 
+def _attribute_geometries_as_wkt(frame):
+    """Turn every geometry column except the active one into WKT.
+
+    ``GeoDataFrame.to_json()`` can only encode the active geometry. A PyArrow
+    table may carry more than one GeoArrow column; the extras stay in the
+    feature properties as text instead of being dropped.
+    """
+    if not isinstance(frame, gpd.GeoDataFrame):
+        return frame
+    active = frame.geometry.name
+    extras = [
+        column
+        for column in frame.columns
+        if column != active and isinstance(frame[column].dtype, gpd.array.GeometryDtype)
+    ]
+    if not extras:
+        return frame
+    frame = frame.copy()
+    for column in extras:
+        frame[column] = frame[column].to_wkt()
+    return frame
+
+
+def _coerce_arrow_table_for_html(table):
+    """Convert a PyArrow table to a DataFrame or GeoDataFrame.
+
+    The widget already accepts the table. GeoArrow geometry has to stay
+    geometry, so those tables follow the GeoDataFrame export path. Every
+    other table follows the CSV path used for a DataFrame.
+    """
+    from .serializers import _arrow_table_format
+
+    if _arrow_table_format(table) == "geoarrow":
+        import geoarrow.pyarrow as ga
+
+        return _attribute_geometries_as_wkt(ga.to_geopandas(table))
+    return table.to_pandas()
+
+
+def _dataset_for_html(name: str, dataset):
+    """Return ``dataset`` in a form the CSV and GeoJSON exporters understand.
+
+    A PyArrow table is a supported widget input. If it cannot be converted,
+    export fails with the dataset name instead of writing a map that omits it.
+    """
+    import pyarrow as pa
+
+    if not isinstance(dataset, pa.Table):
+        return dataset
+    try:
+        return _coerce_arrow_table_for_html(dataset)
+    except Exception as exc:
+        raise ValueError(
+            f"Cannot export PyArrow dataset {name!r} to HTML: {exc}"
+        ) from exc
+
+
 def _geojson_dataset_names(data: dict, json_encoder=str) -> set:
     """Return the set of dataset names that will be serialized as GeoJSON."""
     names: set = set()
     for name, dataset in data.items():
-        if _dataset_to_geojson(dataset, json_encoder=json_encoder) is not None:
+        prepared = _dataset_for_html(name, dataset)
+        if _dataset_to_geojson(prepared, json_encoder=json_encoder) is not None:
             names.add(name)
     return names
 
@@ -132,28 +190,39 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> str:
 
     Generates a JS snippet that processes each dataset using kepler.gl's
     processCsvData or processGeojson, then dispatches addDataToMap.
+    PyArrow tables are converted first: GeoArrow tables become GeoJSON and
+    other tables become CSV. A table that cannot be converted raises
+    ``ValueError`` instead of being left out of the snippet.
 
     Args:
         data: Dict mapping dataset names to data objects.
         json_encoder: Fallback encoder passed to ``_dataset_to_geojson``.
     """
+    import pyarrow as pa
+
     snippets = []
     for name, dataset in data.items():
-        geojson = _dataset_to_geojson(dataset, json_encoder=json_encoder)
+        prepared = _dataset_for_html(name, dataset)
+        geojson = _dataset_to_geojson(prepared, json_encoder=json_encoder)
         if geojson is not None:
             name_js = _json_for_script(name, ensure_ascii=False)
             snippets.append(
                 f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
                 f"data: keplerGl.processGeojson({_json_for_script(geojson, ensure_ascii=False)})}});"
             )
-        else:
-            csv_str = _dataset_to_csv(dataset)
-            if csv_str is not None:
-                name_js = _json_for_script(name, ensure_ascii=False)
-                snippets.append(
-                    f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
-                    f"data: keplerGl.processCsvData({_json_for_script(csv_str, ensure_ascii=False)})}});"
-                )
+            continue
+
+        csv_str = _dataset_to_csv(prepared)
+        if csv_str is not None:
+            name_js = _json_for_script(name, ensure_ascii=False)
+            snippets.append(
+                f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, "
+                f"data: keplerGl.processCsvData({_json_for_script(csv_str, ensure_ascii=False)})}});"
+            )
+            continue
+
+        if isinstance(dataset, pa.Table):
+            raise ValueError(f"Cannot export PyArrow dataset {name!r} to HTML.")
     return "\n".join(snippets)
 
 
@@ -209,10 +278,15 @@ def export_map_html(
             map to the browser viewport so a file opened directly fills
             the window. Pass a positive integer for a fixed height.
     """
-    dataset_js = _serialize_datasets_for_html(data, json_encoder=json_encoder)
+    # Convert each PyArrow table once. The snippet and GeoJSON column fixup
+    # both accept the resulting DataFrame or GeoDataFrame.
+    prepared = {
+        name: _dataset_for_html(name, dataset) for name, dataset in data.items()
+    }
+    dataset_js = _serialize_datasets_for_html(prepared, json_encoder=json_encoder)
     height_css = _html_height(height)
     overflow_y = "hidden" if height is None else "auto"
-    geojson_names = _geojson_dataset_names(data, json_encoder=json_encoder)
+    geojson_names = _geojson_dataset_names(prepared, json_encoder=json_encoder)
     fixed_config = _fixup_geojson_columns(config, geojson_names)
     config_json = _json_for_script(fixed_config, ensure_ascii=False) if fixed_config else "{}"
     mapbox_token_json = _json_for_script(mapbox_token)

@@ -312,6 +312,103 @@ class TestSerializeDatasetsForHtml:
         js = _serialize_datasets_for_html({})
         assert js == ""
 
+    def test_unsupported_value_is_omitted(self):
+        assert _serialize_datasets_for_html({"n": 12345}) == ""
+
+    def test_pyarrow_table_produces_processCsvData_call(self):
+        """A lat/lng Arrow table is the dataset the widget shows, as CSV."""
+        pa = pytest.importorskip("pyarrow")
+        table = pa.table({"lat": [37.8], "lng": [-122.4]})
+        js = _serialize_datasets_for_html({"cities": table})
+        assert "processCsvData" in js
+        assert "processGeojson" not in js
+        csv = _decode_json_after(js, "keplerGl.processCsvData(")
+        assert "cities" in js
+        assert "37.8" in csv
+        assert "-122.4" in csv
+
+    def test_empty_pyarrow_table_keeps_columns(self):
+        pa = pytest.importorskip("pyarrow")
+        table = pa.table({
+            "lat": pa.array([], type=pa.float64()),
+            "lng": pa.array([], type=pa.float64()),
+        })
+        js = _serialize_datasets_for_html({"empty": table})
+        csv = _decode_json_after(js, "keplerGl.processCsvData(")
+        assert "lat" in csv
+        assert "lng" in csv
+
+    def test_pyarrow_script_terminator_is_escaped(self):
+        pa = pytest.importorskip("pyarrow")
+        payload = _INJECTED_SCRIPT
+        table = pa.table({"value": [payload], "lat": [1.0], "lng": [2.0]})
+        js = _serialize_datasets_for_html({"cities": table})
+        assert "<" not in js
+        assert payload in _decode_json_after(js, "keplerGl.processCsvData(")
+
+    def test_pyarrow_geoarrow_table_produces_processGeojson_call(self):
+        pa = pytest.importorskip("pyarrow")
+        ga = pytest.importorskip("geoarrow.pyarrow")
+        table = pa.table({
+            "id": pa.array([1], type=pa.int64()),
+            "geometry": ga.as_geoarrow(["POINT (-122.4 37.8)"]),
+        })
+        js = _serialize_datasets_for_html({"places": table})
+        assert "processGeojson" in js
+        assert "processCsvData" not in js
+        geojson = _decode_json_after(js, "keplerGl.processGeojson(")
+        coords = geojson["features"][0]["geometry"]["coordinates"]
+        assert coords[0] == pytest.approx(-122.4)
+        assert coords[1] == pytest.approx(37.8)
+        assert geojson["features"][0]["properties"]["id"] == 1
+
+    def test_pyarrow_wkb_metadata_produces_processGeojson_call(self):
+        """Field metadata alone is GeoArrow, matching the widget serializer."""
+        pa = pytest.importorskip("pyarrow")
+        geometry = pa.field(
+            "geometry",
+            pa.binary(),
+            metadata={b"ARROW:extension:name": b"geoarrow.wkb"},
+        )
+        table = pa.Table.from_arrays(
+            [pa.array([Point(1, 2).wkb])],
+            schema=pa.schema([geometry]),
+        )
+        js = _serialize_datasets_for_html({"wkb": table})
+        geojson = _decode_json_after(js, "keplerGl.processGeojson(")
+        coords = geojson["features"][0]["geometry"]["coordinates"]
+        assert coords[0] == pytest.approx(1)
+        assert coords[1] == pytest.approx(2)
+
+    def test_pyarrow_extra_geoarrow_column_is_kept_as_wkt(self):
+        pa = pytest.importorskip("pyarrow")
+        ga = pytest.importorskip("geoarrow.pyarrow")
+        table = pa.table({
+            "geometry": ga.as_geoarrow(["POINT (0 1)"]),
+            "other": ga.as_geoarrow(["POINT (2 3)"]),
+        })
+        js = _serialize_datasets_for_html({"places": table})
+        geojson = _decode_json_after(js, "keplerGl.processGeojson(")
+        feature = geojson["features"][0]
+        assert feature["geometry"]["coordinates"] == pytest.approx([0, 1])
+        assert feature["properties"]["other"].startswith("POINT")
+        assert "2" in feature["properties"]["other"]
+        assert "3" in feature["properties"]["other"]
+
+    def test_pyarrow_conversion_error_names_the_dataset(self, monkeypatch):
+        pa = pytest.importorskip("pyarrow")
+        ga = pytest.importorskip("geoarrow.pyarrow")
+        table = pa.table({"geometry": ga.as_geoarrow(["POINT (0 0)"])})
+
+        def boom(_table):
+            raise TypeError("unsupported geoarrow")
+
+        monkeypatch.setattr(ga, "to_geopandas", boom)
+        with pytest.raises(ValueError, match="'cities'") as exc_info:
+            _serialize_datasets_for_html({"cities": table})
+        assert exc_info.value.__cause__ is not None
+        assert "unsupported geoarrow" in str(exc_info.value.__cause__)
+
     def test_geodataframe_with_datetime(self):
         """Datetime columns in GeoDataFrame should not break JS snippet generation."""
         gdf = gpd.GeoDataFrame(
@@ -588,6 +685,24 @@ class TestExportMapHtml:
         assert "<!DOCTYPE html>" in html
         assert "var datasets = [];" in html
 
+    def test_pyarrow_geoarrow_column_is_patched_in_export(self):
+        """A GeoArrow table uses processGeojson, so geometry becomes _geojson."""
+        pa = pytest.importorskip("pyarrow")
+        ga = pytest.importorskip("geoarrow.pyarrow")
+        table = pa.table({"geometry": ga.as_geoarrow(["POINT (-122.4 37.8)"])})
+        config = {
+            "config": {"visState": {"layers": [{
+                "id": "l1",
+                "config": {
+                    "dataId": "places",
+                    "columns": {"geojson": "geometry"},
+                },
+            }]}}
+        }
+        page = export_map_html(data={"places": table}, config=config)
+        assert "processGeojson" in page
+        assert '"_geojson"' in page.split("var config =", 1)[1]
+
     def test_fixup_geojson_columns_applied_in_export(self):
         """GeoDataFrame export should patch geometry column ref to _geojson."""
         gdf = gpd.GeoDataFrame(
@@ -764,6 +879,21 @@ class TestSaveToHtml:
             content = f.read()
         assert "override" in content
         assert "original" not in content
+
+    def test_saves_pyarrow_table(self, tmp_path):
+        """The reported map omitted a PyArrow table and still reported success."""
+        pa = pytest.importorskip("pyarrow")
+        table = pa.table({"lat": [37.8], "lng": [-122.4]})
+        widget = KeplerGl(data={"cities": table})
+        assert widget.get_state()["data"]["cities"]["format"] == "arrow"
+        out = tmp_path / "arrow-map.html"
+        widget.save_to_html(file_name=str(out))
+        content = out.read_text()
+        assert "cities" in content
+        assert "-122.4" in content
+        csv = _decode_json_after(content, "keplerGl.processCsvData(")
+        assert "37.8" in csv
+        assert "-122.4" in csv
 
     def test_saves_with_geodataframe(self, sample_gdf, tmp_path):
         widget = KeplerGl(data={"geo": sample_gdf})
