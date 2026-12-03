@@ -218,6 +218,15 @@ def load_widget_datasets(tmp_path_factory):
     return load
 
 
+def test_default_integer_columns_reach_widget_table(load_widget_datasets):
+    import pandas as pd
+
+    widget = KeplerGl(data={"points": pd.DataFrame([[-122.4, 37.8]])})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["points"])
+    assert [field["name"] for field in decoded["fields"]] == ["0", "1"]
+    assert decoded["rows"] == [[-122.4, 37.8]]
+
+
 def test_geoarrow_geometry_reaches_widget_decoder(load_widget_datasets):
     """Decode the widget's actual IPC payload, including nulls and per-field encodings."""
     import json
