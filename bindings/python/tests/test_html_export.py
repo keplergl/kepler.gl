@@ -689,20 +689,26 @@ class TestExportMapHtml:
         assert '"_geojson"' in html
         assert '"geometry"' not in html.split("var config =")[1]
 
-    def test_secondary_geojson_property_stays_bound(self):
+    @pytest.mark.parametrize(("features_type", "property_key", "field_name"), [
+        (list, "other", "other"),
+        (tuple, "other", "other"),
+        (list, 7, "7"),
+        (list, False, "false"),
+    ])
+    def test_secondary_geojson_property_stays_bound(self, features_type, property_key, field_name):
         """A layer bound to an existing property must not switch to the feature geometry."""
         secondary = json.dumps({"type": "Point", "coordinates": [5, 6]})
         data = {
             "type": "FeatureCollection",
-            "features": [{
+            "features": features_type([{
                 "type": "Feature",
                 "geometry": {"type": "Point", "coordinates": [1, 2]},
-                "properties": {"other": secondary},
-            }],
+                "properties": {property_key: secondary},
+            }]),
         }
         config = {"config": {"visState": {"layers": [
             {"type": "geojson", "config": {"dataId": "shapes", "columns": {"geojson": "geometry"}}},
-            {"type": "geojson", "config": {"dataId": "shapes", "columns": {"geojson": "other"}}},
+            {"type": "geojson", "config": {"dataId": "shapes", "columns": {"geojson": field_name}}},
         ]}}}
         html = export_map_html(data={"shapes": data}, config=config)
         exported = _decode_json_after(html, "var config = ")
@@ -710,9 +716,9 @@ class TestExportMapHtml:
             layer["config"]["columns"]["geojson"]
             for layer in exported["config"]["visState"]["layers"]
         ]
-        assert columns == ["_geojson", "other"]
-        payload, _ = json.JSONDecoder().raw_decode(html.split("keplerGl.processGeojson(", 1)[1])
-        assert payload["features"][0]["properties"]["other"] == secondary
+        assert columns == ["_geojson", field_name]
+        payload = _decode_json_after(html, "keplerGl.processGeojson(")
+        assert payload["features"][0]["properties"][field_name] == secondary
 
     def test_center_map_false_by_default(self, sample_df):
         html = export_map_html(data={"d": sample_df}, config={})

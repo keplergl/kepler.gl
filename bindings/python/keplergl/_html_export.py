@@ -83,12 +83,10 @@ def _feature_property_names(geojson: dict) -> set:
     geojson_type = geojson.get("type")
     if geojson_type == "FeatureCollection":
         features = geojson.get("features")
-        if not isinstance(features, list):
+        if not isinstance(features, (list, tuple)):
             return set()
     elif geojson_type == "Feature":
         features = [geojson]
-    elif geojson_type in _GEOJSON_TYPES:
-        return set()
     else:
         return set()
 
@@ -109,7 +107,8 @@ def _feature_property_names(geojson: dict) -> set:
             continue
         for key in properties:
             if key != "_geojson":
-                names.add(key)
+                # JSON object keys are strings, including Python numeric, bool and None keys.
+                names.add(key if isinstance(key, str) else json.dumps(key))
     return names
 
 
