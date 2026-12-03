@@ -34,8 +34,11 @@ describe('GeoJSON coordinates', () => {
     {coordinates: [10, null]},
     {coordinates: [undefined, 20]},
     {coordinates: [10]},
+    {coordinates: [[10, 20]]},
     {coordinates: []},
     {coordinates: null},
+    {coordinates: [false, 20]},
+    {coordinates: [10, '  ']},
     {coordinates: [NaN, 20]},
     {coordinates: [10, Infinity]}
   ])('excludes missing or nonfinite coordinates: $coordinates', ({coordinates}) => {
@@ -477,10 +480,10 @@ describe('getGeojsonBounds', () => {
   });
 
   test.each([
-    [null, null],
-    [Number.NaN, Number.NaN],
-    [Infinity, Infinity]
-  ])('ignores an empty point %j beside a valid point', coordinates => {
+    {coordinates: [null, null]},
+    {coordinates: [Number.NaN, 8]},
+    {coordinates: [6, Infinity]}
+  ])('ignores an empty point $coordinates beside a valid point', ({coordinates}) => {
     const empty: Feature = {
       type: 'Feature',
       properties: {},
@@ -494,6 +497,31 @@ describe('getGeojsonBounds', () => {
     expect(getGeojsonBounds([empty, valid])).toEqual([1, 2, 1, 2]);
     expect(getGeojsonBounds([valid, empty])).toEqual([1, 2, 1, 2]);
     expect(getGeojsonBounds([empty])).toBeNull();
+  });
+
+  test('ignores empty multipart components without losing later vertices or sibling features', () => {
+    const empty: Feature = {
+      type: 'Feature',
+      properties: {},
+      geometry: {type: 'MultiLineString', coordinates: [[], []]}
+    };
+    const mixed: Feature = {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'MultiLineString',
+        coordinates: [
+          [],
+          [],
+          [
+            [1, 2],
+            [3, 4]
+          ]
+        ]
+      }
+    };
+    expect(getGeojsonBounds([empty])).toBeNull();
+    expect(getGeojsonBounds([empty, mixed])).toEqual([1, 2, 3, 4]);
   });
 
   test('keeps bounds from finite vertices when a linestring also contains null coordinates', () => {
@@ -527,7 +555,7 @@ describe('getGeojsonBounds', () => {
     ).toEqual([0, 0, 0, 0]);
   });
 
-  test('layer bounds survive an empty point stored as JSON beside a valid point', () => {
+  test('frames and centers widget geometries using finite coordinate pairs', () => {
     const dataset = new KeplerTable({info: {id: 'empty-point'}, color: [0, 0, 0]}).updateSchema({
       fields: [
         {name: 'name', type: 'string'},
@@ -535,7 +563,27 @@ describe('getGeojsonBounds', () => {
       ],
       rows: [
         ['empty', JSON.stringify({type: 'Point', coordinates: [null, null]})],
-        ['valid', JSON.stringify({type: 'Point', coordinates: [1, 2]})]
+        ['valid', JSON.stringify({type: 'Point', coordinates: [1, 2]})],
+        [
+          'mixed',
+          JSON.stringify({
+            type: 'LineString',
+            coordinates: [
+              [null, 90],
+              [3, 4],
+              [5, 8]
+            ]
+          })
+        ],
+        [
+          'bounded',
+          JSON.stringify({
+            type: 'Feature',
+            properties: {},
+            bbox: [1, 2, -50, 5, 6, 100],
+            geometry: {type: 'Point', coordinates: [1, 2, 10]}
+          })
+        ]
       ]
     });
     const layer = new GeoJsonLayer({
@@ -544,8 +592,8 @@ describe('getGeojsonBounds', () => {
       columns: {geojson: {value: 'geometry', fieldIdx: 1}}
     });
     layer.setInitialLayerConfig(dataset);
-    expect(layer.meta.bounds).toEqual([1, 2, 1, 2]);
-    expect(layer.centroids).toEqual([null, [1, 2]]);
+    expect(layer.meta.bounds).toEqual([1, 2, 5, 8]);
+    expect(layer.centroids).toEqual([null, [1, 2], [4, 6], [3, 4]]);
   });
 
   test('includes valid nested collections alongside empty collections', () => {

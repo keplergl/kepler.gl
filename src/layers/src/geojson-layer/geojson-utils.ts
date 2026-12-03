@@ -5,8 +5,6 @@ import {Buffer} from 'buffer';
 import {Feature, Geometry, Position, BBox} from 'geojson';
 import normalize from '@mapbox/geojson-normalize';
 import {ascending} from 'd3-array';
-import {center} from '@turf/center';
-import {AllGeoJSON} from '@turf/helpers';
 import {parseSync} from '@loaders.gl/core';
 import {WKTLoader} from '@loaders.gl/wkt';
 import {convertWKBToGeometry, convertGeoArrowGeometryToGeoJSON} from '@loaders.gl/gis';
@@ -221,35 +219,27 @@ function parseWkbGeometry(buffer: ArrayBuffer): Geometry | null {
   }
 }
 
-function isLngLat(pos: unknown): pos is number[] {
-  const values = pos as {length?: number; 0?: unknown; 1?: unknown} | null;
-  return (
-    Boolean(values) &&
-    (Array.isArray(pos) || ArrayBuffer.isView(pos)) &&
-    (values as {length: number}).length >= 2 &&
-    values?.[0] !== null &&
-    values?.[1] !== null &&
-    Number.isFinite(Number(values?.[0])) &&
-    Number.isFinite(Number(values?.[1]))
-  );
+function isFiniteOrdinate(value: unknown): boolean {
+  return typeof value === 'number'
+    ? Number.isFinite(value)
+    : typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value));
 }
 
-/** True when the geometry has at least one finite longitude and latitude. */
-function hasFiniteCoordinate(geometry: Geometry | null | undefined): boolean {
-  if (!geometry) return false;
-  if (geometry.type === 'GeometryCollection') {
-    return Array.isArray(geometry.geometries) && geometry.geometries.some(hasFiniteCoordinate);
-  }
-  const visit = (node: unknown): boolean => {
-    if (isLngLat(node)) return true;
-    if (!Array.isArray(node)) return false;
-    for (const child of node) {
-      if (visit(child)) return true;
-    }
-    return false;
-  };
-  return visit(geometry.coordinates);
+function isLngLat(pos: unknown): pos is Position {
+  if (!Array.isArray(pos) && !ArrayBuffer.isView(pos)) return false;
+  const values = pos as ArrayLike<unknown>;
+  return isFiniteOrdinate(values[0]) && isFiniteOrdinate(values[1]);
 }
+
+// Levels of nesting above a single position in each coordinate-bearing geometry.
+const positionDepth = {
+  Point: 0,
+  MultiPoint: 1,
+  LineString: 1,
+  MultiLineString: 2,
+  Polygon: 2,
+  MultiPolygon: 3
+} as const;
 
 /**
  * Extract all vertex [lng, lat] coordinates from a GeoJSON geometry.
@@ -262,18 +252,22 @@ export function getAllPositions(geometry: any): number[][] {
     return (geometry.geometries || []).flatMap(getAllPositions);
   }
   const positions: number[][] = [];
-  collectPositions(geometry.coordinates, positions);
+  visitPositions(geometry.coordinates, positionDepth[geometry.type], (lng, lat) =>
+    positions.push([lng, lat])
+  );
   return positions;
 }
 
-function collectPositions(node: unknown, out: number[][]): void {
-  if (isLngLat(node)) {
-    out.push([Number(node[0]), Number(node[1])]);
-    return;
-  }
-  if (Array.isArray(node)) {
+function visitPositions(
+  node: unknown,
+  depth: number,
+  visit: (lng: number, lat: number) => void
+): void {
+  if (depth === 0) {
+    if (isLngLat(node)) visit(Number(node[0]), Number(node[1]));
+  } else if (depth > 0 && Array.isArray(node)) {
     for (const child of node) {
-      collectPositions(child, out);
+      visitPositions(child, depth - 1, visit);
     }
   }
 }
@@ -469,18 +463,7 @@ export function getGeojsonLayerMeta({
     const feature = dataToFeature[i];
     if (!feature) continue;
 
-    let centroid: number[] | null = null;
-    // Turf treats null coordinates as 0, so an empty point would otherwise sit at the origin.
-    const geometry = 'geometry' in feature ? feature.geometry : null;
-    if (geometry && hasFiniteCoordinate(geometry)) {
-      try {
-        // TODO: use line interpolate to get center of line for LineString
-        const coordinates = center(feature as AllGeoJSON).geometry.coordinates;
-        if (coordinates.every(Number.isFinite)) centroid = coordinates;
-      } catch {
-        // Empty or malformed geometry has no usable center.
-      }
-    }
+    const centroid = 'geometry' in feature ? getFeatureCenter(feature) : null;
 
     if (config.columnMode === COLUMN_MODE_GEOJSON) {
       meanCenters[i] = centroid;
@@ -628,38 +611,55 @@ function parseGeometryFromString(geoString: string): Feature | null {
   return normalized.features[0];
 }
 
-/**
- * Get geojson bounds
- */
+type Bounds2D = [number, number, number, number];
+
+function getGeometryBounds(geometry: Geometry | null): Bounds2D | null {
+  const bounds: Bounds2D = [Infinity, Infinity, -Infinity, -Infinity];
+  const addPosition = (lng: number, lat: number) => {
+    bounds[0] = Math.min(bounds[0], lng);
+    bounds[1] = Math.min(bounds[1], lat);
+    bounds[2] = Math.max(bounds[2], lng);
+    bounds[3] = Math.max(bounds[3], lat);
+  };
+  const addGeometry = (geom: Geometry | null): boolean => {
+    if (geom?.type === 'GeometryCollection') {
+      // A malformed member invalidates the collection, including any positions visited so far.
+      return Array.isArray(geom.geometries) && geom.geometries.every(addGeometry);
+    }
+    if (!geom?.coordinates?.length || typeof positionDepth[geom.type] !== 'number') return false;
+    visitPositions(geom.coordinates, positionDepth[geom.type], addPosition);
+    return true;
+  };
+  return addGeometry(geometry) && Number.isFinite(bounds[0]) ? bounds : null;
+}
+
+function getFeatureCenter(feature: Feature): number[] | null {
+  const bounds = getGeometryBounds(feature.geometry);
+  if (!bounds) return null;
+  // Retain explicit feature bounds for label placement, including 3D bounding boxes.
+  const {bbox} = feature;
+  const extent =
+    Array.isArray(bbox) && (bbox.length === 4 || bbox.length === 6) && bbox.every(Number.isFinite)
+      ? bbox
+      : bounds;
+  const dimensions = extent.length / 2;
+  return [extent[0] / 2 + extent[dimensions] / 2, extent[1] / 2 + extent[dimensions + 1] / 2];
+}
+
+/** Get layer bounds from sampled features. */
 export function getGeojsonBounds(features: GeojsonDataMaps = []): BBox | null {
-  // 70 ms for 10,000 polygons
-  // here we only pick couple
   const maxCount = 10000;
   const samples = features.length > maxCount ? getSampleData(features, maxCount) : features;
-
-  const validGeometry = geom =>
-    geom?.type === 'GeometryCollection'
-      ? Array.isArray(geom.geometries) && geom.geometries.every(validGeometry)
-      : geom?.coordinates && geom.coordinates.length;
-
-  // Walk finite positions directly. Turf's bbox keeps a null coordinate from an
-  // empty point ([null, null] or NaN), and one such value makes every bound non-finite.
-  let minLng = Infinity;
-  let minLat = Infinity;
-  let maxLng = -Infinity;
-  let maxLat = -Infinity;
+  const bounds: Bounds2D = [Infinity, Infinity, -Infinity, -Infinity];
   for (const feature of samples) {
-    const geometry = feature && 'geometry' in feature ? feature.geometry : null;
-    if (!geometry || !validGeometry(geometry)) continue;
-    for (const [lng, lat] of getAllPositions(geometry)) {
-      if (lng < minLng) minLng = lng;
-      if (lat < minLat) minLat = lat;
-      if (lng > maxLng) maxLng = lng;
-      if (lat > maxLat) maxLat = lat;
-    }
+    const extent = feature && 'geometry' in feature && getGeometryBounds(feature.geometry);
+    if (!extent) continue;
+    bounds[0] = Math.min(bounds[0], extent[0]);
+    bounds[1] = Math.min(bounds[1], extent[1]);
+    bounds[2] = Math.max(bounds[2], extent[2]);
+    bounds[3] = Math.max(bounds[3], extent[3]);
   }
-
-  return Number.isFinite(minLng) ? [minLng, minLat, maxLng, maxLat] : null;
+  return Number.isFinite(bounds[0]) ? bounds : null;
 }
 
 export const featureToDeckGlGeoType = {
