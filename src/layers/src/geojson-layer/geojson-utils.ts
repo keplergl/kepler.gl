@@ -4,7 +4,6 @@
 import {Buffer} from 'buffer';
 import {Feature, Geometry, Position, BBox} from 'geojson';
 import normalize from '@mapbox/geojson-normalize';
-import {bbox} from '@turf/bbox';
 import {ascending} from 'd3-array';
 import {center} from '@turf/center';
 import {AllGeoJSON} from '@turf/helpers';
@@ -235,6 +234,23 @@ function isLngLat(pos: unknown): pos is number[] {
   );
 }
 
+/** True when the geometry has at least one finite longitude and latitude. */
+function hasFiniteCoordinate(geometry: Geometry | null | undefined): boolean {
+  if (!geometry) return false;
+  if (geometry.type === 'GeometryCollection') {
+    return Array.isArray(geometry.geometries) && geometry.geometries.some(hasFiniteCoordinate);
+  }
+  const visit = (node: unknown): boolean => {
+    if (isLngLat(node)) return true;
+    if (!Array.isArray(node)) return false;
+    for (const child of node) {
+      if (visit(child)) return true;
+    }
+    return false;
+  };
+  return visit(geometry.coordinates);
+}
+
 /**
  * Extract all vertex [lng, lat] coordinates from a GeoJSON geometry.
  * Recurses through any nesting so Point, LineString, Polygon, and multi-
@@ -454,12 +470,16 @@ export function getGeojsonLayerMeta({
     if (!feature) continue;
 
     let centroid: number[] | null = null;
-    try {
-      // TODO: use line interpolate to get center of line for LineString
-      const coordinates = center(feature as AllGeoJSON).geometry.coordinates;
-      if (coordinates.every(Number.isFinite)) centroid = coordinates;
-    } catch {
-      // Empty or malformed geometry has no usable center.
+    // Turf treats null coordinates as 0, so an empty point would otherwise sit at the origin.
+    const geometry = 'geometry' in feature ? feature.geometry : null;
+    if (geometry && hasFiniteCoordinate(geometry)) {
+      try {
+        // TODO: use line interpolate to get center of line for LineString
+        const coordinates = center(feature as AllGeoJSON).geometry.coordinates;
+        if (coordinates.every(Number.isFinite)) centroid = coordinates;
+      } catch {
+        // Empty or malformed geometry has no usable center.
+      }
     }
 
     if (config.columnMode === COLUMN_MODE_GEOJSON) {
@@ -621,14 +641,25 @@ export function getGeojsonBounds(features: GeojsonDataMaps = []): BBox | null {
     geom?.type === 'GeometryCollection'
       ? Array.isArray(geom.geometries) && geom.geometries.every(validGeometry)
       : geom?.coordinates && geom.coordinates.length;
-  const nonEmpty = samples.filter(d => d && d.geometry && validGeometry(d.geometry));
 
-  try {
-    const bounds = bbox({type: 'FeatureCollection', features: nonEmpty});
-    return bounds.every(Number.isFinite) ? bounds : null;
-  } catch (e) {
-    return null;
+  // Walk finite positions directly. Turf's bbox keeps a null coordinate from an
+  // empty point ([null, null] or NaN), and one such value makes every bound non-finite.
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+  for (const feature of samples) {
+    const geometry = feature && 'geometry' in feature ? feature.geometry : null;
+    if (!geometry || !validGeometry(geometry)) continue;
+    for (const [lng, lat] of getAllPositions(geometry)) {
+      if (lng < minLng) minLng = lng;
+      if (lat < minLat) minLat = lat;
+      if (lng > maxLng) maxLng = lng;
+      if (lat > maxLat) maxLat = lat;
+    }
   }
+
+  return Number.isFinite(minLng) ? [minLng, minLat, maxLng, maxLat] : null;
 }
 
 export const featureToDeckGlGeoType = {

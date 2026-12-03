@@ -476,6 +476,78 @@ describe('getGeojsonBounds', () => {
     expect(getGeojsonBounds([valid, invalid])).toEqual([1, 2, 1, 2]);
   });
 
+  test.each([
+    [null, null],
+    [Number.NaN, Number.NaN],
+    [Infinity, Infinity]
+  ])('ignores an empty point %j beside a valid point', coordinates => {
+    const empty: Feature = {
+      type: 'Feature',
+      properties: {},
+      geometry: {type: 'Point', coordinates: coordinates as [number, number]}
+    };
+    const valid: Feature = {
+      type: 'Feature',
+      properties: {},
+      geometry: {type: 'Point', coordinates: [1, 2]}
+    };
+    expect(getGeojsonBounds([empty, valid])).toEqual([1, 2, 1, 2]);
+    expect(getGeojsonBounds([valid, empty])).toEqual([1, 2, 1, 2]);
+    expect(getGeojsonBounds([empty])).toBeNull();
+  });
+
+  test('keeps bounds from finite vertices when a linestring also contains null coordinates', () => {
+    expect(
+      getGeojsonBounds([
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [null, null],
+              [1, 2],
+              [3, 4]
+            ]
+          }
+        } as Feature
+      ])
+    ).toEqual([1, 2, 3, 4]);
+  });
+
+  test('keeps a point at the origin', () => {
+    expect(
+      getGeojsonBounds([
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {type: 'Point', coordinates: [0, 0]}
+        }
+      ])
+    ).toEqual([0, 0, 0, 0]);
+  });
+
+  test('layer bounds survive an empty point stored as JSON beside a valid point', () => {
+    const dataset = new KeplerTable({info: {id: 'empty-point'}, color: [0, 0, 0]}).updateSchema({
+      fields: [
+        {name: 'name', type: 'string'},
+        {name: 'geometry', type: 'geojson', analyzerType: 'GEOMETRY'}
+      ],
+      rows: [
+        ['empty', JSON.stringify({type: 'Point', coordinates: [null, null]})],
+        ['valid', JSON.stringify({type: 'Point', coordinates: [1, 2]})]
+      ]
+    });
+    const layer = new GeoJsonLayer({
+      id: 'empty-point',
+      dataId: dataset.id,
+      columns: {geojson: {value: 'geometry', fieldIdx: 1}}
+    });
+    layer.setInitialLayerConfig(dataset);
+    expect(layer.meta.bounds).toEqual([1, 2, 1, 2]);
+    expect(layer.centroids).toEqual([null, [1, 2]]);
+  });
+
   test('includes valid nested collections alongside empty collections', () => {
     expect(
       getGeojsonBounds([
