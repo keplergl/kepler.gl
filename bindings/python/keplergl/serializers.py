@@ -4,12 +4,14 @@
 """Data serialization for Python <-> JavaScript communication."""
 
 import base64
+import datetime
 import json
 import math
 import sys
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Optional
 
+import numpy as np
 import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
@@ -178,6 +180,44 @@ def _decimal_to_json_number(value: Decimal, column: str):
     )
 
 
+def _is_duration_dtype(dtype) -> bool:
+    """True for NumPy timedelta64 and Arrow duration dtypes."""
+    if pd.api.types.is_timedelta64_dtype(dtype):
+        return True
+    arrow_type = getattr(dtype, "pyarrow_dtype", None)
+    return arrow_type is not None and pa.types.is_duration(arrow_type)
+
+
+def _duration_to_json(value):
+    """Return a duration as integer nanoseconds, or a string if that overflows.
+
+    ``datetime.timedelta`` and ``pandas.Timedelta`` are not JSON values, and
+    Jupyter rejects them while syncing the widget. Nanoseconds match the
+    integers NumPy already produces for ``timedelta64[ns]``. Keep the duration's
+    text if pandas cannot represent it or convert it to nanoseconds.
+    """
+    if pd.isna(value):
+        return None
+    try:
+        value = pd.Timedelta(value)
+        return value.value
+    except (ValueError, OverflowError):
+        # Conversion can fail either in the constructor or when reading .value.
+        return str(value)
+
+
+def _arrow_duration_values(column, unit):
+    # Reading Arrow durations as Python timedeltas can overflow before conversion.
+    # Work with the stored counts so even the minimum int64 is distinct from null.
+    scale = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}[unit]
+    for count in pa.array(column).cast(pa.int64()).to_pylist():
+        if count is None:
+            yield None
+        else:
+            ns = count * scale
+            yield ns if -(2**63) <= ns < 2**63 else f"{count} {unit}"
+
+
 def _column_name_level(label: Any):
     """One column label, or one MultiIndex level, in Arrow's string form.
 
@@ -237,6 +277,15 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 None if pd.isna(t) else t.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
                 for t in df.iloc[:, c]
             )
+        elif _is_duration_dtype(value_dtype):
+            column = df.iloc[:, c]
+            arrow_type = getattr(value_dtype, "pyarrow_dtype", None)
+            if arrow_type is not None:
+                values = _arrow_duration_values(column, arrow_type.unit)
+            else:
+                values = (_duration_to_json(v) for v in column)
+        elif isinstance(value_dtype, pd.PeriodDtype):
+            values = (None if pd.isna(v) else str(v) for v in df.iloc[:, c])
         else:
             continue
         for row, value in zip(rows, values):
@@ -248,15 +297,25 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         missing = df.isna().to_numpy()
     for r, c in zip(*missing.nonzero()):
         rows[r][c] = None
-    # Object, categorical and Arrow decimal columns can all yield Decimal cells.
+    # Object cells can still hold Decimal, Period, or timedelta values.
+    # Duration and period columns were normalized above.
     for c, dtype in enumerate(df.dtypes):
-        if dtype.kind != "O" or isinstance(dtype, pd.StringDtype):
+        value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+        if (
+            isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype))
+            or _is_duration_dtype(value_dtype)
+            or value_dtype.kind != "O"
+        ):
             continue
         column = columns[c]
         for row in rows:
             cell = row[c]
             if isinstance(cell, Decimal):
                 row[c] = _decimal_to_json_number(cell, column)
+            elif isinstance(cell, pd.Period):
+                row[c] = str(cell)
+            elif isinstance(cell, (datetime.timedelta, np.timedelta64)):
+                row[c] = _duration_to_json(cell)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")

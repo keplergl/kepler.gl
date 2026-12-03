@@ -548,6 +548,23 @@ def test_init_with_multiple_datasets(sample_df, sample_gdf):
     assert "geo" in widget.data
 
 
+def test_widget_timedelta_and_period_state_is_json_serializable():
+    """The synced widget state must survive Jupyter's message packer."""
+    from jupyter_client.session import json_packer
+
+    import pandas as pd
+
+    one_day = pd.DataFrame({"duration": pd.to_timedelta(["1 day"])})
+    state = KeplerGl(data={"data": one_day}).get_state()["data"]
+    assert state["data"]["data"]["data"] == [[86_400_000_000_000]]
+    json_packer(state)
+
+    month = pd.DataFrame({"month": pd.period_range("2024-01", periods=1, freq="M")})
+    state = KeplerGl(data={"data": month}).get_state()["data"]
+    assert state["data"]["data"]["data"] == [["2024-01"]]
+    json_packer(state)
+
+
 def test_widget_decimal_state_is_json_serializable():
     """The synced widget state must survive Jupyter's JSON encoder."""
     import json
