@@ -1235,6 +1235,24 @@ class TestEdgeCases:
         assert rows[1][0] is None
         assert rows[2][0] == pytest.approx(3.0)
 
+    @pytest.mark.parametrize("dtype", ["Float32", "float64[pyarrow]", "category", "Sparse[float64]"])
+    def test_serialize_infinite_extension_floats(self, dtype):
+        values = pd.Series([1.5, float("inf"), float("-inf"), None], dtype=dtype)
+        rows = serialize_dataset(values.to_frame("value"), "data")["data"]["data"]
+        assert json.loads(json.dumps(rows, allow_nan=False)) == [[1.5], [None], [None], [None]]
+
+    def test_serialize_infinite_object_floats(self):
+        import numpy as np
+
+        values = pd.Series([
+            float("inf"), np.float32("-inf"), "inf", "-inf",
+            {"values": [1.5, float("inf"), "inf"]},
+        ], dtype=object)
+        rows = serialize_dataset(values.to_frame("value"), "data")["data"]["data"]
+        assert json.loads(json.dumps(rows, allow_nan=False)) == [
+            [None], [None], ["inf"], ["-inf"], [{"values": [1.5, None, "inf"]}],
+        ]
+
     def test_serialize_dataframe_datetime_without_offset(self):
         """Naive datetimes must be sent as plain ISO strings, since an offset
         added by the kernel's time zone would shift them in the map."""
