@@ -590,7 +590,8 @@ def test_add_data_does_not_remove_existing(sample_df):
     assert "second" in widget.data
 
 
-def test_widget_layer_draws_nested_geojson_collections(tmp_path):
+@pytest.fixture(scope="module")
+def load_widget_layer(tmp_path_factory):
     import json
     import shutil
     import subprocess
@@ -601,24 +602,68 @@ def test_widget_layer_draws_nested_geojson_collections(tmp_path):
     if not esbuild.is_file() or not shutil.which("node"):
         pytest.skip("Widget layer integration requires Node and the binding's npm dependencies")
 
+    bundle = tmp_path_factory.mktemp("widget-layer") / "layer.cjs"
+    subprocess.run([esbuild, "tests/check-collection-layer.mjs", "--bundle", "--platform=node",
+                    f"--outfile={bundle}"], cwd=binding, check=True)
+
+    def load(data):
+        widget = KeplerGl(data={"shapes": data})
+        payload = widget.get_state("data")["data"]["shapes"]
+        result = subprocess.run(["node", bundle], input=json.dumps(payload), text=True,
+                                stdout=subprocess.PIPE, check=True)
+        return json.loads(result.stdout)
+
+    return load
+
+
+def test_widget_layer_draws_nested_geojson_collections(load_widget_layer):
     point = {"type": "Point", "coordinates": [1, 2]}
     line = {"type": "LineString", "coordinates": [[3, 4], [5, 6]]}
     nested = {"type": "GeometryCollection", "geometries": [line]}
     geometry = {"type": "GeometryCollection", "geometries": [point, nested]}
-    widget = KeplerGl(data={"shapes": {
+    rendered = load_widget_layer({
         "type": "FeatureCollection",
         "features": [{"type": "Feature", "geometry": geometry, "properties": {}}],
-    }})
-    payload = widget.get_state("data")["data"]["shapes"]
-    bundle = tmp_path / "layer.cjs"
-    subprocess.run([esbuild, "tests/check-collection-layer.mjs", "--bundle", "--platform=node",
-                    f"--outfile={bundle}"], cwd=binding, check=True)
-    result = subprocess.run(["node", bundle], input=json.dumps(payload), text=True,
-                            stdout=subprocess.PIPE, check=True)
-    rendered = json.loads(result.stdout)
+    })
     assert rendered["types"] == {"point": True, "line": True}
     assert rendered["bounds"] == [1, 2, 5, 6]
     feature, = rendered["features"]
     assert feature["geometry"] == {"type": "GeometryCollection", "geometries": [point, line]}
     assert feature["properties"]["index"] == 0
 
+
+def test_widget_layer_bounds_with_empty_point(load_widget_layer):
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    frame = gpd.GeoDataFrame(
+        {"name": ["empty", "valid"]}, geometry=[Point(), Point(1, 2)], crs=4326
+    )
+    rendered = load_widget_layer(frame)
+    assert rendered["bounds"] == [1, 2, 1, 2]
+    feature, = rendered["features"]
+    assert feature["geometry"] == {"type": "Point", "coordinates": [1, 2]}
+    assert feature["properties"]["index"] == 1
+    assert load_widget_layer(frame.iloc[:1])["bounds"] is None
+
+
+def test_geoarrow_empty_points_keep_their_widget_rows(load_widget_datasets):
+    import json
+
+    import geoarrow.pyarrow as ga
+    import pyarrow as pa
+
+    points = ["POINT Z EMPTY", "POINT Z (0 0 3)"]
+    table = pa.table({
+        "name": ["empty", "origin"],
+        "interleaved": ga.with_coord_type(ga.as_geoarrow(points), ga.CoordType.INTERLEAVED),
+        "wkb": ga.as_wkb(points),
+        "wkt": ga.as_wkt(points),
+    })
+    widget = KeplerGl(data={"points": table})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["points"])
+    empty, valid = decoded["rows"]
+    assert empty == ["empty", None, None, None]
+    assert valid[0] == "origin"
+    for value in valid[1:]:
+        assert json.loads(value) == {"type": "Point", "coordinates": [0, 0, 3]}

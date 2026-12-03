@@ -145,7 +145,17 @@ function readCoordinates(value: unknown): Coordinates {
   throw new Error('Invalid native GeoArrow coordinates');
 }
 
-function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string) | undefined {
+function stringifyGeometry(geometry: {type: string; coordinates?: Coordinates}): string | null {
+  if (geometry.type === 'Point') {
+    // GeoArrow represents an empty point with NaN ordinates. Keep its table row
+    // but omit the geometry before JSON would turn those ordinates into nulls.
+    const xy = geometry.coordinates;
+    if (!Array.isArray(xy) || !Number.isFinite(xy[0]) || !Number.isFinite(xy[1])) return null;
+  }
+  return JSON.stringify(geometry);
+}
+
+function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string | null) | undefined {
   if (!encoding?.startsWith('geoarrow')) return undefined;
 
   if (encoding === 'geoarrow.wkb' || encoding === 'geoarrow.wkt') {
@@ -156,7 +166,7 @@ function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string) | u
         throw new Error(`Invalid value for ${encoding}`);
       }
       try {
-        return writer.writeGeometry(reader.readGeometry(value));
+        return stringifyGeometry(writer.writeGeometryObject(reader.readGeometry(value)));
       } catch (error) {
         // OpenLayers requires every WKB member to use the root geometry's layout.
         if (
@@ -174,7 +184,7 @@ function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string) | u
 
   const type = nativeGeometryTypes.get(encoding);
   if (!type) throw new Error(`Unsupported GeoArrow encoding: ${encoding}`);
-  return value => JSON.stringify({type, coordinates: readCoordinates(value)});
+  return value => stringifyGeometry({type, coordinates: readCoordinates(value)});
 }
 
 /**
