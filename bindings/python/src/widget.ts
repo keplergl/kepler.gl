@@ -9,7 +9,7 @@ import {App} from './components/App';
 import {processDataset} from './utils/data';
 import type {WidgetModel, DatasetPayload} from './types';
 import type {AddDataToMapPayload} from '@kepler.gl/types';
-import {addDataToMap, wrapTo} from '@kepler.gl/actions';
+import {addDataToMap, removeDataset, wrapTo} from '@kepler.gl/actions';
 import KeplerGlSchema from '@kepler.gl/schemas';
 
 const DEBUG = false;
@@ -130,6 +130,7 @@ export class KeplerGlWidget {
 
     for (const prevName of this.loadedDatasetHashes.keys()) {
       if (!currentNames.has(prevName)) {
+        this.store.dispatch(wrapTo(KEPLER_ID, removeDataset(prevName)));
         this.loadedDatasetHashes.delete(prevName);
         debug(`Dataset '${prevName}' removed`);
       }
