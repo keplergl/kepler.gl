@@ -19,12 +19,19 @@ function debug(...args: unknown[]) {
   }
 }
 
+function reportDataLoadError(error: unknown) {
+  console.error('[keplergl-widget] Error syncing datasets:', error);
+}
+
 export class KeplerGlWidget {
   private model: WidgetModel;
   private el: HTMLElement;
   private root: Root | null = null;
   private store: ReturnType<typeof createStore>;
   private registered = false;
+  // Redux creates tables asynchronously. Apply Python replacements in order, after
+  // the previous dispatch has finished creating the tables they may remove.
+  private dataLoad = Promise.resolve();
   private unsubscribe?: () => void;
   private previousConfigHash = '';
   private mapUpdateCounter = 0;
@@ -43,12 +50,11 @@ export class KeplerGlWidget {
     this.el.style.height = `${this.model.get('height')}px`;
     this.root = createRoot(this.el);
     this.unsubscribe = this.store.subscribe(() => {
-      const state = this.store.getState() as {keplerGl: Record<string, unknown>};
-      const instanceState = state.keplerGl[KEPLER_ID];
+      const instanceState = this.store.getState().keplerGl[KEPLER_ID];
       if (!instanceState) return;
       if (!this.registered) {
         this.registered = true;
-        void this.loadInitial();
+        this.dataLoad = this.loadInitial().catch(reportDataLoadError);
       }
       this.syncConfigToPython(instanceState);
     });
@@ -70,7 +76,9 @@ export class KeplerGlWidget {
 
   onDataChange() {
     debug('onDataChange() called');
-    if (this.registered) void this.loadData();
+    if (!this.registered) return;
+    const data = this.model.get('data');
+    this.dataLoad = this.dataLoad.then(() => this.loadData(data)).catch(reportDataLoadError);
   }
 
   onConfigChange() {
@@ -114,16 +122,19 @@ export class KeplerGlWidget {
         this.previousConfigHash = JSON.stringify(config);
       }
       const action = addDataToMap(payload as AddDataToMapPayload);
-      this.store.dispatch(wrapTo(KEPLER_ID, action));
-      for (const [name, dataPayload] of Object.entries(data)) {
-        this.loadedDatasetHashes.set(name, JSON.stringify(dataPayload));
+      await this.store.dispatch(wrapTo(KEPLER_ID, action));
+      const loaded = this.store.getState().keplerGl[KEPLER_ID]?.visState.datasets;
+      for (const {info} of datasets) {
+        if (loaded?.[info.id]) {
+          this.loadedDatasetHashes.set(info.id, JSON.stringify(data[info.id]));
+        }
       }
       debug('loadInitial: dispatched addDataToMap with datasets + config');
     }
   }
 
-  private async loadData() {
-    const data = this.model.get('data');
+  private async loadData(data = this.model.get('data')) {
+    if (!this.registered) return;
     debug('loadData() called, data keys:', Object.keys(data));
 
     const currentNames = new Set(Object.keys(data));
@@ -156,8 +167,10 @@ export class KeplerGlWidget {
           },
           options: {centerMap: true, readOnly: false, keepExistingConfig: true}
         } as AddDataToMapPayload);
-        this.store.dispatch(wrapTo(KEPLER_ID, action));
-        this.loadedDatasetHashes.set(name, hash);
+        await this.store.dispatch(wrapTo(KEPLER_ID, action));
+        if (this.store.getState().keplerGl[KEPLER_ID]?.visState.datasets[name]) {
+          this.loadedDatasetHashes.set(name, hash);
+        }
         debug(`Dataset '${name}' dispatched`);
       } catch (error) {
         console.error(`[keplergl-widget] Error processing dataset '${name}':`, error);

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {registerEntry} from '@kepler.gl/actions';
+import {addDataToMap, registerEntry, wrapTo} from '@kepler.gl/actions';
 import {KeplerGlWidget} from './widget';
+import {KEPLER_ID} from './store';
 import type {DatasetPayload, WidgetModel} from './types';
 
 // Geometry codecs are unused by DataFrame payloads and fail to load in Jest.
@@ -43,72 +44,116 @@ function createModel(data: Record<string, DatasetPayload>): WidgetModel & {
 }
 
 function datasetRows(widget: KeplerGlWidget): DatasetRows {
-  const datasets = widget['store'].getState().keplerGl.jupyter_kepler?.visState.datasets ?? {};
+  const datasets = widget['store'].getState().keplerGl[KEPLER_ID]?.visState.datasets ?? {};
   return Object.fromEntries(
     Object.entries(datasets).map(([name, table]) => [name, table.dataContainer.flattenData()])
   );
 }
 
-async function flushStore() {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 0));
-  }
-}
-
 describe('notebook widget dataset sync', () => {
-  async function loadWidget(data: Record<string, DatasetPayload>) {
+  const widgets: KeplerGlWidget[] = [];
+  afterEach(() => {
+    widgets.splice(0).forEach(widget => widget.unmount());
+  });
+
+  function startWidget(data: Record<string, DatasetPayload>) {
     const model = createModel(data);
-    const widget = new KeplerGlWidget(model, document.createElement('div')) as KeplerGlWidget & {
-      registered: boolean;
-      loadInitial: () => Promise<void>;
-      loadData: () => Promise<void>;
-    };
-    widget.registered = true;
-    widget['store'].dispatch(registerEntry({id: 'jupyter_kepler'}));
-    await widget.loadInitial();
-    await flushStore();
-    return {model, widget};
+    const widget = new KeplerGlWidget(model, document.createElement('div'));
+    widgets.push(widget);
+    widget.mount();
+    const store = widget['store'];
+    store.dispatch(registerEntry({id: KEPLER_ID}));
+    function replaceData(next: Record<string, DatasetPayload>) {
+      model.state.data = next;
+      widget.onDataChange();
+    }
+    return {widget, store, replaceData};
   }
 
   test('removes a dataset when Python replaces data with an empty dict', async () => {
-    const {model, widget} = await loadWidget({
+    const {widget, store, replaceData} = startWidget({
       cities: dataframe('cities', [[37.8, -122.4, 1]])
     });
-
+    await widget['dataLoad'];
     expect(datasetRows(widget)).toEqual({cities: [[37.8, -122.4, 1]]});
+    expect(store.getState().keplerGl[KEPLER_ID].visState.layers.length).toBeGreaterThan(0);
 
-    model.state.data = {};
-    await widget.loadData();
-    await flushStore();
-
+    replaceData({});
+    await widget['dataLoad'];
     expect(datasetRows(widget)).toEqual({});
-    expect(widget['store'].getState().keplerGl.jupyter_kepler.visState.layers).toEqual([]);
+    expect(store.getState().keplerGl[KEPLER_ID].visState.layers).toEqual([]);
   });
 
   test('removes only the datasets missing from the replacement dict', async () => {
-    const {model, widget} = await loadWidget({
+    const parks = dataframe('parks', [[40.7, -74.0, 2]]);
+    const {widget, store, replaceData} = startWidget({
       cities: dataframe('cities', [[37.8, -122.4, 1]]),
-      parks: dataframe('parks', [[40.7, -74.0, 2]])
+      parks
     });
+    await widget['dataLoad'];
+    const original = store.getState().keplerGl[KEPLER_ID].visState.datasets.parks;
 
-    model.state.data = {parks: dataframe('parks', [[40.7, -74.0, 2]])};
-    await widget.loadData();
-    await flushStore();
-
+    replaceData({parks});
+    await widget['dataLoad'];
     expect(datasetRows(widget)).toEqual({parks: [[40.7, -74.0, 2]]});
+    expect(store.getState().keplerGl[KEPLER_ID].visState.datasets.parks).toBe(original);
   });
 
   test('loads a dataset again after it was removed', async () => {
-    const {model, widget} = await loadWidget({
-      cities: dataframe('cities', [[37.8, -122.4, 1]])
-    });
-
-    model.state.data = {};
-    await widget.loadData();
-    model.state.data = {cities: dataframe('cities', [[37.8, -122.4, 3]])};
-    await widget.loadData();
-    await flushStore();
-
+    const {widget, replaceData} = startWidget({cities: dataframe('cities', [[37.8, -122.4, 1]])});
+    await widget['dataLoad'];
+    replaceData({});
+    replaceData({cities: dataframe('cities', [[37.8, -122.4, 3]])});
+    await widget['dataLoad'];
     expect(datasetRows(widget)).toEqual({cities: [[37.8, -122.4, 3]]});
+  });
+
+  test('clearing data during initial processing keeps the map empty', async () => {
+    const {widget, replaceData} = startWidget({cities: dataframe('cities', [[37.8, -122.4, 1]])});
+    replaceData({});
+    await widget['dataLoad'];
+    expect(datasetRows(widget)).toEqual({});
+  });
+
+  test('clearing data while Redux is creating a table keeps it removed', async () => {
+    const {widget, store, replaceData} = startWidget({});
+    await widget['dataLoad'];
+    const adding = new Promise<void>(resolve => {
+      const unsubscribe = store.subscribe(() => {
+        if (store.getState().keplerGl[KEPLER_ID].visState.loadingIndicatorValue) {
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+    replaceData({cities: dataframe('cities', [[37.8, -122.4, 1]])});
+    await adding;
+    replaceData({});
+    await widget['dataLoad'];
+    expect(datasetRows(widget)).toEqual({});
+  });
+
+  test('a skipped Python payload does not own a table added separately to the map', async () => {
+    const {widget, store, replaceData} = startWidget({
+      cities: dataframe('cities', [[37.8, -122.4, 1]]),
+      local: {id: 'local', format: 'json', data: {}}
+    });
+    await widget['dataLoad'];
+    await store.dispatch(
+      wrapTo(
+        KEPLER_ID,
+        addDataToMap({
+          datasets: {
+            info: {id: 'local'},
+            data: {fields: [{name: 'value', type: 'integer'}], rows: [[42]]}
+          }
+        })
+      )
+    );
+    expect(datasetRows(widget).local).toEqual([[42]]);
+
+    replaceData({});
+    await widget['dataLoad'];
+    expect(datasetRows(widget)).toEqual({local: [[42]]});
   });
 });
