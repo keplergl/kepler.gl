@@ -6,6 +6,7 @@
 import html
 import json
 import os
+from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 import shutil
@@ -13,6 +14,7 @@ import subprocess
 import pandas as pd
 import geopandas as gpd
 import pytest
+from shapely import wkb
 from shapely.geometry import Point
 
 from keplergl import KeplerGl
@@ -388,11 +390,108 @@ class TestSerializeDatasetsForHtml:
         table = pa.table({
             "lat": pa.array([], type=pa.float64()),
             "lng": pa.array([], type=pa.float64()),
+            "tags": pa.array([], type=pa.list_(pa.string())),
+            "meta": pa.array([], type=pa.struct([("category", pa.string())])),
+            "coded": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int32()), pa.array([], type=pa.list_(pa.string(), 2)),
+            ),
+            "attrs": pa.array([], type=pa.map_(pa.string(), pa.string())),
         })
         js, _ = _serialize_datasets_for_html({"empty": table})
         data = _decode_json_after(js, "data: ")
         assert data["rows"] == []
-        assert [(f["name"], f["type"]) for f in data["fields"]] == [("lat", "real"), ("lng", "real")]
+        assert [(f["name"], f["type"], f["analyzerType"]) for f in data["fields"]] == [
+            ("lat", "real", "FLOAT"), ("lng", "real", "FLOAT"), ("tags", "array", "ARRAY"),
+            ("meta", "object", "OBJECT"), ("coded", "array", "ARRAY"), ("attrs", "object", "OBJECT"),
+        ]
+
+    def test_empty_geodataframe_keeps_schema(self):
+        """A zero-row GeoDataFrame keeps the columns the widget loads."""
+        gdf = gpd.GeoDataFrame(
+            {"name": pd.Series(dtype=str)},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        js, columns = _serialize_datasets_for_html({"cities": gdf})
+        assert "processGeojson" not in js
+        assert "cities" not in columns
+        data = _decode_json_after(js, "data: ")
+        assert data["rows"] == []
+        assert [(field["name"], field["type"], field["analyzerType"]) for field in data["fields"]] == [
+            ("name", "string", "STRING"),
+            ("geometry", "geojson", "GEOMETRY"),
+        ]
+
+    def test_empty_geodataframe_keeps_attribute_types_and_geometry_name(self):
+        frame = gpd.GeoDataFrame(
+            {
+                "name": pd.Series(dtype=str),
+                "count": pd.Series(dtype="int64"),
+                "score": pd.Series(dtype="float64"),
+                "active": pd.Series(dtype=bool),
+                "at": pd.Series(dtype="datetime64[ns]"),
+            },
+            geometry=gpd.GeoSeries([], crs=3857),
+        ).rename_geometry("shape")
+        frame["other"] = gpd.GeoSeries([], crs=3857)
+        js, columns = _serialize_datasets_for_html({"shapes": frame})
+        assert "processGeojson" not in js
+        assert columns == {}
+        data = _decode_json_after(js, "data: ")
+        assert data["rows"] == []
+        assert [(field["name"], field["type"], field["analyzerType"]) for field in data["fields"]] == [
+            ("name", "string", "STRING"),
+            ("count", "integer", "INT"),
+            ("score", "real", "FLOAT"),
+            ("active", "boolean", "BOOLEAN"),
+            ("at", "timestamp", "DATETIME"),
+            ("shape", "geojson", "GEOMETRY"),
+            ("other", "string", "STRING"),
+        ]
+
+    def test_empty_geodataframe_stringifies_column_labels(self):
+        frame = gpd.GeoDataFrame(
+            {0: gpd.GeoSeries([], crs=4326), 1: pd.Series(dtype=str)}
+        ).set_geometry(0)
+        js, _ = _serialize_datasets_for_html({"cities": frame})
+        data = _decode_json_after(js, "data: ")
+        assert [(field["name"], field["type"]) for field in data["fields"]] == [
+            ("0", "geojson"),
+            ("1", "string"),
+        ]
+
+    def test_empty_geodataframe_matches_widget_extension_types(self):
+        frame = gpd.GeoDataFrame(
+            {
+                "amount": pd.Series(dtype=pd.CategoricalDtype([Decimal("1.25")])),
+                "period": pd.Series(dtype="period[M]"),
+            },
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        js, _ = _serialize_datasets_for_html({"cities": frame})
+        fields = _decode_json_after(js, "data: ")["fields"]
+        assert [(f["name"], f["type"], f["analyzerType"]) for f in fields] == [
+            ("amount", "real", "FLOAT"),
+            ("period", "integer", "INT"),
+            ("geometry", "geojson", "GEOMETRY"),
+        ]
+
+    def test_empty_geodataframe_rejects_colliding_column_names(self):
+        frame = gpd.GeoDataFrame(
+            {0: gpd.GeoSeries([], crs=4326), "0": pd.Series(dtype=str)}
+        ).set_geometry(0)
+        with pytest.raises(ValueError, match="GeoDataFrame dataset 'cities'.*field name '0'") as exc_info:
+            _serialize_datasets_for_html({"cities": frame})
+        assert exc_info.value.__cause__ is not None
+
+    def test_empty_geodataframe_escapes_script_terminator(self):
+        frame = gpd.GeoDataFrame(
+            {_INJECTED_SCRIPT: pd.Series(dtype=str)},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        js, _ = _serialize_datasets_for_html({"cities": frame})
+        assert "<" not in js
+        data = _decode_json_after(js, "data: ")
+        assert data["fields"][0]["name"] == _INJECTED_SCRIPT
 
     def test_pyarrow_script_terminator_is_escaped(self):
         pa = pytest.importorskip("pyarrow")
@@ -497,6 +596,114 @@ class TestSerializeDatasetsForHtml:
         js, _ = _serialize_datasets_for_html({"g": feature})
         assert "<" not in js
         assert _decode_json_after(js, "keplerGl.processGeojson(")["properties"]["name"] == payload
+
+
+def _processed_html_datasets(js: str):
+    """Run a dataset snippet with the binding's locked processors."""
+    binding = Path(__file__).resolve().parents[1]
+    processor_manifest = binding / "node_modules/@kepler.gl/processors/package.json"
+    if not shutil.which("node") or not processor_manifest.is_file():
+        pytest.skip("HTML processor tests require Node and the widget's npm dependencies")
+    script = """
+const keplerGl = require('./node_modules/@kepler.gl/processors');
+const datasets = [];
+eval(require('fs').readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(datasets.map(function(dataset) {
+  return {
+    fields: dataset.data.fields.map(function(field) { return [field.name, field.type]; }),
+    rows: dataset.data.rows
+  };
+})));
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        input=js,
+        cwd=binding,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+class TestHtmlExportLeadingZeroText:
+    """Digit strings that lose spelling under parseInt stay text."""
+
+    def test_dataframe_codes_survive_locked_processor(self):
+        df = pd.DataFrame({"code": ["001", "002", "012"]})
+        js, _ = _serialize_datasets_for_html({"data": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [["001"], ["002"], ["012"]]
+
+    def test_leading_zero_column_does_not_block_numeric_parsing(self):
+        df = pd.DataFrame({
+            "code": ["001", None, "+002", "-012", "00"],
+            "count": ["10", "11", "12", "13", "14"],
+            "lat": [37.5, 38.5, 39.5, 40.5, 41.5],
+            "when": pd.to_datetime(["2024-01-15 10:30:00"] * 5),
+        })
+        js, _ = _serialize_datasets_for_html({"places": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [
+            ["code", "string"],
+            ["count", "integer"],
+            ["lat", "real"],
+            ["when", "timestamp"],
+        ]
+        assert [row[0] for row in processed["rows"]] == ["001", None, "+002", "-012", "00"]
+        assert [row[1] for row in processed["rows"]] == [10, 11, 12, 13, 14]
+        assert processed["rows"][0][2] == 37.5
+        assert processed["rows"][0][3] == "2024-01-15T10:30:00.000000"
+
+    def test_later_leading_zero_keeps_the_whole_column_as_text(self):
+        df = pd.DataFrame({"code": ["10", "001"]})
+        js, _ = _serialize_datasets_for_html({"data": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [["10"], ["001"]]
+
+    @pytest.mark.parametrize("big_endian", [False, True])
+    def test_digit_only_wkb_keeps_geometry_but_padded_ids_stay_text(self, big_endian):
+        origin = wkb.dumps(Point(0, 0), hex=True, big_endian=big_endian)
+        # A truncated WKB header among labels can also be inferred as geometry.
+        ids = ["0101000000", "London", "Rome", "Paris", "Berlin", "Oslo"]
+        shapes = [origin, Point(1, 2).wkb_hex, None, None, None, None]
+        js, _ = _serialize_datasets_for_html({"data": pd.DataFrame({"shape": shapes, "id": ids})})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["shape", "geojson"], ["id", "string"]]
+        assert processed["rows"] == [list(row) for row in zip(shapes, ids)]
+
+    def test_padded_id_after_wkb_inference_sample_keeps_column_text(self):
+        origin = Point(0, 0).wkb_hex
+        values = [origin] * 51 + [origin + "00"]
+        js, _ = _serialize_datasets_for_html({"data": pd.DataFrame({"code": values})})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [[value] for value in values]
+
+    def test_plain_digit_strings_still_use_processCsvData(self):
+        df = pd.DataFrame({"n": ["10", "11"], "fraction": ["00.5", "01.5"]})
+        js, _ = _serialize_datasets_for_html({"n": df})
+        assert "keplerGl.processCsvData(JSON.parse(" in js
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["n", "integer"], ["fraction", "real"]]
+        assert processed["rows"] == [[10, 0.5], [11, 1.5]]
+
+    def test_raw_csv_keeps_its_existing_numeric_inference(self):
+        js, _ = _serialize_datasets_for_html({"data": "code\n001\n012"})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "integer"]]
+        assert processed["rows"] == [[1], [12]]
+
+    def test_arrow_string_codes_survive_locked_processor(self):
+        pa = pytest.importorskip("pyarrow")
+        table = pa.table({"code": ["001", "012"], "count": [10, 11]})
+        js, _ = _serialize_datasets_for_html({"data": table})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"], ["count", "integer"]]
+        assert processed["rows"] == [["001", 10], ["012", 11]]
 
 
 class TestExportedGeometryColumns:
@@ -864,6 +1071,28 @@ class TestExportMapHtml:
         assert '"_geojson"' in html
         assert '"geometry"' not in html.split("var config =")[1]
 
+    def test_empty_geodataframe_keeps_layer_geometry_column(self):
+        """A saved layer still names the geometry column, which the schema retains."""
+        gdf = gpd.GeoDataFrame(
+            {"name": pd.Series(dtype=str)},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        config = {
+            "config": {"visState": {"layers": [{
+                "id": "l1",
+                "config": {
+                    "dataId": "cities",
+                    "columns": {"geojson": "geometry"},
+                },
+            }]}}
+        }
+        page = export_map_html(data={"cities": gdf}, config=config)
+        assert "processGeojson" not in page
+        data = _decode_json_after(page, "data: ")
+        assert [field["name"] for field in data["fields"]] == ["name", "geometry"]
+        layer = _decode_json_after(page, "var config = ")["config"]["visState"]["layers"][0]
+        assert layer["config"]["columns"]["geojson"] == "geometry"
+
     @pytest.mark.parametrize(("features_type", "property_key", "field_name"), [
         (list, "other", "other"),
         (tuple, "other", "other"),
@@ -990,6 +1219,19 @@ class TestExportMapHtml:
 class TestSaveToHtml:
     """Tests for the KeplerGl.save_to_html widget method."""
 
+    def test_empty_geodataframe_with_non_arrow_attributes(self, tmp_path):
+        frame = gpd.GeoDataFrame(
+            {"score": pd.Series(dtype="Sparse[float64]"), "z": pd.Series(dtype="complex128")},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        out = tmp_path / "empty.html"
+        KeplerGl().save_to_html(file_name=out, data={"cities": frame})
+        data = _decode_json_after(out.read_text(), "data: ")
+        assert data["rows"] == []
+        assert [(f["name"], f["type"]) for f in data["fields"]] == [
+            ("score", "real"), ("z", "string"), ("geometry", "geojson"),
+        ]
+
     def test_saves_file(self, sample_df, tmp_path, widget_renderer_url):
         widget = KeplerGl(data={"cities": sample_df})
         out = str(tmp_path / "map.html")
@@ -1017,6 +1259,7 @@ class TestSaveToHtml:
         df["tags"] = [["late", "food"], None]
         df.columns = ["lat", "lng", "value", 123, "value"]
         df["bin"] = pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object)
+        df["code"] = ["001", "010"]
         widget = KeplerGl(data={"cities": df}, config=config)
         out = tmp_path / "layers.html"
         widget.save_to_html(file_name=out)
@@ -1032,11 +1275,40 @@ class TestSaveToHtml:
         assert restored["fields"] == [
             ["lat", "real"], ["lng", "real"], ["value", "integer"],
             ["123", "object"], ["value-0", "array"], ["bin", "string"],
+            ["code", "string"],
         ]
         assert restored["rows"] == [
-            [37.7749, -122.4194, 100, nested, ["late", "food"], "[0, 10]"],
-            [34.0522, -118.2437, 200, None, None, None],
+            [37.7749, -122.4194, 100, nested, ["late", "food"], "[0, 10]", "001"],
+            [34.0522, -118.2437, 200, None, None, None, "010"],
         ]
+
+    def test_empty_geodataframe_schema_survives_the_store(self, tmp_path):
+        """The bootstrap keeps an empty GeoDataFrame schema, so a geometry layer can use it."""
+        binding = Path(__file__).resolve().parents[1]
+        esbuild = binding / "node_modules/.bin/esbuild"
+        if not esbuild.is_file() or not shutil.which("node"):
+            pytest.skip("Layer round trip requires Node and the widget's npm dependencies")
+
+        gdf = gpd.GeoDataFrame(
+            {"name": pd.Series(dtype=str)},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        page = export_map_html({"cities": gdf}, config={}, center_map=False)
+        bundle = tmp_path / "export-layers.cjs"
+        subprocess.run(
+            [esbuild, "tests/check-export-layers.mjs", "--bundle", "--platform=node",
+             f"--outfile={bundle}"],
+            cwd=binding,
+            check=True,
+        )
+        bootstrap = next(script for script in _script_texts(page) if "keplerGl.addDataToMap(" in script)
+        restored = json.loads(subprocess.check_output(
+            ["node", bundle, "load"], input=bootstrap, text=True, timeout=30,
+        ))
+        assert restored["fields"] == [["name", "string"], ["geometry", "geojson"]]
+        assert restored["rows"] == []
+        assert list(restored["layers"].values()) == ["geojson"]
+        assert list(restored["geometryColumns"].values()) == ["geometry"]
 
     def test_save_to_html_escapes_script_terminator(self, tmp_path):
         payload = _INJECTED_SCRIPT
