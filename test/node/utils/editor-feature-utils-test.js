@@ -4,6 +4,8 @@
 import test from 'tape';
 import {
   editorFeaturesToFeatureCollection,
+  drawingsToFeatureCollection,
+  exportDrawingGeometry,
   sanitizeEditorFeature,
   toSketchFeature,
   getFilterFeatureAnchor,
@@ -219,5 +221,46 @@ test('editor-feature-utils -> getUserFeatureProperties / mergeUserFeaturePropert
     'Should drop previous user properties when the next set is empty'
   );
 
+  t.end();
+});
+
+test('editor-feature-utils -> drawings export rectangle bounds', t => {
+  const rectangle = {
+    type: 'Feature',
+    id: 'rect-1',
+    properties: {
+      shape: 'Rectangle',
+      isClosed: true,
+      filterId: 'filter-1',
+      name: 'study area'
+    },
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-122.6, 37.6],
+          [-122.2, 37.6],
+          [-122.2, 38.0],
+          [-122.6, 38.0],
+          [-122.6, 37.6]
+        ]
+      ]
+    }
+  };
+
+  t.deepEqual(
+    exportDrawingGeometry(rectangle).bbox,
+    [-122.6, 37.6, -122.2, 38.0],
+    'copied geometry includes west, south, east, north'
+  );
+  t.equal(exportDrawingGeometry(rectangle).type, 'Polygon', 'copied geometry keeps its type');
+
+  const exported = drawingsToFeatureCollection([rectangle]).features[0];
+  t.deepEqual(exported.bbox, [-122.6, 37.6, -122.2, 38.0], 'feature bbox is the rectangle bounds');
+  t.deepEqual(
+    exported.properties,
+    {name: 'study area', shape: 'Rectangle', bbox: [-122.6, 37.6, -122.2, 38.0]},
+    'export keeps the rectangle shape and user properties'
+  );
   t.end();
 });

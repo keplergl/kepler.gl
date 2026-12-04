@@ -49,6 +49,11 @@ def test_widget_with_config():
     assert widget.config == config
 
 
+def test_widget_drawings_default_is_empty_feature_collection():
+    widget = KeplerGl()
+    assert widget.drawings == {"type": "FeatureCollection", "features": []}
+
+
 def test_widget_use_arrow_default():
     widget = KeplerGl()
     assert widget._use_arrow is False

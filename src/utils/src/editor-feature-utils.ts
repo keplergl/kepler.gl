@@ -71,6 +71,88 @@ export type EditorFeatureCollection = {
   features: Feature[];
 };
 
+export type DrawingBBox = [west: number, south: number, east: number, north: number];
+
+export type ExportedDrawingFeature = Feature & {
+  bbox?: DrawingBBox;
+};
+
+export type ExportedDrawingCollection = {
+  type: 'FeatureCollection';
+  features: ExportedDrawingFeature[];
+};
+
+function coordinateBoundingBox(coordinates: unknown): DrawingBBox | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let count = 0;
+
+  const visit = (value: unknown) => {
+    if (!Array.isArray(value) || !value.length) {
+      return;
+    }
+    if (typeof value[0] === 'number' && typeof value[1] === 'number') {
+      const x = value[0];
+      const y = value[1];
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        count += 1;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+      return;
+    }
+    for (const child of value) {
+      visit(child);
+    }
+  };
+
+  visit(coordinates);
+  return count ? [minX, minY, maxX, maxY] : null;
+}
+
+/**
+ * Axis-aligned bounds for a drawn feature, as `[west, south, east, north]`.
+ * A numeric `properties.bbox` is kept; other stored bbox shapes are recomputed.
+ */
+export function featureBoundingBox(
+  feature?: {
+    properties?: {bbox?: unknown} | null;
+    geometry?: {coordinates?: unknown} | null;
+  } | null
+): DrawingBBox | null {
+  const existing = feature?.properties?.bbox;
+  if (
+    Array.isArray(existing) &&
+    existing.length >= 4 &&
+    existing.slice(0, 4).every(value => typeof value === 'number' && Number.isFinite(value))
+  ) {
+    return [existing[0], existing[1], existing[2], existing[3]];
+  }
+  return coordinateBoundingBox(feature?.geometry?.coordinates);
+}
+
+type ExportGeometry = {type?: string; coordinates?: unknown};
+
+/**
+ * Geometry for clipboard export. Closed drawings include a GeoJSON `bbox`.
+ */
+export function exportDrawingGeometry(
+  feature?: {
+    geometry?: ExportGeometry | null;
+    properties?: {bbox?: unknown} | null;
+  } | null
+): (ExportGeometry & {bbox?: DrawingBBox}) | null {
+  if (!feature?.geometry) {
+    return null;
+  }
+  const box = featureBoundingBox(feature);
+  return box ? {...feature.geometry, bbox: box} : feature.geometry;
+}
+
 /**
  * Strip editor-only properties so copied / converted GeoJSON is usable as data.
  */
@@ -102,6 +184,33 @@ export function editorFeaturesToFeatureCollection(
   return {
     type: 'FeatureCollection',
     features: features.filter(feature => Boolean(feature?.geometry)).map(sanitizeEditorFeature)
+  };
+}
+
+/**
+ * GeoJSON export of sketches and polygon-filter drawings.
+ * Rectangle and polygon bounds are included as `bbox` and `properties.bbox`.
+ * `shape` is kept so a rectangle can be told from a freeform polygon.
+ */
+export function drawingsToFeatureCollection(features: Feature[] = []): ExportedDrawingCollection {
+  return {
+    type: 'FeatureCollection',
+    features: features
+      .filter(feature => Boolean(feature?.geometry))
+      .map(feature => {
+        const sanitized = sanitizeEditorFeature(feature);
+        const box = featureBoundingBox(feature);
+        const shape = feature.properties?.shape;
+        return {
+          ...sanitized,
+          ...(box ? {bbox: box} : {}),
+          properties: {
+            ...sanitized.properties,
+            ...(typeof shape === 'string' && shape ? {shape} : {}),
+            ...(box ? {bbox: box} : {})
+          }
+        };
+      })
   };
 }
 

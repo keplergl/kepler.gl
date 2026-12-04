@@ -7,7 +7,8 @@ import copy from 'copy-to-clipboard';
 import styled from 'styled-components';
 
 import {EDITOR_MODES} from '@kepler.gl/constants';
-import {editorFeaturesToFeatureCollection, getApplicationConfig} from '@kepler.gl/utils';
+import {Feature} from '@kepler.gl/types';
+import {drawingsToFeatureCollection, getApplicationConfig} from '@kepler.gl/utils';
 import {
   Copy,
   CursorClick,
@@ -53,6 +54,7 @@ MapDrawPanelFactory.deps = [MapControlTooltipFactory, MapControlToolbarFactory];
 
 export type MapDrawPanelProps = {
   editor: Editor;
+  polygonFilters?: Array<{value?: Feature | null}>;
   mapControls: MapControls;
   onToggleMapControl: (control: string) => void;
   onSetEditorMode: (mode: string) => void;
@@ -82,6 +84,7 @@ function MapDrawPanelFactory(
   const MapDrawPanel: React.FC<MapDrawPanelProps> = React.memo(
     ({
       editor,
+      polygonFilters,
       mapControls,
       onToggleMapControl,
       onSetEditorMode,
@@ -98,11 +101,20 @@ function MapDrawPanelFactory(
         onToggleMapControl('mapDraw');
       }, [isActive, onToggleMapControl, onSetEditorMode]);
       const onCopyAllGeometry = useCallback(() => {
-        if (!editor?.features?.length) {
+        const features = [
+          ...(editor?.features || []),
+          ...(polygonFilters || [])
+            .map(filter => filter?.value)
+            .filter(feature => feature?.geometry)
+        ];
+        if (!features.length) {
           return;
         }
-        copy(JSON.stringify(editorFeaturesToFeatureCollection(editor.features)));
-      }, [editor?.features]);
+        copy(JSON.stringify(drawingsToFeatureCollection(features as Feature[])));
+      }, [editor?.features, polygonFilters]);
+      const hasDrawings = Boolean(
+        editor?.features?.length || polygonFilters?.some(filter => filter?.value?.geometry)
+      );
       if (!mapControls?.mapDraw?.show) {
         return null;
       }
@@ -156,26 +168,24 @@ function MapDrawPanelFactory(
                 icon={actionIcons.circle}
                 active={editor.mode === EDITOR_MODES.DRAW_CIRCLE}
               />
+              <ToolbarSeparator />
+              <ToolbarItem
+                className="copy-all-geometry"
+                onClick={onCopyAllGeometry}
+                label="toolbar.copyAll"
+                tooltip="tooltip.copyAllSketches"
+                icon={actionIcons.copy}
+                disabled={!hasDrawings}
+              />
               {enableSketches ? (
-                <>
-                  <ToolbarSeparator />
-                  <ToolbarItem
-                    className="copy-all-geometry"
-                    onClick={onCopyAllGeometry}
-                    label="toolbar.copyAll"
-                    tooltip="tooltip.copyAllSketches"
-                    icon={actionIcons.copy}
-                    disabled={!hasSketchFeatures}
-                  />
-                  <ToolbarItem
-                    className="convert-to-layer"
-                    onClick={() => onConvertEditorFeaturesToLayer?.()}
-                    label="toolbar.convertToLayer"
-                    tooltip="tooltip.convertToLayer"
-                    icon={actionIcons.layers}
-                    disabled={!hasSketchFeatures}
-                  />
-                </>
+                <ToolbarItem
+                  className="convert-to-layer"
+                  onClick={() => onConvertEditorFeaturesToLayer?.()}
+                  label="toolbar.convertToLayer"
+                  tooltip="tooltip.convertToLayer"
+                  icon={actionIcons.layers}
+                  disabled={!hasSketchFeatures}
+                />
               ) : null}
             </MapControlToolbar>
           ) : null}

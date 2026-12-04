@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {addDataToMap, registerEntry, wrapTo} from '@kepler.gl/actions';
+import {
+  addDataToMap,
+  registerEntry,
+  setFeatures,
+  setPolygonFilterAllLayers,
+  wrapTo
+} from '@kepler.gl/actions';
 import {KeplerGlWidget} from './widget';
 import {KEPLER_ID} from './store';
 import type {DatasetPayload, WidgetModel} from './types';
@@ -195,5 +201,98 @@ describe('notebook widget dataset sync', () => {
     replaceData({});
     await widget['dataLoad'];
     expect(datasetRows(widget)).toEqual({});
+  });
+
+  test('syncs drawn rectangle bounds, enclosed points, and saved geometry', async () => {
+    const {widget, store} = startWidget({});
+    await widget['dataLoad'];
+    await store.dispatch(
+      wrapTo(
+        KEPLER_ID,
+        addDataToMap({
+          datasets: {
+            info: {id: 'cities', label: 'cities'},
+            data: {
+              fields: [
+                {name: 'lat', type: 'real'},
+                {name: 'lng', type: 'real'}
+              ],
+              rows: [
+                [37.8, -122.4],
+                [40.7, -74.0]
+              ]
+            }
+          }
+        })
+      )
+    );
+    store.dispatch(
+      wrapTo(
+        KEPLER_ID,
+        setPolygonFilterAllLayers({
+          type: 'Feature',
+          id: 'rect-1',
+          properties: {shape: 'Rectangle', isClosed: true},
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [-122.6, 37.6],
+                [-122.2, 37.6],
+                [-122.2, 38.0],
+                [-122.6, 38.0],
+                [-122.6, 37.6]
+              ]
+            ]
+          }
+        })
+      )
+    );
+    store.dispatch(
+      wrapTo(
+        KEPLER_ID,
+        setFeatures([
+          {
+            type: 'Feature',
+            id: 'sketch-1',
+            properties: {isClosed: true},
+            geometry: {
+              type: 'Polygon',
+              coordinates: [
+                [
+                  [-74.1, 40.6],
+                  [-73.9, 40.6],
+                  [-73.9, 40.8],
+                  [-74.1, 40.8],
+                  [-74.1, 40.6]
+                ]
+              ]
+            }
+          }
+        ])
+      )
+    );
+
+    widget['initialLoadPending'] = false;
+    widget['mapUpdateCounter'] = 3;
+    widget['syncConfigToPython'](store.getState().keplerGl[KEPLER_ID]);
+
+    const drawings = widget['model'].get('drawings');
+    const rectangle = drawings.features.find(feature => feature.id === 'rect-1');
+    const sketch = drawings.features.find(feature => feature.id === 'sketch-1');
+    expect(rectangle.bbox).toEqual([-122.6, 37.6, -122.2, 38.0]);
+    expect(rectangle.properties.shape).toBe('Rectangle');
+    expect(rectangle.properties.pointCounts.cities).toBe(1);
+    expect(rectangle.properties.pointCount).toBe(1);
+    expect(sketch.properties.pointCount).toBe(1);
+
+    const visState = widget['model'].get('config').config.visState;
+    const savedIds = [
+      ...(visState.editor?.features || []).map(feature => feature.id),
+      ...(visState.filters || [])
+        .filter(filter => filter.type === 'polygon')
+        .map(filter => filter.value.id)
+    ].sort();
+    expect(savedIds).toEqual(['rect-1', 'sketch-1']);
   });
 });

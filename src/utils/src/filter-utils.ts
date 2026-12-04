@@ -1219,6 +1219,14 @@ export function getTimeWidgetTitleFormatter(domain: [number, number]): string | 
  * @type {typeof import('./filter-utils').isFilterValidToSave}
  */
 export function isFilterValidToSave(filter: any): boolean {
+  // A drawn rectangle or polygon can exist before it is attached to a layer.
+  // Its geometry is the saved value; dropping it loses the drawing.
+  if (
+    filter?.type === FILTER_TYPES.polygon &&
+    isValidFilterValue(FILTER_TYPES.polygon, filter.value)
+  ) {
+    return true;
+  }
   return (
     filter?.type && Array.isArray(filter?.name) && (filter?.name.length || filter?.layerId.length)
   );
@@ -1779,6 +1787,25 @@ export function validateFiltersUpdateDatasets<
   filtersToValidate.forEach(filterToValidate => {
     // we can only look for datasets define in the filter dataId
     const datasetIds = toArray(filterToValidate.dataId);
+
+    // Drawn rectangles and polygons are saved even when no layer is selected.
+    // Restore them as geometry so the drawing comes back with the config.
+    if (
+      filterToValidate.type === FILTER_TYPES.polygon &&
+      !datasetIds.length &&
+      isValidFilterValue(FILTER_TYPES.polygon, filterToValidate.value)
+    ) {
+      validated.push({
+        ...getDefaultFilter({id: filterToValidate.id}),
+        ...filterToValidate,
+        dataId: [],
+        layerId: Array.isArray(filterToValidate.layerId) ? filterToValidate.layerId : [],
+        name: Array.isArray(filterToValidate.name) ? filterToValidate.name : [],
+        type: FILTER_TYPES.polygon,
+        fixedDomain: true
+      });
+      return;
+    }
 
     // we can merge a filter only if all datasets in filter.dataId are loaded
     if (datasetIds.every(d => datasets[d] && !state.isMergingDatasets[d])) {
