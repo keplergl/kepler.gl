@@ -21,7 +21,7 @@ const context = createContext({
     body: {appendChild() {}}
   },
   KeplerGl: {
-    processCsvData: rows => rows,
+    processCsvData: ([header, ...rows]) => ({fields: header.map(name => ({name})), rows}),
     addDataToMap: payload => ({type: 'load', payload}),
     setExportImageSetting: payload => ({type: 'export', payload})
   },

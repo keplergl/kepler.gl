@@ -1476,11 +1476,12 @@ class TestSaveToHtml:
         assert restored["fields"] == [["lat", "real"], ["lng", "real"], ["label", "string"]]
         assert restored["rows"] == [[None, None, label] for label in labels]
 
-    def test_reinferred_float_radius_reaches_default_point_layer(self, export_layers_bundle):
+    @pytest.mark.parametrize("radius", [[None, None], [10.0, None]])
+    def test_reinferred_float_radius_reaches_default_point_layer(self, export_layers_bundle, radius):
         cell = "8928308280fffff"
         df = pd.DataFrame({
             "lat": [37.5, 37.6], "lng": [-122.5, -122.6],
-            "radius": pd.Series([None, None], dtype="float64"),
+            "radius": pd.Series(radius, dtype="float64"),
             "label": ["a", cell], "hex": [cell, cell],
         })
         restored = _load_exported_layers(export_map_html({"places": df}, {}), export_layers_bundle)
@@ -1488,6 +1489,7 @@ class TestSaveToHtml:
             ["lat", "real"], ["lng", "real"], ["radius", "real"], ["label", "string"], ["hex", "h3"],
         ]
         assert restored["pointSizeFields"] == ["radius"]
+        assert [row[2] for row in restored["rows"]] == radius
 
     def test_save_to_html_escapes_script_terminator(self, tmp_path):
         payload = _INJECTED_SCRIPT

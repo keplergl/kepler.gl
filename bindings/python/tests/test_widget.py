@@ -308,6 +308,46 @@ def test_all_missing_float64_column_stays_real(load_widget_datasets):
     assert empty_decoded["rows"] == []
 
 
+def test_whole_number_float64_column_stays_real(load_widget_datasets):
+    """A nullable float64 column of whole numbers stays real on the default path.
+
+    JSON numbers have no dtype, so sampling ``10.0`` reports an integer. Every
+    populated ``FOCAL_DEPTH`` in the earthquake file is a whole number.
+    ``use_arrow=True`` already keeps that column real. An integer column beside
+    it stays an integer.
+    """
+    import numpy as np
+    import pandas as pd
+
+    rows = pd.DataFrame({
+        "focal_depth": pd.Series([10.0, np.nan, 0.0], dtype="float64"),
+        "year": [2150, 1906, 2024],
+        "place": ["a", None, "b"],
+    })
+    default = KeplerGl(data={"quakes": rows})
+    # Arrow Int64 cells are BigInts. Compare the float column without that field.
+    arrow = KeplerGl(data={"quakes": rows.drop(columns="year")}, use_arrow=True)
+    decoded, arrow_decoded = load_widget_datasets(
+        default.get_state("data")["data"]["quakes"],
+        arrow.get_state("data")["data"]["quakes"],
+    )
+
+    def kinds(table):
+        return [(field["name"], field["type"], field["analyzerType"]) for field in table["fields"]]
+
+    assert kinds(decoded) == [
+        ("focal_depth", "real", "FLOAT"),
+        ("year", "integer", "INT"),
+        ("place", "string", "STRING"),
+    ]
+    assert decoded["rows"] == [[10.0, 2150, "a"], [None, 1906, None], [0.0, 2024, "b"]]
+    assert kinds(arrow_decoded) == [
+        ("focal_depth", "real", "FLOAT"),
+        ("place", "string", "STRING"),
+    ]
+    assert arrow_decoded["rows"] == [[10.0, "a"], [None, None], [0.0, "b"]]
+
+
 def test_missing_float_survives_h3_validation(load_widget_datasets):
     import pandas as pd
 
@@ -560,6 +600,21 @@ def test_arrow_decimal_rejects_overflow_and_underflow(load_widget_datasets, scal
     widget = KeplerGl(data={"table": pa.table({"amount": values})})
     with pytest.raises(RuntimeError, match="Column 'amount'.*outside the range"):
         load_widget_datasets(widget.get_state("data")["data"]["table"])
+
+
+def test_arrow_backed_pandas_dates_keep_widget_time_ranges(load_widget_datasets):
+    from datetime import date
+    import pandas as pd
+    import pyarrow as pa
+
+    frame = pd.DataFrame({
+        name: pd.Series([date(2024, 2, 1), None], dtype=pd.ArrowDtype(dtype))
+        for name, dtype in [("day32", pa.date32()), ("day64", pa.date64())]
+    })
+    payload = KeplerGl(data={"events": frame}).get_state("data")["data"]["events"]
+    table, = load_widget_datasets(payload)
+    assert [field["type"] for field in table["fields"]] == ["timestamp", "timestamp"]
+    assert table["timestamps"] == {"day32": [1706745600000, None], "day64": [1706745600000, None]}
 
 
 def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
