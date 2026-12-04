@@ -313,7 +313,7 @@ def _leading_zero_text_columns(rows: list) -> dict[int, bool]:
 
 
 def _process_csv_rows_expression(rows_js: str, text_columns: dict[int, bool]) -> str:
-    """Turn row JSON into a dataset, preserving text that only looks numeric.
+    """Turn row JSON into a dataset, preserving padded IDs and interval labels.
 
     Exported DataFrame and Arrow rows are header plus values. ``processCsvData``
     infers an integer column from ``"001"`` and stores ``1``. Copy those cells
@@ -325,7 +325,12 @@ def _process_csv_rows_expression(rows_js: str, text_columns: dict[int, bool]) ->
         return f"keplerGl.processCsvData({rows_js})"
     return f"""(function(rows, candidates){{
     const input = rows.slice(1);
-    const saved = candidates.map(([column]) => input.map(row => row[column]));
+    const saved = candidates.map(([column, hasText]) => input.map(row => {{
+      const value = row[column];
+      // Keep known labels out of inference. Possible WKB still needs geometry detection.
+      if (hasText) row[column] = null;
+      return value;
+    }}));
     const data = keplerGl.processCsvData(rows);
     candidates.forEach(([column, hasText], index) => {{
       const field = data.fields[column];
@@ -376,6 +381,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
     snippets = []
     geometry_columns = {}
     for name, dataset in data.items():
+        interval_columns = []
         if isinstance(dataset, pa.Table):
             try:
                 processor, payload, active = _arrow_payload_for_html(dataset, json_encoder)
@@ -399,6 +405,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 table = serialize_dataframe(dataset, name)["data"]
                 processor = "processCsvData"
                 payload = _table_rows(table["columns"], table["data"])
+                interval_columns = table.get("intervalColumns", [])
             else:
                 processor = "processCsvData"
                 payload = _dataset_to_csv(dataset)
@@ -414,9 +421,9 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
             encoder = str if isinstance(dataset, pa.Table) else json_encoder
             data_js = f"JSON.parse({_rows_for_script(payload, encoder)})"
             if processor == "processCsvData":
-                data_js = _process_csv_rows_expression(
-                    data_js, _leading_zero_text_columns(payload)
-                )
+                text_columns = _leading_zero_text_columns(payload)
+                text_columns.update(dict.fromkeys(interval_columns, True))
+                data_js = _process_csv_rows_expression(data_js, text_columns)
                 processor = None
         else:
             data_js = _json_for_script(payload, ensure_ascii=False)

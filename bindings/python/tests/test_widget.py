@@ -688,6 +688,43 @@ def test_widget_timedelta_and_period_state_is_json_serializable():
     json_packer(state)
 
 
+def test_widget_interval_category_state_is_json_serializable():
+    """pd.cut bins must survive Jupyter's message packer.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4615.
+    """
+    from jupyter_client.session import json_packer
+
+    import pandas as pd
+
+    df = pd.DataFrame({"lat": [37.8], "range": pd.cut([5], bins=[0, 10])})
+    state = KeplerGl(data={"data": df}).get_state()["data"]
+    assert state["data"]["data"]["data"] == [[37.8, "(0, 10]"]]
+    json_packer(state)
+
+
+def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):
+    import json
+
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    dates = pd.to_datetime(["2024-01-01", "2024-02-01"])
+    df = pd.DataFrame({
+        "month": pd.cut(pd.to_datetime(["2024-01-15", None]), dates),
+        "closed": pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object),
+        "count": [1, 2],
+        "list": [[0, 10], None],
+    })
+    state = KeplerGl(data={"bins": df}).get_state("data")["data"]
+    table, = load_widget_datasets(json.loads(json_packer(state))["bins"])
+    assert [field["type"] for field in table["fields"]] == ["string", "string", "integer", "array"]
+    assert table["rows"] == [
+        [str(df.month.cat.categories[0]), "[0, 10]", 1, [0, 10]],
+        [None, None, 2, None],
+    ]
+
+
 def test_widget_nested_pandas_and_decimal_state_is_json_serializable():
     """Nested Decimal, missing, and timedelta cells must survive widget sync."""
     from decimal import Decimal
@@ -698,6 +735,7 @@ def test_widget_nested_pandas_and_decimal_state_is_json_serializable():
     one_day = 86_400_000_000_000
     cases = [
         ({"price": Decimal("12.34")}, {"price": 12.34}),
+        ({"bins": [pd.Interval(0, 10), pd.NA]}, {"bins": ["(0, 10]", None]}),
         ({"value": pd.NA}, {"value": None}),
         ({"age": pd.Timedelta("1 day")}, {"age": one_day}),
     ]

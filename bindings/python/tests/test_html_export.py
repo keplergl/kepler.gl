@@ -1258,6 +1258,8 @@ class TestSaveToHtml:
         df[123] = [nested, None]
         df["tags"] = [["late", "food"], None]
         df.columns = ["lat", "lng", "value", 123, "value"]
+        df["bin"] = pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object)
+        df["code"] = ["001", "010"]
         widget = KeplerGl(data={"cities": df}, config=config)
         out = tmp_path / "layers.html"
         widget.save_to_html(file_name=out)
@@ -1272,11 +1274,12 @@ class TestSaveToHtml:
         assert restored["categories"] == ["value"]
         assert restored["fields"] == [
             ["lat", "real"], ["lng", "real"], ["value", "integer"],
-            ["123", "object"], ["value-0", "array"],
+            ["123", "object"], ["value-0", "array"], ["bin", "string"],
+            ["code", "string"],
         ]
         assert restored["rows"] == [
-            [37.7749, -122.4194, 100, nested, ["late", "food"]],
-            [34.0522, -118.2437, 200, None, None],
+            [37.7749, -122.4194, 100, nested, ["late", "food"], "[0, 10]", "001"],
+            [34.0522, -118.2437, 200, None, None, None, "010"],
         ]
 
     def test_empty_geodataframe_schema_survives_the_store(self, tmp_path):
