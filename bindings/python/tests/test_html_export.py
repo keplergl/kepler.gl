@@ -388,11 +388,20 @@ class TestSerializeDatasetsForHtml:
         table = pa.table({
             "lat": pa.array([], type=pa.float64()),
             "lng": pa.array([], type=pa.float64()),
+            "tags": pa.array([], type=pa.list_(pa.string())),
+            "meta": pa.array([], type=pa.struct([("category", pa.string())])),
+            "coded": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int32()), pa.array([], type=pa.list_(pa.string(), 2)),
+            ),
+            "attrs": pa.array([], type=pa.map_(pa.string(), pa.string())),
         })
         js, _ = _serialize_datasets_for_html({"empty": table})
         data = _decode_json_after(js, "data: ")
         assert data["rows"] == []
-        assert [(f["name"], f["type"]) for f in data["fields"]] == [("lat", "real"), ("lng", "real")]
+        assert [(f["name"], f["type"], f["analyzerType"]) for f in data["fields"]] == [
+            ("lat", "real", "FLOAT"), ("lng", "real", "FLOAT"), ("tags", "array", "ARRAY"),
+            ("meta", "object", "OBJECT"), ("coded", "array", "ARRAY"), ("attrs", "object", "OBJECT"),
+        ]
 
     def test_pyarrow_script_terminator_is_escaped(self):
         pa = pytest.importorskip("pyarrow")

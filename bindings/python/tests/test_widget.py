@@ -566,6 +566,38 @@ def test_arrow_list_and_struct_keep_nested_types(load_widget_datasets):
     ]
 
 
+def test_arrow_nested_numbers_reach_widget_table(load_widget_datasets):
+    from decimal import Decimal
+
+    import pyarrow as pa
+
+    ids = [1, None, 2**63 - 1]
+    table = pa.table({
+        "items": [[{"__proto__": ids, "price": Decimal("-0.25")}]],
+        "mapping": pa.array([[("counts", ids)]], type=pa.map_(pa.string(), pa.list_(pa.int64()))),
+    })
+    widget = KeplerGl(data={"table": table})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
+
+    expected_ids = [1, None, str(2**63 - 1)]
+    assert decoded["rows"] == [
+        [[{"__proto__": expected_ids, "price": -0.25}], {"counts": expected_ids}]
+    ]
+
+
+@pytest.mark.parametrize("kind", ["map", "struct"])
+def test_arrow_duplicate_object_keys_keep_last_value(load_widget_datasets, kind):
+    import pyarrow as pa
+
+    if kind == "map":
+        values = pa.array([[("a", "first"), ("a", "second")]], type=pa.map_(pa.string(), pa.string()))
+    else:
+        values = pa.StructArray.from_arrays([pa.array(["first"]), pa.array(["second"])], names=["a", "a"])
+    widget = KeplerGl(data={"table": pa.table({"attrs": values})})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
+    assert decoded["rows"] == [[{"a": "second"}]]
+
+
 def test_empty_geodataframe_keeps_schema(load_widget_datasets):
     """An empty GeoDataFrame keeps its attribute and geometry fields."""
     import geopandas as gpd
