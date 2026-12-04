@@ -518,7 +518,9 @@ def _warn_export(message: str) -> None:
     warnings.warn(message, UserWarning, stacklevel=level)
 
 
-def _align_export_dataset_ids(data: dict, config: Optional[dict]) -> dict:
+def _align_export_dataset_ids(
+    data: dict, config: Optional[dict], *, export_name: str = "save_to_html"
+) -> dict:
     """Export one renamed frame under the config's dataset id.
 
     Layers and filters bind to ``dataId``. Adding a frame as ``Construction``
@@ -542,13 +544,13 @@ def _align_export_dataset_ids(data: dict, config: Optional[dict]) -> dict:
         _warn_export(
             f"dataset id {data_id!r} does not match config dataId {config_id!r}; "
             f"exporting it as {config_id!r} so the saved layers and filters apply. "
-            "save_to_html(file_name=...) reuses the widget data and config."
+            f"{export_name}(file_name=...) reuses the widget data and config."
         )
         return {config_id: data[data_id]}
     _warn_export(
         f"dataset ids {data_ids!r} do not match config dataIds {config_ids!r}. "
         "Layers and filters for the missing ids are not applied. "
-        "Pass data under those ids, or call save_to_html(file_name=...) "
+        f"Pass data under those ids, or call {export_name}(file_name=...) "
         "to reuse the widget data and config."
     )
     return data
