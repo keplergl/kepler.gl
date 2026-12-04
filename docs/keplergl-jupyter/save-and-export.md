@@ -11,8 +11,8 @@ Export the map to a standalone HTML file.
 ### Parameters
 
 - **`file_name`**: _optional_ The HTML file name, default is `keplergl_map.html`.
-- **`data`**: _optional_ A data dictionary `{"name": data}`. If not provided, will use current map data. Each name must match a `dataId` in `config`: layers and filters are applied by that id. Exporting the only dataset under a different name keeps the config id, so the saved layer and filter settings still load. With more than one unmatched id, those layers and filters are left unused.
-- **`config`**: _optional_ Map config dictionary. If not provided, will use current map config. Omitting both `data` and `config` reuses the widget's data and config, which keeps the dataset ids aligned.
+- **`data`**: _optional_ A data dictionary `{"name": data}`. Defaults to the widget's data. Saved layers and filters look up their datasets by name. When exporting one dataset with a config that references exactly one dataset ID, a name mismatch triggers a warning and the file uses the config's ID. In a multi-dataset export or config, a missing ID triggers a warning and the file keeps the supplied names.
+- **`config`**: _optional_ Map config dictionary. Defaults to the widget's current config.
 - **`read_only`**: _optional_ If `True`, hide side panel to disable map customization.
 - **`center_map`**: _optional_ If `True`, fit map bounds to the data (default: `True`).
 - **`mapbox_token`**: _optional_ Mapbox access token. Required for Mapbox basemap styles (e.g. "Dark", "Muted Light"). Leave empty for free MapLibre styles.
@@ -28,8 +28,7 @@ Export the map to a standalone HTML file.
 map_1.save_to_html(file_name='first_map.html')
 
 # this will save map with provided data and config
-# data_1 must be the dataId stored in config; save_to_html(file_name=...)
-# reuses the widget data and config when the ids are already aligned
+# Use the dataset name referenced by the saved layers and filters.
 map_1.save_to_html(data={'data_1': df}, config=config, file_name='first_map.html')
 
 # this will save map with the interaction panel disabled

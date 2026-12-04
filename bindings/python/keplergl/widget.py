@@ -150,10 +150,9 @@ class KeplerGl(anywidget.AnyWidget):
         Args:
             file_name: Output HTML file path (default: 'keplergl_map.html')
             data: Dict of dataset name to data. If None, uses current widget data.
-                Names must match ``dataId`` in the config. One dataset exported
-                under a different name is saved with the config's id so layers
-                and filters still apply. Omit ``data`` and ``config`` to reuse
-                the widget's data and config.
+                If the export has one dataset and the config references one
+                dataset ID, a name mismatch triggers a warning and the file
+                uses the config's ID.
             config: Map config dict. If None, uses current widget config.
                 Layers and filters match datasets by ``dataId``.
             read_only: If True, hide side panel to disable map customization.

@@ -25,10 +25,11 @@ async function loadExportedLayers(bootstrap) {
   store.dispatch(registerEntry({id: 'map'}));
   const loaded = new Promise(resolve => {
     const unsubscribe = store.subscribe(() => {
-      const {datasets, layers} = store.getState().keplerGl.map.visState;
-      if (datasets.cities) {
+      const {datasets, layers, filters} = store.getState().keplerGl.map.visState;
+      const [table] = Object.values(datasets);
+      if (table) {
         unsubscribe();
-        resolve({layers, table: datasets.cities});
+        resolve({layers, filters, table});
       }
     });
   });
@@ -37,7 +38,7 @@ async function loadExportedLayers(bootstrap) {
     store,
     window: {setTimeout: callback => callback()}
   });
-  const {layers, table} = await loaded;
+  const {layers, filters, table} = await loaded;
   const donut = layers.find(layer => layer.type === 'donut');
   const columnValue = column =>
     column && typeof column === 'object' ? column.value ?? null : column ?? null;
@@ -45,6 +46,13 @@ async function loadExportedLayers(bootstrap) {
     fields: table.fields.map(({name, type}) => [name, type]),
     rows: table.dataContainer.flattenData(),
     layers: Object.fromEntries(layers.map(layer => [layer.id, layer.type])),
+    pointRadii: Object.fromEntries(
+      layers.filter(layer => layer.type === 'point')
+        .map(layer => [layer.id, layer.config.visConfig.radius])
+    ),
+    filters: filters.map(({id, type, dataId, name, value, animationWindow}) => ({
+      id, type, dataId, name, value, animationWindow
+    })),
     geometryColumns: Object.fromEntries(
       layers.map(layer => [layer.id, columnValue(layer.config.columns?.geojson)])
     ),

@@ -55,6 +55,8 @@ def _construction_config():
                     "dataId": ["Construction"],
                     "name": ["date"],
                     "type": "timeRange",
+                    "value": [1646092800000, 1646179200000],
+                    "animationWindow": "incremental",
                     "view": "enlarged",
                     "plotType": {"type": "histogram", "colorsByDataId": {"Construction": "#000"}},
                 }],
@@ -110,6 +112,25 @@ def _script_texts(page):
     parser.feed(page)
     parser.close()
     return parser.texts
+
+
+@pytest.fixture(scope="module")
+def export_layers_bundle(tmp_path_factory):
+    binding = Path(__file__).resolve().parents[1]
+    esbuild = binding / "node_modules/.bin/esbuild"
+    if not esbuild.is_file() or not shutil.which("node"):
+        pytest.skip("Layer round trip requires Node and the widget's npm dependencies")
+    bundle = tmp_path_factory.mktemp("renderer") / "export-layers.cjs"
+    subprocess.run([esbuild, "tests/check-export-layers.mjs", "--bundle", "--platform=node",
+                    f"--outfile={bundle}"], cwd=binding, check=True)
+    return bundle
+
+
+def _load_exported_layers(page, bundle):
+    bootstrap = next(script for script in _script_texts(page) if "keplerGl.addDataToMap(" in script)
+    return json.loads(subprocess.check_output(
+        ["node", bundle, "load"], input=bootstrap, text=True, timeout=30,
+    ))
 
 
 def _decode_json_after(page, marker):
@@ -1017,6 +1038,40 @@ class TestExportMapHtml:
         assert _dataset_id_warnings(caught) == []
         assert 'id: "data1"' in page
 
+    @pytest.mark.parametrize("location", ["editor", "polygon_filter"])
+    def test_geojson_properties_do_not_mask_the_saved_dataset(self, sample_df, location):
+        config = _construction_config()
+        vis_state = config["config"]["visState"]
+        feature = {
+            "type": "Feature",
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [0, 1], [0, 0]]]},
+            "properties": {"dataId": "Roads", "fieldsToShow": {"Buildings": []}},
+        }
+        if location == "editor":
+            vis_state["editor"] = {"features": [feature]}
+        else:
+            vis_state["filters"].append({
+                "id": "area", "type": "polygon", "dataId": ["Construction"],
+                "layerId": ["points"], "value": feature,
+            })
+        with pytest.warns(UserWarning, match="Construction"):
+            page = export_map_html({"data1": sample_df}, config)
+        assert _decode_json_after(page, "datasets.push({info: {id: ") == "Construction"
+        assert _decode_json_after(page, "var config = ") == config
+
+    @pytest.mark.parametrize("other_binding", [
+        {"joins": [{"leftDataId": "Construction", "rightDataId": "Roads"}]},
+        {"annotations": [{"geographicReadout": {"type": "count", "dataId": "Roads"}}]},
+        {"charts": [{"dataId": "Roads"}]},
+        {"interactionConfig": {"tooltip": {"fieldsToShow": {"Roads": []}}}},
+    ])
+    def test_second_dataset_binding_prevents_rename(self, sample_df, other_binding):
+        config = _construction_config()
+        config["config"]["visState"].update(other_binding)
+        with pytest.warns(UserWarning, match="Roads"):
+            page = export_map_html({"Roads": sample_df}, config)
+        assert _decode_json_after(page, "datasets.push({info: {id: ") == "Roads"
+
     def test_extra_dataset_keeps_a_matching_config(self, sample_df):
         data = {"Construction": sample_df, "roads": sample_df}
         with warnings.catch_warnings(record=True) as caught:
@@ -1352,16 +1407,10 @@ class TestSaveToHtml:
         assert "cities" in content
         assert widget_renderer_url in content
 
-    def test_point_and_donut_layers_round_trip(self, sample_df, tmp_path, widget_renderer_url):
-        binding = Path(__file__).resolve().parents[1]
-        esbuild = binding / "node_modules/.bin/esbuild"
-        if not esbuild.is_file() or not shutil.which("node"):
-            pytest.skip("Layer round trip requires Node and the widget's npm dependencies")
-
-        bundle = tmp_path / "export-layers.cjs"
-        subprocess.run([esbuild, "tests/check-export-layers.mjs", "--bundle", "--platform=node",
-                        f"--outfile={bundle}"], cwd=binding, check=True)
-        config = json.loads(subprocess.check_output(["node", bundle, "save"]))
+    def test_point_and_donut_layers_round_trip(
+        self, sample_df, tmp_path, widget_renderer_url, export_layers_bundle
+    ):
+        config = json.loads(subprocess.check_output(["node", export_layers_bundle, "save"]))
         nested = {"__proto__": {"category": "food"}, "rating": 5}
         df = sample_df.assign(lat=sample_df.lat.astype(str), lng=[-122.4194, "-118.2437"])
         df[123] = [nested, None]
@@ -1375,10 +1424,7 @@ class TestSaveToHtml:
         page = out.read_text()
         assert _decode_json_after(page, "\n      loadScript(") == widget_renderer_url
 
-        bootstrap = next(script for script in _script_texts(page) if "keplerGl.addDataToMap(" in script)
-        restored = json.loads(subprocess.check_output(
-            ["node", bundle, "load"], input=bootstrap, text=True, timeout=30,
-        ))
+        restored = _load_exported_layers(page, export_layers_bundle)
         assert restored["layers"] == {"locations": "point", "totals": "donut"}
         assert restored["categories"] == ["value"]
         assert restored["fields"] == [
@@ -1391,29 +1437,14 @@ class TestSaveToHtml:
             [34.0522, -118.2437, 200, None, None, None, "010"],
         ]
 
-    def test_empty_geodataframe_schema_survives_the_store(self, tmp_path):
+    def test_empty_geodataframe_schema_survives_the_store(self, export_layers_bundle):
         """The bootstrap keeps an empty GeoDataFrame schema, so a geometry layer can use it."""
-        binding = Path(__file__).resolve().parents[1]
-        esbuild = binding / "node_modules/.bin/esbuild"
-        if not esbuild.is_file() or not shutil.which("node"):
-            pytest.skip("Layer round trip requires Node and the widget's npm dependencies")
-
         gdf = gpd.GeoDataFrame(
             {"name": pd.Series(dtype=str)},
             geometry=gpd.GeoSeries([], crs=4326),
         )
         page = export_map_html({"cities": gdf}, config={}, center_map=False)
-        bundle = tmp_path / "export-layers.cjs"
-        subprocess.run(
-            [esbuild, "tests/check-export-layers.mjs", "--bundle", "--platform=node",
-             f"--outfile={bundle}"],
-            cwd=binding,
-            check=True,
-        )
-        bootstrap = next(script for script in _script_texts(page) if "keplerGl.addDataToMap(" in script)
-        restored = json.loads(subprocess.check_output(
-            ["node", bundle, "load"], input=bootstrap, text=True, timeout=30,
-        ))
+        restored = _load_exported_layers(page, export_layers_bundle)
         assert restored["fields"] == [["name", "string"], ["geometry", "geojson"]]
         assert restored["rows"] == []
         assert list(restored["layers"].values()) == ["geojson"]
@@ -1454,12 +1485,23 @@ class TestSaveToHtml:
         widget = KeplerGl(data={"Construction": sample_df}, config=config)
         out = tmp_path / "map.html"
         with pytest.warns(UserWarning, match="data1"):
-            widget.save_to_html(file_name=str(out), data={"data1": sample_df}, config=config)
+            widget.save_to_html(file_name=out, data={"data1": sample_df}, config=config)
         page = out.read_text()
-        assert 'id: "Construction"' in page
-        assert 'id: "data1"' not in page
-        assert '"radius": 3' in page
+        assert _decode_json_after(page, "datasets.push({info: {id: ") == "Construction"
+        assert _decode_json_after(page, "var config = ") == config
         assert widget.data.keys() == {"Construction"}
+
+    @pytest.mark.parametrize("read_only", [False, True])
+    def test_renamed_export_restores_radius_and_time_filter(self, sample_df, read_only, export_layers_bundle):
+        frame = sample_df.assign(date=["2022-03-01T00:00:00Z", "2022-03-03T00:00:00Z"])
+        with pytest.warns(UserWarning, match="data1"):
+            page = export_map_html({"data1": frame}, _construction_config(), read_only=read_only)
+        restored = _load_exported_layers(page, export_layers_bundle)
+        assert restored["pointRadii"] == {"points": 3}
+        assert restored["filters"] == [{
+            "id": "time", "type": "timeRange", "dataId": ["Construction"], "name": ["date"],
+            "value": [1646092800000, 1646179200000], "animationWindow": "incremental",
+        }]
 
     def test_saves_with_override_data(self, sample_df, tmp_path):
         widget = KeplerGl(data={"original": sample_df})

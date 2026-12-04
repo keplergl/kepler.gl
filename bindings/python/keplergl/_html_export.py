@@ -451,35 +451,45 @@ def _vis_state(config: Optional[dict]) -> Optional[dict]:
     return None
 
 
-def _append_dataset_id(value, found: list[str]) -> None:
-    if isinstance(value, str):
-        if value and value not in found:
-            found.append(value)
-        return
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            _append_dataset_id(item, found)
-
-
-def _collect_dataset_ids(node, found: list[str]) -> None:
-    """Record dataset ids stored on layers, filters, charts, tooltips, and annotations."""
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "dataId":
-                _append_dataset_id(value, found)
-            elif key in ("fieldsToShow", "colorsByDataId") and isinstance(value, dict):
-                for dataset_id in value:
-                    _append_dataset_id(dataset_id, found)
-            _collect_dataset_ids(value, found)
-    elif isinstance(node, list):
+def _values_at_path(node, path):
+    """Follow a saved-config field path through objects and lists of records."""
+    if not path:
+        yield node
+    elif isinstance(node, dict) and path[0] in node:
+        yield from _values_at_path(node[path[0]], path[1:])
+    elif isinstance(node, (list, tuple)):
         for item in node:
-            _collect_dataset_ids(item, found)
+            yield from _values_at_path(item, path)
 
 
 def _config_dataset_ids(config: Optional[dict]) -> list[str]:
-    found: list[str] = []
-    _collect_dataset_ids(_vis_state(config), found)
-    return found
+    vis_state = _vis_state(config)
+    # Only these fields bind input datasets. Drawings, polygon-filter values
+    # and column-keyed settings can contain arbitrary user property names.
+    found = {}
+    for path in (
+        ("layers", "config", "dataId"),
+        ("layers", "dataId"),  # v0
+        ("filters", "dataId"),
+        ("filters", "plotType", "colorsByDataId"),
+        ("interactionConfig", "tooltip", "fieldsToShow"),
+        ("charts", "dataId"),
+        ("annotations", "readout", "dataId"),
+        ("annotations", "geographicReadout", "dataId"),
+        ("annotations", "elevation", "field", "dataId"),
+        ("groupBys", "dataId"),
+        ("joins", "leftDataId"),
+        ("joins", "rightDataId"),
+    ):
+        for value in _values_at_path(vis_state, path):
+            if path[-1] in ("fieldsToShow", "colorsByDataId"):
+                ids = value.keys() if isinstance(value, dict) else ()
+            else:
+                ids = value if isinstance(value, (list, tuple)) else (value,)
+            for dataset_id in ids:
+                if isinstance(dataset_id, str) and dataset_id:
+                    found[dataset_id] = None
+    return list(found)
 
 
 def _warn_export(message: str) -> None:
