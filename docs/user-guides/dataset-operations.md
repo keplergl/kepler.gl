@@ -57,7 +57,9 @@ Choose a **Join Operation**:
 | Within | Target is completely inside join |
 | Touches | Geometries share a boundary but not their interiors |
 
-Distance joins and geometry merge are not included. For SQL predicates, use the [SQL/DuckDB Data Explorer](./sql-data-explorer.md).
+For a geometry field, the **Merge** aggregation combines the geometries of the matching rows. For ordinary 2D polygon matches, polygons that overlap or share an edge dissolve into one footprint. The match count and other field aggregations still include every matching row. Mixed geometries, geometries with elevation, and polygons crossing the antimeridian retain the existing collection behavior.
+
+Distance joins are not included. For SQL predicates, use the [SQL/DuckDB Data Explorer](./sql-data-explorer.md).
 
 ## Suitability analysis
 

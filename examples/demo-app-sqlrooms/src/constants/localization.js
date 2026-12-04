@@ -5,6 +5,8 @@
 // if translations not available for every message
 const en = {
   'modal.loadData.remote': 'Load Map using URL',
+  'modal.loadData.remoteShort': 'Map',
+  'sampleMapsTab.trySampleDataShort': 'Samples',
   'sampleMapsTab.noData': 'No data ?',
   'sampleMapsTab.trySampleData': 'Try sample data',
   'sampleDataViewer.rowCount': ' {rowCount} rows',
@@ -26,6 +28,8 @@ export const messages = {
   en,
   fi: {
     'modal.loadData.remote': 'Lataa kartta URL-osoitteen avulla',
+    'modal.loadData.remoteShort': 'Kartta',
+    'sampleMapsTab.trySampleDataShort': 'Esimerkit',
     'sampleMapsTab.noData': 'Ei aineistoja?',
     'sampleMapsTab.trySampleData': 'Kokeile testiaineistoja',
     'sampleDataViewer.rowCount': ' {rowCount} riviä',
@@ -40,6 +44,8 @@ export const messages = {
   },
   ca: {
     'modal.loadData.remote': 'Carrega mapa mitjançant URL',
+    'modal.loadData.remoteShort': 'Mapa',
+    'sampleMapsTab.trySampleDataShort': 'Mostres',
     'sampleMapsTab.noData': 'Cap dada?',
     'sampleMapsTab.trySampleData': 'Prova dades de mostra',
     'sampleDataViewer.rowCount': ' {rowCount} files',
@@ -54,6 +60,8 @@ export const messages = {
   },
   es: {
     'modal.loadData.remote': 'Cargar mapa usando URL',
+    'modal.loadData.remoteShort': 'Mapa',
+    'sampleMapsTab.trySampleDataShort': 'Ejemplos',
     'sampleMapsTab.noData': 'Ningún dato?',
     'sampleMapsTab.trySampleData': 'Prueba datos de muestra',
     'sampleDataViewer.rowCount': ' {rowCount} files',
@@ -68,6 +76,8 @@ export const messages = {
   },
   cn: {
     'modal.loadData.remote': '使用 URL 加载地图',
+    'modal.loadData.remoteShort': '地图',
+    'sampleMapsTab.trySampleDataShort': '示例',
     'sampleMapsTab.noData': '没有数据？',
     'sampleMapsTab.trySampleData': '尝试样本数据',
     'sampleDataViewer.rowCount': ' {rowCount} 行',

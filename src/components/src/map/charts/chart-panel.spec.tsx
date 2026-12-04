@@ -2,18 +2,21 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {act, fireEvent, render} from '@testing-library/react';
+import {act, fireEvent, render, within} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 import {ThemeProvider} from 'styled-components';
 import {createIntl, IntlProvider} from 'react-intl';
 
 import {
+  BinType,
   ChartType,
   computeChart,
   createBarChart,
   createBigNumberChart,
-  createHeatmapChart
+  createHeatmapChart,
+  createLineChart,
+  createPivotTableChart
 } from '@kepler.gl/charts';
 import {VisStateActions} from '@kepler.gl/actions';
 import {INITIAL_VIS_STATE, visStateReducer, visStateUpdaters} from '@kepler.gl/reducers';
@@ -69,11 +72,171 @@ describe('ChartPanelContent', () => {
     expect(getByText('Select a dataset to plot this chart.')).toBeInTheDocument();
   });
 
+  test('distinguishes missing values, row count, numeric zero, and categorical modes', () => {
+    const dataset = makeDataset([[null], [4], [0], [8], [3], [7], [2]]);
+    dataset.filteredIndex = [0];
+    const valueField = {name: 'value', type: 'integer'};
+    const groupField = {name: 'group', type: 'string'};
+    const zeroDataset = makeDataset([[null], [0]], 'd2');
+    const panelCharts = [
+      createBigNumberChart({
+        id: 'missing-average',
+        dataId: 'd1',
+        axis: {field: valueField, aggregation: 'average'}
+      }),
+      createBigNumberChart({
+        id: 'field-count',
+        title: 'Count with remembered field',
+        dataId: 'd1',
+        axis: {field: valueField, aggregation: 'count'}
+      }),
+      createBigNumberChart({id: 'row-count', dataId: 'd1'}),
+      createBigNumberChart({
+        id: 'zero-average',
+        dataId: 'd2',
+        axis: {field: valueField, aggregation: 'average'}
+      }),
+      createBigNumberChart({
+        id: 'categorical-mode',
+        dataId: 'd1',
+        applyFilters: false,
+        axis: {field: groupField, aggregation: 'mode'}
+      })
+    ];
+    const {container} = renderWithTheme(
+      <IntlProvider locale="en" messages={messages.en}>
+        <ChartPanelContent
+          charts={panelCharts}
+          datasets={{d1: dataset, d2: zeroDataset}}
+          layers={[]}
+          readOnly
+        />
+      </IntlProvider>
+    );
+    const cards = Array.from(
+      (container as HTMLElement).querySelectorAll<HTMLElement>('.chart-card')
+    ).map(card => within(card));
+    expect(cards[0].getByText('—')).toBeInTheDocument();
+    expect(cards[0].getByText('average of value')).toBeInTheDocument();
+    expect(cards[1].getByText('1')).toBeInTheDocument();
+    expect(cards[1].getByText('Count of rows')).toBeInTheDocument();
+    expect(cards[1].queryByText('count of value')).not.toBeInTheDocument();
+    expect(cards[2].getByText('1')).toBeInTheDocument();
+    expect(cards[3].getByText('0')).toBeInTheDocument();
+    expect(cards[4].getByText('A')).toBeInTheDocument();
+    expect(cards[4].getByText('mode of group')).toBeInTheDocument();
+  });
+
+  test('shows missing averages separately from measured zero in matrix charts', () => {
+    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+      fields: [
+        {name: 'name', type: 'string'},
+        {name: 'category', type: 'string'},
+        {name: 'value', type: 'integer'}
+      ] as any,
+      rows: [
+        ['Alpha', 'A', 10],
+        ['Beta', 'B', 0],
+        ['Gamma', 'B', null]
+      ]
+    });
+    const config = {
+      dataId: 'd1',
+      xAxis: {field: {name: 'name', type: 'string'}, aggregation: BinType.uniqueBin},
+      yAxis: {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin},
+      value: {field: {name: 'value', type: 'integer'}, aggregation: 'average'}
+    } as const;
+    const {getByLabelText, getByRole} = renderWithTheme(
+      <IntlProvider locale="en" messages={messages.en}>
+        <ChartPanelContent
+          charts={[
+            createHeatmapChart({...config, id: 'average-heatmap'}),
+            createPivotTableChart({...config, id: 'average-pivot'}),
+            createHeatmapChart({
+              ...config,
+              id: 'count-heatmap',
+              value: {...config.value, aggregation: 'count'}
+            })
+          ]}
+          datasets={{d1: dataset}}
+          layers={[]}
+          readOnly
+        />
+      </IntlProvider>
+    );
+
+    expect(getByLabelText('Alpha / A: 10')).toHaveTextContent('10');
+    expect(getByLabelText('Beta / B: 0')).toHaveTextContent('0');
+    expect(getByLabelText('Beta / A: No data')).toHaveTextContent('—');
+    expect(getByLabelText('Gamma / B: No data')).toHaveTextContent('—');
+    expect(getByLabelText('Beta / A: 0')).toHaveTextContent('0');
+
+    const rows = within(getByRole('table')).getAllByRole('row');
+    expect(
+      within(rows[1])
+        .getAllByRole('cell')
+        .map(cell => cell.textContent)
+    ).toEqual(['A', '10', '—', '—']);
+    expect(
+      within(rows[2])
+        .getAllByRole('cell')
+        .map(cell => cell.textContent)
+    ).toEqual(['B', '—', '0', '—']);
+  });
+
   test('renders immutable export charts without pin actions', () => {
     const {queryByLabelText, getByText} = renderChartPanel(true);
 
     expect(queryByLabelText('Unpin chart')).toBeNull();
     expect(getByText('Select a dataset to plot this chart.')).toBeInTheDocument();
+  });
+
+  test('keeps heatmap averages and selections distinct when category labels contain pipes', () => {
+    const xField = {name: 'x', type: 'string'};
+    const yField = {name: 'y', type: 'string'};
+    const valueField = {name: 'value', type: 'integer'};
+    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+      fields: [xField, yField, valueField] as any,
+      rows: [
+        ['A', 'B|C', 0],
+        ['A|B', 'B|C', 10],
+        ['A', 'C', 20]
+      ]
+    });
+    const heatmap = createHeatmapChart({
+      id: 'heatmap',
+      dataId: 'd1',
+      pinned: true,
+      xAxis: {field: xField, aggregation: BinType.uniqueBin},
+      yAxis: {field: yField, aggregation: BinType.uniqueBin},
+      value: {field: valueField, aggregation: 'average'},
+      crossFilter: {
+        enabled: true,
+        filterId: 'selection',
+        fieldNames: {x: 'x', y: 'y'},
+        value: {x: 'A|B|C', y: 'B|C'}
+      }
+    });
+    const {getByRole, store} = renderManager({
+      ...INITIAL_VIS_STATE,
+      datasets: {d1: dataset},
+      charts: [heatmap]
+    });
+    const measured = getByRole('button', {name: /^A \/ B\|C:/});
+    const missing = getByRole('button', {name: 'A|B / C: No data'});
+    expect(measured).toHaveTextContent('0');
+    expect(missing).toHaveTextContent('—');
+    expect(measured).toHaveAttribute('aria-pressed', 'true');
+    expect(missing).not.toHaveAttribute('aria-pressed');
+
+    fireEvent.click(missing);
+    expect(missing).toHaveAttribute('aria-pressed', 'true');
+    expect(measured).not.toHaveAttribute('aria-pressed');
+    expect(store.getState().visState.filters.map(filter => filter.value)).toEqual([['A|B'], ['C']]);
+    fireEvent.click(measured);
+    expect(store.getState().visState.filters.map(filter => filter.value)).toEqual([['A'], ['B|C']]);
+    fireEvent.click(measured);
+    expect(store.getState().visState.filters).toHaveLength(0);
   });
 });
 
@@ -84,8 +247,8 @@ const ChartManager = ChartManagerFactory(
   EmptyControl as any
 );
 
-function makeDataset(rows = [[1], [2], [3], [4]]) {
-  const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]});
+function makeDataset(rows: Array<Array<number | null>> = [[1], [2], [3], [4]], id = 'd1') {
+  const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
   return dataset.updateSchema({
     fields: [
       {name: 'value', type: 'integer'},
@@ -496,6 +659,125 @@ function renderEditable(chartConfig, datasets = {d1: makeDataset()}) {
 }
 
 describe('chart editing contracts', () => {
+  test.each(['xAxis', 'yAxis'] as const)(
+    'clearing %s on a same-field heatmap clears its selected cell and map filter',
+    axisToClear => {
+      const axis = {field: {name: 'group', type: 'string'}, aggregation: 'uniqueBin'} as const;
+      const chart = createHeatmapChart({
+        id: 'hm',
+        dataId: 'd1',
+        pinned: true,
+        xAxis: axis,
+        yAxis: axis
+      });
+      const {dispatch, getByRole, store} = renderManager({
+        ...INITIAL_VIS_STATE,
+        datasets: {d1: makeDataset()},
+        charts: [chart]
+      });
+      const cell = getByRole('button', {name: 'A / A: 2'});
+      fireEvent.click(cell);
+      expect(cell).toHaveAttribute('aria-pressed', 'true');
+      expect(store.getState().visState.datasets.d1.filteredIndex).toEqual([0, 2]);
+
+      dispatch(VisStateActions.updateChart(chart.id, {[axisToClear]: {...axis, field: null}}));
+      const {charts, datasets, filters} = store.getState().visState;
+      expect(filters).toHaveLength(0);
+      expect(datasets.d1.filteredIndex).toEqual([0, 1, 2, 3]);
+      expect(charts[0].crossFilter?.value).toEqual({});
+      expect(charts[0].crossFilter?.enabled).toBe(true);
+    }
+  );
+
+  test.each([
+    {kind: 'bar', createChart: createBarChart},
+    {kind: 'line', createChart: createLineChart}
+  ])(
+    'clears the map filter and $kind chart selection after changing the bin field or removing its filter',
+    ({createChart}) => {
+      const chart = createChart({
+        id: 'cross-filter',
+        dataId: 'd1',
+        applyFilters: true,
+        pinned: true,
+        display: {isConfigActive: true},
+        xAxis: {field: {name: 'group', type: 'string'}, aggregation: 'uniqueBin'},
+        yAxis: {field: {name: 'value', type: 'integer'}, aggregation: 'sum'}
+      });
+      const Manager = ChartManagerFactory(
+        EditableChartPanel,
+        (({children}) => <div>{children}</div>) as any,
+        EmptyControl as any
+      );
+      const {dispatch, getAllByLabelText, getByRole, queryByRole, store} = renderManager(
+        {...INITIAL_VIS_STATE, datasets: {d1: makeDataset()}, charts: [chart]},
+        {},
+        Manager
+      );
+      const selectBin = () => {
+        const bin = getByRole('button', {name: 'A: 4'});
+        fireEvent.click(bin);
+        expect(bin).toHaveAttribute('aria-pressed', 'true');
+        expect(store.getState().visState.filters).toHaveLength(1);
+        expect(store.getState().visState.datasets.d1.filteredIndex).toHaveLength(2);
+      };
+
+      selectBin();
+      fireEvent.change(getAllByLabelText('Chart field')[0], {target: {value: 'value'}});
+      expect(store.getState().visState.filters).toHaveLength(0);
+      expect(store.getState().visState.datasets.d1.filteredIndex).toHaveLength(4);
+      expect(queryByRole('button', {pressed: true})).toBeNull();
+      expect(store.getState().visState.charts[0].crossFilter?.enabled).toBe(true);
+
+      fireEvent.change(getAllByLabelText('Chart field')[0], {target: {value: 'group'}});
+      selectBin();
+      dispatch(VisStateActions.removeFilter(0));
+      expect(store.getState().visState.filters).toHaveLength(0);
+      expect(store.getState().visState.datasets.d1.filteredIndex).toHaveLength(4);
+      expect(queryByRole('button', {pressed: true})).toBeNull();
+    }
+  );
+
+  test('keeps a new big-number title accurate after changing its metric and dataset', () => {
+    const firstDataset = makeDataset();
+    const secondDataset = new KeplerTable({
+      info: {id: 'd2', label: 'Second dataset'},
+      color: [0, 0, 0]
+    }).updateSchema({fields: firstDataset.fields, rows: [[7, 'A']]});
+    const initial = makeState();
+    const AddBigNumber = ({onSelect}) => (
+      <button onClick={() => onSelect(ChartType.bigNumber)}>Add big number</button>
+    );
+    const Manager = ChartManagerFactory(
+      EditableChartPanel,
+      (({children}) => <div>{children}</div>) as any,
+      AddBigNumber as any
+    );
+    const {getByRole, getByLabelText, getByText, store, dispatch} = renderManager(
+      {...initial, charts: [], datasets: {d1: firstDataset, d2: secondDataset}},
+      {},
+      Manager
+    );
+
+    fireEvent.click(getByRole('button', {name: 'Add big number'}));
+    const id = store.getState().visState.charts[0].id;
+    fireEvent.change(getByLabelText('Chart field'), {target: {value: 'value'}});
+    dispatch(
+      VisStateActions.updateChart(id, {
+        axis: {field: {name: 'value', type: 'integer'}, aggregation: 'sum'}
+      })
+    );
+    expect(getByRole('textbox')).toHaveValue('Big number');
+    expect(getByText('sum of value')).toBeInTheDocument();
+    fireEvent.change(getByLabelText('Chart dataset'), {target: {value: 'd2'}});
+    expect(getByRole('textbox')).toHaveValue('Big number');
+    expect(getByText('Count of rows')).toBeInTheDocument();
+
+    fireEvent.change(getByRole('textbox'), {target: {value: 'My custom title'}});
+    fireEvent.change(getByLabelText('Chart dataset'), {target: {value: 'd1'}});
+    expect(getByRole('textbox')).toHaveValue('My custom title');
+  });
+
   test('renames/removes charts and toggles map filtering without replacing other settings', () => {
     const chart = createBigNumberChart({
       id: 'editable',

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import Layer, {
   LayerBaseConfig,
   LayerBaseConfigPartial,
@@ -232,6 +233,47 @@ export default class HexagonIdLayer extends Layer {
     };
   }
 
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Fill color', type: 'color'},
+      {name: 'strokeColor', label: 'Stroke color', type: 'color'},
+      {
+        name: 'thickness',
+        label: 'Stroke width',
+        range: this.visConfigSettings.thickness.range,
+        step: this.visConfigSettings.thickness.step
+      },
+      {
+        name: 'strokeOpacity',
+        label: 'Stroke opacity',
+        range: this.visConfigSettings.strokeOpacity.range,
+        step: this.visConfigSettings.strokeOpacity.step
+      },
+      {
+        name: 'coverage',
+        label: 'Coverage',
+        range: this.visConfigSettings.coverage.range,
+        step: this.visConfigSettings.coverage.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
+        (prop.name !== 'strokeColor' ||
+          (this.config.visConfig.outline && !this.config[this.visualChannels.strokeColor.field])) &&
+        (!['thickness', 'strokeOpacity'].includes(prop.name) || this.config.visConfig.outline) &&
+        (prop.name !== 'coverage' || !this.config.coverageField) &&
+        (prop.name !== 'elevationScale' || this.config.visConfig.enable3d)
+    );
+  }
+
   get type(): 'hexagonId' {
     return 'hexagonId';
   }
@@ -428,13 +470,14 @@ export default class HexagonIdLayer extends Layer {
   }
 
   renderLayer(opts) {
+    opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, objectHovered, mapState, interactionConfig} = opts;
 
     const zoomFactor = this.getZoomFactor(mapState);
     const eleZoomFactor = this.getElevationZoomFactor(mapState);
     const {config} = this;
     const {visConfig} = config;
-    const updateTriggers = this.getVisualChannelUpdateTriggers();
+    const updateTriggers = this.getVisualChannelUpdateTriggers(opts);
 
     const h3HexagonLayerTriggers = {
       getHexagon: this.config.columns,
@@ -510,7 +553,7 @@ export default class HexagonIdLayer extends Layer {
               ...this.getDefaultHoverLayerProps(),
               visible: defaultLayerProps.visible,
               data: [idToPolygonGeo(hoveredObject)].filter(Boolean) as Feature[],
-              getLineColor: config.highlightColor,
+              getLineColor: opts.ageStyleHighlightColor ?? config.highlightColor,
               lineWidthScale: DEFAULT_LINE_SCALE_VALUE * zoomFactor,
               wrapLongitude: false
             })

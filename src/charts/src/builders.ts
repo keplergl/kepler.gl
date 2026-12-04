@@ -207,7 +207,8 @@ export function createChart(args: {
     case ChartType.bigNumber:
       return createBigNumberChart({
         dataId: dataId ?? dataset?.id ?? null,
-        title: dataset ? `Count of rows in ${dataset.label || dataset.id}` : 'Count of rows',
+        // The caption follows the selected metric; the editable title stays independent.
+        title: 'Big number',
         axis: makeAxis(null, 'count'),
         display
       });

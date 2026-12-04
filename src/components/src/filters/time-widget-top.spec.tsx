@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React from 'react';
-import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import React, {useState} from 'react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {IntlProvider} from 'react-intl';
-import {ThemeProvider} from 'styled-components';
-import {getDefaultFilter, initApplicationConfig} from '@kepler.gl/utils';
+import {ServerStyleSheet, StyleSheetManager, ThemeProvider} from 'styled-components';
+import {getDefaultFilter, getTimelineFromFilter, initApplicationConfig} from '@kepler.gl/utils';
 import {TimeRangeFilter} from '@kepler.gl/types';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
 import {FILTER_VIEW_TYPES} from '@kepler.gl/constants';
-import {INITIAL_VIS_STATE} from '@kepler.gl/reducers';
+import {DEFAULT_ANIMATION_CONFIG, INITIAL_VIS_STATE} from '@kepler.gl/reducers';
 import {IntlWrapper} from 'test/helpers/component-jest-utils';
 import AnimationSpeedSliderFactory from '../common/animation-control/animation-speed-slider';
+import FloatingTimeDisplayFactory from '../common/animation-control/floating-time-display';
 import {
   AnimationJsonEditorFactory,
   AnimationJsonEditorProps
 } from '../common/animation-control/animation-json-editor';
+import TimeWidgetFactory from './time-widget';
 import TimeWidgetTopFactory from './time-widget-top';
 import {TimeWidgetTopProps} from './types';
 
@@ -175,7 +177,8 @@ describe('compact timeline playback controls', () => {
   function setupPlayback(
     overrides: Partial<TimeWidgetTopProps> = {},
     playbackOverrides: Partial<NonNullable<TimeWidgetTopProps['playbackControls']>> = {},
-    locale = 'en'
+    locale = 'en',
+    styleSheet?: React.ComponentProps<typeof StyleSheetManager>['sheet']
   ) {
     const playbackControls = {
       isAnimatable: true,
@@ -200,7 +203,11 @@ describe('compact timeline playback controls', () => {
       ...overrides
     };
     const result = render(<CompactHeader {...props} />, {
-      wrapper: ({children}) => <HeaderWrapper locale={locale}>{children}</HeaderWrapper>
+      wrapper: ({children}) => (
+        <StyleSheetManager sheet={styleSheet}>
+          <HeaderWrapper locale={locale}>{children}</HeaderWrapper>
+        </StyleSheetManager>
+      )
     });
     return {...result, props, playbackControls};
   }
@@ -281,32 +288,40 @@ describe('compact timeline playback controls', () => {
   test.each([false, true])(
     'localizes playback tooltips and accessible names when minimized is %s',
     async isMinified => {
-      const user = userEvent.setup();
-      const {props, playbackControls, rerender} = setupPlayback({isMinified}, {}, 'es');
-      const translated = messages.es;
-      for (const [id, action] of [
-        ['tooltip.play', playbackControls.toggleAnimation],
-        ['tooltip.reset', playbackControls.resetAnimation]
-      ] as const) {
-        const button = screen.getByRole('button', {name: translated[id]});
-        await expectTooltip(button, translated[id]);
-        await user.click(button);
-        expect(action).toHaveBeenCalledTimes(1);
+      // Advance tooltip delays without spending the CI timeout on wall-clock waits.
+      jest.useFakeTimers();
+      try {
+        const user = userEvent.setup({advanceTimers: jest.advanceTimersByTime});
+        const {props, playbackControls, rerender} = setupPlayback({isMinified}, {}, 'es');
+        const translated = messages.es;
+        for (const [id, action] of [
+          ['tooltip.play', playbackControls.toggleAnimation],
+          ['tooltip.reset', playbackControls.resetAnimation]
+        ] as const) {
+          const button = screen.getByRole('button', {name: translated[id]});
+          await expectTooltip(button, translated[id]);
+          await user.click(button);
+          expect(action).toHaveBeenCalledTimes(1);
+        }
+
+        const speed = screen.getByRole('button', {name: translated['tooltip.speed']});
+        await expectTooltip(speed, translated['tooltip.speed']);
+        await user.click(speed);
+        expect(screen.getByRole('dialog', {name: translated['tooltip.speed']})).toBeInTheDocument();
+        await user.keyboard('{Escape}');
+
+        rerender(
+          <CompactHeader {...props} playbackControls={{...playbackControls, isAnimating: true}} />
+        );
+        const pause = screen.getByRole('button', {name: translated['tooltip.pause']});
+        await expectTooltip(pause, translated['tooltip.pause']);
+        await user.click(pause);
+        expect(playbackControls.toggleAnimation).toHaveBeenCalledTimes(2);
+      } finally {
+        cleanup();
+        act(() => jest.runOnlyPendingTimers());
+        jest.useRealTimers();
       }
-
-      const speed = screen.getByRole('button', {name: translated['tooltip.speed']});
-      await expectTooltip(speed, translated['tooltip.speed']);
-      await user.click(speed);
-      expect(screen.getByRole('dialog', {name: translated['tooltip.speed']})).toBeInTheDocument();
-      await user.keyboard('{Escape}');
-
-      rerender(
-        <CompactHeader {...props} playbackControls={{...playbackControls, isAnimating: true}} />
-      );
-      const pause = screen.getByRole('button', {name: translated['tooltip.pause']});
-      await expectTooltip(pause, translated['tooltip.pause']);
-      await user.click(pause);
-      expect(playbackControls.toggleAnimation).toHaveBeenCalledTimes(2);
     }
   );
 
@@ -355,6 +370,115 @@ describe('compact timeline playback controls', () => {
         await user.click(button);
         expect(callback).toHaveBeenCalledTimes(1);
       }
+    }
+  );
+
+  function renderDailyTimeline() {
+    const TimeWidget = TimeWidgetFactory(
+      React.memo(() => null),
+      FloatingTimeDisplayFactory(),
+      TimeWidgetTop,
+      () => null
+    );
+    const timestamps = [Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 2), Date.UTC(2026, 0, 3)];
+    const [min, selected, max] = timestamps;
+    const setRange = jest.fn();
+    function Timeline() {
+      const [value, setValue] = useState<[number, number]>([min, max]);
+      const timeFilter: TimeRangeFilter = {
+        ...filter,
+        domain: [min, max],
+        value,
+        timezone: 'UTC',
+        plotType: {interval: '1-day'}
+      };
+      return (
+        <TimeWidget
+          datasets={{}}
+          layers={[]}
+          filter={timeFilter}
+          index={0}
+          readOnly={false}
+          showTimeDisplay
+          isAnimatable
+          resetAnimation={jest.fn()}
+          onClose={jest.fn()}
+          onToggleMinify={jest.fn()}
+          setFilterAnimationTime={(index, key, next) => {
+            setRange(index, key, next);
+            if (key === 'value') setValue(next as [number, number]);
+          }}
+          updateAnimationSpeed={jest.fn()}
+          toggleAnimation={jest.fn()}
+          setFilterPlot={jest.fn()}
+          setFilterAnimationTimeConfig={jest.fn()}
+          setFilterAnimationWindow={jest.fn()}
+          setFilterSyncTimelineMode={jest.fn()}
+          timeline={getTimelineFromFilter(timeFilter)}
+          animationConfig={DEFAULT_ANIMATION_CONFIG}
+        />
+      );
+    }
+    render(<Timeline />, {wrapper: HeaderWrapper});
+    return {min, selected, max, setRange};
+  }
+
+  function selectExactDate(date: string) {
+    fireEvent.click(screen.getByRole('button', {name: 'Edit time range'}));
+    fireEvent.change(screen.getByRole('textbox', {name: 'Start'}), {
+      target: {value: date}
+    });
+    fireEvent.change(screen.getByRole('textbox', {name: 'End'}), {
+      target: {value: date}
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Apply'}));
+  }
+
+  test('steps an exact time range to adjacent marks without expanding the selection', () => {
+    const {min, selected, max, setRange} = renderDailyTimeline();
+    selectExactDate('2026-01-02');
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [selected, selected]);
+
+    const previous = screen.getByRole('button', {name: 'Previous interval'});
+    const next = screen.getByRole('button', {name: 'Next interval'});
+    expect(previous).toBeEnabled();
+    expect(next).toBeEnabled();
+    fireEvent.click(previous);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [min, min]);
+    expect(previous).toBeDisabled();
+    fireEvent.click(next);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [selected, selected]);
+    fireEvent.click(next);
+    expect(setRange).toHaveBeenLastCalledWith(0, 'value', [max, max]);
+    expect(next).toBeDisabled();
+  });
+
+  test.each([
+    {anchorX: 100, disabledStep: 'Previous interval', enabledStep: 'Next interval', day: 3},
+    {anchorX: 0, disabledStep: 'Next interval', enabledStep: 'Previous interval', day: 1}
+  ])(
+    'disables $disabledStep when its tick is outside the zoomed timeline',
+    ({anchorX, disabledStep, enabledStep, day}) => {
+      const {setRange} = renderDailyTimeline();
+      const chart = screen.getByTestId('time-widget-timeline-container');
+      jest.spyOn(chart, 'getBoundingClientRect').mockReturnValue({
+        ...chart.getBoundingClientRect(),
+        width: 100
+      });
+      fireEvent.wheel(chart, {ctrlKey: true, clientX: anchorX, deltaY: -100});
+      selectExactDate('2026-01-02');
+      setRange.mockClear();
+
+      const unavailable = screen.getByRole('button', {name: disabledStep});
+      expect(unavailable).toBeDisabled();
+      fireEvent.click(unavailable);
+      expect(setRange).not.toHaveBeenCalled();
+
+      const available = screen.getByRole('button', {name: enabledStep});
+      expect(available).toBeEnabled();
+      fireEvent.click(available);
+      const tick = Date.UTC(2026, 0, day);
+      expect(setRange).toHaveBeenLastCalledWith(0, 'value', [tick, tick]);
     }
   );
 
@@ -413,38 +537,96 @@ describe('compact timeline playback controls', () => {
     }
   });
 
-  test('keeps every minimized action visible and keyboard accessible in reading order', async () => {
-    const user = userEvent.setup();
-    const {props, playbackControls} = setupPlayback({isMinified: true});
-    const playback = screen.getByRole('group', {name: 'Timeline playback'});
-    const actions = screen.getByRole('group', {name: 'Timeline actions'});
-    expect(within(playback).getByRole('group', {name: 'Selected range'})).toHaveTextContent(
-      '08 Jan 1991 — 30 Mar 2011'
-    );
-    expect(within(actions).queryByRole('button', {name: 'Settings'})).not.toBeInTheDocument();
-    const names = [
-      'Play',
-      'Reset',
-      'Speed',
-      'Moving window',
-      'Video Export',
-      'Edit animation JSON',
-      'Expand timeline',
-      'Close timeline'
-    ];
-    expect(screen.getAllByRole('button')).toHaveLength(names.length);
-    for (const name of names) {
-      const button = screen.getByRole('button', {name});
-      expect(button).toBeVisible();
-      expect(button).not.toHaveAttribute('title');
-      await user.tab();
-      expect(button).toHaveFocus();
-      if (name === 'Reset' || name === 'Expand timeline') {
-        await user.keyboard(' ');
+  test.each([false, true])(
+    'reserves the time display width as animation changes the range (minimized=%s)',
+    isMinified => {
+      const FloatingTimeDisplay = FloatingTimeDisplayFactory();
+      const ranges = [
+        [Date.UTC(2026, 6, 7, 4, 48), Date.UTC(2026, 6, 7, 5, 48)],
+        [Date.UTC(2026, 6, 7, 10, 48), Date.UTC(2026, 6, 7, 11, 48)],
+        [Date.UTC(2026, 6, 7, 23, 48), Date.UTC(2026, 6, 8, 0, 48)]
+      ];
+      const rangeDisplay = (currentTime: number[]) => (
+        <FloatingTimeDisplay currentTime={currentTime} defaultTimeFormat="L LT" timezone="UTC" />
+      );
+      // Insert rules individually so JSDOM's unsupported @container rules do not
+      // prevent it from reading the rest of the header's stylesheet.
+      const styleSheet = new ServerStyleSheet().instance.reconstructWithOptions({
+        isServer: false,
+        useCSSOMInjection: true
+      });
+      const {props, playbackControls, rerender} = setupPlayback(
+        {isMinified, rangeDisplay: rangeDisplay(ranges[0])},
+        {},
+        'en',
+        styleSheet
+      );
+      const play = screen.getByRole('button', {name: 'Play'});
+      const selectedRange = screen.getByRole('group', {name: 'Selected range'});
+      expect(selectedRange).toHaveTextContent('4:48 AM');
+
+      for (const currentTime of ranges) {
+        rerender(<CompactHeader {...props} rangeDisplay={rangeDisplay(currentTime)} />);
+        // JSDOM has no layout. Protect the content-independent width that keeps
+        // the following controls stationary, including the collapsed summary.
+        expect(selectedRange).toHaveStyle({width: `${theme.timeDisplayMinWidth}px`});
+        if (isMinified) {
+          expect(selectedRange.parentElement).toHaveStyle({
+            flexBasis: `${theme.timeDisplayMinWidth}px`
+          });
+          // This is a column: the range must retain its content-based height.
+          expect(selectedRange).toHaveStyle({flexBasis: 'auto'});
+        }
+        expect(screen.getByRole('button', {name: 'Play'})).toBe(play);
       }
+
+      expect(selectedRange).toHaveTextContent('07/08/2026');
+      expect(selectedRange).toHaveTextContent('12:48 AM');
+      fireEvent.click(play);
+      expect(playbackControls.toggleAnimation).toHaveBeenCalledTimes(1);
     }
-    expect(playbackControls.resetAnimation).toHaveBeenCalledTimes(1);
-    expect(props.onToggleMinify).toHaveBeenCalledTimes(1);
+  );
+
+  test('keeps every minimized action visible and keyboard accessible in reading order', async () => {
+    // Advance tooltip timers during keyboard traversal without waiting on the CI clock.
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({advanceTimers: jest.advanceTimersByTime});
+      const {props, playbackControls} = setupPlayback({isMinified: true});
+      const playback = screen.getByRole('group', {name: 'Timeline playback'});
+      const actions = screen.getByRole('group', {name: 'Timeline actions'});
+      expect(within(playback).getByRole('group', {name: 'Selected range'})).toHaveTextContent(
+        '08 Jan 1991 — 30 Mar 2011'
+      );
+      expect(within(actions).queryByRole('button', {name: 'Settings'})).not.toBeInTheDocument();
+      const names = [
+        'Play',
+        'Reset',
+        'Speed',
+        'Moving window',
+        'Video Export',
+        'Edit animation JSON',
+        'Expand timeline',
+        'Close timeline'
+      ];
+      expect(screen.getAllByRole('button')).toHaveLength(names.length);
+      for (const name of names) {
+        const button = screen.getByRole('button', {name});
+        expect(button).toBeVisible();
+        expect(button).not.toHaveAttribute('title');
+        await user.tab();
+        expect(button).toHaveFocus();
+        if (name === 'Reset' || name === 'Expand timeline') {
+          await user.keyboard(' ');
+        }
+      }
+      expect(playbackControls.resetAnimation).toHaveBeenCalledTimes(1);
+      expect(props.onToggleMinify).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      act(() => jest.runOnlyPendingTimers());
+      jest.useRealTimers();
+    }
   });
 
   test('preserves keyboard focus when expanding and collapsing the compact header', async () => {
@@ -492,16 +674,24 @@ describe('compact timeline playback controls', () => {
   });
 
   test('can focus and activate Reset from the keyboard without hovering', async () => {
-    const user = userEvent.setup();
-    const {playbackControls} = setupPlayback();
-    for (let index = 0; index < 7; index++) {
-      await user.tab();
+    // Advance tooltip timers during keyboard traversal without waiting on the CI clock.
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({advanceTimers: jest.advanceTimersByTime});
+      const {playbackControls} = setupPlayback();
+      for (let index = 0; index < 7; index++) {
+        await user.tab();
+      }
+      const reset = screen.getByRole('button', {name: 'Reset'});
+      expect(reset).toHaveFocus();
+      await user.keyboard(' ');
+      expect(playbackControls.resetAnimation).toHaveBeenCalledTimes(1);
+      expect(reset).toHaveFocus();
+    } finally {
+      cleanup();
+      act(() => jest.runOnlyPendingTimers());
+      jest.useRealTimers();
     }
-    const reset = screen.getByRole('button', {name: 'Reset'});
-    expect(reset).toHaveFocus();
-    await user.keyboard(' ');
-    expect(playbackControls.resetAnimation).toHaveBeenCalledTimes(1);
-    expect(reset).toHaveFocus();
   });
 
   test.each(['Escape', 'outside click'])(
@@ -601,42 +791,52 @@ describe('compact timeline playback controls', () => {
   ] as const)(
     'selects %s from the keyboard mode menu and updates its trigger',
     async (label, id, tabs, icon) => {
-      const user = userEvent.setup();
-      const {props, playbackControls, rerender} = setupPlayback();
-      for (let index = 0; index < 9; index++) {
-        await user.tab();
-      }
-      const mode = screen.getByRole('button', {name: 'Moving window'});
-      expect(mode).toHaveFocus();
-      expect(mode.querySelector('.data-ex-icons-freewindow')).not.toBeNull();
-      await user.keyboard('{Enter}');
-      expect(mode).toHaveAttribute('aria-expanded', 'true');
-      const dialog = screen.getByRole('dialog', {name: 'Animation mode'});
-      expect(within(dialog).getAllByRole('button')).toHaveLength(3);
-      expect(within(dialog).getByRole('button', {name: 'Moving Time Window'})).toHaveAttribute(
-        'aria-pressed',
-        'true'
-      );
-      for (const name of ['Incremental Time Window', 'Step by Interval']) {
-        expect(within(dialog).getByRole('button', {name})).toHaveAttribute('aria-pressed', 'false');
-      }
-      await waitFor(() => expect(dialog).toHaveFocus());
-      for (let index = 0; index < tabs; index++) {
-        await user.tab();
-      }
-      expect(within(dialog).getByRole('button', {name: label})).toHaveFocus();
-      await user.keyboard('{Enter}');
-      expect(playbackControls.setFilterAnimationWindow).toHaveBeenCalledTimes(1);
-      expect(playbackControls.setFilterAnimationWindow).toHaveBeenCalledWith(id);
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(mode).toHaveAttribute('aria-expanded', 'false');
-      expect(mode).toHaveFocus();
+      // Advance tooltip timers during keyboard traversal without waiting on the CI clock.
+      jest.useFakeTimers();
+      try {
+        const user = userEvent.setup({advanceTimers: jest.advanceTimersByTime});
+        const {props, playbackControls, rerender} = setupPlayback();
+        const mode = screen.getByRole('button', {name: 'Moving window'});
+        // Header tab order is covered separately; start this menu interaction at its trigger.
+        act(() => mode.focus());
+        expect(mode).toHaveFocus();
+        expect(mode.querySelector('.data-ex-icons-freewindow')).not.toBeNull();
+        await user.keyboard('{Enter}');
+        expect(mode).toHaveAttribute('aria-expanded', 'true');
+        const dialog = screen.getByRole('dialog', {name: 'Animation mode'});
+        expect(within(dialog).getAllByRole('button')).toHaveLength(3);
+        expect(within(dialog).getByRole('button', {name: 'Moving Time Window'})).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        );
+        for (const name of ['Incremental Time Window', 'Step by Interval']) {
+          expect(within(dialog).getByRole('button', {name})).toHaveAttribute(
+            'aria-pressed',
+            'false'
+          );
+        }
+        await waitFor(() => expect(dialog).toHaveFocus());
+        for (let index = 0; index < tabs; index++) {
+          await user.tab();
+        }
+        expect(within(dialog).getByRole('button', {name: label})).toHaveFocus();
+        await user.keyboard('{Enter}');
+        expect(playbackControls.setFilterAnimationWindow).toHaveBeenCalledTimes(1);
+        expect(playbackControls.setFilterAnimationWindow).toHaveBeenCalledWith(id);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(mode).toHaveAttribute('aria-expanded', 'false');
+        expect(mode).toHaveFocus();
 
-      rerender(
-        <CompactHeader {...props} playbackControls={{...playbackControls, animationWindow: id}} />
-      );
-      await expectTooltip(mode, label);
-      expect(mode.querySelector(`.data-ex-icons-${icon}`)).not.toBeNull();
+        rerender(
+          <CompactHeader {...props} playbackControls={{...playbackControls, animationWindow: id}} />
+        );
+        await expectTooltip(mode, label);
+        expect(mode.querySelector(`.data-ex-icons-${icon}`)).not.toBeNull();
+      } finally {
+        cleanup();
+        act(() => jest.runOnlyPendingTimers());
+        jest.useRealTimers();
+      }
     }
   );
 

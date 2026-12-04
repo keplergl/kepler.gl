@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import checkExportViewport from '../../../bindings/python/tests/check-export-viewport.cjs';
 
 import {registerEntry} from '@kepler.gl/actions';
 import keplerGlReducer from '@kepler.gl/reducers';
@@ -49,6 +50,18 @@ test('exportUtils -> ExportJson', t => {
   );
   t.equal(map.info.appNameColor, '#123456', 'should preserve the application name color');
   t.deepEqual(JSON.parse(body).info, map.info, 'should safely serialize branding as JSON metadata');
+
+  t.end();
+});
+
+test('exportUtils -> ExportHtml measures the viewport on mount', t => {
+  const html = exportMapToHTML({
+    datasets: [],
+    config: {version: 'v1', config: {}},
+    mode: 'READ'
+  });
+
+  t.doesNotThrow(() => checkExportViewport(html), 'map fills the host on mount and resize');
 
   t.end();
 });

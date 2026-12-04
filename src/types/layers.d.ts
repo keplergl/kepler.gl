@@ -3,6 +3,26 @@
 
 import {HexColor, RGBColor, RGBAColor} from './types';
 
+/** Visual properties that a layer allows the animation player to override. */
+export type LayerAnimatableProp =
+  | {
+      name: string;
+      label: string;
+      type?: 'number';
+      range: [number, number];
+      step: number;
+    }
+  | {name: string; label: string; type: 'color'}
+  | {name: string; label: string; type: 'toggle'};
+
+/** Endpoint values are validated against the property's supported range at playback time. */
+export type LayerPropertyTransition = {
+  id: string;
+  startTimeMs: number;
+  endTimeMs: number;
+  easing: 'linear' | 'easeInOut';
+} & ({startValue: number; endValue: number} | {startValue: RGBColor; endValue: RGBColor});
+
 export type LayerBaseConfig = {
   dataId: string;
   label: string;
@@ -15,6 +35,9 @@ export type LayerBaseConfig = {
   hidden: boolean;
   /** Omit from the map legend when false. Missing or true keeps the layer in the legend. */
   isIncludedInLegend?: boolean;
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
+  /** Ordered tooltip field names. Omit to use the dataset's tooltip settings. */
+  tooltipFields?: string[];
 
   visConfig: LayerVisConfig;
   textLabel: LayerTextLabel[];
@@ -175,6 +198,10 @@ export type FieldPair = {
       fieldIdx: number;
       value: string;
     };
+    radius?: {
+      fieldIdx: number;
+      value: string;
+    };
     altitude?: {
       fieldIdx: number;
       value: string;
@@ -187,6 +214,8 @@ export type SizeRange = [number, number];
 
 export type LayerTextLabel = {
   field: Field | null;
+  /** Point labels: name of an optional numeric field containing rotation in degrees. */
+  angleField?: string | null;
   color: RGBColor;
   background: boolean;
   size: number;
@@ -352,6 +381,8 @@ export type LayerVisConfigSettings = {
   fixedRadius: VisConfigBoolean;
   radiusRange: VisConfigRange;
   clusterRadius: VisConfigNumber;
+  clusterRadiusInMeters: VisConfigBoolean;
+  clusterRadiusMeters: VisConfigNumber;
   clusterRadiusRange: VisConfigRange;
   minClusterSize: VisConfigNumber;
   opacity: VisConfigNumber;

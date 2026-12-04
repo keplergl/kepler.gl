@@ -52,8 +52,12 @@ function rangeStandardize(values: (number | null)[]): (number | null)[] {
     if (value > max) max = value;
   }
   const span = max - min;
-  if (!Number.isFinite(span) || span === 0) {
+  if (!Number.isFinite(span)) {
     return values;
+  }
+  // A constant factor carries no variation. Keep missing values distinct from zero.
+  if (span === 0) {
+    return values.map(value => (value === null ? null : 0));
   }
   return values.map(value => (value === null ? null : (value - min) / span));
 }
@@ -97,7 +101,7 @@ export function standardizeWeights(weights: number[], method: WeightStandardizat
 
 /**
  * Scores every row as the weighted sum of its standardized values, and returns the source
- * columns plus the score as a new dataset. A row scores null when any weighted value is
+ * columns plus the score as a new dataset. A row scores null when any nonzero-weight value is
  * missing, so partial rows do not masquerade as low scores.
  */
 export function suitabilityDataset(
@@ -109,7 +113,7 @@ export function suitabilityDataset(
     throw new Error('Select at least one field to score');
   }
 
-  const weightedFields = weightEntries.map(([fieldName, weight]) => {
+  const weightedFields = weightEntries.flatMap(([fieldName, weight]) => {
     const field = findFieldByName(dataset.fields, fieldName);
     if (!field) {
       throw new Error(`Suitability field "${fieldName}" was not found`);
@@ -117,7 +121,7 @@ export function suitabilityDataset(
     if (!isSuitabilityWeightField(field)) {
       throw new Error(`Suitability field "${fieldName}" is not numeric`);
     }
-    return {field, weight};
+    return weight === 0 ? [] : [{field, weight}];
   });
 
   const n = rowCount(dataset);

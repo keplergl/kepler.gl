@@ -3833,18 +3833,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@kepler.gl/actions@npm:3.3.0-alpha.24, @kepler.gl/actions@workspace:src/actions":
+"@kepler.gl/actions@npm:3.3.0-alpha.33, @kepler.gl/actions@workspace:src/actions":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/actions@workspace:src/actions"
   dependencies:
     "@deck.gl/core": "npm:^9.4.1"
-    "@kepler.gl/cloud-providers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/processors": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/cloud-providers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/processors": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@reduxjs/toolkit": "npm:^1.7.2"
     "@types/redux-actions": "npm:^2.6.2"
     es-toolkit: "npm:^1.39.10"
@@ -3853,11 +3853,11 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/charts@npm:3.3.0-alpha.24, @kepler.gl/charts@workspace:src/charts":
+"@kepler.gl/charts@npm:3.3.0-alpha.33, @kepler.gl/charts@workspace:src/charts":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/charts@workspace:src/charts"
   dependencies:
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
     "@types/d3-array": "npm:^2.8.0"
     "@types/d3-time": "npm:^2"
     "@types/react": "npm:^19.0.0"
@@ -3870,21 +3870,21 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/cloud-providers@npm:3.3.0-alpha.24, @kepler.gl/cloud-providers@workspace:src/cloud-providers":
+"@kepler.gl/cloud-providers@npm:3.3.0-alpha.33, @kepler.gl/cloud-providers@workspace:src/cloud-providers":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/cloud-providers@workspace:src/cloud-providers"
   dependencies:
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
     react: "npm:^19.0.0"
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/common-utils@npm:3.3.0-alpha.24, @kepler.gl/common-utils@workspace:src/common-utils":
+"@kepler.gl/common-utils@npm:3.3.0-alpha.33, @kepler.gl/common-utils@workspace:src/common-utils":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/common-utils@workspace:src/common-utils"
   dependencies:
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
     d3-array: "npm:^2.8.0"
     global: "npm:^4.3.0"
     h3-js: "npm:^4.4.0"
@@ -3892,7 +3892,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/components@npm:3.3.0-alpha.24, @kepler.gl/components@workspace:src/components":
+"@kepler.gl/components@npm:3.3.0-alpha.33, @kepler.gl/components@workspace:src/components":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/components@workspace:src/components"
   dependencies:
@@ -3908,22 +3908,22 @@ __metadata:
     "@floating-ui/react": "npm:^0.27.0"
     "@hubble.gl/core": "npm:2.0.0-alpha.4"
     "@hubble.gl/react": "npm:2.0.0-alpha.4"
-    "@kepler.gl/actions": "npm:3.3.0-alpha.24"
-    "@kepler.gl/charts": "npm:3.3.0-alpha.24"
-    "@kepler.gl/cloud-providers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/deckgl-layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/effects": "npm:3.3.0-alpha.24"
-    "@kepler.gl/layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/localization": "npm:3.3.0-alpha.24"
-    "@kepler.gl/processors": "npm:3.3.0-alpha.24"
-    "@kepler.gl/reducers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/schemas": "npm:3.3.0-alpha.24"
-    "@kepler.gl/styles": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/actions": "npm:3.3.0-alpha.33"
+    "@kepler.gl/charts": "npm:3.3.0-alpha.33"
+    "@kepler.gl/cloud-providers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/deckgl-layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/effects": "npm:3.3.0-alpha.33"
+    "@kepler.gl/layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/localization": "npm:3.3.0-alpha.33"
+    "@kepler.gl/processors": "npm:3.3.0-alpha.33"
+    "@kepler.gl/reducers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/schemas": "npm:3.3.0-alpha.33"
+    "@kepler.gl/styles": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@lexical/link": "npm:^0.9.0"
     "@lexical/react": "npm:^0.9.0"
     "@lexical/selection": "npm:^0.9.0"
@@ -4015,11 +4015,11 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@kepler.gl/constants@npm:3.3.0-alpha.24, @kepler.gl/constants@workspace:src/constants":
+"@kepler.gl/constants@npm:3.3.0-alpha.33, @kepler.gl/constants@workspace:src/constants":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/constants@workspace:src/constants"
   dependencies:
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
     "@types/d3-scale": "npm:^4.0.2"
     "@types/d3-time": "npm:^2"
     "@types/keymirror": "npm:^0.1.1"
@@ -4035,13 +4035,13 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/deckgl-arrow-layers@npm:3.3.0-alpha.24, @kepler.gl/deckgl-arrow-layers@workspace:src/deckgl-arrow-layers":
+"@kepler.gl/deckgl-arrow-layers@npm:3.3.0-alpha.33, @kepler.gl/deckgl-arrow-layers@workspace:src/deckgl-arrow-layers":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/deckgl-arrow-layers@workspace:src/deckgl-arrow-layers"
   dependencies:
     "@geoarrow/geoarrow-js": "npm:^0.3.0"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@math.gl/core": "npm:^4.1.0"
     "@math.gl/polygon": "npm:^4.1.0"
     "@math.gl/types": "npm:^4.1.0"
@@ -4055,7 +4055,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/deckgl-layers@npm:3.3.0-alpha.24, @kepler.gl/deckgl-layers@workspace:src/deckgl-layers":
+"@kepler.gl/deckgl-layers@npm:3.3.0-alpha.33, @kepler.gl/deckgl-layers@workspace:src/deckgl-layers":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/deckgl-layers@workspace:src/deckgl-layers"
   dependencies:
@@ -4064,9 +4064,9 @@ __metadata:
     "@deck.gl/geo-layers": "npm:^9.4.1"
     "@deck.gl/layers": "npm:^9.4.1"
     "@deck.gl/mesh-layers": "npm:^9.4.1"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@loaders.gl/wms": "npm:4.4.5"
     "@luma.gl/constants": "npm:^9.4.2"
     "@luma.gl/core": "npm:^9.4.2"
@@ -4089,17 +4089,17 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/duckdb@npm:3.3.0-alpha.24, @kepler.gl/duckdb@workspace:src/duckdb":
+"@kepler.gl/duckdb@npm:3.3.0-alpha.33, @kepler.gl/duckdb@workspace:src/duckdb":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/duckdb@workspace:src/duckdb"
   dependencies:
     "@duckdb/duckdb-wasm": "npm:^1.32.0"
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/processors": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/processors": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@monaco-editor/react": "npm:^4.7.0"
     "@radix-ui/react-collapsible": "npm:^1.1.0"
     apache-arrow: "npm:>=15.0.0"
@@ -4109,15 +4109,15 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/effects@npm:3.3.0-alpha.24, @kepler.gl/effects@workspace:src/effects":
+"@kepler.gl/effects@npm:3.3.0-alpha.33, @kepler.gl/effects@workspace:src/effects":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/effects@workspace:src/effects"
   dependencies:
     "@deck.gl/core": "npm:^9.4.1"
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@luma.gl/core": "npm:^9.4.2"
     "@luma.gl/effects": "npm:^9.4.2"
     "@luma.gl/engine": "npm:^9.4.2"
@@ -4127,7 +4127,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/layers@npm:3.3.0-alpha.24, @kepler.gl/layers@workspace:src/layers":
+"@kepler.gl/layers@npm:3.3.0-alpha.33, @kepler.gl/layers@workspace:src/layers":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/layers@workspace:src/layers"
   dependencies:
@@ -4143,14 +4143,14 @@ __metadata:
     "@developmentseed/morecantile": "npm:0.7.0"
     "@flowmap.gl/data": "npm:^9.5.0"
     "@flowmap.gl/layers": "npm:^9.5.0"
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/deckgl-arrow-layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/deckgl-layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/localization": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/deckgl-arrow-layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/deckgl-layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/localization": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@loaders.gl/3d-tiles": "npm:4.4.5"
     "@loaders.gl/arrow": "npm:^4.4.5"
     "@loaders.gl/core": "npm:^4.4.5"
@@ -4171,9 +4171,7 @@ __metadata:
     "@math.gl/core": "npm:^4.1.0"
     "@math.gl/polygon": "npm:^4.1.0"
     "@math.gl/web-mercator": "npm:^4.1.0"
-    "@turf/bbox": "npm:^7.2.0"
     "@turf/boolean-within": "npm:^7.2.0"
-    "@turf/center": "npm:^7.2.0"
     "@turf/distance": "npm:^7.2.0"
     "@turf/helpers": "npm:^7.2.0"
     "@types/d3-contour": "npm:^3.0.6"
@@ -4209,7 +4207,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/localization@npm:3.3.0-alpha.24, @kepler.gl/localization@workspace:src/localization":
+"@kepler.gl/localization@npm:3.3.0-alpha.33, @kepler.gl/localization@workspace:src/localization":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/localization@workspace:src/localization"
   dependencies:
@@ -4225,14 +4223,15 @@ __metadata:
   dependencies:
     "@babel/cli": "npm:^7.12.1"
     "@babel/node": "npm:^7.12.1"
-    "@kepler.gl/actions": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/processors": "npm:3.3.0-alpha.24"
-    "@kepler.gl/reducers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/actions": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/effects": "npm:3.3.0-alpha.33"
+    "@kepler.gl/layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/processors": "npm:3.3.0-alpha.33"
+    "@kepler.gl/reducers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@loaders.gl/pmtiles": "npm:^4.4.5"
     "@modelcontextprotocol/sdk": "npm:^1.32.2"
     "@types/ws": "npm:^8.18.2"
@@ -4244,18 +4243,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/processors@npm:3.3.0-alpha.24, @kepler.gl/processors@workspace:src/processors":
+"@kepler.gl/processors@npm:3.3.0-alpha.33, @kepler.gl/processors@workspace:src/processors":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/processors@workspace:src/processors"
   dependencies:
     "@deck.gl-community/editable-layers": "npm:9.4.1"
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/schemas": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/schemas": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@loaders.gl/arrow": "npm:^4.4.5"
     "@loaders.gl/core": "npm:^4.4.5"
     "@loaders.gl/csv": "npm:^4.4.5"
@@ -4281,25 +4280,25 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/reducers@npm:3.3.0-alpha.24, @kepler.gl/reducers@workspace:src/reducers":
+"@kepler.gl/reducers@npm:3.3.0-alpha.33, @kepler.gl/reducers@workspace:src/reducers":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/reducers@workspace:src/reducers"
   dependencies:
-    "@kepler.gl/actions": "npm:3.3.0-alpha.24"
-    "@kepler.gl/cloud-providers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/deckgl-arrow-layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/deckgl-layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/effects": "npm:3.3.0-alpha.24"
-    "@kepler.gl/layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/localization": "npm:3.3.0-alpha.24"
-    "@kepler.gl/processors": "npm:3.3.0-alpha.24"
-    "@kepler.gl/schemas": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/tasks": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/actions": "npm:3.3.0-alpha.33"
+    "@kepler.gl/cloud-providers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/deckgl-arrow-layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/deckgl-layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/effects": "npm:3.3.0-alpha.33"
+    "@kepler.gl/layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/localization": "npm:3.3.0-alpha.33"
+    "@kepler.gl/processors": "npm:3.3.0-alpha.33"
+    "@kepler.gl/schemas": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/tasks": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@loaders.gl/loader-utils": "npm:^4.4.5"
     "@mapbox/geo-viewport": "npm:^0.4.1"
     "@math.gl/web-mercator": "npm:^4.1.0"
@@ -4319,16 +4318,16 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/schemas@npm:3.3.0-alpha.24, @kepler.gl/schemas@workspace:src/schemas":
+"@kepler.gl/schemas@npm:3.3.0-alpha.33, @kepler.gl/schemas@workspace:src/schemas":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/schemas@workspace:src/schemas"
   dependencies:
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@loaders.gl/loader-utils": "npm:^4.4.5"
     "@types/keymirror": "npm:^0.1.1"
     apache-arrow: "npm:>=15.0.0"
@@ -4349,20 +4348,20 @@ __metadata:
     "@babel/preset-typescript": "npm:^7.16.7"
     "@babel/runtime": "npm:^7.12.1"
     "@dnd-kit/core": "npm:^6.1.0"
-    "@kepler.gl/actions": "npm:3.3.0-alpha.24"
-    "@kepler.gl/components": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/duckdb": "npm:3.3.0-alpha.24"
-    "@kepler.gl/layers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/localization": "npm:3.3.0-alpha.24"
-    "@kepler.gl/processors": "npm:3.3.0-alpha.24"
-    "@kepler.gl/reducers": "npm:3.3.0-alpha.24"
-    "@kepler.gl/schemas": "npm:3.3.0-alpha.24"
-    "@kepler.gl/styles": "npm:3.3.0-alpha.24"
-    "@kepler.gl/table": "npm:3.3.0-alpha.24"
-    "@kepler.gl/tasks-core": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/actions": "npm:3.3.0-alpha.33"
+    "@kepler.gl/components": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/duckdb": "npm:3.3.0-alpha.33"
+    "@kepler.gl/layers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/localization": "npm:3.3.0-alpha.33"
+    "@kepler.gl/processors": "npm:3.3.0-alpha.33"
+    "@kepler.gl/reducers": "npm:3.3.0-alpha.33"
+    "@kepler.gl/schemas": "npm:3.3.0-alpha.33"
+    "@kepler.gl/styles": "npm:3.3.0-alpha.33"
+    "@kepler.gl/table": "npm:3.3.0-alpha.33"
+    "@kepler.gl/tasks-core": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@paralleldrive/cuid2": "npm:^3.0.0"
     "@sqlrooms/duckdb-core": "npm:0.29.0"
     "@sqlrooms/room-shell": "npm:0.29.0"
@@ -4386,28 +4385,28 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/styles@npm:3.3.0-alpha.24, @kepler.gl/styles@workspace:src/styles":
+"@kepler.gl/styles@npm:3.3.0-alpha.33, @kepler.gl/styles@workspace:src/styles":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/styles@workspace:src/styles"
   dependencies:
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
     "@types/styled-components": "npm:^5.1.32"
     styled-components: "npm:6.4.3"
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/table@npm:3.3.0-alpha.24, @kepler.gl/table@workspace:src/table":
+"@kepler.gl/table@npm:3.3.0-alpha.33, @kepler.gl/table@workspace:src/table":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/table@workspace:src/table"
   dependencies:
     "@developmentseed/affine": "npm:^0.7.0"
     "@developmentseed/geozarr": "npm:0.7.0"
     "@developmentseed/proj": "npm:^0.7.0"
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/tasks-core": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
-    "@kepler.gl/utils": "npm:3.3.0-alpha.24"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/tasks-core": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
+    "@kepler.gl/utils": "npm:3.3.0-alpha.33"
     "@loaders.gl/core": "npm:^4.4.5"
     "@loaders.gl/mvt": "npm:^4.4.5"
     "@loaders.gl/pmtiles": "npm:^4.4.5"
@@ -4419,6 +4418,7 @@ __metadata:
     "@turf/boolean-touches": "npm:^7.2.0"
     "@turf/boolean-within": "npm:^7.2.0"
     "@turf/difference": "npm:^7.2.0"
+    "@turf/union": "npm:^7.2.0"
     "@types/d3-array": "npm:^2.8.0"
     d3-array: "npm:^2.8.0"
     es-toolkit: "npm:^1.39.10"
@@ -4430,18 +4430,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/tasks-core@npm:3.3.0-alpha.24, @kepler.gl/tasks-core@workspace:src/tasks-core":
+"@kepler.gl/tasks-core@npm:3.3.0-alpha.33, @kepler.gl/tasks-core@workspace:src/tasks-core":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/tasks-core@workspace:src/tasks-core"
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/tasks@npm:3.3.0-alpha.24, @kepler.gl/tasks@workspace:src/tasks":
+"@kepler.gl/tasks@npm:3.3.0-alpha.33, @kepler.gl/tasks@workspace:src/tasks":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/tasks@workspace:src/tasks"
   dependencies:
-    "@kepler.gl/processors": "npm:3.3.0-alpha.24"
-    "@kepler.gl/tasks-core": "npm:3.3.0-alpha.24"
+    "@kepler.gl/processors": "npm:3.3.0-alpha.33"
+    "@kepler.gl/tasks-core": "npm:3.3.0-alpha.33"
   languageName: unknown
   linkType: soft
 
@@ -4452,20 +4452,20 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@kepler.gl/types@npm:3.3.0-alpha.24, @kepler.gl/types@workspace:src/types":
+"@kepler.gl/types@npm:3.3.0-alpha.33, @kepler.gl/types@workspace:src/types":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/types@workspace:src/types"
   languageName: unknown
   linkType: soft
 
-"@kepler.gl/utils@npm:3.3.0-alpha.24, @kepler.gl/utils@workspace:src/utils":
+"@kepler.gl/utils@npm:3.3.0-alpha.33, @kepler.gl/utils@workspace:src/utils":
   version: 0.0.0-use.local
   resolution: "@kepler.gl/utils@workspace:src/utils"
   dependencies:
     "@deck.gl/core": "npm:^9.4.1"
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.24"
-    "@kepler.gl/constants": "npm:3.3.0-alpha.24"
-    "@kepler.gl/types": "npm:3.3.0-alpha.24"
+    "@kepler.gl/common-utils": "npm:3.3.0-alpha.33"
+    "@kepler.gl/constants": "npm:3.3.0-alpha.33"
+    "@kepler.gl/types": "npm:3.3.0-alpha.33"
     "@loaders.gl/gis": "npm:^4.4.5"
     "@luma.gl/constants": "npm:^9.4.2"
     "@luma.gl/core": "npm:^9.4.2"
@@ -14850,13 +14850,13 @@ __metadata:
   linkType: hard
 
 "cross-spawn@npm:^7.0.0, cross-spawn@npm:^7.0.2, cross-spawn@npm:^7.0.3, cross-spawn@npm:^7.0.5":
-  version: 7.0.6
-  resolution: "cross-spawn@npm:7.0.6"
+  version: 7.1.2
+  resolution: "cross-spawn@npm:7.1.2"
   dependencies:
     path-key: "npm:^3.1.0"
     shebang-command: "npm:^2.0.0"
     which: "npm:^2.0.1"
-  checksum: 10c0/053ea8b2135caff68a9e81470e845613e374e7309a47731e81639de3eaeb90c3d01af0e0b44d2ab9d50b43467223b88567dfeb3262db942dc063b9976718ffc1
+  checksum: 10c0/cecdc14aceff68436dd7472d0a64dc26c7e60bdd976089380c0ec2fccb8fe6ac31a9c4832f573f28b4b6e4c8c091baae8ea93ce4254ad26934b590cad26680d1
   languageName: node
   linkType: hard
 
@@ -17904,29 +17904,29 @@ __metadata:
   languageName: node
   linkType: hard
 
-"fast-xml-builder@npm:^1.3.1":
-  version: 1.3.1
-  resolution: "fast-xml-builder@npm:1.3.1"
+"fast-xml-builder@npm:^1.3.2":
+  version: 1.3.2
+  resolution: "fast-xml-builder@npm:1.3.2"
   dependencies:
     path-expression-matcher: "npm:^1.6.2"
     xml-naming: "npm:^0.3.0"
-  checksum: 10c0/5aaf30465e6ba4ae9780eb3916878d5bd40763a3fd6b8b079a76aabe8f3e9e852327280e7c1be2b63ec141424b6ec61b7ab8acca8b3948779b164b004a294b4c
+  checksum: 10c0/804ab2f79937b92a03a583fa54b3dde389064fc98f775746d5ff1aec67691b38374b91dc26b7ebc76157712b9938f8b6e414f6cff44810e566e5f86646200065
   languageName: node
   linkType: hard
 
 "fast-xml-parser@npm:^5.3.6":
-  version: 5.12.0
-  resolution: "fast-xml-parser@npm:5.12.0"
+  version: 5.12.1
+  resolution: "fast-xml-parser@npm:5.12.1"
   dependencies:
     "@nodable/entities": "npm:^3.1.0"
-    fast-xml-builder: "npm:^1.3.1"
+    fast-xml-builder: "npm:^1.3.2"
     is-unsafe: "npm:^2.0.3"
     path-expression-matcher: "npm:^1.6.2"
     strnum: "npm:^2.5.1"
     xml-naming: "npm:^0.3.0"
   bin:
     fxparser: src/cli/cli.js
-  checksum: 10c0/a63d7bb83aa4a0375762598ddc46535eb02237b046fa235c67e10079a4d706c34467d8336fb492b8020f6dd90070817e08792d1acb93fa4e8b8bd1aee99f705f
+  checksum: 10c0/bac77c14de9eb09d28ff2931890fb72cc5c6a0dd73a6b586f677c032669d5006196b30f1505f0d32fbf640e16f5b2fdcc6d6276251f3d53dc3b7d85dd8c651e5
   languageName: node
   linkType: hard
 
@@ -19947,8 +19947,8 @@ __metadata:
   linkType: hard
 
 "http-proxy-middleware@npm:^2.0.9":
-  version: 2.0.10
-  resolution: "http-proxy-middleware@npm:2.0.10"
+  version: 2.0.12
+  resolution: "http-proxy-middleware@npm:2.0.12"
   dependencies:
     "@types/http-proxy": "npm:^1.17.8"
     http-proxy: "npm:^1.18.1"
@@ -19960,7 +19960,7 @@ __metadata:
   peerDependenciesMeta:
     "@types/express":
       optional: true
-  checksum: 10c0/363cd25fbac18f851af93cea34ac7068656413c9af5af12d3b2a127adc70623d2c0d6e9e12037bbac5a4744b762fd9f89fb16e16c29ad06af2b17766890c1b26
+  checksum: 10c0/936de47044566f0c0721ca7d72d52787ceeea654c53369452e7cf10b1faacb5af7212b62de94fc3dbfb760631fa00664eba78bebd5612ab819950b0078ab02f4
   languageName: node
   linkType: hard
 
@@ -22321,7 +22321,7 @@ __metadata:
     "@deck.gl-community/layers": "npm:9.4.1"
     "@deck.gl/mapbox": "npm:^9.4.1"
     "@deck.gl/test-utils": "npm:^9.4.1"
-    "@kepler.gl/components": "npm:3.3.0-alpha.24"
+    "@kepler.gl/components": "npm:3.3.0-alpha.33"
     "@loaders.gl/polyfills": "npm:^4.4.5"
     "@luma.gl/test-utils": "npm:^9.4.2"
     "@luma.gl/webgpu": "npm:^9.4.2"
@@ -31574,8 +31574,8 @@ __metadata:
   linkType: hard
 
 "terser@npm:^5.10.0, terser@npm:^5.31.1":
-  version: 5.49.0
-  resolution: "terser@npm:5.49.0"
+  version: 5.51.4
+  resolution: "terser@npm:5.51.4"
   dependencies:
     "@jridgewell/source-map": "npm:^0.3.3"
     acorn: "npm:^8.15.0"
@@ -31583,7 +31583,7 @@ __metadata:
     source-map-support: "npm:~0.5.20"
   bin:
     terser: bin/terser
-  checksum: 10c0/c1f628a7a6226f7283db92ce43247306d612b80a60a075d97e1f5539a032beee05c87f889eacff2ffabd2fa9ac6bd1c147e5eb49c6546c9b174ed241d5f056a7
+  checksum: 10c0/eae8fe3d3c7f3f214df468141ce85f6e9be99d34ce21500e335bb48e432f323b15058be9142f04f030c749e6f3db159d6c05e060f88a164e057887716df47785
   languageName: node
   linkType: hard
 
@@ -33627,8 +33627,8 @@ __metadata:
   linkType: hard
 
 "webpack-dev-middleware@npm:^7.4.2":
-  version: 7.4.5
-  resolution: "webpack-dev-middleware@npm:7.4.5"
+  version: 7.4.6
+  resolution: "webpack-dev-middleware@npm:7.4.6"
   dependencies:
     colorette: "npm:^2.0.10"
     memfs: "npm:^4.43.1"
@@ -33641,7 +33641,7 @@ __metadata:
   peerDependenciesMeta:
     webpack:
       optional: true
-  checksum: 10c0/e72fa7de3b1589c0c518976358f946d9ec97699a3eb90bfd40718f4be3e9d5d13dc80f748c5c16662efbf1400cedbb523c79f56a778e6e8ffbdf1bd93be547eb
+  checksum: 10c0/3d6cfaa36a1d7059f112c1c585b85fd041aad358f142cd913ff009c0954891704cc14f64febccbd2552add4cf119848c824a2ee37de6dbca65cc80e3aa3df28a
   languageName: node
   linkType: hard
 
@@ -34155,17 +34155,17 @@ __metadata:
   linkType: hard
 
 "ws@npm:^5.2.3":
-  version: 5.2.7
-  resolution: "ws@npm:5.2.7"
+  version: 5.2.8
+  resolution: "ws@npm:5.2.8"
   dependencies:
     async-limiter: "npm:~1.0.0"
-  checksum: 10c0/e54c897a89b7db818a7dbb603763576dd7b31d315ef8b97876d4217cf83fce41500d3caeeb279dd279b4821d0899a882540a22b9e145bc882b9feb460b93b6c1
+  checksum: 10c0/f30fba6658ae46833564b0242792e9cb2c4abc022db146c4c1dd991758744329c06430676410cc6c71cca0f120977906ad9516ee690f1678c8b8ef6ee968b926
   languageName: node
   linkType: hard
 
 "ws@npm:^7.3.1":
-  version: 7.5.13
-  resolution: "ws@npm:7.5.13"
+  version: 7.5.14
+  resolution: "ws@npm:7.5.14"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ^5.0.2
@@ -34174,13 +34174,13 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 10c0/e223726bbda5768ed58ec9252d04eda7018ef380ea122bb94e595a4d7a02b5baeb423933936576fddb8fa51b642375f7ae814bf0f6f5d9a3ce290566578a8c5a
+  checksum: 10c0/cdd7bf9a34d35d836c39992bfd22993d33c56c43c8bdbf523958b5517c5654aa500381a41fd71f164996b079fccba67ee60135e87c9c1a1d2fbf30127760e31e
   languageName: node
   linkType: hard
 
-"ws@npm:^8.11.0, ws@npm:^8.18.0, ws@npm:^8.19.0":
-  version: 8.21.3
-  resolution: "ws@npm:8.21.3"
+"ws@npm:^8.11.0, ws@npm:^8.18.0, ws@npm:^8.19.0, ws@npm:^8.22.0":
+  version: 8.23.1
+  resolution: "ws@npm:8.23.1"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ">=5.0.2"
@@ -34189,22 +34189,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 10c0/7b28dc2863ea0e2cece68d142a3eee90361021b73f750431e6d8076bb7dede5fdfdb75b3d29534b62f411261147b76b1bc80fb5cc63ab0aabd467280e85b22e0
-  languageName: node
-  linkType: hard
-
-"ws@npm:^8.22.0":
-  version: 8.22.0
-  resolution: "ws@npm:8.22.0"
-  peerDependencies:
-    bufferutil: ^4.0.1
-    utf-8-validate: ">=5.0.2"
-  peerDependenciesMeta:
-    bufferutil:
-      optional: true
-    utf-8-validate:
-      optional: true
-  checksum: 10c0/7304d14ef38898dd366a528a85e2da389c4eebf30f4ce8a007bd2dce6025f9b619cefe44fe2354f0bad0ec541b1c9a4da06a3f3e046ab56f01fd52d5784ecfb2
+  checksum: 10c0/32af99bf5f81d55a76446de997d4335e4a2597f2d70ed6e1955fad2df397f48ed076ccc26595980890b71da68e72bfa87f7a99f7a8d2e8f65f2a998ea32b8c68
   languageName: node
   linkType: hard
 

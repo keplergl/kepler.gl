@@ -61,6 +61,11 @@ import {
 import {
   FILTER_UPDATER_PROPS,
   normalizeCameraBookmarks,
+  normalizeAnnotationCaption,
+  normalizeAnnotationLabelBackground,
+  normalizeAnnotationElevation,
+  normalizeAnnotationVerticalScale,
+  normalizeRulerStyle,
   normalizeCameraTour,
   addNewLayersToSplitMap,
   snapToMarks,
@@ -76,6 +81,7 @@ import {
   disableGpuIfInverted,
   filterTypeUsesGpu,
   getPlotBaseIndexByDataId,
+  createNotification,
   errorNotification,
   successNotification,
   editorFeaturesToFeatureCollection,
@@ -102,7 +108,8 @@ import {
   isLayerAnimatable,
   isSideFilter,
   getApplicationConfig,
-  validateFiltersUpdateDatasets
+  validateFiltersUpdateDatasets,
+  normalizeLayerPropertyTransitions
 } from '@kepler.gl/utils';
 import {generateHashId, toArray, arrayMove} from '@kepler.gl/common-utils';
 // Mergers
@@ -140,7 +147,6 @@ import {
   textPlacementFromAngle,
   AnnotationKind,
   DatasetType,
-  getDatasetRefreshIntervalMs,
   getRemoteSourceFormat,
   GEOCODER_DATASET_NAME,
   GEOCODER_ICON_COLOR,
@@ -179,10 +185,13 @@ import {
 import KeplerGLSchema, {Merger, PostMergerPayload, VisState} from '@kepler.gl/schemas';
 import {
   getFilesToParse,
+  hydrateExternallyHostedDataset,
   isZipFileName,
   loadExternallyHostedDataset,
-  processGeojson,
+  needsExternallyHostedHydrate,
+  processConvertedGeojson,
   type FileCacheItem,
+  type RemoteLoadProgress,
   ZipArchiveExpansion
 } from '@kepler.gl/processors';
 
@@ -199,6 +208,7 @@ import {
   TimeRangeFilter,
   Annotation,
   AnnotationPropsPartial,
+  RulerAnnotation,
   ProtoDataset,
   ChartConfig,
   LayerChartConfig
@@ -226,6 +236,7 @@ import {
   sortDatasetByColumn
 } from '@kepler.gl/table';
 import {remapChartsForDataset} from './column-edit-reconcile';
+import * as chartFilters from './chart-cross-filter';
 import {
   findFieldsToShow,
   getZoomOpacityAnnotationTargetId,
@@ -923,8 +934,11 @@ function addOrRemoveTextLabels(newFields, textLabel, defaultTextLabel = DEFAULT_
   return newTextLabel;
 }
 
-function updateTextLabelPropAndValue(idx, prop, value, textLabel) {
-  if (!Object.prototype.hasOwnProperty.call(textLabel[idx], prop)) {
+function updateTextLabelPropAndValue(idx, prop, value, textLabel, allowMissingProp = false) {
+  if (
+    !textLabel[idx] ||
+    (!allowMissingProp && !Object.prototype.hasOwnProperty.call(textLabel[idx], prop))
+  ) {
     return textLabel;
   }
 
@@ -977,7 +991,9 @@ export function layerTextLabelChangeUpdater(
   } else if (idx === 'all' && prop) {
     newTextLabel = textLabel.map(tl => ({...tl, [prop]: value}));
   } else {
-    newTextLabel = updateTextLabelPropAndValue(idx, prop, value, newTextLabel);
+    // Older and converted Point labels can lack the optional angle field.
+    const allowMissingProp = oldLayer.type === LAYER_TYPES.point && prop === 'angleField';
+    newTextLabel = updateTextLabelPropAndValue(idx, prop, value, newTextLabel, allowMissingProp);
   }
   // update text label prop and value
   return layerConfigChangeUpdater(state, {
@@ -1017,7 +1033,8 @@ export function layerDataIdChangeUpdater(
   }
   const idx = state.layers.findIndex(l => l.id === oldLayer.id);
 
-  let newLayer = oldLayer.updateLayerConfig({dataId});
+  // A different data source should start with its own dataset tooltip settings.
+  let newLayer = oldLayer.updateLayerConfig({dataId, tooltipFields: undefined});
 
   // this may happen when a layer is new (type: null and no columns) but it's not ready to be saved
   if (newLayer.isValidToSave()) {
@@ -1406,18 +1423,18 @@ function updateBitmapEditingForVisConfig(
   idx: number,
   newVisConfig: VisStateActions.LayerVisConfigChangeUpdaterAction['newVisConfig']
 ): VisState {
-  // Exclusive bitmap editing: when editBounds is turned on for one bitmap layer,
-  // turn it off for all other bitmap layers
-  if (layer.type === 'bitmap' && newVisConfig.editBounds === true) {
+  if (
+    layer.type === 'bitmap' &&
+    (newVisConfig.editWarp || newVisConfig.editBounds || newVisConfig.alignMode)
+  ) {
     return {
       ...state,
-      layers: state.layers.map((l, i) => {
-        if (i !== idx && l.type === 'bitmap' && l.config.visConfig.editBounds) {
-          return l.updateLayerConfig({
-            visConfig: {...l.config.visConfig, editBounds: false}
-          });
+      layers: state.layers.map((other, i) => {
+        const {editWarp, editBounds, alignMode} = other.config.visConfig;
+        if (i !== idx && other.type === 'bitmap' && (editWarp || editBounds || alignMode)) {
+          return other.updateLayerVisConfig({editWarp: false, editBounds: false, alignMode: false});
         }
-        return l;
+        return other;
       })
     };
   }
@@ -1460,12 +1477,12 @@ export function layerVisConfigChangeUpdater(
   const idx = state.layers.findIndex(l => l.id === oldLayer.id);
   const props = Object.keys(action.newVisConfig);
 
-  const newVisConfig = {
-    ...oldLayer.config.visConfig,
-    ...action.newVisConfig
-  };
-
-  const newLayer = oldLayer.updateLayerConfig({visConfig: newVisConfig});
+  const newLayer =
+    oldLayer.type === 'bitmap'
+      ? oldLayer.updateLayerVisConfig(action.newVisConfig)
+      : oldLayer.updateLayerConfig({
+          visConfig: {...oldLayer.config.visConfig, ...action.newVisConfig}
+        });
 
   updateJenksDomainsForVisConfig(state, newLayer, oldLayer.config.dataId, action.newVisConfig);
   const nextState = updateBitmapEditingForVisConfig(state, newLayer, idx, action.newVisConfig);
@@ -2284,7 +2301,7 @@ export const updateLayerAnimationSpeedUpdater = (
 };
 
 /**
- * Show larger time filter at bottom for time playback (apply to time filter only)
+ * Move a filter between the sidebar and the floating widget.
  * @memberof visStateUpdaters
  * @public
  */
@@ -2294,6 +2311,8 @@ export const setFilterViewUpdater = (
 ) => {
   const {view, idx} = action;
   const shouldResetOtherFiltersView = view === FILTER_VIEW_TYPES.enlarged;
+  const shouldPauseOtherFilters =
+    shouldResetOtherFiltersView && state.filters[idx]?.type === FILTER_TYPES.multiSelect;
   const filters = state.filters.map((f, i) =>
     i === idx
       ? {
@@ -2303,7 +2322,9 @@ export const setFilterViewUpdater = (
       : shouldResetOtherFiltersView
       ? {
           ...f,
-          view: FILTER_VIEW_TYPES.side
+          view: FILTER_VIEW_TYPES.side,
+          // A floating category replaces the timeline and its playback controls.
+          ...(shouldPauseOtherFilters && f.isAnimating ? {isAnimating: false} : {})
         }
       : f
   );
@@ -2355,24 +2376,21 @@ export const toggleFilterFeatureUpdater = (
  */
 export const removeFilterUpdater = (
   state: VisState,
-  action: VisStateActions.RemoveFilterUpdaterAction
-): VisState => {
-  const {idx} = action;
-  const {dataId, id} = state.filters[idx];
+  {idx}: VisStateActions.RemoveFilterUpdaterAction
+): VisState => refreshAfterFilterRemoval(chartFilters.removeFilterSelection(state, idx));
 
-  const newFilters = [
-    ...state.filters.slice(0, idx),
-    ...state.filters.slice(idx + 1, state.filters.length)
-  ];
-
+function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.FilterRemoval<S>): S {
+  const {state, removed, newFilters} = change;
+  if (!removed.length) {
+    return state;
+  }
+  const dataId =
+    removed.length === 1 ? removed[0].dataId : uniq(removed.flatMap(filter => filter.dataId));
   const filteredDatasets = applyFiltersToDatasets(dataId, state.datasets, newFilters, state.layers);
-  const newEditor =
-    getFilterIdInFeature(state.editor.selectedFeature) === id
-      ? {
-          ...state.editor,
-          selectedFeature: null
-        }
-      : state.editor;
+  const selectedFilterId = getFilterIdInFeature(state.editor.selectedFeature);
+  const newEditor = removed.some(filter => filter.id === selectedFilterId)
+    ? {...state.editor, selectedFeature: null}
+    : state.editor;
 
   let newState = set(['filters'], newFilters, state);
   newState = set(['datasets'], filteredDatasets, newState);
@@ -2380,7 +2398,7 @@ export const removeFilterUpdater = (
   newState = set(['editor'], newEditor, newState);
 
   return updateAllLayerDomainData(newState, dataId, undefined);
-};
+}
 
 /**
  * Add a new layer
@@ -2548,6 +2566,9 @@ export const removeLayerGroupUpdater = (
   };
 };
 
+// Keep the pre-toggle choices on the live group only. Saved maps keep their existing format.
+const hiddenBeforeGroupToggle = Symbol('hiddenBeforeGroupToggle');
+
 /**
  * Update a layer group (label, visibility, layer membership)
  * @memberof visStateUpdaters
@@ -2572,15 +2593,26 @@ export const updateLayerGroupUpdater = (
     });
   }
 
-  const newLayerGroup = {
+  const newLayerGroup: typeof layerGroup & {[hiddenBeforeGroupToggle]?: string[]} = {
     ...layerGroup,
     ...options
   };
 
   if (newLayerGroup.isVisible !== layerGroup.isVisible) {
-    const layerIds = getFlatLayerOrder(newLayerGroup.layerOrder);
+    const layerIds = new Set(getFlatLayerOrder(newLayerGroup.layerOrder));
+    if (newLayerGroup.isVisible) {
+      for (const id of newLayerGroup[hiddenBeforeGroupToggle] ?? []) {
+        layerIds.delete(id);
+      }
+      delete newLayerGroup[hiddenBeforeGroupToggle];
+    } else {
+      newLayerGroup[hiddenBeforeGroupToggle] = state.layers
+        .filter(layer => layerIds.has(layer.id) && !layer.config.isVisible)
+        .map(layer => layer.id);
+    }
+
     newState = newState.layers.reduce((acc, layer) => {
-      if (layerIds.includes(layer.id)) {
+      if (layerIds.has(layer.id)) {
         return layerConfigChangeUpdater(acc, {
           oldLayer: layer,
           newConfig: {isVisible: newLayerGroup.isVisible}
@@ -3018,22 +3050,11 @@ function removeChartsAndFilters<T extends VisState>(
     return state;
   }
   const removedIds = new Set(removed.map(chart => chart.id));
-  const filterIds = new Set(
-    removed.flatMap(chart => {
-      const id = chart.crossFilter?.filterId;
-      return id ? [id, `${id}-x`, `${id}-y`] : [];
-    })
-  );
-  let nextState: VisState = {
+  const nextState = {
     ...state,
     charts: charts.filter(chart => !removedIds.has(chart.id))
   };
-  if (filterIds.size) {
-    nextState = nextState.filters.reduceRight((accu, filter, idx) => {
-      return filterIds.has(filter.id) ? removeFilterUpdater(accu, {idx}) : accu;
-    }, nextState);
-  }
-  return nextState as T;
+  return refreshAfterFilterRemoval(chartFilters.removeChartFilters(nextState, removed));
 }
 
 /**
@@ -3087,7 +3108,7 @@ export const updateChartUpdater = (
     return state;
   }
   const prev = state.charts[idx];
-  const dataIdChanged = typeof props.dataId === 'string' && props.dataId !== prev.dataId;
+  const dataIdChanged = props.dataId !== undefined && props.dataId !== prev.dataId;
   const layerIdChanged =
     isLayerChartConfig(prev) &&
     typeof (props as LayerChartConfig).layerId === 'string' &&
@@ -3102,20 +3123,7 @@ export const updateChartUpdater = (
       });
     }
   }
-  const charts = [...state.charts];
-  charts[idx] = next;
-  let nextState: VisState = {
-    ...state,
-    charts
-  };
-  const filterId = next.crossFilter?.filterId || prev.crossFilter?.filterId;
-  if (prev.crossFilter?.enabled && !next.crossFilter?.enabled && filterId) {
-    const ownedFilterIds = new Set([filterId, `${filterId}-x`, `${filterId}-y`]);
-    nextState = nextState.filters.reduceRight((accu, filter, idx) => {
-      return ownedFilterIds.has(filter.id) ? removeFilterUpdater(accu, {idx}) : accu;
-    }, nextState);
-  }
-  return nextState;
+  return refreshAfterFilterRemoval(chartFilters.updateChartSelection(state, idx, next));
 };
 
 /**
@@ -3131,6 +3139,8 @@ export const removeChartUpdater = (
 // ANNOTATION UPDATERS
 
 function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
+  const labelBackground = normalizeAnnotationLabelBackground(config?.labelBackground);
+  const propertyTransitions = normalizeLayerPropertyTransitions(config?.propertyTransitions);
   const kind = config?.kind ?? INITIAL_ANNOTATION_KIND;
   const providedAngle = Number.isFinite((config as any)?.angle) ? (config as any).angle : undefined;
   const derivedFromAngle =
@@ -3147,14 +3157,27 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
     (kind === AnnotationKind.TEXT || kind === AnnotationKind.RULER
       ? undefined
       : INITIAL_ANNOTATION_TEXT_VERTICAL_POSITION);
+  const elevation =
+    kind === AnnotationKind.POINT
+      ? normalizeAnnotationElevation((config as any)?.elevation, config?.anchorPoint ?? [0, 0])
+      : undefined;
+  const verticalScale =
+    kind === AnnotationKind.POINT
+      ? normalizeAnnotationVerticalScale((config as any)?.verticalScale)
+      : undefined;
   const base = {
+    ...(verticalScale ? {verticalScale} : {}),
+    ...(elevation ? {elevation} : {}),
     id: config?.id ?? generateHashId(6),
     kind,
+    ...normalizeAnnotationCaption({...config, kind}),
     isVisible: config?.isVisible ?? true,
+    ...(propertyTransitions !== undefined ? {propertyTransitions} : {}),
     autoSize: config?.autoSize ?? true,
     autoSizeY: config?.autoSizeY ?? true,
     anchorPoint: config?.anchorPoint ?? ([0, 0] as [number, number]),
     label: config?.label ?? 'New Annotation',
+    ...(labelBackground ? {labelBackground} : {}),
     ...(config?.editorState ? {editorState: config.editorState} : {}),
     lineColor: config?.lineColor ?? INITIAL_ANNOTATION_LINE_COLOR,
     lineWidth: config?.lineWidth ?? INITIAL_ANNOTATION_LINE_WIDTH,
@@ -3195,6 +3218,7 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
         radiusInMeters: (config as any)?.radiusInMeters ?? 1000
       };
     case AnnotationKind.RULER: {
+      const rulerStyle = normalizeRulerStyle((config as Partial<RulerAnnotation>)?.rulerStyle);
       const anchorPoint = base.anchorPoint;
       const shifted = addMetersToLngLat(anchorPoint, [
         INITIAL_ANNOTATION_RULER_LENGTH_METERS,
@@ -3211,7 +3235,8 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
         kind: AnnotationKind.RULER,
         endPoint: (config as any)?.endPoint ?? defaultEndPoint,
         showCustomText: (config as any)?.showCustomText ?? true,
-        showDistance: (config as any)?.showDistance ?? true
+        showDistance: (config as any)?.showDistance ?? true,
+        ...(rulerStyle ? {rulerStyle} : {})
       };
     }
     case AnnotationKind.TEXT:
@@ -3285,6 +3310,38 @@ export const updateAnnotationUpdater = (
   } else {
     nextAnnotation = {...prev, ...config} as Annotation;
   }
+  if (Object.prototype.hasOwnProperty.call(config, 'propertyTransitions')) {
+    const propertyTransitions = normalizeLayerPropertyTransitions(config.propertyTransitions);
+    if (propertyTransitions === undefined) delete nextAnnotation.propertyTransitions;
+    else nextAnnotation.propertyTransitions = propertyTransitions;
+  }
+
+  const background = normalizeAnnotationLabelBackground(nextAnnotation.labelBackground);
+  if (background) nextAnnotation.labelBackground = background;
+  else delete nextAnnotation.labelBackground;
+  if (nextAnnotation.kind === AnnotationKind.RULER) {
+    const style = normalizeRulerStyle(nextAnnotation.rulerStyle);
+    if (style) nextAnnotation.rulerStyle = style;
+    else delete nextAnnotation.rulerStyle;
+  }
+  const elevation =
+    nextAnnotation.kind === AnnotationKind.POINT
+      ? normalizeAnnotationElevation(nextAnnotation.elevation, nextAnnotation.anchorPoint)
+      : undefined;
+  delete (nextAnnotation as any).elevation;
+  if (elevation && nextAnnotation.kind === AnnotationKind.POINT)
+    nextAnnotation.elevation = elevation;
+  const verticalScale =
+    nextAnnotation.kind === AnnotationKind.POINT
+      ? normalizeAnnotationVerticalScale(nextAnnotation.verticalScale)
+      : undefined;
+  delete (nextAnnotation as any).verticalScale;
+  if (verticalScale && nextAnnotation.kind === AnnotationKind.POINT)
+    nextAnnotation.verticalScale = verticalScale;
+  const caption = normalizeAnnotationCaption(nextAnnotation);
+  delete nextAnnotation.viewport;
+  delete nextAnnotation.readout;
+  Object.assign(nextAnnotation, caption);
 
   const newAnnotations = [...state.annotations];
   newAnnotations[idx] = nextAnnotation;
@@ -3716,56 +3773,9 @@ export const toggleLayerForMapUpdater = (
   };
 };
 
-function hasTabularDatasetData(data?: ProtoDataset['data'] | null): boolean {
-  return Boolean(
-    data?.rows?.length || data?.cols?.length || (data as {arrowTable?: unknown})?.arrowTable
-  );
-}
-
-function needsExternallyHostedHydrate(dataset: ProtoDataset): boolean {
-  return (
-    dataset.info?.type === DatasetType.EXTERNALLY_HOSTED &&
-    typeof dataset.metadata?.source === 'string' &&
-    !hasTabularDatasetData(dataset.data)
-  );
-}
-
-async function hydrateExternallyHostedProtoDataset({
-  arg: dataset,
-  onProgress
-}: {
-  arg: ProtoDataset;
-  onProgress: (progress: {loaded: number; total?: number; percent: number}) => void;
-}): Promise<ProtoDataset> {
-  if (!needsExternallyHostedHydrate(dataset)) {
-    return dataset;
-  }
-  const loaded = await loadExternallyHostedDataset({
-    source: dataset.metadata?.source as string,
-    format: getRemoteSourceFormat(dataset.metadata),
-    size: typeof dataset.metadata?.size === 'number' ? dataset.metadata.size : undefined,
-    bypassCache: getDatasetRefreshIntervalMs(dataset.metadata) > 0,
-    onProgress
-  });
-  if (!loaded.data) {
-    throw new Error(`No data loaded from ${dataset.metadata?.source}`);
-  }
-  return {
-    ...dataset,
-    data: loaded.data,
-    metadata: {
-      ...dataset.metadata,
-      etag: loaded.etag,
-      lastModified: loaded.lastModified,
-      ...(typeof loaded.size === 'number' ? {size: loaded.size} : {}),
-      lastFetchedAt: Date.now(),
-      refreshStatus: 'idle'
-    }
-  };
-}
-
 const HYDRATE_EXTERNALLY_HOSTED_DATASET_TASK = Task.fromPromiseWithProgress(
-  hydrateExternallyHostedProtoDataset,
+  ({arg, onProgress}: {arg: ProtoDataset; onProgress: (progress: RemoteLoadProgress) => void}) =>
+    hydrateExternallyHostedDataset(arg, {onProgress}),
   'HYDRATE_EXTERNALLY_HOSTED_DATASET_TASK'
 );
 
@@ -3960,6 +3970,44 @@ function fieldNamesEqual(current: {name: string}[], incoming?: {name: string}[] 
 }
 
 /**
+ * A feed can briefly omit fields. Reject only snapshots that would break a
+ * filter or field encoding; unrelated changes still use the existing rebind path.
+ */
+function getMissingRefreshBindings(
+  state: VisState,
+  dataId: string,
+  incoming: {name: string}[]
+): string[] {
+  const current = new Set(state.datasets[dataId].fields.map(field => field.name));
+  const next = new Set(incoming.map(field => field.name));
+  const missing = new Set<string>();
+  const check = (name: string | null | undefined) => {
+    if (name && current.has(name) && !next.has(name)) missing.add(name);
+  };
+  for (const filter of state.filters) {
+    const index = filter.dataId.indexOf(dataId);
+    if (index >= 0 && filter.type !== FILTER_TYPES.polygon) {
+      check(filter.name[index]);
+      if (filter.type === FILTER_TYPES.timeRange) {
+        check(toArray(filter.endName)[index]);
+        if (index === 0) {
+          check(filter.yAxis?.name);
+          check(filter.plotType?.groupBy?.fieldName);
+        }
+      }
+    }
+  }
+  for (const layer of state.layers) {
+    if (layer.config.dataId !== dataId) continue;
+    Object.values(layer.config.columns).forEach(column => check(column.value));
+    if (layer.type === 'point') check(layer.config.visConfig.fillOpacityField);
+    Object.values(layer.visualChannels).forEach(({field}) => check(layer.config[field]?.name));
+    layer.config.textLabel?.forEach(label => check(label.field?.name));
+  }
+  return [...missing];
+}
+
+/**
  * When a remote snapshot changes column names, old layer fieldIdx / filter names
  * can point at the wrong column. Re-bind by name and drop configs that no longer fit.
  */
@@ -4064,7 +4112,22 @@ export function refreshDatasetSuccessUpdater(
     ...(typeof result.size === 'number' ? {size: result.size} : {})
   };
 
-  const schemaUnchanged = fieldNamesEqual(dataset.fields, result.data?.fields);
+  const incomingFields = result.data?.fields;
+  const schemaUnchanged = fieldNamesEqual(dataset.fields, incomingFields);
+
+  if (!schemaUnchanged && !result.notModified && incomingFields) {
+    const missing = getMissingRefreshBindings(state, dataId, incomingFields);
+    if (missing.length) {
+      return refreshDatasetErrorUpdater(state, {
+        dataId,
+        error: new Error(
+          `Refresh skipped: missing columns used by this map: ${missing.join(
+            ', '
+          )}. Existing data and settings were kept.`
+        )
+      });
+    }
+  }
 
   // Apply the snapshot to the table currently in the store. Progress may have
   // copied it off the object that started the fetch; the task never mutates it.
@@ -4862,9 +4925,20 @@ function reconcileLayerWithNewSchema(
     configPatch.columns = {...layer.config.columns, ...columnsPatch};
   }
 
-  const {pulseTimeField} = layer.config.visConfig;
-  if (layer.type === LAYER_TYPES.point && pulseTimeField && renames[pulseTimeField]) {
-    configPatch.visConfig = {...layer.config.visConfig, pulseTimeField: renames[pulseTimeField]};
+  if (layer.config.tooltipFields) {
+    configPatch.tooltipFields = layer.config.tooltipFields.map(name =>
+      Object.prototype.hasOwnProperty.call(renames, name) ? renames[name] : name
+    );
+  }
+
+  if (layer.type === LAYER_TYPES.point) {
+    for (const key of ['pulseTimeField', 'fillOpacityField']) {
+      const field = layer.config.visConfig[key];
+      if (field && Object.prototype.hasOwnProperty.call(renames, field)) {
+        configPatch.visConfig ??= {...layer.config.visConfig};
+        configPatch.visConfig[key] = renames[field];
+      }
+    }
   }
 
   // follow renamed visual-channel fields (colorField, sizeField, ...)
@@ -5010,6 +5084,8 @@ export function updateDatasetUpdater(
   const datasetIdsToRefilter = new Set<string>([dataId]);
 
   // 2. reconcile filters
+  const resetRangeIds = new Set<string>();
+  let warnRangeReset = false;
   let newFilters = state.filters
     .map(filter => {
       const vi = filter.dataId.indexOf(dataId);
@@ -5071,6 +5147,17 @@ export function updateDatasetUpdater(
         yAxis = yAxisField && FILTER_PLOT_Y_AXIS_TYPES.has(yAxisField.type) ? yAxisField : null;
       }
 
+      // Numeric intervals are not categorical selections. Do not copy their
+      // endpoints or create a category chip for every distinct matching value.
+      const rangeBecameString =
+        filter.type === FILTER_TYPES.range &&
+        updated.type === FILTER_TYPES.multiSelect &&
+        newFieldsByName.get(newName)?.type === ALL_FIELD_TYPES.string;
+      if (rangeBecameString) {
+        resetRangeIds.add(filter.id);
+        warnRangeReset ||= filter.enabled !== false;
+      }
+
       let nextFilter = {
         ...updated,
         yAxis,
@@ -5079,7 +5166,9 @@ export function updateDatasetUpdater(
           : {}),
         // clamp the user's previous selection into the new domain instead of
         // resetting it to the full range
-        value: adjustValueToFilterDomain(filter.value, updated)
+        ...(rangeBecameString
+          ? {value: [], inverted: false}
+          : {value: adjustValueToFilterDomain(filter.value, updated)})
       };
       if (leavingTimeFilter) {
         nextFilter = clearTimelineFilterState(nextFilter);
@@ -5101,6 +5190,23 @@ export function updateDatasetUpdater(
         : updateFilterPlot(newDatasets, nextFilter, dataId, state.layers);
     })
     .filter(Boolean) as Filter[];
+
+  let charts = remapChartsForDataset(state.charts, dataId, renames, newFieldsByName);
+  if (resetRangeIds.size) {
+    const owners = charts.filter(chart =>
+      chartFilters.chartFilterIds(chart).some(id => resetRangeIds.has(id))
+    );
+    if (owners.length) {
+      const removal = chartFilters.removeChartFilters({...state, filters: newFilters}, owners);
+      newFilters = removal.newFilters;
+      removal.removed.forEach(filter => filter.dataId.forEach(id => datasetIdsToRefilter.add(id)));
+      charts = charts.map(chart =>
+        chart.crossFilter && owners.includes(chart)
+          ? {...chart, crossFilter: {...chart.crossFilter, value: {}}}
+          : chart
+      );
+    }
+  }
 
   // 3. reconcile layers
   const layersToRemove: string[] = [];
@@ -5175,7 +5281,7 @@ export function updateDatasetUpdater(
     filters: newFilters,
     layers: newLayers,
     interactionConfig,
-    charts: remapChartsForDataset(state.charts, dataId, renames, newFieldsByName)
+    charts
   };
 
   // 6. drop layers that lost their required columns
@@ -5187,6 +5293,22 @@ export function updateDatasetUpdater(
 
   // 7. recompute layer domains + data for the updated dataset
   nextState = updateAllLayerDomainData(nextState, dataId);
+
+  if (warnRangeReset) {
+    return withTask(
+      nextState,
+      ACTION_TASK_ADD_NOTIFICATION().map(() =>
+        addNotification(
+          createNotification({
+            id: `numeric-range-reset-${dataId}`,
+            type: 'warning',
+            message:
+              'Changing a column to text reset its numeric range filter. Select text values to filter the column again.'
+          })
+        )
+      )
+    );
+  }
 
   return nextState;
 }
@@ -5891,6 +6013,32 @@ export function updateFileLoadingProgressUpdater(state, {fileName, progress}) {
   // @ts-expect-error
   return pick_('fileLoadingProgress')(pick_(fileName)(merge_(progress)))(state);
 }
+
+type BinInputs = {data?: unknown; _filterData?: unknown};
+
+function clearStaleBinPicks(
+  picks: Pick<VisState, 'clicked' | 'hoverInfo'>,
+  layer: Layer,
+  previousData: BinInputs | undefined,
+  nextData: BinInputs | undefined
+): Pick<VisState, 'clicked' | 'hoverInfo'> {
+  if (
+    (layer.type !== 'grid' && layer.type !== 'hexagon') ||
+    (previousData?.data === nextData?.data && previousData?._filterData === nextData?._filterData)
+  ) {
+    return picks;
+  }
+
+  const {clicked, hoverInfo} = picks;
+  return {
+    clicked: layer.isLayerHovered(clicked) ? null : clicked,
+    // Keep the pointer's map and coordinate for the coordinate tooltip.
+    hoverInfo: layer.isLayerHovered(hoverInfo)
+      ? {...hoverInfo, picked: false, object: null, index: -1, layer: null}
+      : hoverInfo
+  };
+}
+
 /**
  * Helper function to update layer domains for an array of datasets
  */
@@ -5902,6 +6050,7 @@ export function updateAllLayerDomainData<S extends VisState>(
   const dataIds = typeof dataId === 'string' ? [dataId] : dataId;
   const newLayers: Layer[] = [];
   const newLayerData: any[] = [];
+  let picks = {clicked: state.clicked, hoverInfo: state.hoverInfo};
 
   state.layers.forEach((oldLayer, i) => {
     if (oldLayer.config.dataId && dataIds.includes(oldLayer.config.dataId)) {
@@ -5911,7 +6060,10 @@ export function updateAllLayerDomainData<S extends VisState>(
           ? oldLayer
           : oldLayer.updateLayerDomain(state.datasets, updatedFilter);
 
-      const {layerData, layer} = calculateLayerData(newLayer, state, state.layerData[i]);
+      const previousData = state.layerData[i];
+      const {layerData, layer} = calculateLayerData(newLayer, state, previousData);
+
+      picks = clearStaleBinPicks(picks, oldLayer, previousData, layerData);
 
       newLayers.push(layer);
       newLayerData.push(layerData);
@@ -5921,13 +6073,7 @@ export function updateAllLayerDomainData<S extends VisState>(
     }
   });
 
-  const newState = {
-    ...state,
-    layers: newLayers,
-    layerData: newLayerData
-  };
-
-  return newState;
+  return {...state, layers: newLayers, layerData: newLayerData, ...picks};
 }
 
 export function updateAnimationDomain<S extends VisState>(state: S): S {
@@ -6691,7 +6837,7 @@ export function convertEditorFeaturesToLayerUpdater(
 
   let data;
   try {
-    data = processGeojson(editorFeaturesToFeatureCollection(features));
+    data = processConvertedGeojson(editorFeaturesToFeatureCollection(features));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return withTask(
@@ -6843,7 +6989,7 @@ export function extractDataFromFeatureUpdater(
   try {
     data =
       extracted.kind === 'geojson'
-        ? processGeojson({
+        ? processConvertedGeojson({
             type: 'FeatureCollection',
             features: extracted.features
           })
@@ -7508,6 +7654,21 @@ export function replaceDatasetDepsInState<T extends VisState>(
           mergerOptions.toMergeProp !== undefined
             ? toArray(replacedState[mergerOptions.toMergeProp] ?? [])
             : [];
+
+        // An annotation can reference one dataset for its count and another for
+        // its elevation. Update both even if the first replacement parked it.
+        if (props[i] === 'annotations' && replaceParentDatasetIds && parkedElsewhere.length) {
+          const replacements = replaceParentDatasetIds(parkedElsewhere, dataId, dataIdToUse);
+          if (replacements?.length) {
+            const byId = new Map(replacements.map(annotation => [annotation.id, annotation]));
+            replacedState = {
+              ...replacedState,
+              annotationsToBeMerged: parkedElsewhere.map(
+                annotation => byId.get(annotation.id) ?? annotation
+              )
+            };
+          }
+        }
 
         const replacedItem =
           replaceParentDatasetIds?.(propValue, dataId, dataIdToUse) ||

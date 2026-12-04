@@ -13,10 +13,32 @@ import {
   getFormatter,
   defaultFormatter,
   formatNumber,
-  roundToFour
+  roundToFour,
+  timeToUnixMilli
 } from '@kepler.gl/utils';
 import {processLayerBounds} from '@kepler.gl/reducers';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+
+test('dataUtils -> timeToUnixMilli preserves explicit numeric ISO offsets', t => {
+  const format = 'YYYY-M-DTH:m:s';
+  const midnight = Date.UTC(2024, 0, 2);
+  t.equal(timeToUnixMilli('2024-01-02T05:30:00.125+05:30', format), midnight + 125);
+  t.equal(timeToUnixMilli('2024-01-01T20:30:00-0330', format), midnight);
+  t.equal(timeToUnixMilli('2024-01-02 02:00:00+02:00', 'YYYY-M-D H:m:s'), midnight);
+  t.equal(timeToUnixMilli('2024-01-02T02:00+02:00', 'YYYY-MM-DD[T]HH:mm'), midnight);
+  t.equal(timeToUnixMilli('2024-01-02T02:00:00.12+02:00', format), midnight + 120);
+  t.ok(Number.isNaN(timeToUnixMilli('2024-01-02T24:01:00+02:00', format)));
+  t.equal(timeToUnixMilli('2024-02-29T02:00:00+02:00', format), Date.UTC(2024, 1, 29));
+  t.ok(Number.isNaN(timeToUnixMilli('2023-02-29T02:00:00+02:00', format)));
+
+  t.equal(timeToUnixMilli('2024-01-02T00:00:00', format), midnight);
+  t.equal(timeToUnixMilli('02/01/2024 02:00+02:00', 'DD/MM/YYYY HH:mmZ'), midnight);
+  t.equal(timeToUnixMilli('2024-02-01T00:00:00+02:00', 'YYYY-DD-MMTHH:mm:ss'), midnight);
+  t.equal(timeToUnixMilli(midnight, 'X'), midnight);
+  t.equal(timeToUnixMilli(midnight / 1000, 'x'), midnight);
+  t.equal(timeToUnixMilli(new Date(midnight), ''), midnight);
+  t.end();
+});
 
 test('dataUtils -> clamp', t => {
   t.equal(clamp([0, 1], 2), 1, 'should clamp 2 to 1 for [0,1]');

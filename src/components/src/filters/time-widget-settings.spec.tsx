@@ -78,6 +78,21 @@ afterAll(() => {
   window.IntersectionObserver = originalIntersectionObserver;
 });
 
+test('associates timeline interval and chart switches with their visible labels', async () => {
+  const user = userEvent.setup();
+  const {setFilterPlot} = renderSettings({
+    ...baseFilter,
+    yAxis: {name: 'value'} as TimeRangeFilter['yAxis']
+  });
+
+  expect(screen.getByRole('spinbutton', {name: 'Interval'})).toHaveValue(2);
+  expect(screen.getByRole('checkbox', {name: 'Group others'})).toBeDisabled();
+  const fitY = screen.getByRole('checkbox', {name: 'Fit Y'});
+  expect(fitY).not.toBeChecked();
+  await user.click(screen.getByText('Fit Y'));
+  expect(setFilterPlot).toHaveBeenCalledWith({plotType: {yAxisAutoRange: true}});
+});
+
 describe('TimeWidgetSettings histogram grouping sources', () => {
   function categoryLayer(id = 'categories', dataId = 'data') {
     const layer = new KeplerGlLayers.PointLayer({id, dataId, label: `Map ${id}`});

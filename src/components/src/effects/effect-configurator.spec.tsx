@@ -11,6 +11,7 @@ import {Effect} from '@kepler.gl/types';
 import {createEffect} from '@kepler.gl/effects';
 import {LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
 import EffectConfiguratorFactory from './effect-configurator';
+import EffectAnimationControl from './effect-animation-control';
 import RangeSliderFactory from '../common/range-slider';
 import EffectTimeConfiguratorFactory from './effect-time-configurator';
 import SurfaceFogElevationSectionFactory from './surface-fog-section';
@@ -62,13 +63,9 @@ const Elevation = (() => <div>elevation section</div>) as ReturnType<
   typeof SurfaceFogElevationSectionFactory
 >;
 const Configurator = EffectConfiguratorFactory(Slider, Time, Elevation);
-const RealConfigurator = EffectConfiguratorFactory(
-  RangeSliderFactory(
-    () => <></>,
-    () => <></>
-  ),
-  Time,
-  Elevation
+const RealSlider = RangeSliderFactory(
+  () => <></>,
+  () => <></>
 );
 function Wrapper({children}: {children: React.ReactNode}) {
   return (
@@ -96,11 +93,341 @@ function setup(effect: Effect, Component = Configurator) {
   });
   return {update, ...view};
 }
+// Test the shared animation settings directly; configurators no longer launch them.
+function setupAnimation(effect: Effect, name = 'amount', RangeSlider = Slider) {
+  const value =
+    effect.parameters[name] ??
+    effect.getParameterDescriptions().find(d => d.name === name)?.defaultValue ??
+    0;
+  effect.animation = {
+    ...effect.animation,
+    [name]: effect.animation?.[name] ?? [
+      {
+        id: `${name}-1`,
+        startValue: value,
+        endValue: value,
+        easing: 'easeInOut',
+        startTimeMs: 0,
+        endTimeMs: 10000
+      }
+    ]
+  };
+  const update = jest.fn();
+  let key = 0;
+  const settings = () => (
+    <EffectAnimationControl
+      key={key}
+      {...{effect, name, RangeSlider}}
+      blockId={effect.animation![name][0].id}
+      onClose={() => view.rerender(<></>)}
+      updateEffectConfig={update}
+    />
+  );
+  const view = render(settings(), {wrapper: Wrapper});
+  return {
+    update,
+    ...view,
+    reopen: () => {
+      key++;
+      view.rerender(settings());
+    }
+  };
+}
 function change(index: number, value: number) {
   fireEvent.change(screen.getAllByRole('spinbutton')[index], {target: {value: String(value)}});
 }
 
 describe('effect parameter editing', () => {
+  test('settings open with saved endpoints and preserve drafts across playback renders', () => {
+    const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.6});
+    effect.animation = {
+      amount: [
+        {
+          id: 'amount-1',
+          startValue: 0.2,
+          endValue: 0.8,
+          easing: 'linear',
+          startTimeMs: 2000,
+          endTimeMs: 7000
+        }
+      ]
+    };
+    const update = jest.fn();
+    const onClose = jest.fn();
+    const props = {
+      effect,
+      name: 'amount',
+      blockId: 'amount-1',
+      RangeSlider: Slider,
+
+      onClose,
+      updateEffectConfig: update
+    };
+    const {rerender} = render(<EffectAnimationControl {...props} />, {wrapper: Wrapper});
+    const startValue = within(screen.getByRole('group', {name: 'Start value'})).getByRole(
+      'spinbutton'
+    );
+    const endValue = within(screen.getByRole('group', {name: 'End value'})).getByRole('spinbutton');
+    expect(startValue).toHaveValue(0.2);
+    expect(endValue).toHaveValue(0.8);
+    expect(screen.getByRole('spinbutton', {name: 'Start time (seconds)'})).toHaveValue(2);
+    expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(7);
+    fireEvent.change(startValue, {target: {value: '0.3'}});
+    fireEvent.change(endValue, {target: {value: '0.9'}});
+    fireEvent.change(screen.getByRole('spinbutton', {name: 'Start time (seconds)'}), {
+      target: {value: '3'}
+    });
+    fireEvent.change(screen.getByRole('spinbutton', {name: 'End time (seconds)'}), {
+      target: {value: '8'}
+    });
+    rerender(
+      <EffectAnimationControl {...props} effect={{...effect, parameters: {amount: 0.95}}} />
+    );
+    expect(startValue).toHaveValue(0.3);
+    expect(endValue).toHaveValue(0.9);
+    expect(screen.getByRole('spinbutton', {name: 'Start time (seconds)'})).toHaveValue(3);
+    expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(8);
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    expect(update).toHaveBeenCalledWith(null, effect.id, {
+      animation: {
+        amount: [
+          {
+            id: 'amount-1',
+            startValue: 0.3,
+            endValue: 0.9,
+            easing: 'linear',
+            startTimeMs: 3000,
+            endTimeMs: 8000
+          }
+        ]
+      }
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('settings follow timeline timing edits while preserving endpoint drafts', () => {
+    const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.6});
+    effect.animation = {
+      amount: [
+        {
+          id: 'amount-1',
+          startValue: 0.2,
+          endValue: 0.8,
+          easing: 'linear',
+          startTimeMs: 2000,
+          endTimeMs: 7000
+        }
+      ]
+    };
+    const update = jest.fn();
+    const props = {
+      effect,
+      name: 'amount',
+      blockId: 'amount-1',
+      RangeSlider: Slider,
+
+      updateEffectConfig: update
+    };
+    const {rerender} = render(<EffectAnimationControl {...props} />, {wrapper: Wrapper});
+    const endValue = within(screen.getByRole('group', {name: 'End value'})).getByRole('spinbutton');
+    fireEvent.change(endValue, {target: {value: '0.9'}});
+    effect.animation = {
+      amount: [{...effect.animation.amount[0], startTimeMs: 4000, endTimeMs: 9000}]
+    };
+    rerender(<EffectAnimationControl {...props} effect={{...effect}} />);
+    expect(screen.getByRole('spinbutton', {name: 'Start time (seconds)'})).toHaveValue(4);
+    expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(9);
+    expect(endValue).toHaveValue(0.9);
+    effect.animation = {
+      amount: [
+        {
+          id: 'amount-1',
+          startTimeMs: 0,
+          endTimeMs: 10000,
+          startValue: 0.2,
+          endValue: 0.8,
+          easing: 'linear'
+        }
+      ]
+    };
+    rerender(<EffectAnimationControl {...props} effect={{...effect}} />);
+    expect(screen.getByRole('spinbutton', {name: 'Start time (seconds)'})).toHaveValue(0);
+    expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(10);
+    rerender(<EffectAnimationControl {...props} effect={{...effect}} />);
+    expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(10);
+    expect(endValue).toHaveValue(0.9);
+    effect.animation = {
+      amount: [{...effect.animation.amount[0], startTimeMs: 4000, endTimeMs: 9000}]
+    };
+    rerender(<EffectAnimationControl {...props} effect={{...effect}} />);
+    expect(screen.getByRole('spinbutton', {name: 'Start time (seconds)'})).toHaveValue(4);
+    expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(9);
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    expect(update.mock.lastCall[2].animation.amount).toEqual([
+      {
+        id: 'amount-1',
+        startValue: 0.2,
+        endValue: 0.9,
+        easing: 'linear',
+        startTimeMs: 4000,
+        endTimeMs: 9000
+      }
+    ]);
+  });
+
+  test('effect time inputs round displayed and edited seconds without changing untouched timing', () => {
+    const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.6});
+    const timing = {
+      id: 'amount-1',
+      startValue: 0.2,
+      endValue: 0.8,
+      easing: 'linear' as const,
+      startTimeMs: 1234.5678,
+      endTimeMs: 9876.5432
+    };
+    effect.animation = {amount: [timing]};
+    const update = jest.fn();
+    const props = {
+      effect,
+      name: 'amount',
+      blockId: 'amount-1',
+      RangeSlider: Slider,
+
+      updateEffectConfig: update
+    };
+    const {rerender} = render(<EffectAnimationControl {...props} />, {wrapper: Wrapper});
+    expect(screen.getByRole('spinbutton', {name: 'Start time (seconds)'})).toHaveValue(1.23);
+    expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(9.88);
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    expect(update.mock.lastCall[2].animation.amount).toEqual([timing]);
+    rerender(<EffectAnimationControl key="reopened" {...props} />);
+    const start = screen.getByRole('spinbutton', {name: 'Start time (seconds)'});
+    const end = screen.getByRole('spinbutton', {name: 'End time (seconds)'});
+    effect.animation = {amount: [{...timing, startTimeMs: 3456.789, endTimeMs: 8765.432}]};
+    rerender(<EffectAnimationControl key="reopened" {...props} effect={{...effect}} />);
+    expect(start).toHaveValue(3.46);
+    expect(end).toHaveValue(8.77);
+    fireEvent.change(start, {target: {value: ''}});
+    expect(start).toHaveValue(null);
+    expect(screen.getByRole('button', {name: 'Save'})).toBeDisabled();
+    fireEvent.change(start, {target: {value: '2.3456'}});
+    fireEvent.change(end, {target: {value: '7.891'}});
+    expect(start).toHaveValue(2.35);
+    expect(end).toHaveValue(7.89);
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    expect(update.mock.lastCall[2].animation.amount).toEqual([
+      {
+        ...timing,
+        startTimeMs: 2350,
+        endTimeMs: 7890
+      }
+    ]);
+  });
+
+  test.each(['Cancel', 'Close effect settings', 'Remove animation'])(
+    '%s closes settings without applying an endpoint draft',
+    action => {
+      const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.5});
+      effect.animation = {
+        amount: [
+          {
+            id: 'amount-1',
+            startValue: 0,
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            endValue: 0.8,
+            easing: 'linear'
+          }
+        ]
+      };
+      const update = jest.fn();
+      const onClose = jest.fn();
+      render(
+        <EffectAnimationControl
+          effect={effect}
+          blockId="amount-1"
+          name="amount"
+          RangeSlider={Slider}
+          onClose={onClose}
+          updateEffectConfig={update}
+        />,
+        {wrapper: Wrapper}
+      );
+      fireEvent.change(
+        within(screen.getByRole('group', {name: 'Start value'})).getByRole('spinbutton'),
+        {target: {value: '0.3'}}
+      );
+      fireEvent.click(screen.getByRole('button', {name: action}));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      if (action === 'Remove animation')
+        expect(update).toHaveBeenCalledWith(null, effect.id, {animation: {}});
+      else expect(update).not.toHaveBeenCalled();
+      expect(effect.parameters.amount).toBe(0.5);
+    }
+  );
+
+  test.each([false, true])(
+    'new fog blocks always save explicit bounds (time edited: %s)',
+    explicit => {
+      const effect = makeEffect([{name: 'height', min: 0, max: 100}], {
+        height: 10
+      });
+      effect.type = 'surfaceFog';
+      effect.animation = {
+        height: [
+          {
+            id: 'height-1',
+            startValue: 10,
+            endValue: 10,
+            easing: 'easeInOut',
+            startTimeMs: 0,
+            endTimeMs: 14000
+          }
+        ]
+      };
+      const update = jest.fn();
+      render(
+        <EffectAnimationControl
+          effect={effect}
+          blockId="height-1"
+          name="height"
+          RangeSlider={Slider}
+          updateEffectConfig={update}
+        />,
+        {wrapper: Wrapper}
+      );
+      expect(
+        within(screen.getByRole('group', {name: 'Start value'})).getByRole('spinbutton')
+      ).toHaveValue(10);
+      expect(
+        within(screen.getByRole('group', {name: 'End value'})).getByRole('spinbutton')
+      ).toHaveValue(10);
+      expect(screen.getByRole('spinbutton', {name: 'Start time (seconds)'})).toHaveValue(0);
+      expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(14);
+      if (explicit) {
+        fireEvent.change(screen.getByRole('spinbutton', {name: 'End time (seconds)'}), {
+          target: {value: '12'}
+        });
+      }
+      fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+      expect(update).toHaveBeenCalledWith(null, effect.id, {
+        animation: {
+          height: [
+            {
+              id: 'height-1',
+              startValue: 10,
+              endValue: 10,
+              easing: 'easeInOut',
+              startTimeMs: 0,
+              endTimeMs: explicit ? 12000 : 14000
+            }
+          ]
+        }
+      });
+    }
+  );
+
   test('updates one component of a wrapped array without discarding its sibling', () => {
     const {update} = setup(
       makeEffect(
@@ -217,6 +544,59 @@ describe('effect parameter editing', () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  test('shows ordered ripple controls only for water and preserves them when water is toggled', () => {
+    const effect = createEffect({type: 'surfaceFog', parameters: {height: 75}});
+    const {update, rerender} = setup(effect);
+    const applyUpdate = () => {
+      effect.setProps(update.mock.calls[update.mock.calls.length - 1][2]);
+      rerender(<Configurator effect={effect} updateEffectConfig={update} />);
+    };
+    const speedControl = () =>
+      within(screen.getByText('Ripple Speed (×)').parentElement!).getByRole('spinbutton');
+    const modifierControl = () =>
+      within(screen.getByText('Ripple Modifier').parentElement!).getByRole('spinbutton');
+
+    expect(screen.queryByText('Ripple Speed (×)')).toBeNull();
+    expect(screen.queryByText('Ripple Modifier')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(update).toHaveBeenLastCalledWith(null, effect.id, {parameters: {pattern: true}});
+    applyUpdate();
+    expect(speedControl()).toHaveValue(1);
+    expect(modifierControl()).toHaveValue(0.3);
+    const sliders = screen.getAllByRole('spinbutton');
+    expect(sliders.indexOf(modifierControl())).toBe(sliders.indexOf(speedControl()) - 1);
+
+    for (const rippleSpeed of [0, 2.5]) {
+      fireEvent.change(speedControl(), {target: {value: String(rippleSpeed)}});
+      expect(update).toHaveBeenLastCalledWith(undefined, effect.id, {parameters: {rippleSpeed}});
+      applyUpdate();
+      expect(speedControl()).toHaveValue(rippleSpeed);
+    }
+
+    for (const rippleModifier of [0, 1, 0.4]) {
+      fireEvent.change(modifierControl(), {target: {value: String(rippleModifier)}});
+      expect(update).toHaveBeenLastCalledWith(undefined, effect.id, {parameters: {rippleModifier}});
+      applyUpdate();
+      expect(modifierControl()).toHaveValue(rippleModifier);
+      expect(speedControl()).toHaveValue(2.5);
+    }
+
+    fireEvent.click(screen.getByRole('checkbox'));
+    applyUpdate();
+    expect(screen.queryByText('Ripple Speed (×)')).toBeNull();
+    expect(screen.queryByText('Ripple Modifier')).toBeNull();
+    expect(effect.parameters).toMatchObject({
+      height: 75,
+      pattern: false,
+      rippleSpeed: 2.5,
+      rippleModifier: 0.4
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    applyUpdate();
+    expect(speedControl()).toHaveValue(2.5);
+    expect(modifierControl()).toHaveValue(0.4);
+  });
+
   test('elevation animation uses one specialized section instead of duplicate generic controls', () => {
     setup(
       makeEffect([
@@ -257,6 +637,28 @@ describe('effect parameter editing', () => {
     expect(update).toHaveBeenLastCalledWith(null, 'effect', {parameters: {}});
   });
 
+  test('shadow resolution presets are keyboard-accessible and reflect the saved selection', async () => {
+    const user = userEvent.setup();
+    const effect = {...makeEffect([]), type: LIGHT_AND_SHADOW_EFFECT.type};
+    const {rerender, update} = setup(effect);
+    const presets = within(screen.getByRole('group', {name: /shadow map resolution/i}));
+    expect(presets.getByRole('button', {name: 'Auto', pressed: true})).toBeVisible();
+    presets.getByRole('button', {name: 'High', pressed: false}).focus();
+    await user.keyboard('{Enter}');
+    expect(update).toHaveBeenCalledWith(null, 'effect', {
+      parameters: {shadowMapResolution: 1.5}
+    });
+
+    rerender(
+      <Configurator
+        effect={{...effect, parameters: {shadowMapResolution: 1.5}}}
+        updateEffectConfig={update}
+      />
+    );
+    expect(presets.getByRole('button', {name: 'High', pressed: true})).toBeVisible();
+    expect(presets.getByRole('button', {name: 'Auto', pressed: false})).toBeVisible();
+  });
+
   test('shadow intensity controls update their own parameter rather than every light', () => {
     const {update} = setup({
       ...makeEffect([{name: 'shadowIntensity', min: 0, max: 2}], {
@@ -276,39 +678,6 @@ describe('effect parameter editing', () => {
     ]);
   });
 
-  test('animation opens from the keyboard without saving and Escape discards the draft', async () => {
-    const user = userEvent.setup();
-    const {update} = setup(makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.5}));
-    screen.getByRole('button', {name: 'Animate amount'}).focus();
-    await user.keyboard('{Enter}');
-    const dialog = screen.getByRole('dialog', {name: 'Effect Transition: amount'});
-    fireEvent.change(
-      within(within(dialog).getByRole('group', {name: 'Start value'})).getByRole('spinbutton'),
-      {target: {value: '0.25'}}
-    );
-    fireEvent.change(
-      within(within(dialog).getByRole('group', {name: 'End value'})).getByRole('spinbutton'),
-      {target: {value: '0'}}
-    );
-    expect(update).not.toHaveBeenCalled();
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(update).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Animate amount'}));
-  });
-
-  test('transition help is accessible on focus without changing configuration', async () => {
-    const {update} = setup(makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.5}));
-    fireEvent.click(screen.getByRole('button', {name: 'Animate amount'}));
-    const help = screen.getByRole('button', {name: 'About effect transitions'});
-    fireEvent.focus(help);
-    const tooltip = await screen.findByRole('tooltip');
-    expect(help).toHaveAttribute('aria-describedby', tooltip.id);
-    expect(tooltip).toBeVisible();
-    expect(tooltip).toHaveTextContent(/Run in the effects panel or during video export/);
-    expect(update).not.toHaveBeenCalled();
-  });
-
   test.each([
     [2, 3],
     [2.25, 3.75],
@@ -318,9 +687,8 @@ describe('effect parameter editing', () => {
     async (start, end) => {
       const user = userEvent.setup();
       const effect = createEffect({type: 'magnify', parameters: {zoom: start}});
-      const {update} = setup(effect, RealConfigurator);
-      await user.click(screen.getByRole('button', {name: 'Animate zoom'}));
-      const dialog = within(screen.getByRole('dialog'));
+      const {update} = setupAnimation(effect, 'zoom', RealSlider);
+      const dialog = within(screen.getByRole('group', {name: /^Effect Transition:/}));
       const startInput = dialog.getByRole('spinbutton', {name: 'Start value'});
       const endInput = dialog.getByRole('spinbutton', {name: 'End value'});
       await user.click(startInput);
@@ -331,8 +699,18 @@ describe('effect parameter editing', () => {
       await user.click(dialog.getByRole('button', {name: 'Save'}));
       expect(update).toHaveBeenCalledTimes(1);
       expect(update).toHaveBeenCalledWith(null, effect.id, {
-        parameters: {zoom: start},
-        animation: {zoom: {startValue: start, endValue: end, easing: 'easeInOut'}}
+        animation: {
+          zoom: [
+            {
+              id: 'zoom-1',
+              startValue: start,
+              endValue: end,
+              easing: 'easeInOut',
+              startTimeMs: 0,
+              endTimeMs: 10000
+            }
+          ]
+        }
       });
     }
   );
@@ -340,9 +718,8 @@ describe('effect parameter editing', () => {
   test('labels real vector inputs by endpoint and component and saves only the edited component', async () => {
     const user = userEvent.setup();
     const effect = createEffect({type: 'magnify'});
-    const {update} = setup(effect, RealConfigurator);
-    await user.click(screen.getByRole('button', {name: 'Animate screenXY'}));
-    const dialog = within(screen.getByRole('dialog'));
+    const {update} = setupAnimation(effect, 'screenXY', RealSlider);
+    const dialog = within(screen.getByRole('group', {name: /^Effect Transition:/}));
     const inputs = ['Start', 'End'].flatMap(endpoint =>
       ['Position X', 'Position Y'].map(component =>
         dialog.getByRole('spinbutton', {name: `${endpoint} value (${component})`})
@@ -355,34 +732,57 @@ describe('effect parameter editing', () => {
     await user.type(inputs[3], '0.75');
     await user.click(dialog.getByRole('button', {name: 'Save'}));
     expect(update).toHaveBeenCalledWith(null, effect.id, {
-      parameters: {screenXY: [0.5, 0.5]},
-      animation: {screenXY: {startValue: [0.5, 0.5], endValue: [0.5, 0.75], easing: 'easeInOut'}}
+      animation: {
+        screenXY: [
+          {
+            id: 'screenXY-1',
+            startValue: [0.5, 0.5],
+            endValue: [0.5, 0.75],
+            easing: 'easeInOut',
+            startTimeMs: 0,
+            endTimeMs: 10000
+          }
+        ]
+      }
     });
   });
 
   test('keeps the saved Start when the main slider changes and the animation editor reopens', () => {
     const effect = createEffect({type: 'brightnessContrast', parameters: {brightness: 0}});
-    const {update, rerender} = setup(effect);
+    const {update, rerender} = setupAnimation(effect, 'brightness');
     update.mockImplementation((_event, _id, props) => {
       effect.setProps(props);
       rerender(<Configurator effect={effect} updateEffectConfig={update} />);
     });
-    fireEvent.click(screen.getByRole('button', {name: 'Animate brightness'}));
     fireEvent.change(
       within(screen.getByRole('group', {name: 'End value'})).getByRole('spinbutton'),
       {target: {value: '1'}}
     );
     fireEvent.click(screen.getByRole('button', {name: 'Save'}));
-    expect(effect.animation?.brightness).toEqual({
-      startValue: 0,
-      endValue: 1,
-      easing: 'easeInOut'
-    });
+    expect(effect.animation?.brightness).toEqual([
+      {
+        id: 'brightness-1',
+        startValue: 0,
+        endValue: 1,
+        easing: 'easeInOut',
+        startTimeMs: 0,
+        endTimeMs: 10000
+      }
+    ]);
 
     // This is the ordinary effect slider, outside the animation editor.
+    rerender(<Configurator effect={effect} updateEffectConfig={update} />);
     fireEvent.change(screen.getAllByRole('spinbutton')[0], {target: {value: '0.7'}});
     expect(effect.parameters.brightness).toBe(0.7);
-    fireEvent.click(screen.getByRole('button', {name: 'Edit animation for brightness'}));
+    rerender(
+      <EffectAnimationControl
+        effect={effect}
+        blockId="brightness-1"
+        name="brightness"
+        RangeSlider={Slider}
+        updateEffectConfig={update}
+      />
+    );
     expect(
       within(screen.getByRole('group', {name: 'Start value'})).getByRole('spinbutton')
     ).toHaveValue(0);
@@ -393,9 +793,19 @@ describe('effect parameter editing', () => {
 
   test('Cancel discards both endpoint drafts and reopening uses saved values', () => {
     const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.5});
-    effect.animation = {amount: {endValue: 0.8, easing: 'linear'}};
-    const {update} = setup(effect);
-    fireEvent.click(screen.getByRole('button', {name: 'Edit animation for amount'}));
+    effect.animation = {
+      amount: [
+        {
+          id: 'amount-1',
+          startValue: 0.5,
+          startTimeMs: 0,
+          endTimeMs: 10000,
+          endValue: 0.8,
+          easing: 'linear'
+        }
+      ]
+    };
+    const {update, reopen} = setupAnimation(effect);
     fireEvent.change(
       within(screen.getByRole('group', {name: 'Start value'})).getByRole('spinbutton'),
       {target: {value: '0.1'}}
@@ -406,8 +816,8 @@ describe('effect parameter editing', () => {
     );
     fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
     expect(update).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(screen.getByRole('button', {name: 'Edit animation for amount'}));
+    expect(screen.queryByRole('group', {name: /^Effect Transition:/})).toBeNull();
+    reopen();
     expect(
       (
         within(screen.getByRole('group', {name: 'Start value'})).getByRole(
@@ -426,10 +836,20 @@ describe('effect parameter editing', () => {
 
   test('saves draft start, zero endpoint and easing together while preserving other animations', () => {
     const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.5});
-    effect.animation = {other: {endValue: 0.8, easing: 'easeInOut'}};
-    const {update} = setup(effect);
-    fireEvent.click(screen.getByRole('button', {name: 'Animate amount'}));
-    const dialog = within(screen.getByRole('dialog'));
+    effect.animation = {
+      other: [
+        {
+          id: 'other-1',
+          startValue: 0,
+          startTimeMs: 0,
+          endTimeMs: 10000,
+          endValue: 0.8,
+          easing: 'easeInOut'
+        }
+      ]
+    };
+    const {update} = setupAnimation(effect);
+    const dialog = within(screen.getByRole('group', {name: /^Effect Transition:/}));
     fireEvent.change(
       within(dialog.getByRole('group', {name: 'Start value'})).getByRole('spinbutton'),
       {target: {value: '0.25'}}
@@ -443,44 +863,88 @@ describe('effect parameter editing', () => {
     expect(update).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith(null, 'effect', {
       animation: {
-        other: {endValue: 0.8, easing: 'easeInOut'},
-        amount: {startValue: 0.25, endValue: 0, easing: 'linear'}
-      },
-      parameters: {amount: 0.25}
+        other: [
+          {
+            id: 'other-1',
+            startValue: 0,
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            endValue: 0.8,
+            easing: 'easeInOut'
+          }
+        ],
+        amount: [
+          {
+            id: 'amount-1',
+            startValue: 0.25,
+            endValue: 0,
+            easing: 'linear',
+            startTimeMs: 0,
+            endTimeMs: 10000
+          }
+        ]
+      }
     });
     expect(effect.parameters.amount).toBe(0.5);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('group', {name: /^Effect Transition:/})).toBeNull();
   });
 
   test('removes only the selected animation without applying the draft start', () => {
     const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.5});
     effect.animation = {
-      amount: {endValue: 0.1, easing: 'linear'},
-      other: {endValue: 0.8, easing: 'easeInOut'}
+      amount: [
+        {
+          id: 'amount-1',
+          startValue: 0,
+          startTimeMs: 0,
+          endTimeMs: 10000,
+          endValue: 0.1,
+          easing: 'linear'
+        }
+      ],
+      other: [
+        {
+          id: 'other-1',
+          startValue: 0,
+          startTimeMs: 0,
+          endTimeMs: 10000,
+          endValue: 0.8,
+          easing: 'easeInOut'
+        }
+      ]
     };
-    const {update} = setup(effect);
-    fireEvent.click(screen.getByRole('button', {name: 'Edit animation for amount'}));
+    const {update} = setupAnimation(effect);
     fireEvent.change(
       within(screen.getByRole('group', {name: 'Start value'})).getByRole('spinbutton'),
       {target: {value: '0.9'}}
     );
     fireEvent.click(screen.getByRole('button', {name: 'Remove animation'}));
     expect(update).toHaveBeenCalledWith(null, 'effect', {
-      animation: {other: {endValue: 0.8, easing: 'easeInOut'}}
+      animation: {
+        other: [
+          {
+            id: 'other-1',
+            startValue: 0,
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            endValue: 0.8,
+            easing: 'easeInOut'
+          }
+        ]
+      }
     });
   });
 
   test('edits vector endpoints together without changing sibling components', () => {
-    const {update} = setup(
+    const {update} = setupAnimation(
       makeEffect(
         [{name: 'center', type: 'array', min: 0, max: 1, defaultValue: [0, 0], label: ['X', 'Y']}],
         {center: [0.2, 0.8]},
         {center: {value: [0, 0]}}
-      )
+      ),
+      'center'
     );
-    expect(screen.getAllByRole('button', {name: 'Animate center'})).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', {name: 'Animate center'}));
-    const dialog = within(screen.getByRole('dialog'));
+    const dialog = within(screen.getByRole('group', {name: /^Effect Transition:/}));
     fireEvent.change(
       within(dialog.getByRole('group', {name: 'Start value'})).getAllByRole('spinbutton')[1],
       {target: {value: '0.4'}}
@@ -491,12 +955,22 @@ describe('effect parameter editing', () => {
     );
     fireEvent.click(dialog.getByRole('button', {name: 'Save'}));
     expect(update).toHaveBeenCalledWith(null, 'effect', {
-      animation: {center: {startValue: [0.2, 0.4], endValue: [0, 0.8], easing: 'easeInOut'}},
-      parameters: {center: [0.2, 0.4]}
+      animation: {
+        center: [
+          {
+            id: 'center-1',
+            startValue: [0.2, 0.4],
+            endValue: [0, 0.8],
+            easing: 'easeInOut',
+            startTimeMs: 0,
+            endTimeMs: 10000
+          }
+        ]
+      }
     });
   });
 
-  test('offers date/time, color and shadow intensity endpoints', () => {
+  test('edits both shadow color endpoints', () => {
     const effect = makeEffect(
       [
         {name: 'shadowIntensity', min: 0, max: 1},
@@ -506,18 +980,23 @@ describe('effect parameter editing', () => {
       {shadowIntensity: 0.5, shadowColor: [10, 20, 30]}
     );
     effect.type = LIGHT_AND_SHADOW_EFFECT.type;
-    const {update} = setup(effect);
-    expect(screen.getByRole('button', {name: 'Animate shadowIntensity'})).toBeTruthy();
-    expect(screen.getByRole('button', {name: 'Animate Date & Time'})).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', {name: 'Animate shadowColor'}));
+    const {update} = setupAnimation(effect, 'shadowColor');
     fireEvent.click(screen.getByRole('button', {name: 'Start color'}));
     fireEvent.click(screen.getByRole('button', {name: 'End color'}));
     fireEvent.click(screen.getByRole('button', {name: 'Save'}));
     expect(update).toHaveBeenCalledWith(null, 'effect', {
       animation: {
-        shadowColor: {startValue: [40, 50, 60], endValue: [0, 20, 30], easing: 'easeInOut'}
-      },
-      parameters: {shadowColor: [40, 50, 60]}
+        shadowColor: [
+          {
+            id: 'shadowColor-1',
+            startValue: [40, 50, 60],
+            endValue: [0, 20, 30],
+            easing: 'easeInOut',
+            startTimeMs: 0,
+            endTimeMs: 10000
+          }
+        ]
+      }
     });
   });
 
@@ -530,17 +1009,30 @@ describe('effect parameter editing', () => {
         timeMode: 'animation'
       },
       animation: {
-        timestamp: {
-          startValue: Date.UTC(2026, 5, 21, 13),
-          endValue: Date.UTC(2026, 5, 22, 1),
-          easing: 'linear'
-        },
-        shadowIntensity: {startValue: 0.2, endValue: 0.8, easing: 'easeInOut'}
+        timestamp: [
+          {
+            id: 'timestamp-1',
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            startValue: Date.UTC(2026, 5, 21, 13),
+            endValue: Date.UTC(2026, 5, 22, 1),
+            easing: 'linear'
+          }
+        ],
+        shadowIntensity: [
+          {
+            id: 'shadowIntensity-1',
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            startValue: 0.2,
+            endValue: 0.8,
+            easing: 'easeInOut'
+          }
+        ]
       }
     });
-    const {update} = setup(effect);
-    fireEvent.click(screen.getByRole('button', {name: 'Edit animation for Date & Time'}));
-    const dialog = within(screen.getByRole('dialog', {name: 'Effect Transition: Date & Time'}));
+    const {update} = setupAnimation(effect, 'timestamp');
+    const dialog = within(screen.getByRole('group', {name: 'Effect Transition: Date & Time'}));
     expect(dialog.getByRole('spinbutton', {name: 'Start hour'})).toHaveValue(6);
     expect(dialog.getByRole('spinbutton', {name: 'End hour'})).toHaveValue(6);
     expect(dialog.getByRole('combobox', {name: 'Start AM/PM'})).toHaveValue('am');
@@ -552,13 +1044,17 @@ describe('effect parameter editing', () => {
     expect(update).toHaveBeenCalledWith(null, effect.id, {
       animation: {
         ...effect.animation,
-        timestamp: {
-          startValue: Date.UTC(2026, 5, 21, 14),
-          endValue: Date.UTC(2026, 5, 23, 1),
-          easing: 'linear'
-        }
-      },
-      parameters: {timestamp: Date.UTC(2026, 5, 21, 14)}
+        timestamp: [
+          {
+            id: 'timestamp-1',
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            startValue: Date.UTC(2026, 5, 21, 14),
+            endValue: Date.UTC(2026, 5, 23, 1),
+            easing: 'linear'
+          }
+        ]
+      }
     });
     expect(effect.parameters.timeMode).toBe('animation');
   });
@@ -568,9 +1064,8 @@ describe('effect parameter editing', () => {
       type: LIGHT_AND_SHADOW_EFFECT.type,
       parameters: {timestamp: 0, timezone: 'UTC', timeMode: 'current'}
     });
-    const {update} = setup(effect);
-    fireEvent.click(screen.getByRole('button', {name: 'Animate Date & Time'}));
-    const dialog = within(screen.getByRole('dialog'));
+    const {update, reopen} = setupAnimation(effect, 'timestamp');
+    const dialog = within(screen.getByRole('group', {name: /^Effect Transition:/}));
     expect(dialog.getByRole('spinbutton', {name: 'Start year'})).toHaveValue(1970);
     expect(dialog.getByRole('spinbutton', {name: 'Start hour'})).toHaveValue(12);
     expect(dialog.getByRole('button', {name: 'Save'})).toBeEnabled();
@@ -583,11 +1078,21 @@ describe('effect parameter editing', () => {
     expect(dialog.getByRole('button', {name: 'Save'})).toBeEnabled();
     fireEvent.click(dialog.getByRole('button', {name: 'Cancel'}));
     expect(update).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', {name: 'Animate Date & Time'}));
+    reopen();
     fireEvent.click(screen.getByRole('button', {name: 'Save'}));
     expect(update).toHaveBeenCalledWith(null, effect.id, {
-      animation: {timestamp: {startValue: 0, endValue: 0, easing: 'easeInOut'}},
-      parameters: {timestamp: 0}
+      animation: {
+        timestamp: [
+          {
+            id: 'timestamp-1',
+            startValue: 0,
+            endValue: 0,
+            easing: 'easeInOut',
+            startTimeMs: 0,
+            endTimeMs: 10000
+          }
+        ]
+      }
     });
   });
 
@@ -595,16 +1100,126 @@ describe('effect parameter editing', () => {
     const effect = createEffect({
       type: LIGHT_AND_SHADOW_EFFECT.type,
       parameters: {timestamp: 0, timezone: 'UTC', timeMode: 'animation'},
+
       animation: {
-        timestamp: {startValue: 0, endValue: 3600000, easing: 'linear'},
-        shadowIntensity: {endValue: 0.8, easing: 'linear'}
+        timestamp: [
+          {
+            id: 'timestamp-1',
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            startValue: 0,
+            endValue: 3600000,
+            easing: 'linear'
+          }
+        ],
+        shadowIntensity: [
+          {
+            id: 'shadowIntensity-1',
+            startValue: 0,
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            endValue: 0.8,
+            easing: 'linear'
+          }
+        ]
       }
     });
-    const {update} = setup(effect);
-    fireEvent.click(screen.getByRole('button', {name: 'Edit animation for Date & Time'}));
+    const {update} = setupAnimation(effect, 'timestamp');
     fireEvent.click(screen.getByRole('button', {name: 'Remove animation'}));
     expect(update).toHaveBeenCalledWith(null, effect.id, {
-      animation: {shadowIntensity: {endValue: 0.8, easing: 'linear'}}
+      animation: {
+        shadowIntensity: [
+          {
+            id: 'shadowIntensity-1',
+            startValue: 0,
+            startTimeMs: 0,
+            endTimeMs: 10000,
+            endValue: 0.8,
+            easing: 'linear'
+          }
+        ]
+      }
     });
+  });
+
+  test('saves explicit seconds, rejects empty or reversed times and supports an instant change', () => {
+    const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.5});
+    const {update} = setupAnimation(effect);
+    const start = screen.getByRole('spinbutton', {name: 'Start time (seconds)'});
+    const end = screen.getByRole('spinbutton', {name: 'End time (seconds)'});
+    const save = screen.getByRole('button', {name: 'Save'});
+    expect(start).toHaveValue(0);
+    expect(end).toHaveValue(10);
+    fireEvent.change(start, {target: {value: ''}});
+    expect(save).toBeDisabled();
+    fireEvent.change(start, {target: {value: '-1'}});
+    expect(save).toBeDisabled();
+    fireEvent.change(start, {target: {value: '12.5'}});
+    expect(save).toBeDisabled();
+    fireEvent.change(end, {target: {value: '12.5'}});
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(update).toHaveBeenCalledWith(null, 'effect', {
+      animation: {
+        amount: [
+          {
+            id: 'amount-1',
+            startValue: 0.5,
+            endValue: 0.5,
+            easing: 'easeInOut',
+            startTimeMs: 12500,
+            endTimeMs: 12500
+          }
+        ]
+      }
+    });
+  });
+
+  test('effect time bounds are always saved and can be edited directly', () => {
+    const effect = makeEffect([{name: 'amount', min: 0, max: 1}], {amount: 0.5});
+    effect.animation = {
+      amount: [
+        {
+          id: 'amount-1',
+          startValue: 0.5,
+          startTimeMs: 0,
+          endTimeMs: 10000,
+          endValue: 0.8,
+          easing: 'linear'
+        }
+      ]
+    };
+    const {update, reopen} = setupAnimation(effect);
+    expect(screen.getByRole('spinbutton', {name: 'Start time (seconds)'})).toHaveValue(0);
+    expect(screen.getByRole('spinbutton', {name: 'End time (seconds)'})).toHaveValue(10);
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    expect(update.mock.lastCall[2].animation.amount).toEqual([
+      {
+        id: 'amount-1',
+        startTimeMs: 0,
+        endTimeMs: 10000,
+        startValue: 0.5,
+        endValue: 0.8,
+        easing: 'linear'
+      }
+    ]);
+    reopen();
+    fireEvent.change(screen.getByRole('spinbutton', {name: 'Start time (seconds)'}), {
+      target: {value: '3'}
+    });
+    fireEvent.change(screen.getByRole('spinbutton', {name: 'End time (seconds)'}), {
+      target: {value: '7'}
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    expect(update.mock.lastCall[2].animation.amount).toEqual([
+      {
+        id: 'amount-1',
+        startValue: 0.5,
+        endValue: 0.8,
+        easing: 'linear',
+        startTimeMs: 3000,
+        endTimeMs: 7000
+      }
+    ]);
   });
 });

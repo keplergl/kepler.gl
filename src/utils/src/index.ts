@@ -2,8 +2,29 @@
 // Copyright contributors to the kepler.gl project
 
 // UTILS
+export {
+  DEFAULT_RULER_STYLE,
+  normalizeRulerStyle,
+  normalizeAnnotationLabelBackground
+} from './annotation-ruler';
+export {
+  normalizeAnnotationViewport,
+  normalizeAnnotationReadout,
+  normalizeAnnotationCaption
+} from './annotation-caption';
 export {getCameraSnapshot, normalizeCameraBookmarks, cameraForMap} from './camera-utils';
 export {normalizeCameraTour, getCameraTourDuration, evaluateCameraTour} from './camera-tour';
+export {
+  getLayerOpacityFactor,
+  getAnnotationOpacityDuration,
+  DEFAULT_LAYER_ANIMATABLE_PROPS,
+  normalizeLayerPropertyTransitions,
+  getLayerPropertyTransitions,
+  getLayerAnimationTracks,
+  getLayerAnimationDuration,
+  getLayerAnimationOpacityFactor,
+  getLayerAnimatedConfig
+} from './layer-visibility';
 
 export {
   colorMaybeToRGB,
@@ -106,6 +127,9 @@ export {
 export {exportMapToHTML} from './export-map-html';
 export {
   calculateExportImageSize,
+  isValidCustomPngSize,
+  MAX_CUSTOM_PNG_EDGE,
+  MAX_CUSTOM_PNG_PIXELS,
   convertToPng,
   dataURItoBlob,
   downloadFile,
@@ -270,3 +294,18 @@ export type {KeplerTableModel} from './types';
 
 export {valueToPosition, positionToValue, createSliderScale} from './slider-scale-utils';
 export type {SliderScaleConfig} from './slider-scale-utils';
+
+export {
+  DEFAULT_ANNOTATION_ELEVATION,
+  DEFAULT_MAP_HEIGHT_ELEVATION,
+  ELEVATION_UNIT_METERS,
+  normalizeAnnotationElevation,
+  getAnnotationElevationLabels,
+  getElevationReferenceStatus
+} from './annotation-elevation';
+
+export {
+  DEFAULT_ANNOTATION_VERTICAL_SCALE,
+  normalizeAnnotationVerticalScale,
+  getAnnotationVerticalScaleTicks
+} from './annotation-vertical-scale';

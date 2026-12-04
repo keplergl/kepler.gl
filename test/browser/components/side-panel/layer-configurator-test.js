@@ -182,6 +182,76 @@ test('Components -> LayerConfigurator localizes the aggregation count label', t 
   t.end();
 });
 
+test('Components -> LayerConfigurator switches cluster radius units and preserves both values', t => {
+  const changed = sinon.spy();
+  function Editor() {
+    const [config, setConfig] = React.useState({clusterRadius: 75, clusterRadiusMeters: 250});
+    const layer = new LayerClasses.cluster({id: 'cluster-units', dataId: testCsvDataId});
+    layer.updateLayerVisConfig(config);
+    return (
+      <LayerConfigurator
+        {...defaultProps}
+        layer={layer}
+        updateLayerVisConfig={next => {
+          changed(next);
+          setConfig(previous => ({...previous, ...next}));
+        }}
+      />
+    );
+  }
+  const view = renderWithTheme(
+    <IntlWrapper>
+      <Editor />
+    </IntlWrapper>
+  );
+  try {
+    const toggle = within(view.container).getByRole('checkbox', {name: 'Use Meters'});
+    t.notOk(toggle.checked, 'default is pixels');
+    t.equal(
+      view
+        .getByRole('button', {name: 'Enter custom value for Cluster Radius in Pixels'})
+        .getAttribute('aria-description'),
+      '75',
+      'uses the saved pixel radius'
+    );
+    fireEvent.click(within(view.container).getByText('Use Meters'));
+    t.ok(toggle.checked, 'clicking the visible label enables the named checkbox');
+    t.deepEqual(changed.lastCall.args[0], {clusterRadiusInMeters: true}, 'switch enables meters');
+    fireEvent.click(
+      view.getByRole('button', {name: 'Enter custom value for Cluster Radius in Meters'})
+    );
+    const meterInput = view.getByRole('spinbutton', {name: 'Cluster Radius in Meters'});
+    t.equal(meterInput.value, '250', 'uses the independent meter radius');
+    fireEvent.change(meterInput, {target: {value: '500'}});
+    fireEvent.blur(meterInput);
+    t.deepEqual(
+      changed.lastCall.args[0],
+      {clusterRadiusMeters: 500},
+      'edits meters without changing pixels'
+    );
+    fireEvent.click(toggle);
+    t.deepEqual(changed.lastCall.args[0], {clusterRadiusInMeters: false}, 'can return to pixels');
+    t.equal(
+      view
+        .getByRole('button', {name: 'Enter custom value for Cluster Radius in Pixels'})
+        .getAttribute('aria-description'),
+      '75',
+      'restores the original pixel radius'
+    );
+    fireEvent.click(toggle);
+    t.equal(
+      view
+        .getByRole('button', {name: 'Enter custom value for Cluster Radius in Meters'})
+        .getAttribute('aria-description'),
+      '500',
+      'retains the edited meter radius'
+    );
+  } finally {
+    view.unmount();
+    t.end();
+  }
+});
+
 test('Components -> TextLabelPanel -> skips camera renders and follows label, field and locale updates', t => {
   const rendered = sinon.spy();
   const Panel = TextLabelPanelFactory(
@@ -869,7 +939,7 @@ test('Components -> LayerConfigurator -> contour weight lives before Color and c
         'weight precedes Color'
       );
       t.equal(
-        view.queryAllByText('Weight', {selector: '.layer-config-group__label span'}).length,
+        view.queryAllByText('Weight').length,
         1,
         'Data Source has no duplicate weight selector'
       );
@@ -1412,10 +1482,15 @@ test('Components -> LayerConfigurator -> sparse weighted contours retain usable 
 
       // Narrow the thresholds entirely into the smoothed surface, below the positive raw weights.
       if (minimum > 0) {
-        dragContourHandle(view.container, 1, 10);
+        // Use an attainable threshold below the smoothed peak. Its position on
+        // the raw-weight slider shifts when empty boundary cells are reserved.
+        const upperPercent = Math.floor(
+          (100 * automatic[automatic.length - 1].properties.threshold) / maximum
+        );
+        dragContourHandle(view.container, 1, upperPercent);
         layer.updateLayerVisConfig(onChange.lastCall.args[0]);
         view.update();
-        dragContourHandle(view.container, 0, 5);
+        dragContourHandle(view.container, 0, Math.floor(upperPercent / 2));
         layer.updateLayerVisConfig(onChange.lastCall.args[0]);
         view.update();
         const contours = layer.formatLayerData(datasets).data;
@@ -2876,8 +2951,14 @@ test('Components -> LayerConfigurator -> opacity remains accessible with advance
         `${type}: opacity is outside hidden advanced content`
       );
       const group = label.closest('.layer-config-group');
-      const input = label.parentElement.parentElement.querySelector('.kg-range-slider__input');
+      const input = within(label.closest('.side-panel-section, .layer-config-group')).getByRole(
+        'spinbutton'
+      );
       t.ok(input, `${type}: opacity retains its editable slider`);
+      t.notOk(
+        input.closest('.layer-config-group__content__collapsible'),
+        `${type}: opacity slider is outside hidden advanced content`
+      );
       fireEvent.change(input, {target: {value: '0.4'}});
       fireEvent.blur(input);
       t.ok(
@@ -2887,7 +2968,7 @@ test('Components -> LayerConfigurator -> opacity remains accessible with advance
       fireEvent.click(group.querySelector('.layer-config-group__header'));
       fireEvent.click(group.querySelector('.layer-config-group__header'));
       t.notOk(
-        label.closest('.layer-config-group__content__collapsible'),
+        input.closest('.layer-config-group__content__collapsible'),
         `${type}: remains accessible after toggling advanced settings`
       );
     } finally {

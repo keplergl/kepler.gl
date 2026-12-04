@@ -716,10 +716,10 @@ test('Components -> TimeWidget.mount -> TimeSliderMarker', t => {
   // moment.utc(1474617600000).tz('America/New_York') -> "2016-09-23 04:00"
   // Enyme cant detect element appended by d3
   const expectedMarks2 = [
-    '20 PM',
-    '21 PM',
-    '22 PM',
-    '23 PM',
+    '08 PM',
+    '09 PM',
+    '10 PM',
+    '11 PM',
     'Fri 23',
     '01 AM',
     '02 AM',
@@ -1202,7 +1202,8 @@ test('Components -> TimeWidget -> step boundaries and unavailable data', t => {
     {value: [domain[0], domain[0] + 1000], disabled: 'Previous interval'},
     {value: [domain[1] - 1000, domain[1]], disabled: 'Next interval'},
     {value: [...domain], disabled: 'both'},
-    {value: [domain[0], domain[0]], disabled: 'both'},
+    {value: [domain[0], domain[0]], disabled: 'Previous interval'},
+    {value: [domain[1], domain[1]], disabled: 'Next interval'},
     {value: [NaN, NaN], disabled: 'both'},
     {value: [...domain], disabled: 'both', isAnimatable: false}
   ].forEach(({value, disabled, isAnimatable = true}) => {

@@ -35,15 +35,18 @@ import {
   ProcessorResult
 } from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
-import type {Feature, FeatureCollection} from 'geojson';
+import type * as GeoJSON from 'geojson';
 
 import {
   processArrowBatches,
+  processConvertedGeojson,
+  processCsvData,
   processGeojson,
   processKeplerglJSON,
   processRowObject
 } from './data-processor';
 
+import {processObjectRows} from './object-rows';
 import {FileCacheItem, ValidKeplerGlMap} from './types';
 import {getKeplerLoaders, isKeplerFileFormatAccepted} from './loader-registry';
 import {
@@ -107,10 +110,12 @@ const EXCEL_LOADER_OPTIONS = {
 export type ProcessFileDataContent = {
   data: unknown;
   fileName: string;
+  mimeType?: string;
   length?: number;
   progress?: {rowCount?: number; rowCountInBatch?: number; percent?: number};
   /**  metadata e.g. for arrow data, metadata could be the schema.fields */
   metadata?: Map<string, string>;
+  schema?: {metadata?: Record<string, string>};
   /** Remote URL this file was fetched from, if any. */
   sourceUrl?: string;
   /** User-selected or inferred remote file format (csv, geojson, parquet, …). */
@@ -372,6 +377,9 @@ export function isArrowData(data: any): boolean {
   return Array.isArray(data) && Boolean(data.length && data[0].data && data[0].schema);
 }
 
+type Feature = GeoJSON.Feature<GeoJSON.Geometry | null>;
+type FeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Geometry | null>;
+
 export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
   // json can be feature collection
   // or single feature
@@ -379,7 +387,12 @@ export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
 }
 
 export function isFeature(json: unknown): json is Feature {
-  return isPlainObject(json) && json.type === 'Feature' && Boolean(json.geometry);
+  return (
+    isPlainObject(json) &&
+    json.type === 'Feature' &&
+    (Boolean(json.geometry) ||
+      (json.geometry === null && (json.properties === null || isPlainObject(json.properties))))
+  );
 }
 
 export function isFeatureCollection(json: unknown): json is FeatureCollection {
@@ -387,7 +400,9 @@ export function isFeatureCollection(json: unknown): json is FeatureCollection {
 }
 
 export function isGeoJsonFeatureArray(json: unknown): json is Feature[] {
-  return Array.isArray(json) && json.length > 0 && isFeature(json[0]);
+  if (!Array.isArray(json) || !isFeature(json[0])) return false;
+  // A null-geometry first row can also occur in a generic NDJSON table.
+  return json[0].geometry !== null || json.every(isFeature);
 }
 
 /**
@@ -725,7 +740,12 @@ export async function processFileData({
     format = processorResult.format;
     processor = processorResult.processor;
   } else {
-    // use default processors
+    // The CSV loader supplies its format even for extensionless CSV or TSV.
+    // JSON and other tabular loaders retain their own inference behavior.
+    const processTable =
+      content.schema?.metadata?.['loaders.gl#format'] === 'csv'
+        ? rows => processObjectRows(rows, processCsvData)
+        : processRowObject;
     const geojsonData = getGeoJsonFromLoaderResult(data);
     if (isArrowData(data)) {
       format = DATASET_FORMATS.arrow;
@@ -735,11 +755,13 @@ export async function processFileData({
       processor = processKeplerglJSON;
     } else if (geojsonData) {
       format = DATASET_FORMATS.geojson;
-      processor = () => processGeojson(geojsonData);
+      // JSONLoader emits a jsonpath key even for a single, unstreamed Feature.
+      const nativeJson = 'jsonpath' in content || content.mimeType === 'application/x-ndjson';
+      const processFeatures = nativeJson ? processGeojson : processConvertedGeojson;
+      processor = () => processFeatures(geojsonData);
     } else if (isRowObject(data)) {
-      // csv file goes here
       format = DATASET_FORMATS.row;
-      processor = processRowObject;
+      processor = processTable;
     } else if (isPlainObject(data)) {
       const tableRows = data.data;
       if (
@@ -747,7 +769,7 @@ export async function processFileData({
         Array.isArray(tableRows)
       ) {
         format = DATASET_FORMATS.row;
-        processor = () => processRowObject(tableRows);
+        processor = () => processTable(tableRows);
       }
     }
   }

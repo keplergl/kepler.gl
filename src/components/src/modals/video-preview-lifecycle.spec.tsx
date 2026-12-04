@@ -126,6 +126,34 @@ afterEach(() => {
 
 describe('swipe preview frame lifecycle', () => {
   test.each([false, true])(
+    'keeps effects on the left and layers on both sides (disableBaseMap: %s)',
+    disableBaseMap => {
+      const effect = {id: 'post-process'};
+      const input = props({
+        disableBaseMap,
+        mapData: {mapState: {globe: {enabled: disableBaseMap}}},
+        deckProps: {effects: [effect]}
+      });
+      const {rerender} = render(<SwipeExportVideoPreview {...input} />);
+      const getDeckProps = () =>
+        disableBaseMap
+          ? mockDecks.map(record => record.props)
+          : mockOverlays.map(overlay => overlay._deck.props);
+      const expectBothSides = () => {
+        const [left, right] = getDeckProps();
+        expect(left.effects).toEqual([effect]);
+        expect(right.effects).toEqual([]);
+        expect(left.layers).toHaveLength(1);
+        expect(right.layers).toHaveLength(1);
+        expect(left.layers[0]).not.toBe(right.layers[0]);
+      };
+      expectBothSides();
+      rerender(<SwipeExportVideoPreview {...input} currentTimeMs={750} />);
+      expectBothSides();
+    }
+  );
+
+  test.each([false, true])(
     'forwards effect frame updates to both swipe decks (globe: %s)',
     disableBaseMap => {
       const onBeforeRender = jest.fn();
@@ -133,7 +161,10 @@ describe('swipe preview frame lifecycle', () => {
       const decks = disableBaseMap
         ? mockDecks.map(record => record.props)
         : mockOverlays.map(overlay => overlay._deck.props);
-      decks.forEach(deck => deck.onBeforeRender());
+      decks.forEach(deck => {
+        expect(deck.effects).toEqual([]);
+        deck.onBeforeRender();
+      });
       expect(onBeforeRender).toHaveBeenCalledTimes(2);
     }
   );
@@ -316,12 +347,24 @@ describe('globe preview capture contract', () => {
 });
 
 test.each(['globe', 'swipe'])(
-  'passes the live %s camera and swipe clock to the annotation overlay',
+  'passes the current %s camera, swipe clock and data readout to the annotation overlay',
   mode => {
     const input = props({
       mapData: {
         mapState: {zoomOffset: -1},
-        visState: {annotations: [{id: 'label'}], interactionConfig: {}}
+        visState: {
+          annotations: [
+            {
+              id: 'label',
+              kind: 'TEXT',
+              isVisible: true,
+              viewport: {anchor: 'top-left', margin: [24, 24]},
+              readout: {type: 'time', format: 'YYYY-MM-DD'}
+            }
+          ],
+          animationConfig: {currentTime: Date.UTC(2026, 0, 1)},
+          interactionConfig: {}
+        }
       }
     });
     const Preview = mode === 'globe' ? GlobeExportVideoPreview : SwipeExportVideoPreview;
@@ -329,6 +372,7 @@ test.each(['globe', 'swipe'])(
     expect(mockAnnotationOverlay).toHaveBeenLastCalledWith({
       frame: {
         annotations: input.mapData.visState.annotations,
+        readoutValues: {label: '2026-01-01'},
         interactionConfig: input.mapData.visState.interactionConfig,
         mapState: {...input.mapData.mapState, ...input.viewState},
         width: 640,
@@ -336,10 +380,17 @@ test.each(['globe', 'swipe'])(
         ...(mode === 'swipe' ? {swipePercentage: 25} : {})
       }
     });
+    input.mapData.visState = {
+      ...input.mapData.visState,
+      animationConfig: {currentTime: Date.UTC(2026, 0, 2)}
+    };
     view.rerender(
       <Preview {...input} currentTimeMs={750} viewState={{...input.viewState, longitude: 50}} />
     );
     expect(mockAnnotationOverlay.mock.lastCall[0].frame.mapState.longitude).toBe(50);
+    expect(mockAnnotationOverlay.mock.lastCall[0].frame.readoutValues).toEqual({
+      label: '2026-01-02'
+    });
     expect(mockAnnotationOverlay.mock.lastCall[0].frame.swipePercentage).toBe(
       mode === 'swipe' ? 75 : undefined
     );

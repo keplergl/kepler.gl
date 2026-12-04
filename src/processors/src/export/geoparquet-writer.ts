@@ -212,7 +212,7 @@ export async function writeGeoParquet(
     columns: {
       geometry: {
         encoding: 'WKB',
-        ...(geometryTypes.length ? {geometry_types: geometryTypes} : {})
+        geometry_types: geometryTypes
       }
     }
   });

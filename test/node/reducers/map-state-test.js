@@ -644,6 +644,7 @@ test('#mapStateReducer -> SPLIT_MAP: upload mapState config to update split map 
   let state = {
     ...INITIAL_MAP_STATE,
     isSplit: true,
+    mapSplitMode: 'DUAL_MAP',
     width: 400
   };
 
@@ -663,6 +664,7 @@ test('#mapStateReducer -> SPLIT_MAP: upload mapState config to update split map 
   state = {
     ...state,
     isSplit: false,
+    mapSplitMode: 'SINGLE_MAP',
     width: 800
   };
   newState = reducer(state, receiveMapConfig({mapState: {isSplit: false}}));
@@ -677,6 +679,7 @@ test('#mapStateReducer -> SPLIT_MAP: upload mapState config to update split map 
   state = {
     ...state,
     isSplit: true,
+    mapSplitMode: 'DUAL_MAP',
     width: 400
   };
   newState = reducer(state, receiveMapConfig({mapState: {isSplit: false}}));
@@ -685,7 +688,8 @@ test('#mapStateReducer -> SPLIT_MAP: upload mapState config to update split map 
     {
       ...state,
       width: 800,
-      isSplit: false
+      isSplit: false,
+      mapSplitMode: 'SINGLE_MAP'
     },
     'setting isSplit to false when state is already split should double width'
   );
@@ -695,6 +699,7 @@ test('#mapStateReducer -> SPLIT_MAP: upload mapState config to update split map 
   state = {
     ...state,
     isSplit: false,
+    mapSplitMode: 'SINGLE_MAP',
     width: 800
   };
   newState = reducer(state, receiveMapConfig({mapState: {isSplit: true}}));
@@ -703,9 +708,17 @@ test('#mapStateReducer -> SPLIT_MAP: upload mapState config to update split map 
     {
       ...state,
       width: 400,
-      isSplit: true
+      isSplit: true,
+      mapSplitMode: 'DUAL_MAP'
     },
-    'setting isSplit to true when state is already split should reduce width by half'
+    'setting isSplit to true when state is not split should reduce width by half'
+  );
+
+  const swipe = {...INITIAL_MAP_STATE, isSplit: true, mapSplitMode: 'SWIPE_COMPARE'};
+  t.deepEqual(
+    reducer(swipe, receiveMapConfig({mapState: {isSplit: true}})),
+    swipe,
+    'a legacy split update keeps the existing swipe mode and its full width'
   );
 
   t.end();

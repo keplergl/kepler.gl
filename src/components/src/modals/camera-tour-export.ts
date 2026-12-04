@@ -3,12 +3,21 @@
 
 import {cloneElement, createElement, Fragment} from 'react';
 import type {ReactElement} from 'react';
-import type {CameraTour} from '@kepler.gl/types';
+import type {Annotation, CameraTour, Effect} from '@kepler.gl/types';
 import {NO_MAP_ID} from '@kepler.gl/constants';
-import {cameraForMap, evaluateCameraTour, getCameraTourDuration} from '@kepler.gl/utils';
+import {
+  cameraForMap,
+  evaluateCameraTour,
+  getCameraTourDuration,
+  getLayerAnimationDuration,
+  getLayerAnimationTracks,
+  getLayerPropertyTransitions,
+  getAnnotationOpacityDuration
+} from '@kepler.gl/utils';
 import type {CameraKeyframeProps} from '@hubble.gl/core';
 import {getFlatExportLayers, getResolutionSetting} from './hubble-utils';
 import {createAnnotationVideoEncoder} from './video-annotation-encoder';
+import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
 import {VideoAnnotationPreview} from './video-annotation-overlay';
 import {createNativeWebMEncoder, NativeWebMEncoder} from './native-webm-encoder';
 import {
@@ -17,8 +26,40 @@ import {
   VIDEO_ENCODING_ERROR
 } from './video-export-formats';
 import {StyledModalInputFootnote} from '../common/styled-components';
+import {getEffectAnimationDuration, getEffectAnimationTracks} from './effect-animation';
+import {programmaticTimecode, withVideoExportErrors} from './programmatic-video-export';
 
 export const CAMERA_TOUR_PRESET = 'Camera Animation';
+
+/** Authored tracks keep elapsed seconds when one track extends the recording. */
+export function getAnimationExportDuration({
+  cameraTour,
+  effects = [],
+  layers = [],
+  annotations = []
+}: {
+  cameraTour?: CameraTour | null;
+  effects?: Effect[];
+  layers?: Parameters<typeof getLayerAnimationDuration>[0];
+  annotations?: readonly Annotation[];
+}): number {
+  const duration = Math.max(
+    getCameraTourDuration(cameraTour),
+    getEffectAnimationDuration(effects),
+    getLayerAnimationDuration(layers),
+    getAnnotationOpacityDuration(annotations)
+  );
+  return duration > 0
+    ? duration
+    : getEffectAnimationTracks(effects).length > 0 ||
+      layers.some(layer => layer.config.isVisible && getLayerAnimationTracks(layer).length > 0) ||
+      annotations.some(
+        annotation =>
+          annotation.isVisible && getLayerPropertyTransitions(annotation, 'opacity').length > 0
+      )
+    ? 10000
+    : 0;
+}
 
 const BASEMAP_LOADING_ERROR =
   'The basemap could not load. Check its connection or access settings, then try again.';
@@ -45,7 +86,7 @@ export function getCameraTourExportKeyframes(
   return {
     ...size,
     timings: [0, durationMs],
-    keyframes: [{cameraTourTime: 0}, {cameraTourTime: tourDuration}]
+    keyframes: [{cameraTourTime: 0}, {cameraTourTime: durationMs}]
   } as unknown as CameraKeyframeProps;
 }
 
@@ -67,7 +108,7 @@ export function resolveCameraTourExportFrame<T extends object>(
 }
 
 /** Reuse Hubble's export UI and presets, with opt-in native video encoding. */
-export function withCameraTourExport(Base: any) {
+export function withCameraTourExport<T extends new (...args: any[]) => any>(Base: T): T {
   return class CameraTourExportContainer extends Base {
     private finishNativeRecording?: (blob: Blob | null) => void;
     private failedBasemap?: PreviewMap;
@@ -81,6 +122,7 @@ export function withCameraTourExport(Base: any) {
         : !map.getStyle();
       if (!metadataFailed || this.failedBasemap === map) return;
       this.failedBasemap = map;
+      this.props?.programmaticExport?.onError(new Error(BASEMAP_LOADING_ERROR));
       const {adapter, rendering, previewing, saving} = this.state;
       if (adapter?.videoCapture.isRecording() || rendering || previewing || saving) {
         this.onStop({abort: true});
@@ -174,6 +216,10 @@ export function withCameraTourExport(Base: any) {
       return {width, height};
     }
 
+    getTimecode() {
+      return programmaticTimecode(super.getTimecode(), this.props?.programmaticExport);
+    }
+
     getBaseEncoder() {
       if (this.state.mediaType !== NATIVE_WEBM_FORMAT.value) return super.getEncoder();
       const capture = this.state.adapter.videoCapture;
@@ -197,23 +243,40 @@ export function withCameraTourExport(Base: any) {
     }
 
     getEncoder() {
-      return createAnnotationVideoEncoder(
-        this.getBaseEncoder(),
-        () => ({
-          annotations: this.props.mapData.visState.annotations || [],
-          interactionConfig: this.props.mapData.visState.interactionConfig,
-          mapState: {...this.props.mapData.mapState, ...this.state.viewState},
-          ...this._getContainer()
-        }),
-        encoder => {
-          const capture = this.state.adapter.videoCapture;
-          return capture.isRecording() && capture.encoder === encoder;
-        },
-        error => {
-          console.error('Video annotation capture failed:', error);
-          this.onStop({abort: true});
-        }
+      return withVideoExportErrors(
+        createAnnotationVideoEncoder(
+          this.getBaseEncoder(),
+          () => ({
+            annotations: this.props.mapData.visState.annotations || [],
+            readoutValues: getAnnotationReadoutValues(
+              this.props.mapData.visState?.annotations || [],
+              this.props.mapData.visState
+            ),
+            interactionConfig: this.props.mapData.visState.interactionConfig,
+            mapState: {...this.props.mapData.mapState, ...this.state.viewState},
+            animationTimeMs: this.getAnimationTimeMs(),
+            ...this._getContainer()
+          }),
+          encoder => {
+            const capture = this.state.adapter.videoCapture;
+            return capture.isRecording() && capture.encoder === encoder;
+          },
+          error => {
+            console.error('Video annotation capture failed:', error);
+            this.onStop({abort: true});
+          }
+        ),
+        this.props?.programmaticExport
       );
+    }
+
+    private getAnimationTimeMs(): number | undefined {
+      if (this.props.framePreview) return this.props.framePreview.animationTimeMs;
+      if (Number.isFinite(this.state.currentTimeMs)) return Math.max(0, this.state.currentTimeMs);
+      const capture = this.state.adapter?.videoCapture;
+      return Number.isFinite(capture?.timeMs)
+        ? Math.max(0, capture.timeMs - (capture.timecode?.start || 0))
+        : undefined;
     }
 
     onRenderVideo() {
@@ -222,7 +285,7 @@ export function withCameraTourExport(Base: any) {
       if (this.state.encodingError || this.state.encodingNotice) {
         this.setState({encodingError: undefined, encodingNotice: undefined});
       }
-      if (this.state.mediaType !== NATIVE_WEBM_FORMAT.value) {
+      if (this.state.mediaType !== NATIVE_WEBM_FORMAT.value && !this.props?.programmaticExport) {
         this.resetVideoCapture();
         return super.onRenderVideo();
       }
@@ -248,13 +311,21 @@ export function withCameraTourExport(Base: any) {
           this.finishNativeRecording !== finishNativeRecording
         )
           return;
-        capture.download(blob);
         this.finishNativeRecording = undefined;
         this.setState({
           rendering: false,
           saving: false,
           viewState: {...this.state.memo.viewState}
         });
+        if (this.props?.programmaticExport) {
+          if (blob?.size) this.props?.programmaticExport.onComplete(blob);
+          else
+            this.props?.programmaticExport.onError(
+              new Error('Video export produced an empty file. Retry with a lower resolution.')
+            );
+        } else {
+          capture.download(blob);
+        }
       };
       this.finishNativeRecording = finishNativeRecording;
       adapter.render({
@@ -331,6 +402,8 @@ export function withCameraTourExport(Base: any) {
       });
       // Hubble's default renderer bypasses Kepler's zoom opacity rules. Supply
       // layers from the current frame, including ordinary camera presets.
+      const animationTimeMs =
+        this.state.rendering || this.state.previewing ? this.getAnimationTimeMs() : undefined;
       let preview = this.props.deckProps?.layers
         ? panel
         : cloneElement(panel, {
@@ -339,7 +412,9 @@ export function withCameraTourExport(Base: any) {
               layers: getFlatExportLayers(this.props.mapData, {
                 mapIndex: 0,
                 viewState: this.state.viewState,
-                beforeId: this.props.mapboxLayerBeforeId
+                beforeId: this.props.mapboxLayerBeforeId,
+                animationTimeMs,
+                onLayerError: this.props.framePreview?.onError
               })
             }
           });
@@ -347,8 +422,13 @@ export function withCameraTourExport(Base: any) {
         preview = createElement(VideoAnnotationPreview, {
           frame: {
             annotations: this.props.mapData.visState.annotations,
+            readoutValues: getAnnotationReadoutValues(
+              this.props.mapData.visState?.annotations || [],
+              this.props.mapData.visState
+            ),
             interactionConfig: this.props.mapData.visState.interactionConfig,
             mapState: {...this.props.mapData.mapState, ...this.state.viewState},
+            animationTimeMs,
             ...this._getContainer()
           },
           children: preview
@@ -386,7 +466,7 @@ export function withCameraTourExport(Base: any) {
     }
 
     setCameraPreset(cameraPreset: string) {
-      const duration = getCameraTourDuration(this.props.mapData.visState.cameraTour);
+      const duration = getAnimationExportDuration(this.props.mapData.visState);
       this.setStateAndNotify({
         cameraPreset,
         ...(cameraPreset === CAMERA_TOUR_PRESET && duration > 0 ? {durationMs: duration} : {})

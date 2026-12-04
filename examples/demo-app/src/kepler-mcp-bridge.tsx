@@ -18,12 +18,64 @@
  */
 import {useEffect, useMemo, useRef} from 'react';
 import type {RoomCommandResult} from '@kepler.gl/mcp';
+import {KEPLER_GL_VERSION} from '@kepler.gl/constants';
 import {buildCatalog, buildKeplerContext, toDescriptor} from './kepler-mcp-shared';
 
 const DEFAULT_PORT = 8765;
 const RETRY_MS = 2000;
 const MAX_ATTEMPTS = 30;
 const TOKEN_KEY = 'kepler-mcp-token';
+// Keep in sync with the ws receiver's default maxPayload (100 MiB).
+const MAX_BRIDGE_MESSAGE_BYTES = 100 * 1024 * 1024;
+
+function exceedsUtf8Limit(message: string, limit: number): boolean {
+  // UTF-8 uses between one and three bytes per UTF-16 code unit on average.
+  // An ordinary save needs neither a second scan nor a UTF-8-sized allocation.
+  if (message.length <= limit / 3) return false;
+  let bytes = message.length;
+  for (let i = 0; i < message.length && bytes <= limit; i++) {
+    const unit = message.charCodeAt(i);
+    if (unit < 0x80) continue;
+    if (unit < 0x800) {
+      bytes++;
+    } else {
+      bytes += 2;
+      if (unit >= 0xd800 && unit <= 0xdbff) {
+        const next = message.charCodeAt(i + 1);
+        // A surrogate pair costs four bytes for two existing code units.
+        if (next >= 0xdc00 && next <= 0xdfff) i++;
+      }
+    }
+  }
+  return bytes > limit;
+}
+
+export function serializeBridgeResult(
+  callId: string,
+  result: RoomCommandResult,
+  maxBytes = MAX_BRIDGE_MESSAGE_BYTES
+): string {
+  const message = JSON.stringify({type: 'result', callId, result});
+  // Escaping the artifact JSON and adding the envelope consume wire bytes that
+  // do not count towards the server's separate project artifact retention limit.
+  if (
+    result.success &&
+    result.commandId === 'map.save-project' &&
+    exceedsUtf8Limit(message, maxBytes)
+  ) {
+    return JSON.stringify({
+      type: 'result',
+      callId,
+      result: {
+        success: false,
+        commandId: result.commandId,
+        error:
+          'The saved project is too large to transfer over the local bridge. Use source references or export fewer datasets.'
+      }
+    });
+  }
+  return message;
+}
 
 // The bridge only ever talks to a loopback server. A crafted link must not be
 // able to point it at a remote WebSocket (data-exfil / remote-control risk), so
@@ -107,6 +159,12 @@ export function KeplerMcpBridge({reduxStore}: Props) {
     let socket: WebSocket | null = null;
     let attempts = 0;
     let retryTimer: number | null = null;
+    const activeCalls = new Map<string, AbortController>();
+
+    const abortActiveCalls = () => {
+      for (const controller of activeCalls.values()) controller.abort();
+      activeCalls.clear();
+    };
 
     const scheduleRetry = () => {
       if (stopped || attempts >= MAX_ATTEMPTS) return;
@@ -126,7 +184,13 @@ export function KeplerMcpBridge({reduxStore}: Props) {
 
       ws.onopen = () => {
         attempts = 0;
-        ws.send(JSON.stringify({type: 'hello', commands: catalogRef.current.map(toDescriptor)}));
+        ws.send(
+          JSON.stringify({
+            type: 'hello',
+            commands: catalogRef.current.map(toDescriptor),
+            app: {name: 'kepler.gl demo', version: KEPLER_GL_VERSION}
+          })
+        );
         console.info(
           `[kepler.gl mcp bridge] connected to ${redacted} · ${catalogRef.current.length} map commands`
         );
@@ -139,14 +203,26 @@ export function KeplerMcpBridge({reduxStore}: Props) {
         } catch {
           return;
         }
-        if (message?.type !== 'call') return;
+        if (message?.type === 'cancel') {
+          activeCalls.get(message.callId)?.abort();
+          activeCalls.delete(message.callId);
+          return;
+        }
+        if (message?.type !== 'call' || stopped) return;
         const {callId, tool, input} = message as {callId: string; tool: string; input?: unknown};
+        const controller = new AbortController();
+        activeCalls.set(callId, controller);
         let result: RoomCommandResult;
         try {
           const command = commandsById[tool];
           if (!command) throw new Error(`Unknown command: ${tool}`);
           result = (await command.execute(
-            {store: undefined, getState: () => undefined, invocation: {surface: 'mcp'}} as any,
+            {
+              store: undefined,
+              getState: () => undefined,
+              invocation: {surface: 'mcp'},
+              signal: controller.signal
+            } as any,
             input ?? {}
           )) as RoomCommandResult;
         } catch (error) {
@@ -156,12 +232,15 @@ export function KeplerMcpBridge({reduxStore}: Props) {
             error: error instanceof Error ? error.message : String(error)
           };
         }
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({type: 'result', callId, result}));
+        activeCalls.delete(callId);
+        if (!controller.signal.aborted && !stopped && ws.readyState === WebSocket.OPEN) {
+          ws.send(serializeBridgeResult(callId, result));
         }
       };
 
       ws.onclose = event => {
+        abortActiveCalls();
+        ctx.videoExport?.cancelActive();
         if (socket === ws) socket = null;
         if (stopped) return;
         if (event.code === 1008) {
@@ -178,6 +257,8 @@ export function KeplerMcpBridge({reduxStore}: Props) {
 
     return () => {
       stopped = true;
+      abortActiveCalls();
+      ctx.videoExport?.cancelActive();
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       socket?.close();
       socket = null;

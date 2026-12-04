@@ -199,7 +199,7 @@ function DndContextFactory(
             </DragItem>
           ) : null}
           {activeElementType === 'layerGroup' && activeElementObject ? (
-            <DragItem>
+            <DragItem inert aria-hidden="true">
               <LayerGroupHeader
                 layerGroup={activeElementObject as LayerOrderGroup}
                 updateLayerGroup={nop}

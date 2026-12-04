@@ -5,17 +5,26 @@ import React, {useCallback, useMemo} from 'react';
 import styled from 'styled-components';
 import {injectIntl, IntlShape} from 'react-intl';
 
-import {LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
+import {
+  LIGHT_AND_SHADOW_EFFECT,
+  SHADOW_MAP_RESOLUTIONS,
+  SURFACE_FOG_TYPE
+} from '@kepler.gl/constants';
 import {isNumber} from '@kepler.gl/utils';
 import {Effect, EffectUpdateProps} from '@kepler.gl/types';
 
 import RangeSliderFactory from '../common/range-slider';
 import {ArrowDownSmall} from '../common/icons';
-import {Tooltip} from '../common/styled-components';
+import {Button, ButtonGroup, Tooltip} from '../common/styled-components';
 import EffectTimeConfiguratorFactory from './effect-time-configurator';
 import CompactColorPicker from './compact-color-picker';
 import SurfaceFogElevationSectionFactory, {ELEVATION_SECTION_TYPE} from './surface-fog-section';
-import EffectAnimationControl from './effect-animation-control';
+
+const SHADOW_MAP_OPTIONS = [
+  {label: 'Low', value: SHADOW_MAP_RESOLUTIONS.low},
+  {label: 'Auto', value: SHADOW_MAP_RESOLUTIONS.auto},
+  {label: 'High', value: SHADOW_MAP_RESOLUTIONS.high}
+];
 
 export type EffectConfiguratorProps = {
   effect: Effect;
@@ -72,7 +81,7 @@ const StyledWrapper = styled.div<StyledWrapperProps>`
   margin-bottom: ${props => props.$marginBottom ?? 9}px;
 `;
 
-const StyledConfigSection = styled.div.attrs({className: 'effect-configurator__animation-row'})`
+const StyledConfigSection = styled.div`
   display: flex;
   flex-direction: column;
 `;
@@ -89,6 +98,50 @@ const SectionSubTitle = styled.div`
   color: ${props => props.theme.effectPanelTextSecondary2};
   margin-bottom: 8px;
   margin-left: 6px;
+`;
+
+const ShadowResolutionLabel = styled(SectionSubTitle)`
+  margin-bottom: 0;
+`;
+
+const ShadowResolutionButtons = styled(ButtonGroup)`
+  .button {
+    /* Light uses the select surface for the neighboring numeric inputs. */
+    background-color: ${props =>
+      props.theme.input === props.theme.inputLT
+        ? props.theme.selectBackgroundLT
+        : props.theme.inputBgd};
+    color: ${props =>
+      props.theme.input === props.theme.inputLT
+        ? props.theme.selectColorLT
+        : props.theme.inputColor};
+    border: 0;
+
+    &:hover,
+    &:active {
+      background-color: ${props => props.theme.inputBgdHover};
+      box-shadow: inset 0 0 0 1px ${props => props.theme.inputBorderHoverColor};
+    }
+
+    &[aria-pressed='true'] {
+      background-color: ${props => props.theme.secondaryBtnBgd};
+      color: ${props =>
+        props.theme.input === props.theme.inputLT
+          ? props.theme.selectColorLT
+          : props.theme.secondaryBtnColor};
+
+      &:hover,
+      &:active {
+        background-color: ${props => props.theme.secondaryBtnBgdHover};
+        color: ${props => props.theme.secondaryBtnActColor};
+      }
+    }
+
+    &:focus-visible {
+      outline: 2px solid ${props => props.theme.activeColor};
+      outline-offset: -2px;
+    }
+  }
 `;
 
 const StyleSliderWrapper = styled.div`
@@ -233,9 +286,9 @@ export default function EffectConfiguratorFactory(
     updateEffectConfig
   }) => {
     const {parameters, id} = effect;
-    const animationControl = (name: string) => (
-      <EffectAnimationControl {...{effect, name, RangeSlider, updateEffectConfig}} />
-    );
+    const shadowMapResolution =
+      SHADOW_MAP_OPTIONS.find(option => option.value === parameters.shadowMapResolution)?.value ??
+      SHADOW_MAP_RESOLUTIONS.auto;
 
     const sliderProps = useMemo(() => {
       const propNames = ['shadowIntensity', 'ambientLightIntensity', 'sunLightIntensity'];
@@ -284,11 +337,8 @@ export default function EffectConfiguratorFactory(
 
     return (
       <StyledEffectConfigurator key={effect.id}>
-        <PanelLabelWrapper className="effect-configurator__animation-row">
-          <SectionTitle>
-            {'Date & Time'}
-            {animationControl('timestamp')}
-          </SectionTitle>
+        <PanelLabelWrapper>
+          <SectionTitle>{'Date & Time'}</SectionTitle>
         </PanelLabelWrapper>
         <EffectTimeConfigurator
           timestamp={parameters.timestamp}
@@ -305,17 +355,37 @@ export default function EffectConfiguratorFactory(
         <StyledWrapper $marginBottom={16}>
           <CompactColorPicker
             label={'Color'}
-            labelAction={animationControl('shadowColor')}
             color={colorPickerProps[2].colorSets[0].selectedColor}
             onSetColor={colorPickerProps[2].colorSets[0].setColor}
             Icon={ArrowDownSmall}
           />
           <StyledConfigSection>
-            <SectionSubTitle>Intensity{animationControl('shadowIntensity')}</SectionSubTitle>
+            <SectionSubTitle>Intensity</SectionSubTitle>
             <StyleSliderWrapper>
               <RangeSlider {...COMMON_SLIDER_PROPS} {...sliderProps[0]} />
             </StyleSliderWrapper>
           </StyledConfigSection>
+        </StyledWrapper>
+
+        <StyledWrapper $marginBottom={16}>
+          <ShadowResolutionLabel title="Applies to the single-map preview only">
+            Shadow map resolution
+          </ShadowResolutionLabel>
+          <ShadowResolutionButtons role="group" aria-label="Shadow map resolution (experimental)">
+            {SHADOW_MAP_OPTIONS.map(({label, value}) => (
+              <Button
+                key={label}
+                type="button"
+                small
+                aria-pressed={shadowMapResolution === value}
+                onClick={() =>
+                  updateEffectConfig(null, id, {parameters: {shadowMapResolution: value}})
+                }
+              >
+                {label}
+              </Button>
+            ))}
+          </ShadowResolutionButtons>
         </StyledWrapper>
 
         <StyledWrapper $marginBottom={0}>
@@ -324,13 +394,12 @@ export default function EffectConfiguratorFactory(
         <StyledWrapper $marginBottom={16}>
           <CompactColorPicker
             label={'Color'}
-            labelAction={animationControl('ambientLightColor')}
             color={colorPickerProps[0].colorSets[0].selectedColor}
             onSetColor={colorPickerProps[0].colorSets[0].setColor}
             Icon={ArrowDownSmall}
           />
           <StyledConfigSection>
-            <SectionSubTitle>Intensity{animationControl('ambientLightIntensity')}</SectionSubTitle>
+            <SectionSubTitle>Intensity</SectionSubTitle>
             <StyleSliderWrapper>
               <RangeSlider {...COMMON_SLIDER_PROPS} {...sliderProps[1]} />
             </StyleSliderWrapper>
@@ -343,13 +412,12 @@ export default function EffectConfiguratorFactory(
         <StyledWrapper $marginBottom={0}>
           <CompactColorPicker
             label={'Color'}
-            labelAction={animationControl('sunLightColor')}
             color={colorPickerProps[1].colorSets[0].selectedColor}
             onSetColor={colorPickerProps[1].colorSets[0].setColor}
             Icon={ArrowDownSmall}
           />
           <StyledConfigSection>
-            <SectionSubTitle>Intensity{animationControl('sunLightIntensity')}</SectionSubTitle>
+            <SectionSubTitle>Intensity</SectionSubTitle>
             <StyleSliderWrapper>
               <RangeSlider {...COMMON_SLIDER_PROPS} {...sliderProps[2]} />
             </StyleSliderWrapper>
@@ -369,9 +437,6 @@ export default function EffectConfiguratorFactory(
     const uniforms = effect.deckEffect?.module.propTypes || defaultUniforms;
     const parameterDescriptions = effect.getParameterDescriptions();
     const {parameters, id} = effect;
-    const animationControl = (name: string, step = COMMON_SLIDER_PROPS.step) => (
-      <EffectAnimationControl {...{effect, name, step, RangeSlider, updateEffectConfig}} />
-    );
 
     const hasElevationSection = parameterDescriptions.some(d => d.name === 'animateHeight');
 
@@ -406,6 +471,14 @@ export default function EffectConfiguratorFactory(
 
     const controls = useMemo(() => {
       return flatParameterDescriptions.map(desc => {
+        if (
+          effect.type === SURFACE_FOG_TYPE &&
+          (desc.name === 'rippleModifier' || desc.name === 'rippleSpeed') &&
+          !parameters.pattern
+        ) {
+          return null;
+        }
+
         if ((desc.type as string) === ELEVATION_SECTION_TYPE) {
           return {isElevationSection: true as const};
         }
@@ -516,7 +589,7 @@ export default function EffectConfiguratorFactory(
         // ignore everything else for now
         return null;
       });
-    }, [flatParameterDescriptions, id, parameters, updateEffectConfig, uniforms]);
+    }, [effect.type, flatParameterDescriptions, id, parameters, updateEffectConfig, uniforms]);
 
     return (
       <StyledEffectConfigurator key={effect.id}>
@@ -540,7 +613,6 @@ export default function EffectConfiguratorFactory(
                   <StyledColorCheckboxRow key={`${effect.id}-${i}`}>
                     <CompactColorPicker
                       label={typeof control.label === 'string' ? control.label : 'Color'}
-                      labelAction={animationControl(flatParameterDescriptions[i].name)}
                       color={control.color}
                       onSetColor={
                         control.onSetColor ??
@@ -585,7 +657,6 @@ export default function EffectConfiguratorFactory(
                 <RegularOuterWrapper key={`${effect.id}-${i}`}>
                   <CompactColorPicker
                     label={typeof control.label === 'string' ? control.label : 'Color'}
-                    labelAction={animationControl(flatParameterDescriptions[i].name)}
                     color={control.color}
                     onSetColor={
                       control.onSetColor ??
@@ -636,12 +707,7 @@ export default function EffectConfiguratorFactory(
             elements.push(
               <RegularOuterWrapper key={`${effect.id}-${i}`}>
                 {control.label ? (
-                  <RegularSectionTitleWrapper>
-                    {control.label}
-                    {!flatParameterDescriptions[i].index
-                      ? animationControl(flatParameterDescriptions[i].name, control.step)
-                      : null}
-                  </RegularSectionTitleWrapper>
+                  <RegularSectionTitleWrapper>{control.label}</RegularSectionTitleWrapper>
                 ) : null}
                 <RegularSliderWrapper>
                   <RangeSlider key={i} {...COMMON_SLIDER_PROPS} {...control} />

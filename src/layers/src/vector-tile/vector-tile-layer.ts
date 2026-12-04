@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {FeatureCollection, Feature} from 'geojson';
 import {createSelector, lruMemoize} from 'reselect';
 import isEqual from 'es-toolkit/compat/isEqual';
@@ -519,6 +520,48 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     });
   }
 
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Fill color', type: 'color'},
+      {name: 'strokeColor', label: 'Stroke color', type: 'color'},
+      {
+        name: 'radius',
+        label: 'Radius',
+        range: this.visConfigSettings.radius.range,
+        step: this.visConfigSettings.radius.step
+      },
+      {
+        name: 'strokeWidth',
+        label: 'Stroke width',
+        range: this.visConfigSettings.strokeWidth.range,
+        step: this.visConfigSettings.strokeWidth.step
+      },
+      {
+        name: 'strokeOpacity',
+        label: 'Stroke opacity',
+        range: this.visConfigSettings.strokeOpacity.range,
+        step: this.visConfigSettings.strokeOpacity.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' || !this.config.colorField) &&
+        (prop.name !== 'strokeColor' ||
+          (this.config.visConfig.stroked && !this.config.strokeColorField)) &&
+        (prop.name !== 'strokeWidth' ||
+          (this.config.visConfig.stroked && !this.config.sizeField)) &&
+        (prop.name !== 'strokeOpacity' || this.config.visConfig.stroked) &&
+        (prop.name !== 'elevationScale' || this.config.visConfig.enable3d)
+    );
+  }
+
   get type(): string {
     return LAYER_TYPES.vectorTile;
   }
@@ -571,7 +614,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
         nullValue: 0,
         accessor: 'getLineWidth',
         condition: config => config.visConfig.stroked,
-        getAttributeValue: config => config.visConfig.strokeWidth || DEFAULT_STROKE_WIDTH
+        getAttributeValue: config => config.visConfig.strokeWidth ?? DEFAULT_STROKE_WIDTH
       },
       radius: {
         property: 'radius',
@@ -622,6 +665,17 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     fields: KeplerField[]
   ): (Record<string, unknown> | null)[] {
     return fields.map(f => object.properties?.[f.name] ?? null);
+  }
+
+  getSelectionFeature(object: Feature | null) {
+    // MVT picking provides geographic coordinates for the picked tile feature.
+    // Geometry collections are not supported by the drawing editor.
+    return object?.type === 'Feature' &&
+      object.geometry &&
+      'coordinates' in object.geometry &&
+      object.geometry.coordinates.length
+      ? object
+      : null;
   }
 
   calculateLayerDomain(

@@ -202,7 +202,7 @@ test('#shapefile-files -> shapefile with sidecars becomes a GeoJSON dataset', as
 });
 
 test('#shapefile-files -> shapefile zip unpacks before parse', async t => {
-  const {shp, shx, dbf} = createPointShapefileBuffers();
+  const {shp, shx, dbf} = createPointShapefileBuffers({name: '001'});
   const zip = createStoredZip([
     {name: 'places.shp', data: Buffer.from(shp)},
     {name: 'places.shx', data: Buffer.from(shx)},
@@ -215,6 +215,9 @@ test('#shapefile-files -> shapefile zip unpacks before parse', async t => {
   t.equal(processed[0].info.format, 'geojson', 'shapefile zip should process as geojson');
   t.equal(processed[0].info.label, 'places.zip', 'the dataset label should stay the zip name');
   t.equal(processed[0].data.rows.length, 1, 'should keep the unzipped shapefile feature');
+  const field = processed[0].data.fields.find(f => f.name === 'NAME');
+  t.equal(field.type, 'integer', 'keeps the existing DBF field inference');
+  t.equal(processed[0].data.rows[0][field.fieldIdx], 1, 'parses the padded DBF value');
   t.end();
 });
 

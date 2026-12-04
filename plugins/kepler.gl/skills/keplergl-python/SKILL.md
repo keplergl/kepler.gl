@@ -1,6 +1,6 @@
 ---
 name: keplergl-python
-description: Create interactive map visualizations and export to standalone HTML using the keplergl Python package. Use when the user wants to create maps, visualize geospatial data, plot locations on a map, or generate HTML map files from DataFrames, GeoDataFrames, GeoJSON, or CSV data with coordinates.
+description: Create interactive map visualizations and export to standalone HTML using the keplergl Python package. Use when the user wants to create maps, visualize geospatial data, plot locations on a map, or generate HTML map files from DataFrames, GeoDataFrames, PyArrow tables, GeoJSON, or CSV data with coordinates.
 ---
 
 # Create Maps with keplergl
@@ -33,10 +33,10 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 ## Instructions
 
 1. Import `KeplerGl` from `keplergl`
-2. Load data as a DataFrame, GeoDataFrame, GeoJSON dict, or CSV string
+2. Load data as a DataFrame, GeoDataFrame, PyArrow table, GeoJSON dict, or CSV string
 3. Create a map with `KeplerGl(data={'name': data_object})`
 4. Optionally configure layers, colors, and map state via a `config` dict (default to quantile color scale and a vibrant palette for quantitative color encoding when the user does not specify)
-5. Export with `map.save_to_html(file_name='output.html', center_map=True)`
+5. Export with `map.save_to_html(file_name='output.html', center_map=True)` to fit the data, or pass `center_map=False` to keep a composed viewport. These explicit settings work with older releases too.
 6. The output HTML is fully standalone — open it in any browser
 
 ## API Reference
@@ -56,11 +56,11 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 
 ### `.add_data(data, name="data", use_arrow=None)`
 
-- `data`: DataFrame, GeoDataFrame, CSV string, GeoJSON dict, or GeoJSON string
+- `data`: DataFrame, GeoDataFrame, PyArrow table, CSV string, GeoJSON dict, or GeoJSON string
 - `name`: Dataset identifier (default: `"data"`) — must match `dataId` in config if using a config
-- `use_arrow`: If `True`, serialize this DataFrame as Arrow IPC. If `None` (default), falls back to the widget-level `use_arrow` setting. Has no effect on GeoDataFrames.
+- `use_arrow`: If `True`, serialize this DataFrame as Arrow IPC. If `None` (default), falls back to the widget-level `use_arrow` setting. Has no effect on GeoDataFrames or PyArrow tables. A PyArrow table is always sent as Arrow IPC. `save_to_html()` does not embed Arrow tables.
 
-### `.save_to_html(file_name="keplergl_map.html", data=None, config=None, read_only=False, center_map=True, mapbox_token="", json_encoder=str, app_name=None, theme=None)`
+### `.save_to_html(file_name="keplergl_map.html", data=None, config=None, read_only=False, center_map=None, mapbox_token="", json_encoder=str, app_name=None, theme=None)`
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -68,7 +68,7 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 | `data` | dict | None | Data override for export (uses current widget data when None) |
 | `config` | dict | None | Config override for export (uses current widget config when None) |
 | `read_only` | bool | False | True = hide side panel |
-| `center_map` | bool | True | True = auto-fit map to data bounds |
+| `center_map` | bool or None | None | The current implementation keeps a saved latitude and longitude by default and fits the data if either is missing. Earlier releases default to `True`. |
 | `mapbox_token` | str | "" | Mapbox token override for export |
 | `json_encoder` | callable | str | Fallback encoder for non-JSON-native values in GeoDataFrames |
 | `app_name` | str | None | App name override for export title/header |
@@ -76,7 +76,7 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 
 Check the exported HTML's script URL: its JavaScript bundle must support the
 configured layers/controls. `save_to_html()` has no `kepler_gl_version`
-argument. Use `center_map=False` to preserve a composed initial camera.
+argument. Pass `center_map=False` to preserve a saved latitude, longitude, and zoom across releases.
 
 ### `.config`
 
@@ -84,12 +84,12 @@ Read or assign the map configuration dict with `map.config`, then save and reuse
 
 ## Key Rules
 
-- **`dataId` must match the dataset `name`** — every layer and filter references a dataset by `dataId`; this must match the key in the `data` dict or the `name` passed to `add_data()`.
+- **Match dataset names to the saved `dataId`** — layers and filters look up data by its dictionary key or the `name` passed to `add_data()`. HTML export can correct a name mismatch when there is exactly one input dataset and one referenced ID. Other mismatches produce a warning. `save_to_html(file_name=...)` reuses the widget data and config.
 - **GeoJSON columns use `_geojson`** — when data is loaded as GeoJSON, the geometry column is internally named `_geojson` in configs.
 - **`colorField` / `colorScale` / `sizeField` / `heightField` etc. belong under `visualChannels`, NOT under `config`.** Putting them under `config` is silently ignored — the layer will render but the "Color Based On (field)" input shows empty. The layer object must have two siblings: `config` (for `dataId`, `columns`, `visConfig`, …) and `visualChannels` (for all field-to-channel mappings).
 - Columns named `latitude`/`lat`/`lng`/`longitude` are auto-detected as coordinates.
 - H3 hex IDs are auto-detected if a column contains valid H3 strings.
-- Use `center_map=True` to auto-fit map bounds. Use `read_only=True` to hide the side panel.
+- Use `read_only=True` to hide the side panel.
 - For numeric color encoding, if the user does not specify a color scale, use `visualChannels.colorScale: 'quantile'`.
 - For numeric color encoding, if the user does not specify a palette, use a vibrant sequential/diverging palette (for example, `colorRange.name: 'Global Warming'`).
 - If the user asks for custom class breaks, compute breakpoints in Python first (for example with `pygeoda`), add a derived classified/bin column to the dataset, and map colors using that derived field.
@@ -126,6 +126,7 @@ hex strings — see [Point Map](references/point-map.md) for a complete example.
 | CSV string | Raw CSV text with lat/lng or geometry columns |
 | GeoJSON dict | `Feature` or `FeatureCollection` as Python dict |
 | GeoJSON string | JSON string of GeoJSON |
+| pyarrow.Table | Sent as base64 Arrow IPC. A `geoarrow.*` column keeps its extension metadata. `save_to_html()` does not embed Arrow tables. |
 | WKT in DataFrame | DataFrame column containing WKT geometry strings |
 
 ## Layer Types

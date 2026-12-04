@@ -5,6 +5,7 @@ import test from 'tape';
 import moment from 'moment';
 
 import {getDatasetFieldIndexForFilter, KeplerTable} from '@kepler.gl/table';
+import {processCsvData} from '@kepler.gl/processors';
 
 import {
   isValidFilterValue,
@@ -534,6 +535,52 @@ test('filterUtils -> diffFilters', t => {
     );
   });
 
+  t.end();
+});
+
+test('filterUtils -> matches equivalent instants in imported CSV timestamps', t => {
+  const wholeSeconds = [
+    'UTC,37.77,-122.42,2024-01-02T00:00:00Z',
+    'PlusTwo,37.78,-122.41,2024-01-02T02:00:00+02:00',
+    'MinusFive,37.76,-122.43,2024-01-01T19:00:00-05:00'
+  ];
+  const fractionalSeconds = [
+    'FractionPlusTwo,37.78,-122.41,2024-01-02T02:00:00.125+02:00',
+    'FractionUTC,37.77,-122.42,2024-01-02T00:00:00.125Z',
+    'FractionZero,37.76,-122.43,2024-01-02T00:00:00.125+00:00'
+  ];
+  const midnight = Date.UTC(2024, 0, 2);
+  const cases = [
+    ['whole seconds first', [...wholeSeconds, ...fractionalSeconds]],
+    ['fractional seconds first', [...fractionalSeconds, ...wholeSeconds]]
+  ];
+
+  for (const [order, rows] of cases) {
+    const csv = ['id,lat,lng,when', ...rows, 'Next,37.75,-122.44,2024-01-03T00:00:00Z'].join('\n');
+    const dataset = new KeplerTable({info: {id: 'ds'}, color: [0, 0, 0]});
+    dataset.updateSchema(processCsvData(csv));
+    const {filter} = validateFilterWithData(
+      {ds: dataset},
+      'ds',
+      {...getDefaultFilter({dataId: ['ds']}), name: ['when'], type: FILTER_TYPES.timeRange},
+      []
+    );
+    t.equal(filter.domain[0], midnight, `${order}: domain starts at midnight UTC`);
+
+    for (const [instant, ids] of [
+      [midnight, ['UTC', 'PlusTwo', 'MinusFive']],
+      [midnight + 125, ['FractionPlusTwo', 'FractionUTC', 'FractionZero']]
+    ]) {
+      const exact = {...filter, value: [instant, instant]};
+      dataset.filterTable([exact], []);
+      dataset.filterTableCPU([exact], []);
+      t.deepEqual(
+        dataset.filteredIdxCPU.map(index => dataset.dataContainer.valueAt(index, 0)),
+        ids,
+        `${order}: filtered table at ${new Date(instant).toISOString()}`
+      );
+    }
+  }
   t.end();
 });
 
@@ -1204,6 +1251,21 @@ test('filterUtils -> applyTimeFilterEndFieldName', t => {
   const {filter: cleared} = applyTimeFilterEndFieldName(withEnd, {ds: dataset}, 'ds', null, 0);
   t.notOk(cleared.endName, 'clearing end field should remove endName');
   t.deepEqual(cleared.domain, [0, 10], 'domain should shrink back to the start field');
+
+  dataset.fields[1].filterProps = {
+    fieldType: 'timestamp',
+    mappedValue: [null, null],
+    domain: [-100, 100],
+    step: 1
+  };
+  const {filter: openEnded} = applyTimeFilterEndFieldName(filter, {ds: dataset}, 'ds', 'end', 0);
+  t.deepEqual(openEnded.endName, ['end'], 'all-null end fields remain bound as open intervals');
+  t.deepEqual(
+    openEnded.domain,
+    [0, 10],
+    'all-null end fallback domain does not extend the timeline'
+  );
+  t.deepEqual(openEnded.value, [0, 10], 'open intervals keep the native start selection');
 
   t.end();
 });

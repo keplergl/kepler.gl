@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {
   ClusterLevel,
   clusterLocations,
@@ -51,6 +52,58 @@ export type FlowLayerData = {
   flows: FlowDatum[];
   clusterLevels: ClusterLevel[];
 };
+
+// Flowmap's cluster aggregation leaves flows between unclustered locations as
+// individual rows. Coalesce exact directed routes after all row filters run.
+function combineCoincidentFlows(flows: FlowDatum[], locationCount: number): FlowDatum[] {
+  if (flows.length < 2) {
+    return flows;
+  }
+  const keyBase = locationCount + 1; // IDs assigned below are 1-based.
+  const keySpace = keyBase * keyBase;
+  // Compact route grids can use direct indexing. Bound allocation relative to
+  // both the number of flows and an absolute cap (8 MiB).
+  const denseIndex =
+    keySpace <= Math.min(flows.length * 2, 2 ** 21) ? new Int32Array(keySpace) : null;
+  const sparseIndex = denseIndex ? null : new Map<number | string, number>();
+  const useNumericKey = Number.isSafeInteger(keySpace);
+  // Slots are 1-based; negative slots own an aggregate we can update
+  // without touching the original flow object used for row filtering.
+  let combined: FlowDatum[] | undefined;
+  for (let i = 0; i < flows.length; i++) {
+    const flow = flows[i];
+    const packedKey = flow.sourceId * keyBase + flow.targetId;
+    const key = useNumericKey ? packedKey : `${flow.sourceId}:${flow.targetId}`;
+    const slot = denseIndex ? denseIndex[packedKey] : sparseIndex?.get(key) ?? 0;
+    if (!slot) {
+      const firstSlot = (combined ? combined.length : i) + 1;
+      if (denseIndex) {
+        denseIndex[packedKey] = firstSlot;
+      } else {
+        sparseIndex?.set(key, firstSlot);
+      }
+      combined?.push(flow);
+    } else {
+      combined ??= flows.slice(0, i);
+      const count = Number.isFinite(flow.count) ? flow.count : 0;
+      if (slot < 0) {
+        combined[-slot - 1].count += count;
+      } else {
+        const first = combined[slot - 1];
+        combined[slot - 1] = {
+          ...first,
+          count: (Number.isFinite(first.count) ? first.count : 0) + count
+        };
+        if (denseIndex) {
+          denseIndex[packedKey] = -slot;
+        } else {
+          sparseIndex?.set(key, -slot);
+        }
+      }
+    }
+  }
+  return combined ?? flows;
+}
 
 const flowmapDataAccessors = {
   getLocationId: (loc: LocationDatum) => loc.id,
@@ -232,6 +285,36 @@ export default class FlowLayer extends Layer {
     );
   }
 
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {
+        name: 'flowLineThicknessScale',
+        label: 'Line thickness',
+        range: this.visConfigSettings.flowLineThicknessScale.range,
+        step: this.visConfigSettings.flowLineThicknessScale.step
+      },
+      {
+        name: 'flowLineCurviness',
+        label: 'Line curviness',
+        range: this.visConfigSettings.flowLineCurviness.range,
+        step: this.visConfigSettings.flowLineCurviness.step
+      },
+      {
+        name: 'flowFadeAmount',
+        label: 'Fade amount',
+        range: this.visConfigSettings.flowFadeAmount.range,
+        step: this.visConfigSettings.flowFadeAmount.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'flowLineCurviness' ||
+          this.config.visConfig.flowLinesRenderingMode === 'curved') &&
+        (prop.name !== 'flowFadeAmount' || this.config.visConfig.flowFadeEnabled)
+    );
+  }
+
   get type(): string {
     return 'flow';
   }
@@ -326,7 +409,12 @@ export default class FlowLayer extends Layer {
     if (fieldIdx == null || fieldIdx < 0) {
       return 1;
     }
-    return fields[fieldIdx].valueAccessor({index: rowIndex});
+    const value = fields[fieldIdx].valueAccessor({index: rowIndex});
+    if (typeof value === 'string') {
+      const count = Number(value);
+      return Number.isFinite(count) ? count : 0;
+    }
+    return value;
   };
 
   private getSourceName = (dataContainer: DataContainerInterface, d: {index: number}) => {
@@ -517,7 +605,10 @@ export default class FlowLayer extends Layer {
       layerData.flows !== this._lastLayerData.flows ||
       layerData.clusterLevels !== this._lastLayerData.clusterLevels;
     if (dataContentChanged) {
-      this._dataProvider.setFlowmapData(layerData);
+      const flows = combineCoincidentFlows(layerData.flows, layerData.locations.length);
+      this._dataProvider.setFlowmapData(
+        flows === layerData.flows ? layerData : {...layerData, flows}
+      );
       this._lastLayerData = layerData;
       this._dataVersion = ++flowDataVersion;
     }

@@ -845,7 +845,8 @@ export const expectedSavedLayer0 = {
       fixedHeight: false,
       colorAggregation: 'count',
       sizeAggregation: 'count',
-      enable3d: false
+      enable3d: false,
+      zeroCountHeight: false
     },
     textLabel: [SAVED_AGGREGATION_COUNT_TEXT_LABEL]
   },
@@ -887,7 +888,8 @@ export const expectedLoadedLayer0 = {
       // LAYER_VIS_CONFIGS.aggregation.defaultValue is AGGREGATION_TYPES.average,
       colorAggregation: 'count',
       sizeAggregation: 'count',
-      enable3d: false
+      enable3d: false,
+      zeroCountHeight: false
     },
     colorField: null,
     colorScale: 'quantile',
@@ -1068,6 +1070,9 @@ export const expectedSavedLayer2 = {
       enable3d: false,
       wireframe: false,
       strokeOpacity: 0.8,
+      dashedLines: false,
+      dashLength: 3,
+      gapLength: 2,
       allowHover: true
     },
     textLabel: [DEFAULT_TEXT_LABEL]
@@ -1109,6 +1114,9 @@ export const expectedLoadedLayer2 = {
       strokeColorRange: DEFAULT_COLOR_RANGE,
       strokeColor: [11, 11, 11],
       strokeOpacity: 0.8,
+      dashedLines: false,
+      dashLength: 3,
+      gapLength: 2,
       radius: 10,
       sizeRange: [0, 10],
       radiusRange: [0, 50],

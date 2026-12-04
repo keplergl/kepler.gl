@@ -124,6 +124,8 @@ export type KeplerApplicationConfig = {
    * Enabled by default.
    */
   enableCustomExportBranding?: boolean;
+  /** Show the Paste tab for text data in Add Data. Enabled by default. */
+  supportPaste?: boolean;
   baseMapLibraryConfig?: Record<BaseMapLibraryType, BaseMapLibraryConfig>;
   plugins?: any[];
   // KeplerTable alternative
@@ -272,6 +274,12 @@ export type KeplerApplicationConfig = {
   enableLayerGroups?: boolean;
 
   /**
+   * Whether to show per-layer tooltip field controls. Enabled by default.
+   * Existing tooltip field overrides still apply when the controls are hidden.
+   */
+  enableLayerTooltipFields?: boolean;
+
+  /**
    * Named UI themes to cycle (`dark`, `light`, `space`, `base`).
    * Empty (default): dark theme, no switcher.
    * One theme: that theme is used, no switcher.
@@ -303,6 +311,19 @@ export type KeplerApplicationConfig = {
 
   /** Whether to show the Camera animation panel in Interactions. Enabled by default. */
   enableCameraTour?: boolean;
+
+  /** Whether to show the experimental Animation editor map-control button and panel. Enabled by default. */
+  enableAnimationEditor?: boolean;
+
+  /**
+   * Snap floating legends, bookmarks/camera animation, and the animation editor
+   * to nearby widgets, the side panel, and right-side buttons while dragging.
+   * Resized top/bottom edges also align with nearby floating widget edges.
+   * Enabled by default. Uses an 8px tolerance and an 8px adjacent gap within
+   * the same map, respecting map margins and resize limits. Does not dock
+   * widgets or alter saved position formats.
+   */
+  enableFloatingWidgetSnapping?: boolean;
 
   /**
    * Master switch for power-user JSON editors. When false, every section editor is hidden.
@@ -447,6 +468,7 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
     hasData: true
   },
   enableCustomExportBranding: true,
+  supportPaste: true,
 
   baseMapLibraryConfig: {
     maplibre: {
@@ -545,6 +567,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableLayerGroups: true,
 
+  enableLayerTooltipFields: true,
+
   themes: [],
 
   enableColumnStats: true,
@@ -558,6 +582,10 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableCameraBookmarks: true,
 
   enableCameraTour: true,
+
+  enableAnimationEditor: true,
+
+  enableFloatingWidgetSnapping: true,
 
   enableJsonEditors: true,
   enableLayerJsonEditor: true,

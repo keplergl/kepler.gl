@@ -51,7 +51,17 @@ Where tests go:
 - Jest: `*.spec.ts(x)` beside the source in `src/`. Auto-discovered. Use Testing Library for React components; Enzyme is banned by lint.
 - Tape: `*-test.js` under `test/node/` or `test/browser/`. A new file must be imported in the nearest `index.js`, or it silently never runs and the suite still reports green.
 
-Run from the repo root on Node >= 20 (Volta pin 24.21.0, same as Node.js CI).
+### Runtime and sandbox preflight
+
+Run checks from the task worktree's repo root. Before installing dependencies or running tests, select the exact Node and Yarn versions in `package.json` under `volta` (currently Node 24.21.0 and Yarn 4.4.0; `.nvmrc` also pins Node). `engines.node >=20` is a compatibility floor, not the test runtime. `scripts/assert-node-engine.js` only enforces that floor and does not detect Node 25 or native-addon ABI mismatches.
+
+- Activate the pinned runtime in the same shell invocation as each install/check. With nvm, source its initialization script and run `nvm use`; with Volta, use its shims or `volta run`. If using an installed Node binary directly, prepend its directory to `PATH` so Yarn and child processes use it too. Shell activation in an earlier tool call is not sufficient.
+- Verify `node --version` and `yarn --version` against the pins. Once dependencies are available, also run `yarn node -p 'process.version + " " + process.execPath + " ABI=" + process.versions.modules'` to verify the runtime Yarn actually launches. Do this once per environment setup, not before every targeted test; repeat only when the runtime or dependency setup changes.
+- Install and test with the same pinned runtime. When reusing dependencies from another checkout or diagnosing an ABI error, smoke-load the affected native dependency before starting a suite. Do not rebuild shared or symlinked `node_modules` in place; use compatible dependencies or install them locally in the task worktree.
+- Before running a suite that opens local listeners, check the current sandbox permissions. If binding is known to be blocked, request the necessary permission for that specific test command before launching it. If uncertain, use a short bind-and-close probe with the same host/address family as the suite. Skip this probe for tests that do not open listeners; a JSDOM `http://localhost` URL alone does not require a listener.
+- On a native ABI mismatch or a listener permission error (`listen EPERM`/`EACCES`), stop and correct the runtime or obtain the required permission before retrying. Do not change application code, rebuild dependencies for an unpinned Node version, or rerun an unchanged full suite to diagnose an environment failure. Validate the fix with the smallest affected check, then finish the required verification. If permission is unavailable, report the affected check as blocked/`NOT RUN` (or `FAILED` if attempted), never as passed.
+
+### Choosing checks
 
 - Targeted test: the default loop while iterating.
 - `yarn agent:check`: `tsc --noEmit` plus Jest (`--watchAll=false`). Use it when the edit can affect types or several suites.
@@ -88,6 +98,8 @@ Name PRs using `type(scope): short description`. Use a lowercase type and scope,
 - `feat(globe): add atmosphere controls`
 - `perf(layer): avoid redundant attribute updates`
 
+When opening a PR, inspect the diff and use `gh label list --limit 200` to find the repository labels that describe the change. Apply each relevant label with `gh pr create --label`. For example, use `python` for Python integration changes, `docs` for documentation-only changes, `sqlrooms` for SQLRooms changes, `perf` for performance improvements, and `feature` for new functionality. A SQLRooms performance improvement can carry both `sqlrooms` and `perf`.
+
 When opening a PR, request review from Xun Li or Igor Dykhta using their verified GitHub usernames. If the PR author is one of them, request review from the other; do not request self-review.
 
 Assign the opened PR to its GitHub author if that user is a repository maintainer. Verify the PR author and maintainer status before assigning; do not substitute the local Git user or commit author.
@@ -108,3 +120,18 @@ Keep PR descriptions short:
 Add a screenshot only when the task asked for browser work and a reviewer needs to see the result.
 
 Do not hide uncertainty. If product or architectural judgment is required, explicitly mark it for human review.
+
+### Assessing whether a PR is safe to land
+
+When asked whether a PR is "safe to land" or "safe to merge", assess the changes for correctness, regressions, and newly introduced bugs. Review the diff, affected behavior, relevant tests, and edge cases.
+
+Lead with a clear safety assessment, concrete findings, and any remaining uncertainty. Do not focus on whether CI is passing or the PR is approved unless the user explicitly asks about merge-process readiness. Passing CI and approvals do not replace reviewing the changes; pending CI or missing approvals alone are not code-safety findings. Include relevant test failures when they expose a concrete bug or regression.
+
+### Addressing GitHub comments
+
+When asked to address GitHub PR comments, account for every comment in scope, including comments from automated reviewers.
+
+- For an addressed comment, reply on GitHub with a short explanation of the change and relevant verification, then resolve its review thread after the fix is pushed. A code change or reply alone does not resolve a thread.
+- For a comment you decline, defer, or cannot address, reply with the specific reason and any follow-up needed. Never silently ignore feedback.
+- Keep threads with outstanding work or unresolved disagreement open; do not mark them resolved just to clear the review queue.
+- General PR comments cannot be resolved as review threads; reply with their outcome. If permissions or tooling prevent replying or resolving, report the affected comments and the limitation instead of claiming they are handled.

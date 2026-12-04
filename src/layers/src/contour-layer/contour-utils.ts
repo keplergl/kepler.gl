@@ -14,6 +14,10 @@ export type ScalarGrid = {
   stepLng: number;
   stepLat: number;
   values: Float64Array;
+  /** Padding cells on each side of the samples, when the extent permits. */
+  border?: number;
+  /** Wide extents use a rectangular world with a hard cut at the antimeridian. */
+  clipToWorld?: boolean;
 };
 export type ContourFeature = Feature<
   MultiPolygon,
@@ -38,7 +42,7 @@ function hasValidPosition(d: ScalarSample): boolean {
   );
 }
 
-function regionalBounds(samples: ScalarSample[]) {
+function sampleBounds(samples: ScalarSample[]) {
   let west = Infinity;
   let east = -Infinity;
   let south = Infinity;
@@ -48,11 +52,6 @@ function regionalBounds(samples: ScalarSample[]) {
     east = Math.max(east, d.longitude);
     south = Math.min(south, d.latitude);
     north = Math.max(north, d.latitude);
-  }
-  if (east - west > 180) {
-    throw new Error(
-      'This contour prototype requires regional samples that do not cross the antimeridian.'
-    );
   }
   return {west, east, south, north};
 }
@@ -66,7 +65,8 @@ function regionalBounds(samples: ScalarSample[]) {
 export function buildContourGrid(
   samples: ScalarSample[],
   resolution = 64,
-  aggregation: 'MEAN' | 'COUNT' = 'MEAN'
+  aggregation: 'MEAN' | 'COUNT' = 'MEAN',
+  reserveBorder = true
 ): ScalarGrid | null {
   if (!Number.isFinite(resolution) || resolution < 2) {
     throw new Error('Contour grid resolution must be a finite number of at least 2 cells.');
@@ -78,28 +78,84 @@ export function buildContourGrid(
         (typeof sample.value === 'number' && Number.isFinite(sample.value)))
   );
   if (!located.length) return null;
-  const {west, east, south, north} = regionalBounds(located);
+  const {west, east, south, north} = sampleBounds(located);
+  const clipToWorld = east - west > 180;
   const metersPerDegreeLng =
     METERS_PER_DEGREE_LAT * Math.max(0.01, Math.cos((((south + north) / 2) * Math.PI) / 180));
   const axis = Math.min(MAX_GRID_AXIS, Math.round(resolution));
   const spanX = (east - west) * metersPerDegreeLng;
   const spanY = (north - south) * METERS_PER_DEGREE_LAT;
   const span = Math.max(spanX, spanY);
-  // Fit the longer axis to the selected resolution, with square geographic cells.
-  // Coincident points have no extent; use a minimal 2x2 grid with one-meter spacing.
-  const size = span > 0 ? span / (axis - 1) : 1;
-  const stepLng = size / metersPerDegreeLng;
-  const stepLat = size / METERS_PER_DEGREE_LAT;
-  // Clamp roundoff on the longer axis; pad a degenerate shorter axis to two cells.
-  const width = Math.max(2, Math.min(axis, Math.ceil(spanX / size) + 1));
-  const height = Math.max(2, Math.min(axis, Math.ceil(spanY / size) + 1));
+  // Reserve padding inside the selected allocation. An N-cell axis with B
+  // border cells uses N - 2B - 1 sample intervals. Two interior cells are
+  // required to anchor an extent.
+  const gridLayout = (border: number) => {
+    const innerAxis = axis - 2 * border;
+    const size = span > 0 ? span / (innerAxis - 1) : 1;
+    const stepLng = size / metersPerDegreeLng;
+    const stepLat = size / METERS_PER_DEGREE_LAT;
+    const innerWidth = Math.max(2, Math.min(innerAxis, Math.ceil(spanX / size) + 1));
+    const innerHeight = Math.max(2, Math.min(innerAxis, Math.ceil(spanY / size) + 1));
+    return {
+      border,
+      innerWidth,
+      innerHeight,
+      width: innerWidth + 2 * border,
+      height: innerHeight + 2 * border,
+      longitude: west - border * stepLng,
+      latitude: north - (innerHeight - 1 + border) * stepLat,
+      stepLng,
+      stepLat
+    };
+  };
+  const borderWidth =
+    reserveBorder && !clipToWorld && axis >= 4 ? Math.max(1, Math.round(axis / 32)) : 0;
+  let layout = gridLayout(borderWidth);
+  // Don't make legacy near-pole or date-line extents wrap because of padding.
+  if (
+    layout.border &&
+    (layout.longitude - layout.stepLng / 2 < -180 ||
+      layout.longitude + (layout.width - 0.5) * layout.stepLng > 180 ||
+      layout.latitude - layout.stepLat / 2 < -90 ||
+      layout.latitude + (layout.height - 0.5) * layout.stepLat > 90)
+  ) {
+    layout = gridLayout(0);
+  }
+  if (clipToWorld) {
+    // Fit the outer cell edges inside the world, rather than placing sample
+    // centers at +/-180 and letting their half-cells wrap to the opposite side.
+    // Keep both ends independent: neither aggregation nor smoothing is periodic.
+    const left = Math.max(-180, west - layout.stepLng / 2);
+    const right = Math.min(180, east + layout.stepLng / 2);
+    const bottom = Math.max(-90, south - layout.stepLat / 2);
+    const top = Math.min(90, north + layout.stepLat / 2);
+    layout.stepLng = (right - left) / layout.width;
+    layout.stepLat = (top - bottom) / layout.height;
+    layout.longitude = left + layout.stepLng / 2;
+    layout.latitude = bottom + layout.stepLat / 2;
+  }
+  const {border, innerWidth, innerHeight, width, height, longitude, latitude, stepLng, stepLat} =
+    layout;
+  const sampleWest = clipToWorld ? longitude : west;
+  const sampleNorth = clipToWorld ? latitude + (height - 1) * stepLat : north;
   const values = new Float64Array(width * height);
   const counts = new Uint32Array(values.length);
   for (const sample of located) {
     // Resolve half-cell ties consistently despite roundoff when rescaling an extent.
-    const col = Math.min(width - 1, Math.round((sample.longitude - west) / stepLng + 1e-10));
+    const col =
+      border +
+      Math.max(
+        0,
+        Math.min(innerWidth - 1, Math.round((sample.longitude - sampleWest) / stepLng + 1e-10))
+      );
     const row =
-      height - 1 - Math.min(height - 1, Math.round((north - sample.latitude) / stepLat + 1e-10));
+      border +
+      innerHeight -
+      1 -
+      Math.max(
+        0,
+        Math.min(innerHeight - 1, Math.round((sampleNorth - sample.latitude) / stepLat + 1e-10))
+      );
     const index = row * width + col;
     const count = ++counts[index];
     // Incremental means avoid accumulating a large sum of weights.
@@ -113,11 +169,13 @@ export function buildContourGrid(
   return {
     width,
     height,
-    longitude: west,
-    latitude: north - (height - 1) * stepLat,
+    longitude,
+    latitude,
     stepLng,
     stepLat,
-    values
+    values,
+    ...(border ? {border} : {}),
+    ...(clipToWorld ? {clipToWorld} : {})
   };
 }
 
@@ -155,9 +213,20 @@ export function smoothScalarGrid(grid: ScalarGrid, sigma: number): Float64Array 
     numerator = nextNumerator;
     denominator = nextDenominator;
   }
-  return Float64Array.from(grid.values, (value, i) =>
+  const values = Float64Array.from(grid.values, (value, i) =>
     Number.isFinite(value) && denominator[i] > 0 ? numerator[i] / denominator[i] : NaN
   );
+  // Let smoothing spread into the padding, but keep its outermost cells zero.
+  // Otherwise low thresholds would still reach the edge of the fixed grid.
+  if (grid.border) {
+    values.fill(0, 0, grid.width);
+    values.fill(0, (grid.height - 1) * grid.width);
+    for (let row = 1; row < grid.height - 1; row++) {
+      values[row * grid.width] = 0;
+      values[(row + 1) * grid.width - 1] = 0;
+    }
+  }
+  return values;
 }
 
 export function generateContours(
@@ -168,10 +237,17 @@ export function generateContours(
   const values = smoothScalarGrid(grid, options.smoothing);
   let min = Infinity;
   let max = -Infinity;
-  for (const value of values) {
-    if (Number.isFinite(value)) {
-      min = Math.min(min, value);
-      max = Math.max(max, value);
+  // The artificial ring closes edge peaks, but is not part of the sample
+  // range used to choose automatic levels. Real empty cells still count.
+  const border = options.domain ? 0 : grid.border ?? 0;
+  for (let row = border; row < grid.height - border; row++) {
+    const end = (row + 1) * grid.width - border;
+    for (let index = row * grid.width + border; index < end; index++) {
+      const value = values[index];
+      if (Number.isFinite(value)) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
     }
   }
   if (!Number.isFinite(min)) return [];
@@ -225,10 +301,18 @@ export function generateContours(
                 if (Number.isFinite(a) && Number.isFinite(b) && a !== b)
                   y += (geometry.value - a) / (b - a) - 0.5;
               }
-              return [
+              const position = [
                 grid.longitude + (x - 0.5) * grid.stepLng,
                 grid.latitude + (y - 0.5) * grid.stepLat
               ];
+              // Guard against roundoff at the exact world edges. Regional grids
+              // retain their existing padding and near-pole rendering behavior.
+              return grid.clipToWorld
+                ? [
+                    Math.max(-180, Math.min(180, position[0])),
+                    Math.max(-90, Math.min(90, position[1]))
+                  ]
+                : position;
             })
           )
         )

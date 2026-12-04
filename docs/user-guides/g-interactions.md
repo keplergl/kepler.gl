@@ -2,6 +2,7 @@
 
 <!-- TOC -->
   - [Tooltips](#tooltips)
+    - [Charts in feature tooltips](#charts-in-feature-tooltips)
   - [Brushing](#brushing)
   - [Display Coordinates](#display-coordinates)
   - [Bookmarks](#bookmarks)
@@ -24,6 +25,10 @@ Alongside **Tooltip**, **Brushing**, and **Coordinate**, use **Bookmarks** to re
 ## Tooltips
 tooltip displays metrics when hovering over a data point. You can choose which fields are displayed from the tooltip config menu.
 
+If two layers use the same dataset, expand a layer’s **Tooltip fields** settings and turn on **Use layer-specific fields** to pick and reorder fields for that layer. Turn it off to use the dataset’s settings again. An empty layer-specific list hides dataset fields; any built-in summary still appears. Layers with specialized tooltips, such as Contour and Donut, do not offer this setting.
+
+Embedding applications can hide these controls with `initApplicationConfig({enableLayerTooltipFields: false})` from `@kepler.gl/utils`. The setting defaults to `true`; saved layer tooltip field overrides still apply when the controls are hidden.
+
 ![tooltips](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/image25.png "tooltips")
 
   - __Image__ Image can be added to tooltip. If field name contains `<img>` and the field content contains `http` url
@@ -45,8 +50,31 @@ Tip: click a point to pin the tooltip info to the map. To unpin the tooltip, pre
 ![pin/unpin tooltip](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/image15.png "pin/unpin tooltip")
 
 
+### Charts in feature tooltips
+
+Use a tooltip chart to show the history or category breakdown of one map feature, such as readings from a monitoring station. Unlike dataset charts, tooltip charts are tied to a layer and appear below the fields in that layer's tooltip.
+
+1. Turn on **Tooltip** in **Interactions**.
+2. Open **Charts** from the map controls (**Show charts**), then click **Add** and choose **Tooltip: Time Series** or **Tooltip: Category**.
+3. In the chart settings, choose the **Layer**. For a time series, set **X axis** to a timestamp and **Y axis** to the measure you want to plot, then choose an aggregation. For a category chart, choose the category under **Field**.
+4. Under **Feature id field**, choose a column whose value is the same on every row for a given feature, such as a station ID. Leave it unset to chart just the picked row.
+5. Hover over a feature in that layer to see its chart, or click to pin the tooltip.
+
+For example, load this CSV as a Point layer:
+
+```csv
+station_id,lat,lng,recorded_at,temperature
+north,37.79,-122.42,2026-01-01T12:00:00Z,12
+south,37.73,-122.41,2026-01-01T12:00:00Z,17
+north,37.79,-122.42,2026-01-02T12:00:00Z,14
+```
+
+For **Tooltip: Time Series**, set **Feature id field** to `station_id`, **X axis** to `recorded_at` with a daily **Period**, and **Y axis** to `temperature` with **Average** aggregation. Hovering over the north station charts 12 and 14 on separate days, without including the south station's reading. Matching readings come from the full layer dataset, even when map filters hide some of those readings.
+
 ## Brushing
 - __Brush__: Brush allows you to highlight areas with the cursor. When brush is turned on, all layers darken. Only the portion you hover over with the cursor is illuminated. Brush works well with arc layers in particular.
+
+Under **Brushing**, expand the settings and choose **Arc and line endpoints**. **Both** highlights the connection when either endpoint is in the brush radius. **Start** or **End** matches only that endpoint. This also applies to arrowheads and does not change brushing on point layers.
 
 ![brush](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/image12.png "brush")
 
@@ -57,7 +85,7 @@ Tip: click a point to pin the tooltip info to the map. To unpin the tooltip, pre
 
 ![coordinate](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/g-interactions-2.png "coordinate")
 
-When then on coordinate, a  panel contains latitude and longitude will follow your mouse
+Coordinates are hidden in tooltips by default. Turn on **Coordinates** in the Interactions panel to show the latitude and longitude as you move the pointer. Right-click an empty spot to open the context menu and choose **Copy coordinates**. This option is available whether the **Coordinates** switch is on or off, including when annotation actions are unavailable.
 
 [Back to table of contents](README.md)
 

@@ -9,7 +9,13 @@ import {
   makeMarker,
   MapViewport,
   CircleAnnotationMarker,
-  RulerAnnotationMarker
+  RulerAnnotationMarker,
+  getRulerDimensionOffset,
+  getRulerLabelAngle,
+  isPointVisibleOnGlobe,
+  getElevationGuide,
+  getVerticalScaleGeometry,
+  hasAnnotationLabel
 } from './annotation-utils';
 
 const HANDLE_RADIUS = 6;
@@ -62,6 +68,7 @@ export type AnnotationNodeProps = {
 };
 
 export type RulerEndpointHandlesProps = {
+  isGlobeEnabled?: boolean;
   annotation: RulerAnnotation;
   opacity?: number;
   viewport: MapViewport;
@@ -74,6 +81,7 @@ export type RulerEndpointHandlesProps = {
  * ruler remains draggable when its label overlaps an endpoint.
  */
 export const RulerEndpointHandles: FC<RulerEndpointHandlesProps> = ({
+  isGlobeEnabled,
   annotation,
   opacity = 1,
   viewport,
@@ -82,10 +90,12 @@ export const RulerEndpointHandles: FC<RulerEndpointHandlesProps> = ({
 }) => {
   if (!isEditing) return null;
   const marker = makeMarker(annotation, viewport) as RulerAnnotationMarker;
+  const startVisible = !isGlobeEnabled || isPointVisibleOnGlobe(annotation.anchorPoint, viewport);
+  const endVisible = !isGlobeEnabled || isPointVisibleOnGlobe(annotation.endPoint, viewport);
   // Keep both hit targets reachable, including when the endpoints coincide.
   // Dragging still applies its delta to the geographic endpoint, not this offset.
   const length = Math.hypot(marker.ex, marker.ey);
-  const offset = Math.max(0, (HANDLE_RADIUS * 2 + 2 - length) / 2);
+  const offset = startVisible && endVisible ? Math.max(0, (HANDLE_RADIUS * 2 + 2 - length) / 2) : 0;
   const dx = length > 0 ? marker.ex / length : 1;
   const dy = length > 0 ? marker.ey / length : 0;
   const startX = -dx * offset;
@@ -113,26 +123,32 @@ export const RulerEndpointHandles: FC<RulerEndpointHandlesProps> = ({
           style={{pointerEvents: 'none'}}
         />
       ) : null}
-      <MoveHandle id={`${annotation.id}:MOVE_RULER_START`} x={startX} y={startY} />
-      <MoveHandle id={`${annotation.id}:MOVE_RULER_END`} x={endX} y={endY} />
+      {startVisible ? (
+        <MoveHandle id={`${annotation.id}:MOVE_RULER_START`} x={startX} y={startY} />
+      ) : null}
+      {endVisible ? <MoveHandle id={`${annotation.id}:MOVE_RULER_END`} x={endX} y={endY} /> : null}
       {isSelected ? (
         <>
-          <circle
-            cx={startX}
-            cy={startY}
-            r={HANDLE_RADIUS + 2}
-            fill="none"
-            stroke="rgba(64,169,255,0.6)"
-            strokeWidth={2}
-          />
-          <circle
-            cx={endX}
-            cy={endY}
-            r={HANDLE_RADIUS + 2}
-            fill="none"
-            stroke="rgba(64,169,255,0.6)"
-            strokeWidth={2}
-          />
+          {startVisible ? (
+            <circle
+              cx={startX}
+              cy={startY}
+              r={HANDLE_RADIUS + 2}
+              fill="none"
+              stroke="rgba(64,169,255,0.6)"
+              strokeWidth={2}
+            />
+          ) : null}
+          {endVisible ? (
+            <circle
+              cx={endX}
+              cy={endY}
+              r={HANDLE_RADIUS + 2}
+              fill="none"
+              stroke="rgba(64,169,255,0.6)"
+              strokeWidth={2}
+            />
+          ) : null}
         </>
       ) : null}
     </g>
@@ -147,9 +163,22 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
   isEditing,
   isSelected
 }) => {
+  if (annotation.kind === AnnotationKind.TEXT && annotation.viewport) return null;
   const {lineColor, lineWidth} = annotation;
   const marker = makeMarker(annotation, viewport, isGlobeEnabled);
   const {kind, x, y, tx, ty} = marker;
+  const elevation = annotation.kind === AnnotationKind.POINT ? annotation.elevation : undefined;
+  const scale =
+    annotation.kind === AnnotationKind.POINT
+      ? getVerticalScaleGeometry(annotation, viewport, isGlobeEnabled)
+      : null;
+  const scaleOnly = Boolean(
+    scale && !elevation && !hasAnnotationLabel(annotation) && !annotation.readout
+  );
+  const guide =
+    annotation.kind === AnnotationKind.POINT
+      ? getElevationGuide(annotation, viewport, isGlobeEnabled)
+      : null;
   const arrW = 3 + lineWidth * 2;
   const isArm = 'armLength' in annotation;
 
@@ -198,13 +227,15 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
     case AnnotationKind.ARROW:
       body = (
         <>
-          <path
-            d={`M0,0 L${tx},${ty}`}
-            stroke={lineColor}
-            fill="none"
-            strokeWidth={lineWidth}
-            strokeLinecap="round"
-          />
+          {!scaleOnly ? (
+            <path
+              d={`M0,0 L${tx},${ty}`}
+              stroke={lineColor}
+              fill="none"
+              strokeWidth={lineWidth}
+              strokeLinecap="round"
+            />
+          ) : null}
           {kind === AnnotationKind.ARROW ? (
             <path
               transform={
@@ -215,8 +246,13 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
               fill={lineColor}
             />
           ) : null}
-          {kind === AnnotationKind.POINT ? (
-            <circle r={lineWidth * 1.5} fill={lineColor} stroke="none" />
+          {kind === AnnotationKind.POINT && !scaleOnly && elevation?.marker !== 'none' ? (
+            <circle
+              r={elevation?.marker === 'ring' ? 6 : lineWidth * 1.5}
+              fill={elevation?.marker === 'ring' ? 'none' : lineColor}
+              stroke={elevation?.marker === 'ring' ? lineColor : 'none'}
+              strokeWidth={lineWidth}
+            />
           ) : null}
           {moveHandle}
           {selectionHighlight}
@@ -225,14 +261,47 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
       break;
     case AnnotationKind.RULER: {
       const rulerMarker = marker as RulerAnnotationMarker;
+      const ruler = annotation as RulerAnnotation;
+      const {dx, dy} = getRulerDimensionOffset(ruler, rulerMarker);
+      const angle = (getRulerLabelAngle(rulerMarker) * Math.PI) / 180;
+      const tickX = -Math.sin(angle) * 5;
+      const tickY = Math.cos(angle) * 5;
+      const visibleEndpoints = [
+        {x: 0, y: 0, point: ruler.anchorPoint},
+        {x: rulerMarker.ex, y: rulerMarker.ey, point: ruler.endPoint}
+      ].filter(endpoint => !isGlobeEnabled || isPointVisibleOnGlobe(endpoint.point, viewport));
       body = (
-        <path
-          d={rulerMarker.path ?? `M0,0 L${rulerMarker.ex},${rulerMarker.ey}`}
-          stroke={lineColor}
-          fill="none"
-          strokeWidth={lineWidth}
-          strokeLinecap="round"
-        />
+        <>
+          {ruler.rulerStyle?.dimensionLine ? (
+            <path
+              data-annotation-part="dimension-extensions"
+              d={visibleEndpoints.map(({x, y}) => `M${x},${y} L${x + dx},${y + dy}`).join(' ')}
+              stroke={lineColor}
+              fill="none"
+              strokeWidth={lineWidth}
+            />
+          ) : null}
+          <g transform={`translate(${dx},${dy})`}>
+            <path
+              d={rulerMarker.path ?? `M0,0 L${rulerMarker.ex},${rulerMarker.ey}`}
+              stroke={lineColor}
+              fill="none"
+              strokeWidth={lineWidth}
+              strokeLinecap="round"
+            />
+            {ruler.rulerStyle?.dimensionLine ? (
+              <path
+                data-annotation-part="dimension-ticks"
+                d={visibleEndpoints
+                  .map(({x, y}) => `M${x - tickX},${y - tickY} L${x + tickX},${y + tickY}`)
+                  .join(' ')}
+                stroke={lineColor}
+                fill="none"
+                strokeWidth={lineWidth}
+              />
+            ) : null}
+          </g>
+        </>
       );
       break;
     }
@@ -257,7 +326,35 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
         pointerEvents: opacity === 0 ? 'none' : undefined
       }}
     >
-      {body}
+      {scale ? (
+        <g
+          data-annotation-part="vertical-scale"
+          fill="none"
+          stroke={lineColor}
+          strokeWidth={lineWidth}
+        >
+          <path data-annotation-part="scale-axis" d={scale.path} />
+          <path
+            data-annotation-part="scale-ticks"
+            d={scale.ticks
+              .map(tick => `M${tick.dx - 4},${tick.dy} L${tick.dx + 4},${tick.dy}`)
+              .join(' ')}
+          />
+        </g>
+      ) : null}
+      {guide ? (
+        <path
+          data-annotation-part="elevation-guide"
+          d={`M0,0 L${guide.ex},${guide.ey}`}
+          fill="none"
+          stroke={lineColor}
+          strokeWidth={lineWidth}
+          strokeDasharray={elevation?.guide === 'dashed' ? '6 3' : undefined}
+        />
+      ) : null}
+      {!scale || !isGlobeEnabled || isPointVisibleOnGlobe(annotation.anchorPoint, viewport)
+        ? body
+        : null}
     </g>
   );
 };

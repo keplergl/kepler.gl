@@ -23,6 +23,7 @@ import {
   VisConfigInput,
   VisConfigRange,
   VisConfigNumber,
+  LayerAnimatableProp,
   BindedLayerCallbacks
 } from '@kepler.gl/types';
 
@@ -70,7 +71,8 @@ import {
   filterAvailablePresets,
   getSingleBandPresetOptions,
   getImageMinMax,
-  getMinMaxFromTile2DHeaders
+  getMinMaxFromTile2DHeaders,
+  isRescalingAllowed
 } from './raster-tile-utils';
 import {
   GetTileDataCustomProps,
@@ -171,6 +173,8 @@ export type RasterTileLayerVisConfigSettings = RasterTileLayerVisConfigCommonSet
   sigmoidalContrastFactor: VisConfigNumber;
   sigmoidalBiasFactor: VisConfigNumber;
   saturationValue: VisConfigNumber;
+  valueThresholdEnabled: VisConfigBoolean;
+  valueThreshold: VisConfigInput;
   filterEnabled: VisConfigBoolean;
   filterRange: VisConfigRange;
   _stacQuery: VisConfigInput;
@@ -180,11 +184,80 @@ export type RasterTileLayerVisConfigSettings = RasterTileLayerVisConfigCommonSet
 
 type RasterTileLayerMeta = {
   zRange: number[] | null;
+  isPMTiles?: boolean;
 };
 
 export default class RasterTileLayer extends KeplerLayer {
   declare visConfigSettings: RasterTileLayerVisConfigSettings;
   declare meta: RasterTileLayerMeta;
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const {visConfig} = this.config;
+    const bandCombination = PRESET_OPTIONS[visConfig.preset]?.bandCombination;
+    if (this.meta.isPMTiles) return super.animatableProps;
+    const hasThreshold =
+      bandCombination === 'single' &&
+      visConfig.valueThresholdEnabled &&
+      typeof visConfig.valueThreshold === 'number' &&
+      Number.isFinite(Math.fround(visConfig.valueThreshold));
+    const canRescale = !visConfig.colorRange?.colorMap && isRescalingAllowed(bandCombination);
+    if (!hasThreshold && !canRescale) return super.animatableProps;
+
+    const props: LayerAnimatableProp[] = [...super.animatableProps];
+    if (hasThreshold) {
+      const band = this._stac
+        ? this.getDataSourceParams(this._stac, visConfig.preset, {
+            singleBand: getSingleBandPresetOptions(this._stac, visConfig.singleBandName),
+            useBandStatistics: true
+          })
+        : null;
+      const isSupportedValue = (value: unknown): value is number =>
+        typeof value === 'number' && Number.isFinite(Math.fround(value));
+      const hasBandRange =
+        isSupportedValue(band?.minPixelValue) &&
+        isSupportedValue(band?.maxPixelValue) &&
+        band.minPixelValue <= band.maxPixelValue;
+      // Bounds also validate playback. Retain authored values outside the data range,
+      // including tracks restored before metadata or tiles have loaded.
+      const values = [
+        visConfig.valueThreshold,
+        ...(this.config.propertyTransitions?.valueThreshold ?? []).flatMap(track => [
+          track.startValue,
+          track.endValue
+        ])
+      ].filter(isSupportedValue);
+      props.push({
+        name: 'valueThreshold',
+        label: 'Maximum band value',
+        range: [
+          Math.min(hasBandRange ? band.minPixelValue : 0, ...values),
+          Math.max(hasBandRange ? band.maxPixelValue : 1, ...values)
+        ],
+        step: 0.01
+      });
+    }
+    if (!canRescale) return props;
+
+    props.push(
+      ...[
+        ['gammaContrastFactor', 'Gamma contrast'],
+        ['sigmoidalContrastFactor', 'Sigmoidal contrast'],
+        ['sigmoidalBiasFactor', 'Sigmoidal bias'],
+        ['saturationValue', 'Saturation']
+      ].map(([name, label]) => ({
+        name,
+        label,
+        range: this.visConfigSettings[name].range,
+        step: this.visConfigSettings[name].step
+      }))
+    );
+    return props.filter(
+      prop =>
+        !['gammaContrastFactor', 'sigmoidalContrastFactor', 'sigmoidalBiasFactor'].includes(
+          prop.name
+        ) || visConfig.nonLinearRescaling
+    );
+  }
 
   /** Min bands image data value, based on the current viewport */
   minViewportPixelValue = Infinity;
@@ -589,6 +662,7 @@ export default class RasterTileLayer extends KeplerLayer {
     }
 
     const stac = dataset.metadata;
+    this.updateMeta({isPMTiles: stac.pmtilesType === PMTilesType.RASTER});
     if (stac.pmtilesType === PMTilesType.RASTER) {
       const meta: Record<string, any> = {bounds: stac.bounds};
       const firstAttribution =
@@ -787,6 +861,8 @@ export default class RasterTileLayer extends KeplerLayer {
       saturationValue,
       filterEnabled,
       filterRange,
+      valueThresholdEnabled,
+      valueThreshold,
       useSTACSearching,
       stacSearchProvider,
       startDate,
@@ -953,6 +1029,7 @@ export default class RasterTileLayer extends KeplerLayer {
       bandCombination,
       filterEnabled,
       filterRange,
+      valueThreshold: valueThresholdEnabled ? valueThreshold ?? undefined : undefined,
       dataType,
       minCategoricalBandValue,
       maxCategoricalBandValue,
@@ -979,7 +1056,7 @@ export default class RasterTileLayer extends KeplerLayer {
     const showTileBorders = visConfig.showTileBorders;
     const showTileDebugInfo = visConfig.showTileDebugInfo;
     const minZoom = metadata.minZoom || 0;
-    const maxZoom = metadata.maxZoom || 30;
+    const maxZoom = metadata.maxZoom ?? 30;
 
     const shouldLoadTerrain = getShouldLoadTerrain(metadata, mapState, visConfig);
 

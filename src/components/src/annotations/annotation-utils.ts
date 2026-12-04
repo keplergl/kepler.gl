@@ -1,11 +1,29 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {
+  SerializedEditorState,
+  SerializedElementNode,
+  SerializedLexicalNode,
+  SerializedTextNode
+} from 'lexical';
 import {addMetersToLngLat} from '@math.gl/web-mercator';
-import {Annotation, AnnotationWithArm, RulerAnnotation} from '@kepler.gl/types';
+import {
+  Annotation,
+  AnnotationWithArm,
+  RulerAnnotation,
+  AnnotationElevation,
+  PointAnnotation
+} from '@kepler.gl/types';
+import {
+  ELEVATION_UNIT_METERS,
+  getElevationReferenceStatus,
+  getAnnotationVerticalScaleTicks
+} from '@kepler.gl/utils';
 import {formatLineLengthLabel} from '@kepler.gl/layers';
 import {point} from '@turf/helpers';
 import distance from '@turf/distance';
+import {normalizeRulerStyle} from '@kepler.gl/utils';
 import {
   AnnotationKind,
   AnnotationTextSide,
@@ -17,11 +35,41 @@ import {
   textPlacementFromAngle
 } from '@kepler.gl/constants';
 
+export function firstTextNode(
+  node: SerializedLexicalNode,
+  requireContent = false
+): SerializedTextNode | undefined {
+  if (!node) return undefined;
+  if (node.type === 'text') {
+    const text = node as SerializedTextNode;
+    return !requireContent || (typeof text.text === 'string' && text.text.trim())
+      ? text
+      : undefined;
+  }
+  const children = (node as SerializedElementNode).children;
+  if (!Array.isArray(children)) return undefined;
+  for (const child of children) {
+    const text = firstTextNode(child, requireContent);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+/** Match Lexical's precedence: a saved editor state overrides the plain-text fallback. */
+export function hasAnnotationLabel(annotation: Annotation): boolean {
+  const blocks = (annotation.editorState as SerializedEditorState | undefined)?.root?.children;
+  return Array.isArray(blocks)
+    ? blocks.some(node => firstTextNode(node, true))
+    : Boolean(annotation.label?.trim());
+}
+
 export type LngLatAltitude = [number, number] | [number, number, number];
 
 export type MapViewport = {
   project: (lngLat: ReadonlyArray<number>) => number[];
   unproject: (xy: ReadonlyArray<number>) => number[];
+  projectPosition?: (lngLat: ReadonlyArray<number>) => number[];
+  cameraPosition?: ReadonlyArray<number>;
   longitude: number;
   latitude: number;
   width: number;
@@ -33,6 +81,111 @@ export type MapViewport = {
 export type PickWorldPosition = (
   screen: [number, number]
 ) => ReadonlyArray<number> | null | undefined;
+
+export type PickElevation = (
+  screen: [number, number],
+  field: NonNullable<AnnotationElevation['field']>
+) => {coordinate: ReadonlyArray<number>; value: number | null} | null;
+
+// The SVG and text overlays share immutable annotation/viewport inputs. Weak
+// keys release geometry when either an annotation or a camera frame is replaced.
+const verticalScaleGeometryCache = new WeakMap<
+  PointAnnotation,
+  WeakMap<MapViewport, Map<boolean, ReturnType<typeof projectVerticalScaleGeometry>>>
+>();
+
+/** Project once per annotation/view so the SVG and text overlays share tick geometry. */
+export function getVerticalScaleGeometry(
+  annotation: PointAnnotation,
+  viewport: MapViewport,
+  globe = false
+) {
+  if (!annotation.verticalScale) return null;
+  let views = verticalScaleGeometryCache.get(annotation);
+  if (!views) {
+    views = new WeakMap();
+    verticalScaleGeometryCache.set(annotation, views);
+  }
+  let projections = views.get(viewport);
+  if (!projections) {
+    projections = new Map();
+    views.set(viewport, projections);
+  }
+  if (!projections.has(globe)) {
+    projections.set(globe, projectVerticalScaleGeometry(annotation, viewport, globe));
+  }
+  return projections.get(globe) ?? null;
+}
+
+/** Project a signed scale at one geographic footprint; tick labels remain screen-aligned. */
+function projectVerticalScaleGeometry(
+  annotation: PointAnnotation,
+  viewport: MapViewport,
+  globe = false
+) {
+  if (!annotation.verticalScale) return null;
+  const [x, y] = viewport.project(onNearestWorldCopy(annotation.anchorPoint, viewport));
+  if (![x, y].every(Number.isFinite)) return null;
+  const ticks = getAnnotationVerticalScaleTicks(annotation.verticalScale).map(tick => {
+    const point: [number, number, number] = [
+      annotation.anchorPoint[0],
+      annotation.anchorPoint[1],
+      tick.height
+    ];
+    const [tx, ty] = viewport.project(onNearestWorldCopy(point, viewport));
+    return {
+      ...tick,
+      x: tx,
+      y: ty,
+      dx: tx - x,
+      dy: ty - y,
+      visible: [tx, ty].every(Number.isFinite) && (!globe || isPointVisibleOnGlobe(point, viewport))
+    };
+  });
+  const path = ticks
+    .slice(1)
+    .flatMap((tick, i) =>
+      tick.visible && ticks[i].visible
+        ? [`M${ticks[i].dx},${ticks[i].dy} L${tick.dx},${tick.dy}`]
+        : []
+    )
+    .join(' ');
+  return {path, ticks: ticks.filter(tick => tick.visible)};
+}
+
+/** A geographic vertical, not a screen-space line dropped straight down. */
+export function getElevationGuide(
+  annotation: PointAnnotation,
+  viewport: MapViewport,
+  globe = false
+) {
+  const elevation = annotation.elevation;
+  if (!elevation || elevation.guide === 'none' || getElevationReferenceStatus(elevation))
+    return null;
+  const reference = elevation.reference;
+  if (
+    elevation.source !== 'map' &&
+    reference?.source === 'terrain' &&
+    reference.displayZ === undefined
+  )
+    return null;
+  const z =
+    elevation.source === 'map'
+      ? 0
+      : reference?.displayZ ??
+        (reference?.value == null ? NaN : reference.value * ELEVATION_UNIT_METERS[reference.unit]);
+  if (!Number.isFinite(z)) return null;
+  const point: [number, number, number] = [annotation.anchorPoint[0], annotation.anchorPoint[1], z];
+  if (
+    globe &&
+    (!isPointVisibleOnGlobe(annotation.anchorPoint, viewport) ||
+      !isPointVisibleOnGlobe(point, viewport))
+  )
+    return null;
+  const [x, y] = viewport.project(onNearestWorldCopy(annotation.anchorPoint, viewport));
+  const [ex, ey] = viewport.project(onNearestWorldCopy(point, viewport));
+  return [x, y, ex, ey].every(Number.isFinite) ? {ex: ex - x, ey: ey - y} : null;
+}
 
 export type BaseAnnotationMarker = {
   kind: AnnotationKind;
@@ -58,7 +211,24 @@ export type RulerAnnotationMarker = BaseAnnotationMarker & {
   my: number;
   path?: string;
   labelAngle?: number;
+  labelVisible?: boolean;
 };
+
+export function getRulerLabelAngle(marker: RulerAnnotationMarker): number {
+  const angle = marker.labelAngle ?? (Math.atan2(marker.ey, marker.ex) * 180) / Math.PI;
+  return angle >= 90 ? angle - 180 : angle < -90 ? angle + 180 : angle;
+}
+
+/** A screen-space translation of the projected line, including globe surface arcs. */
+export function getRulerDimensionOffset(
+  annotation: RulerAnnotation,
+  marker: RulerAnnotationMarker
+) {
+  const style = normalizeRulerStyle(annotation.rulerStyle);
+  const offset = style?.dimensionLine ? style.offset * (style.placement === 'below' ? 1 : -1) : 0;
+  const angle = degreesToRadians(getRulerLabelAngle(marker));
+  return {dx: -Math.sin(angle) * offset, dy: Math.cos(angle) * offset};
+}
 
 export type AnnotationMarker =
   | BaseAnnotationMarker
@@ -131,10 +301,9 @@ function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: M
   );
   // An even count includes the geographic midpoint exactly.
   const segments = Math.max(2, 2 * Math.ceil(angle / (4 * radians)));
-  return Array.from({length: segments + 1}, (_, index) => {
-    if (index === 0) return viewport.project(start);
-    if (index === segments) return viewport.project(end);
-    const fraction = index / segments;
+  const pointAt = (fraction: number): LngLatAltitude => {
+    if (fraction === 0) return start;
+    if (fraction === 1) return end;
     const step = angle * fraction;
     const latitude = Math.asin(
       Math.max(
@@ -153,12 +322,40 @@ function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: M
         Math.sin(bearing) * Math.sin(step),
         Math.cos(lat) * Math.cos(step) - Math.sin(lat) * Math.sin(step) * Math.cos(bearing)
       );
-    return viewport.project([
+    return [
       longitude / radians,
       latitude / radians,
       (start[2] || 0) + ((end[2] || 0) - (start[2] || 0)) * fraction
-    ]);
-  });
+    ];
+  };
+  const points = Array.from({length: segments + 1}, (_, index) =>
+    viewport.project(pointAt(index / segments))
+  );
+  const startVisible = isPointVisibleOnGlobe(start, viewport);
+  const endVisible = isPointVisibleOnGlobe(end, viewport);
+  if (startVisible === endVisible) {
+    return {points, pathPoints: startVisible ? points : [], labelVisible: startVisible};
+  }
+  // Only partial rulers need clipping. Bisect the spherical arc, not its screen
+  // chord, and keep the visible side of the horizon. Work is bounded per ruler.
+  let visible = startVisible ? 0 : 1;
+  let hidden = startVisible ? 1 : 0;
+  for (let i = 0; i < 12; i++) {
+    const middle = (visible + hidden) / 2;
+    if (isPointVisibleOnGlobe(pointAt(middle), viewport)) visible = middle;
+    else hidden = middle;
+  }
+  const pathPoints = points.filter((_, index) =>
+    startVisible ? index / segments < visible : index / segments > visible
+  );
+  const boundary = viewport.project(pointAt(visible));
+  if (startVisible) pathPoints.push(boundary);
+  else pathPoints.unshift(boundary);
+  return {
+    points,
+    pathPoints,
+    labelVisible: startVisible ? 0.5 <= visible : 0.5 >= visible
+  };
 }
 
 export function makeMarker(
@@ -190,7 +387,11 @@ export function makeMarker(
       const ex = endX - x;
       const ey = endY - y;
       if (isGlobeEnabled) {
-        const points = projectRulerArc(anchorPoint, annotation.endPoint, viewport);
+        const {points, pathPoints, labelVisible} = projectRulerArc(
+          anchorPoint,
+          annotation.endPoint,
+          viewport
+        );
         const middle = (points.length - 1) / 2;
         const mx = points[middle][0] - x;
         const my = points[middle][1] - y;
@@ -206,7 +407,8 @@ export function makeMarker(
           ey,
           mx,
           my,
-          path: points
+          labelVisible,
+          path: pathPoints
             .map(([px, py], index) => `${index ? 'L' : 'M'}${px - x},${py - y}`)
             .join(' '),
           labelAngle: (Math.atan2(after[1] - before[1], after[0] - before[0]) * 180) / Math.PI
@@ -247,6 +449,7 @@ export function angleForTextPlacement(
 }
 
 export type AnnotationTextBoxStyle = {
+  display?: 'none';
   minWidth?: number;
   width?: number | 'max-content';
   top?: number;
@@ -257,6 +460,10 @@ export type AnnotationTextBoxStyle = {
   borderBottom?: string;
   transform?: string;
   transformOrigin?: string;
+  maxWidth?: number;
+  maxHeight?: number;
+  overflow?: 'hidden';
+  boxSizing?: 'border-box';
 };
 
 export function getAnnotationTextBoxStyle(
@@ -265,6 +472,31 @@ export function getAnnotationTextBoxStyle(
   isGlobeEnabled = false
 ): AnnotationTextBoxStyle {
   const {textWidth, lineColor, lineWidth, autoSize, kind} = annotation;
+  if (kind === AnnotationKind.TEXT && annotation.viewport) {
+    const {anchor, margin} = annotation.viewport;
+    const x = Math.max(0, Math.min(margin[0], viewport.width / 2));
+    const y = Math.max(0, Math.min(margin[1], viewport.height / 2));
+    const maxWidth = Math.max(0, viewport.width - 2 * x);
+    const maxHeight = Math.max(0, viewport.height - 2 * y);
+    return {
+      width: autoSize ? 'max-content' : textWidth || 120,
+      maxWidth,
+      maxHeight,
+      boxSizing: 'border-box',
+      overflow: 'hidden',
+      ...(!maxWidth || !maxHeight ? {display: 'none' as const} : {}),
+      ...(anchor.includes('left')
+        ? {left: x}
+        : anchor.includes('right')
+        ? {right: x}
+        : {left: viewport.width / 2, transform: 'translateX(-50%)'}),
+      ...(anchor.includes('top')
+        ? {top: y}
+        : anchor.includes('bottom')
+        ? {bottom: y}
+        : {top: viewport.height / 2, transform: 'translateY(-50%)'})
+    };
+  }
   const marker = makeMarker(annotation, viewport, isGlobeEnabled);
   const {x, y, tx, ty} = marker;
   const {side, vertical} = getTextPlacement(annotation);
@@ -275,16 +507,19 @@ export function getAnnotationTextBoxStyle(
     : {width: textWidth || 120};
 
   if (kind === AnnotationKind.RULER) {
+    if ((marker as RulerAnnotationMarker).labelVisible === false) style.display = 'none';
     style.left = px;
     style.top = py;
-    const {ex, ey, labelAngle} = marker as RulerAnnotationMarker;
     // Follow the projected line (including map bearing/pitch), but never turn
     // the label upside down when the endpoints are reversed.
-    const angle = labelAngle ?? (Math.atan2(ey, ex) * 180) / Math.PI;
-    const uprightAngle = angle >= 90 ? angle - 180 : angle < -90 ? angle + 180 : angle;
-    const gap = Math.max(0, lineWidth) / 2 + 4;
-    style.transformOrigin = '50% 100%';
-    style.transform = `translate(-50%, -100%) rotate(${uprightAngle}deg) translateY(-${gap}px)`;
+    const uprightAngle = getRulerLabelAngle(marker as RulerAnnotationMarker);
+    const rulerStyle = normalizeRulerStyle(annotation.rulerStyle);
+    const below = rulerStyle?.placement === 'below';
+    const gap = Math.max(0, lineWidth) / 2 + 4 + (rulerStyle?.offset ?? 0);
+    style.transformOrigin = below ? '50% 0%' : '50% 100%';
+    style.transform = `translate(-50%, ${
+      below ? '0%' : '-100%'
+    }) rotate(${uprightAngle}deg) translateY(${below ? '' : '-'}${gap}px)`;
     return style;
   }
 
@@ -352,7 +587,9 @@ const GLOBE_VISIBILITY_TOLERANCE_DEG = 0.5;
  * the sphere along that ray. If the point comes back to (approximately) itself
  * it is on the visible hemisphere; otherwise the ray hit the front of the globe
  * first and the point is occluded. This uses the real projection math, so it
- * follows the true horizon and adapts to zoom/altitude automatically.
+ * follows the true horizon and adapts to zoom automatically. Elevated points
+ * instead need a segment test: their line of sight can miss the sphere, or hit
+ * the sphere at a different longitude/latitude behind the annotation.
  */
 export function isPointVisibleOnGlobe(
   point: ReadonlyArray<number>,
@@ -362,6 +599,27 @@ export function isPointVisibleOnGlobe(
   if (!projected || !Number.isFinite(projected[0]) || !Number.isFinite(projected[1])) {
     return false;
   }
+  const [longitude, latitude, altitude = 0] = point;
+  if (altitude > 0 && viewport.cameraPosition && viewport.projectPosition) {
+    // Perspective projection can return finite screen coordinates behind the eye.
+    if (projected[2] > 1) return false;
+    const [cx, cy, cz] = viewport.cameraPosition;
+    const [x, y, z] = viewport.projectPosition(point);
+    const [sx, sy, sz] = viewport.projectPosition([longitude, latitude]);
+    const radiusSquared = sx * sx + sy * sy + sz * sz;
+    const dx = x - cx;
+    const dy = y - cy;
+    const dz = z - cz;
+    const lengthSquared = dx * dx + dy * dy + dz * dz;
+    if (lengthSquared === 0) return false;
+    // A ray intersection beyond the annotation cannot occlude it. Measure
+    // the closest point to Earth's center on the finite sightline instead.
+    const t = Math.min(1, Math.max(0, -(cx * dx + cy * dy + cz * dz) / lengthSquared));
+    const px = cx + t * dx;
+    const py = cy + t * dy;
+    const pz = cz + t * dz;
+    return px * px + py * py + pz * pz >= radiusSquared * (1 - 1e-12);
+  }
   const roundTrip = viewport.unproject([projected[0], projected[1]]);
   if (!roundTrip || !Number.isFinite(roundTrip[0]) || !Number.isFinite(roundTrip[1])) {
     return false;
@@ -369,11 +627,20 @@ export function isPointVisibleOnGlobe(
   return angularDistanceDeg(point, [roundTrip[0], roundTrip[1]]) < GLOBE_VISIBILITY_TOLERANCE_DEG;
 }
 
-/** A ruler is safe to draw as a DOM overlay only while both endpoints are visible. */
+/** Rulers and vertical scales may extend beyond an occluded anchor; their renderers hide occluded geometry. */
 export function isAnnotationVisibleOnGlobe(annotation: Annotation, viewport: MapViewport): boolean {
+  if (annotation.kind === AnnotationKind.TEXT && annotation.viewport) return true;
   return (
-    isPointVisibleOnGlobe(annotation.anchorPoint, viewport) &&
-    (annotation.kind !== AnnotationKind.RULER ||
+    isPointVisibleOnGlobe(annotation.anchorPoint, viewport) ||
+    (annotation.kind === AnnotationKind.POINT &&
+      annotation.verticalScale &&
+      getAnnotationVerticalScaleTicks(annotation.verticalScale).some(({height}) =>
+        isPointVisibleOnGlobe(
+          [annotation.anchorPoint[0], annotation.anchorPoint[1], height],
+          viewport
+        )
+      )) ||
+    (annotation.kind === AnnotationKind.RULER &&
       isPointVisibleOnGlobe(annotation.endPoint, viewport))
   );
 }
@@ -404,8 +671,24 @@ export function movePoint(
   annotation: Annotation,
   delta: {x: number; y: number},
   viewport: MapViewport,
-  pickWorldPosition?: PickWorldPosition
+  pickWorldPosition?: PickWorldPosition,
+  pickElevation?: PickElevation
 ): Partial<Annotation> {
+  if (
+    annotation.kind === AnnotationKind.POINT &&
+    annotation.elevation?.source !== 'map' &&
+    annotation.elevation?.field
+  ) {
+    const [x, y] = viewport.project(onNearestWorldCopy(annotation.anchorPoint, viewport));
+    const picked = pickElevation?.([x + delta.x, y + delta.y], annotation.elevation.field);
+    const anchorPoint =
+      normalizeAnchorPoint(picked?.coordinate) ??
+      moveCoordinate(annotation.anchorPoint, delta, viewport, pickWorldPosition);
+    return {
+      anchorPoint,
+      elevation: {...annotation.elevation, value: picked?.value ?? null}
+    };
+  }
   return {
     anchorPoint: moveCoordinate(annotation.anchorPoint, delta, viewport, pickWorldPosition)
   };
@@ -436,10 +719,23 @@ export function moveRulerEndpoint(
   };
 }
 
-/** Existing editor convention: geodesic ground length in kilometers, rounded to 2 decimals. */
+/** Live horizontal geodesic distance; omitted style retains the legacy editor format. */
 export function getRulerDistanceLabel(annotation: Annotation): string {
   if (annotation.kind !== AnnotationKind.RULER) return '';
+  if (
+    ![annotation.anchorPoint, annotation.endPoint].every(
+      coordinate =>
+        Array.isArray(coordinate) && coordinate.length >= 2 && coordinate.every(Number.isFinite)
+    )
+  )
+    return '';
   const lengthKm = distance(point(annotation.anchorPoint), point(annotation.endPoint));
+  const style = normalizeRulerStyle(annotation.rulerStyle);
+  if (style) {
+    const unit = style.unit === 'auto' ? (lengthKm < 1 ? 'm' : 'km') : style.unit;
+    const value = unit === 'm' ? lengthKm * 1000 : lengthKm;
+    return `${style.prefix}${value.toFixed(style.precision)} ${unit}${style.suffix}`;
+  }
   return formatLineLengthLabel(lengthKm);
 }
 
@@ -449,6 +745,32 @@ export function moveText(
   viewport: MapViewport,
   pickWorldPosition?: PickWorldPosition
 ): Partial<Annotation> {
+  if (annotation.kind === AnnotationKind.TEXT && annotation.viewport) {
+    const {anchor, margin} = annotation.viewport;
+    return {
+      viewport: {
+        anchor,
+        margin: [
+          Math.max(
+            0,
+            Math.min(
+              viewport.width / 2,
+              margin[0] +
+                (anchor.includes('left') ? delta.x : anchor.includes('right') ? -delta.x : 0)
+            )
+          ),
+          Math.max(
+            0,
+            Math.min(
+              viewport.height / 2,
+              margin[1] +
+                (anchor.includes('top') ? delta.y : anchor.includes('bottom') ? -delta.y : 0)
+            )
+          )
+        ]
+      }
+    };
+  }
   const marker = makeMarker(annotation, viewport);
   const {kind, tx, ty} = marker;
 

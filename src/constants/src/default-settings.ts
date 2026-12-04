@@ -1070,7 +1070,6 @@ export const ScreenRatioOption: ImageRatioOption = {
 };
 export const CustomRatioOption: ImageRatioOption = {
   id: EXPORT_IMG_RATIOS.CUSTOM,
-  hidden: true,
   label: 'modal.exportImage.ratioCustom',
   getSize: (mapW, mapH) => ({width: mapW, height: mapH})
 };
@@ -1536,7 +1535,7 @@ export const GLOBE_SUPPORTED_LAYERS: Record<string, boolean> = {
   hexagon: true,
   geojson: true,
   cluster: true,
-  donut: false,
+  donut: true,
   icon: true,
   hexagonId: true,
   '3D': true,
@@ -1598,6 +1597,7 @@ export const DEFAULT_POST_PROCESSING_EFFECT_TYPE = 'ink';
 
 export const DEFAULT_LIGHT_COLOR: [number, number, number] = [255, 255, 255];
 export const DEFAULT_LIGHT_INTENSITY = 1;
+export const SHADOW_MAP_RESOLUTIONS = {low: 0.5, auto: 1, high: 1.5} as const;
 export const DEFAULT_SHADOW_INTENSITY = 0.5;
 export const DEFAULT_SHADOW_COLOR: [number, number, number] = [0, 0, 0];
 
@@ -1634,6 +1634,12 @@ export const LIGHT_AND_SHADOW_EFFECT: EffectDescription = {
   parameters: [
     {name: 'timestamp', min: 0, max: Number.MAX_SAFE_INTEGER},
     {name: 'shadowIntensity', min: 0, max: 1, defaultValue: DEFAULT_SHADOW_INTENSITY},
+    {
+      name: 'shadowMapResolution',
+      min: SHADOW_MAP_RESOLUTIONS.low,
+      max: SHADOW_MAP_RESOLUTIONS.high,
+      defaultValue: SHADOW_MAP_RESOLUTIONS.auto
+    },
     {name: 'sunLightIntensity', min: 0, max: 5, defaultValue: DEFAULT_LIGHT_INTENSITY},
     {name: 'ambientLightIntensity', min: 0, max: 5, defaultValue: DEFAULT_LIGHT_INTENSITY},
     {name: 'shadowColor', type: 'color', min: 0, max: 255, defaultValue: DEFAULT_SHADOW_COLOR},
@@ -1905,11 +1911,25 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
       {
         name: 'pattern',
         type: 'checkbox',
-        label: 'Pattern',
-        tooltip: 'Adds a noise pattern to the fog for a more natural, volumetric look.',
+        label: 'Water',
+        tooltip: 'Renders a reflective water surface instead of fog.',
         defaultValue: false,
         min: 0,
         max: 1
+      },
+      {
+        name: 'rippleModifier',
+        label: 'Ripple Modifier',
+        defaultValue: 0.3,
+        min: 0,
+        max: 1
+      },
+      {
+        name: 'rippleSpeed',
+        label: 'Ripple Speed (×)',
+        defaultValue: 1,
+        min: 0,
+        max: 5
       }
     ]
   }

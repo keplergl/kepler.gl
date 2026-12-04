@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useId, useMemo, useState} from 'react';
 import styled from 'styled-components';
 import moment from 'moment';
 import ItemSelector from '../common/item-selector/item-selector';
@@ -240,9 +240,11 @@ const FieldBlock = styled.div`
   max-width: 100%;
 `;
 
-const FieldLabel = styled(PanelLabel).attrs({as: 'span'})`
+const ControlLabel = styled(PanelLabel)`
   white-space: nowrap;
 `;
+
+const FieldLabel = styled(ControlLabel).attrs({as: 'span'})``;
 
 const FieldValue = styled.span`
   color: ${props => props.theme.textColor};
@@ -440,6 +442,10 @@ function TimeWidgetSettingsFactory(
     onTimezoneChange,
     onTimeFormatChange
   }) => {
+    const controlId = useId();
+    const intervalId = `${controlId}-interval`;
+    const fitYId = `${controlId}-fit-y`;
+    const groupOthersId = `${controlId}-group-others`;
     const isTimeFilter = filter.type === 'timeRange';
     const {plotType} = filter;
     const currentInterval = isTimeFilter ? plotType?.interval : undefined;
@@ -735,9 +741,12 @@ function TimeWidgetSettingsFactory(
               </TippyTooltip>
             </FieldBlock>
             <FieldBlock>
-              <FieldLabel>{isTimeFilter ? 'Interval' : 'Bin size'}</FieldLabel>
+              <ControlLabel htmlFor={intervalId}>
+                {isTimeFilter ? 'Interval' : 'Bin size'}
+              </ControlLabel>
               <IntervalGroup>
                 <StepInput
+                  id={intervalId}
                   secondary
                   type="number"
                   data-testid={isTimeFilter ? undefined : 'numeric-bin-size'}
@@ -840,11 +849,11 @@ function TimeWidgetSettingsFactory(
             </DisabledBlock>
             <DisabledBlock $disabled={!filter.yAxis}>
               <FieldBlock>
-                <FieldLabel>Fit Y</FieldLabel>
+                <ControlLabel htmlFor={fitYId}>Fit Y</ControlLabel>
                 <SwitchBlock>
                   <Switch
                     checked={Boolean(filter.plotType?.yAxisAutoRange)}
-                    id={`${filter.id}-y-axis-auto-range`}
+                    id={fitYId}
                     onChange={_toggleYAxisAutoRange}
                     secondary
                   />
@@ -969,13 +978,13 @@ function TimeWidgetSettingsFactory(
                 </DisabledBlock>
                 <DisabledBlock $disabled={!groupBy?.fieldName}>
                   <FieldBlock>
-                    <FieldLabel>
+                    <ControlLabel htmlFor={groupOthersId}>
                       <FormattedMessage id="filterManager.groupOthers" />
-                    </FieldLabel>
+                    </ControlLabel>
                     <SwitchBlock>
                       <Switch
                         checked={Boolean(groupBy?.groupOthers)}
-                        id={`${filter.id}-group-others`}
+                        id={groupOthersId}
                         onChange={_toggleGroupOthers}
                         disabled={!groupBy?.fieldName}
                         secondary

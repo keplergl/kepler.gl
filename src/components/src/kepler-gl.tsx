@@ -334,6 +334,7 @@ export const geoCoderPanelSelector = (
   updateMap: props.mapStateActions.updateMap,
   appWidth: dimensions.width,
   limitSearch: props.visState.interactionConfig.geocoder.config?.limitSearch ?? false,
+  focusMode: props.visState.interactionConfig.geocoder.config?.focusMode,
   color: props.visState.interactionConfig.geocoder.config?.color ?? GEOCODER_ICON_COLOR
 });
 
@@ -537,6 +538,8 @@ function KeplerGlFactory(
     return (
       <MapContainer
         {...props}
+        animationSourceEffects={props.visState.effects}
+        animationTimeMs={preview?.animationTimeMs}
         visState={preview?.effects ? {...props.visState, effects: preview.effects} : props.visState}
       />
     );
@@ -751,6 +754,12 @@ function KeplerGlFactory(
                       <EffectAnimationPreviewProvider
                         effects={visState.effects}
                         enabled={!uiState.currentModal && !isExportingImage}
+                        cameraTour={visState.cameraTour}
+                        cameraEnabled={Boolean(uiState.mapControls.cameraTour?.show)}
+                        updateMap={this.props.mapStateActions.updateMap}
+                        globe={Boolean(this.props.mapState.globe?.enabled)}
+                        layers={visState.layers}
+                        annotations={visState.annotations}
                       >
                         <CameraTourPlaybackProvider
                           tour={visState.cameraTour}
@@ -801,6 +810,7 @@ function KeplerGlFactory(
                           rootRef={this.bottomWidgetRef}
                           {...bottomWidgetFields}
                           containerW={dimensions.width}
+                          readOnly={readOnly}
                           theme={theme}
                         />
                       </BottomWidgetOuter>

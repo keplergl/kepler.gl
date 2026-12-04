@@ -1132,6 +1132,8 @@ mergedLayer1.config = {
   hidden: false,
   visConfig: {
     opacity: 0.41,
+    sourceOpacity: 1,
+    targetOpacity: 1,
     thickness: 2,
     targetColor: null,
     colorRange: {
@@ -1302,6 +1304,7 @@ mergedLayer3.config = {
     enable3d: true,
     opacity: 0.8,
     worldUnitSize: 0.5,
+    zeroCountHeight: false,
     resolution: 8,
     colorRange: {
       name: 'Global Warming',
@@ -1449,6 +1452,9 @@ mergedLayer4.config = {
     enable3d: false,
     wireframe: false,
     strokeOpacity: 0.8,
+    dashedLines: false,
+    dashLength: 3,
+    gapLength: 2,
     allowHover: true
   },
   animation: {enabled: false}

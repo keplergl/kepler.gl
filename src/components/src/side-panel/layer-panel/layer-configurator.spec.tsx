@@ -1,0 +1,813 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import React from 'react';
+import {fireEvent, render, screen, within} from '@testing-library/react';
+import {ThemeProvider} from 'styled-components';
+import {appInjector} from '@kepler.gl/components';
+import {layerConfigChange, layerVisConfigChange} from '@kepler.gl/actions';
+import {KeplerGlLayers, Layer} from '@kepler.gl/layers';
+import {
+  INITIAL_VIS_STATE,
+  layerConfigChangeUpdater,
+  layerVisConfigChangeUpdater,
+  validateLayerWithData
+} from '@kepler.gl/reducers';
+import SchemaManager from '@kepler.gl/schemas';
+import {KeplerTable} from '@kepler.gl/table';
+import {theme} from '@kepler.gl/styles';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
+import LayerConfiguratorFactory from './layer-configurator';
+
+const LayerConfigurator = appInjector.get(LayerConfiguratorFactory);
+
+beforeAll(() => {
+  window.IntersectionObserver = class {
+    observe = jest.fn();
+    unobserve = jest.fn();
+    disconnect = jest.fn();
+    takeRecords() {
+      return [];
+    }
+    root = null;
+    rootMargin = '';
+    thresholds = [];
+  };
+});
+
+test('opts into layer tooltip fields and can restore dataset defaults', async () => {
+  const {enableLayerTooltipFields} = getApplicationConfig();
+  expect(enableLayerTooltipFields).toBe(true);
+  const fields = ['lat', 'lng', 'value'].map((name, fieldIdx) => ({
+    name,
+    displayName: name,
+    type: 'real',
+    format: '',
+    fieldIdx
+  }));
+  const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+  await dataset.importData({data: {fields, rows: [[40, -70, 1]]}});
+  const layer = new KeplerGlLayers.PointLayer({dataId: dataset.id});
+  layer.config.columns.lat = {value: 'lat', fieldIdx: 0};
+  layer.config.columns.lng = {value: 'lng', fieldIdx: 1};
+  const updateLayerConfig = jest.fn(config => layer.updateLayerConfig(config));
+  const RenderLayer = () => {
+    const [, setRevision] = React.useState(0);
+    const onChange = (config: Parameters<typeof layer.updateLayerConfig>[0]) => {
+      updateLayerConfig(config);
+      setRevision(previous => previous + 1);
+    };
+    return (
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={{[dataset.id]: dataset}}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerConfig={onChange}
+          updateLayerType={jest.fn()}
+          updateLayerVisConfig={jest.fn()}
+          updateLayerVisualChannelConfig={jest.fn()}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+        />
+      </IntlWrapper>
+    );
+  };
+
+  const view = render(<RenderLayer />, {
+    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+  });
+  const label = screen.getByText('Tooltip fields');
+  fireEvent.click(label);
+  const group = within(label.closest('.layer-config-group') as HTMLElement);
+  const toggle = group.getByLabelText('Use layer-specific fields');
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  expect(updateLayerConfig).toHaveBeenLastCalledWith({tooltipFields: []});
+
+  fireEvent.click(group.getByText('Select a field'));
+  fireEvent.click(screen.getByText('value'));
+  expect(updateLayerConfig).toHaveBeenLastCalledWith({tooltipFields: ['value']});
+
+  try {
+    initApplicationConfig({enableLayerTooltipFields: false});
+    view.rerender(<RenderLayer />);
+    expect(screen.queryByText('Tooltip fields')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Use layer-specific fields')).not.toBeInTheDocument();
+    expect(layer.config.tooltipFields).toEqual(['value']);
+
+    initApplicationConfig({enableLayerTooltipFields: true});
+    view.rerender(<RenderLayer />);
+    fireEvent.click(screen.getByText('Tooltip fields'));
+    expect(screen.getByLabelText('Use layer-specific fields')).toBeChecked();
+  } finally {
+    initApplicationConfig({enableLayerTooltipFields});
+  }
+
+  fireEvent.click(screen.getByLabelText('Use layer-specific fields'));
+  expect(updateLayerConfig).toHaveBeenLastCalledWith({tooltipFields: undefined});
+});
+
+test('can change the data source without expanding the column settings', async () => {
+  const fields = ['lat', 'lng'].map((name, fieldIdx) => ({
+    name,
+    displayName: name,
+    type: 'real',
+    format: '',
+    fieldIdx
+  }));
+  const primary = new KeplerTable({
+    info: {id: 'primary', label: 'Primary points'},
+    color: [0, 0, 0]
+  });
+  const alternative = new KeplerTable({
+    info: {id: 'alternative', label: 'Alternative points'},
+    color: [0, 0, 0]
+  });
+  await Promise.all(
+    [primary, alternative].map(dataset => dataset.importData({data: {fields, rows: [[40, -70]]}}))
+  );
+  const layer = new KeplerGlLayers.PointLayer({dataId: primary.id});
+  layer.config.columns.lat = {value: 'lat', fieldIdx: 0};
+  layer.config.columns.lng = {value: 'lng', fieldIdx: 1};
+  const updateLayerConfig = jest.fn();
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator
+        layer={layer}
+        datasets={{[primary.id]: primary, [alternative.id]: alternative}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={updateLayerConfig}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={jest.fn()}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    </IntlWrapper>
+  );
+
+  const source = screen.getByRole('button', {name: 'Primary points'});
+  expect(source.closest('.layer-config-group')).toHaveClass('collapsed');
+  // jsdom does not apply the styled collapse animation; verify the selector is outside it.
+  expect(Boolean(source.closest('.layer-config-group__content__collapsible'))).toBe(false);
+  fireEvent.keyDown(source, {key: 'Enter'});
+  const alternativeOption = screen.queryByText('Alternative points');
+  expect(Boolean(alternativeOption)).toBe(true);
+  fireEvent.click(alternativeOption!);
+  expect(updateLayerConfig).toHaveBeenCalledWith({dataId: alternative.id});
+});
+
+test.each([
+  {name: 'Arc', LayerClass: KeplerGlLayers.ArcLayer},
+  {name: 'Line', LayerClass: KeplerGlLayers.LineLayer}
+])(
+  'expands $name endpoint opacity controls, edits them independently and preserves saved values',
+  async ({LayerClass}) => {
+    const fields = ['lat0', 'lng0', 'lat1', 'lng1'].map((name, fieldIdx) => ({
+      name,
+      displayName: name,
+      type: 'real',
+      format: '',
+      fieldIdx
+    }));
+    const dataset = new KeplerTable({
+      info: {id: 'endpoints', label: 'Endpoints'},
+      color: [0, 0, 0]
+    });
+    await dataset.importData({data: {fields, rows: [[40, -70, 41, -71]]}});
+    const layer = new LayerClass({id: 'endpoints', dataId: dataset.id});
+    fields.forEach(({name, fieldIdx}) => {
+      layer.config.columns[name] = {value: name, fieldIdx};
+    });
+    const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
+
+    function ControlledConfigurator() {
+      const [, update] = React.useReducer(value => value + 1, 0);
+      return (
+        <IntlWrapper>
+          <LayerConfigurator
+            layer={layer}
+            datasets={{[dataset.id]: dataset}}
+            layerTypeOptions={[]}
+            openModal={jest.fn()}
+            updateLayerConfig={jest.fn()}
+            updateLayerType={jest.fn()}
+            updateLayerVisConfig={config => {
+              updateLayerVisConfig(config);
+              update();
+            }}
+            updateLayerVisualChannelConfig={jest.fn()}
+            updateLayerColorUI={jest.fn()}
+            updateLayerTextLabel={jest.fn()}
+          />
+        </IntlWrapper>
+      );
+    }
+    renderWithTheme(<ControlledConfigurator />);
+
+    const inputFor = (label: string) =>
+      within(screen.getByText(label).closest('.side-panel-section') as HTMLElement).getByRole(
+        'spinbutton'
+      );
+    const source = inputFor('Source Opacity');
+    const target = inputFor('Target Opacity');
+    const colorLabel = screen.getByText('Color');
+    const colorGroup = colorLabel.closest('.layer-config-group');
+    const collapsibleContent = source.closest('.layer-config-group__content__collapsible');
+    expect(colorGroup).toHaveClass('collapsed');
+    // jsdom does not apply the styled collapse animation; verify the controls are inside it.
+    expect(collapsibleContent).not.toBeNull();
+    expect(collapsibleContent?.closest('.layer-config-group')).toBe(colorGroup);
+    expect(target.closest('.layer-config-group__content__collapsible')).toBe(collapsibleContent);
+    const opacity = inputFor('Opacity');
+    expect(opacity.closest('.layer-config-group__content__collapsible')).toBeNull();
+    fireEvent.change(opacity, {target: {value: '0.00375'}});
+    fireEvent.blur(opacity);
+    expect(updateLayerVisConfig).toHaveBeenLastCalledWith({opacity: 0.00375});
+    fireEvent.change(opacity, {target: {value: '1.005'}});
+    fireEvent.blur(opacity);
+    expect(updateLayerVisConfig).toHaveBeenLastCalledWith({opacity: 1});
+    fireEvent.change(opacity, {target: {value: '2'}});
+    fireEvent.blur(opacity);
+    expect(opacity).toHaveValue(1);
+    fireEvent.change(opacity, {target: {value: ''}});
+    fireEvent.blur(opacity);
+    expect(opacity).toHaveValue(1);
+    const slider = opacity.closest('.kg-range-slider__slider')?.querySelector('.kg-slider');
+    const handle = slider?.querySelectorAll('.kg-range-slider__handle')[1];
+    expect(slider).not.toBeNull();
+    expect(handle).toBeDefined();
+    Object.defineProperty(slider, 'offsetWidth', {value: 1000});
+    fireEvent.mouseDown(handle!, {clientX: 1000});
+    fireEvent.mouseMove(document, {clientX: 234});
+    fireEvent.mouseUp(document);
+    expect(updateLayerVisConfig).toHaveBeenLastCalledWith({opacity: 0.23});
+    updateLayerVisConfig.mockClear();
+
+    fireEvent.click(colorLabel);
+    expect(colorGroup).not.toHaveClass('collapsed');
+    expect(source).toHaveValue(1);
+    expect(target).toHaveValue(1);
+    fireEvent.change(source, {target: {value: '0.20375'}});
+    fireEvent.blur(source);
+    fireEvent.change(target, {target: {value: '0'}});
+    fireEvent.blur(target);
+    expect(updateLayerVisConfig.mock.calls).toEqual([[{sourceOpacity: 0.2}], [{targetOpacity: 0}]]);
+
+    fireEvent.click(colorLabel);
+    expect(colorGroup).toHaveClass('collapsed');
+    fireEvent.click(colorLabel);
+    expect(colorGroup).not.toHaveClass('collapsed');
+    expect(source).toHaveValue(0.2);
+    expect(target).toHaveValue(0);
+
+    const savedConfig = SchemaManager.getConfigToSave({
+      visState: {layers: [layer], layerOrder: [layer.id]}
+    });
+    const [parsedLayer] = SchemaManager.parseSavedConfig(savedConfig)?.visState?.layers ?? [];
+    const reopened = new LayerClass({id: 'endpoints', dataId: dataset.id});
+    expect(reopened.copyLayerConfig(reopened.config, parsedLayer.config)).toMatchObject({
+      visConfig: {sourceOpacity: 0.2, targetOpacity: 0}
+    });
+  }
+);
+
+test.each([
+  ['polygon only', false, true, 0],
+  ['line only', true, false, 0],
+  ['mixed with polygon outlines off', true, true, 0],
+  ['mixed with polygon elevation offset', true, true, 25]
+])('groups editable dash lengths for GeoJSON lines: %s', async (_name, line, area, offset) => {
+  const dataset = new KeplerTable({
+    info: {id: 'geometry', label: 'Geometry'},
+    color: [0, 0, 0]
+  });
+  await dataset.importData({
+    data: {
+      fields: [{name: 'geometry', type: 'geojson', analyzerType: 'GEOMETRY'}],
+      rows: [
+        ...(line
+          ? [
+              [
+                {
+                  type: 'Feature',
+                  properties: {},
+                  geometry: {
+                    type: 'LineString',
+                    coordinates: [
+                      [0, 0],
+                      [1, 1]
+                    ]
+                  }
+                }
+              ]
+            ]
+          : []),
+        ...(area
+          ? [
+              [
+                {
+                  type: 'Feature',
+                  properties: {},
+                  geometry: {
+                    type: 'Polygon',
+                    coordinates: [
+                      [
+                        [0, 0],
+                        [0, 1],
+                        [1, 1],
+                        [0, 0]
+                      ]
+                    ]
+                  }
+                }
+              ]
+            ]
+          : [])
+      ]
+    }
+  });
+  const layer = new KeplerGlLayers.GeojsonLayer({
+    id: 'geometry',
+    dataId: dataset.id,
+    columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+  });
+  layer.setInitialLayerConfig(dataset);
+  layer.updateLayerVisConfig({stroked: Boolean(offset), elevationOffset: offset});
+  const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
+  const Configurator = () => {
+    const [, refresh] = React.useReducer(count => count + 1, 0);
+    return (
+      <LayerConfigurator
+        layer={layer}
+        datasets={{[dataset.id]: dataset}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={jest.fn()}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={config => {
+          updateLayerVisConfig(config);
+          refresh();
+        }}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    );
+  };
+  renderWithTheme(
+    <IntlWrapper>
+      <Configurator />
+    </IntlWrapper>
+  );
+  const dashGroup = screen.queryByText('Dashed strokes')?.closest('.layer-config-group');
+  const toggle = dashGroup
+    ? within(dashGroup as HTMLElement).getByRole<HTMLInputElement>('checkbox')
+    : null;
+  expect(Boolean(toggle)).toBe(line);
+  expect(toggle?.checked).not.toBe(true);
+  if (toggle) {
+    const group = toggle.closest('.layer-config-group') as HTMLElement;
+    const content = group.querySelector('.layer-config-group__content');
+    expect(group).toHaveClass('collapsed');
+    expect(content).toHaveClass('disabled');
+    // Polygon stroke settings must not disable the line group's switch.
+    expect(toggle.closest('.disabled')).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(group).not.toHaveClass('collapsed');
+    expect(content).not.toHaveClass('disabled');
+    const inputFor = (label: string) =>
+      within(
+        within(group).getByText(label).closest('.side-panel-section') as HTMLElement
+      ).getByRole('spinbutton');
+    const dash = inputFor('Dash length');
+    const gap = inputFor('Gap length');
+    // JSDOM does not apply the collapse animation; verify both controls are inside it.
+    const collapsibleContent = dash.closest('.layer-config-group__content__collapsible');
+    expect(collapsibleContent).not.toBeNull();
+    expect(collapsibleContent?.closest('.layer-config-group')).toBe(group);
+    expect(gap.closest('.layer-config-group__content__collapsible')).toBe(collapsibleContent);
+    expect(dash).toHaveValue(3);
+    expect(gap).toHaveValue(2);
+    fireEvent.change(dash, {target: {value: '6'}});
+    fireEvent.blur(dash);
+    fireEvent.change(gap, {target: {value: '1.5'}});
+    fireEvent.blur(gap);
+    expect(updateLayerVisConfig.mock.calls).toEqual([
+      [{dashedLines: true}],
+      [{dashLength: 6}],
+      [{gapLength: 1.5}]
+    ]);
+    const label = within(group).getByText('Dashed strokes');
+    fireEvent.click(label);
+    expect(group).toHaveClass('collapsed');
+    expect(toggle).toBeChecked();
+    fireEvent.click(label);
+    expect(group).not.toHaveClass('collapsed');
+    expect(dash).toHaveValue(6);
+    expect(gap).toHaveValue(1.5);
+    expect(updateLayerVisConfig).toHaveBeenCalledTimes(3);
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(content).toHaveClass('disabled');
+    fireEvent.click(toggle);
+    expect(dash).toHaveValue(6);
+    expect(gap).toHaveValue(1.5);
+  } else {
+    expect(screen.queryByText('Dash length')).toBeNull();
+    expect(screen.queryByText('Gap length')).toBeNull();
+    expect(updateLayerVisConfig).not.toHaveBeenCalled();
+  }
+});
+
+test('Point opacity keeps its slider visible and reveals field settings from the three-dot control', async () => {
+  const fields = ['lat', 'lng', 'alpha value', 'point name'].map((name, fieldIdx) => ({
+    name,
+    displayName: name,
+    type: name === 'point name' ? 'string' : 'real',
+    format: '',
+    fieldIdx
+  }));
+  const dataset = new KeplerTable({
+    info: {id: 'opacity-points', label: 'Opacity points'},
+    color: [0, 0, 0]
+  });
+  await dataset.importData({data: {fields, rows: [[40, -70, 0.5, 'city']]}});
+  const layer = new KeplerGlLayers.PointLayer({
+    id: 'opacity-points-layer',
+    dataId: dataset.id,
+    columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+  });
+  const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
+  const RenderLayer = () => {
+    const [, setRevision] = React.useState(0);
+    return (
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={{[dataset.id]: dataset}}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerConfig={jest.fn()}
+          updateLayerType={jest.fn()}
+          updateLayerVisConfig={config => {
+            updateLayerVisConfig(config);
+            setRevision(previous => previous + 1);
+          }}
+          updateLayerVisualChannelConfig={jest.fn()}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+        />
+      </IntlWrapper>
+    );
+  };
+  const view = render(<RenderLayer />, {
+    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+  });
+  const field = screen.getByText('Opacity based on');
+  const group = field.closest('.layer-config-group') as HTMLElement;
+  const fillGroup = screen.getByText('Fill Color').closest('.layer-config-group');
+  const opacityLabel = screen.getByText('Opacity');
+  expect(opacityLabel.closest('.layer-config-group')).toBe(group);
+  expect(group.parentElement?.closest('.layer-config-group')).toBe(fillGroup);
+  expect(fillGroup).not.toHaveClass('collapsed');
+  const opacityInput = within(group).getByRole('spinbutton');
+  expect(opacityInput.closest('.layer-config-group')).toBe(group);
+  expect(opacityInput).toBeVisible();
+  expect(opacityInput.closest('.layer-config-group__content__collapsible')).toBeNull();
+  const more = group.querySelector('.layer-config-group__action svg') as SVGElement;
+  expect(more).not.toBeNull();
+  expect(more.closest('.layer-config-group__header')).toBe(
+    opacityLabel.closest('.layer-config-group__header')
+  );
+  const section = within(group);
+  expect(group).toHaveClass('collapsed');
+  const selector = section.getByText('Select a field');
+  const content = selector.closest('.layer-config-group__content__collapsible');
+  expect(content?.closest('.layer-config-group')).toBe(group);
+  expect(field.closest('.layer-config-group__content__collapsible')).toBe(content);
+  fireEvent.click(more);
+  expect(group).not.toHaveClass('collapsed');
+  expect(updateLayerVisConfig).not.toHaveBeenCalled();
+  fireEvent.click(section.getByText('Select a field'));
+  expect(screen.queryByText('point name')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('alpha value'));
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({
+    fillOpacityField: 'alpha value',
+    fillOpacityScale: 'linear',
+    fillOpacityRange: [0, 1]
+  });
+  const rangeSection = within(screen.getByText('Opacity range (%)').parentElement as HTMLElement);
+  const [minimum, maximum] = rangeSection.getAllByRole('spinbutton');
+  fireEvent.change(minimum, {target: {value: '20'}});
+  fireEvent.blur(minimum);
+  fireEvent.change(maximum, {target: {value: '80'}});
+  fireEvent.blur(maximum);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillOpacityRange: [0.2, 0.8]});
+  expect(minimum.closest('.layer-config-group__content__collapsible')).toBe(content);
+  const updateCount = updateLayerVisConfig.mock.calls.length;
+  fireEvent.click(more);
+  expect(group).toHaveClass('collapsed');
+  expect(opacityInput).toBeVisible();
+  fireEvent.click(more);
+  expect(group).not.toHaveClass('collapsed');
+  expect(updateLayerVisConfig).toHaveBeenCalledTimes(updateCount);
+  expect(section.getByText('alpha value')).toBeInTheDocument();
+  expect(minimum).toHaveValue(20);
+  expect(maximum).toHaveValue(80);
+  const savedConfig = SchemaManager.getConfigToSave({
+    visState: {layers: [layer], layerOrder: [layer.id]}
+  });
+  const [parsedLayer] = SchemaManager.parseSavedConfig(savedConfig)?.visState?.layers ?? [];
+  const reopened = new KeplerGlLayers.PointLayer({dataId: dataset.id});
+  expect(reopened.copyLayerConfig(reopened.config, parsedLayer.config)).toMatchObject({
+    visConfig: {
+      fillOpacityField: 'alpha value',
+      fillOpacityScale: 'linear',
+      fillOpacityRange: [0.2, 0.8]
+    }
+  });
+  const scaleSection = within(screen.getByText('Opacity scale').parentElement as HTMLElement);
+  expect(screen.getByText('Opacity scale').closest('.layer-config-group')).toBe(group);
+  fireEvent.click(scaleSection.getByText('Linear'));
+  fireEvent.click(screen.getByText('Raw (0–1)'));
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillOpacityScale: 'identity'});
+  expect(screen.queryByText('Opacity range (%)')).not.toBeInTheDocument();
+  fireEvent.click(scaleSection.getByText('Raw (0–1)'));
+  fireEvent.click(screen.getByText('Linear'));
+  expect(layer.config.visConfig.fillOpacityRange).toEqual([0.2, 0.8]);
+
+  // A saved selection from before normalization has no scale or range keys.
+  layer.updateLayerVisConfig({fillOpacityScale: undefined, fillOpacityRange: undefined});
+  view.rerender(<RenderLayer />);
+  expect(scaleSection.getByText('Raw (0–1)')).toBeInTheDocument();
+  expect(screen.queryByText('Opacity range (%)')).not.toBeInTheDocument();
+  layer.updateLayerVisConfig({filled: false});
+  view.rerender(<RenderLayer />);
+  expect(group).toHaveClass('disabled');
+});
+
+function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
+  const updateLayerConfig = jest.fn();
+  const view = renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator
+        layer={layer}
+        datasets={{[dataset.id]: dataset}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={updateLayerConfig}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={jest.fn()}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    </IntlWrapper>
+  );
+  return {view, updateLayerConfig};
+}
+
+test.each([
+  {columnMode: 'LAT_LNG', endpoint: 'source name', savedCount: null},
+  {columnMode: 'H3', endpoint: 'source H3', savedCount: {value: 'route label', fieldIdx: 2}}
+])(
+  'Flow filters only the Count options in $columnMode mode',
+  async ({columnMode, endpoint, savedCount}) => {
+    const fields = [
+      {name: 'weight', type: 'integer'},
+      {name: 'fraction', type: 'real'},
+      {name: 'route label', type: 'string'},
+      {name: 'enabled', type: 'boolean'}
+    ].map((field, fieldIdx) => ({...field, displayName: field.name, format: '', fieldIdx}));
+    const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
+    await dataset.importData({data: {fields, rows: [[5, 0.5, 'A-B', true]]}});
+    const layer = new KeplerGlLayers.FlowLayer({
+      dataId: dataset.id,
+      columnMode,
+      columns: savedCount ? {count: savedCount} : undefined
+    });
+    const {view, updateLayerConfig} = renderColumnConfigurator(layer, dataset);
+    const panel = view.container
+      .querySelector('.layer-column-mode-panel input:checked')!
+      .closest<HTMLElement>('.layer-column-mode-panel')!;
+    const openPicker = (container: HTMLElement, selection = 'Select a field') => {
+      fireEvent.click(within(container).getByText(selection));
+      return within(document.querySelector<HTMLElement>('.list-selector')!);
+    };
+
+    expect(updateLayerConfig).not.toHaveBeenCalled();
+    const countGroup = screen.getByText('count').closest<HTMLElement>('.layer-config-group')!;
+    const options = openPicker(countGroup, savedCount?.value);
+    expect(options.getByText('weight')).toBeInTheDocument();
+    expect(options.queryByText('route label')).not.toBeInTheDocument();
+    expect(options.queryByText('enabled')).not.toBeInTheDocument();
+    fireEvent.click(options.getByText('fraction'));
+    expect(updateLayerConfig).toHaveBeenCalledWith({
+      columns: expect.objectContaining({
+        count: expect.objectContaining({value: 'fraction', fieldIdx: 1})
+      })
+    });
+    const endpointRow = within(panel)
+      .getByText(endpoint, {exact: false})
+      .closest<HTMLElement>('.layer-config__column__selector')!;
+    expect(openPicker(endpointRow).getByText('route label')).toBeInTheDocument();
+  }
+);
+
+test('Flow Count can be assigned after an endpoint-only column update', async () => {
+  const fields = [
+    {name: 'origin', type: 'string'},
+    {name: 'destination', type: 'string'},
+    {name: 'trips', type: 'integer'}
+  ].map((field, fieldIdx) => ({...field, displayName: field.name, format: '', fieldIdx}));
+  const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
+  await dataset.importData({data: {fields, rows: [['8928308280fffff', '8928308280bffff', 5]]}});
+  const layer = new KeplerGlLayers.FlowLayer({dataId: dataset.id, columnMode: 'H3'});
+  const endpoints = {
+    sourceH3: {value: 'origin', fieldIdx: 0},
+    targetH3: {value: 'destination', fieldIdx: 1}
+  };
+  const state = layerConfigChangeUpdater(
+    {...INITIAL_VIS_STATE, datasets: {[dataset.id]: dataset}, layers: [layer]},
+    layerConfigChange(layer, {columns: endpoints})
+  );
+  const {updateLayerConfig} = renderColumnConfigurator(state.layers[0], dataset);
+  const count = screen.getByText('count').closest<HTMLElement>('.layer-config-group')!;
+  expect(updateLayerConfig).not.toHaveBeenCalled();
+  fireEvent.click(within(count).getByText('Select a field'));
+  fireEvent.click(screen.getByText('trips'));
+  expect(updateLayerConfig).toHaveBeenCalledWith({
+    columns: expect.objectContaining({
+      ...endpoints,
+      count: expect.objectContaining({value: 'trips', fieldIdx: 2})
+    })
+  });
+});
+
+async function makeTripDataset() {
+  const dataset = new KeplerTable({info: {id: 'trips', label: 'Trips'}, color: [0, 0, 0]});
+  const fields = [
+    'origin lat',
+    'origin lng',
+    'destination lat',
+    'destination lng',
+    'passengers'
+  ].map((name, fieldIdx) => ({name, displayName: name, type: 'real', format: '', fieldIdx}));
+  await dataset.importData({data: {fields, rows: [[40, -70, 41, -71, 5]]}});
+  return dataset;
+}
+
+test.each([
+  {
+    LayerClass: KeplerGlLayers.FlowLayer,
+    picker: 'count',
+    column: 'count',
+    position: ['lat0', 'lng0', 'lat1', 'lng1']
+  },
+  {
+    LayerClass: KeplerGlLayers.ContourLayer,
+    picker: 'Weight',
+    column: 'value',
+    position: ['lat', 'lng']
+  }
+])(
+  'restores the $picker field selected in the configurator after saving',
+  async ({LayerClass, picker, column, position}) => {
+    const dataset = await makeTripDataset();
+    const columns = Object.fromEntries(
+      position.map((key, fieldIdx) => [key, {value: dataset.fields[fieldIdx].name, fieldIdx}])
+    );
+    const layer = new LayerClass({dataId: dataset.id, columns});
+    const {view, updateLayerConfig} = renderColumnConfigurator(layer, dataset);
+    updateLayerConfig.mockImplementation(config => layer.updateLayerConfig(config));
+    const group = screen.getByText(picker).closest<HTMLElement>('.layer-config-group')!;
+    fireEvent.keyDown(within(group).getByRole('button'), {key: 'Enter'});
+    fireEvent.click(screen.getByText('passengers'));
+    view.unmount();
+
+    const saved = SchemaManager.getConfigToSave({
+      visState: {layers: [layer], layerOrder: [layer.id]}
+    });
+    const [parsed] = SchemaManager.parseSavedConfig(saved)?.visState?.layers ?? [];
+    const restored = validateLayerWithData(dataset, parsed, INITIAL_VIS_STATE.layerClasses, {
+      throwOnError: true
+    });
+    expect(restored?.config.columns[column]).toMatchObject({value: 'passengers', fieldIdx: 4});
+    renderColumnConfigurator(restored!, dataset);
+    const reopenedGroup = screen.getByText(picker).closest<HTMLElement>('.layer-config-group')!;
+    expect(within(reopenedGroup).getByText('passengers')).toBeInTheDocument();
+  }
+);
+
+test('a custom layer can assign its own count column from the source panel', async () => {
+  class CustomFlowLayer extends KeplerGlLayers.FlowLayer {
+    get type() {
+      return 'custom-flow';
+    }
+  }
+  const dataset = await makeTripDataset();
+  const layer = new CustomFlowLayer({dataId: dataset.id});
+  const {view, updateLayerConfig} = renderColumnConfigurator(layer, dataset);
+  const panel = view.container
+    .querySelector('.layer-column-mode-panel input:checked')!
+    .closest<HTMLElement>('.layer-column-mode-panel')!;
+  const row = within(panel)
+    .getByText('count')
+    .closest<HTMLElement>('.layer-config__column__selector')!;
+  fireEvent.click(within(row).getByText('Select a field'));
+  fireEvent.click(screen.getByText('passengers'));
+  expect(updateLayerConfig).toHaveBeenCalledWith({
+    columns: expect.objectContaining({
+      count: expect.objectContaining({value: 'passengers', fieldIdx: 4})
+    })
+  });
+});
+
+test('a saved text Count can be cleared when there are no numeric fields', async () => {
+  const dataset = new KeplerTable({info: {id: 'flows', label: 'Flows'}, color: [0, 0, 0]});
+  const fields = ['origin', 'destination'].map((name, fieldIdx) => ({
+    name,
+    displayName: name,
+    type: 'string',
+    format: '',
+    fieldIdx
+  }));
+  await dataset.importData({data: {fields, rows: [['8928308280fffff', '8928308280bffff']]}});
+  const endpoints = {
+    sourceH3: {value: 'origin', fieldIdx: 0},
+    targetH3: {value: 'destination', fieldIdx: 1}
+  };
+  const layer = new KeplerGlLayers.FlowLayer({
+    dataId: dataset.id,
+    columnMode: 'H3',
+    columns: {...endpoints, count: endpoints.sourceH3}
+  });
+  const {updateLayerConfig} = renderColumnConfigurator(layer, dataset);
+  const group = screen.getByText('count').closest<HTMLElement>('.layer-config-group')!;
+  expect(within(group).getByText('origin')).toBeInTheDocument();
+  expect(updateLayerConfig).not.toHaveBeenCalled();
+  fireEvent.click(group.querySelector('.data-ex-icons-delete')!);
+  expect(updateLayerConfig).toHaveBeenCalledWith({
+    columns: expect.objectContaining({
+      ...endpoints,
+      count: expect.objectContaining({value: null, fieldIdx: -1})
+    })
+  });
+});
+
+test('bitmap controls rotate, refine and reset the active warp', () => {
+  const dataset = new KeplerTable({info: {id: 'scan', label: 'Scan'}, color: [0, 0, 0]});
+  const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+  const other = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+  other.updateLayerVisConfig({editBounds: true});
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets: {[dataset.id]: dataset},
+    layers: [layer, other] as Layer[]
+  };
+  function Controls() {
+    const [, refresh] = React.useReducer(n => n + 1, 0);
+    return (
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={state.datasets}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerType={jest.fn()}
+          updateLayerConfig={jest.fn()}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+          updateLayerVisualChannelConfig={jest.fn()}
+          updateLayerVisConfig={config => {
+            state = layerVisConfigChangeUpdater(state, layerVisConfigChange(layer, config));
+            refresh();
+          }}
+        />
+      </IntlWrapper>
+    );
+  }
+  renderWithTheme(<Controls />);
+  fireEvent.click(screen.getByText('Alignment'));
+  const angle = within(
+    screen.getByText('Rotation (°)').closest('.side-panel-section') as HTMLElement
+  ).getByRole('spinbutton');
+  fireEvent.change(angle, {target: {value: '-37.5'}});
+  fireEvent.blur(angle);
+  expect(layer.config.visConfig.rotation).toBe(-37.5);
+  fireEvent.click(screen.getByLabelText('Edit warp grid'));
+  expect(other.config.visConfig.editBounds).toBe(false);
+  fireEvent.click(screen.getByRole('button', {name: 'Refine to 5 × 5'}));
+  expect(layer.config.visConfig.warpGrid.points).toHaveLength(25);
+  fireEvent.click(screen.getByRole('button', {name: 'Reset warp'}));
+  expect(layer.config.visConfig.warpGrid).toEqual({});
+  expect(angle).toHaveValue(-37.5);
+  fireEvent.click(screen.getByLabelText('Align to map'));
+  expect(screen.getByLabelText('Edit warp grid')).not.toBeChecked();
+});

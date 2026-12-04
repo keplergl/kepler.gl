@@ -2,7 +2,12 @@
 // Copyright contributors to the kepler.gl project
 
 import {getSplitViewCommand} from './split-view-command';
-import {ActionTypes} from '@kepler.gl/actions';
+import {ActionTypes, registerEntry, setMapSplitMode} from '@kepler.gl/actions';
+import {MapSplitMode} from '@kepler.gl/constants';
+import {LayerClasses} from '@kepler.gl/layers';
+import {combinedUpdaters, keplerGlReducer} from '@kepler.gl/reducers';
+import type {KeplerGlState} from '@kepler.gl/reducers';
+import type {KeplerContext} from './types';
 
 /**
  * Mock KeplerContext whose dispatch simulates the split-map reducer: toggling
@@ -53,18 +58,56 @@ describe('map.split-view', () => {
     expect(splitToggles[0].payload).toBe(0);
   });
 
-  it('disables split view by closing the right panel (keeps map0)', async () => {
-    const {ctx, getDispatched} = makeCtx({split: true});
-    const cmd = getSplitViewCommand(ctx as any);
-    const result = (await cmd.execute({} as any, {action: 'disable'})) as CommandResult;
+  it.each([MapSplitMode.DUAL_MAP, MapSplitMode.SWIPE_COMPARE])(
+    'preserves global layer visibility when leaving %s, like the native Single control',
+    async mapSplitMode => {
+      const entry = keplerGlReducer(undefined, registerEntry({id: 'map'})).map as KeplerGlState;
+      const state: KeplerGlState = {
+        ...entry,
+        mapState: {...entry.mapState, isSplit: true, mapSplitMode},
+        visState: {
+          ...entry.visState,
+          layers: [
+            new LayerClasses.point({id: 'left', isVisible: true}),
+            new LayerClasses.point({id: 'right', isVisible: true}),
+            new LayerClasses.point({id: 'unassigned', isVisible: true}),
+            new LayerClasses.point({id: 'hidden', isVisible: false})
+          ],
+          splitMaps: [{layers: {left: true}}, {layers: {right: true}}]
+        }
+      };
+      const single = setMapSplitMode({mapSplitMode: MapSplitMode.SINGLE_MAP});
+      const expected = combinedUpdaters.setMapSplitModeUpdater(state, single);
+      let actual = state;
+      const dispatch = jest.fn(action => {
+        if (action.type === ActionTypes.TOGGLE_SPLIT_MAP) {
+          actual = combinedUpdaters.toggleSplitMapUpdater(actual, action);
+        }
+        if (action.type === ActionTypes.SET_MAP_SPLIT_MODE) {
+          actual = combinedUpdaters.setMapSplitModeUpdater(actual, action);
+        }
+      });
+      const ctx = {
+        getVisState: () => actual.visState,
+        getMapState: () => actual.mapState,
+        dispatch
+      } as unknown as KeplerContext;
+      const cmd = getSplitViewCommand(ctx);
+      const result = (await cmd.execute({} as any, {action: 'disable'})) as CommandResult;
 
-    expect(result.success).toBe(true);
-    const splitToggles = getDispatched().filter(
-      (a: any) => a.type === ActionTypes.TOGGLE_SPLIT_MAP
-    );
-    expect(splitToggles).toHaveLength(1);
-    expect(splitToggles[0].payload).toBe(1);
-  });
+      expect(result.success).toBe(true);
+      expect(actual.visState.layers.map(layer => layer.config.isVisible)).toEqual([
+        true,
+        true,
+        true,
+        false
+      ]);
+      expect(actual.visState.splitMaps).toEqual([]);
+      expect(actual.mapState).toEqual(expected.mapState);
+      await cmd.execute({} as any, {action: 'disable'});
+      expect(dispatch).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('assigns layers to each panel and toggles visibility to match', async () => {
     const layers = [{id: 'layer_a'}, {id: 'layer_b'}, {id: 'layer_c'}];

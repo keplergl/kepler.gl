@@ -4,6 +4,7 @@
 /* eslint-disable max-statements */
 import test from 'tape-catch';
 import sinon from 'sinon';
+import {latLngToCell} from 'h3-js';
 import * as arrow from 'apache-arrow';
 import {console as Console} from 'global/window';
 
@@ -75,6 +76,7 @@ import {
   ALL_FIELD_TYPES,
   TIME_INTERVALS,
   DatasetType,
+  EDITOR_AVAILABLE_LAYERS,
   EDITOR_MODES,
   LAYER_VIS_CONFIGS,
   DEFAULT_TEXT_LABEL,
@@ -340,6 +342,93 @@ test('#visStateReducer -> ADD_FILTER', t => {
 function autoLayers(dataset, layerClasses = LayerClasses) {
   return addDefaultLayers({...INITIAL_VIS_STATE, layerClasses}, {[dataset.id]: dataset}).newLayers;
 }
+
+test('#visStateReducer -> CSV Point layers pair coordinates with their own altitude and radius', t => {
+  const data = processCsvData(
+    'fooLat,fooLng,fooRadius,bar_lat,bar_lng,bar_alt,bar_radius,bazLat,bazLng,bazAlt,bazRadius\n' +
+      '37,-122,10,40,-73,90,300,52,13,12,small\n' +
+      '38,-123,20,41,-74,100,600,53,14,34,large'
+  );
+  const state = applyActions(reducer, INITIAL_VIS_STATE, [
+    {action: VisStateActions.updateVisData, payload: [[{info: {id: 'points'}, data}]]}
+  ]);
+  const points = state.layers.filter(layer => layer.type === 'point');
+  t.deepEqual(
+    points.map(layer => layer.config.label),
+    ['bar', 'foo', 'baz']
+  );
+  if (points.length !== 3) return t.end();
+  const [bar, foo, baz] = points;
+  t.equal(bar.config.isVisible, true, 'the original first point stays visible');
+  t.equal(foo.config.sizeField?.name, 'fooRadius');
+  t.equal(bar.config.sizeField?.name, 'bar_radius');
+  t.equal(bar.config.columns.altitude.value, 'bar_alt');
+  t.equal(baz.config.columns.altitude.value, 'bazAlt');
+  t.equal(baz.config.sizeField, null, 'does not bind nonnumeric radius');
+  for (const layer of [foo, bar]) {
+    const {data: rows, getRadius} = state.layerData[state.layers.indexOf(layer)];
+    t.deepEqual(
+      rows.map(getRadius),
+      layer.config.visConfig.radiusRange,
+      'radius drives rendered size'
+    );
+  }
+  t.end();
+});
+
+test('#visStateReducer -> CSV with only camelCase coordinate pairs keeps header order', t => {
+  const data = processCsvData(
+    'fooLat,fooLng,fooRadius,barLat,barLng,barRadius\n37,-122,10,40,-73,300\n38,-123,20,41,-74,600'
+  );
+  const state = applyActions(reducer, INITIAL_VIS_STATE, [
+    {action: VisStateActions.updateVisData, payload: [[{info: {id: 'camel-points'}, data}]]}
+  ]);
+  t.deepEqual(
+    state.layers
+      .filter(layer => layer.type === 'point')
+      .map(layer => [layer.config.columns.lat.value, layer.config.sizeField?.name]),
+    [
+      ['fooLat', 'fooRadius'],
+      ['barLat', 'barRadius']
+    ]
+  );
+  t.end();
+});
+
+test('#visStateReducer -> CSV camelCase pairs preserve existing automatic layer positions', t => {
+  const data = processCsvData(
+    'pickupLat,pickupLng,pickupRadius,origin_lat,origin_lng,destination_lat,destination_lng,icon\n' +
+      '37.71,-122.48,5,37.77,-122.44,37.82,-122.39,place\n' +
+      '37.72,-122.47,25,37.78,-122.43,37.83,-122.38,place'
+  );
+  const state = applyActions(reducer, INITIAL_VIS_STATE, [
+    {action: VisStateActions.updateVisData, payload: [[{info: {id: 'mixed-points'}, data}]]}
+  ]);
+  const {layers} = state;
+  const icon = layers.find(layer => layer.type === 'icon');
+  t.deepEqual(
+    [icon?.config.columns.lat.value, icon?.config.columns.lng.value],
+    ['origin_lat', 'origin_lng'],
+    'the automatic icon keeps its original coordinates'
+  );
+  for (const type of ['arc', 'line']) {
+    const route = layers.find(layer => layer.type === type);
+    t.deepEqual(
+      ['lat0', 'lng0', 'lat1', 'lng1'].map(key => route?.config.columns[key]?.value),
+      ['origin_lat', 'origin_lng', 'destination_lat', 'destination_lng'],
+      `the automatic ${type} keeps both original endpoints`
+    );
+  }
+  const points = layers.filter(layer => layer.type === 'point');
+  t.deepEqual(
+    points.map(layer => layer.config.columns.lat.value),
+    ['destination_lat', 'pickupLat'],
+    'only the point overlapping the icon is deduplicated'
+  );
+  const pickup = points.find(layer => layer.config.columns.lat.value === 'pickupLat');
+  t.equal(pickup?.config.sizeField?.name, 'pickupRadius', 'the extra point keeps its radius');
+  t.end();
+});
 
 test('#visStateReducer -> addDefaultLayers: requires a complete icon token in the column name', t => {
   const cases = [
@@ -1637,6 +1726,44 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     'should enable collision filtering on all text labels'
   );
 
+  t.end();
+});
+
+test('#visStateReducer -> Point labels can select and clear rotation after a type change', t => {
+  const initialState = StateWFiles.visState;
+  const [pointLayer] = initialState.layers;
+  const fields = initialState.datasets[pointLayer.config.dataId].fields;
+  const heading = fields.find(
+    field => field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real
+  );
+  const arcState = reducer(initialState, VisStateActions.layerTypeChange(pointLayer, 'arc'));
+  const [arcLayer] = arcState.layers;
+  const labeledState = reducer(
+    arcState,
+    VisStateActions.layerConfigChange(arcLayer, {
+      textLabel: [{...DEFAULT_TEXT_LABEL, field: heading}]
+    })
+  );
+
+  const pointState = reducer(
+    labeledState,
+    VisStateActions.layerTypeChange(labeledState.layers[0], 'point')
+  );
+  const [convertedPoint] = pointState.layers;
+  t.equal(convertedPoint.config.textLabel[0].field?.name, heading.name, 'keeps the label field');
+
+  const selected = reducer(
+    pointState,
+    VisStateActions.layerTextLabelChange(convertedPoint, 0, 'angleField', heading.name)
+  );
+  t.equal(selected.layers[0].config.textLabel[0].angleField, heading.name, 'selects rotation');
+
+  const cleared = reducer(
+    selected,
+    VisStateActions.layerTextLabelChange(selected.layers[0], 0, 'angleField', null)
+  );
+  t.equal(cleared.layers[0].config.textLabel[0].angleField, null, 'clears rotation');
+  t.equal(cleared.layers[0].config.textLabel[0].field?.name, heading.name, 'keeps the label');
   t.end();
 });
 
@@ -5222,6 +5349,67 @@ test('#visStateReducer -> SET_FILTER_VIEW', t => {
   t.end();
 });
 
+test('#visStateReducer -> floating a category pauses displaced filter playback', t => {
+  for (const type of ['timeRange', 'range']) {
+    const initialState = {
+      ...INITIAL_VIS_STATE,
+      filters: [
+        {
+          ...getDefaultFilter({dataId: 'dataset', id: 'playing'}),
+          type,
+          view: FILTER_VIEW_TYPES.enlarged,
+          domain: [0, 100],
+          value: [20, 40],
+          isAnimating: true
+        },
+        {
+          ...getDefaultFilter({dataId: 'dataset', id: 'category'}),
+          type: 'multiSelect',
+          domain: ['Alpha', 'Beta'],
+          value: ['Alpha']
+        }
+      ]
+    };
+    const sideState = reducer(
+      initialState,
+      VisStateActions.setFilterView(1, FILTER_VIEW_TYPES.side)
+    );
+    t.equal(
+      sideState.filters[0].isAnimating,
+      true,
+      `${type}: leaving a category in the sidebar does not pause playback`
+    );
+
+    const floated = reducer(
+      initialState,
+      VisStateActions.setFilterView(1, FILTER_VIEW_TYPES.enlarged)
+    );
+    t.equal(floated.filters[0].isAnimating, false, `${type}: pauses the displaced animation`);
+    t.equal(
+      floated.filters[0].view,
+      FILTER_VIEW_TYPES.side,
+      `${type}: returns the timeline to the sidebar`
+    );
+    t.deepEqual(floated.filters[0].value, [20, 40], `${type}: preserves the paused range`);
+    t.equal(floated.filters[1].view, FILTER_VIEW_TYPES.enlarged, `${type}: floats the category`);
+    t.deepEqual(floated.filters[1].value, ['Alpha'], `${type}: preserves selected categories`);
+    t.equal(
+      initialState.filters[0].isAnimating,
+      true,
+      `${type}: does not mutate the previous state`
+    );
+
+    const closed = reducer(floated, VisStateActions.setFilterView(1, FILTER_VIEW_TYPES.side));
+    t.equal(
+      closed.filters[0].isAnimating,
+      false,
+      `${type}: closing the category does not restart playback`
+    );
+    t.deepEqual(closed.filters[0].value, [20, 40], `${type}: closing retains the paused range`);
+  }
+  t.end();
+});
+
 test('#visStateReducer -> REMOVE_DATASET', t => {
   const initialState = CloneDeep(StateWFilters.visState);
   const nextState = reducer(initialState, VisStateActions.removeDataset('not_me'));
@@ -7532,6 +7720,78 @@ function layerDataIndexes(state, layer) {
   return state.layerData[state.layers.indexOf(layer)].data.map(d => d.index);
 }
 
+test('#visStateReducer -> POLYGON: filter Flow rows by both endpoints', async t => {
+  t.ok(EDITOR_AVAILABLE_LAYERS.includes('flow'), 'Flow is selectable in the polygon layer picker');
+  const origin = latLngToCell(10, 10, 8);
+  const destination = latLngToCell(10, 12, 8);
+  const outside = latLngToCell(10, 30, 8);
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'trips'},
+    data: processCsvData(
+      [
+        'lat0,lng0,lat1,lng1,source_h3,target_h3,weight',
+        `10,10,10,12,${origin},${destination},1`,
+        `10,10,10,30,${origin},${outside},2`,
+        `10,30,10,12,${outside},${destination},3`,
+        `10,30,10,30,${outside},${outside},4`,
+        `10,10,10,12,${origin},${destination},5`,
+        `10,10,10,,${origin},,2`
+      ].join('\n')
+    )
+  });
+  let state = {...INITIAL_VIS_STATE, datasets};
+  for (const [columnMode, columns] of [
+    ['LAT_LNG', {lat0: 'lat0', lng0: 'lng0', lat1: 'lat1', lng1: 'lng1'}],
+    ['H3', {sourceH3: 'source_h3', targetH3: 'target_h3'}]
+  ]) {
+    state = reducer(
+      state,
+      VisStateActions.addLayer({
+        type: 'flow',
+        id: columnMode,
+        config: {dataId: 'trips', columnMode, columns}
+      })
+    );
+  }
+
+  state = reducer(state, VisStateActions.addFilter('trips'));
+  state = reducer(state, VisStateActions.setFilter(0, 'name', 'weight'));
+  state = reducer(state, VisStateActions.setFilter(0, 'value', [1, 4]));
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+
+  for (const [i, layer] of state.layers.entries()) {
+    t.deepEqual(
+      state.layerData[i].layerData.flows.map(flow => flow.index),
+      [0],
+      `${layer.config.columnMode} keeps flows matching both the polygon and weight range`
+    );
+  }
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [0], 'Filtered Data contains the matching flow');
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: incomplete Flow endpoints on an Arrow dataset', async t => {
+  const table = arrow.tableFromArrays({latitude: Float64Array.of(10)});
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'trips'},
+    data: processArrowBatches(table.batches)
+  });
+  let state = reducer(
+    {...INITIAL_VIS_STATE, datasets},
+    VisStateActions.addLayer({
+      type: 'flow',
+      id: 'trips-flow',
+      config: {dataId: 'trips', columns: {lat0: 'latitude'}}
+    })
+  );
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [], 'an unconfigured Flow has no matches');
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');
@@ -7994,7 +8254,7 @@ test('#visStateReducer -> CONVERT_EDITOR_FEATURES_TO_LAYER', t => {
   const lineFeature = {
     type: 'Feature',
     id: 'line-1',
-    properties: {isClosed: false},
+    properties: {isClosed: false, capacity: '012'},
     geometry: {
       type: 'LineString',
       coordinates: [
@@ -8019,11 +8279,12 @@ test('#visStateReducer -> CONVERT_EDITOR_FEATURES_TO_LAYER', t => {
   t.equal(state.editor.selectedFeature, null, 'Should clear selected feature after convert');
   t.equal(state.editor.mode, EDITOR_MODES.EDIT, 'Should switch to select mode after convert');
 
-  const tasks = drainTasksForTesting();
-  t.ok(
-    /Drawn Geometry \d{2}/.test(JSON.stringify(tasks)),
-    'Converted layer should be named Drawn Geometry plus a two-digit number'
-  );
+  const loaded = applyExistingDatasetTasks(reducer, state);
+  const [dataset] = Object.values(loaded.datasets);
+  t.ok(/Drawn Geometry \d{2}/.test(dataset.label), 'uses the drawn geometry label');
+  const capacity = dataset.fields.find(field => field.name === 'capacity');
+  t.equal(capacity.type, 'integer', 'drawn features retain numeric field inference');
+  t.equal(dataset.dataContainer.valueAt(0, capacity.fieldIdx), 12, 'stores the numeric value');
   t.end();
 });
 
@@ -8206,6 +8467,37 @@ test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE empty polygon', t => {
   );
   drainTasksForTesting();
 
+  t.end();
+});
+
+test('#visStateReducer -> extracted vector tile properties retain numeric inference', t => {
+  const feature = {
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [30.5, 12.25]},
+    properties: {capacity: '012'}
+  };
+  const layer = {
+    id: 'stations',
+    type: LAYER_TYPES.vectorTile,
+    config: {dataId: 'tiles'},
+    tileDataset: {getTiles: () => [{content: [feature]}]}
+  };
+  const state = {
+    ...INITIAL_VIS_STATE,
+    layers: [layer],
+    datasets: {tiles: {id: 'tiles', label: 'Stations'}},
+    editor: {...INITIAL_VIS_STATE.editor, selectedFeature: mockPolygonFeature}
+  };
+  drainTasksForTesting();
+  reducer(state, VisStateActions.extractDataFromFeature({layerId: layer.id}));
+  const create = drainTasksForTesting().find(task => task.label.includes('CREATE_TABLE_TASK'));
+  const [{data}] = create.payload;
+  const capacity = data.fields.find(field => field.name === 'capacity');
+  t.equal(capacity.type, 'integer');
+  t.deepEqual(
+    data.rows.map(row => row[capacity.fieldIdx]),
+    [12]
+  );
   t.end();
 });
 
@@ -9565,6 +9857,53 @@ test('#visStateReducer -> applyFilterFieldName', t => {
     'Should not overwrite plotType (by the default empty object)'
   );
 
+  t.end();
+});
+
+test('#visStateReducer -> switching categorical fields preserves the filter view', async t => {
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'categories', label: 'categories'},
+    data: {
+      fields: [
+        {name: 'category', type: ALL_FIELD_TYPES.string},
+        {name: 'region', type: ALL_FIELD_TYPES.string},
+        {name: 'active', type: ALL_FIELD_TYPES.boolean}
+      ],
+      rows: [
+        ['Alpha', 'North', true],
+        ['Beta', 'South', false]
+      ]
+    }
+  });
+  for (const view of [FILTER_VIEW_TYPES.side, FILTER_VIEW_TYPES.enlarged]) {
+    let state = {...INITIAL_VIS_STATE, datasets};
+    state = reducer(state, VisStateActions.addFilter('categories'));
+    state = reducer(state, VisStateActions.setFilter(0, 'name', 'category'));
+    state = reducer(state, VisStateActions.setFilter(0, 'value', ['Alpha']));
+    state = reducer(state, VisStateActions.setFilterView(0, view));
+    const id = state.filters[0].id;
+
+    state = reducer(state, VisStateActions.setFilter(0, 'name', 'region'));
+    t.equal(state.filters[0].view, view, `${view}: keeps the categorical filter in the same place`);
+    t.equal(state.filters[0].id, id, `${view}: preserves the filter identity`);
+    t.deepEqual(state.filters[0].name, ['region'], `${view}: selects the new field`);
+    t.deepEqual(
+      state.filters[0].domain,
+      ['North', 'South'],
+      `${view}: uses the new field's categories`
+    );
+    t.deepEqual(state.filters[0].value, [], `${view}: clears selections from the previous field`);
+    state = reducer(state, VisStateActions.setFilter(0, 'value', ['North']));
+    t.deepEqual(state.datasets.categories.filteredIndex, [0], `${view}: filters by the new field`);
+
+    state = reducer(state, VisStateActions.setFilter(0, 'name', 'active'));
+    t.equal(state.filters[0].type, 'select', `${view}: switches to the boolean filter`);
+    t.equal(
+      state.filters[0].view,
+      FILTER_VIEW_TYPES.side,
+      `${view}: returns a non-floating filter type to the sidebar`
+    );
+  }
   t.end();
 });
 
@@ -11556,7 +11895,7 @@ test('VisStateUpdater -> refreshDataset rebuilds GeoJSON geometry with the same 
   t.end();
 });
 
-test('VisStateUpdater -> refreshDataset rebinds or drops layers when field names change', async t => {
+test('VisStateUpdater -> refreshDataset accepts extra fields and rejects missing layer columns', async t => {
   drainTasksForTesting();
   const initialData = processCsvData('lat,lng\n37.77,-122.42');
   const datasets = await createNewDataEntryMock({
@@ -11598,13 +11937,14 @@ test('VisStateUpdater -> refreshDataset rebinds or drops layers when field names
   const loadingIncompatible = reducer(kept, VisStateActions.refreshDataset('remote-1'));
   const [incompatibleTask] = drainTasksForTesting();
   const renamed = processCsvData('foo,bar\n1,2');
-  const dropped = reducer(
+  const rejected = reducer(
     loadingIncompatible,
     succeedTaskInTest(incompatibleTask, {data: renamed, notModified: false})
   );
-  t.equal(dropped.layers.length, 0, 'should drop the point layer when lat/lng are gone');
-  t.deepEqual(dropped.layerOrder, [], 'should remove the layer from layerOrder');
-  t.equal(dropped.datasets['remote-1'].fields[0].name, 'foo', 'should still apply the snapshot');
+  t.equal(rejected.layers[0], kept.layers[0], 'preserves the bound layer');
+  t.deepEqual(rejected.layerOrder, [layer.id], 'preserves the layer order');
+  t.equal(rejected.datasets['remote-1'].fields[0].name, 'lat', 'keeps the compatible snapshot');
+  t.equal(rejected.datasets['remote-1'].metadata.refreshStatus, 'error', 'reports the rejection');
 
   t.end();
 });
@@ -12767,5 +13107,99 @@ test('#visStateReducer -> Point events follow timestamp filters without a layer 
     [trip.id],
     'only the Trip layer contributes a standalone timeline'
   );
+  t.end();
+});
+
+test('#visStateReducer -> a Point fill opacity field follows schema changes', async t => {
+  const dataset = new KeplerTable({info: {id: 'point-alpha'}, color: [0, 0, 0]});
+  await dataset.importData({
+    data: {
+      fields: [
+        {name: 'lat', type: 'real'},
+        {name: 'lng', type: 'real'},
+        {name: 'strength', type: 'real'}
+      ],
+      rows: [[1, 2, 0]]
+    }
+  });
+  const point = new PointLayer({
+    dataId: dataset.id,
+    columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+  });
+  const datasets = {[dataset.id]: dataset};
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [point],
+    layerOrder: [point.id],
+    layerData: [point.formatLayerData(datasets)]
+  };
+  state = reducer(
+    state,
+    VisStateActions.layerVisConfigChange(point, {
+      fillOpacityField: 'strength',
+      fillOpacityScale: 'linear',
+      fillOpacityRange: [0.25, 0.75]
+    })
+  );
+  const renamed = reducer(
+    state,
+    VisStateActions.renameTableColumn(dataset.id, 'strength', 'confidence')
+  );
+  t.equal(renamed.layers[0].config.visConfig.fillOpacityField, 'confidence', 'follows rename');
+  t.equal(renamed.layers[0].config.visConfig.fillOpacityScale, 'linear', 'rename retains scale');
+  t.deepEqual(
+    renamed.layers[0].config.visConfig.fillOpacityRange,
+    [0.25, 0.75],
+    'rename retains the opacity range'
+  );
+  t.equal(
+    renamed.layerData[0].fillOpacityField.name,
+    'confidence',
+    'renderer receives renamed field'
+  );
+  t.equal(state.layers[0].config.visConfig.fillOpacityField, 'strength', 'old state is unchanged');
+
+  for (const replacement of [
+    {fields: dataset.fields.slice(0, 2), rows: [[1, 2]]},
+    {
+      fields: [...dataset.fields.slice(0, 2), {name: 'strength', type: 'string'}],
+      rows: [[1, 2, 'text']]
+    }
+  ]) {
+    const updated = reducer(state, VisStateActions.updateDataset(dataset.id, replacement));
+    t.equal(updated.layers.length, 1, 'schema changes preserve the Point layer');
+    t.notOk(
+      'fillOpacityField' in updated.layers[0].config.visConfig,
+      'missing or nonnumeric fields clear the selection'
+    );
+    t.notOk(updated.layerData[0].fillOpacityField, 'renderer no longer applies field opacity');
+    t.notOk('fillOpacityScale' in updated.layers[0].config.visConfig, 'clears the obsolete scale');
+    t.notOk('fillOpacityRange' in updated.layers[0].config.visConfig, 'clears the obsolete range');
+    const saved = serializeLayer(updated.layers[0], updated.schema);
+    t.notOk('fillOpacityField' in saved.config.visConfig, 'saved maps omit the stale selection');
+    const restored = validateLayerWithData(
+      updated.datasets[dataset.id],
+      serializeLayer(state.layers[0], state.schema),
+      LayerClasses
+    );
+    t.notOk(
+      'fillOpacityField' in restored.config.visConfig,
+      'loading an older saved selection also validates against the current schema'
+    );
+    const addedBack = reducer(
+      updated,
+      VisStateActions.updateDataset(dataset.id, {fields: dataset.fields, rows: [[1, 2, 0]]})
+    );
+    t.notOk(
+      addedBack.layerData[0].fillOpacityField,
+      'readding the column does not reactivate opacity'
+    );
+    t.equal(
+      state.layers[0].config.visConfig.fillOpacityField,
+      'strength',
+      'prior state is preserved'
+    );
+  }
   t.end();
 });

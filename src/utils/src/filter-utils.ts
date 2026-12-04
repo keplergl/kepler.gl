@@ -560,6 +560,9 @@ function hasFiniteLngLat(pos: unknown): pos is number[] {
 }
 
 export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
+  if (layer.type === LAYER_TYPES.flow && layer.hasAllColumns?.() === false) {
+    return () => false;
+  }
   const getPosition = layer.getPositionAccessor(dataContainer);
 
   switch (layer.type) {
@@ -617,6 +620,7 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
         const pos = getPosition(data);
         return hasFiniteLngLat(pos) && isInPolygon(pos, filter.value);
       };
+    case LAYER_TYPES.flow:
     case LAYER_TYPES.arc:
     case LAYER_TYPES.line:
       if (layer.config?.columnMode === 'neighbors') {
@@ -1398,7 +1402,10 @@ export function applyFilterFieldName<K extends KeplerTableModel<K, L>, L>(
     ...(filter.plotType ? {plotType: filter.plotType} : {})
   };
 
-  if (filter.type === FILTER_TYPES.range && newFilter.type === FILTER_TYPES.range) {
+  if (
+    filter.type === newFilter.type &&
+    (filter.type === FILTER_TYPES.range || filter.type === FILTER_TYPES.multiSelect)
+  ) {
     newFilter = {...newFilter, view: filter.view};
   }
 
@@ -1598,7 +1605,16 @@ export function mergeFilterDomain(
     const endName = toArray((filter as TimeRangeFilter).endName)[idx];
     if (endName) {
       const endProps = dataset.getColumnFilterProps(endName);
-      domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), endProps);
+      // All-null ends are open intervals. Their synthetic timestamp domain
+      // does not represent an observation and must not extend the timeline.
+      if (
+        endProps &&
+        'mappedValue' in endProps &&
+        Array.isArray(endProps.mappedValue) &&
+        endProps.mappedValue.some(Number.isFinite)
+      ) {
+        domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), endProps);
+      }
     }
   });
   return domainSteps;

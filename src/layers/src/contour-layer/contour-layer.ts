@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {GeoJsonLayer} from '@deck.gl/layers';
 import {PickingInfo} from '@deck.gl/core';
 import {GL} from '@luma.gl/constants';
@@ -29,7 +30,8 @@ import {
   smoothScalarGrid
 } from './contour-utils';
 import {buildContourSurface} from './contour-surface';
-import ContourSurfaceLayer from './deck-contour-surface-layer';
+import {buildContourMesh} from './contour-mesh';
+import ContourMeshLayer from './deck-contour-mesh-layer';
 
 type ContourLayerData = {data: ContourFeature[]; grid?: ScalarGrid | null};
 
@@ -118,13 +120,59 @@ export default class ContourLayer extends Layer {
     (data: ContourLayerData) => data,
     data => {
       const surface = buildContourSurface(data.grid || null, data.data);
-      return {...surface, depth: surface.fills.slice(0, 1)};
+      // Globe contours can extend past a pole. Defer Mercator triangulation
+      // until the renderer needs it, sharing the cached fill/depth buffers.
+      let mesh: ReturnType<typeof buildContourMesh> | undefined;
+      const getMesh = () => (mesh ??= buildContourMesh(surface.fills));
+      return {
+        ...surface,
+        depth: surface.fills.slice(0, 1),
+        getFillMesh: () => getMesh().fill,
+        getDepthMesh: () => getMesh().depth
+      };
     }
   );
 
   constructor(props) {
     super(props);
     this.registerVisConfig(contourVisConfigs);
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'filled', label: 'Fill', type: 'toggle'},
+      {name: 'enable3d', label: '3D surface', type: 'toggle'},
+      {name: 'color', label: 'Fill color', type: 'color'},
+      {name: 'contourColor', label: 'Outline color', type: 'color'},
+      {
+        name: 'fillOpacity',
+        label: 'Fill opacity',
+        range: this.visConfigSettings.fillOpacity.range,
+        step: this.visConfigSettings.fillOpacity.step
+      },
+      {
+        name: 'thickness',
+        label: 'Stroke width',
+        range: this.visConfigSettings.thickness.range,
+        step: this.visConfigSettings.thickness.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation multiplier',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' ||
+          (this.config.visConfig.filled && !this.config.visConfig.colorByLevel)) &&
+        (prop.name !== 'contourColor' || this.config.visConfig.stroked) &&
+        (prop.name !== 'fillOpacity' || this.config.visConfig.filled) &&
+        (prop.name !== 'thickness' || this.config.visConfig.stroked) &&
+        (prop.name !== 'elevationScale' || this.config.visConfig.enable3d)
+    );
   }
 
   get type() {
@@ -365,13 +413,14 @@ export default class ContourLayer extends Layer {
         minimum = Math.min(minimum, value);
         maximum = Math.max(maximum, value);
       }
+      const border = grid.border ?? 0;
       this.updateMeta({
         contourDomain: [minimum, maximum],
         bounds: [
-          grid.longitude,
-          grid.latitude,
-          grid.longitude + (grid.width - 1) * grid.stepLng,
-          grid.latitude + (grid.height - 1) * grid.stepLat
+          grid.longitude + border * grid.stepLng,
+          grid.latitude + border * grid.stepLat,
+          grid.longitude + (grid.width - 1 - border) * grid.stepLng,
+          grid.latitude + (grid.height - 1 - border) * grid.stepLat
         ]
       });
     }
@@ -440,6 +489,7 @@ export default class ContourLayer extends Layer {
       visConfig.below,
       data.data.length
     ];
+    const outlineColors = colors.map((_, rank) => this.getContourLevelColor(rank, colors, true));
     const defaultProps = this.getDefaultDeckLayerProps(opts);
     const shared = {
       ...defaultProps,
@@ -451,17 +501,31 @@ export default class ContourLayer extends Layer {
       extruded: false,
       ...(surface ? {modelMatrix: new Matrix4().scale([1, 1, elevationScale])} : {})
     };
+    const fillProps = {
+      ...shared,
+      // Separate IDs prevent deck.gl from reusing the unlit 2D GPU model in 3D.
+      id: surface ? `${this.id}-surface-fill` : `${this.id}-fill`,
+      data: surface ? surface.fills : data.data,
+      filled: true,
+      stroked: false,
+      getFillColor: visConfig.colorByLevel
+        ? (feature: Pick<ContourFeature, 'properties'>): [number, number, number, number] => [
+            ...colors[feature.properties.rank],
+            Math.round(255 * visConfig.fillOpacity)
+          ]
+        : ([...color, Math.round(255 * visConfig.fillOpacity)] as [number, number, number, number]),
+      updateTriggers: {getFillColor: [...colorTriggers, visConfig.fillOpacity]}
+    };
     return [
       // Resolve the visible surface before compositing the same translucent,
       // nested fills as 2D. This prevents the back of a hill showing through it.
       ...(surface && visConfig.filled && visConfig.fillOpacity > 0
         ? [
-            new GeoJsonLayer<ContourFeature['properties']>({
+            new ContourMeshLayer({
               ...shared,
               id: `${this.id}-surface-depth`,
               data: surface.depth,
-              filled: true,
-              stroked: false,
+              getMesh: surface.getDepthMesh,
               pickable: false,
               getFillColor: [0, 0, 0, 255],
               getPolygonOffset: () => [1, 1],
@@ -476,32 +540,14 @@ export default class ContourLayer extends Layer {
         : []),
       ...(visConfig.filled
         ? [
-            new GeoJsonLayer<ContourFeature['properties']>({
-              ...shared,
-              // Separate IDs prevent deck.gl from reusing the unlit 2D GPU model in 3D.
-              id: surface ? `${this.id}-surface-fill` : `${this.id}-fill`,
-              data: surface ? surface.fills : data.data,
-              ...(surface
-                ? {
-                    getPolygonOffset: () => [0, 0],
-                    _subLayerProps: {
-                      'polygons-fill': {
-                        type: ContourSurfaceLayer,
-                        getSurfaceNormal: surface.getNormal
-                      }
-                    }
-                  }
-                : {}),
-              filled: true,
-              stroked: false,
-              getFillColor: visConfig.colorByLevel
-                ? feature => [
-                    ...colors[feature.properties.rank],
-                    Math.round(255 * visConfig.fillOpacity)
-                  ]
-                : [...color, Math.round(255 * visConfig.fillOpacity)],
-              updateTriggers: {getFillColor: [...colorTriggers, visConfig.fillOpacity]}
-            })
+            surface
+              ? new ContourMeshLayer({
+                  ...fillProps,
+                  getPolygonOffset: () => [0, 0],
+                  getMesh: surface.getFillMesh,
+                  getSurfaceNormal: surface.getNormal
+                })
+              : new GeoJsonLayer<ContourFeature['properties']>(fillProps)
           ]
         : []),
       ...(visConfig.stroked
@@ -513,8 +559,7 @@ export default class ContourLayer extends Layer {
               ...(surface ? {getPolygonOffset: () => [-1, -1]} : {}),
               filled: false,
               stroked: true,
-              getLineColor: feature =>
-                this.getContourLevelColor(feature.properties.rank, colors, true),
+              getLineColor: feature => outlineColors[feature.properties.rank],
               getLineWidth: visConfig.thickness,
               lineWidthUnits: 'pixels',
               lineJointRounded: true,

@@ -9,6 +9,7 @@ import {
   colorRangeBackwardCompatibility,
   normalizeCameraBookmarks,
   normalizeCameraTour,
+  normalizeLayerPropertyTransitions,
   isFilterValidToSave,
   findById,
   isPlainObject
@@ -117,6 +118,7 @@ export interface VisState {
   schema: typeof KeplerGLSchema;
   preserveLayerOrder?: string[];
   preserveFilterOrder?: string[];
+  preserveAnnotationOrder?: string[];
   preserveDatasetOrder?: string[];
   isMergingDatasets: {
     [datasetId: string]: boolean;
@@ -422,8 +424,9 @@ class ColumnSchemaV1 extends Schema {
 class TextLabelSchemaV1 extends Schema {
   save(textLabel) {
     return {
-      [this.key]: textLabel.map(tl => ({
+      [this.key]: textLabel.map(({angleField, ...tl}) => ({
         ...tl,
+        ...(angleField ? {angleField} : {}),
         field: tl.field ? pick(tl.field, ['name', 'type']) : null
       }))
     };
@@ -572,6 +575,17 @@ class VisConfigSchemaV1 extends Schema {
   }
 }
 
+class LayerPropertyTransitionsSchema extends Schema {
+  save(value: unknown) {
+    const propertyTransitions = normalizeLayerPropertyTransitions(value);
+    return propertyTransitions !== undefined ? {propertyTransitions} : {};
+  }
+
+  load(value: unknown) {
+    return this.save(value);
+  }
+}
+
 export const layerPropsV1 = {
   id: null,
   type: null,
@@ -584,6 +598,7 @@ export const layerPropsV1 = {
       label: null,
       color: null,
       highlightColor: null,
+      tooltipFields: null,
       uniqueIdField: null,
       columns: new ColumnSchemaV1({
         version: VERSIONS.v1,
@@ -591,6 +606,7 @@ export const layerPropsV1 = {
       }),
       isVisible: null,
       isIncludedInLegend: null,
+      propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
       visConfig: new VisConfigSchemaV1({
         version: VERSIONS.v1
       }),
@@ -965,9 +981,17 @@ export class EffectsSchema extends Schema {
 }
 
 const annotationPropsV1 = {
+  verticalScale: null,
+  elevation: null,
+  rulerStyle: null,
+  labelBackground: null,
+  viewport: null,
+  readout: null,
+  geographicReadout: null,
   id: null,
   kind: null,
   isVisible: null,
+  propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
   autoSize: null,
   autoSizeY: null,
   anchorPoint: null,
@@ -994,17 +1018,27 @@ export class AnnotationsSchema extends Schema {
 
   save(annotations) {
     return {
-      [this.key]: annotations.map(
-        annotation => this.savePropertiesOrApplySchema(annotation).annotations
-      )
+      [this.key]: annotations.map(annotation => {
+        const {viewport, readout} = annotation;
+        // Older loaders reject a geographic annotation containing the viewport-only readout key.
+        const compatible =
+          !viewport && readout
+            ? {...annotation, readout: undefined, geographicReadout: readout}
+            : annotation;
+        return this.savePropertiesOrApplySchema(compatible).annotations;
+      })
     };
   }
 
   load(annotations) {
     return {
-      [this.key]: annotations.map(
-        annotation => this.loadPropertiesOrApplySchema(annotation).annotations
-      )
+      [this.key]: annotations.map(annotation => {
+        const {geographicReadout, ...loaded} =
+          this.loadPropertiesOrApplySchema(annotation).annotations;
+        return !loaded.viewport && geographicReadout != null
+          ? {...loaded, readout: geographicReadout}
+          : loaded;
+      })
     };
   }
 }

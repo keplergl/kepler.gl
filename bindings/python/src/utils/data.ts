@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {tableFromIPC} from 'apache-arrow';
+import {DataType, MapRow, StructRow, TimeUnit, Vector, tableFromIPC} from 'apache-arrow';
+import {parseWKB} from '@math.gl/wkb';
+import GeoJSON from 'ol/format/GeoJSON.js';
+import WKB from 'ol/format/WKB.js';
+import WKT from 'ol/format/WKT.js';
 import {processCsvData, processGeojson} from '@kepler.gl/processors';
+import {renameDuplicateFields} from '@kepler.gl/common-utils';
 import type {ProcessorResult} from '@kepler.gl/types';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {widgetTypedColumns} from './widget-table';
 import type {DatasetPayload} from '../types';
 
 const DEBUG = true;
@@ -64,41 +70,46 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   debug('processGeoArrowData: decoding base64 data, length:', base64Data.length);
   const bytes = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
   debug('processGeoArrowData: decoded to', bytes.length, 'bytes');
-  
+
   const table = tableFromIPC(bytes);
-  debug('processGeoArrowData: created table with', table.numRows, 'rows and', table.numCols, 'columns');
-  
-  if (table.numRows === 0) {
-    return null;
-  }
+  debug(
+    'processGeoArrowData: created table with',
+    table.numRows,
+    'rows and',
+    table.numCols,
+    'columns'
+  );
 
-  // Build fields from schema, detecting geoarrow columns from metadata
+  // A zero-row table still has a schema. Dropping it hides empty DataFrames and GeoDataFrames.
+  const geometryDecoders = table.schema.fields.map(field =>
+    getGeoArrowDecoder(field.metadata.get(GEOARROW_METADATA_KEY))
+  );
+  const temporalColumns = table.schema.fields.map(field => temporalColumn(field.type));
   const fields = table.schema.fields.map((field, fieldIndex) => {
-    const extensionName = field.metadata?.get(GEOARROW_METADATA_KEY);
-    const isGeoArrow = extensionName?.startsWith('geoarrow');
-    
-    debug(`Field ${field.name}: type=${field.type.toString()}, extensionName=${extensionName}, isGeoArrow=${isGeoArrow}`);
-
-    let type: string;
-    let analyzerType: string;
-
-    if (isGeoArrow) {
-      type = ALL_FIELD_TYPES.geoarrow;
-      analyzerType = 'GEOMETRY';
-    } else {
-      type = arrowTypeToKeplerType(field.type);
-      analyzerType = arrowTypeToAnalyzerType(field.type);
-    }
-
+    const isGeometry = Boolean(geometryDecoders[fieldIndex]);
+    const temporal = temporalColumns[fieldIndex];
     return {
       name: field.name,
       id: field.name,
       displayName: field.name,
-      format: '',
+      // Moment accepts both whole seconds and optional fractional seconds with this format.
+      format: temporal?.kind === 'time' ? 'HH:mm:ss.SSSS' : '',
       fieldIdx: fieldIndex,
-      type,
-      analyzerType
+      type: isGeometry ? ALL_FIELD_TYPES.geojson : arrowTypeToKeplerType(field.type),
+      analyzerType: isGeometry ? 'GEOMETRY' : arrowTypeToAnalyzerType(field.type)
     };
+  });
+  const decoders = table.schema.fields.map(({name, type}, i) => {
+    if (geometryDecoders[i]) return geometryDecoders[i];
+    if (fields[i].type === ALL_FIELD_TYPES.array || fields[i].type === ALL_FIELD_TYPES.object) {
+      return (value: unknown) => readNestedValue(value, type, name);
+    }
+    const temporal = temporalColumns[i];
+    if (temporal) return (value: unknown) => formatTemporalValue(value, temporal, name);
+    const scale = decimalScale(type);
+    return scale === undefined
+      ? undefined
+      : (words: Uint32Array) => decimalToNumber(words, scale, name);
   });
 
   // Convert Arrow table to row-based format
@@ -107,15 +118,9 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   for (let rowIdx = 0; rowIdx < table.numRows; rowIdx++) {
     const row: any[] = [];
     for (let colIdx = 0; colIdx < table.numCols; colIdx++) {
-      const field = fields[colIdx];
       const value = table.getChildAt(colIdx)?.get(rowIdx);
-      
-      if (field.type === ALL_FIELD_TYPES.geoarrow && value !== null) {
-        // Convert geoarrow geometry to GeoJSON string
-        row.push(arrowGeometryToGeoJSON(value));
-      } else {
-        row.push(value);
-      }
+      const decode = decoders[colIdx];
+      row.push(decode && value != null ? decode(value) : value);
     }
     rows.push(row);
   }
@@ -123,134 +128,286 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   debug('processGeoArrowData: converted to', rows.length, 'rows');
   debug('processGeoArrowData: first row sample:', rows[0]?.slice(0, 3));
 
-  // Update field types for geometry columns to geojson since we converted them
-  const updatedFields = fields.map(f => {
-    if (f.type === ALL_FIELD_TYPES.geoarrow) {
-      return {...f, type: ALL_FIELD_TYPES.geojson, analyzerType: 'GEOMETRY'};
-    }
-    return f;
-  });
+  const result = {
+    fields,
+    rows,
+    ...(temporalColumns.some(Boolean) && {[widgetTypedColumns]: temporalColumns.map(Boolean)})
+  };
+  return result;
+}
 
+const nativeGeometryTypes = new Map([
+  ['geoarrow.point', 'Point'],
+  ['geoarrow.linestring', 'LineString'],
+  ['geoarrow.polygon', 'Polygon'],
+  ['geoarrow.multipoint', 'MultiPoint'],
+  ['geoarrow.multilinestring', 'MultiLineString'],
+  ['geoarrow.multipolygon', 'MultiPolygon']
+]);
+
+type Coordinates = number | Coordinates[];
+
+function readCoordinates(value: unknown): Coordinates {
+  if (value instanceof StructRow) {
+    // Separated GeoArrow positions store their ordinates in schema field order.
+    return value.toArray();
+  }
+  if (value instanceof Vector) {
+    // Lists contain positions or other lists. Interleaved positions contain numbers.
+    return Array.from(value, readCoordinates);
+  }
+  if (typeof value === 'number') return value;
+  throw new Error('Invalid native GeoArrow coordinates');
+}
+
+function stringifyGeometry(geometry: {type: string; coordinates?: Coordinates}): string | null {
+  if (geometry.type === 'Point') {
+    // GeoArrow represents an empty point with NaN ordinates. Keep its table row
+    // but omit the geometry before JSON would turn those ordinates into nulls.
+    const xy = geometry.coordinates;
+    if (!Array.isArray(xy) || !Number.isFinite(xy[0]) || !Number.isFinite(xy[1])) return null;
+  }
+  return JSON.stringify(geometry);
+}
+
+function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string | null) | undefined {
+  if (!encoding?.startsWith('geoarrow')) return undefined;
+
+  if (encoding === 'geoarrow.wkb' || encoding === 'geoarrow.wkt') {
+    const reader = encoding === 'geoarrow.wkb' ? new WKB() : new WKT();
+    const writer = new GeoJSON();
+    return value => {
+      if (typeof value !== 'string' && !(value instanceof Uint8Array)) {
+        throw new Error(`Invalid value for ${encoding}`);
+      }
+      try {
+        return stringifyGeometry(writer.writeGeometryObject(reader.readGeometry(value)));
+      } catch (error) {
+        // OpenLayers requires every WKB member to use the root geometry's layout.
+        if (
+          encoding === 'geoarrow.wkb' &&
+          value instanceof Uint8Array &&
+          error instanceof Error &&
+          error.message === 'Inconsistent geometry layout'
+        ) {
+          return JSON.stringify(parseWKB(value).geometry);
+        }
+        throw error;
+      }
+    };
+  }
+
+  const type = nativeGeometryTypes.get(encoding);
+  if (!type) throw new Error(`Unsupported GeoArrow encoding: ${encoding}`);
+  return value => stringifyGeometry({type, coordinates: readCoordinates(value)});
+}
+
+/**
+ * Decimal scale from the type, including a dictionary whose values are decimals.
+ * Arrow's `toString()` is `Decimal[precision e scale]`, not `Decimal`.
+ */
+function decimalScale(arrowType: DataType): number | undefined {
+  if (DataType.isDecimal(arrowType)) {
+    return arrowType.scale;
+  }
+  if (DataType.isDictionary(arrowType) && DataType.isDecimal(arrowType.dictionary)) {
+    return arrowType.dictionary.scale;
+  }
+  return undefined;
+}
+
+function decimalToNumber(words: Uint32Array, scale: number, column: string): number {
+  // Arrow stores a signed integer in 32-bit words, least significant first.
+  let bits = 0n;
+  for (let i = words.length - 1; i >= 0; i--) {
+    bits = (bits << 32n) | BigInt(words[i]);
+  }
+  const unscaled = BigInt.asIntN(words.length * 32, bits);
+  const number = Number(`${unscaled}e${-scale}`);
+  if (!Number.isFinite(number) || (number === 0 && unscaled !== 0n)) {
+    throw new RangeError(
+      `Column '${column}' contains a decimal outside the range of a JavaScript number. ` +
+        'Convert the column to strings or rescale the values before adding the dataset.'
+    );
+  }
+  return number;
+}
+
+const NANOS_PER_UNIT = [1_000_000_000n, 1_000_000n, 1_000n, 1n];
+const NANOS_PER_DAY = 86_400_000_000_000n;
+const MICROS_PER_DAY = 86_400_000_000n;
+
+type TemporalColumn = {kind: 'time' | 'duration'; unit: TimeUnit};
+
+/**
+ * Time and duration units, including a dictionary whose values use those types.
+ * Arrow's `toString()` is `Time64<MICROSECOND>` or `Duration<MILLISECOND>`.
+ */
+function temporalColumn(arrowType: DataType): TemporalColumn | undefined {
+  const type = dictionaryValueType(arrowType);
+  if (DataType.isTime(type)) return {kind: 'time', unit: type.unit};
+  if (DataType.isDuration(type)) return {kind: 'duration', unit: type.unit};
+  return undefined;
+}
+
+function toNanos(value: number | bigint, unit: TimeUnit): bigint {
+  const scale = NANOS_PER_UNIT[unit];
+  if (scale === undefined) throw new Error(`Unsupported Arrow time unit ${unit}`);
+  const count = typeof value === 'bigint' ? value : BigInt(value);
+  return count * scale;
+}
+
+function splitWholeDays(total: bigint, perDay: bigint): {days: bigint; rest: bigint} {
+  // Match Python's floor division so a negative remainder borrows from the day.
+  let days = total / perDay;
+  let rest = total % perDay;
+  if (rest < 0n) {
+    rest += perDay;
+    days -= 1n;
+  }
+  return {days, rest};
+}
+
+function pad(value: bigint, width: number): string {
+  return value.toString().padStart(width, '0');
+}
+
+function clockParts(totalSeconds: bigint): {hh: bigint; mm: bigint; ss: bigint} {
   return {
-    fields: updatedFields,
-    rows
+    hh: totalSeconds / 3600n,
+    mm: (totalSeconds / 60n) % 60n,
+    ss: totalSeconds % 60n
   };
 }
 
-/**
- * Convert Arrow geometry value to GeoJSON string.
- * Handles various geoarrow geometry types (point, polygon, etc.)
- */
-function arrowGeometryToGeoJSON(geom: any): string {
-  try {
-    // The geometry is stored as nested Arrow structures
-    // We need to extract coordinates and build GeoJSON
-    
-    if (geom === null || geom === undefined) {
-      return '';
-    }
+function formatTimeOfDay(nanos: bigint): string {
+  // datetime.time wraps into one day and keeps microseconds, dropping leftover nanoseconds.
+  const {rest} = splitWholeDays(nanos, NANOS_PER_DAY);
+  const micros = rest / 1_000n;
+  const {hh, mm, ss} = clockParts(micros / 1_000_000n);
+  const text = `${pad(hh, 2)}:${pad(mm, 2)}:${pad(ss, 2)}`;
+  const micro = micros % 1_000_000n;
+  return micro === 0n ? text : `${text}.${pad(micro, 6)}`;
+}
 
-    // For geoarrow polygon type, the structure is:
-    // List<List<Struct<x: Float64, y: Float64>>> for polygon rings
-    // We need to recursively extract the coordinates
-    
-    const coords = extractCoordinates(geom);
-    
-    if (!coords || coords.length === 0) {
-      return '';
-    }
-
-    // Determine geometry type based on structure
-    let geojson: any;
-    
-    if (typeof coords[0] === 'number') {
-      // Point: [x, y]
-      geojson = {type: 'Point', coordinates: coords};
-    } else if (typeof coords[0][0] === 'number') {
-      // LineString or Polygon ring: [[x, y], ...]
-      // Check if it's closed (polygon) or open (linestring)
-      const first = coords[0];
-      const last = coords[coords.length - 1];
-      if (coords.length >= 4 && first[0] === last[0] && first[1] === last[1]) {
-        geojson = {type: 'Polygon', coordinates: [coords]};
-      } else {
-        geojson = {type: 'LineString', coordinates: coords};
-      }
-    } else if (Array.isArray(coords[0][0])) {
-      // Polygon with rings or MultiLineString
-      if (typeof coords[0][0][0] === 'number') {
-        geojson = {type: 'Polygon', coordinates: coords};
-      } else {
-        geojson = {type: 'MultiPolygon', coordinates: coords};
-      }
-    } else {
-      // Fallback - try to make a polygon
-      geojson = {type: 'Polygon', coordinates: coords};
-    }
-
-    return JSON.stringify(geojson);
-  } catch (e) {
-    debug('arrowGeometryToGeoJSON error:', e);
-    return '';
+function formatPythonTimedelta(micros: bigint): string {
+  // datetime.timedelta text: "1 day, 0:00:00" or "0:00:00.001000".
+  const {days, rest} = splitWholeDays(micros, MICROS_PER_DAY);
+  const {hh, mm, ss} = clockParts(rest / 1_000_000n);
+  let text = `${hh}:${pad(mm, 2)}:${pad(ss, 2)}`;
+  if (days !== 0n) {
+    const noun = days === 1n || days === -1n ? 'day' : 'days';
+    text = `${days} ${noun}, ${text}`;
   }
+  const micro = rest % 1_000_000n;
+  if (micro !== 0n) text += `.${pad(micro, 6)}`;
+  return text;
+}
+
+function formatPandasTimedelta(nanos: bigint): string {
+  // pandas reserves the minimum signed int64 for NaT.
+  if (nanos === -(1n << 63n)) return 'NaT';
+  // Other duration[ns] values become a pandas Timedelta whose text includes days.
+  const {days, rest} = splitWholeDays(nanos, NANOS_PER_DAY);
+  const {hh, mm, ss} = clockParts(rest / 1_000_000_000n);
+  const sub = rest % 1_000_000_000n;
+  const milli = sub / 1_000_000n;
+  const micro = (sub / 1_000n) % 1_000n;
+  const nano = sub % 1_000n;
+  let seconds = pad(ss, 2);
+  if (milli !== 0n || micro !== 0n || nano !== 0n) {
+    seconds += `.${pad(milli, 3)}${pad(micro, 3)}`;
+    if (nano !== 0n) seconds += pad(nano, 3);
+  }
+  const sign = days < 0n ? ' +' : ' ';
+  return `${days} days${sign}${pad(hh, 2)}:${pad(mm, 2)}:${seconds}`;
+}
+
+function formatTemporalValue(value: unknown, column: TemporalColumn, name: string): string {
+  if (typeof value !== 'bigint' && typeof value !== 'number') {
+    throw new TypeError(`Column '${name}' has an unreadable ${column.kind} value.`);
+  }
+  const nanos = toNanos(value, column.unit);
+  if (column.kind === 'time') return formatTimeOfDay(nanos);
+  if (column.unit === TimeUnit.NANOSECOND) return formatPandasTimedelta(nanos);
+  return formatPythonTimedelta(nanos / 1_000n);
 }
 
 /**
- * Recursively extract coordinates from Arrow geometry structure
+ * Dictionary columns store indices. Classify the encoded values, as decimals do.
  */
-function extractCoordinates(value: any): any {
-  if (value === null || value === undefined) {
-    return null;
-  }
+function dictionaryValueType(arrowType: DataType): DataType {
+  return DataType.isDictionary(arrowType) ? arrowType.dictionary : arrowType;
+}
 
-  // If it's a simple object with x, y properties (Point struct)
-  if (typeof value === 'object' && 'x' in value && 'y' in value) {
-    return [value.x, value.y];
+/** Materialize nested cells for consumers that expect JavaScript arrays and objects. */
+function readNestedValue(value: unknown, type: DataType, column: string): unknown {
+  if (value == null) return null;
+  if (value instanceof Vector) {
+    return Array.from(value, item => readNestedValue(item, value.type, column));
   }
-
-  // If it's an array-like structure (Arrow Vector or Array)
-  if (Array.isArray(value) || (typeof value === 'object' && typeof value.length === 'number')) {
-    const result: any[] = [];
-    const len = value.length;
-    
-    for (let i = 0; i < len; i++) {
-      const item = Array.isArray(value) ? value[i] : value.get?.(i) ?? value[i];
-      const extracted = extractCoordinates(item);
-      if (extracted !== null) {
-        result.push(extracted);
-      }
-    }
-    return result;
+  const valueType = dictionaryValueType(type);
+  if (value instanceof StructRow && DataType.isStruct(valueType)) {
+    // Like Arrow's toJSON, retain the last entry for repeated keys.
+    return Object.fromEntries(
+      Array.from(value, ([key, item], i) => [
+        key,
+        readNestedValue(item, valueType.children[i].type, column)
+      ])
+    );
   }
-
-  // If it has a toArray method (Arrow Vector)
-  if (typeof value.toArray === 'function') {
-    return extractCoordinates(value.toArray());
+  if (value instanceof MapRow && DataType.isMap(valueType)) {
+    return Object.fromEntries(
+      Array.from(value, ([key, item]) => [key, readNestedValue(item, valueType.valueType, column)])
+    );
   }
-
-  // If it has a get method but no length (might be a struct)
-  if (typeof value.get === 'function') {
-    // Try to get x, y from struct
-    const x = value.get('x') ?? value.get(0);
-    const y = value.get('y') ?? value.get(1);
-    if (x !== undefined && y !== undefined) {
-      return [x, y];
-    }
+  if (DataType.isDecimal(valueType) && value instanceof Uint32Array) {
+    return decimalToNumber(value, valueType.scale, column);
   }
+  if (typeof value === 'bigint') {
+    // JSON-based formatters cannot display BigInt. Keep large identifiers exact.
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : value.toString();
+  }
+  return typeof value === 'number' && !Number.isFinite(value) ? null : value;
+}
 
-  return null;
+/** Variable, large, and fixed-size lists are kepler arrays. */
+function isArrowListType(arrowType: DataType): boolean {
+  const valueType = dictionaryValueType(arrowType);
+  return (
+    DataType.isList(valueType) ||
+    DataType.isLargeList(valueType) ||
+    DataType.isFixedSizeList(valueType)
+  );
+}
+
+/** Structs and maps are kepler objects. */
+function isArrowObjectType(arrowType: DataType): boolean {
+  const valueType = dictionaryValueType(arrowType);
+  return DataType.isStruct(valueType) || DataType.isMap(valueType);
 }
 
 /**
  * Map Arrow data type to Kepler field type
  */
-function arrowTypeToKeplerType(arrowType: any): string {
+function arrowTypeToKeplerType(arrowType: DataType): string {
   const typeStr = arrowType.toString();
-  
+
+  if (decimalScale(arrowType) !== undefined) {
+    return ALL_FIELD_TYPES.real;
+  }
+  const temporal = temporalColumn(arrowType);
+  if (temporal?.kind === 'time') {
+    return ALL_FIELD_TYPES.timestamp;
+  }
+  if (temporal?.kind === 'duration') {
+    return ALL_FIELD_TYPES.string;
+  }
   if (typeStr.startsWith('Int') || typeStr.startsWith('Uint')) {
     return ALL_FIELD_TYPES.integer;
   }
-  if (typeStr.startsWith('Float') || typeStr === 'Decimal') {
+  if (typeStr.startsWith('Float')) {
     return ALL_FIELD_TYPES.real;
   }
   if (typeStr === 'Bool') {
@@ -262,20 +419,38 @@ function arrowTypeToKeplerType(arrowType: any): string {
   if (typeStr === 'Utf8' || typeStr === 'LargeUtf8') {
     return ALL_FIELD_TYPES.string;
   }
-  
+  // The table loader keeps a declared string type. Lists and structs must be
+  // declared as array and object or they never match the JSON classification.
+  if (isArrowListType(arrowType)) {
+    return ALL_FIELD_TYPES.array;
+  }
+  if (isArrowObjectType(arrowType)) {
+    return ALL_FIELD_TYPES.object;
+  }
+
   return ALL_FIELD_TYPES.string;
 }
 
 /**
  * Map Arrow data type to type-analyzer type
  */
-function arrowTypeToAnalyzerType(arrowType: any): string {
+function arrowTypeToAnalyzerType(arrowType: DataType): string {
   const typeStr = arrowType.toString();
-  
+
+  if (decimalScale(arrowType) !== undefined) {
+    return 'FLOAT';
+  }
+  const temporal = temporalColumn(arrowType);
+  if (temporal?.kind === 'time') {
+    return 'TIME';
+  }
+  if (temporal?.kind === 'duration') {
+    return 'STRING';
+  }
   if (typeStr.startsWith('Int') || typeStr.startsWith('Uint')) {
     return 'INT';
   }
-  if (typeStr.startsWith('Float') || typeStr === 'Decimal') {
+  if (typeStr.startsWith('Float')) {
     return 'FLOAT';
   }
   if (typeStr === 'Bool') {
@@ -284,15 +459,53 @@ function arrowTypeToAnalyzerType(arrowType: any): string {
   if (typeStr.startsWith('Timestamp') || typeStr.startsWith('Date')) {
     return 'DATETIME';
   }
-  
+  if (isArrowListType(arrowType)) {
+    return 'ARRAY';
+  }
+  if (isArrowObjectType(arrowType)) {
+    return 'OBJECT';
+  }
+
   return 'STRING';
 }
 
 function processJsonData(data: unknown): ProcessorResult | null {
   debug('processJsonData input:', data);
   if (typeof data === 'object' && data !== null && 'columns' in data) {
-    const {columns, data: rows} = data as {columns: string[]; data: unknown[][]};
+    const {
+      columns,
+      data: rows,
+      intervalColumns,
+      textColumnCandidates,
+      missingFloatColumns
+    } = data as {
+      columns: string[];
+      data: unknown[][];
+      intervalColumns?: number[];
+      textColumnCandidates?: [number, boolean][];
+      missingFloatColumns?: number[];
+    };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
+    const textColumns = new Set(intervalColumns);
+    for (const [index, hasText] of textColumnCandidates ?? []) {
+      // A complete digit-only WKB still needs the widget's geometry inference.
+      if (hasText) textColumns.add(index);
+    }
+    if (textColumns.size || missingFloatColumns?.length) {
+      const names = renameDuplicateFields(columns).fieldByIndex;
+      const missingFloats = new Set(missingFloatColumns);
+      const fields = names.map((name, i) => {
+        if (textColumns.has(i)) {
+          return {name, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''};
+        }
+        if (missingFloats.has(i)) {
+          return {name, type: ALL_FIELD_TYPES.real, analyzerType: 'FLOAT', format: ''};
+        }
+        return {name};
+      });
+      const result = {fields, rows, [widgetTypedColumns]: fields.map(field => Boolean(field.type))};
+      return result;
+    }
     const result = {
       fields: columns.map(name => ({name})),
       rows: rows as any[][]

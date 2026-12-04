@@ -427,18 +427,23 @@ export type TooltipInfo = BaseInteraction & {
     compareType: CompareType;
   };
 };
+export type GeocoderFocusMode = 'fitBounds' | 'centerPin';
 export type Geocoder = BaseInteraction & {
   id: 'geocoder';
   position: number[] | null;
   config: {
     limitSearch: boolean;
     color: RGBColor;
+    focusMode?: GeocoderFocusMode;
   };
 };
+export type BrushEndpoint = 'source' | 'target' | 'source_target';
 export type Brush = BaseInteraction & {
   id: 'brush';
   config: {
     size: number;
+    endpoint?: BrushEndpoint;
+    showBrush?: boolean;
   };
 };
 export type Coordinate = BaseInteraction & {
@@ -545,6 +550,7 @@ export type BaseMapStyle = {
 export declare type ExportImage = {
   ratio: EXPORT_IMG_RATIOS;
   resolution: ExportResolutionOption;
+  customDimensions?: {width: number; height: number};
   legend: boolean;
   /** When true, include the charts panel in the exported image. */
   charts: boolean;

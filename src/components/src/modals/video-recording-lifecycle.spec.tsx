@@ -11,6 +11,7 @@ import {useEffectAnimation} from './effect-animation';
 import {NativeWebMEncoder} from './native-webm-encoder';
 import {compositeVideoAnnotations} from './video-annotation-overlay';
 import type {Annotation, Effect} from '@kepler.gl/types';
+import type {ProgrammaticVideoExport} from './programmatic-video-export';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -95,7 +96,12 @@ jest.mock('./swipe-export-settings', () => ({__esModule: true, default: () => nu
 jest.mock('../common', () => ({
   Button: ({children, ...props}) => <button {...props}>{children}</button>
 }));
-jest.mock('@kepler.gl/utils', () => ({getCameraTourDuration: () => 0}));
+jest.mock('@kepler.gl/table', () => ({copyTable: jest.fn()}));
+jest.mock('@kepler.gl/utils', () => ({
+  datetimeFormatter: jest.requireActual('../../../utils/src/data-utils').datetimeFormatter,
+  getCameraTourDuration: () => 0,
+  ...jest.requireActual('../../../utils/src/layer-visibility')
+}));
 jest.mock('@kepler.gl/effects', () => jest.requireActual('../../../effects/src/animation-utils'));
 jest.mock('@kepler.gl/deckgl-layers', () => ({
   drawStarsBackground: jest.fn(),
@@ -158,11 +164,13 @@ function mount(
   kind: 'globe' | 'swipe',
   durationMs = 1000 / 30,
   effects: Effect[] = [],
-  annotations: Annotation[] = []
+  annotations: Annotation[] = [],
+  programmaticExport?: ProgrammaticVideoExport
 ) {
   const ref = React.createRef<any>();
   const {result: animation} = renderHook(() => useEffectAnimation(effects, ref));
   const props = {
+    programmaticExport,
     exportVideoWidth: 320,
     handleClose: jest.fn(),
     header: false,
@@ -249,7 +257,16 @@ describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind =>
   const annotations = [{id: 'label', isVisible: true, mapIndex: 0}] as Annotation[];
 
   it('composites annotations before submitting frames to the opt-in native encoder', async () => {
-    const {container} = mount(kind, 1000 / 30, [], annotations);
+    const captions = [
+      {
+        ...annotations[0],
+        kind: 'TEXT',
+        viewport: {anchor: 'top-left', margin: [24, 24]},
+        readout: {type: 'time', format: 'YYYY-MM-DD'}
+      }
+    ] as Annotation[];
+    const {container} = mount(kind, 1000 / 30, [], captions);
+    container.props.mapData.visState.animationConfig.currentTime = Date.UTC(2026, 0, 1);
     act(() => container.setMediaType('webm-native'));
     const Encoder = container.getEncoder();
     const encoder = new Encoder({framerate: 30});
@@ -264,12 +281,19 @@ describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind =>
     });
     expect(compositeVideoAnnotations).toHaveBeenCalledTimes(1);
     expect(addNative).not.toHaveBeenCalled();
+    expect(jest.mocked(compositeVideoAnnotations).mock.calls[0][1].readoutValues).toEqual({
+      label: '2026-01-01'
+    });
+    container.props.mapData.visState.animationConfig.currentTime = Date.UTC(2026, 0, 2);
     await act(async () => {
       pending.resolve();
       await adding;
     });
     expect(addNative).toHaveBeenCalledWith(jest.mocked(compositeVideoAnnotations).mock.calls[0][0]);
     expect(addNative.mock.calls[0][0]).not.toBe(source);
+    expect(jest.mocked(compositeVideoAnnotations).mock.calls[0][1].readoutValues).toEqual({
+      label: '2026-01-01'
+    });
   });
 
   it('waits for annotation composition before encoding and advancing the clock', async () => {
@@ -318,7 +342,18 @@ describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind =>
       type: 'test-effect',
       isEnabled: true,
       parameters: {amount: 0},
-      animation: {amount: {endValue: 100, easing: 'linear'}},
+      animation: {
+        amount: [
+          {
+            id: 'amount-1',
+            startValue: 0,
+            endValue: 100,
+            easing: 'linear',
+            startTimeMs: 0,
+            endTimeMs: 2000 / 30
+          }
+        ]
+      },
       getParameterDescriptions: () => [{name: 'amount', min: 0, max: 100}],
       setProps: ({parameters}) => Object.assign(effect.parameters, parameters)
     } as unknown as Effect;
@@ -372,6 +407,31 @@ describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind =>
     expect(download).toHaveBeenCalledWith(blob, 'recording.webm', 'video/webm');
     expect(container.state.viewState).toEqual(initial);
     expect(container.state).toMatchObject({rendering: false, saving: false, currentTimeMs: 0});
+  });
+
+  it('returns a finished 1080p file without downloading or recording the inclusive end frame', async () => {
+    const request = {
+      signal: new AbortController().signal,
+      onProgress: jest.fn(),
+      onComplete: jest.fn(),
+      onError: jest.fn()
+    };
+    const {container} = mount(kind, 1000 / 30, [], [], request);
+    act(() => container.setState({resolution: '1920x1080'}));
+    act(() => container.onRenderVideo());
+    const encoder = mockEncoders[mockEncoders.length - 1];
+    const saved = deferred<Blob>();
+    encoder.save.mockReturnValue(saved.promise);
+    act(() => jest.advanceTimersByTime(500));
+    await flushFrames(framesPerCapture * 2);
+    expect(encoder.add).toHaveBeenCalledTimes(1);
+    expect(encoder.add.mock.calls[0][0]).toMatchObject({width: 1920, height: 1080});
+    expect(request.onComplete).not.toHaveBeenCalled();
+    const blob = new Blob(['encoded-video'], {type: 'video/webm'});
+    await act(async () => saved.resolve(blob));
+    expect(request.onComplete).toHaveBeenCalledWith(blob);
+    expect(request.onError).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
   });
 
   it.each([30, 60])('captures exact %i fps timestamps without rounding drift', async framerate => {

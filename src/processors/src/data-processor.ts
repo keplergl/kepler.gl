@@ -3,7 +3,7 @@
 
 import * as arrow from 'apache-arrow';
 import {csvParseRows, tsvParseRows, dsvFormat} from 'd3-dsv';
-import {DATA_TYPES as AnalyzerDATA_TYPES} from 'type-analyzer';
+import {DATA_TYPES as AnalyzerDATA_TYPES, RegexList} from 'type-analyzer';
 import normalize from '@mapbox/geojson-normalize';
 import {parseSync} from '@loaders.gl/core';
 import {ArrowTable} from '@loaders.gl/schema';
@@ -31,12 +31,14 @@ import {
   getSampleForTypeAnalyzeArrow,
   getFieldsFromData,
   h3IsValid,
+  isCompleteWkb,
   notNullorUndefined,
   renameDuplicateFields,
   toArray
 } from '@kepler.gl/common-utils';
 import {KeplerGlSchema, ParsedDataset, SavedMap, LoadedMap} from '@kepler.gl/schemas';
 import {Feature} from '@deck.gl-community/editable-layers';
+import {processObjectRows} from './object-rows';
 
 // if any of these value occurs in csv, parse it to null;
 // const CSV_NULLS = ['', 'null', 'NULL', 'Null', 'NaN', '/N'];
@@ -125,6 +127,25 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
   }
 };
 
+// Require complete decimal/scientific values so parseFloat won't accept text prefixes or hex.
+const CSV_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+
+/** Inspect the existing sample only; never rescan the imported rows. */
+function hasFractionalCsvSample(sample: readonly Record<string, unknown>[], name: string): boolean {
+  let hasFraction = false;
+  for (const row of sample) {
+    const value = row[name];
+    if (!notNullorUndefined(value)) continue;
+    if (typeof value !== 'number' && (typeof value !== 'string' || !CSV_DECIMAL.test(value))) {
+      return false;
+    }
+    const number = Number(value);
+    if (!Number.isFinite(number)) return false;
+    hasFraction ||= !Number.isInteger(number);
+  }
+  return hasFraction;
+}
+
 /**
  * Process csv data, output a data object with `{fields: [], rows: []}`.
  * The data object can be wrapped in a `dataset` and pass to [`addDataToMap`](../actions/actions.md#adddatatomap)
@@ -180,9 +201,14 @@ export function processCsvData(rawData: unknown[][] | string, header?: string[])
     throw new Error('invalid input passed to processCsvData');
   }
 
-  // here we assume the csv file that people uploaded will have first row
-  // as name of the column
+  return processRowsWithHeader(rows, headerRow, true);
+}
 
+function processRowsWithHeader(
+  rows: unknown[][],
+  headerRow: string[],
+  isCsv: boolean
+): ProcessorResult {
   // Sampling uses names as object keys, so make them unique before inferring types.
   headerRow = renameDuplicateFields(headerRow).fieldByIndex;
   cleanUpFalsyCsvValue(rows);
@@ -190,9 +216,34 @@ export function processCsvData(rawData: unknown[][] | string, header?: string[])
   // here we get a list of none null values to run analyze on
   const sample = getSampleForTypeAnalyze({fields: headerRow, rows});
   const fields = getFieldsFromData(sample, headerRow);
+  if (isCsv) {
+    for (const field of fields) {
+      // The analyzer tolerates some non-date samples; keep reporting labels as text.
+      const {name, type} = field;
+      const override =
+        type === ALL_FIELD_TYPES.integer && hasFractionalCsvSample(sample, name)
+          ? ALL_FIELD_TYPES.real
+          : type === ALL_FIELD_TYPES.date && sample.some(row => isNonDateCsvSample(row[name]))
+          ? ALL_FIELD_TYPES.string
+          : undefined;
+      if (override) {
+        field.type = override;
+        field.analyzerType =
+          override === ALL_FIELD_TYPES.real ? AnalyzerDATA_TYPES.FLOAT : AnalyzerDATA_TYPES.STRING;
+        field.format = '';
+      }
+    }
+  }
   const parsedRows = parseRowsByFields(rows, fields);
 
   return {fields, rows: parsedRows};
+}
+
+function isNonDateCsvSample(value: unknown): boolean {
+  if (!notNullorUndefined(value) || value === '' || value === 'NULL' || value === '\\N') {
+    return false;
+  }
+  return typeof value !== 'string' || !RegexList.isDate.test(value);
 }
 
 /**
@@ -293,24 +344,7 @@ export function parseCsvRowsByFieldType(
  * }));
  */
 export function processRowObject(rawData: unknown[]): ProcessorResult {
-  if (!Array.isArray(rawData)) {
-    return null;
-  } else if (!rawData.length) {
-    // data is empty
-    return {
-      fields: [],
-      rows: []
-    };
-  }
-
-  const firstRow = rawData[0] as Record<string, unknown>;
-  const keys = Object.keys(firstRow); // [lat, lng, value]
-  const rows = rawData.map(d => keys.map(key => (d as Record<string, unknown>)[key])); // [[31.27, 127.56, 3]]
-
-  // row object can still contain values like `Null` or `N/A`
-  cleanUpFalsyCsvValue(rows);
-
-  return processCsvData(rows, keys);
+  return processObjectRows(rawData, (rows, keys) => processRowsWithHeader(rows, keys, false));
 }
 
 /**
@@ -352,6 +386,45 @@ export function processRowObject(rawData: unknown[]): ProcessorResult {
  * }));
  */
 export function processGeojson(rawData: unknown): ProcessorResult {
+  return processObjectRows(getGeojsonRows(rawData), processNativeGeojsonRows);
+}
+
+/** @internal Converted GIS features use the original row inference. */
+export function processConvertedGeojson(rawData: unknown): ProcessorResult {
+  return processRowObject(getGeojsonRows(rawData));
+}
+
+function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorResult {
+  // Look beyond the inference sample so a late padded identifier survives parsing.
+  const literalText = /^(?:[+-]?0\d+|null|NULL|Null|NaN|\/N)$/;
+  const columns = new Map<number, 'text' | 'wkb'>();
+  for (const row of rows) {
+    for (let i = 0; i < row.length; i++) {
+      const value = row[i];
+      if (value === '') {
+        row[i] = null;
+      } else if (
+        typeof value === 'string' &&
+        columns.get(i) !== 'text' &&
+        literalText.test(value)
+      ) {
+        columns.set(i, isCompleteWkb(value) ? 'wkb' : 'text');
+      }
+    }
+  }
+
+  const fields = getFieldsFromData(getSampleForTypeAnalyze({fields: keys, rows}), keys);
+  for (const [i, literalType] of columns) {
+    const field = fields[i];
+    if (literalType === 'wkb' && field.type === ALL_FIELD_TYPES.geojson) continue;
+    field.type = ALL_FIELD_TYPES.string;
+    field.analyzerType = AnalyzerDATA_TYPES.STRING;
+    field.format = '';
+  }
+  return {fields, rows: parseRowsByFields(rows, fields)};
+}
+
+function getGeojsonRows(rawData: unknown) {
   const normalizedGeojson = normalize(rawData);
 
   if (!normalizedGeojson || !Array.isArray(normalizedGeojson.features)) {
@@ -364,7 +437,8 @@ export function processGeojson(rawData: unknown): ProcessorResult {
   const allDataRows: Array<{_geojson: Feature} & keyof Feature> = [];
   for (let i = 0; i < normalizedGeojson.features.length; i++) {
     const f = normalizedGeojson.features[i];
-    if (f.geometry) {
+    // RFC 7946 allows unlocated Features; their attributes still form a dataset row.
+    if (f.geometry || (f.type === 'Feature' && f.geometry === null)) {
       const row = {
         // Reserve the first field for geometry to preserve existing field indices.
         _geojson: f,
@@ -397,7 +471,7 @@ export function processGeojson(rawData: unknown): ProcessorResult {
     });
   });
 
-  return processRowObject(allDataRows);
+  return allDataRows;
 }
 
 /**

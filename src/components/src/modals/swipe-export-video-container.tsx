@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {FramePreviewCallbacks} from './render-preview-frame';
 import React, {Component, createRef} from 'react';
 import {easeInOut} from 'popmotion';
 import download from 'downloadjs';
@@ -28,16 +29,23 @@ import {FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 
 import {parseSetCameraType, scaleToVideoExport, getResolutionSetting} from './hubble-utils';
 import {getCameraTourDuration} from '@kepler.gl/utils';
+import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
 import {createAnnotationVideoEncoder} from './video-annotation-encoder';
 import {
   CAMERA_TOUR_PRESET,
   getCameraTourExportKeyframes,
+  getAnimationExportDuration,
   resolveCameraTourExportFrame
 } from './camera-tour-export';
 import {SwipeExportVideoPreview} from './swipe-export-video-preview';
 import SwipeExportSettings from './swipe-export-settings';
 import {getSwipePercentageAtTime, SwipeEasing} from './swipe-composite-utils';
 import {getGlobeClearColor} from '@kepler.gl/deckgl-layers';
+import {
+  programmaticTimecode,
+  withVideoExportErrors,
+  type ProgrammaticVideoExport
+} from './programmatic-video-export';
 
 const ENCODERS = {
   gif: GifEncoder,
@@ -58,6 +66,8 @@ export type SwipeExportVideoSettings = {
 };
 
 type SwipeExportVideoPanelContainerProps = {
+  framePreview?: FramePreviewCallbacks;
+  programmaticExport?: ProgrammaticVideoExport;
   initialState?: Partial<SwipeExportVideoPanelContainerState>;
   glContext?: WebGL2RenderingContext;
   exportVideoWidth: number;
@@ -244,7 +254,10 @@ export class SwipeExportVideoPanelContainer extends Component<
 
   getTimecode(): Timecode {
     const {durationMs} = this.state;
-    return {start: 0, end: durationMs, framerate: 30};
+    return programmaticTimecode(
+      {start: 0, end: durationMs, framerate: 30},
+      this.props.programmaticExport
+    );
   }
 
   getEncoder() {
@@ -255,26 +268,34 @@ export class SwipeExportVideoPanelContainer extends Component<
             onFallback: () => this.setState({encodingNotice: NATIVE_WEBM_FALLBACK})
           })
         : ENCODERS[mediaType];
-    return createAnnotationVideoEncoder(
-      Encoder,
-      () => ({
-        annotations: this.props.mapData.visState.annotations || [],
-        interactionConfig: this.props.mapData.visState.interactionConfig,
-        mapState: {...this.props.mapData.mapState, ...this.state.viewState},
-        swipePercentage: getSwipePercentageAtTime(
-          this.state.currentTimeMs,
-          this.state.durationMs,
-          this.props.swipeStartPct,
-          this.props.swipeEndPct,
-          this.props.swipeEasing
-        ),
-        ...this._getContainer()
-      }),
-      encoder => this.activeEncoder === encoder,
-      error => {
-        console.error('Video annotation capture failed:', error);
-        this.onEncodingError(this.activeEncoder);
-      }
+    return withVideoExportErrors(
+      createAnnotationVideoEncoder(
+        Encoder,
+        () => ({
+          annotations: this.props.mapData.visState.annotations || [],
+          readoutValues: getAnnotationReadoutValues(
+            this.props.mapData.visState?.annotations || [],
+            this.props.mapData.visState
+          ),
+          interactionConfig: this.props.mapData.visState.interactionConfig,
+          mapState: {...this.props.mapData.mapState, ...this.state.viewState},
+          animationTimeMs: this.state.currentTimeMs,
+          swipePercentage: getSwipePercentageAtTime(
+            this.state.currentTimeMs,
+            this.state.durationMs,
+            this.props.swipeStartPct,
+            this.props.swipeEndPct,
+            this.props.swipeEasing
+          ),
+          ...this._getContainer()
+        }),
+        encoder => this.activeEncoder === encoder,
+        error => {
+          console.error('Video annotation capture failed:', error);
+          this.onEncodingError(this.activeEncoder);
+        }
+      ),
+      this.props.programmaticExport
     );
   }
 
@@ -384,7 +405,7 @@ export class SwipeExportVideoPanelContainer extends Component<
 
   setMediaType = (mediaType: string) => this.setStateAndNotify({mediaType});
   setCameraPreset = (cameraPreset: string) => {
-    const duration = getCameraTourDuration(this.props.mapData.visState.cameraTour);
+    const duration = getAnimationExportDuration(this.props.mapData.visState);
     this.setStateAndNotify({
       cameraPreset,
       ...(cameraPreset === CAMERA_TOUR_PRESET && duration > 0 ? {durationMs: duration} : {})
@@ -535,7 +556,7 @@ export class SwipeExportVideoPanelContainer extends Component<
                       .save()
                       .then((blob: Blob | null) => {
                         if (this.activeEncoder !== encoder) return;
-                        if (blob) {
+                        if (blob && !this.props.programmaticExport) {
                           download(blob, filename + encoder.extension, encoder.mimeType);
                         }
                         this.setState({
@@ -544,6 +565,15 @@ export class SwipeExportVideoPanelContainer extends Component<
                           currentTimeMs: 0,
                           viewState: {...this.state.memo!.viewState}
                         });
+                        if (this.props.programmaticExport) {
+                          if (blob?.size) this.props.programmaticExport.onComplete(blob);
+                          else
+                            this.props.programmaticExport.onError(
+                              new Error(
+                                'Video export produced an empty file. Retry with a lower resolution.'
+                              )
+                            );
+                        }
                       })
                       .catch(() => this.onEncodingError(encoder));
                   } else {
@@ -653,6 +683,13 @@ export class SwipeExportVideoPanelContainer extends Component<
             swipeEndPct={swipeEndPct}
             swipeEasing={swipeEasing}
             currentTimeMs={currentTimeMs}
+            animationTimeMs={
+              this.props.framePreview
+                ? this.props.framePreview.animationTimeMs
+                : isActive
+                ? currentTimeMs
+                : undefined
+            }
             backgroundColor={this.getBackgroundColor()}
           />
           <SwipeExportSettings
@@ -662,7 +699,7 @@ export class SwipeExportVideoPanelContainer extends Component<
             fileName={fileName}
             cameraPreset={cameraPreset}
             hasCameraTour={cameraTourDurationMs > 0}
-            cameraTourDurationMs={cameraTourDurationMs}
+            cameraTourDurationMs={getAnimationExportDuration(mapData.visState)}
             frameRate={timecode.framerate}
             onChangeDuration={this.setDuration}
             onChangeMediaType={this.setMediaType}

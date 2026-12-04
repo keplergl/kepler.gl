@@ -11,6 +11,7 @@ import isEqual from 'es-toolkit/compat/isEqual';
 import styled from 'styled-components';
 
 import {DeckAdapter} from '@hubble.gl/core';
+import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
 import {VideoAnnotationOverlay} from './video-annotation-overlay';
 import {compositeSwipeFrame, getSwipePercentageAtTime, SwipeEasing} from './swipe-composite-utils';
 import {
@@ -79,6 +80,7 @@ export type SwipeExportVideoPreviewProps = {
   swipeEndPct: number;
   swipeEasing: SwipeEasing;
   currentTimeMs: number;
+  animationTimeMs?: number;
   backgroundColor?: string;
 };
 
@@ -224,8 +226,10 @@ export class SwipeExportVideoPreview extends Component<
   _areLayersLoaded(side: 'left' | 'right'): boolean {
     const deckRef = side === 'left' ? this.leftDeckRef : this.rightDeckRef;
     if (!deckRef.current) return false;
-    const layers = deckRef.current.props.layers || [];
-    return layers.every((layer: any) => layer.isLoaded);
+    const layers = (deckRef.current.props.layers || []) as any[];
+    return layers
+      .flat(Infinity)
+      .every((layer: any) => !layer || layer.props?.visible === false || layer.isLoaded);
   }
 
   /**
@@ -236,7 +240,7 @@ export class SwipeExportVideoPreview extends Component<
   }
 
   _createLayers(mapIndex: number, beforeId?: string) {
-    const {deckProps, mapData, viewState, disableBaseMap, mapProps} = this.props;
+    const {deckProps, mapData, viewState, disableBaseMap, mapProps, animationTimeMs} = this.props;
 
     // Globe swipe: build a fresh set of globe layers per side. Each side is a
     // separate Deck, so it needs its OWN Layer instances (deck.gl Layer objects
@@ -248,7 +252,9 @@ export class SwipeExportVideoPreview extends Component<
         mapIndex,
         mapboxApiAccessToken: mapProps?.mapboxApiAccessToken,
         mapboxApiUrl: mapProps?.mapboxApiUrl,
-        viewState
+        viewState,
+        animationTimeMs,
+        onLayerError: deckProps?.onError ?? undefined
       });
     }
 
@@ -261,7 +267,13 @@ export class SwipeExportVideoPreview extends Component<
           : layer
       );
     }
-    return getFlatExportLayers(mapData, {viewState, mapIndex, beforeId});
+    return getFlatExportLayers(mapData, {
+      viewState,
+      mapIndex,
+      beforeId,
+      animationTimeMs,
+      onLayerError: deckProps?.onError ?? undefined
+    });
   }
 
   _onLeftMapLoad = () => {
@@ -323,11 +335,19 @@ export class SwipeExportVideoPreview extends Component<
     const deckRef = side === 'left' ? this.leftDeckRef : this.rightDeckRef;
     const onMapLoad = side === 'left' ? this._onLeftMapLoad : this._onRightMapLoad;
     const deck = deckRef.current;
+    const extraProps = {
+      ...deckProps,
+      layers: keplerLayers,
+      // Match the live split map: effects belong to the first view. Sharing
+      // effects across Deck instances lets the right map replace the left
+      // map's GPU resources, causing its layers to disappear from the export.
+      effects: mapIndex === 0 ? deckProps?.effects ?? [] : []
+    };
 
     if (disableBaseMap) {
       const adapterProps = adapter.getProps({
         deck: deck as any,
-        extraProps: {...deckProps, layers: keplerLayers}
+        extraProps
       }) as any;
       const adapterOnAfterRender = adapterProps.onAfterRender;
       return (
@@ -364,13 +384,15 @@ export class SwipeExportVideoPreview extends Component<
           {...viewState}
           mapStyle={mapStyleFromProps}
           onLoad={onMapLoad}
+          onRender={mapProps?.onRender}
+          onError={mapProps?.onError}
         >
           <DeckGLOverlay
             ref={deckRef}
             deviceProps={EXPORT_OVERLAY_DEVICE_PROPS}
             {...adapter.getProps({
               deck: deck as any,
-              extraProps: {...deckProps, layers: keplerLayers}
+              extraProps
             })}
           />
         </ReactMapGL>
@@ -399,8 +421,13 @@ export class SwipeExportVideoPreview extends Component<
         <VideoAnnotationOverlay
           frame={{
             annotations: this.props.mapData.visState?.annotations || [],
+            readoutValues: getAnnotationReadoutValues(
+              this.props.mapData.visState?.annotations || [],
+              this.props.mapData.visState
+            ),
             interactionConfig: this.props.mapData.visState?.interactionConfig,
             mapState: {...this.props.mapData.mapState, ...this.props.viewState},
+            animationTimeMs: this.props.animationTimeMs,
             width,
             height,
             swipePercentage: this._getCurrentSwipePercentage()

@@ -313,11 +313,11 @@ test('Components -> LoadDataModal -> one unchecked dataset stays out', t => {
     'Add Data commits only the checked dataset'
   );
 
-  const tabs = wrapper.find('.load-data-modal__tab__item');
+  const labels = wrapper.find('.load-data-modal__tab__item span');
   let clickedStorage = false;
-  for (let i = 0; i < tabs.length; i++) {
-    if (tabs.at(i).text() === 'Load from Storage') {
-      tabs.at(i).simulate('click');
+  for (let i = 0; i < labels.length; i++) {
+    if (labels.at(i).text() === 'Load from Storage') {
+      labels.at(i).simulate('click');
       clickedStorage = true;
       break;
     }

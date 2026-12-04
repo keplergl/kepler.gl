@@ -3,6 +3,7 @@
 
 // @ts-nocheck
 import {TileLayer, MVTLayer, _Tileset2D} from '@deck.gl/geo-layers';
+import {KeplerFilterKeyframes} from '@hubble.gl/core';
 import {
   FILTER_TYPES,
   FILTER_VIEW_TYPES,
@@ -25,6 +26,7 @@ import {
 
 jest.mock('@kepler.gl/utils', () => ({
   ...jest.requireActual('../../../utils/src/utils'),
+  ...jest.requireActual('../../../utils/src/layer-visibility'),
   getMapLayersFromSplitMaps: jest.requireActual('../../../utils/src/map-utils')
     .getMapLayersFromSplitMaps,
   getLayerBlendingParameters: jest.fn(() => ({blend: true})),
@@ -115,14 +117,44 @@ describe('hubble-utils', () => {
       expect(result.keyframes).toEqual([
         {value: [100, 200]},
         {value: [200, 300]},
+        {value: [300, 400]},
         {value: [300, 400]}
       ]);
-      expect(result.timings).toEqual([0, 300, 600]);
+      expect(result.timings).toEqual([0, 300, 600, 900]);
       // hold easing: returns 0 unless p === 1
       expect(result.easings(0)).toBe(0);
       expect(result.easings(0.5)).toBe(0);
       expect(result.easings(1)).toBe(1);
     });
+
+    test.each([1, 2, 3])(
+      'holds all %i interval bins through the end of the native export',
+      count => {
+        const bins = Array.from({length: count}, (_, index) => ({
+          x0: index * 100,
+          x1: (index + 1) * 100
+        }));
+        const filter = {
+          ...baseFilter,
+          id: 'time',
+          animationWindow: 'interval',
+          plotType: {interval: 'day'},
+          timeBins: {dataset1: {day: bins}}
+        };
+        const frames = new KeplerFilterKeyframes({
+          filter,
+          filterIdx: 0,
+          timings: [0, 2000],
+          getTimeRangeFilterKeyframes
+        });
+        bins.forEach((bin, index) => {
+          frames.setTime(((index + 0.5) * 2000) / count);
+          expect(frames.getFrame()).toEqual([bin.x0, bin.x1]);
+        });
+        frames.setTime(1999);
+        expect(frames.getFrame()).toEqual([bins[count - 1].x0, bins[count - 1].x1]);
+      }
+    );
 
     test('falls back to free keyframes when interval has no bins', () => {
       const filter = {
@@ -330,6 +362,14 @@ describe('hubble-utils', () => {
   });
 
   describe('getResolutionSetting', () => {
+    test.each(['1000x700', '240x320', '8192x1'])('accepts exact custom output size %s', value => {
+      const [width, height] = value.split('x').map(Number);
+      expect(getResolutionSetting(value)).toMatchObject({width, height});
+    });
+    test.each(['0x700', '1.5x700', '8193x1', '-1x20'])('rejects invalid output size %s', value => {
+      expect(getResolutionSetting(value)).toMatchObject({width: 960, height: 540});
+    });
+
     test.each([
       ['2560x1440', 2560, 1440],
       ['3840x2160', 3840, 2160]
@@ -717,6 +757,14 @@ describe('globe export layer composition', () => {
     expect(state.mapState.longitude).toBe(12);
   });
 
+  test('passes the elapsed frame to globe layer visibility without changing saved state', () => {
+    getGlobeExportLayers(state, {mapIndex: 1, animationTimeMs: 3500});
+    expect(computeDeckLayers.mock.lastCall[0]).toMatchObject({animationTimeMs: 3500});
+    expect(state).not.toHaveProperty('animationTimeMs');
+    getGlobeExportLayers(state, {mapIndex: 1});
+    expect(computeDeckLayers.mock.lastCall[0].animationTimeMs).toBeUndefined();
+  });
+
   test('does not add a flat basemap behind the globe preview', () => {
     const props = getStaticMapProps(
       {...state, mapStyle: {...state.mapStyle, bottomMapStyle: {layers: [{id: 'flat'}]}}},
@@ -778,6 +826,44 @@ describe('flat export zoom fading', () => {
     computeDeckLayers.mockImplementation(realComputeDeckLayers);
   });
 
+  test.each([
+    ['flat', getFlatExportLayers, 0],
+    ['flat swipe', getFlatExportLayers, 1],
+    ['globe', getGlobeExportLayers, 0],
+    ['globe swipe', getGlobeExportLayers, 1]
+  ])(
+    '%s captures report tileset failures and ignore recovery notifications',
+    (_name, getLayers, mapIndex) => {
+      const {source, state} = setup();
+      const onLayerError = jest.fn();
+      let callbacks;
+      state.visState.layers[0].config.label = 'Buildings';
+      state.visState.layers[0].renderLayer = ({layerCallbacks}) => {
+        callbacks = layerCallbacks;
+        return [source];
+      };
+
+      getLayers(state, {mapIndex, onLayerError});
+      callbacks.onTilesetLoadError(null);
+      expect(onLayerError).not.toHaveBeenCalled();
+
+      callbacks.onTilesetLoadError('token');
+      expect(onLayerError).toHaveBeenLastCalledWith(
+        new Error('Tileset for layer "Buildings" could not load. Check its access token.')
+      );
+      callbacks.onTilesetLoadError('generic');
+      expect(onLayerError).toHaveBeenLastCalledWith(
+        new Error('Tileset for layer "Buildings" could not load. Check its URL and connection.')
+      );
+      callbacks.onTilesetLoadError(null);
+      expect(onLayerError).toHaveBeenCalledTimes(2);
+
+      const renderError = new Error('Layer render failed');
+      callbacks.onLayerError(renderError);
+      expect(onLayerError).toHaveBeenLastCalledWith(renderError);
+    }
+  );
+
   test('follows each animated frame without capturing fully faded layers or changing the saved map', () => {
     const {source, state} = setup();
     const savedInteraction = JSON.parse(JSON.stringify(state.visState.interactionConfig));
@@ -831,6 +917,225 @@ describe('flat export zoom fading', () => {
 
     expect(getFlatExportLayers(state, {mapIndex: 0})).toEqual([]);
     expect(state.visState.layers[0].config.isVisible).toBe(false);
+  });
+
+  test('combines scheduled fades and zoom fades at elapsed export times and restores static opacity', () => {
+    const {source, state} = setup();
+    const propertyTransitions = {
+      opacity: [
+        {
+          id: 'appear',
+          startTimeMs: 2000,
+          endTimeMs: 3000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear'
+        },
+        {
+          id: 'fade',
+          startTimeMs: 5000,
+          endTimeMs: 6000,
+          startValue: 1,
+          endValue: 0,
+          easing: 'linear'
+        }
+      ]
+    };
+    state.visState.layers[0].config.propertyTransitions = propertyTransitions;
+    const frames = [0, 2000, 2500, 3500, 5500, 6000].map(animationTimeMs =>
+      getFlatExportLayers(state, {
+        mapIndex: 0,
+        viewState: {...state.mapState, zoom: 3},
+        animationTimeMs
+      })
+    );
+    expect(frames.map(layers => layers.map(layer => layer.props.opacity))).toEqual([
+      [],
+      [],
+      [0.2],
+      [0.4],
+      [0.2],
+      []
+    ]);
+    expect(frames[2][0].props._subLayerProps['polygons-stroke'].opacity).toBe(0.15);
+    expect(getFlatExportLayers(state, {mapIndex: 0})[0].props.opacity).toBe(0.8);
+    expect(state.visState.layers[0].config.propertyTransitions).toEqual(propertyTransitions);
+    expect(source.props.opacity).toBe(0.8);
+  });
+
+  test('multiple opacity blocks hold through gaps and match live rendering at each export frame', () => {
+    const {source, state} = setup();
+    const transitions = [
+      {
+        id: 'in',
+        startTimeMs: 1000,
+        endTimeMs: 3000,
+        startValue: 0,
+        endValue: 0.5,
+        easing: 'linear'
+      },
+      {
+        id: 'up',
+        startTimeMs: 6000,
+        endTimeMs: 8000,
+        startValue: 0.5,
+        endValue: 1,
+        easing: 'linear'
+      },
+      {
+        id: 'out',
+        startTimeMs: 10000,
+        endTimeMs: 12000,
+        startValue: 1,
+        endValue: 0,
+        easing: 'linear'
+      }
+    ];
+    const config = state.visState.layers[0].config;
+    config.propertyTransitions = {opacity: transitions};
+    const saved = JSON.stringify(config);
+    const times = [0, 2000, 4000, 7000, 9000, 11000, 12000];
+    const viewState = {...state.mapState, zoom: 3};
+    const frames = times.map(animationTimeMs =>
+      getFlatExportLayers(state, {
+        mapIndex: 0,
+        viewState,
+        animationTimeMs
+      })
+    );
+    const live = times.map(animationTimeMs =>
+      realComputeDeckLayers(
+        {...state, mapState: viewState, animationTimeMs},
+        {mapIndex: 0, primaryMap: true}
+      )
+        .flat(Infinity)
+        .filter(layer => layer.props.visible !== false)
+    );
+    const expected = [0, 0.1, 0.2, 0.3, 0.4, 0.2, 0];
+    frames.forEach((frame, index) => {
+      expect(frame.length).toBe(expected[index] === 0 ? 0 : 1);
+      expect(live[index].length).toBe(frame.length);
+      if (frame.length) {
+        expect(frame[0].props.opacity).toBeCloseTo(expected[index]);
+        expect(frame[0].props.opacity).toBe(live[index][0].props.opacity);
+        expect(frame[0].props.pickable).toBe(false);
+      }
+    });
+    expect(frames[1][0].props._subLayerProps['polygons-stroke'].opacity).toBeCloseTo(0.075);
+    expect(getFlatExportLayers(state, {mapIndex: 0})[0].props.opacity).toBe(0.8);
+    expect(JSON.stringify(config)).toBe(saved);
+    expect(source.props.opacity).toBe(0.8);
+  });
+
+  test('native numeric and color values match live and export frames alongside opacity transitions', () => {
+    const {source, state} = setup();
+    const layer = state.visState.layers[0];
+    layer.animatableProps = [
+      {name: 'opacity', label: 'Opacity', range: [0, 1], step: 0.01},
+      {name: 'radius', label: 'Radius', range: [0, 100], step: 0.1},
+      {name: 'color', label: 'Color', type: 'color'},
+      {name: 'strokeColor', label: 'Stroke color', type: 'color'}
+    ];
+    layer.config.color = [10, 20, 30];
+    layer.config.visConfig = {radius: 9, opacity: 0.8, strokeColor: [40, 50, 60]};
+    layer.config.propertyTransitions = {
+      opacity: [
+        {id: 'dim', startTimeMs: 0, endTimeMs: 2000, startValue: 1, endValue: 0.5, easing: 'linear'}
+      ],
+      color: [
+        {
+          id: 'warm-to-cool',
+          startTimeMs: 1000,
+          endTimeMs: 3000,
+          startValue: [200, 0, 0],
+          endValue: [0, 100, 200],
+          easing: 'linear'
+        },
+        {
+          id: 'cool-to-green',
+          startTimeMs: 8000,
+          endTimeMs: 10000,
+          startValue: [0, 100, 200],
+          endValue: [40, 80, 0],
+          easing: 'linear'
+        }
+      ],
+      strokeColor: [
+        {
+          id: 'stroke',
+          startTimeMs: 0,
+          endTimeMs: 2000,
+          startValue: [0, 0, 0],
+          endValue: [100, 120, 140],
+          easing: 'linear'
+        }
+      ],
+      radius: [
+        {
+          id: 'grow',
+          startTimeMs: 1000,
+          endTimeMs: 3000,
+          startValue: 2,
+          endValue: 6,
+          easing: 'linear'
+        },
+        {
+          id: 'shrink',
+          startTimeMs: 8000,
+          endTimeMs: 10000,
+          startValue: 6,
+          endValue: 4,
+          easing: 'linear'
+        }
+      ]
+    };
+    layer.renderLayer = function () {
+      return [
+        source.clone({
+          radiusScale: this.config.visConfig.radius,
+          getFillColor: this.config.color,
+          getLineColor: this.config.visConfig.strokeColor
+        })
+      ];
+    };
+    const saved = JSON.stringify(layer.config);
+    const viewState = {...state.mapState, zoom: 3};
+    const times = [0, 2000, 5000, 9000, 12000];
+    const expectedRadius = [2, 4, 6, 5, 4];
+    const expectedOpacity = [0.4, 0.2, 0.2, 0.2, 0.2];
+    const expectedColors = [
+      [200, 0, 0],
+      [100, 50, 100],
+      [0, 100, 200],
+      [20, 90, 100],
+      [40, 80, 0]
+    ];
+    times.forEach((animationTimeMs, index) => {
+      const [live] = realComputeDeckLayers(
+        {...state, mapState: viewState, animationTimeMs},
+        {mapIndex: 0, primaryMap: true}
+      ).flat(Infinity);
+      const [exported] = getFlatExportLayers(state, {mapIndex: 0, viewState, animationTimeMs});
+      expect(exported.props.radiusScale).toBe(expectedRadius[index]);
+      expect(exported.props.radiusScale).toBe(live.props.radiusScale);
+      expect(exported.props.opacity).toBeCloseTo(expectedOpacity[index]);
+      expect(exported.props.opacity).toBe(live.props.opacity);
+      expect(exported.props.getFillColor).toEqual(expectedColors[index]);
+      expect(exported.props.getFillColor).toEqual(live.props.getFillColor);
+      expect(exported.props.getLineColor).toEqual(index === 0 ? [0, 0, 0] : [100, 120, 140]);
+      expect(exported.props.getLineColor).toEqual(live.props.getLineColor);
+      const globe = getGlobeExportLayers(state, {mapIndex: 0, viewState, animationTimeMs})
+        .flat(Infinity)
+        .find(deckLayer => deckLayer.id === live.id);
+      expect(globe).toBeDefined();
+      expect(globe.props.getFillColor).toEqual(live.props.getFillColor);
+      expect(globe.props.getLineColor).toEqual(live.props.getLineColor);
+    });
+    const [staticLayer] = getFlatExportLayers(state, {mapIndex: 0});
+    expect(staticLayer.props.radiusScale).toBe(9);
+    expect(staticLayer.props.getFillColor).toEqual([10, 20, 30]);
+    expect(staticLayer.props.getLineColor).toEqual([40, 50, 60]);
+    expect(JSON.stringify(layer.config)).toBe(saved);
   });
 
   test('excludes split-hidden layers and creates separate visible instances', () => {

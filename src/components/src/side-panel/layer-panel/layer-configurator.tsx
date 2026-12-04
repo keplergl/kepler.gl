@@ -51,6 +51,7 @@ import DonutLayerConfiguratorFactory from './donut-layer-configurator';
 import {ActionHandler, toggleModal, updateDatasetProps} from '@kepler.gl/actions';
 import {
   AGGREGATION_TYPE_OPTIONS,
+  ALL_FIELD_TYPES,
   LAYER_TYPES,
   BitmapDatasetMetadata,
   Tile3DDatasetMetadata
@@ -73,7 +74,13 @@ import {
   formatZarrCoordinate
 } from '@kepler.gl/table';
 import {ColorUI, Field, LayerVisConfig, NestedPartial} from '@kepler.gl/types';
-import {capitalizeFirstLetter, clamp, colorMaybeToRGB, getNumericStepSize} from '@kepler.gl/utils';
+import {
+  capitalizeFirstLetter,
+  clamp,
+  colorMaybeToRGB,
+  getApplicationConfig,
+  getNumericStepSize
+} from '@kepler.gl/utils';
 
 const FLOW_RENDERING_MODE_LABELS: Record<string, string> = {
   straight: 'Straight',
@@ -523,6 +530,39 @@ export const getLayerChannelConfigProps = (props: LayerConfiguratorProps) => ({
   setColorUI: props.updateLayerColorUI
 });
 
+const CONTOUR_WEIGHT_COLUMN = 'value';
+const FLOW_COUNT_COLUMN = 'count';
+// These optional columns have their own picker in the layer's visual settings.
+const VISUAL_CONFIG_COLUMNS = new Map<string | null, string>([
+  [LAYER_TYPES.contour, CONTOUR_WEIGHT_COLUMN],
+  [LAYER_TYPES.flow, FLOW_COUNT_COLUMN]
+]);
+
+function getSourceColumnModes({type, supportedColumnModes}: Layer) {
+  const visualColumn = VISUAL_CONFIG_COLUMNS.get(type);
+  if (!supportedColumnModes || !visualColumn) {
+    return supportedColumnModes;
+  }
+  return supportedColumnModes.map(mode => ({
+    ...mode,
+    optionalColumns: mode.optionalColumns?.filter(key => key !== visualColumn)
+  }));
+}
+
+// Specialized tooltips use picking metadata or composition rather than dataset fields.
+const NON_FIELD_TOOLTIP_LAYERS = new Set<string>([
+  LAYER_TYPES.bitmap,
+  LAYER_TYPES.contour,
+  LAYER_TYPES.donut,
+  LAYER_TYPES.flow,
+  LAYER_TYPES.flowField,
+  LAYER_TYPES.heatmap,
+  LAYER_TYPES.rasterTile,
+  LAYER_TYPES.tile3d,
+  LAYER_TYPES.wms,
+  LAYER_TYPES.zarr
+]);
+
 LayerConfiguratorFactory.deps = [
   SourceDataSelectorFactory,
   VisConfigSliderFactory,
@@ -718,6 +758,20 @@ export default function LayerConfiguratorFactory(
         id,
         label: <FormattedMessage id={`layerVisConfigs.point.${id}`} />
       }));
+      const opacityFields =
+        layer.type === LAYER_TYPES.point
+          ? (visConfiguratorProps.fields || []).filter(
+              ({type}) => type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real
+            )
+          : [];
+      const opacityScaleOptions = ['linear', 'identity'].map(id => ({
+        id,
+        label: (
+          <FormattedMessage
+            id={`layerVisConfigs.point.${id === 'linear' ? 'fillOpacityLinear' : 'fillOpacityRaw'}`}
+          />
+        )
+      }));
       const timestampFields = (visConfiguratorProps.fields || []).filter(
         f => f.type === 'timestamp'
       );
@@ -727,6 +781,7 @@ export default function LayerConfiguratorFactory(
           <LayerConfigGroup
             {...(layer.visConfigSettings.filled || {label: 'layer.color'})}
             {...visConfiguratorProps}
+            expanded
           >
             <ChannelByValueSelector
               channel={layer.visualChannels.color}
@@ -738,7 +793,85 @@ export default function LayerConfiguratorFactory(
               <LayerColorSelector {...layerConfiguratorProps} />
             )}
 
-            <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
+            {opacityFields.length ? (
+              <LayerConfigGroup
+                label="layerVisConfigs.opacity"
+                collapsible
+                disabled={!layer.config.visConfig.filled}
+              >
+                <VisConfigSlider
+                  {...layer.visConfigSettings.opacity}
+                  {...visConfiguratorProps}
+                  label={false}
+                />
+                <ConfigGroupCollapsibleContent>
+                  <SidePanelSection>
+                    <PanelLabel>
+                      <FormattedMessage id="layerVisConfigs.point.fillOpacityField" />
+                    </PanelLabel>
+                    <FieldSelector
+                      fields={opacityFields}
+                      value={layer.config.visConfig.fillOpacityField || 'placeholder.selectField'}
+                      onSelect={field => {
+                        const name = (field as Field | null)?.name;
+                        visConfiguratorProps.onChange({
+                          fillOpacityField: name,
+                          fillOpacityScale: name
+                            ? layer.config.visConfig.fillOpacityScale ??
+                              (layer.config.visConfig.fillOpacityField ? 'identity' : 'linear')
+                            : undefined,
+                          fillOpacityRange: name
+                            ? layer.config.visConfig.fillOpacityRange ?? [0, 1]
+                            : undefined
+                        });
+                      }}
+                      erasable
+                    />
+                  </SidePanelSection>
+                  {layer.config.visConfig.fillOpacityField ? (
+                    <SidePanelSection>
+                      <PanelLabel>
+                        <FormattedMessage id="layerVisConfigs.point.fillOpacityScale" />
+                      </PanelLabel>
+                      <ItemSelector
+                        selectedItems={opacityScaleOptions.find(
+                          ({id}) => id === (layer.config.visConfig.fillOpacityScale || 'identity')
+                        )}
+                        options={opacityScaleOptions}
+                        displayOption="label"
+                        getOptionValue="id"
+                        multiSelect={false}
+                        searchable={false}
+                        onChange={value => visConfiguratorProps.onChange({fillOpacityScale: value})}
+                      />
+                    </SidePanelSection>
+                  ) : null}
+                  {layer.config.visConfig.fillOpacityField &&
+                  layer.config.visConfig.fillOpacityScale === 'linear' ? (
+                    <SidePanelSection>
+                      <PanelLabel>
+                        <FormattedMessage id="layerVisConfigs.point.fillOpacityRange" />
+                      </PanelLabel>
+                      <RangeSlider
+                        inputIdPrefix={`${layer.id}-fill-opacity`}
+                        range={[0, 100]}
+                        value0={(layer.config.visConfig.fillOpacityRange?.[0] ?? 0) * 100}
+                        value1={(layer.config.visConfig.fillOpacityRange?.[1] ?? 1) * 100}
+                        step={1}
+                        isRanged
+                        onChange={range =>
+                          visConfiguratorProps.onChange({
+                            fillOpacityRange: range.map(value => value / 100)
+                          })
+                        }
+                      />
+                    </SidePanelSection>
+                  ) : null}
+                </ConfigGroupCollapsibleContent>
+              </LayerConfigGroup>
+            ) : (
+              <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
+            )}
           </LayerConfigGroup>
 
           {/* outline color */}
@@ -807,6 +940,7 @@ export default function LayerConfiguratorFactory(
           <TextLabelPanel
             id={layer.id}
             fields={visConfiguratorProps.fields}
+            enableAngleField={layer.type === LAYER_TYPES.point}
             updateLayerTextLabel={this.props.updateLayerTextLabel}
             textLabel={layer.config.textLabel}
           />
@@ -1021,7 +1155,17 @@ export default function LayerConfiguratorFactory(
 
           {/* Cluster Radius */}
           <LayerConfigGroup label={'layer.radius'} collapsible>
-            <VisConfigSlider {...layer.visConfigSettings.clusterRadius} {...visConfiguratorProps} />
+            <VisConfigSwitch
+              {...layer.visConfigSettings.clusterRadiusInMeters}
+              {...visConfiguratorProps}
+            />
+            <VisConfigSlider
+              key={layer.config.visConfig.clusterRadiusInMeters === true ? 'meters' : 'pixels'}
+              {...(layer.config.visConfig.clusterRadiusInMeters === true
+                ? layer.visConfigSettings.clusterRadiusMeters
+                : layer.visConfigSettings.clusterRadius)}
+              {...visConfiguratorProps}
+            />
             <ConfigGroupCollapsibleContent>
               <VisConfigSlider {...layer.visConfigSettings.radiusRange} {...visConfiguratorProps} />
               <VisConfigSlider
@@ -1220,6 +1364,12 @@ export default function LayerConfiguratorFactory(
                   {...layer.visConfigSettings.fixedHeight}
                   {...visConfiguratorProps}
                 />
+                {layer.visConfigSettings.zeroCountHeight?.condition?.(layer.config) ? (
+                  <VisConfigSwitch
+                    {...layer.visConfigSettings.zeroCountHeight}
+                    {...visConfiguratorProps}
+                  />
+                ) : null}
                 {layer.visConfigSettings.elevationPercentile.condition(layer.config) ? (
                   <VisConfigSlider
                     {...layer.visConfigSettings.elevationPercentile}
@@ -1389,7 +1539,12 @@ export default function LayerConfiguratorFactory(
       return (
         <StyledLayerVisualConfigurator>
           {/* Color */}
-          <LayerConfigGroup label={'layer.color'}>
+          <LayerConfigGroup
+            label={'layer.color'}
+            collapsible={Boolean(
+              layer.visConfigSettings.sourceOpacity || layer.visConfigSettings.targetOpacity
+            )}
+          >
             <ChannelByValueSelector
               channel={layer.visualChannels.sourceColor}
               {...layerChannelConfigProps}
@@ -1405,6 +1560,20 @@ export default function LayerConfiguratorFactory(
               />
             )}
             <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
+            <ConfigGroupCollapsibleContent>
+              {layer.visConfigSettings.sourceOpacity && (
+                <VisConfigSlider
+                  {...layer.visConfigSettings.sourceOpacity}
+                  {...visConfiguratorProps}
+                />
+              )}
+              {layer.visConfigSettings.targetOpacity && (
+                <VisConfigSlider
+                  {...layer.visConfigSettings.targetOpacity}
+                  {...visConfiguratorProps}
+                />
+              )}
+            </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
 
           {/* thickness */}
@@ -1754,6 +1923,22 @@ export default function LayerConfiguratorFactory(
               />
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
+
+          {featureTypes.line ? (
+            <LayerConfigGroup
+              {...layer.visConfigSettings.dashedLines}
+              {...visConfiguratorProps}
+              collapsible
+            >
+              <ConfigGroupCollapsibleContent>
+                <VisConfigSlider
+                  {...layer.visConfigSettings.dashLength}
+                  {...visConfiguratorProps}
+                />
+                <VisConfigSlider {...layer.visConfigSettings.gapLength} {...visConfiguratorProps} />
+              </ConfigGroupCollapsibleContent>
+            </LayerConfigGroup>
+          ) : null}
 
           {/* Elevation */}
           {featureTypes.polygon ? (
@@ -2178,9 +2363,36 @@ export default function LayerConfiguratorFactory(
             <VisConfigSwitch {...layer.visConfigSettings.showBounds} {...visConfiguratorProps} />
           </LayerConfigGroup>
           <LayerConfigGroup label={'layer.alignment'} collapsible>
+            <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
             <VisConfigSwitch {...layer.visConfigSettings.alignMode} {...visConfiguratorProps} />
             {layer.config.visConfig.alignMode && (
               <BitmapAlignModeUI layer={layer} onChange={visConfiguratorProps.onChange} />
+            )}
+            <VisConfigSwitch {...layer.visConfigSettings.editWarp} {...visConfiguratorProps} />
+            {layer.config.visConfig.editWarp && (
+              <AlignModeContainer>
+                <AlignModeStatus $highlight>
+                  <FormattedMessage id="layerVisConfigs.bitmapWarpHelp" />
+                </AlignModeStatus>
+                {layer.config.visConfig.warpGrid?.points?.length !== 25 && (
+                  <AlignModeResetButton
+                    type="button"
+                    onClick={() =>
+                      visConfiguratorProps.onChange({warpGrid: layer.refineWarpGrid()})
+                    }
+                  >
+                    <FormattedMessage id="layerVisConfigs.refineBitmapGrid" />
+                  </AlignModeResetButton>
+                )}
+                {layer.config.visConfig.warpGrid?.points && (
+                  <AlignModeResetButton
+                    type="button"
+                    onClick={() => visConfiguratorProps.onChange({warpGrid: {}})}
+                  >
+                    <FormattedMessage id="layerVisConfigs.resetBitmapGrid" />
+                  </AlignModeResetButton>
+                )}
+              </AlignModeContainer>
             )}
           </LayerConfigGroup>
         </StyledLayerVisualConfigurator>
@@ -2368,7 +2580,7 @@ export default function LayerConfiguratorFactory(
     _renderContourLayerConfig({layer, dataset, visConfiguratorProps, layerConfiguratorProps}) {
       const {visConfigSettings: settings, config} = layer;
       const contourColor = colorMaybeToRGB(config.visConfig.contourColor);
-      const valueColumn = config.columns.value.value;
+      const valueColumn = config.columns[CONTOUR_WEIGHT_COLUMN].value;
       let valueRange = layer.meta.contourDomain;
       if (valueColumn) {
         const columnRange = this._contourValueRange(
@@ -2396,7 +2608,9 @@ export default function LayerConfiguratorFactory(
               placeholder="columns.contour.density"
               erasable
               onSelect={field =>
-                layerConfiguratorProps.onChange({columns: layer.assignColumn('value', field)})
+                layerConfiguratorProps.onChange({
+                  columns: layer.assignColumn(CONTOUR_WEIGHT_COLUMN, field)
+                })
               }
             />
           </LayerConfigGroup>
@@ -2607,7 +2821,7 @@ export default function LayerConfiguratorFactory(
       );
     }
 
-    _renderFlowLayerConfig({layer, visConfiguratorProps}) {
+    _renderFlowLayerConfig({layer, visConfiguratorProps, layerConfiguratorProps}) {
       const {visConfig} = layer.config;
       const renderingModeOptions = (
         layer.visConfigSettings.flowLinesRenderingMode?.options || []
@@ -2621,6 +2835,19 @@ export default function LayerConfiguratorFactory(
 
       return (
         <StyledLayerVisualConfigurator>
+          <LayerConfigGroup label="columns.flow.count">
+            <FieldSelector
+              fields={layerConfiguratorProps.fields}
+              filterFieldTypes={['integer', 'real']}
+              value={layer.config.columns[FLOW_COUNT_COLUMN]?.value}
+              erasable
+              onSelect={field =>
+                layerConfiguratorProps.onChange({
+                  columns: layer.assignColumn(FLOW_COUNT_COLUMN, field)
+                })
+              }
+            />
+          </LayerConfigGroup>
           <LayerConfigGroup label={'layer.color'}>
             <LayerColorRangeSelector {...visConfiguratorProps} property="colorRange" />
             <VisConfigSwitch
@@ -2696,6 +2923,13 @@ export default function LayerConfiguratorFactory(
       updateLayerConfig({columnMode: key});
     };
 
+    setTooltipFields = (selected: unknown) => {
+      const {updateLayerConfig} = this.props;
+      if (Array.isArray(selected)) {
+        updateLayerConfig({tooltipFields: selected.map(field => field.name)});
+      }
+    };
+
     render() {
       const {
         layer,
@@ -2707,16 +2941,9 @@ export default function LayerConfiguratorFactory(
         disableTypeSelect = false
       } = this.props;
       const {fields = [], fieldPairs = undefined} = layer.config.dataId
-        ? datasets[layer.config.dataId]
+        ? datasets[layer.config.dataId] || {}
         : {};
       const {config} = layer;
-      const sourceColumnModes =
-        layer.type === 'contour'
-          ? layer.supportedColumnModes?.map(mode => ({
-              ...mode,
-              optionalColumns: mode.optionalColumns?.filter(key => key !== 'value')
-            })) ?? null
-          : layer.supportedColumnModes;
 
       const visConfiguratorProps = getVisConfiguratorProps(this.props);
       const layerConfiguratorProps = getLayerConfiguratorProps(this.props);
@@ -2737,6 +2964,13 @@ export default function LayerConfiguratorFactory(
             <HowToButton onClick={() => openModal(layer.layerInfoModal as any)} />
           ) : null}
           <LayerConfigGroup label={'layer.basic'} collapsible expanded={!layer.hasAllColumns()}>
+            <SourceDataSelector
+              datasets={sourceDataSelectorOptions}
+              id={layer.id}
+              dataId={config.dataId}
+              // @ts-ignore
+              onSelect={(value: string) => updateLayerConfig({dataId: value})}
+            />
             <LayerTypeSelector
               selected={layer.type}
               selectedOption={
@@ -2750,16 +2984,9 @@ export default function LayerConfiguratorFactory(
               onSelect={updateLayerType}
             />
             <ConfigGroupCollapsibleContent>
-              <SourceDataSelector
-                datasets={sourceDataSelectorOptions}
-                id={layer.id}
-                dataId={config.dataId}
-                // @ts-ignore
-                onSelect={(value: string) => updateLayerConfig({dataId: value})}
-              />
               <LayerColumnModeConfig
                 layer={layer}
-                supportedColumnModes={sourceColumnModes}
+                supportedColumnModes={getSourceColumnModes(layer)}
                 id={layer.id}
                 layerConfig={layer.config}
                 // TODO figure out handler type. String or return type of layer.layerInfoModal ?
@@ -2781,6 +3008,38 @@ export default function LayerConfiguratorFactory(
               layerChannelConfigProps,
               layerConfiguratorProps
             })}
+          {getApplicationConfig().enableLayerTooltipFields &&
+          layer.type &&
+          fields.length &&
+          !NON_FIELD_TOOLTIP_LAYERS.has(layer.type) ? (
+            <LayerConfigGroup label="layer.tooltipFields" collapsible>
+              <ConfigGroupCollapsibleContent>
+                <SidePanelSection>
+                  <Switch
+                    id={`layer-tooltip-${layer.id}`}
+                    label={<FormattedMessage id="layer.customTooltipFields" />}
+                    checked={config.tooltipFields !== undefined}
+                    onChange={event =>
+                      updateLayerConfig({tooltipFields: event.target.checked ? [] : undefined})
+                    }
+                  />
+                </SidePanelSection>
+                {config.tooltipFields !== undefined ? (
+                  <SidePanelSection>
+                    <FieldSelector
+                      fields={fields}
+                      value={config.tooltipFields}
+                      onSelect={this.setTooltipFields}
+                      reorderItems={this.setTooltipFields}
+                      multiSelect
+                      closeOnSelect={false}
+                      inputTheme="secondary"
+                    />
+                  </SidePanelSection>
+                ) : null}
+              </ConfigGroupCollapsibleContent>
+            </LayerConfigGroup>
+          ) : null}
         </StyledLayerConfigurator>
       );
     }

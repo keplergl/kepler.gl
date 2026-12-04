@@ -184,8 +184,8 @@ function isAdditionalGeometry(value: unknown): boolean {
   }
 }
 
-/** Validate numeric-looking WKB before overriding NUMBER (e.g. account IDs). */
-function isCompleteWkb(value: unknown): boolean {
+/** @internal Distinguish complete WKB from numeric lookalikes during import. */
+export function isCompleteWkb(value: unknown): boolean {
   if (typeof value !== 'string' || !isHexWkb(value)) return false;
   const length = value.length / 2;
   const uint32 = (offset: number, littleEndian: boolean): number => {

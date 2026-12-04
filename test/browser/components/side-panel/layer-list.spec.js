@@ -7,13 +7,14 @@ import {bindActionCreators, createStore} from 'redux';
 import {Provider} from 'react-redux';
 import {ThemeProvider} from 'styled-components';
 
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {dataTestIds, DatasetType} from '@kepler.gl/constants';
 import {Layer, LayerClasses} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
-import {appInjector, LayerListFactory} from '@kepler.gl/components';
+import {appInjector, DndContextFactory, LayerListFactory} from '@kepler.gl/components';
 import {
   VisStateActions,
   UIStateActions,
@@ -88,6 +89,7 @@ function mockStateWithMultipleH3Layers() {
 }
 
 const LayerList = appInjector.get(LayerListFactory);
+const DndContext = appInjector.get(DndContextFactory);
 
 const StateWMultiH3Layers = mockStateWithMultipleH3Layers();
 
@@ -130,7 +132,7 @@ const defaultProps = {
 const firstMapId = 'first-map';
 const secondMapId = 'second-map';
 
-function renderLayerListForInstances({emptySharedGroup = false} = {}) {
+function renderLayerListForInstances({emptySharedGroup = false, isSortable = false} = {}) {
   const firstMap = createInstanceState(firstMapId);
   if (emptySharedGroup) {
     firstMap.visState.layerOrder[0].layerOrder = [];
@@ -149,15 +151,19 @@ function renderLayerListForInstances({emptySharedGroup = false} = {}) {
 
   const {container} = renderWithTheme(
     <Provider store={store}>
-      <LayerList
-        {...defaultProps}
-        datasets={firstMapVisState.datasets}
-        layerClasses={firstMapVisState.layerClasses}
-        layerOrder={firstMapVisState.layerOrder}
-        layers={firstMapVisState.layers}
-        visStateActions={firstMapActions}
-        isSortable={false}
-      />
+      <IntlWrapper>
+        <DndContext visState={firstMapVisState}>
+          <LayerList
+            {...defaultProps}
+            datasets={firstMapVisState.datasets}
+            layerClasses={firstMapVisState.layerClasses}
+            layerOrder={firstMapVisState.layerOrder}
+            layers={firstMapVisState.layers}
+            visStateActions={firstMapActions}
+            isSortable={isSortable}
+          />
+        </DndContext>
+      </IntlWrapper>
     </Provider>
   );
 
@@ -220,6 +226,52 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
     fireEvent.click(removeLayerButton);
 
     expect(removeLayer).toHaveBeenCalled();
+  });
+
+  it('tabs directly to the group name and actions in a sortable list', async () => {
+    const user = userEvent.setup();
+    renderLayerListForInstances({isSortable: true});
+    const name = `${firstMapId} shared group`;
+    await user.tab();
+    expect(screen.getByDisplayValue(name)).toHaveFocus();
+
+    for (const label of [
+      `Remove group ${name}`,
+      `Show group ${name}`,
+      `Show layers in group ${name}`
+    ]) {
+      const button = screen.getByRole('button', {name: label});
+      expect(button.parentElement.closest('button, [role="button"]')).toBeNull();
+      await user.tab();
+      expect(button).toHaveFocus();
+    }
+  });
+
+  it('keeps only the live group actions accessible during a pointer drag', async () => {
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({advanceTimers: jest.advanceTimersByTime});
+      const {container} = renderLayerListForInstances({isSortable: true});
+      const name = `${firstMapId} shared group`;
+      const handle = screen
+        .getByDisplayValue(name)
+        .parentElement.querySelector('.layer__drag-handle');
+      await user.pointer({keys: '[MouseLeft>]', target: handle});
+      expect(container.querySelector('[inert] .layer-group__delete button')).toBeInTheDocument();
+      for (const label of [
+        `Remove group ${name}`,
+        `Show group ${name}`,
+        `Show layers in group ${name}`
+      ]) {
+        expect(screen.getAllByRole('button', {name: label})).toHaveLength(1);
+      }
+      await user.pointer('[/MouseLeft]');
+      await waitFor(() => expect(container.querySelector('[inert]')).toBeNull());
+    } finally {
+      // The pointer sensor releases its document-level click listener on a timer after drop.
+      act(() => jest.runOnlyPendingTimers());
+      jest.useRealTimers();
+    }
   });
 
   it('keeps grouped-layer visibility isolated between map instances', () => {

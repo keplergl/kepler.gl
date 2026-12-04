@@ -18,6 +18,7 @@ import {VisStateActions, MapStateActions, UIStateActions} from '@kepler.gl/actio
 import MapPopoverFactory from './map/map-popover';
 import MapControlFactory from './map/map-control';
 import MapScaleFactory from './map/map-scale';
+import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
   coordinateMenuFromClick,
@@ -38,7 +39,9 @@ import {
 import EditorFactory from './editor/editor';
 import FilterFeatureBadges from './editor/filter-feature-badges';
 import {AnnotationOverlay} from './annotations';
+import {getAnnotationReadoutValues} from './annotations/annotation-readout';
 import {getCameraTourPathLayers} from './map/camera-tour-path';
+import {getBrushLayers} from './map/brush-overlay';
 import CameraTourZoomControl from './map/camera-tour-zoom-control';
 
 // utils
@@ -59,7 +62,9 @@ import {
   MapControls,
   Viewport,
   SplitMap,
-  SplitMapLayers
+  SplitMapLayers,
+  Effect,
+  AnnotationElevation
 } from '@kepler.gl/types';
 import {
   errorNotification,
@@ -88,6 +93,7 @@ import {
   FILTER_TYPES,
   GEOCODER_LAYER_ID,
   EDITOR_LAYER_ID,
+  EDITOR_MODES,
   EDITOR_LAYER_PICKING_RADIUS,
   THROTTLE_NOTIFICATION_TIME,
   DEFAULT_PICKING_RADIUS,
@@ -95,6 +101,7 @@ import {
   EMPTY_MAPBOX_STYLE,
   MAPBOX_MAX_PITCH,
   MAP_LIB_OPTIONS,
+  AnnotationKind,
   GLOBE_MIN_ZOOM,
   GLOBE_MAX_ZOOM
 } from '@kepler.gl/constants';
@@ -123,6 +130,7 @@ import {
   computeDeckLayers,
   getZoomOpacityAnnotationTargetId,
   getLayerHoverProp,
+  getLayerHoverPropValue,
   getLayerZoomOpacityFactor,
   LayerHoverProp,
   prepareLayersForDeck,
@@ -242,6 +250,10 @@ export interface MapContainerProps {
   uiStateActions: typeof UIStateActions;
 
   // optional
+  /** Elapsed presentation time; omitted during ordinary data exploration. */
+  animationTimeMs?: number | null;
+  /** Authored effects for editing while visState.effects contains playback clones. */
+  animationSourceEffects?: Effect[];
   primary?: boolean; // primary one will be reporting its size to appState
   readOnly?: boolean;
   isExport?: boolean;
@@ -332,7 +344,8 @@ export default function MapContainerFactory(
       // OpenFreeMap).  Populated after TileJSON resolves.
       basemapAttributions: [] as string[],
       coordinateMenu: null as CoordinateMenuState | null,
-      cameraTourZoomStopId: null as string | null
+      cameraTourZoomStopId: null as string | null,
+      brushMousePosition: null as [number, number] | null
     };
 
     // Right-button press origin, used to ignore rotate/pitch drags.
@@ -351,6 +364,7 @@ export default function MapContainerFactory(
       if (this._map) {
         this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
         this._map.off(MAPBOXGL_RENDER, this._onMapRender);
+        this._map.off('idle', this._resolveAnnotationTerrain);
         this._removeBasemapAttributionListeners();
       }
       if (!this._ref.current) {
@@ -360,6 +374,9 @@ export default function MapContainerFactory(
     }
 
     componentDidUpdate(prevProps) {
+      if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
+        this._resolveAnnotationTerrain();
+      }
       if (this.state.coordinateMenu && this._coordinateMenuSuppressed()) {
         this.setState({coordinateMenu: null});
       }
@@ -383,9 +400,49 @@ export default function MapContainerFactory(
     _basemapSourceDataListener: ((e: any) => void) | null = null;
     _basemapIdleListener: (() => void) | null = null;
 
+    _lastAnnotationTerrainAttempt = -Infinity;
+
     _onMapRender = () => {
+      // A missing DEM must not cause a covering-tile lookup on every frame.
+      // Annotation edits and map binding still resolve immediately.
+      if (performance.now() - this._lastAnnotationTerrainAttempt >= 1000) {
+        this._resolveAnnotationTerrain();
+      }
       if (typeof this.props.onMapRender === 'function') {
         this.props.onMapRender(this._map);
+      }
+    };
+
+    _resolveAnnotationTerrain = () => {
+      if (!this._map || this.props.isExport) return;
+      this._lastAnnotationTerrainAttempt = performance.now();
+      const {visState, mapStyle, index = 0, visStateActions} = this.props;
+      const currentStyle = mapStyle?.mapStyles?.[mapStyle.styleType];
+      const library =
+        getBaseMapLibrary(currentStyle) === MAP_LIB_OPTIONS.MAPBOX ? 'mapbox' : 'maplibre';
+      for (const annotation of visState.annotations ?? []) {
+        // Unbound annotations capture from the primary pane only.
+        if (annotation.kind !== AnnotationKind.POINT || (annotation.mapIndex ?? 0) !== index)
+          continue;
+        const elevation = annotation.elevation;
+        const reference = elevation?.reference;
+        if (!elevation || elevation.source === 'map' || reference?.source !== 'terrain') continue;
+        const coordinate: [number, number] = [annotation.anchorPoint[0], annotation.anchorPoint[1]];
+        if (
+          reference.value !== null &&
+          reference.coordinate?.[0] === coordinate[0] &&
+          reference.coordinate?.[1] === coordinate[1]
+        )
+          continue;
+        // A moved sample may reuse its datum only with the previously confirmed
+        // DEM. An explicit MCP refresh clears this binding and supplies a datum.
+        const sample = sampleAnnotationTerrain(this._map, coordinate, library, reference.sourceId);
+        // Keep unavailable terrain explicit and retry as DEM tiles load. Once
+        // resolved, the saved sample remains stable until a move or explicit refresh.
+        if (!sample) continue;
+        visStateActions.updateAnnotation(annotation.id, {
+          elevation: {...elevation, reference: {...reference, ...sample, unit: 'm', coordinate}}
+        });
       }
     };
 
@@ -627,14 +684,8 @@ export default function MapContainerFactory(
         return;
       }
 
-      const {isExport, visState, mapState, index} = this.props;
-      const annotationItems = this._annotationMenuItems();
-      if (
-        isExport ||
-        (!visState.interactionConfig.coordinate.enabled &&
-          !annotationItems.showAddAnnotation &&
-          !annotationItems.showAnnotationToggle)
-      ) {
+      const {isExport, mapState, index} = this.props;
+      if (isExport) {
         this._closeCoordinateMenu();
         return;
       }
@@ -859,6 +910,7 @@ export default function MapContainerFactory(
         if (map && this._map !== map) {
           this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
           this._map.off(MAPBOXGL_RENDER, this._onMapRender);
+          this._map.off('idle', this._resolveAnnotationTerrain);
           this._removeBasemapAttributionListeners();
           this._map = null;
         }
@@ -873,6 +925,8 @@ export default function MapContainerFactory(
         // bind mapboxgl event listener
         this._map.on(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
         this._map.on(MAPBOXGL_RENDER, this._onMapRender);
+        this._map.on('idle', this._resolveAnnotationTerrain);
+        this._resolveAnnotationTerrain();
       }
 
       if (this.props.getMapboxRef) {
@@ -915,17 +969,22 @@ export default function MapContainerFactory(
       const bearing = internalViewState?.bearing ?? mapState.bearing ?? 0;
       const width = mapState.width || 0;
       const height = mapState.height || 0;
-      const key = `${longitude},${latitude},${zoom},${pitch},${bearing},${width},${height}`;
+      const key = `${longitude},${latitude},${zoom},${pitch},${bearing},${width},${height},${Boolean(
+        mapState.globe?.enabled
+      )}`;
 
       if (this._annotationViewportCache?.key === key) {
         return this._annotationViewportCache.viewport;
       }
 
-      const mergedState = {...mapState, ...internalViewState, width, height};
+      // The live view owns the camera, but it can still carry the old map mode.
+      const mergedState = {...mapState, ...internalViewState, globe: mapState.globe, width, height};
       const vp = getViewportFromMapState(mergedState) as any;
       const viewport = {
         project: (lngLat: ReadonlyArray<number>) => vp.project(lngLat),
         unproject: (xy: ReadonlyArray<number>) => vp.unproject(xy),
+        cameraPosition: vp.cameraPosition,
+        projectPosition: vp.projectPosition?.bind(vp),
         longitude,
         latitude,
         width,
@@ -936,7 +995,7 @@ export default function MapContainerFactory(
       return viewport;
     }
 
-    _pickAnnotationWorldPosition = (xy: [number, number]): number[] | null => {
+    _pickWorldPosition = (xy: [number, number], layerIds?: string[]): number[] | null => {
       const deck = this._deck;
       if (!deck || typeof deck.pickObject !== 'function') {
         return null;
@@ -946,7 +1005,8 @@ export default function MapContainerFactory(
           x: xy[0],
           y: xy[1],
           radius: 0,
-          unproject3D: true
+          unproject3D: true,
+          ...(layerIds ? {layerIds} : {})
         });
         const coordinate = info?.coordinate;
         // Only accept a reconstructed 3D hit. A 2D unproject (no depth) is the
@@ -962,6 +1022,65 @@ export default function MapContainerFactory(
       } catch {
         return null;
       }
+    };
+
+    _pickAnnotationElevation = (
+      xy: [number, number],
+      field: NonNullable<AnnotationElevation['field']>
+    ) => {
+      try {
+        const info = this._deck?.pickObject({x: xy[0], y: xy[1], radius: 0, unproject3D: true});
+        const coordinate = info?.coordinate;
+        if (
+          !Array.isArray(coordinate) ||
+          coordinate.length < 3 ||
+          !coordinate.every(Number.isFinite)
+        )
+          return null;
+        const {layers, datasets, animationConfig} = this.props.visState;
+        const layer = layers.find(
+          item =>
+            !item.isAggregated && item.config.dataId === field.dataId && item.hasHoveredObject(info)
+        );
+        const table = Object.prototype.hasOwnProperty.call(datasets, field.dataId)
+          ? datasets[field.dataId]
+          : undefined;
+        if (!layer || !table) return {coordinate, value: null};
+        const column = table.fields.find(item => item.name === field.name);
+        if (!column || !['integer', 'real'].includes(column.type)) return {coordinate, value: null};
+        const row = layer.getHoverData(
+          info.object ?? info.index,
+          table.dataContainer,
+          table.fields,
+          animationConfig,
+          info
+        );
+        const value = getLayerHoverPropValue(row, column.fieldIdx);
+        return {
+          coordinate,
+          value: typeof value === 'number' && Number.isFinite(value) ? value : null
+        };
+      } catch {
+        return null;
+      }
+    };
+
+    _pickSketchWorldPosition = (xy: [number, number]): number[] | null => {
+      // Query surfaces rather than editor guides, sketch features or flat layers.
+      const surfaceLayerIds = this._deck?.layerManager
+        ?.getLayers()
+        .filter(
+          layer =>
+            layer.props.visible &&
+            layer.props.pickable &&
+            (layer.props.extruded ||
+              layer.props.pickable === '3d' ||
+              layer.constructor.layerName === 'KeplerTile3DLayer' ||
+              layer.constructor.layerName === 'ThreeDBuildingLayer')
+        )
+        .map(layer => layer.id);
+
+      return surfaceLayerIds?.length ? this._pickWorldPosition(xy, surfaceLayerIds) : null;
     };
 
     _onLayerError = (idx: number, error: Error) => {
@@ -1083,7 +1202,8 @@ export default function MapContainerFactory(
           hoverInfo: clicked,
           layers,
           layersToRender,
-          datasets
+          datasets,
+          comparisonLayer: compareMode ? layerHoverProp : null
         });
         if (layerHoverProp && layerPinnedProp) {
           layerHoverProp.primaryData = layerPinnedProp.data;
@@ -1165,6 +1285,12 @@ export default function MapContainerFactory(
         this.props.uiStateActions.toggleSidePanel('interaction');
       }
       return true;
+    };
+
+    _editCameraTour = (stopId?: string) => {
+      if (stopId)
+        this.props.uiStateActions.setMapControlSettings('cameraTour', {selection: {stopId}});
+      this.props.uiStateActions.toggleSidePanel('interaction');
     };
 
     _canEditCameraTourPath = () =>
@@ -1273,6 +1399,12 @@ export default function MapContainerFactory(
       const {mapDraw} = mapControls;
       const {active: editorMenuActive = false} = mapDraw || {};
       const isEditorDrawingMode = EditorLayerUtils.isDrawingActive(editorMenuActive, editor.mode);
+      const isSketchDrawing =
+        isInteractive &&
+        !this.props.readOnly &&
+        isEditorDrawingMode &&
+        getApplicationConfig().enableDrawOnMapSketches &&
+        (editor.mode === EDITOR_MODES.DRAW_POINT || editor.mode === EDITOR_MODES.DRAW_LINESTRING);
 
       const internalViewState = this.context?.getInternalViewState(index);
       const internalMapState = {...mapState, ...internalViewState};
@@ -1342,6 +1474,7 @@ export default function MapContainerFactory(
         {
           visState,
           mapState: deckLayersMapState,
+          animationTimeMs: this.props.animationTimeMs,
           mapStyle
         },
         {
@@ -1356,6 +1489,7 @@ export default function MapContainerFactory(
                 editor,
                 editorMenuActive,
                 onSetFeatures: setFeatures,
+                pickWorldPosition: isSketchDrawing ? this._pickSketchWorldPosition : undefined,
                 setSelectedFeature,
                 onApplyPolygonFilterAll: visStateActions.setPolygonFilterAllLayers,
                 // @ts-ignore Argument of type 'Readonly<MapContainerProps>' is not assignable to parameter of type 'never'
@@ -1434,9 +1568,24 @@ export default function MapContainerFactory(
               Boolean(isGlobeMode)
             )
           : [];
+      const {brush} = visState.interactionConfig;
+      const brushLayers =
+        primaryMap && isInteractive && !this.props.isExport
+          ? getBrushLayers({
+              brush,
+              mousePosition: this.state.brushMousePosition,
+              mapState: internalMapState
+            })
+          : [];
       const finalDeckGlLayers = isGlobeMode
-        ? [...globeBaseLayers, ...deckGlLayers, ...cameraPathLayers, ...globeTopLayers]
-        : [...deckGlLayers, ...cameraPathLayers];
+        ? [
+            ...globeBaseLayers,
+            ...deckGlLayers,
+            ...cameraPathLayers,
+            ...brushLayers,
+            ...globeTopLayers
+          ]
+        : [...deckGlLayers, ...cameraPathLayers, ...brushLayers];
 
       const views = deckGlProps?.views
         ? deckGlProps?.views()
@@ -1481,8 +1630,32 @@ export default function MapContainerFactory(
             ? {
                 onMouseMove: primaryMap
                   ? event => {
+                      if (brush.enabled && brush.config.showBrush && !this.props.isExport) {
+                        const {target, currentTarget, clientX, clientY} = event;
+                        // Deck places the basemap view above its canvas. The view itself
+                        // receives pointer events when the basemap is empty or transparent.
+                        const isMapSurface =
+                          target instanceof HTMLCanvasElement ||
+                          (target instanceof HTMLElement &&
+                            target.id.startsWith('view-') &&
+                            target.parentElement?.classList.contains('deck-events-root'));
+                        const bounds = isMapSurface
+                          ? currentTarget.querySelector('canvas')?.getBoundingClientRect()
+                          : null;
+                        const point: [number, number] | null = bounds
+                          ? [clientX - bounds.left, clientY - bounds.top]
+                          : null;
+                        this.setState({brushMousePosition: point});
+                      }
                       onMouseMove?.(event);
                       this._onMouseMoveDebounced(event, viewport);
+                    }
+                  : undefined,
+                onMouseLeave: primaryMap
+                  ? () => {
+                      if (this.state.brushMousePosition) {
+                        this.setState({brushMousePosition: null});
+                      }
                     }
                   : undefined
               }
@@ -1499,8 +1672,11 @@ export default function MapContainerFactory(
             controller={
               isInteractive
                 ? {
-                    doubleClickZoom: !isEditorDrawingMode,
-                    dragRotate: this.props.mapState.dragRotate,
+                    doubleClickZoom:
+                      !isEditorDrawingMode && deckGlProps?.controller?.doubleClickZoom !== false,
+                    // Globe panning already rotates the sphere. Keep the flat-map
+                    // modifier/secondary-button rotation exclusive to 3D.
+                    dragRotate: !isGlobeMode && this.props.mapState.dragRotate,
                     maxPitch: this.props.mapState.maxPitch ?? getApplicationConfig().maxPitch,
                     // In globe mode allow zooming out further than deck.gl's default
                     // of 0 so the whole globe can be pulled back on screen. Set on the
@@ -1560,6 +1736,9 @@ export default function MapContainerFactory(
               if (res) return;
 
               visStateActions.onLayerClick(data);
+              if (isInteractive) {
+                allDeckGlProps.onClick?.(data, event);
+              }
             }}
             onError={this._onDeckError}
             ref={comp => {
@@ -1627,8 +1806,11 @@ export default function MapContainerFactory(
     }
     _onViewportChangePropagateDebounced = debounce(() => {
       const viewState = this.context?.getInternalViewState(this.props.index);
+      // ResizeObserver owns the container size. A delayed initialization event
+      // from deck.gl can still carry a tiny viewport after the map was measured.
+      const {width, height} = this.props.mapState;
       onViewPortChange(
-        viewState,
+        {...viewState, width, height},
         this.props.mapStateActions.updateMap,
         this.props.onViewStateChange,
         this.props.primary,
@@ -1832,6 +2014,10 @@ export default function MapContainerFactory(
             <MapControl
               mapState={mapState}
               cameraBookmarks={visState.cameraBookmarks}
+              cameraTour={visState.cameraTour}
+              effects={this.props.animationSourceEffects ?? visState.effects}
+              annotations={visState.annotations}
+              onEditCamera={this._editCameraTour}
               onCameraBookmarksChange={this.props.visStateActions.setCameraBookmarks}
               mapStateActions={mapStateActions}
               datasets={datasets}
@@ -1914,6 +2100,8 @@ export default function MapContainerFactory(
           ) : null}
           <AnnotationOverlay
             annotations={visState.annotations}
+            readoutValues={getAnnotationReadoutValues(visState.annotations, visState)}
+            animationTimeMs={this.props.animationTimeMs}
             getAnnotationOpacity={annotationId =>
               getLayerZoomOpacityFactor(
                 getZoomOpacityAnnotationTargetId(annotationId),
@@ -1927,7 +2115,8 @@ export default function MapContainerFactory(
             mapIndex={index || 0}
             viewport={this._getAnnotationViewport(mapState, internalViewState)}
             isGlobeEnabled={Boolean(mapState.globe?.enabled)}
-            pickWorldPosition={this._pickAnnotationWorldPosition}
+            pickWorldPosition={this._pickWorldPosition}
+            pickElevation={this._pickAnnotationElevation}
             updateAnnotation={visStateActions.updateAnnotation}
             setSelectedAnnotation={visStateActions.setSelectedAnnotation}
           />
@@ -2043,11 +2232,7 @@ export default function MapContainerFactory(
         const camera = this.context?.getInternalViewState(this.props.index) || this.props.mapState;
         containerStyle = {
           ...containerStyle,
-          ...getStarsBackgroundStyle(
-            camera,
-            this.props.mapState.width,
-            this.props.mapState.height
-          )
+          ...getStarsBackgroundStyle(camera, this.props.mapState.width, this.props.mapState.height)
         };
       }
 
@@ -2071,12 +2256,7 @@ export default function MapContainerFactory(
             <MapCoordinateMenu
               x={this.state.coordinateMenu.x}
               y={this.state.coordinateMenu.y}
-              text={
-                visState.interactionConfig.coordinate.enabled
-                  ? this.state.coordinateMenu.text
-                  : null
-              }
-              showCopy={visState.interactionConfig.coordinate.enabled}
+              text={this.state.coordinateMenu.text}
               {...this._annotationMenuItems()}
               onAddAnnotation={this._onAddAnnotation}
               onToggleAnnotations={this._onToggleAnnotations}

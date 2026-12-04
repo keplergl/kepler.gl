@@ -4,7 +4,7 @@
 import React, {useLayoutEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
-import {domtoimage, getViewportFromMapState} from '@kepler.gl/utils';
+import {domtoimage, getViewportFromMapState, getLayerOpacityFactor} from '@kepler.gl/utils';
 import {getLayerZoomOpacityFactor, getZoomOpacityAnnotationTargetId} from '@kepler.gl/reducers';
 import {fontFamily} from '@kepler.gl/styles';
 import AnnotationOverlay from '../annotations/annotation-overlay';
@@ -43,10 +43,15 @@ export function VideoAnnotationOverlay({
     zoom: mapState.zoom - (mapState.zoomOffset || 0),
     width: width / displayScale,
     height: height / displayScale
-  }) as unknown as Pick<MapViewport, 'project' | 'unproject'>;
+  }) as unknown as Pick<
+    MapViewport,
+    'project' | 'unproject' | 'projectPosition' | 'cameraPosition'
+  >;
   const viewport = {
     project: (position: ReadonlyArray<number>) => projectedViewport.project(position),
     unproject: (position: ReadonlyArray<number>) => projectedViewport.unproject(position),
+    cameraPosition: projectedViewport.cameraPosition,
+    projectPosition: projectedViewport.projectPosition?.bind(projectedViewport),
     longitude: mapState.longitude,
     latitude: mapState.latitude,
     width: width / displayScale,
@@ -63,6 +68,7 @@ export function VideoAnnotationOverlay({
     annotation =>
       annotation.isVisible &&
       opacity(annotation.id) > 0 &&
+      getLayerOpacityFactor(annotation, frame.animationTimeMs) > 0 &&
       ((annotation.mapIndex ?? 0) === 0 ||
         (swipePercentage !== undefined && annotation.mapIndex === 1)) &&
       (!isGlobeEnabled || isAnnotationVisibleOnGlobe(annotation, viewport))
@@ -104,7 +110,9 @@ export function VideoAnnotationOverlay({
         >
           <AnnotationOverlay
             annotations={annotations}
+            readoutValues={frame.readoutValues}
             getAnnotationOpacity={opacity}
+            animationTimeMs={frame.animationTimeMs}
             selectedAnnotationId={null}
             isEditingAnnotationText={false}
             isAnnotationMode={false}

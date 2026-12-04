@@ -54,7 +54,13 @@ import {
   OVERWRITE_MAP_ID
 } from '@kepler.gl/constants';
 
-import {MapState, UiState, OnSuccessCallBack, OnErrorCallBack} from '@kepler.gl/types';
+import {
+  MapState,
+  UiState,
+  OnSuccessCallBack,
+  OnErrorCallBack,
+  ProtoDataset
+} from '@kepler.gl/types';
 
 import {
   VisStateActions,
@@ -294,6 +300,24 @@ export default function ModalContainerFactory(
       });
     };
 
+    _onAddPastedData = (dataset: ProtoDataset) => {
+      const baseLabel = dataset.info.label;
+      let label = baseLabel;
+      if (label) {
+        const usedLabels = new Set(
+          Object.values(this.props.visState.datasets).map(item => item.label)
+        );
+        for (let suffix = 2; usedLabels.has(label); suffix++) {
+          label = `${baseLabel} ${suffix}`;
+        }
+      }
+      this.props.visStateActions.updateVisData(
+        label === baseLabel ? dataset : {...dataset, info: {...dataset.info, label}},
+        {autoCreateLayers: true, centerMap: true, padding: 48}
+      );
+      this._closeModal();
+    };
+
     _onTilesetAdded = (
       tileset: {name: string; type: string; metadata: Record<string, any>},
       processedMetadata?: Record<string, any>,
@@ -328,11 +352,9 @@ export default function ModalContainerFactory(
     };
 
     _onExportImage = () => {
-      if (!this.props.uiState.exportImage.processing) {
-        exportImage(
-          this.props.uiState.exportImage,
-          this.props.uiState.exportImage.fileName || `${this.props.appName}.png`
-        );
+      const {exportImage: image} = this.props.uiState;
+      if (!image.processing && image.imageDataUri) {
+        exportImage(image, image.fileName || `${this.props.appName}.png`);
         this.props.uiStateActions.cleanupExportImage();
         this._closeModal();
       }
@@ -507,7 +529,12 @@ export default function ModalContainerFactory(
             // validate options
             if (datasetKeyToRemove && datasets && datasets[datasetKeyToRemove]) {
               template = (
-                <DeleteDatasetModal dataset={datasets[datasetKeyToRemove]} layers={layers} />
+                <DeleteDatasetModal
+                  dataset={datasets[datasetKeyToRemove]}
+                  layers={layers}
+                  filters={visState.filters}
+                  datasets={datasets}
+                />
               );
               modalProps = {
                 title: 'modal.title.deleteDataset',
@@ -531,6 +558,8 @@ export default function ModalContainerFactory(
                 {...providerState}
                 onClose={this._closeModal}
                 onFileUpload={this._onFileUpload}
+                onAddPastedData={this._onAddPastedData}
+                layerClasses={visState.layerClasses}
                 onAddRemoteDataset={this._onAddRemoteDataset}
                 onConfirmAddData={this._onConfirmAddData}
                 stagedToAdd={visState.stagedToAdd}
@@ -574,7 +603,7 @@ export default function ModalContainerFactory(
               onConfirm: this._onExportImage,
               confirmButton: {
                 large: true,
-                disabled: uiState.exportImage.processing,
+                disabled: uiState.exportImage.processing || !uiState.exportImage.imageDataUri,
                 children: 'modal.button.download'
               }
             };
@@ -648,6 +677,7 @@ export default function ModalContainerFactory(
                 mapStyle={mapStyle}
                 visState={visState}
                 exportVideo={uiState.exportVideo}
+                cameraAnimationEnabled={Boolean(uiState.mapControls?.cameraTour?.show)}
                 containerW={containerW}
                 visStateActions={visStateActions}
                 uiStateActions={uiStateActions}

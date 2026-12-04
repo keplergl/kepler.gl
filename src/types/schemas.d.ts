@@ -12,7 +12,7 @@ import {
   MapLegendControlSettings
 } from './reducers';
 
-import {LayerTextLabel} from './layers';
+import {LayerTextLabel, LayerPropertyTransition} from './layers';
 import {ChartConfig} from './charts';
 import {CameraBookmark, CameraTour} from './camera';
 
@@ -49,6 +49,7 @@ export type SavedInteractionConfig = {
     enabled: boolean;
     limitSearch?: boolean;
     color?: RGBColor;
+    focusMode?: InteractionConfig['geocoder']['config']['focusMode'];
   };
   brush: InteractionConfig['brush']['config'] & {
     enabled: boolean;
@@ -90,6 +91,8 @@ export type SavedLayer = {
     visConfig: Record<string, any>;
     hidden: boolean;
     isIncludedInLegend?: boolean;
+    propertyTransitions?: Record<string, LayerPropertyTransition[]>;
+    tooltipFields?: string[];
     textLabel: Merge<LayerTextLabel, {field: {name: string; type: string} | null}>;
   };
   visualChannels: SavedVisualChannels;
