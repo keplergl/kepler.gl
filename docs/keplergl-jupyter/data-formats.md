@@ -80,6 +80,8 @@ map_1.add_data(data=df, name='cities')
 
 kepler.gl accepts [geopandas.GeoDataFrame][geo_data_frame]. In the live Jupyter widget, GeoDataFrames are serialized via [GeoArrow](https://geoarrow.org/) which preserves geometry types and coordinate reference systems as-is (no reprojection). When exporting to HTML with `.save_to_html()`, GeoDataFrames are reprojected to latitude/longitude (EPSG:4326) if the active `geometry` column uses a different CRS.
 
+The widget keeps the name of the active geometry column (usually `geometry`). If you reuse a layer saved from a GeoJSON file, update its geometry field reference to match the frame. See [Geometry column](config.md#geometry-column).
+
 ```python
 import geopandas as gpd
 
@@ -107,6 +109,47 @@ gdf = gpd.GeoDataFrame({
 
 map_1.add_data(data=gdf, name='events')
 ```
+
+### Trip GeoJSON from points
+
+A trip is a GeoJSON `LineString` whose positions are `[longitude, latitude, altitude, timestamp]`. Shapely stores positions on a geometry, so a point GeoDataFrame has to be grouped into trips and sorted by time before it can animate. `geodataframe_to_trip_geojson` assigns that list directly to `coordinates`.
+
+```python
+import geopandas as gpd
+from shapely.geometry import Point
+from keplergl import KeplerGl, geodataframe_to_trip_geojson
+
+points = gpd.GeoDataFrame(
+    {
+        "vendor": ["A", "A", "A"],
+        # Stored out of time order. The trip is sorted before it is returned.
+        "timestamp": [1564184409, 1564184363, 1564184396],
+    },
+    geometry=[
+        Point(-74.20998, 40.81746),
+        Point(-74.20986, 40.81773),
+        Point(-74.20987, 40.81765),
+    ],
+    crs="EPSG:4326",
+)
+
+trips = geodataframe_to_trip_geojson(points, timestamp="timestamp", group_by="vendor")
+map_1 = KeplerGl(data={"trips": trips})
+```
+
+`trips` has one feature. Its coordinates are:
+
+```python
+[
+    [-74.20986, 40.81773, 0, 1564184363],
+    [-74.20987, 40.81765, 0, 1564184396],
+    [-74.20998, 40.81746, 0, 1564184409],
+]
+```
+
+Loading this FeatureCollection creates a Trips layer. Use the same time unit throughout the dataset. `timestamp` can name a column or index containing Unix seconds, whole Unix milliseconds, or datetimes. The helper interprets naive datetimes as UTC and respects explicit timezone offsets. It sorts the points before rounding fractional seconds to the millisecond precision used by the animation.
+
+`altitude` defaults to `0` and can name a numeric column. With no `group_by`, every point belongs to the same trip.
 
 ### Empty or all-null geometries
 

@@ -84,7 +84,7 @@ Read or assign the map configuration dict with `map.config`, then save and reuse
 
 ## Key Rules
 
-- **`dataId` must match the dataset `name`** — every layer and filter references a dataset by `dataId`; this must match the key in the `data` dict or the `name` passed to `add_data()`.
+- **Match dataset names to the saved `dataId`** — layers and filters look up data by its dictionary key or the `name` passed to `add_data()`. HTML export can correct a name mismatch when there is exactly one input dataset and one referenced ID. Other mismatches produce a warning. `save_to_html(file_name=...)` reuses the widget data and config.
 - **GeoJSON columns use `_geojson`** — when data is loaded as GeoJSON, the geometry column is internally named `_geojson` in configs.
 - **`colorField` / `colorScale` / `sizeField` / `heightField` etc. belong under `visualChannels`, NOT under `config`.** Putting them under `config` is silently ignored — the layer will render but the "Color Based On (field)" input shows empty. The layer object must have two siblings: `config` (for `dataId`, `columns`, `visConfig`, …) and `visualChannels` (for all field-to-channel mappings).
 - Columns named `latitude`/`lat`/`lng`/`longitude` are auto-detected as coordinates.

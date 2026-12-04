@@ -375,12 +375,18 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         missing = df.isna().to_numpy()
     for r, c in zip(*missing.nonzero()):
         rows[r][c] = None
+    # A float column with no finite value is sent as nulls. Record it so the
+    # widget can keep the pandas dtype; sampling those nulls would call it a string.
+    missing_float_columns = []
     for c, dtype in enumerate(df.dtypes):
         value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
         if pd.api.types.is_float_dtype(value_dtype):
             # Jupyter's fallback encoder would send infinities as strings.
             values = df.iloc[:, c].to_numpy(dtype=value_dtype.type, na_value=np.nan)
-            for r in np.flatnonzero(~np.isfinite(values)):
+            finite = np.isfinite(values)
+            if not finite.any():
+                missing_float_columns.append(c)
+            for r in np.flatnonzero(~finite):
                 rows[r][c] = None
             continue
         if (
@@ -410,6 +416,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             "columns": columns,
             "data": rows,
             **({"intervalColumns": interval_columns} if interval_columns else {}),
+            **({"missingFloatColumns": missing_float_columns} if missing_float_columns else {}),
         },
         "format": "df",
     }

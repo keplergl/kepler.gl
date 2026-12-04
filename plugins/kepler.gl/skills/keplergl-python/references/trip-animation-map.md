@@ -49,6 +49,14 @@ trip_geojson = {
 
 Timestamps are Unix epoch seconds (or milliseconds). The coordinates format is `[longitude, latitude, altitude, timestamp]`.
 
+Point GeoDataFrames do not carry that fourth value on a Shapely line. Group and sort them with `geodataframe_to_trip_geojson`, then pass the FeatureCollection to `KeplerGl`. `coordinates` is the list of positions itself.
+
+```python
+from keplergl import geodataframe_to_trip_geojson
+
+trip_geojson = geodataframe_to_trip_geojson(points, timestamp="timestamp", group_by="vendor")
+```
+
 ## Minimal Export
 
 ```python
