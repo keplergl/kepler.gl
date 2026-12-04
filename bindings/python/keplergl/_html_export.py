@@ -347,6 +347,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
     for name, dataset in data.items():
         text_columns = {}
         interval_columns = []
+        float_columns = []
         if isinstance(dataset, pa.Table):
             try:
                 processor, payload, active = _arrow_payload_for_html(dataset, json_encoder)
@@ -372,6 +373,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 payload = _table_rows(table["columns"], table["data"])
                 text_columns = dict(table.get("textColumnCandidates", []))
                 interval_columns = table.get("intervalColumns", [])
+                float_columns = table.get("missingFloatColumns", [])
             else:
                 processor = "processCsvData"
                 payload = _dataset_to_csv(dataset)
@@ -396,6 +398,15 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
             data_js = _json_for_script(payload, ensure_ascii=False)
         if processor:
             data_js = f"keplerGl.{processor}({data_js})"
+        if float_columns:
+            # The processor disambiguates headers, but cannot infer a float from zero finite values.
+            data_js = f"""(function(data) {{
+    const declared = {{type: 'real', analyzerType: 'FLOAT', format: ''}};
+    for (const column of {json.dumps(float_columns)}) {{
+      Object.assign(data.fields[column], declared, {{[Symbol.for('kepler.gl.pandasDtype')]: declared}});
+    }}
+    return data;
+  }})({data_js})"""
         snippets.append(
             f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, data: {data_js}}});"
         )
@@ -725,7 +736,33 @@ def export_map_html(
       }}(Redux, KeplerGl));
 
       const middleWares = (function createMiddlewares(keplerGl) {{
-        return keplerGl.enhanceReduxMiddleware([]);
+        // H3 and timestamp validation can re-infer every field. Restore pandas
+        // types on the new table before layers and filters receive it.
+        const pandasDtype = Symbol.for('kepler.gl.pandasDtype');
+        const restorePandasTypes = () => next => action => {{
+          if (action.type === keplerGl.ActionTypes?.CREATE_NEW_DATASET_SUCCESS) {{
+            for (const result of keplerGl.unwrap(action).payload.results || []) {{
+              if (result.status !== 'fulfilled') continue;
+              const table = result.value;
+              let changed = false;
+              for (const field of table.fields) {{
+                const declared = field[pandasDtype];
+                if (!declared) continue;
+                delete field[pandasDtype];
+                if (field.type !== declared.type) {{
+                  Object.assign(field, declared);
+                  changed = true;
+                }}
+              }}
+              // Recent renderers also derive coordinate pairs from field types.
+              if (changed && table.updateSchema) {{
+                table.updateSchema({{fields: table.fields, rows: table.dataContainer.flattenData()}});
+              }}
+            }}
+          }}
+          return next(action);
+        }};
+        return keplerGl.enhanceReduxMiddleware([restorePandasTypes]);
       }}(KeplerGl));
 
       const enhancers = (function createEnhancers(redux, middles) {{

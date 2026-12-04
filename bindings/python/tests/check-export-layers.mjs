@@ -2,12 +2,13 @@
 // Copyright contributors to the kepler.gl project
 
 import {readFileSync} from 'node:fs';
-import {runInNewContext} from 'node:vm';
-import {addDataToMap, registerEntry} from '@kepler.gl/actions';
+import {createContext, runInContext} from 'node:vm';
+import * as Redux from 'redux';
+import {ActionTypes, addDataToMap, registerEntry, unwrap} from '@kepler.gl/actions';
 import {LayerClasses} from '@kepler.gl/layers';
 import {processCsvData} from '@kepler.gl/processors';
+import {enhanceReduxMiddleware, keplerGlReducer} from '@kepler.gl/reducers';
 import {KeplerGlSchema} from '@kepler.gl/schemas';
-import {createStore} from '../src/store';
 
 function saveWidgetConfig() {
   const dataId = 'cities';
@@ -21,8 +22,15 @@ function saveWidgetConfig() {
   });
 }
 
-async function loadExportedLayers(bootstrap) {
-  const store = createStore();
+async function loadExportedLayers([storeSetup, bootstrap]) {
+  const context = createContext({
+    Redux,
+    KeplerGl: {
+      ActionTypes, addDataToMap, enhanceReduxMiddleware, keplerGlReducer, processCsvData, unwrap
+    },
+    window: {setTimeout: callback => callback()}
+  });
+  const store = runInContext(storeSetup + '\nstore', context);
   store.dispatch(registerEntry({id: 'map'}));
   const loaded = new Promise(resolve => {
     const unsubscribe = store.subscribe(() => {
@@ -34,11 +42,7 @@ async function loadExportedLayers(bootstrap) {
       }
     });
   });
-  runInNewContext(bootstrap, {
-    KeplerGl: {processCsvData, addDataToMap},
-    store,
-    window: {setTimeout: callback => callback()}
-  });
+  runInContext(bootstrap, context);
   const {layers, filters, table} = await loaded;
   // A fit-to-data action can follow the action that makes the dataset available.
   await new Promise(resolve => setImmediate(resolve));
@@ -51,6 +55,8 @@ async function loadExportedLayers(bootstrap) {
     fields: table.fields.map(({name, type}) => [name, type]),
     rows: table.dataContainer.flattenData(),
     layers: Object.fromEntries(layers.map(layer => [layer.id, layer.type])),
+    pointSizeFields: layers.filter(layer => layer.type === 'point')
+      .map(layer => layer.config.sizeField?.name),
     pointRadii: Object.fromEntries(
       layers.filter(layer => layer.type === 'point')
         .map(layer => [layer.id, layer.config.visConfig.radius])
@@ -68,7 +74,7 @@ async function loadExportedLayers(bootstrap) {
 async function main() {
   const result = process.argv[2] === 'save'
     ? saveWidgetConfig()
-    : await loadExportedLayers(readFileSync(0, 'utf8'));
+    : await loadExportedLayers(JSON.parse(readFileSync(0, 'utf8')));
   process.stdout.write(JSON.stringify(result));
 }
 
