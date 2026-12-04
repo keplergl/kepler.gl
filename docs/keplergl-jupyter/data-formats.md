@@ -108,6 +108,45 @@ gdf = gpd.GeoDataFrame({
 map_1.add_data(data=gdf, name='events')
 ```
 
+### Trip GeoJSON from points
+
+A trip is a GeoJSON `LineString` whose positions are `[longitude, latitude, altitude, timestamp]`. Shapely stores positions on a geometry, so a point GeoDataFrame has to be grouped into trips and sorted by time before it can animate. `geodataframe_to_trip_geojson` assigns that list directly to `coordinates`.
+
+```python
+import geopandas as gpd
+from shapely.geometry import Point
+from keplergl import KeplerGl, geodataframe_to_trip_geojson
+
+points = gpd.GeoDataFrame(
+    {
+        "vendor": ["A", "A", "A"],
+        # Stored out of time order. The trip is sorted before it is returned.
+        "timestamp": [1564184409, 1564184363, 1564184396],
+    },
+    geometry=[
+        Point(-74.20998, 40.81746),
+        Point(-74.20986, 40.81773),
+        Point(-74.20987, 40.81765),
+    ],
+    crs="EPSG:4326",
+)
+
+trips = geodataframe_to_trip_geojson(points, timestamp="timestamp", group_by="vendor")
+map_1 = KeplerGl(data={"trips": trips})
+```
+
+`trips` has one feature. Its coordinates are:
+
+```python
+[
+    [-74.20986, 40.81773, 0, 1564184363],
+    [-74.20987, 40.81765, 0, 1564184396],
+    [-74.20998, 40.81746, 0, 1564184409],
+]
+```
+
+Loading this FeatureCollection creates a Trips layer. `timestamp` may be a Unix time in seconds or milliseconds, or a datetime column. `altitude` defaults to `0` and can name a numeric column. With no `group_by`, every point belongs to the same trip.
+
 ### Empty or all-null geometries
 
 GeoDataFrames with empty or all-null geometry columns are handled gracefully. The widget will not raise an error when adding such data.
