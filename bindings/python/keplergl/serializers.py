@@ -379,10 +379,20 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
     compact and preserves types better for large numeric datasets.
     When use_arrow=False (default), serializes as JSON columns+rows.
     """
-    columns = _column_field_names(df.columns, allow_duplicate_labels=not use_arrow)
     if use_arrow:
+        _column_field_names(df.columns)
         return _serialize_dataframe_arrow(df, name)
+    return _serialize_dataframe_json(df, name, _widget_timestamp)
 
+
+def _widget_timestamp(value):
+    # The notebook and HTML loader infer timestamp fields from this wire format,
+    # including midnight for pandas columns backed by Arrow date32/date64.
+    return None if pd.isna(value) else value.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
+
+
+def _serialize_dataframe_json(df, name, format_timestamp):
+    columns = _column_field_names(df.columns, allow_duplicate_labels=True)
     array = df.to_numpy()
     rows = array.tolist()
     interval_columns = []
@@ -399,7 +409,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             values = map(_datetime_to_json, df.iloc[:, c].astype(value_dtype))
         elif pd.api.types.is_datetime64_any_dtype(dtype):
             # Jupyter adds the kernel's UTC offset to naive datetimes, so send ISO strings.
-            values = map(_datetime_to_json, df.iloc[:, c])
+            values = map(format_timestamp, df.iloc[:, c])
         elif _is_duration_dtype(value_dtype):
             column = df.iloc[:, c]
             arrow_type = getattr(value_dtype, "pyarrow_dtype", None)

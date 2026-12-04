@@ -562,6 +562,21 @@ def test_arrow_decimal_rejects_overflow_and_underflow(load_widget_datasets, scal
         load_widget_datasets(widget.get_state("data")["data"]["table"])
 
 
+def test_arrow_backed_pandas_dates_keep_widget_time_ranges(load_widget_datasets):
+    from datetime import date
+    import pandas as pd
+    import pyarrow as pa
+
+    frame = pd.DataFrame({
+        name: pd.Series([date(2024, 2, 1), None], dtype=pd.ArrowDtype(dtype))
+        for name, dtype in [("day32", pa.date32()), ("day64", pa.date64())]
+    })
+    payload = KeplerGl(data={"events": frame}).get_state("data")["data"]["events"]
+    table, = load_widget_datasets(payload)
+    assert [field["type"] for field in table["fields"]] == ["timestamp", "timestamp"]
+    assert table["timestamps"] == {"day32": [1706745600000, None], "day64": [1706745600000, None]}
+
+
 def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
     """Arrow time and duration load as clock and duration text, not raw storage counts."""
     import datetime

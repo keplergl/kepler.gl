@@ -16,7 +16,6 @@ from decimal import Decimal
 from typing import Optional
 
 import geopandas as gpd
-import h3
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -27,11 +26,12 @@ from .serializers import (
     _GEOJSON_TYPES,
     _LEADING_ZERO_TEXT,
     _arrow_table_format,
+    _datetime_to_json,
     _decimal_to_json_number,
     _is_complete_digit_wkb,
     _is_duration_dtype,
     _try_parse_geojson,
-    serialize_dataframe,
+    _serialize_dataframe_json,
 )
 from ._html_export import (
     _align_export_dataset_ids,
@@ -224,8 +224,27 @@ def _to_jsonable(value, json_encoder):
     return _to_jsonable(converted, None)
 
 
+# H3 cell-mode layout: https://h3geo.org/docs/core-library/h3Indexing/
+_H3_CELL_HEX = re.compile(r"0?8[0-9a-fA-F]{14}")
+_H3_PENTAGON_BASE_CELLS = {4, 14, 24, 38, 49, 58, 63, 72, 83, 97, 107, 117}
+
+
 def _is_h3(value):
-    return len(value) in (15, 16) and h3.is_valid_cell(value)
+    if not _H3_CELL_HEX.fullmatch(value):
+        return False
+    index = int(value, 16)
+    resolution = (index >> 52) & 0xF
+    base_cell = (index >> 45) & 0x7F
+    if base_cell >= 122:
+        return False
+
+    # Each three-bit digit describes one level. Unused levels contain 7.
+    digits = format(index & ((1 << 45) - 1), "015o")
+    active = digits[:resolution]
+    if "7" in active or digits[resolution:] != "7" * (15 - resolution):
+        return False
+    # Pentagon base cells omit the branch whose first non-center digit is 1.
+    return base_cell not in _H3_PENTAGON_BASE_CELLS or not active.lstrip("0").startswith("1")
 
 
 def _is_geojson_value(value) -> bool:
@@ -333,7 +352,7 @@ def _geojson_records(geojson: dict, json_encoder):
 
 
 def _frame_records(frame: pd.DataFrame, json_encoder):
-    table = serialize_dataframe(frame, "dataset")["data"]
+    table = _serialize_dataframe_json(frame, "dataset", _datetime_to_json)["data"]
     columns = table["columns"]
     rows = [[_to_jsonable(cell, json_encoder) for cell in row] for row in table["data"]]
     intervals = set(table.get("intervalColumns", []))

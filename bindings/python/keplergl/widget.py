@@ -17,7 +17,6 @@ from ._html_export import (
     _config_has_viewport,
     export_map_html,
 )
-from ._json_export import export_map_json_text
 
 _STATIC_DIR = pathlib.Path(__file__).parent / "static"
 
@@ -248,6 +247,8 @@ class KeplerGl(anywidget.AnyWidget):
             app_name: Name stored in the file's ``info`` block. If None, uses
                 the value set at widget creation (default ``"kepler.gl"``).
         """
+        from ._json_export import export_map_json_text
+
         data_to_save = data if data is not None else self.data
         config_to_save = config if config is not None else self.config
         resolved_app_name = app_name if app_name is not None else self.app_name

@@ -181,6 +181,15 @@ class TestExportMapJson:
             KeplerGl().save_to_json(file_name=path, data={"bad": object()})
         assert path.read_text() == "original map"
 
+    def test_h3_fields_accept_only_valid_cell_indexes(self):
+        cells = ["8009fffffffffff", "8108bffffffffff", "8f28308280f18f2"]
+        other_ids = ["81087ffffffffff", "80f5fffffffffff", "8928308280ffffe"]
+        # A deleted pentagon child, an out-of-range base and an invalid unused digit.
+        frame = pd.DataFrame({value: [value] for value in cells + other_ids})
+        data = export_map_json({"cells": frame}, {})["datasets"][0]["data"]
+        assert [f["type"] for f in data["fields"]] == ["h3"] * len(cells) + ["string"] * len(other_ids)
+        assert data["allData"] == [cells + other_ids]
+
     def test_empty_map_is_still_a_kepler_document(self):
         document = export_map_json({}, {"version": "v1", "config": {"mapState": {"zoom": 4}}})
         assert document["datasets"] == []
