@@ -477,12 +477,14 @@ function processJsonData(data: unknown): ProcessorResult | null {
       data: rows,
       intervalColumns,
       textColumnCandidates,
+      floatColumns,
       missingFloatColumns
     } = data as {
       columns: string[];
       data: unknown[][];
       intervalColumns?: number[];
       textColumnCandidates?: [number, boolean][];
+      floatColumns?: number[];
       missingFloatColumns?: number[];
     };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
@@ -491,14 +493,15 @@ function processJsonData(data: unknown): ProcessorResult | null {
       // A complete digit-only WKB still needs the widget's geometry inference.
       if (hasText) textColumns.add(index);
     }
-    if (textColumns.size || missingFloatColumns?.length) {
+    // Pandas float columns stay real. JSON sampling would call whole numbers integers.
+    const declaredFloats = new Set([...(floatColumns ?? []), ...(missingFloatColumns ?? [])]);
+    if (textColumns.size || declaredFloats.size) {
       const names = renameDuplicateFields(columns).fieldByIndex;
-      const missingFloats = new Set(missingFloatColumns);
       const fields = names.map((name, i) => {
         if (textColumns.has(i)) {
           return {name, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''};
         }
-        if (missingFloats.has(i)) {
+        if (declaredFloats.has(i)) {
           return {name, type: ALL_FIELD_TYPES.real, analyzerType: 'FLOAT', format: ''};
         }
         return {name};

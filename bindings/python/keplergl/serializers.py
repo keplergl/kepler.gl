@@ -427,8 +427,11 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         missing = df.isna().to_numpy()
     for r, c in zip(*missing.nonzero()):
         rows[r][c] = None
-    # A float column with no finite value is sent as nulls. Record it so the
-    # widget can keep the pandas dtype; sampling those nulls would call it a string.
+    # JSON numbers have no pandas dtype. Record float columns so the widget
+    # keeps them real: whole numbers would otherwise be integers, and a column
+    # with no finite value would be a string. Infinities are sent as null.
+    # Older widget loaders use missingFloatColumns for the all-null subset.
+    float_columns = []
     missing_float_columns = []
     string_or_object_columns = []
     for c, dtype in enumerate(df.dtypes):
@@ -439,6 +442,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             # Jupyter's fallback encoder would send infinities as strings.
             values = df.iloc[:, c].to_numpy(dtype=value_dtype.type, na_value=np.nan)
             finite = np.isfinite(values)
+            float_columns.append(c)
             if not finite.any():
                 missing_float_columns.append(c)
             for r in np.flatnonzero(~finite):
@@ -469,6 +473,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             "data": rows,
             **({"textColumnCandidates": list(text_candidates.items())} if text_candidates else {}),
             **({"intervalColumns": interval_columns} if interval_columns else {}),
+            **({"floatColumns": float_columns} if float_columns else {}),
             **({"missingFloatColumns": missing_float_columns} if missing_float_columns else {}),
         },
         "format": "df",

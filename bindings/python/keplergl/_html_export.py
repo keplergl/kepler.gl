@@ -373,7 +373,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 payload = _table_rows(table["columns"], table["data"])
                 text_columns = dict(table.get("textColumnCandidates", []))
                 interval_columns = table.get("intervalColumns", [])
-                float_columns = table.get("missingFloatColumns", [])
+                float_columns = table.get("floatColumns", [])
             else:
                 processor = "processCsvData"
                 payload = _dataset_to_csv(dataset)
@@ -399,7 +399,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
         if processor:
             data_js = f"keplerGl.{processor}({data_js})"
         if float_columns:
-            # The processor disambiguates headers, but cannot infer a float from zero finite values.
+            # Validation can re-infer a float as integer or string from whole numbers or nulls.
             data_js = f"""(function(data) {{
     const declared = {{type: 'real', analyzerType: 'FLOAT', format: ''}};
     for (const column of {json.dumps(float_columns)}) {{
