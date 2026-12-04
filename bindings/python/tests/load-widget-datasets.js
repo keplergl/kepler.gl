@@ -3,9 +3,11 @@
 
 import {readFileSync} from 'node:fs';
 import {createNewDataEntry} from '@kepler.gl/table';
+import {configureWidgetTable} from '../src/utils/widget-table';
 import {processDataset} from '../src/utils/data';
 
 async function loadDatasets(payloads) {
+  configureWidgetTable();
   const datasets = {};
   const snapshots = [];
   for (const payload of payloads) {
@@ -23,6 +25,11 @@ async function loadDatasets(payloads) {
         analyzerType,
         format
       })),
+      timestamps: Object.fromEntries(
+        table.fields
+          .filter(field => field.type === 'timestamp')
+          .map(field => [field.name, table.allIndexes.map(index => field.valueAccessor({index}))])
+      ),
       rows: table.dataContainer.flattenData()
     });
   }

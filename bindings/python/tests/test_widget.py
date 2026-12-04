@@ -546,7 +546,7 @@ def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
             ],
             type=pa.duration("us"),
         ),
-        "duration_ns": pa.array([0, 1, 1500, -1500, 86400 * 10**9 + 1500], type=pa.duration("ns")),
+        "duration_ns": pa.array([-2**63, 1, 1500, -1500, 86400 * 10**9 + 1500], type=pa.duration("ns")),
         "coded_time": pa.array(
             [
                 datetime.time(1, 2, 3),
@@ -580,22 +580,16 @@ def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
         widget.get_state("data")["data"]["empty"],
     )
 
-    time_formats = {
-        "time_us": "H:m:s",
-        "time_s": "H:m:s",
-        "time_ms": "HH:mm:ss.SSSS",
-        "time_ns": "H:m:s",
-        "coded_time": "H:m:s",
-    }
+    time_fields = {"time_us", "time_s", "time_ms", "time_ns", "coded_time"}
     assert [
         (field["name"], field["type"], field["analyzerType"], field["format"])
         for field in clocks["fields"]
     ] == [
         (
             name,
-            "timestamp" if name in time_formats else "real" if name == "lat" else "string",
-            "TIME" if name in time_formats else "FLOAT" if name == "lat" else "STRING",
-            time_formats.get(name, ""),
+            "timestamp" if name in time_fields else "real" if name == "lat" else "string",
+            "TIME" if name in time_fields else "FLOAT" if name == "lat" else "STRING",
+            "HH:mm:ss.SSSS" if name in time_fields else "",
         )
         for name in columns
     ]
@@ -608,14 +602,53 @@ def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
         expected_rows.append(row)
     assert clocks["rows"] == expected_rows
     assert [(field["type"], field["analyzerType"], field["format"]) for field in wrap["fields"]] == [
-        ("timestamp", "TIME", "H:m:s")
+        ("timestamp", "TIME", "HH:mm:ss.SSSS")
     ]
     assert wrap["rows"] == [[value] for value in text(wrapped)]
     assert empty_decoded["rows"] == []
     assert [(field["name"], field["type"], field["analyzerType"], field["format"]) for field in empty_decoded["fields"]] == [
-        ("at", "timestamp", "TIME", "H:m:s"),
+        ("at", "timestamp", "TIME", "HH:mm:ss.SSSS"),
         ("elapsed", "string", "STRING", ""),
     ]
+
+
+def test_arrow_clock_accessor_keeps_milliseconds(load_widget_datasets):
+    import pyarrow as pa
+
+    # Whole seconds first, followed by a fraction in the same second.
+    table = pa.table({"clock": pa.array([None, 1000000, 1123456], type=pa.time64("us"))})
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    missing, whole, fractional = decoded["timestamps"]["clock"]
+    assert missing is None
+    assert fractional - whole == 123
+
+
+def test_all_null_arrow_clock_preserves_schema(load_widget_datasets):
+    import pyarrow as pa
+
+    table = pa.table({
+        "clock": pa.array([None, None], type=pa.time32("ms")),
+        "measure": pa.array([1, 2], type=pa.float64()),
+    })
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"]] == ["timestamp", "real"]
+    assert decoded["rows"] == [[None, 1], [None, 2]]
+
+
+def test_arrow_temporal_types_survive_h3_inference(load_widget_datasets):
+    import pyarrow as pa
+
+    table = pa.table({
+        "hex": ["8928308280fffff"],
+        "clock": pa.array([None], type=pa.time64("us")),
+        "elapsed": pa.array([60], type=pa.duration("s")),
+    })
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"]] == ["h3", "timestamp", "string"]
+    assert decoded["rows"] == [["8928308280fffff", None, "0:01:00"]]
 
 
 def test_arrow_decimal_preserves_subnormal_and_zero(load_widget_datasets):

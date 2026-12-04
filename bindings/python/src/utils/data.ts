@@ -9,6 +9,7 @@ import WKT from 'ol/format/WKT.js';
 import {processCsvData, processGeojson} from '@kepler.gl/processors';
 import type {ProcessorResult} from '@kepler.gl/types';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {arrowTemporalColumns} from './widget-table';
 import type {DatasetPayload} from '../types';
 
 const DEBUG = true;
@@ -93,11 +94,8 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
       name: field.name,
       id: field.name,
       displayName: field.name,
-      // Match the format the table loader detects from the first clock value.
-      format:
-        temporal?.kind === 'time'
-          ? timeColumnFormat(table.getChildAt(fieldIndex) ?? null, temporal, field.name)
-          : '',
+      // Moment accepts both whole seconds and optional fractional seconds with this format.
+      format: temporal?.kind === 'time' ? 'HH:mm:ss.SSSS' : '',
       fieldIdx: fieldIndex,
       type: isGeometry ? ALL_FIELD_TYPES.geojson : arrowTypeToKeplerType(field.type),
       analyzerType: isGeometry ? 'GEOMETRY' : arrowTypeToAnalyzerType(field.type)
@@ -128,7 +126,12 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   debug('processGeoArrowData: converted to', rows.length, 'rows');
   debug('processGeoArrowData: first row sample:', rows[0]?.slice(0, 3));
 
-  return {fields, rows};
+  const result = {
+    fields,
+    rows,
+    ...(temporalColumns.some(Boolean) && {[arrowTemporalColumns]: temporalColumns.map(Boolean)})
+  };
+  return result;
 }
 
 const nativeGeometryTypes = new Map([
@@ -300,7 +303,9 @@ function formatPythonTimedelta(micros: bigint): string {
 }
 
 function formatPandasTimedelta(nanos: bigint): string {
-  // duration[ns] becomes a pandas Timedelta. Its text always includes days.
+  // pandas reserves the minimum signed int64 for NaT.
+  if (nanos === -(1n << 63n)) return 'NaT';
+  // Other duration[ns] values become a pandas Timedelta whose text includes days.
   const {days, rest} = splitWholeDays(nanos, NANOS_PER_DAY);
   const {hh, mm, ss} = clockParts(rest / 1_000_000_000n);
   const sub = rest % 1_000_000_000n;
@@ -314,25 +319,6 @@ function formatPandasTimedelta(nanos: bigint): string {
   }
   const sign = days < 0n ? ' +' : ' ';
   return `${days} days${sign}${pad(hh, 2)}:${pad(mm, 2)}:${seconds}`;
-}
-
-function detectedTimeFormat(text: string): string {
-  // type-analyzer records H:m:s, or HH:mm:ss.SSSS when the first value has a fraction.
-  return text.includes('.') ? 'HH:mm:ss.SSSS' : 'H:m:s';
-}
-
-function timeColumnFormat(
-  column: {length: number; get(index: number): unknown} | null,
-  temporal: TemporalColumn,
-  name: string
-): string {
-  if (column) {
-    for (let i = 0; i < column.length; i++) {
-      const value = column.get(i);
-      if (value != null) return detectedTimeFormat(formatTemporalValue(value, temporal, name));
-    }
-  }
-  return 'H:m:s';
 }
 
 function formatTemporalValue(value: unknown, column: TemporalColumn, name: string): string {
