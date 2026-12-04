@@ -9,6 +9,7 @@ import json
 import html
 import math
 import re
+import sys
 from typing import Optional
 
 import pandas as pd
@@ -435,20 +436,44 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
     return "\n".join(snippets), geometry_columns
 
 
-def _config_has_map_state(config: Optional[dict]) -> bool:
-    """Return whether ``config`` contains a saved map viewport.
+def _has_viewport_center(viewport) -> bool:
+    if not isinstance(viewport, dict):
+        return False
+    # Zoom is optional. All supplied camera coordinates must be finite JS numbers.
+    coordinates = (viewport.get("latitude"), viewport.get("longitude"), viewport.get("zoom", 0))
+    return all(
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and abs(value) <= sys.float_info.max
+        for value in coordinates
+    )
 
-    ``addDataToMap`` replaces that viewport when ``centerMap`` is true.
-    Saved kepler configs nest it under ``config.mapState``; an already
-    parsed config keeps it at the top level.
-    """
+
+def _config_has_viewport(config: Optional[dict]) -> bool:
+    """Check the map state that addDataToMap will actually load."""
     if not isinstance(config, dict):
         return False
-    candidates = [config.get("mapState")]
-    nested = config.get("config")
-    if isinstance(nested, dict):
-        candidates.append(nested.get("mapState"))
-    return any(isinstance(state, dict) and state for state in candidates)
+    version = config.get("version") if isinstance(config.get("config"), dict) else None
+    if version:
+        # The bundled renderer ignores saved configs with an unknown schema version.
+        if version not in ("v0", "v1"):
+            return False
+        config = config["config"]
+
+    state = config.get("mapState")
+    if not isinstance(state, dict):
+        return False
+    if _has_viewport_center(state):
+        return True
+    # Independent split maps can store their centers on the individual views.
+    views = state.get("splitMapViewports")
+    return (
+        version != "v0"
+        and state.get("isSplit") is True
+        and state.get("isViewportSynced") is False
+        and isinstance(views, list) and len(views) >= 2
+        and any(_has_viewport_center(view) for view in views[:2])
+    )
 
 
 def _html_height(height: Optional[int]) -> str:

@@ -16,6 +16,7 @@ function saveWidgetConfig() {
   const donut = new LayerClasses.donut({id: 'totals', dataId, columns});
   donut.updateLayerVisConfig({composition: {categories: [{field: 'value'}]}});
   return KeplerGlSchema.getConfigToSave({
+    mapState: {latitude: 0, longitude: 0, zoom: 4},
     visState: {layers: [point, donut], layerOrder: [point.id, donut.id]}
   });
 }
@@ -38,10 +39,14 @@ async function loadExportedLayers(bootstrap) {
     window: {setTimeout: callback => callback()}
   });
   const {layers, table} = await loaded;
+  // A fit-to-data action can follow the action that makes the dataset available.
+  await new Promise(resolve => setImmediate(resolve));
+  const {latitude, longitude, zoom} = store.getState().keplerGl.map.mapState;
   const donut = layers.find(layer => layer.type === 'donut');
   const columnValue = column =>
     column && typeof column === 'object' ? column.value ?? null : column ?? null;
   return {
+    viewport: {latitude, longitude, zoom},
     fields: table.fields.map(({name, type}) => [name, type]),
     rows: table.dataContainer.flattenData(),
     layers: Object.fromEntries(layers.map(layer => [layer.id, layer.type])),

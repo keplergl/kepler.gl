@@ -12,7 +12,7 @@ import traitlets
 from .serializers import data_to_json, data_from_json
 from ._html_export import (
     DEFAULT_KEPLER_GL_CDN_VERSION,
-    _config_has_map_state,
+    _config_has_viewport,
     export_map_html,
 )
 
@@ -159,7 +159,7 @@ class KeplerGl(anywidget.AnyWidget):
             center_map: If True, fit the map to the data. That replaces the
                 latitude, longitude, and zoom saved in the config. If False,
                 keep the saved viewport. If None (default), keep a saved
-                viewport and fit the data only when the config has none.
+                latitude and longitude. Without a complete center, fit the data.
             mapbox_token: Mapbox access token. Required for Mapbox basemap styles
                 (e.g. "Dark", "Muted Light"). If None, uses the token set at
                 widget creation. Pass ``""`` to export without a token, for free
@@ -191,10 +191,8 @@ class KeplerGl(anywidget.AnyWidget):
         else:
             resolved_height = None
 
-        # A saved viewport must win over the historical fit-to-data default.
-        # addDataToMap replaces latitude, longitude, and zoom when centering.
         if center_map is None:
-            center_map = not _config_has_map_state(config_to_save)
+            center_map = not _config_has_viewport(config_to_save)
 
         html = export_map_html(
             data=data_to_save,

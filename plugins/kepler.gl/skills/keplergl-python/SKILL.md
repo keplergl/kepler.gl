@@ -36,7 +36,7 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 2. Load data as a DataFrame, GeoDataFrame, PyArrow table, GeoJSON dict, or CSV string
 3. Create a map with `KeplerGl(data={'name': data_object})`
 4. Optionally configure layers, colors, and map state via a `config` dict (default to quantile color scale and a vibrant palette for quantitative color encoding when the user does not specify)
-5. Export with `map.save_to_html(file_name='output.html')`. This keeps a saved viewport. Pass `center_map=True` only when the map should fit the data instead.
+5. Export with `map.save_to_html(file_name='output.html', center_map=True)` to fit the data, or pass `center_map=False` to keep a composed viewport. These explicit settings work with older releases too.
 6. The output HTML is fully standalone — open it in any browser
 
 ## API Reference
@@ -68,7 +68,7 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 | `data` | dict | None | Data override for export (uses current widget data when None) |
 | `config` | dict | None | Config override for export (uses current widget config when None) |
 | `read_only` | bool | False | True = hide side panel |
-| `center_map` | bool or None | None | `None` keeps a saved viewport and fits the data only when the config has none. `True` fits the data and replaces that viewport. |
+| `center_map` | bool or None | None | The current implementation keeps a saved latitude and longitude by default and fits the data if either is missing. Earlier releases default to `True`. |
 | `mapbox_token` | str | "" | Mapbox token override for export |
 | `json_encoder` | callable | str | Fallback encoder for non-JSON-native values in GeoDataFrames |
 | `app_name` | str | None | App name override for export title/header |
@@ -76,7 +76,7 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 
 Check the exported HTML's script URL: its JavaScript bundle must support the
 configured layers/controls. `save_to_html()` has no `kepler_gl_version`
-argument. A saved latitude, longitude, and zoom are kept unless `center_map=True`.
+argument. Pass `center_map=False` to preserve a saved latitude, longitude, and zoom across releases.
 
 ### `.config`
 
@@ -89,7 +89,7 @@ Read or assign the map configuration dict with `map.config`, then save and reuse
 - **`colorField` / `colorScale` / `sizeField` / `heightField` etc. belong under `visualChannels`, NOT under `config`.** Putting them under `config` is silently ignored — the layer will render but the "Color Based On (field)" input shows empty. The layer object must have two siblings: `config` (for `dataId`, `columns`, `visConfig`, …) and `visualChannels` (for all field-to-channel mappings).
 - Columns named `latitude`/`lat`/`lng`/`longitude` are auto-detected as coordinates.
 - H3 hex IDs are auto-detected if a column contains valid H3 strings.
-- A saved map viewport is kept on export. Pass `center_map=True` to fit the data instead. Use `read_only=True` to hide the side panel.
+- Use `read_only=True` to hide the side panel.
 - For numeric color encoding, if the user does not specify a color scale, use `visualChannels.colorScale: 'quantile'`.
 - For numeric color encoding, if the user does not specify a palette, use a vibrant sequential/diverging palette (for example, `colorRange.name: 'Global Warming'`).
 - If the user asks for custom class breaks, compute breakpoints in Python first (for example with `pygeoda`), add a derived classified/bin column to the dataset, and map colors using that derived field.
