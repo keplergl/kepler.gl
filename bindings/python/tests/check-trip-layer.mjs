@@ -33,6 +33,7 @@ async function main() {
   process.stdout.write(
     JSON.stringify({
       layers: layers.map(layer => layer.type),
+      animationDomain: layers[0]?.config.animation?.domain,
       coordinates: geometry?.coordinates ?? null
     })
   );

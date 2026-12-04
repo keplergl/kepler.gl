@@ -14,7 +14,7 @@ The GeoJSON data needs to contain `LineString` in its features' geometry, and th
 
 **From a GeoDataFrame**
 
-Shapely `LineString` coordinates do not have a place for the timestamp. In the Jupyter widget, group point rows with `geodataframe_to_trip_geojson`. It sorts each trip by time and sets `coordinates` to a list of `[longitude, latitude, altitude, timestamp]` positions. The [Jupyter data formats guide](../../keplergl-jupyter/data-formats.md#trip-geojson-from-points) shows one trip built this way. Loading that FeatureCollection creates a Trips layer.
+In the Jupyter widget, `geodataframe_to_trip_geojson` reads point geometry and timestamps from a GeoDataFrame. It sorts each trip by time and sets `coordinates` to a list of `[longitude, latitude, altitude, timestamp]` positions. The [Jupyter data formats guide](../../keplergl-jupyter/data-formats.md#trip-geojson-from-points) shows one trip built this way. Loading that FeatureCollection creates a Trips layer.
 
 **Sample data**
 

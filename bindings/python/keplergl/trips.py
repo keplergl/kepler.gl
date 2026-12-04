@@ -9,9 +9,6 @@ import math
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-from pyproj import CRS
-
-_WGS84 = CRS.from_epsg(4326)
 
 
 def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0):
@@ -19,12 +16,13 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
 
     Each trip is one GeoJSON feature. Its ``coordinates`` are a list of
     ``[longitude, latitude, altitude, timestamp]`` positions, sorted by time.
-    Shapely cannot store the timestamp on a LineString, so pass the returned
-    FeatureCollection to the map instead of a GeoDataFrame.
+    Pass the returned FeatureCollection directly to the map.
 
     Args:
         points: Point rows. A projected CRS is converted to longitude and latitude.
-        timestamp: Column or index name holding a Unix time or a datetime.
+        timestamp: Column or index name holding Unix seconds, whole Unix
+            milliseconds, or datetimes. Naive datetimes use UTC. Fractional
+            seconds are rounded to milliseconds after sorting.
         group_by: Column that identifies each trip. Omit it to make one trip.
         altitude: Constant altitude, or the name of a numeric column. Defaults to 0.
 
@@ -36,14 +34,16 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
 
     frame = points.copy()
     if frame.crs is not None and frame.crs.to_epsg() != 4326:
-        frame = frame.to_crs(_WGS84)
+        frame = frame.to_crs(epsg=4326)
 
     times = _time_values(frame, timestamp)
     if points.empty:
         return {"type": "FeatureCollection", "features": []}
-    frame = frame.assign(_trip_timestamp=times)
+    # A private column label lets callers use any column name for their data.
+    time_column = object()
+    frame[time_column] = times
     located = frame.geometry.notna() & ~frame.geometry.is_empty
-    complete = located & frame["_trip_timestamp"].notna()
+    complete = located & frame[time_column].notna()
     if not complete.any():
         raise ValueError("No point rows with a geometry and timestamp were found.")
     _reject_non_points(frame.loc[complete].geometry)
@@ -53,9 +53,9 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
     else:
         if group_by not in frame.columns:
             raise ValueError(f"Trip id column '{group_by}' was not found.")
-        grouped = list(frame.loc[complete].groupby(group_by, sort=False, dropna=False))
+        grouped = frame.loc[complete].groupby(group_by, sort=False, dropna=False, observed=True)
 
-    skipped = {"_trip_timestamp", frame.geometry.name, timestamp}
+    skipped = {time_column, frame.geometry.name, timestamp}
     if isinstance(altitude, str):
         if altitude not in frame.columns:
             raise ValueError(f"Altitude column '{altitude}' was not found.")
@@ -64,7 +64,7 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
     features = []
     geometry_name = frame.geometry.name
     for trip_id, trip in grouped:
-        ordered = trip.sort_values("_trip_timestamp", kind="mergesort")
+        ordered = trip.sort_values(time_column, kind="mergesort")
         label = "trip" if trip_id is None else _json_scalar(trip_id)
         if len(ordered) < 2:
             raise ValueError(f"Trip {label!r} needs at least two points with a timestamp.")
@@ -76,7 +76,7 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
                     _coordinate_number(geom.x, "longitude"),
                     _coordinate_number(geom.y, "latitude"),
                     _altitude_value(row, altitude),
-                    _coordinate_number(row["_trip_timestamp"], "timestamp"),
+                    round(row[time_column], 3),
                 ]
             )
         feature = {
@@ -112,6 +112,8 @@ def _unix_time(value):
     except (TypeError, ValueError):
         pass
     if isinstance(value, datetime.datetime):
+        if value.utcoffset() is None:
+            value = value.replace(tzinfo=datetime.timezone.utc)
         seconds = value.timestamp()
         return int(seconds) if float(seconds).is_integer() else seconds
     if isinstance(value, (bool, np.bool_)):

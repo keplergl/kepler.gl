@@ -3,9 +3,11 @@
 
 """GeoDataFrame to trip GeoJSON."""
 
+import datetime
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import geopandas as gpd
@@ -75,6 +77,47 @@ def test_datetime_index_is_sorted_as_unix_seconds():
         [position[0], position[1], 0, int(pd.Timestamp(stamp).timestamp())]
         for position, stamp in zip(SORTED_TRIP, sorted(recorded_at))
     ]
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="requires a process-local timezone override")
+def test_native_datetimes_use_utc_and_respect_explicit_offsets(monkeypatch):
+    east = datetime.timezone(datetime.timedelta(hours=2))
+    times = pd.Series([
+        datetime.datetime(2024, 1, 1, 1, tzinfo=east),
+        datetime.datetime(2024, 1, 1),
+        datetime.datetime(2024, 1, 1, 1, tzinfo=datetime.timezone.utc),
+    ], dtype=object)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", "EST5")
+            time.tzset()
+            coordinates = _coordinates(geodataframe_to_trip_geojson(_one_trip(times), "timestamp"))
+    finally:
+        time.tzset()
+    assert [point[3] for point in coordinates] == [1704063600, 1704067200, 1704070800]
+
+
+def test_unused_categorical_trip_ids_do_not_create_features():
+    points = _one_trip()
+    points["vendor"] = pd.Categorical(points["vendor"], categories=["A", "B"])
+    collection = geodataframe_to_trip_geojson(points, "timestamp", group_by="vendor")
+    assert _coordinates(collection) == SORTED_TRIP
+    assert collection["features"][0]["id"] == "A"
+
+
+def test_rows_with_missing_trip_ids_form_an_unnamed_trip():
+    points = _one_trip()
+    points["vendor"] = None
+    collection = geodataframe_to_trip_geojson(points, "timestamp", group_by="vendor")
+    assert _coordinates(collection) == SORTED_TRIP
+    assert "id" not in collection["features"][0]
+
+
+def test_user_column_named_trip_timestamp_can_identify_a_trip():
+    points = _one_trip().rename(columns={"vendor": "_trip_timestamp"})
+    collection = geodataframe_to_trip_geojson(points, "timestamp", group_by="_trip_timestamp")
+    assert _coordinates(collection) == SORTED_TRIP
+    assert collection["features"][0]["properties"] == {"_trip_timestamp": "A"}
 
 
 def test_groups_stay_separate_and_altitude_comes_from_a_column():
@@ -181,3 +224,19 @@ def test_loading_the_feature_collection_creates_a_trips_layer(load_trip_layer):
     loaded = load_trip_layer(collection)
     assert loaded["layers"] == ["trip"]
     assert loaded["coordinates"] == SORTED_TRIP
+
+
+def test_microsecond_datetimes_create_an_animated_trip_in_time_order(load_trip_layer):
+    times = pd.to_datetime([
+        "2024-01-01 00:00:00.654321",
+        "2024-01-01 00:00:00.123489",
+        "2024-01-01 00:00:00.123456",
+    ])
+    loaded = load_trip_layer(geodataframe_to_trip_geojson(_one_trip(times), "timestamp"))
+    assert loaded["layers"] == ["trip"]
+    assert loaded["animationDomain"] == [1704067200123, 1704067200654]
+    assert loaded["coordinates"] == [
+        [-74.20987, 40.81765, 0, 1704067200.123],
+        [-74.20986, 40.81773, 0, 1704067200.123],
+        [-74.20998, 40.81746, 0, 1704067200.654],
+    ]

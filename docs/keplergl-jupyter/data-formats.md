@@ -145,7 +145,9 @@ map_1 = KeplerGl(data={"trips": trips})
 ]
 ```
 
-Loading this FeatureCollection creates a Trips layer. `timestamp` may be a Unix time in seconds or milliseconds, or a datetime column. `altitude` defaults to `0` and can name a numeric column. With no `group_by`, every point belongs to the same trip.
+Loading this FeatureCollection creates a Trips layer. Use the same time unit throughout the dataset. `timestamp` can name a column or index containing Unix seconds, whole Unix milliseconds, or datetimes. The helper interprets naive datetimes as UTC and respects explicit timezone offsets. It sorts the points before rounding fractional seconds to the millisecond precision used by the animation.
+
+`altitude` defaults to `0` and can name a numeric column. With no `group_by`, every point belongs to the same trip.
 
 ### Empty or all-null geometries
 
