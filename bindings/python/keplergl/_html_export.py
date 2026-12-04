@@ -18,8 +18,8 @@ from shapely import wkb
 from shapely.errors import ShapelyError
 
 from .serializers import (
-    _GEOJSON_TYPES, _arrow_table_format, _field_extension_name, _try_parse_geojson,
-    serialize_dataframe,
+    _GEOJSON_TYPES, _arrow_table_format, _column_field_names, _field_extension_name, _is_geometry_col,
+    _try_parse_geojson, serialize_dataframe,
 )
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
@@ -82,14 +82,15 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
 
 def _empty_arrow_field(field):
     """Match the widget's Arrow field types when there are no rows to infer from."""
-    dtype = field.type
+    # Arrow JS reads extension types such as pandas periods as their IPC storage type.
+    dtype = getattr(field.type, "storage_type", field.type)
     value_type = dtype.value_type if pa.types.is_dictionary(dtype) else dtype
     extension = _field_extension_name(field)
     if extension and extension.startswith("geoarrow."):
         kind, analyzer = "geojson", "GEOMETRY"
     elif pa.types.is_integer(dtype):
         kind, analyzer = "integer", "INT"
-    elif pa.types.is_floating(dtype) or pa.types.is_decimal(dtype):
+    elif pa.types.is_floating(dtype) or pa.types.is_decimal(value_type):
         kind, analyzer = "real", "FLOAT"
     elif pa.types.is_boolean(dtype):
         kind, analyzer = "boolean", "BOOLEAN"
@@ -103,6 +104,30 @@ def _empty_arrow_field(field):
     else:
         kind, analyzer = "string", "STRING"
     return {"name": field.name, "type": kind, "analyzerType": analyzer}
+
+
+def _empty_geodataframe_fields(frame):
+    """Describe a zero-row frame without requiring every attribute to support Arrow IPC."""
+    import geoarrow.pyarrow as ga
+
+    names = _column_field_names(frame.columns)
+    active = frame.columns.get_loc(frame.geometry.name)
+    fields = []
+    for index, (_, series) in enumerate(frame.items()):
+        if index == active:
+            dtype = ga.wkb()
+        elif _is_geometry_col(series):
+            dtype = pa.string()  # The widget exports secondary geometries as WKT.
+        else:
+            if isinstance(series.dtype, pd.SparseDtype):
+                series = series.sparse.to_dense()
+            try:
+                dtype = pa.array(series).type
+            except (TypeError, ValueError, NotImplementedError, OverflowError):
+                # HTML can retain an empty column even for dtypes Arrow cannot encode.
+                dtype = pa.string()
+        fields.append(_empty_arrow_field(pa.field(names[index], dtype)))
+    return fields
 
 
 def _arrow_payload_for_html(table, json_encoder):
@@ -356,6 +381,15 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 processor, payload, active = _arrow_payload_for_html(dataset, json_encoder)
             except Exception as exc:
                 raise ValueError(f"Cannot export PyArrow dataset {name!r} to HTML: {exc}") from exc
+        elif isinstance(dataset, gpd.GeoDataFrame) and len(dataset) == 0:
+            # An empty FeatureCollection has no properties to infer fields from.
+            try:
+                fields = _empty_geodataframe_fields(dataset)
+            except Exception as exc:
+                raise ValueError(
+                    f"Cannot export GeoDataFrame dataset {name!r} to HTML: {exc}"
+                ) from exc
+            processor, payload, active = None, {"fields": fields, "rows": []}, None
         else:
             payload = _dataset_to_geojson(dataset, json_encoder=json_encoder)
             if payload is not None:
