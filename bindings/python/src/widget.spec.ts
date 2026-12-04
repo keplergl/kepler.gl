@@ -133,13 +133,8 @@ describe('notebook widget dataset sync', () => {
     expect(datasetRows(widget)).toEqual({});
   });
 
-  test('a skipped Python payload does not own a table added separately to the map', async () => {
-    const {widget, store, replaceData} = startWidget({
-      cities: dataframe('cities', [[37.8, -122.4, 1]]),
-      local: {id: 'local', format: 'json', data: {}}
-    });
-    await widget['dataLoad'];
-    await store.dispatch(
+  function addLocalTable(store: KeplerGlWidget['store']) {
+    return store.dispatch(
       wrapTo(
         KEPLER_ID,
         addDataToMap({
@@ -150,10 +145,38 @@ describe('notebook widget dataset sync', () => {
         })
       )
     );
+  }
+
+  test('a skipped Python payload does not own a table added separately to the map', async () => {
+    const {widget, store, replaceData} = startWidget({
+      cities: dataframe('cities', [[37.8, -122.4, 1]]),
+      local: {id: 'local', format: 'json', data: {}}
+    });
+    await widget['dataLoad'];
+    await addLocalTable(store);
     expect(datasetRows(widget).local).toEqual([[42]]);
 
     replaceData({});
     await widget['dataLoad'];
     expect(datasetRows(widget)).toEqual({local: [[42]]});
+  });
+
+  test('clearing Python data removes a pre-existing map table only after a successful update', async () => {
+    const {widget, store, replaceData} = startWidget({});
+    await widget['dataLoad'];
+    await addLocalTable(store);
+
+    replaceData({local: {id: 'local', format: 'df', data: {columns: ['value'], data: 'invalid'}}});
+    await widget['dataLoad'];
+    replaceData({});
+    await widget['dataLoad'];
+    expect(datasetRows(widget)).toEqual({local: [[42]]});
+
+    replaceData({local: dataframe('local', [[1, 2, 3]])});
+    await widget['dataLoad'];
+    expect(datasetRows(widget)).toEqual({local: [[1, 2, 3]]});
+    replaceData({});
+    await widget['dataLoad'];
+    expect(datasetRows(widget)).toEqual({});
   });
 });

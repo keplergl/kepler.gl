@@ -122,13 +122,10 @@ export class KeplerGlWidget {
         this.previousConfigHash = JSON.stringify(config);
       }
       const action = addDataToMap(payload as AddDataToMapPayload);
-      await this.store.dispatch(wrapTo(KEPLER_ID, action));
-      const loaded = this.store.getState().keplerGl[KEPLER_ID]?.visState.datasets;
-      for (const {info} of datasets) {
-        if (loaded?.[info.id]) {
-          this.loadedDatasetHashes.set(info.id, JSON.stringify(data[info.id]));
-        }
-      }
+      await this.dispatchDatasetLoad(
+        action,
+        datasets.map(({info}) => [info.id, JSON.stringify(data[info.id])])
+      );
       debug('loadInitial: dispatched addDataToMap with datasets + config');
     }
   }
@@ -167,13 +164,31 @@ export class KeplerGlWidget {
           },
           options: {centerMap: true, readOnly: false, keepExistingConfig: true}
         } as AddDataToMapPayload);
-        await this.store.dispatch(wrapTo(KEPLER_ID, action));
-        if (this.store.getState().keplerGl[KEPLER_ID]?.visState.datasets[name]) {
-          this.loadedDatasetHashes.set(name, hash);
-        }
+        await this.dispatchDatasetLoad(action, [[name, hash]]);
         debug(`Dataset '${name}' dispatched`);
       } catch (error) {
         console.error(`[keplergl-widget] Error processing dataset '${name}':`, error);
+      }
+    }
+  }
+
+  private async dispatchDatasetLoad(
+    action: ReturnType<typeof addDataToMap>,
+    hashes: Array<[name: string, hash: string]>
+  ) {
+    const tables = this.store.getState().keplerGl[KEPLER_ID]?.visState.datasets;
+    // Snapshot the revision numbers because a successful update mutates the table in place.
+    const candidates = hashes.map(([name, hash]) => ({
+      name,
+      hash,
+      revision: tables?.[name]?.dataRevision
+    }));
+    await this.store.dispatch(wrapTo(KEPLER_ID, action));
+    const loaded = this.store.getState().keplerGl[KEPLER_ID]?.visState.datasets;
+    for (const {name, hash, revision} of candidates) {
+      const table = loaded?.[name];
+      if (table && table.dataRevision !== revision) {
+        this.loadedDatasetHashes.set(name, hash);
       }
     }
   }
