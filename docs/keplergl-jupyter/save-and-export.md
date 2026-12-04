@@ -69,4 +69,43 @@ map_1.save_to_json(file_name='first_map.json')
 map_1.save_to_json(data={'data_1': df}, config=config, file_name='first_map.json')
 ```
 
+## `.save_to_image()`
+
+Save a PNG of the map from a Jupyter notebook or a plain Python script. The call does not need a displayed widget. It renders the same data and config as `save_to_html()` in headless Chromium, then runs kepler.gl's Export Image action. The PNG is the map (and, optionally, its legend or charts), not a screenshot of the notebook UI.
+
+Install the browser extra once:
+
+```bash
+pip install 'keplergl[image]'
+python -m playwright install chromium
+```
+
+The capture loads kepler.gl and basemap tiles from the network. Mapbox styles need a Mapbox token. Leave the token empty for free MapLibre styles.
+
+### Parameters
+
+- **`file_name`**: _optional_ PNG path. Defaults to `keplergl_map.png`. Pass `None` to return the bytes without writing a file.
+- **`width`**: _optional_ Image width in pixels. Defaults to `1280`. This is the PNG size, not the notebook widget height. Each edge must be from 1 to 8192, and `width * height` cannot exceed 25,000,000.
+- **`height`**: _optional_ Image height in pixels. Defaults to `720`.
+- **`legend`**: _optional_ If `True`, draw the map legend on the image. Defaults to `False`.
+- **`charts`**: _optional_ If `True`, draw charts on the image. Defaults to `False`.
+- **`transparent_background`**: _optional_ If `True`, omit the basemap and keep a transparent PNG background. Defaults to `False`.
+- **`data`**, **`config`**, **`center_map`**, **`mapbox_token`**, **`json_encoder`**, **`app_name`**, **`theme`**: Same as `save_to_html()`. A script that never displayed the widget uses the config you pass in. With no saved latitude and longitude, the map is fit to the data.
+- **`timeout`**: _optional_ Seconds to wait for the map to render after kepler.gl loads. Defaults to `90`.
+
+The method returns the PNG bytes and, unless `file_name` is `None`, writes them to that path.
+
+### Examples
+
+```python
+# from a script or a notebook; no widget has to be on screen
+map_1.save_to_image(file_name='first_map.png')
+
+# a fixed size for a report, with the legend
+png = map_1.save_to_image(file_name='report.png', width=1600, height=900, legend=True)
+
+# bytes only, for a PDF or another file you assemble yourself
+png = map_1.save_to_image(file_name=None, width=1280, height=720)
+```
+
 [save_widget_state]: https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/jupyter_save_state.png

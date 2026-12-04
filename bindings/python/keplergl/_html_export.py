@@ -17,6 +17,7 @@ import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
 
+from ._image_export import image_export_script
 from .serializers import (
     _GEOJSON_TYPES, _arrow_table_format, _column_field_names, _field_extension_name, _is_geometry_col,
     _literal_text_columns, _try_parse_geojson, serialize_dataframe,
@@ -583,6 +584,7 @@ def export_map_html(
     app_name: str = "kepler.gl",
     theme: str = "",
     height: Optional[int] = None,
+    image_export: Optional[dict] = None,
 ) -> str:
     """Generate a standalone HTML string that renders a kepler.gl map.
 
@@ -610,11 +612,21 @@ def export_map_html(
         height: Map height in CSS pixels. ``None`` (default) sizes the
             map to the browser viewport so a file opened directly fills
             the window. Pass a positive integer for a fixed height.
+        image_export: Options for ``save_to_image()``. When set, the page
+            does not scroll, and a bootstrap script runs kepler.gl's Export
+            Image action after the data loads.
     """
     data = _align_export_dataset_ids(data, config)
     dataset_js, geometry_columns = _serialize_datasets_for_html(data, json_encoder=json_encoder)
     height_css = _html_height(height)
     overflow_y = "hidden" if height is None else "auto"
+    image_script = ""
+    start_image_export = ""
+    if image_export is not None:
+        # A scrollbar would change the map size relative to the requested PNG.
+        overflow_y = "hidden"
+        image_script = image_export_script(image_export)
+        start_image_export = "\n          exportMapImage(keplerGl, store, datasets.length);"
     fixed_config = _fixup_geojson_columns(config, geometry_columns)
     config_json = _json_for_script(fixed_config, ensure_ascii=False) if fixed_config else "{}"
     mapbox_token_json = _json_for_script(mapbox_token)
@@ -827,10 +839,10 @@ def export_map_html(
             options: {{
               centerMap: {center_map_js}
             }}
-          }}));
+          }}));{start_image_export}
         }}, 500);
       }}(KeplerGl, store));
-    </script>
+{image_script}    </script>
   </body>
 </html>
 """

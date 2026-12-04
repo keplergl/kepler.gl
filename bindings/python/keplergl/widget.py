@@ -17,6 +17,7 @@ from ._html_export import (
     _config_has_viewport,
     export_map_html,
 )
+from ._image_export import capture_html_png, validate_image_export
 
 _STATIC_DIR = pathlib.Path(__file__).parent / "static"
 
@@ -135,6 +136,24 @@ class KeplerGl(anywidget.AnyWidget):
             updated[name] = data
         self.data = updated
 
+    def _export_map_inputs(self, data, config, center_map, mapbox_token, app_name, theme):
+        """Resolve the data, config, and viewport shared by HTML and PNG export."""
+        data_to_save = self.data if data is None else data
+        config_to_save = self.config if config is None else config
+        token = self.mapbox_token if mapbox_token is None else mapbox_token
+        resolved_theme = self.theme if theme is None else theme
+        resolved_app_name = self.app_name if app_name is None else app_name
+        if center_map is None:
+            center_map = not _config_has_viewport(config_to_save)
+        return (
+            data_to_save,
+            config_to_save,
+            center_map,
+            token,
+            resolved_theme,
+            resolved_app_name,
+        )
+
     def save_to_html(
         self,
         file_name="keplergl_map.html",
@@ -185,20 +204,20 @@ class KeplerGl(anywidget.AnyWidget):
                 fills the browser viewport. Pass an integer to override the
                 widget height for this file.
         """
-        data_to_save = data if data is not None else self.data
-        config_to_save = config if config is not None else self.config
-        token = mapbox_token if mapbox_token is not None else self.mapbox_token
-        resolved_theme = theme if theme is not None else self.theme
-        resolved_app_name = app_name if app_name is not None else self.app_name
+        (
+            data_to_save,
+            config_to_save,
+            center_map,
+            token,
+            resolved_theme,
+            resolved_app_name,
+        ) = self._export_map_inputs(data, config, center_map, mapbox_token, app_name, theme)
         if height is not None:
             resolved_height = height
         elif self._height_explicit:
             resolved_height = self.height
         else:
             resolved_height = None
-
-        if center_map is None:
-            center_map = not _config_has_viewport(config_to_save)
 
         html = export_map_html(
             data=data_to_save,
@@ -269,3 +288,109 @@ class KeplerGl(anywidget.AnyWidget):
             f.write(text)
             f.write("\n")
         print(f"Map saved to {file_name}!")
+
+    def save_to_image(
+        self,
+        file_name="keplergl_map.png",
+        width=1280,
+        height=720,
+        legend=False,
+        charts=False,
+        transparent_background=False,
+        data=None,
+        config=None,
+        center_map=None,
+        mapbox_token=None,
+        json_encoder=str,
+        app_name=None,
+        theme=None,
+        timeout=90,
+    ) -> bytes:
+        """Export the map to a PNG file.
+
+        This works from a Jupyter notebook and from a plain Python script. It
+        does not read pixels from a displayed widget. The image is a fresh
+        render of the same data and config ``save_to_html()`` writes, opened
+        in headless Chromium, then captured with kepler.gl's Export Image
+        action. Install the browser extra first::
+
+            pip install 'keplergl[image]'
+            python -m playwright install chromium
+
+        The page loads kepler.gl and basemap tiles from the network. Mapbox
+        styles need a Mapbox token. Pass ``mapbox_token=""`` for free MapLibre
+        styles.
+
+        Args:
+            file_name: Output PNG path. Defaults to ``keplergl_map.png``.
+                Pass ``None`` to return the bytes without writing a file.
+            width: Image width in pixels. Defaults to 1280. This is the PNG
+                size, not the notebook widget height. The maximum edge is
+                8192, and width times height cannot exceed 25,000,000.
+            height: Image height in pixels. Defaults to 720.
+            legend: If True, include the map legend in the image.
+            charts: If True, include charts in the image.
+            transparent_background: If True, the basemap is omitted and the
+                PNG background is transparent.
+            data: Dataset dict. If None, uses the widget's current data.
+            config: Map config dict. If None, uses the widget's current
+                config. A script that never displayed the widget has an
+                empty config unless one was passed in.
+            center_map: If True, fit the map to the data. If False, keep a
+                saved viewport. If None (default), keep a saved latitude and
+                longitude, and fit the data when that center is missing.
+            mapbox_token: Mapbox access token. If None, uses the token set
+                at widget creation.
+            json_encoder: Fallback encoder for GeoDataFrame values that are
+                not JSON-native. Defaults to ``str``.
+            app_name: Application name used as the HTML title. If None, uses
+                the widget value.
+            theme: UI theme (``"light"``, ``"dark"``, ``"base"``, or ``""``).
+                If None, uses the widget value. Legend styling follows it.
+            timeout: Seconds to wait for the map to render after kepler.gl
+                loads. Defaults to 90.
+
+        Returns:
+            The PNG bytes. They are also written to ``file_name`` when it
+            is not None.
+        """
+        options = validate_image_export(
+            width=width,
+            height=height,
+            legend=legend,
+            charts=charts,
+            transparent_background=transparent_background,
+            timeout=timeout,
+        )
+        (
+            data_to_save,
+            config_to_save,
+            center_map,
+            token,
+            resolved_theme,
+            resolved_app_name,
+        ) = self._export_map_inputs(data, config, center_map, mapbox_token, app_name, theme)
+        html = export_map_html(
+            data=data_to_save,
+            config=config_to_save,
+            read_only=True,
+            center_map=center_map,
+            mapbox_token=token,
+            kepler_gl_version=DEFAULT_KEPLER_GL_CDN_VERSION,
+            json_encoder=json_encoder,
+            app_name=resolved_app_name,
+            theme=resolved_theme,
+            height=options["height"],
+            image_export=options,
+        )
+        png = capture_html_png(
+            html,
+            width=options["width"],
+            height=options["height"],
+            timeout=timeout,
+        )
+        if file_name is not None:
+            with open(file_name, "wb") as handle:
+                handle.write(png)
+            print(f"Map image saved to {file_name}!")
+        return png
