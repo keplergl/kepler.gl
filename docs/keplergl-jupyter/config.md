@@ -80,6 +80,8 @@ layer["config"]["columns"]["geojson"] = gdf.geometry.name
 
 Use this config in the widget and with `save_to_html()`. For a GeoDataFrame with rows, the exporter writes GeoJSON and changes the active geometry field reference to `_geojson` in the embedded config. For a zero-row frame, it exports the original field names, so the layer still needs the frame's geometry column name.
 
+Widget builds that use `@kepler.gl` 3.3.0-alpha.33 still raise a `BigInt` error when applying quantile colors to a 64-bit integer field. For those builds, use a 32-bit integer color column if all its values fit in that type.
+
 ## Drawn polygons and rectangles
 
 The widget stores sketches in `map_1.config["config"]["visState"]["editor"]["features"]`. When a shape filters a layer, the polygon filter holds its GeoJSON feature in `value`. The rectangle tool applies a filter automatically. Keep a point layer visible when drawing a rectangle. A rectangle with no layer to filter is omitted from the saved config.

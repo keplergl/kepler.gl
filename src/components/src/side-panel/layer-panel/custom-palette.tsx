@@ -386,6 +386,13 @@ export const EditableColorRange: React.FC<EditableColorRangeProps> = ({
   const hasInputs = Array.isArray(item?.inputs);
   const leftInput = hasInputs ? item.inputs[0] : undefined;
   const rightInput = hasInputs ? item.inputs[1] : undefined;
+  // The editable inputs are Numbers. Preserve Int64 boundaries in the read-only display.
+  const displayBound = (index: number, input: number | undefined) => {
+    const raw = item.range?.[index];
+    return String(
+      !editable && typeof raw === 'bigint' && !Number.isSafeInteger(Number(raw)) ? raw : input ?? ''
+    );
+  };
   const noMinBound = !Number.isFinite(leftInput) && index === 0;
   const noMaxBound = !Number.isFinite(rightInput) && isLast;
   const onChangeLeft = useCallback(
@@ -404,7 +411,7 @@ export const EditableColorRange: React.FC<EditableColorRangeProps> = ({
   return (
     <StyledRangeInput>
       <ColorPaletteInput
-        value={noMinBound ? 'Less' : String(leftInput ?? '')}
+        value={noMinBound ? 'Less' : displayBound(0, leftInput)}
         id={`color-palette-input-${index}-left`}
         width="54px"
         textAlign="end"
@@ -413,7 +420,7 @@ export const EditableColorRange: React.FC<EditableColorRangeProps> = ({
       />
       <Dash />
       <ColorPaletteInput
-        value={noMaxBound ? 'More' : String(rightInput ?? '')}
+        value={noMaxBound ? 'More' : displayBound(1, rightInput)}
         id={`color-palette-input-${index}-right`}
         width="54px"
         textAlign="end"

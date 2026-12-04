@@ -183,41 +183,9 @@ export function hasOwnProperty<X extends object, Y extends PropertyKey>(
   return Object.prototype.hasOwnProperty.call(obj, prop);
 }
 
-function compareBigIntToNumber(value: bigint, other: number): number {
-  if (!Number.isFinite(other)) {
-    return Number.isNaN(other) ? NaN : other > 0 ? -1 : 1;
-  }
-  if (Number.isSafeInteger(other)) {
-    const exact = BigInt(other);
-    return value < exact ? -1 : value > exact ? 1 : 0;
-  }
-  const rounded = Number(value);
-  if (rounded < other) return -1;
-  if (rounded > other) return 1;
-  // Neighbors of an unsafe integer can share one JS number. Order those by the exact integer.
-  if (Number.isInteger(other)) {
-    const exact = BigInt(other);
-    return value < exact ? -1 : value > exact ? 1 : 0;
-  }
-  return value <= BigInt(Math.floor(other)) ? -1 : 1;
-}
-
-/** Order numbers and 64-bit integers without collapsing values past the safe-integer limit. */
-export function compareNumeric(a: number | bigint, b: number | bigint): number {
-  if (typeof a === 'bigint' || typeof b === 'bigint') {
-    if (typeof a === 'bigint' && typeof b === 'bigint') {
-      return a < b ? -1 : a > b ? 1 : 0;
-    }
-    return typeof a === 'bigint'
-      ? compareBigIntToNumber(a, b as number)
-      : -compareBigIntToNumber(b as bigint, a as number);
-  }
-  return a < b ? -1 : a > b ? 1 : a >= b ? 0 : NaN;
-}
-
 export function numberSort(a: number | bigint, b: number | bigint): number {
   // Subtraction of two BigInts is a BigInt, which Array.sort rejects.
-  if (typeof a === 'bigint' || typeof b === 'bigint') return compareNumeric(a, b);
+  if (typeof a === 'bigint' || typeof b === 'bigint') return a < b ? -1 : a > b ? 1 : 0;
   return a - b;
 }
 

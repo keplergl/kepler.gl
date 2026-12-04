@@ -1927,10 +1927,7 @@ describe('GeoJsonLayer quantile color for 64-bit integers', () => {
       scale,
       scaleType: 'quantile',
       fieldType: ALL_FIELD_TYPES.integer
-    })
-      .map(item => item.label)
-      .join(' ');
-    expect(legend).toContain(String(base));
-    expect(legend).toContain(String(base + 3n));
+    }).map(item => item.label);
+    expect(legend).toEqual([`${base} to ${base + 2n}`, `${base + 2n} to ${base + 3n}`]);
   });
 });

@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {addDataToMap, registerEntry, wrapTo} from '@kepler.gl/actions';
+import {tableFromArrays, tableToIPC} from 'apache-arrow';
 import {KeplerGlWidget} from './widget';
 import {KEPLER_ID} from './store';
 import type {DatasetPayload, WidgetModel} from './types';
@@ -56,8 +57,9 @@ describe('notebook widget dataset sync', () => {
     widgets.splice(0).forEach(widget => widget.unmount());
   });
 
-  function startWidget(data: Record<string, DatasetPayload>) {
+  function startWidget(data: Record<string, DatasetPayload>, config = {}) {
     const model = createModel(data);
+    model.set('config', config);
     const widget = new KeplerGlWidget(model, document.createElement('div'));
     widgets.push(widget);
     widget.mount();
@@ -69,6 +71,47 @@ describe('notebook widget dataset sync', () => {
     }
     return {widget, store, replaceData};
   }
+
+  test('restores quantile fill colors for a GeoDataFrame with an Int64 color field', async () => {
+    const table = tableFromArrays({
+      geometry: [
+        {x: 0, y: 0},
+        {x: 1, y: 1}
+      ],
+      value_air: new BigInt64Array([9007199254740992n, 9007199254740993n])
+    });
+    table.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.point');
+    const layerConfig = {
+      id: 'saved-air-quality',
+      type: 'geojson',
+      config: {
+        dataId: 'data_1',
+        columns: {geojson: 'geometry'},
+        visConfig: {colorRange: {colors: ['#112233', '#445566']}}
+      },
+      visualChannels: {colorField: {name: 'value_air', type: 'integer'}, colorScale: 'quantile'}
+    };
+    const {widget, store} = startWidget(
+      {
+        data_1: {
+          id: 'data_1',
+          format: 'geoarrow',
+          data: Buffer.from(tableToIPC(table)).toString('base64')
+        }
+      },
+      {version: 'v1', config: {visState: {layers: [layerConfig]}}}
+    );
+    await widget['dataLoad'];
+    const {layers, datasets} = store.getState().keplerGl[KEPLER_ID].visState;
+    expect(layers.map(layer => layer.id)).toEqual(['saved-air-quality']);
+    const {getFillColor} = layers[0].getAttributeAccessors({
+      dataContainer: datasets.data_1.dataContainer
+    });
+    expect([getFillColor({index: 0}), getFillColor({index: 1})]).toEqual([
+      [17, 34, 51],
+      [68, 85, 102]
+    ]);
+  });
 
   test('removes a dataset when Python replaces data with an empty dict', async () => {
     const {widget, store, replaceData} = startWidget({

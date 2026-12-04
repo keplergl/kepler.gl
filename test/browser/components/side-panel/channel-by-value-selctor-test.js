@@ -6,8 +6,10 @@
 import {layerColorUIChange, layerVisualChannelConfigChange} from '@kepler.gl/actions';
 import {keplerGlReducerCore as coreReducer} from '@kepler.gl/reducers';
 import {ColorBreaksDisplay} from '@kepler.gl/components';
+import {KeplerGlLayers} from '@kepler.gl/layers';
+import {KeplerTable} from '@kepler.gl/table';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
-import React from 'react';
+import React, {act} from 'react';
 import sinon from 'sinon';
 import test from 'tape';
 import {IntlWrapper, mountWithTheme} from 'test/helpers/component-utils';
@@ -552,5 +554,59 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColumnStatsC
     );
   });
 
+  t.end();
+});
+
+test('Components -> quantile scale selector plots Int64 values and shows exact breaks', async t => {
+  for (const values of [
+    [1n, 2n, null, 3n],
+    [9007199254740992n, 9007199254740994n]
+  ]) {
+    const dataset = new KeplerTable({info: {id: 'places'}, color: [0, 0, 0]});
+    await dataset.importData({
+      data: {
+        fields: [
+          {name: 'geometry', type: 'geojson', analyzerType: 'GEOMETRY'},
+          {name: 'value_air', type: 'integer', analyzerType: 'INT'}
+        ],
+        rows: values.map((value, i) => [{type: 'Point', coordinates: [i, i]}, value])
+      }
+    });
+    const layer = new KeplerGlLayers.GeojsonLayer({
+      dataId: dataset.id,
+      columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+    });
+    layer.updateLayerConfig({colorField: dataset.fields[1], colorScale: 'quantile'});
+    layer.updateLayerVisConfig({
+      colorRange: {...expectedColorRangeInLayer, colors: ['#112233', '#445566']}
+    });
+    layer.updateLayerDomain({[dataset.id]: dataset});
+
+    const wrapper = mountWithTheme(
+      <IntlWrapper>
+        <ChannelByValueSelector
+          layer={layer}
+          channel={layer.visualChannels.color}
+          fields={dataset.fields}
+          dataset={dataset}
+          setColorUI={nop}
+          onChange={nop}
+        />
+      </IntlWrapper>
+    );
+    if (values[0] === 1n) {
+      t.deepEqual(
+        GetTickPositions(wrapper),
+        [105],
+        'plots the median at the middle of the histogram'
+      );
+    } else {
+      t.ok(
+        wrapper.find(ColorBreaksDisplay).text().includes('9007199254740993'),
+        'displays the exact interior boundary'
+      );
+    }
+    act(() => wrapper.unmount());
+  }
   t.end();
 });
