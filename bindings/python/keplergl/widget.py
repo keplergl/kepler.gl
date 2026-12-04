@@ -150,7 +150,11 @@ class KeplerGl(anywidget.AnyWidget):
         Args:
             file_name: Output HTML file path (default: 'keplergl_map.html')
             data: Dict of dataset name to data. If None, uses current widget data.
+                If the export has one dataset and the config references one
+                dataset ID, a name mismatch triggers a warning and the file
+                uses the config's ID.
             config: Map config dict. If None, uses current widget config.
+                Layers and filters match datasets by ``dataId``.
             read_only: If True, hide side panel to disable map customization.
             center_map: If True, fit map bounds to the data (default: True).
             mapbox_token: Mapbox access token. Required for Mapbox basemap styles
