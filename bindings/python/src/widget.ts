@@ -38,6 +38,8 @@ export class KeplerGlWidget {
   private mapUpdateCounter = 0;
   private isSyncingConfig = false;
   private loadedDatasetHashes: Map<string, string> = new Map();
+  private initialLoadVersion = 0;
+  private initialLoadPending = true;
 
   constructor(model: WidgetModel, el: HTMLElement) {
     debug('KeplerGlWidget constructor');
@@ -79,12 +81,19 @@ export class KeplerGlWidget {
   onDataChange() {
     debug('onDataChange() called');
     if (!this.registered) return;
+    // A startup batch can be replaced until it dispatches its datasets and config.
+    // After dispatch, queue changes behind the load that is creating the tables.
+    if (this.initialLoadPending) {
+      this.dataLoad = this.loadInitial().catch(reportDataLoadError);
+      return;
+    }
     const data = this.model.get('data');
     this.dataLoad = this.dataLoad.then(() => this.loadData(data)).catch(reportDataLoadError);
   }
 
   onConfigChange() {
-    if (!this.registered) return;
+    // The initial commit reads the latest Python config after parsing.
+    if (!this.registered || this.initialLoadPending) return;
     debug('onConfigChange() called');
     const config = this.model.get('config');
     const hash = JSON.stringify(config);
@@ -100,19 +109,18 @@ export class KeplerGlWidget {
     this.el.style.height = `${this.model.get('height')}px`;
   }
 
+  private isInitialLoadCurrent(version: number): boolean {
+    return this.registered && version === this.initialLoadVersion;
+  }
+
   private async loadInitial() {
+    const version = ++this.initialLoadVersion;
     const data = this.model.get('data');
+    const datasets = await this.processAllDatasets(data, version);
+    if (!this.isInitialLoadCurrent(version)) return;
+
     const config = this.model.get('config');
-    debug(
-      'loadInitial() called, data keys:',
-      Object.keys(data),
-      'has config:',
-      !!(config && Object.keys(config).length)
-    );
-
-    const datasets = await this.processAllDatasets(data);
-    if (!this.registered) return;
-
+    this.initialLoadPending = false;
     if (datasets.length > 0 || (config && Object.keys(config).length > 0)) {
       const hasMapState = !!config?.config?.mapState;
       const payload: Record<string, unknown> = {
@@ -196,10 +204,14 @@ export class KeplerGlWidget {
   }
 
   private async processAllDatasets(
-    data: Record<string, DatasetPayload>
+    data: Record<string, DatasetPayload>,
+    version: number
   ): Promise<Array<{info: {id: string; label: string}; data: unknown}>> {
     const datasets: Array<{info: {id: string; label: string}; data: unknown}> = [];
     for (const [name, payload] of Object.entries(data)) {
+      if (!this.isInitialLoadCurrent(version)) {
+        return [];
+      }
       debug(`Processing dataset '${name}'...`);
       try {
         const processed = await processDataset(payload as DatasetPayload);
@@ -242,7 +254,7 @@ export class KeplerGlWidget {
 
     this.mapUpdateCounter++;
     // Skip early store updates during component initialization
-    if (this.mapUpdateCounter <= 2) {
+    if (this.initialLoadPending || this.mapUpdateCounter <= 2) {
       return;
     }
 

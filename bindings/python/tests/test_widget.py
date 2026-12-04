@@ -1017,6 +1017,34 @@ def test_widget_layer_bounds_with_empty_point(load_widget_layer):
     assert load_widget_layer(frame.iloc[:1])["bounds"] is None
 
 
+@pytest.fixture(scope="module")
+def widget_initial_data_race(tmp_path_factory):
+    """Bundle the widget and assert a data update during initialization is kept."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    binding = Path(__file__).resolve().parents[1]
+    if not (binding / "node_modules/esbuild/package.json").is_file() or not shutil.which("node"):
+        pytest.skip("Widget initialization test requires Node and the binding's npm dependencies")
+
+    bundle = tmp_path_factory.mktemp("widget-race") / "race.cjs"
+    subprocess.run(["node", "tests/bundle-widget-race.mjs", str(bundle)], cwd=binding, check=True)
+    return bundle
+
+
+def test_data_update_during_initialization_is_not_overwritten(widget_initial_data_race):
+    import subprocess
+
+    result = subprocess.run(
+        ["node", str(widget_initial_data_race)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise AssertionError(result.stderr or result.stdout)
+
+
 def test_geoarrow_empty_points_keep_their_widget_rows(load_widget_datasets):
     import json
 

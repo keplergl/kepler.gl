@@ -115,6 +115,23 @@ describe('notebook widget dataset sync', () => {
     expect(datasetRows(widget)).toEqual({});
   });
 
+  test('clearing a replacement startup batch waits for Redux to create its tables', async () => {
+    const {widget, store, replaceData} = startWidget({cities: dataframe('cities', [[1, 2, 3]])});
+    replaceData({parks: dataframe('parks', [[4, 5, 6]])});
+
+    await new Promise<void>(resolve => {
+      const unsubscribe = store.subscribe(() => {
+        if (store.getState().keplerGl[KEPLER_ID].visState.loadingIndicatorValue) {
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+    replaceData({});
+    await widget['dataLoad'];
+    expect(datasetRows(widget)).toEqual({});
+  });
+
   test('clearing data while Redux is creating a table keeps it removed', async () => {
     const {widget, store, replaceData} = startWidget({});
     await widget['dataLoad'];
