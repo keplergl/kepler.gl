@@ -45,4 +45,26 @@ map_1.save_to_html(file_name='first_map.html')
 map_1.save_to_html(file_name='first_map.html', height=600)
 ```
 
+## `.save_to_json()`
+
+Export the datasets and the map config together as one Kepler JSON file. kepler.gl imports that file (Load Map, or `processKeplerglJSON`) and restores the datasets, the layers and filters bound to them, and the saved camera.
+
+### Parameters
+
+- **`file_name`**: _optional_ The JSON file name, default is `keplergl_map.json`.
+- **`data`**: _optional_ A data dictionary `{"name": data}`. Defaults to the widget's data. The same dataset-id rules as `.save_to_html()` apply.
+- **`config`**: _optional_ Map config dictionary. Defaults to the widget's current config. `mapState` is the camera the imported map uses.
+- **`json_encoder`**: _optional_ Fallback for values JSON cannot encode, such as `datetime` on a GeoDataFrame. Defaults to `str`. Pass `None` to raise on those values.
+- **`app_name`**: _optional_ Name stored in the file's `info` block. If `None`, uses the value set at widget creation.
+
+### Examples
+
+```python
+# this saves the current map for kepler.gl to import
+map_1.save_to_json(file_name='first_map.json')
+
+# the dataset name should be the dataId used by the saved layers
+map_1.save_to_json(data={'data_1': df}, config=config, file_name='first_map.json')
+```
+
 [save_widget_state]: https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/jupyter_save_state.png

@@ -15,6 +15,7 @@ from ._html_export import (
     _config_has_viewport,
     export_map_html,
 )
+from ._json_export import export_map_json_text
 
 _STATIC_DIR = pathlib.Path(__file__).parent / "static"
 
@@ -214,4 +215,47 @@ class KeplerGl(anywidget.AnyWidget):
         with open(file_name, "w", encoding="utf-8") as f:
             f.write(html)
 
+        print(f"Map saved to {file_name}!")
+
+    def save_to_json(
+        self,
+        file_name="keplergl_map.json",
+        data=None,
+        config=None,
+        json_encoder=str,
+        app_name=None,
+    ):
+        """Export the map as Kepler JSON for kepler.gl to import.
+
+        The file contains the datasets and the map config, including layer
+        bindings and the saved camera. Open it in kepler.gl with Load Map
+        or any ``processKeplerglJSON`` importer.
+
+        Args:
+            file_name: Output JSON file path (default: ``keplergl_map.json``).
+            data: Dict of dataset name to data. If None, uses current widget data.
+                If the export has one dataset and the config references one
+                dataset ID, a name mismatch triggers a warning and the file
+                uses the config's ID.
+            config: Map config dict. If None, uses current widget config.
+                Layers and filters match datasets by ``dataId``. The saved
+                ``mapState`` is the camera kepler.gl restores.
+            json_encoder: Fallback function passed as ``default`` when
+                JSON-serializing values such as ``datetime`` in a GeoDataFrame.
+                Defaults to ``str``. Pass ``None`` to raise on those values.
+            app_name: Name stored in the file's ``info`` block. If None, uses
+                the value set at widget creation (default ``"kepler.gl"``).
+        """
+        data_to_save = data if data is not None else self.data
+        config_to_save = config if config is not None else self.config
+        resolved_app_name = app_name if app_name is not None else self.app_name
+        text = export_map_json_text(
+            data=data_to_save,
+            config=config_to_save,
+            json_encoder=json_encoder,
+            app_name=resolved_app_name,
+        )
+        with open(file_name, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.write("\n")
         print(f"Map saved to {file_name}!")

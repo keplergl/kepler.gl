@@ -42,6 +42,7 @@ map
 - **Theme customization**: Set the UI theme to `"light"`, `"dark"`, or `"base"` via the `theme` parameter
 - **App name customization**: Set a custom application name with `app_name` — displayed in the side panel header and used as the HTML `<title>` when exporting
 - **HTML export**: Export maps to standalone HTML files with `save_to_html()`, supporting custom themes, app names, and a configurable JSON encoder for non-native types
+- **Kepler JSON export**: Export datasets and config together with `save_to_json()` so kepler.gl can import the map, including layer bindings and the saved camera
 
 ## Documentation
 

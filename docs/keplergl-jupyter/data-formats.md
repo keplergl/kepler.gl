@@ -179,7 +179,7 @@ table = pa.Table.from_arrays(
 map_1.add_data(data=table, name="test", use_arrow=True)
 ```
 
-`.save_to_html()` embeds CSV and GeoJSON only, so a PyArrow table on the widget is not included in the exported HTML.
+`.save_to_html()` embeds CSV and GeoJSON only, so a PyArrow table on the widget is not included in the exported HTML. `.save_to_json()` writes that table's rows into the Kepler JSON file.
 
 ## WKT
 
