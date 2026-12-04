@@ -261,6 +261,54 @@ def load_widget_datasets(tmp_path_factory):
     return load
 
 
+def test_all_missing_float64_column_stays_real(load_widget_datasets):
+    """A float64 column with no finite values stays real on the default widget path.
+
+    The JSON loader samples values and has nothing to sample, so it reports a
+    string. ``use_arrow=True`` already keeps the pandas dtype. A column that
+    contains a fraction and missing entries is real on both paths.
+    Regression for https://github.com/keplergl/kepler.gl/issues/1640.
+    """
+    import numpy as np
+    import pandas as pd
+
+    rows = pd.DataFrame({
+        "focal_depth": pd.Series([np.nan, np.nan], dtype="float64"),
+        "magnitude": [4.5, np.nan],
+        "place": ["a", None],
+    })
+    empty = pd.DataFrame({
+        "focal_depth": pd.Series(dtype="float64"),
+        "place": pd.Series(dtype=object),
+    })
+    default = KeplerGl(data={"quakes": rows, "empty": empty})
+    arrow = KeplerGl(data={"quakes": rows}, use_arrow=True)
+    state = default.get_state("data")["data"]
+    decoded, empty_decoded, arrow_decoded = load_widget_datasets(
+        state["quakes"],
+        state["empty"],
+        arrow.get_state("data")["data"]["quakes"],
+    )
+
+    def kinds(table):
+        return [(field["name"], field["type"], field["analyzerType"]) for field in table["fields"]]
+
+    expected = [
+        ("focal_depth", "real", "FLOAT"),
+        ("magnitude", "real", "FLOAT"),
+        ("place", "string", "STRING"),
+    ]
+    assert kinds(decoded) == expected
+    assert decoded["rows"] == [[None, 4.5, "a"], [None, None, None]]
+    assert kinds(arrow_decoded) == expected
+    assert arrow_decoded["rows"] == decoded["rows"]
+    assert kinds(empty_decoded) == [
+        ("focal_depth", "real", "FLOAT"),
+        ("place", "string", "STRING"),
+    ]
+    assert empty_decoded["rows"] == []
+
+
 def test_default_integer_columns_reach_widget_table(load_widget_datasets):
     import pandas as pd
 

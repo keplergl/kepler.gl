@@ -479,23 +479,31 @@ function processJsonData(data: unknown): ProcessorResult | null {
     const {
       columns,
       data: rows,
-      intervalColumns
+      intervalColumns,
+      missingFloatColumns
     } = data as {
       columns: string[];
       data: unknown[][];
       intervalColumns?: number[];
+      missingFloatColumns?: number[];
     };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
-    if (intervalColumns?.length) {
+    if (intervalColumns?.length || missingFloatColumns?.length) {
       // The table loader infers every field again if any field lacks a type.
       const names = renameDuplicateFields(columns).fieldByIndex;
       const sample = getSampleForTypeAnalyze({fields: names, rows});
       const bins = new Set(intervalColumns);
-      const fields = getFieldsFromData(sample, names).map((field, i) =>
-        bins.has(i)
-          ? {...field, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''}
-          : field
-      );
+      // Pandas float columns with no finite sample. Inference reports string.
+      const missingFloats = new Set(missingFloatColumns);
+      const fields = getFieldsFromData(sample, names).map((field, i) => {
+        if (bins.has(i)) {
+          return {...field, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''};
+        }
+        if (missingFloats.has(i)) {
+          return {...field, type: ALL_FIELD_TYPES.real, analyzerType: 'FLOAT', format: ''};
+        }
+        return field;
+      });
       return {fields, rows};
     }
     const result = {
