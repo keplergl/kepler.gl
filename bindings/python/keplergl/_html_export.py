@@ -8,8 +8,10 @@ from __future__ import annotations
 import json
 import html
 import math
+import pathlib
 import re
 import sys
+import warnings
 from typing import Optional
 
 import pandas as pd
@@ -476,6 +478,107 @@ def _config_has_viewport(config: Optional[dict]) -> bool:
     )
 
 
+def _vis_state(config: Optional[dict]) -> Optional[dict]:
+    """Return the saved ``visState`` from either config shape HTML export accepts."""
+    if not isinstance(config, dict):
+        return None
+    inner = config.get("config")
+    if isinstance(inner, dict) and isinstance(inner.get("visState"), dict):
+        return inner["visState"]
+    vis_state = config.get("visState")
+    if isinstance(vis_state, dict):
+        return vis_state
+    return None
+
+
+def _values_at_path(node, path):
+    """Follow a saved-config field path through objects and lists of records."""
+    if not path:
+        yield node
+    elif isinstance(node, dict) and path[0] in node:
+        yield from _values_at_path(node[path[0]], path[1:])
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _values_at_path(item, path)
+
+
+def _config_dataset_ids(config: Optional[dict]) -> list[str]:
+    vis_state = _vis_state(config)
+    # Only these fields bind input datasets. Drawings, polygon-filter values
+    # and column-keyed settings can contain arbitrary user property names.
+    found = {}
+    for path in (
+        ("layers", "config", "dataId"),
+        ("layers", "dataId"),  # v0
+        ("filters", "dataId"),
+        ("filters", "plotType", "colorsByDataId"),
+        ("interactionConfig", "tooltip", "fieldsToShow"),
+        ("charts", "dataId"),
+        ("annotations", "readout", "dataId"),
+        ("annotations", "geographicReadout", "dataId"),
+        ("annotations", "elevation", "field", "dataId"),
+        ("groupBys", "dataId"),
+        ("joins", "leftDataId"),
+        ("joins", "rightDataId"),
+    ):
+        for value in _values_at_path(vis_state, path):
+            if path[-1] in ("fieldsToShow", "colorsByDataId"):
+                ids = value.keys() if isinstance(value, dict) else ()
+            else:
+                ids = value if isinstance(value, (list, tuple)) else (value,)
+            for dataset_id in ids:
+                if isinstance(dataset_id, str) and dataset_id:
+                    found[dataset_id] = None
+    return list(found)
+
+
+def _warn_export(message: str) -> None:
+    """Warn at the first caller outside this package."""
+    package_dir = str(pathlib.Path(__file__).resolve().parent)
+    frame = sys._getframe(1)
+    level = 2
+    while frame is not None and frame.f_code.co_filename.startswith(package_dir):
+        frame = frame.f_back
+        level += 1
+    warnings.warn(message, UserWarning, stacklevel=level)
+
+
+def _align_export_dataset_ids(data: dict, config: Optional[dict]) -> dict:
+    """Export one renamed frame under the config's dataset id.
+
+    Layers and filters bind to ``dataId``. Adding a frame as ``Construction``
+    and exporting it as ``data1`` leaves the saved filter unloaded and replaces
+    a styled point layer with the default radius. One dataset and one config id
+    can be aligned. Several ids are left unchanged, because pairing them would
+    guess.
+    """
+    if not isinstance(data, dict) or not data:
+        return data
+    config_ids = _config_dataset_ids(config)
+    if not config_ids:
+        return data
+    data_ids = [key for key in data if isinstance(key, str)]
+    missing = [dataset_id for dataset_id in config_ids if dataset_id not in data_ids]
+    if not missing:
+        return data
+    if len(data) == 1 and len(data_ids) == 1 and len(config_ids) == 1:
+        data_id = data_ids[0]
+        config_id = config_ids[0]
+        _warn_export(
+            f"dataset id {data_id!r} does not match config dataId {config_id!r}; "
+            f"exporting it as {config_id!r} so the saved layers and filters apply. "
+            "save_to_html(file_name=...) reuses the widget data and config."
+        )
+        return {config_id: data[data_id]}
+    _warn_export(
+        f"dataset ids {data_ids!r} do not match config dataIds {config_ids!r}. "
+        "Layers and filters for the missing ids are not applied. "
+        "Pass data under those ids, or call save_to_html(file_name=...) "
+        "to reuse the widget data and config."
+    )
+    return data
+
+
 def _html_height(height: Optional[int]) -> str:
     """Return the CSS height of the exported map container.
 
@@ -509,8 +612,11 @@ def export_map_html(
     Loads all dependencies from CDN (unpkg). No local JS build required.
 
     Args:
-        data: Dict of dataset name to data.
-        config: Map config dict.
+        data: Dict of dataset name to data. A single name that differs from the
+            one ``dataId`` in ``config`` is exported under that ``dataId``, so
+            saved layers and filters still apply. ``save_to_html(file_name=...)``
+            reuses the widget data and config and keeps the ids aligned.
+        config: Map config dict. Layers and filters match datasets by ``dataId``.
         read_only: If True, hide side panel to disable map customization.
         center_map: If True, fit map bounds to the data.
         mapbox_token: Mapbox API access token.
@@ -528,6 +634,7 @@ def export_map_html(
             map to the browser viewport so a file opened directly fills
             the window. Pass a positive integer for a fixed height.
     """
+    data = _align_export_dataset_ids(data, config)
     dataset_js, geometry_columns = _serialize_datasets_for_html(data, json_encoder=json_encoder)
     height_css = _html_height(height)
     overflow_y = "hidden" if height is None else "auto"

@@ -11,8 +11,8 @@ Export the map to a standalone HTML file.
 ### Parameters
 
 - **`file_name`**: _optional_ The HTML file name, default is `keplergl_map.html`.
-- **`data`**: _optional_ A data dictionary `{"name": data}`. If not provided, will use current map data.
-- **`config`**: _optional_ Map config dictionary. If not provided, will use current map config.
+- **`data`**: _optional_ A data dictionary `{"name": data}`. Defaults to the widget's data. Saved layers and filters look up their datasets by name. When exporting one dataset with a config that references exactly one dataset ID, a name mismatch triggers a warning and the file uses the config's ID. In a multi-dataset export or config, a missing ID triggers a warning and the file keeps the supplied names.
+- **`config`**: _optional_ Map config dictionary. Defaults to the widget's current config.
 - **`read_only`**: _optional_ If `True`, hide side panel to disable map customization.
 - **`center_map`**: _optional_ By default, the export keeps the saved view when the config supplies both latitude and longitude. With only zoom, one coordinate, or settings such as pitch, it fits the map to the data. Pass `True` to force a fit or `False` to keep the configured view.
 - **`mapbox_token`**: _optional_ Mapbox access token. Required for Mapbox basemap styles (e.g. "Dark", "Muted Light"). Leave empty for free MapLibre styles.
@@ -28,6 +28,7 @@ Export the map to a standalone HTML file.
 map_1.save_to_html(file_name='first_map.html')
 
 # this will save map with provided data and config
+# Use the dataset name referenced by the saved layers and filters.
 map_1.save_to_html(data={'data_1': df}, config=config, file_name='first_map.html')
 
 # this will save map with the interaction panel disabled

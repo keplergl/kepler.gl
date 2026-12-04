@@ -5,27 +5,30 @@ import {KeplerTable} from '@kepler.gl/table';
 import type {ProtoDataset} from '@kepler.gl/types';
 import {initApplicationConfig, validateInputData} from '@kepler.gl/utils';
 
-// Only the widget's IPC decoder sets this marker. User-imported files and
-// other widget formats still use the standard table validator.
-export const arrowTemporalColumns = Symbol('arrowTemporalColumns');
+// Columns whose types the widget knows from the pandas or Arrow schema.
+export const widgetTypedColumns = Symbol('widgetTypedColumns');
 
-type WidgetData = ProtoDataset['data'] & {[arrowTemporalColumns]?: boolean[]};
+type WidgetData = ProtoDataset['data'] & {[widgetTypedColumns]?: boolean[]};
 
 function validateWidgetData(data: WidgetData) {
-  const temporal = data?.[arrowTemporalColumns];
-  if (!temporal) return validateInputData(data);
+  const typed = data?.[widgetTypedColumns];
+  if (!typed) return validateInputData(data);
 
-  // The decoder emits clock and duration strings. Validate the other columns
-  // normally (including H3 detection), then apply the known Arrow field types.
-  // Inferring clocks from a sample would lose all-null or mixed-precision times.
+  // Arrow clocks are strings with variable precision. Skip timestamp format
+  // inference for them while the validator checks the other columns.
   const fields = data.fields.map((field, i) =>
-    temporal[i] ? {...field, type: 'string', analyzerType: 'STRING', format: ''} : field
+    typed[i] && field.type === 'timestamp'
+      ? {...field, type: 'string', analyzerType: 'STRING', format: ''}
+      : field
   );
   const validated = validateInputData({...data, fields});
   if (validated) {
-    validated.fields = validated.fields.map((field, i) =>
-      temporal[i] ? {...field, ...data.fields[i]} : field
-    );
+    // H3 or timestamp validation can re-infer the whole table from its values.
+    validated.fields = validated.fields.map((field, i) => {
+      if (!typed[i]) return field;
+      const {type, analyzerType, format} = data.fields[i];
+      return {...field, type, analyzerType, format};
+    });
   }
   return validated;
 }
