@@ -1180,7 +1180,9 @@ class TestEdgeCases:
         df.columns = ['value', 'value']
         payload = serialize_dataset(df, "duplicates")["data"]
         assert json.loads(json.dumps(payload, allow_nan=False)) == {
-            "columns": ["value", "value"], "data": [[big, 1.5], [0, 2.5]]
+            "columns": ["value", "value"],
+            "data": [[big, 1.5], [0, 2.5]],
+            "floatColumns": [1],
         }
 
     def test_serialize_geojson_string_is_detected(self):
