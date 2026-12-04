@@ -6,6 +6,7 @@
 import html
 import json
 import os
+import warnings
 from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
@@ -31,6 +32,48 @@ from keplergl._html_export import (
 )
 
 _INJECTED_SCRIPT = "</script><script>globalThis.injected=1</script>"
+
+
+def _construction_config():
+    """Saved map whose layer radius and time filter belong to dataset Construction."""
+    return {
+        "version": "v1",
+        "config": {
+            "visState": {
+                "layers": [{
+                    "id": "points",
+                    "type": "point",
+                    "config": {
+                        "dataId": "Construction",
+                        "label": "construction",
+                        "columns": {"lat": "lat", "lng": "lng"},
+                        "visConfig": {"radius": 3},
+                    },
+                }],
+                "filters": [{
+                    "id": "time",
+                    "dataId": ["Construction"],
+                    "name": ["date"],
+                    "type": "timeRange",
+                    "view": "enlarged",
+                    "plotType": {"type": "histogram", "colorsByDataId": {"Construction": "#000"}},
+                }],
+                "interactionConfig": {
+                    "tooltip": {
+                        "fieldsToShow": {"Construction": [{"name": "date", "format": None}]},
+                        "enabled": True,
+                    }
+                },
+            }
+        },
+    }
+
+
+def _dataset_id_warnings(caught):
+    return [
+        item for item in caught
+        if issubclass(item.category, UserWarning) and "dataId" in str(item.message)
+    ]
 
 
 @pytest.fixture
@@ -942,6 +985,72 @@ class TestExportMapHtml:
         assert '"zoom": 12' in html
         assert '"version": "v1"' in html
 
+    def test_single_renamed_dataset_keeps_config_id(self, sample_df):
+        """Issue 1731: exporting Construction as data1 dropped the filter and radius."""
+        config = _construction_config()
+        data = {"data1": sample_df}
+        with pytest.warns(UserWarning, match="Construction"):
+            page = export_map_html(data=data, config=config)
+        assert list(data) == ["data1"]
+        assert 'id: "Construction"' in page
+        assert 'id: "data1"' not in page
+        exported = _decode_json_after(page, "var config = ")
+        vis_state = exported["config"]["visState"]
+        layer = vis_state["layers"][0]["config"]
+        assert layer["dataId"] == "Construction"
+        assert layer["visConfig"]["radius"] == 3
+        assert vis_state["filters"][0]["dataId"] == ["Construction"]
+        assert "Construction" in vis_state["interactionConfig"]["tooltip"]["fieldsToShow"]
+
+    def test_matching_dataset_id_is_unchanged(self, sample_df):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            page = export_map_html(data={"Construction": sample_df}, config=_construction_config())
+        assert _dataset_id_warnings(caught) == []
+        assert 'id: "Construction"' in page
+
+    def test_camera_config_does_not_rename_dataset(self, sample_df):
+        config = {"version": "v1", "config": {"mapState": {"zoom": 12}}}
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            page = export_map_html(data={"data1": sample_df}, config=config)
+        assert _dataset_id_warnings(caught) == []
+        assert 'id: "data1"' in page
+
+    def test_extra_dataset_keeps_a_matching_config(self, sample_df):
+        data = {"Construction": sample_df, "roads": sample_df}
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            page = export_map_html(data=data, config=_construction_config())
+        assert _dataset_id_warnings(caught) == []
+        assert 'id: "Construction"' in page
+        assert 'id: "roads"' in page
+
+    def test_partial_config_ids_are_not_reassigned(self, sample_df):
+        config = _construction_config()
+        config["config"]["visState"]["layers"].append({
+            "type": "point",
+            "config": {"dataId": "Roads", "visConfig": {"radius": 4}},
+        })
+        with pytest.warns(UserWarning, match="Roads"):
+            page = export_map_html(data={"Construction": sample_df}, config=config)
+        assert 'id: "Construction"' in page
+        assert 'id: "Roads"' not in page
+
+    def test_multiple_unmatched_ids_are_not_guessed(self, sample_df):
+        config = _construction_config()
+        config["config"]["visState"]["layers"].append({
+            "type": "point",
+            "config": {"dataId": "Roads", "visConfig": {"radius": 4}},
+        })
+        data = {"data1": sample_df, "data2": sample_df}
+        with pytest.warns(UserWarning, match="not applied"):
+            page = export_map_html(data=data, config=config)
+        assert 'id: "data1"' in page
+        assert 'id: "data2"' in page
+        assert 'id: "Construction"' not in page
+        assert 'id: "Roads"' not in page
+
     def test_empty_config(self, sample_df):
         html = export_map_html(data={"d": sample_df}, config={})
         assert "var config = {};" in html
@@ -1327,6 +1436,30 @@ class TestSaveToHtml:
         with open(out) as f:
             content = f.read()
         assert '"zoom": 5' in content
+
+    def test_save_to_html_reuses_widget_dataset_id(self, sample_df, tmp_path):
+        config = _construction_config()
+        widget = KeplerGl(data={"Construction": sample_df}, config=config)
+        out = tmp_path / "map.html"
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            widget.save_to_html(file_name=str(out))
+        assert _dataset_id_warnings(caught) == []
+        page = out.read_text()
+        assert 'id: "Construction"' in page
+        assert '"radius": 3' in page
+
+    def test_save_to_html_renames_single_override_to_config_id(self, sample_df, tmp_path):
+        config = _construction_config()
+        widget = KeplerGl(data={"Construction": sample_df}, config=config)
+        out = tmp_path / "map.html"
+        with pytest.warns(UserWarning, match="data1"):
+            widget.save_to_html(file_name=str(out), data={"data1": sample_df}, config=config)
+        page = out.read_text()
+        assert 'id: "Construction"' in page
+        assert 'id: "data1"' not in page
+        assert '"radius": 3' in page
+        assert widget.data.keys() == {"Construction"}
 
     def test_saves_with_override_data(self, sample_df, tmp_path):
         widget = KeplerGl(data={"original": sample_df})
