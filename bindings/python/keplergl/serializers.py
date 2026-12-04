@@ -191,6 +191,10 @@ def _is_duration_dtype(dtype) -> bool:
 def _categorical_date_to_json(value):
     if pd.isna(value):
         return None
+    if isinstance(value, np.datetime64):
+        # Mixed object categories can retain NumPy scalars at their original precision.
+        unit, _ = np.datetime_data(np.promote_types(value.dtype, "datetime64[us]"))
+        return np.datetime_as_string(value, unit=unit)
     if not isinstance(value, datetime.datetime):
         # Pandas also classifies Arrow date32/date64 as datetime dtypes.
         return value.isoformat()
@@ -319,7 +323,8 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 column = column.sparse.to_dense()
             values = column.tolist()
         elif isinstance(dtype, pd.CategoricalDtype) and pd.api.types.is_datetime64_any_dtype(value_dtype):
-            values = map(_categorical_date_to_json, df.iloc[:, c])
+            # Iterating the categorical directly can turn Arrow nanosecond timestamps into integers.
+            values = map(_categorical_date_to_json, df.iloc[:, c].astype(value_dtype))
         elif pd.api.types.is_datetime64_any_dtype(dtype):
             # Jupyter adds the kernel's UTC offset to naive datetimes, so send ISO strings.
             # Series.dt.strftime fails on Arrow-backed timestamps, so format each value.
@@ -364,7 +369,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         column = columns[c]
         for row in rows:
             cell = row[c]
-            if isinstance(cell, datetime.datetime) and isinstance(dtype, pd.CategoricalDtype):
+            if isinstance(dtype, pd.CategoricalDtype) and isinstance(cell, (datetime.datetime, np.datetime64)):
                 # Categories with mixed timezones have object dtype.
                 row[c] = _categorical_date_to_json(cell)
             else:

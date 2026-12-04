@@ -1407,6 +1407,17 @@ class TestEdgeCases:
         rows = serialize_dataset(df, "data")["data"]["data"]
         assert [pd.Timestamp(row[0]) for row in rows] == list(values)
 
+    def test_categorical_arrow_nanoseconds_reach_jupyter_as_timestamps(self):
+        from jupyter_client.session import json_packer
+
+        stamp = pd.Timestamp("2024-01-02T03:04:05.000000001")
+        times = pd.Series([stamp, None, stamp], dtype=pd.ArrowDtype(pa.timestamp("ns")))
+        df = pd.DataFrame({"time": pd.Categorical(times)})
+        wire = json.loads(json_packer(serialize_dataset(df, "data")))
+        assert wire["data"]["data"] == [
+            ["2024-01-02T03:04:05.000000001"], [None], ["2024-01-02T03:04:05.000000001"],
+        ]
+
     def test_categorical_timestamp_beyond_python_datetime_range(self):
         import numpy as np
 
@@ -1426,16 +1437,18 @@ class TestEdgeCases:
         assert wire["data"]["data"] == [["2024-01-02"], [None]]
 
     def test_categorical_mixed_datetimes_keep_their_own_offsets(self):
+        import numpy as np
         from jupyter_client.session import json_packer
 
         values = [
-            pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02T12:30:00+05:30"), "unknown", None,
+            pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02T12:30:00+05:30"),
+            np.datetime64("2024-01-03T12:30:00.000000001"), "unknown", None,
         ]
         df = pd.DataFrame({"time": pd.Categorical(values)})
         wire = json.loads(json_packer(serialize_dataset(df, "data")))
         assert wire["data"]["data"] == [
             ["2024-01-01T00:00:00.000000"], ["2024-01-02T12:30:00.000000+0530"],
-            ["unknown"], [None],
+            ["2024-01-03T12:30:00.000000001"], ["unknown"], [None],
         ]
 
     def test_serialize_dataframe_arrow_with_nan(self):
