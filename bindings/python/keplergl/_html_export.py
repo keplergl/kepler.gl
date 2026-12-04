@@ -435,6 +435,22 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
     return "\n".join(snippets), geometry_columns
 
 
+def _config_has_map_state(config: Optional[dict]) -> bool:
+    """Return whether ``config`` contains a saved map viewport.
+
+    ``addDataToMap`` replaces that viewport when ``centerMap`` is true.
+    Saved kepler configs nest it under ``config.mapState``; an already
+    parsed config keeps it at the top level.
+    """
+    if not isinstance(config, dict):
+        return False
+    candidates = [config.get("mapState")]
+    nested = config.get("config")
+    if isinstance(nested, dict):
+        candidates.append(nested.get("mapState"))
+    return any(isinstance(state, dict) and state for state in candidates)
+
+
 def _html_height(height: Optional[int]) -> str:
     """Return the CSS height of the exported map container.
 
