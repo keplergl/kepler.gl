@@ -6,6 +6,7 @@
 import html
 import json
 import os
+from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 import shutil
@@ -446,6 +447,22 @@ class TestSerializeDatasetsForHtml:
         assert [(field["name"], field["type"]) for field in data["fields"]] == [
             ("0", "geojson"),
             ("1", "string"),
+        ]
+
+    def test_empty_geodataframe_matches_widget_extension_types(self):
+        frame = gpd.GeoDataFrame(
+            {
+                "amount": pd.Series(dtype=pd.CategoricalDtype([Decimal("1.25")])),
+                "period": pd.Series(dtype="period[M]"),
+            },
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        js, _ = _serialize_datasets_for_html({"cities": frame})
+        fields = _decode_json_after(js, "data: ")["fields"]
+        assert [(f["name"], f["type"], f["analyzerType"]) for f in fields] == [
+            ("amount", "real", "FLOAT"),
+            ("period", "integer", "INT"),
+            ("geometry", "geojson", "GEOMETRY"),
         ]
 
     def test_empty_geodataframe_rejects_colliding_column_names(self):
@@ -1083,6 +1100,19 @@ class TestExportMapHtml:
 
 class TestSaveToHtml:
     """Tests for the KeplerGl.save_to_html widget method."""
+
+    def test_empty_geodataframe_with_non_arrow_attributes(self, tmp_path):
+        frame = gpd.GeoDataFrame(
+            {"score": pd.Series(dtype="Sparse[float64]"), "z": pd.Series(dtype="complex128")},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        out = tmp_path / "empty.html"
+        KeplerGl().save_to_html(file_name=out, data={"cities": frame})
+        data = _decode_json_after(out.read_text(), "data: ")
+        assert data["rows"] == []
+        assert [(f["name"], f["type"]) for f in data["fields"]] == [
+            ("score", "real"), ("z", "string"), ("geometry", "geojson"),
+        ]
 
     def test_saves_file(self, sample_df, tmp_path, widget_renderer_url):
         widget = KeplerGl(data={"cities": sample_df})
