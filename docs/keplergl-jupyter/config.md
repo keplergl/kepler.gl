@@ -66,22 +66,22 @@ You can use the same config on another dataset with the same name and schema.
 
 ## Drawn polygons and rectangles
 
-Polygons, circles, lines, and points drawn on the map are saved at `map.config["config"]["visState"]["editor"]["features"]`. The rectangle tool stores the shape as a polygon filter, so its geometry is `value` on the `visState["filters"]` entry whose `type` is `"polygon"`. Passing the same config to `KeplerGl` or `save_to_html()` restores the drawing.
+The widget stores sketches in `map_1.config["config"]["visState"]["editor"]["features"]`. When a shape filters a layer, the polygon filter holds its GeoJSON feature in `value`. The rectangle tool applies a filter automatically. Keep a point layer visible when drawing a rectangle. A rectangle with no layer to filter is omitted from the saved config.
+
+To print the bounds of each rectangle drawn on the visible layer, run this cell after drawing.
 
 ```python
-from shapely.geometry import Point, shape
+from shapely.geometry import shape
 
-feature = map_1.config["config"]["visState"]["editor"]["features"][0]
-polygon = shape(feature["geometry"])
-west, south, east, north = polygon.bounds
-
-inside = df[[
-    polygon.covers(Point(lng, lat))
-    for lng, lat in zip(df["lng"], df["lat"])
-]]
-len(inside)
+vis = map_1.config.get("config", {}).get("visState", {})
+for filt in vis.get("filters", []):
+    if filt["type"] == "polygon":
+        feature = filt["value"]
+        if feature["properties"].get("shape") == "Rectangle":
+            west, south, east, north = shape(feature["geometry"]).bounds
+            print(west, south, east, north)
 ```
 
-A rectangle's geometry is `filter["value"]["geometry"]` and accepts the same `shape(...).bounds` call. The [Drawn features](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/Drawn%20features.ipynb) notebook selects either kind of drawing, prints the bounding box, counts the points inside, and reloads the saved config.
+The [Drawn features notebook](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/Drawn%20features.ipynb) reads both sketches and filter polygons, lists the points inside or on each boundary, and saves the widget config to a JSON file. Reload it with the same dataset name to restore the drawing. Use `map_1.save_to_html(file_name="drawn-map.html", center_map=False)` to export the current map with its saved view.
 
 [connect_data_config]: https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/jupyter_connect_data_w_config.png

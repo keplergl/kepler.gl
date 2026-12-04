@@ -1067,61 +1067,70 @@ def test_geoarrow_empty_points_keep_their_widget_rows(load_widget_datasets):
         assert json.loads(value) == {"type": "Point", "coordinates": [0, 0, 3]}
 
 
-SF_POLYGON = {
-    "type": "Feature",
-    "geometry": {
-        "type": "Polygon",
-        "coordinates": [[
-            [-122.6, 37.6],
-            [-122.2, 37.6],
-            [-122.2, 38.0],
-            [-122.6, 38.0],
-            [-122.6, 37.6],
-        ]],
-    },
-    "properties": {},
-}
+def test_drawn_features_notebook_saves_and_restores_polygons(tmp_path, monkeypatch, capsys):
+    import json
+    from pathlib import Path
 
-
-def _points_inside(frame, feature):
-    from shapely.geometry import Point, shape
-
-    polygon = shape(feature["geometry"])
-    mask = [
-        polygon.covers(Point(lng, lat))
-        for lng, lat in zip(frame["lng"], frame["lat"])
+    notebook = Path(__file__).resolve().parents[1] / "notebooks" / "Drawn features.ipynb"
+    cells = [
+        "".join(cell["source"]) for cell in json.loads(notebook.read_text())["cells"]
+        if cell["cell_type"] == "code"
     ]
-    return frame.loc[mask]
+    monkeypatch.chdir(tmp_path)
+    displayed = []
+    scope = {"display": displayed.append}
+    exec(cells[0], scope)
+    widget = scope["map_1"]
 
+    def run_drawing_cells():
+        for source in cells[1:]:
+            exec(source, scope)
 
-def test_saved_editor_feature_bounds_point_count_and_reload(sample_df):
-    from shapely.geometry import shape
+    run_drawing_cells()
+    assert not scope["config_path"].exists()
 
-    config = {
-        "version": "v1",
-        "config": {"visState": {"editor": {"features": [SF_POLYGON]}}},
+    sketch = {
+        "type": "Feature", "id": "sketch", "properties": {},
+        "geometry": {"type": "Polygon", "coordinates": [[
+            [-75, 40], [-73, 40], [-73, 41], [-75, 41], [-75, 40],
+        ]]},
     }
-    feature = config["config"]["visState"]["editor"]["features"][0]
-    assert shape(feature["geometry"]).bounds == (-122.6, 37.6, -122.2, 38.0)
-    inside = _points_inside(sample_df, feature)
-    assert list(inside["lat"]) == [37.7749]
-
-    restored = KeplerGl(data={"cities": sample_df}, config=config)
-    assert restored.config["config"]["visState"]["editor"]["features"] == [SF_POLYGON]
-
-
-def test_saved_rectangle_filter_exposes_the_same_geometry(sample_df):
-    from shapely.geometry import shape
-
-    config = {
-        "version": "v1",
-        "config": {
-            "visState": {
-                "editor": {"features": []},
-                "filters": [{"type": "polygon", "value": SF_POLYGON}],
-            }
-        },
+    # San Francisco is on the western edge of the rectangle.
+    rectangle = {
+        "type": "Feature", "id": "rectangle", "properties": {"shape": "Rectangle", "filterId": "area"},
+        "geometry": {"type": "Polygon", "coordinates": [[
+            [-122.4194, 37], [-122, 37], [-122, 38], [-122.4194, 38], [-122.4194, 37],
+        ]]},
     }
-    feature = config["config"]["visState"]["filters"][0]["value"]
-    assert shape(feature["geometry"]).bounds == (-122.6, 37.6, -122.2, 38.0)
-    assert len(_points_inside(sample_df, feature)) == 1
+    point = {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0, 0]}}
+    vis = {
+        "editor": {"features": [point, sketch]},
+        "layers": [{
+            "id": "points", "type": "point",
+            "config": {"dataId": "cities", "columns": {"lng": "lng", "lat": "lat"}},
+        }],
+        "filters": [
+            {"type": "range", "value": [0, 5]},
+            {
+                "id": "area", "type": "polygon", "value": rectangle,
+                "layerId": ["points"], "dataId": ["cities"], "name": [],
+            },
+        ],
+    }
+    config = {"version": "v1", "config": {"visState": vis}}
+    widget.config = config
+    run_drawing_cells()
+
+    assert scope["polygons"] == [sketch, rectangle]
+    output = capsys.readouterr().out
+    assert "sketch (-75.0, 40.0, -73.0, 41.0) 1" in output
+    assert "rectangle (-122.4194, 37.0, -122.0, 38.0) 1" in output
+    assert scope["inside"]["city"].tolist() == ["San Francisco"]
+    assert json.loads(scope["config_path"].read_text()) == config
+
+    # Rerunning from a fresh widget should reload the previous drawing.
+    displayed.clear()
+    widget.config = {}
+    run_drawing_cells()
+    assert displayed[-1].config == config
+    assert "cities" in displayed[-1].data

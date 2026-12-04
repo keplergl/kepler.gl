@@ -24,7 +24,7 @@ Create a kepler.gl map widget.
 
 - __`config`__ `dict` _optional_
 
-    Map config as a dictionary. The `dataId` in the layer and filter settings should match the `name` of the dataset they are created under. Drawn polygons are stored at `config["visState"]["editor"]["features"]`. See [Drawn polygons and rectangles](config.md#drawn-polygons-and-rectangles).
+    Map config as a dictionary. The `dataId` in the layer and filter settings should match the `name` of the dataset they are created under. For the saved geometry of sketches and polygon filters, see [Drawn polygons and rectangles](config.md#drawn-polygons-and-rectangles).
 
 - __`show_docs`__ `bool` _optional_
 
