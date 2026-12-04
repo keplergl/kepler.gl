@@ -25,7 +25,14 @@ import {
 
 import {isRgbColor, rgbToHex, hexToRgb} from './color-utils';
 import {DataContainerInterface} from './data-container-interface';
-import {formatNumber, isNumber, reverseFormatNumber, unique} from './data-utils';
+import {
+  compareNumeric,
+  formatNumber,
+  isNumber,
+  numberSort,
+  reverseFormatNumber,
+  unique
+} from './data-utils';
 import {getTimeWidgetHintFormatter} from './filter-utils';
 import naturalBreaks from './jenks';
 import {isPlainObject} from './utils';
@@ -182,6 +189,194 @@ export function getDomainStepsbyZoom(domain: any[], steps: number[], z: number):
   return domain[Math.max(i - 1, 0)];
 }
 
+type NumericValue = number | bigint;
+
+type QuantileThreshold =
+  | {kind: 'value'; value: NumericValue}
+  | {kind: 'fraction'; lo: bigint; hi: bigint; numer: bigint; denom: bigint};
+
+function asExactInteger(value: NumericValue): bigint | null {
+  if (typeof value === 'bigint') return value;
+  if (!Number.isFinite(value) || !Number.isInteger(value)) return null;
+  return BigInt(value);
+}
+
+function safeNumber(value: NumericValue): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const asNumber = Number(value);
+  return Number.isSafeInteger(asNumber) && BigInt(asNumber) === value ? asNumber : null;
+}
+
+/** Exact rational for a binary64 fraction in (0, 1). */
+function floatToRatio(value: number): {numer: bigint; denom: bigint} {
+  const bytes = new DataView(new ArrayBuffer(8));
+  bytes.setFloat64(0, value);
+  const bits = bytes.getBigUint64(0);
+  const exponent = Number((bits >> 52n) & 0x7ffn);
+  const mantissa = bits & 0xfffffffffffffn;
+  if (exponent === 0) return {numer: mantissa, denom: 1n << 1074n};
+  const significand = (1n << 52n) | mantissa;
+  const shift = exponent - 1023 - 52;
+  if (shift >= 0) return {numer: significand << BigInt(shift), denom: 1n};
+  return {numer: significand, denom: 1n << BigInt(-shift)};
+}
+
+/**
+ * d3 quantile thresholds use numeric coercion, which throws on BigInt and collapses
+ * adjacent integers above the safe-integer limit. Match d3 for safe values and compare
+ * the rest against the exact interpolated threshold.
+ */
+function quantileThreshold(sorted: NumericValue[], p: number): QuantileThreshold | undefined {
+  const n = sorted.length;
+  if (!n) return undefined;
+  if (!(p > 0) || n < 2) return {kind: 'value', value: sorted[0]};
+  if (p >= 1) return {kind: 'value', value: sorted[n - 1]};
+  const index = (n - 1) * p;
+  const lowerIndex = Math.floor(index);
+  const fraction = index - lowerIndex;
+  const lower = sorted[lowerIndex];
+  const upper = sorted[lowerIndex + 1];
+  if (fraction === 0) return {kind: 'value', value: lower};
+  const lowerNumber = safeNumber(lower);
+  const upperNumber = safeNumber(upper);
+  if (lowerNumber !== null && upperNumber !== null) {
+    return {kind: 'value', value: lowerNumber + (upperNumber - lowerNumber) * fraction};
+  }
+  const lo = asExactInteger(lower);
+  const hi = asExactInteger(upper);
+  if (lo !== null && hi !== null && lo === hi) return {kind: 'value', value: lower};
+  if (lo === null || hi === null) {
+    return {
+      kind: 'value',
+      value: Number(lower) + (Number(upper) - Number(lower)) * fraction
+    };
+  }
+  const ratio = floatToRatio(fraction);
+  return {kind: 'fraction', lo, hi, numer: ratio.numer, denom: ratio.denom};
+}
+
+function thresholdGreaterThan(
+  threshold: QuantileThreshold | undefined,
+  value: NumericValue
+): boolean {
+  if (!threshold) return false;
+  if (threshold.kind === 'value') return compareNumeric(threshold.value, value) > 0;
+  const exact = asExactInteger(value);
+  if (exact === null) {
+    const fraction = Number(threshold.numer) / Number(threshold.denom);
+    return (
+      Number(threshold.lo) + Number(threshold.hi - threshold.lo) * fraction > (value as number)
+    );
+  }
+  // threshold = lo + (hi - lo) * numer / denom is above value when this holds.
+  return (threshold.hi - threshold.lo) * threshold.numer > (exact - threshold.lo) * threshold.denom;
+}
+
+function bisectThresholds(thresholds: QuantileThreshold[], value: NumericValue): number {
+  let lower = 0;
+  let upper = thresholds.length;
+  while (lower < upper) {
+    const mid = (lower + upper) >>> 1;
+    if (thresholdGreaterThan(thresholds[mid], value)) upper = mid;
+    else lower = mid + 1;
+  }
+  return lower;
+}
+
+function acceptQuantileValue(value: unknown): value is NumericValue {
+  if (typeof value === 'bigint') return true;
+  return typeof value === 'number' && !Number.isNaN(value);
+}
+
+function quantileTick(threshold: QuantileThreshold | undefined): NumericValue | undefined {
+  if (!threshold) return undefined;
+  if (threshold.kind === 'value') return threshold.value;
+  const asNumber =
+    Number(threshold.lo) +
+    Number(threshold.hi - threshold.lo) * (Number(threshold.numer) / Number(threshold.denom));
+  return Number.isFinite(asNumber) ? asNumber : threshold.lo;
+}
+
+/**
+ * Quantile scale that accepts Arrow/GeoDataFrame Int64 values.
+ * Safe integers follow d3-scale's interpolation. Larger integers stay exact.
+ */
+function createBigIntQuantileScale(
+  values: readonly unknown[],
+  colors: readonly unknown[] | Iterable<unknown>
+): D3ScaleFunction {
+  let domain: NumericValue[] = [];
+  let range: unknown[] = [];
+  let thresholds: QuantileThreshold[] = [];
+  let unknown: unknown;
+
+  function rescale() {
+    const buckets = Math.max(1, range.length);
+    thresholds = [];
+    for (let bucket = 1; bucket < buckets; bucket++) {
+      const threshold = quantileThreshold(domain, bucket / buckets);
+      if (threshold) thresholds.push(threshold);
+    }
+    return scale;
+  }
+
+  const scale = ((value: unknown) => {
+    if (value == null || !domain.length) return unknown;
+    let numeric: NumericValue;
+    if (typeof value === 'bigint') numeric = value;
+    else if (typeof value === 'number') {
+      if (Number.isNaN(value)) return unknown;
+      numeric = value;
+    } else {
+      const coerced = Number(value);
+      if (!Number.isFinite(coerced)) return unknown;
+      numeric = coerced;
+    }
+    return range[bisectThresholds(thresholds, numeric)];
+  }) as D3ScaleFunction;
+
+  scale.domain = (...args: unknown[]) => {
+    if (!args.length) return domain.slice();
+    domain = [];
+    const next = args[0] as Iterable<unknown> | undefined;
+    if (next) {
+      for (const value of next) {
+        if (acceptQuantileValue(value)) domain.push(value);
+      }
+    }
+    domain.sort(numberSort);
+    return rescale();
+  };
+
+  scale.range = (...args: unknown[]) => {
+    if (!args.length) return range.slice();
+    range = Array.from((args[0] as Iterable<unknown>) || []);
+    return rescale();
+  };
+
+  scale.invertExtent = (color: unknown) => {
+    const index = range.indexOf(color);
+    if (index < 0) return [NaN, NaN];
+    return [
+      index > 0 ? quantileTick(thresholds[index - 1]) : domain[0],
+      index < thresholds.length ? quantileTick(thresholds[index]) : domain[domain.length - 1]
+    ];
+  };
+
+  scale.unknown = (...args: unknown[]) => {
+    if (!args.length) return unknown;
+    unknown = args[0];
+    return scale;
+  };
+
+  scale.quantiles = () => thresholds.map(quantileTick);
+  scale.copy = () => createBigIntQuantileScale(domain, range).unknown(unknown);
+
+  scale.domain(values);
+  scale.range(colors);
+  return scale;
+}
+
 /**
  * Get d3 scale function
  */
@@ -191,6 +386,17 @@ export function getScaleFunction(
   domain: (number | undefined)[] | string[] | IterableIterator<any>,
   fixed?: boolean
 ): D3ScaleFunction {
+  const domainValues = Array.isArray(domain) ? (domain as unknown[]) : null;
+  if (
+    !fixed &&
+    scale === SCALE_TYPES.quantile &&
+    domainValues?.some(value => typeof value === 'bigint')
+  ) {
+    const scaleFunction = createBigIntQuantileScale(domainValues, range);
+    scaleFunction.scaleType = scale;
+    return scaleFunction;
+  }
+
   const scaleFunction = SCALE_FUNC[fixed ? 'linear' : scale]()
     .domain(domain)
     .range(fixed ? domain : range);
@@ -298,13 +504,23 @@ const getTimeLabelFormat = domain => {
   return val => moment.utc(val).format(formatter);
 };
 
+function formatQuantileTick(value: unknown, fieldType?: string): string {
+  if (typeof value === 'bigint') {
+    const asNumber = Number(value);
+    return Number.isSafeInteger(asNumber) && BigInt(asNumber) === value
+      ? formatNumber(asNumber, fieldType)
+      : value.toString();
+  }
+  return isNumber(value) ? formatNumber(value, fieldType) : 'no value';
+}
+
 export function getQuantLabelFormat(domain, fieldType) {
   // quant scale can only be assigned to linear Fields: real, timestamp, integer
   return fieldType === ALL_FIELD_TYPES.timestamp
     ? getTimeLabelFormat(domain)
     : !fieldType
     ? defaultFormat
-    : n => (isNumber(n) ? formatNumber(n, fieldType) : 'no value');
+    : n => formatQuantileTick(n, fieldType);
 }
 
 /**

@@ -42,7 +42,6 @@ import {
   MAX_GPU_FILTERS,
   NO_VALUE_COLOR,
   PROJECTED_PIXEL_SIZE_MULTIPLIER,
-  SCALE_FUNC,
   SCALE_TYPES,
   TEXT_OUTLINE_MULTIPLIER,
   UNKNOWN_COLOR_KEY
@@ -1377,11 +1376,7 @@ class Layer implements KeplerLayer {
       return getScale;
     }
 
-    const scaleFunc = SCALE_FUNC[fixed ? 'linear' : scale]()
-      .domain(domain)
-      .range(fixed ? domain : range);
-    (scaleFunc as {scaleType?: string}).scaleType = fixed ? 'linear' : scale;
-    return applyInvert(scaleFunc);
+    return applyInvert(getScaleFunction(scale, range, domain as VisualChannelDomain, fixed));
   }
 
   /**

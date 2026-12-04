@@ -80,8 +80,6 @@ layer["config"]["columns"]["geojson"] = gdf.geometry.name
 
 Use this config in the widget and with `save_to_html()`. For a GeoDataFrame with rows, the exporter writes GeoJSON and changes the active geometry field reference to `_geojson` in the embedded config. For a zero-row frame, it exports the original field names, so the layer still needs the frame's geometry column name.
 
-If the widget raises a `BigInt` error when applying a quantile color scale to a 64-bit integer field, use a 32-bit integer column for color when all its values fit. This is a separate limitation from the geometry field mismatch.
-
 ## Drawn polygons and rectangles
 
 The widget stores sketches in `map_1.config["config"]["visState"]["editor"]["features"]`. When a shape filters a layer, the polygon filter holds its GeoJSON feature in `value`. The rectangle tool applies a filter automatically. Keep a point layer visible when drawing a rectangle. A rectangle with no layer to filter is omitted from the saved config.
