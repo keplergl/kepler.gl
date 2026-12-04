@@ -430,8 +430,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
     # JSON numbers have no pandas dtype. Record float columns so the widget
     # keeps them real: whole numbers would otherwise be integers, and a column
     # with no finite value would be a string. Infinities are sent as null.
-    # HTML export restores only the all-null subset; populated floats already
-    # keep a decimal point in its CSV text.
+    # Older widget loaders use missingFloatColumns for the all-null subset.
     float_columns = []
     missing_float_columns = []
     string_or_object_columns = []
