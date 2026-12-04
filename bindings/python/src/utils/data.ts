@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DataType, MapRow, StructRow, Vector, tableFromIPC} from 'apache-arrow';
+import {DataType, MapRow, StructRow, TimeUnit, Vector, tableFromIPC} from 'apache-arrow';
 import {parseWKB} from '@math.gl/wkb';
 import GeoJSON from 'ol/format/GeoJSON.js';
 import WKB from 'ol/format/WKB.js';
@@ -14,6 +14,7 @@ import {
 } from '@kepler.gl/common-utils';
 import type {ProcessorResult} from '@kepler.gl/types';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {arrowTemporalColumns} from './widget-table';
 import type {DatasetPayload} from '../types';
 
 const DEBUG = true;
@@ -87,13 +88,16 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   const geometryDecoders = table.schema.fields.map(field =>
     getGeoArrowDecoder(field.metadata.get(GEOARROW_METADATA_KEY))
   );
+  const temporalColumns = table.schema.fields.map(field => temporalColumn(field.type));
   const fields = table.schema.fields.map((field, fieldIndex) => {
     const isGeometry = Boolean(geometryDecoders[fieldIndex]);
+    const temporal = temporalColumns[fieldIndex];
     return {
       name: field.name,
       id: field.name,
       displayName: field.name,
-      format: '',
+      // Moment accepts both whole seconds and optional fractional seconds with this format.
+      format: temporal?.kind === 'time' ? 'HH:mm:ss.SSSS' : '',
       fieldIdx: fieldIndex,
       type: isGeometry ? ALL_FIELD_TYPES.geojson : arrowTypeToKeplerType(field.type),
       analyzerType: isGeometry ? 'GEOMETRY' : arrowTypeToAnalyzerType(field.type)
@@ -104,6 +108,8 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
     if (fields[i].type === ALL_FIELD_TYPES.array || fields[i].type === ALL_FIELD_TYPES.object) {
       return (value: unknown) => readNestedValue(value, type, name);
     }
+    const temporal = temporalColumns[i];
+    if (temporal) return (value: unknown) => formatTemporalValue(value, temporal, name);
     const scale = decimalScale(type);
     return scale === undefined
       ? undefined
@@ -126,7 +132,12 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   debug('processGeoArrowData: converted to', rows.length, 'rows');
   debug('processGeoArrowData: first row sample:', rows[0]?.slice(0, 3));
 
-  return {fields, rows};
+  const result = {
+    fields,
+    rows,
+    ...(temporalColumns.some(Boolean) && {[arrowTemporalColumns]: temporalColumns.map(Boolean)})
+  };
+  return result;
 }
 
 const nativeGeometryTypes = new Map([
@@ -226,6 +237,106 @@ function decimalToNumber(words: Uint32Array, scale: number, column: string): num
   return number;
 }
 
+const NANOS_PER_UNIT = [1_000_000_000n, 1_000_000n, 1_000n, 1n];
+const NANOS_PER_DAY = 86_400_000_000_000n;
+const MICROS_PER_DAY = 86_400_000_000n;
+
+type TemporalColumn = {kind: 'time' | 'duration'; unit: TimeUnit};
+
+/**
+ * Time and duration units, including a dictionary whose values use those types.
+ * Arrow's `toString()` is `Time64<MICROSECOND>` or `Duration<MILLISECOND>`.
+ */
+function temporalColumn(arrowType: DataType): TemporalColumn | undefined {
+  const type = dictionaryValueType(arrowType);
+  if (DataType.isTime(type)) return {kind: 'time', unit: type.unit};
+  if (DataType.isDuration(type)) return {kind: 'duration', unit: type.unit};
+  return undefined;
+}
+
+function toNanos(value: number | bigint, unit: TimeUnit): bigint {
+  const scale = NANOS_PER_UNIT[unit];
+  if (scale === undefined) throw new Error(`Unsupported Arrow time unit ${unit}`);
+  const count = typeof value === 'bigint' ? value : BigInt(value);
+  return count * scale;
+}
+
+function splitWholeDays(total: bigint, perDay: bigint): {days: bigint; rest: bigint} {
+  // Match Python's floor division so a negative remainder borrows from the day.
+  let days = total / perDay;
+  let rest = total % perDay;
+  if (rest < 0n) {
+    rest += perDay;
+    days -= 1n;
+  }
+  return {days, rest};
+}
+
+function pad(value: bigint, width: number): string {
+  return value.toString().padStart(width, '0');
+}
+
+function clockParts(totalSeconds: bigint): {hh: bigint; mm: bigint; ss: bigint} {
+  return {
+    hh: totalSeconds / 3600n,
+    mm: (totalSeconds / 60n) % 60n,
+    ss: totalSeconds % 60n
+  };
+}
+
+function formatTimeOfDay(nanos: bigint): string {
+  // datetime.time wraps into one day and keeps microseconds, dropping leftover nanoseconds.
+  const {rest} = splitWholeDays(nanos, NANOS_PER_DAY);
+  const micros = rest / 1_000n;
+  const {hh, mm, ss} = clockParts(micros / 1_000_000n);
+  const text = `${pad(hh, 2)}:${pad(mm, 2)}:${pad(ss, 2)}`;
+  const micro = micros % 1_000_000n;
+  return micro === 0n ? text : `${text}.${pad(micro, 6)}`;
+}
+
+function formatPythonTimedelta(micros: bigint): string {
+  // datetime.timedelta text: "1 day, 0:00:00" or "0:00:00.001000".
+  const {days, rest} = splitWholeDays(micros, MICROS_PER_DAY);
+  const {hh, mm, ss} = clockParts(rest / 1_000_000n);
+  let text = `${hh}:${pad(mm, 2)}:${pad(ss, 2)}`;
+  if (days !== 0n) {
+    const noun = days === 1n || days === -1n ? 'day' : 'days';
+    text = `${days} ${noun}, ${text}`;
+  }
+  const micro = rest % 1_000_000n;
+  if (micro !== 0n) text += `.${pad(micro, 6)}`;
+  return text;
+}
+
+function formatPandasTimedelta(nanos: bigint): string {
+  // pandas reserves the minimum signed int64 for NaT.
+  if (nanos === -(1n << 63n)) return 'NaT';
+  // Other duration[ns] values become a pandas Timedelta whose text includes days.
+  const {days, rest} = splitWholeDays(nanos, NANOS_PER_DAY);
+  const {hh, mm, ss} = clockParts(rest / 1_000_000_000n);
+  const sub = rest % 1_000_000_000n;
+  const milli = sub / 1_000_000n;
+  const micro = (sub / 1_000n) % 1_000n;
+  const nano = sub % 1_000n;
+  let seconds = pad(ss, 2);
+  if (milli !== 0n || micro !== 0n || nano !== 0n) {
+    seconds += `.${pad(milli, 3)}${pad(micro, 3)}`;
+    if (nano !== 0n) seconds += pad(nano, 3);
+  }
+  const sign = days < 0n ? ' +' : ' ';
+  return `${days} days${sign}${pad(hh, 2)}:${pad(mm, 2)}:${seconds}`;
+}
+
+function formatTemporalValue(value: unknown, column: TemporalColumn, name: string): string {
+  if (typeof value !== 'bigint' && typeof value !== 'number') {
+    throw new TypeError(`Column '${name}' has an unreadable ${column.kind} value.`);
+  }
+  const nanos = toNanos(value, column.unit);
+  if (column.kind === 'time') return formatTimeOfDay(nanos);
+  if (column.unit === TimeUnit.NANOSECOND) return formatPandasTimedelta(nanos);
+  return formatPythonTimedelta(nanos / 1_000n);
+}
+
 /**
  * Dictionary columns store indices. Classify the encoded values, as decimals do.
  */
@@ -290,6 +401,13 @@ function arrowTypeToKeplerType(arrowType: DataType): string {
   if (decimalScale(arrowType) !== undefined) {
     return ALL_FIELD_TYPES.real;
   }
+  const temporal = temporalColumn(arrowType);
+  if (temporal?.kind === 'time') {
+    return ALL_FIELD_TYPES.timestamp;
+  }
+  if (temporal?.kind === 'duration') {
+    return ALL_FIELD_TYPES.string;
+  }
   if (typeStr.startsWith('Int') || typeStr.startsWith('Uint')) {
     return ALL_FIELD_TYPES.integer;
   }
@@ -325,6 +443,13 @@ function arrowTypeToAnalyzerType(arrowType: DataType): string {
 
   if (decimalScale(arrowType) !== undefined) {
     return 'FLOAT';
+  }
+  const temporal = temporalColumn(arrowType);
+  if (temporal?.kind === 'time') {
+    return 'TIME';
+  }
+  if (temporal?.kind === 'duration') {
+    return 'STRING';
   }
   if (typeStr.startsWith('Int') || typeStr.startsWith('Uint')) {
     return 'INT';

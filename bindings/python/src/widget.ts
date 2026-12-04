@@ -6,6 +6,7 @@ import React from 'react';
 import {Provider} from 'react-redux';
 import {createStore, KEPLER_ID} from './store';
 import {App} from './components/App';
+import {configureWidgetTable} from './utils/widget-table';
 import {processDataset} from './utils/data';
 import type {WidgetModel, DatasetPayload} from './types';
 import type {AddDataToMapPayload} from '@kepler.gl/types';
@@ -42,6 +43,7 @@ export class KeplerGlWidget {
     debug('KeplerGlWidget constructor');
     this.model = model;
     this.el = el;
+    configureWidgetTable();
     this.store = createStore();
   }
 

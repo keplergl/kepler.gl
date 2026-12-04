@@ -483,6 +483,174 @@ def test_arrow_decimal_rejects_overflow_and_underflow(load_widget_datasets, scal
         load_widget_datasets(widget.get_state("data")["data"]["table"])
 
 
+def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
+    """Arrow time and duration load as clock and duration text, not raw storage counts."""
+    import datetime
+
+    import pyarrow as pa
+
+    def text(array):
+        return [None if value is None else str(value) for value in array.to_pylist()]
+
+    columns = {
+        "lat": pa.array([37.8, None, 37.8, 37.8, 37.8]),
+        "time_us": pa.array(
+            [datetime.time(12, 34, 56), None, datetime.time(0, 0, 1, 4), datetime.time(23, 59, 59), datetime.time(0, 0)],
+            type=pa.time64("us"),
+        ),
+        "time_s": pa.array(
+            [datetime.time(0, 0, 1), datetime.time(23, 59, 59), None, datetime.time(0, 0), datetime.time(12, 0)],
+            type=pa.time32("s"),
+        ),
+        "time_ms": pa.array(
+            [
+                datetime.time(12, 34, 56, 123000),
+                None,
+                datetime.time(0, 0),
+                datetime.time(0, 0, 0, 1000),
+                datetime.time(23, 59, 59, 999000),
+            ],
+            type=pa.time32("ms"),
+        ),
+        "time_ns": pa.array(
+            [123, 12 * 3600 * 10**9 + 34 * 60 * 10**9 + 56 * 10**9 + 123456 * 1000, None, 0, 86399999999999],
+            type=pa.time64("ns"),
+        ),
+        "duration_ms": pa.array(
+            [
+                datetime.timedelta(days=1),
+                None,
+                datetime.timedelta(milliseconds=-1),
+                datetime.timedelta(0),
+                datetime.timedelta(milliseconds=1),
+            ],
+            type=pa.duration("ms"),
+        ),
+        "duration_s": pa.array(
+            [
+                datetime.timedelta(hours=2, minutes=30),
+                datetime.timedelta(seconds=-90),
+                None,
+                datetime.timedelta(0),
+                datetime.timedelta(days=1),
+            ],
+            type=pa.duration("s"),
+        ),
+        "duration_us": pa.array(
+            [
+                datetime.timedelta(microseconds=1),
+                None,
+                datetime.timedelta(0),
+                datetime.timedelta(microseconds=-1),
+                datetime.timedelta(microseconds=1500),
+            ],
+            type=pa.duration("us"),
+        ),
+        "duration_ns": pa.array([-2**63, 1, 1500, -1500, 86400 * 10**9 + 1500], type=pa.duration("ns")),
+        "coded_time": pa.array(
+            [
+                datetime.time(1, 2, 3),
+                datetime.time(1, 2, 3),
+                None,
+                datetime.time(1, 2, 3),
+                datetime.time(4, 5, 6),
+            ],
+            type=pa.time32("s"),
+        ).dictionary_encode(),
+        "coded_duration": pa.array(
+            [
+                datetime.timedelta(days=1),
+                None,
+                datetime.timedelta(days=1),
+                datetime.timedelta(seconds=1),
+                datetime.timedelta(0),
+            ],
+            type=pa.duration("ms"),
+        ).dictionary_encode(),
+    }
+    wrapped = pa.array([86_400 * 10**6, -1, None], type=pa.time64("us"))
+    empty = pa.table({
+        "at": pa.array([], type=pa.time64("us")),
+        "elapsed": pa.array([], type=pa.duration("ns")),
+    })
+    widget = KeplerGl(data={"clocks": pa.table(columns), "wrap": pa.table({"time": wrapped}), "empty": empty})
+    clocks, wrap, empty_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["clocks"],
+        widget.get_state("data")["data"]["wrap"],
+        widget.get_state("data")["data"]["empty"],
+    )
+
+    time_fields = {"time_us", "time_s", "time_ms", "time_ns", "coded_time"}
+    assert [
+        (field["name"], field["type"], field["analyzerType"], field["format"])
+        for field in clocks["fields"]
+    ] == [
+        (
+            name,
+            "timestamp" if name in time_fields else "real" if name == "lat" else "string",
+            "TIME" if name in time_fields else "FLOAT" if name == "lat" else "STRING",
+            "HH:mm:ss.SSSS" if name in time_fields else "",
+        )
+        for name in columns
+    ]
+    expected_rows = []
+    for index in range(len(columns["lat"])):
+        row = []
+        for name, array in columns.items():
+            value = array.to_pylist()[index]
+            row.append(value if name == "lat" or value is None else str(value))
+        expected_rows.append(row)
+    assert clocks["rows"] == expected_rows
+    assert [(field["type"], field["analyzerType"], field["format"]) for field in wrap["fields"]] == [
+        ("timestamp", "TIME", "HH:mm:ss.SSSS")
+    ]
+    assert wrap["rows"] == [[value] for value in text(wrapped)]
+    assert empty_decoded["rows"] == []
+    assert [(field["name"], field["type"], field["analyzerType"], field["format"]) for field in empty_decoded["fields"]] == [
+        ("at", "timestamp", "TIME", "HH:mm:ss.SSSS"),
+        ("elapsed", "string", "STRING", ""),
+    ]
+
+
+def test_arrow_clock_accessor_keeps_milliseconds(load_widget_datasets):
+    import pyarrow as pa
+
+    # Whole seconds first, followed by a fraction in the same second.
+    table = pa.table({"clock": pa.array([None, 1000000, 1123456], type=pa.time64("us"))})
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    missing, whole, fractional = decoded["timestamps"]["clock"]
+    assert missing is None
+    assert fractional - whole == 123
+
+
+def test_all_null_arrow_clock_preserves_schema(load_widget_datasets):
+    import pyarrow as pa
+
+    table = pa.table({
+        "clock": pa.array([None, None], type=pa.time32("ms")),
+        "measure": pa.array([1, 2], type=pa.float64()),
+    })
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"]] == ["timestamp", "real"]
+    assert decoded["rows"] == [[None, 1], [None, 2]]
+
+
+def test_arrow_temporal_types_survive_h3_inference(load_widget_datasets):
+    import pyarrow as pa
+
+    table = pa.table({
+        "hex": ["8928308280fffff"],
+        "clock": pa.array([None], type=pa.time64("us")),
+        "elapsed": pa.array([60], type=pa.duration("s")),
+    })
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"]] == ["h3", "timestamp", "string"]
+    assert decoded["rows"] == [["8928308280fffff", None, "0:01:00"]]
+
+
 def test_arrow_decimal_preserves_subnormal_and_zero(load_widget_datasets):
     import pyarrow as pa
 
