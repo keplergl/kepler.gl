@@ -978,6 +978,54 @@ def test_widget_nested_pandas_and_decimal_state_is_json_serializable():
         json_packer(state)
 
 
+@pytest.mark.filterwarnings("error:Message serialization failed")
+def test_widget_packs_nested_numpy_float_arrays():
+    import json
+    import numpy as np
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    value = {
+        "values": np.array([1.0, np.nan]),
+        "matrix": np.array([[1.5, np.inf], [-np.inf, np.nan]], dtype=np.float32),
+        "scalar": np.array(np.nan),
+    }
+    widget = KeplerGl(data={"d": pd.DataFrame({"metadata": [value]})})
+    rows = json.loads(json_packer(widget.get_state("data")["data"]))["d"]["data"]["data"]
+    assert rows == [[{"values": [1.0, None], "matrix": [[1.5, None], [None, None]], "scalar": None}]]
+    assert np.isnan(value["values"][1])
+
+
+@pytest.mark.parametrize("tz", ["UTC", "America/Los_Angeles"])
+def test_widget_packs_nested_timestamps_without_kernel_timezone(tz, monkeypatch):
+    import datetime
+    import json
+    import time
+    import numpy as np
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the kernel timezone requires tzset")
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", tz)
+            time.tzset()
+            value = {"times": [
+                pd.Timestamp("2024-01-01"), datetime.datetime(2024, 1, 1, 12),
+                pd.Timestamp("2024-01-01T12:00:00.123456789+05:30"),
+                np.datetime64("2024-01-01T12:00:00.000000001"), pd.NaT,
+            ]}
+            widget = KeplerGl(data={"d": pd.DataFrame({"metadata": [value]})})
+            rows = json.loads(json_packer(widget.get_state("data")["data"]))["d"]["data"]["data"]
+            assert rows == [[{"times": [
+                "2024-01-01T00:00:00.000000", "2024-01-01T12:00:00.000000",
+                "2024-01-01T12:00:00.123456789+0530", "2024-01-01T12:00:00.000000001", None,
+            ]}]]
+    finally:
+        time.tzset()
+
+
 def test_widget_packs_decimal_and_duration_list_columns():
     import json
     from decimal import Decimal
