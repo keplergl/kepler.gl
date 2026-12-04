@@ -259,6 +259,8 @@ def _json_safe_cell(value, column: str):
     """
     if value is None or value is pd.NA or value is pd.NaT:
         return None
+    if isinstance(value, np.datetime64) and np.isnat(value):
+        return None
     if isinstance(value, (float, np.floating)):
         return value if np.isfinite(value) else None
     if isinstance(value, Decimal):
@@ -267,6 +269,12 @@ def _json_safe_cell(value, column: str):
         return str(value)
     if isinstance(value, (datetime.timedelta, np.timedelta64)):
         return _duration_to_json(value)
+    # pandas can expose list cells as NumPy arrays. Iterate their original
+    # scalars because ndarray.tolist() discards units on sub-nanosecond durations.
+    if type(value) is np.ndarray and value.dtype.kind in ("O", "m", "M"):
+        if value.ndim == 0:
+            return _json_safe_cell(value[()], column)
+        return [_json_safe_cell(item, column) for item in value]
     if isinstance(value, (list, tuple)):
         return [_json_safe_cell(item, column) for item in value]
     if isinstance(value, dict):
