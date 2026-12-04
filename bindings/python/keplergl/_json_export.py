@@ -15,10 +15,13 @@ import re
 from decimal import Decimal
 from typing import Optional
 
+import geopandas as gpd
+import h3
 import numpy as np
 import pandas as pd
-import geopandas as gpd
 import pyarrow as pa
+from shapely import wkt
+from shapely.errors import ShapelyError
 
 from .serializers import (
     _GEOJSON_TYPES,
@@ -45,18 +48,23 @@ _ANALYZER_TYPES = {
     "boolean": "BOOLEAN",
     "timestamp": "DATETIME",
     "geojson": "GEOMETRY",
+    "date": "DATE",
+    "h3": "H3",
     "string": "STRING",
     "array": "ARRAY",
     "object": "OBJECT",
 }
 
+_JS_SAFE_INTEGER = 2**53 - 1
 _NUMBER_TEXT = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
 _INTEGER_TEXT = re.compile(r"[+-]?\d+")
+_DATE_TEXT = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TIMESTAMP_TEXT = re.compile(
-    r"^(?P<date>\d{4}-\d{2}-\d{2})"
-    r"(?:T(?P<time>\d{2}:\d{2}:\d{2})(?:\.(?P<frac>\d{1,9}))?)?"
-    r"(?P<offset>Z|[+-]\d{2}:?\d{2})?$"
+    r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?"
 )
+_CLOCK_TEXT = re.compile(r"\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?")
+_WKT_PREFIX = re.compile(r"^(?:POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\b", re.I)
+_CSV_NULLS = {"", "null", "NULL", "Null", "NaN", "/N"}
 _BOOLEAN_TEXT = {"true": True, "false": False, "True": True, "False": False}
 
 
@@ -70,53 +78,107 @@ def _saved_field(name: str, kind: str, field_format: str = "") -> dict:
     }
 
 
-def _timestamp_format(values) -> str:
-    """Moment format that matches these strings, or '' when they do not agree.
+def _temporal_column(values, sample, declared_type, clock_day):
+    """Return metadata and values that the JS importer validates as one format."""
+    if _DATE_TEXT.fullmatch(sample) and all(
+        value is None or _DATE_TEXT.fullmatch(value) for value in values
+    ):
+        try:
+            for value in values:
+                if value is not None:
+                    datetime.date.fromisoformat(value)
+        except ValueError:
+            return None
+        kind = "timestamp" if declared_type == "timestamp" else "date"
+        return kind, "YYYY-M-D", values
 
-    Import rejects a timestamp whose format does not match the sample, then
-    re-infers every column. An empty format would turn a padded id in the same
-    table into an integer.
-    """
-    shapes = []
+    if _CLOCK_TEXT.fullmatch(sample):
+        if not all(value is None or _CLOCK_TEXT.fullmatch(value) for value in values):
+            return None
+        try:
+            for value in values:
+                if value is not None:
+                    datetime.time.fromisoformat(value[:8])
+        except ValueError:
+            return None
+        # A date makes nanosecond clocks readable by the saved-map analyzer.
+        # Keep the filter's UTC day, or use the epoch day used by Kepler JSON
+        # for an unfiltered Arrow time-of-day column.
+        clocks = [None if v is None else clock_day + "T" + (v if "." in v else v + ".0")
+                  for v in values]
+        return "timestamp", "YYYY-M-DTHH:mm:ss.SSSS", clocks
+
+    if not (_TIMESTAMP_TEXT.fullmatch(sample) or _DATE_TEXT.fullmatch(sample)):
+        return None
+    normalized = []
     for value in values:
         if value is None:
+            normalized.append(None)
             continue
-        if not isinstance(value, str):
-            return ""
-        match = _TIMESTAMP_TEXT.fullmatch(value)
-        if not match:
-            return ""
-        if not match.group("time"):
-            shapes.append(("date", False))
-            continue
-        fraction = match.group("frac") or ""
-        offset = match.group("offset") or ""
-        # The analyzer ignores a trailing Z, and drops a numeric offset once the
-        # fraction is longer than six digits.
-        zoned = bool(offset) and offset != "Z" and len(fraction) <= 6
-        shapes.append(("fraction" if fraction else "second", zoned))
-    if not shapes:
-        return ""
-    kinds = {kind for kind, _zoned in shapes}
-    if kinds == {"date"}:
-        return "YYYY-M-D"
-    if len(kinds) != 1:
-        return ""
-    zoned_flags = {zoned for _kind, zoned in shapes}
-    if len(zoned_flags) != 1:
-        return ""
-    zoned = True in zoned_flags
-    kind = next(iter(kinds))
-    if kind == "fraction":
-        return "YYYY-M-DTHH:mm:ss.SSSSZZ" if zoned else "YYYY-M-DTHH:mm:ss.SSSS"
-    return "YYYY-M-DTHH:mm:ssZZ" if zoned else "YYYY-M-DTH:m:s"
+        if not (_TIMESTAMP_TEXT.fullmatch(value) or _DATE_TEXT.fullmatch(value)):
+            return None
+        try:
+            stamp = pd.Timestamp(value)
+        except (ValueError, OverflowError):
+            return None
+        # Moment's fractional-second format can discard an offset after six
+        # digits. Convert zoned values to UTC before formatting at full precision.
+        zoned = stamp.tzinfo is not None
+        if zoned:
+            stamp = stamp.tz_convert("UTC").tz_localize(None)
+        precision = "nanoseconds" if stamp.nanosecond else "microseconds"
+        normalized.append(stamp.isoformat(timespec=precision) + ("Z" if zoned else ""))
+    return "timestamp", "YYYY-M-DTHH:mm:ss.SSSS", normalized
 
 
-def _apply_timestamp_formats(fields, rows):
+def _clock_filter_days(saved):
+    days = {}
+    filters = (saved["config"].get("visState") or {}).get("filters") or []
+    for filt in filters:
+        if not isinstance(filt, dict) or filt.get("type") != "timeRange":
+            continue
+        bounds = filt.get("value")
+        if not isinstance(bounds, list) or not bounds or not isinstance(bounds[0], (int, float)):
+            continue
+        try:
+            day = datetime.datetime.fromtimestamp(bounds[0] / 1000, datetime.timezone.utc).date()
+        except (ValueError, OverflowError, OSError):
+            continue
+        ids, names = filt.get("dataId"), filt.get("name")
+        if isinstance(ids, list) and isinstance(names, list):
+            days.update(dict.fromkeys(zip(ids, names), day.isoformat()))
+    return days
+
+
+def _finish_saved_fields(fields, rows, dataset_id, clock_days, infer_numbers):
     for index, field in enumerate(fields):
-        if field.get("type") == "timestamp":
-            field["format"] = _timestamp_format(row[index] for row in rows)
-    return fields
+        if field["type"] not in ("string", "timestamp"):
+            continue
+        values = [row[index] for row in rows]
+        present = [value for value in values if value is not None]
+        if not present or not all(isinstance(value, str) for value in present):
+            continue
+        if field["type"] == "string":
+            if _is_h3(present[0]):
+                fields[index] = _saved_field(field["name"], "h3")
+                continue
+            if all(_is_geojson_value(value) for value in present):
+                fields[index] = _saved_field(field["name"], "geojson")
+                continue
+        day = clock_days.get((dataset_id, field["name"]), "1970-01-01")
+        temporal = _temporal_column(values, present[0], field["type"], day)
+        if temporal is not None:
+            kind, fmt, normalized = temporal
+        elif infer_numbers and field["type"] == "string":
+            kind, normalized = _interpret_text_column(values)
+            if kind == "string":
+                continue
+            fmt = ""
+        else:
+            continue
+        fields[index] = _saved_field(field["name"], kind, fmt)
+        for row, value in zip(rows, normalized):
+            row[index] = value
 
 
 def _field_from_spec(spec: dict) -> dict:
@@ -135,13 +197,15 @@ def _to_jsonable(value, json_encoder):
     if isinstance(value, (bool, np.bool_)):
         return bool(value)
     if isinstance(value, (int, np.integer)):
-        return int(value)
+        # Match the saved-map schema's handling of BigInt, including nested cells.
+        number = int(value)
+        return number if abs(number) <= _JS_SAFE_INTEGER else str(number)
     if isinstance(value, (float, np.floating)):
         number = float(value)
         return number if math.isfinite(number) else None
     if isinstance(value, Decimal):
-        return _decimal_to_json_number(value, "value")
-    if isinstance(value, (datetime.datetime, datetime.date, datetime.time, pd.Timestamp)):
+        return _to_jsonable(_decimal_to_json_number(value, "value"), json_encoder)
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
         if pd.isna(value):
             return None
         return value.isoformat()
@@ -150,22 +214,35 @@ def _to_jsonable(value, json_encoder):
             key if isinstance(key, str) else json.dumps(key): _to_jsonable(item, json_encoder)
             for key, item in value.items()
         }
+    if isinstance(value, np.ndarray):
+        return _to_jsonable(value.tolist(), json_encoder)
     if isinstance(value, (list, tuple)):
         return [_to_jsonable(item, json_encoder) for item in value]
     if json_encoder is None:
         raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
     converted = json_encoder(value)
-    if isinstance(converted, str) or converted is None or isinstance(converted, (int, float, bool)):
-        return None if isinstance(converted, float) and not math.isfinite(converted) else converted
     return _to_jsonable(converted, None)
+
+
+def _is_h3(value):
+    return len(value) in (15, 16) and h3.is_valid_cell(value)
 
 
 def _is_geojson_value(value) -> bool:
     if isinstance(value, dict):
         return value.get("type") in _GEOJSON_TYPES
-    if isinstance(value, str):
-        return _try_parse_geojson(value) is not None or _is_complete_digit_wkb(value)
-    return False
+    if not isinstance(value, str):
+        return False
+    value = value.strip()
+    if value.startswith("{"):
+        return _try_parse_geojson(value) is not None
+    if _WKT_PREFIX.match(value):
+        try:
+            wkt.loads(value)
+            return True
+        except (ValueError, ShapelyError):
+            return False
+    return _is_complete_digit_wkb(value)
 
 
 def _kind_from_values(values) -> str:
@@ -178,10 +255,10 @@ def _kind_from_values(values) -> str:
         return "integer"
     if all(type(value) in (int, float) for value in present):
         return "real"
-    if all(_is_geojson_value(value) for value in present):
-        return "geojson"
     if all(isinstance(value, str) for value in present):
         return "string"
+    if all(_is_geojson_value(value) for value in present):
+        return "geojson"
     if all(isinstance(value, dict) for value in present):
         return "object"
     if all(isinstance(value, list) for value in present):
@@ -209,16 +286,6 @@ def _dtype_kind(dtype) -> Optional[str]:
     return None
 
 
-def _check_js_safe_integers(table: pa.Table) -> None:
-    import pyarrow.compute as pc
-
-    for field, column in zip(table.schema, table.columns):
-        if pa.types.is_int64(field.type) or pa.types.is_uint64(field.type):
-            bounds = pc.min_max(column).as_py()
-            if any(value is not None and abs(value) > 2**53 - 1 for value in bounds.values()):
-                raise ValueError(f"column {field.name!r} exceeds the JavaScript safe integer range")
-
-
 def _features_from_geojson(geojson: dict):
     """Match ``@mapbox/geojson-normalize`` for the documents HTML export accepts."""
     if not isinstance(geojson, dict):
@@ -240,53 +307,28 @@ def _geojson_records(geojson: dict, json_encoder):
     if features is None:
         raise ValueError("dataset is not GeoJSON")
 
-    prop_names: list[str] = []
-    seen = set()
+    prop_names = {}
     kept = []
     for feature in features:
         if not isinstance(feature, dict):
             continue
         geometry = feature.get("geometry")
-        # Keep a feature that has a geometry, and an unlocated Feature whose
-        # geometry is explicitly null. A missing geometry key is not a row.
-        if not (
-            geometry
-            or (feature.get("type") == "Feature" and "geometry" in feature and geometry is None)
+        if not geometry and not (
+            feature.get("type") == "Feature" and "geometry" in feature and geometry is None
         ):
             continue
-        properties = feature.get("properties")
-        properties = properties if isinstance(properties, dict) else {}
-        row_props = {}
-        for key, raw in properties.items():
-            name = key if isinstance(key, str) else json.dumps(key)
-            if name == "_geojson":
-                continue
-            row_props[name] = _to_jsonable(raw, json_encoder)
-            if name not in seen:
-                seen.add(name)
-                prop_names.append(name)
-        stored = {
-            "type": "Feature",
-            "geometry": _to_jsonable(geometry, json_encoder),
-            "properties": {},
-        }
-        if "id" in feature:
-            stored["id"] = _to_jsonable(feature["id"], json_encoder)
-        kept.append((stored, row_props))
+        stored = _to_jsonable(feature, json_encoder)
+        if not isinstance(stored.get("properties"), dict):
+            stored["properties"] = {}
+        # Keep the original feature, including its id, bbox and foreign members.
+        # The reserved name is available inside the feature but not as another column.
+        prop_names.update(dict.fromkeys(name for name in stored["properties"] if name != "_geojson"))
+        kept.append(stored)
 
-    # A later feature can introduce a property. Fill it on earlier features too.
-    for stored, props in kept:
-        stored["properties"] = {name: props.get(name) for name in prop_names}
-
+    rows = [[feature, *[feature["properties"].get(name) for name in prop_names]] for feature in kept]
     fields = [_saved_field("_geojson", "geojson")]
-    fields.extend(
-        _saved_field(name, _kind_from_values([props.get(name) for _, props in kept]))
-        for name in prop_names
-    )
-    rows = [
-        [stored, *[props.get(name) for name in prop_names]]
-        for stored, props in kept
-    ]
+    for index, name in enumerate(prop_names, start=1):
+        fields.append(_saved_field(name, _kind_from_values([row[index] for row in rows])))
     return fields, rows, set(prop_names)
 
 
@@ -306,28 +348,16 @@ def _frame_records(frame: pd.DataFrame, json_encoder):
             kind = _dtype_kind(frame.dtypes.iloc[index])
             if kind is None:
                 kind = _kind_from_values([row[index] for row in rows])
-            elif kind == "string" and rows:
-                # Period and interval labels stay text. Geometry stored as objects does not.
-                inferred = _kind_from_values([row[index] for row in rows])
-                if inferred == "geojson":
-                    kind = inferred
         fields.append(_saved_field(name, kind))
-    return _apply_timestamp_formats(fields, rows), rows, None
+    return fields, rows, None
 
 
 def _interpret_text_column(values):
     present = [value for value in values if value is not None]
     if present and all(value in _BOOLEAN_TEXT for value in present):
         return "boolean", [None if value is None else _BOOLEAN_TEXT[value] for value in values]
-    if present and all(_is_complete_digit_wkb(value) for value in present):
-        return "geojson", list(values)
-    if present and all(_try_parse_geojson(value) is not None for value in present):
-        return "geojson", list(values)
-    if any(
-        _LEADING_ZERO_TEXT.fullmatch(value) and not _is_complete_digit_wkb(value)
-        for value in present
-    ):
-        return "string", list(values)
+    if any(_LEADING_ZERO_TEXT.fullmatch(v) for v in present):
+        return "string", values
 
     numbers = []
     any_float = False
@@ -336,6 +366,8 @@ def _interpret_text_column(values):
             numbers.append(None)
             continue
         if _INTEGER_TEXT.fullmatch(value):
+            if len(value.lstrip("+-")) > 16 or abs(int(value)) > _JS_SAFE_INTEGER:
+                return "string", values
             numbers.append(int(value))
             continue
         if _NUMBER_TEXT.fullmatch(value):
@@ -351,32 +383,35 @@ def _interpret_text_column(values):
 
 
 def _csv_records(text: str):
-    rows = list(csv.reader(io.StringIO(text)))
+    # Match processCsvData's first-line column count and tie order. A quoted
+    # delimiter in a header is part of its field name.
+    header_line = io.StringIO(text, newline="").readline()
+    delimiter = max(",\t;|", key=lambda sep: len(next(csv.reader([header_line], delimiter=sep))))
+    rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
     if not rows:
         return [], [], None
     header = [str(name) for name in rows[0]]
     width = len(header)
     body = []
     for row in rows[1:]:
-        cells = [cell if cell != "" else None for cell in row[:width]]
+        cells = [None if cell in _CSV_NULLS else cell for cell in row[:width]]
         if len(cells) < width:
             cells.extend([None] * (width - len(cells)))
         body.append(cells)
-    columns = list(zip(*body)) if body else [() for _ in header]
-    interpreted = [_interpret_text_column(list(column)) for column in columns]
-    fields = [_saved_field(name, kind) for name, (kind, _) in zip(header, interpreted)]
-    data = [
-        [interpreted[index][1][row_index] for index in range(width)]
-        for row_index in range(len(body))
-    ]
-    return fields, data, None
+    return [_saved_field(name, "string") for name in header], body, None
 
 
 def _scalar_arrow_records(table: pa.Table, json_encoder):
-    _check_js_safe_integers(table)
     specs = [_empty_arrow_field(field) for field in table.schema]
     kinds = [spec["type"] for spec in specs]
-    raw_rows = zip(*(column.to_pylist() for column in table.columns)) if table.num_columns else []
+    columns = []
+    for column in table.columns:
+        # Python time objects truncate Arrow nanoseconds. Arrow's own formatter
+        # retains them. Map cells should arrive in JS as objects, including nested maps.
+        if pa.types.is_time(column.type):
+            column = column.cast(pa.string())
+        columns.append(column.to_pylist(maps_as_pydicts="strict"))
+    raw_rows = zip(*columns)
     rows = []
     for raw in raw_rows:
         row = []
@@ -386,7 +421,7 @@ def _scalar_arrow_records(table: pa.Table, json_encoder):
                 value = str(value)
             row.append(value)
         rows.append(row)
-    return _apply_timestamp_formats([_field_from_spec(spec) for spec in specs], rows), rows, None
+    return [_field_from_spec(spec) for spec in specs], rows, None
 
 
 def _dataset_records(name: str, dataset, json_encoder):
@@ -421,7 +456,7 @@ def _dataset_records(name: str, dataset, json_encoder):
         return _frame_records(dataset, json_encoder)
     if isinstance(dataset, str):
         return _csv_records(dataset)
-    return None
+    raise ValueError(f"Cannot export dataset {name!r} to JSON: unsupported dataset")
 
 
 def _saved_config(config: Optional[dict]) -> dict:
@@ -462,14 +497,19 @@ def export_map_json(
     if data is None:
         data = {}
     data = _align_export_dataset_ids(data, config, export_name="save_to_json")
+    saved = _saved_config(config)
+    clock_days = _clock_filter_days(saved)
     datasets = []
     geometry_columns = {}
     for name, dataset in data.items():
-        records = _dataset_records(name, dataset, json_encoder)
-        if records is None:
-            continue
-        fields, rows, geometry = records
-        dataset_id = name if isinstance(name, str) else str(name)
+        fields, rows, geometry = _dataset_records(name, dataset, json_encoder)
+        dataset_id = str(name)
+        infer_numbers = not isinstance(dataset, (gpd.GeoDataFrame, pa.Table))
+        _finish_saved_fields(fields, rows, dataset_id, clock_days, infer_numbers)
+        if geometry is not None:
+            names = [field["name"] for field in fields[1:]]
+            for row in rows:
+                row[0]["properties"].update(zip(names, row[1:]))
         datasets.append({
             "version": "v1",
             "data": {
@@ -482,7 +522,7 @@ def export_map_json(
         if geometry is not None:
             geometry_columns[dataset_id] = geometry
 
-    saved = _fixup_geojson_columns(_saved_config(config), geometry_columns)
+    saved = _fixup_geojson_columns(saved, geometry_columns)
     return {
         "datasets": datasets,
         "config": saved,

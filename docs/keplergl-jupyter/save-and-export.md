@@ -49,6 +49,8 @@ map_1.save_to_html(file_name='first_map.html', height=600)
 
 Export the datasets and the map config together as one Kepler JSON file. kepler.gl imports that file (Load Map, or `processKeplerglJSON`) and restores the datasets, the layers and filters bound to them, and the saved camera.
 
+The kepler.gl importer infers field types again when a timestamp column contains only nulls in a nonempty dataset. This can also change other field types, including text IDs such as `001`. To preserve those types with current importers, omit the empty timestamp column from the export or supply a valid timestamp if one is available.
+
 ### Parameters
 
 - **`file_name`**: _optional_ The JSON file name, default is `keplergl_map.json`.

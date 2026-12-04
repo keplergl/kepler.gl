@@ -6,10 +6,12 @@
 import pathlib
 import copy
 import anywidget
+import geopandas as gpd
 import pandas as pd
+import pyarrow as pa
 import traitlets
 
-from .serializers import data_to_json, data_from_json
+from .serializers import _use_arrow_for_dataset, data_to_json, data_from_json
 from ._html_export import (
     DEFAULT_KEPLER_GL_CDN_VERSION,
     _config_has_viewport,
@@ -249,8 +251,15 @@ class KeplerGl(anywidget.AnyWidget):
         data_to_save = data if data is not None else self.data
         config_to_save = config if config is not None else self.config
         resolved_app_name = app_name if app_name is not None else self.app_name
+        # Arrow-backed frames carry physical index columns and typed strings.
+        # Export the same table the notebook sent to its renderer.
+        datasets = dict(data_to_save)
+        for name, frame in data_to_save.items():
+            if (isinstance(frame, pd.DataFrame) and not isinstance(frame, gpd.GeoDataFrame)
+                    and _use_arrow_for_dataset(self, name)):
+                datasets[name] = pa.Table.from_pandas(frame)
         text = export_map_json_text(
-            data=data_to_save,
+            data=datasets,
             config=config_to_save,
             json_encoder=json_encoder,
             app_name=resolved_app_name,

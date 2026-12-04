@@ -17,6 +17,7 @@ dependencies = [
     "pyarrow>=16.0.0",
     "geoarrow-pyarrow>=0.1.2",
     "geoarrow-pandas>=0.1.1",
+    "h3>=4,<5",
 ]
 
 [project.optional-dependencies]

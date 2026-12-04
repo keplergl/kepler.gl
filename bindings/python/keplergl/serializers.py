@@ -333,10 +333,10 @@ def _is_complete_digit_wkb(value: str) -> bool:
     # Even an empty WKB collection has a byte order, type and element count.
     if len(value) < 18 or len(value) % 2 or not value.isascii() or not value.startswith(("00", "01")):
         return False
-    raw = bytes.fromhex(value)
     try:
+        raw = bytes.fromhex(value)
         geometry = wkb.loads(raw)
-    except (ShapelyError, NotImplementedError):
+    except (ValueError, ShapelyError, NotImplementedError):
         return False
     # GEOS accepts trailing bytes. A byte-for-byte round trip rules those out.
     # For other encodings (e.g. big-endian WKB), check whether the reader
@@ -399,11 +399,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             values = map(_datetime_to_json, df.iloc[:, c].astype(value_dtype))
         elif pd.api.types.is_datetime64_any_dtype(dtype):
             # Jupyter adds the kernel's UTC offset to naive datetimes, so send ISO strings.
-            # Series.dt.strftime fails on Arrow-backed timestamps, so format each value.
-            values = (
-                None if pd.isna(t) else t.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
-                for t in df.iloc[:, c]
-            )
+            values = map(_datetime_to_json, df.iloc[:, c])
         elif _is_duration_dtype(value_dtype):
             column = df.iloc[:, c]
             arrow_type = getattr(value_dtype, "pyarrow_dtype", None)

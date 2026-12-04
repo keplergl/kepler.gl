@@ -3,6 +3,8 @@
 
 """Tests for exporting data and config together as Kepler JSON."""
 
+import csv
+import io
 import json
 import shutil
 import subprocess
@@ -164,6 +166,21 @@ class TestExportMapJson:
         assert [field["type"] for field in data["fields"]] == ["real", "real", "integer"]
         assert data["allData"] == [[37.5, -122.4, 7]]
 
+    def test_geojson_preserves_feature_members_and_reserved_property(self):
+        feature = {"type": "Feature", "id": 7, "bbox": [1, 2, 1, 2], "source": "survey",
+                   "properties": {"_geojson": "source label", "name": "station"},
+                   "geometry": {"type": "Point", "coordinates": [1, 2]}}
+        data = export_map_json({"places": feature}, {})["datasets"][0]["data"]
+        assert [field["name"] for field in data["fields"]] == ["_geojson", "name"]
+        assert data["allData"] == [[feature, "station"]]
+
+    def test_invalid_data_override_leaves_existing_file_intact(self, tmp_path):
+        path = tmp_path / "map.json"
+        path.write_text("original map")
+        with pytest.raises(ValueError, match="unsupported dataset"):
+            KeplerGl().save_to_json(file_name=path, data={"bad": object()})
+        assert path.read_text() == "original map"
+
     def test_empty_map_is_still_a_kepler_document(self):
         document = export_map_json({}, {"version": "v1", "config": {"mapState": {"zoom": 4}}})
         assert document["datasets"] == []
@@ -220,6 +237,7 @@ class TestImportKeplerJson:
         assert layers["places"]["radius"] == 8
         assert restored["filters"] == [{
             "id": "value-range",
+            "type": "range",
             "dataId": ["cities"],
             "name": ["value"],
             "value": [100, 150],
@@ -249,6 +267,119 @@ class TestImportKeplerJson:
         assert table["rows"][0][1].startswith("2024-01-15T10:30:00")
         assert restored["layers"][0]["columns"]["lat"] == "lat"
         assert restored["viewport"]["zoom"] == 11
+
+    def test_temporal_spatial_and_text_fields_survive_import(self, import_json_bundle):
+        rows = [
+            {"when": "2024-01-01 02:00:00+02:00", "cell": "8928308280fffff",
+             "code": "001", "label": "01xxxxxxxxxxxxxxxx", "shape": "POINT (2 3)"},
+            {"when": "2024-01-01T00:01:00.123456789Z", "cell": "8928308280bffff",
+             "code": "012", "label": "8928308280ffffe", "shape": "POINT (4 5)"},
+        ]
+        frame = pd.DataFrame(rows)
+        arrow = pa.table({**frame.to_dict("list"), "when": pa.array(
+            [1704067200000000000, 1704067260123456789], type=pa.timestamp("ns", tz="Europe/Paris")
+        )})
+        features = {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "geometry": None, "properties": row} for row in rows
+        ]}
+        sources = {"frame": frame, "geojson": features, "csv": frame.to_csv(index=False), "arrow": arrow}
+        window = [1704067210000, 1704067250000]
+        config = {"visState": {
+            "filters": [{"id": name, "dataId": [name], "name": ["when"],
+                         "type": "timeRange", "value": window} for name in sources],
+            "layers": [{"id": name, "type": "geojson", "config": {
+                "dataId": name, "columns": {"geojson": "shape"}
+            }} for name in sources],
+        }}
+        restored = _import_kepler_json(export_map_json(sources, config), import_json_bundle)
+        filters = {f["id"]: f for f in restored["filters"]}
+        layers = {layer["id"]: layer for layer in restored["layers"]}
+        for name in sources:
+            table = restored["datasets"][name]
+            fields = dict(table["fields"])
+            assert fields["when"] == "timestamp"
+            assert fields["cell"] == "h3"
+            assert fields["code"] == fields["label"] == "string"
+            assert fields["shape"] == "geojson"
+            records = [dict(zip(fields, row)) for row in table["rows"]]
+            assert [row["code"] for row in records] == ["001", "012"]
+            assert [row["label"] for row in records] == [row["label"] for row in rows]
+            assert [pd.Timestamp(row["when"]).value for row in records] == [
+                1704067200000000000, 1704067260123456789
+            ]
+            assert filters[name]["type"] == "timeRange"
+            assert filters[name]["value"] == window
+            assert layers[name]["columns"]["geojson"] == "shape"
+
+    def test_native_times_and_arrow_maps_keep_their_values(self, import_json_bundle):
+        times = pd.to_datetime(["2024-01-01T00:00:00.000000001", "2024-01-01T00:00:00.000000002"])
+        frame = pd.DataFrame({"when": times})
+        arrow = pa.table({
+            "clock": pa.array([123456789, None], type=pa.time64("ns")),
+            "attrs": pa.array([[("rank", 1)], None], type=pa.map_(pa.string(), pa.int64())),
+        })
+        restored = _import_kepler_json(export_map_json({"frame": frame, "arrow": arrow}, {}),
+                                       import_json_bundle)["datasets"]
+        assert [pd.Timestamp(row[0]).value for row in restored["frame"]["rows"]] == [
+            time.value for time in times
+        ]
+        assert restored["arrow"]["fields"] == [["clock", "timestamp"], ["attrs", "object"]]
+        assert restored["arrow"]["rows"] == [["1970-01-01T00:00:00.123456789", {"rank": 1}], [None, None]]
+
+    def test_large_identifiers_survive_javascript_number_precision(self, import_json_bundle):
+        large = 2**53 + 1
+        sources = {
+            "frame": pd.DataFrame({"id": [large]}), "csv": f"id\n{large}\n",
+            "arrow": pa.table({"id": [large], "nested": [[large]]}),
+        }
+        restored = _import_kepler_json(export_map_json(sources, {}), import_json_bundle)["datasets"]
+        assert restored["frame"]["rows"] == restored["csv"]["rows"] == [[str(large)]]
+        assert restored["arrow"]["rows"] == [[str(large), [str(large)]]]
+
+    def test_arrow_clock_filter_keeps_its_original_day(self, import_json_bundle):
+        table = pa.table({"clock": pa.array([0, 30000123456], type=pa.time64("ns"))})
+        window = [1704067210000, 1704067220000]
+        config = {"visState": {"filters": [{"id": "clock", "dataId": ["events"], "name": ["clock"],
+                                            "type": "timeRange", "value": window}]}}
+        state = _import_kepler_json(export_map_json({"events": table}, config), import_json_bundle)
+        assert state["filters"][0]["type"] == "timeRange"
+        assert state["filters"][0]["value"] == window
+        assert state["datasets"]["events"]["rows"][1] == ["2024-01-01T00:00:30.000123456"]
+
+    def test_widget_numeric_text_and_arrow_index_survive_import(self, tmp_path, import_json_bundle):
+        frame = pd.DataFrame({"value": ["100", "200"]}, index=pd.Index([4, 7], name="station"))
+        widget = KeplerGl(data={"cities": frame}, config=_point_config())
+        widget.add_data(frame, "arrow", use_arrow=True)
+        path = tmp_path / "map.json"
+        widget.save_to_json(path)
+        restored = _import_kepler_json(json.loads(path.read_text()), import_json_bundle)
+        assert restored["datasets"]["arrow"]["fields"] == [["value", "string"], ["station", "integer"]]
+        assert restored["datasets"]["arrow"]["rows"] == [["100", 4], ["200", 7]]
+        assert restored["datasets"]["cities"]["fields"] == [["value", "integer"]]
+        assert restored["filters"][0]["type"] == "range"
+        assert restored["filters"][0]["value"] == [100, 150]
+
+    def test_delimited_coordinates_keep_their_point_layers(self, import_json_bundle):
+        sources = {}
+        layers = []
+        delimiters = {"tsv": "\t", "semicolon": ";", "pipe": "|", "csv": ","}
+        for name, sep in delimiters.items():
+            stream = io.StringIO()
+            writer = csv.writer(stream, delimiter=sep)
+            writer.writerows([["lat", "lng", "label,;|"], [37.5, -122.4, 'a"b' + sep + "c"],
+                              [38.5, -123.4, "NULL"]])
+            sources[name] = stream.getvalue()
+            layer = _point_config(name)["config"]["visState"]["layers"][0]
+            layers.append({**layer, "id": name})
+        restored = _import_kepler_json(
+            export_map_json(sources, {"visState": {"layers": layers}}), import_json_bundle
+        )
+        for name, sep in delimiters.items():
+            data = restored["datasets"][name]
+            assert data["fields"] == [["lat", "real"], ["lng", "real"], ["label,;|", "string"]]
+            assert data["rows"] == [[37.5, -122.4, 'a"b' + sep + "c"], [38.5, -123.4, None]]
+        assert {(layer["id"], layer["columns"]["lat"], layer["columns"]["lng"])
+                for layer in restored["layers"]} == {(name, "lat", "lng") for name in sources}
 
     def test_renamed_dataset_still_binds_after_import(self, sample_df, import_json_bundle):
         with pytest.warns(UserWarning, match="cities"):

@@ -66,7 +66,7 @@ async function main() {
       ),
       radius: layer.config.visConfig.radius
     })),
-    filters: visState.filters.map(({id, dataId, name, value}) => ({id, dataId, name, value})),
+    filters: visState.filters.map(({id, type, dataId, name, value}) => ({id, type, dataId, name, value})),
     viewport: {
       latitude: mapState.latitude,
       longitude: mapState.longitude,
