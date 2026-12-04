@@ -1425,6 +1425,7 @@ class TestSaveToHtml:
         assert _decode_json_after(page, "\n      loadScript(") == widget_renderer_url
 
         restored = _load_exported_layers(page, export_layers_bundle)
+        assert restored["viewport"] == config["config"]["mapState"]
         assert restored["layers"] == {"locations": "point", "totals": "donut"}
         assert restored["categories"] == ["value"]
         assert restored["fields"] == [
@@ -1656,13 +1657,103 @@ class TestSaveToHtml:
         assert '"Override"' in content
 
     def test_center_map_default_true_in_save_to_html(self, sample_df, tmp_path):
-        """save_to_html defaults center_map=True (unlike export_map_html's False)."""
+        """Without a saved viewport, save_to_html still fits the map to the data."""
         widget = KeplerGl(data={"d": sample_df})
         out = str(tmp_path / "map.html")
         widget.save_to_html(file_name=out)
         with open(out) as f:
             content = f.read()
         assert "centerMap: true" in content
+
+    def test_saved_map_state_is_kept(self, sample_df, tmp_path):
+        """Latitude, longitude, and zoom from the widget must survive HTML export."""
+        config = {
+            "version": "v1",
+            "config": {"mapState": {"latitude": 45.0, "longitude": 9.0, "zoom": 8}},
+        }
+        widget = KeplerGl(data={"d": sample_df}, config=config)
+        out = tmp_path / "map.html"
+        widget.save_to_html(file_name=str(out))
+        content = out.read_text()
+        assert '"latitude": 45.0' in content
+        assert '"longitude": 9.0' in content
+        assert '"zoom": 8' in content
+        assert "centerMap: false" in content
+
+    def test_export_config_viewport_is_kept(self, sample_df, tmp_path):
+        """The config written into the file decides whether to fit the data."""
+        widget = KeplerGl(data={"d": sample_df})
+        out = tmp_path / "map.html"
+        widget.save_to_html(
+            file_name=str(out),
+            config={"mapState": {"latitude": 10, "longitude": 20, "zoom": 4}},
+        )
+        content = out.read_text()
+        assert '"zoom": 4' in content
+        assert "centerMap: false" in content
+
+    def test_layer_config_without_viewport_still_fits_data(self, sample_df, tmp_path):
+        config = {"version": "v1", "config": {"visState": {"layers": []}}}
+        widget = KeplerGl(data={"d": sample_df}, config=config)
+        out = tmp_path / "map.html"
+        widget.save_to_html(file_name=str(out))
+        assert "centerMap: true" in out.read_text()
+
+    @pytest.mark.parametrize("state", [
+        {}, {"pitch": 45}, {"isSplit": True}, {"zoom": 8}, {"latitude": 12},
+        {"longitude": 15}, {"latitude": None, "longitude": 15},
+        {"latitude": False, "longitude": 15}, {"latitude": 12, "longitude": "15"},
+        {"latitude": float("nan"), "longitude": 15},
+        {"latitude": 12, "longitude": 15, "zoom": None},
+    ])
+    def test_state_without_usable_center_still_fits_data(self, state, sample_df, tmp_path):
+        widget = KeplerGl(
+            data={"d": sample_df},
+            config={"version": "v1", "config": {"mapState": state}},
+        )
+        out = tmp_path / "map.html"
+        widget.save_to_html(file_name=out)
+        assert "centerMap: true" in out.read_text()
+
+    @pytest.mark.parametrize("config", [
+        {"config": {"mapState": {"latitude": 0, "longitude": 0}}},
+        {"version": "unknown", "config": {"mapState": {"latitude": 0, "longitude": 0}}},
+        {"version": "v1", "config": {}, "mapState": {"latitude": 0, "longitude": 0}},
+    ])
+    def test_viewport_ignored_by_renderer_still_fits_data(self, config, sample_df, tmp_path):
+        out = tmp_path / "map.html"
+        KeplerGl(data={"d": sample_df}, config=config).save_to_html(file_name=out)
+        assert "centerMap: true" in out.read_text()
+
+    def test_legacy_center_without_zoom_is_kept(self, sample_df, tmp_path):
+        config = {"version": "v0", "config": {"mapState": {"latitude": 0, "longitude": 0}}}
+        out = tmp_path / "map.html"
+        KeplerGl(data={"d": sample_df}, config=config).save_to_html(file_name=out)
+        assert "centerMap: false" in out.read_text()
+
+    @pytest.mark.parametrize("synced", [True, False])
+    def test_only_independent_split_views_supply_a_center(self, synced, sample_df, tmp_path):
+        state = {
+            "isSplit": True, "isViewportSynced": synced,
+            "splitMapViewports": [{"latitude": 0, "longitude": 0}, {"latitude": 40, "longitude": 10}],
+        }
+        config = {"version": "v1", "config": {"mapState": state}}
+        out = tmp_path / "map.html"
+        KeplerGl(data={"d": sample_df}, config=config).save_to_html(file_name=out)
+        assert ("centerMap: true" if synced else "centerMap: false") in out.read_text()
+
+    def test_center_map_true_replaces_saved_viewport(self, sample_df, tmp_path):
+        config = {"version": "v1", "config": {"mapState": {"latitude": 0, "longitude": 0, "zoom": 8}}}
+        widget = KeplerGl(data={"d": sample_df}, config=config)
+        out = tmp_path / "map.html"
+        widget.save_to_html(file_name=str(out), center_map=True)
+        assert "centerMap: true" in out.read_text()
+
+    def test_center_map_false_without_saved_viewport(self, sample_df, tmp_path):
+        widget = KeplerGl(data={"d": sample_df})
+        out = tmp_path / "map.html"
+        widget.save_to_html(file_name=str(out), center_map=False)
+        assert "centerMap: false" in out.read_text()
 
     def test_mapbox_token_inherited_from_widget(self, sample_df, tmp_path):
         widget = KeplerGl(data={"d": sample_df}, mapbox_token="pk.widget_token")

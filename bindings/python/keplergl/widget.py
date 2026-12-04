@@ -10,7 +10,11 @@ import pandas as pd
 import traitlets
 
 from .serializers import data_to_json, data_from_json
-from ._html_export import export_map_html, DEFAULT_KEPLER_GL_CDN_VERSION
+from ._html_export import (
+    DEFAULT_KEPLER_GL_CDN_VERSION,
+    _config_has_viewport,
+    export_map_html,
+)
 
 _STATIC_DIR = pathlib.Path(__file__).parent / "static"
 
@@ -135,7 +139,7 @@ class KeplerGl(anywidget.AnyWidget):
         data=None,
         config=None,
         read_only=False,
-        center_map=True,
+        center_map=None,
         mapbox_token=None,
         json_encoder=str,
         app_name=None,
@@ -156,7 +160,10 @@ class KeplerGl(anywidget.AnyWidget):
             config: Map config dict. If None, uses current widget config.
                 Layers and filters match datasets by ``dataId``.
             read_only: If True, hide side panel to disable map customization.
-            center_map: If True, fit map bounds to the data (default: True).
+            center_map: If True, fit the map to the data. That replaces the
+                latitude, longitude, and zoom saved in the config. If False,
+                keep the saved viewport. If None (default), keep a saved
+                latitude and longitude. Without a complete center, fit the data.
             mapbox_token: Mapbox access token. Required for Mapbox basemap styles
                 (e.g. "Dark", "Muted Light"). If None, uses the token set at
                 widget creation. Pass ``""`` to export without a token, for free
@@ -187,6 +194,9 @@ class KeplerGl(anywidget.AnyWidget):
             resolved_height = self.height
         else:
             resolved_height = None
+
+        if center_map is None:
+            center_map = not _config_has_viewport(config_to_save)
 
         html = export_map_html(
             data=data_to_save,
