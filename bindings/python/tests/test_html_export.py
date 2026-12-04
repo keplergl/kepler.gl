@@ -14,6 +14,7 @@ import subprocess
 import pandas as pd
 import geopandas as gpd
 import pytest
+from shapely import wkb
 from shapely.geometry import Point
 
 from keplergl import KeplerGl
@@ -389,11 +390,20 @@ class TestSerializeDatasetsForHtml:
         table = pa.table({
             "lat": pa.array([], type=pa.float64()),
             "lng": pa.array([], type=pa.float64()),
+            "tags": pa.array([], type=pa.list_(pa.string())),
+            "meta": pa.array([], type=pa.struct([("category", pa.string())])),
+            "coded": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int32()), pa.array([], type=pa.list_(pa.string(), 2)),
+            ),
+            "attrs": pa.array([], type=pa.map_(pa.string(), pa.string())),
         })
         js, _ = _serialize_datasets_for_html({"empty": table})
         data = _decode_json_after(js, "data: ")
         assert data["rows"] == []
-        assert [(f["name"], f["type"]) for f in data["fields"]] == [("lat", "real"), ("lng", "real")]
+        assert [(f["name"], f["type"], f["analyzerType"]) for f in data["fields"]] == [
+            ("lat", "real", "FLOAT"), ("lng", "real", "FLOAT"), ("tags", "array", "ARRAY"),
+            ("meta", "object", "OBJECT"), ("coded", "array", "ARRAY"), ("attrs", "object", "OBJECT"),
+        ]
 
     def test_empty_geodataframe_keeps_schema(self):
         """A zero-row GeoDataFrame keeps the columns the widget loads."""
@@ -586,6 +596,114 @@ class TestSerializeDatasetsForHtml:
         js, _ = _serialize_datasets_for_html({"g": feature})
         assert "<" not in js
         assert _decode_json_after(js, "keplerGl.processGeojson(")["properties"]["name"] == payload
+
+
+def _processed_html_datasets(js: str):
+    """Run a dataset snippet with the binding's locked processors."""
+    binding = Path(__file__).resolve().parents[1]
+    processor_manifest = binding / "node_modules/@kepler.gl/processors/package.json"
+    if not shutil.which("node") or not processor_manifest.is_file():
+        pytest.skip("HTML processor tests require Node and the widget's npm dependencies")
+    script = """
+const keplerGl = require('./node_modules/@kepler.gl/processors');
+const datasets = [];
+eval(require('fs').readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(datasets.map(function(dataset) {
+  return {
+    fields: dataset.data.fields.map(function(field) { return [field.name, field.type]; }),
+    rows: dataset.data.rows
+  };
+})));
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        input=js,
+        cwd=binding,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+class TestHtmlExportLeadingZeroText:
+    """Digit strings that lose spelling under parseInt stay text."""
+
+    def test_dataframe_codes_survive_locked_processor(self):
+        df = pd.DataFrame({"code": ["001", "002", "012"]})
+        js, _ = _serialize_datasets_for_html({"data": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [["001"], ["002"], ["012"]]
+
+    def test_leading_zero_column_does_not_block_numeric_parsing(self):
+        df = pd.DataFrame({
+            "code": ["001", None, "+002", "-012", "00"],
+            "count": ["10", "11", "12", "13", "14"],
+            "lat": [37.5, 38.5, 39.5, 40.5, 41.5],
+            "when": pd.to_datetime(["2024-01-15 10:30:00"] * 5),
+        })
+        js, _ = _serialize_datasets_for_html({"places": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [
+            ["code", "string"],
+            ["count", "integer"],
+            ["lat", "real"],
+            ["when", "timestamp"],
+        ]
+        assert [row[0] for row in processed["rows"]] == ["001", None, "+002", "-012", "00"]
+        assert [row[1] for row in processed["rows"]] == [10, 11, 12, 13, 14]
+        assert processed["rows"][0][2] == 37.5
+        assert processed["rows"][0][3] == "2024-01-15T10:30:00.000000"
+
+    def test_later_leading_zero_keeps_the_whole_column_as_text(self):
+        df = pd.DataFrame({"code": ["10", "001"]})
+        js, _ = _serialize_datasets_for_html({"data": df})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [["10"], ["001"]]
+
+    @pytest.mark.parametrize("big_endian", [False, True])
+    def test_digit_only_wkb_keeps_geometry_but_padded_ids_stay_text(self, big_endian):
+        origin = wkb.dumps(Point(0, 0), hex=True, big_endian=big_endian)
+        # A truncated WKB header among labels can also be inferred as geometry.
+        ids = ["0101000000", "London", "Rome", "Paris", "Berlin", "Oslo"]
+        shapes = [origin, Point(1, 2).wkb_hex, None, None, None, None]
+        js, _ = _serialize_datasets_for_html({"data": pd.DataFrame({"shape": shapes, "id": ids})})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["shape", "geojson"], ["id", "string"]]
+        assert processed["rows"] == [list(row) for row in zip(shapes, ids)]
+
+    def test_padded_id_after_wkb_inference_sample_keeps_column_text(self):
+        origin = Point(0, 0).wkb_hex
+        values = [origin] * 51 + [origin + "00"]
+        js, _ = _serialize_datasets_for_html({"data": pd.DataFrame({"code": values})})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [[value] for value in values]
+
+    def test_plain_digit_strings_still_use_processCsvData(self):
+        df = pd.DataFrame({"n": ["10", "11"], "fraction": ["00.5", "01.5"]})
+        js, _ = _serialize_datasets_for_html({"n": df})
+        assert "keplerGl.processCsvData(JSON.parse(" in js
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["n", "integer"], ["fraction", "real"]]
+        assert processed["rows"] == [[10, 0.5], [11, 1.5]]
+
+    def test_raw_csv_keeps_its_existing_numeric_inference(self):
+        js, _ = _serialize_datasets_for_html({"data": "code\n001\n012"})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "integer"]]
+        assert processed["rows"] == [[1], [12]]
+
+    def test_arrow_string_codes_survive_locked_processor(self):
+        pa = pytest.importorskip("pyarrow")
+        table = pa.table({"code": ["001", "012"], "count": [10, 11]})
+        js, _ = _serialize_datasets_for_html({"data": table})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"], ["count", "integer"]]
+        assert processed["rows"] == [["001", 10], ["012", 11]]
 
 
 class TestExportedGeometryColumns:

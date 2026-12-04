@@ -14,11 +14,18 @@ export default {
     const widget = new KeplerGlWidget(model, el);
     widget.mount();
 
-    model.on('change:data', () => widget.onDataChange());
-    model.on('change:config', () => widget.onConfigChange());
-    model.on('change:height', () => widget.onHeightChange());
+    const onDataChange = () => widget.onDataChange();
+    const onConfigChange = () => widget.onConfigChange();
+    const onHeightChange = () => widget.onHeightChange();
+
+    model.on('change:data', onDataChange);
+    model.on('change:config', onConfigChange);
+    model.on('change:height', onHeightChange);
 
     return () => {
+      model.off('change:data', onDataChange);
+      model.off('change:config', onConfigChange);
+      model.off('change:height', onHeightChange);
       widget.unmount();
     };
   }
