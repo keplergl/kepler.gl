@@ -64,4 +64,35 @@ All layers, filters and tooltips are associated with a specific dataset. Therefo
 
 You can use the same config on another dataset with the same name and schema.
 
+## Geometry column
+
+A GeoJSON layer stores its geometry column at `config.columns.geojson`.
+
+GeoJSON loaded in kepler.gl keeps each feature's geometry in a column named `_geojson`. A config copied from the app, and a config embedded by `save_to_html()`, usually contains:
+
+```python
+"columns": {
+    "geojson": "_geojson"
+}
+```
+
+A GeoDataFrame in the Jupyter widget keeps the active geometry column's own name. That name is `geometry` unless the frame renamed it. The widget does not rename it to `_geojson`.
+
+If `columns.geojson` is still `_geojson`, the saved layer does not match the dataset and is dropped. Visual channels on that layer, including `colorField`, are ignored, so every feature keeps the single layer color. Tooltip `fieldsToShow` still works, because those entries match attribute names that exist on the frame.
+
+Point the layer at the GeoDataFrame geometry column before passing the config to `KeplerGl` or `map.config`:
+
+```python
+for layer in config["config"]["visState"]["layers"]:
+    columns = layer.get("config", {}).get("columns", {})
+    if columns.get("geojson") == "_geojson":
+        columns["geojson"] = gdf.geometry.name  # usually "geometry"
+```
+
+The dataset name still has to match the layer `dataId`.
+
+`save_to_html()` rewrites that geometry column back to `_geojson`, because the HTML page loads GeoJSON. A config passed only to `save_to_html()` can keep `_geojson`.
+
+A 32-bit integer color field is applied once the column name matches. A 64-bit integer field can still fail a quantile color scale: sorting those values raises a `BigInt` error. Cast the column to `int32` when the values fit. That numeric failure stays open in [kepler.gl#2971](https://github.com/keplergl/kepler.gl/issues/2971).
+
 [connect_data_config]: https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/jupyter_connect_data_w_config.png

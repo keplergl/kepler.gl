@@ -80,6 +80,8 @@ map_1.add_data(data=df, name='cities')
 
 kepler.gl accepts [geopandas.GeoDataFrame][geo_data_frame]. In the live Jupyter widget, GeoDataFrames are serialized via [GeoArrow](https://geoarrow.org/) which preserves geometry types and coordinate reference systems as-is (no reprojection). When exporting to HTML with `.save_to_html()`, GeoDataFrames are reprojected to latitude/longitude (EPSG:4326) if the active `geometry` column uses a different CRS.
 
+The widget also keeps the active geometry column's name (`geometry`, unless the frame renamed it). A config copied from the kepler.gl app usually calls that column `_geojson`. Point `columns.geojson` at the frame's geometry name or the saved layer is dropped and `colorField` is ignored. See [Geometry column](config.md#geometry-column).
+
 ```python
 import geopandas as gpd
 
