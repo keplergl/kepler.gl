@@ -1253,6 +1253,74 @@ class TestEdgeCases:
             [None], [None], ["inf"], ["-inf"], [{"values": [1.5, None, "inf"]}],
         ]
 
+    def test_serialize_nested_pandas_and_decimal_values(self):
+        """Nested object cells use the same JSON forms as typed columns.
+
+        Jupyter rejects Decimal, pandas missing values, and timedeltas while
+        syncing the widget. A value nested in a list or object has to be
+        converted first, and a decimal outside the JSON range fails here.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4616.
+        """
+        import datetime
+
+        import numpy as np
+        from jupyter_client.session import json_packer
+
+        one_day = 86_400_000_000_000
+        metadata = {
+            "price": Decimal("12.34"),
+            "count": Decimal("3"),
+            "missing": pd.NA,
+            "when": pd.NaT,
+            "dates": [np.datetime64("NaT")],
+            "prices": np.array([[Decimal("2.5"), pd.NA]], dtype=object),
+            "duration_scalar": np.array(np.timedelta64(12, "ps")),
+            "age": pd.Timedelta("1 day"),
+            "elapsed": datetime.timedelta(seconds=2),
+            "tiny": np.timedelta64(12, "ps"),
+            "month": pd.Period("2024-01", freq="M"),
+            "values": [Decimal("-0.5"), pd.NA, float("inf"), "inf", 1.5],
+            "extra": {"limit": datetime.timedelta.max},
+        }
+        frame = pd.DataFrame({"lat": [37.8], "metadata": [metadata]})
+        rows = serialize_dataset(frame, "data")["data"]["data"]
+        assert rows == [[
+            37.8,
+            {
+                "price": 12.34,
+                "count": 3,
+                "missing": None,
+                "when": None,
+                "dates": [None],
+                "prices": [[2.5, None]],
+                "duration_scalar": "12 picoseconds",
+                "age": one_day,
+                "elapsed": 2_000_000_000,
+                "tiny": "12 picoseconds",
+                "month": "2024-01",
+                "values": [-0.5, None, None, "inf", 1.5],
+                "extra": {"limit": str(datetime.timedelta.max)},
+            },
+        ]]
+        assert isinstance(rows[0][1]["price"], float)
+        assert isinstance(rows[0][1]["count"], int)
+        assert isinstance(rows[0][1]["age"], int)
+        json_packer({"rows": rows})
+
+        for value in (
+            {"price": Decimal("12.34")},
+            {"value": pd.NA},
+            {"age": pd.Timedelta("1 day")},
+        ):
+            packed = serialize_dataset(
+                pd.DataFrame({"lat": [37.8], "metadata": [value]}), "data"
+            )
+            json_packer(packed)
+
+        overflow = pd.DataFrame({"metadata": [{"price": Decimal("1e10000")}]})
+        with pytest.raises(ValueError, match="Column 'metadata'"):
+            serialize_dataset(overflow, "data")
+
     def test_serialize_dataframe_datetime_without_offset(self):
         """Naive datetimes must be sent as plain ISO strings, since an offset
         added by the kernel's time zone would shift them in the map."""
