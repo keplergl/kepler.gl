@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {PARSE_FIELD_VALUE_FROM_STRING} from '@kepler.gl/processors';
 import {createNewDataEntry} from '@kepler.gl/table';
 import {configureWidgetTable} from '../src/utils/widget-table';
 import {processDataset} from '../src/utils/data';
@@ -18,6 +20,16 @@ async function loadDatasets(payloads) {
       task.run((effect, ok, fail) => effect(ok, fail), resolve, reject);
     });
     datasets[id] = table;
+    const rows = table.dataContainer.flattenData();
+    // Arrow wrappers have toJSON methods that can hide an invalid runtime cell type.
+    for (const {type, fieldIdx, name} of table.fields) {
+      if (type !== 'array' && type !== 'object') continue;
+      const {valid} = PARSE_FIELD_VALUE_FROM_STRING[type];
+      assert.ok(
+        rows.every(row => row[fieldIdx] == null || valid(row[fieldIdx])),
+        `Expected a native ${type} in column '${name}'`
+      );
+    }
     snapshots.push({
       fields: table.fields.map(({name, type, analyzerType, format}) => ({
         name,
@@ -30,7 +42,7 @@ async function loadDatasets(payloads) {
           .filter(field => field.type === 'timestamp')
           .map(field => [field.name, table.allIndexes.map(index => field.valueAccessor({index}))])
       ),
-      rows: table.dataContainer.flattenData()
+      rows
     });
   }
   return snapshots;

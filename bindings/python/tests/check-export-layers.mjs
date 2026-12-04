@@ -39,10 +39,15 @@ async function loadExportedLayers(bootstrap) {
   });
   const {layers, table} = await loaded;
   const donut = layers.find(layer => layer.type === 'donut');
+  const columnValue = column =>
+    column && typeof column === 'object' ? column.value ?? null : column ?? null;
   return {
     fields: table.fields.map(({name, type}) => [name, type]),
     rows: table.dataContainer.flattenData(),
     layers: Object.fromEntries(layers.map(layer => [layer.id, layer.type])),
+    geometryColumns: Object.fromEntries(
+      layers.map(layer => [layer.id, columnValue(layer.config.columns?.geojson)])
+    ),
     categories: donut?.config.visConfig.composition.categories.map(category => category.field)
   };
 }

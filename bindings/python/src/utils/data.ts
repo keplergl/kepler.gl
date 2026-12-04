@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DataType, StructRow, TimeUnit, Vector, tableFromIPC} from 'apache-arrow';
+import {DataType, MapRow, StructRow, TimeUnit, Vector, tableFromIPC} from 'apache-arrow';
 import {parseWKB} from '@math.gl/wkb';
 import GeoJSON from 'ol/format/GeoJSON.js';
 import WKB from 'ol/format/WKB.js';
 import WKT from 'ol/format/WKT.js';
 import {processCsvData, processGeojson} from '@kepler.gl/processors';
+import {
+  getFieldsFromData,
+  getSampleForTypeAnalyze,
+  renameDuplicateFields
+} from '@kepler.gl/common-utils';
 import type {ProcessorResult} from '@kepler.gl/types';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {arrowTemporalColumns} from './widget-table';
@@ -80,15 +85,12 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   );
 
   // A zero-row table still has a schema. Dropping it hides empty DataFrames and GeoDataFrames.
-  const decoders = table.schema.fields.map(field =>
+  const geometryDecoders = table.schema.fields.map(field =>
     getGeoArrowDecoder(field.metadata.get(GEOARROW_METADATA_KEY))
   );
-  // Decimal, time, and duration columns store an unscaled count. The scale or unit
-  // lives only on the type, including when the values are dictionary-encoded.
-  const decimalScales = table.schema.fields.map(field => decimalScale(field.type));
   const temporalColumns = table.schema.fields.map(field => temporalColumn(field.type));
   const fields = table.schema.fields.map((field, fieldIndex) => {
-    const isGeometry = Boolean(decoders[fieldIndex]);
+    const isGeometry = Boolean(geometryDecoders[fieldIndex]);
     const temporal = temporalColumns[fieldIndex];
     return {
       name: field.name,
@@ -101,6 +103,18 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
       analyzerType: isGeometry ? 'GEOMETRY' : arrowTypeToAnalyzerType(field.type)
     };
   });
+  const decoders = table.schema.fields.map(({name, type}, i) => {
+    if (geometryDecoders[i]) return geometryDecoders[i];
+    if (fields[i].type === ALL_FIELD_TYPES.array || fields[i].type === ALL_FIELD_TYPES.object) {
+      return (value: unknown) => readNestedValue(value, type, name);
+    }
+    const temporal = temporalColumns[i];
+    if (temporal) return (value: unknown) => formatTemporalValue(value, temporal, name);
+    const scale = decimalScale(type);
+    return scale === undefined
+      ? undefined
+      : (words: Uint32Array) => decimalToNumber(words, scale, name);
+  });
 
   // Convert Arrow table to row-based format
   // For geometry columns, convert to GeoJSON strings that kepler.gl can parse
@@ -110,15 +124,7 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
     for (let colIdx = 0; colIdx < table.numCols; colIdx++) {
       const value = table.getChildAt(colIdx)?.get(rowIdx);
       const decode = decoders[colIdx];
-      const scale = decimalScales[colIdx];
-      const temporal = temporalColumns[colIdx];
-      if (scale !== undefined && value != null) {
-        row.push(decimalToNumber(value, scale, fields[colIdx].name));
-      } else if (temporal && value != null) {
-        row.push(formatTemporalValue(value, temporal, fields[colIdx].name));
-      } else {
-        row.push(decode && value != null ? decode(value) : value);
-      }
+      row.push(decode && value != null ? decode(value) : value);
     }
     rows.push(row);
   }
@@ -242,7 +248,7 @@ type TemporalColumn = {kind: 'time' | 'duration'; unit: TimeUnit};
  * Arrow's `toString()` is `Time64<MICROSECOND>` or `Duration<MILLISECOND>`.
  */
 function temporalColumn(arrowType: DataType): TemporalColumn | undefined {
-  const type = DataType.isDictionary(arrowType) ? arrowType.dictionary : arrowType;
+  const type = dictionaryValueType(arrowType);
   if (DataType.isTime(type)) return {kind: 'time', unit: type.unit};
   if (DataType.isDuration(type)) return {kind: 'duration', unit: type.unit};
   return undefined;
@@ -332,9 +338,64 @@ function formatTemporalValue(value: unknown, column: TemporalColumn, name: strin
 }
 
 /**
+ * Dictionary columns store indices. Classify the encoded values, as decimals do.
+ */
+function dictionaryValueType(arrowType: DataType): DataType {
+  return DataType.isDictionary(arrowType) ? arrowType.dictionary : arrowType;
+}
+
+/** Materialize nested cells for consumers that expect JavaScript arrays and objects. */
+function readNestedValue(value: unknown, type: DataType, column: string): unknown {
+  if (value == null) return null;
+  if (value instanceof Vector) {
+    return Array.from(value, item => readNestedValue(item, value.type, column));
+  }
+  const valueType = dictionaryValueType(type);
+  if (value instanceof StructRow && DataType.isStruct(valueType)) {
+    // Like Arrow's toJSON, retain the last entry for repeated keys.
+    return Object.fromEntries(
+      Array.from(value, ([key, item], i) => [
+        key,
+        readNestedValue(item, valueType.children[i].type, column)
+      ])
+    );
+  }
+  if (value instanceof MapRow && DataType.isMap(valueType)) {
+    return Object.fromEntries(
+      Array.from(value, ([key, item]) => [key, readNestedValue(item, valueType.valueType, column)])
+    );
+  }
+  if (DataType.isDecimal(valueType) && value instanceof Uint32Array) {
+    return decimalToNumber(value, valueType.scale, column);
+  }
+  if (typeof value === 'bigint') {
+    // JSON-based formatters cannot display BigInt. Keep large identifiers exact.
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : value.toString();
+  }
+  return typeof value === 'number' && !Number.isFinite(value) ? null : value;
+}
+
+/** Variable, large, and fixed-size lists are kepler arrays. */
+function isArrowListType(arrowType: DataType): boolean {
+  const valueType = dictionaryValueType(arrowType);
+  return (
+    DataType.isList(valueType) ||
+    DataType.isLargeList(valueType) ||
+    DataType.isFixedSizeList(valueType)
+  );
+}
+
+/** Structs and maps are kepler objects. */
+function isArrowObjectType(arrowType: DataType): boolean {
+  const valueType = dictionaryValueType(arrowType);
+  return DataType.isStruct(valueType) || DataType.isMap(valueType);
+}
+
+/**
  * Map Arrow data type to Kepler field type
  */
-function arrowTypeToKeplerType(arrowType: any): string {
+function arrowTypeToKeplerType(arrowType: DataType): string {
   const typeStr = arrowType.toString();
 
   if (decimalScale(arrowType) !== undefined) {
@@ -362,6 +423,14 @@ function arrowTypeToKeplerType(arrowType: any): string {
   if (typeStr === 'Utf8' || typeStr === 'LargeUtf8') {
     return ALL_FIELD_TYPES.string;
   }
+  // The table loader keeps a declared string type. Lists and structs must be
+  // declared as array and object or they never match the JSON classification.
+  if (isArrowListType(arrowType)) {
+    return ALL_FIELD_TYPES.array;
+  }
+  if (isArrowObjectType(arrowType)) {
+    return ALL_FIELD_TYPES.object;
+  }
 
   return ALL_FIELD_TYPES.string;
 }
@@ -369,7 +438,7 @@ function arrowTypeToKeplerType(arrowType: any): string {
 /**
  * Map Arrow data type to type-analyzer type
  */
-function arrowTypeToAnalyzerType(arrowType: any): string {
+function arrowTypeToAnalyzerType(arrowType: DataType): string {
   const typeStr = arrowType.toString();
 
   if (decimalScale(arrowType) !== undefined) {
@@ -394,6 +463,12 @@ function arrowTypeToAnalyzerType(arrowType: any): string {
   if (typeStr.startsWith('Timestamp') || typeStr.startsWith('Date')) {
     return 'DATETIME';
   }
+  if (isArrowListType(arrowType)) {
+    return 'ARRAY';
+  }
+  if (isArrowObjectType(arrowType)) {
+    return 'OBJECT';
+  }
 
   return 'STRING';
 }
@@ -401,8 +476,28 @@ function arrowTypeToAnalyzerType(arrowType: any): string {
 function processJsonData(data: unknown): ProcessorResult | null {
   debug('processJsonData input:', data);
   if (typeof data === 'object' && data !== null && 'columns' in data) {
-    const {columns, data: rows} = data as {columns: string[]; data: unknown[][]};
+    const {
+      columns,
+      data: rows,
+      intervalColumns
+    } = data as {
+      columns: string[];
+      data: unknown[][];
+      intervalColumns?: number[];
+    };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
+    if (intervalColumns?.length) {
+      // The table loader infers every field again if any field lacks a type.
+      const names = renameDuplicateFields(columns).fieldByIndex;
+      const sample = getSampleForTypeAnalyze({fields: names, rows});
+      const bins = new Set(intervalColumns);
+      const fields = getFieldsFromData(sample, names).map((field, i) =>
+        bins.has(i)
+          ? {...field, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''}
+          : field
+      );
+      return {fields, rows};
+    }
     const result = {
       fields: columns.map(name => ({name})),
       rows: rows as any[][]
