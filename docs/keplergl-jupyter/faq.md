@@ -23,3 +23,4 @@ notebook>=7.0
 - [GeoDataFrame with Datetime](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/GeoDataFrame%20with%20Datetime.ipynb): Load GeoDataFrame with datetime columns
 - [Empty GeoDataFrame](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/Empty%20GeoDataFrame.ipynb): Handle empty or all-null geometries
 - [Theme and App Name](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/Theme%20and%20App%20Name.ipynb): Customize theme and app name
+- [Drawn features](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/Drawn%20features.ipynb): Bounding box, point count, and reloading a drawn polygon or rectangle

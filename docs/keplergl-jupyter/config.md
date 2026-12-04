@@ -82,4 +82,24 @@ Use this config in the widget and with `save_to_html()`. For a GeoDataFrame with
 
 If the widget raises a `BigInt` error when applying a quantile color scale to a 64-bit integer field, use a 32-bit integer column for color when all its values fit. This is a separate limitation from the geometry field mismatch.
 
+## Drawn polygons and rectangles
+
+The widget stores sketches in `map_1.config["config"]["visState"]["editor"]["features"]`. When a shape filters a layer, the polygon filter holds its GeoJSON feature in `value`. The rectangle tool applies a filter automatically. Keep a point layer visible when drawing a rectangle. A rectangle with no layer to filter is omitted from the saved config.
+
+To print the bounds of each rectangle drawn on the visible layer, run this cell after drawing.
+
+```python
+from shapely.geometry import shape
+
+vis = map_1.config.get("config", {}).get("visState", {})
+for filt in vis.get("filters", []):
+    if filt["type"] == "polygon":
+        feature = filt["value"]
+        if feature["properties"].get("shape") == "Rectangle":
+            west, south, east, north = shape(feature["geometry"]).bounds
+            print(west, south, east, north)
+```
+
+The [Drawn features notebook](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/Drawn%20features.ipynb) reads both sketches and filter polygons, lists the points inside or on each boundary, and saves the widget config to a JSON file. Reload it with the same dataset name to restore the drawing. Use `map_1.save_to_html(file_name="drawn-map.html", center_map=False)` to export the current map with its saved view.
+
 [connect_data_config]: https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/jupyter_connect_data_w_config.png
