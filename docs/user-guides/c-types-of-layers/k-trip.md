@@ -12,6 +12,10 @@ The trip layer supports two column modes: **GeoJSON** and **Table columns** (CSV
 
 The GeoJSON data needs to contain `LineString` in its features' geometry, and the coordinates in the `LineString` need to have 4 elements in the format of `[longitude, latitude, altitude, timestamp]`, with the last element being a timestamp. Valid timestamp formats include unix in seconds such as `1564184363` or in milliseconds such as `1564184363000`.
 
+**From a GeoDataFrame**
+
+In the Jupyter widget, `geodataframe_to_trip_geojson` reads point geometry and timestamps from a GeoDataFrame. It sorts each trip by time and sets `coordinates` to a list of `[longitude, latitude, altitude, timestamp]` positions. The [Jupyter data formats guide](../../keplergl-jupyter/data-formats.md#trip-geojson-from-points) shows one trip built this way. Loading that FeatureCollection creates a Trips layer.
+
 **Sample data**
 
 ```

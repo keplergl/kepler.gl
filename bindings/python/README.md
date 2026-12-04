@@ -38,6 +38,7 @@ map
 - **GeoArrow support**: Use `use_arrow=True` for faster data loading and rendering with large datasets
 - **GeoDataFrame datetime support**: GeoDataFrames with `datetime` columns are serialized automatically — no manual conversion needed
 - **Empty geometry handling**: GeoDataFrames with empty or all-null geometry columns are handled gracefully
+- **Trip GeoJSON**: `geodataframe_to_trip_geojson()` groups point rows by trip, sorts them by time, and builds LineStrings whose coordinates are `[longitude, latitude, altitude, timestamp]`
 - **Theme customization**: Set the UI theme to `"light"`, `"dark"`, or `"base"` via the `theme` parameter
 - **App name customization**: Set a custom application name with `app_name` — displayed in the side panel header and used as the HTML `<title>` when exporting
 - **HTML export**: Export maps to standalone HTML files with `save_to_html()`, supporting custom themes, app names, and a configurable JSON encoder for non-native types
