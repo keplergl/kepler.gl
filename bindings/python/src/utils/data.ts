@@ -106,6 +106,13 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
     }
     const temporal = temporalColumns[i];
     if (temporal) return (value: unknown) => formatTemporalValue(value, temporal, name);
+    if (DataType.isInt(type) && type.isSigned && type.bitWidth === 64) {
+      // Numeric scales need Numbers. Keep all BigInts if any value is outside the safe range.
+      for (const value of table.getChildAt(i) ?? []) {
+        if (value != null && !Number.isSafeInteger(Number(value))) return undefined;
+      }
+      return Number;
+    }
     const scale = decimalScale(type);
     return scale === undefined
       ? undefined

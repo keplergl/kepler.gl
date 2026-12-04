@@ -269,7 +269,7 @@ function ColumnStatsChartFactory(
       const [valueMin, valueMax] = histogramDomain;
       const widthScale = scaleLinear().domain([valueMin, valueMax]).range([0, histogramWidth]);
       return ticks.slice(0, -1).map(cb => {
-        const pos = widthScale(Number(cb.range[1]));
+        const pos = widthScale(cb.range[1]);
         if (pos < 0) return 0;
         else if (pos > histogramWidth) return histogramWidth;
         return pos;
@@ -304,7 +304,7 @@ function ColumnStatsChartFactory(
           ticks[i] = {
             ...ticks[i],
             range: [leftValue, rightValue],
-            inputs: [Number(leftValue), Number(rightValue)],
+            inputs: [leftValue, rightValue],
             label: `${d3Format('.2f')(breaks[i])} to ${d3Format('.2f')(breaks[i + 1])}`
           };
         }

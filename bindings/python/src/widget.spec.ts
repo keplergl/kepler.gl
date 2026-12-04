@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import {addDataToMap, registerEntry, wrapTo} from '@kepler.gl/actions';
-import {tableFromArrays, tableToIPC} from 'apache-arrow';
+import {Int64, Table, tableFromArrays, tableToIPC, vectorFromArray} from 'apache-arrow';
+import {processDataset} from './utils/data';
 import {KeplerGlWidget} from './widget';
 import {KEPLER_ID} from './store';
 import type {DatasetPayload, WidgetModel} from './types';
@@ -72,13 +73,13 @@ describe('notebook widget dataset sync', () => {
     return {widget, store, replaceData};
   }
 
-  test('restores quantile fill colors for a GeoDataFrame with an Int64 color field', async () => {
+  test('restores quantile fill colors for a GeoDataFrame with safe Int64 values', async () => {
     const table = tableFromArrays({
       geometry: [
         {x: 0, y: 0},
         {x: 1, y: 1}
       ],
-      value_air: new BigInt64Array([9007199254740992n, 9007199254740993n])
+      value_air: new BigInt64Array([4294967296n, 4294967297n])
     });
     table.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.point');
     const layerConfig = {
@@ -110,6 +111,33 @@ describe('notebook widget dataset sync', () => {
     expect([getFillColor({index: 0}), getFillColor({index: 1})]).toEqual([
       [17, 34, 51],
       [68, 85, 102]
+    ]);
+  });
+
+  test('checks all record batches before converting each Int64 column', async () => {
+    const max = BigInt(Number.MAX_SAFE_INTEGER);
+    const min = BigInt(Number.MIN_SAFE_INTEGER);
+    const int64 = (values: (bigint | null)[]) => vectorFromArray(values, new Int64());
+    const table = new Table({
+      safe: int64([max, null]),
+      aboveLimit: int64([1n, null]),
+      belowLimit: int64([2n, null])
+    }).concat(
+      new Table({
+        safe: int64([min]),
+        aboveLimit: int64([max + 1n]),
+        belowLimit: int64([min - 1n])
+      })
+    );
+    const data = await processDataset({
+      id: 'limits',
+      format: 'arrow',
+      data: Buffer.from(tableToIPC(table)).toString('base64')
+    });
+    expect(data?.rows).toEqual([
+      [Number.MAX_SAFE_INTEGER, 1n, 2n],
+      [null, null, null],
+      [Number.MIN_SAFE_INTEGER, max + 1n, min - 1n]
     ]);
   });
 

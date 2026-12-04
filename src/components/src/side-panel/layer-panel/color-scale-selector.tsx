@@ -194,12 +194,9 @@ function ColorScaleSelectorFactory(
     const columnStats = field?.filterProps?.columnStats;
 
     const fieldValueAccessor = useMemo(() => {
-      if (!field) return idx => dataset.dataContainer.rowAsArray(idx);
-      return idx => {
-        const value = dataset.getValue(field.name, idx);
-        // Histogram coordinates and statistics use d3's numeric scale.
-        return typeof value === 'bigint' ? Number(value) : value;
-      };
+      return field
+        ? idx => dataset.getValue(field.name, idx)
+        : idx => dataset.dataContainer.rowAsArray(idx);
     }, [dataset, field]);
 
     const ordinalDomain = useMemo(() => {

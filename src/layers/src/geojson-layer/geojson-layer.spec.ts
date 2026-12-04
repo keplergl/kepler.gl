@@ -3,7 +3,7 @@
 
 import GeoJsonLayer, {GeoJsonLayerConfig, getTextLabelPosition} from './geojson-layer';
 import {ALL_FIELD_TYPES, LAYER_VIS_CONFIGS} from '@kepler.gl/constants';
-import {getLegendOfScale, getPolygonFilterFunctor, valueToPosition} from '@kepler.gl/utils';
+import {getPolygonFilterFunctor, valueToPosition} from '@kepler.gl/utils';
 import {KeplerTable, copyTableAndUpdate} from '@kepler.gl/table';
 import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
@@ -1854,80 +1854,4 @@ describe('GeoJsonLayer complex polygon stroke defaults', () => {
       expect(layer.config.visConfig.stroked).toBe(true);
     }
   );
-});
-
-describe('GeoJsonLayer quantile color for 64-bit integers', () => {
-  const colorRange = {
-    name: 'Two',
-    type: 'sequential',
-    category: 'Custom',
-    colors: ['#112233', '#445566']
-  };
-
-  async function quantileLayer(values: Array<number | bigint | null>) {
-    const dataset = new KeplerTable({info: {id: 'quantile-int64'}, color: [0, 0, 0]});
-    await dataset.importData({
-      data: {
-        fields: [
-          {name: 'geometry', type: ALL_FIELD_TYPES.geojson, analyzerType: 'GEOMETRY'},
-          {name: 'value_air', type: ALL_FIELD_TYPES.integer, analyzerType: 'INT'}
-        ],
-        rows: values.map((value, index) => [point(index), value])
-      } as any
-    });
-    const layer = new GeoJsonLayer({
-      id: 'quantile-int64',
-      dataId: dataset.id,
-      columns: {geojson: {value: 'geometry', fieldIdx: 0}}
-    });
-    layer.updateLayerConfig({
-      colorField: dataset.fields.find(field => field.name === 'value_air'),
-      colorScale: 'quantile'
-    });
-    layer.updateLayerVisConfig({colorRange});
-    layer.updateLayerDomain({[dataset.id]: dataset});
-    const getFillColor = layer.getAttributeAccessors({
-      dataContainer: dataset.dataContainer
-    }).getFillColor;
-    return {
-      layer,
-      colors: values.map((_, index) => getFillColor({index}))
-    };
-  }
-
-  test('colors ordinary int64 values the same way as int32', async () => {
-    const values = [4, null, 1, 3, 2];
-    const ordinary = await quantileLayer(values);
-    const int64 = await quantileLayer(values.map(value => (value === null ? null : BigInt(value))));
-
-    expect(ordinary.colors.filter(color => color.join(',') !== '0,0,0,0').length).toBe(4);
-    expect(new Set(ordinary.colors.map(color => color.join(','))).size).toBe(3);
-    expect(int64.colors).toEqual(ordinary.colors);
-    expect(int64.layer.config.colorDomain).toEqual([1n, 2n, 3n, 4n]);
-  });
-
-  test('splits adjacent integers above the safe integer limit', async () => {
-    const base = 9007199254740992n;
-    const int64Values = [base + 1n, base, base + 3n, base + 2n];
-    const ordinary = await quantileLayer([1, 0, 3, 2]);
-    const int64 = await quantileLayer(int64Values);
-
-    expect(Number(base)).toBe(Number(base + 1n));
-    expect(int64.layer.config.colorDomain).toEqual([base, base + 1n, base + 2n, base + 3n]);
-    expect(int64.colors).toEqual(ordinary.colors);
-    const pair = await quantileLayer([base, base + 1n]);
-    expect(pair.colors[0]).not.toEqual(pair.colors[1]);
-
-    const scale = int64.layer.getColorScale(
-      int64.layer.config.colorScale as string,
-      int64.layer.config.colorDomain,
-      int64.layer.config.visConfig.colorRange
-    );
-    const legend = getLegendOfScale({
-      scale,
-      scaleType: 'quantile',
-      fieldType: ALL_FIELD_TYPES.integer
-    }).map(item => item.label);
-    expect(legend).toEqual([`${base} to ${base + 2n}`, `${base + 2n} to ${base + 3n}`]);
-  });
 });

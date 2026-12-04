@@ -8,8 +8,6 @@ import {format as d3Format} from 'd3-format';
 import {
   getOrdinalDomain,
   getQuantileDomain,
-  getScaleFunction,
-  getLegendOfScale,
   getLinearDomain,
   getLogDomain,
   getJenksDomain,
@@ -102,40 +100,6 @@ test('DataScaleUtils -> getQuantileDomain', t => {
     'should get correct quantile domain'
   );
 
-  t.end();
-});
-
-test('DataScaleUtils -> Int64 quantile cutoffs agree with the legend', t => {
-  const base = 9007199254740992n;
-  for (const [lo, hi, cut] of [
-    [base, base + 2n, base + 1n],
-    [base, base + 1n, base + 1n],
-    [-base - 1n, -base, -base]
-  ]) {
-    const scale = getScaleFunction('quantile', ['low', 'high'], [hi, lo].values());
-    t.equal(scale(cut - 1n), 'low');
-    t.equal(scale(cut), 'high');
-    t.deepEqual(scale.quantiles(), [cut]);
-    t.deepEqual(
-      getLegendOfScale({scale, scaleType: 'quantile', fieldType: 'integer'}).map(b => b.label),
-      [`${lo} to ${cut}`, `${cut} to ${hi}`]
-    );
-  }
-  const scale = getScaleFunction('quantile', [0, 1, 2, 3, 4], [base, base + 5n]);
-  t.deepEqual(scale.quantiles(), [base + 1n, base + 2n, base + 3n, base + 4n]);
-  t.equal(scale(base + 1n), 1, 'an exact fifth starts the next class');
-
-  const small = getScaleFunction('quantile', ['low', 'high'], [1n, 2n, 3n]);
-  const labels = getLegendOfScale({
-    scale: small,
-    scaleType: 'quantile',
-    fieldType: 'integer',
-    labelFormat: d3Format('.1f')
-  });
-  t.deepEqual(
-    labels.map(b => b.label),
-    ['1.0 to 2.0', '2.0 to 3.0']
-  );
   t.end();
 });
 

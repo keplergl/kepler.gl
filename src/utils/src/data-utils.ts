@@ -183,9 +183,7 @@ export function hasOwnProperty<X extends object, Y extends PropertyKey>(
   return Object.prototype.hasOwnProperty.call(obj, prop);
 }
 
-export function numberSort(a: number | bigint, b: number | bigint): number {
-  // Subtraction of two BigInts is a BigInt, which Array.sort rejects.
-  if (typeof a === 'bigint' || typeof b === 'bigint') return a < b ? -1 : a > b ? 1 : 0;
+export function numberSort(a: number, b: number): number {
   return a - b;
 }
 
