@@ -437,8 +437,9 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
         if float_columns:
             # The processor disambiguates headers, but cannot infer a float from zero finite values.
             data_js = f"""(function(data) {{
+    const declared = {{type: 'real', analyzerType: 'FLOAT', format: ''}};
     for (const column of {json.dumps(float_columns)}) {{
-      Object.assign(data.fields[column], {{type: 'real', analyzerType: 'FLOAT', format: ''}});
+      Object.assign(data.fields[column], declared, {{[Symbol.for('kepler.gl.pandasDtype')]: declared}});
     }}
     return data;
   }})({data_js})"""
@@ -771,7 +772,33 @@ def export_map_html(
       }}(Redux, KeplerGl));
 
       const middleWares = (function createMiddlewares(keplerGl) {{
-        return keplerGl.enhanceReduxMiddleware([]);
+        // H3 and timestamp validation can re-infer every field. Restore pandas
+        // types on the new table before layers and filters receive it.
+        const pandasDtype = Symbol.for('kepler.gl.pandasDtype');
+        const restorePandasTypes = () => next => action => {{
+          if (action.type === keplerGl.ActionTypes?.CREATE_NEW_DATASET_SUCCESS) {{
+            for (const result of keplerGl.unwrap(action).payload.results || []) {{
+              if (result.status !== 'fulfilled') continue;
+              const table = result.value;
+              let changed = false;
+              for (const field of table.fields) {{
+                const declared = field[pandasDtype];
+                if (!declared) continue;
+                delete field[pandasDtype];
+                if (field.type !== declared.type) {{
+                  Object.assign(field, declared);
+                  changed = true;
+                }}
+              }}
+              // Recent renderers also derive coordinate pairs from field types.
+              if (changed && table.updateSchema) {{
+                table.updateSchema({{fields: table.fields, rows: table.dataContainer.flattenData()}});
+              }}
+            }}
+          }}
+          return next(action);
+        }};
+        return keplerGl.enhanceReduxMiddleware([restorePandasTypes]);
       }}(KeplerGl));
 
       const enhancers = (function createEnhancers(redux, middles) {{

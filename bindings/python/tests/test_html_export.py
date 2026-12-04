@@ -127,9 +127,12 @@ def export_layers_bundle(tmp_path_factory):
 
 
 def _load_exported_layers(page, bundle):
-    bootstrap = next(script for script in _script_texts(page) if "keplerGl.addDataToMap(" in script)
+    scripts = _script_texts(page)
+    store = next(script for script in scripts if "/** END STORE **/" in script)
+    bootstrap = next(script for script in scripts if "keplerGl.addDataToMap(" in script)
     return json.loads(subprocess.check_output(
-        ["node", bundle, "load"], input=bootstrap, text=True, timeout=30,
+        ["node", bundle, "load"], text=True, timeout=30,
+        input=json.dumps([store.split("/** END STORE **/")[0], bootstrap]),
     ))
 
 
@@ -1451,15 +1454,29 @@ class TestSaveToHtml:
         assert list(restored["layers"].values()) == ["geojson"]
         assert list(restored["geometryColumns"].values()) == ["geometry"]
 
-    @pytest.mark.parametrize("missing", [[], [None, None]])
-    def test_dataframe_float_coordinates_without_samples_survive_the_store(self, export_layers_bundle, missing):
+    @pytest.mark.parametrize("labels", [[], [None, None], ["a", "8928308280fffff"]])
+    def test_dataframe_float_coordinates_without_samples_survive_the_store(self, export_layers_bundle, labels):
+        missing = [None] * len(labels)
         df = pd.DataFrame({
             "lat": pd.Series(missing, dtype="float64"), "lng": pd.Series(missing, dtype="Float32"),
-            "label": pd.Series(missing, dtype=object),
+            "label": pd.Series(labels, dtype=object),
         })
         restored = _load_exported_layers(export_map_html({"places": df}, {}), export_layers_bundle)
         assert restored["fields"] == [["lat", "real"], ["lng", "real"], ["label", "string"]]
-        assert restored["rows"] == [[None, None, None] for _ in missing]
+        assert restored["rows"] == [[None, None, label] for label in labels]
+
+    def test_reinferred_float_radius_reaches_default_point_layer(self, export_layers_bundle):
+        cell = "8928308280fffff"
+        df = pd.DataFrame({
+            "lat": [37.5, 37.6], "lng": [-122.5, -122.6],
+            "radius": pd.Series([None, None], dtype="float64"),
+            "label": ["a", cell], "hex": [cell, cell],
+        })
+        restored = _load_exported_layers(export_map_html({"places": df}, {}), export_layers_bundle)
+        assert restored["fields"] == [
+            ["lat", "real"], ["lng", "real"], ["radius", "real"], ["label", "string"], ["hex", "h3"],
+        ]
+        assert restored["pointSizeFields"] == ["radius"]
 
     def test_save_to_html_escapes_script_terminator(self, tmp_path):
         payload = _INJECTED_SCRIPT
