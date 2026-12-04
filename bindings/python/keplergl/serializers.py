@@ -180,12 +180,50 @@ def _decimal_to_json_number(value: Decimal, column: str):
     )
 
 
+def _interval_labels(column, dtype):
+    """Yield bin labels Jupyter can send as JSON.
+
+    ``pandas.Interval`` is not a JSON value. ``pd.cut`` stores those bins as
+    categories, and the kernel rejects them while syncing the widget. Missing
+    bins stay null. Labels come from the categories themselves: iterating a
+    categorical series turns integer endpoints into floats when a bin is
+    missing, so ``(0, 10]`` would be sent as ``(0.0, 10.0]``.
+    """
+    if isinstance(dtype, pd.CategoricalDtype):
+        bins = column.cat.remove_unused_categories()
+        labels = [str(category) for category in bins.cat.categories]
+        for code in bins.cat.codes.to_numpy():
+            yield None if code < 0 else labels[int(code)]
+    else:
+        for value in column:
+            yield None if pd.isna(value) else str(value)
+
+
 def _is_duration_dtype(dtype) -> bool:
     """True for NumPy timedelta64 and Arrow duration dtypes."""
     if pd.api.types.is_timedelta64_dtype(dtype):
         return True
     arrow_type = getattr(dtype, "pyarrow_dtype", None)
     return arrow_type is not None and pa.types.is_duration(arrow_type)
+
+
+def _categorical_date_to_json(value):
+    if pd.isna(value):
+        return None
+    if isinstance(value, np.datetime64):
+        # Mixed object categories can retain NumPy scalars at their original precision.
+        unit, _ = np.datetime_data(np.promote_types(value.dtype, "datetime64[us]"))
+        return np.datetime_as_string(value, unit=unit)
+    if not isinstance(value, datetime.datetime):
+        # Pandas also classifies Arrow date32/date64 as datetime dtypes.
+        return value.isoformat()
+
+    timespec = "nanoseconds" if getattr(value, "nanosecond", 0) else "microseconds"
+    stamp = value.isoformat(timespec=timespec)
+    # Match the compact offset (%z) used by regular datetime columns. Only
+    # the offset can contain colons after the fractional-second separator.
+    seconds, fraction_and_offset = stamp.split(".", 1)
+    return f"{seconds}.{fraction_and_offset.replace(':', '')}"
 
 
 def _duration_to_json(value):
@@ -249,14 +287,36 @@ def _column_field_names(columns: pd.Index, *, allow_duplicate_labels=False) -> l
     return names.tolist()
 
 
-def _normalize_object_floats(value):
-    """Replace non-finite floats in a JSON cell, including nested arrays and objects."""
+def _json_safe_cell(value, column: str):
+    """Return one object-column cell in a form Jupyter can send as JSON.
+
+    The scalars normalized for a typed column can also sit inside a list or
+    object. Missing values and non-finite floats become null. Decimals become
+    JSON numbers, or fail before sync when they do not fit. Durations and
+    periods use the same integer or text form as a typed column.
+    """
+    if value is None or value is pd.NA or value is pd.NaT:
+        return None
+    if isinstance(value, np.datetime64) and np.isnat(value):
+        return None
     if isinstance(value, (float, np.floating)):
         return value if np.isfinite(value) else None
+    if isinstance(value, Decimal):
+        return _decimal_to_json_number(value, column)
+    if isinstance(value, (pd.Period, pd.Interval)):
+        return str(value)
+    if isinstance(value, (datetime.timedelta, np.timedelta64)):
+        return _duration_to_json(value)
+    # pandas can expose list cells as NumPy arrays. Iterate their original
+    # scalars because ndarray.tolist() discards units on sub-nanosecond durations.
+    if type(value) is np.ndarray and value.dtype.kind in ("O", "m", "M"):
+        if value.ndim == 0:
+            return _json_safe_cell(value[()], column)
+        return [_json_safe_cell(item, column) for item in value]
     if isinstance(value, (list, tuple)):
-        return [_normalize_object_floats(item) for item in value]
+        return [_json_safe_cell(item, column) for item in value]
     if isinstance(value, dict):
-        return {key: _normalize_object_floats(item) for key, item in value.items()}
+        return {key: _json_safe_cell(item, column) for key, item in value.items()}
     return value
 
 
@@ -273,6 +333,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
 
     array = df.to_numpy()
     rows = array.tolist()
+    interval_columns = []
     for c, dtype in enumerate(df.dtypes):
         value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
         if dtype != array.dtype and pd.api.types.is_integer_dtype(value_dtype):
@@ -281,9 +342,12 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             if isinstance(dtype, pd.SparseDtype):
                 column = column.sparse.to_dense()
             values = column.tolist()
+        elif isinstance(dtype, pd.CategoricalDtype) and pd.api.types.is_datetime64_any_dtype(value_dtype):
+            # Iterating the categorical directly can turn Arrow nanosecond timestamps into integers.
+            values = map(_categorical_date_to_json, df.iloc[:, c].astype(value_dtype))
         elif pd.api.types.is_datetime64_any_dtype(dtype):
             # Jupyter adds the kernel's UTC offset to naive datetimes, so send ISO strings.
-            # Series.dt.strftime fails on Arrow-backed timestamps, so format each value
+            # Series.dt.strftime fails on Arrow-backed timestamps, so format each value.
             values = (
                 None if pd.isna(t) else t.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
                 for t in df.iloc[:, c]
@@ -297,6 +361,9 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 values = (_duration_to_json(v) for v in column)
         elif isinstance(value_dtype, pd.PeriodDtype):
             values = (None if pd.isna(v) else str(v) for v in df.iloc[:, c])
+        elif isinstance(value_dtype, pd.IntervalDtype):
+            interval_columns.append(c)
+            values = _interval_labels(df.iloc[:, c], dtype)
         else:
             continue
         for row, value in zip(rows, values):
@@ -317,22 +384,23 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 rows[r][c] = None
             continue
         if (
-            isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype))
+            isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype, pd.IntervalDtype))
             or _is_duration_dtype(value_dtype)
             or value_dtype.kind != "O"
         ):
             continue
         column = columns[c]
+        has_interval = False
         for row in rows:
             cell = row[c]
-            if isinstance(cell, Decimal):
-                row[c] = _decimal_to_json_number(cell, column)
-            elif isinstance(cell, pd.Period):
-                row[c] = str(cell)
-            elif isinstance(cell, (datetime.timedelta, np.timedelta64)):
-                row[c] = _duration_to_json(cell)
+            has_interval = has_interval or isinstance(cell, pd.Interval)
+            if isinstance(dtype, pd.CategoricalDtype) and isinstance(cell, (datetime.datetime, np.datetime64)):
+                # Categories with mixed timezones have object dtype.
+                row[c] = _categorical_date_to_json(cell)
             else:
-                row[c] = _normalize_object_floats(cell)
+                row[c] = _json_safe_cell(cell, column)
+        if has_interval and all(row[c] is None or isinstance(row[c], str) for row in rows):
+            interval_columns.append(c)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")
@@ -341,6 +409,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         "data": {
             "columns": columns,
             "data": rows,
+            **({"intervalColumns": interval_columns} if interval_columns else {}),
         },
         "format": "df",
     }

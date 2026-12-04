@@ -483,6 +483,174 @@ def test_arrow_decimal_rejects_overflow_and_underflow(load_widget_datasets, scal
         load_widget_datasets(widget.get_state("data")["data"]["table"])
 
 
+def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
+    """Arrow time and duration load as clock and duration text, not raw storage counts."""
+    import datetime
+
+    import pyarrow as pa
+
+    def text(array):
+        return [None if value is None else str(value) for value in array.to_pylist()]
+
+    columns = {
+        "lat": pa.array([37.8, None, 37.8, 37.8, 37.8]),
+        "time_us": pa.array(
+            [datetime.time(12, 34, 56), None, datetime.time(0, 0, 1, 4), datetime.time(23, 59, 59), datetime.time(0, 0)],
+            type=pa.time64("us"),
+        ),
+        "time_s": pa.array(
+            [datetime.time(0, 0, 1), datetime.time(23, 59, 59), None, datetime.time(0, 0), datetime.time(12, 0)],
+            type=pa.time32("s"),
+        ),
+        "time_ms": pa.array(
+            [
+                datetime.time(12, 34, 56, 123000),
+                None,
+                datetime.time(0, 0),
+                datetime.time(0, 0, 0, 1000),
+                datetime.time(23, 59, 59, 999000),
+            ],
+            type=pa.time32("ms"),
+        ),
+        "time_ns": pa.array(
+            [123, 12 * 3600 * 10**9 + 34 * 60 * 10**9 + 56 * 10**9 + 123456 * 1000, None, 0, 86399999999999],
+            type=pa.time64("ns"),
+        ),
+        "duration_ms": pa.array(
+            [
+                datetime.timedelta(days=1),
+                None,
+                datetime.timedelta(milliseconds=-1),
+                datetime.timedelta(0),
+                datetime.timedelta(milliseconds=1),
+            ],
+            type=pa.duration("ms"),
+        ),
+        "duration_s": pa.array(
+            [
+                datetime.timedelta(hours=2, minutes=30),
+                datetime.timedelta(seconds=-90),
+                None,
+                datetime.timedelta(0),
+                datetime.timedelta(days=1),
+            ],
+            type=pa.duration("s"),
+        ),
+        "duration_us": pa.array(
+            [
+                datetime.timedelta(microseconds=1),
+                None,
+                datetime.timedelta(0),
+                datetime.timedelta(microseconds=-1),
+                datetime.timedelta(microseconds=1500),
+            ],
+            type=pa.duration("us"),
+        ),
+        "duration_ns": pa.array([-2**63, 1, 1500, -1500, 86400 * 10**9 + 1500], type=pa.duration("ns")),
+        "coded_time": pa.array(
+            [
+                datetime.time(1, 2, 3),
+                datetime.time(1, 2, 3),
+                None,
+                datetime.time(1, 2, 3),
+                datetime.time(4, 5, 6),
+            ],
+            type=pa.time32("s"),
+        ).dictionary_encode(),
+        "coded_duration": pa.array(
+            [
+                datetime.timedelta(days=1),
+                None,
+                datetime.timedelta(days=1),
+                datetime.timedelta(seconds=1),
+                datetime.timedelta(0),
+            ],
+            type=pa.duration("ms"),
+        ).dictionary_encode(),
+    }
+    wrapped = pa.array([86_400 * 10**6, -1, None], type=pa.time64("us"))
+    empty = pa.table({
+        "at": pa.array([], type=pa.time64("us")),
+        "elapsed": pa.array([], type=pa.duration("ns")),
+    })
+    widget = KeplerGl(data={"clocks": pa.table(columns), "wrap": pa.table({"time": wrapped}), "empty": empty})
+    clocks, wrap, empty_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["clocks"],
+        widget.get_state("data")["data"]["wrap"],
+        widget.get_state("data")["data"]["empty"],
+    )
+
+    time_fields = {"time_us", "time_s", "time_ms", "time_ns", "coded_time"}
+    assert [
+        (field["name"], field["type"], field["analyzerType"], field["format"])
+        for field in clocks["fields"]
+    ] == [
+        (
+            name,
+            "timestamp" if name in time_fields else "real" if name == "lat" else "string",
+            "TIME" if name in time_fields else "FLOAT" if name == "lat" else "STRING",
+            "HH:mm:ss.SSSS" if name in time_fields else "",
+        )
+        for name in columns
+    ]
+    expected_rows = []
+    for index in range(len(columns["lat"])):
+        row = []
+        for name, array in columns.items():
+            value = array.to_pylist()[index]
+            row.append(value if name == "lat" or value is None else str(value))
+        expected_rows.append(row)
+    assert clocks["rows"] == expected_rows
+    assert [(field["type"], field["analyzerType"], field["format"]) for field in wrap["fields"]] == [
+        ("timestamp", "TIME", "HH:mm:ss.SSSS")
+    ]
+    assert wrap["rows"] == [[value] for value in text(wrapped)]
+    assert empty_decoded["rows"] == []
+    assert [(field["name"], field["type"], field["analyzerType"], field["format"]) for field in empty_decoded["fields"]] == [
+        ("at", "timestamp", "TIME", "HH:mm:ss.SSSS"),
+        ("elapsed", "string", "STRING", ""),
+    ]
+
+
+def test_arrow_clock_accessor_keeps_milliseconds(load_widget_datasets):
+    import pyarrow as pa
+
+    # Whole seconds first, followed by a fraction in the same second.
+    table = pa.table({"clock": pa.array([None, 1000000, 1123456], type=pa.time64("us"))})
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    missing, whole, fractional = decoded["timestamps"]["clock"]
+    assert missing is None
+    assert fractional - whole == 123
+
+
+def test_all_null_arrow_clock_preserves_schema(load_widget_datasets):
+    import pyarrow as pa
+
+    table = pa.table({
+        "clock": pa.array([None, None], type=pa.time32("ms")),
+        "measure": pa.array([1, 2], type=pa.float64()),
+    })
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"]] == ["timestamp", "real"]
+    assert decoded["rows"] == [[None, 1], [None, 2]]
+
+
+def test_arrow_temporal_types_survive_h3_inference(load_widget_datasets):
+    import pyarrow as pa
+
+    table = pa.table({
+        "hex": ["8928308280fffff"],
+        "clock": pa.array([None], type=pa.time64("us")),
+        "elapsed": pa.array([60], type=pa.duration("s")),
+    })
+    payload = KeplerGl(data={"times": table}).get_state("data")["data"]["times"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"]] == ["h3", "timestamp", "string"]
+    assert decoded["rows"] == [["8928308280fffff", None, "0:01:00"]]
+
+
 def test_arrow_decimal_preserves_subnormal_and_zero(load_widget_datasets):
     import pyarrow as pa
 
@@ -490,6 +658,112 @@ def test_arrow_decimal_preserves_subnormal_and_zero(load_widget_datasets):
     widget = KeplerGl(data={"table": pa.table({"amount": values})})
     decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
     assert decoded["rows"] == [[5e-324], [0]]
+
+
+def test_arrow_list_and_struct_keep_nested_types(load_widget_datasets):
+    """Arrow lists and structs load as array and object, matching JSON rows."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    frame = pd.DataFrame({
+        "lat": [37.8, None],
+        "tags": [["food", "bar"], None],
+        "metadata": [{"category": "food"}, None],
+    })
+    table = pa.table({
+        "lat": pa.array([37.8, None], type=pa.float64()),
+        "tags": pa.array([["food", "bar"], []], type=pa.list_(pa.string())),
+        "metadata": pa.array([{"category": "food"}, None]),
+        "large": pa.array([["a", None], None], type=pa.large_list(pa.string())),
+        "fixed": pa.array([[1.0, 2.0], None], type=pa.list_(pa.float64(), 2)),
+        "mapping": pa.array([[("k", "v")], None], type=pa.map_(pa.string(), pa.string())),
+        "coded": pa.DictionaryArray.from_arrays(
+            pa.array([0, None], type=pa.int32()),
+            pa.array([["food"]], type=pa.list_(pa.string())),
+        ),
+    })
+    geodata = gpd.GeoDataFrame(
+        {"tags": [["food", "bar"]], "metadata": [{"category": "food"}]},
+        geometry=[Point(-122.4, 37.8)],
+        crs="EPSG:4326",
+    )
+    json_widget = KeplerGl(data={"rows": frame})
+    arrow_widget = KeplerGl(data={"rows": frame}, use_arrow=True)
+    arrow_widget.add_data(table, name="table")
+    arrow_widget.add_data(geodata, name="places")
+    datasets = arrow_widget.get_state("data")["data"]
+    json_decoded, arrow_decoded, table_decoded, geo_decoded = load_widget_datasets(
+        json_widget.get_state("data")["data"]["rows"],
+        datasets["rows"],
+        datasets["table"],
+        datasets["places"],
+    )
+
+    nested_fields = [
+        ("lat", "real", "FLOAT"),
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+    ]
+    nested_rows = [[37.8, ["food", "bar"], {"category": "food"}], [None, None, None]]
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in json_decoded["fields"]] == nested_fields
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in arrow_decoded["fields"]] == nested_fields
+    assert json_decoded["rows"] == nested_rows
+    assert arrow_decoded["rows"] == nested_rows
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in table_decoded["fields"]] == [
+        ("lat", "real", "FLOAT"),
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+        ("large", "array", "ARRAY"),
+        ("fixed", "array", "ARRAY"),
+        ("mapping", "object", "OBJECT"),
+        ("coded", "array", "ARRAY"),
+    ]
+    assert table_decoded["rows"] == [
+        [37.8, ["food", "bar"], {"category": "food"}, ["a", None], [1, 2], {"k": "v"}, ["food"]],
+        [None, [], None, None, None, None, None],
+    ]
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in geo_decoded["fields"]] == [
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+        ("geometry", "geojson", "GEOMETRY"),
+    ]
+    assert geo_decoded["rows"] == [
+        [["food", "bar"], {"category": "food"}, '{"type":"Point","coordinates":[-122.4,37.8]}']
+    ]
+
+
+def test_arrow_nested_numbers_reach_widget_table(load_widget_datasets):
+    from decimal import Decimal
+
+    import pyarrow as pa
+
+    ids = [1, None, 2**63 - 1]
+    table = pa.table({
+        "items": [[{"__proto__": ids, "price": Decimal("-0.25")}]],
+        "mapping": pa.array([[("counts", ids)]], type=pa.map_(pa.string(), pa.list_(pa.int64()))),
+    })
+    widget = KeplerGl(data={"table": table})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
+
+    expected_ids = [1, None, str(2**63 - 1)]
+    assert decoded["rows"] == [
+        [[{"__proto__": expected_ids, "price": -0.25}], {"counts": expected_ids}]
+    ]
+
+
+@pytest.mark.parametrize("kind", ["map", "struct"])
+def test_arrow_duplicate_object_keys_keep_last_value(load_widget_datasets, kind):
+    import pyarrow as pa
+
+    if kind == "map":
+        values = pa.array([[("a", "first"), ("a", "second")]], type=pa.map_(pa.string(), pa.string()))
+    else:
+        values = pa.StructArray.from_arrays([pa.array(["first"]), pa.array(["second"])], names=["a", "a"])
+    widget = KeplerGl(data={"table": pa.table({"attrs": values})})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
+    assert decoded["rows"] == [[{"a": "second"}]]
 
 
 def test_empty_geodataframe_keeps_schema(load_widget_datasets):
@@ -580,6 +854,85 @@ def test_widget_timedelta_and_period_state_is_json_serializable():
     state = KeplerGl(data={"data": month}).get_state()["data"]
     assert state["data"]["data"]["data"] == [["2024-01"]]
     json_packer(state)
+
+
+def test_widget_interval_category_state_is_json_serializable():
+    """pd.cut bins must survive Jupyter's message packer.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4615.
+    """
+    from jupyter_client.session import json_packer
+
+    import pandas as pd
+
+    df = pd.DataFrame({"lat": [37.8], "range": pd.cut([5], bins=[0, 10])})
+    state = KeplerGl(data={"data": df}).get_state()["data"]
+    assert state["data"]["data"]["data"] == [[37.8, "(0, 10]"]]
+    json_packer(state)
+
+
+def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):
+    import json
+
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    dates = pd.to_datetime(["2024-01-01", "2024-02-01"])
+    df = pd.DataFrame({
+        "month": pd.cut(pd.to_datetime(["2024-01-15", None]), dates),
+        "closed": pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object),
+        "count": [1, 2],
+        "list": [[0, 10], None],
+    })
+    state = KeplerGl(data={"bins": df}).get_state("data")["data"]
+    table, = load_widget_datasets(json.loads(json_packer(state))["bins"])
+    assert [field["type"] for field in table["fields"]] == ["string", "string", "integer", "array"]
+    assert table["rows"] == [
+        [str(df.month.cat.categories[0]), "[0, 10]", 1, [0, 10]],
+        [None, None, 2, None],
+    ]
+
+
+def test_widget_nested_pandas_and_decimal_state_is_json_serializable():
+    """Nested Decimal, missing, and timedelta cells must survive widget sync."""
+    from decimal import Decimal
+
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    one_day = 86_400_000_000_000
+    cases = [
+        ({"price": Decimal("12.34")}, {"price": 12.34}),
+        ({"bins": [pd.Interval(0, 10), pd.NA]}, {"bins": ["(0, 10]", None]}),
+        ({"value": pd.NA}, {"value": None}),
+        ({"age": pd.Timedelta("1 day")}, {"age": one_day}),
+    ]
+    for value, expected in cases:
+        frame = pd.DataFrame({"lat": [37.8], "metadata": [value]})
+        state = KeplerGl(data={"data": frame}).get_state()["data"]
+        assert state["data"]["data"]["data"] == [[37.8, expected]]
+        json_packer(state)
+
+
+def test_widget_packs_decimal_and_duration_list_columns():
+    import json
+    from decimal import Decimal
+
+    import pandas as pd
+    import pyarrow as pa
+    from jupyter_client.session import json_packer
+
+    frame = pd.DataFrame({
+        "prices": pd.Series(
+            [[Decimal("12.34"), None]], dtype=pd.ArrowDtype(pa.list_(pa.decimal128(5, 2)))
+        ),
+        "ages": pd.Series(
+            [[pd.Timedelta(microseconds=42), None]], dtype=pd.ArrowDtype(pa.list_(pa.duration("us")))
+        ),
+    })
+    state = KeplerGl(data={"data": frame}).get_state()["data"]
+    rows = json.loads(json_packer(state))["data"]["data"]["data"]
+    assert rows == [[[12.34, None], [42_000, None]]]
 
 
 def test_widget_decimal_state_is_json_serializable():

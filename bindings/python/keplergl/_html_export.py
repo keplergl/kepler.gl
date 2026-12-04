@@ -8,15 +8,18 @@ from __future__ import annotations
 import json
 import html
 import math
+import re
 from typing import Optional
 
 import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
+from shapely import wkb
+from shapely.errors import ShapelyError
 
 from .serializers import (
-    _GEOJSON_TYPES, _arrow_table_format, _field_extension_name, _try_parse_geojson,
-    serialize_dataframe,
+    _GEOJSON_TYPES, _arrow_table_format, _column_field_names, _field_extension_name, _is_geometry_col,
+    _try_parse_geojson, serialize_dataframe,
 )
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
@@ -79,21 +82,52 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
 
 def _empty_arrow_field(field):
     """Match the widget's Arrow field types when there are no rows to infer from."""
-    dtype = field.type
+    # Arrow JS reads extension types such as pandas periods as their IPC storage type.
+    dtype = getattr(field.type, "storage_type", field.type)
+    value_type = dtype.value_type if pa.types.is_dictionary(dtype) else dtype
     extension = _field_extension_name(field)
     if extension and extension.startswith("geoarrow."):
         kind, analyzer = "geojson", "GEOMETRY"
     elif pa.types.is_integer(dtype):
         kind, analyzer = "integer", "INT"
-    elif pa.types.is_floating(dtype) or pa.types.is_decimal(dtype):
+    elif pa.types.is_floating(dtype) or pa.types.is_decimal(value_type):
         kind, analyzer = "real", "FLOAT"
     elif pa.types.is_boolean(dtype):
         kind, analyzer = "boolean", "BOOLEAN"
     elif pa.types.is_timestamp(dtype) or pa.types.is_date(dtype):
         kind, analyzer = "timestamp", "DATETIME"
+    elif (pa.types.is_list(value_type) or pa.types.is_large_list(value_type)
+          or pa.types.is_fixed_size_list(value_type)):
+        kind, analyzer = "array", "ARRAY"
+    elif pa.types.is_struct(value_type) or pa.types.is_map(value_type):
+        kind, analyzer = "object", "OBJECT"
     else:
         kind, analyzer = "string", "STRING"
     return {"name": field.name, "type": kind, "analyzerType": analyzer}
+
+
+def _empty_geodataframe_fields(frame):
+    """Describe a zero-row frame without requiring every attribute to support Arrow IPC."""
+    import geoarrow.pyarrow as ga
+
+    names = _column_field_names(frame.columns)
+    active = frame.columns.get_loc(frame.geometry.name)
+    fields = []
+    for index, (_, series) in enumerate(frame.items()):
+        if index == active:
+            dtype = ga.wkb()
+        elif _is_geometry_col(series):
+            dtype = pa.string()  # The widget exports secondary geometries as WKT.
+        else:
+            if isinstance(series.dtype, pd.SparseDtype):
+                series = series.sparse.to_dense()
+            try:
+                dtype = pa.array(series).type
+            except (TypeError, ValueError, NotImplementedError, OverflowError):
+                # HTML can retain an empty column even for dtypes Arrow cannot encode.
+                dtype = pa.string()
+        fields.append(_empty_arrow_field(pa.field(names[index], dtype)))
+    return fields
 
 
 def _arrow_payload_for_html(table, json_encoder):
@@ -242,6 +276,74 @@ def _json_for_script(value, **kwargs) -> str:
     return _escape_script_json(json.dumps(value, **kwargs))
 
 
+# Matches padded identifiers, but can also match hex-encoded WKB geometry.
+_LEADING_ZERO_TEXT = re.compile(r"[+-]?0\d+")
+
+
+def _is_complete_digit_wkb(value: str) -> bool:
+    # Even an empty WKB collection has a byte order, type and element count.
+    if len(value) < 18 or len(value) % 2 or not value.isascii() or not value.startswith(("00", "01")):
+        return False
+    raw = bytes.fromhex(value)
+    try:
+        geometry = wkb.loads(raw)
+    except (ShapelyError, NotImplementedError):
+        return False
+    # GEOS accepts trailing bytes. A byte-for-byte round trip rules those out.
+    # For other encodings (e.g. big-endian WKB), check whether the reader
+    # needed the final byte of the input to finish the geometry.
+    if geometry.wkb == raw:
+        return True
+    try:
+        wkb.loads(raw[:-1])
+    except ShapelyError:
+        return True
+    return False
+
+
+def _leading_zero_text_columns(rows: list) -> dict[int, bool]:
+    """Map candidate columns to whether a padded non-geometry value was found."""
+    columns = {}
+    for row in rows[1:]:
+        for index, cell in enumerate(row):
+            if (not columns.get(index) and isinstance(cell, str)
+                    and _LEADING_ZERO_TEXT.fullmatch(cell)):
+                columns[index] = not _is_complete_digit_wkb(cell)
+    return columns
+
+
+def _process_csv_rows_expression(rows_js: str, text_columns: dict[int, bool]) -> str:
+    """Turn row JSON into a dataset, preserving padded IDs and interval labels.
+
+    Exported DataFrame and Arrow rows are header plus values. ``processCsvData``
+    infers an integer column from ``"001"`` and stores ``1``. Copy those cells
+    first, then put them back and mark the field as text so ``addDataToMap``
+    keeps the original spelling. Columns without this pattern use
+    ``processCsvData`` directly.
+    """
+    if not text_columns:
+        return f"keplerGl.processCsvData({rows_js})"
+    return f"""(function(rows, candidates){{
+    const input = rows.slice(1);
+    const saved = candidates.map(([column, hasText]) => input.map(row => {{
+      const value = row[column];
+      // Keep known labels out of inference. Possible WKB still needs geometry detection.
+      if (hasText) row[column] = null;
+      return value;
+    }}));
+    const data = keplerGl.processCsvData(rows);
+    candidates.forEach(([column, hasText], index) => {{
+      const field = data.fields[column];
+      if (!hasText && field.type === 'geojson') return;
+      field.type = 'string';
+      field.analyzerType = 'STRING';
+      field.format = '';
+      data.rows.forEach((row, i) => {{ row[column] = saved[index][i]; }});
+    }});
+    return data;
+  }})({rows_js}, {json.dumps(list(text_columns.items()))})"""
+
+
 def _table_rows(columns, data):
     # A header row also works for empty tables. processCsvData disambiguates
     # duplicate names before inference and expects string labels.
@@ -279,11 +381,21 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
     snippets = []
     geometry_columns = {}
     for name, dataset in data.items():
+        interval_columns = []
         if isinstance(dataset, pa.Table):
             try:
                 processor, payload, active = _arrow_payload_for_html(dataset, json_encoder)
             except Exception as exc:
                 raise ValueError(f"Cannot export PyArrow dataset {name!r} to HTML: {exc}") from exc
+        elif isinstance(dataset, gpd.GeoDataFrame) and len(dataset) == 0:
+            # An empty FeatureCollection has no properties to infer fields from.
+            try:
+                fields = _empty_geodataframe_fields(dataset)
+            except Exception as exc:
+                raise ValueError(
+                    f"Cannot export GeoDataFrame dataset {name!r} to HTML: {exc}"
+                ) from exc
+            processor, payload, active = None, {"fields": fields, "rows": []}, None
         else:
             payload = _dataset_to_geojson(dataset, json_encoder=json_encoder)
             if payload is not None:
@@ -293,6 +405,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 table = serialize_dataframe(dataset, name)["data"]
                 processor = "processCsvData"
                 payload = _table_rows(table["columns"], table["data"])
+                interval_columns = table.get("intervalColumns", [])
             else:
                 processor = "processCsvData"
                 payload = _dataset_to_csv(dataset)
@@ -307,6 +420,11 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
             # always used their text form in the HTML renderer.
             encoder = str if isinstance(dataset, pa.Table) else json_encoder
             data_js = f"JSON.parse({_rows_for_script(payload, encoder)})"
+            if processor == "processCsvData":
+                text_columns = _leading_zero_text_columns(payload)
+                text_columns.update(dict.fromkeys(interval_columns, True))
+                data_js = _process_csv_rows_expression(data_js, text_columns)
+                processor = None
         else:
             data_js = _json_for_script(payload, ensure_ascii=False)
         if processor:
