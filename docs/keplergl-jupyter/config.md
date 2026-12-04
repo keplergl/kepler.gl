@@ -66,33 +66,20 @@ You can use the same config on another dataset with the same name and schema.
 
 ## Geometry column
 
-A GeoJSON layer stores its geometry column at `config.columns.geojson`.
+A saved GeoJSON layer identifies its dataset with `config.dataId` and its geometry field with `config.columns.geojson`. When you load a GeoJSON file, kepler.gl puts the feature geometry in `_geojson`. When you load the same file with `geopandas.read_file()` and pass the GeoDataFrame to the widget, the field takes the frame's active geometry column name (usually `geometry`).
 
-GeoJSON loaded in kepler.gl keeps each feature's geometry in a column named `_geojson`. A config copied from the app, and a config embedded by `save_to_html()`, usually contains:
+If the saved layer refers to a missing geometry field, kepler.gl drops that layer along with its `colorField` setting. Tooltips can still show the requested attributes because `fieldsToShow` matches fields on the dataset independently.
 
-```python
-"columns": {
-    "geojson": "_geojson"
-}
-```
-
-A GeoDataFrame in the Jupyter widget keeps the active geometry column's own name. That name is `geometry` unless the frame renamed it. The widget does not rename it to `_geojson`.
-
-If `columns.geojson` is still `_geojson`, the saved layer does not match the dataset and is dropped. Visual channels on that layer, including `colorField`, are ignored, so every feature keeps the single layer color. Tooltip `fieldsToShow` still works, because those entries match attribute names that exist on the frame.
-
-Point the layer at the GeoDataFrame geometry column before passing the config to `KeplerGl` or `map.config`:
+To reuse the config, edit the saved layer that should draw the frame's active geometry. In the example from [issue #2971](https://github.com/keplergl/kepler.gl/issues/2971), the layer ID and the key in `data={"data_1": gdf}` both happen to be `"data_1"`. Select the layer by its ID and use the dataset key as a string.
 
 ```python
-for layer in config["config"]["visState"]["layers"]:
-    columns = layer.get("config", {}).get("columns", {})
-    if columns.get("geojson") == "_geojson":
-        columns["geojson"] = gdf.geometry.name  # usually "geometry"
+layer = next(layer for layer in config["config"]["visState"]["layers"] if layer["id"] == "data_1")
+layer["config"]["dataId"] = "data_1"
+layer["config"]["columns"]["geojson"] = gdf.geometry.name
 ```
 
-The dataset name still has to match the layer `dataId`.
+Use this config in the widget and with `save_to_html()`. For a GeoDataFrame with rows, the exporter writes GeoJSON and changes the active geometry field reference to `_geojson` in the embedded config. For a zero-row frame, it exports the original field names, so the layer still needs the frame's geometry column name.
 
-`save_to_html()` rewrites that geometry column back to `_geojson`, because the HTML page loads GeoJSON. A config passed only to `save_to_html()` can keep `_geojson`.
-
-A 32-bit integer color field is applied once the column name matches. A 64-bit integer field can still fail a quantile color scale: sorting those values raises a `BigInt` error. Cast the column to `int32` when the values fit. That numeric failure stays open in [kepler.gl#2971](https://github.com/keplergl/kepler.gl/issues/2971).
+If the widget raises a `BigInt` error when applying a quantile color scale to a 64-bit integer field, use a 32-bit integer column for color when all its values fit. This is a separate limitation from the geometry field mismatch.
 
 [connect_data_config]: https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/jupyter_connect_data_w_config.png
