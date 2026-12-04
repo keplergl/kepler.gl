@@ -45,6 +45,7 @@ import {
   ALL_FIELD_TYPES
 } from '@kepler.gl/constants';
 import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
+import {getSymbolRadiusProps} from '../symbol-radius';
 import {
   assignPointPairToLayerColumn,
   isLayerHoveredFromArrow,
@@ -1009,7 +1010,11 @@ export default class PointLayer extends Layer {
 
     // if no field size is defined we need to pass fixed radius = false
     const fixedRadius = this.config.visConfig.fixedRadius && Boolean(this.config.sizeField);
-    const radiusScale = this.getRadiusScaleByZoom(mapState, fixedRadius);
+    const {radiusScale, radiusUnits} = getSymbolRadiusProps(
+      this.getRadiusScaleByZoom(mapState, fixedRadius),
+      fixedRadius,
+      Boolean(mapState.globe?.enabled)
+    );
     const {pulseEnabled, pulseMode, pulseSpeed, pulseExpansion, pulseTrigger, pulseDurationMs} =
       this.config.visConfig;
     const continuous = pulseEnabled && pulseTrigger !== 'event';
@@ -1031,6 +1036,7 @@ export default class PointLayer extends Layer {
       lineWidthScale: this.config.visConfig.thickness,
       billboard: this.config.visConfig.billboard,
       radiusScale,
+      radiusUnits,
       ...(this.config.visConfig.fixedRadius ? {} : {radiusMaxPixels: 500})
     };
 
@@ -1070,7 +1076,8 @@ export default class PointLayer extends Layer {
       radiusScale,
       data.getRadius,
       mapState,
-      layerProps.radiusMaxPixels
+      layerProps.radiusMaxPixels,
+      radiusUnits
     );
     const extensions = [
       ...defaultLayerProps.extensions,
