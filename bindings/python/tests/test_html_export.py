@@ -13,6 +13,7 @@ import subprocess
 import pandas as pd
 import geopandas as gpd
 import pytest
+from shapely import wkb
 from shapely.geometry import Point
 
 from keplergl import KeplerGl
@@ -500,14 +501,14 @@ class TestSerializeDatasetsForHtml:
 
 
 def _processed_html_datasets(js: str):
-    """Run a dataset snippet with the binding's locked processCsvData."""
-    if shutil.which("node") is None:
-        pytest.skip("the exported script runs in JavaScript")
+    """Run a dataset snippet with the binding's locked processors."""
     binding = Path(__file__).resolve().parents[1]
+    processor_manifest = binding / "node_modules/@kepler.gl/processors/package.json"
+    if not shutil.which("node") or not processor_manifest.is_file():
+        pytest.skip("HTML processor tests require Node and the widget's npm dependencies")
     script = """
-const {processCsvData} = require('@kepler.gl/processors');
+const keplerGl = require('./node_modules/@kepler.gl/processors');
 const datasets = [];
-const keplerGl = {processCsvData};
 eval(require('fs').readFileSync(0, 'utf8'));
 process.stdout.write(JSON.stringify(datasets.map(function(dataset) {
   return {
@@ -565,13 +566,38 @@ class TestHtmlExportLeadingZeroText:
         assert processed["fields"] == [["code", "string"]]
         assert processed["rows"] == [["10"], ["001"]]
 
-    def test_plain_digit_strings_still_use_processCsvData(self):
-        js, _ = _serialize_datasets_for_html({"n": pd.DataFrame({"n": ["10", "11"]})})
-        assert "keplerGl.processCsvData(JSON.parse(" in js
-        assert "field.type='string'" not in js
+    @pytest.mark.parametrize("big_endian", [False, True])
+    def test_digit_only_wkb_keeps_geometry_but_padded_ids_stay_text(self, big_endian):
+        origin = wkb.dumps(Point(0, 0), hex=True, big_endian=big_endian)
+        # A truncated WKB header among labels can also be inferred as geometry.
+        ids = ["0101000000", "London", "Rome", "Paris", "Berlin", "Oslo"]
+        shapes = [origin, Point(1, 2).wkb_hex, None, None, None, None]
+        js, _ = _serialize_datasets_for_html({"data": pd.DataFrame({"shape": shapes, "id": ids})})
         processed, = _processed_html_datasets(js)
-        assert processed["fields"] == [["n", "integer"]]
-        assert processed["rows"] == [[10], [11]]
+        assert processed["fields"] == [["shape", "geojson"], ["id", "string"]]
+        assert processed["rows"] == [list(row) for row in zip(shapes, ids)]
+
+    def test_padded_id_after_wkb_inference_sample_keeps_column_text(self):
+        origin = Point(0, 0).wkb_hex
+        values = [origin] * 51 + [origin + "00"]
+        js, _ = _serialize_datasets_for_html({"data": pd.DataFrame({"code": values})})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "string"]]
+        assert processed["rows"] == [[value] for value in values]
+
+    def test_plain_digit_strings_still_use_processCsvData(self):
+        df = pd.DataFrame({"n": ["10", "11"], "fraction": ["00.5", "01.5"]})
+        js, _ = _serialize_datasets_for_html({"n": df})
+        assert "keplerGl.processCsvData(JSON.parse(" in js
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["n", "integer"], ["fraction", "real"]]
+        assert processed["rows"] == [[10, 0.5], [11, 1.5]]
+
+    def test_raw_csv_keeps_its_existing_numeric_inference(self):
+        js, _ = _serialize_datasets_for_html({"data": "code\n001\n012"})
+        processed, = _processed_html_datasets(js)
+        assert processed["fields"] == [["code", "integer"]]
+        assert processed["rows"] == [[1], [12]]
 
     def test_arrow_string_codes_survive_locked_processor(self):
         pa = pytest.importorskip("pyarrow")

@@ -14,6 +14,8 @@ from typing import Optional
 import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
+from shapely import wkb
+from shapely.errors import ShapelyError
 
 from .serializers import (
     _GEOJSON_TYPES, _arrow_table_format, _field_extension_name, _try_parse_geojson,
@@ -243,31 +245,43 @@ def _json_for_script(value, **kwargs) -> str:
     return _escape_script_json(json.dumps(value, **kwargs))
 
 
-# A zero followed by more digits is text. parseInt("001") is 1, so processCsvData
-# cannot receive that column as an integer. The same pattern is literal text in
-# processGeojson. "0" and "10" do not match and can still be parsed as numbers.
+# Matches padded identifiers, but can also match hex-encoded WKB geometry.
 _LEADING_ZERO_TEXT = re.compile(r"[+-]?0\d+")
 
 
-def _leading_zero_text_columns(rows: list) -> list[int]:
-    """Return data columns whose original spelling would not survive numeric parsing."""
-    columns = []
-    width = max(
-        (len(row) for row in rows[1:] if isinstance(row, (list, tuple))),
-        default=0,
-    )
-    for index in range(width):
-        for row in rows[1:]:
-            if not isinstance(row, (list, tuple)) or index >= len(row):
-                continue
-            cell = row[index]
-            if isinstance(cell, str) and _LEADING_ZERO_TEXT.fullmatch(cell):
-                columns.append(index)
-                break
+def _is_complete_digit_wkb(value: str) -> bool:
+    # Even an empty WKB collection has a byte order, type and element count.
+    if len(value) < 18 or len(value) % 2 or not value.isascii() or not value.startswith(("00", "01")):
+        return False
+    raw = bytes.fromhex(value)
+    try:
+        geometry = wkb.loads(raw)
+    except (ShapelyError, NotImplementedError):
+        return False
+    # GEOS accepts trailing bytes. A byte-for-byte round trip rules those out.
+    # For other encodings (e.g. big-endian WKB), check whether the reader
+    # needed the final byte of the input to finish the geometry.
+    if geometry.wkb == raw:
+        return True
+    try:
+        wkb.loads(raw[:-1])
+    except ShapelyError:
+        return True
+    return False
+
+
+def _leading_zero_text_columns(rows: list) -> dict[int, bool]:
+    """Map candidate columns to whether a padded non-geometry value was found."""
+    columns = {}
+    for row in rows[1:]:
+        for index, cell in enumerate(row):
+            if (not columns.get(index) and isinstance(cell, str)
+                    and _LEADING_ZERO_TEXT.fullmatch(cell)):
+                columns[index] = not _is_complete_digit_wkb(cell)
     return columns
 
 
-def _process_csv_rows_expression(rows_js: str, text_columns: list[int]) -> str:
+def _process_csv_rows_expression(rows_js: str, text_columns: dict[int, bool]) -> str:
     """Turn row JSON into a dataset, preserving text that only looks numeric.
 
     Exported DataFrame and Arrow rows are header plus values. ``processCsvData``
@@ -278,26 +292,20 @@ def _process_csv_rows_expression(rows_js: str, text_columns: list[int]) -> str:
     """
     if not text_columns:
         return f"keplerGl.processCsvData({rows_js})"
-    columns = json.dumps(text_columns)
-    return (
-        "(function(rows){"
-        f"var columns={columns};"
-        "var saved=rows.slice(1).map(function(row){"
-        "return columns.map(function(column){return row[column];});"
-        "});"
-        "var data=keplerGl.processCsvData(rows);"
-        "columns.forEach(function(column,index){"
-        "var field=data.fields[column];"
-        "field.type='string';"
-        "field.analyzerType='STRING';"
-        "field.format='';"
-        "data.rows.forEach(function(row,rowIndex){row[column]=saved[rowIndex][index];});"
-        "});"
-        "return data;"
-        "})("
-        + rows_js
-        + ")"
-    )
+    return f"""(function(rows, candidates){{
+    const input = rows.slice(1);
+    const saved = candidates.map(([column]) => input.map(row => row[column]));
+    const data = keplerGl.processCsvData(rows);
+    candidates.forEach(([column, hasText], index) => {{
+      const field = data.fields[column];
+      if (!hasText && field.type === 'geojson') return;
+      field.type = 'string';
+      field.analyzerType = 'STRING';
+      field.format = '';
+      data.rows.forEach((row, i) => {{ row[column] = saved[index][i]; }});
+    }});
+    return data;
+  }})({rows_js}, {json.dumps(list(text_columns.items()))})"""
 
 
 def _table_rows(columns, data):
