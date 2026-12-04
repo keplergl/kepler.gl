@@ -99,25 +99,27 @@ describe('jupyter widget view listeners', () => {
     }
   });
 
-  test('forwards model changes only while the view is mounted', () => {
+  test.each([
+    ['change:data', 'onDataChange'],
+    ['change:config', 'onConfigChange'],
+    ['change:height', 'onHeightChange']
+  ] as const)('forwards %s only to mounted views of the same model', (eventName, handler) => {
     const model = createModel();
-    const cleanup = renderView(model);
+    const cleanupFirst = renderView(model);
+    const cleanupSecond = renderView(model);
+    const [first, second] = widgets;
 
-    model.emit('change:data');
-    model.emit('change:config');
-    model.emit('change:height');
+    model.emit(eventName);
+    expect(first[handler]).toHaveBeenCalledTimes(1);
+    expect(second[handler]).toHaveBeenCalledTimes(1);
 
-    expect(widgets[0].onDataChange).toHaveBeenCalledTimes(1);
-    expect(widgets[0].onConfigChange).toHaveBeenCalledTimes(1);
-    expect(widgets[0].onHeightChange).toHaveBeenCalledTimes(1);
+    cleanupFirst();
+    model.emit(eventName);
+    expect(first[handler]).toHaveBeenCalledTimes(1);
+    expect(second[handler]).toHaveBeenCalledTimes(2);
 
-    cleanup();
-    model.emit('change:data');
-    model.emit('change:config');
-    model.emit('change:height');
-
-    expect(widgets[0].onDataChange).toHaveBeenCalledTimes(1);
-    expect(widgets[0].onConfigChange).toHaveBeenCalledTimes(1);
-    expect(widgets[0].onHeightChange).toHaveBeenCalledTimes(1);
+    cleanupSecond();
+    model.emit(eventName);
+    expect(second[handler]).toHaveBeenCalledTimes(2);
   });
 });
