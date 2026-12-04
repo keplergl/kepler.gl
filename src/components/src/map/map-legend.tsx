@@ -20,7 +20,7 @@ import {
   KeplerGlLayers
 } from '@kepler.gl/layers';
 import {LayerVisConfig, LayerOrder, MapState, RGBColor} from '@kepler.gl/types';
-import {getDistanceScales, zoomToScale} from '@math.gl/web-mercator';
+import {unitsPerMeter, zoomToScale} from '@math.gl/web-mercator';
 import {ArrowDown, ArrowRight, EyeSeen, EyeUnseen} from '../common/icons';
 import PanelHeaderActionFactory from '../side-panel/panel-header-action';
 import {getFlatLayerOrder, isLayerShownInLegend} from '@kepler.gl/reducers';
@@ -326,14 +326,20 @@ export function LayerColorLegendFactory(
   return React.memo(LayerColorLegend);
 }
 
-function getLayerRadiusScaleMetersToPixelsMultiplier(layer, mapState) {
-  // @ts-ignore this actually exist
-  const {metersPerUnit} = getDistanceScales(mapState);
+function getLegendRadiusScale(layer: Layer, mapState: MapState) {
+  const isGeoJson = layer instanceof KeplerGlLayers.GeojsonLayer;
+  const fixedRadius = isGeoJson
+    ? !layer.config.radiusField && Boolean(layer.meta.fixedRadius)
+    : Boolean(layer.config.visConfig.fixedRadius && layer.config.sizeField);
+  const isSymbolLayer =
+    isGeoJson ||
+    layer instanceof KeplerGlLayers.PointLayer ||
+    layer instanceof KeplerGlLayers.IconLayer;
+  // Flat-map symbols are calibrated at the equator. Meter radii use the camera latitude.
+  const latitude =
+    isSymbolLayer && !fixedRadius && !mapState.globe?.enabled ? 0 : mapState.latitude;
   const scale = mapState.scale ?? zoomToScale(mapState.zoom);
-  const metersPerPixel = metersPerUnit[0] / scale;
-  // if no field size is defined we need to pass fixed radius = false
-  const fixedRadius = layer.config.visConfig.fixedRadius && Boolean(layer.config.sizeField);
-  return layer.getRadiusScaleByZoom(mapState, fixedRadius) / metersPerPixel;
+  return layer.getRadiusScaleByZoom(mapState, fixedRadius) * unitsPerMeter(latitude) * scale;
 }
 
 export type MapLegendIcons = {
@@ -360,7 +366,7 @@ export const LayerRadiusLegend: FC<LayerRadiusLegendProps> = React.memo(
     let sizeRange = config.visConfig[range];
 
     if (mapState) {
-      const radiusMultiplier = getLayerRadiusScaleMetersToPixelsMultiplier(layer, mapState);
+      const radiusMultiplier = getLegendRadiusScale(layer, mapState);
       sizeRange = sizeRange.map(v => v * radiusMultiplier);
     }
 
