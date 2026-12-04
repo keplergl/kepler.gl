@@ -1438,6 +1438,17 @@ class TestSaveToHtml:
             [34.0522, -118.2437, 200, None, None, None, "010"],
         ]
 
+    @pytest.mark.parametrize("use_arrow_table", [False, True])
+    def test_literal_text_survives_the_export_store(self, export_layers_bundle, use_arrow_table):
+        import pyarrow as pa
+
+        labels = ["null", "NULL", "", "Null", "NaN", "/N", None, "ok"]
+        df = pd.DataFrame({"label": labels, "count": range(len(labels))})
+        data = pa.Table.from_pandas(df) if use_arrow_table else df
+        restored = _load_exported_layers(export_map_html({"places": data}, {}), export_layers_bundle)
+        assert restored["fields"] == [["label", "string"], ["count", "integer"]]
+        assert restored["rows"] == [[label, i] for i, label in enumerate(labels)]
+
     def test_empty_geodataframe_schema_survives_the_store(self, export_layers_bundle):
         """The bootstrap keeps an empty GeoDataFrame schema, so a geometry layer can use it."""
         gdf = gpd.GeoDataFrame(

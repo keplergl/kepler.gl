@@ -9,7 +9,6 @@ import json
 import html
 import math
 import pathlib
-import re
 import sys
 import warnings
 from typing import Optional
@@ -17,12 +16,10 @@ from typing import Optional
 import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
-from shapely import wkb
-from shapely.errors import ShapelyError
 
 from .serializers import (
     _GEOJSON_TYPES, _arrow_table_format, _column_field_names, _field_extension_name, _is_geometry_col,
-    _try_parse_geojson, serialize_dataframe,
+    _literal_text_columns, _try_parse_geojson, serialize_dataframe,
 )
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
@@ -279,44 +276,8 @@ def _json_for_script(value, **kwargs) -> str:
     return _escape_script_json(json.dumps(value, **kwargs))
 
 
-# Matches padded identifiers, but can also match hex-encoded WKB geometry.
-_LEADING_ZERO_TEXT = re.compile(r"[+-]?0\d+")
-
-
-def _is_complete_digit_wkb(value: str) -> bool:
-    # Even an empty WKB collection has a byte order, type and element count.
-    if len(value) < 18 or len(value) % 2 or not value.isascii() or not value.startswith(("00", "01")):
-        return False
-    raw = bytes.fromhex(value)
-    try:
-        geometry = wkb.loads(raw)
-    except (ShapelyError, NotImplementedError):
-        return False
-    # GEOS accepts trailing bytes. A byte-for-byte round trip rules those out.
-    # For other encodings (e.g. big-endian WKB), check whether the reader
-    # needed the final byte of the input to finish the geometry.
-    if geometry.wkb == raw:
-        return True
-    try:
-        wkb.loads(raw[:-1])
-    except ShapelyError:
-        return True
-    return False
-
-
-def _leading_zero_text_columns(rows: list) -> dict[int, bool]:
-    """Map candidate columns to whether a padded non-geometry value was found."""
-    columns = {}
-    for row in rows[1:]:
-        for index, cell in enumerate(row):
-            if (not columns.get(index) and isinstance(cell, str)
-                    and _LEADING_ZERO_TEXT.fullmatch(cell)):
-                columns[index] = not _is_complete_digit_wkb(cell)
-    return columns
-
-
 def _process_csv_rows_expression(rows_js: str, text_columns: dict[int, bool]) -> str:
-    """Turn row JSON into a dataset, preserving padded IDs and interval labels.
+    """Turn row JSON into a dataset, preserving explicit text values.
 
     Exported DataFrame and Arrow rows are header plus values. ``processCsvData``
     infers an integer column from ``"001"`` and stores ``1``. Copy those cells
@@ -384,6 +345,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
     snippets = []
     geometry_columns = {}
     for name, dataset in data.items():
+        text_columns = {}
         interval_columns = []
         if isinstance(dataset, pa.Table):
             try:
@@ -408,6 +370,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 table = serialize_dataframe(dataset, name)["data"]
                 processor = "processCsvData"
                 payload = _table_rows(table["columns"], table["data"])
+                text_columns = dict(table.get("textColumnCandidates", []))
                 interval_columns = table.get("intervalColumns", [])
             else:
                 processor = "processCsvData"
@@ -424,7 +387,8 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
             encoder = str if isinstance(dataset, pa.Table) else json_encoder
             data_js = f"JSON.parse({_rows_for_script(payload, encoder)})"
             if processor == "processCsvData":
-                text_columns = _leading_zero_text_columns(payload)
+                if isinstance(dataset, pa.Table):
+                    text_columns = _literal_text_columns(payload[1:], range(dataset.num_columns))
                 text_columns.update(dict.fromkeys(interval_columns, True))
                 data_js = _process_csv_rows_expression(data_js, text_columns)
                 processor = None

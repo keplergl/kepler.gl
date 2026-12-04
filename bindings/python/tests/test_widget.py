@@ -325,6 +325,21 @@ def test_missing_float_survives_h3_validation(load_widget_datasets):
     assert table["rows"] == [[None, "a", cell], [None, cell, cell]]
 
 
+def test_padded_identifiers_reach_widget_as_text(load_widget_datasets):
+    import pandas as pd
+    from shapely.geometry import Point
+
+    codes = ["001", "002", "012"]
+    shapes = [Point(0, 0).wkb_hex, Point(1, 2).wkb_hex, None]
+    frame = pd.DataFrame({"code": codes, "count": ["10", "11", "12"], "shape": shapes})
+    payload = KeplerGl(data={"places": frame}).get_state("data")["data"]["places"]
+    table, = load_widget_datasets(payload)
+    assert [(f["name"], f["type"]) for f in table["fields"]] == [
+        ("code", "string"), ("count", "integer"), ("shape", "geojson"),
+    ]
+    assert [row[0] for row in table["rows"]] == codes
+
+
 def test_default_integer_columns_reach_widget_table(load_widget_datasets):
     import pandas as pd
 
