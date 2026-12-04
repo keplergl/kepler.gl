@@ -274,11 +274,31 @@ def _rows_for_script(rows, json_encoder) -> str:
     return _json_for_script(rows_json, ensure_ascii=False)
 
 
+_INTERVAL_TABLE_JS = """  function processIntervalTable(table, intervalColumns) {
+    // The CSV processor parses cells in place. Preserve interval labels like "[0, 10]".
+    const rows = table.slice(1);
+    const labels = intervalColumns.map(i => rows.map(row => {
+      const label = row[i];
+      row[i] = null;
+      return label;
+    }));
+    const data = keplerGl.processCsvData(table);
+    intervalColumns.forEach((i, col) => {
+      Object.assign(data.fields[i], {type: 'string', analyzerType: 'STRING', format: ''});
+      data.rows.forEach((row, r) => { row[i] = labels[col][r]; });
+    });
+    return data;
+  }
+"""
+
+
 def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dict[str, str | set[str]]]:
     """Build the dataset snippet and collect the columns used to restore its layers."""
     snippets = []
     geometry_columns = {}
+    interval_helper = ""
     for name, dataset in data.items():
+        interval_columns = []
         if isinstance(dataset, pa.Table):
             try:
                 processor, payload, active = _arrow_payload_for_html(dataset, json_encoder)
@@ -293,6 +313,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 table = serialize_dataframe(dataset, name)["data"]
                 processor = "processCsvData"
                 payload = _table_rows(table["columns"], table["data"])
+                interval_columns = table.get("intervalColumns", [])
             else:
                 processor = "processCsvData"
                 payload = _dataset_to_csv(dataset)
@@ -309,12 +330,15 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
             data_js = f"JSON.parse({_rows_for_script(payload, encoder)})"
         else:
             data_js = _json_for_script(payload, ensure_ascii=False)
-        if processor:
+        if interval_columns:
+            interval_helper = _INTERVAL_TABLE_JS
+            data_js = f"processIntervalTable({data_js}, {json.dumps(interval_columns)})"
+        elif processor:
             data_js = f"keplerGl.{processor}({data_js})"
         snippets.append(
             f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, data: {data_js}}});"
         )
-    return "\n".join(snippets), geometry_columns
+    return interval_helper + "\n".join(snippets), geometry_columns
 
 
 def _html_height(height: Optional[int]) -> str:

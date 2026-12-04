@@ -7,6 +7,11 @@ import GeoJSON from 'ol/format/GeoJSON.js';
 import WKB from 'ol/format/WKB.js';
 import WKT from 'ol/format/WKT.js';
 import {processCsvData, processGeojson} from '@kepler.gl/processors';
+import {
+  getFieldsFromData,
+  getSampleForTypeAnalyze,
+  renameDuplicateFields
+} from '@kepler.gl/common-utils';
 import type {ProcessorResult} from '@kepler.gl/types';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import type {DatasetPayload} from '../types';
@@ -274,8 +279,28 @@ function arrowTypeToAnalyzerType(arrowType: any): string {
 function processJsonData(data: unknown): ProcessorResult | null {
   debug('processJsonData input:', data);
   if (typeof data === 'object' && data !== null && 'columns' in data) {
-    const {columns, data: rows} = data as {columns: string[]; data: unknown[][]};
+    const {
+      columns,
+      data: rows,
+      intervalColumns
+    } = data as {
+      columns: string[];
+      data: unknown[][];
+      intervalColumns?: number[];
+    };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
+    if (intervalColumns?.length) {
+      // The table loader infers every field again if any field lacks a type.
+      const names = renameDuplicateFields(columns).fieldByIndex;
+      const sample = getSampleForTypeAnalyze({fields: names, rows});
+      const bins = new Set(intervalColumns);
+      const fields = getFieldsFromData(sample, names).map((field, i) =>
+        bins.has(i)
+          ? {...field, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''}
+          : field
+      );
+      return {fields, rows};
+    }
     const result = {
       fields: columns.map(name => ({name})),
       rows: rows as any[][]

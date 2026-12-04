@@ -1130,7 +1130,7 @@ class TestEdgeCases:
         assert rows == [[37.8, "(0, 10]"]]
         json_packer({"rows": rows})
 
-        bins = pd.Series(pd.cut([5, float("nan")], bins=[0, 10, 20]))
+        bins = pd.Series(pd.cut([15, float("nan")], bins=[0, 10, 20]))
         native = pd.Series(pd.arrays.IntervalArray([
             pd.Interval(0, 1, closed="left"),
             None,
@@ -1147,7 +1147,7 @@ class TestEdgeCases:
         })
         mixed_rows = serialize_dataset(mixed, "mixed")["data"]["data"]
         assert mixed_rows == [
-            ["(0, 10]", "[0.0, 1.0)", "(2, 3)", 1.5],
+            ["(10, 20]", "[0.0, 1.0)", "(2, 3)", 1.5],
             [None, None, "keep", None],
         ]
         json_packer({"rows": mixed_rows})

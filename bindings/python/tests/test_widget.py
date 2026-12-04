@@ -597,6 +597,28 @@ def test_widget_interval_category_state_is_json_serializable():
     json_packer(state)
 
 
+def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):
+    import json
+
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    dates = pd.to_datetime(["2024-01-01", "2024-02-01"])
+    df = pd.DataFrame({
+        "month": pd.cut(pd.to_datetime(["2024-01-15", None]), dates),
+        "closed": pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object),
+        "count": [1, 2],
+        "list": [[0, 10], None],
+    })
+    state = KeplerGl(data={"bins": df}).get_state("data")["data"]
+    table, = load_widget_datasets(json.loads(json_packer(state))["bins"])
+    assert [field["type"] for field in table["fields"]] == ["string", "string", "integer", "array"]
+    assert table["rows"] == [
+        [str(df.month.cat.categories[0]), "[0, 10]", 1, [0, 10]],
+        [None, None, 2, None],
+    ]
+
+
 def test_widget_decimal_state_is_json_serializable():
     """The synced widget state must survive Jupyter's JSON encoder."""
     import json

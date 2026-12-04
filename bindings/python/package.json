@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@kepler.gl/actions": "3.3.0-alpha.33",
+    "@kepler.gl/common-utils": "3.3.0-alpha.33",
     "@kepler.gl/components": "3.3.0-alpha.33",
     "@kepler.gl/processors": "3.3.0-alpha.33",
     "@kepler.gl/reducers": "3.3.0-alpha.33",

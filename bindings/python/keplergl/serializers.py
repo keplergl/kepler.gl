@@ -190,8 +190,9 @@ def _interval_labels(column, dtype):
     missing, so ``(0, 10]`` would be sent as ``(0.0, 10.0]``.
     """
     if isinstance(dtype, pd.CategoricalDtype):
-        labels = [str(category) for category in column.cat.categories]
-        for code in column.cat.codes.to_numpy():
+        bins = column.cat.remove_unused_categories()
+        labels = [str(category) for category in bins.cat.categories]
+        for code in bins.cat.codes.to_numpy():
             yield None if code < 0 else labels[int(code)]
     else:
         for value in column:
@@ -291,6 +292,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
 
     array = df.to_numpy()
     rows = array.tolist()
+    interval_columns = []
     for c, dtype in enumerate(df.dtypes):
         value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
         if dtype != array.dtype and pd.api.types.is_integer_dtype(value_dtype):
@@ -316,6 +318,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         elif isinstance(value_dtype, pd.PeriodDtype):
             values = (None if pd.isna(v) else str(v) for v in df.iloc[:, c])
         elif isinstance(value_dtype, pd.IntervalDtype):
+            interval_columns.append(c)
             values = _interval_labels(df.iloc[:, c], dtype)
         else:
             continue
@@ -337,12 +340,13 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 rows[r][c] = None
             continue
         if (
-            isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype))
+            isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype, pd.IntervalDtype))
             or _is_duration_dtype(value_dtype)
             or value_dtype.kind != "O"
         ):
             continue
         column = columns[c]
+        has_interval = False
         for row in rows:
             cell = row[c]
             if isinstance(cell, Decimal):
@@ -350,11 +354,14 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             elif isinstance(cell, pd.Period):
                 row[c] = str(cell)
             elif isinstance(cell, pd.Interval):
+                has_interval = True
                 row[c] = str(cell)
             elif isinstance(cell, (datetime.timedelta, np.timedelta64)):
                 row[c] = _duration_to_json(cell)
             else:
                 row[c] = _normalize_object_floats(cell)
+        if has_interval and all(row[c] is None or isinstance(row[c], str) for row in rows):
+            interval_columns.append(c)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")
@@ -363,6 +370,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         "data": {
             "columns": columns,
             "data": rows,
+            **({"intervalColumns": interval_columns} if interval_columns else {}),
         },
         "format": "df",
     }
