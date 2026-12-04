@@ -80,6 +80,7 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
 def _empty_arrow_field(field):
     """Match the widget's Arrow field types when there are no rows to infer from."""
     dtype = field.type
+    value_type = dtype.value_type if pa.types.is_dictionary(dtype) else dtype
     extension = _field_extension_name(field)
     if extension and extension.startswith("geoarrow."):
         kind, analyzer = "geojson", "GEOMETRY"
@@ -91,6 +92,11 @@ def _empty_arrow_field(field):
         kind, analyzer = "boolean", "BOOLEAN"
     elif pa.types.is_timestamp(dtype) or pa.types.is_date(dtype):
         kind, analyzer = "timestamp", "DATETIME"
+    elif (pa.types.is_list(value_type) or pa.types.is_large_list(value_type)
+          or pa.types.is_fixed_size_list(value_type)):
+        kind, analyzer = "array", "ARRAY"
+    elif pa.types.is_struct(value_type) or pa.types.is_map(value_type):
+        kind, analyzer = "object", "OBJECT"
     else:
         kind, analyzer = "string", "STRING"
     return {"name": field.name, "type": kind, "analyzerType": analyzer}

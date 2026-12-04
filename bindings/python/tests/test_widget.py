@@ -492,6 +492,112 @@ def test_arrow_decimal_preserves_subnormal_and_zero(load_widget_datasets):
     assert decoded["rows"] == [[5e-324], [0]]
 
 
+def test_arrow_list_and_struct_keep_nested_types(load_widget_datasets):
+    """Arrow lists and structs load as array and object, matching JSON rows."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    frame = pd.DataFrame({
+        "lat": [37.8, None],
+        "tags": [["food", "bar"], None],
+        "metadata": [{"category": "food"}, None],
+    })
+    table = pa.table({
+        "lat": pa.array([37.8, None], type=pa.float64()),
+        "tags": pa.array([["food", "bar"], []], type=pa.list_(pa.string())),
+        "metadata": pa.array([{"category": "food"}, None]),
+        "large": pa.array([["a", None], None], type=pa.large_list(pa.string())),
+        "fixed": pa.array([[1.0, 2.0], None], type=pa.list_(pa.float64(), 2)),
+        "mapping": pa.array([[("k", "v")], None], type=pa.map_(pa.string(), pa.string())),
+        "coded": pa.DictionaryArray.from_arrays(
+            pa.array([0, None], type=pa.int32()),
+            pa.array([["food"]], type=pa.list_(pa.string())),
+        ),
+    })
+    geodata = gpd.GeoDataFrame(
+        {"tags": [["food", "bar"]], "metadata": [{"category": "food"}]},
+        geometry=[Point(-122.4, 37.8)],
+        crs="EPSG:4326",
+    )
+    json_widget = KeplerGl(data={"rows": frame})
+    arrow_widget = KeplerGl(data={"rows": frame}, use_arrow=True)
+    arrow_widget.add_data(table, name="table")
+    arrow_widget.add_data(geodata, name="places")
+    datasets = arrow_widget.get_state("data")["data"]
+    json_decoded, arrow_decoded, table_decoded, geo_decoded = load_widget_datasets(
+        json_widget.get_state("data")["data"]["rows"],
+        datasets["rows"],
+        datasets["table"],
+        datasets["places"],
+    )
+
+    nested_fields = [
+        ("lat", "real", "FLOAT"),
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+    ]
+    nested_rows = [[37.8, ["food", "bar"], {"category": "food"}], [None, None, None]]
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in json_decoded["fields"]] == nested_fields
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in arrow_decoded["fields"]] == nested_fields
+    assert json_decoded["rows"] == nested_rows
+    assert arrow_decoded["rows"] == nested_rows
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in table_decoded["fields"]] == [
+        ("lat", "real", "FLOAT"),
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+        ("large", "array", "ARRAY"),
+        ("fixed", "array", "ARRAY"),
+        ("mapping", "object", "OBJECT"),
+        ("coded", "array", "ARRAY"),
+    ]
+    assert table_decoded["rows"] == [
+        [37.8, ["food", "bar"], {"category": "food"}, ["a", None], [1, 2], {"k": "v"}, ["food"]],
+        [None, [], None, None, None, None, None],
+    ]
+    assert [(field["name"], field["type"], field["analyzerType"]) for field in geo_decoded["fields"]] == [
+        ("tags", "array", "ARRAY"),
+        ("metadata", "object", "OBJECT"),
+        ("geometry", "geojson", "GEOMETRY"),
+    ]
+    assert geo_decoded["rows"] == [
+        [["food", "bar"], {"category": "food"}, '{"type":"Point","coordinates":[-122.4,37.8]}']
+    ]
+
+
+def test_arrow_nested_numbers_reach_widget_table(load_widget_datasets):
+    from decimal import Decimal
+
+    import pyarrow as pa
+
+    ids = [1, None, 2**63 - 1]
+    table = pa.table({
+        "items": [[{"__proto__": ids, "price": Decimal("-0.25")}]],
+        "mapping": pa.array([[("counts", ids)]], type=pa.map_(pa.string(), pa.list_(pa.int64()))),
+    })
+    widget = KeplerGl(data={"table": table})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
+
+    expected_ids = [1, None, str(2**63 - 1)]
+    assert decoded["rows"] == [
+        [[{"__proto__": expected_ids, "price": -0.25}], {"counts": expected_ids}]
+    ]
+
+
+@pytest.mark.parametrize("kind", ["map", "struct"])
+def test_arrow_duplicate_object_keys_keep_last_value(load_widget_datasets, kind):
+    import pyarrow as pa
+
+    if kind == "map":
+        values = pa.array([[("a", "first"), ("a", "second")]], type=pa.map_(pa.string(), pa.string()))
+    else:
+        values = pa.StructArray.from_arrays([pa.array(["first"]), pa.array(["second"])], names=["a", "a"])
+    widget = KeplerGl(data={"table": pa.table({"attrs": values})})
+    decoded, = load_widget_datasets(widget.get_state("data")["data"]["table"])
+    assert decoded["rows"] == [[{"a": "second"}]]
+
+
 def test_empty_geodataframe_keeps_schema(load_widget_datasets):
     """An empty GeoDataFrame keeps its attribute and geometry fields."""
     import geopandas as gpd
