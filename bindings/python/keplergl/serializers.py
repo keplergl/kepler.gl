@@ -188,6 +188,25 @@ def _is_duration_dtype(dtype) -> bool:
     return arrow_type is not None and pa.types.is_duration(arrow_type)
 
 
+def _categorical_date_to_json(value):
+    if pd.isna(value):
+        return None
+    if isinstance(value, np.datetime64):
+        # Mixed object categories can retain NumPy scalars at their original precision.
+        unit, _ = np.datetime_data(np.promote_types(value.dtype, "datetime64[us]"))
+        return np.datetime_as_string(value, unit=unit)
+    if not isinstance(value, datetime.datetime):
+        # Pandas also classifies Arrow date32/date64 as datetime dtypes.
+        return value.isoformat()
+
+    timespec = "nanoseconds" if getattr(value, "nanosecond", 0) else "microseconds"
+    stamp = value.isoformat(timespec=timespec)
+    # Match the compact offset (%z) used by regular datetime columns. Only
+    # the offset can contain colons after the fractional-second separator.
+    seconds, fraction_and_offset = stamp.split(".", 1)
+    return f"{seconds}.{fraction_and_offset.replace(':', '')}"
+
+
 def _duration_to_json(value):
     """Return a duration as integer nanoseconds, or a string if that overflows.
 
@@ -303,9 +322,12 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             if isinstance(dtype, pd.SparseDtype):
                 column = column.sparse.to_dense()
             values = column.tolist()
+        elif isinstance(dtype, pd.CategoricalDtype) and pd.api.types.is_datetime64_any_dtype(value_dtype):
+            # Iterating the categorical directly can turn Arrow nanosecond timestamps into integers.
+            values = map(_categorical_date_to_json, df.iloc[:, c].astype(value_dtype))
         elif pd.api.types.is_datetime64_any_dtype(dtype):
             # Jupyter adds the kernel's UTC offset to naive datetimes, so send ISO strings.
-            # Series.dt.strftime fails on Arrow-backed timestamps, so format each value
+            # Series.dt.strftime fails on Arrow-backed timestamps, so format each value.
             values = (
                 None if pd.isna(t) else t.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
                 for t in df.iloc[:, c]
@@ -346,7 +368,12 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             continue
         column = columns[c]
         for row in rows:
-            row[c] = _json_safe_cell(row[c], column)
+            cell = row[c]
+            if isinstance(dtype, pd.CategoricalDtype) and isinstance(cell, (datetime.datetime, np.datetime64)):
+                # Categories with mixed timezones have object dtype.
+                row[c] = _categorical_date_to_json(cell)
+            else:
+                row[c] = _json_safe_cell(cell, column)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")

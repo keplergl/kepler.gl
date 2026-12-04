@@ -1379,6 +1379,78 @@ class TestEdgeCases:
         ]
         json.dumps(result, allow_nan=False)
 
+    @pytest.mark.parametrize("tz, offset", [(None, ""), ("Asia/Taipei", "+0800")])
+    def test_serialize_dataframe_categorical_datetime(self, tz, offset):
+        """Categorical datetimes use the same ISO strings as a datetime Series.
+
+        A categorical column would otherwise stay as Timestamp objects. Jupyter
+        then reads a naive timestamp in the kernel's local time zone.
+        """
+        values = pd.to_datetime(["2024-01-01 00:00:00.000", "2024-01-01 00:00:00.000", None])
+        if tz:
+            values = values.tz_localize(tz)
+        df = pd.DataFrame({"time": pd.Series(pd.Categorical(values))})
+        result = serialize_dataset(df, "categorical_dt")
+        assert result["data"]["data"] == [
+            ["2024-01-01T00:00:00.000000" + offset],
+            ["2024-01-01T00:00:00.000000" + offset],
+            [None],
+        ]
+        json.dumps(result, allow_nan=False)
+
+    def test_categorical_timestamps_keep_distinct_nanoseconds(self):
+        values = pd.to_datetime([
+            "2024-01-01T00:00:00.123456001Z",
+            "2024-01-01T00:00:00.123456789Z",
+        ])
+        df = pd.DataFrame({"time": pd.Categorical(values)})
+        rows = serialize_dataset(df, "data")["data"]["data"]
+        assert [pd.Timestamp(row[0]) for row in rows] == list(values)
+
+    def test_categorical_arrow_nanoseconds_reach_jupyter_as_timestamps(self):
+        from jupyter_client.session import json_packer
+
+        stamp = pd.Timestamp("2024-01-02T03:04:05.000000001")
+        times = pd.Series([stamp, None, stamp], dtype=pd.ArrowDtype(pa.timestamp("ns")))
+        df = pd.DataFrame({"time": pd.Categorical(times)})
+        wire = json.loads(json_packer(serialize_dataset(df, "data")))
+        assert wire["data"]["data"] == [
+            ["2024-01-02T03:04:05.000000001"], [None], ["2024-01-02T03:04:05.000000001"],
+        ]
+
+    def test_categorical_timestamp_beyond_python_datetime_range(self):
+        import numpy as np
+
+        values = np.array(["10000-01-01", "NaT"], dtype="datetime64[s]")
+        df = pd.DataFrame({"time": pd.Categorical(values)})
+        rows = serialize_dataset(df, "data")["data"]["data"]
+        assert rows == [["10000-01-01T00:00:00.000000"], [None]]
+
+    @pytest.mark.parametrize("date_type", [pa.date32(), pa.date64()])
+    def test_categorical_arrow_dates_stay_date_only(self, date_type):
+        from datetime import date
+        from jupyter_client.session import json_packer
+
+        dates = pd.Series([date(2024, 1, 2), None], dtype=pd.ArrowDtype(date_type))
+        df = pd.DataFrame({"day": pd.Categorical(dates)})
+        wire = json.loads(json_packer(serialize_dataset(df, "data")))
+        assert wire["data"]["data"] == [["2024-01-02"], [None]]
+
+    def test_categorical_mixed_datetimes_keep_their_own_offsets(self):
+        import numpy as np
+        from jupyter_client.session import json_packer
+
+        values = [
+            pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02T12:30:00+05:30"),
+            np.datetime64("2024-01-03T12:30:00.000000001"), "unknown", None,
+        ]
+        df = pd.DataFrame({"time": pd.Categorical(values)})
+        wire = json.loads(json_packer(serialize_dataset(df, "data")))
+        assert wire["data"]["data"] == [
+            ["2024-01-01T00:00:00.000000"], ["2024-01-02T12:30:00.000000+0530"],
+            ["2024-01-03T12:30:00.000000001"], ["unknown"], [None],
+        ]
+
     def test_serialize_dataframe_arrow_with_nan(self):
         """Arrow serialization of a DataFrame containing NaN should not raise,
         and NaN should round-trip as null in Arrow."""
