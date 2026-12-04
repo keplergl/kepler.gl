@@ -264,14 +264,36 @@ def _column_field_names(columns: pd.Index, *, allow_duplicate_labels=False) -> l
     return names.tolist()
 
 
-def _normalize_object_floats(value):
-    """Replace non-finite floats in a JSON cell, including nested arrays and objects."""
+def _json_safe_cell(value, column: str):
+    """Return one object-column cell in a form Jupyter can send as JSON.
+
+    The scalars normalized for a typed column can also sit inside a list or
+    object. Missing values and non-finite floats become null. Decimals become
+    JSON numbers, or fail before sync when they do not fit. Durations and
+    periods use the same integer or text form as a typed column.
+    """
+    if value is None or value is pd.NA or value is pd.NaT:
+        return None
+    if isinstance(value, np.datetime64) and np.isnat(value):
+        return None
     if isinstance(value, (float, np.floating)):
         return value if np.isfinite(value) else None
+    if isinstance(value, Decimal):
+        return _decimal_to_json_number(value, column)
+    if isinstance(value, pd.Period):
+        return str(value)
+    if isinstance(value, (datetime.timedelta, np.timedelta64)):
+        return _duration_to_json(value)
+    # pandas can expose list cells as NumPy arrays. Iterate their original
+    # scalars because ndarray.tolist() discards units on sub-nanosecond durations.
+    if type(value) is np.ndarray and value.dtype.kind in ("O", "m", "M"):
+        if value.ndim == 0:
+            return _json_safe_cell(value[()], column)
+        return [_json_safe_cell(item, column) for item in value]
     if isinstance(value, (list, tuple)):
-        return [_normalize_object_floats(item) for item in value]
+        return [_json_safe_cell(item, column) for item in value]
     if isinstance(value, dict):
-        return {key: _normalize_object_floats(item) for key, item in value.items()}
+        return {key: _json_safe_cell(item, column) for key, item in value.items()}
     return value
 
 
@@ -342,17 +364,11 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         column = columns[c]
         for row in rows:
             cell = row[c]
-            if isinstance(cell, Decimal):
-                row[c] = _decimal_to_json_number(cell, column)
-            elif isinstance(cell, pd.Period):
-                row[c] = str(cell)
-            elif isinstance(cell, datetime.datetime) and isinstance(dtype, pd.CategoricalDtype):
+            if isinstance(cell, datetime.datetime) and isinstance(dtype, pd.CategoricalDtype):
                 # Categories with mixed timezones have object dtype.
                 row[c] = _categorical_date_to_json(cell)
-            elif isinstance(cell, (datetime.timedelta, np.timedelta64)):
-                row[c] = _duration_to_json(cell)
             else:
-                row[c] = _normalize_object_floats(cell)
+                row[c] = _json_safe_cell(cell, column)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")

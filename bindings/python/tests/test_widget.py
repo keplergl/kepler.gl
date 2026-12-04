@@ -582,6 +582,47 @@ def test_widget_timedelta_and_period_state_is_json_serializable():
     json_packer(state)
 
 
+def test_widget_nested_pandas_and_decimal_state_is_json_serializable():
+    """Nested Decimal, missing, and timedelta cells must survive widget sync."""
+    from decimal import Decimal
+
+    import pandas as pd
+    from jupyter_client.session import json_packer
+
+    one_day = 86_400_000_000_000
+    cases = [
+        ({"price": Decimal("12.34")}, {"price": 12.34}),
+        ({"value": pd.NA}, {"value": None}),
+        ({"age": pd.Timedelta("1 day")}, {"age": one_day}),
+    ]
+    for value, expected in cases:
+        frame = pd.DataFrame({"lat": [37.8], "metadata": [value]})
+        state = KeplerGl(data={"data": frame}).get_state()["data"]
+        assert state["data"]["data"]["data"] == [[37.8, expected]]
+        json_packer(state)
+
+
+def test_widget_packs_decimal_and_duration_list_columns():
+    import json
+    from decimal import Decimal
+
+    import pandas as pd
+    import pyarrow as pa
+    from jupyter_client.session import json_packer
+
+    frame = pd.DataFrame({
+        "prices": pd.Series(
+            [[Decimal("12.34"), None]], dtype=pd.ArrowDtype(pa.list_(pa.decimal128(5, 2)))
+        ),
+        "ages": pd.Series(
+            [[pd.Timedelta(microseconds=42), None]], dtype=pd.ArrowDtype(pa.list_(pa.duration("us")))
+        ),
+    })
+    state = KeplerGl(data={"data": frame}).get_state()["data"]
+    rows = json.loads(json_packer(state))["data"]["data"]["data"]
+    assert rows == [[[12.34, None], [42_000, None]]]
+
+
 def test_widget_decimal_state_is_json_serializable():
     """The synced widget state must survive Jupyter's JSON encoder."""
     import json
