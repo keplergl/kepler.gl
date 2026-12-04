@@ -188,6 +188,21 @@ def _is_duration_dtype(dtype) -> bool:
     return arrow_type is not None and pa.types.is_duration(arrow_type)
 
 
+def _categorical_date_to_json(value):
+    if pd.isna(value):
+        return None
+    if not isinstance(value, datetime.datetime):
+        # Pandas also classifies Arrow date32/date64 as datetime dtypes.
+        return value.isoformat()
+
+    timespec = "nanoseconds" if getattr(value, "nanosecond", 0) else "microseconds"
+    stamp = value.isoformat(timespec=timespec)
+    # Match the compact offset (%z) used by regular datetime columns. Only
+    # the offset can contain colons after the fractional-second separator.
+    seconds, fraction_and_offset = stamp.split(".", 1)
+    return f"{seconds}.{fraction_and_offset.replace(':', '')}"
+
+
 def _duration_to_json(value):
     """Return a duration as integer nanoseconds, or a string if that overflows.
 
@@ -281,9 +296,10 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             if isinstance(dtype, pd.SparseDtype):
                 column = column.sparse.to_dense()
             values = column.tolist()
-        elif pd.api.types.is_datetime64_any_dtype(value_dtype):
+        elif isinstance(dtype, pd.CategoricalDtype) and pd.api.types.is_datetime64_any_dtype(value_dtype):
+            values = map(_categorical_date_to_json, df.iloc[:, c])
+        elif pd.api.types.is_datetime64_any_dtype(dtype):
             # Jupyter adds the kernel's UTC offset to naive datetimes, so send ISO strings.
-            # Categorical columns report CategoricalDtype; format their datetime values too.
             # Series.dt.strftime fails on Arrow-backed timestamps, so format each value.
             values = (
                 None if pd.isna(t) else t.strftime("%Y-%m-%dT%H:%M:%S.%f%z")
@@ -330,6 +346,9 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
                 row[c] = _decimal_to_json_number(cell, column)
             elif isinstance(cell, pd.Period):
                 row[c] = str(cell)
+            elif isinstance(cell, datetime.datetime) and isinstance(dtype, pd.CategoricalDtype):
+                # Categories with mixed timezones have object dtype.
+                row[c] = _categorical_date_to_json(cell)
             elif isinstance(cell, (datetime.timedelta, np.timedelta64)):
                 row[c] = _duration_to_json(cell)
             else:
