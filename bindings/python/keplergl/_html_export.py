@@ -385,6 +385,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
     geometry_columns = {}
     for name, dataset in data.items():
         interval_columns = []
+        float_columns = []
         if isinstance(dataset, pa.Table):
             try:
                 processor, payload, active = _arrow_payload_for_html(dataset, json_encoder)
@@ -409,6 +410,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 processor = "processCsvData"
                 payload = _table_rows(table["columns"], table["data"])
                 interval_columns = table.get("intervalColumns", [])
+                float_columns = table.get("missingFloatColumns", [])
             else:
                 processor = "processCsvData"
                 payload = _dataset_to_csv(dataset)
@@ -432,6 +434,14 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
             data_js = _json_for_script(payload, ensure_ascii=False)
         if processor:
             data_js = f"keplerGl.{processor}({data_js})"
+        if float_columns:
+            # The processor disambiguates headers, but cannot infer a float from zero finite values.
+            data_js = f"""(function(data) {{
+    for (const column of {json.dumps(float_columns)}) {{
+      Object.assign(data.fields[column], {{type: 'real', analyzerType: 'FLOAT', format: ''}});
+    }}
+    return data;
+  }})({data_js})"""
         snippets.append(
             f"  datasets.push({{info: {{id: {name_js}, label: {name_js}}}, data: {data_js}}});"
         )

@@ -1451,6 +1451,16 @@ class TestSaveToHtml:
         assert list(restored["layers"].values()) == ["geojson"]
         assert list(restored["geometryColumns"].values()) == ["geometry"]
 
+    @pytest.mark.parametrize("missing", [[], [None, None]])
+    def test_dataframe_float_coordinates_without_samples_survive_the_store(self, export_layers_bundle, missing):
+        df = pd.DataFrame({
+            "lat": pd.Series(missing, dtype="float64"), "lng": pd.Series(missing, dtype="Float32"),
+            "label": pd.Series(missing, dtype=object),
+        })
+        restored = _load_exported_layers(export_map_html({"places": df}, {}), export_layers_bundle)
+        assert restored["fields"] == [["lat", "real"], ["lng", "real"], ["label", "string"]]
+        assert restored["rows"] == [[None, None, None] for _ in missing]
+
     def test_save_to_html_escapes_script_terminator(self, tmp_path):
         payload = _INJECTED_SCRIPT
         widget = KeplerGl(data={"data": pd.DataFrame({"value": [payload]})})
