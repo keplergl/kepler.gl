@@ -18,8 +18,9 @@ await esbuild.build({
   },
   plugins: [
     {
-      name: 'stub-app',
+      name: 'stub-rendering',
       setup(build) {
+        build.onResolve({filter: /^react-dom\/client$/}, () => ({path: stub}));
         build.onResolve({filter: /(?:^|\/)components\/App$/}, () => ({path: stub}));
       }
     }

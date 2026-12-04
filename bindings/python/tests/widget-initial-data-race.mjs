@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import assert from 'node:assert/strict';
 import {registerEntry} from '@kepler.gl/actions';
 import {KeplerGlWidget} from '../src/widget.ts';
 
@@ -21,13 +22,14 @@ function createWidget(data, config = {}) {
     get: key => modelState[key],
     set: (key, value) => {
       modelState[key] = value;
+      if (key === 'config') widget.onConfigChange();
     },
     save_changes() {},
     on() {},
     off() {}
   };
   const widget = new KeplerGlWidget(model, {style: {}});
-  widget.registered = true;
+  widget.mount();
   widget.store.dispatch(registerEntry({id: 'jupyter_kepler'}));
   return {widget, modelState};
 }
@@ -93,56 +95,93 @@ async function settle(widget, assertSettled) {
 
 async function raceDuringInitialization() {
   const {widget, modelState} = createWidget({cities: payload(1)});
-  const initial = widget.loadInitial();
   modelState.data = {cities: payload(2)};
-  const update = widget.loadData();
-  await Promise.all([initial, update]);
+  widget.onDataChange();
   await settle(widget, () => sameRows(widget, 2));
 
   modelState.data = {cities: payload(3)};
-  await widget.loadData();
+  widget.onDataChange();
   await settle(widget, () => sameRows(widget, 3));
 }
 
 async function sequentialLoadStillReplacesData() {
   const {widget, modelState} = createWidget({cities: payload(1)});
-  await widget.loadInitial();
   await settle(widget, () => sameRows(widget, 1));
 
   modelState.data = {cities: payload(2)};
-  await widget.loadData();
+  widget.onDataChange();
   await settle(widget, () => sameRows(widget, 2));
 }
 
 async function overlappingUpdatesKeepTheLatest() {
   const {widget, modelState} = createWidget({cities: payload(1)});
-  await widget.loadInitial();
   await settle(widget, () => sameRows(widget, 1));
 
   modelState.data = {cities: payload(2)};
-  const older = widget.loadData();
+  widget.onDataChange();
   modelState.data = {cities: payload(3)};
-  const newer = widget.loadData();
-  await Promise.all([older, newer]);
+  widget.onDataChange();
   await settle(widget, () => sameRows(widget, 3));
 }
 
 async function initialConfigSurvivesDataRace() {
   const config = {version: 'v1', config: {visState: {layerBlending: 'additive'}}};
   const {widget, modelState} = createWidget({cities: payload(1)}, config);
-  const initial = widget.loadInitial();
+  // Redux notifies subscribers even when an action leaves the map unchanged.
+  widget.store.dispatch({type: 'TEST_NOTIFICATION'});
+  widget.store.dispatch({type: 'TEST_NOTIFICATION'});
+  assert.deepEqual(modelState.config, config);
   modelState.data = {cities: payload(2)};
-  const update = widget.loadData();
-  await Promise.all([initial, update]);
+  widget.onDataChange();
   await settle(
     widget,
-    () =>
-      layerBlending(widget) === 'additive' &&
-      sameRows(widget, 2)
+    () => layerBlending(widget) === 'additive' && sameRows(widget, 2)
   );
 }
 
+async function savedViewportSurvivesMultiDatasetRace() {
+  const viewport = {latitude: 12, longitude: 24, zoom: 5};
+  const {widget, modelState} = createWidget({cities: payload(1)}, {
+    version: 'v1', config: {mapState: viewport}
+  });
+  modelState.data = {cities: payload(2), ports: payload(3)};
+  widget.onDataChange();
+  await settle(widget, () => {
+    const data = rows(widget);
+    return data.cities?.[0][2] === 2 && data.ports?.[0][2] === 3;
+  });
+  const {mapState} = widget.store.getState().keplerGl.jupyter_kepler;
+  assert.deepEqual(
+    {latitude: mapState.latitude, longitude: mapState.longitude, zoom: mapState.zoom},
+    viewport
+  );
+}
+
+async function configChangeDuringParsing() {
+  const config = {version: 'v1', config: {visState: {layerBlending: 'additive'}}};
+  const {widget, modelState} = createWidget({cities: payload(1)}, config);
+  modelState.config = {version: 'v1', config: {visState: {layerBlending: 'subtractive'}}};
+  widget.onConfigChange();
+  await settle(widget, () => sameRows(widget, 1));
+  assert.equal(layerBlending(widget), 'subtractive');
+}
+
+async function emptyUpdateDuringParsing() {
+  const config = {version: 'v1', config: {visState: {layerBlending: 'additive'}}};
+  const {widget, modelState} = createWidget({cities: payload(1)}, config);
+  modelState.data = {};
+  widget.onDataChange();
+  await settle(widget, () => layerBlending(widget) === 'additive' && !Object.keys(rows(widget)).length);
+
+  modelState.data = {cities: payload(1)};
+  widget.onDataChange();
+  await settle(widget, () => sameRows(widget, 1));
+}
+
 const scenarios = [
+  ['an empty replacement keeps the config and can be repopulated', emptyUpdateDuringParsing],
+  ['initial viewport survives a multi-dataset race', savedViewportSurvivesMultiDatasetRace],
+  ['a Python config change during parsing wins', configChangeDuringParsing],
   ['initialization race keeps the newer dataset', raceDuringInitialization],
   ['a later data change still replaces the loaded dataset', sequentialLoadStillReplacesData],
   ['overlapping updates keep the latest dataset', overlappingUpdatesKeepTheLatest],

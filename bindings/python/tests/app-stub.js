@@ -4,3 +4,7 @@
 export function App() {
   return null;
 }
+
+export function createRoot() {
+  return {render() {}, unmount() {}};
+}
