@@ -20,6 +20,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+image = [
+    "playwright>=1.40",
+]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=4.0",
