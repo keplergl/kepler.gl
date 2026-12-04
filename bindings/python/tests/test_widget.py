@@ -267,7 +267,6 @@ def test_all_missing_float64_column_stays_real(load_widget_datasets):
     The JSON loader samples values and has nothing to sample, so it reports a
     string. ``use_arrow=True`` already keeps the pandas dtype. A column that
     contains a fraction and missing entries is real on both paths.
-    Regression for https://github.com/keplergl/kepler.gl/issues/1640.
     """
     import numpy as np
     import pandas as pd
@@ -307,6 +306,23 @@ def test_all_missing_float64_column_stays_real(load_widget_datasets):
         ("place", "string", "STRING"),
     ]
     assert empty_decoded["rows"] == []
+
+
+def test_missing_float_survives_h3_validation(load_widget_datasets):
+    import pandas as pd
+
+    cell = "8928308280fffff"
+    df = pd.DataFrame({
+        "depth": [float("inf"), float("-inf")],
+        "mixed": ["a", cell],
+        "hex": [cell, cell],
+    })
+    payload = KeplerGl(data={"data": df}).get_state("data")["data"]["data"]
+    table, = load_widget_datasets(payload)
+    assert [(f["type"], f["analyzerType"]) for f in table["fields"]] == [
+        ("real", "FLOAT"), ("string", "STRING"), ("h3", "H3"),
+    ]
+    assert table["rows"] == [[None, "a", cell], [None, cell, cell]]
 
 
 def test_default_integer_columns_reach_widget_table(load_widget_datasets):

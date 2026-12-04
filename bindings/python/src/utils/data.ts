@@ -7,14 +7,10 @@ import GeoJSON from 'ol/format/GeoJSON.js';
 import WKB from 'ol/format/WKB.js';
 import WKT from 'ol/format/WKT.js';
 import {processCsvData, processGeojson} from '@kepler.gl/processors';
-import {
-  getFieldsFromData,
-  getSampleForTypeAnalyze,
-  renameDuplicateFields
-} from '@kepler.gl/common-utils';
+import {renameDuplicateFields} from '@kepler.gl/common-utils';
 import type {ProcessorResult} from '@kepler.gl/types';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
-import {arrowTemporalColumns} from './widget-table';
+import {widgetTypedColumns} from './widget-table';
 import type {DatasetPayload} from '../types';
 
 const DEBUG = true;
@@ -135,7 +131,7 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   const result = {
     fields,
     rows,
-    ...(temporalColumns.some(Boolean) && {[arrowTemporalColumns]: temporalColumns.map(Boolean)})
+    ...(temporalColumns.some(Boolean) && {[widgetTypedColumns]: temporalColumns.map(Boolean)})
   };
   return result;
 }
@@ -489,22 +485,20 @@ function processJsonData(data: unknown): ProcessorResult | null {
     };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
     if (intervalColumns?.length || missingFloatColumns?.length) {
-      // The table loader infers every field again if any field lacks a type.
       const names = renameDuplicateFields(columns).fieldByIndex;
-      const sample = getSampleForTypeAnalyze({fields: names, rows});
       const bins = new Set(intervalColumns);
-      // Pandas float columns with no finite sample. Inference reports string.
       const missingFloats = new Set(missingFloatColumns);
-      const fields = getFieldsFromData(sample, names).map((field, i) => {
+      const fields = names.map((name, i) => {
         if (bins.has(i)) {
-          return {...field, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''};
+          return {name, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''};
         }
         if (missingFloats.has(i)) {
-          return {...field, type: ALL_FIELD_TYPES.real, analyzerType: 'FLOAT', format: ''};
+          return {name, type: ALL_FIELD_TYPES.real, analyzerType: 'FLOAT', format: ''};
         }
-        return field;
+        return {name};
       });
-      return {fields, rows};
+      const result = {fields, rows, [widgetTypedColumns]: fields.map(field => Boolean(field.type))};
+      return result;
     }
     const result = {
       fields: columns.map(name => ({name})),

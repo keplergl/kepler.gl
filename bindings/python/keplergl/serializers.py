@@ -383,9 +383,10 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         if pd.api.types.is_float_dtype(value_dtype):
             # Jupyter's fallback encoder would send infinities as strings.
             values = df.iloc[:, c].to_numpy(dtype=value_dtype.type, na_value=np.nan)
-            if not np.isfinite(values).any():
+            finite = np.isfinite(values)
+            if not finite.any():
                 missing_float_columns.append(c)
-            for r in np.flatnonzero(~np.isfinite(values)):
+            for r in np.flatnonzero(~finite):
                 rows[r][c] = None
             continue
         if (
