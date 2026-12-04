@@ -476,20 +476,26 @@ function processJsonData(data: unknown): ProcessorResult | null {
       columns,
       data: rows,
       intervalColumns,
+      textColumnCandidates,
       missingFloatColumns
     } = data as {
       columns: string[];
       data: unknown[][];
       intervalColumns?: number[];
+      textColumnCandidates?: [number, boolean][];
       missingFloatColumns?: number[];
     };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
-    if (intervalColumns?.length || missingFloatColumns?.length) {
+    const textColumns = new Set(intervalColumns);
+    for (const [index, hasText] of textColumnCandidates ?? []) {
+      // A complete digit-only WKB still needs the widget's geometry inference.
+      if (hasText) textColumns.add(index);
+    }
+    if (textColumns.size || missingFloatColumns?.length) {
       const names = renameDuplicateFields(columns).fieldByIndex;
-      const bins = new Set(intervalColumns);
       const missingFloats = new Set(missingFloatColumns);
       const fields = names.map((name, i) => {
-        if (bins.has(i)) {
+        if (textColumns.has(i)) {
           return {name, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''};
         }
         if (missingFloats.has(i)) {

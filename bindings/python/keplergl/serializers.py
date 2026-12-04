@@ -7,6 +7,7 @@ import base64
 import datetime
 import json
 import math
+import re
 import sys
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Optional
@@ -15,6 +16,8 @@ import numpy as np
 import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
+from shapely import wkb
+from shapely.errors import ShapelyError
 
 DEBUG = False
 
@@ -322,6 +325,53 @@ def _json_safe_cell(value, column: str):
     return value
 
 
+# Matches padded identifiers, but can also match hex-encoded WKB geometry.
+_LEADING_ZERO_TEXT = re.compile(r"[+-]?0\d+")
+
+
+def _is_complete_digit_wkb(value: str) -> bool:
+    # Even an empty WKB collection has a byte order, type and element count.
+    if len(value) < 18 or len(value) % 2 or not value.isascii() or not value.startswith(("00", "01")):
+        return False
+    raw = bytes.fromhex(value)
+    try:
+        geometry = wkb.loads(raw)
+    except (ShapelyError, NotImplementedError):
+        return False
+    # GEOS accepts trailing bytes. A byte-for-byte round trip rules those out.
+    # For other encodings (e.g. big-endian WKB), check whether the reader
+    # needed the final byte of the input to finish the geometry.
+    if geometry.wkb == raw:
+        return True
+    try:
+        wkb.loads(raw[:-1])
+    except ShapelyError:
+        return True
+    return False
+
+
+def _literal_text_columns(rows, indices):
+    """Map candidate field indices to whether a value proves the field is text.
+
+    A complete digit-only WKB is ambiguous and still needs geometry inference.
+    CSV null spellings are ordinary text in a DataFrame or Arrow string column.
+    """
+    candidates = {}
+    for index in indices:
+        for row in rows:
+            value = row[index]
+            if not isinstance(value, str):
+                continue
+            if value in {"", "null", "NULL", "Null", "NaN", "/N"}:
+                candidates[index] = True
+                break
+            if _LEADING_ZERO_TEXT.fullmatch(value):
+                candidates[index] = not _is_complete_digit_wkb(value)
+                if candidates[index]:
+                    break
+    return candidates
+
+
 def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) -> dict:
     """Serialize DataFrame for kepler.gl.
 
@@ -380,8 +430,11 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
     # A float column with no finite value is sent as nulls. Record it so the
     # widget can keep the pandas dtype; sampling those nulls would call it a string.
     missing_float_columns = []
+    string_or_object_columns = []
     for c, dtype in enumerate(df.dtypes):
         value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+        if pd.api.types.is_string_dtype(value_dtype):
+            string_or_object_columns.append(c)
         if pd.api.types.is_float_dtype(value_dtype):
             # Jupyter's fallback encoder would send infinities as strings.
             values = df.iloc[:, c].to_numpy(dtype=value_dtype.type, na_value=np.nan)
@@ -405,6 +458,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
             row[c] = _json_safe_cell(cell, column)
         if has_interval and all(row[c] is None or isinstance(row[c], str) for row in rows):
             interval_columns.append(c)
+    text_candidates = _literal_text_columns(rows, string_or_object_columns)
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")
@@ -413,6 +467,7 @@ def serialize_dataframe(df: pd.DataFrame, name: str, use_arrow: bool = False) ->
         "data": {
             "columns": columns,
             "data": rows,
+            **({"textColumnCandidates": list(text_candidates.items())} if text_candidates else {}),
             **({"intervalColumns": interval_columns} if interval_columns else {}),
             **({"missingFloatColumns": missing_float_columns} if missing_float_columns else {}),
         },
