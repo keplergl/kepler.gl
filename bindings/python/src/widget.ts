@@ -12,7 +12,6 @@ import type {WidgetModel, DatasetPayload} from './types';
 import type {AddDataToMapPayload} from '@kepler.gl/types';
 import {addDataToMap, removeDataset, wrapTo} from '@kepler.gl/actions';
 import KeplerGlSchema from '@kepler.gl/schemas';
-import {collectDrawings, drawingInputKey, retainDroppedPolygonFilters} from './drawings';
 
 const DEBUG = false;
 function debug(...args: unknown[]) {
@@ -36,7 +35,6 @@ export class KeplerGlWidget {
   private dataLoad = Promise.resolve();
   private unsubscribe?: () => void;
   private previousConfigHash = '';
-  private drawingsKey = '';
   private mapUpdateCounter = 0;
   private isSyncingConfig = false;
   private loadedDatasetHashes: Map<string, string> = new Map();
@@ -140,7 +138,6 @@ export class KeplerGlWidget {
       );
       debug('loadInitial: dispatched addDataToMap with datasets + config');
     }
-    this.publishDrawings();
   }
 
   private async loadData(data = this.model.get('data')) {
@@ -247,7 +244,6 @@ export class KeplerGlWidget {
       this.store.dispatch(wrapTo(KEPLER_ID, action));
       this.previousConfigHash = JSON.stringify(config);
       this.isSyncingConfig = false;
-      this.publishDrawings();
     }
   }
 
@@ -262,11 +258,7 @@ export class KeplerGlWidget {
       return;
     }
 
-    const visState = (instanceState as {visState?: unknown}).visState;
-    const configToSave = retainDroppedPolygonFilters(
-      KeplerGlSchema.getConfigToSave(instanceState),
-      visState as Parameters<typeof retainDroppedPolygonFilters>[1]
-    );
+    const configToSave = KeplerGlSchema.getConfigToSave(instanceState);
     const hash = JSON.stringify(configToSave);
 
     if (hash !== this.previousConfigHash) {
@@ -275,22 +267,5 @@ export class KeplerGlWidget {
       this.model.set('config', configToSave);
       this.model.save_changes();
     }
-    this.publishDrawings(visState);
-  }
-
-  private publishDrawings(visState?: unknown) {
-    const state = (visState ?? this.store.getState().keplerGl[KEPLER_ID]?.visState) as Parameters<
-      typeof collectDrawings
-    >[0];
-    if (!state) {
-      return;
-    }
-    const key = drawingInputKey(state);
-    if (key === this.drawingsKey) {
-      return;
-    }
-    this.drawingsKey = key;
-    this.model.set('drawings', collectDrawings(state));
-    this.model.save_changes();
   }
 }

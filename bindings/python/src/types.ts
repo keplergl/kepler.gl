@@ -6,10 +6,6 @@ import type {AnyModel} from '@anywidget/types';
 export interface KeplerGlWidgetModel {
   data: Record<string, DatasetPayload>;
   config: KeplerGlConfig;
-  drawings: {
-    type: 'FeatureCollection';
-    features: Array<Record<string, unknown>>;
-  };
   height: number;
   mapbox_token: string;
   theme: string;

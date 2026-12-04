@@ -24,31 +24,7 @@ Create a kepler.gl map widget.
 
 - __`config`__ `dict` _optional_
 
-    Map config as a dictionary. The `dataId` in the layer and filter settings should match the `name` of the dataset they are created under. Polygons and rectangles drawn on the map are stored here, so passing this config back into `KeplerGl` or `save_to_html()` keeps the drawings.
-
----
-
-## `.drawings`
-
-GeoJSON `FeatureCollection` of polygons, rectangles, circles, and other drawings currently on the map. The map updates this value as you draw.
-
-Each feature has:
-
-- `geometry`: the drawing outline
-- `bbox` and `properties.bbox`: `[west, south, east, north]`
-- `properties.shape`: `"Rectangle"`, `"Circle"`, or `"Polygon"` when the draw tool sets one
-- `properties.pointCount`: number of dataset rows inside the drawing
-- `properties.pointCounts`: the same count split by dataset name
-
-```python
-map_1.drawings["features"][0]["properties"]["bbox"]
-# [-122.6, 37.6, -122.2, 38.0]
-
-map_1.drawings["features"][0]["properties"]["pointCount"]
-# 12
-```
-
-A rectangle drawn before any layer is selected is still saved. Read `map_1.config` after drawing and pass it to the next `KeplerGl(config=...)` to restore the shapes.
+    Map config as a dictionary. The `dataId` in the layer and filter settings should match the `name` of the dataset they are created under. Drawn polygons are stored at `config["visState"]["editor"]["features"]`. See [Drawn polygons and rectangles](config.md#drawn-polygons-and-rectangles).
 
 - __`show_docs`__ `bool` _optional_
 

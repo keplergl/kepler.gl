@@ -51,12 +51,6 @@ class KeplerGl(anywidget.AnyWidget):
 
     data = _WidgetData({}).tag(sync=True, to_json=data_to_json, from_json=data_from_json)
     config = traitlets.Dict({}).tag(sync=True)
-    # Drawn polygons and rectangles. Each feature includes ``bbox``
-    # ``[west, south, east, north]`` and, when a dataset is on the map,
-    # ``pointCount`` / ``pointCounts``. Updated from the map; also stored in
-    # ``config`` so a later ``KeplerGl(config=...)`` or ``save_to_html()``
-    # restores the drawing.
-    drawings = traitlets.Dict({"type": "FeatureCollection", "features": []}).tag(sync=True)
     _height_explicit = False
     height = _WidgetHeight(400).tag(sync=True)
     mapbox_token = traitlets.Unicode("").tag(sync=True)

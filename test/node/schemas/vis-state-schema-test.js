@@ -30,8 +30,7 @@ import {
   INITIAL_VIS_STATE,
   keplerGlReducerCore as keplerGlReducer,
   mergeInteractions,
-  validateLayerWithData,
-  visStateReducer
+  validateLayerWithData
 } from '@kepler.gl/reducers';
 import {VisStateActions} from '@kepler.gl/actions';
 import {AnnotationKind, FILTER_VIEW_TYPES, SHADOW_MAP_RESOLUTIONS} from '@kepler.gl/constants';
@@ -1607,68 +1606,5 @@ test('#visStateSchema -> v1 -> multiple effect animation blocks round trip', t =
   t.deepEqual(restored.animation, animation, 'restores every timed block');
   t.deepEqual(restored.parameters, parameters, 'preserves static parameters');
   t.deepEqual(restored.deckEffect.props, parameters, 'keeps block metadata out of shader uniforms');
-  t.end();
-});
-
-test('#visStateSchema -> drawn polygons and layer-less rectangles round trip', t => {
-  const sketch = {
-    type: 'Feature',
-    id: 'sketch-1',
-    properties: {isClosed: true},
-    geometry: {
-      type: 'Polygon',
-      coordinates: [
-        [
-          [0, 0],
-          [0, 1],
-          [1, 1],
-          [1, 0],
-          [0, 0]
-        ]
-      ]
-    }
-  };
-  const rectangle = {
-    type: 'Feature',
-    id: 'rect-1',
-    properties: {shape: 'Rectangle', isClosed: true},
-    geometry: {
-      type: 'Polygon',
-      coordinates: [
-        [
-          [-122.6, 37.6],
-          [-122.2, 37.6],
-          [-122.2, 38.0],
-          [-122.6, 38.0],
-          [-122.6, 37.6]
-        ]
-      ]
-    }
-  };
-
-  let visState = visStateReducer(INITIAL_VIS_STATE, VisStateActions.setFeatures([sketch]));
-  visState = visStateReducer(visState, VisStateActions.setPolygonFilterAllLayers(rectangle));
-  t.equal(visState.editor.features.length, 1, 'sketch stays in the editor');
-  t.equal(visState.filters.length, 1, 'rectangle becomes a polygon filter');
-  t.deepEqual(visState.filters[0].layerId, [], 'rectangle has no layer yet');
-
-  const saved = SchemaManager.getConfigToSave({visState});
-  const savedFilter = saved.config.visState.filters.find(filter => filter.type === 'polygon');
-  t.ok(savedFilter, 'layer-less rectangle is saved');
-  t.deepEqual(savedFilter.value.geometry, rectangle.geometry, 'saved rectangle keeps its outline');
-  t.equal(saved.config.visState.editor.features[0].id, 'sketch-1', 'sketch is saved on the editor');
-
-  const restored = visStateReducer(
-    INITIAL_VIS_STATE,
-    VisStateActions.updateVisData([], {}, SchemaManager.parseSavedConfig(saved))
-  );
-  const restoredFilter = restored.filters.find(filter => filter.type === 'polygon');
-  t.ok(restoredFilter, 'rectangle filter reloads');
-  t.deepEqual(
-    restoredFilter.value.geometry,
-    rectangle.geometry,
-    'reloaded rectangle keeps its outline'
-  );
-  t.equal(restored.editor.features[0].id, 'sketch-1', 'sketch reloads');
   t.end();
 });

@@ -64,4 +64,24 @@ All layers, filters and tooltips are associated with a specific dataset. Therefo
 
 You can use the same config on another dataset with the same name and schema.
 
+## Drawn polygons and rectangles
+
+Polygons, circles, lines, and points drawn on the map are saved at `map.config["config"]["visState"]["editor"]["features"]`. The rectangle tool stores the shape as a polygon filter, so its geometry is `value` on the `visState["filters"]` entry whose `type` is `"polygon"`. Passing the same config to `KeplerGl` or `save_to_html()` restores the drawing.
+
+```python
+from shapely.geometry import Point, shape
+
+feature = map_1.config["config"]["visState"]["editor"]["features"][0]
+polygon = shape(feature["geometry"])
+west, south, east, north = polygon.bounds
+
+inside = df[[
+    polygon.covers(Point(lng, lat))
+    for lng, lat in zip(df["lng"], df["lat"])
+]]
+len(inside)
+```
+
+A rectangle's geometry is `filter["value"]["geometry"]` and accepts the same `shape(...).bounds` call. The [Drawn features](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/Drawn%20features.ipynb) notebook selects either kind of drawing, prints the bounding box, counts the points inside, and reloads the saved config.
+
 [connect_data_config]: https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/jupyter_connect_data_w_config.png

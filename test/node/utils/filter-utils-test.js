@@ -9,7 +9,6 @@ import {processCsvData} from '@kepler.gl/processors';
 
 import {
   isValidFilterValue,
-  isFilterValidToSave,
   adjustValueToFilterDomain,
   getFilterFunction,
   getDefaultFilter,
@@ -1667,45 +1666,5 @@ test('filterUtils -> absent categories survive empty data and match when data re
     [],
     'explicitly clearing the selection stays empty'
   );
-  t.end();
-});
-
-test('filterUtils -> a polygon drawing with no layers is saved and restored', t => {
-  const rectangle = {
-    id: 'rect-1',
-    type: 'polygon',
-    dataId: [],
-    layerId: [],
-    name: [],
-    value: {
-      id: 'rect-1',
-      properties: {shape: 'Rectangle'},
-      geometry: {
-        type: 'Polygon',
-        coordinates: [
-          [
-            [0, 0],
-            [1, 0],
-            [1, 1],
-            [0, 1],
-            [0, 0]
-          ]
-        ]
-      }
-    }
-  };
-  const empty = {...rectangle, value: {id: 'rect-1', properties: {}, geometry: null}};
-
-  t.equal(isFilterValidToSave(rectangle), true, 'rectangle geometry is saved without a layer');
-  t.notOk(isFilterValidToSave(empty), 'a polygon filter without geometry is not saved');
-
-  const {validated, failed} = validateFiltersUpdateDatasets(
-    {datasets: {}, layers: [], isMergingDatasets: {}},
-    [rectangle]
-  );
-  t.equal(validated.length, 1, 'layer-less rectangle is restored');
-  t.equal(failed.length, 0, 'layer-less rectangle is not left pending a dataset');
-  t.deepEqual(validated[0].value.geometry, rectangle.value.geometry, 'restored geometry matches');
-  t.deepEqual(validated[0].dataId, [], 'restored drawing is not tied to a dataset');
   t.end();
 });

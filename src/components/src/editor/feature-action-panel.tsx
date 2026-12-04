@@ -12,12 +12,7 @@ import {Layer} from '@kepler.gl/layers';
 import {Filter} from '@kepler.gl/types';
 import {Feature} from '@deck.gl-community/editable-layers';
 import {Datasets} from '@kepler.gl/table';
-import {
-  canApplyFeatureFilter,
-  exportDrawingGeometry,
-  getApplicationConfig,
-  isExtractableLayer
-} from '@kepler.gl/utils';
+import {canApplyFeatureFilter, getApplicationConfig, isExtractableLayer} from '@kepler.gl/utils';
 
 import ActionPanel, {ActionPanelItem} from '../common/action-panel';
 import {Trash, Layers, Copy, Checkmark, Edit, Files} from '../common/icons';
@@ -120,10 +115,9 @@ export function PureFeatureActionPanelFactory(): React.FC<FeatureActionPanelProp
     const {getFloatingProps} = useInteractions([dismiss]);
 
     const copyGeometry = useCallback(() => {
-      const geometry = exportDrawingGeometry(selectedFeature);
-      if (geometry) copy(JSON.stringify(geometry));
+      if (selectedFeature?.geometry) copy(JSON.stringify(selectedFeature.geometry));
       setCopied(true);
-    }, [selectedFeature]);
+    }, [selectedFeature?.geometry]);
 
     useEffect(() => {
       setShowProperties(false);

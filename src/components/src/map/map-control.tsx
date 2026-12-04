@@ -21,7 +21,6 @@ import {
   CameraTour,
   Effect,
   Editor,
-  Feature,
   LayerVisConfig,
   LayerOrder,
   MapControls,
@@ -117,7 +116,6 @@ export type MapControlProps = {
   scale?: number;
   mapLayers?: {[key: string]: boolean};
   editor: Editor;
-  polygonFilters?: Array<{value?: Feature | null}>;
   actionComponents?: React.ComponentType<any>[];
   mapHeight?: number;
   splitMaps?: {layers: {[key: string]: boolean}}[];

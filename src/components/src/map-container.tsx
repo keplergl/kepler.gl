@@ -2040,7 +2040,6 @@ export default function MapContainerFactory(
                   : 0
               }
               editor={editor}
-              polygonFilters={this.polygonFiltersSelector(this.props)}
               locale={locale}
               themeName={uiTheme}
               onTogglePerspective={mapStateActions.togglePerspective}

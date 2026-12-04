@@ -49,11 +49,6 @@ def test_widget_with_config():
     assert widget.config == config
 
 
-def test_widget_drawings_default_is_empty_feature_collection():
-    widget = KeplerGl()
-    assert widget.drawings == {"type": "FeatureCollection", "features": []}
-
-
 def test_widget_use_arrow_default():
     widget = KeplerGl()
     assert widget._use_arrow is False
@@ -1070,3 +1065,63 @@ def test_geoarrow_empty_points_keep_their_widget_rows(load_widget_datasets):
     assert valid[0] == "origin"
     for value in valid[1:]:
         assert json.loads(value) == {"type": "Point", "coordinates": [0, 0, 3]}
+
+
+SF_POLYGON = {
+    "type": "Feature",
+    "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+            [-122.6, 37.6],
+            [-122.2, 37.6],
+            [-122.2, 38.0],
+            [-122.6, 38.0],
+            [-122.6, 37.6],
+        ]],
+    },
+    "properties": {},
+}
+
+
+def _points_inside(frame, feature):
+    from shapely.geometry import Point, shape
+
+    polygon = shape(feature["geometry"])
+    mask = [
+        polygon.covers(Point(lng, lat))
+        for lng, lat in zip(frame["lng"], frame["lat"])
+    ]
+    return frame.loc[mask]
+
+
+def test_saved_editor_feature_bounds_point_count_and_reload(sample_df):
+    from shapely.geometry import shape
+
+    config = {
+        "version": "v1",
+        "config": {"visState": {"editor": {"features": [SF_POLYGON]}}},
+    }
+    feature = config["config"]["visState"]["editor"]["features"][0]
+    assert shape(feature["geometry"]).bounds == (-122.6, 37.6, -122.2, 38.0)
+    inside = _points_inside(sample_df, feature)
+    assert list(inside["lat"]) == [37.7749]
+
+    restored = KeplerGl(data={"cities": sample_df}, config=config)
+    assert restored.config["config"]["visState"]["editor"]["features"] == [SF_POLYGON]
+
+
+def test_saved_rectangle_filter_exposes_the_same_geometry(sample_df):
+    from shapely.geometry import shape
+
+    config = {
+        "version": "v1",
+        "config": {
+            "visState": {
+                "editor": {"features": []},
+                "filters": [{"type": "polygon", "value": SF_POLYGON}],
+            }
+        },
+    }
+    feature = config["config"]["visState"]["filters"][0]["value"]
+    assert shape(feature["geometry"]).bounds == (-122.6, 37.6, -122.2, 38.0)
+    assert len(_points_inside(sample_df, feature)) == 1
