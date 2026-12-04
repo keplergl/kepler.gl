@@ -619,14 +619,12 @@ def export_map_html(
     height_css = _html_height(height)
     overflow_y = "hidden" if height is None else "auto"
     image_script = ""
+    start_image_export = ""
     if image_export is not None:
         # A scrollbar would change the map size relative to the requested PNG.
         overflow_y = "hidden"
-        export_options = dict(image_export)
-        export_options["datasetCount"] = len(data) if isinstance(data, dict) else 0
-        image_script = image_export_script(export_options)
-        if not image_script.endswith("\n"):
-            image_script += "\n"
+        image_script = image_export_script(image_export)
+        start_image_export = "\n          exportMapImage(keplerGl, store, datasets.length);"
     fixed_config = _fixup_geojson_columns(config, geometry_columns)
     config_json = _json_for_script(fixed_config, ensure_ascii=False) if fixed_config else "{}"
     mapbox_token_json = _json_for_script(mapbox_token)
@@ -839,10 +837,10 @@ def export_map_html(
             options: {{
               centerMap: {center_map_js}
             }}
-          }}));
+          }}));{start_image_export}
         }}, 500);
       }}(KeplerGl, store));
-    </script>
-{image_script}  </body>
+{image_script}    </script>
+  </body>
 </html>
 """

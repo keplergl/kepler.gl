@@ -3,7 +3,11 @@
 
 """Tests for save_to_image. The browser is faked; Chromium is not launched."""
 
+import asyncio
 import base64
+from pathlib import Path
+import shutil
+import subprocess
 
 import pytest
 
@@ -93,7 +97,11 @@ class _Playwright:
         self.chromium = _Chromium(browser)
 
     def __enter__(self):
-        return self
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return self
+        raise RuntimeError("Playwright Sync API inside the asyncio loop")
 
     def __exit__(self, exc_type, exc, tb):
         return False
@@ -166,7 +174,6 @@ class TestSaveToImage:
         assert '"legend": true' in html
         assert '"charts": true' in html
         assert '"transparentBackground": true' in html
-        assert '"datasetCount": 1' in html
         assert '"timeoutMs": 12000' in html
         assert "kepler-image-export" in html
         assert "pk.widget" in html
@@ -187,10 +194,22 @@ class TestSaveToImage:
         widget.save_to_image(file_name=tmp_path / "map.png", center_map=True)
         assert "centerMap: true" in seen["html"]
 
-    def test_empty_map_does_not_wait_for_a_dataset(self, tmp_path, monkeypatch):
+    @pytest.mark.skipif(shutil.which("node") is None, reason="the export bootstrap runs in JavaScript")
+    @pytest.mark.parametrize("with_data", [False, True])
+    def test_export_waits_for_config_and_datasets(self, sample_df, with_data, monkeypatch):
         seen = _fake_capture(monkeypatch)
-        KeplerGl().save_to_image(file_name=tmp_path / "map.png", width=320, height=240)
-        assert '"datasetCount": 0' in seen["html"]
+        data = {"cities": sample_df} if with_data else {}
+        KeplerGl(data=data, config=_VIEWPORT).save_to_image(file_name=None)
+        script = Path(__file__).with_name("check-image-export.cjs")
+        subprocess.run(["node", script], input=seen["html"], text=True, check=True)
+
+    def test_notebook_with_running_event_loop(self, monkeypatch):
+        _capture_with(monkeypatch, {"status": "done", "dataUri": _DATA_URI})
+
+        async def notebook_cell():
+            return KeplerGl().save_to_image(file_name=None)
+
+        assert asyncio.run(notebook_cell()) == _PNG
 
     def test_file_name_none_returns_bytes_without_writing(self, sample_df, tmp_path, monkeypatch):
         _fake_capture(monkeypatch)

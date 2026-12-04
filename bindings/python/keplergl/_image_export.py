@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from concurrent.futures import ThreadPoolExecutor
 import pathlib
 import tempfile
 
@@ -42,12 +43,10 @@ _REQUIRED_OPTIONS = (
     "charts",
     "transparentBackground",
     "timeoutMs",
-    "datasetCount",
 )
 
 _BOOTSTRAP = """\
-<script type="text/kepler-bootstrap">
-(function exportMapImage(keplerGl, store) {
+function exportMapImage(keplerGl, store, datasetCount) {
   var statusNode = document.createElement("div");
   statusNode.id = "kepler-image-export";
   statusNode.setAttribute("data-status", "pending");
@@ -83,7 +82,7 @@ _BOOTSTRAP = """\
       if (!instance || !instance.mapState) return;
       var datasets = (instance.visState && instance.visState.datasets) || {};
       var loaded = datasets && typeof datasets === "object" ? Object.keys(datasets).length : 0;
-      if (options.datasetCount > 0 && loaded < options.datasetCount) return;
+      if (loaded < datasetCount) return;
       var mapWidth = instance.mapState.width;
       var mapHeight = instance.mapState.height;
       if (!(mapWidth > 0) || !(mapHeight > 0)) return;
@@ -123,8 +122,7 @@ _BOOTSTRAP = """\
       });
     }
   }, 200);
-}(KeplerGl, store));
-</script>
+}
 """
 
 _EXPORT_RESULT_JS = """() => {
@@ -251,6 +249,13 @@ def _png_bytes(result) -> bytes:
 
 def capture_html_png(html: str, *, width: int, height: int, timeout: float) -> bytes:
     """Open exported map HTML in headless Chromium and return the PNG bytes."""
+    # Playwright owns its event loop and must stay on the same thread through
+    # browser.close(). A Jupyter kernel already has a loop on the calling thread.
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        return worker.submit(_capture_html_png, html, width, height, timeout).result()
+
+
+def _capture_html_png(html: str, width: int, height: int, timeout: float) -> bytes:
     try:
         sync_playwright, playwright_timeout = _load_playwright()
     except ImportError as exc:
