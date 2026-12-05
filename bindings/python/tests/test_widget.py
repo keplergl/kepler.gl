@@ -1032,6 +1032,68 @@ def test_widget_interval_category_state_is_json_serializable():
     json_packer(state)
 
 
+def test_geodataframe_periods_reach_widget_as_labels(load_widget_datasets):
+    """GeoDataFrame periods stay readable after the widget loads the dataset.
+
+    The JavaScript loader was receiving monthly storage ordinals 648 and 649.
+    Regression for https://github.com/keplergl/kepler.gl/issues/4658.
+    """
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    gdf = gpd.GeoDataFrame(
+        {
+            "v": pd.Series([
+                pd.Period("2024-01", freq="M"),
+                pd.Period("2024-02", freq="M"),
+                pd.NaT,
+            ]),
+            "quarter": pd.Series([
+                pd.Period("2024Q1", freq="Q-DEC"),
+                pd.NaT,
+                pd.Period("2024Q2", freq="Q-DEC"),
+            ], dtype="category"),
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+        crs=4326,
+    )
+    decoded, = load_widget_datasets(KeplerGl(data={"gdf": gdf}).get_state("data")["data"]["gdf"])
+    assert [(field["name"], field["type"]) for field in decoded["fields"]] == [
+        ("v", "string"),
+        ("quarter", "string"),
+        ("geometry", "geojson"),
+    ]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["2024-01", "2024Q1"],
+        ["2024-02", None],
+        [None, "2024Q2"],
+    ]
+
+
+def test_geodataframe_arrow_backed_and_mixed_frequency_periods(load_widget_datasets):
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    quarter = pd.Period("1969Q4", freq="Q-MAR")
+    quarters = pa.array(pd.Series([quarter, pd.NaT, quarter]))
+    frame = gpd.GeoDataFrame(
+        {
+            "arrow_quarter": quarters.to_pandas(types_mapper=pd.ArrowDtype),
+            "mixed": [pd.Period("2024-01", freq="M"), quarter, None],
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+    )
+    payload = KeplerGl(data={"gdf": frame}).get_state("data")["data"]["gdf"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"][:2]] == ["string", "string"]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["1969Q4", "2024-01"], [None, "1969Q4"], ["1969Q4", None],
+    ]
+
+
 def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):
     import json
 

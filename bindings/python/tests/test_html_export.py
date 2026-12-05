@@ -378,6 +378,18 @@ class TestSerializeDatasetsForHtml:
         assert "processGeojson" in js
         assert '"points"' in js
 
+    def test_geodataframe_arrow_period_properties(self):
+        import pyarrow as pa
+
+        months = pa.array(pd.Series([pd.Period("2024-01", freq="M"), pd.NaT]))
+        frame = gpd.GeoDataFrame(
+            {"month": months.to_pandas(types_mapper=pd.ArrowDtype).array},
+            index=[10, 20], geometry=[Point(0, 0), Point(1, 1)], crs=4326,
+        )
+        features = _dataset_to_geojson(frame)["features"]
+        assert [feature["properties"]["month"] for feature in features] == ["2024-01", None]
+        assert frame["month"].dtype == pd.ArrowDtype(months.type)
+
     def test_csv_string_produces_processCsvData_call(self):
         js, _ = _serialize_datasets_for_html({"csv": "a,b\n1,2"})
         assert "processCsvData" in js
@@ -527,18 +539,24 @@ class TestSerializeDatasetsForHtml:
         ]
 
     def test_empty_geodataframe_matches_widget_extension_types(self):
+        import pyarrow as pa
+
+        period = pd.Series(dtype="period[M]")
         frame = gpd.GeoDataFrame(
             {
                 "amount": pd.Series(dtype=pd.CategoricalDtype([Decimal("1.25")])),
-                "period": pd.Series(dtype="period[M]"),
+                "period": period,
+                "arrow_period": pa.array(period).to_pandas(types_mapper=pd.ArrowDtype),
             },
             geometry=gpd.GeoSeries([], crs=4326),
         )
         js, _ = _serialize_datasets_for_html({"cities": frame})
         fields = _decode_json_after(js, "data: ")["fields"]
+        # Period labels match the widget. Arrow would otherwise store the ordinal.
         assert [(f["name"], f["type"], f["analyzerType"]) for f in fields] == [
             ("amount", "real", "FLOAT"),
-            ("period", "integer", "INT"),
+            ("period", "string", "STRING"),
+            ("arrow_period", "string", "STRING"),
             ("geometry", "geojson", "GEOMETRY"),
         ]
 
