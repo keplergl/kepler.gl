@@ -32,7 +32,8 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
         A GeoJSON FeatureCollection. A column that stays constant within a
         trip is copied onto the feature. The property name is a JSON string,
         so a MultiIndex label such as ``("meta", "tag")`` is stored as
-        ``"('meta', 'tag')"``.
+        ``"('meta', 'tag')"``. If two columns contribute the same property
+        name anywhere in the collection, a ValueError is raised.
     """
     if not isinstance(points, gpd.GeoDataFrame):
         raise TypeError("Trip GeoJSON is built from a GeoDataFrame of points.")
@@ -45,7 +46,7 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
     if points.empty:
         return {"type": "FeatureCollection", "features": []}
     # A private column label lets callers use any column name for their data.
-    time_column = object()
+    time_column = _full_column_label(frame.columns, object())
     frame[time_column] = times
     located = frame.geometry.notna() & ~frame.geometry.is_empty
     complete = located & frame[time_column].notna()
@@ -60,14 +61,17 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
             raise ValueError(f"Trip id column '{group_by}' was not found.")
         grouped = frame.loc[complete].groupby(group_by, sort=False, dropna=False, observed=True)
 
-    skipped = {time_column, frame.geometry.name, timestamp}
+    geometry_name = _full_column_label(frame.columns, frame.geometry.name)
+    skipped = {time_column, geometry_name, _full_column_label(frame.columns, timestamp)}
+    altitude_column = None
     if isinstance(altitude, str):
-        if altitude not in frame.columns:
+        altitude_column = _full_column_label(frame.columns, altitude)
+        if altitude_column not in frame.columns:
             raise ValueError(f"Altitude column '{altitude}' was not found.")
-        skipped.add(altitude)
+        skipped.add(altitude_column)
 
     features = []
-    geometry_name = frame.geometry.name
+    property_sources = {}
     for trip_id, trip in grouped:
         ordered = trip.sort_values(time_column, kind="mergesort")
         label = "trip" if trip_id is None else _json_scalar(trip_id)
@@ -80,13 +84,13 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
                 [
                     _coordinate_number(geom.x, "longitude"),
                     _coordinate_number(geom.y, "latitude"),
-                    _altitude_value(row, altitude),
+                    _altitude_value(row, altitude, altitude_column),
                     round(row[time_column], 3),
                 ]
             )
         feature = {
             "type": "Feature",
-            "properties": _constant_properties(ordered, skipped),
+            "properties": _constant_properties(ordered, skipped, property_sources),
             "geometry": {"type": "LineString", "coordinates": coordinates},
         }
         if trip_id is not None and isinstance(label, (str, int, float)):
@@ -94,6 +98,13 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
         features.append(feature)
 
     return {"type": "FeatureCollection", "features": features}
+
+
+def _full_column_label(columns, label):
+    # pandas pads scalar labels in a MultiIndex. A partial row lookup returns a Series.
+    if isinstance(columns, pd.MultiIndex) and not isinstance(label, tuple):
+        return (label,) + ("",) * (columns.nlevels - 1)
+    return label
 
 
 def _time_values(frame, timestamp):
@@ -143,9 +154,9 @@ def _reject_non_points(geometry):
         )
 
 
-def _altitude_value(row, altitude):
-    if isinstance(altitude, str):
-        value = row[altitude]
+def _altitude_value(row, altitude, altitude_column):
+    if altitude_column is not None:
+        value = row[altitude_column]
         if value is None or (not isinstance(value, (list, tuple)) and pd.isna(value)):
             return 0
         return _coordinate_number(value, "altitude")
@@ -164,21 +175,19 @@ def _coordinate_number(value, name):
     return int(number) if number.is_integer() else number
 
 
-def _constant_properties(trip, skipped):
+def _constant_properties(trip, skipped, property_sources):
     properties = {}
-    for column in trip.columns:
+    for position, (column, series) in enumerate(trip.items()):
         if column in skipped:
             continue
-        values = trip[column].drop_duplicates()
+        values = series.drop_duplicates()
         if len(values) != 1:
             continue
         value = _json_scalar(values.iloc[0])
         if value is None:
             continue
-        # MultiIndex labels are tuples. JSON object keys have to be strings,
-        # and HTML export rejects a tuple key.
         name = str(_column_name_level(column))
-        if name in properties:
+        if property_sources.setdefault(name, position) != position:
             raise ValueError(
                 f"Multiple column labels map to property name {name!r}. "
                 "Rename the columns before building trip GeoJSON."
