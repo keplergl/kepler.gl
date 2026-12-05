@@ -1369,6 +1369,92 @@ class TestEdgeCases:
         with pytest.raises(ValueError, match="Column 'metadata'"):
             serialize_dataset(overflow, "data")
 
+    def test_serialize_time_of_day_for_jupyter(self):
+        """Time-of-day cells must survive Jupyter's message packer.
+
+        ``datetime.time`` is not JSON. A column of naive times is sent as the
+        clock text the Arrow loader already uses, including microseconds and
+        nulls, and is marked so mixed precision stays one time field. A zone
+        or a mixed cell stays readable text instead of failing the sync.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4656.
+        """
+        import datetime
+
+        from jupyter_client.session import json_packer
+
+        zone = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+        frame = pd.DataFrame({
+            "lat": [37.8, None, 37.7, 37.6],
+            "time": [
+                datetime.time(12, 34, 56),
+                None,
+                datetime.time(0, 0, 1, 4),
+                datetime.time(0, 0),
+            ],
+        })
+        payload = serialize_dataset(frame, "d")
+        assert payload["data"]["data"] == [
+            [37.8, "12:34:56"],
+            [None, None],
+            [37.7, "00:00:01.000004"],
+            [37.6, "00:00:00"],
+        ]
+        assert payload["data"]["timeColumns"] == [1]
+        json_packer(payload)
+
+        clocks = pd.Series(
+            [datetime.time(1, 2, 3), None, datetime.time(1, 2, 3)],
+            dtype=pd.ArrowDtype(pa.time64("us")),
+        )
+        coded = pd.Series(
+            pa.array(
+                [datetime.time(1, 2, 3), None, datetime.time(4, 5, 6)],
+                type=pa.time32("s"),
+            ).dictionary_encode()
+        )
+        typed = pd.DataFrame({
+            "clock": clocks,
+            "coded": coded,
+            "category": pd.Series([datetime.time(23, 59, 59), None, datetime.time(23, 59, 59)], dtype="category"),
+        })
+        typed_payload = serialize_dataset(typed, "typed")
+        assert typed_payload["data"]["data"] == [
+            ["01:02:03", "01:02:03", "23:59:59"],
+            [None, None, None],
+            ["01:02:03", "04:05:06", "23:59:59"],
+        ]
+        assert typed_payload["data"]["timeColumns"] == [0, 1, 2]
+        json_packer(typed_payload)
+
+        empty = pd.DataFrame({"clock": pd.Series([None, None], dtype=pd.ArrowDtype(pa.time32("ms")))})
+        assert serialize_dataset(empty, "empty")["data"]["timeColumns"] == [0]
+        blank = pd.DataFrame({"clock": pd.Series([], dtype=pd.ArrowDtype(pa.time64("us")))})
+        assert serialize_dataset(blank, "blank")["data"] == {
+            "columns": ["clock"],
+            "data": [],
+            "timeColumns": [0],
+        }
+
+        aware = pd.DataFrame({"time": [datetime.time(12, 34, 56, tzinfo=zone)]})
+        aware_payload = serialize_dataset(aware, "aware")
+        assert aware_payload["data"]["data"] == [["12:34:56+05:30"]]
+        assert "timeColumns" not in aware_payload["data"]
+        json_packer(aware_payload)
+
+        mixed = pd.DataFrame({"time": [datetime.time(12, 34, 56), "noon"]})
+        mixed_payload = serialize_dataset(mixed, "mixed")
+        assert mixed_payload["data"]["data"] == [["12:34:56"], ["noon"]]
+        assert "timeColumns" not in mixed_payload["data"]
+        json_packer(mixed_payload)
+
+        nested = pd.DataFrame({
+            "lat": [37.8],
+            "metadata": [{"at": datetime.time(12, 34, 56), "zoned": datetime.time(12, 34, 56, tzinfo=zone)}],
+        })
+        nested_rows = serialize_dataset(nested, "nested")["data"]["data"]
+        assert nested_rows == [[37.8, {"at": "12:34:56", "zoned": "12:34:56+05:30"}]]
+        json_packer({"rows": nested_rows})
+
     def test_serialize_dataframe_datetime_without_offset(self):
         """Naive datetimes must be sent as plain ISO strings, since an offset
         added by the kernel's time zone would shift them in the map."""

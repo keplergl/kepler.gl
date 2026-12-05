@@ -202,12 +202,62 @@ def _interval_labels(column, dtype):
             yield None if pd.isna(value) else str(value)
 
 
+def _arrow_value_type(dtype):
+    """Arrow storage type, or the dictionary's value type."""
+    arrow_type = getattr(dtype, "pyarrow_dtype", None)
+    if arrow_type is not None and pa.types.is_dictionary(arrow_type):
+        return arrow_type.value_type
+    return arrow_type
+
+
 def _is_duration_dtype(dtype) -> bool:
     """True for NumPy timedelta64 and Arrow duration dtypes."""
     if pd.api.types.is_timedelta64_dtype(dtype):
         return True
     arrow_type = getattr(dtype, "pyarrow_dtype", None)
     return arrow_type is not None and pa.types.is_duration(arrow_type)
+
+
+def _is_time_dtype(dtype) -> bool:
+    """True for Arrow time32 and time64 dtypes, including dictionary-encoded values."""
+    arrow_type = _arrow_value_type(dtype)
+    return arrow_type is not None and pa.types.is_time(arrow_type)
+
+
+def _time_to_json(value, drop_zone=False):
+    """Return one time of day as ISO clock text, or None when it is missing.
+
+    ``datetime.time`` is not JSON, and Jupyter rejects it while syncing the
+    widget. ``isoformat`` matches the clock text the Arrow loader already sends.
+    Arrow time has no zone, so a typed time column drops one. Nested and mixed
+    cells keep it.
+    """
+    if not isinstance(value, datetime.time):
+        return None
+    if drop_zone and value.tzinfo is not None:
+        value = value.replace(tzinfo=None)
+    return value.isoformat()
+
+
+def _naive_clock_strings(cells):
+    """ISO clocks when every present cell is a naive ``datetime.time``.
+
+    An empty or all-null object column has no times to declare. A zone or any
+    other value means the column is not a clock column; those cells are still
+    converted individually so the widget state can sync.
+    """
+    clocks = []
+    for cell in cells:
+        if cell is None:
+            clocks.append(None)
+            continue
+        if isinstance(cell, datetime.time) and cell.tzinfo is None:
+            clocks.append(cell.isoformat())
+            continue
+        return None
+    if all(clock is None for clock in clocks):
+        return None
+    return clocks
 
 
 def _datetime_to_json(value):
@@ -295,11 +345,13 @@ def _json_safe_cell(value, column: str):
 
     The scalars normalized for a typed column can also sit inside a list or
     object. Missing values and non-finite floats become null. Decimals become
-    JSON numbers, or fail before sync when they do not fit. Durations and
-    periods use the same integer or text form as a typed column.
+    JSON numbers, or fail before sync when they do not fit. Times, durations,
+    and periods use the same text or integer form as a typed column.
     """
     if value is None or value is pd.NA or value is pd.NaT:
         return None
+    if isinstance(value, datetime.time):
+        return _time_to_json(value)
     if isinstance(value, (datetime.datetime, np.datetime64)):
         return _datetime_to_json(value)
     if isinstance(value, (float, np.floating)):
@@ -396,6 +448,7 @@ def _serialize_dataframe_json(df, name, format_timestamp):
     array = df.to_numpy()
     rows = array.tolist()
     interval_columns = []
+    time_columns = []
     for c, dtype in enumerate(df.dtypes):
         value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
         if dtype != array.dtype and pd.api.types.is_integer_dtype(value_dtype):
@@ -422,6 +475,12 @@ def _serialize_dataframe_json(df, name, format_timestamp):
         elif isinstance(value_dtype, pd.IntervalDtype):
             interval_columns.append(c)
             values = _interval_labels(df.iloc[:, c], dtype)
+        elif _is_time_dtype(value_dtype):
+            # Arrow time is not a JSON value. Send the clock text the widget
+            # already uses for an Arrow table, and keep the column when every
+            # value is null so an empty clock does not become a string.
+            time_columns.append(c)
+            values = (_time_to_json(v, drop_zone=True) for v in df.iloc[:, c])
         else:
             continue
         for row, value in zip(rows, values):
@@ -457,10 +516,19 @@ def _serialize_dataframe_json(df, name, format_timestamp):
         if (
             isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype, pd.IntervalDtype))
             or _is_duration_dtype(value_dtype)
+            or _is_time_dtype(value_dtype)
             or value_dtype.kind != "O"
         ):
             continue
         column = columns[c]
+        clocks = _naive_clock_strings([row[c] for row in rows])
+        if clocks is not None:
+            # A column of naive times is a clock. Sampling one row would pick
+            # either whole seconds or microseconds and reject the other.
+            time_columns.append(c)
+            for row, clock in zip(rows, clocks):
+                row[c] = clock
+            continue
         has_interval = False
         for row in rows:
             cell = row[c]
@@ -479,6 +547,7 @@ def _serialize_dataframe_json(df, name, format_timestamp):
             "data": rows,
             **({"textColumnCandidates": list(text_candidates.items())} if text_candidates else {}),
             **({"intervalColumns": interval_columns} if interval_columns else {}),
+            **({"timeColumns": time_columns} if time_columns else {}),
             **({"floatColumns": float_columns} if float_columns else {}),
             **({"missingFloatColumns": missing_float_columns} if missing_float_columns else {}),
         },

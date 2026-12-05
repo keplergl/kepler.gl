@@ -746,6 +746,74 @@ def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
     ]
 
 
+def test_default_widget_serializes_datetime_time(load_widget_datasets):
+    """The default widget path loads time-of-day columns as clocks.
+
+    ``datetime.time`` is not JSON, so Jupyter cannot sync the widget state.
+    Naive times use the same clock text and field type as ``use_arrow=True``,
+    including microseconds, nulls, and an all-null Arrow time column.
+    Regression for https://github.com/keplergl/kepler.gl/issues/4656.
+    """
+    import datetime
+
+    import pandas as pd
+    import pyarrow as pa
+    from jupyter_client.session import json_packer
+
+    frame = pd.DataFrame({
+        "lat": [37.8, None, 37.7, 0.0],
+        "time": [
+            datetime.time(12, 34, 56),
+            None,
+            datetime.time(12, 34, 56, 123000),
+            datetime.time(0, 0),
+        ],
+    })
+    widget = KeplerGl(data={"d": frame})
+    json_packer(widget.get_state()["data"])
+    arrow = KeplerGl(data={"d": frame}, use_arrow=True)
+    empty = pd.DataFrame({
+        "clock": pd.Series([None, None], dtype=pd.ArrowDtype(pa.time64("us"))),
+        "lat": [1.0, 2.0],
+    })
+    decoded, arrow_decoded, empty_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["d"],
+        arrow.get_state("data")["data"]["d"],
+        KeplerGl(data={"empty": empty}).get_state("data")["data"]["empty"],
+    )
+
+    def kinds(table):
+        return [
+            (field["name"], field["type"], field["analyzerType"], field["format"])
+            for field in table["fields"]
+        ]
+
+    expected = [
+        ("lat", "real", "FLOAT", ""),
+        ("time", "timestamp", "TIME", "HH:mm:ss.SSSS"),
+    ]
+    assert kinds(decoded) == expected
+    assert kinds(arrow_decoded) == expected
+    assert decoded["rows"] == [
+        [37.8, "12:34:56"],
+        [None, None],
+        [37.7, "12:34:56.123000"],
+        [0.0, "00:00:00"],
+    ]
+    assert decoded["rows"] == arrow_decoded["rows"]
+    noon, missing, fractional, midnight = decoded["timestamps"]["time"]
+    assert missing is None
+    assert fractional - noon == 123
+    assert midnight != noon
+    assert decoded["timestamps"] == arrow_decoded["timestamps"]
+    assert kinds(empty_decoded) == [
+        ("clock", "timestamp", "TIME", "HH:mm:ss.SSSS"),
+        ("lat", "real", "FLOAT", ""),
+    ]
+    assert empty_decoded["rows"] == [[None, 1.0], [None, 2.0]]
+    assert empty_decoded["timestamps"]["clock"] == [None, None]
+
+
 def test_arrow_clock_accessor_keeps_milliseconds(load_widget_datasets):
     import pyarrow as pa
 
