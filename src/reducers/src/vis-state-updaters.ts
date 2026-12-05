@@ -3818,16 +3818,20 @@ function createNewDataEntryTask(
   if (dataset.metadata?.expandArchive) {
     const sourceId = dataset.info?.id;
     const {source, archiveId} = dataset.metadata;
-    const tables = Object.values(state.datasets);
-    const archiveTables = tables.filter(
+    const previous = Object.values(state.datasets).find(
       table =>
-        table.metadata.source === source || (archiveId && table.metadata.archiveId === archiveId)
+        table.metadata.source === source ||
+        (table.metadata.archiveId === archiveId && table.metadata.archivePrimaryMode)
     );
-    const sourceTable =
-      archiveTables.find(table => table.metadata.source === source) ||
-      (archiveTables.length === 1 ? archiveTables[0] : undefined);
-    // A member ID identifies both the archive URL and the filename.
-    const byMember = new Map(tables.map(table => [table.metadata.archiveMemberId, table]));
+    const occupant = sourceId && state.datasets[sourceId];
+    // Master embedded the original polygon under the URL-derived ID without source metadata.
+    const legacy =
+      occupant &&
+      !occupant.metadata.source &&
+      !occupant.metadata.archiveId &&
+      occupant.fields.some(field => field.name === '_geojson');
+    const existingPrimaryId = previous?.id || (legacy ? sourceId : undefined);
+    const keepEmbedded = previous ? previous.metadata.archivePrimaryMode === 'embedded' : legacy;
     return LOAD_REMOTE_ZIP_TASK({
       arg: {
         source,
@@ -3837,55 +3841,69 @@ function createNewDataEntryTask(
       onProgress
     }).chain((members: Awaited<ReturnType<typeof loadRemoteZipDatasets>>) =>
       Task.allSettled(
-        members.map((result, index) => {
-          if (result instanceof Error) return FAIL_CREATE_DATASET_TASK(result.message);
-          const {isOnlyShapefile, ...member} = result;
-          const memberId = member.metadata?.archiveMemberId;
-          if (memberId) {
-            const named = byMember.get(memberId);
-            const occupant = state.datasets[member.info.id!];
-            if (named) {
-              member.info.id = named.id;
-            } else if (
-              sourceTable &&
-              (isOnlyShapefile || (!sourceTable.metadata.archiveMemberId && index === 0))
-            ) {
-              // A sole shapefile can change names. A legacy URL reference follows the first shape.
-              member.info.id = sourceTable.id;
-            } else if (
-              sourceId &&
-              member.info.type === DatasetType.EXTERNALLY_HOSTED &&
-              !state.datasets[sourceId] &&
-              !occupant
-            ) {
-              member.info.id = sourceId;
-            } else if (
-              occupant &&
-              (occupant === sourceTable || occupant.metadata.archiveMemberId)
-            ) {
-              // The original layer still owns this ID. Concurrent imports must agree on a free sibling ID.
-              let siblingId = `${occupant.id}-member`;
-              while (state.datasets[siblingId]) siblingId += '-member';
-              member.info.id = siblingId;
-            }
-          }
-          const existing = datasets[member.info.id!];
-          // Build a fresh table when a URL reference becomes embedded or vice versa.
-          // Its settings and layers are carried over when the data is committed.
-          const storageChanged =
-            existing &&
-            member.metadata?.archiveMemberId &&
-            existing.type !== (member.info.type || '');
-          return (
-            createNewDataEntry(member, storageChanged ? {} : datasets)?.bimap(
-              table =>
-                memberId
-                  ? patchDatasetMetadata(table, {archiveId, archiveMemberId: memberId})
-                  : table,
-              error => new Error(`${member.info.label}: ${error.message || error}`)
-            ) || FAIL_CREATE_DATASET_TASK(`Invalid dataset: ${member.info.label}`)
-          );
-        })
+        members
+          .flatMap((member, index): Array<FileCacheItem | Error> => {
+            if (member instanceof Error || !member.metadata?.archiveMemberId) return [member];
+            // Only a new standalone reference needs master's short URL hash. New
+            // embedded archives can share that hash, even within the same Add Data.
+            const primaryId =
+              existingPrimaryId ||
+              (sourceId && !occupant && member.info.type === DatasetType.EXTERNALLY_HOSTED
+                ? sourceId
+                : `zip-${archiveId}`);
+            const memberId = member.info.id!;
+            // A saved URL reference can have a custom ID equal to a member's ID.
+            const siblingId = memberId === primaryId ? `${memberId}-member` : memberId;
+            if (index !== 0) return [{...member, info: {...member.info, id: siblingId}}];
+            const primary = {
+              ...member,
+              info: {
+                ...member.info,
+                id: primaryId,
+                type: keepEmbedded ? undefined : member.info.type
+              },
+              metadata: {
+                ...(keepEmbedded ? {archiveMemberId: memberId} : member.metadata),
+                archivePrimaryMode: keepEmbedded ? 'embedded' : 'auto'
+              }
+            };
+            // A previously imported sibling may have its own configured layers. Keep
+            // those on the named member, even while the original also draws that shape.
+            return state.datasets[siblingId]?.metadata.archiveMemberId === memberId
+              ? [
+                  primary,
+                  {
+                    ...member,
+                    info: {...member.info, id: siblingId, type: undefined},
+                    metadata: {archiveMemberId: memberId}
+                  }
+                ]
+              : [primary];
+          })
+          .map(member => {
+            if (member instanceof Error) return FAIL_CREATE_DATASET_TASK(member.message);
+            const memberId = member.metadata?.archiveMemberId;
+            const existing = datasets[member.info.id!];
+            // Build a fresh table when a URL reference becomes embedded or vice versa.
+            // Its settings and layers are carried over when the data is committed.
+            const storageChanged =
+              existing &&
+              member.metadata?.archiveMemberId &&
+              existing.type !== (member.info.type || '');
+            return (
+              createNewDataEntry(member, storageChanged ? {} : datasets)?.bimap(
+                table =>
+                  memberId
+                    ? patchDatasetMetadata(table, {
+                        archiveId,
+                        archiveMemberId: memberId,
+                        ...pick(member.metadata, ['archivePrimaryMode'])
+                      })
+                    : table,
+                error => new Error(`${member.info.label}: ${error.message || error}`)
+              ) || FAIL_CREATE_DATASET_TASK(`Invalid dataset: ${member.info.label}`)
+            );
+          })
       )
     );
   }
@@ -4670,7 +4688,11 @@ export const createNewDatasetSuccessUpdater = (
                 metadata: dataset.metadata?.archiveMemberId
                   ? {
                       ...target.metadata,
-                      ...pick(dataset.metadata, ['archiveId', 'archiveMemberId'])
+                      ...pick(dataset.metadata, [
+                        'archiveId',
+                        'archiveMemberId',
+                        'archivePrimaryMode'
+                      ])
                     }
                   : target.metadata
               }),

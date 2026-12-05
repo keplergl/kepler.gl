@@ -16,9 +16,11 @@ import {ZipWriter} from '@loaders.gl/zip';
 
 import {
   addDataToMap,
+  addLayer,
   appendStagedLoadedFiles,
   confirmReplaceDataset,
   loadFilesSuccess,
+  refreshDataset,
   registerEntry,
   setColumnDisplayFormat,
   stageLoadedFiles,
@@ -840,6 +842,8 @@ test('#composerStateReducer - replaceDataInMapUpdater', t => {
   t.end();
 });
 
+const extraCsv = {'extra.csv': 'value,n\nsibling,1'};
+
 function stationShapefile(name = 'Station', stem = 'stations', longitude = 0) {
   const shape = writeShapefile({
     type: 'FeatureCollection',
@@ -1107,6 +1111,30 @@ test('#composerStateReducer - reimporting a ZIP updates the shapefile and preser
       'latest',
       'the original URL keeps its rows'
     );
+
+    const batch = await createZipImportStore();
+    const archives = new Map(
+      await Promise.all(
+        [staged, other].map(async entry => [
+          entry.metadata.source,
+          await ZipWriter.encode({...extraCsv, ...stationShapefile(entry.info.label)})
+        ])
+      )
+    );
+    global.fetch = async url => new Response(archives.get(url));
+    await batch.dispatch(wrapTo('test', loadFilesSuccess([staged, other])));
+    const tables = Object.values(batch.getState().test.visState.datasets);
+    t.deepEqual(
+      tables
+        .filter(table => table.fields.some(f => f.name === 'name'))
+        .map(table => {
+          const field = table.fields.find(f => f.name === 'name');
+          return table.dataContainer.valueAt(0, field.fieldIdx);
+        })
+        .sort(),
+      [staged.info.label, other.info.label].sort(),
+      'a single Add Data keeps both polygons when mixed ZIP URLs have colliding hashes'
+    );
   } finally {
     global.fetch = originalFetch;
     drainTasksForTesting();
@@ -1119,7 +1147,7 @@ test('#composerStateReducer - reimporting a ZIP with a renamed shapefile', async
   const staged = remoteDatasetFromUrl('https://example.test/survey.zip');
   const id = staged.info.id;
   try {
-    for (const ambiguous of [false, true]) {
+    for (const corruptSibling of [false, true]) {
       const store = await createZipImportStore();
       const load = async files => {
         const bytes = await ZipWriter.encode(files);
@@ -1132,7 +1160,7 @@ test('#composerStateReducer - reimporting a ZIP with a renamed shapefile', async
       const {datasets, layers} = await load({
         'extra.csv': 'value,n\nsibling,1',
         ...stationShapefile('Updated station', 'renamed', 10),
-        ...(ambiguous ? {'another.shp': 'invalid shapefile bytes'} : {})
+        ...(corruptSibling ? {'another.shp': 'invalid shapefile bytes'} : {})
       });
       const table = datasets[id];
       const geometry = table.dataContainer.valueAt(
@@ -1145,31 +1173,27 @@ test('#composerStateReducer - reimporting a ZIP with a renamed shapefile', async
         Object.values(datasets).some(d => d.label === 'extra.csv'),
         'adds the CSV sibling'
       );
-      if (ambiguous) {
-        t.equal(
-          geometry.geometry.coordinates[0][0][0],
-          0,
-          'a second shapefile prevents guessing, even when it cannot be read'
-        );
+      t.equal(Object.keys(datasets).length, 2, 'keeps one shapefile dataset and one CSV');
+      t.deepEqual(
+        layers.map(l => l.id),
+        [layer.id],
+        'keeps exactly the configured polygon layer'
+      );
+      t.ok(
+        geometry.geometry.coordinates[0].every(([x]) => x > 9),
+        'the existing layer uses the new geometry'
+      );
+      t.equal(
+        table.dataContainer.valueAt(0, table.fields.find(f => f.name === 'name').fieldIdx),
+        'Updated station',
+        'updates the DBF attributes'
+      );
+      if (corruptSibling) {
         t.ok(
-          Object.values(datasets).some(d => d.label === 'renamed.shp'),
-          'the readable candidate remains available separately'
-        );
-      } else {
-        t.equal(Object.keys(datasets).length, 2, 'keeps one shapefile dataset and one CSV');
-        t.deepEqual(
-          layers.map(l => l.id),
-          [layer.id],
-          'keeps exactly the configured polygon layer'
-        );
-        t.ok(
-          geometry.geometry.coordinates[0].every(([x]) => x > 9),
-          'the existing layer uses the new geometry'
-        );
-        t.equal(
-          table.dataContainer.valueAt(0, table.fields.find(f => f.name === 'name').fieldIdx),
-          'Updated station',
-          'updates the DBF attributes'
+          store
+            .getState()
+            .test.uiState.notifications.some(item => item.message.includes('another.shp')),
+          'reports the unreadable sibling'
         );
       }
     }
@@ -1254,6 +1278,131 @@ test('#composerStateReducer - the original polygon follows three revisions of a 
   }
   t.end();
 });
+
+// Follow the saved layer binding so a newly created polygon cannot mask a stale original.
+function assertZipPolygon(t, store, original, name, longitude) {
+  const {layers, datasets} = store.getState().test.visState;
+  const layer = layers.find(candidate => candidate.id === original.id);
+  t.equal(layer?.config.dataId, original.config.dataId, 'preserves the layer and its dataset ID');
+  const table = datasets[layer?.config.dataId];
+  const value = field =>
+    table?.dataContainer.valueAt(0, table.fields.find(f => f.name === field).fieldIdx);
+  t.deepEqual(
+    value('_geojson')?.geometry.coordinates[0][0],
+    [longitude, 0],
+    'draws the current geometry'
+  );
+  t.equal(value('name'), name, 'uses the current DBF attributes');
+}
+
+for (const {description, legacy, revisions} of [
+  {
+    description: 're-import after reopening an embedded master map',
+    legacy: true,
+    revisions: [{name: 'A'}, {name: 'A', csv: true}, {name: 'B'}]
+  },
+  {
+    description: 'refresh to B followed by a re-import of B and returning A',
+    revisions: [
+      {name: 'B', refresh: true},
+      {name: 'B', sibling: 'A'}
+    ]
+  },
+  {
+    description: 'rename after a historical sibling has disappeared',
+    revisions: [
+      {name: 'A', sibling: 'B'},
+      {name: 'A', csv: true},
+      {name: 'C', csv: true}
+    ]
+  },
+  {
+    description: 'the former sibling becomes the only shapefile',
+    revisions: [{name: 'A', sibling: 'B'}, {name: 'B'}, {name: 'A', sibling: 'B'}]
+  }
+]) {
+  test(`#composerStateReducer - ZIP original layer: ${description}`, async t => {
+    const originalFetch = global.fetch;
+    const staged = remoteDatasetFromUrl('https://example.test/survey.zip');
+    const bytesFor = async files => {
+      const bytes = await ZipWriter.encode(files);
+      global.fetch = async () => new Response(bytes);
+    };
+    try {
+      let store = await createZipImportStore();
+      await bytesFor(stationShapefile('original', 'A'));
+      // Master saved embedded rows with the URL-derived ID and no archive metadata.
+      if (legacy) {
+        const hydrated = await hydrateExternallyHostedDataset({
+          ...staged,
+          metadata: {source: staged.metadata.source}
+        });
+        await store.dispatch(
+          wrapTo(
+            'test',
+            addDataToMap({
+              datasets: {data: hydrated.data, info: {id: staged.info.id, label: 'Field survey'}}
+            })
+          )
+        );
+        const saved = KeplerGlSchema.save(store.getState().test);
+        store = await createZipImportStore();
+        await store.dispatch(wrapTo('test', addDataToMap(KeplerGlSchema.load(saved))));
+      } else {
+        await store.dispatch(wrapTo('test', loadFilesSuccess([staged])));
+      }
+      const [original] = store.getState().test.visState.layers;
+      assertZipPolygon(t, store, original, 'original', 0);
+      let siblingLayer;
+      for (const [index, revision] of revisions.entries()) {
+        const name = `${revision.name}-${index}`;
+        const longitude = 2 ** index;
+        await bytesFor({
+          ...stationShapefile(name, revision.name, longitude),
+          ...(revision.sibling ? stationShapefile('sibling', revision.sibling, 20) : {}),
+          ...(revision.csv ? extraCsv : {})
+        });
+        await store.dispatch(
+          wrapTo(
+            'test',
+            revision.refresh ? refreshDataset(original.config.dataId) : loadFilesSuccess([staged])
+          )
+        );
+        assertZipPolygon(t, store, original, name, longitude);
+        const {layers, datasets} = store.getState().test.visState;
+        if (revision.sibling === 'B') {
+          const b = Object.values(datasets).find(table => table.label === 'B.shp');
+          if (!siblingLayer) {
+            const config = {
+              id: 'b-layer',
+              type: 'geojson',
+              config: {dataId: b.id, label: 'B', columns: {geojson: '_geojson'}}
+            };
+            await store.dispatch(wrapTo('test', addLayer(config)));
+            siblingLayer = store
+              .getState()
+              .test.visState.layers.find(layer => layer.id === config.id);
+          }
+          assertZipPolygon(t, store, siblingLayer, 'sibling', 20);
+        } else if (siblingLayer && revision.name === 'B') {
+          assertZipPolygon(t, store, siblingLayer, name, longitude);
+        }
+        if (legacy) {
+          const saved = KeplerGlSchema.save(store.getState().test);
+          const {data} = saved.datasets.find(entry => entry.data.id === original.config.dataId);
+          t.equal(data.allData.length, 1, 'the saved map still embeds the original dataset');
+          t.notOk(data.metadata?.source, 'the embedded map has no URL dependency');
+          t.equal(layers.length, 1, 'reuses the saved layer');
+          t.equal(datasets[original.config.dataId].label, 'Field survey', 'keeps the saved label');
+        }
+      }
+    } finally {
+      global.fetch = originalFetch;
+      drainTasksForTesting();
+    }
+    t.end();
+  });
+}
 
 test('#composerStateReducer - ZIP members with colliding filename hashes retain distinct IDs', async t => {
   const originalFetch = global.fetch;
