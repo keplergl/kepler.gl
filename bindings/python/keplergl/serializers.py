@@ -694,14 +694,30 @@ def _attribute_arrow_array(series: pd.Series) -> Union[pa.Array, pa.ChunkedArray
         return pa.array(series.astype("string"))
     try:
         return pa.array(series)
-    except (pa.ArrowInvalid, pa.ArrowTypeError):
+    except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError):
+        # pandas handles its own missing values in both dropna and the string
+        # cast. An Arrow null scalar in an object column needs unwrapping first.
+        values = pd.Series(
+            [None if isinstance(v, pa.Scalar) and not v.is_valid else v for v in series],
+            dtype=object,
+        )
+        present = values.dropna()
         # Periods with different frequencies share an object dtype.
-        if value_dtype != object:
+        if value_dtype == object and not present.empty and all(
+            isinstance(v, pd.Period) for v in present
+        ):
+            return pa.array(values.astype("string"))
+        if len({type(value) for value in present}) < 2:
             raise
-        values = series.dropna()
-        if values.empty or not all(isinstance(value, pd.Period) for value in values):
-            raise
-        return pa.array(series.astype("string"))
+
+    try:
+        return pa.array(values.astype("string"), type=pa.string())
+    except (TypeError, ValueError, pa.ArrowInvalid, pa.ArrowTypeError) as conversion_error:
+        raise ValueError(
+            f"Column {series.name!r} contains mixed value types and cannot be stored "
+            "in one Arrow field. Convert that column to a single type before adding "
+            "the dataset."
+        ) from conversion_error
 
 
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
@@ -710,6 +726,7 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     The active geometry is reprojected to EPSG:4326 when needed and encoded
     as GeoArrow. Columns containing GeometryCollections use well-known binary.
     Additional geometry columns are exported as readable WKT attributes.
+    An attribute column whose values do not share one Arrow type is stored as text.
     """
     col_names = _column_field_names(gdf.columns)
     gdf = _decode_arrow_periods(gdf)

@@ -138,6 +138,74 @@ class TestGeoDataFrameSerialization:
         assert result["format"] == "geoarrow"
         assert "data" in result
 
+    def test_serialize_geodataframe_mixed_attribute_values(self):
+        """Mixed attribute values are stored as text instead of failing Arrow inference.
+
+        ``pa.array`` takes a type from the first cells and then raises
+        ``Could not convert 'two' with type str: tried to convert to int64``.
+        A plain DataFrame sends the same cells as JSON. Uniform columns keep
+        the inferred Arrow type. Regression for
+        https://github.com/keplergl/kepler.gl/issues/4659.
+        """
+        import numpy as np
+
+        frame = pd.DataFrame({"v": pd.Series([1, "two"], dtype=object)})
+        gdf = gpd.GeoDataFrame(
+            frame.copy(), geometry=[Point(0, 0), Point(1, 1)], crs=4326
+        )
+        assert serialize_dataset(frame, "frame")["format"] == "df"
+
+        result = serialize_dataset(gdf, "gdf")
+        assert result["format"] == "geoarrow"
+        values = _arrow_column(result, "v")
+        assert values.type == pa.string()
+        assert values.to_pylist() == ["1", "two"]
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert point["x"] == 0
+        assert point["y"] == 0
+        assert gdf["v"].tolist() == [1, "two"]
+
+        cases = [
+            (["two", 1], ["two", "1"]),
+            ([None, 1, "two", pd.NA], [None, "1", "two", None]),
+            ([pa.scalar(None, type=pa.int64()), 1, "two"], [None, "1", "two"]),
+            ([pd.Period("2024-01", freq="M"), 1, pd.NaT], ["2024-01", "1", None]),
+            ([np.int64(1), "two"], ["1", "two"]),
+            ([1.5, "two"], ["1.5", "two"]),
+        ]
+        for raw, texts in cases:
+            mixed = gpd.GeoDataFrame(
+                {"v": pd.Series(raw, dtype=object)},
+                geometry=[Point(i, i) for i in range(len(raw))],
+                crs=4326,
+            )
+            column = _arrow_column(serialize_dataset(mixed, "mixed"), "v")
+            assert column.type == pa.string()
+            assert column.to_pylist() == texts
+
+        uniform = gpd.GeoDataFrame(
+            {"v": pd.Series([1, 2], dtype=object)},
+            geometry=[Point(0, 0), Point(1, 1)],
+        )
+        integers = _arrow_column(serialize_dataset(uniform, "ints"), "v")
+        assert integers.type == pa.int64()
+        assert integers.to_pylist() == [1, 2]
+
+        unrecognized = gpd.GeoDataFrame(
+            {"z": [1 + 2j, 3 + 4j]},
+            geometry=[Point(0, 0), Point(1, 1)],
+        )
+        with pytest.raises(pa.ArrowNotImplementedError):
+            serialize_dataset(unrecognized, "complex")
+
+    def test_missing_values_do_not_make_an_unsupported_attribute_mixed(self):
+        import numpy as np
+
+        values = pd.Series([1j, np.timedelta64("NaT"), Decimal("NaN")], dtype=object)
+        gdf = gpd.GeoDataFrame({"v": values}, geometry=[Point(0, 0)] * len(values))
+        with pytest.raises(pa.ArrowInvalid):
+            serialize_dataset(gdf, "complex")
+
     def test_serialize_geodataframe_integer_column_names(self):
         """Integer GeoDataFrame labels become Arrow field names.
 
