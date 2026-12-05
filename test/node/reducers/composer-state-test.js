@@ -15,6 +15,7 @@ import {applyMiddleware, createStore} from 'redux';
 import {ZipWriter} from '@loaders.gl/zip';
 
 import {
+  addDataToMap,
   appendStagedLoadedFiles,
   confirmReplaceDataset,
   loadFilesSuccess,
@@ -1171,6 +1172,81 @@ test('#composerStateReducer - reimporting a ZIP with a renamed shapefile', async
           'updates the DBF attributes'
         );
       }
+    }
+  } finally {
+    global.fetch = originalFetch;
+    drainTasksForTesting();
+  }
+  t.end();
+});
+
+test('#composerStateReducer - the original polygon follows three revisions of a ZIP URL', async t => {
+  const originalFetch = global.fetch;
+  const staged = remoteDatasetFromUrl('https://example.test/survey.zip?token=private');
+  const csv = {'extra.csv': 'value,n\nsibling,1'};
+  const a = stationShapefile('first', 'A', 0);
+  const b = stationShapefile('third', 'B', 4);
+  const revisions = [
+    {first: a, second: {...csv, ...stationShapefile('second', 'A', 2)}, third: {...csv, ...b}},
+    {first: a, second: stationShapefile('second', 'B', 2), third: {...b, ...a}},
+    {first: {...csv, ...a}, second: stationShapefile('second', 'A', 2), third: {...csv, ...b}},
+    {
+      first: {...csv, ...a},
+      second: stationShapefile('second', 'B', 2),
+      third: {...b, ...a},
+      reopen: true
+    }
+  ];
+  try {
+    for (const {first, second, third, reopen} of revisions) {
+      let store = await createZipImportStore();
+      const load = async files => {
+        const bytes = await ZipWriter.encode(files);
+        global.fetch = async () => new Response(bytes);
+        await store.dispatch(wrapTo('test', loadFilesSuccess([staged])));
+        return store.getState().test.visState;
+      };
+      const [original] = (await load(first)).layers;
+      const id = original.config.dataId;
+      for (const [files, expectedName, longitude] of [
+        [second, 'second', 2],
+        [third, 'third', 4]
+      ]) {
+        if (reopen && files === third) {
+          // Two imports started from the same reopened map must agree on the new sibling's ID.
+          await Promise.all([load(files), load(files)]);
+        } else {
+          await load(files);
+        }
+        const {layers, datasets} = store.getState().test.visState;
+        const layer = layers.find(l => l.id === original.id);
+        t.equal(layer?.config.dataId, id, 'the original polygon keeps its dataset ID');
+        const table = datasets[layer?.config.dataId];
+        const value = name =>
+          table?.dataContainer.valueAt(0, table.fields.find(f => f.name === name).fieldIdx);
+        t.deepEqual(
+          value('_geojson')?.geometry.coordinates[0][0],
+          [longitude, 0],
+          'the layer draws the current polygon'
+        );
+        t.equal(value('name'), expectedName, 'the layer uses the current DBF row');
+        if (reopen && files === second) {
+          const saved = KeplerGlSchema.save(store.getState().test);
+          store = await createZipImportStore();
+          await store.dispatch(wrapTo('test', addDataToMap(KeplerGlSchema.load(saved))));
+        }
+      }
+      const state = store.getState().test;
+      const saved = state.visState.schema.getDatasetToSave(state);
+      const polygons = saved.filter(({data}) => data.fields.some(f => f.name === '_geojson'));
+      t.deepEqual(
+        polygons
+          .map(({data}) => data.allData[0]?.[data.fields.findIndex(f => f.name === 'name')])
+          .sort(),
+        third['A.shp'] ? ['first', 'third'] : ['third'],
+        'saves each current polygon once, including a returning sibling'
+      );
+      t.notOk(JSON.stringify(saved).includes('token=private'), 'the mixed archive stays embedded');
     }
   } finally {
     global.fetch = originalFetch;

@@ -241,7 +241,8 @@ export function remoteDatasetFromUrl(url: string, format?: string | null): FileC
     },
     metadata: {
       source: url,
-      ...(isZipFileName(label) ? {expandArchive: true} : {}),
+      // Embedded members can recognize their archive without saving a signed URL.
+      ...(isZipFileName(label) ? {expandArchive: true, archiveId: bytesToHex(sha256(url))} : {}),
       ...(sourceFormat ? {sourceFormat} : {})
     }
   };

@@ -3817,10 +3817,20 @@ function createNewDataEntryTask(
     );
   if (dataset.metadata?.expandArchive) {
     const sourceId = dataset.info?.id;
-    const sourceTable = sourceId && state.datasets[sourceId];
+    const {source, archiveId} = dataset.metadata;
+    const tables = Object.values(state.datasets);
+    const archiveTables = tables.filter(
+      table =>
+        table.metadata.source === source || (archiveId && table.metadata.archiveId === archiveId)
+    );
+    const sourceTable =
+      archiveTables.find(table => table.metadata.source === source) ||
+      (archiveTables.length === 1 ? archiveTables[0] : undefined);
+    // A member ID identifies both the archive URL and the filename.
+    const byMember = new Map(tables.map(table => [table.metadata.archiveMemberId, table]));
     return LOAD_REMOTE_ZIP_TASK({
       arg: {
-        source: dataset.metadata.source,
+        source,
         loaders: state.loaders,
         loadOptions: state.loadOptions
       },
@@ -3830,20 +3840,34 @@ function createNewDataEntryTask(
         members.map((result, index) => {
           if (result instanceof Error) return FAIL_CREATE_DATASET_TASK(result.message);
           const {isOnlyShapefile, ...member} = result;
-          // A URL-backed table follows a renamed shapefile when the archive has only one.
-          // Older references without a member ID point to the first shapefile.
-          const isSourceMember =
-            sourceTable &&
-            (sourceTable.metadata.archiveMemberId === member.info.id ||
-              (sourceTable.metadata.source === dataset.metadata.source &&
-                (isOnlyShapefile || (!sourceTable.metadata.archiveMemberId && index === 0))));
-          if (
-            sourceId &&
-            member.metadata?.archiveMemberId &&
-            !state.datasets[member.info.id!] &&
-            (isSourceMember || member.info.type === DatasetType.EXTERNALLY_HOSTED)
-          ) {
-            member.info.id = sourceId;
+          const memberId = member.metadata?.archiveMemberId;
+          if (memberId) {
+            const named = byMember.get(memberId);
+            const occupant = state.datasets[member.info.id!];
+            if (named) {
+              member.info.id = named.id;
+            } else if (
+              sourceTable &&
+              (isOnlyShapefile || (!sourceTable.metadata.archiveMemberId && index === 0))
+            ) {
+              // A sole shapefile can change names. A legacy URL reference follows the first shape.
+              member.info.id = sourceTable.id;
+            } else if (
+              sourceId &&
+              member.info.type === DatasetType.EXTERNALLY_HOSTED &&
+              !state.datasets[sourceId] &&
+              !occupant
+            ) {
+              member.info.id = sourceId;
+            } else if (
+              occupant &&
+              (occupant === sourceTable || occupant.metadata.archiveMemberId)
+            ) {
+              // The original layer still owns this ID. Concurrent imports must agree on a free sibling ID.
+              let siblingId = `${occupant.id}-member`;
+              while (state.datasets[siblingId]) siblingId += '-member';
+              member.info.id = siblingId;
+            }
           }
           const existing = datasets[member.info.id!];
           // Build a fresh table when a URL reference becomes embedded or vice versa.
@@ -3854,7 +3878,10 @@ function createNewDataEntryTask(
             existing.type !== (member.info.type || '');
           return (
             createNewDataEntry(member, storageChanged ? {} : datasets)?.bimap(
-              table => table,
+              table =>
+                memberId
+                  ? patchDatasetMetadata(table, {archiveId, archiveMemberId: memberId})
+                  : table,
               error => new Error(`${member.info.label}: ${error.message || error}`)
             ) || FAIL_CREATE_DATASET_TASK(`Invalid dataset: ${member.info.label}`)
           );
@@ -4636,7 +4663,17 @@ export const createNewDatasetSuccessUpdater = (
             'hiddenColumns',
             'getFileProcessor'
           ]),
-          ...(storageChanged ? {} : pick(target, ['metadata', 'type'])),
+          ...(storageChanged
+            ? {}
+            : {
+                type: target.type,
+                metadata: dataset.metadata?.archiveMemberId
+                  ? {
+                      ...target.metadata,
+                      ...pick(dataset.metadata, ['archiveId', 'archiveMemberId'])
+                    }
+                  : target.metadata
+              }),
           fields: fieldNamesEqual(target.fields, dataset.fields)
             ? target.fields.map(({filterProps: _filterProps, ...field}, index) => ({
                 ...field,
