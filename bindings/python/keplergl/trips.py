@@ -5,12 +5,14 @@
 
 import datetime
 import math
+from decimal import Decimal
+from fractions import Fraction
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .serializers import _column_name_level
+from .serializers import _column_name_level, _decimal_to_json_number
 
 
 def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0):
@@ -23,8 +25,11 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
     Args:
         points: Point rows. A projected CRS is converted to longitude and latitude.
         timestamp: Column or index name holding Unix seconds, whole Unix
-            milliseconds, or datetimes. Naive datetimes use UTC. Fractional
-            seconds are rounded to milliseconds after sorting.
+            milliseconds, or datetimes. Integers, floats, decimals,
+            ``datetime`` values, pandas timestamps, and NumPy ``datetime64``
+            scalars are accepted, including values stored in an object column.
+            Naive datetimes and ``datetime64`` use UTC. Fractional seconds are
+            rounded to milliseconds after sorting.
         group_by: Column that identifies each trip. Omit it to make one trip.
         altitude: Constant altitude, or the name of a numeric column. Defaults to 0.
 
@@ -47,7 +52,8 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
         return {"type": "FeatureCollection", "features": []}
     # A private column label lets callers use any column name for their data.
     time_column = _full_column_label(frame.columns, object())
-    frame[time_column] = times
+    # Keep whole seconds exact when a trip also contains missing or fractional values.
+    frame[time_column] = pd.array(times, dtype=object)
     located = frame.geometry.notna() & ~frame.geometry.is_empty
     complete = located & frame[time_column].notna()
     if not complete.any():
@@ -80,12 +86,15 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
         coordinates = []
         for _, row in ordered.iterrows():
             geom = row[geometry_name]
+            seconds = row[time_column]
+            if isinstance(seconds, Fraction):
+                seconds = float(seconds)
             coordinates.append(
                 [
                     _coordinate_number(geom.x, "longitude"),
                     _coordinate_number(geom.y, "latitude"),
                     _altitude_value(row, altitude, altitude_column),
-                    round(row[time_column], 3),
+                    round(seconds, 3),
                 ]
             )
         feature = {
@@ -122,6 +131,13 @@ def _time_values(frame, timestamp):
 def _unix_time(value):
     if value is None or value is pd.NaT:
         return None
+    if isinstance(value, Decimal):
+        try:
+            number = _decimal_to_json_number(value, "timestamp")
+        except ValueError as exc:
+            raise _unsupported_timestamp(value) from exc
+        # Two distinct fractional timestamps can map to the same JSON float.
+        return Fraction(value) if isinstance(number, float) else number
     try:
         if pd.isna(value):
             return None
@@ -132,6 +148,8 @@ def _unix_time(value):
             value = value.replace(tzinfo=datetime.timezone.utc)
         seconds = value.timestamp()
         return int(seconds) if float(seconds).is_integer() else seconds
+    if isinstance(value, np.datetime64):
+        return _numpy_datetime_to_unix(value)
     if isinstance(value, (bool, np.bool_)):
         raise ValueError("A timestamp must be a number or a datetime.")
     if isinstance(value, (int, np.integer)):
@@ -142,6 +160,54 @@ def _unix_time(value):
         number = float(value)
         return int(number) if number.is_integer() else number
     raise ValueError(f"Unsupported timestamp {value!r}. Use a Unix time or a datetime.")
+
+
+# Seconds in one tick of a fixed NumPy datetime unit. Month and year lengths vary.
+_SECONDS_PER_UNIT = {"W": 7 * 24 * 60 * 60, "D": 24 * 60 * 60, "h": 60 * 60, "m": 60, "s": 1}
+_UNITS_PER_SECOND = {
+    "ms": 1_000,
+    "us": 1_000_000,
+    "ns": 1_000_000_000,
+    "ps": 1_000_000_000_000,
+    "fs": 1_000_000_000_000_000,
+    "as": 1_000_000_000_000_000_000,
+}
+
+
+def _unsupported_timestamp(value):
+    return ValueError(f"Unsupported timestamp {value!r}. Use a Unix time or a datetime.")
+
+
+def _numpy_datetime_to_unix(value):
+    """Unix seconds for a NumPy datetime64 scalar.
+
+    The scalar's epoch is UTC, including values kept in an object column.
+    ``NaT`` is a missing timestamp. The stored count is in the scalar's own
+    unit; ``step`` is the size of one tick, so ``datetime64[5ms]`` is five
+    milliseconds.
+    """
+    if np.isnat(value):
+        return None
+    unit, step = np.datetime_data(value.dtype)
+    if unit in ("Y", "M"):
+        seconds_value = value.astype("datetime64[s]")
+        if np.isnat(seconds_value):
+            raise _unsupported_timestamp(value)
+        seconds = int(seconds_value.astype(np.int64))
+        # A date outside the seconds range wraps instead of raising.
+        if np.datetime64(seconds, "s").astype(value.dtype) != value:
+            raise _unsupported_timestamp(value)
+        return seconds
+    if unit not in _SECONDS_PER_UNIT and unit not in _UNITS_PER_SECOND:
+        raise _unsupported_timestamp(value)
+    count = int(value.astype(np.int64)) * int(step)
+    if unit in _SECONDS_PER_UNIT:
+        return count * _SECONDS_PER_UNIT[unit]
+    units_per_second = _UNITS_PER_SECOND[unit]
+    seconds, remainder = divmod(count, units_per_second)
+    if remainder == 0:
+        return seconds
+    return Fraction(count, units_per_second)
 
 
 def _reject_non_points(geometry):
