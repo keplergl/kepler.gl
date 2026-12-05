@@ -187,6 +187,39 @@ class TestGeoDataFrameSerialization:
         assert result["format"] == "geoarrow"
         assert "data" in result
 
+    def test_serialize_geodataframe_period_labels(self):
+        """Period columns keep the labels pandas displays.
+
+        Arrow stores a monthly period as its integer ordinal, so 2024-01 would
+        reach the widget as 648. Missing periods stay null.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4658.
+        """
+        import pyarrow as pa
+
+        gdf = gpd.GeoDataFrame(
+            {
+                "v": pd.Series([
+                    pd.Period("2024-01", freq="M"),
+                    pd.Period("2024-02", freq="M"),
+                    pd.NaT,
+                ]),
+                "quarter": pd.Series([
+                    pd.Period("2024Q1", freq="Q-DEC"),
+                    pd.NaT,
+                    pd.Period("2024Q2", freq="Q-DEC"),
+                ], dtype="category"),
+            },
+            geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+            crs=4326,
+        )
+        result = serialize_dataset(gdf, "gdf")
+        months = _arrow_column(result, "v")
+        quarters = _arrow_column(result, "quarter")
+        assert months.to_pylist() == ["2024-01", "2024-02", None]
+        assert quarters.to_pylist() == ["2024Q1", None, "2024Q2"]
+        assert pa.types.is_string(months.type) or pa.types.is_large_string(months.type)
+        assert pa.types.is_string(quarters.type) or pa.types.is_large_string(quarters.type)
+
     def test_serialize_geodataframe_points_from_xy(self):
         """Test GeoDataFrame created with points_from_xy (from GeoDataFrame.ipynb)."""
         df = pd.DataFrame({

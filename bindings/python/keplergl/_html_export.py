@@ -19,8 +19,9 @@ import pyarrow as pa
 
 from ._image_export import image_export_script
 from .serializers import (
-    _GEOJSON_TYPES, _arrow_table_format, _column_field_names, _field_extension_name, _is_geometry_col,
-    _literal_text_columns, _try_parse_geojson, serialize_dataframe,
+    _GEOJSON_TYPES, _arrow_table_format, _attribute_arrow_array, _column_field_names,
+    _field_extension_name, _is_geometry_col, _literal_text_columns, _try_parse_geojson,
+    serialize_dataframe,
 )
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
@@ -123,7 +124,7 @@ def _empty_geodataframe_fields(frame):
             if isinstance(series.dtype, pd.SparseDtype):
                 series = series.sparse.to_dense()
             try:
-                dtype = pa.array(series).type
+                dtype = _attribute_arrow_array(series).type
             except (TypeError, ValueError, NotImplementedError, OverflowError):
                 # HTML can retain an empty column even for dtypes Arrow cannot encode.
                 dtype = pa.string()

@@ -668,6 +668,20 @@ def _reproject_geoarrow_table(table: pa.Table) -> pa.Table:
     return table
 
 
+def _attribute_arrow_array(series: pd.Series) -> pa.Array:
+    """Encode one non-geometry GeoDataFrame column for the widget.
+
+    Pandas stores a period as an integer ordinal. Arrow IPC keeps that ordinal
+    in the ``pandas.period`` extension, and the widget reads the ordinal.
+    Send the label pandas displays, including for a categorical column of periods.
+    """
+    dtype = series.dtype
+    value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+    if isinstance(value_dtype, pd.PeriodDtype):
+        return pa.array(series.astype("string"))
+    return pa.array(series)
+
+
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     """Serialize GeoDataFrame to GeoArrow format.
 
@@ -687,7 +701,7 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
             # pa.array() failing on raw geometry objects.
             arrays.append(pa.array(series.to_wkt()))
         else:
-            arrays.append(pa.array(series))
+            arrays.append(_attribute_arrow_array(series))
 
     table = pa.table(arrays, names=col_names)
     return {

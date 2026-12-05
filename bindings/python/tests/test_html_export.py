@@ -536,9 +536,10 @@ class TestSerializeDatasetsForHtml:
         )
         js, _ = _serialize_datasets_for_html({"cities": frame})
         fields = _decode_json_after(js, "data: ")["fields"]
+        # Period labels match the widget. Arrow would otherwise store the ordinal.
         assert [(f["name"], f["type"], f["analyzerType"]) for f in fields] == [
             ("amount", "real", "FLOAT"),
-            ("period", "integer", "INT"),
+            ("period", "string", "STRING"),
             ("geometry", "geojson", "GEOMETRY"),
         ]
 
