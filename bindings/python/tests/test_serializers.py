@@ -504,6 +504,53 @@ class TestGeoDataFrameSerialization:
         result = serialize_dataset(gdf, "points")
         assert _arrow_column(result, "geometry").type.extension_name == "geoarrow.point"
 
+    def test_serialize_geodataframe_intervals_keep_closure(self):
+        """Interval attributes keep the open and closed endpoints pandas displays.
+
+        Arrow stores a pandas interval as a struct of ``left`` and ``right``.
+        The widget loader reads that struct, so ``(0, 10]`` and ``[0, 10)``
+        would arrive as the same object. Send the display label instead.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4657.
+        """
+        dates = pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01"])
+        gdf = gpd.GeoDataFrame({
+            "cut": pd.Series(pd.cut([15, float("nan")], bins=[0, 10, 20])),
+            "native": pd.Series(pd.arrays.IntervalArray([
+                pd.Interval(0, 1, closed="left"),
+                None,
+            ])),
+            "obj": pd.Series([
+                pd.Interval(2, 3, closed="neither"),
+                "keep",
+            ], dtype=object),
+            "closed": pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object),
+            "month": pd.Series(pd.cut(pd.to_datetime(["2024-01-15", None]), dates)),
+            "nested": pd.Series([[pd.Interval(0, 10), pd.NA], None], dtype=object),
+        }, geometry=[Point(0, 0), Point(1, 1)], crs=4326)
+        result = serialize_dataset(gdf, "gdf")
+
+        assert result["format"] == "geoarrow"
+        assert _arrow_column(result, "cut").to_pylist() == ["(10, 20]", None]
+        assert _arrow_column(result, "native").to_pylist() == ["[0.0, 1.0)", None]
+        assert _arrow_column(result, "obj").to_pylist() == ["(2, 3)", "keep"]
+        assert _arrow_column(result, "closed").to_pylist() == ["[0, 10]", None]
+        assert _arrow_column(result, "month").to_pylist() == [
+            "(2024-01-01 00:00:00, 2024-02-01 00:00:00]",
+            None,
+        ]
+        assert _arrow_column(result, "nested").to_pylist() == [["(0, 10]", None], None]
+        for name in ("cut", "native", "obj", "closed", "month"):
+            assert pa.types.is_string(_arrow_column(result, name).type)
+        assert _arrow_column(result, "geometry")[0].as_py() == {"x": 0.0, "y": 0.0}
+
+        empty = gpd.GeoDataFrame(
+            {"range": pd.Series([], dtype="interval")},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        column = _arrow_column(serialize_dataset(empty, "empty"), "range")
+        assert column.to_pylist() == []
+        assert pa.types.is_string(column.type)
+
 
 class TestGeoJSONSerialization:
     """Tests for GeoJSON serialization (from GeoJSON.ipynb)."""

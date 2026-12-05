@@ -183,6 +183,23 @@ def _decimal_to_json_number(value: Decimal, column: str):
     )
 
 
+def _interval_dtype(dtype):
+    """Return an interval dtype stored directly or as categorical bins."""
+    if isinstance(dtype, pd.CategoricalDtype):
+        dtype = dtype.categories.dtype
+    return dtype if isinstance(dtype, pd.IntervalDtype) else None
+
+
+def _value_contains_interval(value) -> bool:
+    if isinstance(value, pd.Interval):
+        return True
+    if isinstance(value, dict):
+        return any(_value_contains_interval(item) for item in value.values())
+    if isinstance(value, (list, tuple)) or (type(value) is np.ndarray and value.dtype.kind == "O"):
+        return any(_value_contains_interval(item) for item in value)
+    return False
+
+
 def _interval_labels(column, dtype):
     """Yield bin labels Jupyter can send as JSON.
 
@@ -668,12 +685,47 @@ def _reproject_geoarrow_table(table: pa.Table) -> pa.Table:
     return table
 
 
+def _attribute_array(series: pd.Series):
+    """Encode one non-active GeoDataFrame attribute for the widget.
+
+    Pandas stores an interval as an Arrow struct of its endpoints. Whether each
+    endpoint is open or closed is extension metadata, and the widget reads only
+    the struct. Send the label pandas displays, such as ``(0, 10]``, instead.
+    """
+    if _is_geometry_col(series):
+        # Secondary geometry columns: convert to WKT strings to avoid
+        # pa.array() failing on raw geometry objects.
+        return pa.array(series.to_wkt())
+    if _interval_dtype(series.dtype) is not None:
+        labels = list(_interval_labels(series, series.dtype))
+        return pa.array(labels, type=pa.string())
+
+    # An object column can mix intervals with ordinary values. Replace only the
+    # intervals; leave a column with none of them to Arrow's normal inference.
+    if series.dtype == object:
+        column = "" if series.name is None else str(series.name)
+        values = []
+        found = False
+        for value in series:
+            if _value_contains_interval(value):
+                found = True
+                value = _json_safe_cell(value, column)
+            elif value is pd.NA or value is pd.NaT:
+                value = None
+            values.append(value)
+        if found:
+            return pa.array(values)
+    return pa.array(series)
+
+
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     """Serialize GeoDataFrame to GeoArrow format.
 
     The active geometry is reprojected to EPSG:4326 when needed and encoded
     as GeoArrow. Columns containing GeometryCollections use well-known binary.
     Additional geometry columns are exported as readable WKT attributes.
+    Interval attributes are sent as the labels pandas displays, so open and
+    closed endpoints survive the widget loader.
     """
     col_names = _column_field_names(gdf.columns)
     active_geom_position = gdf.columns.get_loc(gdf.geometry.name)
@@ -682,12 +734,8 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     for position, (_, series) in enumerate(gdf.items()):
         if position == active_geom_position:
             arrays.append(_geoseries_to_geoarrow(_reproject_to_wgs84(series)))
-        elif _is_geometry_col(series):
-            # Secondary geometry columns: convert to WKT strings to avoid
-            # pa.array() failing on raw geometry objects.
-            arrays.append(pa.array(series.to_wkt()))
         else:
-            arrays.append(pa.array(series))
+            arrays.append(_attribute_array(series))
 
     table = pa.table(arrays, names=col_names)
     return {

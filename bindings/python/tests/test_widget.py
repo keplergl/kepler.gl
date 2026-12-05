@@ -1005,6 +1005,35 @@ def test_widget_interval_category_state_is_json_serializable():
     json_packer(state)
 
 
+def test_geodataframe_interval_labels_reach_widget(load_widget_datasets):
+    """GeoDataFrame bins keep closure when the widget table loader reads them.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4657.
+    """
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    gdf = gpd.GeoDataFrame(
+        {
+            "v": pd.cut([5, 15], bins=[0, 10, 20]),
+            "closed": pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object),
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    table, = load_widget_datasets(KeplerGl(data={"gdf": gdf}).get_state("data")["data"]["gdf"])
+    assert [(field["name"], field["type"]) for field in table["fields"]] == [
+        ("v", "string"),
+        ("closed", "string"),
+        ("geometry", "geojson"),
+    ]
+    assert table["rows"] == [
+        ["(0, 10]", "[0, 10]", '{"type":"Point","coordinates":[0,0]}'],
+        ["(10, 20]", None, '{"type":"Point","coordinates":[1,1]}'],
+    ]
+
+
 def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):
     import json
 
