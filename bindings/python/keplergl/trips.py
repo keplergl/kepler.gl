@@ -4,6 +4,7 @@
 """Build trip GeoJSON from point GeoDataFrames."""
 
 import datetime
+import json
 import math
 
 import geopandas as gpd
@@ -16,7 +17,9 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
 
     Each trip is one GeoJSON feature. Its ``coordinates`` are a list of
     ``[longitude, latitude, altitude, timestamp]`` positions, sorted by time.
-    Pass the returned FeatureCollection directly to the map.
+    A column with one value on every point in the trip is copied to the
+    feature properties. JSON objects and arrays keep their structure. Pass
+    the returned FeatureCollection directly to the map.
 
     Args:
         points: Point rows. A projected CRS is converted to longitude and latitude.
@@ -167,10 +170,36 @@ def _constant_properties(trip, skipped):
         values = trip[column].drop_duplicates()
         if len(values) != 1:
             continue
-        value = _json_scalar(values.iloc[0])
+        value = _json_value(values.iloc[0])
         if value is not None:
             properties[column] = value
     return properties
+
+
+def _json_value(value):
+    """Return one constant property as a JSON value.
+
+    Dictionaries and lists keep their structure. ``str`` on those containers
+    is a Python representation, not JSON. Tuples and NumPy arrays become
+    lists, and object keys become strings. Leaves use ``_json_scalar``, so a
+    value that is not JSON becomes text.
+    """
+    if isinstance(value, dict):
+        return {_json_object_key(key): _json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return _json_value(value.tolist())
+    return _json_scalar(value)
+
+
+def _json_object_key(key):
+    if isinstance(key, str):
+        return key
+    converted = _json_value(key)
+    if isinstance(converted, str):
+        return converted
+    return json.dumps(converted, ensure_ascii=False)
 
 
 def _json_scalar(value):

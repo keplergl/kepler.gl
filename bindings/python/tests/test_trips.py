@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import pytest
 from shapely.geometry import LineString, Point
@@ -118,6 +119,62 @@ def test_user_column_named_trip_timestamp_can_identify_a_trip():
     collection = geodataframe_to_trip_geojson(points, "timestamp", group_by="_trip_timestamp")
     assert _coordinates(collection) == SORTED_TRIP
     assert collection["features"][0]["properties"] == {"_trip_timestamp": "A"}
+
+
+class _Pin:
+    def __str__(self):
+        return "pin"
+
+
+def test_constant_structured_properties_keep_json_structure():
+    pin = _Pin()
+    shared = {"id": pin, "scores": np.array([1.0, 2.5])}
+    detail = {
+        "n": np.int64(4),
+        "ok": np.True_,
+        "missing": None,
+        "score": np.float64(1.5),
+        "when": pd.Timestamp("2024-01-01T00:00:00Z"),
+        "codes": {1: "a"},
+        "pair": ("x", np.int64(2)),
+        "path": [{"a": np.int64(1)}],
+    }
+    points = gpd.GeoDataFrame(
+        {
+            "when": [1704067200, 1704067260],
+            "meta": [{"a": 1}, {"a": 1}],
+            "tags": [["a", "b"], ["a", "b"]],
+            "detail": [detail, dict(detail)],
+            "empty_tags": [[], []],
+            "empty_meta": [{}, {}],
+            "shared": [shared, shared],
+            "note": [{"k": 1}, {"k": 2}],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+
+    properties = geodataframe_to_trip_geojson(points, "when")["features"][0]["properties"]
+
+    assert properties["meta"] == {"a": 1}
+    assert properties["tags"] == ["a", "b"]
+    assert properties["detail"] == {
+        "n": 4,
+        "ok": True,
+        "missing": None,
+        "score": 1.5,
+        "when": "2024-01-01T00:00:00+00:00",
+        "codes": {"1": "a"},
+        "pair": ["x", 2],
+        "path": [{"a": 1}],
+    }
+    assert properties["empty_tags"] == []
+    assert properties["empty_meta"] == {}
+    assert properties["shared"] == {"id": "pin", "scores": [1, 2.5]}
+    assert "note" not in properties
+    assert json.loads(json.dumps(properties)) == properties
+    assert points["meta"].tolist() == [{"a": 1}, {"a": 1}]
+    assert points["tags"].tolist() == [["a", "b"], ["a", "b"]]
 
 
 def test_groups_stay_separate_and_altitude_comes_from_a_column():
