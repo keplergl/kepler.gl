@@ -38,9 +38,9 @@ function createModel(data: Record<string, DatasetPayload>): WidgetModel & {
     set: (key: string, value: unknown) => {
       state[key as keyof typeof state] = value as never;
     },
-    save_changes: () => {},
-    on: () => {},
-    off: () => {}
+    save_changes: jest.fn(),
+    on: jest.fn(),
+    off: jest.fn()
   };
   return model as unknown as WidgetModel & {state: {data: Record<string, DatasetPayload>}};
 }

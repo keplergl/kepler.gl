@@ -6,8 +6,9 @@ import {KeplerGlWidget} from './widget';
 import './styles.css';
 
 export default {
-  initialize({model}: {model: WidgetModel}) {
-    return () => {};
+  initialize(_context: {model: WidgetModel}) {
+    // Each rendered view owns its subscriptions and cleans them up on unmount.
+    return () => undefined;
   },
 
   render({model, el}: {model: WidgetModel; el: HTMLElement}) {
