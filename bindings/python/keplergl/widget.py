@@ -119,9 +119,11 @@ class KeplerGl(anywidget.AnyWidget):
         else:
             self._dataset_use_arrow[name] = use_arrow
 
-        if self.data.get(name) is data and isinstance(data, pd.DataFrame):
+        if self.data.get(name) is data and isinstance(data, (pd.DataFrame, dict)):
             # Dict equality treats identical values as equal before comparing
             # contents, so an in-place edit or an encoding-only resend is silent.
+            # A GeoJSON dictionary is stored by identity and can be mutated
+            # the same way as a DataFrame.
             self._notify_trait("data", self.data, self.data)
             return
 
