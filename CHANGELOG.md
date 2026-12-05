@@ -15,6 +15,20 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.35] - Dec 5 2026
+
+- c44a1ab76 fix(python): keep structured trip properties as JSON (#4670)
+- b15420516 fix(jupyter): type dictionary Arrow columns from their values (#4668)
+- a6c359502 fix(layers): animate trips that start near the Unix epoch (#4669)
+- 28d296708 fix(jupyter): serialize datetime.time cells for the default widget (#4667)
+- ab3cbd113 fix(python): accept NumPy datetime64 and Decimal trip timestamps (#4666)
+- 37c677115 fix(python): preserve GeoDataFrame interval closure in the widget (#4665)
+- 772f4d3f1 feat(localization): add Arabic (ar) locale (#4660)
+- aecd68bf4 fix(python): serialize mixed GeoDataFrame attributes as text (#4663)
+- 8e25db00c fix(python): keep GeoDataFrame period labels in the widget (#4664)
+- 8af5f61fb fix(python): sync a re-added GeoJSON dict after an in-place edit (#4662)
+- 0444a73d8 fix(python): serialize trip property names as JSON strings (#4661)
+
 ## [3.3.0-alpha.34] - Dec 4 2026
 
 - 4f27272cb fix(jupyter): convert safe Int64 columns for quantile coloring (#4646)
