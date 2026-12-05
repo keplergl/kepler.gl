@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {parseUri} from '@kepler.gl/common-utils';
+import type {Loader} from '@loaders.gl/loader-utils';
 import {
   DATASET_FORMATS,
   DatasetType,
@@ -23,6 +24,7 @@ import {
 } from './file-handler';
 import {FileCacheItem} from './types';
 import {KeplerCSVLoader} from './kepler-csv-loader';
+import {expandZipArchive, isZipFileName} from './shapefile-files';
 
 export type KeplerRemoteFile = File & {
   keplerSourceUrl?: string;
@@ -232,6 +234,7 @@ export function remoteDatasetFromUrl(url: string, format?: string | null): FileC
     },
     metadata: {
       source: url,
+      ...(isZipFileName(label) ? {expandArchive: true} : {}),
       ...(sourceFormat ? {sourceFormat} : {})
     }
   };
@@ -252,6 +255,78 @@ export async function fetchRemoteFileAsKeplerFile(
     throw new Error(`Failed to fetch ${url} (304 Not Modified)`);
   }
   return result.file;
+}
+
+/** Import a newly staged archive. Saved URL references still hydrate as one dataset. */
+export async function loadRemoteZipDatasets(
+  source: string,
+  onProgress: (progress: RemoteLoadProgress) => void,
+  loaders: Loader[] = [],
+  loadOptions = {}
+): Promise<{datasets: FileCacheItem[]; errors: string[]}> {
+  const archive = await fetchRemoteFileAsKeplerFile(source, undefined, onProgress);
+  onProgress({loaded: archive.size, total: archive.size, percent: 1, phase: 'processing'});
+  await waitForNextPaint();
+  const skipped: string[] = [];
+  const expansion = await expandZipArchive(
+    archive,
+    loaders.flatMap(loader => loader?.extensions || []),
+    name => skipped.push(name)
+  ).catch(error => {
+    if (skipped.length) throw new Error(`${error.message}: ${skipped.join(', ')}`);
+    throw error;
+  });
+  const errors = skipped.map(name => `Unsupported archive member: ${name}`);
+  const datasets: FileCacheItem[] = [];
+  const singleShape = expansion.kind === 'shapefile';
+  const files = singleShape ? [expansion.shapefile] : expansion.datasets;
+  const companionFiles = [...files, ...expansion.companions];
+
+  for (const file of files) {
+    try {
+      const content = await readRemoteFileContent({file, loaders, loadOptions, companionFiles});
+      if (!content) throw new Error('No data loaded');
+      const [item] = await processFileData({
+        content: singleShape
+          ? {
+              ...content,
+              fileName: archive.name,
+              sourceUrl: source,
+              etag: archive.keplerEtag,
+              lastModified: archive.keplerLastModified,
+              fileSize: archive.size
+            }
+          : content,
+        fileCache: []
+      });
+      if (!isTabularProcessorResult(item.data)) throw new Error('Archive member is not a dataset');
+      if (singleShape) {
+        // Preserve the staged reference. Its parsed GeoJSON format would make
+        // a reload select the JSON loader for the ZIP bytes.
+        item.info.format = DATASET_FORMATS.row;
+        item.metadata = {...item.metadata, refreshStatus: 'idle'};
+      } else {
+        item.info.id = generateHashIdFromString(JSON.stringify([source, file.name]));
+      }
+      datasets.push(item);
+    } catch (error) {
+      errors.push(`${file.name}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  return {datasets, errors};
+}
+
+async function readRemoteFileContent(
+  options: Parameters<typeof readFileInBatches>[0],
+  signal?: AbortSignal
+): Promise<ProcessFileDataContent | undefined> {
+  const batches = await readFileInBatches(options);
+  let content: ProcessFileDataContent | undefined;
+  for await (const batch of batches) {
+    signal?.throwIfAborted();
+    content = batch as ProcessFileDataContent;
+  }
+  return content;
 }
 
 /** Two frames are enough for the processing indicator to paint. */
@@ -448,18 +523,7 @@ export async function loadExternallyHostedDataset(metadata: {
   await waitForNextPaint();
   signal?.throwIfAborted();
 
-  const batches = await readFileInBatches({
-    file: fetched.file,
-    fileCache: [],
-    loaders: [],
-    loadOptions: {}
-  });
-
-  let content: ProcessFileDataContent | undefined;
-  for await (const batch of batches) {
-    signal?.throwIfAborted();
-    content = batch as ProcessFileDataContent;
-  }
+  const content = await readRemoteFileContent({file: fetched.file}, signal);
   // CSVLoader emits no data batch for a header-only file. Keep its populated
   // parsing path intact; recognize only a header matching this existing table.
   if (
