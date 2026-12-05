@@ -264,13 +264,15 @@ export async function fetchRemoteFileAsKeplerFile(
   return result.file;
 }
 
+type RemoteZipMember = FileCacheItem & {isOnlyShapefile: boolean};
+
 /** Import a newly staged archive. Saved URL references still hydrate as one dataset. */
 export async function loadRemoteZipDatasets(
   source: string,
   onProgress: (progress: RemoteLoadProgress) => void,
   loaders: Loader[] = [],
   loadOptions: LoaderOptions = {}
-): Promise<Array<FileCacheItem | Error>> {
+): Promise<Array<RemoteZipMember | Error>> {
   const archive = await fetchRemoteFileAsKeplerFile(source, undefined, onProgress);
   onProgress({loaded: archive.size, total: archive.size, percent: 1, phase: 'processing'});
   await waitForNextPaint();
@@ -283,7 +285,7 @@ export async function loadRemoteZipDatasets(
     if (skipped.length) throw new Error(`${error.message}: ${skipped.join(', ')}`);
     throw error;
   });
-  const results: Array<FileCacheItem | Error> = [];
+  const results: Array<RemoteZipMember | Error> = [];
   const singleShape = expansion.kind === 'shapefile';
   const files = singleShape ? [expansion.shapefile] : expansion.datasets;
   // A network fetch override cannot read sidecars inside the archive.
@@ -296,7 +298,8 @@ export async function loadRemoteZipDatasets(
   };
 
   // The first shapefile was the replacement target before ZIPs supported other datasets.
-  const primary = files.find(file => getDroppedFileExtension(file.name) === 'shp') || files[0];
+  const shapefiles = files.filter(file => getDroppedFileExtension(file.name) === 'shp');
+  const primary = shapefiles[0] || files[0];
   const ordered = [primary, ...files.filter(file => file !== primary)];
 
   for (const file of ordered) {
@@ -333,7 +336,7 @@ export async function loadRemoteZipDatasets(
       if (isShape) {
         item.metadata = {...item.metadata, archiveMemberId: item.info.id};
       }
-      results.push(item);
+      results.push({...item, isOnlyShapefile: isShape && shapefiles.length === 1});
     } catch (error) {
       results.push(new Error(`${file.name}: ${error instanceof Error ? error.message : error}`));
     }

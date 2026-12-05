@@ -839,7 +839,7 @@ test('#composerStateReducer - replaceDataInMapUpdater', t => {
   t.end();
 });
 
-function stationShapefile(name = 'Station') {
+function stationShapefile(name = 'Station', stem = 'stations', longitude = 0) {
   const shape = writeShapefile({
     type: 'FeatureCollection',
     features: [
@@ -849,10 +849,10 @@ function stationShapefile(name = 'Station') {
           type: 'Polygon',
           coordinates: [
             [
-              [0, 0],
-              [2, 0],
-              [0, 2],
-              [0, 0]
+              [longitude, 0],
+              [longitude + 2, 0],
+              [longitude, 2],
+              [longitude, 0]
             ]
           ]
         },
@@ -860,9 +860,7 @@ function stationShapefile(name = 'Station') {
       }
     ]
   });
-  return Object.fromEntries(
-    Object.entries(shape).map(([ext, bytes]) => [`stations.${ext}`, bytes])
-  );
+  return Object.fromEntries(Object.entries(shape).map(([ext, bytes]) => [`${stem}.${ext}`, bytes]));
 }
 
 async function createZipImportStore(visState = {}) {
@@ -1108,6 +1106,72 @@ test('#composerStateReducer - reimporting a ZIP updates the shapefile and preser
       'latest',
       'the original URL keeps its rows'
     );
+  } finally {
+    global.fetch = originalFetch;
+    drainTasksForTesting();
+  }
+  t.end();
+});
+
+test('#composerStateReducer - reimporting a ZIP with a renamed shapefile', async t => {
+  const originalFetch = global.fetch;
+  const staged = remoteDatasetFromUrl('https://example.test/survey.zip');
+  const id = staged.info.id;
+  try {
+    for (const ambiguous of [false, true]) {
+      const store = await createZipImportStore();
+      const load = async files => {
+        const bytes = await ZipWriter.encode(files);
+        global.fetch = async () => new Response(bytes);
+        await store.dispatch(wrapTo('test', loadFilesSuccess([staged])));
+        return store.getState().test.visState;
+      };
+      const original = await load(stationShapefile());
+      const [layer] = original.layers;
+      const {datasets, layers} = await load({
+        'extra.csv': 'value,n\nsibling,1',
+        ...stationShapefile('Updated station', 'renamed', 10),
+        ...(ambiguous ? {'another.shp': 'invalid shapefile bytes'} : {})
+      });
+      const table = datasets[id];
+      const geometry = table.dataContainer.valueAt(
+        0,
+        table.fields.find(f => f.name === '_geojson').fieldIdx
+      );
+      const binding = layers.find(l => l.id === layer.id)?.config.dataId;
+      t.equal(binding, id, 'keeps the existing layer bound to its dataset');
+      t.ok(
+        Object.values(datasets).some(d => d.label === 'extra.csv'),
+        'adds the CSV sibling'
+      );
+      if (ambiguous) {
+        t.equal(
+          geometry.geometry.coordinates[0][0][0],
+          0,
+          'a second shapefile prevents guessing, even when it cannot be read'
+        );
+        t.ok(
+          Object.values(datasets).some(d => d.label === 'renamed.shp'),
+          'the readable candidate remains available separately'
+        );
+      } else {
+        t.equal(Object.keys(datasets).length, 2, 'keeps one shapefile dataset and one CSV');
+        t.deepEqual(
+          layers.map(l => l.id),
+          [layer.id],
+          'keeps exactly the configured polygon layer'
+        );
+        t.ok(
+          geometry.geometry.coordinates[0].every(([x]) => x > 9),
+          'the existing layer uses the new geometry'
+        );
+        t.equal(
+          table.dataContainer.valueAt(0, table.fields.find(f => f.name === 'name').fieldIdx),
+          'Updated station',
+          'updates the DBF attributes'
+        );
+      }
+    }
   } finally {
     global.fetch = originalFetch;
     drainTasksForTesting();

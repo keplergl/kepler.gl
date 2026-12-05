@@ -3827,14 +3827,16 @@ function createNewDataEntryTask(
       onProgress
     }).chain((members: Awaited<ReturnType<typeof loadRemoteZipDatasets>>) =>
       Task.allSettled(
-        members.map((member, index) => {
-          if (member instanceof Error) return FAIL_CREATE_DATASET_TASK(member.message);
-          // Older saved references have only the URL ID and point to the first shapefile.
+        members.map((result, index) => {
+          if (result instanceof Error) return FAIL_CREATE_DATASET_TASK(result.message);
+          const {isOnlyShapefile, ...member} = result;
+          // A URL-backed table follows a renamed shapefile when the archive has only one.
+          // Older references without a member ID point to the first shapefile.
           const isSourceMember =
             sourceTable &&
-            (sourceTable.metadata.archiveMemberId
-              ? sourceTable.metadata.archiveMemberId === member.info.id
-              : sourceTable.metadata.source === dataset.metadata.source && index === 0);
+            (sourceTable.metadata.archiveMemberId === member.info.id ||
+              (sourceTable.metadata.source === dataset.metadata.source &&
+                (isOnlyShapefile || (!sourceTable.metadata.archiveMemberId && index === 0))));
           if (
             sourceId &&
             member.metadata?.archiveMemberId &&
