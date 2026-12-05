@@ -190,16 +190,6 @@ def _interval_dtype(dtype):
     return dtype if isinstance(dtype, pd.IntervalDtype) else None
 
 
-def _value_contains_interval(value) -> bool:
-    if isinstance(value, pd.Interval):
-        return True
-    if isinstance(value, dict):
-        return any(_value_contains_interval(item) for item in value.values())
-    if isinstance(value, (list, tuple)) or (type(value) is np.ndarray and value.dtype.kind == "O"):
-        return any(_value_contains_interval(item) for item in value)
-    return False
-
-
 def _interval_labels(column, dtype):
     """Yield bin labels Jupyter can send as JSON.
 
@@ -685,6 +675,19 @@ def _reproject_geoarrow_table(table: pa.Table) -> pa.Table:
     return table
 
 
+def _label_object_intervals(value):
+    """Replace interval leaves while preserving Arrow types for sibling values."""
+    if isinstance(value, pd.Interval):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _label_object_intervals(item) for key, item in value.items()}
+    if type(value) is np.ndarray and value.dtype.kind == "O":
+        return _label_object_intervals(value.tolist())
+    if isinstance(value, (list, tuple)):
+        return [_label_object_intervals(item) for item in value]
+    return value
+
+
 def _attribute_array(series: pd.Series):
     """Encode one non-active GeoDataFrame attribute for the widget.
 
@@ -700,22 +703,15 @@ def _attribute_array(series: pd.Series):
         labels = list(_interval_labels(series, series.dtype))
         return pa.array(labels, type=pa.string())
 
-    # An object column can mix intervals with ordinary values. Replace only the
-    # intervals; leave a column with none of them to Arrow's normal inference.
-    if series.dtype == object:
-        column = "" if series.name is None else str(series.name)
-        values = []
-        found = False
-        for value in series:
-            if _value_contains_interval(value):
-                found = True
-                value = _json_safe_cell(value, column)
-            elif value is pd.NA or value is pd.NaT:
-                value = None
-            values.append(value)
-        if found:
-            return pa.array(values)
-    return pa.array(series)
+    try:
+        return pa.array(series)
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        if series.dtype != object:
+            raise
+        # Arrow cannot infer pandas Interval objects, including inside lists or
+        # structs. Keep pandas null handling when passing the converted values.
+        values = [_label_object_intervals(value) for value in series]
+        return pa.array(values, from_pandas=True)
 
 
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:

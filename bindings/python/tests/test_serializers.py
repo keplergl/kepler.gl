@@ -551,6 +551,23 @@ class TestGeoDataFrameSerialization:
         assert column.to_pylist() == []
         assert pa.types.is_string(column.type)
 
+    def test_nested_interval_preserves_sibling_arrow_types(self):
+        when = pd.Timestamp("2024-01-01 12:34:56")
+        amount = Decimal("123.45")
+        rows = [
+            {"bins": [pd.Interval(0, 10)], "when": when, "amount": amount},
+            {"bins": [None], "when": when, "amount": amount},
+        ]
+        gdf = gpd.GeoDataFrame({"details": rows}, geometry=[Point(0, 0), Point(1, 1)])
+        column = _arrow_column(serialize_dataset(gdf, "gdf"), "details")
+
+        assert pa.types.is_timestamp(column.type.field("when").type)
+        assert pa.types.is_decimal(column.type.field("amount").type)
+        assert column.to_pylist() == [
+            {"bins": ["(0, 10]"], "when": when, "amount": amount},
+            {"bins": [None], "when": when, "amount": amount},
+        ]
+
 
 class TestGeoJSONSerialization:
     """Tests for GeoJSON serialization (from GeoJSON.ipynb)."""

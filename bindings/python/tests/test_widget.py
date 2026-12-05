@@ -1017,7 +1017,7 @@ def test_geodataframe_interval_labels_reach_widget(load_widget_datasets):
     gdf = gpd.GeoDataFrame(
         {
             "v": pd.cut([5, 15], bins=[0, 10, 20]),
-            "closed": pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object),
+            "closed": pd.Series([pd.Interval(0, 10, closed="both"), float("nan")], dtype=object),
         },
         geometry=[Point(0, 0), Point(1, 1)],
         crs=4326,
