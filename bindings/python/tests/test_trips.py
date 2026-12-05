@@ -177,6 +177,28 @@ def test_constant_structured_properties_keep_json_structure():
     assert points["tags"].tolist() == [["a", "b"], ["a", "b"]]
 
 
+def test_colliding_object_keys_preserve_both_entries_as_text():
+    codes = {1: "numeric", "1": "text"}
+    points = _one_trip()
+    points["meta"] = [{"codes": codes, "active": True}] * len(points)
+
+    feature, = geodataframe_to_trip_geojson(points, "timestamp")["features"]
+    assert feature["properties"]["meta"] == {"codes": str(codes), "active": True}
+
+
+def test_circular_references_become_text_and_shared_values_stay_structured():
+    circular = {}
+    circular["children"] = [circular]
+    shared = {"name": "stop"}
+    points = _one_trip()
+    points["meta"] = [[circular, shared, shared]] * len(points)
+
+    feature, = geodataframe_to_trip_geojson(points, "timestamp")["features"]
+    assert json.loads(json.dumps(feature["properties"]["meta"])) == [
+        {"children": [str(circular)]}, {"name": "stop"}, {"name": "stop"}
+    ]
+
+
 def test_groups_stay_separate_and_altitude_comes_from_a_column():
     points = _one_trip()
     points["vendor"] = ["B", "A", "A"]

@@ -176,27 +176,37 @@ def _constant_properties(trip, skipped):
     return properties
 
 
-def _json_value(value):
+def _json_value(value, ancestors=()):
     """Return one constant property as a JSON value.
 
     Dictionaries and lists keep their structure. ``str`` on those containers
     is a Python representation, not JSON. Tuples and NumPy arrays become
-    lists, and object keys become strings. Leaves use ``_json_scalar``, so a
-    value that is not JSON becomes text.
+    lists, and object keys become strings. Circular references and dicts
+    with conflicting JSON keys fall back to text. Leaves use ``_json_scalar``.
     """
+    if not isinstance(value, (dict, list, tuple, np.ndarray)):
+        return _json_scalar(value)
+    if id(value) in ancestors:
+        return str(value)
+    ancestors = (*ancestors, id(value))
+
     if isinstance(value, dict):
-        return {_json_object_key(key): _json_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_value(item) for item in value]
+        result = {}
+        for key, item in value.items():
+            name = _json_object_key(key, ancestors)
+            if name in result:
+                return str(value)
+            result[name] = _json_value(item, ancestors)
+        return result
     if isinstance(value, np.ndarray):
-        return _json_value(value.tolist())
-    return _json_scalar(value)
+        return _json_value(value.tolist(), ancestors)
+    return [_json_value(item, ancestors) for item in value]
 
 
-def _json_object_key(key):
+def _json_object_key(key, ancestors):
     if isinstance(key, str):
         return key
-    converted = _json_value(key)
+    converted = _json_value(key, ancestors)
     if isinstance(converted, str):
         return converted
     return json.dumps(converted, ensure_ascii=False)
