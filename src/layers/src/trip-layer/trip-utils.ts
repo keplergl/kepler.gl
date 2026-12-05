@@ -3,7 +3,7 @@
 
 import {parseGeoJsonRawFeature, getGeojsonFeatureTypes} from '../geojson-layer/geojson-utils';
 import {DataContainerInterface, getSampleContainerData, timeToUnixMilli} from '@kepler.gl/utils';
-import {containValidTime, notNullorUndefined} from '@kepler.gl/common-utils';
+import {getTripTimestampFormat, notNullorUndefined} from '@kepler.gl/common-utils';
 import {Field} from '@kepler.gl/types';
 import type {Feature} from 'geojson';
 
@@ -63,9 +63,9 @@ export function isTripGeoJsonField(dataContainer: DataContainerInterface, field:
   if (!geom || geom.type === 'GeometryCollection' || !('coordinates' in geom)) {
     return false;
   }
-  const tsHolder = (geom.coordinates as number[][]).map(coord => String(coord[3]));
+  const tsHolder = (geom.coordinates as number[][]).map(coord => coord[3]);
 
-  return Boolean(containValidTime(tsHolder));
+  return Boolean(getTripTimestampFormat(tsHolder));
 }
 
 /**
@@ -97,7 +97,7 @@ export function parseTripGeoJsonTimestamp(dataToFeature: any[]): {
   const sampleTimes = sampleTrip.geometry.coordinates
     .map(coord => coord?.[3])
     .filter(time => notNullorUndefined(time) && time !== 0);
-  const analyzedType = sampleTimes.length ? containValidTime(sampleTimes) : {format: 'X'};
+  const analyzedType = sampleTimes.length ? getTripTimestampFormat(sampleTimes) : {format: 'X'};
 
   if (!analyzedType) {
     return empty;
