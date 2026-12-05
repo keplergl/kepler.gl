@@ -814,6 +814,21 @@ def test_default_widget_serializes_datetime_time(load_widget_datasets):
     assert empty_decoded["timestamps"]["clock"] == [None, None]
 
 
+def test_mixed_and_zoned_widget_clocks_remain_text(load_widget_datasets):
+    import datetime
+
+    import pandas as pd
+
+    frame = pd.DataFrame({
+        "mixed": [datetime.time(12), "noon"],
+        "zoned": [datetime.time(12, tzinfo=datetime.timezone.utc), None],
+    })
+    widget = KeplerGl(data={"d": frame})
+    table, = load_widget_datasets(widget.get_state("data")["data"]["d"])
+    assert [field["type"] for field in table["fields"]] == ["string", "string"]
+    assert table["rows"] == [["12:00:00", "12:00:00+00:00"], ["noon", None]]
+
+
 def test_arrow_clock_accessor_keeps_milliseconds(load_widget_datasets):
     import pyarrow as pa
 

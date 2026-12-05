@@ -1406,28 +1406,27 @@ class TestEdgeCases:
             [datetime.time(1, 2, 3), None, datetime.time(1, 2, 3)],
             dtype=pd.ArrowDtype(pa.time64("us")),
         )
-        coded = pd.Series(
-            pa.array(
-                [datetime.time(1, 2, 3), None, datetime.time(4, 5, 6)],
-                type=pa.time32("s"),
-            ).dictionary_encode()
-        )
         typed = pd.DataFrame({
             "clock": clocks,
-            "coded": coded,
             "category": pd.Series([datetime.time(23, 59, 59), None, datetime.time(23, 59, 59)], dtype="category"),
         })
         typed_payload = serialize_dataset(typed, "typed")
         assert typed_payload["data"]["data"] == [
-            ["01:02:03", "01:02:03", "23:59:59"],
-            [None, None, None],
-            ["01:02:03", "04:05:06", "23:59:59"],
+            ["01:02:03", "23:59:59"],
+            [None, None],
+            ["01:02:03", "23:59:59"],
         ]
-        assert typed_payload["data"]["timeColumns"] == [0, 1, 2]
+        assert typed_payload["data"]["timeColumns"] == [0, 1]
         json_packer(typed_payload)
 
         empty = pd.DataFrame({"clock": pd.Series([None, None], dtype=pd.ArrowDtype(pa.time32("ms")))})
         assert serialize_dataset(empty, "empty")["data"]["timeColumns"] == [0]
+        empty_category = pd.DataFrame({
+            "clock": pd.Categorical([None], categories=[datetime.time(12, 0)]),
+        })
+        assert serialize_dataset(empty_category, "empty")["data"] == {
+            "columns": ["clock"], "data": [[None]], "timeColumns": [0],
+        }
         blank = pd.DataFrame({"clock": pd.Series([], dtype=pd.ArrowDtype(pa.time64("us")))})
         assert serialize_dataset(blank, "blank")["data"] == {
             "columns": ["clock"],
@@ -1454,6 +1453,22 @@ class TestEdgeCases:
         nested_rows = serialize_dataset(nested, "nested")["data"]["data"]
         assert nested_rows == [[37.8, {"at": "12:34:56", "zoned": "12:34:56+05:30"}]]
         json_packer({"rows": nested_rows})
+
+    @pytest.mark.parametrize("time_type,count,clock", [
+        (pa.time32("s"), 3661, "01:01:01"),
+        (pa.time64("ns"), 1234, "00:00:00.000001"),
+    ])
+    def test_dictionary_encoded_arrow_clock(self, time_type, count, clock):
+        from jupyter_client.session import json_packer
+
+        encoded = pa.array([count, None, count], type=time_type).dictionary_encode()
+        dtype = pd.ArrowDtype(encoded.type)
+        frame = pd.DataFrame({"clock": pd.Series(encoded, dtype=dtype)})
+        payload = serialize_dataset(frame, "d")
+        assert payload["data"]["timeColumns"] == [0]
+        assert payload["data"]["data"] == [[clock], [None], [clock]]
+        json_packer(payload)
+        assert frame["clock"].dtype == dtype
 
     def test_serialize_dataframe_datetime_without_offset(self):
         """Naive datetimes must be sent as plain ISO strings, since an offset
