@@ -1044,6 +1044,29 @@ def test_geodataframe_periods_reach_widget_as_labels(load_widget_datasets):
     ]
 
 
+def test_geodataframe_arrow_backed_and_mixed_frequency_periods(load_widget_datasets):
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    quarter = pd.Period("1969Q4", freq="Q-MAR")
+    quarters = pa.array(pd.Series([quarter, pd.NaT, quarter]))
+    frame = gpd.GeoDataFrame(
+        {
+            "arrow_quarter": quarters.to_pandas(types_mapper=pd.ArrowDtype),
+            "mixed": [pd.Period("2024-01", freq="M"), quarter, None],
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+    )
+    payload = KeplerGl(data={"gdf": frame}).get_state("data")["data"]["gdf"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"][:2]] == ["string", "string"]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["1969Q4", "2024-01"], [None, "1969Q4"], ["1969Q4", None],
+    ]
+
+
 def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):
     import json
 

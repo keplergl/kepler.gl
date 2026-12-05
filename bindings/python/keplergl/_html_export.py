@@ -20,8 +20,8 @@ import pyarrow as pa
 from ._image_export import image_export_script
 from .serializers import (
     _GEOJSON_TYPES, _arrow_table_format, _attribute_arrow_array, _column_field_names,
-    _field_extension_name, _is_geometry_col, _literal_text_columns, _try_parse_geojson,
-    serialize_dataframe,
+    _decode_arrow_periods, _field_extension_name, _is_geometry_col, _literal_text_columns,
+    _try_parse_geojson, serialize_dataframe,
 )
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
@@ -72,7 +72,7 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
     if isinstance(data, gpd.GeoDataFrame):
         if data.crs and data.crs.to_epsg() != 4326:
             data = data.to_crs(4326)
-        return json.loads(data.to_json(default=json_encoder))
+        return json.loads(_decode_arrow_periods(data).to_json(default=json_encoder))
     elif isinstance(data, dict):
         if data.get("type") in _GEOJSON_TYPES:
             return data
@@ -113,6 +113,7 @@ def _empty_geodataframe_fields(frame):
     import geoarrow.pyarrow as ga
 
     names = _column_field_names(frame.columns)
+    frame = _decode_arrow_periods(frame)
     active = frame.columns.get_loc(frame.geometry.name)
     fields = []
     for index, (_, series) in enumerate(frame.items()):

@@ -10,7 +10,7 @@ import math
 import re
 import sys
 from decimal import Decimal, InvalidOperation, localcontext
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -668,7 +668,20 @@ def _reproject_geoarrow_table(table: pa.Table) -> pa.Table:
     return table
 
 
-def _attribute_arrow_array(series: pd.Series) -> pa.Array:
+def _decode_arrow_periods(frame: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Restore pandas Period values when an Arrow-backed column exposes its ordinals."""
+    result = frame
+    for position, dtype in enumerate(frame.dtypes):
+        arrow_type = getattr(dtype, "pyarrow_dtype", None)
+        if getattr(arrow_type, "extension_name", None) == "pandas.period":
+            if result is frame:
+                result = frame.copy(deep=False)
+            periods = pa.array(frame.iloc[:, position]).to_pandas()
+            result.isetitem(position, periods.array)
+    return result
+
+
+def _attribute_arrow_array(series: pd.Series) -> Union[pa.Array, pa.ChunkedArray]:
     """Encode one non-geometry GeoDataFrame column for the widget.
 
     Pandas stores a period as an integer ordinal. Arrow IPC keeps that ordinal
@@ -679,7 +692,16 @@ def _attribute_arrow_array(series: pd.Series) -> pa.Array:
     value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
     if isinstance(value_dtype, pd.PeriodDtype):
         return pa.array(series.astype("string"))
-    return pa.array(series)
+    try:
+        return pa.array(series)
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        # Periods with different frequencies share an object dtype.
+        if value_dtype != object:
+            raise
+        values = series.dropna()
+        if values.empty or not all(isinstance(value, pd.Period) for value in values):
+            raise
+        return pa.array(series.astype("string"))
 
 
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
@@ -690,6 +712,7 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     Additional geometry columns are exported as readable WKT attributes.
     """
     col_names = _column_field_names(gdf.columns)
+    gdf = _decode_arrow_periods(gdf)
     active_geom_position = gdf.columns.get_loc(gdf.geometry.name)
 
     arrays = []
