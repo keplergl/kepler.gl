@@ -681,6 +681,19 @@ def _decode_arrow_periods(frame: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     return result
 
 
+def _label_object_intervals(value):
+    """Replace interval leaves while preserving Arrow types for sibling values."""
+    if isinstance(value, pd.Interval):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _label_object_intervals(item) for key, item in value.items()}
+    if type(value) is np.ndarray and value.dtype.kind == "O":
+        return _label_object_intervals(value.tolist())
+    if isinstance(value, (list, tuple)):
+        return [_label_object_intervals(item) for item in value]
+    return value
+
+
 def _attribute_arrow_array(series: pd.Series) -> Union[pa.Array, pa.ChunkedArray]:
     """Encode one non-geometry GeoDataFrame column for the widget.
 
@@ -690,6 +703,9 @@ def _attribute_arrow_array(series: pd.Series) -> Union[pa.Array, pa.ChunkedArray
     """
     dtype = series.dtype
     value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+    if isinstance(value_dtype, pd.IntervalDtype):
+        # The widget reads the endpoints but loses the interval closure metadata.
+        return pa.array(_interval_labels(series, dtype), type=pa.string())
     if isinstance(value_dtype, pd.PeriodDtype):
         return pa.array(series.astype("string"))
     try:
@@ -707,6 +723,14 @@ def _attribute_arrow_array(series: pd.Series) -> Union[pa.Array, pa.ChunkedArray
             isinstance(v, pd.Period) for v in present
         ):
             return pa.array(values.astype("string"))
+        if dtype == object:
+            # A nested interval can prevent Arrow from inferring an otherwise
+            # valid list or struct. Keep its siblings' types and pandas nulls.
+            labeled = [_label_object_intervals(value) for value in values]
+            try:
+                return pa.array(labeled, from_pandas=True)
+            except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError):
+                pass  # Apply the mixed-type text fallback below.
         if len({type(value) for value in present}) < 2:
             raise
 
