@@ -2,7 +2,11 @@
 // Copyright contributors to the kepler.gl project
 
 import TripLayer from './trip-layer';
-import {getAnimationDomainFromTimestamps, parseTripGeoJsonTimestamp} from './trip-utils';
+import {
+  getAnimationDomainFromTimestamps,
+  isTripGeoJsonField,
+  parseTripGeoJsonTimestamp
+} from './trip-utils';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, SCALE_TYPES} from '@kepler.gl/constants';
 import {timeToUnixMilli} from '@kepler.gl/utils';
@@ -766,9 +770,20 @@ describe('TripLayer TABLE mode grouping', () => {
 });
 
 describe('TripLayer timestamps at zero', () => {
+  const numericStringCases = [
+    {times: ['0', '60'], expected: [0, 60000]},
+    {times: ['-60.5', '0'], expected: [-60500, 0]},
+    {times: ['10000000000', '10000060000'], expected: [10000000000, 10000060000]},
+    {times: ['1704067200', '1704067260'], expected: [1704067200000, 1704067260000]},
+    {times: ['1704067200000', '1704067260000'], expected: [1704067200000, 1704067260000]}
+  ];
+
   test.each([
+    ...numericStringCases,
     {times: [0, 1565577261000], expected: [0, 1565577261000]},
     {times: [0, 1565577261], expected: [0, 1565577261000]},
+    {times: [0, 60], expected: [0, 60000]},
+    {times: [-3600, -60], expected: [-3600000, -60000]},
     {times: ['1970-01-01', '1970-01-02'], expected: [0, 86400000]},
     {times: [0], expected: [0, 0]}
   ])('retains table vertices and animates $times', async ({times, expected}) => {
@@ -794,8 +809,12 @@ describe('TripLayer timestamps at zero', () => {
   });
 
   test.each([
+    ...numericStringCases,
     {times: [0, 1565577261000], expected: [0, 1565577261000]},
     {times: [0, 1565577261], expected: [0, 1565577261000]},
+    {times: [0, 60], expected: [0, 60000]},
+    {times: [-3600, -60], expected: [-3600000, -60000]},
+    {times: [10000000000, 10000060000], expected: [10000000000, 10000060000]},
     {times: ['1970-01-01', '1970-01-02'], expected: [0, 86400000]}
   ])('includes GeoJSON trips beginning at $times', ({times, expected}) => {
     const result = parseTripGeoJsonTimestamp([
@@ -812,10 +831,14 @@ describe('TripLayer timestamps at zero', () => {
     expect(result.dataToTimeStamp).toEqual([expected]);
   });
 
-  test('infers units from a later trip when the first trip contains only zero', async () => {
+  test.each([
+    {zero: 0, later: 1565577261},
+    {zero: '0', later: 1565577261},
+    {zero: '0', later: '1565577261000'}
+  ])('uses $later to infer units after a trip containing only $zero', async ({zero, later}) => {
     const table = await makeTripTable([
-      ['zero', 0, 0, 0, 'Uber'],
-      ['seconds', 1, 1, 1565577261, 'Uber']
+      ['zero', 0, 0, zero, 'Uber'],
+      ['later', 1, 1, later, 'Uber']
     ]);
     const layer = makeTripLayer(table);
     layer.updateLayerMeta(table);
@@ -823,6 +846,18 @@ describe('TripLayer timestamps at zero', () => {
     expect(parseTripGeoJsonTimestamp(layer.dataToFeature).animationDomain).toEqual([
       0, 1565577261000
     ]);
+  });
+
+  test('uses millisecond units across trips when only the later trip identifies them', async () => {
+    const table = await makeTripTable([
+      ['early', 0, 0, '60', 'Uber'],
+      ['later', 1, 1, '1704067200000', 'Uber']
+    ]);
+    const layer = makeTripLayer(table);
+    layer.updateLayerMeta(table);
+    const expected = [[60], [1704067200000]];
+    expect(layer.dataToTimeStamp).toEqual(expected);
+    expect(parseTripGeoJsonTimestamp(layer.dataToFeature).dataToTimeStamp).toEqual(expected);
   });
 
   test.each([
@@ -895,6 +930,58 @@ describe('TripLayer timestamps at zero', () => {
       ] as any)
     ).toEqual([0, 30]);
     expect(getAnimationDomainFromTimestamps([[0]])).toEqual([0, 0]);
+  });
+});
+
+describe('early Unix GeoJSON trip detection', () => {
+  async function makeGeojsonTrip(coordinates: unknown[][]) {
+    const table = new KeplerTable({
+      info: {id: 'early-trip', label: 'early trip'},
+      color: [0, 0, 0]
+    });
+    await table.importData({
+      data: {
+        fields: [{name: 'geometry', type: ALL_FIELD_TYPES.geojson, analyzerType: 'GEOMETRY'}],
+        rows: [
+          [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {type: 'LineString', coordinates}
+            }
+          ]
+        ]
+      } as any
+    });
+    return table;
+  }
+
+  test.each([
+    {times: [0, 60], domain: [0, 60000]},
+    {times: [-3600, -60], domain: [-3600000, -60000]},
+    {times: [1704067200, 1704067260], domain: [1704067200000, 1704067260000]},
+    {times: [1704067200000, 1704067260000], domain: [1704067200000, 1704067260000]}
+  ])('creates an animated trip layer for $times', async ({times, domain}) => {
+    const table = await makeGeojsonTrip(times.map((time, index) => [index, index, 0, time]));
+    const field = table.fields.find(item => item.name === 'geometry');
+    expect(field && isTripGeoJsonField(table.dataContainer, field)).toBe(true);
+
+    const {props} = TripLayer.findDefaultLayerProps(table);
+    expect(props).toHaveLength(1);
+    const layer = new TripLayer({dataId: table.id, ...props[0]});
+    layer.setInitialLayerConfig(table);
+    expect(layer.type).toBe('trip');
+    expect(layer.config.animation.domain).toEqual(domain);
+  });
+
+  test('does not treat a non-numeric fourth coordinate as a trip', async () => {
+    const table = await makeGeojsonTrip([
+      [0, 0, 0, 'hello'],
+      [1, 1, 0, 'hello']
+    ]);
+    const field = table.fields.find(item => item.name === 'geometry');
+    expect(field && isTripGeoJsonField(table.dataContainer, field)).toBe(false);
+    expect(TripLayer.findDefaultLayerProps(table).props).toHaveLength(0);
   });
 });
 

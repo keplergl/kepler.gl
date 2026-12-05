@@ -3,7 +3,8 @@
 
 import {parseGeoJsonRawFeature, getGeojsonFeatureTypes} from '../geojson-layer/geojson-utils';
 import {DataContainerInterface, getSampleContainerData, timeToUnixMilli} from '@kepler.gl/utils';
-import {containValidTime, notNullorUndefined} from '@kepler.gl/common-utils';
+import {notNullorUndefined} from '@kepler.gl/common-utils';
+import {getTripTimestampFormat, normalizeTripTimestamp} from './trip-timestamp';
 import {Field} from '@kepler.gl/types';
 import type {Feature} from 'geojson';
 
@@ -63,9 +64,7 @@ export function isTripGeoJsonField(dataContainer: DataContainerInterface, field:
   if (!geom || geom.type === 'GeometryCollection' || !('coordinates' in geom)) {
     return false;
   }
-  const tsHolder = (geom.coordinates as number[][]).map(coord => String(coord[3]));
-
-  return Boolean(containValidTime(tsHolder));
+  return Boolean(getTripTimestampFormat([geom.coordinates as number[][]]));
 }
 
 /**
@@ -77,35 +76,23 @@ export function parseTripGeoJsonTimestamp(dataToFeature: any[]): {
   dataToTimeStamp: number[][];
   animationDomain: [number, number] | null;
 } {
-  // Prefer a trip with nonzero timestamps that can identify the time format.
   const empty: {dataToTimeStamp: number[][]; animationDomain: null} = {
     dataToTimeStamp: [],
     animationDomain: null
   };
-  const trips = dataToFeature.filter(f => f?.geometry?.coordinates?.[0]?.length > 3);
-  const sampleTrip =
-    trips.find(f =>
-      f.geometry.coordinates.some(coord => notNullorUndefined(coord?.[3]) && coord[3] !== 0)
-    ) || trips.find(f => f.geometry.coordinates.some(coord => coord?.[3] === 0));
-
-  // if no valid geometry
-  if (!sampleTrip) {
-    return empty;
-  }
-
-  // Infer units from nonzero timestamps; an all-zero trip is identical in either Unix unit.
-  const sampleTimes = sampleTrip.geometry.coordinates
-    .map(coord => coord?.[3])
-    .filter(time => notNullorUndefined(time) && time !== 0);
-  const analyzedType = sampleTimes.length ? containValidTime(sampleTimes) : {format: 'X'};
-
+  const paths = dataToFeature
+    .map(f => f?.geometry?.coordinates)
+    .filter(path => path?.[0]?.length > 3);
+  const analyzedType = getTripTimestampFormat(paths);
   if (!analyzedType) {
     return empty;
   }
 
   const {format} = analyzedType;
   const getTimeValue = coord =>
-    coord && notNullorUndefined(coord[3]) ? timeToUnixMilli(coord[3], format) : null;
+    coord && notNullorUndefined(coord[3])
+      ? timeToUnixMilli(normalizeTripTimestamp(coord[3]), format)
+      : null;
 
   const dataToTimeStamp: number[][] = dataToFeature.map(f =>
     f && f.geometry && Array.isArray(f.geometry.coordinates)
