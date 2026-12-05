@@ -24,7 +24,7 @@ from .serializers import (
     _try_parse_geojson, serialize_dataframe,
 )
 
-DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
+DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.35"
 
 REACT_VERSION = "19.1.0"
 REACT_DOM_VERSION = "19.1.0"
