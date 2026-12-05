@@ -10,7 +10,7 @@ import math
 import re
 import sys
 from decimal import Decimal, InvalidOperation, localcontext
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -181,13 +181,6 @@ def _decimal_to_json_number(value: Decimal, column: str):
         "the range of a JSON number. Convert that column to strings, or scale "
         "the values, before adding the dataset."
     )
-
-
-def _interval_dtype(dtype):
-    """Return an interval dtype stored directly or as categorical bins."""
-    if isinstance(dtype, pd.CategoricalDtype):
-        dtype = dtype.categories.dtype
-    return dtype if isinstance(dtype, pd.IntervalDtype) else None
 
 
 def _interval_labels(column, dtype):
@@ -675,6 +668,19 @@ def _reproject_geoarrow_table(table: pa.Table) -> pa.Table:
     return table
 
 
+def _decode_arrow_periods(frame: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Restore pandas Period values when an Arrow-backed column exposes its ordinals."""
+    result = frame
+    for position, dtype in enumerate(frame.dtypes):
+        arrow_type = getattr(dtype, "pyarrow_dtype", None)
+        if getattr(arrow_type, "extension_name", None) == "pandas.period":
+            if result is frame:
+                result = frame.copy(deep=False)
+            periods = pa.array(frame.iloc[:, position]).to_pandas()
+            result.isetitem(position, periods.array)
+    return result
+
+
 def _label_object_intervals(value):
     """Replace interval leaves while preserving Arrow types for sibling values."""
     if isinstance(value, pd.Interval):
@@ -688,30 +694,54 @@ def _label_object_intervals(value):
     return value
 
 
-def _attribute_array(series: pd.Series):
-    """Encode one non-active GeoDataFrame attribute for the widget.
+def _attribute_arrow_array(series: pd.Series) -> Union[pa.Array, pa.ChunkedArray]:
+    """Encode one non-geometry GeoDataFrame column for the widget.
 
-    Pandas stores an interval as an Arrow struct of its endpoints. Whether each
-    endpoint is open or closed is extension metadata, and the widget reads only
-    the struct. Send the label pandas displays, such as ``(0, 10]``, instead.
+    Pandas stores a period as an integer ordinal. Arrow IPC keeps that ordinal
+    in the ``pandas.period`` extension, and the widget reads the ordinal.
+    Send the label pandas displays, including for a categorical column of periods.
     """
-    if _is_geometry_col(series):
-        # Secondary geometry columns: convert to WKT strings to avoid
-        # pa.array() failing on raw geometry objects.
-        return pa.array(series.to_wkt())
-    if _interval_dtype(series.dtype) is not None:
-        labels = list(_interval_labels(series, series.dtype))
-        return pa.array(labels, type=pa.string())
-
+    dtype = series.dtype
+    value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+    if isinstance(value_dtype, pd.IntervalDtype):
+        # The widget reads the endpoints but loses the interval closure metadata.
+        return pa.array(_interval_labels(series, dtype), type=pa.string())
+    if isinstance(value_dtype, pd.PeriodDtype):
+        return pa.array(series.astype("string"))
     try:
         return pa.array(series)
-    except (pa.ArrowInvalid, pa.ArrowTypeError):
-        if series.dtype != object:
+    except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError):
+        # pandas handles its own missing values in both dropna and the string
+        # cast. An Arrow null scalar in an object column needs unwrapping first.
+        values = pd.Series(
+            [None if isinstance(v, pa.Scalar) and not v.is_valid else v for v in series],
+            dtype=object,
+        )
+        present = values.dropna()
+        # Periods with different frequencies share an object dtype.
+        if value_dtype == object and not present.empty and all(
+            isinstance(v, pd.Period) for v in present
+        ):
+            return pa.array(values.astype("string"))
+        if dtype == object:
+            # A nested interval can prevent Arrow from inferring an otherwise
+            # valid list or struct. Keep its siblings' types and pandas nulls.
+            labeled = [_label_object_intervals(value) for value in values]
+            try:
+                return pa.array(labeled, from_pandas=True)
+            except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError):
+                pass  # Apply the mixed-type text fallback below.
+        if len({type(value) for value in present}) < 2:
             raise
-        # Arrow cannot infer pandas Interval objects, including inside lists or
-        # structs. Keep pandas null handling when passing the converted values.
-        values = [_label_object_intervals(value) for value in series]
-        return pa.array(values, from_pandas=True)
+
+    try:
+        return pa.array(values.astype("string"), type=pa.string())
+    except (TypeError, ValueError, pa.ArrowInvalid, pa.ArrowTypeError) as conversion_error:
+        raise ValueError(
+            f"Column {series.name!r} contains mixed value types and cannot be stored "
+            "in one Arrow field. Convert that column to a single type before adding "
+            "the dataset."
+        ) from conversion_error
 
 
 def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
@@ -720,18 +750,22 @@ def serialize_geodataframe(gdf: gpd.GeoDataFrame, name: str) -> dict:
     The active geometry is reprojected to EPSG:4326 when needed and encoded
     as GeoArrow. Columns containing GeometryCollections use well-known binary.
     Additional geometry columns are exported as readable WKT attributes.
-    Interval attributes are sent as the labels pandas displays, so open and
-    closed endpoints survive the widget loader.
+    An attribute column whose values do not share one Arrow type is stored as text.
     """
     col_names = _column_field_names(gdf.columns)
+    gdf = _decode_arrow_periods(gdf)
     active_geom_position = gdf.columns.get_loc(gdf.geometry.name)
 
     arrays = []
     for position, (_, series) in enumerate(gdf.items()):
         if position == active_geom_position:
             arrays.append(_geoseries_to_geoarrow(_reproject_to_wgs84(series)))
+        elif _is_geometry_col(series):
+            # Secondary geometry columns: convert to WKT strings to avoid
+            # pa.array() failing on raw geometry objects.
+            arrays.append(pa.array(series.to_wkt()))
         else:
-            arrays.append(_attribute_array(series))
+            arrays.append(_attribute_arrow_array(series))
 
     table = pa.table(arrays, names=col_names)
     return {
