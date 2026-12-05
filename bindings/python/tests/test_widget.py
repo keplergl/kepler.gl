@@ -155,6 +155,33 @@ def test_add_data_notifies_after_inplace_dataframe_edit(monkeypatch):
     assert sent["data"]["data"] == [[40.0, -122.4]]
 
 
+def test_add_data_notifies_after_inplace_geojson_edit(monkeypatch):
+    """A GeoJSON dict is stored by identity, so an in-place edit must notify."""
+    geo = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [1, 2]},
+            "properties": {"name": "old"},
+        }],
+    }
+    widget = KeplerGl(data={"places": geo})
+    events = []
+    widget.observe(lambda change: events.append(change["name"]), names="data")
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    geo["features"][0]["properties"]["name"] = "new"
+    widget.add_data(geo, name="places")
+
+    assert widget.data["places"]["features"][0]["properties"]["name"] == "new"
+    assert events == ["data"]
+    send.assert_called_once()
+    sent = send.call_args.kwargs["data"]["state"]["data"]["places"]
+    assert sent["format"] == "geojson"
+    assert sent["data"]["features"][0]["properties"]["name"] == "new"
+
+
 def test_add_data_notifies_after_inplace_geodataframe_edit(sample_gdf, monkeypatch):
     """A GeoDataFrame is stored by identity too, so an in-place edit must notify."""
     import base64
