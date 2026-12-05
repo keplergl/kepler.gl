@@ -88,14 +88,16 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   const fields = table.schema.fields.map((field, fieldIndex) => {
     const isGeometry = Boolean(geometryDecoders[fieldIndex]);
     const temporal = temporalColumns[fieldIndex];
+    const type = isGeometry ? ALL_FIELD_TYPES.geojson : arrowTypeToKeplerType(field.type);
+    // Arrow JS returns dates and timestamps as epoch milliseconds.
+    const timestampFormat = temporal?.kind === 'time' ? 'HH:mm:ss.SSSS' : 'X';
     return {
       name: field.name,
       id: field.name,
       displayName: field.name,
-      // Moment accepts both whole seconds and optional fractional seconds with this format.
-      format: temporal?.kind === 'time' ? 'HH:mm:ss.SSSS' : '',
+      format: type === ALL_FIELD_TYPES.timestamp ? timestampFormat : '',
       fieldIdx: fieldIndex,
-      type: isGeometry ? ALL_FIELD_TYPES.geojson : arrowTypeToKeplerType(field.type),
+      type,
       analyzerType: isGeometry ? 'GEOMETRY' : arrowTypeToAnalyzerType(field.type)
     };
   });
@@ -111,7 +113,7 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
       return (words: Uint32Array) => decimalToNumber(words, scale, name);
     }
     const integerType = dictionaryValueType(type);
-    if (DataType.isInt(integerType) && integerType.isSigned && integerType.bitWidth === 64) {
+    if (DataType.isInt(integerType) && integerType.bitWidth === 64) {
       // Numeric scales need Numbers. Keep all BigInts if any value is outside the safe range.
       for (const value of table.getChildAt(i) ?? []) {
         if (value != null && !Number.isSafeInteger(Number(value))) return undefined;
@@ -140,7 +142,10 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   const result = {
     fields,
     rows,
-    ...(temporalColumns.some(Boolean) && {[widgetTypedColumns]: temporalColumns.map(Boolean)})
+    // Keep schema types when H3 detection samples the table. Text may itself contain H3 IDs.
+    [widgetTypedColumns]: fields.map(
+      (field, i) => field.type !== ALL_FIELD_TYPES.string || Boolean(temporalColumns[i])
+    )
   };
   return result;
 }
