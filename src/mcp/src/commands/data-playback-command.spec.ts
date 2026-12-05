@@ -3,7 +3,7 @@
 
 import KeplerTable from '@kepler.gl/table';
 import {KeplerGlLayers} from '@kepler.gl/layers';
-import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {addFilter, addLayer, setFilter} from '@kepler.gl/actions';
 import {
   INITIAL_MAP_STATE,
@@ -239,6 +239,44 @@ describe('map.data-playback', () => {
     expect((await execute(command, {action: 'reset', target: layerTarget})).data.selectedTime).toBe(
       START
     );
+  });
+
+  it('keeps explicit Zarr axis playback separate from an automatic Zarr time axis', async () => {
+    const {ctx, dispatch, setState} = await makeContext();
+    const timeSteps = [START, START + DAY, START + 2 * DAY];
+    const time = {name: 'time', kind: 'time', size: timeSteps.length, values: timeSteps};
+    const raster = new KeplerTable({
+      info: {id: 'raster', label: 'Raster', type: DatasetType.ZARR},
+      color: [255, 0, 0],
+      disableDataOperation: true,
+      metadata: {
+        variables: [{path: 'climate', nonSpatialDims: [time], timeDimension: time}]
+      }
+    });
+    setState({...ctx.getVisState(), datasets: {...ctx.getVisState().datasets, raster}});
+    dispatch(addLayer({id: 'automatic', type: 'zarr', config: {dataId: raster.id}}));
+    dispatch(
+      addLayer({
+        id: 'explicit',
+        type: 'zarr',
+        config: {dataId: raster.id, visConfig: {zarrAxis: {kind: 'dimension', dimension: 'time'}}}
+      })
+    );
+
+    const command = getDataPlaybackCommand(ctx);
+    expect(await execute(command, {action: 'play', target: {layerId: 'automatic'}})).toMatchObject({
+      success: true,
+      data: {clock: 'layer', layerIds: ['automatic'], timeSteps, isAnimating: true}
+    });
+    dispatch.mockClear();
+    for (const action of ['get', 'pause']) {
+      expect(await execute(command, {action, target: {layerId: 'explicit'}})).toMatchObject({
+        success: false,
+        error: expect.stringMatching(/unsupported.*map\.set-layer-options/i)
+      });
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(ctx.getVisState().animationConfig.isAnimating).toBe(true);
   });
 
   it('resolves a layer linked to Time Filter Sync to its filter clock', async () => {
