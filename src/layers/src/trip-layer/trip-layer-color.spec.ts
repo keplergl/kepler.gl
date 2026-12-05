@@ -770,7 +770,16 @@ describe('TripLayer TABLE mode grouping', () => {
 });
 
 describe('TripLayer timestamps at zero', () => {
+  const numericStringCases = [
+    {times: ['0', '60'], expected: [0, 60000]},
+    {times: ['-60.5', '0'], expected: [-60500, 0]},
+    {times: ['10000000000', '10000060000'], expected: [10000000000, 10000060000]},
+    {times: ['1704067200', '1704067260'], expected: [1704067200000, 1704067260000]},
+    {times: ['1704067200000', '1704067260000'], expected: [1704067200000, 1704067260000]}
+  ];
+
   test.each([
+    ...numericStringCases,
     {times: [0, 1565577261000], expected: [0, 1565577261000]},
     {times: [0, 1565577261], expected: [0, 1565577261000]},
     {times: [0, 60], expected: [0, 60000]},
@@ -800,6 +809,7 @@ describe('TripLayer timestamps at zero', () => {
   });
 
   test.each([
+    ...numericStringCases,
     {times: [0, 1565577261000], expected: [0, 1565577261000]},
     {times: [0, 1565577261], expected: [0, 1565577261000]},
     {times: [0, 60], expected: [0, 60000]},
@@ -821,10 +831,14 @@ describe('TripLayer timestamps at zero', () => {
     expect(result.dataToTimeStamp).toEqual([expected]);
   });
 
-  test('infers units from a later trip when the first trip contains only zero', async () => {
+  test.each([
+    {zero: 0, later: 1565577261},
+    {zero: '0', later: 1565577261},
+    {zero: '0', later: '1565577261000'}
+  ])('uses $later to infer units after a trip containing only $zero', async ({zero, later}) => {
     const table = await makeTripTable([
-      ['zero', 0, 0, 0, 'Uber'],
-      ['seconds', 1, 1, 1565577261, 'Uber']
+      ['zero', 0, 0, zero, 'Uber'],
+      ['later', 1, 1, later, 'Uber']
     ]);
     const layer = makeTripLayer(table);
     layer.updateLayerMeta(table);
@@ -832,6 +846,18 @@ describe('TripLayer timestamps at zero', () => {
     expect(parseTripGeoJsonTimestamp(layer.dataToFeature).animationDomain).toEqual([
       0, 1565577261000
     ]);
+  });
+
+  test('uses millisecond units across trips when only the later trip identifies them', async () => {
+    const table = await makeTripTable([
+      ['early', 0, 0, '60', 'Uber'],
+      ['later', 1, 1, '1704067200000', 'Uber']
+    ]);
+    const layer = makeTripLayer(table);
+    layer.updateLayerMeta(table);
+    const expected = [[60], [1704067200000]];
+    expect(layer.dataToTimeStamp).toEqual(expected);
+    expect(parseTripGeoJsonTimestamp(layer.dataToFeature).dataToTimeStamp).toEqual(expected);
   });
 
   test.each([

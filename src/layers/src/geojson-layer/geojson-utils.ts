@@ -10,7 +10,7 @@ import {WKTLoader} from '@loaders.gl/wkt';
 import {convertWKBToGeometry, convertGeoArrowGeometryToGeoJSON} from '@loaders.gl/gis';
 import {BinaryFeatureCollection} from '@loaders.gl/schema';
 import {DataContainerInterface, getSampleData, timeToUnixMilli} from '@kepler.gl/utils';
-import {getTripTimestampFormat} from '@kepler.gl/common-utils';
+import {getTripTimestampFormat, normalizeTripTimestamp} from '../trip-layer/trip-timestamp';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {LayerColumns, ProtoDatasetField} from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
@@ -749,17 +749,7 @@ export function groupColumnsAsGeoJson(
   }
 
   const groups = Object.values(groupedById);
-  // Match Trip's timestamp parser: prefer a trip that can identify the time format.
-  const sampleTrip =
-    sortByColumn === 'timestamp' &&
-    (groups.find(items => items.some(item => item[3] !== 0)) || groups.find(items => items.length));
-  // Zero is valid in both Unix units but cannot identify either format for the analyzer.
-  const sampleTimes = sampleTrip ? sampleTrip.map(item => item[3]).filter(time => time !== 0) : [];
-  const timeFormat = sampleTimes.length
-    ? getTripTimestampFormat(sampleTimes)?.format
-    : sampleTrip
-    ? 'X'
-    : null;
+  const timeFormat = sortByColumn === 'timestamp' && getTripTimestampFormat(groups)?.format;
 
   const result: Feature[] = groups.map((items, index) => {
     if (sortByFieldIdx > -1) {
@@ -774,7 +764,10 @@ export function groupColumnsAsGeoJson(
       } else {
         // Parse once, then retain the sorted timestamps for Trip animation.
         const sorted = items
-          .map(item => ({item, time: timeToUnixMilli(item[3] as number, timeFormat)!}))
+          .map(item => ({
+            item,
+            time: timeToUnixMilli(normalizeTripTimestamp(item[3]!), timeFormat)!
+          }))
           .sort((a, b) => ascending(a.time, b.time));
         sorted.forEach(({item}, i) => {
           items[i] = item;
