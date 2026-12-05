@@ -485,7 +485,8 @@ function processJsonData(data: unknown): ProcessorResult | null {
       intervalColumns,
       textColumnCandidates,
       floatColumns,
-      missingFloatColumns
+      missingFloatColumns,
+      timeColumns
     } = data as {
       columns: string[];
       data: unknown[][];
@@ -493,6 +494,7 @@ function processJsonData(data: unknown): ProcessorResult | null {
       textColumnCandidates?: [number, boolean][];
       floatColumns?: number[];
       missingFloatColumns?: number[];
+      timeColumns?: number[];
     };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
     const textColumns = new Set(intervalColumns);
@@ -502,7 +504,9 @@ function processJsonData(data: unknown): ProcessorResult | null {
     }
     // Pandas float columns stay real. JSON sampling would call whole numbers integers.
     const declaredFloats = new Set([...(floatColumns ?? []), ...(missingFloatColumns ?? [])]);
-    if (textColumns.size || declaredFloats.size) {
+    // Clock text mixes whole seconds and microseconds. One sampled format rejects the other.
+    const declaredTimes = new Set(timeColumns ?? []);
+    if (textColumns.size || declaredFloats.size || declaredTimes.size) {
       const names = renameDuplicateFields(columns).fieldByIndex;
       const fields = names.map((name, i) => {
         if (textColumns.has(i)) {
@@ -510,6 +514,14 @@ function processJsonData(data: unknown): ProcessorResult | null {
         }
         if (declaredFloats.has(i)) {
           return {name, type: ALL_FIELD_TYPES.real, analyzerType: 'FLOAT', format: ''};
+        }
+        if (declaredTimes.has(i)) {
+          return {
+            name,
+            type: ALL_FIELD_TYPES.timestamp,
+            analyzerType: 'TIME',
+            format: 'HH:mm:ss.SSSS'
+          };
         }
         return {name};
       });

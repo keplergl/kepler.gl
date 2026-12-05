@@ -210,6 +210,19 @@ def _is_duration_dtype(dtype) -> bool:
     return arrow_type is not None and pa.types.is_duration(arrow_type)
 
 
+def _is_time_dtype(dtype) -> bool:
+    """Whether the dtype declares a clock even when every row is missing."""
+    if isinstance(dtype, pd.CategoricalDtype):
+        categories = dtype.categories
+        dtype = categories.dtype
+        if dtype == object and categories.inferred_type == "time":
+            return all(value.tzinfo is None for value in categories)
+    arrow_type = getattr(dtype, "pyarrow_dtype", None)
+    if arrow_type is not None and pa.types.is_dictionary(arrow_type):
+        arrow_type = arrow_type.value_type
+    return arrow_type is not None and pa.types.is_time(arrow_type)
+
+
 def _datetime_to_json(value):
     if pd.isna(value):
         return None
@@ -295,11 +308,13 @@ def _json_safe_cell(value, column: str):
 
     The scalars normalized for a typed column can also sit inside a list or
     object. Missing values and non-finite floats become null. Decimals become
-    JSON numbers, or fail before sync when they do not fit. Durations and
-    periods use the same integer or text form as a typed column.
+    JSON numbers, or fail before sync when they do not fit. Times, durations,
+    and periods use the same text or integer form as a typed column.
     """
     if value is None or value is pd.NA or value is pd.NaT:
         return None
+    if isinstance(value, datetime.time):
+        return value.isoformat()
     if isinstance(value, (datetime.datetime, np.datetime64)):
         return _datetime_to_json(value)
     if isinstance(value, (float, np.floating)):
@@ -393,7 +408,16 @@ def _widget_timestamp(value):
 
 def _serialize_dataframe_json(df, name, format_timestamp):
     columns = _column_field_names(df.columns, allow_duplicate_labels=True)
-    array = df.to_numpy()
+    time_columns = [c for c, dtype in enumerate(df.dtypes) if _is_time_dtype(dtype)]
+    values_frame = df
+    if time_columns:
+        # NumPy conversion can fail on Arrow dictionaries before pandas exposes
+        # their time values. Read the original scalars, including nulls, first.
+        values_frame = df.copy(deep=False)
+        for c in time_columns:
+            clocks = [v.isoformat() if isinstance(v, datetime.time) else None for v in df.iloc[:, c]]
+            values_frame.isetitem(c, clocks)
+    array = values_frame.to_numpy()
     rows = array.tolist()
     interval_columns = []
     for c, dtype in enumerate(df.dtypes):
@@ -440,6 +464,7 @@ def _serialize_dataframe_json(df, name, format_timestamp):
     float_columns = []
     missing_float_columns = []
     string_or_object_columns = []
+    clock_text_columns = []
     for c, dtype in enumerate(df.dtypes):
         value_dtype = dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
         if pd.api.types.is_string_dtype(value_dtype):
@@ -457,18 +482,34 @@ def _serialize_dataframe_json(df, name, format_timestamp):
         if (
             isinstance(value_dtype, (pd.StringDtype, pd.PeriodDtype, pd.IntervalDtype))
             or _is_duration_dtype(value_dtype)
+            or _is_time_dtype(dtype)
             or value_dtype.kind != "O"
         ):
             continue
         column = columns[c]
         has_interval = False
+        has_time = False
+        only_naive_times = True
         for row in rows:
             cell = row[c]
+            if isinstance(cell, datetime.time):
+                has_time = True
+                if cell.tzinfo is not None:
+                    only_naive_times = False
+            elif cell is not None:
+                only_naive_times = False
             has_interval = has_interval or isinstance(cell, pd.Interval)
             row[c] = _json_safe_cell(cell, column)
+        if has_time:
+            if only_naive_times:
+                time_columns.append(c)
+            else:
+                # Sampling a clock first can hide a later label or apply a zone.
+                clock_text_columns.append(c)
         if has_interval and all(row[c] is None or isinstance(row[c], str) for row in rows):
             interval_columns.append(c)
     text_candidates = _literal_text_columns(rows, string_or_object_columns)
+    text_candidates.update(dict.fromkeys(clock_text_columns, True))
     _debug(f"serialize_dataframe: {len(columns)} columns, {len(rows)} rows")
     _debug(f"  columns: {columns}")
     _debug(f"  first row: {rows[0] if rows else 'empty'}")
@@ -479,6 +520,7 @@ def _serialize_dataframe_json(df, name, format_timestamp):
             "data": rows,
             **({"textColumnCandidates": list(text_candidates.items())} if text_candidates else {}),
             **({"intervalColumns": interval_columns} if interval_columns else {}),
+            **({"timeColumns": time_columns} if time_columns else {}),
             **({"floatColumns": float_columns} if float_columns else {}),
             **({"missingFloatColumns": missing_float_columns} if missing_float_columns else {}),
         },
