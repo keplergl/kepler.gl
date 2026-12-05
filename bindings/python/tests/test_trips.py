@@ -113,6 +113,46 @@ def test_rows_with_missing_trip_ids_form_an_unnamed_trip():
     assert "id" not in collection["features"][0]
 
 
+def test_tuple_column_names_are_json_property_keys(tmp_path):
+    """MultiIndex labels cannot be GeoJSON property keys.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4653.
+    """
+    points = gpd.GeoDataFrame(
+        {
+            "when": [1704067200, 1704067260],
+            ("meta", "tag"): ["same", "same"],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    columns = list(points.columns)
+    collection = geodataframe_to_trip_geojson(points, "when")
+
+    feature, = collection["features"]
+    assert feature["properties"] == {"('meta', 'tag')": "same"}
+    assert json.loads(json.dumps(collection))["features"][0]["properties"] == feature["properties"]
+    assert list(points.columns) == columns
+
+    out = tmp_path / "trip.html"
+    KeplerGl(data={"trip": collection}).save_to_html(file_name=out)
+    assert "('meta', 'tag')" in out.read_text()
+
+
+def test_colliding_tuple_and_string_column_names_are_rejected():
+    points = gpd.GeoDataFrame(
+        {
+            "when": [1704067200, 1704067260],
+            ("meta", "tag"): ["same", "same"],
+            "('meta', 'tag')": ["other", "other"],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    with pytest.raises(ValueError, match="property name"):
+        geodataframe_to_trip_geojson(points, "when")
+
+
 def test_user_column_named_trip_timestamp_can_identify_a_trip():
     points = _one_trip().rename(columns={"vendor": "_trip_timestamp"})
     collection = geodataframe_to_trip_geojson(points, "timestamp", group_by="_trip_timestamp")

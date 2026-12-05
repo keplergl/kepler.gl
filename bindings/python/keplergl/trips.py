@@ -10,6 +10,8 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+from .serializers import _column_name_level
+
 
 def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0):
     """Group point rows into trip LineStrings.
@@ -27,7 +29,10 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
         altitude: Constant altitude, or the name of a numeric column. Defaults to 0.
 
     Returns:
-        A GeoJSON FeatureCollection.
+        A GeoJSON FeatureCollection. A column that stays constant within a
+        trip is copied onto the feature. The property name is a JSON string,
+        so a MultiIndex label such as ``("meta", "tag")`` is stored as
+        ``"('meta', 'tag')"``.
     """
     if not isinstance(points, gpd.GeoDataFrame):
         raise TypeError("Trip GeoJSON is built from a GeoDataFrame of points.")
@@ -168,8 +173,17 @@ def _constant_properties(trip, skipped):
         if len(values) != 1:
             continue
         value = _json_scalar(values.iloc[0])
-        if value is not None:
-            properties[column] = value
+        if value is None:
+            continue
+        # MultiIndex labels are tuples. JSON object keys have to be strings,
+        # and HTML export rejects a tuple key.
+        name = str(_column_name_level(column))
+        if name in properties:
+            raise ValueError(
+                f"Multiple column labels map to property name {name!r}. "
+                "Rename the columns before building trip GeoJSON."
+            )
+        properties[name] = value
     return properties
 
 
