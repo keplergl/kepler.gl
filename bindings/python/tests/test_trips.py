@@ -8,9 +8,11 @@ import json
 import shutil
 import subprocess
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import pytest
 from shapely.geometry import LineString, Point
@@ -97,6 +99,136 @@ def test_native_datetimes_use_utc_and_respect_explicit_offsets(monkeypatch):
     assert [point[3] for point in coordinates] == [1704063600, 1704067200, 1704070800]
 
 
+def test_numpy_datetime64_and_decimal_timestamps_are_unix_seconds(monkeypatch):
+    """Object-dtype datetime64 scalars and Decimal seconds stay numeric timestamps."""
+    days = pd.Series([np.datetime64("2024-01-02"), np.datetime64("2024-01-01")], dtype=object)
+    points = gpd.GeoDataFrame(
+        {"when": days},
+        geometry=[Point(1, 1), Point(0, 0)],
+        crs=4326,
+    )
+    try:
+        if hasattr(time, "tzset"):
+            with monkeypatch.context() as patch:
+                patch.setenv("TZ", "EST5")
+                time.tzset()
+                coordinates = _coordinates(geodataframe_to_trip_geojson(points, "when"))
+        else:
+            coordinates = _coordinates(geodataframe_to_trip_geojson(points, "when"))
+    finally:
+        if hasattr(time, "tzset"):
+            time.tzset()
+    assert coordinates == [
+        [0, 0, 0, 1704067200],
+        [1, 1, 0, 1704153600],
+    ]
+    assert all(isinstance(position[3], int) for position in coordinates)
+
+    missing = pd.Series(
+        [np.datetime64("2024-01-02"), np.datetime64("NaT"), np.datetime64("2024-01-01")],
+        dtype=object,
+    )
+    missing_points = gpd.GeoDataFrame(
+        {"when": missing},
+        geometry=[Point(1, 1), Point(2, 2), Point(0, 0)],
+        crs=4326,
+    )
+    assert _coordinates(geodataframe_to_trip_geojson(missing_points, "when")) == coordinates
+
+    fractional = pd.Series(
+        [
+            np.datetime64("2024-01-01T00:00:00.654321"),
+            np.datetime64("2024-01-01T00:00:00.123489"),
+            np.datetime64("2024-01-01T00:00:00.123456"),
+        ],
+        dtype=object,
+    )
+    assert [
+        position[3]
+        for position in _coordinates(geodataframe_to_trip_geojson(_one_trip(fractional), "timestamp"))
+    ] == [1704067200.123, 1704067200.123, 1704067200.654]
+
+    years = pd.Series([np.datetime64("2025", "Y"), np.datetime64("2024", "Y")], dtype=object)
+    year_points = gpd.GeoDataFrame(
+        {"when": years},
+        geometry=[Point(1, 1), Point(0, 0)],
+        crs=4326,
+    )
+    assert [position[3] for position in _coordinates(geodataframe_to_trip_geojson(year_points, "when"))] == [
+        1704067200,
+        1735689600,
+    ]
+
+    decimals = [Decimal("1704067260"), Decimal("1704067200")]
+    decimal_points = gpd.GeoDataFrame(
+        {"when": decimals},
+        geometry=[Point(1, 1), Point(0, 0)],
+        crs=4326,
+    )
+    decimal_coordinates = _coordinates(geodataframe_to_trip_geojson(decimal_points, "when"))
+    assert decimal_coordinates == [
+        [0, 0, 0, 1704067200],
+        [1, 1, 0, 1704067260],
+    ]
+    assert all(isinstance(position[3], int) for position in decimal_coordinates)
+
+    fractional_decimals = [Decimal("1704067200.5"), Decimal("1704067260.25")]
+    fractional_points = gpd.GeoDataFrame(
+        {"when": fractional_decimals},
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    assert _coordinates(geodataframe_to_trip_geojson(fractional_points, "when")) == [
+        [0, 0, 0, 1704067200.5],
+        [1, 1, 0, 1704067260.25],
+    ]
+
+    skipped = [Decimal("1704067200"), Decimal("NaN"), Decimal("Infinity"), Decimal("1704067260")]
+    skipped_points = gpd.GeoDataFrame(
+        {"when": skipped},
+        geometry=[Point(0, 0), Point(2, 2), Point(3, 3), Point(1, 1)],
+        crs=4326,
+    )
+    assert _coordinates(geodataframe_to_trip_geojson(skipped_points, "when")) == decimal_coordinates
+    json.dumps(decimal_coordinates)
+
+
+def test_pre_epoch_numpy_datetime_rounds_like_native_datetime():
+    native = datetime.datetime(1969, 12, 31, 23, 59, 59, 998500)
+    times = pd.Series([np.datetime64(native), native, np.datetime64(1, "s")], dtype=object)
+    coordinates = _coordinates(geodataframe_to_trip_geojson(_one_trip(times), "timestamp"))
+    assert [point[3] for point in coordinates] == [-0.002, -0.002, 1]
+
+
+@pytest.mark.parametrize("times", [
+    [np.datetime64("2024-01-01T00:00:00.000000002"), np.datetime64("2024-01-01T00:00:00.000000001")],
+    [Decimal("1704067200.000000002"), Decimal("1704067200.000000001")],
+])
+def test_submillisecond_trip_points_keep_chronological_order(times):
+    points = _one_trip(pd.Series([*times, 1704067200], dtype=object))
+    coordinates = _coordinates(geodataframe_to_trip_geojson(points, "timestamp"))
+    assert coordinates == [
+        [-74.20987, 40.81765, 0, 1704067200],
+        [-74.20986, 40.81773, 0, 1704067200],
+        [-74.20998, 40.81746, 0, 1704067200],
+    ]
+
+
+@pytest.mark.parametrize("value", ["1e309", "-1e309", "1e-400"])
+def test_decimal_timestamp_outside_json_number_range_is_rejected(value):
+    points = _one_trip([Decimal(0), Decimal(1), Decimal(value)])
+    with pytest.raises(ValueError, match="Unsupported timestamp"):
+        geodataframe_to_trip_geojson(points, "timestamp")
+
+
+@pytest.mark.parametrize("missing", ["NaN", "sNaN"])
+def test_missing_decimal_does_not_change_other_timestamp_values_or_order(missing):
+    times = [Decimal("9007199254740993"), Decimal(missing), Decimal("9007199254740992")]
+    coordinates = _coordinates(geodataframe_to_trip_geojson(_one_trip(times), "timestamp"))
+    assert [point[3] for point in coordinates] == [9007199254740992, 9007199254740993]
+    assert all(isinstance(point[3], int) for point in coordinates)
+
+
 def test_unused_categorical_trip_ids_do_not_create_features():
     points = _one_trip()
     points["vendor"] = pd.Categorical(points["vendor"], categories=["A", "B"])
@@ -111,6 +243,78 @@ def test_rows_with_missing_trip_ids_form_an_unnamed_trip():
     collection = geodataframe_to_trip_geojson(points, "timestamp", group_by="vendor")
     assert _coordinates(collection) == SORTED_TRIP
     assert "id" not in collection["features"][0]
+
+
+def test_tuple_column_names_are_json_property_keys(tmp_path):
+    """MultiIndex labels cannot be GeoJSON property keys.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4653.
+    """
+    points = gpd.GeoDataFrame(
+        {
+            "when": [1704067200, 1704067260],
+            ("meta", "tag"): ["same", "same"],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    columns = list(points.columns)
+    collection = geodataframe_to_trip_geojson(points, "when")
+
+    feature, = collection["features"]
+    assert feature["properties"] == {"('meta', 'tag')": "same"}
+    assert json.loads(json.dumps(collection))["features"][0]["properties"] == feature["properties"]
+    assert list(points.columns) == columns
+
+    out = tmp_path / "trip.html"
+    KeplerGl(data={"trip": collection}).save_to_html(file_name=out)
+    assert "('meta', 'tag')" in out.read_text()
+
+
+def test_colliding_tuple_and_string_column_names_are_rejected():
+    points = gpd.GeoDataFrame(
+        {
+            "when": [1704067200, 1704067260],
+            ("meta", "tag"): ["same", "same"],
+            "('meta', 'tag')": ["other", "other"],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    with pytest.raises(ValueError, match="property name"):
+        geodataframe_to_trip_geojson(points, "when")
+
+
+def test_multiindex_columns_produce_json_coordinates_and_properties():
+    points = gpd.GeoDataFrame(
+        {
+            ("when", ""): [2, 1],
+            ("height", ""): [5, 5],
+            ("meta", "tag"): ["same", "same"],
+        },
+        geometry=[Point(1, 1), Point(0, 0)],
+        crs=4326,
+    )
+    assert isinstance(points.columns, pd.MultiIndex)
+    collection = geodataframe_to_trip_geojson(points, "when", altitude="height")
+    feature, = json.loads(json.dumps(collection))["features"]
+    assert feature["geometry"]["coordinates"] == [[0, 0, 5, 1], [1, 1, 5, 2]]
+    assert feature["properties"] == {"('meta', 'tag')": "same"}
+
+
+@pytest.mark.parametrize("second_label", ["('meta', 'tag')", ("meta", "tag")])
+def test_property_name_cannot_identify_different_columns_across_trips(second_label):
+    points = gpd.GeoDataFrame(
+        {"when": [1, 2, 1, 2], "trip": ["A", "A", "B", "B"]},
+        geometry=[Point(i, i) for i in range(4)],
+        crs=4326,
+    )
+    points[("meta", "tag")] = ["a", "a", "b", "c"]
+    points.insert(len(points.columns), second_label, [1, 2, 3, 3], allow_duplicates=True)
+    first_trip = geodataframe_to_trip_geojson(points.iloc[:2], "when")
+    assert first_trip["features"][0]["properties"] == {"trip": "A", "('meta', 'tag')": "a"}
+    with pytest.raises(ValueError, match="property name"):
+        geodataframe_to_trip_geojson(points, "when", group_by="trip")
 
 
 def test_user_column_named_trip_timestamp_can_identify_a_trip():

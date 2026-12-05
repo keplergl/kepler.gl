@@ -14,8 +14,8 @@ function validateWidgetData(data: WidgetData) {
   const typed = data?.[widgetTypedColumns];
   if (!typed) return validateInputData(data);
 
-  // Arrow already supplies the clock or epoch format. Let the validator infer
-  // the remaining columns without guessing a timestamp unit from sample values.
+  // The widget supplies formats for clock strings and Arrow epoch milliseconds.
+  // Skip format inference for those columns while validating the others.
   const fields = data.fields.map((field, i) =>
     typed[i] && field.type === 'timestamp'
       ? {...field, type: 'string', analyzerType: 'STRING', format: ''}
