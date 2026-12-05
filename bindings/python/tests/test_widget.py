@@ -600,6 +600,141 @@ def test_arrow_decimal_keeps_scale_and_numeric_type(load_widget_datasets):
     ]
 
 
+def test_dictionary_encoded_values_keep_their_field_types(load_widget_datasets):
+    """Dictionary columns are classified from their values, not stored as text.
+
+    The column stores indices. Integer, float, boolean, date, and timestamp
+    values keep the same field type as an unencoded column, including repeated
+    indices and nulls. Whole-number floats and all-null columns keep the Arrow
+    type when H3 detection re-samples the table. An empty dictionary
+    table keeps its schema. Dictionary text stays text.
+    """
+    import datetime
+
+    import pyarrow as pa
+
+    def coded(values, value_type):
+        indices = pa.array([0, 1, 0, None], type=pa.int8())
+        return pa.DictionaryArray.from_arrays(indices, pa.array(values, type=value_type))
+
+    def empty(value_type):
+        return pa.DictionaryArray.from_arrays(
+            pa.array([], type=pa.int8()), pa.array([], type=value_type)
+        )
+
+    stamp = datetime.datetime(2024, 1, 2, 3, 4, 5)
+    later = datetime.datetime(2024, 6, 7, 8, 9, 10)
+    first_day = datetime.date(2024, 2, 1)
+    next_day = datetime.date(2024, 3, 4)
+    table = pa.table({
+        "count": pa.array([10, 20, 10, None], type=pa.int32()),
+        "count_coded": coded([10, 20], pa.int32()),
+        "score": pa.array([1.5, 2.5, 1.5, None], type=pa.float64()),
+        "score_coded": coded([1.5, 2.5], pa.float64()),
+        "flag": pa.array([True, False, True, None], type=pa.bool_()),
+        "flag_coded": coded([True, False], pa.bool_()),
+        "when": pa.array([stamp, later, stamp, None], type=pa.timestamp("ms")),
+        "when_coded": coded([stamp, later], pa.timestamp("ms")),
+        "day": pa.array([first_day, next_day, first_day, None], type=pa.date32()),
+        "day_coded": coded([first_day, next_day], pa.date32()),
+        "label_coded": coded(["a", "b"], pa.string()),
+        "identifier_coded": coded([1, 2**53 - 1], pa.int64()),
+    })
+    typed = pa.table({
+        "hex": ["8928308280fffff"] * 4,
+        "epoch": coded([0, 1000], pa.timestamp("ms")),
+        "missing_when": pa.array([None] * 4, type=pa.timestamp("ms")).dictionary_encode(),
+        "unsigned": coded([0, 2**53 - 1], pa.uint64()),
+        "whole": coded([10.0, 0.0], pa.float64()),
+        "missing_count": pa.array([None, None, None, None], type=pa.int32()).dictionary_encode(),
+        "missing_score": pa.array([None, None, None, None], type=pa.float64()).dictionary_encode(),
+        "missing_flag": pa.array([None, None, None, None], type=pa.bool_()).dictionary_encode(),
+    })
+    empty_table = pa.table({
+        "count": empty(pa.int32()),
+        "score": empty(pa.float64()),
+        "flag": empty(pa.bool_()),
+        "when": empty(pa.timestamp("ms")),
+        "label": empty(pa.string()),
+    })
+    widget = KeplerGl(data={"sample": table, "typed": typed, "empty": empty_table})
+    decoded, typed_decoded, empty_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["sample"],
+        widget.get_state("data")["data"]["typed"],
+        widget.get_state("data")["data"]["empty"],
+    )
+
+    def kinds(fields):
+        return [(field["name"], field["type"], field["analyzerType"]) for field in fields]
+
+    assert kinds(decoded["fields"]) == [
+        ("count", "integer", "INT"),
+        ("count_coded", "integer", "INT"),
+        ("score", "real", "FLOAT"),
+        ("score_coded", "real", "FLOAT"),
+        ("flag", "boolean", "BOOLEAN"),
+        ("flag_coded", "boolean", "BOOLEAN"),
+        ("when", "timestamp", "DATETIME"),
+        ("when_coded", "timestamp", "DATETIME"),
+        ("day", "timestamp", "DATETIME"),
+        ("day_coded", "timestamp", "DATETIME"),
+        ("label_coded", "string", "STRING"),
+        ("identifier_coded", "integer", "INT"),
+    ]
+    assert decoded["rows"] == [
+        [10, 10, 1.5, 1.5, True, True, 1704164645000, 1704164645000, 1706745600000, 1706745600000, "a", 1],
+        [20, 20, 2.5, 2.5, False, False, 1717747750000, 1717747750000, 1709510400000, 1709510400000, "b", 9007199254740991],
+        [10, 10, 1.5, 1.5, True, True, 1704164645000, 1704164645000, 1706745600000, 1706745600000, "a", 1],
+        [None, None, None, None, None, None, None, None, None, None, None, None],
+    ]
+    for name in ("when", "day"):
+        assert decoded["timestamps"][name] == decoded["timestamps"][f"{name}_coded"]
+    assert decoded["timestamps"]["day"] == [1706745600000, 1709510400000, 1706745600000, None]
+    assert kinds(typed_decoded["fields"]) == [
+        ("hex", "h3", "H3"),
+        ("epoch", "timestamp", "DATETIME"),
+        ("missing_when", "timestamp", "DATETIME"),
+        ("unsigned", "integer", "INT"),
+        ("whole", "real", "FLOAT"),
+        ("missing_count", "integer", "INT"),
+        ("missing_score", "real", "FLOAT"),
+        ("missing_flag", "boolean", "BOOLEAN"),
+    ]
+    assert typed_decoded["rows"] == [
+        ["8928308280fffff", 0, None, 0, 10.0, None, None, None],
+        ["8928308280fffff", 1000, None, 2**53 - 1, 0.0, None, None, None],
+        ["8928308280fffff", 0, None, 0, 10.0, None, None, None],
+        ["8928308280fffff", None, None, None, None, None, None, None],
+    ]
+    assert typed_decoded["timestamps"]["epoch"] == [0, 1000, 0, None]
+    assert kinds(empty_decoded["fields"]) == [
+        ("count", "integer", "INT"),
+        ("score", "real", "FLOAT"),
+        ("flag", "boolean", "BOOLEAN"),
+        ("when", "timestamp", "DATETIME"),
+        ("label", "string", "STRING"),
+    ]
+    assert empty_decoded["rows"] == []
+
+
+def test_nested_dictionary_values_survive_widget_ipc(load_widget_datasets):
+    import pyarrow as pa
+
+    def batch(values):
+        inner = pa.DictionaryArray.from_arrays(pa.array([1, None, 0]), pa.array(values, type=pa.int32()))
+        return pa.DictionaryArray.from_arrays(pa.array([2, 0, 1, 2, None], type=pa.int8()), inner)
+
+    column = pa.chunked_array([batch([42, 17]), batch([91, 63])])
+    table = pa.table({"count": column})
+    empty = pa.table({"count": pa.chunked_array([], type=column.type)})
+    state = KeplerGl(data={"sample": table, "empty": empty}).get_state("data")["data"]
+    decoded, empty_decoded = load_widget_datasets(state["sample"], state["empty"])
+
+    assert decoded["fields"][0]["type"] == empty_decoded["fields"][0]["type"] == "integer"
+    assert [row[0] for row in decoded["rows"]] == column.to_pylist()
+    assert empty_decoded["rows"] == []
+
+
 @pytest.mark.parametrize(("width", "precision"), [(32, 9), (64, 18), (128, 38), (256, 76)])
 def test_arrow_decimal_storage_widths(load_widget_datasets, width, precision):
     from decimal import Decimal

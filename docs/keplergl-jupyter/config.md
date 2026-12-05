@@ -80,7 +80,7 @@ layer["config"]["columns"]["geojson"] = gdf.geometry.name
 
 Use this config in the widget and with `save_to_html()`. For a GeoDataFrame with rows, the exporter writes GeoJSON and changes the active geometry field reference to `_geojson` in the embedded config. For a zero-row frame, it exports the original field names, so the layer still needs the frame's geometry column name.
 
-The widget supports quantile coloring for a signed 64-bit integer column when every non-null value is between `-(2**53 - 1)` and `2**53 - 1`, inclusive. If a value falls outside that range, the widget preserves the entire column as `BigInt`, and quantile coloring on that column remains unsupported.
+The widget supports quantile coloring for a signed or unsigned 64-bit integer column when every non-null value is between `-(2**53 - 1)` and `2**53 - 1`, inclusive. If a value falls outside that range, the widget preserves the entire column as `BigInt`, and quantile coloring on that column remains unsupported.
 
 ## Drawn polygons and rectangles
 

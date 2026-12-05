@@ -28,6 +28,20 @@ def _debug(msg):
 
 def _arrow_table_to_base64(table: pa.Table) -> str:
     """Serialize an Arrow table to a base64-encoded IPC stream."""
+    # IPC can describe one dictionary encoding per field. Flatten any additional
+    # levels in the dictionary values before writing, retaining the outer indices.
+    for i, field in enumerate(table.schema):
+        dtype = field.type
+        while pa.types.is_dictionary(dtype) and pa.types.is_dictionary(dtype.value_type):
+            dtype = pa.dictionary(dtype.index_type, dtype.value_type.value_type, dtype.ordered)
+            chunks = []
+            for chunk in table.column(i).chunks:
+                inner = chunk.dictionary
+                values = inner.dictionary.take(inner.indices)
+                chunks.append(pa.DictionaryArray.from_arrays(
+                    chunk.indices, values, ordered=dtype.ordered,
+                ))
+            table = table.set_column(i, field.with_type(dtype), pa.chunked_array(chunks, type=dtype))
     sink = pa.BufferOutputStream()
     with pa.ipc.new_stream(sink, table.schema) as writer:
         writer.write_table(table)
