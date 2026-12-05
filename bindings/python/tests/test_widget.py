@@ -155,6 +155,33 @@ def test_add_data_notifies_after_inplace_dataframe_edit(monkeypatch):
     assert sent["data"]["data"] == [[40.0, -122.4]]
 
 
+def test_add_data_notifies_after_inplace_geojson_edit(monkeypatch):
+    """A GeoJSON dict is stored by identity, so an in-place edit must notify."""
+    geo = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [1, 2]},
+            "properties": {"name": "old"},
+        }],
+    }
+    widget = KeplerGl(data={"places": geo})
+    events = []
+    widget.observe(lambda change: events.append(change["name"]), names="data")
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    geo["features"][0]["properties"]["name"] = "new"
+    widget.add_data(geo, name="places")
+
+    assert widget.data["places"]["features"][0]["properties"]["name"] == "new"
+    assert events == ["data"]
+    send.assert_called_once()
+    sent = send.call_args.kwargs["data"]["state"]["data"]["places"]
+    assert sent["format"] == "geojson"
+    assert sent["data"]["features"][0]["properties"]["name"] == "new"
+
+
 def test_add_data_notifies_after_inplace_geodataframe_edit(sample_gdf, monkeypatch):
     """A GeoDataFrame is stored by identity too, so an in-place edit must notify."""
     import base64
@@ -1003,6 +1030,68 @@ def test_widget_interval_category_state_is_json_serializable():
     state = KeplerGl(data={"data": df}).get_state()["data"]
     assert state["data"]["data"]["data"] == [[37.8, "(0, 10]"]]
     json_packer(state)
+
+
+def test_geodataframe_periods_reach_widget_as_labels(load_widget_datasets):
+    """GeoDataFrame periods stay readable after the widget loads the dataset.
+
+    The JavaScript loader was receiving monthly storage ordinals 648 and 649.
+    Regression for https://github.com/keplergl/kepler.gl/issues/4658.
+    """
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    gdf = gpd.GeoDataFrame(
+        {
+            "v": pd.Series([
+                pd.Period("2024-01", freq="M"),
+                pd.Period("2024-02", freq="M"),
+                pd.NaT,
+            ]),
+            "quarter": pd.Series([
+                pd.Period("2024Q1", freq="Q-DEC"),
+                pd.NaT,
+                pd.Period("2024Q2", freq="Q-DEC"),
+            ], dtype="category"),
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+        crs=4326,
+    )
+    decoded, = load_widget_datasets(KeplerGl(data={"gdf": gdf}).get_state("data")["data"]["gdf"])
+    assert [(field["name"], field["type"]) for field in decoded["fields"]] == [
+        ("v", "string"),
+        ("quarter", "string"),
+        ("geometry", "geojson"),
+    ]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["2024-01", "2024Q1"],
+        ["2024-02", None],
+        [None, "2024Q2"],
+    ]
+
+
+def test_geodataframe_arrow_backed_and_mixed_frequency_periods(load_widget_datasets):
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    quarter = pd.Period("1969Q4", freq="Q-MAR")
+    quarters = pa.array(pd.Series([quarter, pd.NaT, quarter]))
+    frame = gpd.GeoDataFrame(
+        {
+            "arrow_quarter": quarters.to_pandas(types_mapper=pd.ArrowDtype),
+            "mixed": [pd.Period("2024-01", freq="M"), quarter, None],
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+    )
+    payload = KeplerGl(data={"gdf": frame}).get_state("data")["data"]["gdf"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"][:2]] == ["string", "string"]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["1969Q4", "2024-01"], [None, "1969Q4"], ["1969Q4", None],
+    ]
 
 
 def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):

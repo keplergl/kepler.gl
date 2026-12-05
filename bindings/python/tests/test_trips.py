@@ -245,6 +245,78 @@ def test_rows_with_missing_trip_ids_form_an_unnamed_trip():
     assert "id" not in collection["features"][0]
 
 
+def test_tuple_column_names_are_json_property_keys(tmp_path):
+    """MultiIndex labels cannot be GeoJSON property keys.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4653.
+    """
+    points = gpd.GeoDataFrame(
+        {
+            "when": [1704067200, 1704067260],
+            ("meta", "tag"): ["same", "same"],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    columns = list(points.columns)
+    collection = geodataframe_to_trip_geojson(points, "when")
+
+    feature, = collection["features"]
+    assert feature["properties"] == {"('meta', 'tag')": "same"}
+    assert json.loads(json.dumps(collection))["features"][0]["properties"] == feature["properties"]
+    assert list(points.columns) == columns
+
+    out = tmp_path / "trip.html"
+    KeplerGl(data={"trip": collection}).save_to_html(file_name=out)
+    assert "('meta', 'tag')" in out.read_text()
+
+
+def test_colliding_tuple_and_string_column_names_are_rejected():
+    points = gpd.GeoDataFrame(
+        {
+            "when": [1704067200, 1704067260],
+            ("meta", "tag"): ["same", "same"],
+            "('meta', 'tag')": ["other", "other"],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    with pytest.raises(ValueError, match="property name"):
+        geodataframe_to_trip_geojson(points, "when")
+
+
+def test_multiindex_columns_produce_json_coordinates_and_properties():
+    points = gpd.GeoDataFrame(
+        {
+            ("when", ""): [2, 1],
+            ("height", ""): [5, 5],
+            ("meta", "tag"): ["same", "same"],
+        },
+        geometry=[Point(1, 1), Point(0, 0)],
+        crs=4326,
+    )
+    assert isinstance(points.columns, pd.MultiIndex)
+    collection = geodataframe_to_trip_geojson(points, "when", altitude="height")
+    feature, = json.loads(json.dumps(collection))["features"]
+    assert feature["geometry"]["coordinates"] == [[0, 0, 5, 1], [1, 1, 5, 2]]
+    assert feature["properties"] == {"('meta', 'tag')": "same"}
+
+
+@pytest.mark.parametrize("second_label", ["('meta', 'tag')", ("meta", "tag")])
+def test_property_name_cannot_identify_different_columns_across_trips(second_label):
+    points = gpd.GeoDataFrame(
+        {"when": [1, 2, 1, 2], "trip": ["A", "A", "B", "B"]},
+        geometry=[Point(i, i) for i in range(4)],
+        crs=4326,
+    )
+    points[("meta", "tag")] = ["a", "a", "b", "c"]
+    points.insert(len(points.columns), second_label, [1, 2, 3, 3], allow_duplicates=True)
+    first_trip = geodataframe_to_trip_geojson(points.iloc[:2], "when")
+    assert first_trip["features"][0]["properties"] == {"trip": "A", "('meta', 'tag')": "a"}
+    with pytest.raises(ValueError, match="property name"):
+        geodataframe_to_trip_geojson(points, "when", group_by="trip")
+
+
 def test_user_column_named_trip_timestamp_can_identify_a_trip():
     points = _one_trip().rename(columns={"vendor": "_trip_timestamp"})
     collection = geodataframe_to_trip_geojson(points, "timestamp", group_by="_trip_timestamp")
