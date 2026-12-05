@@ -6,6 +6,7 @@ import {z} from 'zod';
 import {addDataToMap} from '@kepler.gl/actions';
 import {readFileInBatches, processFileData} from '@kepler.gl/processors';
 import type {ProcessFileDataContent} from '@kepler.gl/processors';
+import {generateHashIdFromString} from '@kepler.gl/utils';
 import type {KeplerContext} from './types';
 import {getLocalDataLoaders} from './local-data-loaders';
 
@@ -25,20 +26,6 @@ function fileNameFromDataUrl(parsedUrl: URL): string {
   // data:text/csv;base64,... → pathname is "text/csv;base64,"
   const mime = parsedUrl.pathname.split(';')[0].toLowerCase();
   return `data${DATA_URL_EXTENSIONS[mime] ?? ''}`;
-}
-
-// Same 32-bit string hash the processors use for dataset ids — applied to a
-// data URL's content so the dataset id is content-derived (unique per payload)
-// without storing the whole (potentially large) data URL in the metadata.
-function hashString(str: string): string {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    // eslint-disable-next-line no-bitwise
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    // eslint-disable-next-line no-bitwise
-    hash |= 0;
-  }
-  return hash.toString(36);
 }
 
 export const loadDataCommandId = 'map.load-data' as const;
@@ -106,7 +93,8 @@ export function getLoadDataCommand(ctx: KeplerContext): RoomCommand {
         } catch {
           throw new Error(`Invalid URL: ${url}`);
         }
-        if (parsedUrl.protocol === 'data:') {
+        const isDataUrl = parsedUrl.protocol === 'data:';
+        if (isDataUrl) {
           // Cap the size so a huge embedded payload can't stall the load or
           // bloat the tool input. Larger local files can use the stdio bridge's
           // filePath input without encoding the data into a tool argument.
@@ -152,27 +140,18 @@ export function getLoadDataCommand(ctx: KeplerContext): RoomCommand {
         // `data.csv?x=1`) don't end up in the dataset name. A data URL has no
         // pathname — fall back to a name derived from its MIME type so the
         // dataset gets a sensible default label (e.g. `data.csv`).
-        const urlFileName =
-          parsedUrl.protocol === 'data:'
-            ? fileNameFromDataUrl(parsedUrl)
-            : parsedUrl.pathname.split('/').pop() || 'data';
+        const urlFileName = isDataUrl
+          ? fileNameFromDataUrl(parsedUrl)
+          : parsedUrl.pathname.split('/').pop() || 'data';
         const fileName = isLocalResource ? decodeURIComponent(urlFileName) : urlFileName;
         // Carry the Blob's MIME type into the File so loader selection in
         // readFileInBatches can use it — a URL with no extension (or a
         // misleading one) would otherwise leave file.type empty and fail to
         // pick the right loader.
         const file = new File([blob], fileName, {type: blob.type || undefined});
-        // Preserve the source URL so processors hash by URL (avoiding dataset-id
-        // collisions between same-named files) and can attach externally-hosted
-        // metadata — mirrors loadExternallyHostedDataset. Use the RESOLVED href
-        // so a relative path and its absolute form hash to the same dataset id.
-        // For a data URL the href IS the content (potentially large) — hash it
-        // down so the id stays content-derived (unique per payload) without
-        // storing the whole payload in the dataset metadata.
-        const sourceUrl =
-          parsedUrl.protocol === 'data:' ? `data:${hashString(parsedUrl.href)}` : parsedUrl.href;
-        if (!isLocalResource) {
-          (file as File & {keplerSourceUrl?: string}).keplerSourceUrl = sourceUrl;
+        // Only remote files have a source to fetch again when reopening a project.
+        if (!isLocalResource && !isDataUrl) {
+          (file as File & {keplerSourceUrl?: string}).keplerSourceUrl = parsedUrl.href;
         }
 
         const batches = await readFileInBatches({
@@ -216,6 +195,11 @@ export function getLoadDataCommand(ctx: KeplerContext): RoomCommand {
             d.info.id = `local-${resourceId}-${index}`;
           }
           if (d?.info) {
+            if (isDataUrl) {
+              // Keep the ID previously derived by the processor from a data:<hash> source.
+              const contentHash = generateHashIdFromString(parsedUrl.href);
+              d.info.id = generateHashIdFromString(`data:${contentHash}`);
+            }
             d.info.label = datasetName ?? d.info.label ?? fileName;
           }
         }
