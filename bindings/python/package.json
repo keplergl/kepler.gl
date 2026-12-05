@@ -10,12 +10,16 @@
   },
   "devDependencies": {
     "@anywidget/types": "^0.2.0",
+    "@eslint/js": "^10.0.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
     "esbuild": "^0.25.0",
     "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-prettier": "^5.5.7",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "prettier": "^3.2.0",
     "typescript": "^5.6.0"
   },
