@@ -5,11 +5,14 @@
 
 import datetime
 import math
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal
+from fractions import Fraction
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+
+from .serializers import _decimal_to_json_number
 
 
 def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0):
@@ -45,7 +48,8 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
         return {"type": "FeatureCollection", "features": []}
     # A private column label lets callers use any column name for their data.
     time_column = object()
-    frame[time_column] = times
+    # Keep whole seconds exact when a trip also contains missing or fractional values.
+    frame[time_column] = pd.array(times, dtype=object)
     located = frame.geometry.notna() & ~frame.geometry.is_empty
     complete = located & frame[time_column].notna()
     if not complete.any():
@@ -75,12 +79,15 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
         coordinates = []
         for _, row in ordered.iterrows():
             geom = row[geometry_name]
+            seconds = row[time_column]
+            if isinstance(seconds, Fraction):
+                seconds = float(seconds)
             coordinates.append(
                 [
                     _coordinate_number(geom.x, "longitude"),
                     _coordinate_number(geom.y, "latitude"),
                     _altitude_value(row, altitude),
-                    round(row[time_column], 3),
+                    round(seconds, 3),
                 ]
             )
         feature = {
@@ -110,6 +117,13 @@ def _time_values(frame, timestamp):
 def _unix_time(value):
     if value is None or value is pd.NaT:
         return None
+    if isinstance(value, Decimal):
+        try:
+            number = _decimal_to_json_number(value, "timestamp")
+        except ValueError as exc:
+            raise _unsupported_timestamp(value) from exc
+        # Two distinct fractional timestamps can map to the same JSON float.
+        return Fraction(value) if isinstance(number, float) else number
     try:
         if pd.isna(value):
             return None
@@ -131,8 +145,6 @@ def _unix_time(value):
             return None
         number = float(value)
         return int(number) if number.is_integer() else number
-    if isinstance(value, Decimal):
-        return _decimal_unix_time(value)
     raise ValueError(f"Unsupported timestamp {value!r}. Use a Unix time or a datetime.")
 
 
@@ -177,27 +189,11 @@ def _numpy_datetime_to_unix(value):
     count = int(value.astype(np.int64)) * int(step)
     if unit in _SECONDS_PER_UNIT:
         return count * _SECONDS_PER_UNIT[unit]
-    seconds, remainder = divmod(count, _UNITS_PER_SECOND[unit])
+    units_per_second = _UNITS_PER_SECOND[unit]
+    seconds, remainder = divmod(count, units_per_second)
     if remainder == 0:
         return seconds
-    return seconds + remainder / _UNITS_PER_SECOND[unit]
-
-
-def _decimal_unix_time(value):
-    """Unix seconds for a Decimal. Non-finite values are missing timestamps."""
-    with localcontext() as ctx:
-        ctx.traps[InvalidOperation] = False
-        if not value.is_finite():
-            return None
-        if value == value.to_integral_value():
-            try:
-                return int(value)
-            except (ValueError, OverflowError) as exc:
-                raise _unsupported_timestamp(value) from exc
-        number = float(value)
-    if not math.isfinite(number) or (number == 0 and value != 0):
-        raise _unsupported_timestamp(value)
-    return int(number) if number.is_integer() else number
+    return Fraction(count, units_per_second)
 
 
 def _reject_non_points(geometry):

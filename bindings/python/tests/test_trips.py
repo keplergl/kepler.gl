@@ -193,6 +193,42 @@ def test_numpy_datetime64_and_decimal_timestamps_are_unix_seconds(monkeypatch):
     json.dumps(decimal_coordinates)
 
 
+def test_pre_epoch_numpy_datetime_rounds_like_native_datetime():
+    native = datetime.datetime(1969, 12, 31, 23, 59, 59, 998500)
+    times = pd.Series([np.datetime64(native), native, np.datetime64(1, "s")], dtype=object)
+    coordinates = _coordinates(geodataframe_to_trip_geojson(_one_trip(times), "timestamp"))
+    assert [point[3] for point in coordinates] == [-0.002, -0.002, 1]
+
+
+@pytest.mark.parametrize("times", [
+    [np.datetime64("2024-01-01T00:00:00.000000002"), np.datetime64("2024-01-01T00:00:00.000000001")],
+    [Decimal("1704067200.000000002"), Decimal("1704067200.000000001")],
+])
+def test_submillisecond_trip_points_keep_chronological_order(times):
+    points = _one_trip(pd.Series([*times, 1704067200], dtype=object))
+    coordinates = _coordinates(geodataframe_to_trip_geojson(points, "timestamp"))
+    assert coordinates == [
+        [-74.20987, 40.81765, 0, 1704067200],
+        [-74.20986, 40.81773, 0, 1704067200],
+        [-74.20998, 40.81746, 0, 1704067200],
+    ]
+
+
+@pytest.mark.parametrize("value", ["1e309", "-1e309", "1e-400"])
+def test_decimal_timestamp_outside_json_number_range_is_rejected(value):
+    points = _one_trip([Decimal(0), Decimal(1), Decimal(value)])
+    with pytest.raises(ValueError, match="Unsupported timestamp"):
+        geodataframe_to_trip_geojson(points, "timestamp")
+
+
+@pytest.mark.parametrize("missing", ["NaN", "sNaN"])
+def test_missing_decimal_does_not_change_other_timestamp_values_or_order(missing):
+    times = [Decimal("9007199254740993"), Decimal(missing), Decimal("9007199254740992")]
+    coordinates = _coordinates(geodataframe_to_trip_geojson(_one_trip(times), "timestamp"))
+    assert [point[3] for point in coordinates] == [9007199254740992, 9007199254740993]
+    assert all(isinstance(point[3], int) for point in coordinates)
+
+
 def test_unused_categorical_trip_ids_do_not_create_features():
     points = _one_trip()
     points["vendor"] = pd.Categorical(points["vendor"], categories=["A", "B"])
