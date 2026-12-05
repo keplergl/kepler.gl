@@ -324,6 +324,84 @@ def test_user_column_named_trip_timestamp_can_identify_a_trip():
     assert collection["features"][0]["properties"] == {"_trip_timestamp": "A"}
 
 
+class _Pin:
+    def __str__(self):
+        return "pin"
+
+
+def test_constant_structured_properties_keep_json_structure():
+    pin = _Pin()
+    shared = {"id": pin, "scores": np.array([1.0, 2.5])}
+    detail = {
+        "n": np.int64(4),
+        "ok": np.True_,
+        "missing": None,
+        "score": np.float64(1.5),
+        "when": pd.Timestamp("2024-01-01T00:00:00Z"),
+        "codes": {1: "a"},
+        "pair": ("x", np.int64(2)),
+        "path": [{"a": np.int64(1)}],
+    }
+    points = gpd.GeoDataFrame(
+        {
+            "when": [1704067200, 1704067260],
+            "meta": [{"a": 1}, {"a": 1}],
+            "tags": [["a", "b"], ["a", "b"]],
+            "detail": [detail, dict(detail)],
+            "empty_tags": [[], []],
+            "empty_meta": [{}, {}],
+            "shared": [shared, shared],
+            "note": [{"k": 1}, {"k": 2}],
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+
+    properties = geodataframe_to_trip_geojson(points, "when")["features"][0]["properties"]
+
+    assert properties["meta"] == {"a": 1}
+    assert properties["tags"] == ["a", "b"]
+    assert properties["detail"] == {
+        "n": 4,
+        "ok": True,
+        "missing": None,
+        "score": 1.5,
+        "when": "2024-01-01T00:00:00+00:00",
+        "codes": {"1": "a"},
+        "pair": ["x", 2],
+        "path": [{"a": 1}],
+    }
+    assert properties["empty_tags"] == []
+    assert properties["empty_meta"] == {}
+    assert properties["shared"] == {"id": "pin", "scores": [1, 2.5]}
+    assert "note" not in properties
+    assert json.loads(json.dumps(properties)) == properties
+    assert points["meta"].tolist() == [{"a": 1}, {"a": 1}]
+    assert points["tags"].tolist() == [["a", "b"], ["a", "b"]]
+
+
+def test_colliding_object_keys_preserve_both_entries_as_text():
+    codes = {1: "numeric", "1": "text"}
+    points = _one_trip()
+    points["meta"] = [{"codes": codes, "active": True}] * len(points)
+
+    feature, = geodataframe_to_trip_geojson(points, "timestamp")["features"]
+    assert feature["properties"]["meta"] == {"codes": str(codes), "active": True}
+
+
+def test_circular_references_become_text_and_shared_values_stay_structured():
+    circular = {}
+    circular["children"] = [circular]
+    shared = {"name": "stop"}
+    points = _one_trip()
+    points["meta"] = [[circular, shared, shared]] * len(points)
+
+    feature, = geodataframe_to_trip_geojson(points, "timestamp")["features"]
+    assert json.loads(json.dumps(feature["properties"]["meta"])) == [
+        {"children": [str(circular)]}, {"name": "stop"}, {"name": "stop"}
+    ]
+
+
 def test_groups_stay_separate_and_altitude_comes_from_a_column():
     points = _one_trip()
     points["vendor"] = ["B", "A", "A"]

@@ -4,6 +4,7 @@
 """Build trip GeoJSON from point GeoDataFrames."""
 
 import datetime
+import json
 import math
 from decimal import Decimal
 from fractions import Fraction
@@ -35,7 +36,8 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
 
     Returns:
         A GeoJSON FeatureCollection. A column that stays constant within a
-        trip is copied onto the feature. The property name is a JSON string,
+        trip is copied onto the feature. JSON objects and arrays keep their
+        structure. The property name is a JSON string,
         so a MultiIndex label such as ``("meta", "tag")`` is stored as
         ``"('meta', 'tag')"``. If two columns contribute the same property
         name anywhere in the collection, a ValueError is raised.
@@ -249,7 +251,7 @@ def _constant_properties(trip, skipped, property_sources):
         values = series.drop_duplicates()
         if len(values) != 1:
             continue
-        value = _json_scalar(values.iloc[0])
+        value = _json_value(values.iloc[0])
         if value is None:
             continue
         name = str(_column_name_level(column))
@@ -260,6 +262,42 @@ def _constant_properties(trip, skipped, property_sources):
             )
         properties[name] = value
     return properties
+
+
+def _json_value(value, ancestors=()):
+    """Return one constant property as a JSON value.
+
+    Dictionaries and lists keep their structure. ``str`` on those containers
+    is a Python representation, not JSON. Tuples and NumPy arrays become
+    lists, and object keys become strings. Circular references and dicts
+    with conflicting JSON keys fall back to text. Leaves use ``_json_scalar``.
+    """
+    if not isinstance(value, (dict, list, tuple, np.ndarray)):
+        return _json_scalar(value)
+    if id(value) in ancestors:
+        return str(value)
+    ancestors = (*ancestors, id(value))
+
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            name = _json_object_key(key, ancestors)
+            if name in result:
+                return str(value)
+            result[name] = _json_value(item, ancestors)
+        return result
+    if isinstance(value, np.ndarray):
+        return _json_value(value.tolist(), ancestors)
+    return [_json_value(item, ancestors) for item in value]
+
+
+def _json_object_key(key, ancestors):
+    if isinstance(key, str):
+        return key
+    converted = _json_value(key, ancestors)
+    if isinstance(converted, str):
+        return converted
+    return json.dumps(converted, ensure_ascii=False)
 
 
 def _json_scalar(value):
