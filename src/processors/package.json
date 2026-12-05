@@ -51,6 +51,7 @@
     "@loaders.gl/wkt": "^4.4.5",
     "@loaders.gl/zip": "^4.4.5",
     "@mapbox/geojson-normalize": "0.0.1",
+    "@noble/hashes": "1.4.0",
     "@turf/helpers": "^7.2.0",
     "apache-arrow": ">=15.0.0",
     "d3-dsv": "^2.0.0",

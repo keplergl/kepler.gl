@@ -839,22 +839,45 @@ test('#composerStateReducer - replaceDataInMapUpdater', t => {
   t.end();
 });
 
-test('#composerStateReducer - Add Data imports the datasets in a remote ZIP', async t => {
-  const originalFetch = global.fetch;
-  const source = 'https://example.test/data.ZIP?version=1';
+function stationShapefile(name = 'Station') {
   const shape = writeShapefile({
     type: 'FeatureCollection',
     features: [
       {
         type: 'Feature',
-        geometry: {type: 'Point', coordinates: [-122.42, 37.77]},
-        properties: {name: 'Station'}
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [0, 0],
+              [2, 0],
+              [0, 2],
+              [0, 0]
+            ]
+          ]
+        },
+        properties: {name}
       }
     ]
   });
-  const shapeFiles = Object.fromEntries(
+  return Object.fromEntries(
     Object.entries(shape).map(([ext, bytes]) => [`stations.${ext}`, bytes])
   );
+}
+
+async function createZipImportStore(visState = {}) {
+  const store = createStore(
+    keplerGlReducer.initialState({mapStyle: {styleType: 'no_map'}, visState}),
+    applyMiddleware(taskMiddleware)
+  );
+  await store.dispatch(registerEntry({id: 'test'}));
+  return store;
+}
+
+test('#composerStateReducer - Add Data imports the datasets in a remote ZIP', async t => {
+  const originalFetch = global.fetch;
+  const source = 'https://example.test/data.ZIP?version=1';
+  const shapeFiles = stationShapefile();
   try {
     for (const [files, labels] of [
       [
@@ -881,11 +904,10 @@ test('#composerStateReducer - Add Data imports the datasets in a remote ZIP', as
         return new Response(zip);
       };
       drainTasksForTesting();
-      const store = createStore(
-        keplerGlReducer.initialState({mapStyle: {styleType: 'no_map'}}),
-        applyMiddleware(taskMiddleware)
-      );
-      await store.dispatch(registerEntry({id: 'test'}));
+      const loadOptions = files['extra.csv']
+        ? {core: {fetch: global.fetch}}
+        : {fetch: global.fetch};
+      const store = await createZipImportStore({loadOptions});
       const staged = remoteDatasetFromUrl(source);
       t.equal(downloads, 0, 'staging the URL defers its download');
       await store.dispatch(wrapTo('test', loadFilesSuccess([staged], {autoCreateLayers: false})));
@@ -909,7 +931,7 @@ test('#composerStateReducer - Add Data imports the datasets in a remote ZIP', as
         } else {
           const name = table.fields.find(field => field.name === 'name');
           t.equal(
-            table.dataContainer.valueAt(0, name.fieldIdx),
+            name && table.dataContainer.valueAt(0, name.fieldIdx),
             'Station',
             'resolves the DBF sidecar'
           );
@@ -938,6 +960,183 @@ test('#composerStateReducer - Add Data imports the datasets in a remote ZIP', as
       if (files['notes.txt']) {
         t.ok(messages.includes('notes.txt'), 'identifies an unsupported member');
       }
+    }
+  } finally {
+    global.fetch = originalFetch;
+    drainTasksForTesting();
+  }
+  t.end();
+});
+
+test('#composerStateReducer - a ZIP replacement keeps the polygon layer on the shapefile', async t => {
+  const originalFetch = global.fetch;
+  const source = 'https://example.test/original.zip';
+  const replacement = 'https://example.test/replacement.zip';
+  const originalZip = await ZipWriter.encode(stationShapefile('original'));
+  try {
+    for (const corrupt of [false, true]) {
+      const incoming = await ZipWriter.encode({
+        'extra.csv': 'value,n\nsibling,1',
+        ...(corrupt ? {'stations.shp': 'invalid shapefile bytes'} : stationShapefile('updated'))
+      });
+      global.fetch = async url => new Response(url === source ? originalZip : incoming);
+      const store = await createZipImportStore();
+      const original = remoteDatasetFromUrl(source);
+      await store.dispatch(wrapTo('test', loadFilesSuccess([original])));
+      const [originalLayer] = store.getState().test.visState.layers;
+      await store.dispatch(
+        wrapTo(
+          'test',
+          confirmReplaceDataset({
+            datasetToReplaceId: original.info.id,
+            result: [remoteDatasetFromUrl(replacement)]
+          })
+        )
+      );
+      const {
+        visState: {datasets, layers},
+        uiState
+      } = store.getState().test;
+      const polygon = layers.find(layer => layer.id === originalLayer.id);
+      t.equal(polygon?.type, 'geojson', 'keeps the original polygon layer');
+      const table = datasets[polygon?.config.dataId];
+      const field = table?.fields.find(f => f.name === 'name');
+      t.equal(
+        field && table.dataContainer.valueAt(0, field.fieldIdx),
+        corrupt ? 'original' : 'updated'
+      );
+      t.ok(
+        Object.values(datasets).some(dataset => dataset.label === 'extra.csv'),
+        'imports the CSV sibling'
+      );
+      if (corrupt) {
+        t.equal(
+          table?.id,
+          original.info.id,
+          'a failed shapefile leaves the original table in place'
+        );
+        t.ok(
+          uiState.notifications.some(item => item.message.includes('stations.shp')),
+          'reports the failed target'
+        );
+      } else {
+        t.equal(
+          table?.label,
+          'stations.shp',
+          'targets the shapefile even when the CSV comes first'
+        );
+        t.notOk(datasets[original.info.id], 'replaces the old table');
+      }
+    }
+  } finally {
+    global.fetch = originalFetch;
+    drainTasksForTesting();
+  }
+  t.end();
+});
+
+test('#composerStateReducer - reimporting a ZIP updates the shapefile and preserves its layer', async t => {
+  const originalFetch = global.fetch;
+  const source = 'https://example.test/Aa.zip?token=private';
+  const store = await createZipImportStore();
+  const staged = remoteDatasetFromUrl(source);
+  const load = async (files, entry = staged) => {
+    const bytes = await ZipWriter.encode(files);
+    global.fetch = async () => new Response(bytes);
+    await store.dispatch(wrapTo('test', loadFilesSuccess([entry])));
+    return store.getState().test;
+  };
+  try {
+    // A saved single-shapefile reference contains only the URL, with no member name.
+    const original = await load(stationShapefile('original'), {
+      ...staged,
+      info: {...staged.info, label: 'Field survey'},
+      metadata: {source}
+    });
+    const id = staged.info.id;
+    const [layer] = original.visState.layers;
+    const mixed = await load({'extra.csv': 'value,n\nsibling,1', ...stationShapefile('updated')});
+    t.equal(Object.keys(mixed.visState.datasets).length, 2, 'adds only the new CSV');
+    const table = mixed.visState.datasets[id];
+    t.equal(table.label, 'Field survey', 'retains the saved dataset label');
+    const field = table.fields.find(f => f.name === 'name');
+    t.equal(
+      table.dataContainer.valueAt(0, field.fieldIdx),
+      'updated',
+      'updates the existing dataset ID'
+    );
+    t.deepEqual(
+      mixed.visState.layers.map(l => [l.id, l.config.dataId]),
+      [[layer.id, id]],
+      'keeps the configured layer'
+    );
+    const embedded = mixed.visState.schema.getDatasetToSave(mixed);
+    t.ok(
+      embedded.every(({data}) => data.allData.length === 1),
+      'embeds both members'
+    );
+    t.notOk(
+      JSON.stringify(embedded).includes('token=private'),
+      'embedded tables omit the signed URL'
+    );
+
+    const single = await load(stationShapefile('latest'));
+    const saved = single.visState.schema.getDatasetToSave(single).find(({data}) => data.id === id);
+    t.deepEqual(
+      saved.data.metadata,
+      {source},
+      'returns to a URL reference when only the shapefile remains'
+    );
+    t.deepEqual(saved.data.allData, [], 'the reference excludes rows');
+    t.deepEqual(
+      single.visState.layers.map(l => [l.id, l.config.dataId]),
+      [[layer.id, id]]
+    );
+
+    const other = remoteDatasetFromUrl(source.replace('Aa.zip', 'BB.zip'));
+    const separate = await load(
+      {'extra.csv': 'value,n\nsibling,2', ...stationShapefile('other')},
+      other
+    );
+    t.equal(
+      Object.keys(separate.visState.datasets).length,
+      4,
+      'a mixed ZIP with a colliding URL hash gets separate datasets'
+    );
+    t.equal(
+      separate.visState.datasets[id].dataContainer.valueAt(0, field.fieldIdx),
+      'latest',
+      'the original URL keeps its rows'
+    );
+  } finally {
+    global.fetch = originalFetch;
+    drainTasksForTesting();
+  }
+  t.end();
+});
+
+test('#composerStateReducer - ZIP members with colliding filename hashes retain distinct IDs', async t => {
+  const originalFetch = global.fetch;
+  const store = await createZipImportStore();
+  const staged = remoteDatasetFromUrl('https://example.test/members.zip');
+  const rows = {'Aa.csv': 'first', 'BB.csv': 'second'};
+  try {
+    let previousIds;
+    for (const names of [Object.keys(rows), Object.keys(rows).reverse()]) {
+      const bytes = await ZipWriter.encode(
+        Object.fromEntries(names.map(name => [name, `value,n\n${rows[name]},1`]))
+      );
+      global.fetch = async () => new Response(bytes);
+      await store.dispatch(wrapTo('test', loadFilesSuccess([staged])));
+      const tables = Object.values(store.getState().test.visState.datasets);
+      t.deepEqual(
+        Object.fromEntries(tables.map(table => [table.label, table.dataContainer.valueAt(0, 0)])),
+        rows,
+        'keeps each member and its own rows'
+      );
+      const ids = Object.fromEntries(tables.map(table => [table.label, table.id]));
+      if (previousIds) t.deepEqual(ids, previousIds, 'reordering the archive retains both IDs');
+      previousIds = ids;
     }
   } finally {
     global.fetch = originalFetch;
@@ -1034,6 +1233,26 @@ test('#composerStateReducer - replacing from a ZIP uses the first dataset and ad
     t.ok(
       layers.length && layers.every(layer => layer.config.dataId === first?.id),
       'remaps existing layers once'
+    );
+
+    const invalid = await ZipWriter.encode({
+      'invalid.shp': 'broken',
+      'first.csv': 'value,n\nchanged,1'
+    });
+    global.fetch = async () => new Response(invalid);
+    await store.dispatch(
+      wrapTo(
+        'test',
+        confirmReplaceDataset({
+          datasetToReplaceId: first.id,
+          result: [remoteDatasetFromUrl('https://example.test/replacement.zip')]
+        })
+      )
+    );
+    t.equal(
+      store.getState().test.visState.datasets[first.id],
+      first,
+      'a failed target cannot overwrite the original through a sibling with the same ID'
     );
   } finally {
     global.fetch = originalFetch;

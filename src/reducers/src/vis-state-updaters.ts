@@ -3816,6 +3816,8 @@ function createNewDataEntryTask(
       progress?.phase === 'processing' ? 'processing' : undefined
     );
   if (dataset.metadata?.expandArchive) {
+    const sourceId = dataset.info?.id;
+    const sourceTable = sourceId && state.datasets[sourceId];
     return LOAD_REMOTE_ZIP_TASK({
       arg: {
         source: dataset.metadata.source,
@@ -3823,17 +3825,39 @@ function createNewDataEntryTask(
         loadOptions: state.loadOptions
       },
       onProgress
-    }).chain(({datasets: members, errors}: Awaited<ReturnType<typeof loadRemoteZipDatasets>>) =>
-      Task.allSettled([
-        ...members.map(
-          member =>
-            createNewDataEntry(member, datasets)?.bimap(
+    }).chain((members: Awaited<ReturnType<typeof loadRemoteZipDatasets>>) =>
+      Task.allSettled(
+        members.map((member, index) => {
+          if (member instanceof Error) return FAIL_CREATE_DATASET_TASK(member.message);
+          // Older saved references have only the URL ID and point to the first shapefile.
+          const isSourceMember =
+            sourceTable &&
+            (sourceTable.metadata.archiveMemberId
+              ? sourceTable.metadata.archiveMemberId === member.info.id
+              : sourceTable.metadata.source === dataset.metadata.source && index === 0);
+          if (
+            sourceId &&
+            member.metadata?.archiveMemberId &&
+            !state.datasets[member.info.id!] &&
+            (isSourceMember || member.info.type === DatasetType.EXTERNALLY_HOSTED)
+          ) {
+            member.info.id = sourceId;
+          }
+          const existing = datasets[member.info.id!];
+          // Build a fresh table when a URL reference becomes embedded or vice versa.
+          // Its settings and layers are carried over when the data is committed.
+          const storageChanged =
+            existing &&
+            member.metadata?.archiveMemberId &&
+            existing.type !== (member.info.type || '');
+          return (
+            createNewDataEntry(member, storageChanged ? {} : datasets)?.bimap(
               table => table,
               error => new Error(`${member.info.label}: ${error.message || error}`)
             ) || FAIL_CREATE_DATASET_TASK(`Invalid dataset: ${member.info.label}`)
-        ),
-        ...errors.map(message => FAIL_CREATE_DATASET_TASK(message))
-      ])
+          );
+        })
+      )
     );
   }
   return HYDRATE_EXTERNALLY_HOSTED_DATASET_TASK({arg: dataset, onProgress}).chain(hydrated => {
@@ -4556,7 +4580,7 @@ export const createNewDatasetSuccessUpdater = (
     action.payload as ProgressiveCreateNewDatasetSuccessPayload;
   const notificationTasks: TaskDescriptor[] = [];
 
-  const replacementResult = replacement && results.find(entry => entry.status === 'fulfilled');
+  const replacementResult = replacement && results[0];
   if (replacement) {
     const {datasetToReplaceId, requestId, tables} = replacement;
     const currentRequest = state.pendingDatasetReplacements?.[datasetToReplaceId]?.requestId;
@@ -4584,41 +4608,50 @@ export const createNewDatasetSuccessUpdater = (
   const newDataEntries = results.reduce((accu, result, idx) => {
     if (result.status === 'fulfilled') {
       let dataset = result.value;
-      if (replacement) {
-        const target = state.datasets[dataset.id];
-        if (target && target.id !== replacement.datasetToReplaceId) {
-          // Replacing into another loaded table used to update its rows while
-          // retaining its settings. Read them at commit to preserve newer edits.
-          dataset = copyTableAndUpdate(dataset, {
-            ...pick(target, [
-              'label',
-              'type',
-              'color',
-              'metadata',
-              'supportedFilterTypes',
-              'disableDataOperation',
-              'pinnedColumns',
-              'hiddenColumns',
-              'getFileProcessor'
-            ]),
-            fields: fieldNamesEqual(target.fields, dataset.fields)
-              ? target.fields.map(({filterProps: _filterProps, ...field}, index) => ({
-                  ...field,
-                  valueAccessor: getFieldValueAccessor(field, index, dataset.dataContainer)
-                }))
-              : dataset.fields,
-            dataRevision: target.dataRevision + 1
-          });
-          const [column, mode] = Object.entries(target.sortColumn || {})[0] || [];
-          if (column && mode && dataset.fields.some(field => field.name === column)) {
-            sortDatasetByColumn(dataset, column, mode);
-          }
+      if (
+        replacementResult?.status === 'rejected' &&
+        dataset.id === replacement?.datasetToReplaceId
+      ) {
+        // A sibling already on the map can itself be the table the user wanted to replace.
+        return accu;
+      }
+      const target = state.datasets[dataset.id];
+      const storageChanged =
+        target && dataset.metadata?.archiveMemberId && target.type !== dataset.type;
+      if (
+        (replacement || storageChanged) &&
+        target &&
+        target.id !== replacement?.datasetToReplaceId
+      ) {
+        // Apply the latest display settings to the newly built table.
+        dataset = copyTableAndUpdate(dataset, {
+          ...pick(target, [
+            'label',
+            'color',
+            'supportedFilterTypes',
+            'disableDataOperation',
+            'pinnedColumns',
+            'hiddenColumns',
+            'getFileProcessor'
+          ]),
+          ...(storageChanged ? {} : pick(target, ['metadata', 'type'])),
+          fields: fieldNamesEqual(target.fields, dataset.fields)
+            ? target.fields.map(({filterProps: _filterProps, ...field}, index) => ({
+                ...field,
+                valueAccessor: getFieldValueAccessor(field, index, dataset.dataContainer)
+              }))
+            : dataset.fields,
+          dataRevision: target.dataRevision + 1
+        });
+        const [column, mode] = Object.entries(target.sortColumn || {})[0] || [];
+        if (column && mode && dataset.fields.some(field => field.name === column)) {
+          sortDatasetByColumn(dataset, column, mode);
         }
-        if (result === replacementResult) {
-          state = prepareStateForDatasetReplace(state, replacement.datasetToReplaceId, dataset.id, {
-            deleteOriginalDataset: replacement.deleteOriginalDataset
-          });
-        }
+      }
+      if (replacement && result === replacementResult) {
+        state = prepareStateForDatasetReplace(state, replacement.datasetToReplaceId, dataset.id, {
+          deleteOriginalDataset: replacement.deleteOriginalDataset
+        });
       }
       return {...accu, [dataset.id]: dataset};
     } else {

@@ -2,7 +2,9 @@
 // Copyright contributors to the kepler.gl project
 
 import {parseUri} from '@kepler.gl/common-utils';
-import type {Loader} from '@loaders.gl/loader-utils';
+import type {Loader, LoaderOptions} from '@loaders.gl/loader-utils';
+import {sha256} from '@noble/hashes/sha256';
+import {bytesToHex} from '@noble/hashes/utils';
 import {
   DATASET_FORMATS,
   DatasetType,
@@ -24,7 +26,12 @@ import {
 } from './file-handler';
 import {FileCacheItem} from './types';
 import {KeplerCSVLoader} from './kepler-csv-loader';
-import {expandZipArchive, isZipFileName} from './shapefile-files';
+import {
+  createCompanionFetch,
+  expandZipArchive,
+  getDroppedFileExtension,
+  isZipFileName
+} from './shapefile-files';
 
 export type KeplerRemoteFile = File & {
   keplerSourceUrl?: string;
@@ -262,8 +269,8 @@ export async function loadRemoteZipDatasets(
   source: string,
   onProgress: (progress: RemoteLoadProgress) => void,
   loaders: Loader[] = [],
-  loadOptions = {}
-): Promise<{datasets: FileCacheItem[]; errors: string[]}> {
+  loadOptions: LoaderOptions = {}
+): Promise<Array<FileCacheItem | Error>> {
   const archive = await fetchRemoteFileAsKeplerFile(source, undefined, onProgress);
   onProgress({loaded: archive.size, total: archive.size, percent: 1, phase: 'processing'});
   await waitForNextPaint();
@@ -276,15 +283,30 @@ export async function loadRemoteZipDatasets(
     if (skipped.length) throw new Error(`${error.message}: ${skipped.join(', ')}`);
     throw error;
   });
-  const errors = skipped.map(name => `Unsupported archive member: ${name}`);
-  const datasets: FileCacheItem[] = [];
+  const results: Array<FileCacheItem | Error> = [];
   const singleShape = expansion.kind === 'shapefile';
   const files = singleShape ? [expansion.shapefile] : expansion.datasets;
-  const companionFiles = [...files, ...expansion.companions];
+  // A network fetch override cannot read sidecars inside the archive.
+  const fetch = createCompanionFetch([...files, ...expansion.companions]);
+  const shapeOptions = {
+    ...loadOptions,
+    fetch,
+    worker: false,
+    core: {...loadOptions.core, fetch, worker: false}
+  };
 
-  for (const file of files) {
+  // The first shapefile was the replacement target before ZIPs supported other datasets.
+  const primary = files.find(file => getDroppedFileExtension(file.name) === 'shp') || files[0];
+  const ordered = [primary, ...files.filter(file => file !== primary)];
+
+  for (const file of ordered) {
     try {
-      const content = await readRemoteFileContent({file, loaders, loadOptions, companionFiles});
+      const isShape = getDroppedFileExtension(file.name) === 'shp';
+      const content = await readRemoteFileContent({
+        file,
+        loaders,
+        loadOptions: isShape ? shapeOptions : loadOptions
+      });
       if (!content) throw new Error('No data loaded');
       const [item] = await processFileData({
         content: singleShape
@@ -305,15 +327,18 @@ export async function loadRemoteZipDatasets(
         // a reload select the JSON loader for the ZIP bytes.
         item.info.format = DATASET_FORMATS.row;
         item.metadata = {...item.metadata, refreshStatus: 'idle'};
-      } else {
-        item.info.id = generateHashIdFromString(JSON.stringify([source, file.name]));
       }
-      datasets.push(item);
+      // Stable across archive reordering, without embedding a possibly signed URL in the map.
+      item.info.id = `zip-${bytesToHex(sha256(JSON.stringify([source, file.name])))}`;
+      if (isShape) {
+        item.metadata = {...item.metadata, archiveMemberId: item.info.id};
+      }
+      results.push(item);
     } catch (error) {
-      errors.push(`${file.name}: ${error instanceof Error ? error.message : error}`);
+      results.push(new Error(`${file.name}: ${error instanceof Error ? error.message : error}`));
     }
   }
-  return {datasets, errors};
+  return results.concat(skipped.map(name => new Error(`Unsupported archive member: ${name}`)));
 }
 
 async function readRemoteFileContent(
