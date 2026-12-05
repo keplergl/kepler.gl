@@ -84,18 +84,21 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
 def _empty_arrow_field(field):
     """Match the widget's Arrow field types when there are no rows to infer from."""
     # Arrow JS reads extension types such as pandas periods as their IPC storage type.
+    # Dictionary columns store indices. Classify the encoded value type.
     dtype = getattr(field.type, "storage_type", field.type)
-    value_type = dtype.value_type if pa.types.is_dictionary(dtype) else dtype
+    while pa.types.is_dictionary(dtype):
+        dtype = getattr(dtype.value_type, "storage_type", dtype.value_type)
+    value_type = dtype
     extension = _field_extension_name(field)
     if extension and extension.startswith("geoarrow."):
         kind, analyzer = "geojson", "GEOMETRY"
-    elif pa.types.is_integer(dtype):
+    elif pa.types.is_integer(value_type):
         kind, analyzer = "integer", "INT"
-    elif pa.types.is_floating(dtype) or pa.types.is_decimal(value_type):
+    elif pa.types.is_floating(value_type) or pa.types.is_decimal(value_type):
         kind, analyzer = "real", "FLOAT"
-    elif pa.types.is_boolean(dtype):
+    elif pa.types.is_boolean(value_type):
         kind, analyzer = "boolean", "BOOLEAN"
-    elif pa.types.is_timestamp(dtype) or pa.types.is_date(dtype):
+    elif pa.types.is_timestamp(value_type) or pa.types.is_date(value_type):
         kind, analyzer = "timestamp", "DATETIME"
     elif (pa.types.is_list(value_type) or pa.types.is_large_list(value_type)
           or pa.types.is_fixed_size_list(value_type)):

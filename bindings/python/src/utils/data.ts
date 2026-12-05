@@ -106,17 +106,19 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
     }
     const temporal = temporalColumns[i];
     if (temporal) return (value: unknown) => formatTemporalValue(value, temporal, name);
-    if (DataType.isInt(type) && type.isSigned && type.bitWidth === 64) {
+    const scale = decimalScale(type);
+    if (scale !== undefined) {
+      return (words: Uint32Array) => decimalToNumber(words, scale, name);
+    }
+    const integerType = dictionaryValueType(type);
+    if (DataType.isInt(integerType) && integerType.isSigned && integerType.bitWidth === 64) {
       // Numeric scales need Numbers. Keep all BigInts if any value is outside the safe range.
       for (const value of table.getChildAt(i) ?? []) {
         if (value != null && !Number.isSafeInteger(Number(value))) return undefined;
       }
       return Number;
     }
-    const scale = decimalScale(type);
-    return scale === undefined
-      ? undefined
-      : (words: Uint32Array) => decimalToNumber(words, scale, name);
+    return undefined;
   });
 
   // Convert Arrow table to row-based format
@@ -214,13 +216,8 @@ function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string | nu
  * Arrow's `toString()` is `Decimal[precision e scale]`, not `Decimal`.
  */
 function decimalScale(arrowType: DataType): number | undefined {
-  if (DataType.isDecimal(arrowType)) {
-    return arrowType.scale;
-  }
-  if (DataType.isDictionary(arrowType) && DataType.isDecimal(arrowType.dictionary)) {
-    return arrowType.dictionary.scale;
-  }
-  return undefined;
+  const type = dictionaryValueType(arrowType);
+  return DataType.isDecimal(type) ? type.scale : undefined;
 }
 
 function decimalToNumber(words: Uint32Array, scale: number, column: string): number {
@@ -341,10 +338,13 @@ function formatTemporalValue(value: unknown, column: TemporalColumn, name: strin
 }
 
 /**
- * Dictionary columns store indices. Classify the encoded values, as decimals do.
+ * Dictionary columns store indices. Classify the encoded values, including a
+ * dictionary whose entries are themselves dictionary-encoded.
  */
 function dictionaryValueType(arrowType: DataType): DataType {
-  return DataType.isDictionary(arrowType) ? arrowType.dictionary : arrowType;
+  let type = arrowType;
+  while (DataType.isDictionary(type)) type = type.dictionary;
+  return type;
 }
 
 /** Materialize nested cells for consumers that expect JavaScript arrays and objects. */
@@ -399,12 +399,14 @@ function isArrowObjectType(arrowType: DataType): boolean {
  * Map Arrow data type to Kepler field type
  */
 function arrowTypeToKeplerType(arrowType: DataType): string {
-  const typeStr = arrowType.toString();
+  // `Dictionary<Int8, Int32>` does not start with `Int`. Use the value type.
+  const type = dictionaryValueType(arrowType);
+  const typeStr = type.toString();
 
-  if (decimalScale(arrowType) !== undefined) {
+  if (decimalScale(type) !== undefined) {
     return ALL_FIELD_TYPES.real;
   }
-  const temporal = temporalColumn(arrowType);
+  const temporal = temporalColumn(type);
   if (temporal?.kind === 'time') {
     return ALL_FIELD_TYPES.timestamp;
   }
@@ -428,10 +430,10 @@ function arrowTypeToKeplerType(arrowType: DataType): string {
   }
   // The table loader keeps a declared string type. Lists and structs must be
   // declared as array and object or they never match the JSON classification.
-  if (isArrowListType(arrowType)) {
+  if (isArrowListType(type)) {
     return ALL_FIELD_TYPES.array;
   }
-  if (isArrowObjectType(arrowType)) {
+  if (isArrowObjectType(type)) {
     return ALL_FIELD_TYPES.object;
   }
 
@@ -442,12 +444,13 @@ function arrowTypeToKeplerType(arrowType: DataType): string {
  * Map Arrow data type to type-analyzer type
  */
 function arrowTypeToAnalyzerType(arrowType: DataType): string {
-  const typeStr = arrowType.toString();
+  const type = dictionaryValueType(arrowType);
+  const typeStr = type.toString();
 
-  if (decimalScale(arrowType) !== undefined) {
+  if (decimalScale(type) !== undefined) {
     return 'FLOAT';
   }
-  const temporal = temporalColumn(arrowType);
+  const temporal = temporalColumn(type);
   if (temporal?.kind === 'time') {
     return 'TIME';
   }
@@ -466,10 +469,10 @@ function arrowTypeToAnalyzerType(arrowType: DataType): string {
   if (typeStr.startsWith('Timestamp') || typeStr.startsWith('Date')) {
     return 'DATETIME';
   }
-  if (isArrowListType(arrowType)) {
+  if (isArrowListType(type)) {
     return 'ARRAY';
   }
-  if (isArrowObjectType(arrowType)) {
+  if (isArrowObjectType(type)) {
     return 'OBJECT';
   }
 

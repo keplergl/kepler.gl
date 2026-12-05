@@ -462,6 +462,15 @@ class TestSerializeDatasetsForHtml:
             "coded": pa.DictionaryArray.from_arrays(
                 pa.array([], type=pa.int32()), pa.array([], type=pa.list_(pa.string(), 2)),
             ),
+            "count": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int8()), pa.array([], type=pa.int32()),
+            ),
+            "flag": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int8()), pa.array([], type=pa.bool_()),
+            ),
+            "when": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int8()), pa.array([], type=pa.timestamp("ms")),
+            ),
             "attrs": pa.array([], type=pa.map_(pa.string(), pa.string())),
         })
         js, _ = _serialize_datasets_for_html({"empty": table})
@@ -469,7 +478,9 @@ class TestSerializeDatasetsForHtml:
         assert data["rows"] == []
         assert [(f["name"], f["type"], f["analyzerType"]) for f in data["fields"]] == [
             ("lat", "real", "FLOAT"), ("lng", "real", "FLOAT"), ("tags", "array", "ARRAY"),
-            ("meta", "object", "OBJECT"), ("coded", "array", "ARRAY"), ("attrs", "object", "OBJECT"),
+            ("meta", "object", "OBJECT"), ("coded", "array", "ARRAY"),
+            ("count", "integer", "INT"), ("flag", "boolean", "BOOLEAN"),
+            ("when", "timestamp", "DATETIME"), ("attrs", "object", "OBJECT"),
         ]
 
     def test_empty_geodataframe_keeps_schema(self):

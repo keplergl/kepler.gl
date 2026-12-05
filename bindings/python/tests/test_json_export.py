@@ -166,6 +166,38 @@ class TestExportMapJson:
         assert [field["type"] for field in data["fields"]] == ["real", "real", "integer"]
         assert data["allData"] == [[37.5, -122.4, 7]]
 
+    def test_dictionary_arrow_columns_keep_value_types(self):
+        import datetime
+
+        stamp = datetime.datetime(2024, 1, 2, 3, 4, 5)
+        later = datetime.datetime(2024, 6, 7, 8, 9, 10)
+
+        def coded(values, value_type):
+            indices = pa.array([0, 1, 0, None], type=pa.int8())
+            return pa.DictionaryArray.from_arrays(indices, pa.array(values, type=value_type))
+
+        table = pa.table({
+            "count": coded([10, 20], pa.int32()),
+            "score": coded([1.5, 10.0], pa.float64()),
+            "flag": coded([True, False], pa.bool_()),
+            "when": coded([stamp, later], pa.timestamp("ms")),
+            "label": coded(["a", "b"], pa.string()),
+        })
+        data = export_map_json({"sample": table}, {})["datasets"][0]["data"]
+        assert [(field["name"], field["type"], field["analyzerType"]) for field in data["fields"]] == [
+            ("count", "integer", "INT"),
+            ("score", "real", "FLOAT"),
+            ("flag", "boolean", "BOOLEAN"),
+            ("when", "timestamp", "DATETIME"),
+            ("label", "string", "STRING"),
+        ]
+        assert data["allData"] == [
+            [10, 1.5, True, "2024-01-02T03:04:05.000000", "a"],
+            [20, 10.0, False, "2024-06-07T08:09:10.000000", "b"],
+            [10, 1.5, True, "2024-01-02T03:04:05.000000", "a"],
+            [None, None, None, None, None],
+        ]
+
     def test_geojson_preserves_feature_members_and_reserved_property(self):
         feature = {"type": "Feature", "id": 7, "bbox": [1, 2, 1, 2], "source": "survey",
                    "properties": {"_geojson": "source label", "name": "station"},
