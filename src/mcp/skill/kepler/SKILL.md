@@ -398,8 +398,14 @@ moving the camera. Seek pauses and selects `time` in native domain units;
 timestamp domains use epoch milliseconds. Point windows select exactly that
 time; free windows retain their width; interval windows snap to native bins.
 Reset seeks the domain start. Repeating a seek produces the same native state
-and counts. Animated layers share one clock; a layer linked to a time filter
-uses that filter's clock, identified in the result.
+and counts. Layers on the shared timeline use one clock. A linked time filter
+controls that clock and is identified in the result.
+
+Zarr layers with an automatic time axis use the shared timeline. Explicit
+dimension and forecast axes have independent timelines that `map.data-playback`
+cannot control. Use the layer's timeline to play or pause. Use
+`map.get-layer-options` to read `zarr.frame` and `map.set-layer-options`
+to select a zero-based frame, for example `{"layerId":"raster","zarr":{"frame":1}}`.
 
 `play` additionally accepts a positive `speed` multiplier and pauses competing
 data clocks. Playback uses the existing native timeline behavior. Camera-tour

@@ -67,7 +67,8 @@ export function getDataPlaybackCommand(ctx: KeplerContext): RoomCommand {
     group: 'Map',
     description:
       'Inspect, play, pause, seek or reset a native data timeline without moving the camera. ' +
-      'Target a time filter by filterId, or an animated layer such as a trip by layerId. Animated layers share one native clock; a linked time filter controls that clock. ' +
+      'Target a time filter by filterId, or a layer on the shared timeline by layerId. A linked time filter controls the shared clock. ' +
+      'Zarr dimension and forecast axes use independent timelines. Select their frames with map.set-layer-options. ' +
       'Seek pauses data playback and uses the native window (including interval snapping); reset seeks the domain start. ' +
       'Play pauses competing data clocks and preserves native playback behavior. ' +
       'Counts include all active dataset filters, including GPU filters; they are record counts, not rendered trip segments.',
@@ -95,8 +96,17 @@ export function getDataPlaybackCommand(ctx: KeplerContext): RoomCommand {
           }
         } else {
           layer = state.layers.find(candidate => candidate.id === target.layerId);
-          if (!layer?.config.animation?.enabled)
+          if (!layer?.config.animation?.enabled) {
+            const axisKind =
+              layer?.type === 'zarr' ? layer.config.visConfig?.zarrAxis?.kind : undefined;
+            if (axisKind === 'dimension' || axisKind === 'forecast') {
+              throw new Error(
+                `Playback for the ${axisKind} axis on Zarr layer "${target.layerId}" is unsupported by map.data-playback. ` +
+                  'Use the layer timeline for playback or map.set-layer-options with zarr.frame to select a frame.'
+              );
+            }
             throw new Error(`Animated layer "${target.layerId}" not found.`);
+          }
           filterIndex = filters.findIndex(filter => filter.syncedWithLayerTimeline);
         }
         const filter = filters[filterIndex];
