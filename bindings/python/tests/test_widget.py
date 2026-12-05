@@ -155,6 +155,33 @@ def test_add_data_notifies_after_inplace_dataframe_edit(monkeypatch):
     assert sent["data"]["data"] == [[40.0, -122.4]]
 
 
+def test_add_data_notifies_after_inplace_geojson_edit(monkeypatch):
+    """A GeoJSON dict is stored by identity, so an in-place edit must notify."""
+    geo = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [1, 2]},
+            "properties": {"name": "old"},
+        }],
+    }
+    widget = KeplerGl(data={"places": geo})
+    events = []
+    widget.observe(lambda change: events.append(change["name"]), names="data")
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    geo["features"][0]["properties"]["name"] = "new"
+    widget.add_data(geo, name="places")
+
+    assert widget.data["places"]["features"][0]["properties"]["name"] == "new"
+    assert events == ["data"]
+    send.assert_called_once()
+    sent = send.call_args.kwargs["data"]["state"]["data"]["places"]
+    assert sent["format"] == "geojson"
+    assert sent["data"]["features"][0]["properties"]["name"] == "new"
+
+
 def test_add_data_notifies_after_inplace_geodataframe_edit(sample_gdf, monkeypatch):
     """A GeoDataFrame is stored by identity too, so an in-place edit must notify."""
     import base64
@@ -746,6 +773,89 @@ def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
     ]
 
 
+def test_default_widget_serializes_datetime_time(load_widget_datasets):
+    """The default widget path loads time-of-day columns as clocks.
+
+    ``datetime.time`` is not JSON, so Jupyter cannot sync the widget state.
+    Naive times use the same clock text and field type as ``use_arrow=True``,
+    including microseconds, nulls, and an all-null Arrow time column.
+    Regression for https://github.com/keplergl/kepler.gl/issues/4656.
+    """
+    import datetime
+
+    import pandas as pd
+    import pyarrow as pa
+    from jupyter_client.session import json_packer
+
+    frame = pd.DataFrame({
+        "lat": [37.8, None, 37.7, 0.0],
+        "time": [
+            datetime.time(12, 34, 56),
+            None,
+            datetime.time(12, 34, 56, 123000),
+            datetime.time(0, 0),
+        ],
+    })
+    widget = KeplerGl(data={"d": frame})
+    json_packer(widget.get_state()["data"])
+    arrow = KeplerGl(data={"d": frame}, use_arrow=True)
+    empty = pd.DataFrame({
+        "clock": pd.Series([None, None], dtype=pd.ArrowDtype(pa.time64("us"))),
+        "lat": [1.0, 2.0],
+    })
+    decoded, arrow_decoded, empty_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["d"],
+        arrow.get_state("data")["data"]["d"],
+        KeplerGl(data={"empty": empty}).get_state("data")["data"]["empty"],
+    )
+
+    def kinds(table):
+        return [
+            (field["name"], field["type"], field["analyzerType"], field["format"])
+            for field in table["fields"]
+        ]
+
+    expected = [
+        ("lat", "real", "FLOAT", ""),
+        ("time", "timestamp", "TIME", "HH:mm:ss.SSSS"),
+    ]
+    assert kinds(decoded) == expected
+    assert kinds(arrow_decoded) == expected
+    assert decoded["rows"] == [
+        [37.8, "12:34:56"],
+        [None, None],
+        [37.7, "12:34:56.123000"],
+        [0.0, "00:00:00"],
+    ]
+    assert decoded["rows"] == arrow_decoded["rows"]
+    noon, missing, fractional, midnight = decoded["timestamps"]["time"]
+    assert missing is None
+    assert fractional - noon == 123
+    assert midnight != noon
+    assert decoded["timestamps"] == arrow_decoded["timestamps"]
+    assert kinds(empty_decoded) == [
+        ("clock", "timestamp", "TIME", "HH:mm:ss.SSSS"),
+        ("lat", "real", "FLOAT", ""),
+    ]
+    assert empty_decoded["rows"] == [[None, 1.0], [None, 2.0]]
+    assert empty_decoded["timestamps"]["clock"] == [None, None]
+
+
+def test_mixed_and_zoned_widget_clocks_remain_text(load_widget_datasets):
+    import datetime
+
+    import pandas as pd
+
+    frame = pd.DataFrame({
+        "mixed": [datetime.time(12), "noon"],
+        "zoned": [datetime.time(12, tzinfo=datetime.timezone.utc), None],
+    })
+    widget = KeplerGl(data={"d": frame})
+    table, = load_widget_datasets(widget.get_state("data")["data"]["d"])
+    assert [field["type"] for field in table["fields"]] == ["string", "string"]
+    assert table["rows"] == [["12:00:00", "12:00:00+00:00"], ["noon", None]]
+
+
 def test_arrow_clock_accessor_keeps_milliseconds(load_widget_datasets):
     import pyarrow as pa
 
@@ -1003,6 +1113,97 @@ def test_widget_interval_category_state_is_json_serializable():
     state = KeplerGl(data={"data": df}).get_state()["data"]
     assert state["data"]["data"]["data"] == [[37.8, "(0, 10]"]]
     json_packer(state)
+
+
+def test_geodataframe_periods_reach_widget_as_labels(load_widget_datasets):
+    """GeoDataFrame periods stay readable after the widget loads the dataset.
+
+    The JavaScript loader was receiving monthly storage ordinals 648 and 649.
+    Regression for https://github.com/keplergl/kepler.gl/issues/4658.
+    """
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    gdf = gpd.GeoDataFrame(
+        {
+            "v": pd.Series([
+                pd.Period("2024-01", freq="M"),
+                pd.Period("2024-02", freq="M"),
+                pd.NaT,
+            ]),
+            "quarter": pd.Series([
+                pd.Period("2024Q1", freq="Q-DEC"),
+                pd.NaT,
+                pd.Period("2024Q2", freq="Q-DEC"),
+            ], dtype="category"),
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+        crs=4326,
+    )
+    decoded, = load_widget_datasets(KeplerGl(data={"gdf": gdf}).get_state("data")["data"]["gdf"])
+    assert [(field["name"], field["type"]) for field in decoded["fields"]] == [
+        ("v", "string"),
+        ("quarter", "string"),
+        ("geometry", "geojson"),
+    ]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["2024-01", "2024Q1"],
+        ["2024-02", None],
+        [None, "2024Q2"],
+    ]
+
+
+def test_geodataframe_arrow_backed_and_mixed_frequency_periods(load_widget_datasets):
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    quarter = pd.Period("1969Q4", freq="Q-MAR")
+    quarters = pa.array(pd.Series([quarter, pd.NaT, quarter]))
+    frame = gpd.GeoDataFrame(
+        {
+            "arrow_quarter": quarters.to_pandas(types_mapper=pd.ArrowDtype),
+            "mixed": [pd.Period("2024-01", freq="M"), quarter, None],
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+    )
+    payload = KeplerGl(data={"gdf": frame}).get_state("data")["data"]["gdf"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"][:2]] == ["string", "string"]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["1969Q4", "2024-01"], [None, "1969Q4"], ["1969Q4", None],
+    ]
+
+
+def test_geodataframe_interval_labels_reach_widget(load_widget_datasets):
+    """GeoDataFrame bins keep closure when the widget table loader reads them.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4657.
+    """
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    gdf = gpd.GeoDataFrame(
+        {
+            "v": pd.cut([5, 15], bins=[0, 10, 20]),
+            "closed": pd.Series([pd.Interval(0, 10, closed="both"), float("nan")], dtype=object),
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    table, = load_widget_datasets(KeplerGl(data={"gdf": gdf}).get_state("data")["data"]["gdf"])
+    assert [(field["name"], field["type"]) for field in table["fields"]] == [
+        ("v", "string"),
+        ("closed", "string"),
+        ("geometry", "geojson"),
+    ]
+    assert table["rows"] == [
+        ["(0, 10]", "[0, 10]", '{"type":"Point","coordinates":[0,0]}'],
+        ["(10, 20]", None, '{"type":"Point","coordinates":[1,1]}'],
+    ]
 
 
 def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):

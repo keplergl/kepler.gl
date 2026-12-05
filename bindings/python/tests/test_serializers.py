@@ -138,6 +138,75 @@ class TestGeoDataFrameSerialization:
         assert result["format"] == "geoarrow"
         assert "data" in result
 
+    def test_serialize_geodataframe_mixed_attribute_values(self):
+        """Mixed attribute values are stored as text instead of failing Arrow inference.
+
+        ``pa.array`` takes a type from the first cells and then raises
+        ``Could not convert 'two' with type str: tried to convert to int64``.
+        A plain DataFrame sends the same cells as JSON. Uniform columns keep
+        the inferred Arrow type. Regression for
+        https://github.com/keplergl/kepler.gl/issues/4659.
+        """
+        import numpy as np
+
+        frame = pd.DataFrame({"v": pd.Series([1, "two"], dtype=object)})
+        gdf = gpd.GeoDataFrame(
+            frame.copy(), geometry=[Point(0, 0), Point(1, 1)], crs=4326
+        )
+        assert serialize_dataset(frame, "frame")["format"] == "df"
+
+        result = serialize_dataset(gdf, "gdf")
+        assert result["format"] == "geoarrow"
+        values = _arrow_column(result, "v")
+        assert values.type == pa.string()
+        assert values.to_pylist() == ["1", "two"]
+        point = _arrow_column(result, "geometry")[0].as_py()
+        assert point["x"] == 0
+        assert point["y"] == 0
+        assert gdf["v"].tolist() == [1, "two"]
+
+        cases = [
+            (["two", 1], ["two", "1"]),
+            ([None, 1, "two", pd.NA], [None, "1", "two", None]),
+            ([pa.scalar(None, type=pa.int64()), 1, "two"], [None, "1", "two"]),
+            ([pd.Period("2024-01", freq="M"), 1, pd.NaT], ["2024-01", "1", None]),
+            ([pd.Interval(0, 10), 1, pa.scalar(None)], ["(0, 10]", "1", None]),
+            ([np.int64(1), "two"], ["1", "two"]),
+            ([1.5, "two"], ["1.5", "two"]),
+        ]
+        for raw, texts in cases:
+            mixed = gpd.GeoDataFrame(
+                {"v": pd.Series(raw, dtype=object)},
+                geometry=[Point(i, i) for i in range(len(raw))],
+                crs=4326,
+            )
+            column = _arrow_column(serialize_dataset(mixed, "mixed"), "v")
+            assert column.type == pa.string()
+            assert column.to_pylist() == texts
+
+        uniform = gpd.GeoDataFrame(
+            {"v": pd.Series([1, 2], dtype=object)},
+            geometry=[Point(0, 0), Point(1, 1)],
+        )
+        integers = _arrow_column(serialize_dataset(uniform, "ints"), "v")
+        assert integers.type == pa.int64()
+        assert integers.to_pylist() == [1, 2]
+
+        unrecognized = gpd.GeoDataFrame(
+            {"z": [1 + 2j, 3 + 4j]},
+            geometry=[Point(0, 0), Point(1, 1)],
+        )
+        with pytest.raises(pa.ArrowNotImplementedError):
+            serialize_dataset(unrecognized, "complex")
+
+    def test_missing_values_do_not_make_an_unsupported_attribute_mixed(self):
+        import numpy as np
+
+        values = pd.Series([1j, np.timedelta64("NaT"), Decimal("NaN")], dtype=object)
+        gdf = gpd.GeoDataFrame({"v": values}, geometry=[Point(0, 0)] * len(values))
+        with pytest.raises(pa.ArrowInvalid):
+            serialize_dataset(gdf, "complex")
+
     def test_serialize_geodataframe_integer_column_names(self):
         """Integer GeoDataFrame labels become Arrow field names.
 
@@ -186,6 +255,39 @@ class TestGeoDataFrameSerialization:
         assert result["id"] == "cities"
         assert result["format"] == "geoarrow"
         assert "data" in result
+
+    def test_serialize_geodataframe_period_labels(self):
+        """Period columns keep the labels pandas displays.
+
+        Arrow stores a monthly period as its integer ordinal, so 2024-01 would
+        reach the widget as 648. Missing periods stay null.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4658.
+        """
+        import pyarrow as pa
+
+        gdf = gpd.GeoDataFrame(
+            {
+                "v": pd.Series([
+                    pd.Period("2024-01", freq="M"),
+                    pd.Period("2024-02", freq="M"),
+                    pd.NaT,
+                ]),
+                "quarter": pd.Series([
+                    pd.Period("2024Q1", freq="Q-DEC"),
+                    pd.NaT,
+                    pd.Period("2024Q2", freq="Q-DEC"),
+                ], dtype="category"),
+            },
+            geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+            crs=4326,
+        )
+        result = serialize_dataset(gdf, "gdf")
+        months = _arrow_column(result, "v")
+        quarters = _arrow_column(result, "quarter")
+        assert months.to_pylist() == ["2024-01", "2024-02", None]
+        assert quarters.to_pylist() == ["2024Q1", None, "2024Q2"]
+        assert pa.types.is_string(months.type) or pa.types.is_large_string(months.type)
+        assert pa.types.is_string(quarters.type) or pa.types.is_large_string(quarters.type)
 
     def test_serialize_geodataframe_points_from_xy(self):
         """Test GeoDataFrame created with points_from_xy (from GeoDataFrame.ipynb)."""
@@ -503,6 +605,70 @@ class TestGeoDataFrameSerialization:
         gdf = gpd.GeoDataFrame(geometry=[Point(0, 0), Point(1, 1)])
         result = serialize_dataset(gdf, "points")
         assert _arrow_column(result, "geometry").type.extension_name == "geoarrow.point"
+
+    def test_serialize_geodataframe_intervals_keep_closure(self):
+        """Interval attributes keep the open and closed endpoints pandas displays.
+
+        Arrow stores a pandas interval as a struct of ``left`` and ``right``.
+        The widget loader reads that struct, so ``(0, 10]`` and ``[0, 10)``
+        would arrive as the same object. Send the display label instead.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4657.
+        """
+        dates = pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01"])
+        gdf = gpd.GeoDataFrame({
+            "cut": pd.Series(pd.cut([15, float("nan")], bins=[0, 10, 20])),
+            "native": pd.Series(pd.arrays.IntervalArray([
+                pd.Interval(0, 1, closed="left"),
+                None,
+            ])),
+            "obj": pd.Series([
+                pd.Interval(2, 3, closed="neither"),
+                "keep",
+            ], dtype=object),
+            "closed": pd.Series([pd.Interval(0, 10, closed="both"), None], dtype=object),
+            "month": pd.Series(pd.cut(pd.to_datetime(["2024-01-15", None]), dates)),
+            "nested": pd.Series([[pd.Interval(0, 10), pd.NA], None], dtype=object),
+        }, geometry=[Point(0, 0), Point(1, 1)], crs=4326)
+        result = serialize_dataset(gdf, "gdf")
+
+        assert result["format"] == "geoarrow"
+        assert _arrow_column(result, "cut").to_pylist() == ["(10, 20]", None]
+        assert _arrow_column(result, "native").to_pylist() == ["[0.0, 1.0)", None]
+        assert _arrow_column(result, "obj").to_pylist() == ["(2, 3)", "keep"]
+        assert _arrow_column(result, "closed").to_pylist() == ["[0, 10]", None]
+        assert _arrow_column(result, "month").to_pylist() == [
+            "(2024-01-01 00:00:00, 2024-02-01 00:00:00]",
+            None,
+        ]
+        assert _arrow_column(result, "nested").to_pylist() == [["(0, 10]", None], None]
+        for name in ("cut", "native", "obj", "closed", "month"):
+            assert pa.types.is_string(_arrow_column(result, name).type)
+        assert _arrow_column(result, "geometry")[0].as_py() == {"x": 0.0, "y": 0.0}
+
+        empty = gpd.GeoDataFrame(
+            {"range": pd.Series([], dtype="interval")},
+            geometry=gpd.GeoSeries([], crs=4326),
+        )
+        column = _arrow_column(serialize_dataset(empty, "empty"), "range")
+        assert column.to_pylist() == []
+        assert pa.types.is_string(column.type)
+
+    def test_nested_interval_preserves_sibling_arrow_types(self):
+        when = pd.Timestamp("2024-01-01 12:34:56")
+        amount = Decimal("123.45")
+        rows = [
+            {"bins": [pd.Interval(0, 10)], "when": when, "amount": amount},
+            {"bins": [None], "when": when, "amount": amount},
+        ]
+        gdf = gpd.GeoDataFrame({"details": rows}, geometry=[Point(0, 0), Point(1, 1)])
+        column = _arrow_column(serialize_dataset(gdf, "gdf"), "details")
+
+        assert pa.types.is_timestamp(column.type.field("when").type)
+        assert pa.types.is_decimal(column.type.field("amount").type)
+        assert column.to_pylist() == [
+            {"bins": ["(0, 10]"], "when": when, "amount": amount},
+            {"bins": [None], "when": when, "amount": amount},
+        ]
 
 
 class TestGeoJSONSerialization:
@@ -1368,6 +1534,107 @@ class TestEdgeCases:
         overflow = pd.DataFrame({"metadata": [{"price": Decimal("1e10000")}]})
         with pytest.raises(ValueError, match="Column 'metadata'"):
             serialize_dataset(overflow, "data")
+
+    def test_serialize_time_of_day_for_jupyter(self):
+        """Time-of-day cells must survive Jupyter's message packer.
+
+        ``datetime.time`` is not JSON. A column of naive times is sent as the
+        clock text the Arrow loader already uses, including microseconds and
+        nulls, and is marked so mixed precision stays one time field. A zone
+        or a mixed cell stays readable text instead of failing the sync.
+        Regression for https://github.com/keplergl/kepler.gl/issues/4656.
+        """
+        import datetime
+
+        from jupyter_client.session import json_packer
+
+        zone = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+        frame = pd.DataFrame({
+            "lat": [37.8, None, 37.7, 37.6],
+            "time": [
+                datetime.time(12, 34, 56),
+                None,
+                datetime.time(0, 0, 1, 4),
+                datetime.time(0, 0),
+            ],
+        })
+        payload = serialize_dataset(frame, "d")
+        assert payload["data"]["data"] == [
+            [37.8, "12:34:56"],
+            [None, None],
+            [37.7, "00:00:01.000004"],
+            [37.6, "00:00:00"],
+        ]
+        assert payload["data"]["timeColumns"] == [1]
+        json_packer(payload)
+
+        clocks = pd.Series(
+            [datetime.time(1, 2, 3), None, datetime.time(1, 2, 3)],
+            dtype=pd.ArrowDtype(pa.time64("us")),
+        )
+        typed = pd.DataFrame({
+            "clock": clocks,
+            "category": pd.Series([datetime.time(23, 59, 59), None, datetime.time(23, 59, 59)], dtype="category"),
+        })
+        typed_payload = serialize_dataset(typed, "typed")
+        assert typed_payload["data"]["data"] == [
+            ["01:02:03", "23:59:59"],
+            [None, None],
+            ["01:02:03", "23:59:59"],
+        ]
+        assert typed_payload["data"]["timeColumns"] == [0, 1]
+        json_packer(typed_payload)
+
+        empty = pd.DataFrame({"clock": pd.Series([None, None], dtype=pd.ArrowDtype(pa.time32("ms")))})
+        assert serialize_dataset(empty, "empty")["data"]["timeColumns"] == [0]
+        empty_category = pd.DataFrame({
+            "clock": pd.Categorical([None], categories=[datetime.time(12, 0)]),
+        })
+        assert serialize_dataset(empty_category, "empty")["data"] == {
+            "columns": ["clock"], "data": [[None]], "timeColumns": [0],
+        }
+        blank = pd.DataFrame({"clock": pd.Series([], dtype=pd.ArrowDtype(pa.time64("us")))})
+        assert serialize_dataset(blank, "blank")["data"] == {
+            "columns": ["clock"],
+            "data": [],
+            "timeColumns": [0],
+        }
+
+        aware = pd.DataFrame({"time": [datetime.time(12, 34, 56, tzinfo=zone)]})
+        aware_payload = serialize_dataset(aware, "aware")
+        assert aware_payload["data"]["data"] == [["12:34:56+05:30"]]
+        assert "timeColumns" not in aware_payload["data"]
+        json_packer(aware_payload)
+
+        mixed = pd.DataFrame({"time": [datetime.time(12, 34, 56), "noon"]})
+        mixed_payload = serialize_dataset(mixed, "mixed")
+        assert mixed_payload["data"]["data"] == [["12:34:56"], ["noon"]]
+        assert "timeColumns" not in mixed_payload["data"]
+        json_packer(mixed_payload)
+
+        nested = pd.DataFrame({
+            "lat": [37.8],
+            "metadata": [{"at": datetime.time(12, 34, 56), "zoned": datetime.time(12, 34, 56, tzinfo=zone)}],
+        })
+        nested_rows = serialize_dataset(nested, "nested")["data"]["data"]
+        assert nested_rows == [[37.8, {"at": "12:34:56", "zoned": "12:34:56+05:30"}]]
+        json_packer({"rows": nested_rows})
+
+    @pytest.mark.parametrize("time_type,count,clock", [
+        (pa.time32("s"), 3661, "01:01:01"),
+        (pa.time64("ns"), 1234, "00:00:00.000001"),
+    ])
+    def test_dictionary_encoded_arrow_clock(self, time_type, count, clock):
+        from jupyter_client.session import json_packer
+
+        encoded = pa.array([count, None, count], type=time_type).dictionary_encode()
+        dtype = pd.ArrowDtype(encoded.type)
+        frame = pd.DataFrame({"clock": pd.Series(encoded, dtype=dtype)})
+        payload = serialize_dataset(frame, "d")
+        assert payload["data"]["timeColumns"] == [0]
+        assert payload["data"]["data"] == [[clock], [None], [clock]]
+        json_packer(payload)
+        assert frame["clock"].dtype == dtype
 
     def test_serialize_dataframe_datetime_without_offset(self):
         """Naive datetimes must be sent as plain ISO strings, since an offset
