@@ -8,9 +8,11 @@ import json
 import shutil
 import subprocess
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import pytest
 from shapely.geometry import LineString, Point
@@ -95,6 +97,100 @@ def test_native_datetimes_use_utc_and_respect_explicit_offsets(monkeypatch):
     finally:
         time.tzset()
     assert [point[3] for point in coordinates] == [1704063600, 1704067200, 1704070800]
+
+
+def test_numpy_datetime64_and_decimal_timestamps_are_unix_seconds(monkeypatch):
+    """Object-dtype datetime64 scalars and Decimal seconds stay numeric timestamps."""
+    days = pd.Series([np.datetime64("2024-01-02"), np.datetime64("2024-01-01")], dtype=object)
+    points = gpd.GeoDataFrame(
+        {"when": days},
+        geometry=[Point(1, 1), Point(0, 0)],
+        crs=4326,
+    )
+    try:
+        if hasattr(time, "tzset"):
+            with monkeypatch.context() as patch:
+                patch.setenv("TZ", "EST5")
+                time.tzset()
+                coordinates = _coordinates(geodataframe_to_trip_geojson(points, "when"))
+        else:
+            coordinates = _coordinates(geodataframe_to_trip_geojson(points, "when"))
+    finally:
+        if hasattr(time, "tzset"):
+            time.tzset()
+    assert coordinates == [
+        [0, 0, 0, 1704067200],
+        [1, 1, 0, 1704153600],
+    ]
+    assert all(isinstance(position[3], int) for position in coordinates)
+
+    missing = pd.Series(
+        [np.datetime64("2024-01-02"), np.datetime64("NaT"), np.datetime64("2024-01-01")],
+        dtype=object,
+    )
+    missing_points = gpd.GeoDataFrame(
+        {"when": missing},
+        geometry=[Point(1, 1), Point(2, 2), Point(0, 0)],
+        crs=4326,
+    )
+    assert _coordinates(geodataframe_to_trip_geojson(missing_points, "when")) == coordinates
+
+    fractional = pd.Series(
+        [
+            np.datetime64("2024-01-01T00:00:00.654321"),
+            np.datetime64("2024-01-01T00:00:00.123489"),
+            np.datetime64("2024-01-01T00:00:00.123456"),
+        ],
+        dtype=object,
+    )
+    assert [
+        position[3]
+        for position in _coordinates(geodataframe_to_trip_geojson(_one_trip(fractional), "timestamp"))
+    ] == [1704067200.123, 1704067200.123, 1704067200.654]
+
+    years = pd.Series([np.datetime64("2025", "Y"), np.datetime64("2024", "Y")], dtype=object)
+    year_points = gpd.GeoDataFrame(
+        {"when": years},
+        geometry=[Point(1, 1), Point(0, 0)],
+        crs=4326,
+    )
+    assert [position[3] for position in _coordinates(geodataframe_to_trip_geojson(year_points, "when"))] == [
+        1704067200,
+        1735689600,
+    ]
+
+    decimals = [Decimal("1704067260"), Decimal("1704067200")]
+    decimal_points = gpd.GeoDataFrame(
+        {"when": decimals},
+        geometry=[Point(1, 1), Point(0, 0)],
+        crs=4326,
+    )
+    decimal_coordinates = _coordinates(geodataframe_to_trip_geojson(decimal_points, "when"))
+    assert decimal_coordinates == [
+        [0, 0, 0, 1704067200],
+        [1, 1, 0, 1704067260],
+    ]
+    assert all(isinstance(position[3], int) for position in decimal_coordinates)
+
+    fractional_decimals = [Decimal("1704067200.5"), Decimal("1704067260.25")]
+    fractional_points = gpd.GeoDataFrame(
+        {"when": fractional_decimals},
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    assert _coordinates(geodataframe_to_trip_geojson(fractional_points, "when")) == [
+        [0, 0, 0, 1704067200.5],
+        [1, 1, 0, 1704067260.25],
+    ]
+
+    skipped = [Decimal("1704067200"), Decimal("NaN"), Decimal("Infinity"), Decimal("1704067260")]
+    skipped_points = gpd.GeoDataFrame(
+        {"when": skipped},
+        geometry=[Point(0, 0), Point(2, 2), Point(3, 3), Point(1, 1)],
+        crs=4326,
+    )
+    assert _coordinates(geodataframe_to_trip_geojson(skipped_points, "when")) == decimal_coordinates
+    json.dumps(decimal_coordinates)
 
 
 def test_unused_categorical_trip_ids_do_not_create_features():

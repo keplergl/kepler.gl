@@ -5,6 +5,7 @@
 
 import datetime
 import math
+from decimal import Decimal, InvalidOperation, localcontext
 
 import geopandas as gpd
 import numpy as np
@@ -21,8 +22,11 @@ def geodataframe_to_trip_geojson(points, timestamp, *, group_by=None, altitude=0
     Args:
         points: Point rows. A projected CRS is converted to longitude and latitude.
         timestamp: Column or index name holding Unix seconds, whole Unix
-            milliseconds, or datetimes. Naive datetimes use UTC. Fractional
-            seconds are rounded to milliseconds after sorting.
+            milliseconds, or datetimes. Integers, floats, decimals,
+            ``datetime`` values, pandas timestamps, and NumPy ``datetime64``
+            scalars are accepted, including values stored in an object column.
+            Naive datetimes and ``datetime64`` use UTC. Fractional seconds are
+            rounded to milliseconds after sorting.
         group_by: Column that identifies each trip. Omit it to make one trip.
         altitude: Constant altitude, or the name of a numeric column. Defaults to 0.
 
@@ -116,6 +120,8 @@ def _unix_time(value):
             value = value.replace(tzinfo=datetime.timezone.utc)
         seconds = value.timestamp()
         return int(seconds) if float(seconds).is_integer() else seconds
+    if isinstance(value, np.datetime64):
+        return _numpy_datetime_to_unix(value)
     if isinstance(value, (bool, np.bool_)):
         raise ValueError("A timestamp must be a number or a datetime.")
     if isinstance(value, (int, np.integer)):
@@ -125,7 +131,73 @@ def _unix_time(value):
             return None
         number = float(value)
         return int(number) if number.is_integer() else number
+    if isinstance(value, Decimal):
+        return _decimal_unix_time(value)
     raise ValueError(f"Unsupported timestamp {value!r}. Use a Unix time or a datetime.")
+
+
+# Seconds in one tick of a fixed NumPy datetime unit. Month and year lengths vary.
+_SECONDS_PER_UNIT = {"W": 7 * 24 * 60 * 60, "D": 24 * 60 * 60, "h": 60 * 60, "m": 60, "s": 1}
+_UNITS_PER_SECOND = {
+    "ms": 1_000,
+    "us": 1_000_000,
+    "ns": 1_000_000_000,
+    "ps": 1_000_000_000_000,
+    "fs": 1_000_000_000_000_000,
+    "as": 1_000_000_000_000_000_000,
+}
+
+
+def _unsupported_timestamp(value):
+    return ValueError(f"Unsupported timestamp {value!r}. Use a Unix time or a datetime.")
+
+
+def _numpy_datetime_to_unix(value):
+    """Unix seconds for a NumPy datetime64 scalar.
+
+    The scalar's epoch is UTC, including values kept in an object column.
+    ``NaT`` is a missing timestamp. The stored count is in the scalar's own
+    unit; ``step`` is the size of one tick, so ``datetime64[5ms]`` is five
+    milliseconds.
+    """
+    if np.isnat(value):
+        return None
+    unit, step = np.datetime_data(value.dtype)
+    if unit in ("Y", "M"):
+        seconds_value = value.astype("datetime64[s]")
+        if np.isnat(seconds_value):
+            raise _unsupported_timestamp(value)
+        seconds = int(seconds_value.astype(np.int64))
+        # A date outside the seconds range wraps instead of raising.
+        if np.datetime64(seconds, "s").astype(value.dtype) != value:
+            raise _unsupported_timestamp(value)
+        return seconds
+    if unit not in _SECONDS_PER_UNIT and unit not in _UNITS_PER_SECOND:
+        raise _unsupported_timestamp(value)
+    count = int(value.astype(np.int64)) * int(step)
+    if unit in _SECONDS_PER_UNIT:
+        return count * _SECONDS_PER_UNIT[unit]
+    seconds, remainder = divmod(count, _UNITS_PER_SECOND[unit])
+    if remainder == 0:
+        return seconds
+    return seconds + remainder / _UNITS_PER_SECOND[unit]
+
+
+def _decimal_unix_time(value):
+    """Unix seconds for a Decimal. Non-finite values are missing timestamps."""
+    with localcontext() as ctx:
+        ctx.traps[InvalidOperation] = False
+        if not value.is_finite():
+            return None
+        if value == value.to_integral_value():
+            try:
+                return int(value)
+            except (ValueError, OverflowError) as exc:
+                raise _unsupported_timestamp(value) from exc
+        number = float(value)
+    if not math.isfinite(number) or (number == 0 and value != 0):
+        raise _unsupported_timestamp(value)
+    return int(number) if number.is_integer() else number
 
 
 def _reject_non_points(geometry):
