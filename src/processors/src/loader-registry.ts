@@ -117,7 +117,16 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     id: KeplerExcelLoader.id,
     extensions: KeplerExcelLoader.extensions,
     mimeTypes: KeplerExcelLoader.mimeTypes,
-    load: async () => KeplerExcelLoader
+    load: async () => {
+      // loaders.gl handles Node's opt-in worker_threads separately.
+      if (typeof Worker === 'undefined') return KeplerExcelLoader;
+      if (typeof URL.createObjectURL !== 'function') return {...KeplerExcelLoader, worker: false};
+      const {default: workerUrl} = await import('#excel-worker-url');
+      return {
+        ...KeplerExcelLoader,
+        options: {excel: {...KeplerExcelLoader.options.excel, workerUrl}}
+      };
+    }
   },
   {
     id: 'flatgeobuf',

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {read, utils} from 'xlsx';
+import {read, set_cptable, utils} from 'xlsx';
+import * as codepages from 'xlsx/dist/cpexcel';
 import type {ObjectRowTable} from '@loaders.gl/schema';
+
+// The ESM build of SheetJS leaves legacy BIFF code pages to the application.
+set_cptable(codepages);
 
 export function parseExcel(buffer: ArrayBuffer, sheet?: string): ObjectRowTable {
   const workbook = read(buffer, {type: 'array'});

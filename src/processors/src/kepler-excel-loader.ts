@@ -4,15 +4,13 @@
 import type {LoaderOptions, LoaderWithParser} from '@loaders.gl/loader-utils';
 import type {ObjectRowTable} from '@loaders.gl/schema';
 
-const version = '__PACKAGE_VERSION__';
-
 type ExcelOptions = LoaderOptions & {excel?: {sheet?: string; workerUrl?: string; shape?: string}};
 
 export const KeplerExcelLoader: LoaderWithParser<ObjectRowTable, never, ExcelOptions> = {
   id: 'excel',
   name: 'Excel',
   module: 'processors',
-  version,
+  version: '__PACKAGE_VERSION__',
   category: 'table',
   binary: true,
   worker: true,
@@ -26,8 +24,7 @@ export const KeplerExcelLoader: LoaderWithParser<ObjectRowTable, never, ExcelOpt
   options: {
     excel: {
       shape: 'object-row-table',
-      sheet: undefined,
-      workerUrl: `https://unpkg.com/@kepler.gl/processors@${version}/dist/excel-worker.js`
+      sheet: undefined
     }
   },
   async parse(buffer, options) {
