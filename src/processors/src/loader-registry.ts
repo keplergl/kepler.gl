@@ -6,6 +6,7 @@ import {REMOTE_FILE_FORMATS, type RemoteFileFormat} from '@kepler.gl/constants';
 import {getApplicationConfig} from '@kepler.gl/utils';
 
 import {KeplerCSVLoader} from './kepler-csv-loader';
+import {KeplerExcelLoader} from './kepler-excel-loader';
 
 export type KeplerLoaderEntry = {
   id: string;
@@ -113,15 +114,19 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     }
   },
   {
-    id: 'excel',
-    extensions: ['xlsx', 'xls', 'xlsm', 'xlsb'],
-    mimeTypes: [
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'application/vnd.ms-excel',
-      'application/vnd.ms-excel.sheet.macroenabled.12',
-      'application/vnd.ms-excel.sheet.binary.macroenabled.12'
-    ],
-    load: async () => (await import('@loaders.gl/excel')).ExcelLoader
+    id: KeplerExcelLoader.id,
+    extensions: KeplerExcelLoader.extensions,
+    mimeTypes: KeplerExcelLoader.mimeTypes,
+    load: async () => {
+      // loaders.gl handles Node's opt-in worker_threads separately.
+      if (typeof Worker === 'undefined') return KeplerExcelLoader;
+      if (typeof URL.createObjectURL !== 'function') return {...KeplerExcelLoader, worker: false};
+      const {default: workerUrl} = await import('#excel-worker-url');
+      return {
+        ...KeplerExcelLoader,
+        options: {excel: {...KeplerExcelLoader.options.excel, workerUrl}}
+      };
+    }
   },
   {
     id: 'flatgeobuf',

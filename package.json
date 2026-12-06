@@ -274,7 +274,6 @@
     "@loaders.gl/draco": "4.4.5",
     "@loaders.gl/gltf": "4.4.5",
     "@loaders.gl/json": "4.4.5",
-    "@loaders.gl/excel": "4.4.5",
     "@loaders.gl/flatgeobuf": "4.4.5",
     "@loaders.gl/kml": "4.4.5",
     "@loaders.gl/loader-utils": "4.4.5",

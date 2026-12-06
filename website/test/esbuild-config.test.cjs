@@ -5,8 +5,11 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const {execFileSync} = require('node:child_process');
+const esbuild = require('esbuild');
 const manifest = require('../package.json');
 const rootManifest = require('../../package.json');
 
@@ -21,13 +24,16 @@ const productionEnv = {
   FoursquareUserMapsURL: 'test-maps'
 };
 
-async function runConfig(args, env = {}) {
+async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {}} = {}) {
   const calls = {spawn: [], build: [], serve: [], watch: 0};
   const context = vm.createContext({console: {log() {}, info() {}, error() {}}});
   const dependencies = {
     esbuild: {
       default: {
-        build: async config => calls.build.push(config),
+        build: async config => {
+          await build(config);
+          calls.build.push(config);
+        },
         context: async config => {
           calls.build.push(config);
           return {
@@ -41,6 +47,7 @@ async function runConfig(args, env = {}) {
     'node:process': {
       default: {
         argv: ['node', 'esbuild.config.mjs', ...args],
+        execPath: process.execPath,
         env,
         platform: 'test',
         exit: code => {
@@ -52,6 +59,7 @@ async function runConfig(args, env = {}) {
     'node:fs': {existsSync: () => true},
     'node:module': {createRequire: () => require},
     'node:child_process': {
+      execFileSync: runCommand,
       spawn: (...args) => calls.spawn.push(args),
       spawnSync: (...args) => {
         calls.spawn.push(args);
@@ -93,6 +101,32 @@ test('website commands share the deployed esbuild pipeline and prepare static as
   assert.equal(scripts['build-script'], 'node esbuild.config.mjs --build');
   assert.equal(scripts.build, 'yarn esbuild && yarn build:demo-next');
   assert.match(scripts['build:demo-next'], /cp -R dist\/demo-next/);
+});
+
+test('a clean website build can bundle the Excel worker from workspace sources', async t => {
+  const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-website-'));
+  t.after(() => fs.rmSync(checkout, {recursive: true, force: true}));
+  const processors = path.join(checkout, 'src/processors');
+  const repo = path.resolve(__dirname, '../..');
+  fs.mkdirSync(processors, {recursive: true});
+  for (const name of ['src', 'package.json', 'build-excel.mjs']) {
+    fs.symlinkSync(path.join(repo, 'src/processors', name), path.join(processors, name));
+  }
+  fs.symlinkSync(path.join(repo, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
+
+  const calls = await runConfig(['--build'], productionEnv, {
+    runCommand(command, args, {cwd}) {
+      execFileSync(command, args, {cwd: path.resolve(checkout, 'website', cwd)});
+    },
+    build() {
+      return esbuild.build({
+        stdin: {contents: "import '#excel-worker-url'", resolveDir: processors},
+        bundle: true,
+        write: false
+      });
+    }
+  });
+  assert.equal(calls.build.length, 1);
 });
 
 test('development watches the shared bundle and Tailwind, with SPA fallback and reload', async () => {

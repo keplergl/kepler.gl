@@ -2,6 +2,10 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import {resolveObjectURL} from 'node:buffer';
+import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
+import {Worker} from 'node:worker_threads';
 import {
   getAcceptedKeplerLoaderEntries,
   getAcceptedRemoteFileFormats,
@@ -551,6 +555,68 @@ test('#loader-registry -> excel files become row datasets', async t => {
   t.equal(processed[0].info.format, 'row', 'Excel should process as rows');
   t.equal(processed[0].data.rows.length, 1, 'should keep the spreadsheet row');
   checkColumn(t, processed[0].data, 'name', 'integer', [1], 'Excel');
+  t.end();
+});
+
+test('#loader-registry -> the default Excel worker reads a local workbook offline', async t => {
+  const originalWorker = globalThis.Worker;
+  let worker;
+  try {
+    globalThis.Worker = Worker;
+    const [loader] = await getKeplerLoaders({name: 'cities.xls'});
+    t.equal(loader.worker, true, 'browser imports use a worker by default');
+    const source = await resolveObjectURL(loader.options.excel.workerUrl).text();
+    // Run the selected worker in isolation with the Web Worker message API.
+    worker = new Worker(
+      `const {parentPort} = require('node:worker_threads');
+       globalThis.self = globalThis;
+       globalThis.postMessage = message => parentPort.postMessage(message);
+       parentPort.on('message', data => globalThis.onmessage({data}));
+       ${source}`,
+      {eval: true}
+    );
+    const file = readFileSync(require.resolve('../../fixtures/cities-windows-1251.xls'));
+    const reply = once(worker, 'message', {signal: AbortSignal.timeout(10000)});
+    worker.postMessage({
+      source: 'loaders.gl',
+      type: 'process',
+      payload: {input: Uint8Array.from(file).buffer}
+    });
+    const [message] = await reply;
+    t.deepEqual(message.payload.result, {shape: 'object-row-table', data: [{City: 'Київ'}]});
+  } finally {
+    if (originalWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = originalWorker;
+    await worker?.terminate();
+  }
+  t.end();
+});
+
+test('#loader-registry -> Excel sheet selection across workbook formats', async t => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['city'], ['Kyiv']]), 'First');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['city'], ['Lviv']]), 'Second');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([]), 'Empty');
+
+  for (const bookType of ['xlsx', 'xls', 'xlsm', 'xlsb']) {
+    const bytes = XLSX.write(workbook, {type: 'array', bookType});
+    const file = new File([bytes], `cities.${bookType}`);
+    for (const [sheet, cities] of [
+      ['Second', ['Lviv']],
+      ['Missing', ['Kyiv']],
+      ['Empty', []]
+    ]) {
+      const batch = await readLastBatch(file, {loadOptions: {excel: {sheet}}});
+      const [dataset] = await processFileData({content: batch, fileCache: []});
+      t.deepEqual(
+        dataset.data.rows,
+        cities.map(city => [city]),
+        `${bookType} with sheet ${sheet}`
+      );
+    }
+  }
   t.end();
 });
 

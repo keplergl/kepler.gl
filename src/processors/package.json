@@ -19,10 +19,10 @@
     "url": "https://github.com/keplergl/kepler.gl.git"
   },
   "scripts": {
-    "build": "rm -fr dist && babel src --out-dir dist/cjs --source-maps true --extensions '.ts,.tsx,.js,.jsx' --ignore '**/*.d.ts,**/*.spec.ts,**/*.spec.tsx,**/*.spec.js,**/*.spec.jsx,**/*.test.ts,**/*.test.tsx,**/*.test.js,**/*.test.jsx' && BABEL_ENV=esm babel src --out-dir dist/esm --source-maps true --extensions '.ts,.tsx,.js,.jsx' --ignore '**/*.d.ts,**/*.spec.ts,**/*.spec.tsx,**/*.spec.js,**/*.spec.jsx,**/*.test.ts,**/*.test.tsx,**/*.test.js,**/*.test.jsx'",
+    "build": "rm -fr dist && babel src --out-dir dist/cjs --source-maps true --extensions '.ts,.tsx,.js,.jsx' --ignore '**/*.d.ts,**/*.spec.ts,**/*.spec.tsx,**/*.spec.js,**/*.spec.jsx,**/*.test.ts,**/*.test.tsx,**/*.test.js,**/*.test.jsx' && BABEL_ENV=esm babel src --out-dir dist/esm --source-maps true --extensions '.ts,.tsx,.js,.jsx' --ignore '**/*.d.ts,**/*.spec.ts,**/*.spec.tsx,**/*.spec.js,**/*.spec.jsx,**/*.test.ts,**/*.test.tsx,**/*.test.js,**/*.test.jsx' && node build-excel.mjs",
     "build:types": "tsc --project ./tsconfig.production.json",
     "prepublishOnly": "babel-node ../../scripts/license-header/bin --license ../../FILE-HEADER && yarn build && yarn build:types",
-    "stab": "mkdir -p dist/cjs dist/esm && touch dist/cjs/index.js dist/esm/index.js"
+    "stab": "mkdir -p dist/cjs dist/esm && touch dist/cjs/index.js dist/esm/index.js && node build-excel.mjs --worker-only"
   },
   "files": [
     "dist"
@@ -39,7 +39,6 @@
     "@loaders.gl/arrow": "^4.4.5",
     "@loaders.gl/core": "^4.4.5",
     "@loaders.gl/csv": "^4.4.5",
-    "@loaders.gl/excel": "^4.4.5",
     "@loaders.gl/flatgeobuf": "^4.4.5",
     "@loaders.gl/gis": "^4.4.5",
     "@loaders.gl/json": "^4.4.5",
@@ -78,6 +77,9 @@
   },
   "packageManager": "yarn@4.4.0",
   "module": "dist/esm/index.js",
+  "imports": {
+    "#excel-worker-url": "./dist/excel-worker-url.cjs"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -87,6 +89,9 @@
     }
   },
   "devDependencies": {
-    "@types/sql.js": "^1"
+    "@babel/cli": "^7.12.1",
+    "@types/sql.js": "^1",
+    "esbuild": "^0.25.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }
