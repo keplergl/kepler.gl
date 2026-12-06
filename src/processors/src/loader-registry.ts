@@ -143,9 +143,10 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
 
 export const KEPLER_LOADER_ENTRIES = DEFAULT_LOADER_ENTRIES;
 
-const LOADABLE_DATASET_EXTENSIONS = new Set(
-  DEFAULT_LOADER_ENTRIES.flatMap(entry => entry.extensions)
-);
+const LOADABLE_DATASET_EXTENSIONS = new Set([
+  ...DEFAULT_LOADER_ENTRIES.flatMap(entry => entry.extensions),
+  'pmtiles'
+]);
 
 /**
  * True when `extension` is a dataset kepler.gl can parse (not a shapefile
@@ -191,7 +192,8 @@ const TOKEN_TO_LOADER_ID: Record<string, string> = {
   xlsb: 'excel',
   excel: 'excel',
   fgb: 'flatgeobuf',
-  flatgeobuf: 'flatgeobuf'
+  flatgeobuf: 'flatgeobuf',
+  pmtiles: 'pmtiles'
 };
 
 const REMOTE_FORMAT_TO_LOADER_ID: Record<Exclude<RemoteFileFormat, 'auto'>, string> = {

@@ -4265,6 +4265,7 @@ __metadata:
     "@loaders.gl/kml": "npm:^4.4.5"
     "@loaders.gl/loader-utils": "npm:^4.4.5"
     "@loaders.gl/parquet": "npm:^4.4.5"
+    "@loaders.gl/pmtiles": "npm:^4.4.5"
     "@loaders.gl/schema": "npm:^4.4.5"
     "@loaders.gl/shapefile": "npm:^4.4.5"
     "@loaders.gl/wkt": "npm:^4.4.5"

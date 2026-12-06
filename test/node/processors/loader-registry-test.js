@@ -7,6 +7,7 @@ import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {Worker} from 'node:worker_threads';
 import {
+  filesToDataPayload,
   getAcceptedKeplerLoaderEntries,
   getAcceptedRemoteFileFormats,
   getKeplerLoaders,
@@ -23,6 +24,7 @@ import {
   getFileExtensions,
   getFileFormatNames
 } from '@kepler.gl/reducers';
+import {DatasetType, PMTilesType} from '@kepler.gl/constants';
 import {initApplicationConfig} from '@kepler.gl/utils';
 import {tableFromJSON, tableToIPC} from 'apache-arrow';
 
@@ -137,6 +139,62 @@ async function readLastBatch(file, options = {}) {
   }
   return last;
 }
+
+// Minimal v3 archive with an empty root directory and uncompressed JSON metadata.
+function pmtilesFile(tileType) {
+  const header = Buffer.alloc(127);
+  header.write('PMTiles');
+  header[7] = 3;
+  header.writeBigUInt64LE(127n, 8); // root directory offset
+  header.writeBigUInt64LE(1n, 16); // root directory length
+  header.writeBigUInt64LE(128n, 24); // metadata offset
+  header.writeBigUInt64LE(2n, 32); // metadata length
+  header[97] = 1; // internal compression: none
+  header[98] = 1; // tile compression: none
+  header[99] = tileType;
+  header[101] = 10; // max zoom
+  return new File([header, Uint8Array.of(0), '{}'], 'local.PMTILES');
+}
+
+test('#loader-registry -> local PMTiles are staged as range-readable tile datasets', async t => {
+  for (const [tileType, type, kind] of [
+    [1, DatasetType.VECTOR_TILE, PMTilesType.MVT],
+    [2, DatasetType.RASTER_TILE, PMTilesType.RASTER]
+  ]) {
+    const file = pmtilesFile(tileType);
+    file.arrayBuffer = file.stream = () => {
+      throw new Error('The uploader tried to read the entire archive');
+    };
+    const content = await readLastBatch(file);
+    const cache = await processFileData({content, fileCache: []});
+    const [
+      {
+        datasets: [dataset]
+      }
+    ] = filesToDataPayload(cache);
+    t.equal(dataset.info.type, type, 'tile type comes from the archive header');
+    t.equal(dataset.info.label, file.name, 'selection keeps the original filename');
+    t.equal(dataset.metadata.pmtilesType, kind, 'metadata is ready when the file is staged');
+    t.equal(dataset.metadata.maxZoom, 10, 'archive zoom range survives confirmation');
+    t.equal(dataset.disableDataOperation, true, 'tile data stays read-only');
+    if (type === DatasetType.VECTOR_TILE) {
+      t.equal(dataset.metadata.tilesetDataUrl, file, 'vector tiles use the dropped file');
+      t.equal(dataset.metadata.tilesetMetadataUrl, file, 'vector metadata uses the dropped file');
+    } else {
+      t.equal(dataset.metadata.metadataUrl, file, 'raster imagery uses the dropped file');
+    }
+  }
+  for (const file of [pmtilesFile(0), new File(['invalid'], 'bad.pmtiles')]) {
+    const content = await readLastBatch(file);
+    try {
+      await processFileData({content, fileCache: []});
+      t.fail('invalid or unsupported archives must fail during staging');
+    } catch (error) {
+      t.ok(error instanceof Error, 'invalid or unsupported archives report a load error');
+    }
+  }
+  t.end();
+});
 
 function checkColumn(t, data, name, type, values, source) {
   const field = data.fields.find(f => f.name === name);
@@ -665,6 +723,7 @@ test('#loader-registry -> acceptedFileFormats defaults to all formats', t => {
   t.ok(getFileExtensions({loaders: []}).includes('shp'), 'file picker includes shp');
   t.ok(getFileExtensions({loaders: []}).includes('zip'), 'file picker includes shapefile zip');
   t.ok(getFileExtensions({loaders: []}).includes('xlsx'), 'file picker includes xlsx');
+  t.ok(getFileExtensions({loaders: []}).includes('pmtiles'), 'file picker includes PMTiles');
   t.ok(getFileExtensions({loaders: []}).includes('fgb'), 'file picker includes fgb');
   t.ok(getAcceptedRemoteFileFormats().includes('shp'), 'remote format list includes shp');
   t.ok(getAcceptedRemoteFileFormats().includes('xlsx'), 'remote format list includes xlsx');
@@ -689,7 +748,8 @@ test('#loader-registry -> acceptedFileFormats defaults to all formats', t => {
       'Shapefile',
       'Zip',
       'Excel',
-      'FlatGeobuf'
+      'FlatGeobuf',
+      'PMTiles'
     ],
     'upload copy lists format families, not every alias'
   );

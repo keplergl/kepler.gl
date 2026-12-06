@@ -15,6 +15,7 @@ Follow these steps to add a Vector Tile layer (MVT or pmtiles):
 Notes:
 
 - Use Vector Tile layer for vector data in MVT/pmtiles formats. For raster pmtiles or COG/STAC imagery, use Raster Tile layer.
+- You can also drop a local `.pmtiles` file into **Add Data → Upload**. Kepler.gl reads the archive header to choose a vector or raster tile layer.
 - A local archive stays in the browser and is available for the current session. Select it again after reloading a saved map.
 
 Example Vector Tile sources:

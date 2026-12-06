@@ -11,6 +11,8 @@ Use Raster Tile layer to visualize satellite/aerial imagery from raster pmtiles 
 4. Click Add.
 5. Style band selection and opacity as needed in Layers panel.
 
+You can also drop a local `.pmtiles` file into **Add Data → Upload**. Kepler.gl reads the archive header to choose a vector or raster tile layer.
+
 A local archive stays in the browser and is available for the current session. Select it again after reloading a saved map.
 
 Important notes for COGs via STAC:
