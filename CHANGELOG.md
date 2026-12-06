@@ -15,6 +15,17 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.36] - Dec 6 2026
+
+- 28017dd62 fix(processors): bundle patched SheetJS for Excel imports (#4686)
+- d9bcb8c37 fix(map): improve accessibility and allow host context menus (#4682)
+- 1e491e04b fix(processors): import datasets from remote ZIP archives (#4679)
+- 7a498513b chore(deps): Bump glob, @typescript-eslint/eslint-plugin, @typescript-eslint/parser and eslint in /bindings/python (#4680)
+- 30c138250 fix(mcp): keep data URL datasets in saved projects (#4678)
+- 6a03fd82e fix(mcp): report the playback limitation for explicit Zarr axes (#4677)
+- f60527450 fix(mcp): scope playback row counts to each dataset (#4676)
+- 5313c59c2 chore(python): prepare keplergl 0.5.0rc2 (#4681)
+
 ## [3.3.0-alpha.35] - Dec 5 2026
 
 - c44a1ab76 fix(python): keep structured trip properties as JSON (#4670)
