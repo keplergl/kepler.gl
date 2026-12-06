@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useEffect, useState, useMemo} from 'react';
+import React, {useCallback, useEffect, useState, useMemo, useRef} from 'react';
 import styled from 'styled-components';
 
 import {isPMTilesUrl} from '@kepler.gl/common-utils';
@@ -9,7 +9,7 @@ import {
   DatasetType,
   PMTilesType,
   RemoteTileFormat,
-  VectorTileDatasetMetadata,
+  VectorTileSourceMetadata,
   REMOTE_TILE
 } from '@kepler.gl/constants';
 import {TileJSON} from '@loaders.gl/mvt';
@@ -106,7 +106,7 @@ export type VectorTilesetFormData = {
 export type VectorTileDatasetCreationAttributes = Merge<
   DatasetCreationAttributes,
   {
-    metadata: VectorTileDatasetMetadata;
+    metadata: VectorTileSourceMetadata;
   }
 >;
 
@@ -115,19 +115,21 @@ export function getDatasetAttributesFromVectorTile({
   dataUrl,
   metadataUrl
 }: VectorTilesetFormData): VectorTileDatasetCreationAttributes {
-  return {
-    name,
-    type: DatasetType.VECTOR_TILE,
-    metadata: {
-      type: REMOTE_TILE,
-      remoteTileFormat:
-        typeof dataUrl !== 'string' || isPMTilesUrl(dataUrl)
-          ? RemoteTileFormat.PMTILES
-          : RemoteTileFormat.MVT,
-      tilesetDataUrl: dataUrl,
-      tilesetMetadataUrl: metadataUrl
-    }
-  };
+  const metadata: VectorTileSourceMetadata =
+    typeof dataUrl === 'string' && !isPMTilesUrl(dataUrl)
+      ? {
+          type: REMOTE_TILE,
+          remoteTileFormat: RemoteTileFormat.MVT,
+          tilesetDataUrl: dataUrl,
+          tilesetMetadataUrl: typeof metadataUrl === 'string' ? metadataUrl : undefined
+        }
+      : {
+          type: REMOTE_TILE,
+          remoteTileFormat: RemoteTileFormat.PMTILES,
+          tilesetDataUrl: dataUrl,
+          tilesetMetadataUrl: metadataUrl
+        };
+  return {name, type: DatasetType.VECTOR_TILE, metadata};
 }
 
 type TilesetVectorFormProps = {
@@ -141,6 +143,8 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [initialFetchError, setInitialFetchError] = useState<Error | null>(null);
   const [exampleTab, setExampleTab] = useState(0);
+  const metadataLookup = useRef<AbortController | null>(null);
+  useEffect(() => () => metadataLookup.current?.abort(), []);
 
   const onTileNameChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -153,6 +157,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
   const onTileMetaUrlChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       event.preventDefault();
+      metadataLookup.current?.abort();
       setMetadataUrl(event.target.value);
     },
     [setMetadataUrl]
@@ -162,6 +167,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
     async (event: React.ChangeEvent<HTMLInputElement>) => {
       event.preventDefault();
       const newTileUrl = event.target.value;
+      metadataLookup.current?.abort();
       setTileUrl(newTileUrl);
 
       const usePMTiles = isPMTilesUrl(newTileUrl);
@@ -169,26 +175,34 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
       if (!metadataUrl && potentialMetadataUrl) {
         // check if URL exists before setting it as the metadata URL
         // Note: The {method: HEAD} request often fails, likely due to individual storage settings.
-        const resp = usePMTiles ? ({ok: true} as Response) : await fetch(potentialMetadataUrl);
-        if (resp.ok) {
+        const controller = new AbortController();
+        metadataLookup.current = controller;
+        try {
+          if (!usePMTiles) {
+            const resp = await fetch(potentialMetadataUrl, {signal: controller.signal});
+            if (!resp.ok) {
+              throw new Error(`Metadata loading failed: ${resp.status} ${resp.statusText}`);
+            }
+          }
+          if (controller.signal.aborted) return;
           setInitialFetchError(null);
           setMetadataUrl(potentialMetadataUrl);
-        } else {
-          setInitialFetchError(
-            new Error(`Metadata loading failed: ${resp.status} ${resp.statusText}`)
-          );
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          setInitialFetchError(error as Error);
         }
       } else {
         setInitialFetchError(null);
       }
       if (!tileName) {
-        setTileName(newTileUrl.split('/').pop() || newTileUrl);
+        setTileName(current => current || newTileUrl.split('/').pop() || newTileUrl);
       }
     },
     [setTileUrl, tileName, setMetadataUrl, metadataUrl]
   );
 
   const onExampleClick = useCallback((url: string, name: string) => {
+    metadataLookup.current?.abort();
     setLocalFile(null);
     const usePMTiles = isPMTilesUrl(url);
     setTileUrl(url);
@@ -198,6 +212,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
   }, []);
 
   const onLocalFileChange = useCallback((file: File | null) => {
+    metadataLookup.current?.abort();
     setLocalFile(file);
     setInitialFetchError(null);
     if (file) {

@@ -13,7 +13,7 @@ Use Raster Tile layer to visualize satellite/aerial imagery from raster pmtiles 
 
 You can also drop a local `.pmtiles` file into **Add Data → Upload**. Kepler.gl reads the archive header to choose a vector or raster tile layer.
 
-A local archive stays in the browser and is available for the current session. Select it again after reloading a saved map.
+A local archive stays in the browser and is available for the current session. After reopening a saved map, use **Replace Dataset** on the saved dataset to reconnect the archive. If you originally added the file through **Upload**, you can also drop it again with the same filename.
 
 Important notes for COGs via STAC:
 

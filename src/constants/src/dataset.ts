@@ -195,9 +195,19 @@ export type PMTilesDatasetSource = string | Blob;
 export type VectorTileDatasetMetadata = {
   type: typeof REMOTE_TILE;
   remoteTileFormat: RemoteTileFormat;
-  tilesetDataUrl: PMTilesDatasetSource;
-  tilesetMetadataUrl?: PMTilesDatasetSource;
+  tilesetDataUrl: string;
+  tilesetMetadataUrl?: string;
 };
+
+/** Tile sources accepted by the vector layer, including a local PMTiles archive. */
+export type VectorTileSourceMetadata =
+  | VectorTileDatasetMetadata
+  | {
+      type: typeof REMOTE_TILE;
+      remoteTileFormat: RemoteTileFormat.PMTILES;
+      tilesetDataUrl: PMTilesDatasetSource;
+      tilesetMetadataUrl?: PMTilesDatasetSource;
+    };
 
 /**
  * Raster tileset metadata in STAC Item format. STAC version must be >= 1.0.0,
@@ -220,7 +230,7 @@ export type RasterTileLocalMetadata = {
  * be passed to the map to asynchronously load a raster tileset.
  */
 export type RasterTileRemoteMetadata = {
-  metadataUrl: PMTilesDatasetSource;
+  metadataUrl: string;
 };
 
 export enum RasterTileType {
@@ -237,6 +247,10 @@ export type RasterTileMetadataSourceType = {
  */
 export type RasterTileDatasetMetadata = (RasterTileLocalMetadata | RasterTileRemoteMetadata) &
   RasterTileMetadataSourceType;
+
+export type RasterTileSourceMetadata =
+  | RasterTileDatasetMetadata
+  | ({metadataUrl: Blob} & RasterTileMetadataSourceType);
 
 export type WMSServiceLayer = {
   name: string;

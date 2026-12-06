@@ -141,6 +141,7 @@ export async function expandZipArchive(
       .map(extension => extension.replace(/^\./, '').trim().toLowerCase())
       .filter(extension => extension && extension !== 'zip')
   );
+  const isRemoteZip = 'keplerSourceUrl' in zipFile && Boolean(zipFile.keplerSourceUrl);
   const entries = await listTopLevelZipFiles(zipFile, onSkipped);
   const companions: File[] = [];
   const datasets: File[] = [];
@@ -151,7 +152,9 @@ export async function expandZipArchive(
       continue;
     }
     const ext = getDroppedFileExtension(file.name);
-    if (isLoadableDatasetExtension(ext) || extra.has(ext)) {
+    // Built-in PMTiles imports need a local file that can be selected again after reload.
+    const supportsBuiltIn = ext !== 'pmtiles' || !isRemoteZip;
+    if (extra.has(ext) || (supportsBuiltIn && isLoadableDatasetExtension(ext))) {
       datasets.push(file);
     } else {
       onSkipped?.(file.name);

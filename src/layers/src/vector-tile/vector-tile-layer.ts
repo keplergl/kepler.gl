@@ -20,7 +20,7 @@ import {
   DatasetType,
   LAYER_TYPES,
   RemoteTileFormat,
-  VectorTileDatasetMetadata,
+  VectorTileSourceMetadata,
   SCALE_TYPES,
   CHANNEL_SCALES,
   DEFAULT_COLOR_UI,
@@ -449,7 +449,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     super.setInitialLayerConfig(dataset);
     if (
       !this.hasExplicitBoundsSetting &&
-      (dataset.metadata as VectorTileDatasetMetadata)?.remoteTileFormat === RemoteTileFormat.PMTILES
+      (dataset.metadata as VectorTileSourceMetadata)?.remoteTileFormat === RemoteTileFormat.PMTILES
     ) {
       this.boundsDefault = {dataId: dataset.id, requested: false};
     }
@@ -777,7 +777,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       return;
     }
 
-    const datasetMeta = dataset.metadata as VectorTileMetadata & VectorTileDatasetMetadata;
+    const datasetMeta = dataset.metadata as VectorTileMetadata & VectorTileSourceMetadata;
     this.updateMeta({
       datasetId: dataset.id,
       datasets,
@@ -798,7 +798,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
     const datasetMetadata =
       dataset?.type === DatasetType.VECTOR_TILE
-        ? (dataset.metadata as VectorTileMetadata & VectorTileDatasetMetadata)
+        ? (dataset.metadata as VectorTileMetadata & VectorTileSourceMetadata)
         : undefined;
     const source = datasetMetadata?.tilesetDataUrl;
     const tilesetDataUrl =

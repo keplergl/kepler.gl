@@ -10,11 +10,11 @@ import type {TaskDescriptor} from '@kepler.gl/tasks-core';
 
 import {
   DatasetType,
-  RasterTileDatasetMetadata,
+  RasterTileSourceMetadata,
   PMTilesDatasetSource,
   PMTilesType,
   RemoteTileFormat,
-  VectorTileDatasetMetadata,
+  VectorTileSourceMetadata,
   WMSDatasetMetadata,
   ZarrDatasetMetadata
 } from '@kepler.gl/constants';
@@ -90,22 +90,29 @@ export function createNewDataEntry(
     return null;
   }
 
-  // check if dataset already exists, and update it when loading data by batches incrementally
-  if (info && info.id && datasets[info.id]) {
-    // get keplerTable from datasets
-    const keplerTable = datasets[info.id];
-    // update the data in keplerTable
-    return UPDATE_TABLE_TASK({table: keplerTable, data: validatedData});
+  const previous = info?.id ? datasets[info.id] : undefined;
+  if (previous) {
+    const hasLocalArchive =
+      (info.type === DatasetType.VECTOR_TILE &&
+        opts.metadata?.remoteTileFormat === RemoteTileFormat.PMTILES &&
+        isBlob(opts.metadata.tilesetDataUrl)) ||
+      (info.type === DatasetType.RASTER_TILE && isBlob(opts.metadata?.metadataUrl));
+    if (!hasLocalArchive) {
+      return UPDATE_TABLE_TASK({table: previous, data: validatedData});
+    }
+    // A reselected archive needs a fresh source and schema under the saved layer's dataset ID.
+    info = {...info, label: previous.label};
   }
 
   info = info || {};
-  const color = info.color || getNewDatasetColor(datasets);
+  const color = info.color || previous?.color || getNewDatasetColor(datasets);
 
   return CREATE_TABLE_TASK({
     info,
     color,
     opts,
-    data: data.arrowTable ? {...validatedData, arrowTable: data.arrowTable} : validatedData
+    data: data.arrowTable ? {...validatedData, arrowTable: data.arrowTable} : validatedData,
+    ...(previous ? {previous} : {})
   });
 }
 
@@ -115,6 +122,7 @@ async function updateTable({table, data}) {
 }
 
 type CreateTableProps = {
+  previous?: KeplerTable;
   info: any;
   color: RGBColor;
   opts: {
@@ -151,6 +159,11 @@ async function createTable(datasetInfo: CreateTableProps) {
     throw error;
   }
 
+  if (datasetInfo.previous) {
+    table.dataRevision = datasetInfo.previous.dataRevision + 1;
+    table.pinnedColumns = datasetInfo.previous.pinnedColumns;
+    table.hiddenColumns = datasetInfo.previous.hiddenColumns;
+  }
   return table;
 }
 const UPDATE_TABLE_TASK = Task.fromPromise(updateTable, 'UPDATE_TABLE_TASK');
@@ -191,7 +204,7 @@ async function refreshVectorTileMetadata(
   datasetInfo: CreateTableProps
 ): Promise<VectorTileMetadata | null> {
   const {remoteTileFormat, tilesetDataUrl, tilesetMetadataUrl} =
-    (datasetInfo.opts.metadata as VectorTileDatasetMetadata) || {};
+    (datasetInfo.opts.metadata as VectorTileSourceMetadata) || {};
   const metadataSource = tilesetMetadataUrl ?? (isBlob(tilesetDataUrl) ? tilesetDataUrl : null);
 
   try {
@@ -232,7 +245,7 @@ async function refreshVectorTileMetadata(
 }
 
 async function refreshRasterTileMetadata(datasetInfo: CreateTableProps): Promise<any | null> {
-  const {metadataUrl, pmtilesType} = (datasetInfo.opts.metadata as RasterTileDatasetMetadata) || {};
+  const {metadataUrl, pmtilesType} = (datasetInfo.opts.metadata as RasterTileSourceMetadata) || {};
 
   if (!isPMTilesSource(metadataUrl)) {
     return null;

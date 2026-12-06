@@ -409,8 +409,8 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
           disabled={Boolean(localFile)}
         />
         <TilesetInputDescription>
-          Supports local or remote raster .pmtiles, COG URLs (including extensionless endpoints),
-          STAC Items and Collections.
+          Supports raster .pmtiles, COG URLs (including extensionless endpoints), STAC Items and
+          Collections.
         </TilesetInputDescription>
         <LocalPMTilesFileInput file={localFile} onChange={onLocalFileChange} />
       </div>

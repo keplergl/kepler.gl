@@ -4,6 +4,7 @@
 import React, {useCallback, useRef} from 'react';
 import styled from 'styled-components';
 
+import {isKeplerFileFormatAccepted} from '@kepler.gl/processors';
 import {Button} from '../../common';
 
 const LocalFileRow = styled.div`
@@ -44,6 +45,8 @@ const LocalPMTilesFileInput: React.FC<LocalPMTilesFileInputProps> = ({file, onCh
     },
     [onChange]
   );
+
+  if (!isKeplerFileFormatAccepted('pmtiles')) return null;
 
   return (
     <LocalFileRow>
