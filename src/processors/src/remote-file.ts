@@ -2,6 +2,9 @@
 // Copyright contributors to the kepler.gl project
 
 import {parseUri} from '@kepler.gl/common-utils';
+import type {Loader, LoaderOptions} from '@loaders.gl/loader-utils';
+import {sha256} from '@noble/hashes/sha256';
+import {bytesToHex} from '@noble/hashes/utils';
 import {
   DATASET_FORMATS,
   DatasetType,
@@ -23,6 +26,12 @@ import {
 } from './file-handler';
 import {FileCacheItem} from './types';
 import {KeplerCSVLoader} from './kepler-csv-loader';
+import {
+  createCompanionFetch,
+  expandZipArchive,
+  getDroppedFileExtension,
+  isZipFileName
+} from './shapefile-files';
 
 export type KeplerRemoteFile = File & {
   keplerSourceUrl?: string;
@@ -232,6 +241,7 @@ export function remoteDatasetFromUrl(url: string, format?: string | null): FileC
     },
     metadata: {
       source: url,
+      ...(isZipFileName(label) ? {expandArchive: true} : {}),
       ...(sourceFormat ? {sourceFormat} : {})
     }
   };
@@ -252,6 +262,93 @@ export async function fetchRemoteFileAsKeplerFile(
     throw new Error(`Failed to fetch ${url} (304 Not Modified)`);
   }
   return result.file;
+}
+
+/** Import a newly staged archive. Saved URL references still hydrate as one dataset. */
+export async function loadRemoteZipDatasets(
+  reference: FileCacheItem,
+  onProgress: (progress: RemoteLoadProgress) => void,
+  loaders: Loader[] = [],
+  loadOptions: LoaderOptions = {},
+  hasDataset: (id: string) => boolean = () => false
+): Promise<Array<FileCacheItem | Error>> {
+  const {source, expandArchive: _expandArchive, ...metadata} = reference.metadata || {};
+  if (!source) throw new Error('Missing ZIP source URL');
+  const archive = await fetchRemoteFileAsKeplerFile(source, undefined, onProgress);
+  onProgress({loaded: archive.size, total: archive.size, percent: 1, phase: 'processing'});
+  await waitForNextPaint();
+  const skipped: string[] = [];
+  const expansion = await expandZipArchive(
+    archive,
+    loaders.flatMap(loader => loader?.extensions || []),
+    name => skipped.push(name)
+  ).catch(error => {
+    if (skipped.length) throw new Error(`${error.message}: ${skipped.join(', ')}`);
+    throw error;
+  });
+  const results: Array<FileCacheItem | Error> = [];
+  const files = expansion.kind === 'shapefile' ? [expansion.shapefile] : expansion.datasets;
+  // A network fetch override cannot read sidecars inside the archive.
+  const fetch = createCompanionFetch([...files, ...expansion.companions]);
+  const shapeOptions = {
+    ...loadOptions,
+    fetch,
+    worker: false,
+    core: {...loadOptions.core, fetch, worker: false}
+  };
+
+  // Saved ZIP references always read the first shapefile, regardless of its name.
+  const shape = files.find(file => getDroppedFileExtension(file.name) === 'shp');
+  const ordered = shape ? [shape, ...files.filter(file => file !== shape)] : files;
+
+  for (const file of ordered) {
+    try {
+      const content = await readRemoteFileContent({
+        file,
+        loaders,
+        loadOptions: getDroppedFileExtension(file.name) === 'shp' ? shapeOptions : loadOptions
+      });
+      if (!content) throw new Error('No data loaded');
+      const [item] = await processFileData({content, fileCache: []});
+      if (!isTabularProcessorResult(item.data)) throw new Error('Archive member is not a dataset');
+      // Embedded IDs are scoped to the URL and filename without storing signed URLs.
+      const id = `zip-${bytesToHex(sha256(JSON.stringify([source, file.name])))}`;
+      if (file === shape) {
+        results.push({
+          ...reference,
+          data: item.data,
+          metadata: {
+            ...metadata,
+            source,
+            size: archive.size,
+            etag: archive.keplerEtag,
+            lastModified: archive.keplerLastModified,
+            lastFetchedAt: Date.now(),
+            refreshStatus: 'idle'
+          }
+        });
+        // Update a named layer too if this file was previously imported as a sibling.
+        if (!hasDataset(id)) continue;
+      }
+      results.push({...item, info: {...item.info, id}});
+    } catch (error) {
+      results.push(new Error(`${file.name}: ${error instanceof Error ? error.message : error}`));
+    }
+  }
+  return results.concat(skipped.map(name => new Error(`Unsupported archive member: ${name}`)));
+}
+
+async function readRemoteFileContent(
+  options: Parameters<typeof readFileInBatches>[0],
+  signal?: AbortSignal
+): Promise<ProcessFileDataContent | undefined> {
+  const batches = await readFileInBatches(options);
+  let content: ProcessFileDataContent | undefined;
+  for await (const batch of batches) {
+    signal?.throwIfAborted();
+    content = batch as ProcessFileDataContent;
+  }
+  return content;
 }
 
 /** Two frames are enough for the processing indicator to paint. */
@@ -448,18 +545,7 @@ export async function loadExternallyHostedDataset(metadata: {
   await waitForNextPaint();
   signal?.throwIfAborted();
 
-  const batches = await readFileInBatches({
-    file: fetched.file,
-    fileCache: [],
-    loaders: [],
-    loadOptions: {}
-  });
-
-  let content: ProcessFileDataContent | undefined;
-  for await (const batch of batches) {
-    signal?.throwIfAborted();
-    content = batch as ProcessFileDataContent;
-  }
+  const content = await readRemoteFileContent({file: fetched.file}, signal);
   // CSVLoader emits no data batch for a header-only file. Keep its populated
   // parsing path intact; recognize only a header matching this existing table.
   if (

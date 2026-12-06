@@ -188,6 +188,7 @@ import {
   hydrateExternallyHostedDataset,
   isZipFileName,
   loadExternallyHostedDataset,
+  loadRemoteZipDatasets,
   needsExternallyHostedHydrate,
   processConvertedGeojson,
   type FileCacheItem,
@@ -3783,6 +3784,12 @@ const FAIL_CREATE_DATASET_TASK = Task.fromPromise(async (message: string) => {
   throw new Error(message);
 }, 'FAIL_CREATE_DATASET_TASK');
 
+const LOAD_REMOTE_ZIP_TASK = Task.fromPromiseWithProgress(
+  ({arg, onProgress}) =>
+    loadRemoteZipDatasets(arg.dataset, onProgress, arg.loaders, arg.loadOptions, arg.hasDataset),
+  'LOAD_REMOTE_ZIP_TASK'
+);
+
 function getDatasetProgressId(dataset: ProtoDataset, index = 0): string {
   if (typeof dataset.info?.id === 'string' && dataset.info.id) {
     return dataset.info.id;
@@ -3793,19 +3800,44 @@ function getDatasetProgressId(dataset: ProtoDataset, index = 0): string {
   return `dataset-${index}`;
 }
 
-function createNewDataEntryTask(dataset: ProtoDataset, datasets: Datasets, progressId: string) {
+function createNewDataEntryTask(
+  dataset: ProtoDataset,
+  datasets: Datasets,
+  progressId: string,
+  state: VisState
+) {
   if (!needsExternallyHostedHydrate(dataset)) {
     return createNewDataEntry(dataset, datasets);
   }
-  return HYDRATE_EXTERNALLY_HOSTED_DATASET_TASK({
-    arg: dataset,
-    onProgress: progress =>
-      setLoadingProgress(
-        progressId,
-        Math.round((progress?.percent ?? 0) * 100),
-        progress?.phase === 'processing' ? 'processing' : undefined
+  const onProgress = (progress: RemoteLoadProgress) =>
+    setLoadingProgress(
+      progressId,
+      Math.round((progress?.percent ?? 0) * 100),
+      progress?.phase === 'processing' ? 'processing' : undefined
+    );
+  if (dataset.metadata?.expandArchive) {
+    return LOAD_REMOTE_ZIP_TASK({
+      arg: {
+        dataset,
+        loaders: state.loaders,
+        loadOptions: state.loadOptions,
+        hasDataset: (id: string) => Boolean(state.datasets[id])
+      },
+      onProgress
+    }).chain((members: Array<FileCacheItem | Error>) =>
+      Task.allSettled(
+        members.map(member =>
+          member instanceof Error
+            ? FAIL_CREATE_DATASET_TASK(member.message)
+            : createNewDataEntry(member, datasets)?.bimap(
+                table => table,
+                error => new Error(`${member.info.label}: ${error.message || error}`)
+              ) || FAIL_CREATE_DATASET_TASK(`Invalid dataset: ${member.info.label}`)
+        )
       )
-  }).chain(hydrated => {
+    );
+  }
+  return HYDRATE_EXTERNALLY_HOSTED_DATASET_TASK({arg: dataset, onProgress}).chain(hydrated => {
     const task = createNewDataEntry(hydrated, datasets);
     return (
       task ||
@@ -4370,10 +4402,7 @@ type PendingDatasetReplacement = {
   datasetToReplaceId: string;
   deleteOriginalDataset: boolean;
   requestId: string;
-  originalData: Datasets[string]['dataContainer'];
-  originalRevision: number;
-  targetData: Datasets[string]['dataContainer'] | undefined;
-  targetRevision: number | undefined;
+  tables: Record<string, {data: Datasets[string]['dataContainer']; revision: number}>;
 };
 
 type ProgressiveCreateNewDatasetSuccessPayload = CreateNewDatasetSuccessPayload & {
@@ -4407,10 +4436,17 @@ export const updateVisDataUpdater = (
     ? {
         ...replacementOptions,
         requestId: generateHashId(),
-        originalData: state.datasets[replacementOptions.datasetToReplaceId]?.dataContainer,
-        originalRevision: state.datasets[replacementOptions.datasetToReplaceId]?.dataRevision,
-        targetData: state.datasets[datasets[0]?.info?.id || '']?.dataContainer,
-        targetRevision: state.datasets[datasets[0]?.info?.id || '']?.dataRevision
+        // A ZIP's target IDs become known only after it downloads.
+        tables: Object.fromEntries(
+          Object.entries(
+            datasets[0]?.metadata?.expandArchive
+              ? state.datasets
+              : pick(state.datasets, [
+                  replacementOptions.datasetToReplaceId,
+                  datasets[0]?.info?.id || ''
+                ])
+          ).map(([id, table]) => [id, {data: table.dataContainer, revision: table.dataRevision}])
+        )
       }
     : undefined;
 
@@ -4430,9 +4466,14 @@ export const updateVisDataUpdater = (
     }
     // A replacement must build a fresh table, even when the ID is unchanged.
     // Updating the existing table inside an async task would mutate live state.
-    const sourceDatasets = replacement ? {...state.datasets} : state.datasets;
+    const sourceDatasets =
+      replacement && proto.metadata?.expandArchive
+        ? {}
+        : replacement
+        ? {...state.datasets}
+        : state.datasets;
     if (replacement && info.id) delete sourceDatasets[info.id];
-    const task = createNewDataEntryTask(proto, sourceDatasets, progressId);
+    const task = createNewDataEntryTask(proto, sourceDatasets, progressId, state);
     if (task) {
       (remote ? remoteTasks : readyTasks).push(task);
     } else {
@@ -4493,7 +4534,9 @@ export const updateVisDataUpdater = (
       Task.allSettled(batch.tasks).map(results => {
         const onFinish = (action as ProgressiveUpdateVisDataUpdaterAction).onFinish;
         const payload: ProgressiveCreateNewDatasetSuccessPayload = {
-          results,
+          results: results.flatMap(result =>
+            result.status === 'fulfilled' && Array.isArray(result.value) ? result.value : [result]
+          ),
           addToMapOptions: options,
           progressIds: batch.progressIds,
           ...(replacement ? {replacement} : {}),
@@ -4514,18 +4557,17 @@ export const createNewDatasetSuccessUpdater = (
     action.payload as ProgressiveCreateNewDatasetSuccessPayload;
   const notificationTasks: TaskDescriptor[] = [];
 
+  const replacementResult = replacement && results[0];
+  const unchanged = (id: string) =>
+    state.datasets[id]?.dataContainer === replacement?.tables[id]?.data &&
+    state.datasets[id]?.dataRevision === replacement?.tables[id]?.revision;
   if (replacement) {
-    const {datasetToReplaceId, requestId, originalData, targetData} = replacement;
+    const {datasetToReplaceId, requestId} = replacement;
     const currentRequest = state.pendingDatasetReplacements?.[datasetToReplaceId]?.requestId;
-    const result = results[0];
-    const targetId = result?.status === 'fulfilled' ? result.value.id : undefined;
     const isCurrent =
       currentRequest === requestId &&
-      state.datasets[datasetToReplaceId]?.dataContainer === originalData &&
-      state.datasets[datasetToReplaceId]?.dataRevision === replacement.originalRevision &&
-      (!targetId ||
-        (state.datasets[targetId]?.dataContainer === targetData &&
-          state.datasets[targetId]?.dataRevision === replacement.targetRevision));
+      unchanged(datasetToReplaceId) &&
+      (replacementResult?.status !== 'fulfilled' || unchanged(replacementResult.value.id));
     if (currentRequest === requestId) {
       const pendingDatasetReplacements = {...state.pendingDatasetReplacements};
       delete pendingDatasetReplacements[datasetToReplaceId];
@@ -4543,6 +4585,14 @@ export const createNewDatasetSuccessUpdater = (
   const newDataEntries = results.reduce((accu, result, idx) => {
     if (result.status === 'fulfilled') {
       let dataset = result.value;
+      if (
+        replacement &&
+        result !== replacementResult &&
+        (dataset.id === replacement.datasetToReplaceId || !unchanged(dataset.id))
+      ) {
+        // A sibling must not overwrite the original or a newer edit to its own table.
+        return accu;
+      }
       if (replacement) {
         const target = state.datasets[dataset.id];
         if (target && target.id !== replacement.datasetToReplaceId) {
@@ -4573,9 +4623,11 @@ export const createNewDatasetSuccessUpdater = (
             sortDatasetByColumn(dataset, column, mode);
           }
         }
-        state = prepareStateForDatasetReplace(state, replacement.datasetToReplaceId, dataset.id, {
-          deleteOriginalDataset: replacement.deleteOriginalDataset
-        });
+        if (result === replacementResult) {
+          state = prepareStateForDatasetReplace(state, replacement.datasetToReplaceId, dataset.id, {
+            deleteOriginalDataset: replacement.deleteOriginalDataset
+          });
+        }
       }
       return {...accu, [dataset.id]: dataset};
     } else {
