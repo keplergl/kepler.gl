@@ -87,6 +87,8 @@ Under **Brushing**, expand the settings and choose **Arc and line endpoints**. *
 
 Coordinates are hidden in tooltips by default. Turn on **Coordinates** in the Interactions panel to show the latitude and longitude as you move the pointer. Right-click an empty spot to open the context menu and choose **Copy coordinates**. This option is available whether the **Coordinates** switch is on or off, including when annotation actions are unavailable.
 
+If your application provides its own map context menu, call `initApplicationConfig({enableMapContextMenu: false})` from `@kepler.gl/utils` before mounting Kepler.gl. The built-in menu is enabled by default.
+
 [Back to table of contents](README.md)
 
 

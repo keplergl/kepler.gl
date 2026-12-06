@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {createRef, StrictMode, useContext, useState} from 'react';
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
@@ -343,14 +343,26 @@ describe('map coordinate copying', () => {
       width: 400,
       height: 300
     } as DOMRect);
-    fireEvent.contextMenu(map, {clientX: 200, clientY: 150});
-    return view;
+    const event = createEvent.contextMenu(map, {clientX: 200, clientY: 150});
+    fireEvent(map, event);
+    return event;
   }
 
   test('offers copying with tooltip coordinates off by default', () => {
     expect(INITIAL_VIS_STATE.interactionConfig.coordinate.enabled).toBe(false);
-    setupCoordinateMenu(INITIAL_VIS_STATE.interactionConfig.coordinate.enabled, false);
+    const event = setupCoordinateMenu(
+      INITIAL_VIS_STATE.interactionConfig.coordinate.enabled,
+      false
+    );
     expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeTruthy();
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  test('leaves the context menu event available to the host when opted out', () => {
+    initApplicationConfig({enableMapContextMenu: false});
+    const event = setupCoordinateMenu(true, true);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(event.defaultPrevented).toBe(false);
   });
 
   test.each([
