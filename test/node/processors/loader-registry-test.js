@@ -554,6 +554,34 @@ test('#loader-registry -> excel files become row datasets', async t => {
   t.end();
 });
 
+test('#loader-registry -> Excel sheet selection across workbook formats', async t => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['city'], ['Kyiv']]), 'First');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['city'], ['Lviv']]), 'Second');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([]), 'Empty');
+
+  for (const bookType of ['xlsx', 'xls', 'xlsm', 'xlsb']) {
+    const bytes = XLSX.write(workbook, {type: 'array', bookType});
+    const file = new File([bytes], `cities.${bookType}`);
+    for (const [sheet, cities] of [
+      ['Second', ['Lviv']],
+      ['Missing', ['Kyiv']],
+      ['Empty', []]
+    ]) {
+      const batch = await readLastBatch(file, {loadOptions: {excel: {sheet}}});
+      const [dataset] = await processFileData({content: batch, fileCache: []});
+      t.deepEqual(
+        dataset.data.rows,
+        cities.map(city => [city]),
+        `${bookType} with sheet ${sheet}`
+      );
+    }
+  }
+  t.end();
+});
+
 test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => {
   const {serialize} = await import('flatgeobuf/lib/mjs/geojson.js');
   const bytes = serialize({

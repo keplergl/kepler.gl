@@ -24,6 +24,14 @@ const testFiles = ['spec', 'test'].flatMap(kind =>
   ])
 );
 
+test('installing processors does not pull the registry Excel parser into consumer projects', () => {
+  const manifest = require('../../src/processors/package.json');
+  const {dependencies, optionalDependencies, peerDependencies} = manifest;
+  const installed = {...dependencies, ...optionalDependencies, ...peerDependencies};
+  expect(installed).not.toHaveProperty(['@loaders.gl/excel']);
+  expect(installed).not.toHaveProperty('xlsx');
+});
+
 test('publishes MCP after its workspace dependencies', () => {
   const workspaceNames = require('../../package.json').workspaces.map(
     workspace => require(path.join(root, workspace, 'package.json')).name
