@@ -241,8 +241,7 @@ export function remoteDatasetFromUrl(url: string, format?: string | null): FileC
     },
     metadata: {
       source: url,
-      // Embedded members can recognize their archive without saving a signed URL.
-      ...(isZipFileName(label) ? {expandArchive: true, archiveId: bytesToHex(sha256(url))} : {}),
+      ...(isZipFileName(label) ? {expandArchive: true} : {}),
       ...(sourceFormat ? {sourceFormat} : {})
     }
   };
@@ -267,11 +266,14 @@ export async function fetchRemoteFileAsKeplerFile(
 
 /** Import a newly staged archive. Saved URL references still hydrate as one dataset. */
 export async function loadRemoteZipDatasets(
-  source: string,
+  reference: FileCacheItem,
   onProgress: (progress: RemoteLoadProgress) => void,
   loaders: Loader[] = [],
-  loadOptions: LoaderOptions = {}
+  loadOptions: LoaderOptions = {},
+  hasDataset: (id: string) => boolean = () => false
 ): Promise<Array<FileCacheItem | Error>> {
+  const {source, expandArchive: _expandArchive, ...metadata} = reference.metadata || {};
+  if (!source) throw new Error('Missing ZIP source URL');
   const archive = await fetchRemoteFileAsKeplerFile(source, undefined, onProgress);
   onProgress({loaded: archive.size, total: archive.size, percent: 1, phase: 'processing'});
   await waitForNextPaint();
@@ -285,8 +287,7 @@ export async function loadRemoteZipDatasets(
     throw error;
   });
   const results: Array<FileCacheItem | Error> = [];
-  const singleShape = expansion.kind === 'shapefile';
-  const files = singleShape ? [expansion.shapefile] : expansion.datasets;
+  const files = expansion.kind === 'shapefile' ? [expansion.shapefile] : expansion.datasets;
   // A network fetch override cannot read sidecars inside the archive.
   const fetch = createCompanionFetch([...files, ...expansion.companions]);
   const shapeOptions = {
@@ -296,45 +297,40 @@ export async function loadRemoteZipDatasets(
     core: {...loadOptions.core, fetch, worker: false}
   };
 
-  // The first shapefile was the replacement target before ZIPs supported other datasets.
-  const primary = files.find(file => getDroppedFileExtension(file.name) === 'shp') || files[0];
-  const ordered = [primary, ...files.filter(file => file !== primary)];
+  // Saved ZIP references always read the first shapefile, regardless of its name.
+  const shape = files.find(file => getDroppedFileExtension(file.name) === 'shp');
+  const ordered = shape ? [shape, ...files.filter(file => file !== shape)] : files;
 
   for (const file of ordered) {
     try {
-      const isShape = getDroppedFileExtension(file.name) === 'shp';
       const content = await readRemoteFileContent({
         file,
         loaders,
-        loadOptions: isShape ? shapeOptions : loadOptions
+        loadOptions: getDroppedFileExtension(file.name) === 'shp' ? shapeOptions : loadOptions
       });
       if (!content) throw new Error('No data loaded');
-      const [item] = await processFileData({
-        content: singleShape
-          ? {
-              ...content,
-              fileName: archive.name,
-              sourceUrl: source,
-              etag: archive.keplerEtag,
-              lastModified: archive.keplerLastModified,
-              fileSize: archive.size
-            }
-          : content,
-        fileCache: []
-      });
+      const [item] = await processFileData({content, fileCache: []});
       if (!isTabularProcessorResult(item.data)) throw new Error('Archive member is not a dataset');
-      if (singleShape) {
-        // Preserve the staged reference. Its parsed GeoJSON format would make
-        // a reload select the JSON loader for the ZIP bytes.
-        item.info.format = DATASET_FORMATS.row;
-        item.metadata = {...item.metadata, refreshStatus: 'idle'};
+      // Embedded IDs are scoped to the URL and filename without storing signed URLs.
+      const id = `zip-${bytesToHex(sha256(JSON.stringify([source, file.name])))}`;
+      if (file === shape) {
+        results.push({
+          ...reference,
+          data: item.data,
+          metadata: {
+            ...metadata,
+            source,
+            size: archive.size,
+            etag: archive.keplerEtag,
+            lastModified: archive.keplerLastModified,
+            lastFetchedAt: Date.now(),
+            refreshStatus: 'idle'
+          }
+        });
+        // Update a named layer too if this file was previously imported as a sibling.
+        if (!hasDataset(id)) continue;
       }
-      // Stable across archive reordering, without embedding a possibly signed URL in the map.
-      item.info.id = `zip-${bytesToHex(sha256(JSON.stringify([source, file.name])))}`;
-      if (isShape) {
-        item.metadata = {...item.metadata, archiveMemberId: item.info.id};
-      }
-      results.push(item);
+      results.push({...item, info: {...item.info, id}});
     } catch (error) {
       results.push(new Error(`${file.name}: ${error instanceof Error ? error.message : error}`));
     }
