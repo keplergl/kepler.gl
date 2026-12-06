@@ -5,6 +5,7 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {FeatureCollection, Feature} from 'geojson';
 import {createSelector, lruMemoize} from 'reselect';
 import isEqual from 'es-toolkit/compat/isEqual';
+import {isBlob} from 'es-toolkit';
 
 import {Layer as DeckLayer} from '@deck.gl/core';
 import {_Tile2DHeader as Tile2DHeader} from '@deck.gl/geo-layers';
@@ -799,7 +800,9 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       dataset?.type === DatasetType.VECTOR_TILE
         ? (dataset.metadata as VectorTileMetadata & VectorTileDatasetMetadata)
         : undefined;
-    const tilesetDataUrl = datasetMetadata?.tilesetDataUrl;
+    const source = datasetMetadata?.tilesetDataUrl;
+    const tilesetDataUrl =
+      typeof source === 'string' || isBlob(source) ? source || undefined : undefined;
     const remoteTileFormat = datasetMetadata?.remoteTileFormat;
     const tileSource = this.tileSourceSelector(
       dataId,

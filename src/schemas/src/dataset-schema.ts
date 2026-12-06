@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import pick from 'es-toolkit/compat/pick';
+import omitBy from 'es-toolkit/compat/omitBy';
 import isPlainObject from 'es-toolkit/compat/isPlainObject';
 import {console as globalConsole} from 'global/window';
 import * as arrow from 'apache-arrow';
@@ -278,7 +279,22 @@ export class DatasetSchema extends Schema {
         }
       : dataset;
 
-    return this.savePropertiesOrApplySchema(datasetFlattened)[this.key];
+    const saved = this.savePropertiesOrApplySchema(datasetFlattened)[this.key];
+    if (
+      saved.metadata &&
+      (dataset.type === DatasetType.VECTOR_TILE || dataset.type === DatasetType.RASTER_TILE)
+    ) {
+      // Local archive handles belong to the current session. Only URL sources survive JSON.
+      const sourceKeys =
+        dataset.type === DatasetType.VECTOR_TILE
+          ? ['tilesetDataUrl', 'tilesetMetadataUrl']
+          : ['metadataUrl'];
+      saved.metadata = omitBy(
+        saved.metadata,
+        (value, key) => sourceKeys.includes(key) && typeof value !== 'string'
+      );
+    }
+    return saved;
   }
   load(dataset: SavedDatasetV1['data']): ProtoDataset {
     const {fields, allData} = dataset;

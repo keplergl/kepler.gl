@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import uniq from 'es-toolkit/compat/uniq';
+import {isBlob} from 'es-toolkit';
 import KeplerTable, {Datasets} from './kepler-table';
 import {ProtoDataset, RGBColor} from '@kepler.gl/types';
 import Task from '@kepler.gl/tasks-core';
@@ -10,6 +11,7 @@ import type {TaskDescriptor} from '@kepler.gl/tasks-core';
 import {
   DatasetType,
   RasterTileDatasetMetadata,
+  PMTilesDatasetSource,
   PMTilesType,
   RemoteTileFormat,
   VectorTileDatasetMetadata,
@@ -181,27 +183,34 @@ async function refreshRemoteData(datasetInfo: CreateTableProps): Promise<object 
   }
 }
 
+function isPMTilesSource(value: unknown): value is PMTilesDatasetSource {
+  return (typeof value === 'string' && value.length > 0) || isBlob(value);
+}
+
 async function refreshVectorTileMetadata(
   datasetInfo: CreateTableProps
 ): Promise<VectorTileMetadata | null> {
-  const {remoteTileFormat, tilesetMetadataUrl, tilesetDataUrl} =
+  const {remoteTileFormat, tilesetDataUrl, tilesetMetadataUrl} =
     (datasetInfo.opts.metadata as VectorTileDatasetMetadata) || {};
-
-  if (
-    !(remoteTileFormat === RemoteTileFormat.PMTILES || remoteTileFormat === RemoteTileFormat.MVT) ||
-    typeof tilesetMetadataUrl !== 'string' ||
-    typeof tilesetDataUrl !== 'string'
-  ) {
-    return null;
-  }
+  const metadataSource = tilesetMetadataUrl ?? (isBlob(tilesetDataUrl) ? tilesetDataUrl : null);
 
   try {
     let rawMetadata: PMTilesMetadata | TileJSON | null = null;
-    if (remoteTileFormat === RemoteTileFormat.MVT) {
-      rawMetadata = await getMVTMetadata(tilesetMetadataUrl);
-    } else {
-      const tileSource = PMTilesSource.createDataSource(tilesetMetadataUrl, {});
+    if (
+      remoteTileFormat === RemoteTileFormat.MVT &&
+      typeof metadataSource === 'string' &&
+      typeof tilesetDataUrl === 'string'
+    ) {
+      rawMetadata = await getMVTMetadata(metadataSource);
+    } else if (
+      remoteTileFormat === RemoteTileFormat.PMTILES &&
+      isPMTilesSource(metadataSource) &&
+      isPMTilesSource(tilesetDataUrl)
+    ) {
+      const tileSource = PMTilesSource.createDataSource(metadataSource, {});
       rawMetadata = await tileSource.metadata;
+    } else {
+      return null;
     }
 
     if (rawMetadata) {
@@ -210,7 +219,7 @@ async function refreshVectorTileMetadata(
       await getFieldsFromTile({
         remoteTileFormat,
         tilesetUrl: tilesetDataUrl,
-        metadataUrl: tilesetMetadataUrl,
+        metadataUrl: metadataSource,
         metadata
       });
 
@@ -225,12 +234,12 @@ async function refreshVectorTileMetadata(
 async function refreshRasterTileMetadata(datasetInfo: CreateTableProps): Promise<any | null> {
   const {metadataUrl, pmtilesType} = (datasetInfo.opts.metadata as RasterTileDatasetMetadata) || {};
 
-  if (typeof metadataUrl !== 'string') {
+  if (!isPMTilesSource(metadataUrl)) {
     return null;
   }
 
   try {
-    if (pmtilesType === PMTilesType.RASTER) {
+    if (isBlob(metadataUrl) || pmtilesType === PMTilesType.RASTER) {
       const tileSource = PMTilesSource.createDataSource(metadataUrl, {});
       const rawMetadata: PMTilesMetadata = await tileSource.metadata;
 

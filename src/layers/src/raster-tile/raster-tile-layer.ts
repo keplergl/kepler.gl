@@ -8,6 +8,7 @@ import type {TypedArray} from '@loaders.gl/loader-utils';
 import type {TextureProps} from '@luma.gl/core';
 type Texture2DProps = Partial<TextureProps> & Record<string, any>;
 import memoize from 'es-toolkit/compat/memoize';
+import {isBlob} from 'es-toolkit';
 
 import {PathLayer, TextLayer} from '@deck.gl/layers';
 import {DatasetType, PMTilesType, LAYER_TYPES} from '@kepler.gl/constants';
@@ -642,14 +643,17 @@ export default class RasterTileLayer extends KeplerLayer {
     }
 
     let tileSource: PMTilesTileSource | null = null;
-    if (dataset.metadata?.pmtilesType === PMTilesType.RASTER) {
-      const metadataUrl = dataset.metadata.metadataUrl;
+    const metadataUrl = dataset.metadata?.metadataUrl;
+    if (
+      dataset.metadata?.pmtilesType === PMTilesType.RASTER &&
+      ((typeof metadataUrl === 'string' && metadataUrl.length > 0) || isBlob(metadataUrl))
+    ) {
       // use the old tile source if it exists and matches the new metadataUrl
       const {dataset: oldDataset, tileSource: oldTileSource} = oldLayerData || {};
       if (oldDataset === dataset && oldTileSource?.data === metadataUrl) {
         tileSource = oldLayerData.tileSource;
       } else {
-        tileSource = metadataUrl ? PMTilesSource.createDataSource(metadataUrl, {}) : null;
+        tileSource = PMTilesSource.createDataSource(metadataUrl, {});
       }
     }
 
@@ -827,7 +831,7 @@ export default class RasterTileLayer extends KeplerLayer {
     this._lastRenderedPreset = currentPreset;
 
     if (data?.dataset?.metadata?.pmtilesType === PMTilesType.RASTER) {
-      return this.renderPMTilesLayer(opts);
+      return data.tileSource ? this.renderPMTilesLayer(opts) : [];
     }
     return this.renderStacLayer(opts);
   }

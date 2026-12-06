@@ -35,52 +35,42 @@ export default function useFetchJson({
   options,
   process
 }: FetchJsonProps): UseFetchJsonReturn {
-  const [error, setError] = useState<Error | null>(null);
-  const [data, setData] = useState<RasterMetadataResponse>(null);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [state, setState] = useState<UseFetchJsonReturn>({data: null, loading: false, error: null});
 
   useEffect(() => {
-    const getAndProcessMetadata = async () => {
-      setError(null);
-      setData(null);
-      if (url) {
-        setLoading(true);
+    let active = true;
+    setState({data: null, loading: Boolean(url), error: null});
+    if (!url) return;
 
-        try {
-          let rawMetadata: PMTilesMetadata | JsonObjectOrArray | null = null;
-          if (rasterTileType === RasterTileType.PMTILES) {
-            const tileSource = PMTilesSource.createDataSource(url, {});
-            rawMetadata = await tileSource.metadata;
-          } else {
-            const response = await fetch(withPublicTitilerCorsCacheKey(url as string), options);
-            if (!response.ok) {
-              throw new Error(`Failed Fetch ${url}`);
-            }
-            rawMetadata = await response.json();
-          }
-
-          if (!rawMetadata) {
-            throw new Error('Failed to fetch metadata');
-          }
-
-          const metadataUrl =
-            typeof url === 'string' ? url : (url as File & {name?: string}).name ?? '';
-          const processedMetadata = process(rawMetadata, {rasterTileType, metadataUrl});
-          if (processedMetadata instanceof Error) {
-            setError(processedMetadata);
-          } else {
-            setError(null);
-            setData(processedMetadata);
-          }
-        } catch (metadataError) {
-          setError(metadataError as Error);
+    async function loadMetadata(source: string | Blob) {
+      try {
+        let rawMetadata: PMTilesMetadata | JsonObjectOrArray | null;
+        if (rasterTileType === RasterTileType.PMTILES) {
+          rawMetadata = await PMTilesSource.createDataSource(source, {}).metadata;
+        } else {
+          if (typeof source !== 'string') throw new Error('STAC metadata requires a URL');
+          const response = await fetch(withPublicTitilerCorsCacheKey(source), options);
+          if (!response.ok) throw new Error(`Failed Fetch ${source}`);
+          rawMetadata = await response.json();
         }
-        setLoading(false);
-      }
-    };
+        if (!active) return;
+        if (!rawMetadata) throw new Error('Failed to fetch metadata');
 
-    getAndProcessMetadata();
+        const metadataUrl =
+          typeof source === 'string' ? source : source instanceof File ? source.name : '';
+        const data = process(rawMetadata, {rasterTileType, metadataUrl});
+        if (data instanceof Error) throw data;
+        setState({data, loading: false, error: null});
+      } catch (error) {
+        if (active) setState({data: null, loading: false, error: error as Error});
+      }
+    }
+
+    void loadMetadata(url);
+    return () => {
+      active = false;
+    };
   }, [url, rasterTileType, options, process]);
 
-  return {data, loading, error};
+  return state;
 }
