@@ -6,6 +6,9 @@ import type {ObjectRowTable} from '@loaders.gl/schema';
 
 type ExcelOptions = LoaderOptions & {excel?: {sheet?: string; workerUrl?: string; shape?: string}};
 
+// @loaders.gl/excel 4.4.5 pulls in the vulnerable xlsx@0.18.5 (keplergl/kepler.gl#4685).
+// This loader and its worker use a patched SheetJS release. Switch back to @loaders.gl/excel
+// and remove the local worker build once loaders.gl ships a release that fixes the dependency.
 export const KeplerExcelLoader: LoaderWithParser<ObjectRowTable, never, ExcelOptions> = {
   id: 'excel',
   name: 'Excel',
