@@ -730,8 +730,8 @@ test('#loader-registry -> acceptedFileFormats defaults to all formats', t => {
   t.ok(getAcceptedRemoteFileFormats().includes('fgb'), 'remote format list includes fgb');
   t.deepEqual(
     getDisplayedFileExtensions({loaders: []}),
-    ['csv', 'json', 'geojson', 'arrow', 'parquet', 'geojsonl', 'kml', 'gpx', 'tcx'],
-    'Add Data icons omit Shapefile, Excel, and FlatGeobuf'
+    ['csv', 'json', 'geojson', 'parquet', 'pmtiles', 'arrow', 'geojsonl', 'kml', 'gpx', 'tcx'],
+    'Add Data shows Parquet fourth and PMTiles fifth'
   );
   t.deepEqual(
     getFileFormatNames({loaders: []}),
