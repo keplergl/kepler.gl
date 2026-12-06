@@ -247,6 +247,12 @@ export type KeplerApplicationConfig = {
   /** Whether to show the map navigation control (zoom buttons and compass). Enabled by default. */
   enableMapNavigationControl?: boolean;
 
+  /**
+   * Whether to enable the map context menu for coordinates and annotations. Enabled by default.
+   * Disable this when the host application handles the map's context menu event.
+   */
+  enableMapContextMenu?: boolean;
+
   /** Whether to show the map scale bar at the bottom-left of the map. Enabled by default. */
   enableMapScale?: boolean;
 
@@ -556,6 +562,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableDrawOnMapSketches: true,
 
   enableMapNavigationControl: true,
+
+  enableMapContextMenu: true,
 
   enableMapScale: true,
 

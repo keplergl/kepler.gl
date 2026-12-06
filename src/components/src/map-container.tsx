@@ -2221,7 +2221,9 @@ export default function MapContainerFactory(
 
       const currentStyle = mapStyle.mapStyles?.[mapStyle.styleType];
       const baseMapLibraryName = getBaseMapLibrary(currentStyle);
-      const baseMapLibraryConfig = getApplicationConfig().baseMapLibraryConfig[baseMapLibraryName];
+      const applicationConfig = getApplicationConfig();
+      const baseMapLibraryConfig = applicationConfig.baseMapLibraryConfig[baseMapLibraryName];
+      const {enableMapContextMenu} = applicationConfig;
 
       let containerStyle = this.styleSelector(this.props);
       if (
@@ -2240,13 +2242,14 @@ export default function MapContainerFactory(
         <StyledMap
           ref={this._ref}
           style={containerStyle}
-          onPointerDownCapture={this._onMapPointerDownCapture}
-          onContextMenu={this._onMapContextMenu}
+          onPointerDownCapture={enableMapContextMenu ? this._onMapPointerDownCapture : undefined}
+          onContextMenu={enableMapContextMenu ? this._onMapContextMenu : undefined}
           $mixBlendMode={visState.overlayBlending}
           $mapLibCssClass={baseMapLibraryConfig.mapLibCssClass}
         >
           {mapContent}
-          {this.state.coordinateMenu &&
+          {enableMapContextMenu &&
+          this.state.coordinateMenu &&
           !this.props.isExport &&
           !isFeatureActionPanelOpen(visState.editor, this.props.index) &&
           !coordinateMenuHiddenByTooltip(

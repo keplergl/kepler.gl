@@ -3,9 +3,11 @@
 
 import React from 'react';
 import {fireEvent, render, screen, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {ThemeProvider} from 'styled-components';
 import {appInjector} from '@kepler.gl/components';
 import {layerConfigChange, layerVisConfigChange} from '@kepler.gl/actions';
+import {SCALE_TYPES} from '@kepler.gl/constants';
 import {KeplerGlLayers, Layer} from '@kepler.gl/layers';
 import {
   INITIAL_VIS_STATE,
@@ -19,8 +21,11 @@ import {theme} from '@kepler.gl/styles';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import LayerConfiguratorFactory from './layer-configurator';
+import ColorScaleSelectorFactory, {OnSelectFunc} from './color-scale-selector';
+import {SetColorUIFunc} from './custom-palette';
 
 const LayerConfigurator = appInjector.get(LayerConfiguratorFactory);
+const ColorScaleSelector = appInjector.get(ColorScaleSelectorFactory);
 
 beforeAll(() => {
   window.IntersectionObserver = class {
@@ -34,6 +39,82 @@ beforeAll(() => {
     rootMargin = '';
     thresholds = [];
   };
+});
+
+test('Tab moves between custom break inputs and commits the edited boundary', async () => {
+  const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+  const fields = [{name: 'value', displayName: 'value', type: 'real', format: '', fieldIdx: 0}];
+  await dataset.importData({data: {fields, rows: [[0], [5], [10]]}});
+  const layer = new KeplerGlLayers.PointLayer({dataId: dataset.id});
+  layer.updateLayerConfig({
+    colorField: dataset.fields[0],
+    colorDomain: [0, 10],
+    colorScale: SCALE_TYPES.quantize
+  });
+  layer.updateLayerVisConfig({
+    colorRange: {...layer.config.visConfig.colorRange, colors: ['#ff0000', '#0000ff']}
+  });
+  const options = [
+    {label: 'Quantize', value: SCALE_TYPES.quantize},
+    {label: 'Custom Breaks', value: SCALE_TYPES.custom}
+  ];
+
+  function ControlledScaleSelector() {
+    const [, update] = React.useReducer(value => value + 1, 0);
+    const {colorField, colorScale, colorDomain, visConfig, colorUI} = layer.config;
+    const onSelect = React.useCallback<OnSelectFunc>((scale, range) => {
+      layer.updateLayerConfig({colorScale: scale});
+      if (range) {
+        layer.updateLayerVisConfig({colorRange: range});
+      }
+      update();
+    }, []);
+    const setColorUI = React.useCallback<SetColorUIFunc>(config => {
+      layer.updateLayerColorUI('colorRange', config);
+      update();
+    }, []);
+    return (
+      <ColorScaleSelector
+        layer={layer}
+        channelKey="color"
+        field={colorField}
+        dataset={dataset}
+        scaleType={colorScale}
+        domain={colorDomain}
+        range={visConfig.colorRange}
+        colorUIConfig={colorUI.colorRange}
+        options={options}
+        selectedItems={options.filter(option => option.value === colorScale)}
+        multiSelect={false}
+        searchable={false}
+        displayOption="label"
+        getOptionValue="value"
+        onSelect={onSelect}
+        setColorUI={setColorUI}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  renderWithTheme(
+    <IntlWrapper>
+      <ControlledScaleSelector />
+    </IntlWrapper>
+  );
+  fireEvent.click(screen.getByText('Quantize'));
+  fireEvent.click(await screen.findByText('Custom Breaks'));
+
+  const [firstBoundary, nextBoundary] = screen.getAllByRole('textbox');
+  await user.click(firstBoundary);
+  fireEvent.change(firstBoundary, {target: {value: '4'}});
+  // Include the browser keyCode used by the parent typeahead.
+  expect(fireEvent.keyDown(firstBoundary, {key: 'Tab', keyCode: 9})).toBe(true);
+  await user.tab();
+  expect(nextBoundary).toHaveValue('4');
+  // The next row's keyboard drag control precedes its boundary input.
+  await user.tab();
+  expect(nextBoundary).toHaveFocus();
+  expect(screen.getByRole('button', {name: 'Confirm'})).toBeVisible();
 });
 
 test('opts into layer tooltip fields and can restore dataset defaults', async () => {
