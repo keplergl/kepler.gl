@@ -14,7 +14,7 @@ import {RasterTileType} from '@kepler.gl/constants';
 type RasterMetadataResponse = VectorTileMetadata | StacTypes.CompleteSTACObject | null;
 
 export type FetchJsonProps = {
-  url: string | null;
+  url: string | Blob | null;
   rasterTileType: RasterTileType;
   options?: JsonObjectOrArray;
   process: (
@@ -52,7 +52,7 @@ export default function useFetchJson({
             const tileSource = PMTilesSource.createDataSource(url, {});
             rawMetadata = await tileSource.metadata;
           } else {
-            const response = await fetch(withPublicTitilerCorsCacheKey(url), options);
+            const response = await fetch(withPublicTitilerCorsCacheKey(url as string), options);
             if (!response.ok) {
               throw new Error(`Failed Fetch ${url}`);
             }
@@ -63,7 +63,9 @@ export default function useFetchJson({
             throw new Error('Failed to fetch metadata');
           }
 
-          const processedMetadata = process(rawMetadata, {rasterTileType, metadataUrl: url});
+          const metadataUrl =
+            typeof url === 'string' ? url : (url as File & {name?: string}).name ?? '';
+          const processedMetadata = process(rawMetadata, {rasterTileType, metadataUrl});
           if (processedMetadata instanceof Error) {
             setError(processedMetadata);
           } else {

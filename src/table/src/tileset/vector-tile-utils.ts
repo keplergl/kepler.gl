@@ -714,8 +714,8 @@ export function matchDatasetType(dataset: KeplerDataset, layer: KeplerLayer): bo
 
 type GetFieldsFromTileProps = {
   remoteTileFormat: RemoteTileFormat;
-  tilesetUrl: string | null;
-  metadataUrl: string | null;
+  tilesetUrl: string | Blob | null;
+  metadataUrl: string | Blob | null;
   metadata: VectorTileMetadata | null;
 };
 
@@ -749,9 +749,9 @@ export const getFieldsFromTile = async ({
 
       const tileSource =
         remoteTileFormat === RemoteTileFormat.MVT
-          ? MVTSource.createDataSource(decodeURIComponent(tilesetUrl), {
+          ? MVTSource.createDataSource(decodeURIComponent(tilesetUrl as string), {
               mvt: {
-                metadataUrl: decodeURIComponent(metadataUrl)
+                metadataUrl: decodeURIComponent(metadataUrl as string)
               }
             })
           : PMTilesSource.createDataSource(tilesetUrl, {});

@@ -99,6 +99,22 @@ describe('useFetchVectorTileMetadata', () => {
     expect(result.current.data).toBe(processed);
   });
 
+  test('passes a local PMTiles file directly to metadata and field discovery', async () => {
+    const file = new File(['archive'], 'local.pmtiles');
+    const props = {
+      ...input,
+      metadataUrl: file,
+      tilesetUrl: file,
+      remoteTileFormat: RemoteTileFormat.PMTILES
+    };
+    const {result} = renderHook(() => useFetchVectorTileMetadata(props));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(sourceMock).toHaveBeenCalledWith(file, {});
+    expect(fieldsMock).toHaveBeenCalledWith({...props, metadata});
+    expect(result.current.data).toEqual(metadata);
+  });
+
   test.each(['mvt', 'pmtiles', 'missing', 'returned', 'thrown', 'fields'])(
     'reports %s failures without publishing data and clears loading',
     async stage => {

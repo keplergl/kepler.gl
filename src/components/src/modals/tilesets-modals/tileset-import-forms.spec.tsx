@@ -9,13 +9,16 @@ import {getWMSCapabilities, wmsCapabilitiesToDatasetMetadata} from '@kepler.gl/t
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import useDetectCOGUrl from '../../hooks/use-detect-cog-url';
 import useFetchMetadata from '../../hooks/use-fetch-raster-tile-metadata';
+import useFetchVectorTileMetadata from '../../hooks/use-fetch-vector-tile-metadata';
 import TilesetTile3DForm from './tileset-tile3d-form';
 import TilesetBitmapForm from './tileset-bitmap-form';
 import TilesetRasterForm from './tileset-raster-form';
+import TilesetVectorForm from './tileset-vector-form';
 import TilesetWMSForm from './tileset-wms-form';
 
 jest.mock('../../hooks/use-detect-cog-url');
 jest.mock('../../hooks/use-fetch-raster-tile-metadata');
+jest.mock('../../hooks/use-fetch-vector-tile-metadata');
 jest.mock('@kepler.gl/table', () => ({
   ...jest.requireActual('@kepler.gl/table'),
   getWMSCapabilities: jest.fn(),
@@ -52,6 +55,9 @@ beforeEach(() => {
   global.fetch = jest.fn();
   jest.mocked(useDetectCOGUrl).mockReturnValue({isCOG: false, probing: false});
   jest.mocked(useFetchMetadata).mockReturnValue({data: null, loading: false, error: null});
+  jest
+    .mocked(useFetchVectorTileMetadata)
+    .mockReturnValue({data: null, loading: false, error: null});
 });
 afterEach(() => {
   initApplicationConfig(previousConfig);
@@ -267,6 +273,46 @@ describe('bitmap import', () => {
 });
 
 describe('raster import', () => {
+  it('loads a local raster PMTiles file without converting it to a URL', async () => {
+    jest.mocked(useFetchMetadata).mockReturnValue({
+      data: {
+        pmtilesType: PMTilesType.RASTER,
+        metaJson: null,
+        bounds: [-10, -5, 10, 5],
+        center: null,
+        maxZoom: 8,
+        minZoom: 0,
+        fields: []
+      },
+      loading: false,
+      error: null
+    });
+    const file = new File(['archive'], 'local-raster.pmtiles');
+    const setResponse = jest.fn();
+    const {container, getByLabelText, getByRole} = renderWithTheme(
+      <TilesetRasterForm setResponse={setResponse} />
+    );
+
+    fireEvent.change(
+      container.querySelector('input[aria-label="Local PMTiles file"]') as HTMLInputElement,
+      {target: {files: [file]}}
+    );
+
+    await waitFor(() => expect(lastResponse(setResponse).dataset).not.toBeNull());
+    expect(jest.mocked(useFetchMetadata)).toHaveBeenLastCalledWith(
+      expect.objectContaining({url: file, rasterTileType: RasterTileType.PMTILES})
+    );
+    const dataset = lastResponse(setResponse).dataset;
+    expect(dataset.name).toBe('local-raster');
+    expect(dataset.metadata.metadataUrl).toBe(file);
+    expect(dataset.metadata.rasterTileServerUrls).toEqual([]);
+    expect(getByLabelText('Tileset metadata URL')).toBeDisabled();
+
+    fireEvent.click(getByRole('button', {name: 'Clear local PMTiles file'}));
+    expect(lastResponse(setResponse).dataset).toBeNull();
+    expect(getByLabelText('Tileset metadata URL')).toBeEnabled();
+  });
+
   it('blocks STAC without a valid server and persists normalized servers and user name', () => {
     const setResponse = jest.fn();
     const {getByLabelText} = renderWithTheme(<TilesetRasterForm setResponse={setResponse} />);
@@ -345,6 +391,54 @@ describe('raster import', () => {
         }
       }
     });
+  });
+});
+
+describe('vector import', () => {
+  it('loads a local vector PMTiles file as both the tile and metadata source', async () => {
+    jest.mocked(useFetchVectorTileMetadata).mockReturnValue({
+      data: {
+        pmtilesType: PMTilesType.MVT,
+        metaJson: null,
+        bounds: [-10, -5, 10, 5],
+        center: null,
+        maxZoom: 8,
+        minZoom: 0,
+        fields: []
+      },
+      loading: false,
+      error: null
+    });
+    const file = new File(['archive'], 'local-vector.pmtiles');
+    const setResponse = jest.fn();
+    const {container, getByLabelText, getByRole} = renderWithTheme(
+      <TilesetVectorForm setResponse={setResponse} />
+    );
+
+    fireEvent.change(
+      container.querySelector('input[aria-label="Local PMTiles file"]') as HTMLInputElement,
+      {target: {files: [file]}}
+    );
+
+    await waitFor(() => expect(lastResponse(setResponse).dataset).not.toBeNull());
+    expect(jest.mocked(useFetchVectorTileMetadata)).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        metadataUrl: file,
+        tilesetUrl: file,
+        remoteTileFormat: 'pmtiles'
+      })
+    );
+    const dataset = lastResponse(setResponse).dataset;
+    expect(dataset.name).toBe('local-vector');
+    expect(dataset.metadata.remoteTileFormat).toBe('pmtiles');
+    expect(dataset.metadata.tilesetDataUrl).toBe(file);
+    expect(dataset.metadata.tilesetMetadataUrl).toBe(file);
+    expect(getByLabelText('Tileset URL')).toBeDisabled();
+    expect(getByLabelText('Tileset metadata URL')).toBeDisabled();
+
+    fireEvent.click(getByRole('button', {name: 'Clear local PMTiles file'}));
+    expect(lastResponse(setResponse).dataset).toBeNull();
+    expect(getByLabelText('Tileset URL')).toBeEnabled();
   });
 });
 

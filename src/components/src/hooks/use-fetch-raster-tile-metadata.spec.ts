@@ -93,6 +93,21 @@ describe('useFetchJson raster metadata', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  test('passes a local PMTiles file directly to the source and uses its name as context', async () => {
+    const file = new File(['archive'], 'local.pmtiles');
+    createSourceMock.mockReturnValue({metadata: Promise.resolve(rawMetadata)});
+    const input = props({url: file, rasterTileType: RasterTileType.PMTILES});
+    const {result} = renderHook(() => useFetchJson(input));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(createSourceMock).toHaveBeenCalledWith(file, {});
+    expect(input.process).toHaveBeenCalledWith(rawMetadata, {
+      metadataUrl: file.name,
+      rasterTileType: RasterTileType.PMTILES
+    });
+    expect(result.current.data).toEqual(metadata);
+  });
+
   test('reports an HTTP failure without parsing or processing the response', async () => {
     const json = jest.fn();
     fetchMock.mockResolvedValue({ok: false, json} as unknown as Response);

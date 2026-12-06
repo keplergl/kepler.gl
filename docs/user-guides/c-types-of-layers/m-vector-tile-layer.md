@@ -4,16 +4,18 @@ Follow these steps to add a Vector Tile layer (MVT or pmtiles):
 
 1. Open Add Data → Tilesets.
 2. Select Vector Tile tileset type.
-3. Enter a tileset URL:
+3. Enter a tileset URL or select a local PMTiles archive:
    - Mapbox Vector Tiles (MVT) template, e.g.
      `https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/{z}/{x}/{y}.mvt?access_token=YOUR_TOKEN`
    - pmtiles URL, e.g. `https://your-cdn/filename.pmtiles`
+   - local pmtiles: click **Select local .pmtiles** and choose the archive
 4. Click Add. A new Vector Tile layer will appear in the Layers panel.
 5. Style the layer (color, stroke, height, dynamic color) in the Layers panel.
 
 Notes:
 
 - Use Vector Tile layer for vector data in MVT/pmtiles formats. For raster pmtiles or COG/STAC imagery, use Raster Tile layer.
+- A local archive stays in the browser and is available for the current session. Select it again after reloading a saved map.
 
 Example Vector Tile sources:
 
@@ -60,12 +62,12 @@ Here is a TileJSON template for a tileset with an `events` source layer. Replace
 
 `vector_layers` declares the fields. The matching Tippecanoe-style `tilestats` layer supplies the fields and their statistics when present, so include the fields you want to expose in both places. Give numeric fields finite `min` and `max` values for range filters, and provide representative `values` for categorical choices. Metadata describes the actual properties in the tiles; it does not rewrite them.
 
-| Metadata type | Kepler.gl filter |
-| --- | --- |
-| `Number` (also `number`, `numeric`, `float`) | Numeric range |
-| `int` or `int4` (Kepler.gl accepts these additional type hints) | Integer range |
-| `String` | Categorical multiselect |
-| `Boolean` (also `bool`) | Range from 0 (false) to 1 (true) |
+| Metadata type                                                   | Kepler.gl filter                 |
+| --------------------------------------------------------------- | -------------------------------- |
+| `Number` (also `number`, `numeric`, `float`)                    | Numeric range                    |
+| `int` or `int4` (Kepler.gl accepts these additional type hints) | Integer range                    |
+| `String`                                                        | Categorical multiselect          |
+| `Boolean` (also `bool`)                                         | Range from 0 (false) to 1 (true) |
 
 MVT has no native date/time property type. An ordinary ISO 8601 property is a string, not a time-range field, and `date`, `time`, and `datetime` are not recognized types here. To filter raw timestamps numerically, store a numeric Unix timestamp in the tiles and declare it as `Number`, as above. Use the clock icon to expand the numeric range filter and play through its values. The slider displays numbers in your chosen unit (seconds in this example) rather than calendar dates, and it does not offer a date/time picker or time-zone controls.
 

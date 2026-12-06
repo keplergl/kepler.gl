@@ -10,8 +10,8 @@ import {RemoteTileFormat} from '@kepler.gl/constants';
 import {getMVTMetadata, VectorTileMetadata, getFieldsFromTile} from '@kepler.gl/table';
 
 type FetchVectorTileMetadataProps = {
-  metadataUrl: string | null;
-  tilesetUrl: string | null;
+  metadataUrl: string | Blob | null;
+  tilesetUrl: string | Blob | null;
   remoteTileFormat: RemoteTileFormat;
   process?: (json: PMTilesMetadata | TileJSON) => VectorTileMetadata | Error | null;
 };
@@ -55,7 +55,7 @@ export default function useFetchVectorTileMetadata({
         try {
           let metadata: PMTilesMetadata | TileJSON | null = null;
           if (remoteTileFormat === RemoteTileFormat.MVT) {
-            metadata = await getMVTMetadata(metadataUrl);
+            metadata = await getMVTMetadata(metadataUrl as string);
 
             // MVTSource returns messy partial metadata
             // MVTSource.createDataSource('', {

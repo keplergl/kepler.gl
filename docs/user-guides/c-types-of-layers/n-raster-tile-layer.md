@@ -4,12 +4,14 @@ Use Raster Tile layer to visualize satellite/aerial imagery from raster pmtiles 
 
 1. Open Add Data → Tilesets.
 2. Select Raster Tile tileset type.
-3. Paste URL to the tileset:
-   - pmtiles (raster format): provide a direct HTTPS URL to a .pmtiles file containing raster imagery. Raster pmtiles don't require dedicated raster tile servers, unless you want to use elevation meshes.
+3. Provide the tileset source:
+   - pmtiles (raster format): provide a direct HTTPS URL or click **Select local .pmtiles** to choose an archive containing raster imagery. Raster pmtiles don't require dedicated raster tile servers, unless you want to use elevation meshes.
    - COG: provide a direct HTTPS URL to a Cloud Optimized GeoTIFF (`.tif` / `.tiff`, or an extensionless endpoint such as NextGIS Web `/cog`). The public [TiTiler](https://titiler.xyz) service is used automatically for metadata and tile serving. Elevation is not supported in this mode.
    - STAC Item/Collection (COGs): provide a HTTPS URL to a STAC Item or Collection. Both STAC 1.0.x (with EO + Raster extensions) and STAC 1.1.0+ (with core `bands`) are supported. For this option you need to provide a [compatible raster tile server](https://github.com/igorDykhta/kepler-raster-server).
 4. Click Add.
 5. Style band selection and opacity as needed in Layers panel.
+
+A local archive stays in the browser and is available for the current session. Select it again after reloading a saved map.
 
 Important notes for COGs via STAC:
 

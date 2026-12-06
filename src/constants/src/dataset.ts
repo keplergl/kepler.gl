@@ -189,11 +189,14 @@ export enum PMTilesType {
 
 export const REMOTE_TILE = 'remote';
 
+/** A PMTiles archive can be read from a remote URL or a local browser file. */
+export type PMTilesDatasetSource = string | Blob;
+
 export type VectorTileDatasetMetadata = {
   type: typeof REMOTE_TILE;
   remoteTileFormat: RemoteTileFormat;
-  tilesetDataUrl: string;
-  tilesetMetadataUrl?: string;
+  tilesetDataUrl: PMTilesDatasetSource;
+  tilesetMetadataUrl?: PMTilesDatasetSource;
 };
 
 /**
@@ -217,7 +220,7 @@ export type RasterTileLocalMetadata = {
  * be passed to the map to asynchronously load a raster tileset.
  */
 export type RasterTileRemoteMetadata = {
-  metadataUrl: string;
+  metadataUrl: PMTilesDatasetSource;
 };
 
 export enum RasterTileType {

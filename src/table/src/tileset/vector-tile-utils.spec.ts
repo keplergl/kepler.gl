@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {MVTSource} from '@loaders.gl/mvt';
+import {PMTilesSource} from '@loaders.gl/pmtiles';
 import {DATA_TYPES} from 'type-analyzer';
 
 import {ALL_FIELD_TYPES, FILTER_TYPES, RemoteTileFormat} from '@kepler.gl/constants';
@@ -538,4 +539,33 @@ test('getFieldsFromTile reads the fields from a tile when minZoom is 0', async (
   }
   expect(getTileData).toHaveBeenCalledWith({index: {x: 0, y: 0, z: 0}});
   expect(metadata.fields).toMatchObject([{name: 'height', type: ALL_FIELD_TYPES.real}]);
+});
+
+test('getFieldsFromTile reads a vector tile directly from a local PMTiles file', async () => {
+  const file = new File(['archive'], 'local.pmtiles');
+  const getTileData = jest.fn().mockResolvedValue({features: [{properties: {kind: 'road'}}]});
+  const source = jest
+    .spyOn(PMTilesSource, 'createDataSource')
+    .mockReturnValue({getTileData} as any);
+  const metadata = {
+    metaJson: null,
+    bounds: [-10, -10, 10, 10],
+    center: null,
+    maxZoom: 5,
+    minZoom: 0,
+    fields: []
+  };
+  try {
+    await getFieldsFromTile({
+      remoteTileFormat: RemoteTileFormat.PMTILES,
+      tilesetUrl: file,
+      metadataUrl: file,
+      metadata
+    });
+    expect(source).toHaveBeenCalledWith(file, {});
+  } finally {
+    source.mockRestore();
+  }
+  expect(getTileData).toHaveBeenCalledWith({index: {x: 0, y: 0, z: 0}});
+  expect(metadata.fields).toMatchObject([{name: 'kind', type: ALL_FIELD_TYPES.string}]);
 });

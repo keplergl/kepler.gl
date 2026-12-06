@@ -123,7 +123,7 @@ type TileContent =
 type VectorTile = Tile2DHeader<TileContent>;
 
 type LayerData = CommonLayerData & {
-  tilesetDataUrl?: string | null;
+  tilesetDataUrl?: string | Blob | null;
   tileSource: MVTTileSource | PMTilesTileSource | null;
   getFilterCategory?: (feature: Feature) => number;
 };
@@ -336,7 +336,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       _dataId: string,
       _dataRevision: number,
       remoteTileFormat: string | undefined,
-      tilesetDataUrl: string | undefined,
+      tilesetDataUrl: string | Blob | undefined,
       tilesetMetadataUrl: string | null
     ): LayerData['tileSource'] => {
       if (remoteTileFormat === RemoteTileFormat.MVT) {
@@ -350,7 +350,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           return fetch(requestData.url, requestData.options);
         };
 
-        return tilesetDataUrl
+        return typeof tilesetDataUrl === 'string'
           ? MVTSource.createDataSource(decodeURIComponent(tilesetDataUrl), {
               mvt: {
                 metadataUrl: tilesetMetadataUrl,
@@ -807,7 +807,10 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       dataset.dataRevision,
       remoteTileFormat,
       tilesetDataUrl,
-      remoteTileFormat === RemoteTileFormat.MVT ? datasetMetadata?.tilesetMetadataUrl ?? null : null
+      remoteTileFormat === RemoteTileFormat.MVT &&
+        typeof datasetMetadata?.tilesetMetadataUrl === 'string'
+        ? datasetMetadata.tilesetMetadataUrl
+        : null
     );
     this.currentTileSource = tileSource;
 
@@ -825,7 +828,8 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
     return {
       ...super.formatLayerData(datasets, oldLayerData, animationConfig),
-      tilesetDataUrl: typeof tilesetDataUrl === 'string' ? getTileUrl(tilesetDataUrl) : null,
+      tilesetDataUrl:
+        typeof tilesetDataUrl === 'string' ? getTileUrl(tilesetDataUrl) : tilesetDataUrl ?? null,
       tileSource,
       // A binary category avoids deck.gl's distinct-category limit and preserves
       // cached feature arrays and picking indexes, alongside all numeric channels.

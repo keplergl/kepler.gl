@@ -21,6 +21,7 @@ import {getApplicationConfig} from '@kepler.gl/utils';
 import {default as useFetchVectorTileMetadata} from '../../hooks/use-fetch-vector-tile-metadata';
 import {DatasetCreationAttributes, MetaResponse} from './common';
 import {InputLight} from '../../common';
+import LocalPMTilesFileInput from './local-pmtiles-file-input';
 
 const TilesetInputContainer = styled.div`
   display: grid;
@@ -98,8 +99,8 @@ const VECTOR_TILE_EXAMPLES = [
 
 export type VectorTilesetFormData = {
   name: string;
-  dataUrl: string;
-  metadataUrl?: string;
+  dataUrl: string | Blob;
+  metadataUrl?: string | Blob;
 };
 
 export type VectorTileDatasetCreationAttributes = Merge<
@@ -119,7 +120,10 @@ export function getDatasetAttributesFromVectorTile({
     type: DatasetType.VECTOR_TILE,
     metadata: {
       type: REMOTE_TILE,
-      remoteTileFormat: isPMTilesUrl(dataUrl) ? RemoteTileFormat.PMTILES : RemoteTileFormat.MVT,
+      remoteTileFormat:
+        typeof dataUrl !== 'string' || isPMTilesUrl(dataUrl)
+          ? RemoteTileFormat.PMTILES
+          : RemoteTileFormat.MVT,
       tilesetDataUrl: dataUrl,
       tilesetMetadataUrl: metadataUrl
     }
@@ -134,6 +138,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
   const [tileName, setTileName] = useState<string>('');
   const [tileUrl, setTileUrl] = useState<string>('');
   const [metadataUrl, setMetadataUrl] = useState<string | null>('');
+  const [localFile, setLocalFile] = useState<File | null>(null);
   const [initialFetchError, setInitialFetchError] = useState<Error | null>(null);
   const [exampleTab, setExampleTab] = useState(0);
 
@@ -184,6 +189,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
   );
 
   const onExampleClick = useCallback((url: string, name: string) => {
+    setLocalFile(null);
     const usePMTiles = isPMTilesUrl(url);
     setTileUrl(url);
     setTileName(name);
@@ -191,19 +197,36 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
     setMetadataUrl(usePMTiles ? url : getMetaUrl(url));
   }, []);
 
+  const onLocalFileChange = useCallback((file: File | null) => {
+    setLocalFile(file);
+    setInitialFetchError(null);
+    if (file) {
+      setTileUrl('');
+      setMetadataUrl('');
+      setTileName(file.name.replace(/\.pmtiles$/i, ''));
+    }
+  }, []);
+
+  const tilesetSource = localFile ?? tileUrl;
+  const metadataSource = localFile ?? metadataUrl;
+  const remoteTileFormat =
+    localFile || isPMTilesUrl(metadataUrl) ? RemoteTileFormat.PMTILES : RemoteTileFormat.MVT;
+
   const process = useMemo(() => {
     return (value: PMTilesMetadata | TileJSON) =>
-      parseVectorMetadata(value, {tileUrl: metadataUrl});
-  }, [metadataUrl]);
+      parseVectorMetadata(value, {
+        tileUrl: typeof metadataSource === 'string' ? metadataSource : localFile?.name
+      });
+  }, [localFile, metadataSource]);
 
   const {
     data: metadata,
     loading,
     error: metaError
   } = useFetchVectorTileMetadata({
-    metadataUrl,
-    tilesetUrl: tileUrl,
-    remoteTileFormat: isPMTilesUrl(metadataUrl) ? RemoteTileFormat.PMTILES : RemoteTileFormat.MVT,
+    metadataUrl: metadataSource,
+    tilesetUrl: tilesetSource,
+    remoteTileFormat,
     process
   });
 
@@ -213,7 +236,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
   }
 
   useEffect(() => {
-    if (tileName && tileUrl) {
+    if (tileName && tilesetSource) {
       if (metadata?.pmtilesType === PMTilesType.RASTER) {
         return setResponse({
           metadata,
@@ -225,8 +248,8 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
 
       const dataset = getDatasetAttributesFromVectorTile({
         name: tileName,
-        dataUrl: tileUrl,
-        metadataUrl: metadataUrl ?? undefined
+        dataUrl: tilesetSource,
+        metadataUrl: metadataSource ?? undefined
       });
       setResponse({
         metadata,
@@ -248,9 +271,9 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
     loading,
     metaError,
     initialFetchError,
-    tileUrl,
+    tilesetSource,
     tileName,
-    metadataUrl
+    metadataSource
   ]);
 
   useEffect(() => {
@@ -280,11 +303,13 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
           placeholder="Tileset URL"
           value={tileUrl}
           onChange={onTileUrlChange}
+          disabled={Boolean(localFile)}
         />
         <TilesetInputDescription>
-          Requires &#123;x&#125;, &#123;y&#125;, &#123;z&#125; placeholders in URL or .pmtile
-          extension.
+          Requires &#123;x&#125;, &#123;y&#125;, &#123;z&#125; placeholders in URL or a .pmtiles
+          archive.
         </TilesetInputDescription>
+        <LocalPMTilesFileInput file={localFile} onChange={onLocalFileChange} />
       </div>
       <div>
         <label htmlFor="tile-metadata">Tileset metadata URL</label>
@@ -293,6 +318,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
           placeholder="Tileset metadata"
           value={metadataUrl ?? undefined}
           onChange={onTileMetaUrlChange}
+          disabled={Boolean(localFile)}
         />
         <TilesetInputDescription>
           Optional, but recommended. Supports json, txt

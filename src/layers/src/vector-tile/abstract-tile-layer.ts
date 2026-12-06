@@ -72,7 +72,7 @@ export type LayerOpts = {
   data: LayerData;
   gpuFilter: GpuFilter;
   animationConfig: AnimationConfig;
-  tilesetDataUrl?: string | null;
+  tilesetDataUrl?: string | Blob | null;
   layerCallbacks: BindedLayerCallbacks;
 };
 
