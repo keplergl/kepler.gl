@@ -143,10 +143,9 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
 
 export const KEPLER_LOADER_ENTRIES = DEFAULT_LOADER_ENTRIES;
 
-const LOADABLE_DATASET_EXTENSIONS = new Set([
-  ...DEFAULT_LOADER_ENTRIES.flatMap(entry => entry.extensions),
-  'pmtiles'
-]);
+const LOADABLE_DATASET_EXTENSIONS = new Set(
+  DEFAULT_LOADER_ENTRIES.flatMap(entry => entry.extensions)
+);
 
 /**
  * True when `extension` is a dataset kepler.gl can parse (not a shapefile

@@ -2,19 +2,16 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
-import sinon from 'sinon';
-import {PMTilesSource} from '@loaders.gl/pmtiles';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import SchemaManager, {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
-import {DatasetType, DATASET_FORMATS, PMTilesType, RemoteTileFormat} from '@kepler.gl/constants';
+import {DatasetType, DATASET_FORMATS} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
 import {KeplerTable, joinDatasets} from '@kepler.gl/table';
 import {exportToJsonString, exportMapToHTML, validateInputData} from '@kepler.gl/utils';
 import {processArrowTable, processKeplerglJSON} from '@kepler.gl/processors';
-import {KeplerGlLayers, parseGeoJsonRawFeature} from '@kepler.gl/layers';
+import {parseGeoJsonRawFeature} from '@kepler.gl/layers';
 import {formatCsv} from '@kepler.gl/reducers';
 import {csvParseRows} from 'd3-dsv';
-import {createNewDataEntryMock} from 'test/helpers/table-utils';
 
 // fixtures
 import {
@@ -162,70 +159,6 @@ test('#DatasetSchema -> save externally-hosted dataset without inlining rows', t
   t.equal(loaded[0].metadata.format, undefined, 'should not collide with DATASET_FORMATS');
   t.deepEqual(loaded[0].data.rows, [], 'loaded rows should stay empty until refetch');
 
-  t.end();
-});
-
-test('#DatasetSchema -> local PMTiles JSON round trips preserve the dataset without opening a missing archive', async t => {
-  const file = new File(['archive'], 'local.pmtiles');
-  const createSource = sinon.stub(PMTilesSource, 'createDataSource').returns({
-    metadata: Promise.resolve(null)
-  });
-  try {
-    for (const [type, Layer, sources, tileMetadata] of [
-      [
-        DatasetType.VECTOR_TILE,
-        KeplerGlLayers.VectorTileLayer,
-        {tilesetDataUrl: file, tilesetMetadataUrl: file},
-        {remoteTileFormat: RemoteTileFormat.PMTILES}
-      ],
-      [
-        DatasetType.RASTER_TILE,
-        KeplerGlLayers.RasterTileLayer,
-        {metadataUrl: file},
-        {pmtilesType: PMTilesType.RASTER}
-      ]
-    ]) {
-      const dataset = new KeplerTable({
-        info: {id: 'local', type},
-        color: [1, 2, 3],
-        metadata: {...tileMetadata, ...sources}
-      });
-      dataset.updateSchema({fields: [], rows: []});
-      const schema = datasetSchema[VERSIONS.v1];
-      const saved = JSON.parse(JSON.stringify(schema.save(dataset)));
-      for (const key of Object.keys(sources)) {
-        t.notOk(key in saved.metadata, `${type} omits ${key} from JSON`);
-        t.equal(dataset.metadata[key], file, 'the live map keeps its file');
-      }
-      // Older exports serialized each File as an empty object.
-      const legacy = JSON.parse(JSON.stringify({...saved, metadata: dataset.metadata}));
-      for (const data of [saved, legacy]) {
-        const [parsed] = SchemaManager.parseSavedData([{version: 'v1', data}]);
-        const datasets = await createNewDataEntryMock(parsed);
-        t.equal(datasets.local.type, type, 'restores the dataset type');
-        const layer = new Layer({id: 'tiles', dataId: 'local'});
-        const layerData = layer.formatLayerData(datasets, undefined, {});
-        t.equal(layerData.tileSource, null, 'no tile source is available after reload');
-        t.deepEqual(
-          layer.renderLayer({
-            data: layerData,
-            layerCallbacks: {},
-            mapState: {zoom: 0},
-            animationConfig: {}
-          }),
-          [],
-          'no tiles render until an archive is supplied'
-        );
-      }
-      const url = 'https://example.com/remote.pmtiles';
-      const urlSources = Object.fromEntries(Object.keys(sources).map(key => [key, url]));
-      dataset.metadata = {...tileMetadata, ...urlSources};
-      t.deepEqual(schema.save(dataset).metadata, dataset.metadata, 'remote URLs remain shareable');
-    }
-    t.ok(createSource.notCalled, 'never opens a missing or serialized archive');
-  } finally {
-    createSource.restore();
-  }
   t.end();
 });
 

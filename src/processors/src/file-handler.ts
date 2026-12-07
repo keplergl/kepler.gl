@@ -37,7 +37,7 @@ import {
   LoadedMap,
   ProcessorResult
 } from '@kepler.gl/types';
-import {KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
+import {getFieldsFromTile, KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
 import type * as GeoJSON from 'geojson';
 
 import {
@@ -112,6 +112,7 @@ const EXCEL_LOADER_OPTIONS = {
 
 export type ProcessFileDataContent = {
   data: unknown;
+  localPMTiles?: boolean;
   fileName: string;
   mimeType?: string;
   length?: number;
@@ -641,16 +642,13 @@ export async function* readBatch(
 
 // Keep the archive as a range-readable tile source through Add Data confirmation.
 async function* readLocalPMTiles(file: File, fileName: string) {
-  yield {data: file, fileName};
+  yield {data: file, fileName, localPMTiles: true};
 }
 
-async function processLocalPMTiles(
-  file: File,
-  fileName: string,
-  id: string
-): Promise<FileCacheItem> {
+async function processLocalPMTiles(file: File, fileName: string): Promise<FileCacheItem> {
   const {PMTilesSource} = await import('@loaders.gl/pmtiles');
-  const rawMetadata = await PMTilesSource.createDataSource(file, {}).metadata;
+  const tileSource = PMTilesSource.createDataSource(file, {});
+  const rawMetadata = await tileSource.metadata;
   const isVector = rawMetadata.tileMIMEType === 'application/vnd.mapbox-vector-tile';
   if (!isVector && !rawMetadata.tileMIMEType.startsWith('image/')) {
     throw new Error('Unsupported PMTiles tile type');
@@ -659,25 +657,23 @@ async function processLocalPMTiles(
     throw new Error('Raster tile layers are disabled');
   }
   const metadata = parseVectorMetadata(rawMetadata);
+  const type = isVector ? DatasetType.VECTOR_TILE : DatasetType.RASTER_TILE;
+  if (isVector) await getFieldsFromTile({tileSource, metadata});
   return {
     info: {
-      id,
+      id: generateHashIdFromString(`${type}:${fileName}`),
       label: fileName,
       format: DATASET_FORMATS.row,
-      type: isVector ? DatasetType.VECTOR_TILE : DatasetType.RASTER_TILE
+      type
     },
     data: {fields: metadata?.fields || [], rows: []},
     metadata: {
       ...metadata,
       size: file.size,
+      localPMTilesFile: file,
       ...(isVector
-        ? {
-            type: REMOTE_TILE,
-            remoteTileFormat: RemoteTileFormat.PMTILES,
-            tilesetDataUrl: file,
-            tilesetMetadataUrl: file
-          }
-        : {metadataUrl: file, rasterTileServerUrls: getApplicationConfig().rasterServerUrls})
+        ? {type: REMOTE_TILE, remoteTileFormat: RemoteTileFormat.PMTILES}
+        : {rasterTileServerUrls: getApplicationConfig().rasterServerUrls})
     }
   };
 }
@@ -779,19 +775,15 @@ export async function processFileData({
   fileCache: FileCacheItem[];
 }): Promise<FileCacheItem[]> {
   const {fileName, data} = content;
+  if (content.localPMTiles && data instanceof File) {
+    return [...fileCache, await processLocalPMTiles(data, fileName)];
+  }
   let format: string | undefined;
   let processor: ((data: any) => ProcessorResult | LoadedMap | null) | undefined;
   // Hash the source URL when present so two remote files that share a filename
   // (or a local file and a remote URL with the same name) do not collide and
   // overwrite each other. The UI shows `label` (the filename), not this id.
   const id = generateHashIdFromString(content.sourceUrl || fileName);
-  if (
-    typeof File !== 'undefined' &&
-    data instanceof File &&
-    getDroppedFileExtension(data.name) === 'pmtiles'
-  ) {
-    return [...fileCache, await processLocalPMTiles(data, fileName, id)];
-  }
   // decide on which table class to use based on application config
   const table = getApplicationConfig().table ?? KeplerTable;
 
@@ -968,7 +960,7 @@ export function filesToDataPayload(
             ...(info || {})
           },
           ...(file.metadata ? {metadata: file.metadata} : {}),
-          ...(info.type === DatasetType.VECTOR_TILE || info.type === DatasetType.RASTER_TILE
+          ...(file.metadata?.localPMTilesFile instanceof Blob
             ? {
                 supportedFilterTypes: [
                   ALL_FIELD_TYPES.real,

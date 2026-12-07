@@ -643,17 +643,15 @@ export default class RasterTileLayer extends KeplerLayer {
     }
 
     let tileSource: PMTilesTileSource | null = null;
-    const metadataUrl = dataset.metadata?.metadataUrl;
-    if (
-      dataset.metadata?.pmtilesType === PMTilesType.RASTER &&
-      ((typeof metadataUrl === 'string' && metadataUrl.length > 0) || isBlob(metadataUrl))
-    ) {
+    if (dataset.metadata?.pmtilesType === PMTilesType.RASTER) {
+      const {localPMTilesFile, metadataUrl} = dataset.metadata;
+      const source = isBlob(localPMTilesFile) ? localPMTilesFile : metadataUrl;
       // use the old tile source if it exists and matches the new metadataUrl
       const {dataset: oldDataset, tileSource: oldTileSource} = oldLayerData || {};
-      if (oldDataset === dataset && oldTileSource?.data === metadataUrl) {
+      if (oldDataset === dataset && oldTileSource?.data === source) {
         tileSource = oldLayerData.tileSource;
       } else {
-        tileSource = PMTilesSource.createDataSource(metadataUrl, {});
+        tileSource = source ? PMTilesSource.createDataSource(source, {}) : null;
       }
     }
 

@@ -17,7 +17,6 @@ import {default as useFetchJson} from '../../hooks/use-fetch-raster-tile-metadat
 import {DatasetCreationAttributes, MetaResponse} from './common';
 import {InputLight} from '../../common';
 import {Help} from '../../common/icons';
-import LocalPMTilesFileInput from './local-pmtiles-file-input';
 
 const TilesetInputContainer = styled.div`
   display: grid;
@@ -79,7 +78,7 @@ const LabelRow = styled.div`
 
 export type RasterTilesetMeta = {
   name: string;
-  metadataUrl: string | Blob;
+  metadataUrl: string;
   rasterTileServerUrls?: string[];
 };
 
@@ -186,7 +185,6 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
   const [tileName, setTileName] = useState<string>('');
   const [tileNameWasModified, setTileNameWasModified] = useState<boolean>(false);
   const [metadataUrl, setMetadataUrl] = useState<string>('');
-  const [localFile, setLocalFile] = useState<File | null>(null);
   const [rasterTileServerUrls, setRasterTileServerUrls] = useState<string>(
     (getApplicationConfig().rasterServerUrls || []).join(',')
   );
@@ -201,14 +199,12 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
     url: clearedMetadataUrl,
     isCOG
   });
-  const effectiveMetadataSource = localFile ?? effectiveMetadataUrl;
   const effectiveRasterTileServerUrls = isCOG ? TITILER_BASE_URL : rasterTileServerUrls;
 
   const defaultServerUrls = (getApplicationConfig().rasterServerUrls || []).join(',');
 
   const onExampleClick = useCallback(
     (url: string, name: string) => {
-      setLocalFile(null);
       setMetadataUrl(url);
       setTileName(name);
       setTileNameWasModified(false);
@@ -220,19 +216,6 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
       }
     },
     [defaultServerUrls]
-  );
-
-  const onLocalFileChange = useCallback(
-    (file: File | null) => {
-      setLocalFile(file);
-      if (file) {
-        setMetadataUrl('');
-        if (!tileNameWasModified) {
-          setTileName(file.name.replace(/\.pmtiles$/i, ''));
-        }
-      }
-    },
-    [tileNameWasModified]
   );
 
   const onTileNameChange = useCallback(
@@ -280,9 +263,8 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
     loading: metadataLoading,
     error: metaError
   } = useFetchJson({
-    url: effectiveMetadataSource,
-    rasterTileType:
-      localFile || isPMTilesUrl(clearedMetadataUrl) ? RasterTileType.PMTILES : RasterTileType.STAC,
+    url: effectiveMetadataUrl,
+    rasterTileType: isPMTilesUrl(clearedMetadataUrl) ? RasterTileType.PMTILES : RasterTileType.STAC,
     process: parseMetadataAllowCollections
   });
 
@@ -299,11 +281,10 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
       return;
     }
 
-    if (tileName && effectiveMetadataSource) {
+    if (tileName && clearedMetadataUrl) {
       const pmtilesType = metadata?.pmtilesType;
       // Known from URL before metadata loads; avoids a STAC server error flash on paste.
-      const isPMTiles =
-        Boolean(pmtilesType) || Boolean(localFile) || isPMTilesUrl(clearedMetadataUrl);
+      const isPMTiles = Boolean(pmtilesType) || isPMTilesUrl(clearedMetadataUrl);
 
       if (pmtilesType === PMTilesType.MVT) {
         return setResponse({
@@ -345,7 +326,7 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
 
       const dataset = getDatasetAttributesFromRasterTile({
         name: tileName,
-        metadataUrl: effectiveMetadataSource,
+        metadataUrl: effectiveMetadataUrl,
         rasterTileServerUrls: rasterTileServers
       });
 
@@ -370,9 +351,8 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
     probing,
     tileName,
     clearedMetadataUrl,
-    effectiveMetadataSource,
+    effectiveMetadataUrl,
     effectiveRasterTileServerUrls,
-    localFile,
     setResponse
   ]);
 
@@ -406,13 +386,11 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
           placeholder="Tileset metadata URL"
           value={metadataUrl ?? undefined}
           onChange={onMetadataUrlChange}
-          disabled={Boolean(localFile)}
         />
         <TilesetInputDescription>
           Supports raster .pmtiles, COG URLs (including extensionless endpoints), STAC Items and
           Collections.
         </TilesetInputDescription>
-        <LocalPMTilesFileInput file={localFile} onChange={onLocalFileChange} />
       </div>
       {showServerInput && (
         <div>

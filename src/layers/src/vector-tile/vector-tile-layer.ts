@@ -20,7 +20,7 @@ import {
   DatasetType,
   LAYER_TYPES,
   RemoteTileFormat,
-  VectorTileSourceMetadata,
+  VectorTileDatasetMetadata,
   SCALE_TYPES,
   CHANNEL_SCALES,
   DEFAULT_COLOR_UI,
@@ -124,7 +124,7 @@ type TileContent =
 type VectorTile = Tile2DHeader<TileContent>;
 
 type LayerData = CommonLayerData & {
-  tilesetDataUrl?: string | Blob | null;
+  tilesetDataUrl?: string | null;
   tileSource: MVTTileSource | PMTilesTileSource | null;
   getFilterCategory?: (feature: Feature) => number;
 };
@@ -337,8 +337,9 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       _dataId: string,
       _dataRevision: number,
       remoteTileFormat: string | undefined,
-      tilesetDataUrl: string | Blob | undefined,
-      tilesetMetadataUrl: string | null
+      tilesetDataUrl: string | undefined,
+      tilesetMetadataUrl: string | null,
+      localPMTilesFile?: File
     ): LayerData['tileSource'] => {
       if (remoteTileFormat === RemoteTileFormat.MVT) {
         const transformFetch = async (input: RequestInfo | URL, init?: RequestInit | undefined) => {
@@ -351,7 +352,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           return fetch(requestData.url, requestData.options);
         };
 
-        return typeof tilesetDataUrl === 'string'
+        return tilesetDataUrl
           ? MVTSource.createDataSource(decodeURIComponent(tilesetDataUrl), {
               mvt: {
                 metadataUrl: tilesetMetadataUrl,
@@ -363,8 +364,9 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           : null;
       }
       if (remoteTileFormat === RemoteTileFormat.PMTILES) {
-        if (!tilesetDataUrl) return null;
-        const source = PMTilesSource.createDataSource(tilesetDataUrl, {});
+        const archive = isBlob(localPMTilesFile) ? localPMTilesFile : tilesetDataUrl;
+        if (!archive) return null;
+        const source = PMTilesSource.createDataSource(archive, {});
         const invalidate = () => {
           // Failed metadata and archive-directory promises stay cached by PMTiles.
           // A late failure must not evict a replacement source.
@@ -449,7 +451,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     super.setInitialLayerConfig(dataset);
     if (
       !this.hasExplicitBoundsSetting &&
-      (dataset.metadata as VectorTileSourceMetadata)?.remoteTileFormat === RemoteTileFormat.PMTILES
+      (dataset.metadata as VectorTileDatasetMetadata)?.remoteTileFormat === RemoteTileFormat.PMTILES
     ) {
       this.boundsDefault = {dataId: dataset.id, requested: false};
     }
@@ -777,7 +779,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       return;
     }
 
-    const datasetMeta = dataset.metadata as VectorTileMetadata & VectorTileSourceMetadata;
+    const datasetMeta = dataset.metadata as VectorTileMetadata & VectorTileDatasetMetadata;
     this.updateMeta({
       datasetId: dataset.id,
       datasets,
@@ -798,11 +800,9 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
     const datasetMetadata =
       dataset?.type === DatasetType.VECTOR_TILE
-        ? (dataset.metadata as VectorTileMetadata & VectorTileSourceMetadata)
+        ? (dataset.metadata as VectorTileMetadata & VectorTileDatasetMetadata)
         : undefined;
-    const source = datasetMetadata?.tilesetDataUrl;
-    const tilesetDataUrl =
-      typeof source === 'string' || isBlob(source) ? source || undefined : undefined;
+    const tilesetDataUrl = datasetMetadata?.tilesetDataUrl;
     const remoteTileFormat = datasetMetadata?.remoteTileFormat;
     const tileSource = this.tileSourceSelector(
       dataId,
@@ -810,10 +810,10 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       dataset.dataRevision,
       remoteTileFormat,
       tilesetDataUrl,
-      remoteTileFormat === RemoteTileFormat.MVT &&
-        typeof datasetMetadata?.tilesetMetadataUrl === 'string'
-        ? datasetMetadata.tilesetMetadataUrl
-        : null
+      remoteTileFormat === RemoteTileFormat.MVT
+        ? datasetMetadata?.tilesetMetadataUrl ?? null
+        : null,
+      dataset.metadata?.localPMTilesFile
     );
     this.currentTileSource = tileSource;
 
@@ -831,8 +831,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
     return {
       ...super.formatLayerData(datasets, oldLayerData, animationConfig),
-      tilesetDataUrl:
-        typeof tilesetDataUrl === 'string' ? getTileUrl(tilesetDataUrl) : tilesetDataUrl ?? null,
+      tilesetDataUrl: typeof tilesetDataUrl === 'string' ? getTileUrl(tilesetDataUrl) : null,
       tileSource,
       // A binary category avoids deck.gl's distinct-category limit and preserves
       // cached feature arrays and picking indexes, alongside all numeric channels.
@@ -952,7 +951,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           ...defaultLayerProps,
           ...data,
           onViewportLoad: this.onViewportLoad,
-          data: data.tilesetDataUrl,
+          data: isBlob(data.tileSource.data) ? data.tileSource.data : data.tilesetDataUrl,
           getTileData: data.tileSource?.getTileData,
           tileSource: data.tileSource,
           getFilterValue: this.getGpuFilterValueAccessor(opts),

@@ -8,8 +8,6 @@ import {
   getFilesToParse,
   getDroppedFileExtension,
   isShapefileSidecarFileName,
-  loadRemoteZipDatasets,
-  remoteDatasetFromUrl,
   processFileData,
   readFileInBatches,
   unzipShapefileArchive
@@ -258,6 +256,7 @@ test('#shapefile-files -> expandZipArchive splits mixed files into datasets', as
     },
     {name: 'nested/ignore.csv', data: Buffer.from('a\n1\n')},
     {name: 'readme.txt', data: Buffer.from('hi')},
+    {name: 'tiles.pmtiles', data: Buffer.alloc(0)},
     {name: 'inner.zip', data: Buffer.from('not-a-zip')}
   ]);
   const expansion = await expandZipArchive(new File([zip], 'bundle.zip'));
@@ -330,34 +329,6 @@ test('#shapefile-files -> expandZipArchive rejects a zip with nothing supported'
   t.end();
 });
 
-test('#shapefile-files -> only local ZIPs import PMTiles members by default', async t => {
-  const zip = createStoredZip([
-    {name: 'places.csv', data: Buffer.from('name\nalpha\n')},
-    {name: 'map.pmtiles', data: Buffer.alloc(0)}
-  ]);
-  const local = await expandZipArchive(new File([zip], 'bundle.zip'));
-  t.deepEqual(local.datasets.map(file => file.name).sort(), ['map.pmtiles', 'places.csv']);
-
-  const originalFetch = global.fetch;
-  try {
-    global.fetch = async () => new Response(zip, {headers: {'content-type': 'application/zip'}});
-    const [places, skipped] = await loadRemoteZipDatasets(
-      remoteDatasetFromUrl('https://example.com/bundle.zip'),
-      () => {}
-    );
-    t.equal(places.info.label, 'places.csv', 'the remote CSV still imports');
-    t.deepEqual(places.data.rows, [['alpha']], 'preserves CSV data');
-    t.equal(
-      skipped.message,
-      'Unsupported archive member: map.pmtiles',
-      'remote archives skip local-only members'
-    );
-  } finally {
-    global.fetch = originalFetch;
-  }
-  t.end();
-});
-
 test('#shapefile-files -> expandZipArchive keeps custom loader extensions', async t => {
   initApplicationConfig({acceptedFileFormats: ['csv']});
   try {
@@ -387,8 +358,7 @@ test('#shapefile-files -> expandZipArchive honors accepted file formats', async 
     const zip = createStoredZip([
       {name: 'places.csv', data: Buffer.from('name\nalpha\n')},
       {name: 'places.geojson', data: Buffer.from('{"type":"FeatureCollection","features":[]}')},
-      {name: 'places.shp', data: Buffer.from(shp)},
-      {name: 'map.pmtiles', data: Buffer.alloc(0)}
+      {name: 'places.shp', data: Buffer.from(shp)}
     ]);
     const expansion = await expandZipArchive(new File([zip], 'bundle.zip'));
     t.equal(expansion.kind, 'datasets');

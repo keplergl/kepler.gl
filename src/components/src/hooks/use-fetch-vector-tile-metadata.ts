@@ -10,8 +10,8 @@ import {RemoteTileFormat} from '@kepler.gl/constants';
 import {getMVTMetadata, VectorTileMetadata, getFieldsFromTile} from '@kepler.gl/table';
 
 type FetchVectorTileMetadataProps = {
-  metadataUrl: string | Blob | null;
-  tilesetUrl: string | Blob | null;
+  metadataUrl: string | null;
+  tilesetUrl: string | null;
   remoteTileFormat: RemoteTileFormat;
   process?: (json: PMTilesMetadata | TileJSON) => VectorTileMetadata | Error | null;
 };
@@ -41,48 +41,62 @@ export default function useFetchVectorTileMetadata({
   metadataUrl,
   process = DEFAULT_PROCESS_FUNCTION
 }: FetchVectorTileMetadataProps): FetchVectorTileMetadataReturn {
-  const [state, setState] = useState<FetchVectorTileMetadataReturn>({
-    data: null,
-    loading: false,
-    error: null
-  });
+  const [error, setError] = useState<Error | null>(null);
+  const [data, setData] = useState<VectorTileMetadata | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
 
   useEffect(() => {
-    let active = true;
-    setState({data: null, loading: Boolean(metadataUrl), error: null});
-    if (!metadataUrl) return;
+    const getAndProcessMetadata = async () => {
+      setError(null);
+      setData(null);
+      if (metadataUrl) {
+        setLoading(true);
 
-    async function loadMetadata(source: string | Blob) {
-      try {
-        let metadata: PMTilesMetadata | TileJSON | null;
-        if (remoteTileFormat === RemoteTileFormat.MVT) {
-          if (typeof source !== 'string') throw new Error('MVT metadata requires a URL');
-          metadata = await getMVTMetadata(source);
-        } else {
-          metadata = await PMTilesSource.createDataSource(source, {}).metadata;
+        try {
+          let metadata: PMTilesMetadata | TileJSON | null = null;
+          if (remoteTileFormat === RemoteTileFormat.MVT) {
+            metadata = await getMVTMetadata(metadataUrl);
+
+            // MVTSource returns messy partial metadata
+            // MVTSource.createDataSource('', {
+            //   mvt: {
+            //     metadataUrl: decodeURIComponent(url)
+            //   }
+            // })
+          } else {
+            const tileSource = PMTilesSource.createDataSource(metadataUrl, {});
+            metadata = await tileSource.metadata;
+          }
+
+          // Since we switched to Source.createDataSource detailed response errors aren't available here...
+          if (!metadata) {
+            throw new Error('Failed to fetch metadata');
+          }
+
+          const processedMetadata = process(metadata);
+          if (processedMetadata instanceof Error) {
+            setError(processedMetadata);
+          } else {
+            setError(null);
+
+            await getFieldsFromTile({
+              remoteTileFormat,
+              tilesetUrl,
+              metadataUrl,
+              metadata: processedMetadata
+            });
+
+            setData(processedMetadata);
+          }
+        } catch (metadataError) {
+          setError(metadataError as any);
         }
-        if (!active) return;
-        if (!metadata) throw new Error('Failed to fetch metadata');
-
-        const data = process(metadata);
-        if (data instanceof Error) throw data;
-        await getFieldsFromTile({
-          remoteTileFormat,
-          tilesetUrl,
-          metadataUrl: source,
-          metadata: data
-        });
-        if (active) setState({data, loading: false, error: null});
-      } catch (error) {
-        if (active) setState({data: null, loading: false, error: error as Error});
+        setLoading(false);
       }
-    }
-
-    void loadMetadata(metadataUrl);
-    return () => {
-      active = false;
     };
-  }, [metadataUrl, tilesetUrl, remoteTileFormat, process]);
 
-  return state;
+    getAndProcessMetadata();
+  }, [metadataUrl, tilesetUrl, remoteTileFormat, setError, setData, process]);
+
+  return {data, loading, error};
 }

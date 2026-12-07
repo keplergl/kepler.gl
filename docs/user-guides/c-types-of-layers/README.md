@@ -118,11 +118,10 @@ The GeoHash layer is optional and enabled by default. Disable it with `enableGeo
 
 Vector Tile Layer makes it possible to visualize very large datasets through MVTs (Mapbox Vector Tiles). To optimize performance, the layer only loads and renders tiles containing features that are visible within the current viewport.
 
-Supported sources:
+Supported URL templates:
 
 - MVT (https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/{z}/{x}/{y}.mvt?access_token=your-mapbox-acceess-token)
 - pmtiles (https://your-cdn/filename.pmtiles)
-- local `.pmtiles` archives selected in the tileset form
 
 For step-by-step instructions, see [Vector Tile Layer — How to add](./m-vector-tile-layer.md).
 
@@ -132,9 +131,9 @@ For step-by-step instructions, see [Vector Tile Layer — How to add](./m-vector
 
 Raster layers are used to show satellite and aerial imagery. They allow you to work interactively directly with massive, image collections stored in .pmtiles (in raster format) or Cloud Optimized GeoTIFF format.
 
-Supported sources:
+Supported URL templates:
 
-- Users can reference remote **.pmtiles files in raster format** by supplying a direct link, or select a local `.pmtiles` archive in the tileset form.
+- Users can reference remote **.pmtiles files in raster format** for raster layers by supplying a direct link to the file.
 
 - **Cloud-Optimized GeoTIFFs (COG)** can also be used in raster layers by providing standardized Spatio-Temporal Asset Catalog (STAC) metadata.
 

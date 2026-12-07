@@ -180,12 +180,7 @@ test('#loader-registry -> local PMTiles are staged as range-readable tile datase
     t.equal(dataset.metadata.pmtilesType, kind, 'metadata is ready when the file is staged');
     t.equal(dataset.metadata.maxZoom, 10, 'archive zoom range survives confirmation');
     t.equal(dataset.disableDataOperation, true, 'tile data stays read-only');
-    if (type === DatasetType.VECTOR_TILE) {
-      t.equal(dataset.metadata.tilesetDataUrl, file, 'vector tiles use the dropped file');
-      t.equal(dataset.metadata.tilesetMetadataUrl, file, 'vector metadata uses the dropped file');
-    } else {
-      t.equal(dataset.metadata.metadataUrl, file, 'raster imagery uses the dropped file');
-    }
+    t.equal(dataset.metadata.localPMTilesFile, file, 'the renderer receives the original archive');
   }
   for (const file of [pmtilesFile(0), new File(['invalid'], 'bad.pmtiles')]) {
     const content = await readLastBatch(file);
@@ -206,19 +201,22 @@ test('#loader-registry -> dropping the same PMTiles filename reconnects the save
     return filesToDataPayload(cache)[0].datasets[0];
   }
 
-  for (const [type, sourceKey, Layer] of [
-    [1, 'tilesetDataUrl', KeplerGlLayers.VectorTileLayer],
-    [2, 'metadataUrl', KeplerGlLayers.RasterTileLayer]
+  const ids = [];
+  for (const [type, Layer] of [
+    [1, KeplerGlLayers.VectorTileLayer],
+    [2, KeplerGlLayers.RasterTileLayer]
   ]) {
     const first = pmtilesFile(type);
     const original = await droppedDataset(first);
     const id = original.info.id;
+    ids.push(id);
     const live = await createNewDataEntryMock(original);
     live[id].label = 'Styled map dataset';
     const saved = JSON.parse(JSON.stringify(datasetSchema[VERSIONS.v1].save(live[id])));
+    t.notOk('localPMTilesFile' in saved.metadata, 'JSON omits the session file');
     const [parsed] = SchemaManager.parseSavedData([{version: 'v1', data: saved}]);
     const restored = await createNewDataEntryMock(parsed);
-    t.notOk(restored[id].metadata[sourceKey], 'restored map waits for the file');
+    t.notOk(restored[id].metadata.localPMTilesFile, 'restored map waits for the file');
 
     const second = pmtilesFile(type, 12);
     const dropped = await droppedDataset(second);
@@ -239,7 +237,24 @@ test('#loader-registry -> dropping the same PMTiles filename reconnects the save
       t.deepEqual(updated.color, previous[id].color, 'keeps the existing dataset color');
       t.ok(updated.dataRevision > previous[id].dataRevision, 'invalidates cached tile data');
     }
-    t.equal(live[id].metadata[sourceKey], first, 'the old table is untouched');
+    t.equal(live[id].metadata.localPMTilesFile, first, 'the old table is untouched');
+  }
+  t.notEqual(ids[0], ids[1], 'vector and raster files with the same name create separate datasets');
+  t.end();
+});
+
+test('#loader-registry -> staged URL tiles keep their existing dataset operations', t => {
+  for (const [type, metadata] of [
+    [
+      DatasetType.VECTOR_TILE,
+      {remoteTileFormat: 'mvt', tilesetDataUrl: 'https://example.com/{z}/{x}/{y}.pbf'}
+    ],
+    [DatasetType.RASTER_TILE, {metadataUrl: 'https://example.com/stac/item.json'}]
+  ]) {
+    const info = {id: 'remote', label: 'Remote tiles', type, format: 'row'};
+    const data = {fields: [], rows: []};
+    const [{datasets}] = filesToDataPayload([{info, data, metadata}]);
+    t.deepEqual(datasets, [{info, data, metadata}], 'forwards the URL dataset as supplied');
   }
   t.end();
 });
