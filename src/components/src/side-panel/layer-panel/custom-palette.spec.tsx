@@ -3,7 +3,7 @@
 
 import React from 'react';
 import {fireEvent, screen} from '@testing-library/react';
-import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import CustomPaletteFactory, {ColorPaletteInput, CategoricalSelector} from './custom-palette';
 import type {CustomPaletteProps} from './custom-palette';
 
@@ -36,17 +36,20 @@ function renderPalette(
     type,
     category: 'Custom',
     colors,
+    colorLegends: {[colors[0]]: 'Low', [colors[1]]: 'Middle'},
     colorMap: values.map((value, index) => [value, colors[index]])
   } as CustomPaletteProps['customPalette'];
   const view = renderWithTheme(
-    <CustomPalette
-      customPalette={customPalette}
-      setColorPaletteUI={setColorPaletteUI}
-      showSketcher={false}
-      ordinalDomain={ordinalDomain}
-      onApply={jest.fn()}
-      onCancel={jest.fn()}
-    />
+    <IntlWrapper>
+      <CustomPalette
+        customPalette={customPalette}
+        setColorPaletteUI={setColorPaletteUI}
+        showSketcher={false}
+        ordinalDomain={ordinalDomain}
+        onApply={jest.fn()}
+        onCancel={jest.fn()}
+      />
+    </IntlWrapper>
   );
   return {...view, setColorPaletteUI, customPalette};
 }
@@ -62,6 +65,38 @@ function selectOption(value: string) {
   expect(option).toBeDefined();
   fireEvent.click(option as Element);
 }
+
+test('validates bulk hex input and preserves thresholds and legend labels', () => {
+  const {setColorPaletteUI} = renderPalette('custom', [0, 10, null]);
+  const input = screen.getByRole('textbox', {name: 'Hex colors'});
+  const confirm = screen.getByRole('button', {name: 'Confirm'});
+
+  fireEvent.change(input, {target: {value: '#445566, invalid, #778899'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter six-digit hex colors');
+  expect(input).toBeInvalid();
+  expect(confirm).toBeDisabled();
+  expect(setColorPaletteUI).not.toHaveBeenCalled();
+
+  fireEvent.change(input, {target: {value: '#445566, #778899'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter 3 colors');
+  expect(confirm).toBeDisabled();
+  expect(setColorPaletteUI).not.toHaveBeenCalled();
+
+  fireEvent.change(input, {target: {value: '#00ff00, 445566\n#778899'}});
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(confirm).toBeEnabled();
+  expect(setColorPaletteUI).toHaveBeenCalledWith({
+    customPalette: expect.objectContaining({
+      colors: ['#00FF00', '#445566', '#778899'],
+      colorMap: [
+        [0, '#00FF00'],
+        [10, '#445566'],
+        [null, '#778899']
+      ],
+      colorLegends: {'#00FF00': 'Low', '#445566': 'Middle'}
+    })
+  });
+});
 
 describe('custom palette numeric editing', () => {
   test('keeps typing local, commits on blur or Enter, and accepts updated values', () => {

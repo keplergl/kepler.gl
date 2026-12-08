@@ -7,6 +7,7 @@ import React, {
   PropsWithChildren,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState
@@ -32,12 +33,14 @@ import DropdownList, {ListItem} from '../../common/item-selector/dropdown-list';
 import {shouldForwardProp} from '../../common/styled-components';
 import {toArray} from '@kepler.gl/common-utils';
 import {KeyEvent} from '@kepler.gl/constants';
+import {FormattedMessage} from '@kepler.gl/localization';
 import {ColorMap, ColorUI, HexColor, NestedPartial} from '@kepler.gl/types';
 import {
   addCategoricalValuesToColorMap,
   addCustomPaletteColor,
   colorMapToCategoricalColorBreaks,
   colorMapToColorBreaks,
+  isHexColor,
   isNumericColorBreaks,
   resetCategoricalColorMapByIndex,
   removeCategoricalValueFromColorMap,
@@ -48,7 +51,7 @@ import {
 } from '@kepler.gl/utils';
 import {ColorBreak, ColorBreakOrdinal} from '@kepler.gl/utils';
 import {Add, Trash, VertDots} from '../../common/icons';
-import {Button, Input} from '../../common/styled-components';
+import {Button, Input, PanelLabel, TextArea} from '../../common/styled-components';
 import CustomPicker from './custom-picker';
 
 export type ActionIcons = {
@@ -822,9 +825,9 @@ export const CategoricalCustomPaletteInput: React.FC<CategoricalCustomPaletteInp
   );
 };
 
-export const BottomAction = ({onCancel, onConfirm}) => (
+export const BottomAction = ({onCancel, onConfirm, confirmDisabled = false}) => (
   <StyledButtonContainer>
-    <Button className="confirm-apply__button" small onClick={onConfirm}>
+    <Button className="confirm-apply__button" small onClick={onConfirm} disabled={confirmDisabled}>
       Confirm
     </Button>
     <Button link small onClick={onCancel}>
@@ -839,6 +842,26 @@ const StyledCustomPalette = styled.div.attrs({
   margin-top: 8px;
 `;
 
+const StyledHexColors = styled.div`
+  margin-bottom: 8px;
+  padding: 0 12px;
+
+  textarea {
+    box-sizing: border-box;
+    height: auto;
+    overflow: auto;
+    resize: vertical;
+    width: 100%;
+  }
+
+  [role='alert'] {
+    color: ${props => props.theme.errorColor};
+    margin: 4px 0 0;
+  }
+`;
+
+const MAX_CUSTOM_PALETTE_COLORS = 20;
+
 function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
   const CustomPalette: React.FC<CustomPaletteProps> = ({
     ordinalDomain,
@@ -850,7 +873,57 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
     onApply
   }) => {
     const [isSorting, setIsSorting] = useState(false);
-    const {colors, colorMap} = customPalette;
+    const {colors, colorMap, colorLegends} = customPalette;
+    const hexColorsId = useId();
+    const [hexDraft, setHexDraft] = useState<{
+      value: string;
+      colors: HexColor[];
+      error?: string;
+    } | null>(null);
+    // Swatch edits replace the palette array, so a draft for the old colors is stale.
+    const activeHexDraft = hexDraft?.colors === colors ? hexDraft : null;
+    const onHexColorsChange = ({target: {value}}: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const entries = value.split(/[,\s]+/).filter(Boolean);
+      const count = colorMap?.length;
+      const validCount = count
+        ? entries.length === count
+        : entries.length >= 2 && entries.length <= MAX_CUSTOM_PALETTE_COLORS;
+      const error = entries.some(entry => !isHexColor(entry))
+        ? 'color.hexColorsInvalid'
+        : !validCount
+        ? count
+          ? 'color.hexColorsMatch'
+          : 'color.hexColorsCount'
+        : undefined;
+
+      if (error) {
+        setHexDraft({value, colors, error});
+        return;
+      }
+
+      const nextColors = entries.map(entry => `#${entry.replace(/^#/, '').toUpperCase()}`);
+      setHexDraft({value, colors: nextColors});
+      setColorPaletteUI({
+        customPalette: {
+          ...customPalette,
+          colors: nextColors,
+          ...(colorMap?.length
+            ? {colorMap: colorMap.map(([band], index) => [band, nextColors[index]])}
+            : null),
+          ...(colorLegends
+            ? {
+                colorLegends: Object.fromEntries(
+                  colors.flatMap((color, index) =>
+                    nextColors[index] && Object.prototype.hasOwnProperty.call(colorLegends, color)
+                      ? [[nextColors[index], colorLegends[color]]]
+                      : []
+                  )
+                )
+              }
+            : null)
+        }
+      });
+    };
     const colorBreaks = useMemo(
       () =>
         colorMap
@@ -1047,6 +1120,28 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
 
     return (
       <StyledCustomPalette>
+        <StyledHexColors>
+          <PanelLabel htmlFor={hexColorsId}>
+            <FormattedMessage id="color.hexColors" />
+          </PanelLabel>
+          <TextArea
+            id={hexColorsId}
+            rows={2}
+            value={activeHexDraft?.value ?? colors.join(', ')}
+            onChange={onHexColorsChange}
+            aria-invalid={Boolean(activeHexDraft?.error)}
+            aria-describedby={activeHexDraft?.error ? `${hexColorsId}-error` : undefined}
+            spellCheck={false}
+          />
+          {activeHexDraft?.error && (
+            <p id={`${hexColorsId}-error`} role="alert">
+              <FormattedMessage
+                id={activeHexDraft.error}
+                values={{count: colorMap?.length, max: MAX_CUSTOM_PALETTE_COLORS}}
+              />
+            </p>
+          )}
+        </StyledHexColors>
         <WrappedSortableContainer
           className="custom-palette__sortable-container"
           onSortEnd={onSortEnd}
@@ -1061,7 +1156,7 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
                 isSorting={isSorting}
                 color={color}
                 inputColorHex={inputColorHex}
-                disableAppend={colors.length >= 20}
+                disableAppend={colors.length >= MAX_CUSTOM_PALETTE_COLORS}
                 disableDelete={colors.length <= 2}
                 actionIcons={actionIcons}
                 onAdd={onAdd}
@@ -1102,7 +1197,11 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
         )}
         <DividerLine />
         {/* Cancel or Confirm Buttons */}
-        <BottomAction onCancel={onCancel} onConfirm={onConfirm} />
+        <BottomAction
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+          confirmDisabled={Boolean(activeHexDraft?.error)}
+        />
         <Portaled isOpened={showSketcher !== false} left={280} top={-300} onClose={onSwatchClose}>
           <CustomPicker color={colors[Number(showSketcher)]} onChange={onPickerUpdate} />
         </Portaled>

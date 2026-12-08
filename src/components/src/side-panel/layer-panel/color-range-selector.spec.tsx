@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React from 'react';
-import {fireEvent} from '@testing-library/react';
+import React, {useState} from 'react';
+import {fireEvent, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {DEFAULT_COLOR_RANGE, DEFAULT_COLOR_UI} from '@kepler.gl/constants';
-import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {LayerClasses} from '@kepler.gl/layers';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import ColorRangeSelectorFactory from './color-range-selector';
 import CustomPaletteFactory from './custom-palette';
 
@@ -79,3 +81,46 @@ test.each([
     }
   }
 );
+
+test('pastes a palette into the editor and confirms it on a layer', async () => {
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  layer.updateLayerColorUI('colorRange', {colorRangeConfig: {custom: true}});
+  const originalRange = layer.config.visConfig.colorRange;
+  const user = userEvent.setup();
+
+  function LayerPalette() {
+    const [colorPaletteUI, setColorPaletteUI] = useState(layer.config.colorUI.colorRange);
+    return (
+      <ColorRangeSelector
+        colorPaletteUI={colorPaletteUI}
+        selectedColorRange={originalRange}
+        setColorPaletteUI={patch => {
+          layer.updateLayerColorUI('colorRange', patch);
+          setColorPaletteUI(layer.config.colorUI.colorRange);
+        }}
+        onSelectColorRange={colorRange => layer.updateLayerVisConfig({colorRange})}
+      />
+    );
+  }
+
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerPalette />
+    </IntlWrapper>
+  );
+
+  const input = screen.getByRole('textbox', {name: 'Hex colors'});
+  await user.click(input);
+  await user.clear(input);
+  await user.paste('#112233, aabbcc, #ff9900, #123abc, #445566, #778899');
+  expect(layer.config.visConfig.colorRange).toBe(originalRange);
+  await user.click(screen.getByRole('button', {name: 'Confirm'}));
+  expect(layer.config.visConfig.colorRange.colors).toEqual([
+    '#112233',
+    '#AABBCC',
+    '#FF9900',
+    '#123ABC',
+    '#445566',
+    '#778899'
+  ]);
+});
