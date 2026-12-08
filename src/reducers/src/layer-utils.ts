@@ -43,6 +43,7 @@ import {
   DataRow,
   isPlainObject,
   getLayerAnimationOpacityFactor,
+  getAnimatedVisibility,
   getLayerAnimatedConfig
 } from '@kepler.gl/utils';
 import {arrayMove, generateHashId} from '@kepler.gl/common-utils';
@@ -380,6 +381,7 @@ function renderLayerWithAnimation(
 ) {
   const {data, mapState, interactionConfig} = renderOptions;
   const animatedConfig = getLayerAnimatedConfig(layer, animationTimeMs);
+  if (animatedConfig.isVisible === false) return [];
   const authoredConfig = layer.config;
   const renderConfig = Object.keys(animatedConfig).length
     ? {
@@ -389,7 +391,7 @@ function renderLayerWithAnimation(
       }
     : authoredConfig;
   let frameData = data;
-  if (isPlainObject(data) && renderConfig !== authoredConfig) {
+  if (isPlainObject(data) && (animatedConfig.color || animatedConfig.visConfig)) {
     // Fixed visual values are cached by formatLayerData. Refresh their accessors
     // against this frame, retaining field scales, geometry and feature styling.
     const accessors: Record<string, unknown> = {};
@@ -478,9 +480,9 @@ export function isLayerRenderable(layer: Layer, layerData) {
   return layer.id !== GEOCODER_LAYER_ID && layer.shouldRenderLayer(layerData);
 }
 
-export function isLayerVisible(layer, mapLayers) {
+export function isLayerVisible(layer, mapLayers, animationTimeMs?: number | null) {
   return (
-    layer.config.isVisible &&
+    getAnimatedVisibility(layer.config, animationTimeMs) &&
     // if layer.id is not in mapLayers, don't render it
     (!mapLayers || (mapLayers && mapLayers[layer.id]))
   );
@@ -511,12 +513,15 @@ export function prepareLayersForDeck(
 export function prepareLayersToRender(
   layers: Layer[],
   layerData: VisState['layerData'],
-  mapLayers?: SplitMapLayers | undefined | null
+  mapLayers?: SplitMapLayers | undefined | null,
+  animationTimeMs?: number | null
 ): LayersToRender {
   return layers.reduce(
     (accu, layer, idx) => ({
       ...accu,
-      [layer.id]: isLayerRenderable(layer, layerData[idx]) && isLayerVisible(layer, mapLayers)
+      [layer.id]:
+        isLayerRenderable(layer, layerData[idx]) &&
+        isLayerVisible(layer, mapLayers, animationTimeMs)
     }),
     {}
   );
@@ -621,7 +626,7 @@ function computeDeckLayersFromLayerOrder(
     .reduce((overlays, element) => {
       if (isPlainObject(element)) {
         const layerGroup = element as LayerOrderGroup;
-        if (!layerGroup.isVisible) {
+        if (!getAnimatedVisibility(layerGroup, animationTimeMs)) {
           return overlays;
         }
         return overlays.concat(
@@ -724,7 +729,7 @@ export function computeDeckLayers(
       .reduce((overlays, element) => {
         if (isPlainObject(element)) {
           const layerGroup = element as LayerOrderGroup;
-          if (!layerGroup.isVisible) {
+          if (!getAnimatedVisibility(layerGroup, animationTimeMs)) {
             return overlays;
           }
           return overlays.concat(

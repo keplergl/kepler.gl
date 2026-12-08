@@ -37,6 +37,7 @@ import {buildContourMesh} from './contour-mesh';
 import SchemaManager from '@kepler.gl/schemas';
 import {
   calculateLayerData,
+  computeDeckLayers,
   renderDeckGlLayer,
   INITIAL_VIS_STATE,
   layerTypeChangeUpdater,
@@ -561,6 +562,94 @@ test('animates contour elevation, fill and outline without mutating authored set
   expect(layer.config).toBe(authored);
   expect(layer.config).toEqual(saved);
   expect(onLayerError).not.toHaveBeenCalled();
+});
+
+test('visibility switches reveal the saved layer on time and respect split-map membership', async () => {
+  const {layer, datasets} = await setup();
+  layer.updateLayerConfig({
+    isVisible: false,
+    propertyTransitions: {
+      isVisible: [
+        {
+          id: 'show',
+          startTimeMs: 2000,
+          endTimeMs: 2000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear'
+        }
+      ]
+    }
+  });
+  const data = layer.formatLayerData(datasets);
+  const render = (animationTimeMs: number | null, visible = true) =>
+    renderDeckGlLayer(
+      {
+        layer,
+        data,
+        datasets,
+        animationTimeMs,
+        layerIndex: 0,
+        mapLayers: {[layer.id]: visible},
+        mapState: {zoom: 10},
+        animationConfig: StateWFiles.visState.animationConfig
+      },
+      {}
+    );
+  expect(render(1999)).toEqual([]);
+  expect(render(2000).some(pass => pass.props.visible)).toBe(true);
+  expect(render(2000, false).some(pass => pass.props.visible)).toBe(false);
+  expect(render(null).some(pass => pass.props.visible)).toBe(false);
+  expect(layer.config.isVisible).toBe(false);
+});
+
+test('saved nested group switches mask children and restore their individual visibility', async () => {
+  const {layer, datasets} = await setup();
+  const hidden = new ContourLayer({id: 'hidden-child'});
+  hidden.config = {...layer.config, isVisible: false};
+  const show = {
+    id: 'show',
+    startTimeMs: 2000,
+    endTimeMs: 2000,
+    startValue: 0,
+    endValue: 1,
+    easing: 'linear' as const
+  };
+  const inner = {
+    id: 'inner',
+    label: 'Inner',
+    isVisible: false,
+    isIncludedInLegend: true,
+    layerOrder: [layer.id, hidden.id],
+    propertyTransitions: {isVisible: [show]}
+  };
+  const outer = {
+    ...inner,
+    id: 'outer',
+    layerOrder: [inner],
+    propertyTransitions: {isVisible: [{...show, startTimeMs: 3000, endTimeMs: 3000}]}
+  };
+  const visState = {
+    ...StateWFiles.visState,
+    layers: [layer, hidden],
+    datasets,
+    layerOrder: [outer],
+    layerData: [layer.formatLayerData(datasets), hidden.formatLayerData(datasets)]
+  };
+  const parsed = SchemaManager.parseSavedConfig(
+    SchemaManager.getConfigToSave({...StateWFiles, visState})
+  )!;
+  expect(parsed.visState?.layerOrder).toEqual([outer]);
+  const visible = (time: number | null) =>
+    computeDeckLayers({visState, mapState: {zoom: 10}, animationTimeMs: time}).filter(
+      item => (item as any).props.visible
+    );
+  expect(visible(2999)).toEqual([]);
+  expect(visible(3000).length).toBeGreaterThan(0);
+  expect(visible(3000).some(pass => pass.id.startsWith(hidden.id))).toBe(false);
+  expect(visible(null)).toEqual([]);
+  expect(hidden.config.isVisible).toBe(false);
+  expect(inner.isVisible).toBe(false);
 });
 
 test('saved Fill and 3D surface cuts switch only the rendered passes at their times', async () => {

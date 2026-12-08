@@ -474,6 +474,7 @@ export default function MapContainerFactory(
       this.layersSelector,
       this.layerDataSelector,
       this.mapLayersSelector,
+      (props: MapContainerProps) => props.animationTimeMs,
       prepareLayersToRender
     );
     layersForDeckSelector = createSelector(
@@ -517,8 +518,9 @@ export default function MapContainerFactory(
       this.layerOrderSelector,
       this.layersToRenderSelector,
       this.generateMapboxLayerMethodSelector,
-      (layer, layerData, layerOrder, layersToRender, generateMapboxLayerMethod) =>
-        generateMapboxLayerMethod(layer, layerData, layerOrder, layersToRender)
+      (props: MapContainerProps) => props.animationTimeMs,
+      (layer, layerData, layerOrder, layersToRender, generateMapboxLayerMethod, time) =>
+        generateMapboxLayerMethod(layer, layerData, layerOrder, layersToRender, time)
     );
 
     // Paint the configured flat-map background behind the renderer surfaces.
@@ -2100,7 +2102,11 @@ export default function MapContainerFactory(
           ) : null}
           <AnnotationOverlay
             annotations={visState.annotations}
-            readoutValues={getAnnotationReadoutValues(visState.annotations, visState)}
+            readoutValues={getAnnotationReadoutValues(
+              visState.annotations,
+              visState,
+              this.props.animationTimeMs
+            )}
             animationTimeMs={this.props.animationTimeMs}
             getAnnotationOpacity={annotationId =>
               getLayerZoomOpacityFactor(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {getAnimatedVisibility} from '@kepler.gl/utils';
 import type {FrameEncoder} from '@hubble.gl/core';
 import type {Annotation, InteractionConfig, MapState} from '@kepler.gl/types';
 
@@ -43,7 +44,7 @@ export function createAnnotationVideoEncoder(
       if (
         !frame.annotations?.some(
           annotation =>
-            annotation.isVisible &&
+            getAnimatedVisibility(annotation, frame.animationTimeMs) &&
             ((annotation.mapIndex ?? 0) === 0 ||
               (frame.swipePercentage !== undefined && annotation.mapIndex === 1))
         )

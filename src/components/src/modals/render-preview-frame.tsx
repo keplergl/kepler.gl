@@ -13,6 +13,7 @@ import {copyTable} from '@kepler.gl/table';
 import type {TimeRangeFilter} from '@kepler.gl/types';
 import {
   applyFiltersToDatasets,
+  getAnimatedVisibility,
   cameraForMap,
   evaluateCameraTour,
   getCameraTourDuration
@@ -154,7 +155,7 @@ export function preparePreviewFrame(mapData: PreviewMapData, options: PreviewFra
     );
   }
   frame.visState.layerData = frame.visState.layers.map((layer, index) => {
-    if (layer.config.isVisible === false) return {};
+    if (!getAnimatedVisibility(layer.config, cameraTimeMs)) return {};
     const domainFilter = changedFilters.find(
       filter => !filter.fixedDomain && filter.dataId.includes(layer.config.dataId)
     );
@@ -293,7 +294,8 @@ export async function renderPreviewFrame(
               annotations: frameData.visState.annotations || [],
               readoutValues: getAnnotationReadoutValues(
                 frameData.visState.annotations || [],
-                frameData.visState
+                frameData.visState,
+                options.cameraTimeMs
               ),
               interactionConfig: frameData.visState.interactionConfig,
               mapState: {...frameData.mapState, ...panel.state.viewState},

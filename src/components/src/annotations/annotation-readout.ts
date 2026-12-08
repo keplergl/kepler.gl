@@ -4,7 +4,7 @@
 import {Annotation, AnimationConfig, Filter, TimeRangeFilter} from '@kepler.gl/types';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {copyTable, Datasets, KeplerTable} from '@kepler.gl/table';
-import {datetimeFormatter} from '@kepler.gl/utils';
+import {datetimeFormatter, getAnimatedVisibility} from '@kepler.gl/utils';
 import type {Layer} from '@kepler.gl/layers';
 
 type ReadoutContext = {
@@ -29,7 +29,8 @@ export function getAnnotationReadoutValues(
     filters = EMPTY_FILTERS,
     datasets = {},
     layers = EMPTY_LAYERS
-  }: ReadoutContext = {}
+  }: ReadoutContext = {},
+  animationTimeMs?: number | null
 ): Record<string, string> {
   const timeFilters = filters.filter(
     (filter): filter is TimeRangeFilter => filter.enabled !== false && filter.type === 'timeRange'
@@ -44,7 +45,7 @@ export function getAnnotationReadoutValues(
   const values: Record<string, string> = Object.create(null);
   for (const annotation of annotations) {
     if (
-      !annotation.isVisible ||
+      !getAnimatedVisibility(annotation, animationTimeMs) ||
       (annotation.kind === AnnotationKind.RULER && !annotation.showCustomText) ||
       !annotation.readout
     ) {

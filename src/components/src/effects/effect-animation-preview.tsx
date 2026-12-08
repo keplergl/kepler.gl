@@ -11,7 +11,7 @@ import React, {
   useRef,
   useState
 } from 'react';
-import type {Annotation, CameraSnapshot, CameraTour, Effect} from '@kepler.gl/types';
+import type {Annotation, CameraSnapshot, CameraTour, Effect, LayerOrder} from '@kepler.gl/types';
 import type {Layer} from '@kepler.gl/layers';
 import type {MapStateActions} from '@kepler.gl/actions';
 import {SURFACE_FOG_TYPE} from '@kepler.gl/constants';
@@ -21,8 +21,9 @@ import {
   getCameraTourDuration,
   normalizeCameraTour,
   getLayerAnimationDuration,
+  getAnimationGroups,
   getLayerAnimationTracks,
-  getLayerPropertyTransitions
+  VISIBILITY_PROPERTY
 } from '@kepler.gl/utils';
 import {RootContext} from '../context';
 import {
@@ -63,6 +64,25 @@ export const EffectAnimationPreviewContext = createContext<{
 const EMPTY_LAYERS: readonly Layer[] = [];
 const EMPTY_ANNOTATIONS: readonly Annotation[] = [];
 
+function collectTiming(
+  layers: readonly (Pick<Layer, 'id'> & Parameters<typeof getLayerAnimationTracks>[0])[]
+) {
+  const rows = layers
+    .map(layer => ({
+      id: layer.id,
+      visible: layer.config.isVisible,
+      tracks: getLayerAnimationTracks(layer)
+    }))
+    .filter(row => row.tracks.length);
+  return {
+    duration: getLayerAnimationDuration(layers),
+    hasAnimation: rows.some(
+      row => row.visible || row.tracks.some(({property}) => property === VISIBILITY_PROPERTY)
+    ),
+    timingKey: JSON.stringify(rows)
+  };
+}
+
 /** One elapsed-time clock for camera, opacity and effects. Data playback is independent. */
 export default function EffectAnimationPreviewProvider({
   effects,
@@ -73,6 +93,7 @@ export default function EffectAnimationPreviewProvider({
   globe = false,
   layers = EMPTY_LAYERS,
   annotations = EMPTY_ANNOTATIONS,
+  layerOrder,
   children
 }: {
   effects: Effect[];
@@ -83,6 +104,7 @@ export default function EffectAnimationPreviewProvider({
   globe?: boolean;
   layers?: readonly Layer[];
   annotations?: readonly Annotation[];
+  layerOrder?: LayerOrder;
   children: React.ReactNode;
 }) {
   const root = useContext(RootContext);
@@ -117,45 +139,23 @@ export default function EffectAnimationPreviewProvider({
     hasAnimation: hasLayerTiming,
     timingKey: layerTimingKey
   } = useMemo(() => {
-    const tracks = layers
-      .map(layer => ({
-        id: layer.id,
-        visible: layer.config.isVisible,
-        tracks: getLayerAnimationTracks(layer)
+    return collectTiming([
+      ...layers,
+      ...getAnimationGroups(layerOrder).map(config => ({
+        id: 'group:' + config.id,
+        config,
+        animatableProps: []
       }))
-      .filter(layer => layer.tracks.length);
-    return {
-      duration: getLayerAnimationDuration(layers),
-      hasAnimation: tracks.some(layer => layer.visible),
-      timingKey: JSON.stringify(tracks.map(layer => [layer.id, layer.visible, layer.tracks]))
-    };
-  }, [layers]);
+    ]);
+  }, [layers, layerOrder]);
   const {
     duration: annotationDuration,
     hasAnimation: hasAnnotationTiming,
     timingKey: annotationTimingKey
-  } = useMemo(() => {
-    const tracks = annotations
-      .map(annotation => ({
-        id: annotation.id,
-        visible: annotation.isVisible,
-        transitions: getLayerPropertyTransitions(annotation, 'opacity')
-      }))
-      .filter(annotation => annotation.transitions.length);
-    return {
-      duration: tracks.reduce(
-        (latest, annotation) =>
-          annotation.visible
-            ? Math.max(latest, annotation.transitions[annotation.transitions.length - 1].endTimeMs)
-            : latest,
-        0
-      ),
-      hasAnimation: tracks.some(annotation => annotation.visible),
-      timingKey: JSON.stringify(
-        tracks.map(annotation => [annotation.id, annotation.visible, annotation.transitions])
-      )
-    };
-  }, [annotations]);
+  } = useMemo(
+    () => collectTiming(annotations.map(annotation => ({id: annotation.id, config: annotation}))),
+    [annotations]
+  );
   const hasAnimation = Boolean(
     effectTracks.length || cameraDuration || hasLayerTiming || hasAnnotationTiming
   );

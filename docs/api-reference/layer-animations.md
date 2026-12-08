@@ -64,6 +64,10 @@ Fixed-color controls are omitted when a data field or palette controls that colo
 
 Cluster, WMS and Zarr layers currently offer opacity only. Settings that change data generation or loading (such as contour resolution/levels, clustering, flow-field seeding, raster tile sources and Zarr slices), palettes and numeric ranges are not exposed as scalar transitions. Zarr slices retain their separate axis animation controls.
 
+## Visibility
+
+Choose a layer, layer group, or annotation under **Add action → Visibility** to show or hide it at the playhead. A visibility switch takes effect on its exact frame during preview and export. Stopping returns to the saved visibility. A hidden group masks every child, including nested groups. Showing it reveals children according to their individual visibility at that time. Opacity continues to control fades independently.
+
 ## Instant switches
 
 In the Animation editor, choose **Add action**, a Point or Contour layer, and **Fill** or **3D surface** (Contour only). Set the switch time and whether the property should be on after it. Double-click the track to add another switch. Switches take effect at their specified time, hold until the next switch, and never change the layer's saved style. Playback and export include at least one second after the last switch.
