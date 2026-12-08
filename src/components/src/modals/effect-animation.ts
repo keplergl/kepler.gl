@@ -82,9 +82,9 @@ export function setSurfaceWaterAnimationTime(effects: Effect[], elapsedMs: numbe
 }
 
 /** Collect playable endpoints without changing effects or their saved start values. */
-export function getEffectAnimationTracks(effects: Effect[]) {
+export function getEffectAnimationTracks(effects: Effect[], includeDisabled = false) {
   return effects.flatMap(effect => {
-    if (!effect.isEnabled || !effect.animation) return [];
+    if ((!includeDisabled && !effect.isEnabled) || !effect.animation) return [];
     const validated = validateEffectAnimation(effect.animation, effect.getParameterDescriptions());
     const parameters = Object.entries(validated || {}).flatMap<ParameterTrack>(([name, entries]) =>
       entries.map(entry => {

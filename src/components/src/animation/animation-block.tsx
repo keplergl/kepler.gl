@@ -32,6 +32,7 @@ export type AnimationBlockProps = {
   minTimeMs?: number;
   maxTimeMs?: number;
   stepMs?: number;
+  getSnapTimes?: () => number[];
 };
 
 const Block = styled.div<{
@@ -190,6 +191,7 @@ export default function AnimationBlock({
   minimumDurationMs = 0,
   minTimeMs = 0,
   maxTimeMs = durationMs,
+  getSnapTimes,
   stepMs = 100
 }: AnimationBlockProps) {
   const root = useRef<HTMLDivElement>(null);
@@ -283,6 +285,7 @@ export default function AnimationBlock({
     const lower = minTimeMs;
     const upper = maxTimeMs;
     const increment = step;
+    const targets = getSnapTimes?.() ?? [];
     let next = original;
     let moved = false;
     try {
@@ -300,8 +303,24 @@ export default function AnimationBlock({
         moved = true;
         callbacks.current.onDragStart?.();
       }
-      const delta = Math.round(((pixels / width) * total) / increment) * increment;
-      next = shift(part, original, delta, lower, upper, minimumLength);
+      const delta = (pixels / width) * total;
+      let movement = Math.round(delta / increment) * increment;
+      let closest = (6 / width) * total;
+      const edges = part === 'body' ? original : [original[part === 'start' ? 0 : 1]];
+      for (const targetTime of targets) {
+        for (const edge of edges) {
+          const candidate = targetTime - edge;
+          const distance = Math.abs(candidate - delta);
+          if (distance > closest) continue;
+          const bounded = shift(part, original, candidate, lower, upper, minimumLength);
+          const movedEdge =
+            part === 'end' || (part === 'body' && edge === original[1]) ? bounded[1] : bounded[0];
+          if (movedEdge !== targetTime) continue;
+          closest = distance;
+          movement = candidate;
+        }
+      }
+      next = shift(part, original, movement, lower, upper, minimumLength);
       setDraft({range: next, durationMs: total, minTimeMs: lower, maxTimeMs: upper});
       callbacks.current.onPreview?.(next);
     };

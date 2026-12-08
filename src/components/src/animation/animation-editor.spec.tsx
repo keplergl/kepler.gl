@@ -1059,7 +1059,7 @@ test('effect selection is separate from choosing a parameter and preserves exist
   fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness Contrast'}));
   expect(props.updateEffectConfig).not.toHaveBeenCalled();
   expect(props.playback.pause).not.toHaveBeenCalled();
-  expect(screen.queryByRole('menuitem', {name: 'Brightness'})).toBeNull();
+  expect(screen.getByRole('menuitem', {name: 'Brightness'})).toBeEnabled();
   fireEvent.click(screen.getByRole('menuitem', {name: 'Contrast'}));
   expect(props.updateEffectConfig).toHaveBeenCalledWith(null, source.id, {
     animation: {
@@ -1070,8 +1070,8 @@ test('effect selection is separate from choosing a parameter and preserves exist
           startValue: 0,
           endValue: 0,
           easing: 'easeInOut',
-          startTimeMs: 0,
-          endTimeMs: 10000
+          startTimeMs: 5000,
+          endTimeMs: 7000
         }
       ]
     }
@@ -1084,10 +1084,12 @@ test('Add action preserves saved parameters on disabled effects', () => {
   source.setProps({isEnabled: false});
   const savedBrightness = source.animation!.brightness;
   const {props} = setup({effects: [source]});
-  expect(screen.queryByRole('group', {name: 'Brightness Contrast: Brightness'})).toBeNull();
+  expect(screen.getByRole('group', {name: 'Brightness Contrast: Brightness'})).toHaveTextContent(
+    'Disabled'
+  );
   fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
   fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness Contrast'}));
-  expect(screen.queryByRole('menuitem', {name: 'Brightness'})).toBeNull();
+  expect(screen.getByRole('menuitem', {name: 'Brightness'})).toBeEnabled();
   expect(props.updateEffectConfig).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('menuitem', {name: 'Contrast'}));
   expect(props.updateEffectConfig).toHaveBeenCalledWith(null, source.id, {
@@ -1099,8 +1101,8 @@ test('Add action preserves saved parameters on disabled effects', () => {
           startValue: 0,
           endValue: 0,
           easing: 'easeInOut',
-          startTimeMs: 0,
-          endTimeMs: 10000
+          startTimeMs: 5000,
+          endTimeMs: 7000
         }
       ]
     }
@@ -2084,4 +2086,60 @@ test('adds and edits an instantaneous Fill switch without changing the layer def
     filled: [{...edited, startTimeMs: 7600, endTimeMs: 7600}]
   });
   expect(source.config.visConfig.filled).toBe(true);
+});
+
+test('starts a camera route from the empty editor', () => {
+  const onAddCameraStop = jest.fn();
+  setup({tour: null, effects: [], onAddCameraStop});
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Add camera stop from current view'}));
+  expect(onAddCameraStop).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('menu')).toBeNull();
+});
+
+test('inserts another effect block into the gap at the playhead and preserves the next block', () => {
+  const source = effect({startTimeMs: 6500, endTimeMs: 12000});
+  const original = source.animation!.brightness[0];
+  const {props} = setup({effects: [source]});
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness Contrast'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness'}));
+  expect(props.updateEffectConfig).toHaveBeenCalledWith(null, source.id, {
+    animation: {
+      brightness: [
+        expect.objectContaining({
+          id: 'brightness-2',
+          startTimeMs: 5000,
+          endTimeMs: 6500,
+          startValue: original.startValue,
+          endValue: original.startValue
+        }),
+        original
+      ]
+    }
+  });
+});
+
+test('zoom centers the scrollable timeline on the playhead and Fit restores the full view', () => {
+  const {props, rerender} = setup();
+  rerender(<Editor {...props} playback={{...props.playback, elapsed: 15000}} />);
+  const viewport = screen.getByRole('region', {name: 'Timeline tracks'});
+  Object.defineProperty(viewport, 'clientWidth', {value: 548});
+  fireEvent.click(screen.getByRole('button', {name: 'Zoom in'}));
+  expect(viewport.scrollLeft).toBe(400);
+  expect(props.playback.seek).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: 'Fit'}));
+  expect(viewport.scrollLeft).toBe(0);
+});
+
+test('snaps an effect edge to a camera arrival only when snapping is selected', () => {
+  const {props} = setup();
+  const handle = screen.getByRole('slider', {name: 'End time for Brightness'});
+  const savedEnd = () =>
+    (props.updateEffectConfig as jest.Mock).mock.lastCall[2].animation.brightness[0].endTimeMs;
+  drag(handle, 140, 158);
+  expect(savedEnd()).toBe(7900);
+  fireEvent.click(screen.getByRole('button', {name: 'Snap'}));
+  drag(handle, 140, 158);
+  expect(savedEnd()).toBe(8000);
 });

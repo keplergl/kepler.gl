@@ -34,6 +34,8 @@ get animatableProps(): readonly LayerAnimatableProp[] {
 
 Only expose a property when the current renderer supports it. For example, a layer may omit a fixed radius or color when a data field controls that channel. Numeric descriptors retain their range and step; color descriptors use `type: 'color'` and show start/end color pickers. A color descriptor named `color` targets `config.color`; other supported properties target `config.visConfig`.
 
+Use **Add action → Add camera stop from current view** to start a tour or append the primary map view. For layer, annotation and effect properties, **Add action** places a block at the playhead, uses the next free interval if occupied, and shortens it to fit before the next block. Disabled effects keep editable rows. **Zoom in** centers on the playhead; scroll horizontally to inspect another part of the timeline. **Fit** restores the full range. Enable **Snap** to align dragged edges or whole blocks to another track’s boundaries.
+
 ## Built-in layer properties
 
 All layers support opacity. Additional properties appear when their corresponding feature is enabled:
