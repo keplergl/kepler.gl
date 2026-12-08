@@ -114,7 +114,7 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
           if (!event.selection) {
             if (this.brushing) {
               // handle null selection
-              this._click(this._lastSel);
+              this._click(this._lastSel, event.mode);
             } else if (this._startSel) {
               // handle click
               this._click(this._startSel);
@@ -186,10 +186,10 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
       }
     }
 
-    _click(selection) {
+    _click(selection, mode?: string) {
       // fake brush
       this.brushing = true;
-      this._brushed({sourceEvent: {}, selection});
+      this._brushed({sourceEvent: {}, selection, mode});
     }
 
     _move(val0 = 0, val1 = 0) {
@@ -214,7 +214,7 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
       }
     }
 
-    _brushed = (evt: {sourceEvent: any; selection: number[]}) => {
+    _brushed = (evt: {sourceEvent: any; selection: number[]; mode?: string}) => {
       // Ignore brush events which don't have an underlying sourceEvent
       if (!evt.sourceEvent) return;
       const [sel0, sel1] = evt.selection;
@@ -225,15 +225,25 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
         step = 0,
         width,
         marks,
-        isRanged
+        isRanged,
+        value
       } = this.props;
       const invert = (x: number) => (x * (max - min)) / width + min;
-      let d0 = invert(sel0);
-      let d1 = invert(sel1);
-      // this makes sure if points are right at the beginning of the domains are displayed correctly
-      // the problem here is bisectLeftx
-      d0 = d0 === min ? d0 : normalizeSliderValue(d0, min, step, marks);
-      d1 = normalizeSliderValue(d1, min, step, marks);
+      // Use the same projection as _move so a stationary edge keeps its exact value.
+      const stationaryValue = (position: number) =>
+        isRanged && evt.mode === 'handle'
+          ? value.find(endpoint => ((endpoint - min) * width) / (max - min) === position)
+          : undefined;
+      const fixedStart = stationaryValue(sel0);
+      const fixedEnd = stationaryValue(sel1);
+
+      const start = invert(sel0);
+      // Include the first record even when the domain minimum is not a snap point.
+      let d0 = fixedStart ?? (start === min ? min : normalizeSliderValue(start, min, step, marks));
+      let d1 = fixedEnd ?? normalizeSliderValue(invert(sel1), min, step, marks);
+      // Snapping can move the active edge past the stationary edge.
+      if (fixedStart !== undefined) d1 = Math.max(d0, d1);
+      else if (fixedEnd !== undefined) d0 = Math.min(d0, d1);
 
       if (isRanged) this._move(d0, d1);
       else this._move(...(right ? [d1, d1] : [d0, d0]));

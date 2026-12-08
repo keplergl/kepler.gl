@@ -139,6 +139,19 @@ describe('RangeBrush interaction', () => {
     }
   );
 
+  test.each([
+    {handle: 'e', start: 126, end: 153, expected: [23, 80]},
+    {handle: 'w', start: 46, end: 11, expected: [10, 63]},
+    {handle: 'e', start: 126, end: 48, expected: [23, 23]}
+  ])(
+    'keeps the stationary endpoint exact while dragging handle $handle',
+    ({handle, start, end, expected}) => {
+      const {container, props} = setup({value: [23, 63], step: 10});
+      drag(element(container, `.handle--${handle}`), start, end);
+      expect(props.onBrush).toHaveBeenLastCalledWith(...expected);
+    }
+  );
+
   test('snaps to marks while keeping the exact lower domain boundary', () => {
     const {container, props} = setup({marks: [10, 25, 50, 100]});
     drag(element(container, '.overlay'), 0, 110);
