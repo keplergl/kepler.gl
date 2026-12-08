@@ -123,7 +123,7 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
               this._click(this._lastSel, event.mode);
             } else if (this._startSel) {
               // handle click
-              this._click(this._startSel);
+              this._click(this._startSel, event.mode);
             }
           }
 

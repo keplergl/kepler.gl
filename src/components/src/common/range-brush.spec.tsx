@@ -159,6 +159,21 @@ describe('RangeBrush interaction', () => {
     }
   );
 
+  test('clicking a handle after the range collapses preserves its exact value', () => {
+    const {container, props, update} = setup({value: [23, 63], step: 10});
+    const handle = element(container, '.handle--e');
+    drag(handle, 126, 48);
+    expect(props.onBrush).toHaveBeenLastCalledWith(23, 23);
+    update({value: [23, 23]});
+    jest.mocked(props.onBrush).mockClear();
+
+    fireEvent.mouseDown(handle, {clientX: 46, button: 0, view: window});
+    fireEvent.mouseUp(window, {clientX: 46, button: 0, view: window});
+
+    expect(props.onBrush).not.toHaveBeenCalled();
+    expect(selection(container)).toEqual([46, 0]);
+  });
+
   test('snaps to marks while keeping the exact lower domain boundary', () => {
     const {container, props} = setup({marks: [10, 25, 50, 100]});
     drag(element(container, '.overlay'), 0, 110);
