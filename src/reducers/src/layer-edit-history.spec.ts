@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {KeplerGlLayers} from '@kepler.gl/layers';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {
   addLayer,
   layerConfigChange,
@@ -109,4 +110,32 @@ test('a no-op preserves redo and loading another configuration clears it', () =>
   state = core(state, receiveMapConfig({visState: {}}, {keepExistingConfig: true}));
   core(state, redoLayerEdit());
   expect(layer.config.visConfig.opacity).toBe(0.8);
+});
+
+test('disabling history bypasses undo and redo and starts fresh when re-enabled', () => {
+  const previous = getApplicationConfig().enableLayerEditHistory;
+  try {
+    expect(previous).toBe(true);
+    let state = mapState();
+    const layer = state.visState.layers[0];
+    state = core(state, layerConfigChange(layer, {label: 'Stations'}));
+    state = core(state, layerVisConfigChange(layer, {opacity: 0.3}));
+    state = core(state, undoLayerEdit());
+    initApplicationConfig({enableLayerEditHistory: false});
+    state = core(state, redoLayerEdit());
+    expect(layer.config.visConfig.opacity).toBe(0.8);
+    state = core(state, undoLayerEdit());
+    expect(layer.config.label).toBe('Stations');
+    state = core(state, layerConfigChange(layer, {label: 'Towns'}));
+    expect(state.visState.layerEditHistory).toBeUndefined();
+
+    initApplicationConfig({enableLayerEditHistory: true});
+    state = core(state, undoLayerEdit());
+    expect(layer.config.label).toBe('Towns');
+    state = core(state, layerConfigChange(layer, {label: 'Cities'}));
+    core(state, undoLayerEdit());
+    expect(layer.config.label).toBe('Towns');
+  } finally {
+    initApplicationConfig({enableLayerEditHistory: previous});
+  }
 });

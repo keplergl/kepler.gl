@@ -16,6 +16,7 @@ import {ActionHandler, MapStateActions, VisStateActions, toggleModal} from '@kep
 import {dataTestIds, GLOBE_SUPPORTED_LAYERS} from '@kepler.gl/constants';
 import {Layer, LayerBaseConfig} from '@kepler.gl/layers';
 import {Datasets} from '@kepler.gl/table';
+import {getApplicationConfig} from '@kepler.gl/utils';
 import {ColorUI, LayerVisConfig, MapState, NestedPartial, SplitMap} from '@kepler.gl/types';
 import LayerConfiguratorFactory from './layer-configurator';
 import LayerPanelHeaderFactory from './layer-panel-header';
@@ -132,7 +133,11 @@ function LayerPanelFactory(
     };
 
     _updateLayerLabel: ChangeEventHandler<HTMLInputElement> = ({target: {value}}) => {
-      this.labelGroup ??= generateHashId();
+      if (getApplicationConfig().enableLayerEditHistory) {
+        this.labelGroup ??= generateHashId();
+      } else {
+        this.labelGroup = undefined;
+      }
       this.props.layerConfigChange(this.props.layer, {label: value}, this.labelGroup);
     };
 
@@ -225,7 +230,9 @@ function LayerPanelFactory(
           className={`layer-panel ${this.props.className}`}
           data-testid={dataTestIds.layerPanel}
           style={this.props.style}
-          onPointerDownCapture={this.startPointerEdit}
+          onPointerDownCapture={
+            getApplicationConfig().enableLayerEditHistory ? this.startPointerEdit : undefined
+          }
           onBlurCapture={() => {
             this.labelGroup = undefined;
           }}

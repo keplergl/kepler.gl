@@ -279,6 +279,9 @@ export type KeplerApplicationConfig = {
   /** Whether to enable the layer groups feature. Enabled by default. */
   enableLayerGroups?: boolean;
 
+  /** Whether to record layer edits and enable undo/redo controls and shortcuts. Enabled by default. */
+  enableLayerEditHistory?: boolean;
+
   /**
    * Whether to show per-layer tooltip field controls. Enabled by default.
    * Existing tooltip field overrides still apply when the controls are hidden.
@@ -574,6 +577,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableGlobeView: true,
 
   enableLayerGroups: true,
+
+  enableLayerEditHistory: true,
 
   enableLayerTooltipFields: true,
 

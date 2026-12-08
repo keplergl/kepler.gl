@@ -669,6 +669,14 @@ function KeplerGlFactory(
       this.props.visStateActions.toggleLayerForMap(containerId, layerId);
     };
 
+    _onLayerHistoryKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      handleLayerHistoryShortcut(
+        event,
+        this.props.visState.layerEditHistory,
+        this.props.visStateActions
+      );
+    };
+
     // eslint-disable-next-line complexity
     render() {
       const {
@@ -687,6 +695,11 @@ function KeplerGlFactory(
         cloudProviders = []
       } = this.props;
 
+      const enableHistoryShortcuts =
+        getApplicationConfig().enableLayerEditHistory &&
+        !readOnly &&
+        !uiState.readOnly &&
+        !uiState.currentModal;
       const dimensions = this.state.dimensions || {width, height};
       const {
         splitMaps, // this will store support for split map view is necessary
@@ -747,17 +760,11 @@ function KeplerGlFactory(
                         height: `${height}px`
                       }}
                       ref={this.root}
-                      tabIndex={-1}
-                      onPointerDownCapture={focusMapForShortcut}
-                      onKeyDown={event => {
-                        if (!readOnly && !uiState.readOnly && !uiState.currentModal) {
-                          handleLayerHistoryShortcut(
-                            event,
-                            visState.layerEditHistory,
-                            this.props.visStateActions
-                          );
-                        }
-                      }}
+                      tabIndex={enableHistoryShortcuts ? -1 : undefined}
+                      onPointerDownCapture={
+                        enableHistoryShortcuts ? focusMapForShortcut : undefined
+                      }
+                      onKeyDown={enableHistoryShortcuts ? this._onLayerHistoryKeyDown : undefined}
                     >
                       <NotificationPanel {...notificationPanelFields} />
                       <RemoteDatasetRefreshController

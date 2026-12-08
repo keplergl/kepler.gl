@@ -299,29 +299,30 @@ function LayerManagerFactory(
             className="layer-manager-title"
             title={intl.formatMessage({id: panelMetadata.label})}
           >
-            {(['undo', 'redo'] as const).map(direction => {
-              const undo = direction === 'undo';
-              const edit = (undo ? layerEditHistory?.past : layerEditHistory?.future)?.at(-1);
-              const property = edit?.before.property;
-              const name =
-                property === 'targetColor' || property === 'strokeColor' ? 'color' : property;
-              const message = name
-                ? `layerHistory.${direction}.${name}`
-                : `layerHistory.${direction}.empty`;
-              return (
-                <PanelHeaderAction
-                  key={direction}
-                  id={historyControlId}
-                  disabled={!edit}
-                  onClick={() =>
-                    undo ? visStateActions.undoLayerEdit() : visStateActions.redoLayerEdit()
-                  }
-                  IconComponent={undo ? ArrowLeft : ArrowRight}
-                  tooltip={message}
-                  ariaLabel={intl.formatMessage({id: message})}
-                />
-              );
-            })}
+            {getApplicationConfig().enableLayerEditHistory &&
+              (['undo', 'redo'] as const).map(direction => {
+                const undo = direction === 'undo';
+                const edit = (undo ? layerEditHistory?.past : layerEditHistory?.future)?.at(-1);
+                const property = edit?.before.property;
+                const name =
+                  property === 'targetColor' || property === 'strokeColor' ? 'color' : property;
+                const message = name
+                  ? `layerHistory.${direction}.${name}`
+                  : `layerHistory.${direction}.empty`;
+                return (
+                  <PanelHeaderAction
+                    key={direction}
+                    id={historyControlId}
+                    disabled={!edit}
+                    onClick={() =>
+                      undo ? visStateActions.undoLayerEdit() : visStateActions.redoLayerEdit()
+                    }
+                    IconComponent={undo ? ArrowLeft : ArrowRight}
+                    tooltip={message}
+                    ariaLabel={intl.formatMessage({id: message})}
+                  />
+                );
+              })}
             {enableLayerGroups ? (
               <PanelHeaderAction
                 className="layer-group__create"

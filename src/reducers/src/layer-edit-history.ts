@@ -7,6 +7,7 @@ import {
   layerVisConfigChange,
   reorderLayer
 } from '@kepler.gl/actions';
+import {getApplicationConfig} from '@kepler.gl/utils';
 import type {VisState} from '@kepler.gl/schemas';
 import type {LayerEditHistory, LayerEditSnapshot} from '@kepler.gl/types';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
@@ -119,6 +120,13 @@ type InstanceReducer = (state: any, action: any) => any;
 
 export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
   return (state, action) => {
+    if (!getApplicationConfig().enableLayerEditHistory) {
+      const next = reduce(state, action);
+      if (!next.visState?.layerEditHistory) return next;
+      // Discard history recorded before the host disabled the feature.
+      const {layerEditHistory: _history, ...visState} = next.visState;
+      return {...next, visState};
+    }
     if (!state?.visState) return reduce(state, action);
     const vis: VisState = state.visState;
     const history = vis.layerEditHistory ?? emptyHistory;

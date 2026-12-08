@@ -10,6 +10,7 @@ import {keplerGlReducerCore} from '@kepler.gl/reducers';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 import {updateMap} from '@kepler.gl/actions';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
 beforeAll(() => {
@@ -40,7 +41,7 @@ const MapEditor = KeplerGlFactory(
   Children
 );
 
-test('one opacity drag can be undone and redone from the panel or keyboard without moving the camera', async () => {
+async function renderEditor() {
   const dataset = new KeplerTable({info: {id: 'places', label: 'Places'}, color: [0, 0, 0]});
   const fields = ['lat', 'lng'].map((name, fieldIdx) => ({
     name,
@@ -82,6 +83,11 @@ test('one opacity drag can be undone and redone from the panel or keyboard witho
   );
   const root = view.container.querySelector('.kepler-gl')!;
   const toolbar = root.querySelector('.layer-manager-header') as HTMLElement;
+  return {root, toolbar, store, layer};
+}
+
+test('one opacity drag can be undone and redone from the panel or keyboard without moving the camera', async () => {
+  const {root, toolbar, store, layer} = await renderEditor();
   const buttons = (name: string) => within(toolbar).getByRole('button', {name});
   expect(buttons('Undo')).toBeDisabled();
   const group = screen.getByText('Opacity based on').closest('.layer-config-group') as HTMLElement;
@@ -113,4 +119,25 @@ test('one opacity drag can be undone and redone from the panel or keyboard witho
   fireEvent.keyDown(root, {key: 'y', ctrlKey: true});
   expect(layer.config.visConfig.opacity).toBe(0.3);
   expect(store.getState().mapState.longitude).toBe(42);
+});
+
+test('disabling layer history hides the controls and leaves map shortcuts to the host', async () => {
+  const previous = getApplicationConfig().enableLayerEditHistory;
+  try {
+    initApplicationConfig({enableLayerEditHistory: false});
+    const {root, toolbar, store, layer} = await renderEditor();
+    expect(within(toolbar).queryByRole('button', {name: /undo|redo/i})).toBeNull();
+
+    const label = root.querySelector('.layer__title__editor')!;
+    fireEvent.change(label, {target: {value: 'Stations'}});
+    expect(layer.config.label).toBe('Stations');
+    expect(store.getState().visState.layerEditHistory).toBeUndefined();
+    fireEvent.pointerDown(root);
+    expect(root).not.toHaveFocus();
+    expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(true);
+    expect(fireEvent.keyDown(root, {key: 'Z', metaKey: true, shiftKey: true})).toBe(true);
+    expect(layer.config.label).toBe('Stations');
+  } finally {
+    initApplicationConfig({enableLayerEditHistory: previous});
+  }
 });
