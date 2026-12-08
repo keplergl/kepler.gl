@@ -2,9 +2,10 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent} from '@testing-library/react';
+import {fireEvent, screen, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {DEFAULT_COLOR_RANGE, DEFAULT_COLOR_UI} from '@kepler.gl/constants';
-import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import ColorRangeSelectorFactory from './color-range-selector';
 import CustomPaletteFactory from './custom-palette';
 
@@ -79,3 +80,39 @@ test.each([
     }
   }
 );
+
+test.each([
+  ['Custom Palette', 'custom'],
+  ['Reversed', 'reversed'],
+  ['Colorblind Safe', 'colorBlindSafe']
+])('clicking the %s label toggles the switch in the same picker', async (label, key) => {
+  const user = userEvent.setup();
+  const firstChange = jest.fn();
+  const secondChange = jest.fn();
+  renderWithTheme(
+    <IntlWrapper>
+      <section aria-label="First palette">
+        <ColorRangeSelector
+          colorPaletteUI={DEFAULT_COLOR_UI}
+          selectedColorRange={DEFAULT_COLOR_RANGE}
+          onSelectColorRange={jest.fn()}
+          setColorPaletteUI={firstChange}
+        />
+      </section>
+      <section aria-label="Second palette">
+        <ColorRangeSelector
+          colorPaletteUI={DEFAULT_COLOR_UI}
+          selectedColorRange={DEFAULT_COLOR_RANGE}
+          onSelectColorRange={jest.fn()}
+          setColorPaletteUI={secondChange}
+        />
+      </section>
+    </IntlWrapper>
+  );
+
+  const secondPicker = within(screen.getByRole('region', {name: 'Second palette'}));
+  await user.click(secondPicker.getByText(label, {exact: true}));
+  expect(secondChange).toHaveBeenCalledWith({colorRangeConfig: {[key]: true}});
+  expect(firstChange).not.toHaveBeenCalled();
+  expect(secondPicker.getByRole('checkbox', {name: label})).toBeEnabled();
+});
