@@ -641,6 +641,7 @@ export default function ModalContainerFactory(
             });
             template = (
               <ExportMapModal
+                datasets={visState.datasets}
                 appName={this.props.appName}
                 appWebsite={this.props.appWebsite}
                 config={keplerGlConfig}

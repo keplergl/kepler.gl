@@ -95,6 +95,7 @@ export type KeplerAcceptedFileFormat =
   | 'arrow'
   | 'feather'
   | 'parquet'
+  | 'pmtiles'
   | 'shp'
   | 'shapefile'
   | 'zip'

@@ -6,7 +6,9 @@ import styled from 'styled-components';
 import {useIntl} from 'react-intl';
 
 import {InputLight} from '../../common/styled-components';
+import {getLocalPMTilesFileStatus} from '../../common/local-pmtiles';
 import {
+  EXPORT_HTML_MAP_MODES,
   EXPORT_MAP_FORMATS,
   EXPORT_MAP_FORMAT_OPTIONS,
   KEPLER_GL_NAME,
@@ -14,6 +16,7 @@ import {
   MAP_INFO_CHARACTER
 } from '@kepler.gl/constants';
 import {MapInfo} from '@kepler.gl/types';
+import type {Datasets} from '@kepler.gl/table';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import {
   StyledExportMapModalContent,
@@ -22,6 +25,7 @@ import {
   StyledExportMapFormatPanel,
   CollapsibleExportMapSection,
   ExportMapHelp,
+  ExportMapNotice,
   ExportMapSectionTitle
 } from './components';
 import ExportHtmlMapFactory from './export-html-map';
@@ -50,6 +54,7 @@ interface ExportMapModalOptions {
 
 interface ExportMapModalFactoryProps {
   options?: ExportMapModalOptions;
+  datasets?: Datasets;
   config: any;
   appName?: string;
   appWebsite?: string;
@@ -194,6 +199,7 @@ function ExportMapModalFactory(
 ) {
   const ExportMapModalUnmemoized = ({
     config = {},
+    datasets = {},
     appName,
     appWebsite,
     onChangeExportMapFormat = NO_OP,
@@ -210,6 +216,11 @@ function ExportMapModalFactory(
     const [draftTitle, setDraftTitle] = useState(mapInfo?.title ?? '');
     const [draftDescription, setDraftDescription] = useState(mapInfo?.description ?? '');
     const htmlOptions = options[EXPORT_MAP_FORMATS.HTML] || {};
+    const hasLocalPMTiles = Object.values(datasets).some(dataset =>
+      getLocalPMTilesFileStatus(dataset)
+    );
+    const isViewOnlyHtml =
+      options.format === EXPORT_MAP_FORMATS.HTML && htmlOptions.mode !== EXPORT_HTML_MAP_MODES.EDIT;
     const showCustomExportBranding = getApplicationConfig().enableCustomExportBranding;
     const previewName = options.appName || appName || KEPLER_GL_NAME;
     const previewWebsite =
@@ -262,6 +273,20 @@ function ExportMapModalFactory(
                   </FormatButton>
                 ))}
               </FormatSelector>
+              {hasLocalPMTiles ? (
+                <ExportMapNotice>
+                  <FormattedMessage id="modal.exportMap.localPMTilesNotice" />
+                  {isViewOnlyHtml ? (
+                    <>
+                      {' '}
+                      <FormattedMessage
+                        id="modal.exportMap.html.localPMTilesEditMode"
+                        values={{mode: intl.formatMessage({id: 'modal.exportMap.html.edit'})}}
+                      />
+                    </>
+                  ) : null}
+                </ExportMapNotice>
+              ) : null}
             </div>
           </StyledExportMapSection>
           <StyledExportMapFormatPanels>

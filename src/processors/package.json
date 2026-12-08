@@ -45,6 +45,7 @@
     "@loaders.gl/kml": "^4.4.5",
     "@loaders.gl/loader-utils": "^4.4.5",
     "@loaders.gl/parquet": "^4.4.5",
+    "@loaders.gl/pmtiles": "^4.4.5",
     "@loaders.gl/schema": "^4.4.5",
     "@loaders.gl/shapefile": "^4.4.5",
     "@loaders.gl/wkt": "^4.4.5",

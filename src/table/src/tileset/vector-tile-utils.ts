@@ -8,7 +8,7 @@ import uniq from 'es-toolkit/compat/uniq';
 import {DATA_TYPES} from 'type-analyzer';
 
 import {MVTSource, TileJSON} from '@loaders.gl/mvt';
-import {PMTilesSource, PMTilesMetadata} from '@loaders.gl/pmtiles';
+import {PMTilesSource, PMTilesMetadata, type PMTilesTileSource} from '@loaders.gl/pmtiles';
 
 import {
   analyzerTypeToFieldType,
@@ -712,12 +712,10 @@ export function matchDatasetType(dataset: KeplerDataset, layer: KeplerLayer): bo
   );
 }
 
-type GetFieldsFromTileProps = {
-  remoteTileFormat: RemoteTileFormat;
-  tilesetUrl: string | null;
-  metadataUrl: string | null;
-  metadata: VectorTileMetadata | null;
-};
+type GetFieldsFromTileProps = {metadata: VectorTileMetadata | null} & (
+  | {tileSource: Pick<PMTilesTileSource, 'getTileData'>}
+  | {remoteTileFormat: RemoteTileFormat; tilesetUrl: string | null; metadataUrl: string | null}
+);
 
 /**
  * Extracts fields from a tile and updates the metadata object with found fields.
@@ -727,16 +725,10 @@ type GetFieldsFromTileProps = {
  * @param params.metadataUrl The URL of the metadata.
  * @param params.metadata The metadata object containing fields and tile properties.
  */
-export const getFieldsFromTile = async ({
-  remoteTileFormat,
-  tilesetUrl,
-  metadataUrl,
-  metadata
-}: GetFieldsFromTileProps) => {
+export const getFieldsFromTile = async (props: GetFieldsFromTileProps) => {
+  const {metadata} = props;
   try {
     if (
-      tilesetUrl &&
-      metadataUrl &&
       metadata &&
       metadata.fields?.length === 0 &&
       notNullOrUndefined(metadata.minZoom) &&
@@ -747,14 +739,19 @@ export const getFieldsFromTile = async ({
       const lat = (metadata.bounds[1] + metadata.bounds[3]) / 2;
       const tileIndices = lonLatToTileIndex(lon, lat, metadata.minZoom);
 
-      const tileSource =
-        remoteTileFormat === RemoteTileFormat.MVT
-          ? MVTSource.createDataSource(decodeURIComponent(tilesetUrl), {
-              mvt: {
-                metadataUrl: decodeURIComponent(metadataUrl)
-              }
-            })
-          : PMTilesSource.createDataSource(tilesetUrl, {});
+      let tileSource;
+      if ('tileSource' in props) {
+        tileSource = props.tileSource;
+      } else {
+        const {remoteTileFormat, tilesetUrl, metadataUrl} = props;
+        if (!tilesetUrl || !metadataUrl) return;
+        tileSource =
+          remoteTileFormat === RemoteTileFormat.MVT
+            ? MVTSource.createDataSource(decodeURIComponent(tilesetUrl), {
+                mvt: {metadataUrl: decodeURIComponent(metadataUrl)}
+              })
+            : PMTilesSource.createDataSource(tilesetUrl, {});
+      }
       const tile = await tileSource.getTileData({index: tileIndices} as any);
       const updatedFields = tileToFields(tile).map(f => {
         return {

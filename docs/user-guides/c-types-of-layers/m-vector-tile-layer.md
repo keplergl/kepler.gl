@@ -1,5 +1,7 @@
 # Vector Tile Layer — How to add
 
+To add a local `.pmtiles` archive, drop it into **Add Data → Upload**. Kepler.gl reads the archive to select the vector or raster layer. After reopening a saved map, upload the same file again to reconnect its layer.
+
 Follow these steps to add a Vector Tile layer (MVT or pmtiles):
 
 1. Open Add Data → Tilesets.

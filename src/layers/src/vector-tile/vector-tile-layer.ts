@@ -5,6 +5,7 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {FeatureCollection, Feature} from 'geojson';
 import {createSelector, lruMemoize} from 'reselect';
 import isEqual from 'es-toolkit/compat/isEqual';
+import {isBlob} from 'es-toolkit';
 
 import {Layer as DeckLayer} from '@deck.gl/core';
 import {_Tile2DHeader as Tile2DHeader} from '@deck.gl/geo-layers';
@@ -337,7 +338,8 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       _dataRevision: number,
       remoteTileFormat: string | undefined,
       tilesetDataUrl: string | undefined,
-      tilesetMetadataUrl: string | null
+      tilesetMetadataUrl: string | null,
+      localPMTilesFile?: File
     ): LayerData['tileSource'] => {
       if (remoteTileFormat === RemoteTileFormat.MVT) {
         const transformFetch = async (input: RequestInfo | URL, init?: RequestInit | undefined) => {
@@ -362,8 +364,9 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           : null;
       }
       if (remoteTileFormat === RemoteTileFormat.PMTILES) {
-        if (!tilesetDataUrl) return null;
-        const source = PMTilesSource.createDataSource(tilesetDataUrl, {});
+        const archive = isBlob(localPMTilesFile) ? localPMTilesFile : tilesetDataUrl;
+        if (!archive) return null;
+        const source = PMTilesSource.createDataSource(archive, {});
         const invalidate = () => {
           // Failed metadata and archive-directory promises stay cached by PMTiles.
           // A late failure must not evict a replacement source.
@@ -807,7 +810,10 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       dataset.dataRevision,
       remoteTileFormat,
       tilesetDataUrl,
-      remoteTileFormat === RemoteTileFormat.MVT ? datasetMetadata?.tilesetMetadataUrl ?? null : null
+      remoteTileFormat === RemoteTileFormat.MVT
+        ? datasetMetadata?.tilesetMetadataUrl ?? null
+        : null,
+      dataset.metadata?.localPMTilesFile
     );
     this.currentTileSource = tileSource;
 
@@ -945,7 +951,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           ...defaultLayerProps,
           ...data,
           onViewportLoad: this.onViewportLoad,
-          data: data.tilesetDataUrl,
+          data: isBlob(data.tileSource.data) ? data.tileSource.data : data.tilesetDataUrl,
           getTileData: data.tileSource?.getTileData,
           tileSource: data.tileSource,
           getFilterValue: this.getGpuFilterValueAccessor(opts),

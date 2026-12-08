@@ -539,3 +539,17 @@ test('getFieldsFromTile reads the fields from a tile when minZoom is 0', async (
   expect(getTileData).toHaveBeenCalledWith({index: {x: 0, y: 0, z: 0}});
   expect(metadata.fields).toMatchObject([{name: 'height', type: ALL_FIELD_TYPES.real}]);
 });
+
+test('getFieldsFromTile samples an open local archive when its metadata has no fields', async () => {
+  const getTileData = jest.fn().mockResolvedValue({features: [{properties: {kind: 'school'}}]});
+  const metadata = {
+    metaJson: null,
+    bounds: [-10, -10, 10, 10],
+    center: null,
+    maxZoom: 5,
+    minZoom: 0,
+    fields: []
+  };
+  await getFieldsFromTile({tileSource: {getTileData}, metadata});
+  expect(metadata.fields).toMatchObject([{name: 'kind', type: ALL_FIELD_TYPES.string}]);
+});

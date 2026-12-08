@@ -581,6 +581,8 @@ export default {
     renameDataset: 'Rename dataset',
     refreshDataset: 'Refresh dataset',
     refreshFailed: 'Refresh failed',
+    missingLocalPMTiles:
+      'Local PMTiles file is missing. Upload the original file with the same filename in Add Data → Upload to show this dataset.',
     refreshSettings: 'Refresh settings',
     refreshOff: 'Off',
     refresh10s: '10s',
@@ -1015,6 +1017,8 @@ export default {
       formatHelpLabel: 'About HTML and JSON formats',
       formatHtmlHelp: 'A standalone interactive map you can open in a browser.',
       formatJsonHelp: 'Map data and configuration you can reopen in kepler.gl.',
+      localPMTilesNotice:
+        'Local PMTiles files stay on your device. After opening the exported map, use Add Data → Upload to re-add the files with their original names.',
       mapDetailsTitle: 'Map details',
       nameTitle: 'Name',
       descriptionTitle: 'Description',
@@ -1033,6 +1037,7 @@ export default {
         'When unchecked, access tokens stored on layers are removed from the exported file.',
       html: {
         selection: 'Export your map into an interactive html file.',
+        localPMTilesEditMode: 'Choose “{mode}” before exporting to enable uploads in the HTML map.',
         tokenTitle: 'Mapbox access token',
         tokenSubtitle: 'Use your own Mapbox access token in the html (optional)',
         tokenPlaceholder: 'Paste your Mapbox access token',
