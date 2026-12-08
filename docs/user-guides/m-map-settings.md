@@ -67,6 +67,11 @@ import {initApplicationConfig} from '@kepler.gl/utils';
 initApplicationConfig({enableGlobeView: false});
 ```
 
+Switching between Globe and either Top or 3D crossfades the map on browsers
+that support element-scoped view transitions. The map switches immediately
+when the user prefers reduced motion. To disable the animation in an embedded map,
+set `initApplicationConfig({enableGlobeViewTransition: false})`.
+
 ### Camera and zoom constraints
 
 To keep the basemap and interactions coherent, globe view applies a few

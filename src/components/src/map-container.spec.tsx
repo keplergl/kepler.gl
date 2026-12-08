@@ -70,6 +70,146 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+describe('globe view transitions', () => {
+  const originalConfig = {...getApplicationConfig()};
+  const originalMatchMedia = window.matchMedia;
+  afterEach(() => {
+    initApplicationConfig(originalConfig);
+    if (originalMatchMedia) window.matchMedia = originalMatchMedia;
+    else Reflect.deleteProperty(window, 'matchMedia');
+    jest.useRealTimers();
+  });
+
+  function setup({isExport = false, supported = true} = {}) {
+    (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
+    const renderDeck = MapContainer.prototype._renderDeckOverlay;
+    let draw: () => void;
+    jest
+      .spyOn(MapContainer.prototype, '_renderDeckOverlay')
+      .mockImplementation(function (this: any, ...args) {
+        const overlay = renderDeck.apply(this, args);
+        const deck = React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>;
+        draw = deck.props.onAfterRender;
+        return <canvas data-mode={this.props.mapState.globe?.enabled ? 'globe' : 'flat'} />;
+      });
+    const ref = createRef<any>();
+    const pane = (globe: boolean, pitch = 0) => (
+      <MapContainer
+        ref={ref}
+        isExport={isExport}
+        mapState={{
+          ...INITIAL_MAP_STATE,
+          width: 400,
+          height: 300,
+          pitch,
+          globe: {...INITIAL_MAP_STATE.globe, enabled: globe}
+        }}
+        mapStyle={INITIAL_MAP_STYLE}
+        mapControls={INITIAL_UI_STATE.mapControls}
+        mapStateActions={{}}
+        visStateActions={{}}
+        uiStateActions={{}}
+        visState={INITIAL_VIS_STATE}
+        generateDeckGLLayers={() => []}
+      />
+    );
+    const view = render(pane(false), {
+      wrapper: ({children}) => (
+        <ThemeProvider theme={theme}>
+          <IntlProvider locale="en" messages={messages.en}>
+            {children}
+          </IntlProvider>
+        </ThemeProvider>
+      )
+    });
+    const canvas = view.container.querySelector('canvas')!;
+    const transition = {skipTransition: jest.fn(), ready: Promise.resolve()};
+    const capture = jest.fn((_update: () => Promise<void>) => transition);
+    if (supported) Object.assign(canvas.parentElement!, {startViewTransition: capture});
+    return {
+      canvas,
+      capture,
+      transition,
+      ref,
+      switchTo: (globe: boolean, pitch = 0) => view.rerender(pane(globe, pitch)),
+      draw: () => draw(),
+      unmount: view.unmount
+    };
+  }
+
+  test('crossfades in both directions using the same map canvas and waits for the destination frame', async () => {
+    expect(getApplicationConfig().enableGlobeViewTransition).toBe(true);
+    const {canvas, capture, switchTo, draw, ref} = setup();
+    switchTo(false, 50);
+    expect(capture).not.toHaveBeenCalled();
+    switchTo(true);
+    expect(canvas.dataset.mode).toBe('flat');
+    let frame!: Promise<void>;
+    act(() => {
+      frame = capture.mock.calls[0][0]();
+    });
+    expect(canvas.dataset.mode).toBe('globe');
+    draw();
+    await frame;
+    switchTo(false, 50);
+    expect(canvas.dataset.mode).toBe('globe');
+    act(() => {
+      frame = capture.mock.calls[1][0]();
+    });
+    expect(canvas.dataset.mode).toBe('flat');
+    const done = jest.fn();
+    frame.then(done);
+    ref.current._map = {loaded: () => false, off: jest.fn()};
+    ref.current._onMapRender();
+    await Promise.resolve();
+    expect(done).not.toHaveBeenCalled();
+    ref.current._map.loaded = () => true;
+    ref.current._onMapRender();
+    await frame;
+    expect(done).toHaveBeenCalled();
+    expect(canvas.isConnected).toBe(true);
+  });
+
+  test('a slow basemap releases the snapshot and a superseded capture cannot replay the old mode', async () => {
+    jest.useFakeTimers();
+    const {canvas, capture, transition, switchTo, unmount} = setup();
+    switchTo(true);
+    switchTo(false);
+    expect(transition.skipTransition).toHaveBeenCalled();
+    await act(() => capture.mock.calls[0][0]());
+    expect(canvas.dataset.mode).toBe('flat');
+
+    switchTo(true);
+    let frame!: Promise<void>;
+    act(() => {
+      frame = capture.mock.calls[1][0]();
+    });
+    act(() => jest.advanceTimersByTime(500));
+    await frame;
+    switchTo(false);
+    unmount();
+    await act(() => capture.mock.calls[2][0]());
+  });
+
+  test.each(['disabled', 'reduced motion', 'unsupported', 'export'])(
+    'switches immediately for %s',
+    reason => {
+      if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
+      if (reason === 'reduced motion') {
+        window.matchMedia = query =>
+          ({matches: query === '(prefers-reduced-motion: reduce)'} as MediaQueryList);
+      }
+      const {canvas, capture, switchTo} = setup({
+        supported: reason !== 'unsupported',
+        isExport: reason === 'export'
+      });
+      switchTo(true);
+      expect(canvas.dataset.mode).toBe('globe');
+      expect(capture).not.toHaveBeenCalled();
+    }
+  );
+});
+
 describe('annotation placement during map initialization', () => {
   beforeEach(() => {
     jest.useFakeTimers();
