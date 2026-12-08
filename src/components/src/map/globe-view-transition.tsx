@@ -75,7 +75,7 @@ export default function GlobeViewTransition({
       await frame;
     });
     // A superseded or hidden transition can skip its animation.
-    transition.ready.catch(() => {});
+    transition.ready.catch(() => undefined);
     return () => {
       cancelled = true;
       finishFrame?.();
