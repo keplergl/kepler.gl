@@ -268,6 +268,8 @@ export default {
     boundsNorth: 'North',
     pointSize: 'Point Size',
     point: {
+      drawOrder: 'Draw order',
+      drawOrderField: 'Higher values on top',
       visual: 'Visual',
       glow: 'Glow',
       glowExtent: 'Extent',

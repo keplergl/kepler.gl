@@ -260,6 +260,8 @@ mergedLayer0.config = {
     allowHover: true,
     showNeighborOnHover: false,
     showHighlightColor: true,
+    drawOrderEnabled: false,
+    drawOrderField: '',
     glowEnabled: false,
     glowExtent: 2,
     glowStrength: 0.5,

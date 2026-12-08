@@ -661,6 +661,79 @@ test('#PointLayer -> native separated points preserve every coordinate through i
           'vector radius uses the correct row across unequal batches'
         );
       });
+      layer.updateLayerVisConfig({
+        drawOrderEnabled: true,
+        drawOrderField: 'value',
+        glowEnabled: false,
+        pulseEnabled: false
+      });
+      const orderedData = layer.formatLayerData({[dataset.id]: dataset}, formatted);
+      const [ordered] = layer.renderLayer({
+        data: orderedData,
+        dataset,
+        idx: 0,
+        mapState: INITIAL_MAP_STATE,
+        gpuFilter: dataset.gpuFilter,
+        interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+        visible: true
+      });
+      const child = ordered.renderLayers();
+      const expectedRows = rowIndices
+        .flat()
+        .filter(index => dataset.filteredIndex.includes(index))
+        .sort((a, b) => values.flat()[a] - values.flat()[b]);
+      t.deepEqual(
+        child.props.data.map(p => p.index),
+        expectedRows,
+        'one global order across Arrow batches'
+      );
+      const sourceCoords = coordinates.flat();
+      const expectedCoords = [...new Set(expectedRows)].flatMap(row =>
+        geometryType === 'multipoint' ? sourceCoords[row] : [sourceCoords[row]]
+      );
+      t.deepEqual(
+        child.props.data.map(child.props.getPosition),
+        expectedCoords,
+        'positions follow the global draw order'
+      );
+      for (const [i, point] of child.props.data.entries()) {
+        t.equal(
+          child.props.getRadius(point),
+          values.flat()[expectedRows[i]],
+          'radius uses the source row'
+        );
+        const info = ordered.getPickingInfo({
+          info: {index: i, picked: true, layer: ordered},
+          sourceLayer: child
+        });
+        t.equal(info.index, expectedRows[i], 'pick maps to original Arrow row');
+        t.equal(
+          info.object.value,
+          values.flat()[expectedRows[i]],
+          'tooltip row matches its source value'
+        );
+        t.deepEqual(
+          layer.hasHoveredObject(info).position,
+          expectedCoords[i],
+          'highlight uses the picked coordinate'
+        );
+      }
+      layer.updateLayerVisConfig({drawOrderEnabled: false});
+      const restored = layer.formatLayerData({[dataset.id]: dataset}, orderedData);
+      const [original] = layer.renderLayer({
+        data: restored,
+        dataset,
+        idx: 0,
+        mapState: INITIAL_MAP_STATE,
+        gpuFilter: dataset.gpuFilter,
+        interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+        visible: true
+      });
+      t.equal(
+        original.renderLayers().length,
+        2,
+        'turning ordering off restores native record batches'
+      );
       t.deepEqual(
         arrow.tableToIPC(table, 'file'),
         originalBytes,
@@ -848,6 +921,61 @@ test('#PointLayer -> constructor', t => {
   };
 
   testCreateCases(t, PointLayer, TEST_CASES.CREATE);
+  t.end();
+});
+
+test('#PointLayer -> draw order preserves source rows and prioritizes the largest visible value', async t => {
+  const dataset = new KeplerTable({info: {id: 'overlap'}, color: [0, 0, 0]});
+  const fields = ['lat', 'lng', 'magnitude', 'depth'].map(name => ({name, type: 'real'}));
+  await dataset.importData({
+    data: {
+      fields,
+      rows: [
+        [1, 2, 9, 0],
+        [1, 2, null, 4],
+        [1, 2, -2, 3],
+        [1, 2, -2, 2],
+        [1, 2, NaN, 1]
+      ]
+    }
+  });
+  const layer = new PointLayer({
+    dataId: dataset.id,
+    columns: {
+      lat: {value: 'lat', fieldIdx: 0},
+      lng: {value: 'lng', fieldIdx: 1}
+    }
+  });
+  const datasets = {[dataset.id]: dataset};
+  let formatted;
+  const draw = () => {
+    formatted = layer.formatLayerData(datasets, formatted);
+    return formatted.data.map(point => point.index);
+  };
+  t.equal(layer.config.visConfig.drawOrderEnabled, false, 'ordering defaults to off');
+  layer.updateLayerVisConfig({drawOrderField: 'magnitude'});
+  t.deepEqual(draw(), [0, 1, 2, 3, 4], 'selecting a field alone preserves source order');
+  layer.updateLayerVisConfig({drawOrderEnabled: true});
+  t.deepEqual(
+    draw(),
+    [1, 4, 2, 3, 0],
+    'missing values draw first, ties are stable, largest draws last'
+  );
+  const points = formatted.data;
+  t.equal(
+    layer.getHoverData(points.at(-1), dataset.dataContainer).valueAt(2),
+    9,
+    'top point picks the magnitude 9 row'
+  );
+  draw();
+  t.equal(formatted.data, points, 'unrelated redraw reuses the ordered data');
+  layer.updateLayerVisConfig({drawOrderField: 'depth'});
+  t.deepEqual(draw(), [0, 4, 3, 2, 1], 'changing just the order field invalidates the order');
+  dataset.filteredIndex = [2, 4];
+  t.deepEqual(draw(), [4, 2], 'ordering respects the filtered subset');
+  t.deepEqual(dataset.filteredIndex, [2, 4], 'source indices retain their order');
+  layer.updateLayerVisConfig({drawOrderField: 'missing'});
+  t.deepEqual(draw(), [2, 4], 'unavailable field falls back to source order');
   t.end();
 });
 

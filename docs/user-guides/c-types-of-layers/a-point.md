@@ -39,6 +39,10 @@ Choose **Raw (0–1)** for prepared opacity values: 0 makes the fill transparent
 
 Both modes multiply the fill's existing alpha and layer opacity. Missing or nonfinite values leave the fill opacity unchanged. Outlines and labels are unaffected. Clear the field to use the same fill opacity for all points.
 
+## Draw order
+
+Turn on **Draw order** and choose a numeric field under **Higher values on top**. For example, choose **Magnitude** to draw the strongest earthquake last and pick it where points overlap at the same depth. Equal values keep their original order. Missing or nonfinite values draw first. Draw order is off by default and applies only to this layer.
+
 ## Visual
 
 Expand **Visual** at the end of the Point layer settings to configure **Glow** and **Pulse / Ripple**. Both effects are off by default and can be enabled independently. Collapsing Visual keeps the current effects active.

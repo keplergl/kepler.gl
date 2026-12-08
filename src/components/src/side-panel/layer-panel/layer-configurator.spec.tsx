@@ -633,6 +633,75 @@ test('Point opacity keeps its slider visible and reveals field settings from the
   expect(group).toHaveClass('disabled');
 });
 
+test('Point draw order selects a numeric field independently and survives a saved-map round trip', async () => {
+  const dataset = new KeplerTable({info: {id: 'quakes'}, color: [0, 0, 0]});
+  await dataset.importData({
+    data: {
+      fields: ['lat', 'lng', 'Magnitude', 'place'].map(name => ({
+        name,
+        type: name === 'place' ? 'string' : 'real'
+      })),
+      rows: [[10, 20, 4, 'city']]
+    }
+  });
+  const layer = new KeplerGlLayers.PointLayer({dataId: dataset.id});
+  layer.config.columns.lat = {value: 'lat', fieldIdx: 0};
+  layer.config.columns.lng = {value: 'lng', fieldIdx: 1};
+  const props = {
+    layer,
+    datasets: {[dataset.id]: dataset},
+    layerTypeOptions: [],
+    openModal: jest.fn(),
+    updateLayerConfig: jest.fn(),
+    updateLayerType: jest.fn(),
+    updateLayerVisualChannelConfig: jest.fn(),
+    updateLayerColorUI: jest.fn(),
+    updateLayerTextLabel: jest.fn()
+  };
+  function Configurator() {
+    const [, refresh] = React.useReducer(count => count + 1, 0);
+    return (
+      <LayerConfigurator
+        {...props}
+        updateLayerVisConfig={config => {
+          layer.updateLayerVisConfig(config);
+          refresh();
+        }}
+      />
+    );
+  }
+  renderWithTheme(
+    <IntlWrapper>
+      <Configurator />
+    </IntlWrapper>
+  );
+  const group = within(
+    screen.getByText('Draw order').closest('.layer-config-group') as HTMLElement
+  );
+  const toggle = group.getByRole('checkbox');
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  fireEvent.click(group.getByText('Select a field'));
+  expect(screen.queryByText('place')).toBeNull();
+  fireEvent.click(screen.getByText('Magnitude'));
+  expect(layer.config.visConfig).toMatchObject({
+    drawOrderEnabled: true,
+    drawOrderField: 'Magnitude'
+  });
+  const saved = SchemaManager.getConfigToSave({
+    visState: {layers: [layer], layerOrder: [layer.id]}
+  });
+  const [parsed] = SchemaManager.parseSavedConfig(saved)?.visState?.layers ?? [];
+  const reopened = new KeplerGlLayers.PointLayer({dataId: dataset.id});
+  expect(reopened.copyLayerConfig(reopened.config, parsed.config)).toMatchObject({
+    visConfig: {drawOrderEnabled: true, drawOrderField: 'Magnitude'}
+  });
+  fireEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  expect(group.getByText('Magnitude')).toBeInTheDocument();
+});
+
 function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
   const updateLayerConfig = jest.fn();
   const view = renderWithTheme(
