@@ -177,11 +177,16 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
         future: []
       });
     }
+    if (!history.future.length) return next;
+    const changedDatasetColor =
+      (action.type === ActionTypes.UPDATE_TABLE_COLOR ||
+        action.type === ActionTypes.UPDATE_DATASET_PROPS) &&
+      !isEqual(vis.datasets[action.dataId]?.color, next.visState.datasets[action.dataId]?.color);
     const changedLayer =
       action.type === ActionTypes.LAYER_VIS_CONFIG_CHANGE ||
       (action.type === ActionTypes.LAYER_CONFIG_CHANGE &&
         Object.keys(action.newConfig).some(key => key !== 'isConfigActive'));
-    if (history.future.length && (changedLayer || otherEdits.has(action.type))) {
+    if (changedLayer || changedDatasetColor || otherEdits.has(action.type)) {
       return setHistory(next, {past: history.past, future: []});
     }
     return next;

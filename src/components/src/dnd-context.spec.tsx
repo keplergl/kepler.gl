@@ -2,8 +2,16 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {render} from '@testing-library/react';
+import {act, render} from '@testing-library/react';
+import {Provider} from 'react-redux';
+import {type AnyAction, createStore} from 'redux';
 import {DndContext as DndKitContext, DragOverlay} from '@dnd-kit/core';
+import {forwardTo} from '@kepler.gl/actions';
+import {KeplerGlFactory} from '@kepler.gl/components';
+import {KeplerGlLayers} from '@kepler.gl/layers';
+import {keplerGlReducer, keplerGlReducerCore} from '@kepler.gl/reducers';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import DndContextFactory from './dnd-context';
 import useDndLayers from './hooks/use-dnd-layers';
 import useDndEffects from './hooks/use-dnd-effects';
@@ -77,6 +85,78 @@ beforeEach(() => {
 });
 
 describe('core drag-and-drop context', () => {
+  test.each([false, true])('routes layer drops with history enabled = %s', enabled => {
+    const previous = getApplicationConfig().enableLayerEditHistory;
+    try {
+      initApplicationConfig({enableLayerEditHistory: enabled});
+      jest
+        .mocked(useDndLayers)
+        .mockImplementation(jest.requireActual('./hooks/use-dnd-layers').default);
+      const Empty = () => null;
+      const MapEditor = KeplerGlFactory(
+        Empty,
+        Empty,
+        Empty,
+        Empty,
+        Empty,
+        Object.assign(React.memo(Empty), {defaultPanels: []}),
+        Empty,
+        Empty,
+        Context
+      );
+      const makeMap = () => {
+        const initial = keplerGlReducerCore(undefined, {type: 'init'});
+        const layers = ['a', 'b'].map(id => new KeplerGlLayers.PointLayer({id, dataId: 'places'}));
+        return {
+          ...initial,
+          visState: {
+            ...initial.visState,
+            layers,
+            layerOrder: ['a', 'b'],
+            splitMaps: [{layers: {a: true}}, {layers: {a: false}}]
+          }
+        };
+      };
+      const maps = {first: makeMap(), second: makeMap()};
+      const store = createStore<typeof maps, AnyAction, {}, {}>(keplerGlReducer, maps);
+      renderWithTheme(
+        <Provider store={store}>
+          <MapEditor
+            id="first"
+            selector={state => state.first}
+            dispatch={forwardTo('first', store.dispatch)}
+            mapboxApiAccessToken="test"
+          />
+        </Provider>
+      );
+      const dropOn = (id: string, data: {type: string; index?: number}) =>
+        act(() =>
+          kitProps().onDragEnd!({
+            active: {
+              id: 'a',
+              data: {current: {type: 'layer'}},
+              rect: {current: {initial: rect, translated: rect}}
+            },
+            over: {id, data: {current: data}, rect, disabled: false},
+            activatorEvent: new Event('pointerdown'),
+            collisions: [],
+            delta: {x: 0, y: 0}
+          })
+        );
+      dropOn('b', {type: 'layer'});
+      expect(store.getState().first.visState.layerOrder).toEqual(['b', 'a']);
+      expect(store.getState().second.visState.layerOrder).toEqual(
+        enabled ? ['a', 'b'] : ['b', 'a']
+      );
+
+      dropOn('map-1', {type: 'map', index: 1});
+      expect(store.getState().first.visState.splitMaps[1].layers.a).toBe(true);
+      expect(store.getState().second.visState.splitMaps[1].layers.a).toBe(!enabled);
+    } finally {
+      initApplicationConfig({enableLayerEditHistory: previous});
+    }
+  });
+
   test.each(['layer', 'layerGroup', 'effect'])(
     'routes %s start and drop to the matching hooks',
     type => {

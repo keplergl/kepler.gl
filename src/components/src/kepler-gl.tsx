@@ -695,11 +695,9 @@ function KeplerGlFactory(
         cloudProviders = []
       } = this.props;
 
+      const {enableLayerEditHistory} = getApplicationConfig();
       const enableHistoryShortcuts =
-        getApplicationConfig().enableLayerEditHistory &&
-        !readOnly &&
-        !uiState.readOnly &&
-        !uiState.currentModal;
+        enableLayerEditHistory && !readOnly && !uiState.readOnly && !uiState.currentModal;
       const dimensions = this.state.dimensions || {width, height};
       const {
         splitMaps, // this will store support for split map view is necessary
@@ -789,7 +787,10 @@ function KeplerGlFactory(
                           request={uiState.cameraTourPlaybackRequest}
                         >
                           <MapViewStateContextProvider mapState={this.props.mapState}>
-                            <DndContext visState={visState} dispatch={this.props.dispatch}>
+                            <DndContext
+                              visState={visState}
+                              dispatch={enableLayerEditHistory ? this.props.dispatch : undefined}
+                            >
                               {!uiState.readOnly && !readOnly && <SidePanel {...sideFields} />}
                               <MapsLayout
                                 provideViewState={false}

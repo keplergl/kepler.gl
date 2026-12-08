@@ -2,6 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import {KeplerGlLayers} from '@kepler.gl/layers';
+import {KeplerTable} from '@kepler.gl/table';
+import type {RGBColor} from '@kepler.gl/types';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {
   addLayer,
@@ -11,7 +13,9 @@ import {
   redoLayerEdit,
   reorderLayer,
   undoLayerEdit,
+  updateDatasetProps,
   updateMap,
+  updateTableColor,
   wrapTo
 } from '@kepler.gl/actions';
 import rootReducer from './root';
@@ -110,6 +114,34 @@ test('a no-op preserves redo and loading another configuration clears it', () =>
   state = core(state, receiveMapConfig({visState: {}}, {keepExistingConfig: true}));
   core(state, redoLayerEdit());
   expect(layer.config.visConfig.opacity).toBe(0.8);
+});
+
+test.each([
+  ['dataset color picker', updateTableColor],
+  ['dataset properties', (id: string, color: RGBColor) => updateDatasetProps(id, {color})]
+] as const)('%s clears redo only when the dataset color changes', (_source, changeColor) => {
+  const dataset = new KeplerTable({info: {id: 'places', label: 'Places'}, color: [1, 2, 3]});
+  let state = mapState();
+  state.visState.datasets = {[dataset.id]: dataset};
+  const layer = state.visState.layers[0];
+  state = core(state, layerConfigChange(layer, {label: 'Stations'}));
+  state = core(state, layerVisConfigChange(layer, {opacity: 0.3}));
+  state = core(state, undoLayerEdit());
+
+  state = core(state, changeColor(dataset.id, [1, 2, 3]));
+  state = core(state, redoLayerEdit());
+  expect(layer.config.visConfig.opacity).toBe(0.3);
+  state = core(state, undoLayerEdit());
+
+  state = core(state, changeColor(dataset.id, [4, 5, 6]));
+  expect(state.visState.layerEditHistory?.future).toHaveLength(0);
+  state = core(state, redoLayerEdit());
+  expect(layer.config.visConfig.opacity).toBe(0.8);
+  expect(state.visState.datasets[dataset.id].color).toEqual([4, 5, 6]);
+
+  state = core(state, undoLayerEdit());
+  expect(layer.config.label).toBe('Points');
+  expect(state.visState.datasets[dataset.id].color).toEqual([4, 5, 6]);
 });
 
 test('disabling history bypasses undo and redo and starts fresh when re-enabled', () => {
