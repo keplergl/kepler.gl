@@ -12,6 +12,7 @@ import PulseRippleExtension, {
   encodePulseTime
 } from '../../../src/layers/src/point-layer/pulse-ripple-extension';
 import PointGlowExtension from '../../../src/layers/src/point-layer/point-glow-extension';
+import {getOrderedArrowPointChunks} from '../../../src/layers/src/point-layer/point-draw-order';
 import moment from 'moment';
 import {
   getFlatExportLayers,
@@ -677,7 +678,7 @@ test('#PointLayer -> native separated points preserve every coordinate through i
         interactionConfig: INITIAL_VIS_STATE.interactionConfig,
         visible: true
       });
-      const child = ordered.renderLayers();
+      const [child] = ordered.renderLayers();
       const expectedRows = rowIndices
         .flat()
         .filter(index => dataset.filteredIndex.includes(index))
@@ -742,6 +743,171 @@ test('#PointLayer -> native separated points preserve every coordinate through i
       t.end();
     });
   });
+});
+
+test('#PointLayer -> ordered Arrow excludes invalid coordinates from the position buffer', async t => {
+  const coordinates = [[12, 43, 6], null, [NaN, 42, 1], [2, null, 1], [0, 0, 9], [4, 5, Infinity]];
+  const magnitude = arrow.vectorFromArray([7, 9, 10, 12, 1, 8], new arrow.Float64());
+  const axes = ['x', 'y', 'z'];
+  const manager = new LayerManager(device, {
+    viewport: new MapView().makeViewport({width: 400, height: 400, viewState: INITIAL_MAP_STATE})
+  });
+  try {
+    for (const layout of ['struct', 'fixed-size list', 'numeric columns']) {
+      let table;
+      if (layout === 'numeric columns') {
+        table = new arrow.Table({
+          ...Object.fromEntries(
+            axes.map((axis, i) => [
+              axis,
+              arrow.vectorFromArray(
+                coordinates.map(p => p?.[i] ?? null),
+                new arrow.Float64()
+              )
+            ])
+          ),
+          magnitude
+        });
+      } else {
+        const type =
+          layout === 'struct'
+            ? new arrow.Struct(axes.map(name => new arrow.Field(name, new arrow.Float64(), true)))
+            : new arrow.FixedSizeList(3, new arrow.Field('xyz', new arrow.Float64(), true));
+        const values =
+          layout === 'struct'
+            ? coordinates.map(p => p && Object.fromEntries(axes.map((axis, i) => [axis, p[i]])))
+            : coordinates;
+        table = new arrow.Table({geometry: arrow.vectorFromArray(values, type), magnitude});
+        table.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.point');
+      }
+      const dataset = new KeplerTable({info: {id: layout}, color: [0, 0, 0]});
+      await dataset.importData({data: processArrowBatches(table.batches)});
+      const numeric = layout === 'numeric columns';
+      const layer = new PointLayer({
+        dataId: dataset.id,
+        columnMode: numeric ? 'points' : 'geoarrow',
+        columns: numeric
+          ? {
+              lng: {value: 'x', fieldIdx: 0},
+              lat: {value: 'y', fieldIdx: 1},
+              altitude: {value: 'z', fieldIdx: 2}
+            }
+          : {geoarrow: {value: 'geometry', fieldIdx: 0}}
+      });
+      layer.updateLayerVisConfig({drawOrderEnabled: true, drawOrderField: 'magnitude'});
+      let data;
+      const render = () => {
+        data = layer.formatLayerData({[dataset.id]: dataset}, data);
+        const [core] = layer.renderLayer({
+          data,
+          dataset,
+          idx: 0,
+          mapState: INITIAL_MAP_STATE,
+          gpuFilter: dataset.gpuFilter,
+          interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+          visible: true
+        });
+        manager.setLayers([core]);
+        return core.getSubLayers()[0];
+      };
+      const child = render();
+      t.equal(child.getNumInstances(), 2, layout + ': only valid points generate instances');
+      const positions = child.getAttributeManager().getAttributes().instancePositions.value;
+      t.deepEqual(
+        Array.from(positions.subarray(0, 6)),
+        [0, 0, 9, 12, 43, 6],
+        layout + ': the sole origin in the GPU attribute is the real source point'
+      );
+      dataset.filteredIndex = [1, 2, 3, 5];
+      t.equal(
+        render().getNumInstances(),
+        0,
+        layout + ': an all-invalid selection renders no points'
+      );
+    }
+  } finally {
+    manager.finalize();
+    t.end();
+  }
+});
+
+test('#PointLayer -> ordered Arrow picks original MultiPoint parts across chunk boundaries', async t => {
+  const xy = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64(), true));
+  const type = new arrow.List(new arrow.Field('points', xy, true));
+  const makeBatch = (coords, values) => {
+    const table = new arrow.Table({
+      geometry: arrow.vectorFromArray(coords, type),
+      magnitude: arrow.vectorFromArray(values, new arrow.Float64())
+    });
+    table.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.multipoint');
+    return table;
+  };
+  const table = makeBatch(
+    [
+      [
+        [90, 9],
+        [null, 9],
+        [91, 9],
+        [92, 9]
+      ],
+      null
+    ],
+    [9, 8]
+  ).concat(makeBatch([[null, [20, 2], [NaN, 2], [21, 2], [22, 2]], [], [[60, 6]]], [2, 5, 6]));
+  const dataset = new KeplerTable({info: {id: 'ordered-multipoint'}, color: [0, 0, 0]});
+  await dataset.importData({data: processArrowBatches(table.batches, {compact: false})});
+  const layer = new PointLayer({
+    dataId: dataset.id,
+    columnMode: 'geoarrow',
+    columns: {geoarrow: {value: 'geometry', fieldIdx: 0}}
+  });
+  layer.updateLayerVisConfig({drawOrderEnabled: true, drawOrderField: 'magnitude'});
+  const data = layer.formatLayerData({[dataset.id]: dataset});
+  // Use the same chunk builder with a small limit so one feature spans two draws.
+  const chunks = getOrderedArrowPointChunks(table.getChild('geometry'), [2, 3, 4, 1, 0], 2);
+  const [core] = layer.renderLayer({
+    data: {...data, orderedPointChunks: chunks},
+    dataset,
+    idx: 0,
+    mapState: INITIAL_MAP_STATE,
+    gpuFilter: dataset.gpuFilter,
+    interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+    visible: true,
+    layerCallbacks: {
+      onFilteredItemsChange: ({id, count}) => {
+        layer.filteredItemCount[id] = count;
+      }
+    }
+  });
+  const children = core.renderLayers();
+  t.deepEqual(
+    children.map(child => child.getNumInstances()),
+    [2, 2, 2, 1],
+    'draws stay within the picking limit'
+  );
+  const picks = children.flatMap(child => {
+    child.props.onFilteredItemsChange({id: child.id, count: child.getNumInstances()});
+    return child.props.data.map((_, index) => {
+      const info = child.getPickingInfo({info: {index, picked: true}});
+      const pick = core.getPickingInfo({info, sourceLayer: child});
+      return [pick.index, pick.object.magnitude, pick.orderedPointPosition];
+    });
+  });
+  t.deepEqual(
+    picks,
+    [
+      [2, 2, [20, 2]],
+      [2, 2, [21, 2]],
+      [2, 2, [22, 2]],
+      [4, 6, [60, 6]],
+      [0, 9, [90, 9]],
+      [0, 9, [91, 9]],
+      [0, 9, [92, 9]]
+    ],
+    'local picks cover every ordered part and recover the source row across record batches'
+  );
+  t.equal(layer.getFilteredItemCount(), 7, 'filter counts cover all ordered draws');
+  t.end();
 });
 
 test('#PointLayer -> MultiPoint IPC offset padding and vector attributes', async t => {

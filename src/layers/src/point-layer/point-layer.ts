@@ -29,7 +29,7 @@ import {
 import {applyDefaultColorField} from '../layer-color-utils';
 import {default as KeplerTable} from '@kepler.gl/table';
 import PointLayerIcon from './point-layer-icon';
-import {getDrawOrder, getOrderedArrowPoints, PointGeoArrowLayer} from './point-draw-order';
+import {getDrawOrder, getOrderedArrowPointChunks, PointGeoArrowLayer} from './point-draw-order';
 import PulseRippleExtension, {
   EventPulseRippleExtension,
   encodePulseTime,
@@ -740,7 +740,13 @@ export default class PointLayer extends Layer {
     return triggers;
   }
 
-  private orderedArrowPoints?: ReturnType<typeof getOrderedArrowPoints>;
+  private orderedArrowPointChunks?: ReturnType<typeof getOrderedArrowPointChunks>;
+
+  getFilteredItemCount() {
+    if (!this.orderedArrowPointChunks) return super.getFilteredItemCount();
+    const counts = Object.values(this.filteredItemCount);
+    return counts.length ? counts.reduce((total, count) => total + count, 0) : null;
+  }
 
   calculateDataAttribute(dataset: KeplerTable, getPosition) {
     const {filteredIndex, dataContainer} = dataset;
@@ -748,7 +754,7 @@ export default class PointLayer extends Layer {
     const order = field
       ? getDrawOrder(filteredIndex, dataContainer, field.fieldIdx)
       : filteredIndex;
-    this.orderedArrowPoints = undefined;
+    this.orderedArrowPointChunks = undefined;
     const {columnMode} = this.config;
 
     // 1) COLUMN_MODE_GEOARROW - when we have a geoarrow point column
@@ -772,7 +778,7 @@ export default class PointLayer extends Layer {
       }
 
       if (field && this.geoArrowVector) {
-        this.orderedArrowPoints = getOrderedArrowPoints(this.geoArrowVector, order);
+        this.orderedArrowPointChunks = getOrderedArrowPointChunks(this.geoArrowVector, order);
       }
       return dataContainer.getTable();
     }
@@ -871,7 +877,7 @@ export default class PointLayer extends Layer {
 
     return {
       data,
-      ...(this.orderedArrowPoints ? {orderedPoints: this.orderedArrowPoints} : {}),
+      ...(this.orderedArrowPointChunks ? {orderedPointChunks: this.orderedArrowPointChunks} : {}),
       getPosition,
       getFilterValue: gpuFilter.filterValueAccessor(dataContainer)(),
       getFiltered: isFilteredAccessor,

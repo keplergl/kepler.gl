@@ -19,44 +19,82 @@ export function getDrawOrder(indices: number[], data: DataContainerInterface, fi
 
 type OrderedPoint = {index: number; part?: number};
 
-export function getOrderedArrowPoints(geometry: arrow.Vector, indices: number[]): OrderedPoint[] {
-  if (!arrow.DataType.isList(geometry.type)) return indices.map(index => ({index}));
-  const points: OrderedPoint[] = [];
-  for (const index of indices) {
-    const count = geometry.get(index)?.length ?? 0;
-    for (let part = 0; part < count; part++) points.push({index, part});
+// deck.gl reserves zero in its 24-bit picking color for "no hit".
+const MAX_PICKABLE_POINTS = 2 ** 24 - 1;
+
+export function getOrderedArrowPointChunks(
+  geometry: arrow.Vector,
+  indices: number[],
+  chunkSize = MAX_PICKABLE_POINTS
+): OrderedPoint[][] {
+  let chunk: OrderedPoint[] = [];
+  const chunks = [chunk];
+  const multiPoint = arrow.DataType.isList(geometry.type);
+
+  function append(
+    coords: {nullCount?: number; toArray(): ArrayLike<number>} | null,
+    index: number,
+    part?: number
+  ) {
+    // FixedSizeList.toArray() exposes the raw numbers, including zeros under
+    // null bits. Struct rows expose null coordinate components in toArray().
+    if (!coords || coords.nullCount) return;
+    const position = coords.toArray();
+    if (position.length < 2) return;
+    for (let axis = 0; axis < position.length; axis++) {
+      if (!Number.isFinite(position[axis])) return;
+    }
+    if (chunk.length === chunkSize) {
+      chunk = [];
+      chunks.push(chunk);
+    }
+    chunk.push(part === undefined ? {index} : {index, part});
   }
-  return points;
+
+  for (const index of indices) {
+    const row = geometry.get(index);
+    if (multiPoint) {
+      for (let part = 0; part < (row?.length ?? 0); part++) append(row.get(part), index, part);
+    } else {
+      append(row, index);
+    }
+  }
+  return chunks;
 }
 
 function readPosition(geometry: arrow.Vector, point: OrderedPoint): number[] {
   const row = geometry.get(point.index);
-  const coords = point.part === undefined ? row : row?.get(point.part);
-  const position = coords?.toArray();
-  return position && position.every(Number.isFinite) ? Array.from(position) : [NaN, NaN, 0];
+  const coords = point.part === undefined ? row : row.get(point.part);
+  return Array.from(coords.toArray());
 }
 
-// Keep the binary batch renderer and its picking contract when ordering is off.
-// Ordered instances from all batches must share a draw call to overlap correctly.
-export class PointGeoArrowLayer extends GeoArrowScatterplotLayer<{orderedPoints?: OrderedPoint[]}> {
+export class PointGeoArrowLayer extends GeoArrowScatterplotLayer<{
+  orderedPointChunks?: OrderedPoint[][];
+}> {
   static layerName = 'PointGeoArrowLayer';
 
   renderLayers() {
-    const {orderedPoints} = this.props;
-    if (!orderedPoints) return super.renderLayers();
-    return new ScatterplotLayer(
-      this.getSubLayerProps({
-        ...this.props,
-        id: 'ordered',
-        data: orderedPoints,
-        getPosition: (point: OrderedPoint) => readPosition(this.props.getPosition!, point)
-      })
+    const {orderedPointChunks} = this.props;
+    if (!orderedPointChunks) return super.renderLayers();
+    return orderedPointChunks.map(
+      (points, index) =>
+        new ScatterplotLayer(
+          this.getSubLayerProps({
+            ...this.props,
+            id: `ordered-${index}`,
+            data: points,
+            getPosition: (point: OrderedPoint) => readPosition(this.props.getPosition!, point)
+          })
+        )
     );
   }
 
   getPickingInfo(params: Parameters<GeoArrowScatterplotLayer['getPickingInfo']>[0]) {
-    if (!this.props.orderedPoints) return super.getPickingInfo(params);
-    const point = this.props.orderedPoints[params.info.index];
+    if (!this.props.orderedPointChunks) return super.getPickingInfo(params);
+    const points = params.sourceLayer?.props.data;
+    const point: OrderedPoint | undefined = Array.isArray(points)
+      ? points[params.info.index]
+      : undefined;
     if (!point) return params.info;
     return {
       ...params.info,
