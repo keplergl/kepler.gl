@@ -105,6 +105,12 @@ describe('RangeBrush interaction', () => {
     expect(props.onBrush).toHaveBeenCalledTimes(calls);
   });
 
+  test('snaps both overlay endpoints when an edge matches the previous selection', () => {
+    const {container, props} = setup({value: [23, 63], step: 10});
+    drag(element(container, '.overlay'), 140, 126);
+    expect(props.onBrush).toHaveBeenLastCalledWith(60, 70);
+  });
+
   test.each([true, false])(
     'refreshes brush coverage and centers handles after a height change (ranged=%s)',
     isRanged => {
@@ -142,7 +148,8 @@ describe('RangeBrush interaction', () => {
   test.each([
     {handle: 'e', start: 126, end: 153, expected: [23, 80]},
     {handle: 'w', start: 46, end: 11, expected: [10, 63]},
-    {handle: 'e', start: 126, end: 48, expected: [23, 23]}
+    {handle: 'e', start: 126, end: 48, expected: [23, 23]},
+    {handle: 'e', start: 126, end: 21, expected: [10, 23]}
   ])(
     'keeps the stationary endpoint exact while dragging handle $handle',
     ({handle, start, end, expected}) => {

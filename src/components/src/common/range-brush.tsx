@@ -77,6 +77,7 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
     brush: BrushBehavior<any> | undefined;
     _startSel: number[] | undefined;
     _lastSel: number[] | undefined;
+    _resizeAnchor: number | undefined;
 
     handle: Selection<SVGPathElement, {type: string}, SVGGElement | null, unknown> | undefined;
 
@@ -99,6 +100,11 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
         .on('start', event => {
           if (typeof this.props.onBrushStart === 'function') this.props.onBrushStart();
           this._startSel = event.selection;
+          // D3 also reports "handle" mode when drawing a new overlay selection.
+          const target = event.sourceEvent?.metaKey ? null : event.sourceEvent?.target;
+          const handle = target ? select<SVGElement, {type: string}>(target).datum()?.type : null;
+          const [start, end] = this.props.value;
+          this._resizeAnchor = handle === 'e' ? start : handle === 'w' ? end : undefined;
         })
         .on('brush', event => {
           if (this.moving) {
@@ -125,6 +131,7 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
 
           this.brushing = false;
           this.moving = false;
+          this._resizeAnchor = undefined;
         });
 
       this.root?.call(this.brush);
@@ -225,17 +232,15 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
         step = 0,
         width,
         marks,
-        isRanged,
-        value
+        isRanged
       } = this.props;
       const invert = (x: number) => (x * (max - min)) / width + min;
-      // Use the same projection as _move so a stationary edge keeps its exact value.
-      const stationaryValue = (position: number) =>
-        isRanged && evt.mode === 'handle'
-          ? value.find(endpoint => ((endpoint - min) * width) / (max - min) === position)
-          : undefined;
-      const fixedStart = stationaryValue(sel0);
-      const fixedEnd = stationaryValue(sel1);
+      const anchor = isRanged && evt.mode === 'handle' ? this._resizeAnchor : undefined;
+      // Match the anchored endpoint on either side because D3 can flip the handles.
+      const anchorPosition =
+        anchor === undefined ? undefined : ((anchor - min) * width) / (max - min);
+      const fixedStart = sel0 === anchorPosition ? anchor : undefined;
+      const fixedEnd = sel1 === anchorPosition ? anchor : undefined;
 
       const start = invert(sel0);
       // Include the first record even when the domain minimum is not a snap point.
