@@ -3,7 +3,7 @@
 
 import geoViewport from '@mapbox/geo-viewport';
 
-import {WebMercatorViewport} from '@math.gl/web-mercator';
+import {fitBounds, MAX_LATITUDE, WebMercatorViewport} from '@math.gl/web-mercator';
 import Console from 'global/console';
 
 import type {ViewportPadding} from '@kepler.gl/types';
@@ -58,18 +58,82 @@ function normalizeViewportPadding(padding?: ViewportPadding | null): {
     : null;
 }
 
-export function getCenterAndZoomFromBounds(
-  bounds,
-  {
+type FitViewport = {
+  width: number;
+  height: number;
+  bearing?: number;
+  pitch?: number;
+  minZoom?: number;
+  maxZoom?: number;
+  padding?: ViewportPadding;
+};
+
+function fitPaddedBounds(
+  bounds: number[],
+  {width, height, bearing, pitch, minZoom = 0, maxZoom = 20}: FitViewport,
+  padding: NonNullable<ReturnType<typeof normalizeViewportPadding>>
+) {
+  const left = padding.left;
+  const right = width - padding.right;
+  const top = padding.top;
+  const bottom = height - padding.bottom;
+  if (!(left < right && top < bottom)) {
+    return null;
+  }
+
+  const [west, south, east, north] = bounds;
+  const corners = [west, east].flatMap(lng =>
+    [south, north].map(lat => [lng, Math.max(-MAX_LATITUDE, Math.min(MAX_LATITUDE, lat)), 0])
+  );
+  // The unpadded fit supplies the midpoint in Mercator coordinates.
+  const {longitude, latitude} = fitBounds({
     width,
     height,
-    padding
-  }: {
-    width: number;
-    height: number;
-    padding?: ViewportPadding;
+    bounds: [
+      [west, south],
+      [east, north]
+    ]
+  });
+  const camera = {width, height, bearing, pitch, longitude, latitude};
+  const lngLat = [longitude, latitude];
+  const pos = [(left + right) / 2, (top + bottom) / 2];
+
+  const viewportAtZoom = (zoom: number) => {
+    const viewport = new WebMercatorViewport({...camera, zoom});
+    const [longitude, latitude] = viewport.getMapCenterByLngLatPosition({lngLat, pos});
+    return new WebMercatorViewport({...camera, zoom, longitude, latitude});
+  };
+  const fits = (viewport: WebMercatorViewport) =>
+    corners.every(corner => {
+      const [x, y, depth] = viewport.project(corner);
+      return depth >= -1 && depth <= 1 && x >= left && x <= right && y >= top && y <= bottom;
+    });
+
+  // Holding the midpoint at the same pixel makes the projected bounds grow with zoom,
+  // including under perspective. A single point can use the maximum zoom directly.
+  let viewport = viewportAtZoom(maxZoom);
+  if (!fits(viewport)) {
+    const worldMinZoom = Math.log2(height / MAPBOX_TILE_SIZE);
+    let low = Math.min(maxZoom, Math.max(worldMinZoom, minZoom));
+    let high = maxZoom;
+    while (high - low > 1e-6) {
+      const zoom = (low + high) / 2;
+      if (fits(viewportAtZoom(zoom))) {
+        low = zoom;
+      } else {
+        high = zoom;
+      }
+    }
+    viewport = viewportAtZoom(low);
+    if (low <= worldMinZoom) {
+      return {zoom: low, center: [viewport.longitude, 0]};
+    }
   }
-) {
+  return {zoom: viewport.zoom, center: [viewport.longitude, viewport.latitude]};
+}
+
+export function getCenterAndZoomFromBounds(bounds, viewport: FitViewport) {
+  const {width, height, padding} = viewport;
   const validBounds = validateBounds(bounds);
   if (!validBounds) {
     Console.warn('invalid map bounds provided');
@@ -79,25 +143,10 @@ export function getCenterAndZoomFromBounds(
   const normalizedPadding = normalizeViewportPadding(padding);
   if (normalizedPadding) {
     try {
-      const viewport = new WebMercatorViewport({width, height, zoom: 0}).fitBounds(
-        [
-          [validBounds[0], validBounds[1]],
-          [validBounds[2], validBounds[3]]
-        ],
-        {padding: normalizedPadding}
-      );
-      let zoom = viewport.zoom;
-      const center = [viewport.longitude, viewport.latitude];
-
-      // NOTE: this logic is used in deck.gl normalizeViewportProps
-      // This is required in order to prevent projection matrix mismatch between basemap and layers
-      const minZoom = Math.log2(height / MAPBOX_TILE_SIZE);
-      if (zoom <= minZoom) {
-        zoom = minZoom;
-        center[1] = 0;
+      const fit = fitPaddedBounds(validBounds, viewport, normalizedPadding);
+      if (fit) {
+        return fit;
       }
-
-      return {zoom, center};
     } catch (err) {
       Console.warn('failed to fit map bounds with padding', err);
     }

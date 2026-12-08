@@ -249,6 +249,10 @@ export const fitBoundsUpdater = (
   const centerAndZoom = getCenterAndZoomFromBounds(action.payload, {
     width: state.width,
     height: state.height,
+    bearing: state.bearing,
+    pitch: state.pitch,
+    minZoom: state.minZoom,
+    maxZoom: state.maxZoom,
     padding: action.meta?.padding
   });
   if (!centerAndZoom) {
