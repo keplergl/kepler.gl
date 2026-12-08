@@ -118,7 +118,7 @@ describe('core drag-and-drop context', () => {
         };
       };
       const maps = {first: makeMap(), second: makeMap()};
-      const store = createStore<typeof maps, AnyAction, {}, {}>(keplerGlReducer, maps);
+      const store = createStore<typeof maps, AnyAction>(keplerGlReducer, maps);
       renderWithTheme(
         <Provider store={store}>
           <MapEditor
