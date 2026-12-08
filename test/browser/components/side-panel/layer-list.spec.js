@@ -6,19 +6,26 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {bindActionCreators, createStore} from 'redux';
 import {Provider} from 'react-redux';
 import {ThemeProvider} from 'styled-components';
+import {WebMercatorViewport} from '@deck.gl/core';
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {dataTestIds, DatasetType} from '@kepler.gl/constants';
+import {dataTestIds, DatasetType, PANEL_VIEW_TOGGLES} from '@kepler.gl/constants';
 import {Layer, LayerClasses} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
-import {appInjector, DndContextFactory, LayerListFactory} from '@kepler.gl/components';
+import {
+  appInjector,
+  DndContextFactory,
+  LayerListFactory,
+  SidePanelFactory
+} from '@kepler.gl/components';
 import {
   VisStateActions,
   UIStateActions,
   MapStateActions,
+  MapStyleActions,
   addDataToMap,
   forwardTo,
   keplerGlInit
@@ -27,6 +34,7 @@ import {processCsvData} from '@kepler.gl/processors';
 import {
   getLayerGroupFromLayerOrder,
   addLayerUpdater,
+  mapStateReducer,
   keplerGlReducer as rootReducer,
   keplerGlReducerCore as keplerGlReducer
 } from '@kepler.gl/reducers';
@@ -90,6 +98,7 @@ function mockStateWithMultipleH3Layers() {
 
 const LayerList = appInjector.get(LayerListFactory);
 const DndContext = appInjector.get(DndContextFactory);
+const SidePanel = appInjector.get(SidePanelFactory);
 
 const StateWMultiH3Layers = mockStateWithMultipleH3Layers();
 
@@ -173,6 +182,51 @@ function renderLayerListForInstances({emptySharedGroup = false, isSortable = fal
 // jest.mock('@kepler.gl/actions');
 
 describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
+  it.each([
+    {panelListView: PANEL_VIEW_TOGGLES.list, sidebarWidth: 300},
+    {panelListView: PANEL_VIEW_TOGGLES.byDataset, sidebarWidth: 360}
+  ])(
+    'fits layer bounds outside the open sidebar in $panelListView view',
+    async ({panelListView, sidebarWidth}) => {
+      const {visState, mapState, mapStyle, uiState} = mockStateWithMultipleH3Layers();
+      const [layer] = visState.layers;
+      layer.meta.bounds = [-102, 40, -100, 40.02];
+      const viewport = {...mapState, width: 640, height: 480};
+      const fitBounds = jest.fn();
+      const user = userEvent.setup();
+
+      renderWithTheme(
+        <IntlWrapper>
+          <SidePanel
+            {...visState}
+            layers={[layer]}
+            layerOrder={[layer.id]}
+            mapState={viewport}
+            mapStyle={mapStyle}
+            uiState={{...uiState, activeSidePanel: 'layer', layerPanelListView: panelListView}}
+            width={sidebarWidth}
+            uiStateActions={UIStateActions}
+            visStateActions={VisStateActions}
+            mapStyleActions={MapStyleActions}
+            mapStateActions={{...MapStateActions, fitBounds}}
+          />
+        </IntlWrapper>
+      );
+
+      await user.click(screen.getByTestId('layer-options-toggle'));
+      await user.click(screen.getByRole('button', {name: 'Zoom to layer'}));
+
+      expect(fitBounds).toHaveBeenCalledTimes(1);
+      const fittedViewport = new WebMercatorViewport(
+        mapStateReducer(viewport, MapStateActions.fitBounds(...fitBounds.mock.calls[0]))
+      );
+      const left = fittedViewport.project(layer.meta.bounds.slice(0, 2))[0];
+      const right = fittedViewport.project(layer.meta.bounds.slice(2))[0];
+      expect(left).toBeGreaterThanOrEqual(sidebarWidth + theme.sidePanel.margin.left - 0.01);
+      expect(right).toBeLessThanOrEqual(viewport.width + 0.01);
+    }
+  );
+
   it('render sortable list', () => {
     renderWithTheme(<LayerList {...defaultProps} isSortable />);
 
