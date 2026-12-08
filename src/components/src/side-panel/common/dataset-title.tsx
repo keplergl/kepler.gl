@@ -9,6 +9,7 @@ import {FormattedMessage} from '@kepler.gl/localization';
 import {Table} from '@kepler.gl/layers';
 import {InlineInput, Tooltip} from '../../common/styled-components';
 import {WarningSign} from '../../common/icons';
+import {getLocalPMTilesFileStatus, type LocalPMTilesMetadata} from '../../common/local-pmtiles';
 import DatasetTagFactory from './dataset-tag';
 import CustomPicker from '../layer-panel/custom-picker';
 import {Portaled} from '../..';
@@ -81,7 +82,7 @@ const DataTagAction = styled.div<{$alwaysVisible?: boolean}>`
   opacity: ${props => (props.$alwaysVisible ? 1 : 0)};
 `;
 
-const StyledRefreshError = styled.div`
+const StyledDatasetWarning = styled.div`
   display: inline-flex;
   align-items: center;
   margin-left: 8px;
@@ -95,7 +96,7 @@ type MiniDataset = {
   label?: string;
   disableDataOperation?: boolean;
   type?: string;
-  metadata?: {
+  metadata?: LocalPMTilesMetadata & {
     refreshError?: string;
     derivedDataset?: unknown;
   };
@@ -140,24 +141,26 @@ const ShowDataTable = ({id, showDatasetTable}: ShowDataTableProps) => (
   </DataTagAction>
 );
 
-const RefreshErrorIcon = ({id, message}: {id: string; message: string}) => (
-  <StyledRefreshError
-    className="dataset-refresh-error"
+const DatasetWarningIcon = ({
+  id,
+  label,
+  className,
+  children
+}: React.PropsWithChildren<{id: string; label: string; className?: string}>) => (
+  <StyledDatasetWarning
+    className={className}
     data-tip
-    data-for={`refresh-error-${id}`}
+    data-for={id}
     onClick={e => e.stopPropagation()}
     role="img"
-    aria-label={message}
+    tabIndex={0}
+    aria-label={label}
   >
     <WarningSign height="14px" />
-    <Tooltip id={`refresh-error-${id}`} type="error" effect="solid">
-      <span>
-        <FormattedMessage id="datasetTitle.refreshFailed" />
-        {': '}
-        {message}
-      </span>
+    <Tooltip id={id} type="error" effect="solid">
+      <span>{children ?? label}</span>
     </Tooltip>
-  </StyledRefreshError>
+  </StyledDatasetWarning>
 );
 
 const DatasetTitleRoot = styled.div`
@@ -279,7 +282,23 @@ export default function DatasetTitleFactory(
                 onClickSquare={_handleClick}
               />
             )}
-            {refreshError ? <RefreshErrorIcon id={datasetId} message={refreshError} /> : null}
+            {getLocalPMTilesFileStatus(dataset) === 'missing' ? (
+              <DatasetWarningIcon
+                id={`missing-pmtiles-${datasetId}`}
+                label={intl.formatMessage({id: 'datasetTitle.missingLocalPMTiles'})}
+              />
+            ) : null}
+            {refreshError ? (
+              <DatasetWarningIcon
+                id={`refresh-error-${datasetId}`}
+                className="dataset-refresh-error"
+                label={refreshError}
+              >
+                <FormattedMessage id="datasetTitle.refreshFailed" />
+                {': '}
+                {refreshError}
+              </DatasetWarningIcon>
+            ) : null}
           </DatasetTitleHeader>
           <Portaled
             isOpened={displayColorPicker !== false}
