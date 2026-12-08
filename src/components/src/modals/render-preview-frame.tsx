@@ -155,7 +155,7 @@ export function preparePreviewFrame(mapData: PreviewMapData, options: PreviewFra
     );
   }
   frame.visState.layerData = frame.visState.layers.map((layer, index) => {
-    if (!getAnimatedVisibility(layer.config, cameraTimeMs)) return {};
+    if (getAnimatedVisibility(layer.config, cameraTimeMs) === false) return {};
     const domainFilter = changedFilters.find(
       filter => !filter.fixedDomain && filter.dataId.includes(layer.config.dataId)
     );
