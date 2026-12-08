@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {getDataTimeTracks} from '../animation/data-time';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {DeckProps} from '@deck.gl/core';
 import type {FramePreviewCallbacks} from './render-preview-frame';
@@ -690,18 +691,19 @@ const ExportVideoModalFactory = () => {
       };
     }, [isSwipeMode, isGlobeEnabled, videoConfiguration.resolution, exportVideoWidth]);
 
+    const authoredDataTime = useMemo(() => getDataTimeTracks(visState).length > 0, [visState]);
     const onFilterFrameUpdate = useCallback(
       (filterIdx: number, name: string, value: any) => {
-        visStateActions.setFilterAnimationTime(filterIdx, name, value);
+        if (!authoredDataTime) visStateActions.setFilterAnimationTime(filterIdx, name, value);
       },
-      [visStateActions]
+      [visStateActions, authoredDataTime]
     );
 
     const onTripFrameUpdate = useCallback(
       (value: any) => {
-        visStateActions.setLayerAnimationTime(value);
+        if (!authoredDataTime) visStateActions.setLayerAnimationTime(value);
       },
-      [visStateActions]
+      [visStateActions, authoredDataTime]
     );
 
     const topLayer = useMemo(

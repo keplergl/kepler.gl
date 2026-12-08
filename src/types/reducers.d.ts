@@ -181,6 +181,7 @@ export type FilterBase<L extends LineChart> = {
   inverted?: boolean;
 
   // time range filter specific
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   fixedDomain: boolean;
   view: FilterViewType;
   isAnimating: boolean;
@@ -373,6 +374,7 @@ export type LayerOrderHierarchy = LayerOrderHierarchyEntry[];
 export type AnimationConfigTimeFormat = 'L' | 'L LT' | 'L LTS';
 
 export type AnimationConfig = {
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   domain: [number, number] | null;
   currentTime: number | null;
   speed: number;

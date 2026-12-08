@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {Component, createRef, Dispatch, useContext} from 'react';
+import React, {Component, createRef, Dispatch, useContext, useMemo} from 'react';
 import Console from 'global/console';
 import {bindActionCreators} from 'redux';
 import styled, {withTheme, StyleSheetManager, ThemeProvider} from 'styled-components';
@@ -9,6 +9,7 @@ import {createSelector} from 'reselect';
 import {connect as keplerGlConnect} from './connect/keplergl-connect';
 import {IntlProvider} from 'react-intl';
 import {messages} from '@kepler.gl/localization';
+import {projectDataTimeFrame} from './animation/data-time-frame';
 import {RootContext, FeatureFlagsContextProvider, FeatureFlags} from './context';
 import {
   AttributionWithStyle,
@@ -535,12 +536,17 @@ function KeplerGlFactory(
 ): React.ComponentType<KeplerGLBasicProps & {selector: (...args: any[]) => KeplerGlState}> {
   const PreviewMapContainer = (props: MapContainerProps) => {
     const preview = useContext(EffectAnimationPreviewContext);
+    const frame = useMemo(
+      () => projectDataTimeFrame(props.visState, preview?.animationTimeMs),
+      [props.visState, preview?.animationTimeMs]
+    );
     return (
       <MapContainer
         {...props}
+        animationSourceVisState={props.visState}
         animationSourceEffects={props.visState.effects}
         animationTimeMs={preview?.animationTimeMs}
-        visState={preview?.effects ? {...props.visState, effects: preview.effects} : props.visState}
+        visState={preview?.effects ? {...frame, effects: preview.effects} : frame}
       />
     );
   };
@@ -759,6 +765,8 @@ function KeplerGlFactory(
                         updateMap={this.props.mapStateActions.updateMap}
                         globe={Boolean(this.props.mapState.globe?.enabled)}
                         layers={visState.layers}
+                        animationConfig={visState.animationConfig}
+                        filters={visState.filters}
                         layerOrder={visState.layerOrder}
                         annotations={visState.annotations}
                       >

@@ -254,6 +254,7 @@ export interface MapContainerProps {
   animationTimeMs?: number | null;
   /** Authored effects for editing while visState.effects contains playback clones. */
   animationSourceEffects?: Effect[];
+  animationSourceVisState?: VisState;
   primary?: boolean; // primary one will be reporting its size to appState
   readOnly?: boolean;
   isExport?: boolean;
@@ -2029,6 +2030,7 @@ export default function MapContainerFactory(
               primary={Boolean(primary)}
               isExport={isExport}
               layers={layers}
+              dataTimeSource={this.props.animationSourceVisState ?? visState}
               layerOrder={layerOrder}
               layersToRender={layersToRender}
               mapIndex={index || 0}

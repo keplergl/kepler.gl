@@ -66,6 +66,10 @@ Cluster, WMS and Zarr layers currently offer opacity only. Settings that change 
 
 ## Visibility
 
+Under **Add action → Data time**, choose **Shared trip time** or a time-range filter, then choose **Data time**. Each block maps an elapsed interval on the editor timeline to two data timestamps. The endpoint fields use the target’s timezone and accept fractional seconds. Reversing the timestamps plays data time backwards. Between blocks, the clock holds its last timestamp.
+
+Every trip uses the shared clock. Each filter track moves only its selected filter, using that filter’s point, incremental, interval, or fixed-width window. Preview and video export evaluate the same blocks. Stopping the editor restores the saved map time and filter windows.
+
 Choose a layer, layer group, or annotation under **Add action → Visibility** to show or hide it at the playhead. A visibility switch takes effect on its exact frame during preview and export. Stopping returns to the saved visibility. A hidden group masks every child, including nested groups. Showing it reveals children according to their individual visibility at that time. Opacity continues to control fades independently.
 
 ## Instant switches

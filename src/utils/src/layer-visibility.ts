@@ -185,6 +185,15 @@ function evaluateTransitions(
   return value;
 }
 
+export function getAnimatedNumber(
+  transitions: LayerPropertyTransition[],
+  timeMs: number
+): number | null {
+  if (!transitions.length || !Number.isFinite(timeMs)) return null;
+  const value = evaluateTransitions(transitions, timeMs);
+  return typeof value === 'number' ? value : null;
+}
+
 export function getLayerOpacityFactor(
   config: PropertyTransitionConfig,
   timeMs?: number | null

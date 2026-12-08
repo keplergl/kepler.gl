@@ -17,6 +17,7 @@ import {ChartConfig} from './charts';
 import {CameraBookmark, CameraTour} from './camera';
 
 export type SavedFilter = {
+  propertyTransitions?: Filter['propertyTransitions'];
   dataId: Filter['dataId'];
   id: Filter['id'];
   name: Filter['name'];
@@ -116,6 +117,7 @@ export type ParsedEffect = {
 export type SavedEffect = ParsedEffect;
 
 export type SavedAnimationConfig = {
+  propertyTransitions?: AnimationConfig['propertyTransitions'];
   currentTime: AnimationConfig['currentTime'];
   speed: AnimationConfig['speed'];
   timeFormat?: AnimationConfig['timeFormat'];

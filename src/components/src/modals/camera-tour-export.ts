@@ -15,6 +15,7 @@ import {
   getLayerPropertyTransitions
 } from '@kepler.gl/utils';
 import type {CameraKeyframeProps} from '@hubble.gl/core';
+import {DataTimeSource, getDataTimeTracks} from '../animation/data-time';
 import {getFlatExportLayers, getResolutionSetting} from './hubble-utils';
 import {createAnnotationVideoEncoder} from './video-annotation-encoder';
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
@@ -37,18 +38,26 @@ export function getAnimationExportDuration({
   effects = [],
   layers = [],
   layerOrder,
+  filters,
+  animationConfig,
   annotations = []
 }: {
   cameraTour?: CameraTour | null;
   effects?: Effect[];
-  layers?: Parameters<typeof getLayerAnimationDuration>[0];
+  layers?: readonly (Parameters<typeof getLayerAnimationDuration>[0][number] & {
+    type?: string | null;
+  })[];
+  filters?: DataTimeSource['filters'];
+  animationConfig?: DataTimeSource['animationConfig'];
   annotations?: readonly Annotation[];
   layerOrder?: LayerOrder;
 }): number {
+  const dataTracks = getDataTimeTracks({filters, animationConfig, layers});
   const duration = Math.max(
     getCameraTourDuration(cameraTour),
     getEffectAnimationDuration(effects),
     getLayerAnimationDuration(layers),
+    ...dataTracks.map(({transitions}) => transitions.at(-1)!.endTimeMs),
     getLayerAnimationDuration(
       getAnimationGroups(layerOrder).map(config => ({config, animatableProps: []}))
     ),
@@ -56,7 +65,8 @@ export function getAnimationExportDuration({
   );
   return duration > 0
     ? duration
-    : getEffectAnimationTracks(effects).length > 0 ||
+    : dataTracks.length > 0 ||
+      getEffectAnimationTracks(effects).length > 0 ||
       layers.some(layer => layer.config.isVisible && getLayerAnimationTracks(layer).length > 0) ||
       annotations.some(
         annotation =>
@@ -409,7 +419,9 @@ export function withCameraTourExport<T extends new (...args: any[]) => any>(Base
       // Hubble's default renderer bypasses Kepler's zoom opacity rules. Supply
       // layers from the current frame, including ordinary camera presets.
       const animationTimeMs =
-        this.state.rendering || this.state.previewing ? this.getAnimationTimeMs() : undefined;
+        this.props.framePreview || this.state.rendering || this.state.previewing
+          ? this.getAnimationTimeMs()
+          : undefined;
       let preview = this.props.deckProps?.layers
         ? panel
         : cloneElement(panel, {
