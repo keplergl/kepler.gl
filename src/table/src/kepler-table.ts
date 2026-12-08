@@ -158,6 +158,8 @@ class KeplerTable<F extends Field = Field> {
   filteredIdxCPU?: number[];
   filteredIndexForDomain: number[] = [];
   filteredIndexByLayer: Record<string, number[]> = {};
+  /** @internal Dynamic domain rows for polygon-targeted layers. */
+  filteredIndexForDomainByLayer?: Record<string, number[]>;
   fieldPairs: FieldPair[] = [];
   gpuFilter: GpuFilter;
   filterRecord?: FilterRecord;
@@ -279,6 +281,7 @@ class KeplerTable<F extends Field = Field> {
     this.filteredIndex = allIndexes;
     this.filteredIndexForDomain = allIndexes;
     this.filteredIndexByLayer = {};
+    this.filteredIndexForDomainByLayer = undefined;
     this.sortColumn = undefined;
     // Keep sorting unset on initial imports; only invalidate an existing sort state.
     if (this.sortOrder !== undefined) {
@@ -373,6 +376,7 @@ class KeplerTable<F extends Field = Field> {
     this.filteredIndex = this.allIndexes;
     this.filteredIndexForDomain = this.allIndexes;
     this.filteredIndexByLayer = {};
+    this.filteredIndexForDomainByLayer = undefined;
     this.filteredIdxCPU = undefined;
     this.filterRecord = undefined;
     this.filterRecordCPU = undefined;
@@ -553,6 +557,7 @@ class KeplerTable<F extends Field = Field> {
     this.filteredIndex = allIndexes;
     this.filteredIndexForDomain = allIndexes;
     this.filteredIndexByLayer = {};
+    this.filteredIndexForDomainByLayer = undefined;
     this.filteredIdxCPU = undefined;
     this.filterRecord = undefined;
     this.filterRecordCPU = undefined;
@@ -674,6 +679,7 @@ class KeplerTable<F extends Field = Field> {
       this.filteredIndex = this.allIndexes;
       this.filteredIndexForDomain = this.allIndexes;
       this.filteredIndexByLayer = {};
+      this.filteredIndexForDomainByLayer = undefined;
       return this;
     }
 
@@ -716,6 +722,20 @@ class KeplerTable<F extends Field = Field> {
       dataContainer,
       this.filteredIndex
     );
+    this.filteredIndexForDomainByLayer = undefined;
+    if (Object.keys(this.filteredIndexByLayer).length) {
+      // Domain rows ignore fixed-domain filters and include the effect of dynamic GPU filters.
+      this.filteredIndexForDomainByLayer =
+        this.filteredIndexForDomain === this.filteredIndex
+          ? this.filteredIndexByLayer
+          : computePolygonFilteredIndexByLayer(
+              filters,
+              layers,
+              dataId,
+              dataContainer,
+              this.filteredIndexForDomain
+            );
+    }
 
     return this;
   }

@@ -7117,6 +7117,126 @@ test('#visStateReducer -> POLYGON: native GeoArrow MultiPoint membership', async
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: updates only the targeted layer color domain', async t => {
+  const data = processCsvData(
+    'lat,lng,value\n40,-105,1\n40,-103,20\n40,-102,40\n40,-101,60\n40,-99,100'
+  );
+  const dataset = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
+  await dataset.importData({data});
+  const datasets = {points: dataset};
+  const valueField = dataset.fields.find(field => field.name === 'value');
+  const layers = ['targeted', 'untargeted'].map(id => {
+    const layer = new PointLayer({id, dataId: 'points'});
+    layer.updateLayerConfig({
+      columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}},
+      colorField: valueField,
+      colorScale: 'quantize'
+    });
+    return layer.updateLayerDomain(datasets);
+  });
+
+  const geometry = east => ({
+    type: 'Polygon',
+    coordinates: [
+      [
+        [-104, 39],
+        [east, 39],
+        [east, 41],
+        [-104, 41],
+        [-104, 39]
+      ]
+    ]
+  });
+  const polygon = {id: 'color-domain', type: 'Feature', properties: {}, geometry: geometry(-100)};
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers,
+    layerData: layers.map(layer => layer.formatLayerData(datasets)),
+    layerOrder: layers.map(layer => layer.id)
+  };
+  const colorDomains = () => state.layers.map(layer => layer.config.colorDomain);
+
+  t.deepEqual(
+    colorDomains(),
+    [
+      [1, 100],
+      [1, 100]
+    ],
+    'both legends start from all rows'
+  );
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(layers[0], polygon));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [20, 60],
+      [1, 100]
+    ],
+    'the polygon narrows only its layer domain'
+  );
+
+  const addValueFilter = () => {
+    state = reducer(state, VisStateActions.addFilter('points'));
+    state = reducer(state, VisStateActions.setFilter(1, 'name', 'value'));
+  };
+  addValueFilter();
+  state = reducer(state, VisStateActions.setFilter(1, 'value', [30, 100]));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [40, 60],
+      [40, 100]
+    ],
+    'the targeted domain intersects the polygon and the dynamic GPU filter'
+  );
+
+  state = reducer(state, VisStateActions.removeFilter(1));
+  addValueFilter();
+  state = reducer(
+    state,
+    VisStateActions.setFilter(1, ['gpu', 'fixedDomain', 'value'], [false, true, [30, 100]])
+  );
+  const feature = {...state.filters[0].value, geometry: geometry(-101.5)};
+  state = reducer(state, VisStateActions.setFilter(0, 'value', feature));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [20, 40],
+      [1, 100]
+    ],
+    'tightening the polygon updates its legend without factoring in fixed-domain CPU filters'
+  );
+  t.deepEqual(
+    state.datasets.points.filteredIndexByLayer.targeted,
+    [2],
+    'the CPU filter still hides rows'
+  );
+
+  state = reducer(
+    state,
+    VisStateActions.setFilter(0, 'value', {...feature, geometry: geometry(-103.5)})
+  );
+  t.deepEqual(
+    colorDomains(),
+    [
+      [0, 1],
+      [1, 100]
+    ],
+    'an empty polygon uses the default domain'
+  );
+
+  state = reducer(state, VisStateActions.removeFilter(0));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [1, 100],
+      [1, 100]
+    ],
+    'removing the polygon restores both domains'
+  );
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: unselecting all layers returns sketch', t => {
   const initialState = CloneDeep(StateWFiles.visState);
   const layer = initialState.layers[0];

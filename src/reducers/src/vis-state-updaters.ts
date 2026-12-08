@@ -6106,11 +6106,11 @@ export function updateAllLayerDomainData<S extends VisState>(
 
   state.layers.forEach((oldLayer, i) => {
     if (oldLayer.config.dataId && dataIds.includes(oldLayer.config.dataId)) {
-      // No need to recalculate layer domain if filter has fixed domain
-      const newLayer =
-        updatedFilter && updatedFilter.fixedDomain
-          ? oldLayer
-          : oldLayer.updateLayerDomain(state.datasets, updatedFilter);
+      // Polygon edits change per-layer domains even though they do not affect the dataset domain.
+      const keepDomain = updatedFilter?.fixedDomain && updatedFilter.type !== FILTER_TYPES.polygon;
+      const newLayer = keepDomain
+        ? oldLayer
+        : oldLayer.updateLayerDomain(state.datasets, updatedFilter);
 
       const previousData = state.layerData[i];
       const {layerData, layer} = calculateLayerData(newLayer, state, previousData);

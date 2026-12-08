@@ -1710,7 +1710,12 @@ class Layer implements KeplerLayer {
     }
 
     const range = this.config.visConfig[visualChannel.range];
-    return dataset.getColumnLayerDomain(field, scaleType, range) || defaultDomain;
+    const domainIndex = dataset.filteredIndexForDomainByLayer?.[this.id];
+    const domainTable =
+      domainIndex === undefined
+        ? dataset
+        : copyTableAndUpdate(dataset, {filteredIndexForDomain: domainIndex});
+    return domainTable.getColumnLayerDomain(field, scaleType, range) || defaultDomain;
   }
 
   hasHoveredObject(objectInfo) {
