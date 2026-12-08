@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import {KeplerGlLayers} from '@kepler.gl/layers';
+import {
+  addLayer,
+  layerConfigChange,
+  layerVisConfigChange,
+  receiveMapConfig,
+  redoLayerEdit,
+  reorderLayer,
+  undoLayerEdit,
+  updateMap,
+  wrapTo
+} from '@kepler.gl/actions';
+import rootReducer from './root';
+import core from './core';
+
+function mapState() {
+  const initial = core(undefined, {type: 'init'});
+  const layer = new KeplerGlLayers.PointLayer({id: 'points', label: 'Points', dataId: 'places'});
+  layer.updateLayerVisConfig({opacity: 0.8});
+  return {
+    ...initial,
+    visState: {...initial.visState, layers: [layer], layerOrder: [layer.id], layerData: [{}]}
+  };
+}
+
+test('undo and redo a completed drag on the addressed map after a viewport change', () => {
+  let state = {first: mapState(), second: mapState()};
+  const dispatch = (id: string, action: Parameters<ReturnType<typeof wrapTo>>[0]) => {
+    state = rootReducer(state, wrapTo(id, action)) as typeof state;
+  };
+  const first = state.first.visState.layers[0];
+  const second = state.second.visState.layers[0];
+  dispatch('second', layerVisConfigChange(second, {opacity: 0.7}));
+  for (const opacity of [0.65, 0.5, 0.3]) {
+    dispatch('first', layerVisConfigChange(first, {opacity}, 'drag-1'));
+  }
+  dispatch('first', updateMap({longitude: 42}));
+  dispatch('first', undoLayerEdit());
+  expect(first.config.visConfig.opacity).toBe(0.8);
+  expect(second.config.visConfig.opacity).toBe(0.7);
+  dispatch('first', updateMap({longitude: 64}));
+  dispatch('first', redoLayerEdit());
+  expect(first.config.visConfig.opacity).toBe(0.3);
+  expect(state.first.mapState.longitude).toBe(64);
+  dispatch('first', undoLayerEdit());
+  dispatch('first', layerConfigChange(first, {label: 'Stations'}));
+  dispatch('first', redoLayerEdit());
+  expect(first.config.visConfig.opacity).toBe(0.8);
+  expect(first.config.label).toBe('Stations');
+});
+
+test('restores layer color values and each completed rename independently', () => {
+  let state = mapState();
+  const layer = state.visState.layers[0];
+  const original = [...layer.config.color];
+  state = core(state, layerConfigChange(layer, {color: [1, 2, 3]}));
+  state = core(state, layerConfigChange(layer, {label: 'C'}, 'rename'));
+  state = core(state, layerConfigChange(layer, {label: 'Cities'}, 'rename'));
+  state = core(state, layerConfigChange(layer, {label: 'Towns'}, 'next-rename'));
+  state = core(state, undoLayerEdit());
+  expect(layer.config.label).toBe('Cities');
+  state = core(state, undoLayerEdit());
+  expect(layer.config.label).toBe('Points');
+  state = core(state, undoLayerEdit());
+  expect(layer.config.color).toEqual(original);
+  core(state, redoLayerEdit());
+  expect(layer.config.color).toEqual([1, 2, 3]);
+});
+
+test('restores nested orders and never reinstates an order invalidated by a structural change', () => {
+  let state = core(mapState(), addLayer(undefined, 'places'));
+  const second = state.visState.layers[1].id;
+  const layer = state.visState.layers[0];
+  state = core(state, layerConfigChange(layer, {label: 'Stations'}));
+  const original = state.visState.layerOrder;
+  const order = [
+    {
+      id: 'group',
+      label: 'Group',
+      isVisible: true,
+      isIncludedInLegend: true,
+      layerOrder: ['points', second]
+    }
+  ];
+  state = core(state, reorderLayer(order));
+  state = core(state, undoLayerEdit());
+  expect(state.visState.layerOrder).toEqual(original);
+  state = core(state, redoLayerEdit());
+  expect(state.visState.layerOrder).toEqual(order);
+  state = core(state, addLayer(undefined, 'places'));
+  const withNewLayer = state.visState.layerOrder;
+  state = core(state, undoLayerEdit());
+  expect(state.visState.layerOrder).toEqual(withNewLayer);
+  expect(layer.config.label).toBe('Points');
+});
+
+test('a no-op preserves redo and loading another configuration clears it', () => {
+  let state = mapState();
+  const layer = state.visState.layers[0];
+  state = core(state, layerVisConfigChange(layer, {opacity: 0.3}));
+  state = core(state, undoLayerEdit());
+  state = core(state, layerVisConfigChange(layer, {opacity: 0.8}));
+  state = core(state, redoLayerEdit());
+  expect(layer.config.visConfig.opacity).toBe(0.3);
+  state = core(state, undoLayerEdit());
+  state = core(state, receiveMapConfig({visState: {}}, {keepExistingConfig: true}));
+  core(state, redoLayerEdit());
+  expect(layer.config.visConfig.opacity).toBe(0.8);
+});

@@ -28,6 +28,7 @@ import {
   Filter,
   InteractionConfig,
   LayerOrder,
+  LayerEditHistory,
   MapInfo,
   ParsedFilter,
   ParsedLayer,
@@ -71,6 +72,8 @@ export interface VisState {
   layerData: any[];
   layerToBeMerged: any[];
   layerOrder: LayerOrder;
+  /** Session-only edits for this map instance. */
+  layerEditHistory?: LayerEditHistory;
   layerOrderToBeMerged: any[] | null;
   effects: Effect[];
   effectOrder: string[];

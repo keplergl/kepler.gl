@@ -8,6 +8,7 @@ import React, {
   MouseEventHandler,
   TouchEventHandler
 } from 'react';
+import {generateHashId} from '@kepler.gl/common-utils';
 import {FormattedMessage} from '@kepler.gl/localization';
 import styled from 'styled-components';
 
@@ -79,8 +80,29 @@ function LayerPanelFactory(
 ): React.ComponentType<LayerPanelProps> {
   class LayerPanel extends Component<LayerPanelProps, {isJsonEditorActive: boolean}> {
     state = {isJsonEditorActive: false};
+    private pointerGroup?: string;
+    private labelGroup?: string;
+
+    startPointerEdit = () => {
+      this.pointerGroup = generateHashId();
+      window.addEventListener('pointerup', this.endPointerEdit);
+      window.addEventListener('pointercancel', this.endPointerEdit);
+      window.addEventListener('blur', this.endPointerEdit);
+    };
+
+    endPointerEdit = () => {
+      this.pointerGroup = undefined;
+      window.removeEventListener('pointerup', this.endPointerEdit);
+      window.removeEventListener('pointercancel', this.endPointerEdit);
+      window.removeEventListener('blur', this.endPointerEdit);
+    };
+
+    componentWillUnmount() {
+      this.endPointerEdit();
+    }
+
     updateLayerConfig = (newProp: Partial<LayerBaseConfig>) => {
-      this.props.layerConfigChange(this.props.layer, newProp);
+      this.props.layerConfigChange(this.props.layer, newProp, this.pointerGroup);
     };
 
     updateLayerType = (newType: string) => {
@@ -90,7 +112,7 @@ function LayerPanelFactory(
     };
 
     updateLayerVisConfig = (newVisConfig: Partial<LayerVisConfig>) => {
-      this.props.layerVisConfigChange(this.props.layer, newVisConfig);
+      this.props.layerVisConfigChange(this.props.layer, newVisConfig, this.pointerGroup);
     };
 
     updateLayerColorUI = (...args: [string, NestedPartial<ColorUI>]) => {
@@ -110,7 +132,8 @@ function LayerPanelFactory(
     };
 
     _updateLayerLabel: ChangeEventHandler<HTMLInputElement> = ({target: {value}}) => {
-      this.updateLayerConfig({label: value});
+      this.labelGroup ??= generateHashId();
+      this.props.layerConfigChange(this.props.layer, {label: value}, this.labelGroup);
     };
 
     _toggleVisibility: MouseEventHandler = e => {
@@ -202,6 +225,10 @@ function LayerPanelFactory(
           className={`layer-panel ${this.props.className}`}
           data-testid={dataTestIds.layerPanel}
           style={this.props.style}
+          onPointerDownCapture={this.startPointerEdit}
+          onBlurCapture={() => {
+            this.labelGroup = undefined;
+          }}
           onMouseDown={this.props.onMouseDown}
           onTouchStart={this.props.onTouchStart}
         >

@@ -364,6 +364,19 @@ export type LayerOrderGroup = {
 
 export type LayerOrderEntry = string | LayerOrderGroup;
 export type LayerOrder = LayerOrderEntry[];
+export type LayerEditSnapshot =
+  | {property: 'order'; value: LayerOrder}
+  | {property: 'label'; layerId: string; value: string}
+  | {property: 'color' | 'strokeColor' | 'targetColor'; layerId: string; value: RGBColor}
+  | {property: 'opacity'; layerId: string; value: number};
+
+export type LayerEditEntry = {
+  before: LayerEditSnapshot;
+  after: LayerEditSnapshot;
+  group?: string;
+};
+
+export type LayerEditHistory = {past: LayerEditEntry[]; future: LayerEditEntry[]};
 export type FlatLayerOrder = string[];
 export type LayerOrderHierarchyEntry = ['layer', any] | ['layerGroup', LayerOrderGroup];
 export type LayerOrderHierarchy = LayerOrderHierarchyEntry[];

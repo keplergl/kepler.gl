@@ -126,6 +126,7 @@ export default function SidePanelFactory(
       overlayBlending,
       layerClasses,
       layerOrder,
+      layerEditHistory,
       interactionConfig,
       panels = fullPanels,
       mapInfo = {},
@@ -254,6 +255,7 @@ export default function SidePanelFactory(
                     cameraTour={cameraTour}
                     layerClasses={layerClasses}
                     layerOrder={layerOrder}
+                    layerEditHistory={layerEditHistory}
                     layerBlending={layerBlending}
                     overlayBlending={overlayBlending}
                     mapStyle={mapStyle}

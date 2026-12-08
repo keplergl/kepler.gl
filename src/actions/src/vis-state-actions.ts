@@ -40,6 +40,9 @@ import {createAction} from '@reduxjs/toolkit';
 // TODO - import LoaderObject type from @loaders.gl/core when supported
 // TODO - import LoadOptions type from @loaders.gl/core when supported
 
+export const undoLayerEdit = createAction(ActionTypes.UNDO_LAYER_EDIT);
+export const redoLayerEdit = createAction(ActionTypes.REDO_LAYER_EDIT);
+
 export type ApplyLayerConfigUpdaterAction = {
   oldLayerId: string;
   newLayerConfig: ParsedLayer;
@@ -69,6 +72,7 @@ export function applyLayerConfig(
 }
 
 export type LayerConfigChangeUpdaterAction = {
+  historyGroup?: string;
   oldLayer: Layer;
   newConfig: Partial<Layer['config']>;
 };
@@ -81,12 +85,14 @@ export type LayerConfigChangeUpdaterAction = {
  */
 export function layerConfigChange(
   oldLayer: Layer,
-  newConfig: Partial<LayerBaseConfig>
+  newConfig: Partial<LayerBaseConfig>,
+  historyGroup?: string
 ): Merge<LayerConfigChangeUpdaterAction, {type: typeof ActionTypes.LAYER_CONFIG_CHANGE}> {
   return {
     type: ActionTypes.LAYER_CONFIG_CHANGE,
     oldLayer,
-    newConfig
+    newConfig,
+    ...(historyGroup ? {historyGroup} : {})
   };
 }
 
@@ -234,6 +240,7 @@ export function layerVisualChannelConfigChange(
   };
 }
 export type LayerVisConfigChangeUpdaterAction = {
+  historyGroup?: string;
   oldLayer: Layer;
   newVisConfig: Partial<LayerVisConfig>;
 };
@@ -247,12 +254,14 @@ export type LayerVisConfigChangeUpdaterAction = {
  */
 export function layerVisConfigChange(
   oldLayer: Layer,
-  newVisConfig: Partial<LayerVisConfig>
+  newVisConfig: Partial<LayerVisConfig>,
+  historyGroup?: string
 ): Merge<LayerVisConfigChangeUpdaterAction, {type: typeof ActionTypes.LAYER_VIS_CONFIG_CHANGE}> {
   return {
     type: ActionTypes.LAYER_VIS_CONFIG_CHANGE,
     oldLayer,
-    newVisConfig
+    newVisConfig,
+    ...(historyGroup ? {historyGroup} : {})
   };
 }
 export type LayerColorUIChangeUpdaterAction = {

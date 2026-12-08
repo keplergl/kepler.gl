@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import {
+  ActionTypes,
+  layerConfigChange,
+  layerVisConfigChange,
+  reorderLayer
+} from '@kepler.gl/actions';
+import type {VisState} from '@kepler.gl/schemas';
+import type {LayerEditHistory, LayerEditSnapshot} from '@kepler.gl/types';
+import cloneDeep from 'es-toolkit/compat/cloneDeep';
+import isEqual from 'es-toolkit/compat/isEqual';
+import type {AnyAction} from 'redux';
+import type {KeplerGlState} from './core';
+
+const limit = 50;
+const emptyHistory: LayerEditHistory = {past: [], future: []};
+
+function snapshot(state: VisState, action: AnyAction): LayerEditSnapshot | undefined {
+  if (
+    action.type === ActionTypes.REORDER_LAYER ||
+    action.type === ActionTypes.SWAP_LAYER_ORDER_ENTRIES
+  ) {
+    return {property: 'order', value: cloneDeep(state.layerOrder)};
+  }
+  const base = action.type === ActionTypes.LAYER_CONFIG_CHANGE;
+  if (!base && action.type !== ActionTypes.LAYER_VIS_CONFIG_CHANGE) return;
+  const keys = Object.keys((base ? action.newConfig : action.newVisConfig) ?? {});
+  if (keys.length !== 1) return;
+  const [property] = keys;
+  const layer = state.layers.find(item => item.id === action.oldLayer?.id);
+  if (!layer) return;
+  const layerId = layer.id;
+  if (base) {
+    if (property === 'label') return {property, layerId, value: layer.config.label};
+    if (property === 'color') return {property, layerId, value: cloneDeep(layer.config.color)};
+  } else {
+    const value = layer.config.visConfig[property];
+    if (property === 'opacity') return {property, layerId, value};
+    if (property === 'strokeColor' || property === 'targetColor') {
+      return {property, layerId, value: cloneDeep(value)};
+    }
+  }
+  return undefined;
+}
+
+function restoreAction(state: VisState, snapshot: LayerEditSnapshot) {
+  if (snapshot.property === 'order') return reorderLayer(cloneDeep(snapshot.value));
+  const layer = state.layers.find(item => item.id === snapshot.layerId);
+  if (!layer) return;
+  if (snapshot.property === 'label') return layerConfigChange(layer, {label: snapshot.value});
+  if (snapshot.property === 'color')
+    return layerConfigChange(layer, {color: cloneDeep(snapshot.value)});
+  return layerVisConfigChange(layer, {[snapshot.property]: cloneDeep(snapshot.value)});
+}
+
+function setHistory(state: KeplerGlState, layerEditHistory: LayerEditHistory) {
+  return {...state, visState: {...state.visState, layerEditHistory}};
+}
+
+const resetActions = new Set<string>([
+  ActionTypes.RECEIVE_MAP_CONFIG,
+  ActionTypes.RESET_MAP_CONFIG,
+  ActionTypes.ADD_DATA_TO_MAP,
+  ActionTypes.REPLACE_DATA_IN_MAP,
+  ActionTypes.CONFIRM_REPLACE_DATASET,
+  ActionTypes.REMOVE_DATASET,
+  ActionTypes.REFRESH_DATASET_SUCCESS,
+  ActionTypes.UPDATE_DATASET,
+  ActionTypes.UPDATE_VIS_DATA,
+  ActionTypes.RENAME_TABLE_COLUMN,
+  ActionTypes.DELETE_TABLE_COLUMN,
+  ActionTypes.CHANGE_TABLE_COLUMN_TYPE,
+  ActionTypes.APPLY_LAYER_CONFIG,
+  ActionTypes.LAYER_TYPE_CHANGE
+]);
+
+// Untracked authoring operations start a new branch after an undo. Navigation,
+// selection, playback, panel state and asynchronous progress leave redo available.
+const otherEdits = new Set<string>([
+  ActionTypes.ADD_FILTER,
+  ActionTypes.SET_FILTER,
+  ActionTypes.REMOVE_FILTER,
+  ActionTypes.APPLY_FILTER_CONFIG,
+  ActionTypes.CREATE_OR_UPDATE_FILTER,
+  ActionTypes.LAYER_TOGGLE_VISIBILITY,
+  ActionTypes.TOGGLE_LAYER_FOR_MAP,
+  ActionTypes.LAYER_VISUAL_CHANNEL_CHANGE,
+  ActionTypes.LAYER_TEXT_LABEL_CHANGE,
+  ActionTypes.INTERACTION_CONFIG_CHANGE,
+  ActionTypes.MAP_STYLE_CHANGE,
+  ActionTypes.MAP_CONFIG_CHANGE,
+  ActionTypes.SET_BACKGROUND_COLOR,
+  ActionTypes.SET_3D_BUILDING_COLOR,
+  ActionTypes.ADD_ANNOTATION,
+  ActionTypes.REMOVE_ANNOTATION,
+  ActionTypes.UPDATE_ANNOTATION,
+  ActionTypes.DUPLICATE_ANNOTATION,
+  ActionTypes.SET_CAMERA_BOOKMARKS,
+  ActionTypes.SET_CAMERA_TOUR,
+  ActionTypes.ADD_CHART,
+  ActionTypes.UPDATE_CHART,
+  ActionTypes.REMOVE_CHART,
+  ActionTypes.ADD_EFFECT,
+  ActionTypes.UPDATE_EFFECT,
+  ActionTypes.REMOVE_EFFECT,
+  ActionTypes.REORDER_EFFECT,
+  ActionTypes.SET_FEATURES,
+  ActionTypes.DELETE_FEATURE,
+  ActionTypes.SET_EDITOR_FEATURE_PROPERTIES,
+  ActionTypes.SET_MAP_INFO,
+  ActionTypes.UPDATE_LAYER_BLENDING,
+  ActionTypes.UPDATE_OVERLAY_BLENDING
+]);
+
+// The public core reducer accepts partial preload state and embedder-defined slices.
+type InstanceReducer = (state: any, action: any) => any;
+
+export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
+  return (state, action) => {
+    if (!state?.visState) return reduce(state, action);
+    const vis: VisState = state.visState;
+    const history = vis.layerEditHistory ?? emptyHistory;
+    const redo = action.type === ActionTypes.REDO_LAYER_EDIT;
+    if (redo || action.type === ActionTypes.UNDO_LAYER_EDIT) {
+      const source = redo ? history.future : history.past;
+      const entry = source.at(-1);
+      if (!entry) return state;
+      const restore = restoreAction(vis, redo ? entry.after : entry.before);
+      // An embedder or an untracked compound edit may have changed this target.
+      if (!restore || !isEqual(snapshot(vis, restore), redo ? entry.before : entry.after)) {
+        return setHistory(state, emptyHistory);
+      }
+      return setHistory(
+        reduce(state, restore),
+        redo
+          ? {past: [...history.past, entry], future: source.slice(0, -1)}
+          : {past: source.slice(0, -1), future: [...history.future, entry]}
+      );
+    }
+
+    // Layer instances are mutable. Read the value before the real updater runs.
+    const before = snapshot(vis, action);
+    const next: KeplerGlState = reduce(state, action);
+    if (before) {
+      const after = snapshot(next.visState, action);
+      if (!after || isEqual(before, after)) return next;
+      const last = history.past.at(-1);
+      const group: string | undefined = action.historyGroup;
+      const merge = group && group === last?.group && isEqual(before, last.after);
+      const past = merge ? history.past.slice(0, -1) : history.past.slice(1 - limit);
+      const start = merge ? last.before : before;
+      if (!isEqual(start, after)) past.push({before: start, after, group});
+      return setHistory(next, {past, future: []});
+    }
+    if (next === state || (!history.past.length && !history.future.length)) return next;
+    if (resetActions.has(action.type)) {
+      return setHistory(next, emptyHistory);
+    }
+    // An older order could reintroduce a removed group or hide a newly added layer.
+    // Independent property edits still apply to layers that survived.
+    if (vis.layerOrder !== next.visState.layerOrder) {
+      const ids = new Set(next.visState.layers.map(layer => layer.id));
+      return setHistory(next, {
+        past: history.past.filter(
+          ({before}) => before.property !== 'order' && ids.has(before.layerId)
+        ),
+        future: []
+      });
+    }
+    const changedLayer =
+      action.type === ActionTypes.LAYER_VIS_CONFIG_CHANGE ||
+      (action.type === ActionTypes.LAYER_CONFIG_CHANGE &&
+        Object.keys(action.newConfig).some(key => key !== 'isConfigActive'));
+    if (history.future.length && (changedLayer || otherEdits.has(action.type))) {
+      return setHistory(next, {past: history.past, future: []});
+    }
+    return next;
+  };
+}

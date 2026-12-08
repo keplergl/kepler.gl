@@ -50,6 +50,7 @@ import {
   MISSING_MAPBOX_TOKEN
 } from '@kepler.gl/constants';
 
+import {handleLayerHistoryShortcut, focusMapForShortcut} from './layer-history-shortcuts';
 import SidePanelFactory from './side-panel';
 import MapContainerFactory, {MapContainerProps} from './map-container';
 import MapsLayoutFactory from './maps-layout';
@@ -242,6 +243,7 @@ export const sidePanelSelector = (props: KeplerGLProps, availableProviders, filt
   cameraBookmarks: props.visState.cameraBookmarks,
   cameraTour: props.visState.cameraTour,
   layerOrder: props.visState.layerOrder,
+  layerEditHistory: props.visState.layerEditHistory,
   layerClasses: props.visState.layerClasses,
   interactionConfig: props.visState.interactionConfig,
   mapInfo: props.visState.mapInfo,
@@ -745,6 +747,17 @@ function KeplerGlFactory(
                         height: `${height}px`
                       }}
                       ref={this.root}
+                      tabIndex={-1}
+                      onPointerDownCapture={focusMapForShortcut}
+                      onKeyDown={event => {
+                        if (!readOnly && !uiState.readOnly && !uiState.currentModal) {
+                          handleLayerHistoryShortcut(
+                            event,
+                            visState.layerEditHistory,
+                            this.props.visStateActions
+                          );
+                        }
+                      }}
                     >
                       <NotificationPanel {...notificationPanelFields} />
                       <RemoteDatasetRefreshController
@@ -769,7 +782,7 @@ function KeplerGlFactory(
                           request={uiState.cameraTourPlaybackRequest}
                         >
                           <MapViewStateContextProvider mapState={this.props.mapState}>
-                            <DndContext visState={visState}>
+                            <DndContext visState={visState} dispatch={this.props.dispatch}>
                               {!uiState.readOnly && !readOnly && <SidePanel {...sideFields} />}
                               <MapsLayout
                                 provideViewState={false}

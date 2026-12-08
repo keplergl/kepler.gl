@@ -22,11 +22,11 @@ import {LAYER_BLENDINGS, OVERLAY_BLENDINGS, PANEL_VIEW_TOGGLES} from '@kepler.gl
 import {Layer, LayerClassesType} from '@kepler.gl/layers';
 import {UIStateActions, VisStateActions, MapStateActions, ActionHandler} from '@kepler.gl/actions';
 import {SidePanelItem} from '../types';
-import {MapState, PanelListView, LayerOrder} from '@kepler.gl/types';
+import {MapState, PanelListView, LayerOrder, LayerEditHistory} from '@kepler.gl/types';
 import {Datasets} from '@kepler.gl/table';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import PanelHeaderActionFactory from './panel-header-action';
-import {Folder} from '../common/icons';
+import {ArrowLeft, ArrowRight, Folder} from '../common/icons';
 
 type LayerBlendingSelectorProps = {
   layerBlending: string;
@@ -44,6 +44,7 @@ type LayerManagerProps = {
   datasets: Datasets;
   layers: Layer[];
   layerOrder: LayerOrder;
+  layerEditHistory?: LayerEditHistory;
   layerClasses: LayerClassesType;
   layerBlending: string;
   overlayBlending: string;
@@ -165,6 +166,7 @@ function LayerManagerFactory(
     datasets,
     intl,
     layerOrder,
+    layerEditHistory,
     panelListView,
     panelMetadata,
     layerClasses,
@@ -180,6 +182,7 @@ function LayerManagerFactory(
     mapStateActions,
     mapState
   }) => {
+    const historyControlId = React.useId();
     const {addLayer} = visStateActions;
     const {togglePanelListView} = uiStateActions;
     const onAddLayer = useCallback(
@@ -296,6 +299,29 @@ function LayerManagerFactory(
             className="layer-manager-title"
             title={intl.formatMessage({id: panelMetadata.label})}
           >
+            {(['undo', 'redo'] as const).map(direction => {
+              const undo = direction === 'undo';
+              const edit = (undo ? layerEditHistory?.past : layerEditHistory?.future)?.at(-1);
+              const property = edit?.before.property;
+              const name =
+                property === 'targetColor' || property === 'strokeColor' ? 'color' : property;
+              const message = name
+                ? `layerHistory.${direction}.${name}`
+                : `layerHistory.${direction}.empty`;
+              return (
+                <PanelHeaderAction
+                  key={direction}
+                  id={historyControlId}
+                  disabled={!edit}
+                  onClick={() =>
+                    undo ? visStateActions.undoLayerEdit() : visStateActions.redoLayerEdit()
+                  }
+                  IconComponent={undo ? ArrowLeft : ArrowRight}
+                  tooltip={message}
+                  ariaLabel={intl.formatMessage({id: message})}
+                />
+              );
+            })}
             {enableLayerGroups ? (
               <PanelHeaderAction
                 className="layer-group__create"
