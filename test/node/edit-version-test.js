@@ -176,22 +176,7 @@ function withReleaseFixture(callback) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-prepare-release-'));
   const write = (file, content) => fs.writeFileSync(path.join(cwd, file), content);
   const read = file => fs.readFileSync(path.join(cwd, file), 'utf8');
-  const git = (...args) =>
-    execFileSync(
-      'git',
-      [
-        '-c',
-        'user.name=Release Test',
-        '-c',
-        'user.email=release@example.test',
-        '-c',
-        'commit.gpgsign=false',
-        '-c',
-        'core.hooksPath=/dev/null',
-        ...args
-      ],
-      {cwd, encoding: 'utf8', stdio: 'pipe'}
-    ).trim();
+  const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8', stdio: 'pipe'}).trim();
   const commit = subject => {
     git('commit', '--allow-empty', '-m', subject);
     return git('rev-parse', '--short', 'HEAD');
@@ -206,7 +191,16 @@ function withReleaseFixture(callback) {
       path.join(ROOT, 'scripts/prepare-release.js'),
       path.join(cwd, 'scripts/prepare-release.js')
     );
-    // Stub the bump and check commands; exercise Git and changelog IO for real.
+    // Exercise Git against a local bare remote. Only Yarn and GitHub are stubbed.
+    write(
+      'bin/gh',
+      `#!/usr/bin/env node
+require('fs').writeFileSync('.git/gh-args.json', JSON.stringify(process.argv.slice(2)));
+if (process.env.RELEASE_TEST_PR_FAIL) process.exit(1);
+console.log('https://github.example/release/pull/1');
+`
+    );
+    fs.chmodSync(path.join(cwd, 'bin/gh'), 0o755);
     write(
       'bin/yarn',
       `#!/usr/bin/env node
@@ -225,14 +219,22 @@ if (args.length !== 2 || args[0] !== 'bump-version') process.exit(2);
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 pkg.version = args[1];
 fs.writeFileSync('package.json', JSON.stringify(pkg));
+fs.writeFileSync('yarn.lock', 'version: ' + args[1]);
 `
     );
     fs.chmodSync(path.join(cwd, 'bin/yarn'), 0o755);
     // The local manifest is deliberately ahead of the changelog baseline.
     write('package.json', JSON.stringify({version: '3.3.0-alpha.99'}));
     write('CHANGELOG.md', releaseChangelog);
-    git('init', '--quiet');
-    git('add', 'package.json', 'CHANGELOG.md');
+    git('init', '--quiet', '--initial-branch=master');
+    git('config', 'user.name', 'Release Test');
+    git('config', 'user.email', 'release@example.test');
+    git('config', 'commit.gpgsign', 'false');
+    git('config', 'core.hooksPath', '/dev/null');
+    git('init', '--quiet', '--bare', '.git/origin.git');
+    git('remote', 'add', 'origin', path.join(cwd, '.git/origin.git'));
+    write('.git/info/exclude', '/checked-release.json\n/bump-args.json\n');
+    git('add', '--all');
     commit('already released');
     git('tag', 'v3.3.0-alpha.22');
     const env = {
@@ -295,6 +297,72 @@ test('release:prepare bumps via the existing command and prepends commits since 
     t.ok(repeated.stderr.includes('already contains version'), 'explains the duplicate');
     t.equal(read('CHANGELOG.md'), updated, 'does not duplicate or overwrite the new section');
   });
+  t.end();
+});
+
+test('release:prepare pushes the checked changes and requests review of the release branch', t => {
+  withReleaseFixture(({read, git, commit, cli}) => {
+    const base = commit('fix: include in the release');
+    const version = '3.3.0-alpha.31';
+    const branch = `chore/${version}`;
+    const result = cli([version]);
+    t.equal(result.status, 0, result.stderr || 'the release PR was created');
+    t.ok(result.stdout.includes('https://github.example/release/pull/1'), 'prints the PR URL');
+    t.equal(git('branch', '--show-current'), branch, 'checks out the versioned branch');
+    t.equal(git('rev-parse', '--short', 'master'), base, 'preserves the starting branch');
+    t.equal(git('log', '-1', '--format=%s'), `chore: ${version}`, 'uses the release commit subject');
+    t.ok(git('log', '-1', '--format=%b').includes('Signed-off-by: Release Test'), 'signs off');
+    t.deepEqual(
+      git('diff', '--name-only', 'master..HEAD').split('\n'),
+      [releaseWorkflowPath, 'CHANGELOG.md', 'package.json', 'yarn.lock'],
+      'commits tracked changes and the newly generated lockfile'
+    );
+    t.equal(
+      git('--git-dir=.git/origin.git', 'rev-parse', `refs/heads/${branch}`),
+      git('rev-parse', 'HEAD'),
+      'the remote release branch contains the local commit'
+    );
+    const args = JSON.parse(read('.git/gh-args.json'));
+    t.deepEqual(args.slice(0, 2), ['pr', 'create'], 'opens a pull request');
+    const option = flag => args[args.indexOf(flag) + 1];
+    t.equal(option('--repo'), 'keplergl/kepler.gl');
+    t.equal(option('--base'), 'master');
+    t.equal(option('--head'), branch);
+    t.equal(option('--reviewer'), 'lixun910');
+    t.ok(args.includes('--draft'), 'opens the PR as a draft');
+  });
+  t.end();
+});
+
+test('release:prepare keeps pre-existing local changes out of the release PR', t => {
+  withReleaseFixture(({cwd, write, read, git, commit, cli}) => {
+    commit('fix: include in the release');
+    write('notes.txt', 'local work');
+    const result = cli(['3.3.0']);
+    t.notEqual(result.status, 0, 'rejects a dirty checkout');
+    t.ok(result.stderr.includes('Commit or stash'), 'explains how to proceed');
+    t.equal(read('notes.txt'), 'local work');
+    t.equal(git('branch', '--show-current'), 'master');
+    t.notOk(fs.existsSync(path.join(cwd, 'bump-args.json')), 'stops before changing versions');
+  });
+  t.end();
+});
+
+test('release:prepare preserves the release commit if pushing or creating the PR fails', t => {
+  for (const failure of ['push', 'pr']) {
+    withReleaseFixture(({cwd, git, commit, cli}) => {
+      commit('fix: include in the release');
+      if (failure === 'push') git('config', 'remote.origin.pushurl', path.join(cwd, 'missing.git'));
+      const result = cli(['3.3.0'], {RELEASE_TEST_PR_FAIL: '1'});
+      t.notEqual(result.status, 0, `reports the failed ${failure} step`);
+      t.equal(git('log', '-1', '--format=%s'), 'chore: 3.3.0', 'preserves the release commit');
+      t.equal(
+        fs.existsSync(path.join(cwd, '.git/gh-args.json')),
+        failure === 'pr',
+        'calls GitHub only after a successful push'
+      );
+    });
+  }
   t.end();
 });
 
@@ -416,13 +484,13 @@ test('release:prepare leaves the changelog untouched if the existing bump comman
     t.equal(read('CHANGELOG.md'), releaseChangelog, 'does not add a release section');
     t.equal(read(releaseWorkflowPath), releaseWorkflow, 'does not change the workflow default');
     t.notOk(fs.existsSync(path.join(cwd, 'checked-release.json')), 'does not run release checks');
-    t.notOk(result.stdout.includes('Updated CHANGELOG.md'), 'does not report completion');
+    t.notOk(fs.existsSync(path.join(cwd, '.git/gh-args.json')), 'does not call GitHub');
   });
   t.end();
 });
 
 test('release:prepare preserves prepared changes and explains how to retry failed checks', t => {
-  withReleaseFixture(({read, commit, cli}) => {
+  withReleaseFixture(({cwd, read, git, commit, cli}) => {
     commit('new change');
     const result = cli(['3.3.0'], {RELEASE_TEST_CHECK_FAIL: '1'});
     t.equal(result.status, 1, 'reports the failed release check');
@@ -439,7 +507,9 @@ test('release:prepare preserves prepared changes and explains how to retry faile
       'checks run after preparation'
     );
     t.ok(result.stderr.includes('yarn release:check'), 'directs the user to retry only the checks');
-    t.notOk(result.stdout.includes('Updated CHANGELOG.md'), 'does not report completion');
+    t.equal(git('branch', '--list', 'chore/3.3.0'), '', 'does not create a release branch');
+    t.equal(git('branch', '--show-current'), 'master', 'stays on the original branch');
+    t.notOk(fs.existsSync(path.join(cwd, '.git/gh-args.json')), 'does not call GitHub');
   });
   t.end();
 });

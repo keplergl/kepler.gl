@@ -390,16 +390,16 @@ By generating builds for new and updated PRs we support CI/CD so developers can 
 
 ### Publish kepler.gl package to NPM
 
-1. **Prepare locally** from a release branch based on up-to-date `master`. Run from the repository root, replacing the example version:
+1. **Prepare the release PR** from a clean, up-to-date checkout of `master`. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
 
    ```bash
    git fetch --tags
    yarn release:prepare 3.3.0-alpha.24
    ```
 
-   This updates versions, the changelog, and the publisher's default version, then runs release checks.
+   After updating versions, the changelog and the publisher's default version, the command runs `yarn release:check`. When both dry runs pass, it creates `chore/<version>`, stages all changes, makes a signed-off `chore: <version>` commit and pushes the branch to `origin`. It opens a draft PR against `master`, requests review from Xun Li (`lixun910`) and prints the PR URL.
 
-2. **Review and commit all generated changes**, open a PR, and merge it into `master`. Remove duplicate or irrelevant changelog entries during review.
+2. **Review the generated changes** and push any changelog edits to the release branch. Mark the PR ready for review and merge it into `master` after review.
 
 3. **Publish** through GitHub **Actions → npm Manual Publisher → Run workflow**. Select `master`, confirm the prefilled version, and check **publish**. CI checks again, publishes the packages to npm `latest` (including alphas), and creates the GitHub release automatically.
 
@@ -411,7 +411,8 @@ Keep the old **Node.js Package** workflow disabled and idle. Each published pack
 
 #### If a step fails
 
-- **Local checks:** fix the errors, then run `yarn release:check` again. Keep the prepared changes.
+- If local checks fail, fix the prepared changes and run `yarn release:check` again. Once it passes, create the release branch, commit, push and open the PR as described above.
+- If a Git or GitHub step fails after checks pass, keep the prepared files or commit. Use `git status` to see where preparation stopped, then resume with the failed step. If the push succeeded, check for an existing PR on the release branch before retrying `gh pr create`.
 - **CI preparation:** start a new run if preparation failed before publishing began.
 - **CI publishing:** use **Re-run failed jobs** on the same run. Do not rerun all jobs or start a new run to resume uploads. Missing artifacts or an already-existing GitHub release need manual review.
 
