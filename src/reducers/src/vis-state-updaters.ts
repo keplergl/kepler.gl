@@ -741,18 +741,48 @@ export function layerConfigChangeUpdater(
   }
 
   let newLayer = oldLayer.updateLayerConfig(action.newConfig);
+  let newState = state;
+  const {dataId} = newLayer.config;
+  const polygon =
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    dataId &&
+    (props.includes('columns') || props.includes('columnMode')) &&
+    state.filters.find(
+      filter =>
+        filter.type === FILTER_TYPES.polygon &&
+        filter.enabled !== false &&
+        filter.dataId.includes(dataId) &&
+        filter.layerId?.includes(newLayer.id)
+    );
+  if (dataId && polygon) {
+    const dataset = state.datasets[dataId];
+    // These polygon predicates read parsed geometry or cached centroids from the layer.
+    if (
+      newLayer.hasAllColumns() &&
+      (polygonFilterDependsOnLayerMeta(newLayer) ||
+        newLayer.type === LAYER_TYPES.hexagonId ||
+        props.includes('columnMode'))
+    ) {
+      newLayer.updateLayerMeta(
+        dataset,
+        newLayer.getPositionAccessor(dataset.dataContainer, dataset)
+      );
+    }
+    const layers = state.layers.map((layer, i) => (i === idx ? newLayer : layer));
+    const datasets = applyFiltersToDatasets([dataId], state.datasets, state.filters, layers);
+    newState = updateFilterPlotsAfterFiltering({...state, layers, datasets}, [dataId]);
+    newLayer = newLayer.updateLayerDomain(datasets, polygon);
+  }
 
   let layerData;
-
   if (newLayer.shouldCalculateLayerData(props)) {
     const oldLayerData = state.layerData[idx];
 
-    const updateLayerDataResult = calculateLayerData(newLayer, state, oldLayerData);
+    const updateLayerDataResult = calculateLayerData(newLayer, newState, oldLayerData);
     newLayer = updateLayerDataResult.layer;
     layerData = updateLayerDataResult.layerData;
   }
 
-  let newState = state;
   if ('isVisible' in action.newConfig) {
     newState = updatelayerVisibilty(newState, newLayer, action.newConfig.isVisible);
   }

@@ -7439,6 +7439,95 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: changing coordinates refreshes visible rows and scales together', async t => {
+  const previous = getApplicationConfig().enablePolygonFilteredLayerDomains;
+  t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previous}));
+  initApplicationConfig({enablePolygonFilteredLayerDomains: true});
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'points'},
+    data: processCsvData(
+      [
+        'lat,lng,alt_lng,value,time,geometry',
+        '10,14,10,1,2020-01-01T00:00:00Z,POINT (10 10)',
+        '10,10,14,20,2020-01-02T00:00:00Z,POINT (14 10)',
+        '10,12,16,40,2020-01-03T00:00:00Z,POINT (16 10)',
+        '10,16,12,100,2020-01-04T00:00:00Z,POINT (12 10)'
+      ].join('\n')
+    )
+  });
+  const field = datasets.points.fields.find(f => f.name === 'value');
+  const point = new PointLayer({id: 'points-layer', dataId: 'points'});
+  point.updateLayerConfig({
+    columns: {
+      lat: {value: 'lat', fieldIdx: 0},
+      lng: {value: 'lng', fieldIdx: 1},
+      geojson: {value: 'geometry', fieldIdx: 5}
+    },
+    colorField: field,
+    colorScale: 'quantize',
+    sizeField: field,
+    sizeScale: 'sqrt'
+  });
+  point.updateLayerVisConfig({fillOpacityField: 'value', fillOpacityScale: 'linear'});
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [point],
+    layerData: [point.formatLayerData(datasets)],
+    layerOrder: [point.id]
+  };
+  const check = (rows, bounds, message) => {
+    const {colorDomain, sizeDomain} = state.layers[0].config;
+    const {data, fillOpacityDomain} = state.layerData[0];
+    t.deepEqual(
+      [
+        state.datasets.points.filteredIndexByLayer[point.id],
+        data.map(row => row.index),
+        colorDomain,
+        sizeDomain,
+        fillOpacityDomain
+      ],
+      [rows, rows, bounds, bounds, bounds],
+      message
+    );
+  };
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(point, mockStartRegionPolygon));
+  state = reducer(state, VisStateActions.addFilter('points'));
+  state = reducer(state, VisStateActions.setFilter(1, 'name', 'time'));
+  check([1, 2], [20, 40], 'initial coordinates');
+  const setLongitude = lng => {
+    const layer = state.layers[0];
+    state = reducer(
+      state,
+      VisStateActions.layerConfigChange(layer, {columns: {...layer.config.columns, lng}})
+    );
+  };
+  setLongitude({value: 'alt_lng', fieldIdx: 2});
+  check([0, 3], [1, 100], 'new coordinates take effect on the column edit');
+  const [start, end] = state.filters[1].domain;
+  state = reducer(state, VisStateActions.setFilter(1, 'value', [start, end - 86400000]));
+  check([0, 3], [1, 100], 'fixed-domain time slider preserves the new polygon bounds');
+  setLongitude({value: null, fieldIdx: -1});
+  t.deepEqual(
+    state.datasets.points.filteredIndexByLayer[point.id],
+    [],
+    'clearing longitude clears polygon membership'
+  );
+  setLongitude({value: 'lng', fieldIdx: 1});
+  check([1, 2], [20, 40], 'restoring longitude rebuilds the scales');
+  state = reducer(
+    state,
+    VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'geojson'})
+  );
+  check([0, 3], [1, 100], 'switching only the coordinate mode uses the new geometry');
+  state = reducer(
+    state,
+    VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'points'})
+  );
+  check([1, 2], [20, 40], 'switching back uses the original coordinate columns');
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: unselecting all layers returns sketch', t => {
   const initialState = CloneDeep(StateWFiles.visState);
   const layer = initialState.layers[0];

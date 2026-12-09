@@ -46,6 +46,7 @@ import {
 
 import {generateHashId, toArray, notNullorUndefined, getCentroid} from '@kepler.gl/common-utils';
 import {DataContainerInterface} from './data-container-interface';
+import {getApplicationConfig} from './application-config';
 import {set} from './utils';
 import {timeToUnixMilli, unique} from './data-utils';
 import {
@@ -560,7 +561,10 @@ function hasFiniteLngLat(pos: unknown): pos is number[] {
 }
 
 export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
-  if (layer.type === LAYER_TYPES.flow && layer.hasAllColumns?.() === false) {
+  if (
+    (layer.type === LAYER_TYPES.flow || getApplicationConfig().enablePolygonFilteredLayerDomains) &&
+    layer.hasAllColumns?.() === false
+  ) {
     return () => false;
   }
   const getPosition = layer.getPositionAccessor(dataContainer);

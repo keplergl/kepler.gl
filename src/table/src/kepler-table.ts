@@ -124,17 +124,19 @@ type DomainAccumulator = {
   finish: () => number[];
 };
 
+const categoricalScales = new Set<string>([
+  SCALE_TYPES.ordinal,
+  SCALE_TYPES.customOrdinal,
+  SCALE_TYPES.point
+]);
+
 function createDomainAccumulator({
   field,
   scaleType,
   range
 }: LayerDomainRequest): DomainAccumulator | undefined {
+  if (categoricalScales.has(scaleType)) return undefined;
   switch (scaleType) {
-    case SCALE_TYPES.ordinal:
-    case SCALE_TYPES.customOrdinal:
-    case SCALE_TYPES.point:
-      return undefined;
-
     case SCALE_TYPES.quantile: {
       const values: number[] = [];
       return {
@@ -969,7 +971,9 @@ class KeplerTable<F extends Field = Field> {
       (canReuseRenderRows && cpu.length === dynamicDomain.length)
     ) {
       return columns.map(({field, scaleType, range}) =>
-        getColumnDomain(this.dataContainer, field, scaleType, range, layerRows)
+        categoricalScales.has(scaleType)
+          ? this.getColumnLayerDomain(field, scaleType, range)
+          : getColumnDomain(this.dataContainer, field, scaleType, range, layerRows)
       );
     }
 

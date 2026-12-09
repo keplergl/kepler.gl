@@ -10,6 +10,8 @@ import {
   ColumnStatsType,
   computeColumnStats,
   getFilterFunction,
+  getApplicationConfig,
+  initApplicationConfig,
   preciseRound
 } from '@kepler.gl/utils';
 import {
@@ -258,6 +260,47 @@ test('KeplerTable -> a custom table can define its own column domain helper', as
   await table.importData({data: {fields: [{name: 'value', type: 'integer'}], rows: [[1], [100]]}});
   t.deepEqual(table.getColumnDomain('value'), [1, 100], 'host helper accepts a field name');
   t.deepEqual(table.getColumnLayerDomain(table.fields[0], 'quantize'), [1, 100]);
+  t.end();
+});
+
+test('KeplerTable -> polygon filtering preserves the host order for all categorical scales', async t => {
+  const previous = getApplicationConfig().enablePolygonFilteredLayerDomains;
+  t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previous}));
+  initApplicationConfig({enablePolygonFilteredLayerDomains: true});
+  const order = ['low', 'medium', 'high'];
+  class OrderedTable extends KeplerTable {
+    getColumnLayerDomain(field, scale, range) {
+      return field.name === 'category' ? order : super.getColumnLayerDomain(field, scale, range);
+    }
+  }
+  const table = new OrderedTable({info: {id: 'points'}});
+  await table.importData({data: processCsvData('category,value\nhigh,100\nlow,1\nmedium,20')});
+  const [category, value] = table.fields;
+  const layer = {id: 'target'};
+  table.filteredIndexByLayer = {target: [0, 2]};
+  const requests = ['ordinal', 'customOrdinal', 'point'].map(scaleType => ({
+    field: category,
+    scaleType
+  }));
+  requests.push({field: value, scaleType: 'linear'});
+  table.filterRecord = {cpu: [], gpu: [], fixedDomain: [], dynamicDomain: []};
+  t.deepEqual(
+    table.getColumnLayerDomainsForLayer(layer, requests),
+    [order, order, order, [20, 100]],
+    'polygon only'
+  );
+  const dynamicFilter = {gpu: true};
+  table.filterRecord = {
+    ...table.filterRecord,
+    dynamicDomain: [dynamicFilter],
+    gpu: [dynamicFilter]
+  };
+  table.filteredIndexForDomain = [1, 2];
+  t.deepEqual(
+    table.getColumnLayerDomainsForLayer(layer, requests),
+    [order, order, order, [20, 20]],
+    'polygon and dynamic filter'
+  );
   t.end();
 });
 
