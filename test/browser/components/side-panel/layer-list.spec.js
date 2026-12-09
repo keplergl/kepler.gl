@@ -298,6 +298,15 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
     expect(fitBounds).toHaveBeenCalledWith(wideBounds);
   });
 
+  it.each([320, 360])('uses the standard fit when the sidebar covers a %i px map', async width => {
+    const {fitBounds} = await zoomToLayer({
+      bounds: wideBounds,
+      sidebarEdge: 360,
+      camera: {width}
+    });
+    expect(fitBounds).toHaveBeenCalledWith(wideBounds);
+  });
+
   it('render sortable list', () => {
     renderWithTheme(<LayerList {...defaultProps} isSortable />);
 
