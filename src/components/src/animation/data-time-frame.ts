@@ -24,6 +24,8 @@ export function projectDataTimeFrame(source: VisState, elapsed?: number | null):
   );
   const tables = {...source.datasets};
   for (const id of affected) tables[id] = copyTable(source.datasets[id]);
+  // Polygon predicates read geometry cached on the initialized source layers.
+  const datasets = applyFiltersToDatasets([...affected], tables, filters, source.layers);
   const layers = source.layers.map(layer => {
     if (!layer.config.dataId || !affected.has(layer.config.dataId)) return layer;
     const config = {...layer.config, visConfig: {...layer.config.visConfig}};
@@ -33,7 +35,6 @@ export function projectDataTimeFrame(source: VisState, elapsed?: number | null):
     copy.meta = {...layer.meta};
     return copy;
   });
-  const datasets = applyFiltersToDatasets([...affected], tables, filters, layers);
   const frame = {
     ...source,
     animationConfig,

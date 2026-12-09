@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {KeplerGlLayers} from '@kepler.gl/layers';
 import SchemaManager from '@kepler.gl/schemas';
+import {KeplerTable} from '@kepler.gl/table';
+import {getDefaultFilter} from '@kepler.gl/utils';
 import {StateWSyncedTimeFilter, StateWTripGeojson} from 'test/helpers/mock-state';
 import {getFlatExportLayers} from '../modals/hubble-utils';
 import {getAnimationExportDuration} from '../modals/camera-tour-export';
@@ -84,6 +87,70 @@ test('a filter-only frame isolates the target tables, layers and selected window
   expect(project?.visState?.filters?.find(f => f.id === filter.id)?.propertyTransitions).toEqual(
     filter.propertyTransitions
   );
+});
+
+test('an animated time filter and a polygon keep only GeoJSON features matching both', () => {
+  const table = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
+  table.updateSchema({
+    fields: [
+      {name: 'geometry', type: 'geojson', analyzerType: 'GEOMETRY'},
+      {name: 'time', type: 'timestamp', analyzerType: 'TIME', format: ''}
+    ],
+    rows: [1000, 2000, 2000].map((time, i) => [
+      {type: 'Feature', geometry: {type: 'Point', coordinates: [i, i]}, properties: {}},
+      time
+    ])
+  });
+  const {GeojsonLayer} = KeplerGlLayers;
+  const {props} = GeojsonLayer.findDefaultLayerProps(table);
+  const layer = new GeojsonLayer({...props[0], id: 'points', dataId: table.id});
+  layer.setInitialLayerConfig(table);
+  const timeFilter = {
+    ...getDefaultFilter({id: 'time', dataId: table.id}),
+    ...table.getColumnFilterProps('time'),
+    type: 'timeRange',
+    name: ['time'],
+    fieldIdx: [1],
+    domain: [1000, 2000],
+    value: [1000, 2000],
+    animationWindow: 'point',
+    gpu: false,
+    propertyTransitions: blocks(1000, 2000)
+  };
+  const polygon = {
+    ...getDefaultFilter({id: 'area', dataId: table.id}),
+    type: 'polygon',
+    layerId: [layer.id],
+    value: {
+      id: 'box',
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-1, -1],
+            [1.5, -1],
+            [1.5, 1.5],
+            [-1, 1.5],
+            [-1, -1]
+          ]
+        ]
+      }
+    }
+  };
+  const filters = [timeFilter, polygon];
+  const datasets = {[table.id]: table.filterTable(filters, [layer])};
+  const source = {
+    ...StateWSyncedTimeFilter.visState,
+    filters,
+    datasets,
+    layers: [layer],
+    layerData: [layer.formatLayerData(datasets, undefined)]
+  };
+  const frame = projectDataTimeFrame(source, 3000);
+  expect(frame.layerData[0].data.map(feature => feature.properties.index)).toEqual([1]);
+  expect(source.layerData[0].data.map(feature => feature.properties.index)).toEqual([0, 1]);
 });
 
 test('invalid schedules and absent targets leave live state untouched', () => {
