@@ -174,7 +174,10 @@ function createDomainAccumulator({
             if (value > max!) max = value;
           }
         },
-        finish: () => [scaleType === SCALE_TYPES.log && min === 0 ? 1e-5 : min ?? 0, max ?? 1]
+        finish: () => {
+          const lower = min ?? 0;
+          return [scaleType === SCALE_TYPES.log && lower === 0 ? 1e-5 : lower, max ?? 1];
+        }
       };
     }
   }

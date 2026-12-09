@@ -1546,6 +1546,8 @@ class Layer implements KeplerLayer {
     if (
       getApplicationConfig().enablePolygonFilteredLayerDomains &&
       table.filteredIndexByLayer?.[this.id] &&
+      typeof table.getColumnLayerDomainForLayer === 'function' &&
+      typeof table.getColumnLayerDomainsForLayer === 'function' &&
       this.calculateLayerDomain === Layer.prototype.calculateLayerDomain
     ) {
       this.updatePolygonLayerDomains(table, channels.filter(shouldUpdate));
@@ -1751,9 +1753,11 @@ class Layer implements KeplerLayer {
     }
 
     const range = this.config.visConfig[visualChannel.range];
-    const domain = getApplicationConfig().enablePolygonFilteredLayerDomains
-      ? dataset.getColumnLayerDomainForLayer(field, scaleType, this, range)
-      : dataset.getColumnLayerDomain(field, scaleType, range);
+    const domain =
+      getApplicationConfig().enablePolygonFilteredLayerDomains &&
+      typeof dataset.getColumnLayerDomainForLayer === 'function'
+        ? dataset.getColumnLayerDomainForLayer(field, scaleType, this, range)
+        : dataset.getColumnLayerDomain(field, scaleType, range);
     return domain || defaultDomain;
   }
 

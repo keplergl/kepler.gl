@@ -7123,12 +7123,12 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
   t.equal(previousFlag, false, 'polygon-relative domains default to off');
   const data = processCsvData(
     [
-      'lat,lng,value,time',
-      '40,-105,1,2020-01-01T00:00:00Z',
-      '40,-103,20,2020-01-02T00:00:00Z',
-      '40,-102,40,2020-01-03T00:00:00Z',
-      '40,-101,60,2020-01-04T00:00:00Z',
-      '40,-99,100,2020-01-05T00:00:00Z'
+      'lat,lng,value,time,alpha',
+      '40,-105,1,2020-01-01T00:00:00Z,1',
+      '40,-103,20,2020-01-02T00:00:00Z,2',
+      '40,-102,40,2020-01-03T00:00:00Z,4',
+      '40,-101,60,2020-01-04T00:00:00Z,6',
+      '40,-99,100,2020-01-05T00:00:00Z,10'
     ].join('\n')
   );
   const dataset = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
@@ -7140,13 +7140,13 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
     const layer = new PointLayer({id, dataId: 'points'});
     layer.updateLayerConfig({
       columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}},
+      sizeField: valueField,
+      sizeScale: 'linear',
       colorField: id === 'targeted' ? valueField : {...valueField, valueAccessor: readSiblingValue},
       colorScale: id === 'targeted' ? 'quantize' : 'quantile'
     });
     if (id === 'targeted') {
       layer.updateLayerConfig({
-        sizeField: valueField,
-        sizeScale: 'linear',
         strokeColorField: valueField,
         strokeColorScale: 'quantile'
       });
@@ -7306,6 +7306,24 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
   );
   t.deepEqual(opacityDomain(), [40, 60], 'opacity also honors the dynamic GPU filter');
 
+  state = reducer(state, VisStateActions.setFilter(1, 'name', 'time'));
+  t.deepEqual(
+    state.layers[1].config.colorDomain,
+    [1, 20, 40, 60, 100],
+    'switching from a dynamic range to a fixed time filter refreshes the sibling immediately'
+  );
+  state = reducer(state, VisStateActions.removeFilter(0));
+  t.deepEqual(state.layers[1].config.sizeDomain, [1, 100], 'the sibling size domain stays current');
+  state = reducer(state, VisStateActions.removeFilter(0));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[0], polygon));
+  addValueFilter();
+  state = reducer(state, VisStateActions.setFilter(1, 'value', [80, 100]));
+  t.deepEqual(
+    state.datasets.points.getColumnLayerDomainForLayer(valueField, 'log', state.layers[0]),
+    [1e-5, 1],
+    'an empty polygon and range intersection keeps a positive log domain'
+  );
+
   state = reducer(state, VisStateActions.removeFilter(1));
   addValueFilter();
   state = reducer(
@@ -7352,6 +7370,31 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
   );
   t.deepEqual(filtered.filteredIdxCPU, [2], 'export retains the row matching both filters');
   t.deepEqual(exportRows, [2], 'export tests polygons only on rows surviving its other filters');
+
+  const alphaField = state.datasets.points.fields.find(field => field.name === 'alpha');
+  const readAlpha = sinon.spy(alphaField, 'valueAccessor');
+  try {
+    state = reducer(
+      state,
+      VisStateActions.layerVisConfigChange(state.layers[0], {fillOpacityField: 'alpha'})
+    );
+    t.ok(readAlpha.called, 'selecting a new opacity field reads its bounds');
+    readAlpha.reset();
+    for (const value of [
+      [20, 40],
+      [40, 60]
+    ]) {
+      state = reducer(state, VisStateActions.setFilter(1, 'value', value));
+      t.deepEqual(opacityDomain(), [2, 4], 'a fixed-domain slider preserves the opacity bounds');
+    }
+    t.equal(readAlpha.callCount, 0, 'fixed-domain slider edits do not reread the opacity field');
+  } finally {
+    readAlpha.restore();
+  }
+  state = reducer(
+    state,
+    VisStateActions.layerVisConfigChange(state.layers[0], {fillOpacityField: 'value'})
+  );
 
   state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[1], feature));
   state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[0], feature));

@@ -42,6 +42,7 @@ import {
   LAYER_VIS_CONFIGS,
   DEFAULT_LAYER_COLOR,
   CHANNEL_SCALES,
+  FILTER_TYPES,
   DEFAULT_COLOR_UI,
   ALL_FIELD_TYPES
 } from '@kepler.gl/constants';
@@ -412,19 +413,33 @@ function getFillOpacityDomainField(field: Field): Field {
   };
 }
 
-function getFillOpacityDomainKey(dataset: KeplerTable, field: Field, layerId: string) {
+function getFillOpacityDomainKey(dataset: KeplerTable, field: Field, layer: PointLayer) {
   const {dataContainer, dataRevision, filteredIndexForDomain} = dataset;
-  return {
-    field,
-    dataContainer,
-    dataRevision,
-    filteredIndex: filteredIndexForDomain,
-    polygonFilterRecord:
-      getApplicationConfig().enablePolygonFilteredLayerDomains &&
-      dataset.filteredIndexByLayer[layerId]
-        ? dataset.filterRecord
-        : undefined
-  };
+  const dependencies: unknown[] = [field, dataContainer, dataRevision, filteredIndexForDomain];
+  const polygonRows =
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    typeof dataset.getColumnLayerDomainForLayer === 'function' &&
+    dataset.filteredIndexByLayer?.[layer.id];
+  if (polygonRows) {
+    dependencies.push(layer.config.columns, layer.config.columnMode);
+    // Fixed-domain sliders can change the rendered rows without changing the opacity bounds.
+    const fixedFilters = dataset.filterRecord?.fixedDomain;
+    if (fixedFilters) {
+      for (const filter of fixedFilters) {
+        if (
+          filter.type === FILTER_TYPES.polygon &&
+          filter.enabled !== false &&
+          filter.layerId?.includes(layer.id)
+        ) {
+          dependencies.push(filter.value, filter.inverted);
+        }
+      }
+    } else {
+      // A custom table can supply layer membership without a Kepler filter record.
+      dependencies.push(polygonRows);
+    }
+  }
+  return {dependencies, usePolygonDomain: Boolean(polygonRows)};
 }
 
 export default class PointLayer extends Layer {
@@ -453,11 +468,7 @@ export default class PointLayer extends Layer {
     >
   >;
   private fillOpacityDomainCache?: {
-    field: Field;
-    dataContainer: DataContainerInterface;
-    dataRevision: number;
-    filteredIndex: number[];
-    polygonFilterRecord?: KeplerTable['filterRecord'];
+    dependencies: unknown[];
     domain: [number, number];
   };
   private pulseTimeCache?: {
@@ -974,7 +985,7 @@ export default class PointLayer extends Layer {
       scaleType: 'linear',
       apply: (domain: VisualChannelDomain) => {
         this.fillOpacityDomainCache = {
-          ...getFillOpacityDomainKey(dataset, field, this.id),
+          dependencies: getFillOpacityDomainKey(dataset, field, this).dependencies,
           domain: domain as [number, number]
         };
       }
@@ -982,25 +993,22 @@ export default class PointLayer extends Layer {
   }
 
   private getFillOpacityDomain(dataset: KeplerTable, field: Field): [number, number] {
-    const key = getFillOpacityDomainKey(dataset, field, this.id);
+    const {dependencies, usePolygonDomain} = getFillOpacityDomainKey(dataset, field, this);
     const cached = this.fillOpacityDomainCache;
     if (
-      cached?.field === key.field &&
-      cached.dataContainer === key.dataContainer &&
-      cached.dataRevision === key.dataRevision &&
-      cached.filteredIndex === key.filteredIndex &&
-      cached.polygonFilterRecord === key.polygonFilterRecord
+      cached?.dependencies.length === dependencies.length &&
+      dependencies.every((value, i) => value === cached.dependencies[i])
     ) {
       return cached.domain;
     }
 
     const domainField = getFillOpacityDomainField(field);
     const domain = (
-      key.polygonFilterRecord
+      usePolygonDomain
         ? dataset.getColumnLayerDomainForLayer(domainField, 'linear', this)
         : dataset.getColumnLayerDomain(domainField, 'linear')
     ) as [number, number];
-    this.fillOpacityDomainCache = {...key, domain};
+    this.fillOpacityDomainCache = {dependencies, domain};
     return domain;
   }
 

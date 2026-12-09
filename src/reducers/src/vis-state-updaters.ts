@@ -1743,7 +1743,13 @@ export function setFilterUpdater<S extends VisState>(
             : [...(oldFilter.layerId ?? []), ...(newFilter.layerId ?? [])]
         )
       : undefined;
-  newState = updateLayerDomainData(newState, affectedDatasetIds, newFilter, polygonLayerIds);
+  newState = updateLayerDomainData(
+    newState,
+    affectedDatasetIds,
+    newFilter,
+    polygonLayerIds,
+    oldFilter
+  );
 
   // If time range filter value was updated, adjust animation config
   if (newFilter.type === FILTER_TYPES.timeRange && props.includes('value')) {
@@ -6123,7 +6129,8 @@ function updateLayerDomainData<S extends VisState>(
   state: S,
   dataId: string | string[],
   updatedFilter?: Filter,
-  affectedLayerIds?: ReadonlySet<string>
+  affectedLayerIds?: ReadonlySet<string>,
+  previousFilter?: Filter
 ): S {
   const dataIds = typeof dataId === 'string' ? [dataId] : dataId;
   const newLayers: Layer[] = [];
@@ -6136,11 +6143,13 @@ function updateLayerDomainData<S extends VisState>(
       dataIds.includes(oldLayer.config.dataId) &&
       (!affectedLayerIds || affectedLayerIds.has(oldLayer.id))
     ) {
+      // Releasing a dynamic filter changes the domain of every layer sharing its dataset.
       const keepDomain =
         updatedFilter?.fixedDomain &&
         !(
-          updatedFilter.type === FILTER_TYPES.polygon &&
-          getApplicationConfig().enablePolygonFilteredLayerDomains
+          getApplicationConfig().enablePolygonFilteredLayerDomains &&
+          (updatedFilter.type === FILTER_TYPES.polygon ||
+            (previousFilter && !previousFilter.fixedDomain))
         );
       const newLayer = keepDomain
         ? oldLayer
