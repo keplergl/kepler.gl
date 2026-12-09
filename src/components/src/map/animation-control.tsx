@@ -14,7 +14,10 @@ import type {
 } from '@kepler.gl/types';
 import type {Layer} from '@kepler.gl/layers';
 import {UIStateActions, VisStateActions} from '@kepler.gl/actions';
-import {getApplicationConfig} from '@kepler.gl/utils';
+import {getApplicationConfig, normalizeCameraTour} from '@kepler.gl/utils';
+import {useIntl} from 'react-intl';
+import {MapViewStateContext} from '../map-view-state-context';
+import {currentCamera, createCameraStop} from '../animation/camera-stop';
 import {MapControlButton} from '../common/styled-components';
 import {Clock} from '../common/icons';
 import {RootContext} from '../context';
@@ -95,6 +98,9 @@ export default function MapAnimationControlFactory(
   }: AnimationControlProps) => {
     const root = useContext(RootContext);
     const theme = useTheme();
+    const intl = useIntl();
+    const {getInternalViewState} = useContext(MapViewStateContext);
+    const readCamera = () => currentCamera(getInternalViewState(0), mapState);
     const playback = useContext(EffectAnimationPreviewContext);
     const [open, setOpen] = useState(false);
     const [settings, setSettings] = useState<MapLegendControlSettings>();
@@ -181,6 +187,21 @@ export default function MapAnimationControlFactory(
               onLayerConfigChange={visStateActions.layerConfigChange}
               onAnnotationChange={visStateActions.updateAnnotation}
               onCameraTourChange={visStateActions.setCameraTour}
+              onAddCameraStop={
+                readCamera()
+                  ? () => {
+                      const camera = readCamera();
+                      if (!camera) return;
+                      const stops = cameraTour?.stops ?? [];
+                      const name = intl.formatMessage({id: 'camera.stop', defaultMessage: 'Stop'});
+                      const stop = createCameraStop(camera, `${name} ${stops.length + 1}`);
+                      const next = normalizeCameraTour({stops: [...stops, stop]});
+                      if (!next || next.stops.length !== stops.length + 1) return;
+                      playback.pause();
+                      visStateActions.setCameraTour(next);
+                    }
+                  : undefined
+              }
               onEditCamera={onEditCamera}
               onEditEffect={
                 onToggleMapControl

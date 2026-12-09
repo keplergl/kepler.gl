@@ -91,7 +91,8 @@ export default function CameraAnimationTrack({
   onSeek,
   onOpen,
   onChange,
-  onDragStart
+  onDragStart,
+  getSnapTimes
 }: {
   tour: CameraTour;
   durationMs: number;
@@ -102,6 +103,7 @@ export default function CameraAnimationTrack({
   onOpen: (segment: CameraSegment, anchor: HTMLElement) => void;
   onChange?: (segment: CameraSegment, duration: number) => void;
   onDragStart: () => void;
+  getSnapTimes?: () => number[];
 }) {
   const [draft, setDraft] = useState<{
     stopId: string;
@@ -135,6 +137,7 @@ export default function CameraAnimationTrack({
             ariaLabel={segment.label}
             kind={segment.field === 'holdDurationMs' ? 'camera-hold' : 'camera'}
             editMode="duration"
+            getSnapTimes={getSnapTimes}
             startTimeMs={segment.startTimeMs}
             endTimeMs={segment.endTimeMs}
             durationMs={durationMs}
