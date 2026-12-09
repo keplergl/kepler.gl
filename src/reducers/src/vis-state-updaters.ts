@@ -2409,7 +2409,12 @@ function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.Filt
   const polygonLayerIds = removed.every(filter => filter.type === FILTER_TYPES.polygon)
     ? new Set(removed.flatMap(filter => filter.layerId ?? []))
     : undefined;
-  return updateLayerDomainData(newState, dataId, undefined, polygonLayerIds);
+  return updateLayerDomainData(
+    newState,
+    dataId,
+    polygonLayerIds ? removed[0] : undefined,
+    polygonLayerIds
+  );
 }
 
 /**
@@ -6130,8 +6135,10 @@ function updateLayerDomainData<S extends VisState>(
       dataIds.includes(oldLayer.config.dataId) &&
       (!affectedLayerIds || affectedLayerIds.has(oldLayer.id))
     ) {
-      // Polygon edits change per-layer domains even though they do not affect the dataset domain.
-      const keepDomain = updatedFilter?.fixedDomain && updatedFilter.type !== FILTER_TYPES.polygon;
+      const keepDomain =
+        updatedFilter?.type === FILTER_TYPES.polygon
+          ? !getApplicationConfig().enablePolygonFilteredLayerDomains
+          : updatedFilter?.fixedDomain;
       const newLayer = keepDomain
         ? oldLayer
         : oldLayer.updateLayerDomain(state.datasets, updatedFilter);

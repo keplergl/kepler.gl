@@ -7117,7 +7117,10 @@ test('#visStateReducer -> POLYGON: native GeoArrow MultiPoint membership', async
   t.end();
 });
 
-test('#visStateReducer -> POLYGON: updates only affected layer domains', async t => {
+test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon checks', async t => {
+  const previousFlag = getApplicationConfig().enablePolygonFilteredLayerDomains;
+  t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previousFlag}));
+  t.equal(previousFlag, false, 'polygon-relative domains default to off');
   const data = processCsvData(
     'lat,lng,value\n40,-105,1\n40,-103,20\n40,-102,40\n40,-101,60\n40,-99,100'
   );
@@ -7134,7 +7137,18 @@ test('#visStateReducer -> POLYGON: updates only affected layer domains', async t
       colorScale: id === 'targeted' ? 'quantize' : 'quantile'
     });
     if (id === 'targeted') {
-      layer.updateLayerVisConfig({fillOpacityField: 'value', fillOpacityScale: 'linear'});
+      layer.updateLayerConfig({
+        sizeField: valueField,
+        sizeScale: 'linear',
+        strokeColorField: valueField,
+        strokeColorScale: 'quantile'
+      });
+      layer.updateLayerVisConfig({
+        fillOpacityField: 'value',
+        fillOpacityScale: 'linear',
+        fixedRadius: false,
+        outline: true
+      });
     }
     return layer.updateLayerDomain(datasets);
   });
@@ -7162,6 +7176,36 @@ test('#visStateReducer -> POLYGON: updates only affected layer domains', async t
   const colorDomains = () => state.layers.map(layer => layer.config.colorDomain);
   const opacityDomain = () => state.layerData[0].fillOpacityDomain;
 
+  const afterReload = saved => {
+    const loaded = SchemaManager.load(saved);
+    const reloaded = applyActions(reducer, INITIAL_VIS_STATE, [
+      {action: VisStateActions.updateVisData, payload: [loaded.datasets, {}, loaded.config]}
+    ]);
+    const index = reloaded.layers.findIndex(layer => layer.id === 'targeted');
+    return {
+      color: reloaded.layers[index].config.colorDomain,
+      opacity: reloaded.layerData[index].fillOpacityDomain,
+      visible: reloaded.datasets.points.filteredIndexByLayer.targeted
+    };
+  };
+  const trackPositionReads = action => {
+    const layer = state.layers[0];
+    const getPositionAccessor = layer.getPositionAccessor.bind(layer);
+    const rows = [];
+    const stub = sinon.stub(layer, 'getPositionAccessor').callsFake((...args) => {
+      const getPosition = getPositionAccessor(...args);
+      return row => {
+        rows.push(row.index);
+        return getPosition(row);
+      };
+    });
+    try {
+      return {result: action(), rows};
+    } finally {
+      stub.restore();
+    }
+  };
+
   t.deepEqual(
     colorDomains(),
     [
@@ -7171,6 +7215,32 @@ test('#visStateReducer -> POLYGON: updates only affected layer domains', async t
     'both legends start from all rows'
   );
   t.deepEqual(opacityDomain(), [1, 100], 'opacity starts from all rows');
+
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(layers[0], polygon));
+  const saved = SchemaManager.save({visState: state});
+  const stock = {color: [1, 100], opacity: [1, 100], visible: [1, 2, 3]};
+  t.deepEqual(
+    {
+      color: colorDomains()[0],
+      opacity: opacityDomain(),
+      visible: state.datasets.points.filteredIndexByLayer.targeted
+    },
+    stock,
+    'stock domains stay fixed while the polygon hides rows'
+  );
+  t.deepEqual(
+    afterReload(saved),
+    stock,
+    'stock Kepler preserves the domains when reopening the map'
+  );
+
+  state = reducer(state, VisStateActions.removeFilter(0));
+  initApplicationConfig({enablePolygonFilteredLayerDomains: true});
+  t.deepEqual(
+    afterReload(saved),
+    {color: [20, 60], opacity: [20, 60], visible: [1, 2, 3]},
+    'a host can opt into the narrower domains for the same saved map'
+  );
   readSiblingValue.reset();
   state = reducer(state, VisStateActions.setPolygonFilterLayer(layers[0], polygon));
   t.deepEqual(
@@ -7229,24 +7299,23 @@ test('#visStateReducer -> POLYGON: updates only affected layer domains', async t
     'tightening the polygon does not rescan the sibling column'
   );
 
+  const {rows: domainRows} = trackPositionReads(() =>
+    state.layers[0].updateLayerDomain(state.datasets, state.filters[0])
+  );
+  t.deepEqual(domainRows, [0, 1], 'all scale domains share one polygon check per CPU-hidden row');
+  t.deepEqual(
+    state.layers[0].config.strokeColorDomain,
+    [20, 40],
+    'stroke quantiles use the same rows'
+  );
+  t.deepEqual(state.layers[0].config.sizeDomain, [20, 40], 'point sizes use the same rows');
+
   state = reducer(state, VisStateActions.setFilter(1, ['gpu', 'value'], [true, [30, 50]]));
-  const targeted = state.layers[0];
-  const getPositionAccessor = targeted.getPositionAccessor.bind(targeted);
-  const testedRows = [];
-  const positionStub = sinon.stub(targeted, 'getPositionAccessor').callsFake((...args) => {
-    const getPosition = getPositionAccessor(...args);
-    return row => {
-      testedRows.push(row.index);
-      return getPosition(row);
-    };
-  });
-  try {
-    const filtered = state.datasets.points.filterTableCPU(state.filters, state.layers);
-    t.deepEqual(filtered.filteredIdxCPU, [2], 'export retains the row matching both filters');
-    t.deepEqual(testedRows, [2], 'export tests polygons only on rows surviving its other filters');
-  } finally {
-    positionStub.restore();
-  }
+  const {result: filtered, rows: exportRows} = trackPositionReads(() =>
+    state.datasets.points.filterTableCPU(state.filters, state.layers)
+  );
+  t.deepEqual(filtered.filteredIdxCPU, [2], 'export retains the row matching both filters');
+  t.deepEqual(exportRows, [2], 'export tests polygons only on rows surviving its other filters');
 
   state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[1], feature));
   state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[0], feature));
