@@ -6,6 +6,8 @@ import {fireEvent, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {DEFAULT_COLOR_RANGE, DEFAULT_COLOR_UI} from '@kepler.gl/constants';
 import {LayerClasses} from '@kepler.gl/layers';
+import type {ColorRange, Field} from '@kepler.gl/types';
+import {getCategoricalColorScale, initCustomPaletteByCustomScale} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import ColorRangeSelectorFactory from './color-range-selector';
 import CustomPaletteFactory from './custom-palette';
@@ -118,18 +120,13 @@ test.each([
   expect(secondPicker.getByRole('checkbox', {name: label})).toBeEnabled();
 });
 
-test('pastes a palette into the editor and confirms it on a layer', async () => {
-  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
-  layer.updateLayerColorUI('colorRange', {colorRangeConfig: {custom: true}});
-  const originalRange = layer.config.visConfig.colorRange;
-  const user = userEvent.setup();
-
+function renderLayerPalette(layer: InstanceType<typeof LayerClasses.point>) {
   function LayerPalette() {
     const [colorPaletteUI, setColorPaletteUI] = useState(layer.config.colorUI.colorRange);
     return (
       <ColorRangeSelector
         colorPaletteUI={colorPaletteUI}
-        selectedColorRange={originalRange}
+        selectedColorRange={layer.config.visConfig.colorRange}
         setColorPaletteUI={patch => {
           layer.updateLayerColorUI('colorRange', patch);
           setColorPaletteUI(layer.config.colorUI.colorRange);
@@ -139,11 +136,19 @@ test('pastes a palette into the editor and confirms it on a layer', async () => 
     );
   }
 
-  renderWithTheme(
+  return renderWithTheme(
     <IntlWrapper>
       <LayerPalette />
     </IntlWrapper>
   );
+}
+
+test('pastes a palette into the editor and confirms it on a layer', async () => {
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const originalRange = layer.config.visConfig.colorRange;
+  const user = userEvent.setup();
+  renderLayerPalette(layer);
+  await user.click(screen.getByText('Custom Palette', {exact: true}));
 
   const input = screen.getByRole('textbox', {name: 'Hex colors'});
   await user.click(input);
@@ -160,3 +165,109 @@ test('pastes a palette into the editor and confirms it on a layer', async () => 
     '#778899'
   ]);
 });
+
+test('recolors a grouped categorical palette from the layer color picker', async () => {
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const categories = ['a', 'b', 'c'];
+  const field: Field = {
+    name: 'category',
+    displayName: 'category',
+    type: 'string',
+    fieldIdx: 0,
+    format: '',
+    valueAccessor: ({index}) => categories[index]
+  };
+  const originalRange: ColorRange = {
+    type: 'customOrdinal',
+    name: 'color.customPalette.customOrdinal.category',
+    colors: ['#AA0000', '#00AA00', '#0000AA'],
+    colorMap: [
+      [['a', 'c'], '#AA0000'],
+      [['b'], '#00AA00'],
+      [null, '#0000AA']
+    ]
+  };
+  layer.updateLayerConfig({
+    colorScale: 'customOrdinal',
+    colorDomain: categories,
+    colorField: field
+  });
+  layer.updateLayerVisConfig({colorRange: originalRange});
+  const user = userEvent.setup();
+  renderLayerPalette(layer);
+  await user.click(screen.getByText('Custom Palette', {exact: true}));
+
+  const input = screen.getByRole('textbox', {name: 'Hex colors'});
+  fireEvent.change(input, {target: {value: '#112233, #445566'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter 3 colors');
+  expect(screen.getByRole('button', {name: 'Confirm'})).toBeDisabled();
+  expect(layer.config.visConfig.colorRange).toBe(originalRange);
+
+  fireEvent.change(input, {target: {value: '#112233, #445566, #778899'}});
+  await user.click(screen.getByRole('button', {name: 'Confirm'}));
+  const {colorRange} = layer.config.visConfig;
+  expect(colorRange).toMatchObject({
+    type: 'customOrdinal',
+    colors: ['#112233', '#445566', '#778899'],
+    colorMap: [
+      [['a', 'c'], '#112233'],
+      [['b'], '#445566'],
+      [null, '#778899']
+    ]
+  });
+  const scale = getCategoricalColorScale(categories, colorRange);
+  expect(categories.map(category => scale(category))).toEqual([
+    [17, 34, 51],
+    [68, 85, 102],
+    [17, 34, 51]
+  ]);
+  const reopenedBreaks = initCustomPaletteByCustomScale({
+    scale: 'customOrdinal',
+    field,
+    ordinalDomain: categories,
+    range: colorRange,
+    colorBreaks: null
+  });
+  expect(reopenedBreaks.colorMap).toEqual(colorRange.colorMap);
+});
+
+test.each(['bulk input', 'individual swatches'])(
+  'keeps both band labels through a two-step color swap in %s',
+  async control => {
+    const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+    const originalRange: ColorRange = {
+      type: 'custom',
+      colors: ['#AA0000', '#00AA00'],
+      colorLegends: {'#AA0000': 'Low', '#00AA00': 'High'}
+    };
+    layer.updateLayerVisConfig({colorRange: originalRange});
+    const user = userEvent.setup();
+    const {container} = renderLayerPalette(layer);
+    await user.click(screen.getByText('Custom Palette', {exact: true}));
+    const confirm = screen.getByRole('button', {name: 'Confirm'});
+    const edit = (index: number, bulkValue: string, swatchValue: string) => {
+      if (control === 'bulk input') {
+        fireEvent.change(screen.getByRole('textbox', {name: 'Hex colors'}), {
+          target: {value: bulkValue}
+        });
+      } else {
+        const swatch = container.querySelector<HTMLInputElement>(`#input-layer-label-${index}`)!;
+        fireEvent.change(swatch, {target: {value: swatchValue}});
+        fireEvent.blur(swatch);
+      }
+    };
+
+    edit(0, '#00AA00, #00aa00', '#00AA00');
+    expect(screen.getByRole('alert')).toHaveTextContent('distinct colors');
+    expect(confirm).toBeDisabled();
+    expect(layer.config.visConfig.colorRange).toBe(originalRange);
+
+    edit(1, '#00AA00, #AA0000', '#AA0000');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(confirm);
+    expect(layer.config.visConfig.colorRange).toMatchObject({
+      colors: ['#00AA00', '#AA0000'],
+      colorLegends: {'#00AA00': 'Low', '#AA0000': 'High'}
+    });
+  }
+);

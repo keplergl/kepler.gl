@@ -469,18 +469,14 @@ export function colorRangeBackwardCompatibility(colorRange: ColorRange): ColorRa
  * Initialize custom palette from current standard color range object
  */
 export function initializeCustomPalette(colorRange: ColorRange, colorMap?: ColorMap): ColorRange {
-  // TODO: check on `isReversed` key, whether we can remove it here
-  const customPalette = {
+  // Keep the field-specific palette name so the custom breaks editor can reuse its category map.
+  const hasGroupedCategories =
+    colorRange.type === SCALE_TYPES.customOrdinal && Boolean(colorMap ?? colorRange.colorMap);
+  return {
     ...colorRange,
-    name: DEFAULT_CUSTOM_PALETTE.name,
-    type: DEFAULT_CUSTOM_PALETTE.type,
+    name: (hasGroupedCategories && colorRange.name) || DEFAULT_CUSTOM_PALETTE.name,
+    type: hasGroupedCategories ? SCALE_TYPES.customOrdinal : DEFAULT_CUSTOM_PALETTE.type,
     category: DEFAULT_CUSTOM_PALETTE.category,
     ...(colorMap ? {colorMap} : {})
   };
-
-  // only customPalette.colors are needed for custom palette editor with custom ordinal scale
-  if (!colorMap && colorRange.type === SCALE_TYPES.customOrdinal) {
-    delete customPalette.colorMap;
-  }
-  return customPalette;
 }
