@@ -630,27 +630,31 @@ test('saved nested group switches mask children and restore their individual vis
     layerOrder: [inner],
     propertyTransitions: {isVisible: [{...show, startTimeMs: 3000, endTimeMs: 3000}]}
   };
+  const saved = SchemaManager.getConfigToSave({
+    ...StateWFiles,
+    visState: {...INITIAL_VIS_STATE, datasets, layers: [hidden, layer], layerOrder: [outer]}
+  });
+  const config = SchemaManager.parseSavedConfig(JSON.parse(JSON.stringify(saved)))!;
+  const reloaded = visStateUpdaters.receiveMapConfigUpdater(
+    {...INITIAL_VIS_STATE, datasets},
+    {payload: {config, options: {keepExistingConfig: true}}}
+  );
+  expect(reloaded.layers.map(child => child.id)).toEqual([layer.id, hidden.id]);
+  expect(reloaded.layerOrder).toEqual([outer]);
   const visState = {
-    ...StateWFiles.visState,
-    layers: [layer, hidden],
-    datasets,
-    layerOrder: [outer],
-    layerData: [layer.formatLayerData(datasets), hidden.formatLayerData(datasets)]
+    ...reloaded,
+    layerData: reloaded.layers.map(child => child.formatLayerData(datasets))
   };
-  const parsed = SchemaManager.parseSavedConfig(
-    SchemaManager.getConfigToSave({...StateWFiles, visState})
-  )!;
-  expect(parsed.visState?.layerOrder).toEqual([outer]);
   const visible = (time: number | null) =>
     computeDeckLayers({visState, mapState: {zoom: 10}, animationTimeMs: time}).filter(
       item => (item as any).props.visible
     );
   expect(visible(2999)).toEqual([]);
-  expect(visible(3000).length).toBeGreaterThan(0);
-  expect(visible(3000).some(pass => pass.id.startsWith(hidden.id))).toBe(false);
+  const atSwitch = visible(3000);
+  expect(atSwitch.some(pass => pass.id.startsWith(layer.id))).toBe(true);
+  expect(atSwitch.some(pass => pass.id.startsWith(hidden.id))).toBe(false);
   expect(visible(null)).toEqual([]);
-  expect(hidden.config.isVisible).toBe(false);
-  expect(inner.isVisible).toBe(false);
+  expect(reloaded.layers.map(child => child.config.isVisible)).toEqual([true, false]);
 });
 
 test('animating a sidebar-hidden group restores child visibility and split-map membership', async () => {
