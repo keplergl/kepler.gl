@@ -470,16 +470,19 @@ export default function MapContainerFactory(
       getMapLayersFromSplitMaps
     );
     layerOrderSelector: PropSelector<VisState['layerOrder']> = props => props.visState.layerOrder;
+    animationTimeSelector = (props: MapContainerProps) => props.animationTimeMs;
     layersToRenderSelector: PropSelector<LayersToRender> = createSelector(
       this.layersSelector,
       this.layerDataSelector,
       this.mapLayersSelector,
-      (props: MapContainerProps) => props.animationTimeMs,
+      this.animationTimeSelector,
+      this.layerOrderSelector,
       prepareLayersToRender
     );
     layersForDeckSelector = createSelector(
       this.layersSelector,
       this.layerDataSelector,
+      this.animationTimeSelector,
       prepareLayersForDeck
     );
     filtersSelector = props => props.visState.filters;
@@ -518,7 +521,7 @@ export default function MapContainerFactory(
       this.layerOrderSelector,
       this.layersToRenderSelector,
       this.generateMapboxLayerMethodSelector,
-      (props: MapContainerProps) => props.animationTimeMs,
+      this.animationTimeSelector,
       (layer, layerData, layerOrder, layersToRender, generateMapboxLayerMethod, time) =>
         generateMapboxLayerMethod(layer, layerData, layerOrder, layersToRender, time)
     );
