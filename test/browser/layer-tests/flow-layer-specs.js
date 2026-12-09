@@ -433,7 +433,7 @@ test('#FlowLayer -> getHoverData flow', t => {
     type: 'flow',
     origin: {name: 'San Francisco'},
     dest: {name: 'Los Angeles'},
-    count: 150
+    count: 1234.567
   };
 
   const result = layer.getHoverData(flowHoverObject);
@@ -452,6 +452,7 @@ test('#FlowLayer -> getHoverData flow', t => {
   );
   t.equal(result.fieldValues[1].value, 'Los Angeles', 'target name value should be correct');
   t.equal(result.fieldValues[2].labelMessage, 'flow.tooltip.flow.count', 'should have count label');
+  t.equal(result.fieldValues[2].value, '1,234.567', 'preserves fractional flow counts');
 
   t.end();
 });

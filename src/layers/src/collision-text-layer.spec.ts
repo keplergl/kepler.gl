@@ -16,6 +16,15 @@ describe('CollisionTextLayer.filterSubLayer', () => {
     expect(filter.call(layer, ctx('label-types-characters', 'collision'))).toBe(false);
   });
 
+  test.each([false, true])(
+    'excludes glyphs and backgrounds from the shadow pass (show background: %s)',
+    collisionShowBackground => {
+      const layer = {props: {collisionShowBackground}};
+      expect(filter.call(layer, ctx('label-types-characters', 'shadow'))).toBe(false);
+      expect(filter.call(layer, ctx('label-types-background', 'shadow'))).toBe(false);
+    }
+  );
+
   test('color pass hides the forced collision background', () => {
     const layer = {props: {collisionShowBackground: false}};
     expect(filter.call(layer, ctx('label-types-background', 'screen'))).toBe(false);
