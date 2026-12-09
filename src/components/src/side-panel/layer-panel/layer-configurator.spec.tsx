@@ -96,7 +96,7 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   }
 
   const user = userEvent.setup();
-  renderWithTheme(
+  const {container} = renderWithTheme(
     <IntlWrapper>
       <ControlledScaleSelector />
     </IntlWrapper>
@@ -104,7 +104,8 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   fireEvent.click(screen.getByText('Quantize'));
   fireEvent.click(await screen.findByText('Custom Breaks'));
 
-  const [firstBoundary, nextBoundary] = screen.getAllByRole('textbox');
+  const breakRows = container.querySelector('.custom-palette__sortable-container') as HTMLElement;
+  const [firstBoundary, nextBoundary] = within(breakRows).getAllByRole('textbox');
   await user.click(firstBoundary);
   fireEvent.change(firstBoundary, {target: {value: '4'}});
   // Include the browser keyCode used by the parent typeahead.

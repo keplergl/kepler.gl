@@ -24,7 +24,8 @@ import {
   hexToRgb,
   DataContainerInterface,
   ArrowDataContainer,
-  createDataContainer
+  createDataContainer,
+  getApplicationConfig
 } from '@kepler.gl/utils';
 import {applyDefaultColorField} from '../layer-color-utils';
 import {default as KeplerTable} from '@kepler.gl/table';
@@ -41,6 +42,7 @@ import {
   LAYER_VIS_CONFIGS,
   DEFAULT_LAYER_COLOR,
   CHANNEL_SCALES,
+  FILTER_TYPES,
   DEFAULT_COLOR_UI,
   ALL_FIELD_TYPES
 } from '@kepler.gl/constants';
@@ -71,7 +73,8 @@ import {
   LayerColumn,
   Field,
   Filter,
-  AnimationConfig
+  AnimationConfig,
+  VisualChannelDomain
 } from '@kepler.gl/types';
 
 export type PointLayerVisConfigSettings = {
@@ -388,6 +391,57 @@ function isFillOpacityRange(value: unknown): value is [number, number] {
   );
 }
 
+function findFillOpacityField(fields: Field[], fieldName?: string) {
+  return fieldName
+    ? fields.find(
+        field =>
+          field.name === fieldName &&
+          (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
+      )
+    : undefined;
+}
+
+function getFillOpacityDomainField(field: Field): Field {
+  // Invalid values do not contribute to the bounds.
+  return {
+    ...field,
+    valueAccessor: row => {
+      const value = field.valueAccessor(row);
+      const number = typeof value === 'bigint' ? Number(value) : value;
+      return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
+    }
+  };
+}
+
+function getFillOpacityDomainKey(dataset: KeplerTable, field: Field, layer: PointLayer) {
+  const {dataContainer, dataRevision, filteredIndexForDomain} = dataset;
+  const dependencies: unknown[] = [field, dataContainer, dataRevision, filteredIndexForDomain];
+  const polygonRows =
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    typeof dataset.getColumnLayerDomainForLayer === 'function' &&
+    dataset.filteredIndexByLayer?.[layer.id];
+  if (polygonRows) {
+    dependencies.push(layer.config.columns, layer.config.columnMode);
+    // Fixed-domain sliders can change the rendered rows without changing the opacity bounds.
+    const fixedFilters = dataset.filterRecord?.fixedDomain;
+    if (fixedFilters) {
+      for (const filter of fixedFilters) {
+        if (
+          filter.type === FILTER_TYPES.polygon &&
+          filter.enabled !== false &&
+          filter.layerId?.includes(layer.id)
+        ) {
+          dependencies.push(filter.value, filter.inverted);
+        }
+      }
+    } else {
+      // A custom table can supply layer membership without a Kepler filter record.
+      dependencies.push(polygonRows);
+    }
+  }
+  return {dependencies, usePolygonDomain: Boolean(polygonRows)};
+}
+
 export default class PointLayer extends Layer {
   declare config: PointLayerConfig;
   declare visConfigSettings: PointLayerVisConfigSettings;
@@ -414,10 +468,7 @@ export default class PointLayer extends Layer {
     >
   >;
   private fillOpacityDomainCache?: {
-    field: Field;
-    dataContainer: DataContainerInterface;
-    dataRevision: number;
-    filteredIndex: number[];
+    dependencies: unknown[];
     domain: [number, number];
   };
   private pulseTimeCache?: {
@@ -807,14 +858,7 @@ export default class PointLayer extends Layer {
       : null;
 
     const accessors = this.getAttributeAccessors({dataContainer});
-    const fillOpacityFieldName = this.config.visConfig.fillOpacityField;
-    const fillOpacityField = fillOpacityFieldName
-      ? fields.find(
-          field =>
-            field.name === fillOpacityFieldName &&
-            (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
-        )
-      : undefined;
+    const fillOpacityField = findFillOpacityField(fields, this.config.visConfig.fillOpacityField);
     const fillOpacityDomain =
       fillOpacityField && this.config.visConfig.fillOpacityScale === 'linear'
         ? this.getFillOpacityDomain(datasets[this.config.dataId], fillOpacityField)
@@ -932,37 +976,39 @@ export default class PointLayer extends Layer {
     }
   }
 
+  protected getAdditionalPolygonDomain(dataset: KeplerTable) {
+    const field = findFillOpacityField(dataset.fields, this.config.visConfig.fillOpacityField);
+    if (!field || this.config.visConfig.fillOpacityScale !== 'linear') return undefined;
+
+    return {
+      field: getFillOpacityDomainField(field),
+      scaleType: 'linear',
+      apply: (domain: VisualChannelDomain) => {
+        this.fillOpacityDomainCache = {
+          dependencies: getFillOpacityDomainKey(dataset, field, this).dependencies,
+          domain: domain as [number, number]
+        };
+      }
+    };
+  }
+
   private getFillOpacityDomain(dataset: KeplerTable, field: Field): [number, number] {
-    const {dataContainer, dataRevision, filteredIndexForDomain} = dataset;
+    const {dependencies, usePolygonDomain} = getFillOpacityDomainKey(dataset, field, this);
     const cached = this.fillOpacityDomainCache;
     if (
-      cached?.field === field &&
-      cached.dataContainer === dataContainer &&
-      cached.dataRevision === dataRevision &&
-      cached.filteredIndex === filteredIndexForDomain
+      cached?.dependencies.length === dependencies.length &&
+      dependencies.every((value, i) => value === cached.dependencies[i])
     ) {
       return cached.domain;
     }
-    // Follow the same domain-filtering policy as Color by. Invalid values do not
-    // contribute bounds, and changing the output range does not rescan the data.
-    const domain = dataset.getColumnLayerDomain(
-      {
-        ...field,
-        valueAccessor: row => {
-          const value = field.valueAccessor(row);
-          const number = typeof value === 'bigint' ? Number(value) : value;
-          return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
-        }
-      },
-      'linear'
+
+    const domainField = getFillOpacityDomainField(field);
+    const domain = (
+      usePolygonDomain
+        ? dataset.getColumnLayerDomainForLayer(domainField, 'linear', this)
+        : dataset.getColumnLayerDomain(domainField, 'linear')
     ) as [number, number];
-    this.fillOpacityDomainCache = {
-      field,
-      dataContainer,
-      dataRevision,
-      filteredIndex: filteredIndexForDomain,
-      domain
-    };
+    this.fillOpacityDomainCache = {dependencies, domain};
     return domain;
   }
 

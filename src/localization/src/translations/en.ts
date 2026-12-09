@@ -1379,6 +1379,12 @@ ${'```'}
   },
   color: {
     customPalette: 'Custom Palette',
+    hexColors: 'Hex colors',
+    hexColorsInvalid: 'Enter six-digit hex colors separated by commas or spaces.',
+    hexColorsCount: 'Enter between 2 and {max} colors.',
+    hexColorsMatch: 'Enter {count} colors to match the existing color bands.',
+    hexColorsLabelConflict:
+      'Keep bands with custom legend labels and use distinct colors for them.',
     steps: 'Steps',
     type: 'Type',
     colorBlindSafe: 'Colorblind Safe',

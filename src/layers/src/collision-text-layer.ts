@@ -67,6 +67,10 @@ export default class CollisionTextLayer<DataT = any> extends TextLayer<DataT> {
   }
 
   filterSubLayer({layer, renderPass}: FilterContext): boolean {
+    // Screen-space labels are overlays and do not cast map shadows.
+    if (renderPass === 'shadow') {
+      return false;
+    }
     // TextLayer names the hit-area sublayer `${parentId}-background`. Match the
     // suffix so a label field named "background" is not treated as that sublayer.
     const isBackground = layer.id.endsWith('-background');

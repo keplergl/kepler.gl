@@ -4,7 +4,12 @@
 import geoViewport from '@mapbox/geo-viewport';
 import {booleanWithin} from '@turf/boolean-within';
 import {bboxPolygon} from '@turf/bbox-polygon';
-import {fitBounds} from '@math.gl/web-mercator';
+import {
+  fitBounds,
+  MAX_LATITUDE,
+  normalizeViewportProps,
+  WebMercatorViewport
+} from '@math.gl/web-mercator';
 import deepmerge from 'deepmerge';
 import pick from 'es-toolkit/compat/pick';
 
@@ -15,7 +20,7 @@ import {
   validateViewPort
 } from '@kepler.gl/utils';
 import {MapStateActions, ReceiveMapConfigPayload, ActionTypes} from '@kepler.gl/actions';
-import {MapState, Bounds, Viewport} from '@kepler.gl/types';
+import {MapState, Bounds, Viewport, ViewportPadding} from '@kepler.gl/types';
 import {
   MapSplitMode,
   MapViewMode,
@@ -237,6 +242,93 @@ export const applyMapStateUpdater = (
   return applied;
 };
 
+function fitPaddedFlatBounds(
+  bounds: Bounds,
+  {width, height, bearing, minZoom = 0, maxZoom = 20}: MapState,
+  padding: ViewportPadding
+) {
+  const {
+    top = 0,
+    bottom = 0,
+    left = 0,
+    right = 0
+  } = typeof padding === 'number'
+    ? {top: padding, bottom: padding, left: padding, right: padding}
+    : padding;
+  const fitWidth = width - left - right;
+  const fitHeight = height - top - bottom;
+  if (
+    !validateBounds(bounds) ||
+    !(fitWidth > 0 && fitHeight > 0) ||
+    !(top || bottom || left || right) ||
+    (typeof padding === 'number' && padding < 0)
+  ) {
+    return null;
+  }
+
+  const [west, south, east, north] = bounds;
+  const camera = {width, height, bearing};
+  // At zero pitch, projected spans scale directly with zoom at any bearing.
+  const unitViewport = new WebMercatorViewport({...camera, zoom: 0});
+  const corners = [west, east].flatMap(lng =>
+    [south, north].map(lat =>
+      unitViewport.project([lng, Math.max(-MAX_LATITUDE, Math.min(MAX_LATITUDE, lat))])
+    )
+  );
+  const xs = corners.map(([x]) => x);
+  const ys = corners.map(([, y]) => y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const scale = Math.min(fitWidth / spanX, fitHeight / spanY);
+  const zoom = Math.min(
+    maxZoom,
+    Math.max(minZoom, Math.log2(height / MAPBOX_TILE_SIZE), Math.log2(scale))
+  );
+
+  const lngLat = unitViewport.unproject([(minX + maxX) / 2, (minY + maxY) / 2]);
+  const [longitude, latitude] = lngLat;
+  const viewport = new WebMercatorViewport({...camera, zoom, longitude, latitude});
+  // Position the bounds at the final zoom so even a point is centered in the visible area.
+  const fitCenter = [left + fitWidth / 2, top + fitHeight / 2];
+  const center = viewport.getMapCenterByLngLatPosition({lngLat, pos: fitCenter});
+
+  // The basemap constrains latitude at low zoom. Use its Mercator limit for the shared camera.
+  const {latitude: constrainedLatitude} = normalizeViewportProps({
+    ...camera,
+    longitude: center[0],
+    latitude: center[1],
+    zoom
+  });
+  if (center[1] === constrainedLatitude) {
+    return {center, zoom};
+  }
+
+  const [x, y] = viewport.project(center);
+  const [constrainedX, constrainedY] = viewport.project([center[0], constrainedLatitude]);
+  const dx = constrainedX - x;
+  const dy = constrainedY - y;
+  const spareX = Math.max(0, (fitWidth - spanX * 2 ** zoom) / 2);
+  const spareY = Math.max(0, (fitHeight - spanY * 2 ** zoom) / 2);
+  if (Math.abs(dx) <= spareX + 1e-9 && Math.abs(dy) <= spareY + 1e-9) {
+    return {center: [center[0], constrainedLatitude], zoom};
+  }
+
+  // At nonzero bearing, a latitude change can move the layer behind the sidebar.
+  // Slide the camera toward the edge of the available fit area until it reaches that latitude.
+  const edgeX = Math.abs(dx) > 1e-9 ? Math.sign(dx) * spareX : 0;
+  const edgeY = Math.abs(dy) > 1e-9 ? Math.sign(dy) * spareY : 0;
+  const fraction = Math.min(1, (dx * dx + dy * dy) / (dx * edgeX + dy * edgeY));
+  const [adjustedLongitude] = viewport.getMapCenterByLngLatPosition({
+    lngLat,
+    pos: [fitCenter[0] - fraction * edgeX, fitCenter[1] - fraction * edgeY]
+  });
+  return {center: [adjustedLongitude, constrainedLatitude], zoom};
+}
+
 /**
  * Fit map viewport to bounds
  * @memberof mapStateUpdaters
@@ -246,11 +338,18 @@ export const fitBoundsUpdater = (
   state: MapState,
   action: MapStateActions.FitBoundsUpdaterAction
 ): MapState => {
-  const centerAndZoom = getCenterAndZoomFromBounds(action.payload, {
-    width: state.width,
-    height: state.height,
-    padding: action.meta?.padding
-  });
+  const {padding} = action.meta ?? {};
+  const flatFit =
+    padding && !state.isSplit && !state.globe?.enabled && !state.pitch
+      ? fitPaddedFlatBounds(action.payload, state, padding)
+      : null;
+  const centerAndZoom =
+    flatFit ??
+    getCenterAndZoomFromBounds(action.payload, {
+      width: state.width,
+      height: state.height,
+      padding
+    });
   if (!centerAndZoom) {
     // bounds is invalid
     return state;
