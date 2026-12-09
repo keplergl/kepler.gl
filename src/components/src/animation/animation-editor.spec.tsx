@@ -11,7 +11,7 @@ import {createEffect} from '@kepler.gl/effects';
 import {SURFACE_FOG_TYPE} from '@kepler.gl/constants';
 import type {Layer} from '@kepler.gl/layers';
 import ContourLayer from '../../../layers/src/contour-layer/contour-layer';
-import {DEFAULT_LAYER_ANIMATABLE_PROPS, rgbToHex} from '@kepler.gl/utils';
+import {DEFAULT_LAYER_ANIMATABLE_PROPS, getLayerAnimatedConfig, rgbToHex} from '@kepler.gl/utils';
 import type {
   Annotation,
   CameraTour,
@@ -24,6 +24,9 @@ import AnimationEditorFactory, {
   AnimationEditorProps
 } from './animation-editor';
 import RangeSliderFactory from '../common/range-slider';
+import EffectAnimationPreviewProvider, {
+  EffectAnimationPreviewContext
+} from '../effects/effect-animation-preview';
 
 const Editor = AnimationEditorFactory(
   RangeSliderFactory(
@@ -2119,6 +2122,88 @@ test('inserts another effect block into the gap at the playhead and preserves th
     }
   });
 });
+
+test('inserting before the first radius block preserves earlier frames', () => {
+  const original: LayerPropertyTransition = {
+    id: 'radius-1',
+    startTimeMs: 10000,
+    endTimeMs: 12000,
+    startValue: 5,
+    endValue: 8,
+    easing: 'linear'
+  };
+  const points = propertyLayer([radiusProperty], {radius: [original]});
+  const {props} = setup({layers: [points]});
+  expect(getLayerAnimatedConfig(points, 0).visConfig?.radius).toBe(5);
+
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Points'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Radius'}));
+  const [, changes] = (props.onLayerConfigChange as jest.Mock).mock.lastCall;
+  Object.assign(points.config, changes);
+  expect(points.config.propertyTransitions?.radius).toEqual([
+    expect.objectContaining({startTimeMs: 5000, endTimeMs: 7000}),
+    original
+  ]);
+  expect(getLayerAnimatedConfig(points, 0).visConfig?.radius).toBe(5);
+});
+
+test.each([0, 2000])(
+  'inserts at the editing cursor on a disabled effect with %i ms of playable tracks',
+  playableDuration => {
+    const source = effect({startTimeMs: 8000, endTimeMs: 10000});
+    source.setProps({isEnabled: false});
+    const effects = [source];
+    const layers = playableDuration
+      ? [layer([{...opacityTransitions()[0], startTimeMs: 0, endTimeMs: playableDuration}])]
+      : [];
+    const updateEffectConfig = jest.fn();
+    render(
+      <EffectAnimationPreviewProvider enabled effects={effects} layers={layers}>
+        <EffectAnimationPreviewContext.Consumer>
+          {playback =>
+            playback && (
+              <>
+                <output aria-label="Preview clock">
+                  {playback.elapsed} / {playback.duration}
+                </output>
+                <Editor
+                  effects={effects}
+                  layers={layers}
+                  playback={playback}
+                  updateEffectConfig={updateEffectConfig}
+                />
+              </>
+            )
+          }
+        </EffectAnimationPreviewContext.Consumer>
+      </EffectAnimationPreviewProvider>,
+      {wrapper: Wrapper}
+    );
+    const ruler = screen.getByRole('slider', {name: 'Animation playhead'});
+    expect(ruler).toHaveAttribute('aria-valuemax', '10000');
+    fireEvent.keyDown(ruler, {key: 'End'});
+    expect(ruler).toHaveAttribute('aria-valuenow', '10000');
+    fireEvent.click(ruler, {clientX: 200});
+    expect(screen.getByLabelText('Animation time')).toHaveTextContent('5 s / 10 s');
+    expect(screen.getByLabelText('Preview clock')).toHaveTextContent(
+      `${playableDuration} / ${playableDuration}`
+    );
+    fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness Contrast'}));
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness'}));
+    expect(updateEffectConfig).toHaveBeenCalledWith(null, source.id, {
+      animation: {
+        brightness: [
+          expect.objectContaining({startTimeMs: 5000, endTimeMs: 7000}),
+          source.animation!.brightness[0]
+        ]
+      }
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Stop'}));
+    expect(ruler).toHaveAttribute('aria-valuenow', '0');
+  }
+);
 
 test('zoom centers the scrollable timeline on the playhead and Fit restores the full view', () => {
   const {props, rerender} = setup();

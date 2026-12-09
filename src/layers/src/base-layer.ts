@@ -63,7 +63,13 @@ import {
   isArrowTable
 } from '@kepler.gl/utils';
 import {generateHashId, toArray, notNullorUndefined} from '@kepler.gl/common-utils';
-import {Datasets, GpuFilter, KeplerTable, copyTableAndUpdate} from '@kepler.gl/table';
+import {
+  Datasets,
+  GpuFilter,
+  KeplerTable,
+  LayerDomainRequest,
+  copyTableAndUpdate
+} from '@kepler.gl/table';
 import {
   AggregatedBin,
   ColorRange,
@@ -182,6 +188,10 @@ export const LAYER_ID_LENGTH = 6;
 
 const MAX_SAMPLE_SIZE = 5000;
 const defaultDomain: [number, number] = [0, 1];
+
+type PolygonDomainUpdate = LayerDomainRequest & {
+  apply: (domain: VisualChannelDomain) => void;
+};
 const dataFilterExtension = new DataFilterExtension({
   filterSize: MAX_GPU_FILTERS,
   countItems: getApplicationConfig().useOnFilteredItemsChange ?? false
@@ -1529,19 +1539,52 @@ class Layer implements KeplerLayer {
     if (!table) {
       return this;
     }
-    Object.values(this.visualChannels).forEach(channel => {
-      const {scale} = channel;
-      const scaleType = this.config[scale];
-      // ordinal domain is based on dataContainer, if only filter changed
-      // no need to update ordinal domain
-      if (!newFilter || scaleType !== SCALE_TYPES.ordinal) {
-        const {domain} = channel;
-        const updatedDomain = this.calculateLayerDomain(table, channel);
-        this.updateLayerConfig({[domain]: updatedDomain});
+    // Ordinal domains are based on the whole data container.
+    const channels = Object.values(this.visualChannels);
+    const shouldUpdate = (channel: VisualChannel) =>
+      !newFilter || this.config[channel.scale] !== SCALE_TYPES.ordinal;
+    if (
+      getApplicationConfig().enablePolygonFilteredLayerDomains &&
+      table.filteredIndexByLayer?.[this.id] &&
+      typeof table.getColumnLayerDomainForLayer === 'function' &&
+      typeof table.getColumnLayerDomainsForLayer === 'function' &&
+      this.calculateLayerDomain === Layer.prototype.calculateLayerDomain
+    ) {
+      this.updatePolygonLayerDomains(table, channels.filter(shouldUpdate));
+      return this;
+    }
+
+    channels.forEach(channel => {
+      if (shouldUpdate(channel)) {
+        this.updateLayerConfig({[channel.domain]: this.calculateLayerDomain(table, channel)});
       }
     });
-
     return this;
+  }
+
+  private updatePolygonLayerDomains(table: KeplerTable, channels: VisualChannel[]) {
+    const requests: PolygonDomainUpdate[] = [];
+    for (const channel of channels) {
+      const field = this.config[channel.field];
+      if (!field) {
+        this.updateLayerConfig({[channel.domain]: defaultDomain});
+        continue;
+      }
+      requests.push({
+        field,
+        scaleType: this.config[channel.scale],
+        range: this.config.visConfig[channel.range],
+        apply: domain => this.updateLayerConfig({[channel.domain]: domain})
+      });
+    }
+    const extra = this.getAdditionalPolygonDomain(table);
+    if (extra) requests.push(extra);
+    const domains = table.getColumnLayerDomainsForLayer(this, requests);
+    requests.forEach(({apply}, i) => apply(domains[i] ?? defaultDomain));
+  }
+
+  protected getAdditionalPolygonDomain(_table: KeplerTable): PolygonDomainUpdate | undefined {
+    return undefined;
   }
 
   getDataset(datasets) {
@@ -1710,7 +1753,12 @@ class Layer implements KeplerLayer {
     }
 
     const range = this.config.visConfig[visualChannel.range];
-    return dataset.getColumnLayerDomain(field, scaleType, range) || defaultDomain;
+    const domain =
+      getApplicationConfig().enablePolygonFilteredLayerDomains &&
+      typeof dataset.getColumnLayerDomainForLayer === 'function'
+        ? dataset.getColumnLayerDomainForLayer(field, scaleType, this, range)
+        : dataset.getColumnLayerDomain(field, scaleType, range);
+    return domain || defaultDomain;
   }
 
   hasHoveredObject(objectInfo) {

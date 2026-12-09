@@ -245,6 +245,12 @@ export type KeplerApplicationConfig = {
    */
   enableDrawOnMapSketches?: boolean;
 
+  /**
+   * Calculate numeric layer scales from rows inside that layer's polygon filters.
+   * Disabled by default so polygon edits preserve the dataset's scale domains.
+   */
+  enablePolygonFilteredLayerDomains?: boolean;
+
   /** Whether to show the map navigation control (zoom buttons and compass). Enabled by default. */
   enableMapNavigationControl?: boolean;
 
@@ -561,6 +567,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableAnnotations: true,
 
   enableDrawOnMapSketches: true,
+
+  enablePolygonFilteredLayerDomains: false,
 
   enableMapNavigationControl: true,
 

@@ -1035,7 +1035,7 @@ test('Components -> LayerConfigurator -> contour switches between plain color an
     );
     layer.updateLayerVisConfig({colorRange});
     view.update();
-    fireEvent.click(group.querySelector('#reversed-toggle'));
+    fireEvent.click(within(group).getByRole('checkbox', {name: 'Reversed'}));
     view.update();
     t.deepEqual(
       layer.config.visConfig.colorRange.colors,

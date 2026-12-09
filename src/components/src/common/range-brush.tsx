@@ -77,6 +77,7 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
     brush: BrushBehavior<any> | undefined;
     _startSel: number[] | undefined;
     _lastSel: number[] | undefined;
+    _resizeAnchor: number | undefined;
 
     handle: Selection<SVGPathElement, {type: string}, SVGGElement | null, unknown> | undefined;
 
@@ -99,6 +100,11 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
         .on('start', event => {
           if (typeof this.props.onBrushStart === 'function') this.props.onBrushStart();
           this._startSel = event.selection;
+          // D3 also reports "handle" mode when drawing a new overlay selection.
+          const target = event.sourceEvent?.metaKey ? null : event.sourceEvent?.target;
+          const handle = target ? select<SVGElement, {type: string}>(target).datum()?.type : null;
+          const [start, end] = this.props.value;
+          this._resizeAnchor = handle === 'e' ? start : handle === 'w' ? end : undefined;
         })
         .on('brush', event => {
           if (this.moving) {
@@ -114,10 +120,10 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
           if (!event.selection) {
             if (this.brushing) {
               // handle null selection
-              this._click(this._lastSel);
+              this._click(this._lastSel, event.mode);
             } else if (this._startSel) {
               // handle click
-              this._click(this._startSel);
+              this._click(this._startSel, event.mode);
             }
           }
 
@@ -125,6 +131,7 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
 
           this.brushing = false;
           this.moving = false;
+          this._resizeAnchor = undefined;
         });
 
       this.root?.call(this.brush);
@@ -186,10 +193,10 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
       }
     }
 
-    _click(selection) {
+    _click(selection, mode?: string) {
       // fake brush
       this.brushing = true;
-      this._brushed({sourceEvent: {}, selection});
+      this._brushed({sourceEvent: {}, selection, mode});
     }
 
     _move(val0 = 0, val1 = 0) {
@@ -214,7 +221,7 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
       }
     }
 
-    _brushed = (evt: {sourceEvent: any; selection: number[]}) => {
+    _brushed = (evt: {sourceEvent: any; selection: number[]; mode?: string}) => {
       // Ignore brush events which don't have an underlying sourceEvent
       if (!evt.sourceEvent) return;
       const [sel0, sel1] = evt.selection;
@@ -228,12 +235,20 @@ function RangeBrushFactory(): React.ComponentType<RangeBrushProps> {
         isRanged
       } = this.props;
       const invert = (x: number) => (x * (max - min)) / width + min;
-      let d0 = invert(sel0);
-      let d1 = invert(sel1);
-      // this makes sure if points are right at the beginning of the domains are displayed correctly
-      // the problem here is bisectLeftx
-      d0 = d0 === min ? d0 : normalizeSliderValue(d0, min, step, marks);
-      d1 = normalizeSliderValue(d1, min, step, marks);
+      const anchor = isRanged && evt.mode === 'handle' ? this._resizeAnchor : undefined;
+      // Match the anchored endpoint on either side because D3 can flip the handles.
+      const anchorPosition =
+        anchor === undefined ? undefined : ((anchor - min) * width) / (max - min);
+      const fixedStart = sel0 === anchorPosition ? anchor : undefined;
+      const fixedEnd = sel1 === anchorPosition ? anchor : undefined;
+
+      const start = invert(sel0);
+      // Include the first record even when the domain minimum is not a snap point.
+      let d0 = fixedStart ?? (start === min ? min : normalizeSliderValue(start, min, step, marks));
+      let d1 = fixedEnd ?? normalizeSliderValue(invert(sel1), min, step, marks);
+      // Snapping can move the active edge past the stationary edge.
+      if (fixedStart !== undefined) d1 = Math.max(d0, d1);
+      else if (fixedEnd !== undefined) d0 = Math.min(d0, d1);
 
       if (isRanged) this._move(d0, d1);
       else this._move(...(right ? [d1, d1] : [d0, d0]));
