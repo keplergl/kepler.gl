@@ -6,7 +6,7 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {bindActionCreators, createStore} from 'redux';
 import {Provider} from 'react-redux';
 import {ThemeProvider} from 'styled-components';
-import {WebMercatorViewport} from '@deck.gl/core';
+import {MapView} from '@deck.gl/core';
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -182,50 +182,105 @@ function renderLayerListForInstances({emptySharedGroup = false, isSortable = fal
 // jest.mock('@kepler.gl/actions');
 
 describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
+  async function zoomToLayer({
+    bounds,
+    panelListView = PANEL_VIEW_TOGGLES.list,
+    sidebarWidth = 360,
+    sidebarEdge = sidebarWidth + theme.sidePanel.margin.left,
+    camera = {}
+  }) {
+    const {visState, mapState, mapStyle, uiState} = mockStateWithMultipleH3Layers();
+    const [layer] = visState.layers;
+    layer.meta.bounds = bounds;
+    const viewport = {...mapState, width: 640, height: 480, ...camera};
+    const fitBounds = jest.fn();
+    const user = userEvent.setup();
+    const {container} = renderWithTheme(
+      <IntlWrapper>
+        <SidePanel
+          {...visState}
+          layers={[layer]}
+          layerOrder={[layer.id]}
+          mapState={viewport}
+          mapStyle={mapStyle}
+          uiState={{...uiState, activeSidePanel: 'layer', layerPanelListView: panelListView}}
+          width={sidebarWidth}
+          uiStateActions={UIStateActions}
+          visStateActions={VisStateActions}
+          mapStyleActions={MapStyleActions}
+          mapStateActions={{...MapStateActions, fitBounds}}
+        />
+      </IntlWrapper>
+    );
+    const left = 40;
+    jest
+      .spyOn(container.querySelector('.side-panel--container'), 'getBoundingClientRect')
+      .mockReturnValue({left});
+    jest
+      .spyOn(container.querySelector('.side-bar__inner'), 'getBoundingClientRect')
+      .mockReturnValue({right: left + sidebarEdge});
+
+    await user.click(screen.getByTestId('layer-options-toggle'));
+    await user.click(screen.getByRole('button', {name: 'Zoom to layer'}));
+    expect(fitBounds).toHaveBeenCalledTimes(1);
+    return {viewport, fitBounds, sidebarEdge};
+  }
+
+  const wideBounds = [-102, 40, -100, 40.02];
+
   it.each([
-    {panelListView: PANEL_VIEW_TOGGLES.list, sidebarWidth: 300},
-    {panelListView: PANEL_VIEW_TOGGLES.byDataset, sidebarWidth: 360}
-  ])(
-    'fits layer bounds outside the open sidebar in $panelListView view',
-    async ({panelListView, sidebarWidth}) => {
-      const {visState, mapState, mapStyle, uiState} = mockStateWithMultipleH3Layers();
-      const [layer] = visState.layers;
-      layer.meta.bounds = [-102, 40, -100, 40.02];
-      const viewport = {...mapState, width: 640, height: 480};
-      const fitBounds = jest.fn();
-      const user = userEvent.setup();
-
-      renderWithTheme(
-        <IntlWrapper>
-          <SidePanel
-            {...visState}
-            layers={[layer]}
-            layerOrder={[layer.id]}
-            mapState={viewport}
-            mapStyle={mapStyle}
-            uiState={{...uiState, activeSidePanel: 'layer', layerPanelListView: panelListView}}
-            width={sidebarWidth}
-            uiStateActions={UIStateActions}
-            visStateActions={VisStateActions}
-            mapStyleActions={MapStyleActions}
-            mapStateActions={{...MapStateActions, fitBounds}}
-          />
-        </IntlWrapper>
-      );
-
-      await user.click(screen.getByTestId('layer-options-toggle'));
-      await user.click(screen.getByRole('button', {name: 'Zoom to layer'}));
-
-      expect(fitBounds).toHaveBeenCalledTimes(1);
-      const fittedViewport = new WebMercatorViewport(
-        mapStateReducer(viewport, MapStateActions.fitBounds(...fitBounds.mock.calls[0]))
-      );
-      const left = fittedViewport.project(layer.meta.bounds.slice(0, 2))[0];
-      const right = fittedViewport.project(layer.meta.bounds.slice(2))[0];
-      expect(left).toBeGreaterThanOrEqual(sidebarWidth + theme.sidePanel.margin.left - 0.01);
-      expect(right).toBeLessThanOrEqual(viewport.width + 0.01);
+    {name: 'wide layer in list view', bounds: wideBounds, sidebarWidth: 300},
+    {
+      name: 'wide layer by dataset',
+      bounds: wideBounds,
+      panelListView: PANEL_VIEW_TOGGLES.byDataset
+    },
+    {name: 'height-limited layer', bounds: [-102, 40, -101.99, 42]},
+    {name: 'single point at the zoom limit', bounds: [-102, 40, -102, 40], camera: {maxZoom: 11}},
+    {name: 'rotated map', bounds: wideBounds, camera: {bearing: 180}},
+    {name: 'measured sidebar width', bounds: wideBounds, sidebarEdge: 395},
+    {
+      name: 'Studio airport extent',
+      bounds: [-176.6460306, 13.4834, 144.797, 52.22034833],
+      camera: {width: 1280, height: 720}
     }
-  );
+  ])('fits a $name beside the open sidebar', async scenario => {
+    const {bounds} = scenario;
+    const {viewport, fitBounds, sidebarEdge} = await zoomToLayer(scenario);
+    const fitted = mapStateReducer(viewport, MapStateActions.fitBounds(...fitBounds.mock.calls[0]));
+    const fittedViewport = new MapView().makeViewport({
+      width: viewport.width,
+      height: viewport.height,
+      viewState: fitted
+    });
+    const [west, south, east, north] = bounds;
+
+    expect(fitBounds).toHaveBeenCalledWith(bounds, {left: sidebarEdge});
+    expect(fitted.bearing).toBe(viewport.bearing);
+    if (viewport.maxZoom !== undefined) {
+      expect(fitted.zoom).toBe(viewport.maxZoom);
+    }
+    for (const [x, y] of [
+      [west, south],
+      [west, north],
+      [east, south],
+      [east, north]
+    ].map(corner => fittedViewport.project(corner))) {
+      expect(x).toBeGreaterThanOrEqual(sidebarEdge - 0.01);
+      expect(x).toBeLessThanOrEqual(viewport.width + 0.01);
+      expect(y).toBeGreaterThanOrEqual(-0.01);
+      expect(y).toBeLessThanOrEqual(viewport.height + 0.01);
+    }
+  });
+
+  it.each([
+    {name: 'pitched camera', camera: {pitch: 45}},
+    {name: 'split view', camera: {isSplit: true}},
+    {name: 'Globe', camera: {globe: {enabled: true}}}
+  ])('uses the standard fit for $name', async ({camera}) => {
+    const {fitBounds} = await zoomToLayer({bounds: wideBounds, camera});
+    expect(fitBounds).toHaveBeenCalledWith(wideBounds);
+  });
 
   it('render sortable list', () => {
     renderWithTheme(<LayerList {...defaultProps} isSortable />);

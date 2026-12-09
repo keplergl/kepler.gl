@@ -31,7 +31,7 @@ import DatasetOpsPanelsFactory, {
   hasActiveDatasetOp
 } from './side-panel/dataset-ops/dataset-ops-panels';
 
-import styled, {useTheme} from 'styled-components';
+import styled from 'styled-components';
 import {SidePanelProps, SidePanelItem} from './types';
 
 export const StyledSidePanelContent = styled.div<{$fill?: boolean}>`
@@ -197,25 +197,6 @@ export default function SidePanelFactory(
       any
     >;
     const PanelComponent = currentPanel?.component;
-    const theme = useTheme();
-    const sidebarRight = width + theme.sidePanel.margin.left;
-    const layerZoomPadding =
-      PanelComponent === LayerManager &&
-      width > 0 &&
-      (!mapState?.width || sidebarRight < mapState.width)
-        ? sidebarRight
-        : 0;
-    const panelMapStateActions = useMemo<typeof mapStateActions>(() => {
-      if (!layerZoomPadding) {
-        return mapStateActions;
-      }
-
-      return {
-        ...mapStateActions,
-        fitBounds: (bounds, padding = {left: layerZoomPadding}) =>
-          mapStateActions.fitBounds(bounds, padding)
-      };
-    }, [mapStateActions, layerZoomPadding]);
     const datasetOpOpen = hasActiveDatasetOp(groupBys, joins, suitabilities);
 
     return (
@@ -278,7 +259,7 @@ export default function SidePanelFactory(
                     mapStyle={mapStyle}
                     mapState={mapState}
                     mapStyleActions={mapStyleActions}
-                    mapStateActions={panelMapStateActions}
+                    mapStateActions={mapStateActions}
                     interactionConfig={interactionConfig}
                     removeDataset={onRemoveDataset}
                     showDatasetTable={onShowDatasetTable}

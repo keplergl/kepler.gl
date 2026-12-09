@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {Component} from 'react';
+import React, {Component, createRef} from 'react';
 import styled from 'styled-components';
 import {ArrowRight} from '../common/icons';
 
@@ -18,6 +18,8 @@ export type SideBarProps = {
   shouldShowCollapseButton?: boolean | null;
   children?: React.ReactNode;
 };
+
+export const SidebarLeftInsetContext = React.createContext<(() => number) | null>(null);
 
 const StyledSidePanelContainer = styled.div<{width: number}>`
   z-index: 99;
@@ -102,6 +104,17 @@ function SidebarFactory(CollapseButton: ReturnType<typeof CollapseButtonFactory>
       shouldShowCollapseButton: true
     };
 
+    private containerRef = createRef<HTMLDivElement>();
+    private panelRef = createRef<HTMLDivElement>();
+
+    private getLeftInset = () => {
+      const container = this.containerRef.current;
+      const panel = this.panelRef.current;
+      return container && panel
+        ? Math.max(0, panel.getBoundingClientRect().right - container.getBoundingClientRect().left)
+        : 0;
+    };
+
     _onOpenOrClose = () => {
       this.props.onOpenOrClose({isOpen: !this.props.isOpen});
     };
@@ -111,14 +124,22 @@ function SidebarFactory(CollapseButton: ReturnType<typeof CollapseButtonFactory>
       const horizontalOffset = isOpen ? 0 : minifiedWidth - width;
 
       return (
-        <StyledSidePanelContainer width={isOpen ? width : 0} className="side-panel--container">
+        <StyledSidePanelContainer
+          ref={this.containerRef}
+          width={isOpen ? width : 0}
+          className="side-panel--container"
+        >
           <SideBarContainer
             className="side-bar"
             style={{width: `${width}px`, maxWidth: `${width}px`}}
             left={horizontalOffset}
           >
             {isOpen ? (
-              <SideBarInner className="side-bar__inner">{this.props.children}</SideBarInner>
+              <SideBarInner ref={this.panelRef} className="side-bar__inner">
+                <SidebarLeftInsetContext.Provider value={this.getLeftInset}>
+                  {this.props.children}
+                </SidebarLeftInsetContext.Provider>
+              </SideBarInner>
             ) : null}
             {shouldShowCollapseButton ? (
               <CollapseButton isOpen={isOpen} onClick={this._onOpenOrClose} />
