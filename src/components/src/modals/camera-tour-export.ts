@@ -3,16 +3,16 @@
 
 import {cloneElement, createElement, Fragment} from 'react';
 import type {ReactElement} from 'react';
-import type {Annotation, CameraTour, Effect} from '@kepler.gl/types';
+import type {Annotation, CameraTour, Effect, LayerOrder} from '@kepler.gl/types';
 import {NO_MAP_ID} from '@kepler.gl/constants';
 import {
   cameraForMap,
   evaluateCameraTour,
   getCameraTourDuration,
   getLayerAnimationDuration,
+  getAnimationGroups,
   getLayerAnimationTracks,
-  getLayerPropertyTransitions,
-  getAnnotationOpacityDuration
+  getLayerPropertyTransitions
 } from '@kepler.gl/utils';
 import type {CameraKeyframeProps} from '@hubble.gl/core';
 import {getFlatExportLayers, getResolutionSetting} from './hubble-utils';
@@ -36,18 +36,23 @@ export function getAnimationExportDuration({
   cameraTour,
   effects = [],
   layers = [],
+  layerOrder,
   annotations = []
 }: {
   cameraTour?: CameraTour | null;
   effects?: Effect[];
   layers?: Parameters<typeof getLayerAnimationDuration>[0];
   annotations?: readonly Annotation[];
+  layerOrder?: LayerOrder;
 }): number {
   const duration = Math.max(
     getCameraTourDuration(cameraTour),
     getEffectAnimationDuration(effects),
     getLayerAnimationDuration(layers),
-    getAnnotationOpacityDuration(annotations)
+    getLayerAnimationDuration(
+      getAnimationGroups(layerOrder).map(config => ({config, animatableProps: []}))
+    ),
+    getLayerAnimationDuration(annotations.map(config => ({config})))
   );
   return duration > 0
     ? duration
@@ -250,7 +255,8 @@ export function withCameraTourExport<T extends new (...args: any[]) => any>(Base
             annotations: this.props.mapData.visState.annotations || [],
             readoutValues: getAnnotationReadoutValues(
               this.props.mapData.visState?.annotations || [],
-              this.props.mapData.visState
+              this.props.mapData.visState,
+              this.getAnimationTimeMs()
             ),
             interactionConfig: this.props.mapData.visState.interactionConfig,
             mapState: {...this.props.mapData.mapState, ...this.state.viewState},
@@ -424,7 +430,8 @@ export function withCameraTourExport<T extends new (...args: any[]) => any>(Base
             annotations: this.props.mapData.visState.annotations,
             readoutValues: getAnnotationReadoutValues(
               this.props.mapData.visState?.annotations || [],
-              this.props.mapData.visState
+              this.props.mapData.visState,
+              animationTimeMs
             ),
             interactionConfig: this.props.mapData.visState.interactionConfig,
             mapState: {...this.props.mapData.mapState, ...this.state.viewState},

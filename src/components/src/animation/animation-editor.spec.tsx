@@ -2228,3 +2228,58 @@ test('snaps an effect edge to a camera arrival only when snapping is selected', 
   drag(handle, 140, 158);
   expect(savedEnd()).toBe(8000);
 });
+
+test.each(['layer', 'annotation'])(
+  'adds, edits and removes a %s visibility switch independently of opacity',
+  kind => {
+    const points = layer(opacityTransitions());
+    points.config.isVisible = false;
+    const harbor = annotation(opacityTransitions());
+    harbor.isVisible = false;
+    const target = kind === 'layer' ? 'Points' : 'Harbor';
+    const config = kind === 'layer' ? points.config : harbor;
+    const {props, rerender} = setup({layers: [points], annotations: [harbor]});
+    const write = kind === 'layer' ? props.onLayerConfigChange : props.onAnnotationChange;
+    (write as jest.Mock).mockImplementation((_id, next) => {
+      Object.assign(config, next);
+      rerender(<Editor {...props} />);
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+    fireEvent.click(screen.getByRole('menuitem', {name: target}));
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Visibility'}));
+    expect(screen.getByLabelText('On after switch')).toBeChecked();
+    fireEvent.change(screen.getByLabelText('Switch time (seconds)'), {target: {value: '8'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    expect(config.propertyTransitions?.isVisible).toEqual([
+      expect.objectContaining({startTimeMs: 8000, endTimeMs: 8000, startValue: 0, endValue: 1})
+    ]);
+    fireEvent.doubleClick(screen.getByRole('button', {name: `Visibility 1 · ${target}`}));
+    fireEvent.click(screen.getByRole('button', {name: 'Remove animation'}));
+    expect(config.propertyTransitions?.isVisible).toEqual([]);
+    expect(config.propertyTransitions?.opacity).toEqual(opacityTransitions());
+    expect(config.isVisible).toBe(false);
+  }
+);
+
+test('authors a group visibility switch without changing the saved group or child visibility', () => {
+  const group = {
+    id: 'g',
+    label: 'Overlays',
+    isVisible: true,
+    layerOrder: ['child'],
+    isIncludedInLegend: true
+  };
+  const onGroupChange = jest.fn();
+  setup({layerOrder: [group], onGroupChange});
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Overlays'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Visibility'}));
+  expect(onGroupChange).toHaveBeenCalledWith('g', {
+    propertyTransitions: {
+      isVisible: [
+        expect.objectContaining({startTimeMs: 5000, endTimeMs: 5000, startValue: 1, endValue: 0})
+      ]
+    }
+  });
+  expect(group.isVisible).toBe(true);
+});

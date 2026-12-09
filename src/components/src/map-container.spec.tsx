@@ -12,9 +12,12 @@ import {Timeline} from '@luma.gl/engine';
 import {EDITOR_MODES} from '@kepler.gl/constants';
 import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers} from '@kepler.gl/layers';
 import MapContainerFactory from './map-container';
+import {getFlatExportLayers} from './modals/hubble-utils';
+import {StateWFiles} from 'test/helpers/mock-state';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
 import {
+  computeDeckLayers,
   INITIAL_MAP_STATE,
   INITIAL_MAP_STYLE,
   INITIAL_UI_STATE,
@@ -69,6 +72,89 @@ beforeEach(() => {
   jest.spyOn(MapContainer.prototype, '_renderMap').mockReturnValue(null);
 });
 afterEach(() => jest.restoreAllMocks());
+
+const visibilitySwitch = (startValue: number, endValue: number) => ({
+  isVisible: [
+    {
+      id: 'switch',
+      startTimeMs: 2000,
+      endTimeMs: 2000,
+      startValue,
+      endValue,
+      easing: 'linear' as const
+    }
+  ]
+});
+
+test('a saved-hidden bitmap is rendered at its show frame in the live map and video export', () => {
+  const layer = new BitmapOverlayLayer({id: 'image', dataId: 'image-data'});
+  layer.updateLayerConfig({isVisible: false, propertyTransitions: visibilitySwitch(0, 1)});
+  layer.updateLayerVisConfig({boundsWest: -1, boundsSouth: -1, boundsEast: 1, boundsNorth: 1});
+  const state = {
+    ...StateWFiles,
+    visState: {
+      ...StateWFiles.visState,
+      layers: [layer],
+      layerOrder: [layer.id],
+      layerData: [{imageUrl: 'image.png', bounds: [-1, -1, 1, 1]}]
+    }
+  };
+  const map = new MapContainer(state);
+  const config = layer.config;
+  for (const [time, visible] of [
+    [1999, false],
+    [2000, true],
+    [undefined, false]
+  ] as const) {
+    const frame = {...state, animationTimeMs: time};
+    const live = computeDeckLayers(frame, {layersForDeck: map.layersForDeckSelector(frame)});
+    const exported = getFlatExportLayers(state, {mapIndex: 0, animationTimeMs: time});
+    expect(live.some(pass => pass.id === layer.id)).toBe(visible);
+    expect(exported.some(pass => pass.id === layer.id)).toBe(visible);
+    expect(layer.config).toBe(config);
+    expect(layer.config.isVisible).toBe(false);
+  }
+});
+
+test('a pinned point tooltip follows a nested ancestor visibility switch', () => {
+  const TooltipMap = MapContainerFactory(
+    (({frozen}) => (frozen ? <div>Pinned point</div> : null)) as any,
+    Empty as any,
+    Empty as any,
+    Empty as any
+  ) as any;
+  const index = StateWFiles.visState.layers.findIndex(layer => layer.type === 'point');
+  const point = StateWFiles.visState.layers[index];
+  const inner = {id: 'inner', isVisible: true, layerOrder: [point.id]};
+  const visState = {
+    ...StateWFiles.visState,
+    layerOrder: [
+      {
+        id: 'outer',
+        isVisible: true,
+        propertyTransitions: visibilitySwitch(1, 0),
+        layerOrder: [inner]
+      }
+    ],
+    hoverInfo: {mapIndex: 0, picked: false},
+    clicked: {picked: true, object: {index: 0}, coordinate: [0, 0], layer: {props: {idx: index}}},
+    mousePos: {mousePosition: [0, 0]}
+  };
+  const popover = (time: number | null) =>
+    new TooltipMap({
+      ...StateWFiles,
+      visState,
+      visStateActions: {},
+      index: 0,
+      animationTimeMs: time
+    })._renderMapPopover();
+  const view = render(popover(1999));
+  expect(screen.getByText('Pinned point')).toBeInTheDocument();
+  view.rerender(popover(2000));
+  expect(screen.queryByText('Pinned point')).toBeNull();
+  view.rerender(popover(null));
+  expect(screen.getByText('Pinned point')).toBeInTheDocument();
+});
 
 describe('annotation placement during map initialization', () => {
   beforeEach(() => {

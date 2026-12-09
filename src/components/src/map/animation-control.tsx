@@ -10,7 +10,8 @@ import type {
   Effect,
   MapControls,
   MapLegendControlSettings,
-  MapState
+  MapState,
+  LayerOrder
 } from '@kepler.gl/types';
 import type {Layer} from '@kepler.gl/layers';
 import {UIStateActions, VisStateActions} from '@kepler.gl/actions';
@@ -55,6 +56,7 @@ export type AnimationControlProps = {
   cameraTour?: CameraTour | null;
   layers?: readonly Layer[];
   annotations?: readonly Annotation[];
+  layerOrder?: LayerOrder;
   mapControls?: MapControls;
   mapState?: MapState;
   activeSidePanel?: string | null;
@@ -84,6 +86,7 @@ export default function MapAnimationControlFactory(
     cameraTour,
     layers = [],
     annotations = [],
+    layerOrder,
     mapControls,
     mapState,
     activeSidePanel,
@@ -180,6 +183,8 @@ export default function MapAnimationControlFactory(
               cameraEnabled={Boolean(mapControls?.cameraTour?.show)}
               layers={layers}
               annotations={annotations}
+              layerOrder={layerOrder}
+              onGroupChange={(id, options) => visStateActions.updateLayerGroup({id, options})}
               playback={playback}
               updateEffectConfig={(_event, effectId, next) =>
                 visStateActions.updateEffect(effectId, next)

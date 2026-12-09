@@ -16,6 +16,8 @@ import {
 import type {VideoAnnotationFrame} from './video-annotation-encoder';
 
 jest.mock('@kepler.gl/utils', () => ({
+  getAnimatedVisibility: jest.requireActual('../../../utils/src/layer-visibility')
+    .getAnimatedVisibility,
   ...jest.requireActual('../../../utils/src/annotation-ruler'),
   ...jest.requireActual('../../../utils/src/annotation-elevation'),
   ...jest.requireActual('../../../utils/src/annotation-vertical-scale'),

@@ -1805,3 +1805,27 @@ test('invalid replacement camera stops do not interrupt independent effect playb
   advanceFrame(1000);
   expect(view.parameters()[0].brightness).toBe(0.1);
 });
+
+test('visibility-only blocks on initially hidden items drive the preview clock', () => {
+  const note = {
+    ...animatedAnnotation(),
+    isVisible: false,
+    propertyTransitions: {
+      isVisible: [
+        {
+          id: 'show',
+          startTimeMs: 8000,
+          endTimeMs: 8000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear' as const
+        }
+      ]
+    }
+  };
+  const view = setup([], true, {annotations: [note]});
+  expect(view.playback().duration).toBe(9000);
+  act(() => view.playback().seek(8000));
+  expect(view.playback().animationTimeMs).toBe(8000);
+  expect(note.isVisible).toBe(false);
+});

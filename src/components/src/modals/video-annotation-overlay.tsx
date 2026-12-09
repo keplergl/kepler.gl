@@ -4,7 +4,12 @@
 import React, {useLayoutEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal, flushSync} from 'react-dom';
-import {domtoimage, getViewportFromMapState, getLayerOpacityFactor} from '@kepler.gl/utils';
+import {
+  domtoimage,
+  getViewportFromMapState,
+  getLayerOpacityFactor,
+  getAnimatedVisibility
+} from '@kepler.gl/utils';
 import {getLayerZoomOpacityFactor, getZoomOpacityAnnotationTargetId} from '@kepler.gl/reducers';
 import {fontFamily} from '@kepler.gl/styles';
 import AnnotationOverlay from '../annotations/annotation-overlay';
@@ -34,7 +39,10 @@ export function VideoAnnotationOverlay({
   frame: VideoAnnotationFrame;
   outputWidth?: number;
 }) {
-  if (!frame.annotations.some(annotation => annotation.isVisible)) return null;
+  if (
+    !frame.annotations.some(annotation => getAnimatedVisibility(annotation, frame.animationTimeMs))
+  )
+    return null;
   const {mapState, width, height, interactionConfig, swipePercentage} = frame;
   const isGlobeEnabled = Boolean(mapState.globe?.enabled);
   const displayScale = 2 ** (mapState.zoomOffset || 0);
@@ -66,7 +74,7 @@ export function VideoAnnotationOverlay({
     );
   const annotations = frame.annotations.filter(
     annotation =>
-      annotation.isVisible &&
+      getAnimatedVisibility(annotation, frame.animationTimeMs) &&
       opacity(annotation.id) > 0 &&
       getLayerOpacityFactor(annotation, frame.animationTimeMs) > 0 &&
       ((annotation.mapIndex ?? 0) === 0 ||

@@ -759,6 +759,7 @@ function KeplerGlFactory(
                         updateMap={this.props.mapStateActions.updateMap}
                         globe={Boolean(this.props.mapState.globe?.enabled)}
                         layers={visState.layers}
+                        layerOrder={visState.layerOrder}
                         annotations={visState.annotations}
                       >
                         <CameraTourPlaybackProvider

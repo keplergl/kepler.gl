@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import type {LayerAnimatableProp, LayerPropertyTransition, RGBColor} from '@kepler.gl/types';
+import type {
+  LayerAnimatableProp,
+  LayerOrder,
+  LayerOrderGroup,
+  LayerPropertyTransition,
+  RGBColor
+} from '@kepler.gl/types';
 
 type PropertyTransitionConfig = {
   propertyTransitions?: Record<string, LayerPropertyTransition[]>;
@@ -16,6 +22,18 @@ export const DEFAULT_LAYER_ANIMATABLE_PROPS: readonly Extract<
   LayerAnimatableProp,
   {type?: 'number'}
 >[] = [{name: 'opacity', label: 'Opacity', range: [0, 1], step: 0.01}];
+
+export const VISIBILITY_PROPERTY = {
+  name: 'isVisible',
+  label: 'Visibility',
+  type: 'toggle'
+} as const;
+
+export function getAnimationGroups(order: LayerOrder = []): LayerOrderGroup[] {
+  return order.flatMap(entry =>
+    typeof entry === 'string' ? [] : [entry, ...getAnimationGroups(entry.layerOrder)]
+  );
+}
 
 const isSafePropertyName = (name: string): boolean =>
   name.trim().length > 0 && !['__proto__', 'constructor', 'prototype'].includes(name);
@@ -176,10 +194,32 @@ export function getLayerOpacityFactor(
   return transitions.length ? (evaluateTransitions(transitions, timeMs) as number) : 1;
 }
 
+export function getAnimatableProperties(
+  properties: readonly LayerAnimatableProp[] = DEFAULT_LAYER_ANIMATABLE_PROPS
+): readonly LayerAnimatableProp[] {
+  // Preserve a custom layer's existing descriptor if it already owns this name.
+  return properties.some(property => property.name === VISIBILITY_PROPERTY.name)
+    ? properties
+    : [...properties, VISIBILITY_PROPERTY];
+}
+
+export function getAnimatedVisibility(
+  target: PropertyTransitionConfig & {isVisible: boolean},
+  timeMs?: number | null
+): boolean {
+  if (typeof timeMs !== 'number' || !Number.isFinite(timeMs)) return target.isVisible;
+  const switches = getLayerPropertyTransitions(
+    target,
+    VISIBILITY_PROPERTY.name,
+    VISIBILITY_PROPERTY
+  );
+  return switches.length ? evaluateTransitions(switches, timeMs) === 1 : target.isVisible;
+}
+
 export function getLayerAnimationTracks(
   layer: AnimatableLayer
 ): {property: LayerAnimatableProp; transitions: LayerPropertyTransition[]}[] {
-  return (layer.animatableProps ?? DEFAULT_LAYER_ANIMATABLE_PROPS).flatMap(property => {
+  return getAnimatableProperties(layer.animatableProps).flatMap(property => {
     const transitions = getLayerPropertyTransitions(layer.config, property.name, property);
     return transitions.length ? [{property, transitions}] : [];
   });
@@ -187,8 +227,10 @@ export function getLayerAnimationTracks(
 
 export function getLayerAnimationDuration(layers: readonly AnimatableLayer[]): number {
   return layers.reduce((duration, layer) => {
-    if (!layer.config.isVisible) return duration;
-    return getLayerAnimationTracks(layer).reduce((latest, {property, transitions}) => {
+    const tracks = getLayerAnimationTracks(layer);
+    if (!layer.config.isVisible && !tracks.some(({property}) => property === VISIBILITY_PROPERTY))
+      return duration;
+    return tracks.reduce((latest, {property, transitions}) => {
       const end = transitions[transitions.length - 1].endTimeMs;
       // Leave a visible frame after the last switch, including in looping/export playback.
       return Math.max(latest, end + (property.type === 'toggle' ? 1000 : 0));
@@ -209,13 +251,22 @@ export function getLayerAnimationOpacityFactor(
 export function getLayerAnimatedConfig(
   layer: AnimatableLayer,
   timeMs?: number | null
-): {color?: RGBColor; visConfig?: Record<string, number | RGBColor | boolean>} {
+): {
+  isVisible?: boolean;
+  color?: RGBColor;
+  visConfig?: Record<string, number | RGBColor | boolean>;
+} {
   if (typeof timeMs !== 'number' || !Number.isFinite(timeMs)) return {};
-  const result: {color?: RGBColor; visConfig?: Record<string, number | RGBColor | boolean>} = {};
+  const result: {
+    isVisible?: boolean;
+    color?: RGBColor;
+    visConfig?: Record<string, number | RGBColor | boolean>;
+  } = {};
   for (const {property, transitions} of getLayerAnimationTracks(layer)) {
     if (property.name !== 'opacity') {
       const value = evaluateTransitions(transitions, timeMs);
-      if (property.name === 'color' && property.type === 'color') {
+      if (property === VISIBILITY_PROPERTY) result.isVisible = value === 1;
+      else if (property.name === 'color' && property.type === 'color') {
         if (Array.isArray(value)) result.color = value;
       } else {
         result.visConfig ??= {};

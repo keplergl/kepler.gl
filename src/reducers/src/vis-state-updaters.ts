@@ -67,6 +67,8 @@ import {
   normalizeAnnotationVerticalScale,
   normalizeRulerStyle,
   normalizeCameraTour,
+  getLayerPropertyTransitions,
+  VISIBILITY_PROPERTY,
   addNewLayersToSplitMap,
   snapToMarks,
   applyFilterFieldName,
@@ -212,7 +214,8 @@ import {
   RulerAnnotation,
   ProtoDataset,
   ChartConfig,
-  LayerChartConfig
+  LayerChartConfig,
+  LayerOrderGroup
 } from '@kepler.gl/types';
 import {Loader} from '@loaders.gl/loader-utils';
 import {addMetersToLngLat} from '@math.gl/web-mercator';
@@ -2623,6 +2626,15 @@ export const removeLayerGroupUpdater = (
 // Keep the pre-toggle choices on the live group only. Saved maps keep their existing format.
 const hiddenBeforeGroupToggle = Symbol('hiddenBeforeGroupToggle');
 
+function hidesGroupMembers(group: LayerOrderGroup): boolean {
+  // Animated groups mask the map at render time. Keep each child's own visibility
+  // in its config so it can be restored on a show frame and survive saving.
+  return (
+    !group.isVisible &&
+    !getLayerPropertyTransitions(group, VISIBILITY_PROPERTY.name, VISIBILITY_PROPERTY).length
+  );
+}
+
 /**
  * Update a layer group (label, visibility, layer membership)
  * @memberof visStateUpdaters
@@ -2652,9 +2664,16 @@ export const updateLayerGroupUpdater = (
     ...options
   };
 
-  if (newLayerGroup.isVisible !== layerGroup.isVisible) {
+  const wasHidingMembers = hidesGroupMembers(layerGroup);
+  const hideMembers = hidesGroupMembers(newLayerGroup);
+  const restoreMembers =
+    wasHidingMembers &&
+    !hideMembers &&
+    (newLayerGroup.isVisible || newLayerGroup[hiddenBeforeGroupToggle] !== undefined);
+
+  if ((hideMembers && !wasHidingMembers) || restoreMembers) {
     const layerIds = new Set(getFlatLayerOrder(newLayerGroup.layerOrder));
-    if (newLayerGroup.isVisible) {
+    if (restoreMembers) {
       for (const id of newLayerGroup[hiddenBeforeGroupToggle] ?? []) {
         layerIds.delete(id);
       }
@@ -2666,13 +2685,15 @@ export const updateLayerGroupUpdater = (
     }
 
     newState = newState.layers.reduce((acc, layer) => {
-      if (layerIds.has(layer.id)) {
-        return layerConfigChangeUpdater(acc, {
-          oldLayer: layer,
-          newConfig: {isVisible: newLayerGroup.isVisible}
-        });
-      }
-      return acc;
+      if (!layerIds.has(layer.id)) return acc;
+      const next = layerConfigChangeUpdater(acc, {
+        oldLayer: layer,
+        newConfig: {isVisible: restoreMembers}
+      });
+      // A group toggle does not reassign an existing member to another map pane.
+      return acc.splitMaps.some(map => layer.id in map.layers)
+        ? {...next, splitMaps: acc.splitMaps}
+        : next;
     }, newState);
   }
 
