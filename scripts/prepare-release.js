@@ -67,10 +67,6 @@ function prepareRelease(
     );
   }
 
-  if (git(['status', '--porcelain', '--untracked-files=all']).trim()) {
-    throw new Error('Commit or stash local changes before preparing the release PR.');
-  }
-
   const options = {cwd: repoRoot, stdio: 'inherit'};
   console.log(`Preparing ${version} with commits since ${tag}...`);
   execFileSync('yarn', ['bump-version', version], options);
@@ -123,7 +119,7 @@ if (require.main === module) {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
     console.log(usage);
     console.log('Uses the first CHANGELOG.md release heading and its local v<version> Git tag.');
-    console.log('Start with a clean checkout and an authenticated GitHub CLI (gh).');
+    console.log('Use an authenticated GitHub CLI (gh). The release commit includes local changes.');
     console.log(
       'After yarn release:check passes, pushes chore/<version> and opens a draft PR for lixun910.'
     );

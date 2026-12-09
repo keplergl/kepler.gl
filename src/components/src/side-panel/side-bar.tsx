@@ -90,19 +90,29 @@ export const CollapseButtonFactory = () => {
   return CollapseButton;
 };
 
+const getSidebarDefaultProps = () => ({
+  width: 300,
+  minifiedWidth: 0,
+  isOpen: true,
+  onOpenOrClose: function noop() {
+    return;
+  },
+  shouldShowCollapseButton: true
+});
+
+declare class SidebarComponent extends Component<SideBarProps> {
+  static defaultProps: ReturnType<typeof getSidebarDefaultProps>;
+  _onOpenOrClose: () => void;
+  render(): React.JSX.Element;
+}
+
 SidebarFactory.deps = [CollapseButtonFactory];
 
-function SidebarFactory(CollapseButton: ReturnType<typeof CollapseButtonFactory>) {
+function SidebarFactory(
+  CollapseButton: ReturnType<typeof CollapseButtonFactory>
+): typeof SidebarComponent {
   return class SideBar extends Component<SideBarProps> {
-    static defaultProps = {
-      width: 300,
-      minifiedWidth: 0,
-      isOpen: true,
-      onOpenOrClose: function noop() {
-        return;
-      },
-      shouldShowCollapseButton: true
-    };
+    static defaultProps = getSidebarDefaultProps();
 
     private containerRef = createRef<HTMLDivElement>();
     private panelRef = createRef<HTMLDivElement>();
