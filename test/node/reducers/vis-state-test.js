@@ -7439,10 +7439,18 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
   t.end();
 });
 
-test('#visStateReducer -> POLYGON: changing coordinates refreshes visible rows and scales together', async t => {
-  const previous = getApplicationConfig().enablePolygonFilteredLayerDomains;
-  t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previous}));
-  initApplicationConfig({enablePolygonFilteredLayerDomains: true});
+function testPolygonDomainModes(name, run) {
+  for (const enabled of [false, true]) {
+    test(`#visStateReducer -> POLYGON: ${name} (polygon domains ${enabled ? 'on' : 'off'})`, t => {
+      const previous = getApplicationConfig().enablePolygonFilteredLayerDomains;
+      t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previous}));
+      initApplicationConfig({enablePolygonFilteredLayerDomains: enabled});
+      return run(t, enabled);
+    });
+  }
+}
+
+testPolygonDomainModes('coordinate changes and a fixed-domain time slider', async (t, enabled) => {
   const datasets = await createNewDataEntryMock({
     info: {id: 'points'},
     data: processCsvData(
@@ -7469,6 +7477,7 @@ test('#visStateReducer -> POLYGON: changing coordinates refreshes visible rows a
     sizeScale: 'sqrt'
   });
   point.updateLayerVisConfig({fillOpacityField: 'value', fillOpacityScale: 'linear'});
+  point.updateLayerDomain(datasets);
   let state = {
     ...INITIAL_VIS_STATE,
     datasets,
@@ -7476,7 +7485,8 @@ test('#visStateReducer -> POLYGON: changing coordinates refreshes visible rows a
     layerData: [point.formatLayerData(datasets)],
     layerOrder: [point.id]
   };
-  const check = (rows, bounds, message) => {
+  const check = (rows, polygonBounds, message) => {
+    const bounds = enabled ? polygonBounds : [1, 100];
     const {colorDomain, sizeDomain} = state.layers[0].config;
     const {data, fillOpacityDomain} = state.layerData[0];
     t.deepEqual(
@@ -7503,28 +7513,28 @@ test('#visStateReducer -> POLYGON: changing coordinates refreshes visible rows a
     );
   };
   setLongitude({value: 'alt_lng', fieldIdx: 2});
-  check([0, 3], [1, 100], 'new coordinates take effect on the column edit');
+  check(enabled ? [0, 3] : [1, 2], [1, 100], 'membership immediately after rebinding longitude');
   const [start, end] = state.filters[1].domain;
   state = reducer(state, VisStateActions.setFilter(1, 'value', [start, end - 86400000]));
   check([0, 3], [1, 100], 'fixed-domain time slider preserves the new polygon bounds');
   setLongitude({value: null, fieldIdx: -1});
   t.deepEqual(
     state.datasets.points.filteredIndexByLayer[point.id],
-    [],
-    'clearing longitude clears polygon membership'
+    enabled ? [] : [0, 3],
+    'membership immediately after clearing longitude'
   );
   setLongitude({value: 'lng', fieldIdx: 1});
-  check([1, 2], [20, 40], 'restoring longitude rebuilds the scales');
+  check(enabled ? [1, 2] : [0, 3], [20, 40], 'restoring longitude');
   state = reducer(
     state,
     VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'geojson'})
   );
-  check([0, 3], [1, 100], 'switching only the coordinate mode uses the new geometry');
+  check([0, 3], [1, 100], 'switching to GeoJSON coordinates');
   state = reducer(
     state,
     VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'points'})
   );
-  check([1, 2], [20, 40], 'switching back uses the original coordinate columns');
+  check(enabled ? [1, 2] : [0, 3], [20, 40], 'switching back to longitude and latitude');
   t.end();
 });
 
@@ -8310,43 +8320,57 @@ test('#visStateReducer -> POLYGON: intersecting polygons AND on the same layer',
   t.end();
 });
 
-test('#visStateReducer -> POLYGON: inverted polygon AND another polygon on the same layer', t => {
+testPolygonDomainModes('inverting, toggling and removing overlapping polygons', (t, enabled) => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');
+  const field = state.datasets.trips.fields.find(f => f.name === 'start_point_lng');
+  state = reducer(
+    state,
+    VisStateActions.layerVisualChannelConfigChange(
+      startLayer,
+      {colorField: field, colorScale: 'quantize'},
+      'color'
+    )
+  );
+  state = reducer(
+    state,
+    VisStateActions.layerVisConfigChange(startLayer, {
+      fillOpacityField: field.name,
+      fillOpacityScale: 'linear'
+    })
+  );
+
+  const check = (rows, polygonBounds, message) => {
+    const i = state.layers.findIndex(layer => layer.id === startLayer.id);
+    const bounds = enabled ? polygonBounds : [10, 14];
+    t.deepEqual(
+      state.datasets.trips.filteredIndexByLayer[startLayer.id],
+      rows,
+      `${message}: membership`
+    );
+    t.deepEqual(layerDataIndexes(state, state.layers[i]), rows, `${message}: rendered rows`);
+    t.deepEqual(state.layers[i].config.colorDomain, bounds, `${message}: color`);
+    t.deepEqual(state.layerData[i].fillOpacityDomain, bounds, `${message}: opacity`);
+    const exported = reducer(state, VisStateActions.applyCPUFilter('trips'));
+    t.deepEqual(exported.datasets.trips.filteredIdxCPU, rows, `${message}: filtered export`);
+  };
 
   state = reducer(
     state,
     VisStateActions.setFeatures([mockStartRegionPolygon, mockEastOverlapPolygon])
   );
-  state = reducer(state, VisStateActions.setSelectedFeature(mockStartRegionPolygon));
   state = reducer(state, VisStateActions.setPolygonFilterLayer(startLayer, mockStartRegionPolygon));
+  check([0, 1], [10, 12], 'first polygon');
   state = reducer(state, VisStateActions.setFilter(0, 'inverted', true));
-
-  t.deepEqual(
-    state.datasets.trips.filteredIndexByLayer[startLayer.id],
-    [2, 3],
-    'inverted polygon should keep points outside its region'
-  );
-  t.deepEqual(
-    layerDataIndexes(state, startLayer),
-    [2, 3],
-    'layer data should use the inverted polygon complement'
-  );
-
-  state = reducer(state, VisStateActions.setSelectedFeature(mockEastOverlapPolygon));
+  check([2, 3], [12, 14], 'inverted first polygon');
   state = reducer(state, VisStateActions.setPolygonFilterLayer(startLayer, mockEastOverlapPolygon));
-
-  t.deepEqual(
-    state.datasets.trips.filteredIndexByLayer[startLayer.id],
-    [2],
-    'inverted polygon should be ANDed with another polygon on the same layer'
-  );
-  t.deepEqual(
-    layerDataIndexes(state, startLayer),
-    [2],
-    'layer data should match the combined polygon filters'
-  );
-
+  check([2], [14, 14], 'intersection with the second polygon');
+  state = reducer(state, VisStateActions.toggleFilterFeature(0));
+  check([1, 2], [12, 14], 'disabled first polygon');
+  state = reducer(state, VisStateActions.toggleFilterFeature(0));
+  check([2], [14, 14], 're-enabled first polygon');
+  state = reducer(state, VisStateActions.removeFilter(1));
+  check([2, 3], [12, 14], 'removed second polygon');
   t.end();
 });
 
