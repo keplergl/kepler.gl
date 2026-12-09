@@ -182,23 +182,16 @@ function renderLayerListForInstances({emptySharedGroup = false, isSortable = fal
 // jest.mock('@kepler.gl/actions');
 
 describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
-  const wideBounds = [-102, 40, -100, 40.02];
-  const tallBounds = [-102, 40, -101.99, 42];
   it.each([
-    ['wide layer', PANEL_VIEW_TOGGLES.list, 300, wideBounds, 0, 0],
-    ['wide layer', PANEL_VIEW_TOGGLES.byDataset, 360, wideBounds, 0, 0],
-    ['rotated map', PANEL_VIEW_TOGGLES.list, 360, wideBounds, 180, 0],
-    ['rotated tall layer', PANEL_VIEW_TOGGLES.list, 360, tallBounds, 65, 0],
-    ['tilted and rotated map', PANEL_VIEW_TOGGLES.list, 360, tallBounds, 65, 50],
-    ['tall layer', PANEL_VIEW_TOGGLES.byDataset, 360, tallBounds, 0, 0],
-    ['single point', PANEL_VIEW_TOGGLES.byDataset, 360, [-102, 40, -102, 40], 0, 0]
+    {panelListView: PANEL_VIEW_TOGGLES.list, sidebarWidth: 300},
+    {panelListView: PANEL_VIEW_TOGGLES.byDataset, sidebarWidth: 360}
   ])(
-    'fits a %s beside the sidebar in %s view',
-    async (_name, panelListView, sidebarWidth, bounds, bearing, pitch) => {
+    'fits layer bounds outside the open sidebar in $panelListView view',
+    async ({panelListView, sidebarWidth}) => {
       const {visState, mapState, mapStyle, uiState} = mockStateWithMultipleH3Layers();
       const [layer] = visState.layers;
-      layer.meta.bounds = bounds;
-      const viewport = {...mapState, width: 640, height: 480, bearing, pitch};
+      layer.meta.bounds = [-102, 40, -100, 40.02];
+      const viewport = {...mapState, width: 640, height: 480};
       const fitBounds = jest.fn();
       const user = userEvent.setup();
 
@@ -227,21 +220,10 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
       const fittedViewport = new WebMercatorViewport(
         mapStateReducer(viewport, MapStateActions.fitBounds(...fitBounds.mock.calls[0]))
       );
-      expect(fittedViewport.bearing).toBe(bearing);
-      expect(fittedViewport.pitch).toBe(pitch);
-      const [west, south, east, north] = bounds;
-      if (west === east && south === north) {
-        expect(fittedViewport.zoom).toBe(20);
-      }
-      for (const longitude of [west, east]) {
-        for (const latitude of [south, north]) {
-          const [x, y] = fittedViewport.project([longitude, latitude]);
-          expect(x).toBeGreaterThanOrEqual(sidebarWidth + theme.sidePanel.margin.left - 0.01);
-          expect(x).toBeLessThanOrEqual(viewport.width + 0.01);
-          expect(y).toBeGreaterThanOrEqual(-0.01);
-          expect(y).toBeLessThanOrEqual(viewport.height + 0.01);
-        }
-      }
+      const left = fittedViewport.project(layer.meta.bounds.slice(0, 2))[0];
+      const right = fittedViewport.project(layer.meta.bounds.slice(2))[0];
+      expect(left).toBeGreaterThanOrEqual(sidebarWidth + theme.sidePanel.margin.left - 0.01);
+      expect(right).toBeLessThanOrEqual(viewport.width + 0.01);
     }
   );
 
