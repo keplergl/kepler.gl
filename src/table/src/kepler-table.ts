@@ -43,6 +43,7 @@ import {
   getFilterProps,
   getFilterRecord,
   computePolygonFilteredIndexByLayer,
+  getLayerPolygonFilter,
   mergePolygonLayerIndexes,
   getNumericFieldDomain,
   getTimestampFieldDomain,
@@ -158,8 +159,6 @@ class KeplerTable<F extends Field = Field> {
   filteredIdxCPU?: number[];
   filteredIndexForDomain: number[] = [];
   filteredIndexByLayer: Record<string, number[]> = {};
-  /** @internal Dynamic domain rows for polygon-targeted layers. */
-  filteredIndexForDomainByLayer?: Record<string, number[]>;
   fieldPairs: FieldPair[] = [];
   gpuFilter: GpuFilter;
   filterRecord?: FilterRecord;
@@ -281,7 +280,6 @@ class KeplerTable<F extends Field = Field> {
     this.filteredIndex = allIndexes;
     this.filteredIndexForDomain = allIndexes;
     this.filteredIndexByLayer = {};
-    this.filteredIndexForDomainByLayer = undefined;
     this.sortColumn = undefined;
     // Keep sorting unset on initial imports; only invalidate an existing sort state.
     if (this.sortOrder !== undefined) {
@@ -376,7 +374,6 @@ class KeplerTable<F extends Field = Field> {
     this.filteredIndex = this.allIndexes;
     this.filteredIndexForDomain = this.allIndexes;
     this.filteredIndexByLayer = {};
-    this.filteredIndexForDomainByLayer = undefined;
     this.filteredIdxCPU = undefined;
     this.filterRecord = undefined;
     this.filterRecordCPU = undefined;
@@ -557,7 +554,6 @@ class KeplerTable<F extends Field = Field> {
     this.filteredIndex = allIndexes;
     this.filteredIndexForDomain = allIndexes;
     this.filteredIndexByLayer = {};
-    this.filteredIndexForDomainByLayer = undefined;
     this.filteredIdxCPU = undefined;
     this.filterRecord = undefined;
     this.filterRecordCPU = undefined;
@@ -679,7 +675,6 @@ class KeplerTable<F extends Field = Field> {
       this.filteredIndex = this.allIndexes;
       this.filteredIndexForDomain = this.allIndexes;
       this.filteredIndexByLayer = {};
-      this.filteredIndexForDomainByLayer = undefined;
       return this;
     }
 
@@ -722,20 +717,6 @@ class KeplerTable<F extends Field = Field> {
       dataContainer,
       this.filteredIndex
     );
-    this.filteredIndexForDomainByLayer = undefined;
-    if (Object.keys(this.filteredIndexByLayer).length) {
-      // Domain rows ignore fixed-domain filters and include the effect of dynamic GPU filters.
-      this.filteredIndexForDomainByLayer =
-        this.filteredIndexForDomain === this.filteredIndex
-          ? this.filteredIndexByLayer
-          : computePolygonFilteredIndexByLayer(
-              filters,
-              layers,
-              dataId,
-              dataContainer,
-              this.filteredIndexForDomain
-            );
-    }
 
     return this;
   }
@@ -828,7 +809,69 @@ class KeplerTable<F extends Field = Field> {
     scaleType: string,
     range?: ColorRange
   ): number[] | string[] | [number, number] | null {
-    const {dataContainer, filteredIndexForDomain} = this;
+    return this.getColumnDomain(field, scaleType, range, this.filteredIndexForDomain);
+  }
+
+  /** @internal Use the dataset's domain rows with this layer's polygon filters. */
+  getColumnLayerDomainForLayer(field: F, scaleType: string, layer: Layer, range?: ColorRange) {
+    const layerRows = this.filteredIndexByLayer[layer.id];
+    if (!layerRows || !this.filterRecord) {
+      return this.getColumnLayerDomain(field, scaleType, range);
+    }
+
+    const {cpu, dynamicDomain, fixedDomain} = this.filterRecord;
+    const canReuseRenderRows = cpu.every(filter => dynamicDomain.includes(filter));
+    const sameRows =
+      this.filteredIndexForDomain === this.filteredIndex ||
+      (canReuseRenderRows && cpu.length === dynamicDomain.length);
+    const rows = sameRows
+      ? layerRows
+      : this.iteratePolygonDomainRows(layer, layerRows, fixedDomain, canReuseRenderRows);
+    return this.getColumnDomain(field, scaleType, range, rows);
+  }
+
+  private *iteratePolygonDomainRows(
+    layer: Layer,
+    renderRows: number[],
+    fixedDomain: Filter[],
+    canReuseRenderRows: boolean
+  ): IterableIterator<number> {
+    if (canReuseRenderRows) {
+      // Dynamic GPU filters can narrow the domain further. Intersect the existing sorted indexes.
+      const domainRows = this.filteredIndexForDomain;
+      let domainOffset = 0;
+      for (const index of renderRows) {
+        while (domainRows[domainOffset] < index) {
+          domainOffset++;
+        }
+        if (domainOffset === domainRows.length) {
+          break;
+        }
+        if (domainRows[domainOffset] === index) {
+          yield index;
+        }
+      }
+      return;
+    }
+
+    // Fixed-domain CPU filters may hide rows that must still contribute to the scale.
+    const matchesPolygon = getLayerPolygonFilter(layer, fixedDomain, this.dataContainer);
+    const row = {index: -1};
+    for (const index of this.filteredIndexForDomain) {
+      row.index = index;
+      if (!matchesPolygon || matchesPolygon(row)) {
+        yield index;
+      }
+    }
+  }
+
+  private getColumnDomain(
+    field: F,
+    scaleType: string,
+    range: ColorRange | undefined,
+    rows: Iterable<number>
+  ) {
+    const {dataContainer} = this;
 
     if (!SCALE_TYPES[scaleType]) {
       Console.error(`scale type ${scaleType} not supported`);
@@ -848,7 +891,7 @@ class KeplerTable<F extends Field = Field> {
         return getOrdinalDomain(dataContainer, valueAccessor);
 
       case SCALE_TYPES.quantile:
-        return getQuantileDomain(filteredIndexForDomain, indexValueAccessor, sortFunction);
+        return getQuantileDomain(rows, indexValueAccessor, sortFunction);
 
       case SCALE_TYPES.jenks:
         if (!range?.colors) {
@@ -857,17 +900,17 @@ class KeplerTable<F extends Field = Field> {
           );
           return null;
         }
-        return getJenksDomain(filteredIndexForDomain, indexValueAccessor, range.colors.length);
+        return getJenksDomain(rows, indexValueAccessor, range.colors.length);
 
       case SCALE_TYPES.log:
-        return getLogDomain(filteredIndexForDomain, indexValueAccessor);
+        return getLogDomain(rows, indexValueAccessor);
 
       case SCALE_TYPES.quantize:
       case SCALE_TYPES.linear:
       case SCALE_TYPES.sqrt:
       case SCALE_TYPES.custom:
       default:
-        return getLinearDomain(filteredIndexForDomain, indexValueAccessor);
+        return getLinearDomain(rows, indexValueAccessor);
     }
   }
 

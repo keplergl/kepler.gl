@@ -704,27 +704,39 @@ export function computePolygonFilteredIndexByLayer(
 
   const result: Record<string, number[]> = {};
   for (const layer of layers.filter(candidate => candidate.config?.dataId === dataId)) {
-    const applicableFilters = polygonFilters.filter(
-      filter => filter.layerId && filter.layerId.includes(layer.id)
-    );
-
-    if (!applicableFilters.length) {
+    const matchesPolygon = getLayerPolygonFilter(layer, polygonFilters, dataContainer);
+    if (!matchesPolygon) {
       continue;
     }
-
-    const filterFunctors = applicableFilters.map(filter => {
-      const matches = getPolygonFilterFunctor(layer, filter, dataContainer);
-      return filter.inverted ? (data: {index: number}) => !matches(data) : matches;
-    });
     const filterContext = {index: -1};
 
     result[layer.id] = baseFilteredIndex.filter(index => {
       filterContext.index = index;
-      return filterFunctors.every(fn => fn(filterContext));
+      return matchesPolygon(filterContext);
     });
   }
 
   return result;
+}
+
+/** @internal Build the combined predicate from this dataset's polygon filters. */
+export function getLayerPolygonFilter(
+  layer: {id: string},
+  filters: Filter[],
+  dataContainer: DataContainerInterface
+): filterFunction | undefined {
+  const predicates = filters
+    .filter(
+      filter =>
+        filter.type === FILTER_TYPES.polygon &&
+        filter.enabled !== false &&
+        filter.layerId?.includes(layer.id)
+    )
+    .map(filter => {
+      const matches = getPolygonFilterFunctor(layer, filter, dataContainer);
+      return filter.inverted ? (row: {index: number}) => !matches(row) : matches;
+    });
+  return predicates.length ? row => predicates.every(matches => matches(row)) : undefined;
 }
 
 /**

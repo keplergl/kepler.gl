@@ -7117,7 +7117,7 @@ test('#visStateReducer -> POLYGON: native GeoArrow MultiPoint membership', async
   t.end();
 });
 
-test('#visStateReducer -> POLYGON: updates only the targeted layer color domain', async t => {
+test('#visStateReducer -> POLYGON: updates only affected layer domains', async t => {
   const data = processCsvData(
     'lat,lng,value\n40,-105,1\n40,-103,20\n40,-102,40\n40,-101,60\n40,-99,100'
   );
@@ -7125,13 +7125,17 @@ test('#visStateReducer -> POLYGON: updates only the targeted layer color domain'
   await dataset.importData({data});
   const datasets = {points: dataset};
   const valueField = dataset.fields.find(field => field.name === 'value');
+  const readSiblingValue = sinon.spy(valueField.valueAccessor);
   const layers = ['targeted', 'untargeted'].map(id => {
     const layer = new PointLayer({id, dataId: 'points'});
     layer.updateLayerConfig({
       columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}},
-      colorField: valueField,
-      colorScale: 'quantize'
+      colorField: id === 'targeted' ? valueField : {...valueField, valueAccessor: readSiblingValue},
+      colorScale: id === 'targeted' ? 'quantize' : 'quantile'
     });
+    if (id === 'targeted') {
+      layer.updateLayerVisConfig({fillOpacityField: 'value', fillOpacityScale: 'linear'});
+    }
     return layer.updateLayerDomain(datasets);
   });
 
@@ -7156,24 +7160,29 @@ test('#visStateReducer -> POLYGON: updates only the targeted layer color domain'
     layerOrder: layers.map(layer => layer.id)
   };
   const colorDomains = () => state.layers.map(layer => layer.config.colorDomain);
+  const opacityDomain = () => state.layerData[0].fillOpacityDomain;
 
   t.deepEqual(
     colorDomains(),
     [
       [1, 100],
-      [1, 100]
+      [1, 20, 40, 60, 100]
     ],
     'both legends start from all rows'
   );
+  t.deepEqual(opacityDomain(), [1, 100], 'opacity starts from all rows');
+  readSiblingValue.reset();
   state = reducer(state, VisStateActions.setPolygonFilterLayer(layers[0], polygon));
   t.deepEqual(
     colorDomains(),
     [
       [20, 60],
-      [1, 100]
+      [1, 20, 40, 60, 100]
     ],
     'the polygon narrows only its layer domain'
   );
+  t.deepEqual(opacityDomain(), [20, 60], 'point opacity follows the polygon');
+  t.equal(readSiblingValue.callCount, 0, 'applying the polygon does not rescan the sibling column');
 
   const addValueFilter = () => {
     state = reducer(state, VisStateActions.addFilter('points'));
@@ -7185,10 +7194,11 @@ test('#visStateReducer -> POLYGON: updates only the targeted layer color domain'
     colorDomains(),
     [
       [40, 60],
-      [40, 100]
+      [40, 60, 100]
     ],
     'the targeted domain intersects the polygon and the dynamic GPU filter'
   );
+  t.deepEqual(opacityDomain(), [40, 60], 'opacity also honors the dynamic GPU filter');
 
   state = reducer(state, VisStateActions.removeFilter(1));
   addValueFilter();
@@ -7197,12 +7207,13 @@ test('#visStateReducer -> POLYGON: updates only the targeted layer color domain'
     VisStateActions.setFilter(1, ['gpu', 'fixedDomain', 'value'], [false, true, [30, 100]])
   );
   const feature = {...state.filters[0].value, geometry: geometry(-101.5)};
+  readSiblingValue.reset();
   state = reducer(state, VisStateActions.setFilter(0, 'value', feature));
   t.deepEqual(
     colorDomains(),
     [
       [20, 40],
-      [1, 100]
+      [1, 20, 40, 60, 100]
     ],
     'tightening the polygon updates its legend without factoring in fixed-domain CPU filters'
   );
@@ -7211,6 +7222,45 @@ test('#visStateReducer -> POLYGON: updates only the targeted layer color domain'
     [2],
     'the CPU filter still hides rows'
   );
+  t.deepEqual(opacityDomain(), [20, 40], 'tightening invalidates the opacity domain cache');
+  t.equal(
+    readSiblingValue.callCount,
+    0,
+    'tightening the polygon does not rescan the sibling column'
+  );
+
+  state = reducer(state, VisStateActions.setFilter(1, ['gpu', 'value'], [true, [30, 50]]));
+  const targeted = state.layers[0];
+  const getPositionAccessor = targeted.getPositionAccessor.bind(targeted);
+  const testedRows = [];
+  const positionStub = sinon.stub(targeted, 'getPositionAccessor').callsFake((...args) => {
+    const getPosition = getPositionAccessor(...args);
+    return row => {
+      testedRows.push(row.index);
+      return getPosition(row);
+    };
+  });
+  try {
+    const filtered = state.datasets.points.filterTableCPU(state.filters, state.layers);
+    t.deepEqual(filtered.filteredIdxCPU, [2], 'export retains the row matching both filters');
+    t.deepEqual(testedRows, [2], 'export tests polygons only on rows surviving its other filters');
+  } finally {
+    positionStub.restore();
+  }
+
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[1], feature));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[0], feature));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [1, 100],
+      [20, 40]
+    ],
+    'deselecting a layer restores its full domain'
+  );
+  t.deepEqual(opacityDomain(), [1, 100], 'deselecting a layer restores its opacity domain');
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[0], feature));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[1], feature));
 
   state = reducer(
     state,
@@ -7220,20 +7270,24 @@ test('#visStateReducer -> POLYGON: updates only the targeted layer color domain'
     colorDomains(),
     [
       [0, 1],
-      [1, 100]
+      [1, 20, 40, 60, 100]
     ],
     'an empty polygon uses the default domain'
   );
+  t.deepEqual(opacityDomain(), [0, 1], 'opacity uses the default for an empty polygon');
 
+  readSiblingValue.reset();
   state = reducer(state, VisStateActions.removeFilter(0));
   t.deepEqual(
     colorDomains(),
     [
       [1, 100],
-      [1, 100]
+      [1, 20, 40, 60, 100]
     ],
     'removing the polygon restores both domains'
   );
+  t.deepEqual(opacityDomain(), [1, 100], 'removing the polygon restores the opacity domain');
+  t.equal(readSiblingValue.callCount, 0, 'removing the polygon does not rescan the sibling column');
   t.end();
 });
 

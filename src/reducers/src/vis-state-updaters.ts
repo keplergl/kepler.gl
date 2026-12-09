@@ -1733,7 +1733,15 @@ export function setFilterUpdater<S extends VisState>(
 
   // dataId is an array
   // pass only the dataset we need to update
-  newState = updateAllLayerDomainData(newState, datasetIdsToFilter, newFilter);
+  const polygonLayerIds =
+    oldFilter.type === FILTER_TYPES.polygon && newFilter.type === FILTER_TYPES.polygon
+      ? new Set(
+          props.every(prop => prop === FILTER_UPDATER_PROPS.layerId)
+            ? xor(oldFilter.layerId ?? [], newFilter.layerId ?? [])
+            : [...(oldFilter.layerId ?? []), ...(newFilter.layerId ?? [])]
+        )
+      : undefined;
+  newState = updateLayerDomainData(newState, affectedDatasetIds, newFilter, polygonLayerIds);
 
   // If time range filter value was updated, adjust animation config
   if (newFilter.type === FILTER_TYPES.timeRange && props.includes('value')) {
@@ -2398,7 +2406,10 @@ function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.Filt
   newState = updateFilterPlotsAfterFiltering(newState, dataId);
   newState = set(['editor'], newEditor, newState);
 
-  return updateAllLayerDomainData(newState, dataId, undefined);
+  const polygonLayerIds = removed.every(filter => filter.type === FILTER_TYPES.polygon)
+    ? new Set(removed.flatMap(filter => filter.layerId ?? []))
+    : undefined;
+  return updateLayerDomainData(newState, dataId, undefined, polygonLayerIds);
 }
 
 /**
@@ -6099,13 +6110,26 @@ export function updateAllLayerDomainData<S extends VisState>(
   dataId: string | string[],
   updatedFilter?: Filter
 ): S {
+  return updateLayerDomainData(state, dataId, updatedFilter);
+}
+
+function updateLayerDomainData<S extends VisState>(
+  state: S,
+  dataId: string | string[],
+  updatedFilter?: Filter,
+  affectedLayerIds?: ReadonlySet<string>
+): S {
   const dataIds = typeof dataId === 'string' ? [dataId] : dataId;
   const newLayers: Layer[] = [];
   const newLayerData: any[] = [];
   let picks = {clicked: state.clicked, hoverInfo: state.hoverInfo};
 
   state.layers.forEach((oldLayer, i) => {
-    if (oldLayer.config.dataId && dataIds.includes(oldLayer.config.dataId)) {
+    if (
+      oldLayer.config.dataId &&
+      dataIds.includes(oldLayer.config.dataId) &&
+      (!affectedLayerIds || affectedLayerIds.has(oldLayer.id))
+    ) {
       // Polygon edits change per-layer domains even though they do not affect the dataset domain.
       const keepDomain = updatedFilter?.fixedDomain && updatedFilter.type !== FILTER_TYPES.polygon;
       const newLayer = keepDomain

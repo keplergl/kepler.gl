@@ -418,6 +418,7 @@ export default class PointLayer extends Layer {
     dataContainer: DataContainerInterface;
     dataRevision: number;
     filteredIndex: number[];
+    polygonFilterRecord?: KeplerTable['filterRecord'];
     domain: [number, number];
   };
   private pulseTimeCache?: {
@@ -934,18 +935,22 @@ export default class PointLayer extends Layer {
 
   private getFillOpacityDomain(dataset: KeplerTable, field: Field): [number, number] {
     const {dataContainer, dataRevision, filteredIndexForDomain} = dataset;
+    const polygonFilterRecord = dataset.filteredIndexByLayer[this.id]
+      ? dataset.filterRecord
+      : undefined;
     const cached = this.fillOpacityDomainCache;
     if (
       cached?.field === field &&
       cached.dataContainer === dataContainer &&
       cached.dataRevision === dataRevision &&
-      cached.filteredIndex === filteredIndexForDomain
+      cached.filteredIndex === filteredIndexForDomain &&
+      cached.polygonFilterRecord === polygonFilterRecord
     ) {
       return cached.domain;
     }
     // Follow the same domain-filtering policy as Color by. Invalid values do not
     // contribute bounds, and changing the output range does not rescan the data.
-    const domain = dataset.getColumnLayerDomain(
+    const domain = dataset.getColumnLayerDomainForLayer(
       {
         ...field,
         valueAccessor: row => {
@@ -954,13 +959,15 @@ export default class PointLayer extends Layer {
           return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
         }
       },
-      'linear'
+      'linear',
+      this
     ) as [number, number];
     this.fillOpacityDomainCache = {
       field,
       dataContainer,
       dataRevision,
       filteredIndex: filteredIndexForDomain,
+      polygonFilterRecord,
       domain
     };
     return domain;

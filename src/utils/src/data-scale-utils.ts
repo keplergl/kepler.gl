@@ -55,13 +55,18 @@ type sort = (a: any, b: any) => any;
  * return quantile domain for an array of data
  */
 export function getQuantileDomain(
-  data: any[],
+  data: Iterable<any>,
   valueAccessor?: dataValueAccessor,
   sortFunc?: sort
 ): number[] {
-  const values = typeof valueAccessor === 'function' ? data.map(valueAccessor) : data;
-
-  return values.filter(notNullorUndefined).sort(sortFunc);
+  const values: number[] = [];
+  for (const item of data) {
+    const value = typeof valueAccessor === 'function' ? valueAccessor(item) : item;
+    if (notNullorUndefined(value)) {
+      values.push(value);
+    }
+  }
+  return values.sort(sortFunc);
 }
 
 /**
@@ -69,15 +74,17 @@ export function getQuantileDomain(
  * `k` is the number of color classes (range length).
  */
 export function getJenksDomain(
-  data: any[],
+  data: Iterable<any>,
   valueAccessor: dataValueAccessor | undefined,
   k: number
 ): number[] {
-  const values =
-    typeof valueAccessor === 'function'
-      ? data.map(valueAccessor).filter(isNumber)
-      : data.filter(isNumber);
-
+  const values: number[] = [];
+  for (const item of data) {
+    const value = typeof valueAccessor === 'function' ? valueAccessor(item) : item;
+    if (isNumber(value)) {
+      values.push(value);
+    }
+  }
   return naturalBreaks(values, k);
 }
 
@@ -105,7 +112,7 @@ export function getOrdinalDomain(
  * return linear domain for an array of data
  */
 export function getLinearDomain(
-  data: number[],
+  data: Iterable<number>,
   valueAccessor?: dataValueAccessor
 ): [number, number] {
   const range = typeof valueAccessor === 'function' ? extent(data, valueAccessor) : extent(data);
@@ -118,7 +125,10 @@ export function getLinearDomain(
 /**
  * return linear domain for an array of data. A log scale domain cannot contain 0
  */
-export function getLogDomain(data: any[], valueAccessor: dataValueAccessor): [number, number] {
+export function getLogDomain(
+  data: Iterable<any>,
+  valueAccessor: dataValueAccessor
+): [number, number] {
   const [d0, d1] = getLinearDomain(data, valueAccessor);
   return [d0 === 0 ? 1e-5 : d0, d1];
 }
