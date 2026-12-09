@@ -862,12 +862,32 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
     useEffect(() => {
       setDuration(previous => Math.max(previous, configuredDuration));
     }, [configuredDuration]);
+    // The editor can author beyond the final enabled frame. Preview stays on that frame.
+    const [editTime, setEditTime] = useState<number | null>(null);
+    const playhead = Math.min(editTime ?? playback.elapsed, duration);
+    const seekPlayhead = (time: number, ...camera: [CameraSnapshot?]) => {
+      const next = Math.max(0, Math.min(time, duration));
+      setEditTime(next > playback.duration ? next : null);
+      playback.seek(Math.min(next, playback.duration), ...camera);
+    };
+    useEffect(() => {
+      if (editTime === null) return;
+      if (playback.running) {
+        setEditTime(null);
+      } else if (playhead <= playback.duration) {
+        // Adding an enabled block can make the editing position playable.
+        setEditTime(null);
+        playback.seek(playhead);
+      } else if (playback.elapsed < playback.duration) {
+        setEditTime(null);
+      }
+    }, [editTime, playhead, playback.running, playback.duration, playback.elapsed, playback.seek]);
     const viewport = useRef<HTMLDivElement>(null);
     const zoomFocus = useRef(0);
     const [zoom, setZoom] = useState(1);
     const [snap, setSnap] = useState(false);
     const changeZoom = (value: number) => {
-      zoomFocus.current = playback.elapsed / duration;
+      zoomFocus.current = playhead / duration;
       setZoom(value);
     };
     useLayoutEffect(() => {
@@ -900,12 +920,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
     const seekOnRuler = (event: React.MouseEvent<HTMLDivElement>) => {
       const rect = event.currentTarget.getBoundingClientRect();
       if (!(rect.width > 0) || !Number.isFinite(event.clientX)) return false;
-      playback.seek(
-        Math.max(
-          0,
-          Math.min(playback.duration, ((event.clientX - rect.left) / rect.width) * duration)
-        )
-      );
+      seekPlayhead(((event.clientX - rect.left) / rect.width) * duration);
       return true;
     };
     const endScrub = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1109,11 +1124,12 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
         ? getLayerPropertyTransitions(addLayer.config, property.name, property)
         : addAnnotation!.transitions;
       const {startTimeMs, endTimeMs} = insertionAtPlayhead(
-        playback.elapsed,
+        playhead,
         transitions,
         property.type === 'toggle'
       );
-      const last = transitions.filter(item => item.endTimeMs <= startTimeMs).at(-1);
+      const previous = transitions.filter(item => item.endTimeMs <= startTimeMs).at(-1);
+      const heldValue = previous?.endValue ?? transitions[0]?.startValue;
       const timing: Pick<LayerPropertyTransition, 'id' | 'startTimeMs' | 'endTimeMs' | 'easing'> = {
         id: nextBlockId(property.name, transitions),
         startTimeMs,
@@ -1122,8 +1138,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
       };
       let transition: LayerPropertyTransition;
       if (property.type === 'toggle') {
-        const value =
-          last?.endValue ?? Number(addLayer?.config.visConfig?.[property.name] === true);
+        const value = heldValue ?? Number(addLayer?.config.visConfig?.[property.name] === true);
         if (typeof value !== 'number') return;
         transition = {
           ...timing,
@@ -1133,8 +1148,8 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
           endValue: 1 - value
         };
       } else if (property.type === 'color') {
-        const current = Array.isArray(last?.endValue)
-          ? last.endValue
+        const current = Array.isArray(heldValue)
+          ? heldValue
           : property.name === 'color'
           ? addLayer?.config.color
           : addLayer?.config.visConfig?.[property.name] ?? addLayer?.config.color;
@@ -1146,7 +1161,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
         };
       } else {
         const current = addLayer?.config.visConfig?.[property.name];
-        const previousValue = typeof last?.endValue === 'number' ? last.endValue : undefined;
+        const previousValue = typeof heldValue === 'number' ? heldValue : undefined;
         const initialValue =
           typeof current === 'number' && Number.isFinite(current)
             ? Math.max(property.range[0], Math.min(property.range[1], current))
@@ -1199,18 +1214,21 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
           <CameraTourActionButton
             type="button"
             aria-label="Restart"
-            onClick={() => playback.seek(0)}
+            onClick={() => seekPlayhead(0)}
           >
             <Reset height="14px" />
           </CameraTourActionButton>
-          <ToolbarButton type="button" onClick={playback.stop}>
+          <ToolbarButton
+            type="button"
+            onClick={() => {
+              setEditTime(null);
+              playback.stop();
+            }}
+          >
             Stop
           </ToolbarButton>
-          <Readout
-            aria-label="Animation time"
-            $elapsedWidth={seconds(playback.duration).length + 3}
-          >
-            <span>{seconds(playback.elapsed)}</span> / {seconds(playback.duration)}
+          <Readout aria-label="Animation time" $elapsedWidth={seconds(duration).length + 3}>
+            <span>{seconds(playhead)}</span> / {seconds(duration)}
           </Readout>
           <Divider />
           <PanelLabel htmlFor={`${id}-speed`}>Speed</PanelLabel>
@@ -1248,7 +1266,9 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
             type="button"
             onClick={() => {
               changeZoom(1);
-              setDuration(configuredDuration || 10000);
+              const fittedDuration = configuredDuration || 10000;
+              if (playhead > fittedDuration) seekPlayhead(fittedDuration);
+              setDuration(fittedDuration);
             }}
           >
             Fit
@@ -1343,7 +1363,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                           type="button"
                           onClick={event => {
                             const blocks = effect.animation?.[parameter.name] ?? [];
-                            const timing = insertionAtPlayhead(playback.elapsed, blocks);
+                            const timing = insertionAtPlayhead(playhead, blocks);
                             const previous = blocks
                               .filter(block => block.endTimeMs <= timing.startTimeMs)
                               .at(-1);
@@ -1457,9 +1477,9 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                 aria-label="Animation playhead"
                 tabIndex={0}
                 aria-valuemin={0}
-                aria-valuemax={playback.duration}
-                aria-valuenow={playback.elapsed}
-                aria-valuetext={seconds(playback.elapsed)}
+                aria-valuemax={duration}
+                aria-valuenow={playhead}
+                aria-valuetext={seconds(playhead)}
                 onPointerDown={event => {
                   if (
                     scrubPointer.current !== null ||
@@ -1502,17 +1522,17 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                   const amount = event.shiftKey ? 1000 : 100;
                   const next =
                     event.key === 'ArrowLeft'
-                      ? playback.elapsed - amount
+                      ? playhead - amount
                       : event.key === 'ArrowRight'
-                      ? playback.elapsed + amount
+                      ? playhead + amount
                       : event.key === 'Home'
                       ? 0
                       : event.key === 'End'
-                      ? playback.duration
+                      ? duration
                       : null;
                   if (next !== null) {
                     event.preventDefault();
-                    playback.seek(Math.max(0, Math.min(playback.duration, next)));
+                    seekPlayhead(next);
                   }
                 }}
               >
@@ -1521,7 +1541,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                     {Math.round(time / 10) / 100}
                   </Tick>
                 ))}
-                <Playhead $position={percent(playback.elapsed)} />
+                <Playhead $position={percent(playhead)} />
               </Ruler>
             </RulerRow>
             {cameraTour && (
@@ -1545,7 +1565,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                     onSelect={segment =>
                       select({kind: 'camera', stopId: segment.stop.id, field: segment.field})
                     }
-                    onSeek={segment => playback.seek(segment.startTimeMs, segment.stop.camera)}
+                    onSeek={segment => seekPlayhead(segment.startTimeMs, segment.stop.camera)}
                     onOpen={(segment, anchor) =>
                       openSettings(
                         {kind: 'camera', stopId: segment.stop.id, field: segment.field},
@@ -1555,7 +1575,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                     onDragStart={playback.pause}
                     onChange={onCameraTourChange ? saveCameraDuration : undefined}
                   />
-                  <Cursor $position={percent(playback.elapsed)} />
+                  <Cursor $position={percent(playhead)} />
                 </Track>
               </Row>
             )}
@@ -1662,7 +1682,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                       }
                     />
                   ))}
-                  <Cursor $position={percent(playback.elapsed)} />
+                  <Cursor $position={percent(playhead)} />
                 </Track>
               </Row>
             ))}
@@ -1774,7 +1794,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                         }
                       />
                     ))}
-                    <Cursor $position={percent(playback.elapsed)} />
+                    <Cursor $position={percent(playhead)} />
                   </Track>
                 </Row>
               ))}
@@ -1861,7 +1881,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                         />
                       );
                     })}
-                    <Cursor $position={percent(playback.elapsed)} />
+                    <Cursor $position={percent(playhead)} />
                   </Track>
                 </Row>
               );
