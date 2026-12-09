@@ -110,9 +110,18 @@ function SidebarFactory(CollapseButton: ReturnType<typeof CollapseButtonFactory>
     private getLeftInset = () => {
       const container = this.containerRef.current;
       const panel = this.panelRef.current;
-      return container && panel
-        ? Math.max(0, panel.getBoundingClientRect().right - container.getBoundingClientRect().left)
-        : 0;
+      if (!container || !panel) {
+        return 0;
+      }
+
+      const containerBounds = container.getBoundingClientRect();
+      if (!containerBounds.width) {
+        return 0;
+      }
+
+      // Convert the rendered overlap to the map's layout pixels when an ancestor scales it.
+      const overlap = panel.getBoundingClientRect().right - containerBounds.left;
+      return Math.max(0, (overlap * container.offsetWidth) / containerBounds.width);
     };
 
     _onOpenOrClose = () => {

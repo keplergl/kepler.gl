@@ -4,7 +4,12 @@
 import geoViewport from '@mapbox/geo-viewport';
 import {booleanWithin} from '@turf/boolean-within';
 import {bboxPolygon} from '@turf/bbox-polygon';
-import {fitBounds, MAX_LATITUDE, WebMercatorViewport} from '@math.gl/web-mercator';
+import {
+  fitBounds,
+  MAX_LATITUDE,
+  normalizeViewportProps,
+  WebMercatorViewport
+} from '@math.gl/web-mercator';
 import deepmerge from 'deepmerge';
 import pick from 'es-toolkit/compat/pick';
 
@@ -276,7 +281,9 @@ function fitPaddedFlatBounds(
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
-  const scale = Math.min(fitWidth / (maxX - minX), fitHeight / (maxY - minY));
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const scale = Math.min(fitWidth / spanX, fitHeight / spanY);
   const zoom = Math.min(
     maxZoom,
     Math.max(minZoom, Math.log2(height / MAPBOX_TILE_SIZE), Math.log2(scale))
@@ -286,11 +293,40 @@ function fitPaddedFlatBounds(
   const [longitude, latitude] = lngLat;
   const viewport = new WebMercatorViewport({...camera, zoom, longitude, latitude});
   // Position the bounds at the final zoom so even a point is centered in the visible area.
-  const center = viewport.getMapCenterByLngLatPosition({
-    lngLat,
-    pos: [left + fitWidth / 2, top + fitHeight / 2]
+  const fitCenter = [left + fitWidth / 2, top + fitHeight / 2];
+  const center = viewport.getMapCenterByLngLatPosition({lngLat, pos: fitCenter});
+
+  // The basemap constrains latitude at low zoom. Use its Mercator limit for the shared camera.
+  const {latitude: constrainedLatitude} = normalizeViewportProps({
+    ...camera,
+    longitude: center[0],
+    latitude: center[1],
+    zoom
   });
-  return {center, zoom};
+  if (center[1] === constrainedLatitude) {
+    return {center, zoom};
+  }
+
+  const [x, y] = viewport.project(center);
+  const [constrainedX, constrainedY] = viewport.project([center[0], constrainedLatitude]);
+  const dx = constrainedX - x;
+  const dy = constrainedY - y;
+  const spareX = Math.max(0, (fitWidth - spanX * 2 ** zoom) / 2);
+  const spareY = Math.max(0, (fitHeight - spanY * 2 ** zoom) / 2);
+  if (Math.abs(dx) <= spareX + 1e-9 && Math.abs(dy) <= spareY + 1e-9) {
+    return {center: [center[0], constrainedLatitude], zoom};
+  }
+
+  // At nonzero bearing, a latitude change can move the layer behind the sidebar.
+  // Slide the camera toward the edge of the available fit area until it reaches that latitude.
+  const edgeX = Math.abs(dx) > 1e-9 ? Math.sign(dx) * spareX : 0;
+  const edgeY = Math.abs(dy) > 1e-9 ? Math.sign(dy) * spareY : 0;
+  const fraction = Math.min(1, (dx * dx + dy * dy) / (dx * edgeX + dy * edgeY));
+  const [adjustedLongitude] = viewport.getMapCenterByLngLatPosition({
+    lngLat,
+    pos: [fitCenter[0] - fraction * edgeX, fitCenter[1] - fraction * edgeY]
+  });
+  return {center: [adjustedLongitude, constrainedLatitude], zoom};
 }
 
 /**

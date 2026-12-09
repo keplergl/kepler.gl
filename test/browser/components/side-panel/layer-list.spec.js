@@ -7,6 +7,7 @@ import {bindActionCreators, createStore} from 'redux';
 import {Provider} from 'react-redux';
 import {ThemeProvider} from 'styled-components';
 import {MapView} from '@deck.gl/core';
+import {normalizeViewportProps} from '@math.gl/web-mercator';
 
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -187,6 +188,7 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
     panelListView = PANEL_VIEW_TOGGLES.list,
     sidebarWidth = 360,
     sidebarEdge = sidebarWidth + theme.sidePanel.margin.left,
+    cssScale = 1,
     camera = {}
   }) {
     const {visState, mapState, mapStyle, uiState} = mockStateWithMultipleH3Layers();
@@ -213,12 +215,15 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
       </IntlWrapper>
     );
     const left = 40;
+    const sidebarContainer = container.querySelector('.side-panel--container');
+    const layoutWidth = sidebarWidth + 2 * theme.sidePanel.margin.left;
+    Object.defineProperty(sidebarContainer, 'offsetWidth', {value: layoutWidth});
     jest
-      .spyOn(container.querySelector('.side-panel--container'), 'getBoundingClientRect')
-      .mockReturnValue({left});
+      .spyOn(sidebarContainer, 'getBoundingClientRect')
+      .mockReturnValue({left, width: layoutWidth * cssScale});
     jest
       .spyOn(container.querySelector('.side-bar__inner'), 'getBoundingClientRect')
-      .mockReturnValue({right: left + sidebarEdge});
+      .mockReturnValue({right: left + sidebarEdge * cssScale});
 
     await user.click(screen.getByTestId('layer-options-toggle'));
     await user.click(screen.getByRole('button', {name: 'Zoom to layer'}));
@@ -227,6 +232,7 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
   }
 
   const wideBounds = [-102, 40, -100, 40.02];
+  const northernBounds = [-83.5, 52.4, 83.5, 52.6];
 
   it.each([
     {name: 'wide layer in list view', bounds: wideBounds, sidebarWidth: 300},
@@ -239,13 +245,21 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
     {name: 'single point at the zoom limit', bounds: [-102, 40, -102, 40], camera: {maxZoom: 11}},
     {name: 'rotated map', bounds: wideBounds, camera: {bearing: 180}},
     {name: 'measured sidebar width', bounds: wideBounds, sidebarEdge: 395},
+    {name: 'CSS-scaled layout', bounds: wideBounds, cssScale: 0.5},
+    {name: 'high-latitude layer at low zoom', bounds: northernBounds},
+    {
+      name: 'high-latitude layer at low zoom with bearing',
+      bounds: northernBounds,
+      sidebarWidth: 300,
+      camera: {bearing: 45}
+    },
     {
       name: 'Studio airport extent',
       bounds: [-176.6460306, 13.4834, 144.797, 52.22034833],
       camera: {width: 1280, height: 720}
     }
   ])('fits a $name beside the open sidebar', async scenario => {
-    const {bounds} = scenario;
+    const {bounds, cssScale = 1} = scenario;
     const {viewport, fitBounds, sidebarEdge} = await zoomToLayer(scenario);
     const fitted = mapStateReducer(viewport, MapStateActions.fitBounds(...fitBounds.mock.calls[0]));
     const fittedViewport = new MapView().makeViewport({
@@ -257,6 +271,8 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
 
     expect(fitBounds).toHaveBeenCalledWith(bounds, {left: sidebarEdge});
     expect(fitted.bearing).toBe(viewport.bearing);
+    // The basemap constrains the camera to the Mercator world at low zoom.
+    expect(fitted.latitude).toBeCloseTo(normalizeViewportProps(fitted).latitude, 6);
     if (viewport.maxZoom !== undefined) {
       expect(fitted.zoom).toBe(viewport.maxZoom);
     }
@@ -266,7 +282,7 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
       [east, south],
       [east, north]
     ].map(corner => fittedViewport.project(corner))) {
-      expect(x).toBeGreaterThanOrEqual(sidebarEdge - 0.01);
+      expect(x * cssScale).toBeGreaterThanOrEqual(sidebarEdge * cssScale - 0.01);
       expect(x).toBeLessThanOrEqual(viewport.width + 0.01);
       expect(y).toBeGreaterThanOrEqual(-0.01);
       expect(y).toBeLessThanOrEqual(viewport.height + 0.01);
