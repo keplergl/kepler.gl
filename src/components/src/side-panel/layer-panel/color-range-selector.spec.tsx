@@ -2,13 +2,14 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useState} from 'react';
-import {fireEvent, screen, within} from '@testing-library/react';
+import {fireEvent, renderHook, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {DEFAULT_COLOR_RANGE, DEFAULT_COLOR_UI} from '@kepler.gl/constants';
 import {LayerClasses} from '@kepler.gl/layers';
 import type {ColorRange, Field} from '@kepler.gl/types';
 import {getCategoricalColorScale, initCustomPaletteByCustomScale} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
+import {useLayerColorLegends} from '../../common/color-legend';
 import ColorRangeSelectorFactory from './color-range-selector';
 import CustomPaletteFactory from './custom-palette';
 
@@ -229,6 +230,64 @@ test('recolors a grouped categorical palette from the layer color picker', async
     colorBreaks: null
   });
   expect(reopenedBreaks.colorMap).toEqual(colorRange.colorMap);
+});
+
+function openCategoricalPalette() {
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const categories = ['a', 'b', 'c'];
+  const colors = ['#aa0000', '#00bb00', '#0000cc'];
+  const colorRange: ColorRange = {
+    name: 'color.customPalette.customOrdinal.category',
+    type: 'customOrdinal',
+    colors,
+    colorMap: categories.map((category, index) => [category, colors[index]]),
+    colorLegends: {'#aa0000': 'First'}
+  };
+  layer.updateLayerConfig({colorScale: 'customOrdinal', colorDomain: categories});
+  layer.updateLayerVisConfig({colorRange});
+  const {container} = renderLayerPalette(layer);
+  fireEvent.click(screen.getByText('Custom Palette', {exact: true}));
+  return {layer, categories, container};
+}
+
+test('deleting the second repeated swatch keeps the first category and its label', () => {
+  const {layer, container} = openCategoricalPalette();
+  fireEvent.change(screen.getByRole('textbox', {name: 'Hex colors'}), {
+    target: {value: '#FF0000, #FF0000, #0000FF'}
+  });
+  fireEvent.click(container.querySelectorAll('.trashbin')[1]);
+  fireEvent.click(screen.getByRole('button', {name: 'Confirm'}));
+
+  expect(layer.config.visConfig.colorRange).toMatchObject({
+    colors: ['#FF0000', '#0000FF'],
+    colorMap: [
+      ['a', '#FF0000'],
+      ['c', '#0000FF']
+    ],
+    colorLegends: {'#FF0000': 'First'}
+  });
+});
+
+test('editing another swatch keeps a lowercase categorical label on its legend row', () => {
+  const {layer, categories, container} = openCategoricalPalette();
+  const swatch = container.querySelector<HTMLInputElement>('#input-layer-label-1')!;
+  fireEvent.change(swatch, {target: {value: '#123456'}});
+  fireEvent.blur(swatch);
+  fireEvent.click(screen.getByRole('button', {name: 'Confirm'}));
+
+  const {result} = renderHook(() =>
+    useLayerColorLegends(
+      layer,
+      'customOrdinal',
+      categories,
+      layer.config.visConfig.colorRange,
+      false,
+      'string',
+      undefined,
+      undefined
+    )
+  );
+  expect(result.current.map(row => row.label)).toEqual(['First', 'b', 'c']);
 });
 
 test.each(['bulk input', 'individual swatches'])(

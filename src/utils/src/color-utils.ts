@@ -264,26 +264,24 @@ export function sortCustomPaletteColor(
  */
 export function removeCustomPaletteColor(customPalette: ColorRange, index: number): ColorRange {
   const {colors, colorMap, colorLegends} = customPalette;
-  const oldValue = colors[index];
-  const update: Partial<ColorRange> = {};
-  update.colors = [...colors];
+  if (colors.length <= 1 || !Number.isInteger(index) || index < 0 || index >= colors.length) {
+    return customPalette;
+  }
 
-  if (update.colors.length > 1) {
-    update.colors.splice(index, 1);
-  }
-  // update color map
+  const update: Partial<ColorRange> = {colors: colors.filter((_, i) => i !== index)};
   if (Array.isArray(colorMap)) {
-    // find colorMap index
-    const colorMapIndex = colorMap.findIndex(cm => cm[1] === oldValue);
-    if (colorMapIndex >= 0) {
-      update.colorMap = [...colorMap];
-      update.colorMap.splice(colorMapIndex, 1);
-    }
+    update.colorMap = colorMap.filter((_, i) => i !== index);
   }
-  // update color legend
-  if (colorLegends?.[oldValue]) {
-    update.colorLegends = {...colorLegends};
-    delete update.colorLegends[oldValue];
+  // Only the first band with this color owns the legend label.
+  if (colorLegends) {
+    const deletedHex = colors[index].replace(/^#/, '').toUpperCase();
+    const matchesDeletedColor = (color: HexColor) =>
+      color.replace(/^#/, '').toUpperCase() === deletedHex;
+    if (colors.findIndex(matchesDeletedColor) === index) {
+      update.colorLegends = Object.fromEntries(
+        Object.entries(colorLegends).filter(([color]) => !matchesDeletedColor(color))
+      );
+    }
   }
 
   return {
