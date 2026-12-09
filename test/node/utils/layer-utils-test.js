@@ -2015,6 +2015,31 @@ test('layerUtils -> large datasets select numeric defaults without reading value
   t.end();
 });
 
+test('layerUtils -> filter updates honor channel changes made by an earlier custom hook', async t => {
+  class CustomPoint extends LayerClasses.point {
+    calculateLayerDomain(dataset, channel) {
+      if (channel.key === 'color') this.updateLayerConfig({strokeColorScale: 'ordinal'});
+      return super.calculateLayerDomain(dataset, channel);
+    }
+  }
+
+  const dataset = await createDefaultColorDataset([
+    {name: 'value', type: 'real', values: [20, 40, 60]}
+  ]);
+  const layer = new CustomPoint({dataId: dataset.id});
+  const field = dataset.fields.find(f => f.name === 'value');
+  layer.updateLayerConfig({
+    colorField: field,
+    colorScale: 'quantize',
+    strokeColorField: field,
+    strokeColorScale: 'quantile',
+    strokeColorDomain: [7, 8]
+  });
+  layer.updateLayerDomain({[dataset.id]: dataset}, {type: 'range'});
+  t.deepEqual(layer.config.strokeColorDomain, [7, 8], 'the now-ordinal channel keeps its domain');
+  t.end();
+});
+
 test('layerUtils -> optional default coloring preserves explicit fields and rolls back failures', async t => {
   for (const failure of ['values', 'domain', 'explicit field']) {
     const dataset = await createDefaultColorDataset([

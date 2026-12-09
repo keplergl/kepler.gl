@@ -71,6 +71,54 @@ export type LayerDomainRequest<F extends Field = Field> = {
   range?: ColorRange;
 };
 
+function getColumnDomain(
+  dataContainer: DataContainerInterface,
+  field: Field,
+  scaleType: string,
+  range: ColorRange | undefined,
+  rows: number[]
+) {
+  if (!SCALE_TYPES[scaleType]) {
+    Console.error(`scale type ${scaleType} not supported`);
+    return null;
+  }
+
+  const {valueAccessor} = field;
+  const indexValueAccessor = i => valueAccessor({index: i});
+  const sortFunction = getSortingFunction(field.type);
+
+  switch (scaleType) {
+    case SCALE_TYPES.ordinal:
+    case SCALE_TYPES.customOrdinal:
+    case SCALE_TYPES.point:
+      // do not recalculate ordinal domain based on filtered data
+      // don't need to update ordinal domain every time
+      return getOrdinalDomain(dataContainer, valueAccessor);
+
+    case SCALE_TYPES.quantile:
+      return getQuantileDomain(rows, indexValueAccessor, sortFunction);
+
+    case SCALE_TYPES.jenks:
+      if (!range?.colors) {
+        Console.error(
+          'the range is either missing or it does not have colors available for Jenks scale domain calculation'
+        );
+        return null;
+      }
+      return getJenksDomain(rows, indexValueAccessor, range.colors.length);
+
+    case SCALE_TYPES.log:
+      return getLogDomain(rows, indexValueAccessor);
+
+    case SCALE_TYPES.quantize:
+    case SCALE_TYPES.linear:
+    case SCALE_TYPES.sqrt:
+    case SCALE_TYPES.custom:
+    default:
+      return getLinearDomain(rows, indexValueAccessor);
+  }
+}
+
 type DomainAccumulator = {
   add: (row: {index: number}) => void;
   finish: () => number[];
@@ -881,7 +929,13 @@ class KeplerTable<F extends Field = Field> {
     scaleType: string,
     range?: ColorRange
   ): number[] | string[] | [number, number] | null {
-    return this.getColumnDomain(field, scaleType, range, this.filteredIndexForDomain);
+    return getColumnDomain(
+      this.dataContainer,
+      field,
+      scaleType,
+      range,
+      this.filteredIndexForDomain
+    );
   }
 
   /** @internal Use the dataset's domain rows with this layer's polygon filters. */
@@ -912,7 +966,7 @@ class KeplerTable<F extends Field = Field> {
       (canReuseRenderRows && cpu.length === dynamicDomain.length)
     ) {
       return columns.map(({field, scaleType, range}) =>
-        this.getColumnDomain(field, scaleType, range, layerRows)
+        getColumnDomain(this.dataContainer, field, scaleType, range, layerRows)
       );
     }
 
@@ -972,55 +1026,6 @@ class KeplerTable<F extends Field = Field> {
         row.index = index;
         if (!matchesPolygon || matchesPolygon(row)) yield index;
       }
-    }
-  }
-
-  private getColumnDomain(
-    field: F,
-    scaleType: string,
-    range: ColorRange | undefined,
-    rows: number[]
-  ) {
-    const {dataContainer} = this;
-
-    if (!SCALE_TYPES[scaleType]) {
-      Console.error(`scale type ${scaleType} not supported`);
-      return null;
-    }
-
-    const {valueAccessor} = field;
-    const indexValueAccessor = i => valueAccessor({index: i});
-    const sortFunction = getSortingFunction(field.type);
-
-    switch (scaleType) {
-      case SCALE_TYPES.ordinal:
-      case SCALE_TYPES.customOrdinal:
-      case SCALE_TYPES.point:
-        // do not recalculate ordinal domain based on filtered data
-        // don't need to update ordinal domain every time
-        return getOrdinalDomain(dataContainer, valueAccessor);
-
-      case SCALE_TYPES.quantile:
-        return getQuantileDomain(rows, indexValueAccessor, sortFunction);
-
-      case SCALE_TYPES.jenks:
-        if (!range?.colors) {
-          Console.error(
-            'the range is either missing or it does not have colors available for Jenks scale domain calculation'
-          );
-          return null;
-        }
-        return getJenksDomain(rows, indexValueAccessor, range.colors.length);
-
-      case SCALE_TYPES.log:
-        return getLogDomain(rows, indexValueAccessor);
-
-      case SCALE_TYPES.quantize:
-      case SCALE_TYPES.linear:
-      case SCALE_TYPES.sqrt:
-      case SCALE_TYPES.custom:
-      default:
-        return getLinearDomain(rows, indexValueAccessor);
     }
   }
 

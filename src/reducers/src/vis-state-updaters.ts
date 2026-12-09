@@ -1734,7 +1734,9 @@ export function setFilterUpdater<S extends VisState>(
   // dataId is an array
   // pass only the dataset we need to update
   const polygonLayerIds =
-    oldFilter.type === FILTER_TYPES.polygon && newFilter.type === FILTER_TYPES.polygon
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    oldFilter.type === FILTER_TYPES.polygon &&
+    newFilter.type === FILTER_TYPES.polygon
       ? new Set(
           props.every(prop => prop === FILTER_UPDATER_PROPS.layerId)
             ? xor(oldFilter.layerId ?? [], newFilter.layerId ?? [])
@@ -2406,15 +2408,14 @@ function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.Filt
   newState = updateFilterPlotsAfterFiltering(newState, dataId);
   newState = set(['editor'], newEditor, newState);
 
-  const polygonLayerIds = removed.every(filter => filter.type === FILTER_TYPES.polygon)
-    ? new Set(removed.flatMap(filter => filter.layerId ?? []))
-    : undefined;
-  return updateLayerDomainData(
-    newState,
-    dataId,
-    polygonLayerIds ? removed[0] : undefined,
-    polygonLayerIds
-  );
+  if (
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    removed.every(filter => filter.type === FILTER_TYPES.polygon)
+  ) {
+    const layerIds = new Set(removed.flatMap(filter => filter.layerId ?? []));
+    return updateLayerDomainData(newState, dataId, removed[0], layerIds);
+  }
+  return updateAllLayerDomainData(newState, dataId);
 }
 
 /**
@@ -6136,9 +6137,11 @@ function updateLayerDomainData<S extends VisState>(
       (!affectedLayerIds || affectedLayerIds.has(oldLayer.id))
     ) {
       const keepDomain =
-        updatedFilter?.type === FILTER_TYPES.polygon
-          ? !getApplicationConfig().enablePolygonFilteredLayerDomains
-          : updatedFilter?.fixedDomain;
+        updatedFilter?.fixedDomain &&
+        !(
+          updatedFilter.type === FILTER_TYPES.polygon &&
+          getApplicationConfig().enablePolygonFilteredLayerDomains
+        );
       const newLayer = keepDomain
         ? oldLayer
         : oldLayer.updateLayerDomain(state.datasets, updatedFilter);

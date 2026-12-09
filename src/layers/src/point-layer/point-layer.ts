@@ -390,6 +390,43 @@ function isFillOpacityRange(value: unknown): value is [number, number] {
   );
 }
 
+function findFillOpacityField(fields: Field[], fieldName?: string) {
+  return fieldName
+    ? fields.find(
+        field =>
+          field.name === fieldName &&
+          (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
+      )
+    : undefined;
+}
+
+function getFillOpacityDomainField(field: Field): Field {
+  // Invalid values do not contribute to the bounds.
+  return {
+    ...field,
+    valueAccessor: row => {
+      const value = field.valueAccessor(row);
+      const number = typeof value === 'bigint' ? Number(value) : value;
+      return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
+    }
+  };
+}
+
+function getFillOpacityDomainKey(dataset: KeplerTable, field: Field, layerId: string) {
+  const {dataContainer, dataRevision, filteredIndexForDomain} = dataset;
+  return {
+    field,
+    dataContainer,
+    dataRevision,
+    filteredIndex: filteredIndexForDomain,
+    polygonFilterRecord:
+      getApplicationConfig().enablePolygonFilteredLayerDomains &&
+      dataset.filteredIndexByLayer[layerId]
+        ? dataset.filterRecord
+        : undefined
+  };
+}
+
 export default class PointLayer extends Layer {
   declare config: PointLayerConfig;
   declare visConfigSettings: PointLayerVisConfigSettings;
@@ -773,8 +810,7 @@ export default class PointLayer extends Layer {
       return {};
     }
     const {textLabel} = this.config;
-    const dataset: KeplerTable = datasets[this.config.dataId];
-    const {gpuFilter, dataContainer, fields, dataRevision} = dataset;
+    const {gpuFilter, dataContainer, fields, dataRevision} = datasets[this.config.dataId];
     const {data, triggerChanged} = this.updateData(datasets, oldLayerData);
     const pulseData = this.updateEventAnimation(datasets[this.config.dataId]);
     const getPosition = d => d.position;
@@ -811,10 +847,10 @@ export default class PointLayer extends Layer {
       : null;
 
     const accessors = this.getAttributeAccessors({dataContainer});
-    const fillOpacityField = this.findFillOpacityField(dataset);
+    const fillOpacityField = findFillOpacityField(fields, this.config.visConfig.fillOpacityField);
     const fillOpacityDomain =
       fillOpacityField && this.config.visConfig.fillOpacityScale === 'linear'
-        ? this.getFillOpacityDomain(dataset, fillOpacityField)
+        ? this.getFillOpacityDomain(datasets[this.config.dataId], fillOpacityField)
         : undefined;
     if (!fillOpacityDomain) this.fillOpacityDomainCache = undefined;
 
@@ -929,54 +965,16 @@ export default class PointLayer extends Layer {
     }
   }
 
-  private findFillOpacityField(dataset: KeplerTable) {
-    const fieldName = this.config.visConfig.fillOpacityField;
-    return fieldName
-      ? dataset.fields.find(
-          field =>
-            field.name === fieldName &&
-            (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
-        )
-      : undefined;
-  }
-
-  private getFillOpacityDomainField(field: Field): Field {
-    // Invalid values do not contribute to the bounds.
-    return {
-      ...field,
-      valueAccessor: row => {
-        const value = field.valueAccessor(row);
-        const number = typeof value === 'bigint' ? Number(value) : value;
-        return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
-      }
-    };
-  }
-
-  private getFillOpacityDomainKey(dataset: KeplerTable, field: Field) {
-    const {dataContainer, dataRevision, filteredIndexForDomain} = dataset;
-    return {
-      field,
-      dataContainer,
-      dataRevision,
-      filteredIndex: filteredIndexForDomain,
-      polygonFilterRecord:
-        getApplicationConfig().enablePolygonFilteredLayerDomains &&
-        dataset.filteredIndexByLayer[this.id]
-          ? dataset.filterRecord
-          : undefined
-    };
-  }
-
   protected getAdditionalPolygonDomain(dataset: KeplerTable) {
-    const field = this.findFillOpacityField(dataset);
+    const field = findFillOpacityField(dataset.fields, this.config.visConfig.fillOpacityField);
     if (!field || this.config.visConfig.fillOpacityScale !== 'linear') return undefined;
 
     return {
-      field: this.getFillOpacityDomainField(field),
+      field: getFillOpacityDomainField(field),
       scaleType: 'linear',
       apply: (domain: VisualChannelDomain) => {
         this.fillOpacityDomainCache = {
-          ...this.getFillOpacityDomainKey(dataset, field),
+          ...getFillOpacityDomainKey(dataset, field, this.id),
           domain: domain as [number, number]
         };
       }
@@ -984,7 +982,7 @@ export default class PointLayer extends Layer {
   }
 
   private getFillOpacityDomain(dataset: KeplerTable, field: Field): [number, number] {
-    const key = this.getFillOpacityDomainKey(dataset, field);
+    const key = getFillOpacityDomainKey(dataset, field, this.id);
     const cached = this.fillOpacityDomainCache;
     if (
       cached?.field === key.field &&
@@ -996,7 +994,7 @@ export default class PointLayer extends Layer {
       return cached.domain;
     }
 
-    const domainField = this.getFillOpacityDomainField(field);
+    const domainField = getFillOpacityDomainField(field);
     const domain = (
       key.polygonFilterRecord
         ? dataset.getColumnLayerDomainForLayer(domainField, 'linear', this)

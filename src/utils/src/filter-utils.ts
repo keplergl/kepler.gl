@@ -704,7 +704,7 @@ export function computePolygonFilteredIndexByLayer(
 
   const result: Record<string, number[]> = {};
   for (const layer of layers.filter(candidate => candidate.config?.dataId === dataId)) {
-    const matchesPolygon = getLayerPolygonFilter(layer, polygonFilters, dataContainer);
+    const matchesPolygon = matchLayerPolygons(layer, polygonFilters, dataContainer);
     if (!matchesPolygon) {
       continue;
     }
@@ -725,13 +725,19 @@ export function getLayerPolygonFilter(
   filters: Filter[],
   dataContainer: DataContainerInterface
 ): filterFunction | undefined {
-  const predicates = filters
-    .filter(
-      filter =>
-        filter.type === FILTER_TYPES.polygon &&
-        filter.enabled !== false &&
-        filter.layerId?.includes(layer.id)
-    )
+  const polygons = filters.filter(
+    filter => filter.type === FILTER_TYPES.polygon && filter.enabled !== false
+  );
+  return matchLayerPolygons(layer, polygons, dataContainer);
+}
+
+function matchLayerPolygons(
+  layer: {id: string},
+  polygons: Filter[],
+  dataContainer: DataContainerInterface
+): filterFunction | undefined {
+  const predicates = polygons
+    .filter(filter => filter.layerId && filter.layerId.includes(layer.id))
     .map(filter => {
       const matches = getPolygonFilterFunctor(layer, filter, dataContainer);
       return filter.inverted ? (row: {index: number}) => !matches(row) : matches;

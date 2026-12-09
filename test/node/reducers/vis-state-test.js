@@ -7122,7 +7122,14 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
   t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previousFlag}));
   t.equal(previousFlag, false, 'polygon-relative domains default to off');
   const data = processCsvData(
-    'lat,lng,value\n40,-105,1\n40,-103,20\n40,-102,40\n40,-101,60\n40,-99,100'
+    [
+      'lat,lng,value,time',
+      '40,-105,1,2020-01-01T00:00:00Z',
+      '40,-103,20,2020-01-02T00:00:00Z',
+      '40,-102,40,2020-01-03T00:00:00Z',
+      '40,-101,60,2020-01-04T00:00:00Z',
+      '40,-99,100,2020-01-05T00:00:00Z'
+    ].join('\n')
   );
   const dataset = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
   await dataset.importData({data});
@@ -7216,7 +7223,10 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
   );
   t.deepEqual(opacityDomain(), [1, 100], 'opacity starts from all rows');
 
+  const siblingFormat = sinon.spy(layers[1], 'formatLayerData');
   state = reducer(state, VisStateActions.setPolygonFilterLayer(layers[0], polygon));
+  t.ok(siblingFormat.called, 'stock polygon edits refresh other layers sharing the dataset');
+  siblingFormat.restore();
   const saved = SchemaManager.save({visState: state});
   const stock = {color: [1, 100], opacity: [1, 100], visible: [1, 2, 3]};
   t.deepEqual(
@@ -7234,6 +7244,32 @@ test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon ch
     'stock Kepler preserves the domains when reopening the map'
   );
 
+  readSiblingValue.reset();
+  state = reducer(state, VisStateActions.setFilter(0, 'fixedDomain', false));
+  t.ok(readSiblingValue.called, 'stock polygon updates honor an explicit dynamic domain');
+
+  state = reducer(state, VisStateActions.addFilter('points'));
+  state = reducer(state, VisStateActions.setFilter(1, 'name', 'value'));
+  state = reducer(state, VisStateActions.setFilter(1, 'value', [20, 60]));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [20, 60],
+      [20, 40, 60]
+    ],
+    'numeric filter narrows both domains'
+  );
+  state = reducer(state, VisStateActions.setFilter(1, 'name', 'time'));
+  state = reducer(state, VisStateActions.removeFilter(0));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [1, 100],
+      [1, 20, 40, 60, 100]
+    ],
+    'removing a stock polygon restores both domains after switching to a time filter'
+  );
+  t.deepEqual(state.layers[0].config.sizeDomain, [1, 100], 'stock size domain is restored');
   state = reducer(state, VisStateActions.removeFilter(0));
   initApplicationConfig({enablePolygonFilteredLayerDomains: true});
   t.deepEqual(

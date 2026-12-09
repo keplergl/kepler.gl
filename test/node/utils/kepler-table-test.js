@@ -246,6 +246,21 @@ test('KeplerTable -> getColumnFilterDomain -> time', async t => {
   t.end();
 });
 
+test('KeplerTable -> a custom table can define its own column domain helper', async t => {
+  class HostTable extends KeplerTable {
+    getColumnDomain(name) {
+      const field = this.fields.find(f => f.name === name);
+      return field && this.getColumnFilterProps(name).domain;
+    }
+  }
+
+  const table = new HostTable({info: {id: 'points'}});
+  await table.importData({data: {fields: [{name: 'value', type: 'integer'}], rows: [[1], [100]]}});
+  t.deepEqual(table.getColumnDomain('value'), [1, 100], 'host helper accepts a field name');
+  t.deepEqual(table.getColumnLayerDomain(table.fields[0], 'quantize'), [1, 100]);
+  t.end();
+});
+
 test('KeplerTable -> getColumnFilterDomain -> numeric', async t => {
   const data = processCsvData(numericRangesCsv);
   const dataset = (

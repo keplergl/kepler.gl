@@ -1540,20 +1540,22 @@ class Layer implements KeplerLayer {
       return this;
     }
     // Ordinal domains are based on the whole data container.
-    const channels = Object.values(this.visualChannels).filter(
-      channel => !newFilter || this.config[channel.scale] !== SCALE_TYPES.ordinal
-    );
+    const channels = Object.values(this.visualChannels);
+    const shouldUpdate = (channel: VisualChannel) =>
+      !newFilter || this.config[channel.scale] !== SCALE_TYPES.ordinal;
     if (
       getApplicationConfig().enablePolygonFilteredLayerDomains &&
       table.filteredIndexByLayer?.[this.id] &&
       this.calculateLayerDomain === Layer.prototype.calculateLayerDomain
     ) {
-      this.updatePolygonLayerDomains(table, channels);
+      this.updatePolygonLayerDomains(table, channels.filter(shouldUpdate));
       return this;
     }
 
     channels.forEach(channel => {
-      this.updateLayerConfig({[channel.domain]: this.calculateLayerDomain(table, channel)});
+      if (shouldUpdate(channel)) {
+        this.updateLayerConfig({[channel.domain]: this.calculateLayerDomain(table, channel)});
+      }
     });
     return this;
   }
