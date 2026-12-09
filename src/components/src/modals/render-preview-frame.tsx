@@ -19,6 +19,9 @@ import {
   getCameraTourDuration
 } from '@kepler.gl/utils';
 import {drawStarsBackground, getGlobeClearColor} from '@kepler.gl/deckgl-layers';
+import {getAnimationExportDuration} from './camera-tour-export';
+import {projectDataTimeFrame} from '../animation/data-time-frame';
+import {getDataTimeTracks} from '../animation/data-time';
 import ExportVideoModalFactory from './export-video-modal';
 import {getAnimatableFilters} from './hubble-utils';
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
@@ -110,17 +113,21 @@ export function preparePreviewFrame(mapData: PreviewMapData, options: PreviewFra
     }
   };
   if (cameraTimeMs !== undefined) {
-    const duration = getCameraTourDuration(frame.visState.cameraTour);
+    const duration = getDataTimeTracks(frame.visState).length
+      ? getAnimationExportDuration(frame.visState)
+      : getCameraTourDuration(frame.visState.cameraTour);
     if (!duration || cameraTimeMs > duration) {
       throw new Error(
-        'Preview cameraTimeMs requires a camera tour and must be within its duration.'
+        'Preview cameraTimeMs must be within the duration of a camera tour or authored data-time track.'
       );
     }
-    const camera = evaluateCameraTour(frame.visState.cameraTour, cameraTimeMs);
-    frame.mapState = {
-      ...frame.mapState,
-      ...cameraForMap(camera!, Boolean(frame.mapState.globe?.enabled))
-    };
+    const camera =
+      frame.visState.cameraTour && evaluateCameraTour(frame.visState.cameraTour, cameraTimeMs);
+    if (camera)
+      frame.mapState = {
+        ...frame.mapState,
+        ...cameraForMap(camera!, Boolean(frame.mapState.globe?.enabled))
+      };
   }
   const changedFilters: TimeRangeFilter[] = [];
   if (dataTime !== undefined) {
@@ -170,7 +177,7 @@ export function preparePreviewFrame(mapData: PreviewMapData, options: PreviewFra
       );
     return layerData;
   });
-  return frame;
+  return {...frame, visState: projectDataTimeFrame(frame.visState, cameraTimeMs)};
 }
 
 /**

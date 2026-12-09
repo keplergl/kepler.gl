@@ -1035,6 +1035,7 @@ export class AnnotationsSchema extends Schema {
 
 export const filterPropsV1 = {
   ...filterPropsV0,
+  propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
   plotType: new PlotTypeSchema({
     version: VERSIONS.v1
   }),
@@ -1149,6 +1150,7 @@ export const propertiesV1 = {
     version: VERSIONS.v1,
     properties: {
       currentTime: null,
+      propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
       speed: null,
       timeFormat: null,
       timezone: null

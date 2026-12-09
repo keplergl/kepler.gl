@@ -25,6 +25,7 @@ import {
   getLayerAnimationTracks,
   VISIBILITY_PROPERTY
 } from '@kepler.gl/utils';
+import {DataTimeSource, getDataTimeTracks} from '../animation/data-time';
 import {RootContext} from '../context';
 import {
   applyEffectAnimation,
@@ -83,7 +84,7 @@ function collectTiming(
   };
 }
 
-/** One elapsed-time clock for camera, opacity and effects. Data playback is independent. */
+/** One elapsed-time clock for authored map and data-time tracks. */
 export default function EffectAnimationPreviewProvider({
   effects,
   enabled,
@@ -94,6 +95,8 @@ export default function EffectAnimationPreviewProvider({
   layers = EMPTY_LAYERS,
   annotations = EMPTY_ANNOTATIONS,
   layerOrder,
+  filters,
+  animationConfig,
   children
 }: {
   effects: Effect[];
@@ -105,6 +108,8 @@ export default function EffectAnimationPreviewProvider({
   layers?: readonly Layer[];
   annotations?: readonly Annotation[];
   layerOrder?: LayerOrder;
+  filters?: DataTimeSource['filters'];
+  animationConfig?: DataTimeSource['animationConfig'];
   children: React.ReactNode;
 }) {
   const root = useContext(RootContext);
@@ -139,7 +144,13 @@ export default function EffectAnimationPreviewProvider({
     hasAnimation: hasLayerTiming,
     timingKey: layerTimingKey
   } = useMemo(() => {
+    const timeTracks = getDataTimeTracks({layers, filters, animationConfig});
     return collectTiming([
+      ...timeTracks.map(({id, config, property}) => ({
+        id: 'dataTime:' + id,
+        config: {...config, isVisible: true},
+        animatableProps: [property]
+      })),
       ...layers,
       ...getAnimationGroups(layerOrder).map(config => ({
         id: 'group:' + config.id,
@@ -147,7 +158,7 @@ export default function EffectAnimationPreviewProvider({
         animatableProps: []
       }))
     ]);
-  }, [layers, layerOrder]);
+  }, [layers, layerOrder, filters, animationConfig]);
   const {
     duration: annotationDuration,
     hasAnimation: hasAnnotationTiming,

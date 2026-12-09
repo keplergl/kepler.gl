@@ -48,6 +48,8 @@ import RangeSliderFactory from '../common/range-slider';
 import useOnClickOutside from '../hooks/use-on-click-outside';
 import {CameraTourActionButton} from '../side-panel/interaction-panel/camera-tour-playback-controls';
 import EffectAnimationControl from '../effects/effect-animation-control';
+import {EffectDateTimeInput} from '../effects/effect-time-configurator';
+import {DataTimeTarget} from './data-time';
 import AnimationBlock from './animation-block';
 import CameraAnimationTrack, {CameraSegment, getCameraSegments} from './camera-animation-track';
 import CompactColorPicker, {StyledPanelDropdown} from '../effects/compact-color-picker';
@@ -74,6 +76,11 @@ export type AnimationEditorProps = {
   layers?: readonly Layer[];
   annotations?: readonly Annotation[];
   layerOrder?: LayerOrder;
+  dataTimeTargets?: DataTimeTarget[];
+  onDataTimeChange?: (
+    target: DataTimeTarget,
+    transitions: NonNullable<Annotation['propertyTransitions']>
+  ) => void;
   onGroupChange?: (id: string, props: Pick<Annotation, 'propertyTransitions'>) => void;
   playback: AnimationEditorPlayback;
   updateEffectConfig: (
@@ -102,7 +109,8 @@ type Selection =
     };
 
 type PropertyTarget = {
-  kind: 'Layer' | 'Annotation' | 'Group';
+  kind: 'Layer' | 'Annotation' | 'Group' | 'Data time';
+  timezone?: string;
   id: string;
   label: string;
   config: Pick<Annotation, 'isVisible' | 'propertyTransitions'>;
@@ -442,13 +450,19 @@ const title = (value: string) =>
 const seconds = (value: number) => `${Math.round(value / 10) / 100} s`;
 const formatTimeInput = (value: string) =>
   value.trim() ? String(roundValToStep(0, 0.01, Number(value))) : value;
-const formatPropertyValue = (value: number | RGBColor, property: LayerAnimatableProp) =>
+const formatPropertyValue = (
+  value: number | RGBColor,
+  property: LayerAnimatableProp,
+  kind: PropertyTarget['kind']
+) =>
   Array.isArray(value)
     ? rgbToHex(value)
     : property.type === 'toggle'
     ? value === 1
       ? 'On'
       : 'Off'
+    : kind === 'Data time'
+    ? new Date(value).toISOString()
     : property.name === 'opacity'
     ? `${Math.round(value * 100)}%`
     : String(value);
@@ -507,6 +521,7 @@ function nextBlockId(name: string, blocks: {id?: string}[]) {
 }
 
 function PropertySettings({
+  timezone,
   label,
   property,
   transition,
@@ -522,6 +537,7 @@ function PropertySettings({
   onSave: (transition: LayerPropertyTransition) => void;
   onRemove: () => void;
   onClose: () => void;
+  timezone?: string;
 }) {
   const id = useId();
   const opacity = property.name === 'opacity';
@@ -603,6 +619,51 @@ function PropertySettings({
         </InspectorHeaderActions>
       </InspectorHeader>
       <InspectorBody>
+        {timezone &&
+          (['startValue', 'endValue'] as const).map(key => (
+            <div key={key}>
+              <PanelLabel>
+                {key === 'startValue' ? 'Start data time' : 'End data time'} ({timezone})
+              </PanelLabel>
+              <EffectDateTimeInput
+                timestamp={Number(draft[key])}
+                timezone={timezone}
+                label={key === 'startValue' ? 'Start data time' : 'End data time'}
+                onChange={value => {
+                  const timestamp = Number(draft[key]);
+                  const remainder = Number.isFinite(timestamp)
+                    ? ((timestamp % 60000) + 60000) % 60000
+                    : 0;
+                  setDraft({...draft, [key]: String(value + remainder)});
+                }}
+              />
+              <PanelLabel htmlFor={`${id}-${key}-seconds`}>Seconds</PanelLabel>
+              <Input
+                id={`${id}-${key}-seconds`}
+                aria-label={`${key === 'startValue' ? 'Start' : 'End'} data seconds`}
+                secondary
+                type="number"
+                min={0}
+                max={59.999}
+                step={0.001}
+                value={
+                  Number.isFinite(Number(draft[key]))
+                    ? (((Number(draft[key]) % 60000) + 60000) % 60000) / 1000
+                    : ''
+                }
+                onChange={event => {
+                  const value = event.target.valueAsNumber;
+                  if (Number.isFinite(value) && value >= 0 && value < 60)
+                    setDraft({
+                      ...draft,
+                      [key]: String(
+                        Math.floor(Number(draft[key]) / 60000) * 60000 + Math.round(value * 1000)
+                      )
+                    });
+                }}
+              />
+            </div>
+          ))}
         <Fields>
           {property.type === 'color' &&
             colors &&
@@ -616,7 +677,7 @@ function PropertySettings({
               />
             ))}
           {[
-            ...(numericProperty
+            ...(numericProperty && !timezone
               ? [
                   {
                     key: 'startValue',
@@ -818,6 +879,8 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
     annotations = [],
     layerOrder,
     onGroupChange,
+    dataTimeTargets = [],
+    onDataTimeChange,
     playback,
     updateEffectConfig,
     onLayerConfigChange,
@@ -863,6 +926,17 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
       }))
     );
     const targets: PropertyTarget[] = [
+      ...dataTimeTargets.map(
+        (source): PropertyTarget => ({
+          kind: 'Data time',
+          timezone: source.timezone,
+          id: source.id,
+          label: source.label,
+          config: {...source.config, isVisible: source.filter?.enabled !== false},
+          properties: [source.property],
+          save: onDataTimeChange && (transitions => onDataTimeChange(source, transitions))
+        })
+      ),
       ...layers.map(
         (layer): PropertyTarget => ({
           kind: 'Layer',
@@ -1218,6 +1292,8 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
               ? previousValue === 1
                 ? 0
                 : 1
+              : propertyTarget.kind === 'Data time'
+              ? property.range[1]
               : previousValue ?? initialValue
         };
       }
@@ -1434,13 +1510,17 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                       Add camera stop from current view
                     </ToolbarButton>
                   )}
-                  {(['Layer', 'Group', 'Annotation'] as const).map(kind => {
+                  {(['Layer', 'Group', 'Annotation', 'Data time'] as const).map(kind => {
                     const editable = targets.filter(target => target.kind === kind && target.save);
                     return (
                       editable.length > 0 && (
                         <React.Fragment key={kind}>
                           <MenuHeading>
-                            {kind === 'Group' ? 'Layer groups' : kind + 's'}
+                            {kind === 'Group'
+                              ? 'Layer groups'
+                              : kind === 'Data time'
+                              ? kind
+                              : kind + 's'}
                           </MenuHeading>
                           {editable.map(target => (
                             <ToolbarButton
@@ -1641,11 +1721,12 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                         key={block.id}
                         label={
                           property.type === 'toggle'
-                            ? formatPropertyValue(block.endValue, property)
+                            ? formatPropertyValue(block.endValue, property, target.kind)
                             : `${formatPropertyValue(
                                 block.startValue,
-                                property
-                              )} → ${formatPropertyValue(block.endValue, property)}`
+                                property,
+                                target.kind
+                              )} → ${formatPropertyValue(block.endValue, property, target.kind)}`
                         }
                         editMode={property.type === 'toggle' ? 'point' : 'interval'}
                         ariaLabel={`${property.label} ${index + 1} · ${target.label}`}
@@ -1878,6 +1959,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
               selectedTrack?.target.save && (
                 <PropertySettings
                   key={`${selectedTrack.target.kind}-${selectedTrack.target.id}-${selectedTrack.property.name}-${selectedTransition.id}`}
+                  timezone={selectedTrack.target.timezone}
                   label={selectedTrack.target.label}
                   property={selectedTrack.property}
                   transition={selectedTransition}

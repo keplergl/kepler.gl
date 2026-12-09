@@ -22,6 +22,8 @@ import {currentCamera, createCameraStop} from '../animation/camera-stop';
 import {MapControlButton} from '../common/styled-components';
 import {Clock} from '../common/icons';
 import {RootContext} from '../context';
+import {getDataTimeTargets} from '../animation/data-time';
+import type {VisState} from '@kepler.gl/schemas';
 import AnimationEditorFactory from '../animation/animation-editor';
 import {EffectAnimationPreviewContext} from '../effects/effect-animation-preview';
 import MapControlPanelFactory from './map-control-panel';
@@ -57,6 +59,7 @@ export type AnimationControlProps = {
   layers?: readonly Layer[];
   annotations?: readonly Annotation[];
   layerOrder?: LayerOrder;
+  dataTimeSource?: Pick<VisState, 'layers' | 'animationConfig' | 'filters'>;
   mapControls?: MapControls;
   mapState?: MapState;
   activeSidePanel?: string | null;
@@ -87,6 +90,7 @@ export default function MapAnimationControlFactory(
     layers = [],
     annotations = [],
     layerOrder,
+    dataTimeSource,
     mapControls,
     mapState,
     activeSidePanel,
@@ -181,9 +185,26 @@ export default function MapAnimationControlFactory(
               effects={effects}
               tour={cameraTour}
               cameraEnabled={Boolean(mapControls?.cameraTour?.show)}
-              layers={layers}
+              layers={dataTimeSource?.layers ?? layers}
               annotations={annotations}
               layerOrder={layerOrder}
+              dataTimeTargets={dataTimeSource && getDataTimeTargets(dataTimeSource)}
+              onDataTimeChange={
+                dataTimeSource &&
+                ((target, propertyTransitions) => {
+                  if (target.filter) {
+                    const idx = dataTimeSource.filters.findIndex(
+                      filter => filter.id === target.filter!.id
+                    );
+                    if (idx >= 0)
+                      visStateActions.setFilter(idx, 'propertyTransitions', propertyTransitions);
+                  } else
+                    visStateActions.setAnimationConfig({
+                      ...dataTimeSource.animationConfig,
+                      propertyTransitions
+                    });
+                })
+              }
               onGroupChange={(id, options) => visStateActions.updateLayerGroup({id, options})}
               playback={playback}
               updateEffectConfig={(_event, effectId, next) =>

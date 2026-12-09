@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {useCallback, useEffect, useMemo} from 'react';
+import {useCallback, useEffect, useMemo, useRef} from 'react';
 import type {RefObject} from 'react';
 import {
   LIGHT_AND_SHADOW_EFFECT,
@@ -163,23 +163,28 @@ export function applyEffectAnimation(
 export function useEffectAnimation(
   videoEffects: Effect[],
   containerRef: RefObject<{state?: PlaybackState} | null>,
-  onLightingTimeChange?: () => void
+  onLightingTimeChange?: (elapsedMs?: number) => void,
+  dataTimeLighting = false
 ): () => void {
   const tracks = useMemo(() => getEffectAnimationTracks(videoEffects), [videoEffects]);
 
+  const animatesLighting = dataTimeLighting || tracks.some(track => track.animatesTimestamp);
+  const lightingChanged = useRef(false);
+
   const restore = useCallback(() => {
     setSurfaceWaterAnimationTime(videoEffects, 0);
-    let restoredTimestamp = false;
     for (const track of tracks) {
       if (!track.modified) continue;
       setAnimatedParameters(track.effect, {
         ...Object.fromEntries(track.parameters.map(({name, original}) => [name, original])),
         ...(track.animatesTimestamp ? {timeMode: track.originalTimeMode} : {})
       });
-      restoredTimestamp ||= track.animatesTimestamp;
       track.modified = false;
     }
-    if (restoredTimestamp) onLightingTimeChange?.();
+    if (lightingChanged.current) {
+      lightingChanged.current = false;
+      onLightingTimeChange?.();
+    }
   }, [tracks, videoEffects, onLightingTimeChange]);
 
   useEffect(() => restore, [restore]);
@@ -192,6 +197,9 @@ export function useEffectAnimation(
     }
     applyEffectAnimation(tracks, time);
     setSurfaceWaterAnimationTime(videoEffects, time);
-    if (tracks.some(track => track.animatesTimestamp)) onLightingTimeChange?.();
-  }, [containerRef, restore, tracks, videoEffects, onLightingTimeChange]);
+    if (animatesLighting) {
+      lightingChanged.current = true;
+      onLightingTimeChange?.(time);
+    }
+  }, [containerRef, restore, tracks, videoEffects, animatesLighting, onLightingTimeChange]);
 }

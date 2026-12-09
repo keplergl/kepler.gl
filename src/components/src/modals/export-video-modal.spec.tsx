@@ -1676,62 +1676,85 @@ describe('ExportVideoModal', () => {
       }
     );
 
-    test('refreshes export sunlight after each timestamp frame using the export camera', async () => {
-      const midnight = Date.UTC(2024, 5, 21);
-      const live = new LightingEffect({
-        parameters: {timeMode: 'animation', timestamp: 99},
-        animation: {
-          timestamp: [
-            {
-              id: 'timestamp-1',
-              startTimeMs: 0,
-              endTimeMs: 1000,
-              startValue: midnight,
-              endValue: midnight + 24 * 60 * 60 * 1000,
-              easing: 'linear'
-            }
-          ]
-        }
-      });
-      mockComputeDeckEffects.mockImplementation(
-        jest.requireActual('@kepler.gl/utils').computeDeckEffects
-      );
-      await renderAndWaitForPanel({
-        ...DEFAULT_PROPS,
-        visState: {
-          ...DEFAULT_PROPS.visState,
-          effects: [live],
-          effectOrder: [live.id],
-          animationConfig: {currentTime: 0},
-          filters: []
-        }
-      });
-      const draw = time => {
-        act(() => {
-          mockHubbleContainerRef.current.setState({
-            previewing: true,
-            currentTimeMs: time,
-            durationMs: 1000,
-            viewState: {latitude: 0, longitude: 0}
+    test.each(['effect', 'trip', 'filter'])(
+      'refreshes export sunlight from the %s track using the export camera',
+      async source => {
+        const midnight = Date.UTC(2024, 5, 21);
+        const nextMidnight = midnight + 24 * 60 * 60 * 1000;
+        const blocks = [
+          {
+            id: 'clock',
+            startTimeMs: 0,
+            endTimeMs: 1000,
+            startValue: midnight,
+            endValue: nextMidnight,
+            easing: 'linear'
+          }
+        ];
+        const live = new LightingEffect({
+          parameters: {timeMode: 'animation', timestamp: 99},
+          ...(source === 'effect' && {animation: {timestamp: blocks}})
+        });
+        const domain = [midnight, nextMidnight];
+        const propertyTransitions = {dataTime: blocks};
+        mockComputeDeckEffects.mockImplementation(
+          jest.requireActual('@kepler.gl/utils').computeDeckEffects
+        );
+        await renderAndWaitForPanel({
+          ...DEFAULT_PROPS,
+          visState: {
+            ...DEFAULT_PROPS.visState,
+            effects: [live],
+            effectOrder: [live.id],
+            layers: source === 'trip' ? [{type: 'trip', config: {isVisible: true}}] : [],
+            animationConfig: {
+              currentTime: source === 'filter' ? null : midnight,
+              ...(source === 'trip' && {domain, propertyTransitions})
+            },
+            filters:
+              source === 'filter'
+                ? [
+                    {
+                      id: 'time',
+                      type: 'timeRange',
+                      domain,
+                      value: [midnight, midnight],
+                      animationWindow: 'point',
+                      view: 'enlarged',
+                      propertyTransitions
+                    }
+                  ]
+                : []
+          }
+        });
+        const draw = (time, previewing = true) => {
+          act(() => {
+            mockHubbleContainerRef.current.setState({
+              previewing,
+              currentTimeMs: time,
+              durationMs: 1000,
+              viewState: {latitude: 0, longitude: 0}
+            });
           });
+          mockExportVideoPanelContainer.mock.lastCall[0].deckProps.onBeforeRender({
+            device: {canvasContext: null}
+          });
+          return mockComputeDeckEffects.mock.lastCall[0].visState.effects[0].deckEffect;
+        };
+        expect(draw(0).outputUniformShadow).toBe(true);
+        const daytime = draw(500);
+        expect(daytime.directionalLights[0].timestamp).toBe(midnight + 12 * 60 * 60 * 1000);
+        expect(daytime.outputUniformShadow).toBe(false);
+        expect(daytime.directionalLights[0].intensity).toBe(1);
+        expect(draw(1000).outputUniformShadow).toBe(true);
+        expect(mockComputeDeckEffects.mock.lastCall[0].mapState).toMatchObject({
+          latitude: 0,
+          longitude: 0
         });
-        mockExportVideoPanelContainer.mock.lastCall[0].deckProps.onBeforeRender({
-          device: {canvasContext: null}
-        });
-        return mockComputeDeckEffects.mock.lastCall[0].visState.effects[0].deckEffect;
-      };
-      expect(draw(0).outputUniformShadow).toBe(true);
-      const daytime = draw(500);
-      expect(daytime.directionalLights[0].timestamp).toBe(midnight + 12 * 60 * 60 * 1000);
-      expect(daytime.outputUniformShadow).toBe(false);
-      expect(daytime.directionalLights[0].intensity).toBe(1);
-      expect(draw(1000).outputUniformShadow).toBe(true);
-      expect(mockComputeDeckEffects.mock.lastCall[0].mapState).toMatchObject({
-        latitude: 0,
-        longitude: 0
-      });
-      expect(live.parameters).toMatchObject({timeMode: 'animation', timestamp: 99});
-    });
+        expect(draw(0, false).directionalLights[0].timestamp).toBe(midnight);
+        expect(live.parameters).toMatchObject({timeMode: 'animation', timestamp: 99});
+      }
+    );
   });
 
   describe('shadow compositing fallback', () => {

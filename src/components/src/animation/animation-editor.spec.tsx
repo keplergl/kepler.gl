@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {getDataTimeTargets} from './data-time';
 import React from 'react';
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -2282,4 +2283,38 @@ test('authors a group visibility switch without changing the saved group or chil
     }
   });
   expect(group.isVisible).toBe(true);
+});
+
+test('authors the shared trip clock at the playhead and edits its sub-minute endpoints', () => {
+  const source = {
+    layers: [{type: 'trip'}],
+    animationConfig: {domain: [0, 90000] as [number, number]}
+  };
+  const targets = getDataTimeTargets(source);
+  const write = jest.fn();
+  const {props, rerender} = setup({dataTimeTargets: targets, onDataTimeChange: write});
+  write.mockImplementation((_target, propertyTransitions) => {
+    rerender(
+      <Editor
+        {...props}
+        dataTimeTargets={getDataTimeTargets({
+          ...source,
+          animationConfig: {...source.animationConfig, propertyTransitions}
+        })}
+      />
+    );
+  });
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Shared trip time'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Data time'}));
+  expect(write.mock.lastCall[1].dataTime[0]).toMatchObject({
+    startTimeMs: 5000,
+    startValue: 0,
+    endValue: 90000
+  });
+  fireEvent.change(screen.getByRole('spinbutton', {name: 'End data seconds'}), {
+    target: {value: '15.125'}
+  });
+  fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+  expect(write.mock.lastCall[1].dataTime[0].endValue).toBe(75125);
 });
