@@ -390,7 +390,7 @@ By generating builds for new and updated PRs we support CI/CD so developers can 
 
 ### Publish kepler.gl package to NPM
 
-1. **Prepare the release PR** from a clean, up-to-date checkout of `master`. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
+1. **Prepare the release PR** from an up-to-date checkout of `master`. The release commit includes local edits and untracked, non-ignored files. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
 
    ```bash
    git fetch --tags

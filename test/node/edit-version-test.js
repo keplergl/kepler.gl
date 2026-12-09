@@ -310,7 +310,11 @@ test('release:prepare pushes the checked changes and requests review of the rele
     t.ok(result.stdout.includes('https://github.example/release/pull/1'), 'prints the PR URL');
     t.equal(git('branch', '--show-current'), branch, 'checks out the versioned branch');
     t.equal(git('rev-parse', '--short', 'master'), base, 'preserves the starting branch');
-    t.equal(git('log', '-1', '--format=%s'), `chore: ${version}`, 'uses the release commit subject');
+    t.equal(
+      git('log', '-1', '--format=%s'),
+      `chore: ${version}`,
+      'uses the release commit subject'
+    );
     t.ok(git('log', '-1', '--format=%b').includes('Signed-off-by: Release Test'), 'signs off');
     t.deepEqual(
       git('diff', '--name-only', 'master..HEAD').split('\n'),
@@ -334,16 +338,19 @@ test('release:prepare pushes the checked changes and requests review of the rele
   t.end();
 });
 
-test('release:prepare keeps pre-existing local changes out of the release PR', t => {
-  withReleaseFixture(({cwd, write, read, git, commit, cli}) => {
+test('release:prepare includes pre-existing local changes in the release PR', t => {
+  withReleaseFixture(({write, git, commit, cli}) => {
     commit('fix: include in the release');
+    write('CHANGELOG.md', `${releaseChangelog}\nLocal release notes.\n`);
+    git('add', 'CHANGELOG.md');
     write('notes.txt', 'local work');
     const result = cli(['3.3.0']);
-    t.notEqual(result.status, 0, 'rejects a dirty checkout');
-    t.ok(result.stderr.includes('Commit or stash'), 'explains how to proceed');
-    t.equal(read('notes.txt'), 'local work');
-    t.equal(git('branch', '--show-current'), 'master');
-    t.notOk(fs.existsSync(path.join(cwd, 'bump-args.json')), 'stops before changing versions');
+    t.equal(result.status, 0, result.stderr || 'prepares the release with local changes');
+    t.ok(
+      git('show', 'chore/3.3.0:CHANGELOG.md').includes('Local release notes.'),
+      'keeps staged edits'
+    );
+    t.equal(git('show', 'chore/3.3.0:notes.txt'), 'local work', 'includes untracked files');
   });
   t.end();
 });
