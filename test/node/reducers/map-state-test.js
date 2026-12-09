@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import {WebMercatorViewport} from '@math.gl/web-mercator';
 
 import {
   updateMap,
@@ -468,6 +469,14 @@ test('#mapStateReducer -> FIT_BOUNDS', t => {
   t.equal(updatedState.longitude, expected.center[0], 'should fit longitude');
   t.equal(updatedState.zoom, expected.zoom, 'should fit zoom');
 
+  for (const padding of [0, {}, {left: 0, right: 0, top: 0, bottom: 0}]) {
+    t.deepEqual(
+      reducer(stateWidthMapDimension, fitBounds(bounds, padding)),
+      updatedState,
+      `padding ${JSON.stringify(padding)} should match an unpadded fit`
+    );
+  }
+
   t.end();
 });
 
@@ -493,6 +502,59 @@ test('#mapStateReducer -> FIT_BOUNDS with padding', t => {
   );
   t.ok(paddedUniform.zoom < unpadded.zoom, 'uniform padding should zoom out');
 
+  t.end();
+});
+
+test('#mapStateReducer -> FIT_BOUNDS on a rotated map with public padding options', t => {
+  const state = reducer(undefined, updateMap({width: 1000, height: 720, bearing: 37}, 0));
+  const bounds = [-122.52, 37.69, -122.32, 37.85];
+  const [west, south, east, north] = bounds;
+  const corners = [
+    [west, south],
+    [west, north],
+    [east, south],
+    [east, north]
+  ];
+  for (const {label, padding, left, right, top, bottom} of [
+    {label: 'uniform', padding: 80, left: 80, right: 920, top: 80, bottom: 640},
+    {
+      label: 'four different margins',
+      padding: {left: 320, right: 24, top: 96, bottom: 48},
+      left: 320,
+      right: 976,
+      top: 96,
+      bottom: 672
+    }
+  ]) {
+    const fitted = reducer(state, fitBounds(bounds, padding));
+    const viewport = new WebMercatorViewport(fitted);
+    const projected = corners.map(corner => viewport.project(corner));
+    const xs = projected.map(([x]) => x);
+    const ys = projected.map(([, y]) => y);
+    const xMin = Math.min(...xs);
+    const xMax = Math.max(...xs);
+    const yMin = Math.min(...ys);
+    const yMax = Math.max(...ys);
+    const tolerance = 0.01; // screen pixels
+
+    t.equal(fitted.bearing, state.bearing, `${label}: preserves rotation`);
+    t.ok(
+      Math.abs((xMin + xMax) / 2 - (left + right) / 2) < tolerance &&
+        Math.abs((yMin + yMax) / 2 - (top + bottom) / 2) < tolerance,
+      `${label}: centers the bounds in the padded area`
+    );
+    t.ok(
+      xMin >= left - tolerance &&
+        xMax <= right + tolerance &&
+        yMin >= top - tolerance &&
+        yMax <= bottom + tolerance,
+      `${label}: fits every corner inside the padding`
+    );
+    t.ok(
+      Math.abs(xMin - left) < tolerance || Math.abs(yMin - top) < tolerance,
+      `${label}: fills the available width or height`
+    );
+  }
   t.end();
 });
 
@@ -560,6 +622,11 @@ test('#mapStateReducer -> FIT_BOUNDS.invalid', t => {
   t.equal(updatedState, stateWidthMapDimension, 'should not update state when bounds is invalid');
   const updatedState2 = reducer(stateWidthMapDimension, fitBounds([500, -100, 322, 9]));
   t.equal(updatedState2, stateWidthMapDimension, 'should not update state when bounds is invalid');
+  t.equal(
+    reducer(stateWidthMapDimension, fitBounds(null, {left: 300})),
+    stateWidthMapDimension,
+    'padding should not move the camera when bounds are missing'
+  );
 
   t.end();
 });
