@@ -7,7 +7,7 @@ import type {
   SerializedLexicalNode,
   SerializedTextNode
 } from 'lexical';
-import {addMetersToLngLat} from '@math.gl/web-mercator';
+import {addMetersToLngLat, MAX_LATITUDE, WebMercatorViewport} from '@math.gl/web-mercator';
 import {
   Annotation,
   AnnotationWithArm,
@@ -300,19 +300,44 @@ export function getSwipeAnnotationAnchor(
   const right = mapIndex === 0 ? divider : width;
   if (!(right > left && height > 0)) return null;
 
-  let x = (left + right) / 2;
+  const middleX = (left + right) / 2;
   const innerX = Math.max(left, Math.min(width / 2, right));
-  while (true) {
-    const [lon, lat] = viewport.unproject([x, height / 2]);
-    if (Number.isFinite(lon) && Number.isFinite(lat)) {
-      const anchor: [number, number] = [lon, lat];
-      const [px, py] = viewport.project(onNearestWorldCopy(anchor, viewport));
-      if (px > left && px < right && py >= 0 && py < height) return anchor;
+  const edgeX = innerX + Math.max(-0.5, Math.min(0.5, middleX - innerX));
+
+  function anchorAt(x: number, y: number): [number, number] | null {
+    const [lon, lat] = viewport.unproject([x, y]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+    // A ray above the horizon can unproject past the edge of a Mercator map.
+    if (viewport instanceof WebMercatorViewport && Math.abs(lat) > MAX_LATITUDE) return null;
+    const [px, py, depth] = viewport.project(onNearestWorldCopy([lon, lat, 0], viewport));
+    return px > left && px < right && py >= 0 && py < height && depth >= -1 && depth <= 1
+      ? [lon, lat]
+      : null;
+  }
+
+  function searchRow(y: number): [number, number] | null {
+    let x = middleX;
+    while (true) {
+      const anchor = anchorAt(x, y);
+      if (anchor) return anchor;
+      if (Math.abs(x - innerX) < 1) return anchorAt(edgeX, y);
+      x = (x + innerX) / 2;
     }
-    // A globe limb or a wrapped world can project outside this pane. Try closer
-    // to the map center while there is still a pixel of visible pane to search.
-    if (Math.abs(x - innerX) < 1) return null;
-    x = (x + innerX) / 2;
+  }
+
+  const center = searchRow(height / 2);
+  if (center) return center;
+
+  // The visible globe or nearest Mercator world includes the map center. Any
+  // surface extending into the outer pane also crosses its inner edge. Check
+  // one column there, bisecting the gaps between sampled rows to pixel precision.
+  for (let divisions = 4; ; divisions *= 2) {
+    for (let row = 1; row < divisions; row += 2) {
+      const y = (height * row) / divisions;
+      const edge = anchorAt(edgeX, y);
+      if (edge) return searchRow(y) ?? edge;
+    }
+    if (height / divisions <= 1) return null;
   }
 }
 

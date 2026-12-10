@@ -29,6 +29,7 @@ import {theme} from '@kepler.gl/styles';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
 import AnnotationManagerFactory from './annotation-panel';
+import {makeMarker, MapViewport} from './annotation-utils';
 import {MapViewStateContext, MapViewStateContextProvider} from '../map-view-state-context';
 
 const mockStore = configureStore();
@@ -183,6 +184,37 @@ describe('AnnotationManager placement', () => {
         expect(x).toBeCloseTo(expectedX);
         expect(y).toBeCloseTo(400);
       }
+    }
+  );
+
+  test.each([
+    ['Left', 15, 0, 240],
+    ['Right', 85, 1360, 1600]
+  ] as const)(
+    'adds on visible ground below the centerline of the %s swipe pane',
+    (pane, percentage, left, right) => {
+      const mapState = {
+        ...swipeMap,
+        longitude: 0,
+        latitude: 0,
+        zoom: 1,
+        pitch: 45,
+        bearing: 0,
+        swipeComparePercentage: percentage
+      };
+      const {store, panes, add} = renderSplitPanel(mapState);
+      fireEvent.click(panes.getByRole('button', {name: pane}));
+      expect(add).toBeEnabled();
+      fireEvent.click(add);
+
+      const [annotation] = visStateReducer(INITIAL_VIS_STATE, store.getActions()[0]).annotations;
+      expect(annotation.mapIndex).toBe(pane === 'Left' ? 0 : 1);
+      const viewport = getViewportFromMapState(mapState) as MapViewport;
+      const {x, y} = makeMarker(annotation, viewport);
+      expect(x).toBeGreaterThan(left);
+      expect(x).toBeLessThan(right);
+      expect(y).toBeGreaterThan(mapState.height / 2);
+      expect(y).toBeLessThan(mapState.height);
     }
   );
 
