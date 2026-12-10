@@ -649,16 +649,18 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 if (canvas?.clientWidth === undefined) return true;
                 // Older Deck versions measure the client box. Newer versions exclude padding.
                 // Client dimensions round fractional CSS pixels, e.g. in a split view.
-                const matches = (width, height) =>
+                const matches = (size, width, height) =>
                   width > 0 && height > 0 &&
-                  Math.abs(deck.width - width) <= 1 && Math.abs(deck.height - height) <= 1;
-                if (!matches(canvas.clientWidth, canvas.clientHeight)) {
-                  const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
-                  if (!matches(
-                    canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-                    canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
-                  )) return false;
-                }
+                  Math.abs(size[0] - width) <= 1 && Math.abs(size[1] - height) <= 1;
+                const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
+                const width = canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                const height = canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+                const viewportSize = [deck.width, deck.height];
+                if (!matches(viewportSize, canvas.clientWidth, canvas.clientHeight) &&
+                    !matches(viewportSize, width, height)) return false;
+                // Legacy Deck can publish the viewport before luma resizes its drawing surface.
+                const surfaceSize = deck.device?.canvasContext?.getCSSSize?.();
+                if (surfaceSize && !matches(surfaceSize, width, height)) return false;
                 sizedDecks.add(deck);
                 return true;
               }

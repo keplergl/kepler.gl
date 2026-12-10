@@ -131,6 +131,24 @@ test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup
       t.notOk(draws(paddedDeck), 'padding does not let the placeholder draw');
       const legacyDeck = {width: 953, height: 701, getCanvas: () => paddedCanvas};
       t.ok(draws(legacyDeck), 'older Deck versions measure the padded client box');
+
+      // Legacy Deck updates its viewport before luma resizes the canvas backing buffer.
+      let surfaceSize = [307, 156];
+      const resizingDeck = {
+        ...legacyDeck,
+        device: {canvasContext: {getCSSSize: () => surfaceSize}}
+      };
+      paddedCanvas.width = 300;
+      paddedCanvas.height = 150;
+      t.notOk(
+        draws(resizingDeck),
+        'wait when the viewport is ready but the surface is still intrinsic'
+      );
+      surfaceSize = [946, 695];
+      paddedCanvas.width = 1892;
+      paddedCanvas.height = 1390;
+      t.ok(draws(resizingDeck), 'draw after surface resize regardless of device pixel density');
+
       paddedDeck.width = 946;
       paddedDeck.height = 695;
       t.ok(draws(paddedDeck), 'a padded canvas draws when Deck matches its content box');
