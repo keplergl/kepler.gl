@@ -117,8 +117,14 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
   const appNameColor = normalizeAppNameColor(options.appNameColor);
   const branding = {appName, appWebsite, appIcon, appNameColor};
   const mapboxApiAccessToken = options.mapboxApiAccessToken || 'PROVIDE_MAPBOX_TOKEN';
-  const keplerStyleUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.css`;
-  const keplerScriptUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.js`;
+  const keplerUmd = `https://unpkg.com/kepler.gl@${version}/umd`;
+  const keplerScriptUrl = `${keplerUmd}/keplergl.min.js`;
+  const keplerStylesheet =
+    version === KEPLER_GL_VERSION
+      ? ''
+      : `<link rel="stylesheet" data-kepler-stylesheet="${escapeHTML(
+          keplerUmd
+        )}/keplergl.min.css">`;
 
   return `
     <!DOCTYPE html>
@@ -130,8 +136,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
         <!--Uber Font-->
         <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
 
-        <!--Kepler css-->
-        <link href="${escapeHTML(keplerStyleUrl)}" rel="stylesheet">
+        ${keplerStylesheet}
 
         <!--MapBox css-->
         <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">
@@ -178,6 +183,21 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
           // importmap-shim / module-shim tags below instead of deferring to the
           // native loader (which fails under file://).
           window.esmsInitOptions = {shimMode: true};
+
+          // The default renderer uses styled-components. An explicitly selected
+          // renderer may also publish a stylesheet alongside its UMD bundle.
+          const stylesheet = document.querySelector('link[data-kepler-stylesheet]');
+          if (stylesheet) {
+            const href = stylesheet.dataset.keplerStylesheet;
+            fetch(new URL('./?meta', href).href)
+              .then(response => response.ok ? response.json() : null)
+              .then(meta => {
+                if (meta?.files?.some(file => file.path === '/umd/keplergl.min.css')) {
+                  stylesheet.href = href;
+                }
+              })
+              .catch(() => {}); // Optional styles must not prevent the map from opening.
+          }
         </script>
         <script>
           // Replace the loading overlay with an error message.
