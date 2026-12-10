@@ -4,8 +4,11 @@
 import test from 'tape';
 import checkExportViewport from '../../../bindings/python/tests/check-export-viewport.cjs';
 
-import {registerEntry} from '@kepler.gl/actions';
-import keplerGlReducer from '@kepler.gl/reducers';
+import * as redux from 'redux';
+import pick from 'es-toolkit/compat/pick';
+import {addDataToMap, registerEntry} from '@kepler.gl/actions';
+import {KeplerGlSchema} from '@kepler.gl/schemas';
+import keplerGlReducer, {INITIAL_MAP_STATE, INITIAL_UI_STATE} from '@kepler.gl/reducers';
 import {
   getMapJSON,
   exportToJsonString,
@@ -63,6 +66,30 @@ test('exportUtils -> ExportHtml measures the viewport on mount', t => {
 
   t.doesNotThrow(() => checkExportViewport(html), 'map fills the host on mount and resize');
 
+  t.end();
+});
+
+test('exportUtils -> ExportHtml restores the camera before the first map render', t => {
+  const london = {latitude: 51.51585, longitude: -0.1157, zoom: 13.447, pitch: 35, bearing: 0};
+  for (const savedCamera of [london, undefined]) {
+    const html = exportMapToHTML({
+      datasets: [],
+      config: {version: 'v1', config: savedCamera ? {mapState: savedCamera} : {}},
+      mode: 'READ'
+    });
+    checkExportViewport(html, undefined, {
+      redux,
+      keplerGl: {KeplerGlSchema, keplerGlReducer, INITIAL_UI_STATE, registerEntry, addDataToMap},
+      onMapMount({id, mint}, store) {
+        const cameraKeys = Object.keys(london);
+        const readCamera = () => pick(store.getState().keplerGl[id]?.mapState, cameraKeys);
+        const expected = pick(savedCamera || INITIAL_MAP_STATE, cameraKeys);
+        t.deepEqual(readCamera(), expected, 'first render uses the saved or default camera');
+        store.dispatch(registerEntry({id, mint}));
+        t.deepEqual(readCamera(), expected, 'mounting the component preserves the camera');
+      }
+    });
+  }
   t.end();
 });
 

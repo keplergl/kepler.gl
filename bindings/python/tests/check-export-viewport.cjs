@@ -5,13 +5,19 @@
 const assert = require('node:assert/strict');
 const {runInNewContext} = require('node:vm');
 
-function checkExportViewport(html, fixedHeight) {
+function checkExportViewport(html, fixedHeight, {redux, keplerGl, onMapMount} = {}) {
   const host = {clientWidth: 960, clientHeight: fixedHeight ?? 540};
   const dimensions = [];
   let notifyResize;
   const noop = () => {};
-  function MapComponent({width, height}) {
-    dimensions.push([width, height]);
+  let store;
+  function Provider(props) {
+    store = props.store;
+    return props.children[0];
+  }
+  function MapComponent(props) {
+    if (dimensions.length === 0) onMapMount?.(props, store);
+    dimensions.push([props.width, props.height]);
     return null;
   }
   function render(element) {
@@ -32,20 +38,24 @@ function checkExportViewport(html, fixedHeight) {
     MAPBOX_TOKEN: 'test',
     React,
     ReactDOM: {createRoot: () => ({render})},
-    ReactRedux: {Provider: 'provider'},
+    ReactRedux: {Provider},
     Redux: {
       combineReducers: noop,
       applyMiddleware: noop,
       compose: noop,
-      createStore: noop,
-      legacy_createStore: noop
+      createStore: () => ({dispatch: noop}),
+      legacy_createStore: noop,
+      ...redux
     },
     KeplerGl: {
       KeplerGl: MapComponent,
       INITIAL_UI_STATE: {},
       keplerGlReducer: {initialState: noop},
       enhanceReduxMiddleware: middleware => middleware,
-      KeplerGlSchema: {load: noop}
+      KeplerGlSchema: {load: () => ({})},
+      registerEntry: noop,
+      addDataToMap: noop,
+      ...keplerGl
     },
     document: {getElementById: id => (id === 'app' ? host : null)},
     window: {innerWidth: 800, innerHeight: 600, setTimeout: noop},

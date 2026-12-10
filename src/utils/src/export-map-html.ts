@@ -609,6 +609,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 react.createElement(KeplerGlComponent, {
                   mapboxApiAccessToken: mapboxToken,
                   id: "map",
+                  mint: false,
                   width: dimensions.width,
                   height: dimensions.height,
                   appName: branding.appName,
@@ -617,6 +618,34 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
               )
             }
           }(React, KeplerGl, MAPBOX_TOKEN, branding, BrandLogo));
+
+          /**
+           * Customize map.
+           * In the following section you can use the store object to dispatch Kepler.gl actions
+           * to add new data and customize behavior
+           */
+          (function customize(keplerGl, store) {
+            const datasets = ${toScriptJSONOrUndefined(options.datasets)};
+            const config = ${toScriptJSONOrUndefined(options.config)};
+            const info = ${toScriptJSON(optionalMapInfo(options.info) ?? null)};
+
+            const loadedData = keplerGl.KeplerGlSchema.load(
+              datasets,
+              config
+            );
+
+            // Register before loading data so the first render sees the saved camera.
+            // The component reuses this entry with mint: false.
+            store.dispatch(keplerGl.registerEntry({id: "map", mapboxApiAccessToken: MAPBOX_TOKEN}));
+            store.dispatch(
+              keplerGl.addDataToMap({
+                datasets: loadedData.datasets,
+                config: loadedData.config,
+                info,
+                options: {centerMap: false}
+              })
+            );
+          }(KeplerGl, store));
 
           /** Render at the size of the laid-out viewport, including on first mount. **/
           (function mountMap() {
@@ -636,40 +665,6 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
             renderMap();
             new ResizeObserver(renderMap).observe(container);
           }());
-
-          /**
-           * Customize map.
-           * In the following section you can use the store object to dispatch Kepler.gl actions
-           * to add new data and customize behavior
-           */
-          (function customize(keplerGl, store) {
-            const datasets = ${toScriptJSONOrUndefined(options.datasets)};
-            const config = ${toScriptJSONOrUndefined(options.config)};
-            const info = ${toScriptJSON(optionalMapInfo(options.info) ?? null)};
-
-            const loadedData = keplerGl.KeplerGlSchema.load(
-              datasets,
-              config
-            );
-
-            // The 500 ms delay is a historical workaround for a race where
-            // keplerGl re-initialises and overwrites config applied synchronously.
-            // The pre-seeded styleType above removes the basemap flash on first
-            // render; this dispatch still applies the full saved config (layers,
-            // viewport, layer groups, etc.) once the component has settled.
-            window.setTimeout(() => {
-              store.dispatch(
-                keplerGl.addDataToMap({
-                  datasets: loadedData.datasets,
-                  config: loadedData.config,
-                  info,
-                  options: {
-                    centerMap: false,
-                  },
-                })
-              );
-            }, 500);
-          }(KeplerGl, store))
         </script>
       </body>
     </html>
