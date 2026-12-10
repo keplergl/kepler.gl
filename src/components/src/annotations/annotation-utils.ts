@@ -288,6 +288,34 @@ function onNearestWorldCopy(point: LngLatAltitude, viewport: MapViewport): LngLa
   return point.length === 3 ? [point[0] + shift, point[1], point[2]] : [point[0] + shift, point[1]];
 }
 
+/** Find a geographic anchor inside the part of the map exposed by the swipe divider. */
+export function getSwipeAnnotationAnchor(
+  viewport: MapViewport,
+  mapIndex: number,
+  percentage: number
+): [number, number] | null {
+  const {width, height} = viewport;
+  const divider = (width * Math.min(100, Math.max(0, percentage))) / 100;
+  const left = mapIndex === 0 ? 0 : divider;
+  const right = mapIndex === 0 ? divider : width;
+  if (!(right > left && height > 0)) return null;
+
+  let x = (left + right) / 2;
+  const innerX = Math.max(left, Math.min(width / 2, right));
+  while (true) {
+    const [lon, lat] = viewport.unproject([x, height / 2]);
+    if (Number.isFinite(lon) && Number.isFinite(lat)) {
+      const anchor: [number, number] = [lon, lat];
+      const [px, py] = viewport.project(onNearestWorldCopy(anchor, viewport));
+      if (px > left && px < right && py >= 0 && py < height) return anchor;
+    }
+    // A globe limb or a wrapped world can project outside this pane. Try closer
+    // to the map center while there is still a pixel of visible pane to search.
+    if (Math.abs(x - innerX) < 1) return null;
+    x = (x + innerX) / 2;
+  }
+}
+
 /** Sample the shortest surface arc, with at most 90 segments (two degrees each). */
 function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: MapViewport) {
   const radians = Math.PI / 180;

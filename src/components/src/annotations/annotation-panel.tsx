@@ -24,6 +24,7 @@ import {
 } from '@kepler.gl/types';
 import {
   AnnotationKind,
+  MapSplitMode,
   AnnotationTextSide,
   AnnotationTextVerticalPosition,
   ANNOTATION_KINDS,
@@ -69,6 +70,7 @@ import {
 } from '../side-panel/layer-panel/layer-config-group';
 import {
   getCameraSnapshot,
+  getViewportFromMapState,
   hexToRgb,
   rgbToHex,
   DEFAULT_RULER_STYLE,
@@ -76,7 +78,12 @@ import {
   DEFAULT_MAP_HEIGHT_ELEVATION
 } from '@kepler.gl/utils';
 import {FormattedMessage} from '@kepler.gl/localization';
-import {angleForTextPlacement, getTextPlacement} from './annotation-utils';
+import {
+  angleForTextPlacement,
+  getSwipeAnnotationAnchor,
+  getTextPlacement,
+  MapViewport
+} from './annotation-utils';
 import {MapViewStateContext} from '../map-view-state-context';
 
 const InfoHelper = InfoHelperFactory();
@@ -172,6 +179,10 @@ const StyledAddButton = styled.button`
   font-weight: 500;
   letter-spacing: 0.3px;
   border: none;
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
   &:hover {
     background-color: ${props => props.theme.secondaryBtnBgdHover};
   }
@@ -1143,18 +1154,28 @@ export default function AnnotationManagerFactory(): React.FC<any> {
     const {getInternalViewState} = useContext(MapViewStateContext);
     const [addMapIndex, setAddMapIndex] = React.useState(0);
 
-    const handleAddAnnotation = useCallback(() => {
-      const mapIndex = mapState.isSplit ? addMapIndex : 0;
+    const mapIndex = mapState.isSplit ? addMapIndex : 0;
+    const addAnchor = React.useMemo((): [number, number] | null => {
       const camera =
         getCameraSnapshot(getInternalViewState(mapIndex)) ??
         (mapState.isSplit && !mapState.isViewportSynced
           ? {...mapState, ...mapState.splitMapViewports?.[mapIndex]}
           : mapState);
+      if (mapState.isSplit && mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE) {
+        if (!(mapState.width > 0 && mapState.height > 0)) return null;
+        const viewport = getViewportFromMapState({...mapState, ...camera}) as MapViewport;
+        return getSwipeAnnotationAnchor(viewport, mapIndex, mapState.swipeComparePercentage ?? 50);
+      }
+      return [camera.longitude, camera.latitude];
+    }, [mapState, getInternalViewState, mapIndex]);
+
+    const handleAddAnnotation = () => {
+      if (!addAnchor) return;
       visStateActions.addAnnotation({
-        anchorPoint: [camera.longitude, camera.latitude],
+        anchorPoint: addAnchor,
         ...(mapState.isSplit && {mapIndex})
       });
-    }, [visStateActions, getInternalViewState, mapState, addMapIndex]);
+    };
 
     const handleSelectAnnotation = useCallback(
       (id: string) => {
@@ -1268,7 +1289,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
               <StyledPanelTitle>
                 {intl.formatMessage({id: 'annotationManager.title', defaultMessage: 'Annotations'})}
               </StyledPanelTitle>
-              <StyledAddButton type="button" onClick={handleAddAnnotation}>
+              <StyledAddButton type="button" disabled={!addAnchor} onClick={handleAddAnnotation}>
                 <StyledAddIcon />
                 {intl.formatMessage({id: 'annotationManager.addAnnotation', defaultMessage: 'Add'})}
               </StyledAddButton>
