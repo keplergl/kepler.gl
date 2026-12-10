@@ -617,6 +617,24 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
             : KeplerGl.KeplerGl;
 
           var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken, branding, BrandLogo) {
+            // Deck can draw at the canvas's intrinsic 300 x 150 size before its first resize.
+            // Wait for each map's CSS dimensions so the browser never stretches that frame.
+            const sizedDecks = new WeakSet();
+            const deckGlProps = {
+              layerFilter: function({layer}) {
+                const deck = layer.context.deck;
+                if (!deck || sizedDecks.has(deck)) return true;
+                const canvas = deck.getCanvas();
+                if (canvas?.clientWidth === undefined) return true;
+                const {clientWidth, clientHeight} = canvas;
+                // DOM measurements round fractional CSS pixels, e.g. in a split view.
+                if (!clientWidth || !clientHeight ||
+                    Math.abs(deck.width - clientWidth) > 1 ||
+                    Math.abs(deck.height - clientHeight) > 1) return false;
+                sizedDecks.add(deck);
+                return true;
+              }
+            };
             return function App(dimensions) {
               // Remove the loading overlay after the first render is painted.
               // useEffect fires post-commit, so this is safe under React 19's
@@ -637,6 +655,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                   mapboxApiAccessToken: mapboxToken,
                   id: "map",
                   mint: false,
+                  deckGlProps,
                   width: dimensions.width,
                   height: dimensions.height,
                   appName: branding.appName,

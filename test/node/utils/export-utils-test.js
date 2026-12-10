@@ -82,6 +82,32 @@ test('exportUtils -> ExportHtml measures the viewport on mount', t => {
   t.end();
 });
 
+test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup', t => {
+  const html = exportMapToHTML({datasets: [], config: {version: 'v1', config: {}}, mode: 'READ'});
+  checkExportViewport(html, undefined, {
+    onMapMount({deckGlProps}) {
+      // Without a layer filter Deck draws the layers on every pass.
+      const draws = deck => deckGlProps?.layerFilter?.({layer: {context: {deck}}}) ?? true;
+      const canvas = {clientWidth: 1280, clientHeight: 800, width: 2560, height: 1600};
+      const deck = {width: 300, height: 150, getCanvas: () => canvas};
+      t.notOk(draws(deck), 'skip the placeholder viewport stretched to the size of the map');
+      deck.width = canvas.clientWidth;
+      t.notOk(draws(deck), 'both dimensions must be ready');
+      deck.height = canvas.clientHeight;
+      t.ok(draws(deck), 'draw when the viewport matches the CSS size on a high-DPI display');
+
+      // Each pane of a split map owns its canvas and can become ready independently.
+      const pane = {clientWidth: 641, clientHeight: 800};
+      const splitDeck = {width: 300, height: 150, getCanvas: () => pane};
+      t.notOk(draws(splitDeck), 'a second map waits for its own canvas');
+      splitDeck.width = 640.5;
+      splitDeck.height = 800;
+      t.ok(draws(splitDeck), 'a fractional pane width can draw after layout');
+    }
+  });
+  t.end();
+});
+
 test('exportUtils -> ExportHtml restores the camera before the first map render', t => {
   const london = {latitude: 51.51585, longitude: -0.1157, zoom: 13.447, pitch: 35, bearing: 0};
   for (const savedCamera of [london, undefined]) {
