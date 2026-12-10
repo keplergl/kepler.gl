@@ -6,7 +6,7 @@ import React, {Component, createRef} from 'react';
 import styled, {withTheme} from 'styled-components';
 import {Map as MapboxLegacyMap, MapRef} from 'react-map-gl/mapbox-legacy';
 import {Map as MaplibreMap} from '@vis.gl/react-maplibre';
-import {PickingInfo, MapView} from '@deck.gl/core';
+import {PickingInfo, MapView, type Layer as DeckLayer} from '@deck.gl/core';
 import DeckGL from '@deck.gl/react';
 import {createSelector, Selector} from 'reselect';
 import {useDroppable} from '@dnd-kit/core';
@@ -18,7 +18,7 @@ import {VisStateActions, MapStateActions, UIStateActions} from '@kepler.gl/actio
 import MapPopoverFactory from './map/map-popover';
 import MapControlFactory from './map/map-control';
 import MapScaleFactory from './map/map-scale';
-import GlobeViewTransition, {copyRenderFrame} from './map/globe-view-transition';
+import {ProjectionMix, projectBasemap, projectLayer, projectionTileset} from './map/projection-mix';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
@@ -173,6 +173,11 @@ interface StyledMapContainerProps {
   $mixBlendMode?: string;
   $mapLibCssClass: string;
 }
+
+const MapSurface = styled.div`
+  position: absolute;
+  inset: 0;
+`;
 
 const StyledMap = styled(StyledMapContainer)<StyledMapContainerProps>(
   ({$mixBlendMode = 'normal', $mapLibCssClass}) => `
@@ -335,6 +340,8 @@ export default function MapContainerFactory(
     }
 
     state = {
+      projectionMapState: this.props.mapState,
+      projection: null as ProjectionMix | null,
       // true for built-in kepler.gl styles (dark-matter, positron, …) and when the
       // basemap uses Mapbox-hosted tiles (mapbox:// sources).
       // For user-added custom styles (OpenFreeMap, CARTO self-hosted, …) MapLibre is
@@ -349,6 +356,54 @@ export default function MapContainerFactory(
       brushMousePosition: null as [number, number] | null
     };
 
+    static getDerivedStateFromProps(props, state) {
+      const before = state.projectionMapState;
+      const after = props.mapState;
+      if (before === after) return null;
+      let projection = state.projection;
+      if (Boolean(before?.globe?.enabled) !== Boolean(after?.globe?.enabled)) {
+        const supported =
+          before?.width > 1 &&
+          before.height > 1 &&
+          after.width === before.width &&
+          after.height === before.height &&
+          !props.isExport &&
+          !props.deckGlProps?.views &&
+          !props.deckGlProps?.layers &&
+          !props.deckGlProps?.topLayers &&
+          !props.mapControls?.cameraTourPath?.show &&
+          !props.mapControls?.mapDraw?.active &&
+          !(props.visState?.editor?.visible && props.visState.editor.features?.length) &&
+          !props.transparentBackground &&
+          !props.visState?.annotations?.some(a => a.isVisible) &&
+          !props.visState?.layers?.some(l => l.config?.isVisible && l.type !== 'point') &&
+          getApplicationConfig().enableGlobeViewTransition &&
+          typeof window !== 'undefined' &&
+          window.WebGL2RenderingContext &&
+          !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        projection = supported
+          ? new ProjectionMix(
+              before,
+              after,
+              props.index ?? 0,
+              Boolean(getApplicationConfig().enableMapRepeat),
+              projection ?? undefined
+            )
+          : null;
+      } else if (
+        before?.width !== after?.width ||
+        before?.height !== after?.height ||
+        before?.zoom !== after?.zoom ||
+        before?.longitude !== after?.longitude ||
+        before?.latitude !== after?.latitude ||
+        before?.pitch !== after?.pitch ||
+        before?.bearing !== after?.bearing
+      ) {
+        projection = null;
+      }
+      return {projectionMapState: after, projection};
+    }
+
     // Right-button press origin, used to ignore rotate/pitch drags.
     _rightPress: {x: number; y: number} | null = null;
 
@@ -362,6 +417,7 @@ export default function MapContainerFactory(
 
     componentWillUnmount() {
       this.unmounted = true;
+      if (this._projectionFrame) cancelAnimationFrame(this._projectionFrame);
       if (this._map) {
         this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
         this._map.off(MAPBOXGL_RENDER, this._onMapRender);
@@ -374,7 +430,8 @@ export default function MapContainerFactory(
       unobserveDimensions(this._ref.current);
     }
 
-    componentDidUpdate(prevProps) {
+    componentDidUpdate(prevProps, prevState) {
+      if (prevState.projection !== this.state.projection) this._animateProjection();
       if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
         this._resolveAnnotationTerrain();
       }
@@ -397,64 +454,66 @@ export default function MapContainerFactory(
     _deck: any = null;
     _map: GetMapRef | null = null;
     _ref = createRef<HTMLDivElement>();
-    _getTransitionViewport = () => {
-      if (!this._deck?.isInitialized) return undefined;
-      const viewports = this._deck.getViewports();
-      return viewports.length === 1 ? viewports[0] : undefined;
-    };
-    _projectionDeckFrame: (() => void) | null = null;
-    _topMap: GetMapRef | null = null;
-    _setTopMapRef = ref => {
-      this._topMap = ref?.getMap() ?? null;
-    };
-    _captureProjection = async (viewport, globe: boolean, signal: AbortSignal) => {
-      const deck = this._deck;
-      const canvas = deck?.getCanvas();
-      if (!canvas) return null;
-      // Use CSS pixels for the transient texture; keep high-DPI renderer buffers intact.
-      const {width, height} = viewport;
-      const copyMap = (map: GetMapRef) =>
-        copyRenderFrame(
-          map.getCanvas(),
-          width,
-          height,
-          read => {
-            map.on('render', read);
-            return () => map.off('render', read);
-          },
-          () => {
-            // MapLibre can repaint synchronously. Legacy Mapbox schedules its next render.
-            const native = map as GetMapRef & {redraw?: () => void};
-            if (native.redraw) native.redraw();
-            else map.triggerRepaint();
-          },
-          signal
+    _projectionSurface = createRef<HTMLDivElement>();
+    _projectionFrame = 0;
+    _projectionTileset = projectionTileset(() => this.state.projection);
+    _animateProjection() {
+      if (this._projectionFrame) cancelAnimationFrame(this._projectionFrame);
+      this._projectionFrame = 0;
+      const mix = this.state.projection;
+      const surface = this._projectionSurface.current;
+      if (!mix) {
+        surface?.style.removeProperty('--kepler-flat-opacity');
+        return;
+      }
+      if (
+        !this._deck?.isInitialized ||
+        this._deck.device?.type === 'webgpu' ||
+        this._deck.getViewports().length !== 1
+      ) {
+        this.setState({projection: null});
+        return;
+      }
+      let firstFrame: number | undefined;
+      let start: number | undefined;
+      const tick = (now: number) => {
+        if (this.state.projection !== mix) return;
+        firstFrame ??= now;
+        // Give newly mounted tiles a bounded warm-up while the flat map is
+        // still visible. A slow or unavailable tile server cannot block a switch.
+        if (
+          start === undefined &&
+          mix.start === 0 &&
+          this._deck.layerManager
+            ?.getLayers()
+            .some(
+              layer =>
+                (layer.id.startsWith('globe-basemap-mvt-layer-') ||
+                  layer.id.startsWith('globe-satellite-tiles-')) &&
+                layer.props.TilesetClass &&
+                !layer.isLoaded
+            )
+        ) {
+          if (now - firstFrame > 2500) {
+            this.setState({projection: null});
+            return;
+          }
+          this._projectionFrame = requestAnimationFrame(tick);
+          return;
+        }
+        start ??= now;
+        const done = mix.advance(now - start);
+        surface?.style.setProperty(
+          '--kepler-flat-opacity',
+          String(Math.max(0, 1 - mix.fraction / 0.18))
         );
-      const copyDeck = () =>
-        copyRenderFrame(
-          canvas,
-          width,
-          height,
-          read => {
-            this._projectionDeckFrame = read;
-            return () => {
-              if (this._projectionDeckFrame === read) this._projectionDeckFrame = null;
-            };
-          },
-          () => deck.redraw('projection transition'),
-          signal
-        );
-      const layers = await Promise.all([
-        ...(!globe && this._map ? [copyMap(this._map)] : []),
-        copyDeck(),
-        ...(!globe && this._topMap ? [copyMap(this._topMap)] : [])
-      ]);
-      const image = layers[0];
-      if (!image || layers.some(layer => !layer)) return null;
-      const ctx = image.getContext('2d')!;
-      for (const layer of layers.slice(1)) ctx.drawImage(layer!, 0, 0);
-      return image;
-    };
+        if (mix.flatStart && mix.fraction < 0.18 && !done) this.forceUpdate();
+        this._deck.redraw('projection transition');
+        if (done) this.setState({projection: null});
+        else this._projectionFrame = requestAnimationFrame(tick);
+      };
+      this._projectionFrame = requestAnimationFrame(tick);
+    }
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
     _basemapIdleListener: (() => void) | null = null;
@@ -1451,7 +1510,9 @@ export default function MapContainerFactory(
       } = this.props;
 
       const {hoverInfo, editor} = visState;
-      const {primaryMap, isInteractive, children} = options;
+      const {primaryMap, children} = options;
+      const projection = this.state.projection;
+      const isInteractive = options.isInteractive && !projection;
 
       // disable double click zoom when editor is in any draw mode
       const {mapDraw} = mapControls;
@@ -1464,8 +1525,13 @@ export default function MapContainerFactory(
         getApplicationConfig().enableDrawOnMapSketches &&
         (editor.mode === EDITOR_MODES.DRAW_POINT || editor.mode === EDITOR_MODES.DRAW_LINESTRING);
 
-      const internalViewState = this.context?.getInternalViewState(index);
-      const internalMapState = {...mapState, ...internalViewState};
+      const internalViewState =
+        projection?.globeCamera ?? this.context?.getInternalViewState(index);
+      const internalMapState = {
+        ...mapState,
+        ...internalViewState,
+        ...(projection && mapState.globe ? {globe: {...mapState.globe, enabled: true}} : {})
+      };
       const viewport = getViewportFromMapState(internalMapState);
 
       const editorFeatureSelectedIndex = this.selectedPolygonIndexSelector(this.props);
@@ -1511,7 +1577,7 @@ export default function MapContainerFactory(
         ? computeDeckEffects({visState, mapState, isExport: this.props.isExport})
         : [];
 
-      const isGlobeMode = mapState.globe?.enabled;
+      const isGlobeMode = internalMapState.globe?.enabled;
 
       // In globe mode with a non-default blend mode, forward pre-computed layer
       // rendering parameters into mapState so individual layers can merge them into
@@ -1637,11 +1703,16 @@ export default function MapContainerFactory(
           : [];
       const finalDeckGlLayers = isGlobeMode
         ? [
-            ...globeBaseLayers,
-            ...deckGlLayers,
+            ...projectBasemap(globeBaseLayers, projection, this._projectionTileset),
+            ...(projection
+              ? (deckGlLayers as unknown as DeckLayer[])
+                  .flat(Infinity)
+                  .filter(Boolean)
+                  .map(layer => projectLayer(layer, projection))
+              : deckGlLayers),
             ...cameraPathLayers,
             ...brushLayers,
-            ...globeTopLayers
+            ...(projection ? [] : globeTopLayers)
           ]
         : [...deckGlLayers, ...cameraPathLayers, ...brushLayers];
 
@@ -1768,6 +1839,7 @@ export default function MapContainerFactory(
                 : null
             }
             onClick={(data, event) => {
+              if (projection) return;
               // @ts-ignore
               normalizeEvent(event.srcEvent, viewport);
 
@@ -1812,8 +1884,6 @@ export default function MapContainerFactory(
                 deckRenderCallbacks.onDeckAfterRender(allDeckGlProps);
               }
 
-              if (primaryMap) this._projectionDeckFrame?.();
-
               const anyActiveLayerLoading = areAnyDeckLayersLoading(allDeckGlProps.layers);
               if (anyActiveLayerLoading !== this.anyActiveLayerLoading) {
                 this._onLayerLoadingStateChange();
@@ -1821,7 +1891,9 @@ export default function MapContainerFactory(
               }
             }}
           >
-            {children}
+            {/* The shorthand map child is cloned by deck.gl with its own camera and style.
+                Keep the native basemap at the flat camera until its handoff is complete. */}
+            {projection && primaryMap ? () => children : children}
           </DeckGL>
           {isInteractive &&
             this._canEditCameraTourPath() &&
@@ -2042,6 +2114,10 @@ export default function MapContainerFactory(
       const hasGeocoderLayer = Boolean(layers.find(l => l.id === GEOCODER_LAYER_ID));
       const isSplit = Boolean(mapState.isSplit);
 
+      const projection = this.state.projection;
+      const flatMapStyle = projection
+        ? {opacity: `var(--kepler-flat-opacity, ${projection.start === 0 ? 1 : 0})`}
+        : undefined;
       const deck = this._renderDeckOverlay(layersForDeck, {
         primaryMap: true,
         isInteractive: true,
@@ -2050,11 +2126,22 @@ export default function MapContainerFactory(
             key={`bottom-${baseMapLibraryName}`}
             {...mapProps}
             mapStyle={
-              mapState.globe?.enabled
+              mapState.globe?.enabled && !projection
                 ? EMPTY_MAPBOX_STYLE
                 : mapStyle.bottomMapStyle ?? EMPTY_MAPBOX_STYLE
             }
             {...bottomMapContainerProps}
+            {...(projection
+              ? {
+                  style: {
+                    position: 'absolute',
+                    zIndex: -1,
+                    ...bottomMapContainerProps?.style,
+                    ...flatMapStyle
+                  },
+                  viewState: projection.flat
+                }
+              : {})}
             ref={this._setMapRef}
           />
         )
@@ -2065,11 +2152,15 @@ export default function MapContainerFactory(
         return null;
       }
       this._renderMapboxOverlays();
-      let surfaceStyle = this.styleSelector(this.props);
+      const surfaceProps =
+        projection && mapState.globe
+          ? {...this.props, mapState: {...mapState, globe: {...mapState.globe, enabled: true}}}
+          : this.props;
+      let surfaceStyle = this.styleSelector(surfaceProps);
       if (
         !this.props.transparentBackground &&
-        mapState.globe?.enabled &&
-        mapState.globe.config.stars
+        surfaceProps.mapState.globe?.enabled &&
+        surfaceProps.mapState.globe.config.stars
       ) {
         surfaceStyle = {
           ...surfaceStyle,
@@ -2143,13 +2234,7 @@ export default function MapContainerFactory(
           )}
           {isSplitSelector(this.props) && <Droppable containerId={containerId} />}
 
-          <GlobeViewTransition
-            globe={Boolean(mapState.globe?.enabled)}
-            enabled={!isExport && getApplicationConfig().enableGlobeViewTransition}
-            capture={this._captureProjection}
-            getViewport={this._getTransitionViewport}
-            style={surfaceStyle}
-          >
+          <MapSurface ref={this._projectionSurface} style={surfaceStyle}>
             {deck}
             <Editor
               index={index || 0}
@@ -2200,14 +2285,13 @@ export default function MapContainerFactory(
               setSelectedAnnotation={visStateActions.setSelectedAnnotation}
             />
             {this.props.children}
-            {mapStyle.topMapStyle && !mapState.globe?.enabled ? (
+            {mapStyle.topMapStyle && (!mapState.globe?.enabled || projection) ? (
               <ResolvedMapComponent
                 key={`top-${baseMapLibraryName}`}
-                ref={this._setTopMapRef}
-                viewState={internalViewState}
+                viewState={projection?.flat ?? internalViewState}
                 maxPitch={effectiveMaxPitch}
                 mapStyle={mapStyle.topMapStyle}
-                style={MAP_STYLE.top}
+                style={{...MAP_STYLE.top, ...flatMapStyle}}
                 mapboxAccessToken={mapProps.mapboxAccessToken}
                 transformRequest={mapProps.transformRequest}
                 {...(mapProps.RTLTextPlugin !== undefined
@@ -2231,8 +2315,8 @@ export default function MapContainerFactory(
                   {primaryMap: false, isInteractive: false}
                 )
               : null}
-            {this._renderMapPopover()}
-          </GlobeViewTransition>
+            {!projection && this._renderMapPopover()}
+          </MapSurface>
           {!isExport && primary !== isSplit ? (
             <LoadingIndicator
               isVisible={Boolean(isLoadingIndicatorVisible || this.anyActiveLayerLoading)}
@@ -2258,7 +2342,7 @@ export default function MapContainerFactory(
               datasetAttributions={datasetAttributions}
               baseMapLibraryConfig={baseMapLibraryConfig}
               globeAttributions={getGlobeBasemapAttributions({
-                globe: mapState.globe,
+                globe: surfaceProps.mapState.globe,
                 mapboxApiAccessToken,
                 mapStyleType: mapStyle?.styleType,
                 basemapProvider: resolveGlobeBasemapProvider(

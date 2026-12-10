@@ -8,7 +8,6 @@ import {IntlProvider} from 'react-intl';
 import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
-import * as projectionMix from './map/projection-mix';
 import {ScatterplotLayer} from '@deck.gl/layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
@@ -76,45 +75,48 @@ afterEach(() => jest.restoreAllMocks());
 describe('globe view transitions', () => {
   const originalConfig = {...getApplicationConfig()};
   const originalMatchMedia = window.matchMedia;
-  const originalWebGL = window.WebGLRenderingContext;
+  const originalWebGL = window.WebGL2RenderingContext;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    Object.defineProperty(window, 'WebGL2RenderingContext', {configurable: true, value: Object});
+  });
   afterEach(() => {
     initApplicationConfig(originalConfig);
-    if (originalMatchMedia) window.matchMedia = originalMatchMedia;
-    else Reflect.deleteProperty(window, 'matchMedia');
-    Object.defineProperty(window, 'WebGLRenderingContext', {
+    window.matchMedia = originalMatchMedia;
+    Object.defineProperty(window, 'WebGL2RenderingContext', {
       configurable: true,
       value: originalWebGL
     });
     jest.useRealTimers();
   });
 
-  function setup({isExport = false, supported = true} = {}) {
+  function setup(extra = {}) {
     (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
     const renderDeck = MapContainer.prototype._renderDeckOverlay;
-    let draw: () => void;
+    let props: any;
     jest
       .spyOn(MapContainer.prototype, '_renderDeckOverlay')
       .mockImplementation(function (this: any, ...args) {
         const overlay = renderDeck.apply(this, args);
-        const deck = React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>;
-        draw = deck.props.onAfterRender;
-        return <canvas data-mode={this.props.mapState.globe?.enabled ? 'globe' : 'flat'} />;
+        props = (React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>)
+          .props;
+        return null;
       });
     const ref = createRef<any>();
+    const points = new ScatterplotLayer({id: 'landmark', data: [[-177, 32]], getPosition: d => d});
     const pane = (globe: boolean, pitch = 0) => (
       <MapContainer
         ref={ref}
-        isExport={isExport}
         mapState={{
           ...INITIAL_MAP_STATE,
-          width: 400,
-          height: 300,
+          width: 640,
+          height: 480,
+          longitude: 179,
+          latitude: 32,
+          zoom: 2,
           pitch,
-          globe: {
-            ...INITIAL_MAP_STATE.globe,
-            enabled: globe,
-            config: {...INITIAL_MAP_STATE.globe?.config, stars: false}
-          }
+          bearing: pitch ? 24 : 0,
+          globe: {...INITIAL_MAP_STATE.globe, enabled: globe}
         }}
         mapStyle={INITIAL_MAP_STYLE}
         mapControls={INITIAL_UI_STATE.mapControls}
@@ -122,7 +124,8 @@ describe('globe view transitions', () => {
         visStateActions={{}}
         uiStateActions={{}}
         visState={INITIAL_VIS_STATE}
-        generateDeckGLLayers={() => []}
+        generateDeckGLLayers={() => [points]}
+        {...extra}
       />
     );
     const view = render(pane(false), {
@@ -134,173 +137,150 @@ describe('globe view transitions', () => {
         </ThemeProvider>
       )
     });
-    const canvas = view.container.querySelector('canvas')!;
-    const camera = {width: 400, height: 300, longitude: 179, latitude: 35, zoom: 2};
-    ref.current._deck = {
-      isInitialized: true,
-      getCanvas: () => canvas,
-      redraw: jest.fn(() => draw()),
-      getViewports: () => [
-        canvas.dataset.mode === 'globe'
-          ? new GlobeViewport(camera)
-          : new WebMercatorViewport({...camera, pitch: ref.current.props.mapState.pitch})
-      ]
-    };
-    Object.defineProperty(window, 'WebGLRenderingContext', {
-      configurable: true,
-      value: supported ? Object : undefined
-    });
-    const copy = jest.fn();
-    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage: copy} as any);
-    const renderer = {
-      canvas: document.createElement('canvas'),
-      draw: jest.fn(),
-      dispose: jest.fn()
-    };
-    const create = jest.spyOn(projectionMix, 'createProjectionRenderer').mockReturnValue(renderer);
+    const deck = {isInitialized: true, getViewports: () => [{}], redraw: jest.fn()};
+    ref.current._deck = deck;
     return {
-      canvas,
-      copy,
-      create,
-      renderer,
-      ref,
-      switchTo: (globe: boolean, pitch = 0) => view.rerender(pane(globe, pitch)),
-      unmount: view.unmount
+      deck,
+      switchTo: (g, p = 0) => view.rerender(pane(g, p)),
+      unmount: view.unmount,
+      props: () => props,
+      projection: () => ref.current.state.projection
     };
   }
 
-  test('draws successive curvatures on one mesh in both directions and returns to the live map', async () => {
+  test('moves the actual basemap and point with the same projection and reverses continuously into a pitched map', () => {
     expect(getApplicationConfig().enableGlobeViewTransition).toBe(true);
-    jest.useFakeTimers();
-    const {canvas, switchTo, renderer, create} = setup();
-    for (const globe of [true, false]) {
-      renderer.draw.mockClear();
-      await act(async () => switchTo(globe, globe ? 0 : 50));
-      await act(async () => jest.advanceTimersByTime(17));
-      expect(create).toHaveBeenCalled();
-      expect(renderer.canvas.isConnected).toBe(true);
-      expect(renderer.draw).toHaveBeenCalledWith(globe ? 0 : 1);
-      act(() => jest.advanceTimersByTime(420));
-      const midway = renderer.draw.mock.lastCall[0];
-      expect(midway).toBeGreaterThan(0.2);
-      expect(midway).toBeLessThan(0.8);
-      act(() => jest.advanceTimersByTime(550));
-      expect(renderer.draw).toHaveBeenLastCalledWith(globe ? 1 : 0);
-      expect(renderer.canvas.isConnected).toBe(false);
-      expect(canvas.dataset.mode).toBe(globe ? 'globe' : 'flat');
-      expect(canvas.isConnected).toBe(true);
-    }
-  });
-
-  test.each([
-    [0, 0],
-    [50, 24]
-  ])(
-    'keeps a landmark across the date line registered to both cameras (pitch %s, bearing %s)',
-    (pitch, bearing) => {
-      const camera = {width: 1000, height: 600, longitude: 179, latitude: 35, zoom: 2};
-      const flat = new WebMercatorViewport({...camera, pitch, bearing});
-      const globe = new GlobeViewport(camera);
-      const mesh = projectionMix.buildProjectionMesh(flat, globe)!;
-      // The uniform world grid includes this vertex 45 degrees east of the camera.
-      const start = flat.project([224, 0]);
-      const end = globe.project([-136, 0]);
-      const screen = (clip: Float32Array) => [
-        (1 + clip[0] / clip[3]) * 500,
-        (1 - clip[1] / clip[3]) * 300
-      ];
-      let nearest = Infinity;
-      let selected = -1;
-      for (let i = 0; i < mesh.vertices.length; i += 14) {
-        const [x, y] = screen(mesh.vertices.subarray(i, i + 4));
-        const distance = Math.hypot(x - start[0], y - start[1]);
-        if (distance < nearest) {
-          nearest = distance;
-          selected = i;
-        }
-      }
-      expect(nearest).toBeLessThan(0.01);
-      const f = mesh.vertices.slice(selected, selected + 4);
-      const g = mesh.vertices.slice(selected + 4, selected + 8);
-      const target = screen(g);
-      expect(Math.hypot(target[0] - end[0], target[1] - end[1])).toBeLessThan(0.01);
-      const bent = mesh.vertices.slice(selected + 8, selected + 12);
-      const middle = screen(f.map((value, i) => (value + 2 * bent[i] + g[i]) / 4));
-      expect(mesh.vertices[selected + 12]).toBeGreaterThan(0);
-      expect(mesh.vertices.some((value, i) => i % 14 === 12 && value < 0)).toBe(true);
-      expect(Math.hypot(middle[0] - start[0], middle[1] - start[1])).toBeGreaterThan(5);
-      expect(Math.hypot(middle[0] - end[0], middle[1] - end[1])).toBeGreaterThan(5);
-      expect(
-        projectionMix.buildProjectionMesh(flat, new GlobeViewport({...camera, width: 800}))
-      ).toBeNull();
-    }
-  );
-
-  test('continues the fold with the source texture when the destination misses its render', async () => {
-    jest.useFakeTimers();
-    const {switchTo, renderer, create, ref} = setup();
-    const redraw = ref.current._deck.redraw;
-    const firstFrame = redraw.getMockImplementation();
-    redraw.mockImplementationOnce(firstFrame).mockImplementation(() => undefined);
-    await act(async () => switchTo(true));
-    await act(async () => jest.advanceTimersByTime(17));
-    await act(async () => jest.advanceTimersByTime(251));
-    expect(create).toHaveBeenCalledWith(
-      expect.any(WebMercatorViewport),
-      expect.any(GlobeViewport),
-      expect.any(HTMLCanvasElement),
-      null
-    );
+    const map = setup();
+    map.switchTo(true);
+    const layers = map.props().layers;
+    const points = layers.find(l => l.id === 'landmark');
+    const tile = layers.find(l => l.id.startsWith('globe-basemap-mvt'));
+    const mix = points.props.extensions[0].opts.mix;
+    expect(tile.props.extensions[0].opts.mix).toBe(mix);
+    expect(points.props.data).toEqual([[-177, 32]]);
+    expect(map.props().controller).toBe(false);
+    // deck.gl evaluates a render callback without replacing the flat camera
+    // and opacity on the native map. Its JSX shorthand overrides both.
+    const nativeMap = map.props().children();
+    expect(nativeMap.props.viewState).toBe(mix.flat);
+    expect(nativeMap.props.style.opacity).toContain('--kepler-flat-opacity');
+    act(() => jest.advanceTimersByTime(430));
+    const halfway = mix.fraction;
+    expect(halfway).toBeGreaterThan(0.4);
+    expect(halfway).toBeLessThan(0.6);
+    expect(map.deck.redraw).toHaveBeenCalled();
+    map.switchTo(false, 50);
+    expect(map.projection().fraction).toBe(halfway);
+    expect(map.projection().flat.pitch).toBe(0);
+    expect(map.projection().flat.bearing).toBe(0);
+    act(() => jest.advanceTimersByTime(180));
+    expect(map.projection().flat.pitch).toBeGreaterThan(0);
+    expect(map.projection().flat.pitch).toBeLessThan(50);
+    expect(map.projection().flatTarget.bearing).toBe(24);
+    act(() => jest.advanceTimersByTime(500));
+    expect(map.projection()).toBeNull();
+    expect(map.props().views).toBeInstanceOf(MapView);
+    expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
+    map.switchTo(true);
     act(() => jest.advanceTimersByTime(1000));
-    expect(renderer.draw).toHaveBeenLastCalledWith(1);
+    expect(map.projection()).toBeNull();
+    expect(map.props().layers.some(l => l.id === 'globe-background')).toBe(true);
+    expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
   });
 
-  test('cancels superseded captures, bounds a missing render callback and cleans up on unmount', async () => {
-    jest.useFakeTimers();
-    const {canvas, ref, create, switchTo, unmount} = setup();
-    ref.current._deck.redraw.mockImplementation(() => undefined);
-    switchTo(true);
-    switchTo(false);
-    await act(async () => jest.advanceTimersByTime(300));
-    expect(canvas.dataset.mode).toBe('flat');
-    switchTo(true);
-    await act(async () => jest.advanceTimersByTime(300));
-    expect(canvas.dataset.mode).toBe('globe');
-    expect(create).not.toHaveBeenCalled();
-    switchTo(false);
-    const pane = ref.current;
-    expect(pane._projectionDeckFrame).toEqual(expect.any(Function));
-    unmount();
-    expect(pane._projectionDeckFrame).toBeNull();
-    await act(async () => jest.advanceTimersByTime(400));
-    expect(create).not.toHaveBeenCalled();
+  test('uses both cameras for tile coverage and keeps complete date-line tiles adjacent in Mercator', () => {
+    const map = setup();
+    map.switchTo(true);
+    const {flat, globeCamera} = map.projection();
+    const globe = new GlobeViewport(globeCamera);
+    const tiles = map.props().layers.find(l => l.id.startsWith('globe-basemap-mvt'));
+    const tileset = new tiles.props.TilesetClass({tileSize: 512});
+    const options = {viewport: flat, zRange: null, minZoom: 2, maxZoom: 2};
+    const globeOnly = tileset.getTileIndices({...options, viewport: globe});
+    const flatOnly = tileset.getTileIndices(options);
+    tileset.update(globe);
+    const combined = tileset.getTileIndices(options);
+    expect(combined).toEqual(expect.arrayContaining([...globeOnly, ...flatOnly]));
+    expect(new Set(combined.map(t => tileset.getTileId(t))).size).toBe(combined.length);
+    const uniforms = jest.fn();
+    const ext = tiles.props.extensions[0];
+    const reference = (west, east) => {
+      ext.draw.call(
+        {
+          props: {tile: {bbox: {west, east}}},
+          context: {viewport: globe},
+          setShaderModuleProps: uniforms
+        },
+        {},
+        ext
+      );
+      return uniforms.mock.lastCall[0].projectionMix.referenceX;
+    };
+    expect(reference(-180, -90) - reference(90, 180)).toBe(128);
+    tileset.finalize();
   });
 
   test.each([
     'disabled',
     'reduced motion',
-    'unsupported',
     'export',
-    'initializing',
-    'multiple views'
+    'uninitialized',
+    'unsupported layer',
+    'custom views'
   ])('switches immediately for %s', reason => {
     if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
-    if (reason === 'reduced motion') {
-      window.matchMedia = query =>
-        ({matches: query === '(prefers-reduced-motion: reduce)'} as MediaQueryList);
-    }
-    const {canvas, copy, switchTo, ref} = setup({
-      supported: reason !== 'unsupported',
-      isExport: reason === 'export'
+    if (reason === 'reduced motion') window.matchMedia = () => ({matches: true} as MediaQueryList);
+    const map = setup({
+      isExport: reason === 'export',
+      ...(reason === 'custom views' ? {deckGlProps: {views: () => [new MapView()]}} : {}),
+      ...(reason === 'unsupported layer'
+        ? {
+            visState: {
+              ...INITIAL_VIS_STATE,
+              layers: [
+                {id: 'arc', type: 'arc', config: {isVisible: true}, shouldRenderLayer: () => true}
+              ]
+            }
+          }
+        : {})
     });
-    if (reason === 'initializing') ref.current._deck = {isInitialized: false};
-    if (reason === 'multiple views') {
-      const [viewport] = ref.current._deck.getViewports();
-      ref.current._deck.getViewports = () => [viewport, viewport];
-    }
-    switchTo(true);
-    expect(canvas.dataset.mode).toBe('globe');
-    expect(copy).not.toHaveBeenCalled();
+    if (reason === 'uninitialized') map.deck.isInitialized = false;
+    map.switchTo(true);
+    expect(map.projection()).toBeNull();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.deck.redraw).not.toHaveBeenCalled();
+  });
+
+  test('keeps the flat view while tiles load and completes a switch if the server stalls', () => {
+    const map = setup();
+    Object.assign(map.deck, {
+      layerManager: {
+        getLayers: () => [
+          {
+            id: 'globe-basemap-mvt-layer-carto',
+            props: {TilesetClass: Object},
+            isLoaded: false
+          }
+        ]
+      }
+    });
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(800));
+    expect(map.projection().fraction).toBe(0);
+    expect(map.deck.redraw).not.toHaveBeenCalled();
+    act(() => jest.advanceTimersByTime(2000));
+    expect(map.projection()).toBeNull();
+    expect(map.props().layers.some(l => l.id === 'globe-background')).toBe(true);
+  });
+
+  test('stops drawing when the pane unmounts during a transition', () => {
+    const map = setup();
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(200));
+    map.unmount();
+    map.deck.redraw.mockClear();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.deck.redraw).not.toHaveBeenCalled();
   });
 });
 
