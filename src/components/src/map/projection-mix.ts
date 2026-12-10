@@ -28,15 +28,28 @@ export class ProjectionMix {
   readonly target: number;
   readonly start: number;
   fraction: number;
-  private clipViewport?: Viewport;
-  private scale = 1;
+  private camera?: {view: Viewport; clipScale: number; mask: ReturnType<typeof horizonMask>};
 
-  clipScale(view: Viewport) {
-    if (view !== this.clipViewport) {
-      this.clipViewport = view;
-      this.scale = centerW(view, this.globeCamera) / centerW(this.flat, this.flat);
+  cameraUniforms(view: Viewport) {
+    if (this.camera?.view !== view) {
+      this.camera = {
+        view,
+        clipScale: centerW(view, this.globeCamera) / centerW(this.flat, this.flat),
+        mask: horizonMask(view)
+      };
     }
-    return this.scale;
+    const {rayScale, axis, paneCos, limbCos} = this.camera.mask;
+    // Close the mask during the flat basemap handoff. By the time the far
+    // hemisphere folds over, only its rounded silhouette should be visible.
+    const open = Math.max(0, 1 - this.fraction / 0.18) ** 7;
+    // Give elevated points and billboards their full extent at the globe endpoint.
+    const release = Math.max(0, (this.fraction - 0.7) / 0.3);
+    const weight = (1 - open) * (1 - release * release * (3 - 2 * release));
+    return {
+      clipScale: this.camera.clipScale,
+      rayScale,
+      maskCone: [...axis, paneCos + (limbCos - paneCos) * weight]
+    };
   }
 
   constructor(
@@ -80,7 +93,7 @@ export class ProjectionMix {
         farZMultiplier: 1.2,
         repeat: this.repeat
       });
-      this.clipViewport = undefined;
+      this.camera = undefined;
     }
     return t === 1;
   }
@@ -94,10 +107,29 @@ function centerW(view: Viewport, {longitude, latitude}: Pick<Camera, 'longitude'
   return m[3] * x + m[7] * y + m[11] * z + m[15];
 }
 
-const projectionModule = {
-  name: 'projectionMix',
-  vs: `
-#define KEPLER_PROJECTION_MIX
+// A ray from the eye is tangent to the globe when sin(angle) = radius / distance.
+// Measure the flat endpoint at the farthest pane corner. This also covers tilted
+// cameras, non-square panes and views where the globe fills the whole screen.
+function horizonMask(view: Viewport) {
+  const p = view.projectionMatrix;
+  const rayScale = [1 / p[0], 1 / p[5], p[8] / p[0], p[9] / p[5]];
+  const [x, y, z] = view.viewMatrix.slice(12, 15);
+  const length = Math.hypot(x, y, z);
+  const axis = [x / length, y / length, z / length];
+  const radius = 256; // deck.gl globe radius in common space
+  const limbCos = Math.sqrt(Math.max(0, 1 - (radius / Math.hypot(...view.cameraPosition)) ** 2));
+  let paneCos = limbCos;
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      const rx = sx * rayScale[0] + rayScale[2];
+      const ry = sy * rayScale[1] + rayScale[3];
+      paneCos = Math.min(paneCos, (rx * axis[0] + ry * axis[1] - axis[2]) / Math.hypot(rx, ry, 1));
+    }
+  }
+  return {rayScale, axis, paneCos, limbCos};
+}
+
+const projectionUniforms = `
 uniform projectionMixUniforms {
   mat4 flatMatrix;
   float clipScale;
@@ -105,18 +137,34 @@ uniform projectionMixUniforms {
   float fraction;
   float basemap;
   float repeatWorld;
+  vec4 rayScale;
+  vec4 maskCone;
 } projectionMix;
+`;
+
+const projectionModule = {
+  name: 'projectionMix',
+  vs: `
+#define KEPLER_PROJECTION_MIX
+${projectionUniforms}
+out vec3 projectionMixRay;
 out float projectionMixHorizon;
 out float projectionMixOpacity;
 `,
-  fs: 'in float projectionMixHorizon;\nin float projectionMixOpacity;',
+  fs: `${projectionUniforms}
+in vec3 projectionMixRay;
+in float projectionMixHorizon;
+in float projectionMixOpacity;
+`,
   uniformTypes: {
     flatMatrix: 'mat4x4<f32>',
     clipScale: 'f32',
     referenceX: 'f32',
     fraction: 'f32',
     basemap: 'f32',
-    repeatWorld: 'f32'
+    repeatWorld: 'f32',
+    rayScale: 'vec4<f32>',
+    maskCone: 'vec4<f32>'
   },
   inject: {
     'vs:DECKGL_FILTER_GL_POSITION': `
@@ -161,9 +209,17 @@ out float projectionMixOpacity;
       bool extraWorld = projectionMix.repeatWorld < 0.5 && (xy.x < 0. || xy.x > 512.);
       projectionMixOpacity = mix(1., smoothstep(0., 0.18, progress), extraWorld ? 1. : projectionMix.basemap);
     `,
+    // Use the final clip position so pixel offsets on lines, points and glyphs
+    // are masked at the same screen boundary as the land and water.
+    'vs:#main-end': `
+      projectionMixRay = vec3(gl_Position.xy * projectionMix.rayScale.xy +
+        gl_Position.w * projectionMix.rayScale.zw, -gl_Position.w);
+    `,
     'fs:DECKGL_FILTER_COLOR': `
-      if (projectionMixHorizon < 0.) discard;
-      color.a *= projectionMixOpacity;
+      float edge = dot(normalize(projectionMixRay), projectionMix.maskCone.xyz) - projectionMix.maskCone.w;
+      float pixel = max(fwidth(edge), 1e-7);
+      if (projectionMixHorizon < 0. || edge < -pixel) discard;
+      color.a *= projectionMixOpacity * smoothstep(-pixel, pixel, edge);
     `
   }
 };
@@ -199,7 +255,7 @@ class ProjectionExtension extends LayerExtension<{
     this.setShaderModuleProps({
       projectionMix: {
         flatMatrix: mix.flat.viewProjectionMatrix,
-        clipScale: mix.clipScale(this.context.viewport),
+        ...mix.cameraUniforms(this.context.viewport),
         referenceX: referenceX(this, mix.flat, strip),
         fraction: mix.fraction,
         basemap: Number(basemap),

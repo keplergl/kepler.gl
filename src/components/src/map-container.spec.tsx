@@ -188,6 +188,36 @@ describe('globe view transitions', () => {
     expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
   });
 
+  test('masks the outer tips while preserving the visible globe and the flat corners in both directions', () => {
+    const map = setup();
+    for (const entering of [true, false]) {
+      map.switchTo(entering, entering ? 0 : 50);
+      const mix = map.projection();
+      const globe = new GlobeViewport(mix.globeCamera);
+      const visible = (x: number, y: number) => {
+        const {rayScale, maskCone} = mix.cameraUniforms(globe);
+        const rx = ((2 * x) / globe.width - 1) * rayScale[0] + rayScale[2];
+        const ry = (1 - (2 * y) / globe.height) * rayScale[1] + rayScale[3];
+        return (
+          (rx * maskCone[0] + ry * maskCone[1] - maskCone[2]) / Math.hypot(rx, ry, 1) >= maskCone[3]
+        );
+      };
+      expect(visible(1, 1)).toBe(true);
+      // Check the handoff where polar tips were visible even though the
+      // globe already looked round at the midpoint.
+      act(() => jest.advanceTimersByTime(entering ? 220 : 680));
+      expect(mix.fraction).toBeGreaterThan(0.1);
+      expect(mix.fraction).toBeLessThan(0.2);
+      // This camera's globe limb is 267 CSS pixels from the center.
+      expect(visible(320 + 263, 240)).toBe(true);
+      expect(visible(320 + 280, 240)).toBe(false);
+      expect(visible(320 - 280, 240)).toBe(false);
+      expect(visible(320 + 200, 240 - 200)).toBe(false);
+      act(() => jest.advanceTimersByTime(850));
+      expect(visible(1, 1)).toBe(true);
+    }
+  });
+
   test('uses both cameras for tile coverage and keeps complete date-line tiles adjacent in Mercator', () => {
     const map = setup();
     map.switchTo(true);
