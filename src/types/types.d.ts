@@ -54,6 +54,8 @@ export type ProcessorResult = {
   rows: any[][];
   cols?: any[];
   metadata?: any;
+  /** @internal True for intermediate Arrow file snapshots. */
+  isPartialArrow?: boolean;
   /** GeoArrow chunks already converted to deck.gl binary features on workers. */
   geoArrowBinaryData?: GeoArrowBinaryData;
   /** Optional schema for arrow tables with metadata preserved. */

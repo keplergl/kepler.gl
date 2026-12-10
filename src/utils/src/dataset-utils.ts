@@ -255,6 +255,7 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
   }
 
   const {fields, rows, cols, geoArrowBinaryData} = data;
+  const partialArrow = data.isPartialArrow ? {isPartialArrow: true} : {};
 
   // check if all fields has name, format and type
   const allValid = fields.every((f, i) => {
@@ -304,6 +305,7 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
       rows,
       fields,
       cols,
+      ...partialArrow,
       ...(geoArrowBinaryData ? {geoArrowBinaryData} : {})
     };
   }
@@ -333,6 +335,7 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
     fields: updatedFields,
     rows,
     ...(cols ? {cols} : {}),
+    ...partialArrow,
     ...(geoArrowBinaryData ? {geoArrowBinaryData} : {})
   };
 }

@@ -4823,10 +4823,9 @@ function postMergeUpdater(mergedState: VisState, postMergerPayload: PostMergerPa
   );
   const dataEmpty = newDataIds.length < 1;
 
-  const existingDatasetLayers = !dataEmpty
+  let newLayers = !dataEmpty
     ? mergedState.layers.filter(l => l.config.dataId && newDataIds.includes(l.config.dataId))
     : [];
-  let newLayers = existingDatasetLayers;
 
   const newDataEntries = newDataIds.reduce(
     (accu, id) => ({
@@ -4882,13 +4881,6 @@ function postMergeUpdater(mergedState: VisState, postMergerPayload: PostMergerPa
     : uniq(Object.keys(newDataEntries).concat(datasetFiltered));
 
   let updatedState = updateAllLayerDomainData(mergedState, updatedDatasets, undefined);
-
-  for (const layer of existingDatasetLayers) {
-    const dataset = updatedState.datasets[layer.config.dataId];
-    if (layer instanceof LayerClasses.geojson && dataset?.metadata.format === 'arrow') {
-      layer.updateAutomaticPolygonStroke(dataset.dataContainer.numRows());
-    }
-  }
 
   // Polygon per-layer indexes need centroids / dataToFeature, which are only
   // populated by the layer-data pass above. Skip datasets whose targeted layers

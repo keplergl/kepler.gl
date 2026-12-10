@@ -22,6 +22,7 @@ type RowsAsObject = Record<string, unknown>[];
 type RowData = RowsAsArray | RowsAsObject;
 
 export type ProcessorResult = {
+  isPartialArrow?: boolean;
   /** Read an existing table in the configured database without importing it again. */
   duckdbTableName?: string;
   cols?: arrow.Vector[];

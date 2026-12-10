@@ -383,8 +383,12 @@ export default class GeoJsonLayer extends Layer {
   filteredIndex: Uint8ClampedArray | null = null;
   filteredIndexTrigger: number[] | null = null;
   centroids: Array<number[] | null> = [];
-  // Only the config that still owns the automatic default may change on a later batch.
-  private _automaticStrokeConfig?: GeoJsonLayerVisConfig;
+  // A partial batch can contain only lines or nulls before its first polygon arrives.
+  private _progressivePolygonDefaults?: {
+    visConfig: GeoJsonLayerVisConfig;
+    stroke: boolean;
+    fillOnFirstPolygon: boolean;
+  };
   private _geometryDataRevision: number | undefined;
   private _geometryColumnIndex: number | undefined;
   private _geometryArrowChunks: arrow.Data[] = [];
@@ -937,41 +941,58 @@ export default class GeoJsonLayer extends Layer {
       this.dataToFeature = dataToFeature;
       this.updateMeta({bounds, fixedRadius, featureTypes});
     }
+
+    this.updateProgressivePolygonDefaults(dataset);
   }
 
-  private withinPolygonStrokeLimits(rowCount: number) {
+  private defaultPolygonStroke(dataset: KeplerTable) {
     return (
-      rowCount < DEFAULT_POLYGON_STROKE_LIMIT &&
+      !dataset.isPartialArrow &&
+      dataset.dataContainer.numRows() < DEFAULT_POLYGON_STROKE_LIMIT &&
       getPolygonPositionCount(this.dataToFeature, DEFAULT_POLYGON_STROKE_POSITION_LIMIT) <
         DEFAULT_POLYGON_STROKE_POSITION_LIMIT
     );
   }
 
-  updateLayerVisConfig(patch: Record<string, unknown>) {
-    const keepAutomaticStroke =
-      this._automaticStrokeConfig === this.config.visConfig && patch?.stroked === undefined;
-    const layer = super.updateLayerVisConfig(patch);
-    this._automaticStrokeConfig = keepAutomaticStroke ? this.config.visConfig : undefined;
-    return layer;
+  private updateProgressivePolygonDefaults(dataset: KeplerTable) {
+    const defaults = this._progressivePolygonDefaults;
+    if (!defaults || defaults.visConfig !== this.config.visConfig) return;
+
+    if (this.meta.featureTypes?.polygon) {
+      if (defaults.fillOnFirstPolygon) {
+        super.updateLayerVisConfig({filled: true});
+        defaults.fillOnFirstPolygon = false;
+      }
+      if (defaults.stroke) {
+        const stroked = this.defaultPolygonStroke(dataset);
+        if (this.config.visConfig.stroked !== stroked) super.updateLayerVisConfig({stroked});
+      }
+    }
+    if (dataset.isPartialArrow) defaults.visConfig = this.config.visConfig;
+    else this._progressivePolygonDefaults = undefined;
   }
 
-  /** @internal Called after a progressive Arrow snapshot's geometry is ready. */
-  updateAutomaticPolygonStroke(rowCount: number) {
-    if (
-      this._automaticStrokeConfig === this.config.visConfig &&
-      this.meta.featureTypes?.polygon &&
-      !this.withinPolygonStrokeLimits(rowCount)
-    ) {
-      this.updateLayerVisConfig({stroked: false});
+  updateLayerVisConfig(patch: Record<string, unknown>) {
+    const defaults = this._progressivePolygonDefaults;
+    const wasAutomatic = defaults?.visConfig === this.config.visConfig;
+    const layer = super.updateLayerVisConfig(patch);
+    if (defaults && wasAutomatic) {
+      if (patch?.stroked !== undefined) defaults.stroke = false;
+      if (patch?.filled !== undefined) defaults.fillOnFirstPolygon = false;
+      defaults.visConfig = this.config.visConfig;
     }
+    return layer;
   }
 
   setInitialLayerConfig(dataset: KeplerTable) {
     const layer = this.setInitialGeometryConfig(dataset);
-    this._automaticStrokeConfig =
-      dataset.dataContainer instanceof ArrowDataContainer && this.config.visConfig.stroked
-        ? this.config.visConfig
-        : undefined;
+    this._progressivePolygonDefaults = dataset.isPartialArrow
+      ? {
+          visConfig: this.config.visConfig,
+          stroke: true,
+          fillOnFirstPolygon: !this.meta.featureTypes?.polygon && !this.config.visConfig.filled
+        }
+      : undefined;
     return layer;
   }
 
@@ -1004,7 +1025,7 @@ export default class GeoJsonLayer extends Layer {
     if (featureTypes && featureTypes.polygon) {
       return this.updateLayerVisConfig({
         filled: true,
-        stroked: this.withinPolygonStrokeLimits(dataContainer.numRows()),
+        stroked: this.defaultPolygonStroke(dataset),
         strokeColor: colorMaker.next().value
       });
     } else if (featureTypes && featureTypes.point) {

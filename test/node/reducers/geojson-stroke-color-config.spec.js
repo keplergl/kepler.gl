@@ -7,6 +7,7 @@
 
 import {drainTasksForTesting, succeedTaskWithValues} from '@kepler.gl/tasks';
 import {KeplerTable} from '@kepler.gl/table';
+import {validateInputData} from '@kepler.gl/utils';
 import {VisStateActions} from '@kepler.gl/actions';
 import {visStateReducer, INITIAL_VIS_STATE, validateLayerWithData} from '@kepler.gl/reducers';
 import {processFileData, processGeojson} from '@kepler.gl/processors';
@@ -402,23 +403,32 @@ describe('progressive Arrow polygon strokes', () => {
     })
   );
 
-  async function snapshots(...batches) {
+  async function snapshots(mode, ...batches) {
     const batch = rows => {
       const table = new Table({geometry: vectorFromArray(rows, new Binary())});
       table.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.wkb');
       return table.batches[0];
     };
-    const [file] = await processFileData({
-      content: {
-        fileName: 'polygons.arrow',
-        data: batches.map(batch),
-        prepareProgressiveReplay: true
-      },
-      fileCache: []
-    });
+    const data = batches.map(batch);
+    const process = async (records, options) => {
+      const [file] = await processFileData({
+        content: {fileName: 'polygons.arrow', data: records, ...options},
+        fileCache: []
+      });
+      return file;
+    };
+    const file = await process(data, {prepareProgressiveReplay: mode === 'staged'});
+    const steps = [];
+    if (mode === 'live') {
+      for (let i = 1; i < data.length; i++) {
+        const partial = await process(data.slice(0, i), {skipArrowCompact: true});
+        steps.push(partial.data);
+      }
+    }
+    steps.push(...(file.progressiveData || [file.data]));
     const dataset = new KeplerTable({info: file.info, color: [0, 0, 0]});
-    const [first, ...remaining] = file.progressiveData;
-    await dataset.importData({data: first});
+    const [first, ...remaining] = steps;
+    await dataset.importData({data: validateInputData(first)});
     const commit = state =>
       reducer(
         state,
@@ -430,43 +440,90 @@ describe('progressive Arrow polygon strokes', () => {
       initial: commit(INITIAL_VIS_STATE),
       dataset,
       next: async state => {
-        await dataset.update(remaining.shift());
+        await dataset.update(validateInputData(remaining.shift()));
         return commit(state);
       }
     };
   }
 
+  test.each(['staged', 'live'])(
+    'draws small polygon outlines only after the %s load finishes',
+    async mode => {
+      const {initial, next} = await snapshots(mode, [square], [square], [square]);
+      const [layer] = initial.layers;
+      expect(layer.config.visConfig).toMatchObject({stroked: false, filled: true});
+      const edited = reducer(initial, VisStateActions.layerVisConfigChange(layer, {opacity: 0.3}));
+      const partial = await next(edited);
+      expect(partial.layers[0].config.visConfig.stroked).toBe(false);
+      const completed = await next(partial);
+      expect(completed.layers[0].id).toBe(layer.id);
+      expect(completed.layers[0].config.visConfig).toMatchObject({
+        filled: true,
+        opacity: 0.3,
+        stroked: true
+      });
+    }
+  );
+
   test.each([
     ['100,000 positions', 20000, square],
     ['100,000 rows with only one polygon', 100000, null]
-  ])('disables automatic strokes at %s', async (_label, rows, geometry) => {
-    const {initial, next} = await snapshots(
-      [square],
-      Array(rows - 2).fill(geometry),
-      [geometry],
-      [square]
-    );
-    const [layer] = initial.layers;
-    expect(layer.config.visConfig.stroked).toBe(true);
-    const edited = reducer(initial, VisStateActions.layerVisConfigChange(layer, {opacity: 0.3}));
-    const belowLimit = await next(edited);
-    expect(belowLimit.layers[0].config.visConfig.stroked).toBe(true);
-    const atLimit = await next(belowLimit);
-    expect(atLimit.layers[0].id).toBe(layer.id);
-    expect(atLimit.layers[0].config.visConfig).toMatchObject({
-      filled: true,
-      opacity: 0.3,
-      stroked: false
-    });
-    const reenabled = reducer(
-      atLimit,
-      VisStateActions.layerVisConfigChange(atLimit.layers[0], {stroked: true})
-    );
-    expect((await next(reenabled)).layers[0].config.visConfig.stroked).toBe(true);
+  ])(
+    'keeps automatic strokes off when the completed file reaches %s',
+    async (_label, rows, geometry) => {
+      const {initial, next} = await snapshots('staged', [square], Array(rows - 1).fill(geometry));
+      expect(initial.layers[0].config.visConfig.stroked).toBe(false);
+      expect((await next(initial)).layers[0].config.visConfig.stroked).toBe(false);
+    }
+  );
+
+  test.each([undefined, false])(
+    'keeps late-arriving polygons visible and respects filled=%s',
+    async filled => {
+      const line = new Uint8Array(
+        convertGeometryToWKB({
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [1, 1]
+          ]
+        })
+      );
+      const {initial, next} = await snapshots('staged', [line], [square], [square]);
+      const [layer] = initial.layers;
+      expect(layer.config.visConfig).toMatchObject({filled: false, stroked: true});
+      const edited =
+        filled === undefined
+          ? initial
+          : reducer(initial, VisStateActions.layerVisConfigChange(layer, {filled}));
+      const partial = await next(edited);
+      expect(partial.layers[0].config.visConfig).toMatchObject({
+        filled: filled ?? true,
+        stroked: false
+      });
+      const completed = await next(partial);
+      expect(completed.layers[0].config.visConfig).toMatchObject({
+        filled: filled ?? true,
+        stroked: true
+      });
+    }
+  );
+
+  test('uses the usual stroke default for a complete Arrow import', async () => {
+    const {initial} = await snapshots('complete', [square], [square]);
+    expect(initial.layers[0].config.visConfig.stroked).toBe(true);
   });
 
-  test.each([true, false])('preserves explicit user and saved stroked=%s', async stroked => {
-    const {initial, dataset, next} = await snapshots([square], Array(99999).fill(null));
+  test.each([
+    [true, 100000],
+    [false, 3]
+  ])('preserves explicit user and saved stroked=%s at %i rows', async (stroked, rows) => {
+    const {initial, dataset, next} = await snapshots(
+      'staged',
+      [square],
+      [square],
+      Array(rows - 2).fill(null)
+    );
     const [layer] = initial.layers;
     const saved = validateLayerWithData(
       dataset,
@@ -478,7 +535,9 @@ describe('progressive Arrow polygon strokes', () => {
       initial.layerClasses
     );
     const edited = reducer(initial, VisStateActions.layerVisConfigChange(layer, {stroked}));
-    const completed = await next({...edited, layers: [...edited.layers, saved]});
+    const partial = await next({...edited, layers: [...edited.layers, saved]});
+    expect(partial.layers.map(l => l.config.visConfig.stroked)).toEqual([stroked, stroked]);
+    const completed = await next(partial);
     expect(completed.layers.map(l => l.config.visConfig.stroked)).toEqual([stroked, stroked]);
   });
 });

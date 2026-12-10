@@ -73,6 +73,8 @@ export type ProtoDataset = {
     rows: any[][];
     cols?: any[];
     arrowTable?: arrow.Table;
+    /** @internal This snapshot contains only part of a progressively loaded Arrow file. */
+    isPartialArrow?: boolean;
     /** GeoArrow chunks already converted to deck.gl binary features on workers. */
     geoArrowBinaryData?: GeoArrowBinaryData;
     /** Existing table in the configured DuckDB database; avoids re-importing its rows. */

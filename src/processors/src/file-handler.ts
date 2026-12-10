@@ -232,6 +232,7 @@ function createProgressiveArrowData(
     const snapshotCache = geoArrowWorkerChunksThrough(geoArrowBinaryData, chunkIndex);
     snapshots.push({
       ...sourceWithoutCache,
+      isPartialArrow: true,
       cols,
       ...(snapshotCache ? {geoArrowBinaryData: snapshotCache} : {})
     });
@@ -841,6 +842,9 @@ export async function processFileData({
     let progressiveData: Array<NonNullable<ProcessorResult>> | undefined;
     if (format === DATASET_FORMATS.arrow && result?.cols) {
       const latestOnly = Boolean(content.skipArrowCompact);
+      if (latestOnly) {
+        result = {...result, isPartialArrow: true};
+      }
       const targetChunkCount = result.cols[0]?.data?.length ?? 0;
       let workerSource = result;
 
