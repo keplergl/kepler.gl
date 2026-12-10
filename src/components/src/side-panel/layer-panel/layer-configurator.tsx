@@ -1854,6 +1854,9 @@ export default function LayerConfiguratorFactory(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
 
+      const hoverOutlineOnly = pointOutlinesOff && visConfig.allowHover && !layer.isExtruded();
+      const pointWidthDisabled = pointOutlinesOff && !hoverOutlineOnly;
+
       return (
         <StyledLayerVisualConfigurator>
           {/* Fill Color */}
@@ -1903,24 +1906,19 @@ export default function LayerConfiguratorFactory(
           <LayerConfigGroup
             {...visConfiguratorProps}
             {...(featureTypes.polygon ? layer.visConfigSettings.stroked : {})}
-            label="layer.strokeWidth"
+            label={hoverOutlineOnly ? 'layer.hoverOutlineWidth' : 'layer.strokeWidth'}
             collapsible
-            disabled={pointOutlinesOff || Boolean(featureTypes.polygon && elevationOffsetActive)}
+            disabled={pointWidthDisabled || Boolean(featureTypes.polygon && elevationOffsetActive)}
           >
-            <div inert={pointOutlinesOff}>
-              {layer.config.sizeField ? (
-                <VisConfigSlider
-                  {...layer.visConfigSettings.sizeRange}
-                  {...visConfiguratorProps}
-                  label={false}
-                />
-              ) : (
-                <VisConfigSlider
-                  {...layer.visConfigSettings.thickness}
-                  {...visConfiguratorProps}
-                  label={false}
-                />
-              )}
+            <div inert={pointWidthDisabled}>
+              <VisConfigSlider
+                {...(layer.config.sizeField
+                  ? layer.visConfigSettings.sizeRange
+                  : layer.visConfigSettings.thickness)}
+                {...visConfiguratorProps}
+                label={hoverOutlineOnly ? 'layer.hoverOutlineWidth' : false}
+                hideLabel
+              />
               <ConfigGroupCollapsibleContent>
                 <ChannelByValueSelector
                   channel={layer.visualChannels.size}

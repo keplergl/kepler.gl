@@ -91,6 +91,7 @@ export default {
     coverage: '覆盖范围',
     stroke: '线条粗细',
     strokeWidth: '线条宽度',
+    hoverOutlineWidth: '悬停时的轮廓宽度',
     strokeColor: '线条颜色',
     basic: '基础设置',
     trailLength: '轨迹长度',

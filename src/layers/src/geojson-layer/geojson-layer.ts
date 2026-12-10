@@ -407,7 +407,14 @@ export default class GeoJsonLayer extends Layer {
     };
   }
 
+  private hasActiveStroke(config: LayerBaseConfig): boolean {
+    const types = this.meta.featureTypes;
+    // Line strings render independently of the outline switch.
+    return Boolean(config.visConfig.stroked || (types?.line && !types.point && !types.polygon));
+  }
+
   get animatableProps(): readonly LayerAnimatableProp[] {
+    const activeStroke = this.hasActiveStroke(this.config);
     const props: LayerAnimatableProp[] = [
       ...super.animatableProps,
       {name: 'color', label: 'Fill color', type: 'color'},
@@ -446,15 +453,14 @@ export default class GeoJsonLayer extends Layer {
     return props.filter(
       prop =>
         (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
-        (prop.name !== 'strokeColor' ||
-          (this.config.visConfig.stroked && !this.config.strokeColorField)) &&
+        (prop.name !== 'strokeColor' || (activeStroke && !this.config.strokeColorField)) &&
         (prop.name !== 'radius' ||
           (!this.config.radiusField &&
             !this.meta.fixedRadius &&
             (!this.meta.featureTypes || this.meta.featureTypes.point))) &&
-        (prop.name !== 'thickness' || this.config.visConfig.stroked) &&
+        (prop.name !== 'thickness' || activeStroke) &&
         (prop.name !== 'elevationScale' || this.isExtruded()) &&
-        (prop.name !== 'strokeOpacity' || this.config.visConfig.stroked) &&
+        (prop.name !== 'strokeOpacity' || activeStroke) &&
         (prop.name !== 'elevationOffset' || !this.config.elevationOffsetField)
     );
   }
@@ -529,7 +535,7 @@ export default class GeoJsonLayer extends Layer {
         key: 'strokeColor',
         channelScaleType: CHANNEL_SCALES.color,
         accessor: 'getLineColor',
-        condition: config => config.visConfig.stroked,
+        condition: config => this.hasActiveStroke(config),
         nullValue: visualChannels.color.nullValue,
         getAttributeValue: config => d =>
           d.properties.lineColor || config.visConfig.strokeColor || config.color,
@@ -540,7 +546,7 @@ export default class GeoJsonLayer extends Layer {
         ...visualChannels.size,
         property: 'stroke',
         accessor: 'getLineWidth',
-        condition: config => config.visConfig.stroked,
+        condition: config => this.hasActiveStroke(config),
         nullValue: 0,
         getAttributeValue: () => d => d.properties.lineWidth ?? defaultLineWidth
       },

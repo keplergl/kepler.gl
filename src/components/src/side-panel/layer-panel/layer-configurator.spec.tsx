@@ -432,28 +432,64 @@ async function renderGeojsonConfigurator(
   return updateLayerVisConfig;
 }
 
-test('GeoJSON point stroke width follows the outline switch', async () => {
+test('GeoJSON points can edit the hover outline width while ordinary outlines are off', async () => {
   const updateLayerVisConfig = await renderGeojsonConfigurator([
     {type: 'Point', coordinates: [0, 0]}
   ]);
   const colorGroup = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
   const outlines = within(colorGroup).getByRole('checkbox');
-  const widthGroup = screen.getByText('Stroke Width').closest('.layer-config-group') as HTMLElement;
-  const editWidth = within(widthGroup).getByLabelText(/enter custom value/i);
-  expect(outlines).not.toBeChecked();
-  expect(editWidth.closest('[inert]')).not.toBeNull();
+  const hoverGroup = screen.getByText('Interaction').closest('.layer-config-group') as HTMLElement;
+  const allowHover = within(hoverGroup).getByRole('checkbox');
+  const user = userEvent.setup();
 
-  fireEvent.click(outlines);
-  expect(outlines).toBeChecked();
-  expect(editWidth.closest('[inert]')).toBeNull();
-  fireEvent.click(editWidth);
-  const width = within(widthGroup).getByRole('spinbutton');
+  expect(outlines).not.toBeChecked();
+  expect(allowHover).toBeChecked();
+  await user.click(
+    screen.getByRole('button', {name: /enter custom value for hover outline width/i})
+  );
+  const width = screen.getByRole('spinbutton', {name: 'Hover Outline Width'});
   fireEvent.change(width, {target: {value: '2'}});
   fireEvent.blur(width);
   expect(updateLayerVisConfig).toHaveBeenLastCalledWith({thickness: 2});
+  expect(outlines).not.toBeChecked();
 
+  fireEvent.click(allowHover);
+  const widthGroup = screen.getByText('Stroke Width').closest('.layer-config-group') as HTMLElement;
+  expect(width.closest('[inert]')).not.toBeNull();
   fireEvent.click(outlines);
-  expect(editWidth.closest('[inert]')).not.toBeNull();
+  expect(width.closest('[inert]')).toBeNull();
+  expect(width).toHaveValue(2);
+  expect(within(widthGroup).getByRole('spinbutton')).toBe(width);
+  fireEvent.click(outlines);
+  fireEvent.click(allowHover);
+  expect(screen.getByRole('spinbutton', {name: 'Hover Outline Width'})).toHaveValue(2);
+});
+
+test.each([{enable3d: true}, {elevationOffset: 10}])(
+  'GeoJSON points disable width when the renderer omits the hover overlay: %j',
+  async visConfig => {
+    await renderGeojsonConfigurator([{type: 'Point', coordinates: [0, 0]}], {
+      ...visConfig,
+      allowHover: true,
+      stroked: false
+    });
+    const editWidth = screen.getByLabelText(/enter custom value for stroke width/i);
+    expect(editWidth.closest('[inert]')).not.toBeNull();
+    expect(screen.queryByText('Hover Outline Width')).toBeNull();
+  }
+);
+
+test('GeoJSON lines keep width editable alongside points with hover and outlines off', async () => {
+  await renderGeojsonConfigurator([lineGeometry, {type: 'Point', coordinates: [1, 1]}], {
+    allowHover: false,
+    stroked: false
+  });
+  const group = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
+  expect(within(group).getByRole('checkbox')).not.toBeChecked();
+  await userEvent
+    .setup()
+    .click(screen.getByRole('button', {name: /enter custom value for stroke width/i}));
+  expect(screen.getByRole('spinbutton', {name: /stroke width/i})).toBeEnabled();
 });
 
 test('GeoJSON line-only stroke color is editable with a saved stroked setting of false', async () => {
