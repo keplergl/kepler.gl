@@ -1846,6 +1846,10 @@ export default function LayerConfiguratorFactory(
         meta: {featureTypes = {}},
         config: {visConfig}
       } = layer;
+      const lineOnly = featureTypes.line && !featureTypes.point && !featureTypes.polygon;
+      const pointOutlinesOff = Boolean(
+        featureTypes.point && !featureTypes.line && !featureTypes.polygon && !visConfig.stroked
+      );
       const elevationOffsetActive = Boolean(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
@@ -1874,7 +1878,7 @@ export default function LayerConfiguratorFactory(
 
           {/* stroke color */}
           <LayerConfigGroup
-            {...layer.visConfigSettings.stroked}
+            {...(lineOnly ? {} : layer.visConfigSettings.stroked)}
             {...visConfiguratorProps}
             label="layer.strokeColor"
             disabled={Boolean(featureTypes.polygon && elevationOffsetActive)}
@@ -1901,27 +1905,29 @@ export default function LayerConfiguratorFactory(
             {...(featureTypes.polygon ? layer.visConfigSettings.stroked : {})}
             label="layer.strokeWidth"
             collapsible
-            disabled={Boolean(featureTypes.polygon && elevationOffsetActive)}
+            disabled={pointOutlinesOff || Boolean(featureTypes.polygon && elevationOffsetActive)}
           >
-            {layer.config.sizeField ? (
-              <VisConfigSlider
-                {...layer.visConfigSettings.sizeRange}
-                {...visConfiguratorProps}
-                label={false}
-              />
-            ) : (
-              <VisConfigSlider
-                {...layer.visConfigSettings.thickness}
-                {...visConfiguratorProps}
-                label={false}
-              />
-            )}
-            <ConfigGroupCollapsibleContent>
-              <ChannelByValueSelector
-                channel={layer.visualChannels.size}
-                {...layerChannelConfigProps}
-              />
-            </ConfigGroupCollapsibleContent>
+            <div inert={pointOutlinesOff}>
+              {layer.config.sizeField ? (
+                <VisConfigSlider
+                  {...layer.visConfigSettings.sizeRange}
+                  {...visConfiguratorProps}
+                  label={false}
+                />
+              ) : (
+                <VisConfigSlider
+                  {...layer.visConfigSettings.thickness}
+                  {...visConfiguratorProps}
+                  label={false}
+                />
+              )}
+              <ConfigGroupCollapsibleContent>
+                <ChannelByValueSelector
+                  channel={layer.visualChannels.size}
+                  {...layerChannelConfigProps}
+                />
+              </ConfigGroupCollapsibleContent>
+            </div>
           </LayerConfigGroup>
 
           {featureTypes.line ? (

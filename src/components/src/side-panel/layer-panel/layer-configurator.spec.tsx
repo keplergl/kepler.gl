@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
+import type {Geometry} from 'geojson';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {ThemeProvider} from 'styled-components';
@@ -18,6 +19,7 @@ import {
 import SchemaManager from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
+import type {LayerVisConfig} from '@kepler.gl/types';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import LayerConfiguratorFactory from './layer-configurator';
@@ -358,12 +360,29 @@ test.each([
   }
 );
 
-test.each([
-  ['polygon only', false, true, 0],
-  ['line only', true, false, 0],
-  ['mixed with polygon outlines off', true, true, 0],
-  ['mixed with polygon elevation offset', true, true, 25]
-])('groups editable dash lengths for GeoJSON lines: %s', async (_name, line, area, offset) => {
+const lineGeometry: Geometry = {
+  type: 'LineString',
+  coordinates: [
+    [0, 0],
+    [1, 1]
+  ]
+};
+const polygonGeometry: Geometry = {
+  type: 'Polygon',
+  coordinates: [
+    [
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [0, 0]
+    ]
+  ]
+};
+
+async function renderGeojsonConfigurator(
+  geometries: Geometry[],
+  visConfig: Partial<LayerVisConfig> = {}
+) {
   const dataset = new KeplerTable({
     info: {id: 'geometry', label: 'Geometry'},
     color: [0, 0, 0]
@@ -371,46 +390,7 @@ test.each([
   await dataset.importData({
     data: {
       fields: [{name: 'geometry', type: 'geojson', analyzerType: 'GEOMETRY'}],
-      rows: [
-        ...(line
-          ? [
-              [
-                {
-                  type: 'Feature',
-                  properties: {},
-                  geometry: {
-                    type: 'LineString',
-                    coordinates: [
-                      [0, 0],
-                      [1, 1]
-                    ]
-                  }
-                }
-              ]
-            ]
-          : []),
-        ...(area
-          ? [
-              [
-                {
-                  type: 'Feature',
-                  properties: {},
-                  geometry: {
-                    type: 'Polygon',
-                    coordinates: [
-                      [
-                        [0, 0],
-                        [0, 1],
-                        [1, 1],
-                        [0, 0]
-                      ]
-                    ]
-                  }
-                }
-              ]
-            ]
-          : [])
-      ]
+      rows: geometries.map(geometry => [{type: 'Feature', properties: {}, geometry}])
     }
   });
   const layer = new KeplerGlLayers.GeojsonLayer({
@@ -419,7 +399,7 @@ test.each([
     columns: {geojson: {value: 'geometry', fieldIdx: 0}}
   });
   layer.setInitialLayerConfig(dataset);
-  layer.updateLayerVisConfig({stroked: Boolean(offset), elevationOffset: offset});
+  layer.updateLayerVisConfig(visConfig);
   const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
   const Configurator = () => {
     const [, refresh] = React.useReducer(count => count + 1, 0);
@@ -436,7 +416,10 @@ test.each([
           refresh();
         }}
         updateLayerVisualChannelConfig={jest.fn()}
-        updateLayerColorUI={jest.fn()}
+        updateLayerColorUI={(property, config) => {
+          layer.updateLayerColorUI(property, config);
+          refresh();
+        }}
         updateLayerTextLabel={jest.fn()}
       />
     );
@@ -445,6 +428,55 @@ test.each([
     <IntlWrapper>
       <Configurator />
     </IntlWrapper>
+  );
+  return updateLayerVisConfig;
+}
+
+test('GeoJSON point stroke width follows the outline switch', async () => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator([
+    {type: 'Point', coordinates: [0, 0]}
+  ]);
+  const colorGroup = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
+  const outlines = within(colorGroup).getByRole('checkbox');
+  const widthGroup = screen.getByText('Stroke Width').closest('.layer-config-group') as HTMLElement;
+  const editWidth = within(widthGroup).getByLabelText(/enter custom value/i);
+  expect(outlines).not.toBeChecked();
+  expect(editWidth.closest('[inert]')).not.toBeNull();
+
+  fireEvent.click(outlines);
+  expect(outlines).toBeChecked();
+  expect(editWidth.closest('[inert]')).toBeNull();
+  fireEvent.click(editWidth);
+  const width = within(widthGroup).getByRole('spinbutton');
+  fireEvent.change(width, {target: {value: '2'}});
+  fireEvent.blur(width);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({thickness: 2});
+
+  fireEvent.click(outlines);
+  expect(editWidth.closest('[inert]')).not.toBeNull();
+});
+
+test('GeoJSON line-only stroke color is editable with a saved stroked setting of false', async () => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator([lineGeometry], {stroked: false});
+  const group = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
+  expect(within(group).queryByRole('checkbox')).toBeNull();
+
+  const user = userEvent.setup();
+  await user.click(group.querySelector('.color-selector__selector') as HTMLElement);
+  await user.click(within(group).getByText('Color Picker'));
+  fireEvent.change(within(group).getByLabelText(/hex/i), {target: {value: '123456'}});
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({strokeColor: [18, 52, 86]});
+});
+
+test.each<[string, boolean, boolean, number]>([
+  ['polygon only', false, true, 0],
+  ['line only', true, false, 0],
+  ['mixed with polygon outlines off', true, true, 0],
+  ['mixed with polygon elevation offset', true, true, 25]
+])('groups editable dash lengths for GeoJSON lines: %s', async (_name, line, area, offset) => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator(
+    [...(line ? [lineGeometry] : []), ...(area ? [polygonGeometry] : [])],
+    {stroked: Boolean(offset), elevationOffset: offset}
   );
   const dashGroup = screen.queryByText('Dashed strokes')?.closest('.layer-config-group');
   const toggle = dashGroup
