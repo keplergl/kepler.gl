@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {Tile3DLayer as DeckTile3DLayer} from '@deck.gl/geo-layers';
 import {COORDINATE_SYSTEM, LightingEffect as DeckLightingEffect} from '@deck.gl/core';
 import type {Layer as DeckLayer, LayersList} from '@deck.gl/core';
@@ -497,6 +498,8 @@ export default class Tile3DLayer extends Layer {
     _cacheKey?: string;
   } | null = null;
 
+  private _renderedAccessToken?: string;
+  private _tokenRevision = 0;
   private _layerCallbacks: BindedLayerCallbacks | null = null;
   private _hasFittedBounds = false;
   /** Set when the tileset request fails, so the layer panel can explain why nothing drew. */
@@ -522,6 +525,20 @@ export default class Tile3DLayer extends Layer {
         }
       ]
     };
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Point color', type: 'color'},
+      {
+        name: 'pointSize',
+        label: 'Point size',
+        range: this.visConfigSettings.pointSize.range,
+        step: this.visConfigSettings.pointSize.step
+      }
+    ];
+    return props;
   }
 
   get type(): string {
@@ -696,7 +713,7 @@ export default class Tile3DLayer extends Layer {
     if (center) {
       const lng = center[0];
       const lat = center[1];
-      const zoom = tileset3d.zoom || 14;
+      const zoom = tileset3d.zoom ?? 14;
       // Approximate half-span in degrees based on zoom level
       const span = 180 / Math.pow(2, zoom);
       this.updateMeta({
@@ -720,6 +737,16 @@ export default class Tile3DLayer extends Layer {
     }
   };
 
+  // Keep this custom prop stable: deck.gl invalidates every cached tile
+  // sublayer whenever an untyped callback prop changes identity.
+  _onTilesetError = (kind: Tile3DLoadErrorKind | null): void => {
+    const previous = this.tilesetLoadError;
+    this.tilesetLoadError = kind;
+    if (kind || previous) {
+      this._layerCallbacks?.onTilesetLoadError?.(kind);
+    }
+  };
+
   _onTileUnload = (_tile: Tile3D): void => {
     /* noop */
   };
@@ -729,6 +756,11 @@ export default class Tile3DLayer extends Layer {
     const {tile3dUrl, tile3dAccessToken} = data || {};
     if (!tile3dUrl) {
       return [];
+    }
+
+    if (this._renderedAccessToken !== tile3dAccessToken) {
+      this._renderedAccessToken = tile3dAccessToken;
+      this._tokenRevision++;
     }
 
     this._layerCallbacks = layerCallbacks || null;
@@ -748,7 +780,8 @@ export default class Tile3DLayer extends Layer {
 
     return [
       new KeplerTile3DLayer({
-        id: defaultLayerProps.id,
+        // A new ID makes deck finalize the previous layer instead of transferring its state.
+        id: `${defaultLayerProps.id}-${this._tokenRevision}`,
         coordinateSystem: defaultLayerProps.coordinateSystem,
         wrapLongitude: defaultLayerProps.wrapLongitude,
         visible: defaultLayerProps.visible,
@@ -758,20 +791,16 @@ export default class Tile3DLayer extends Layer {
         onTilesetLoad: this._onTilesetLoad,
         // Deck forwards this prop; _loadTileset reads it when the tileset request fails.
         // @ts-expect-error onTilesetError is not part of deck.gl Tile3DLayer props
-        onTilesetError: (kind: Tile3DLoadErrorKind | null) => {
-          const previous = this.tilesetLoadError;
-          this.tilesetLoadError = kind;
-          if (kind || previous) {
-            this._layerCallbacks?.onTilesetLoadError?.(kind);
-          }
-        },
+        onTilesetError: this._onTilesetError,
         onTileLoad: this._onTileLoad,
         onTileUnload: this._onTileUnload,
         getPointColor: pointColor,
         pointSize: visConfig.pointSize ?? 2,
         // Picking is off by default (no tooltip fields). Enable it while
-        // placing annotations so snap can reconstruct XYZ from mesh depth.
-        pickable: Boolean(opts.experimentalContext?.isAnnotationMode),
+        // placing annotations or sketch vertices so snap can reconstruct XYZ from mesh depth.
+        pickable: Boolean(
+          opts.experimentalContext?.isAnnotationMode || opts.experimentalContext?.pick3DSurfaces
+        ),
         opacity: visConfig.opacity ?? 1,
         extensions: EMPTY_EXTENSIONS,
         parameters: DEPTH_TEST_PARAMS

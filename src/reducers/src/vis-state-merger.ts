@@ -7,13 +7,23 @@ import flattenDeep from 'es-toolkit/compat/flattenDeep';
 import deepmerge from 'deepmerge';
 import {
   arrayInsert,
+  normalizeCameraBookmarks,
+  normalizeAnnotationViewport,
+  normalizeAnnotationReadout,
+  normalizeAnnotationCaption,
+  normalizeAnnotationLabelBackground,
+  normalizeAnnotationElevation,
+  normalizeAnnotationVerticalScale,
+  normalizeRulerStyle,
+  normalizeCameraTour,
   combineSplitMapsByIndex,
   getInitialMapLayersForSplitMap,
   applyFiltersToDatasets,
   validateFiltersUpdateDatasets,
   findById,
   aggregate,
-  isPlainObject
+  isPlainObject,
+  normalizeLayerPropertyTransitions
 } from '@kepler.gl/utils';
 
 import {
@@ -27,12 +37,15 @@ import {createEffect} from '@kepler.gl/effects';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {
   AGGREGATION_TYPES,
+  LAYER_TYPES,
   DEFAULT_TEXT_LABEL,
   LAYER_BLENDINGS,
   OVERLAY_BLENDINGS,
+  AnnotationKind,
   isAnnotationKind,
   INITIAL_ANNOTATION_LINE_COLOR,
-  INITIAL_ANNOTATION_LINE_WIDTH
+  INITIAL_ANNOTATION_LINE_WIDTH,
+  COMPARE_TYPES
 } from '@kepler.gl/constants';
 import {CURRENT_VERSION, VisState, VisStateMergers, KeplerGLSchemaClass} from '@kepler.gl/schemas';
 
@@ -53,7 +66,8 @@ import {
   SavedAnimationConfig,
   LayerOrder,
   LayerOrderGroup,
-  ChartConfig
+  ChartConfig,
+  Annotation
 } from '@kepler.gl/types';
 import {KeplerTable, Datasets, assignGpuChannels, resetFilterGpuMode} from '@kepler.gl/table';
 
@@ -160,9 +174,9 @@ export function parseLayerConfig(
   return schema.parseSavedConfig(savedConfig)?.visState?.layers?.[0];
 }
 
-function insertItemBasedOnPreservedOrder(
-  currentItems: Filter[],
-  items: Filter[],
+function insertItemBasedOnPreservedOrder<T extends {id: string}>(
+  currentItems: T[],
+  items: T[],
   preservedOrder: any[] = [],
   defaultStart?: boolean
 ) {
@@ -477,6 +491,10 @@ export function mergeLayerOrder<S extends VisState>(
   };
 }
 
+function isCompareType(value: unknown): value is TooltipInfo['config']['compareType'] {
+  return Object.values(COMPARE_TYPES).includes(value as string);
+}
+
 /**
  * Merge interactions with saved config
  *
@@ -508,9 +526,10 @@ export function mergeInteractions<S extends VisState>(
       let configToMerge = configSaved;
 
       if (key === 'tooltip') {
+        const savedTooltipConfig = configSaved as SavedInteractionConfig['tooltip'];
         const {mergedTooltip, unmergedTooltip} = mergeInteractionTooltipConfig(
           state,
-          configSaved as SavedInteractionConfig['tooltip']
+          savedTooltipConfig
         );
 
         // merge new dataset tooltips with original dataset tooltips
@@ -518,7 +537,17 @@ export function mergeInteractions<S extends VisState>(
           fieldsToShow: {
             ...(currentConfig as TooltipInfo['config']).fieldsToShow,
             ...mergedTooltip
-          }
+          },
+          ...(savedTooltipConfig.timezone !== undefined
+            ? {timezone: savedTooltipConfig.timezone}
+            : {}),
+          // saved maps write the compare settings with the tooltip; an older config may omit them
+          ...(typeof savedTooltipConfig.compareMode === 'boolean'
+            ? {compareMode: savedTooltipConfig.compareMode}
+            : {}),
+          ...(isCompareType(savedTooltipConfig.compareType)
+            ? {compareType: savedTooltipConfig.compareType}
+            : {})
         };
 
         if (Object.keys(unmergedTooltip).length) {
@@ -537,7 +566,12 @@ export function mergeInteractions<S extends VisState>(
                   ...currentConfig,
                   ...configToMerge
                 },
-                Object.keys(currentConfig)
+                // These optional settings may be absent from legacy/default configs.
+                [
+                  ...Object.keys(currentConfig),
+                  ...(key === 'geocoder' ? ['focusMode'] : []),
+                  ...(key === 'brush' ? ['endpoint', 'showBrush'] : [])
+                ]
               )
             }
           : {})
@@ -593,6 +627,13 @@ function combineInteractionConfigs(configs: SavedInteractionConfig[]): SavedInte
         toBeCombinedProps.map(p => p.compareType)
       );
 
+      const hasTimezone = toBeCombinedProps.some(p => p?.timezone !== undefined);
+      if (hasTimezone) {
+        combined[key].timezone = getValueWithHighestOccurrence(
+          toBeCombinedProps.map(p => p?.timezone)
+        );
+      }
+
       // combine fieldsToShow among all dataset ids
       combined[key].fieldsToShow = toBeCombinedProps
         .map(p => p.fieldsToShow)
@@ -622,10 +663,22 @@ function combineInteractionConfigs(configs: SavedInteractionConfig[]): SavedInte
       // keep the biggest brush size
       combined[key].size =
         aggregate(toBeCombinedProps, AGGREGATION_TYPES.maximum, p => p.size) ?? null;
+      const endpoint = toBeCombinedProps.find(p => p?.endpoint !== undefined)?.endpoint;
+      if (endpoint !== undefined) {
+        combined[key].endpoint = endpoint;
+      }
     }
 
     if (key === 'geocoder') {
       combined[key].limitSearch = toBeCombinedProps.some(p => p?.limitSearch);
+      const focusMode = toBeCombinedProps.find(p => p?.focusMode)?.focusMode;
+      if (focusMode) {
+        combined[key].focusMode = focusMode;
+      }
+      const color = toBeCombinedProps.find(p => p?.color)?.color;
+      if (color) {
+        combined[key].color = color;
+      }
     }
 
     if (key === 'legend') {
@@ -831,6 +884,30 @@ export function mergeEffects<S extends VisState>(
   };
 }
 
+function replaceAnnotationDatasetIds(
+  annotations: Annotation[] | undefined,
+  dataId: string,
+  dataIdToUse: string
+): Annotation[] | null {
+  const replaced = annotations?.flatMap(annotation => {
+    const replaceReadout =
+      annotation.readout?.type === 'count' && annotation.readout.dataId === dataId;
+    const elevation = annotation.kind === AnnotationKind.POINT ? annotation.elevation : undefined;
+    const field = elevation?.field;
+    if (!replaceReadout && field?.dataId !== dataId) return [];
+    return [
+      {
+        ...annotation,
+        ...(replaceReadout ? {readout: {type: 'count' as const, dataId: dataIdToUse}} : {}),
+        ...(elevation && field?.dataId === dataId
+          ? {elevation: {...elevation, field: {...field, dataId: dataIdToUse}}}
+          : {})
+      }
+    ];
+  });
+  return replaced?.length ? replaced : null;
+}
+
 /**
  * Merge annotations with saved config
  */
@@ -846,27 +923,74 @@ export function mergeAnnotations<S extends VisState>(state: S, annotations: any[
         a.id &&
         !existingIds.has(a.id) &&
         isAnnotationKind(a.kind) &&
-        Array.isArray(a.anchorPoint) &&
-        (a.anchorPoint.length === 2 || a.anchorPoint.length === 3) &&
-        a.anchorPoint.every(value => Number.isFinite(value))
+        (a.viewport == null ||
+          (a.kind === AnnotationKind.TEXT && normalizeAnnotationViewport(a.viewport))) &&
+        (a.readout == null || normalizeAnnotationReadout(a.readout)) &&
+        ((a.viewport && a.anchorPoint == null) ||
+          (Array.isArray(a.anchorPoint) &&
+            (a.anchorPoint.length === 2 || a.anchorPoint.length === 3) &&
+            a.anchorPoint.every(value => Number.isFinite(value)))) &&
+        (a.kind !== AnnotationKind.RULER ||
+          (Array.isArray(a.endPoint) &&
+            (a.endPoint.length === 2 || a.endPoint.length === 3) &&
+            a.endPoint.every(value => Number.isFinite(value))))
     )
-    .map(a => ({
-      isVisible: true,
-      autoSize: true,
-      autoSizeY: true,
-      label: '',
-      lineColor: INITIAL_ANNOTATION_LINE_COLOR,
-      lineWidth: INITIAL_ANNOTATION_LINE_WIDTH,
-      textWidth: 0,
-      textHeight: 0,
-      ...a
-    }));
+    .map(a => {
+      const annotation = {
+        isVisible: true,
+        autoSize: true,
+        autoSizeY: true,
+        label: '',
+        lineColor: INITIAL_ANNOTATION_LINE_COLOR,
+        lineWidth: INITIAL_ANNOTATION_LINE_WIDTH,
+        textWidth: 0,
+        textHeight: 0,
+        ...a,
+        ...(a.kind === AnnotationKind.RULER
+          ? {
+              showCustomText: a.showCustomText ?? true,
+              showDistance: a.showDistance ?? true
+            }
+          : {})
+      };
+      delete annotation.labelBackground;
+      const background = normalizeAnnotationLabelBackground(a.labelBackground);
+      if (background) annotation.labelBackground = background;
+      delete annotation.elevation;
+      const elevation =
+        a.kind === AnnotationKind.POINT && normalizeAnnotationElevation(a.elevation, a.anchorPoint);
+      if (elevation) annotation.elevation = elevation;
+      delete annotation.verticalScale;
+      const verticalScale =
+        a.kind === AnnotationKind.POINT && normalizeAnnotationVerticalScale(a.verticalScale);
+      if (verticalScale) annotation.verticalScale = verticalScale;
+      delete annotation.rulerStyle;
+      const style = a.kind === AnnotationKind.RULER && normalizeRulerStyle(a.rulerStyle);
+      if (style) annotation.rulerStyle = style;
+      annotation.anchorPoint = a.anchorPoint ?? [0, 0];
+      delete annotation.viewport;
+      delete annotation.readout;
+      Object.assign(annotation, normalizeAnnotationCaption(a));
+      const propertyTransitions = normalizeLayerPropertyTransitions(a.propertyTransitions);
+      if (propertyTransitions === undefined) delete annotation.propertyTransitions;
+      else annotation.propertyTransitions = propertyTransitions;
+      return annotation;
+    });
   if (!validAnnotations.length) {
     return state;
   }
   return {
     ...state,
-    annotations: [...state.annotations, ...validAnnotations]
+    annotations: validAnnotations.reduce(
+      (merged, annotation) =>
+        insertItemBasedOnPreservedOrder(
+          merged,
+          [annotation],
+          state.preserveAnnotationOrder,
+          state.preserveAnnotationOrder?.includes(annotation.id)
+        ),
+      state.annotations
+    )
   };
 }
 
@@ -970,7 +1094,7 @@ export function mergeAnimationConfig<S extends VisState>(
   state: S,
   animation: NonNullable<ParsedConfig['visState']>['animationConfig']
 ): S {
-  if (animation && animation.currentTime) {
+  if (animation && (animation.currentTime != null || animation.propertyTransitions)) {
     return {
       ...state,
       animationConfig: {
@@ -985,8 +1109,12 @@ export function mergeAnimationConfig<S extends VisState>(
 }
 
 function combineAnimationConfigs(configs: SavedAnimationConfig[]): SavedAnimationConfig {
+  const propertyTransitions = configs.find(
+    config => config.propertyTransitions?.dataTime?.length
+  )?.propertyTransitions;
   // get the smallest values of currentTime and speed among all configs
   return {
+    ...(propertyTransitions && {propertyTransitions}),
     currentTime: aggregate(configs, AGGREGATION_TYPES.minimum, c => c.currentTime) ?? null,
     speed: aggregate(configs, AGGREGATION_TYPES.minimum, c => c.speed) ?? null,
     // and the most common time format and timezone among the configs that set one
@@ -1116,7 +1244,11 @@ export function validateSavedTextLabel(
         // of false with the aggregation default of true.
         [key]: key === 'field' ? field : textLabel[key] ?? layerTextLabel[key]
       }),
-      {}
+      options.layerType === LAYER_TYPES.point &&
+        typeof textLabel.angleField === 'string' &&
+        textLabel.angleField
+        ? {angleField: textLabel.angleField}
+        : {}
     );
   });
 }
@@ -1308,6 +1440,7 @@ export function validateLayerWithData(
     isVisible: savedLayer.config.isVisible,
     hidden: savedLayer.config.hidden,
     isIncludedInLegend: savedLayer.config.isIncludedInLegend,
+    propertyTransitions: savedLayer.config.propertyTransitions,
     columnMode: savedLayer.config.columnMode,
     highlightColor: savedLayer.config.highlightColor
   });
@@ -1322,6 +1455,14 @@ export function validateLayerWithData(
       options
     );
     if (columns) {
+      if (
+        type === LAYER_TYPES.contour &&
+        savedLayer.config.columns?.value &&
+        !columns.value?.value
+      ) {
+        // Retain unresolved weights so contour validation reports them instead of using density.
+        columns.value = {...columns.value, value: savedLayer.config.columns.value, fieldIdx: -1};
+      }
       newLayer.updateLayerConfig({
         columns: {
           ...newLayer.config.columns,
@@ -1361,9 +1502,21 @@ export function validateLayerWithData(
     ? newLayer.validateVisConfig(dataset, copiedVisConfig)
     : copiedVisConfig;
 
+  const savedTooltipFields = savedLayer.config.tooltipFields;
+  const tooltipFields = Array.isArray(savedTooltipFields)
+    ? [...new Set(savedTooltipFields)].filter(name => fields.some(field => field.name === name))
+    : undefined;
+
   newLayer.updateLayerConfig({
     visConfig,
-    textLabel
+    textLabel,
+    ...(tooltipFields ? {tooltipFields} : {}),
+    // Tile properties may be absent from dataset metadata; retain the saved name.
+    ...(type === LAYER_TYPES.vectorTile &&
+    'uniqueIdField' in savedLayer.config &&
+    typeof savedLayer.config.uniqueIdField === 'string'
+      ? {uniqueIdField: savedLayer.config.uniqueIdField}
+      : {})
   });
 
   // visual channel field is saved to be {name, type}
@@ -1465,6 +1618,21 @@ function getValueWithHighestOccurrence<T>(arr: T[]): T | null {
 
 export const VIS_STATE_MERGERS: VisStateMergers<any> = [
   {
+    prop: 'cameraTour',
+    merge: (state, tour) =>
+      state.cameraTour ? state : {...state, cameraTour: normalizeCameraTour(tour)}
+  },
+  {
+    prop: 'cameraBookmarks',
+    merge: (state, bookmarks) => ({
+      ...state,
+      cameraBookmarks: normalizeCameraBookmarks([
+        ...(state.cameraBookmarks || []),
+        ...normalizeCameraBookmarks(bookmarks)
+      ])
+    })
+  },
+  {
     merge: mergeLayers,
     prop: 'layers',
     toMergeProp: 'layerToBeMerged',
@@ -1494,7 +1662,9 @@ export const VIS_STATE_MERGERS: VisStateMergers<any> = [
   {
     merge: mergeAnnotations,
     prop: 'annotations',
-    toMergeProp: 'annotationsToBeMerged'
+    toMergeProp: 'annotationsToBeMerged',
+    preserveOrder: 'preserveAnnotationOrder',
+    replaceParentDatasetIds: replaceAnnotationDatasetIds
   },
   {
     merge: mergeInteractions,

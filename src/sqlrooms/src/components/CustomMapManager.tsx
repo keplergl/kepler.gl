@@ -13,9 +13,15 @@ import {
   PanelTitleFactory,
   SidePanelSection,
   Button,
+  TippyTooltip,
   Icons
 } from '@kepler.gl/components';
-import {SIDEBAR_PANELS, ADD_MAP_STYLE_ID} from '@kepler.gl/constants';
+import {
+  SIDEBAR_PANELS,
+  ADD_MAP_STYLE_ID,
+  BACKGROUND_LAYER_GROUP,
+  BACKGROUND_LAYER_GROUP_SLUG
+} from '@kepler.gl/constants';
 import {MapStyle} from '@kepler.gl/reducers';
 
 import {getKeplerFactory} from './KeplerInjector';
@@ -99,6 +105,7 @@ const MapStyleDropdown: React.FC<{
   onChange: (styleType: string) => void;
   customMapStylesActions?: any;
 }> = ({mapStyle, onChange, customMapStylesActions}) => {
+  const intl = useIntl();
   const {mapStyles, styleType} = mapStyle;
   const currentStyle = mapStyles[styleType];
 
@@ -137,17 +144,25 @@ const MapStyleDropdown: React.FC<{
               {style.custom && customMapStylesActions?.[style.id] && (
                 <div className="flex items-center" onClick={e => e.stopPropagation()}>
                   {customMapStylesActions[style.id].map((action: any) => (
-                    <button
+                    <TippyTooltip
                       key={action.id}
-                      onClick={e => {
-                        e.stopPropagation();
-                        action.onClick();
-                      }}
-                      className="rounded bg-white p-1 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
-                      title={action.tooltip}
+                      placement="top"
+                      delay={[500, 0]}
+                      render={() => (
+                        <span role="tooltip">{intl.formatMessage({id: action.tooltip})}</span>
+                      )}
                     >
-                      <action.IconComponent height="16px" />
-                    </button>
+                      <button
+                        onClick={e => {
+                          e.stopPropagation();
+                          action.onClick();
+                        }}
+                        className="rounded bg-white p-1 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
+                        aria-label={intl.formatMessage({id: action.tooltip})}
+                      >
+                        <action.IconComponent height="16px" />
+                      </button>
+                    </TippyTooltip>
                   ))}
                 </div>
               )}
@@ -190,7 +205,12 @@ export const CustomMapManager: React.FC<CustomMapManagerProps> = ({mapId}) => {
 
   const {mapStyle} = keplerState;
   const currentStyle = mapStyle.mapStyles[mapStyle.styleType] || {};
-  const editableLayers = (currentStyle as any).layerGroups || [];
+  const configuredLayerGroups = (currentStyle as any).layerGroups || [];
+  const editableLayers = keplerState.mapState.globe?.enabled
+    ? configuredLayerGroups.filter(({slug}) => slug !== BACKGROUND_LAYER_GROUP_SLUG)
+    : configuredLayerGroups.some(({slug}) => slug === BACKGROUND_LAYER_GROUP_SLUG)
+    ? configuredLayerGroups
+    : [...configuredLayerGroups, BACKGROUND_LAYER_GROUP];
 
   return (
     <CustomMapManagerContainer>

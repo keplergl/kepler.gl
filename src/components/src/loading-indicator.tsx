@@ -183,7 +183,12 @@ const LoadingIndicator: React.FC<LoadingIndicatorProps & {theme: any}> = ({
     typeof displayPercent === 'number' && displayPercent > 0 ? displayPercent : null;
 
   return (
-    <StyledContainer $isVisible={isVisible} $left={left} $bottomOffset={bottomOffset}>
+    <StyledContainer
+      aria-hidden={!isVisible}
+      $isVisible={isVisible}
+      $left={left}
+      $bottomOffset={bottomOffset}
+    >
       <StyledLabel>Loading...</StyledLabel>
       {displayMessage
         ? displayMessage.split('\n').map(line => <StyledHint key={line}>{line}</StyledHint>)

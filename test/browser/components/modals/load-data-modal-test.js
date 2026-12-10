@@ -85,11 +85,11 @@ test('Components -> LoadDataModal -> DuckDB demo sample shortcut', t => {
   );
   const Placeholder = () => <div />;
   const loadingMethods = [
+    {id: 'sample', label: 'modal.loadData.upload', elementType: Sample},
     {id: 'upload', label: 'modal.loadData.upload', elementType: Upload},
     {id: 'tileset', label: 'modal.loadData.tileset', elementType: Placeholder},
     {id: 'remote', label: 'modal.loadData.upload', elementType: Placeholder},
-    {id: 'storage', label: 'modal.loadData.storage', elementType: Placeholder},
-    {id: 'sample', label: 'modal.loadData.upload', elementType: Sample}
+    {id: 'storage', label: 'modal.loadData.storage', elementType: Placeholder}
   ];
   const wrapper = mountWithTheme(
     <IntlWrapper>
@@ -97,7 +97,7 @@ test('Components -> LoadDataModal -> DuckDB demo sample shortcut', t => {
     </IntlWrapper>
   );
 
-  t.equal(wrapper.find(Sample).length, 1, 'should show the sample gallery by default');
+  t.equal(wrapper.find(Sample).length, 1, 'sample-first configuration opens the gallery');
   wrapper.find('.duckdb-demo-add-data').first().simulate('click');
   t.equal(wrapper.find(Upload).length, 1, 'sample gallery shortcut should open file upload');
   t.end();
@@ -340,11 +340,11 @@ test('Components -> LoadDataModal -> one unchecked dataset stays out', t => {
     'Add Data commits only the checked dataset'
   );
 
-  const tabs = wrapper.find('.load-data-modal__tab__item');
+  const labels = wrapper.find('.load-data-modal__tab__item span');
   let clickedStorage = false;
-  for (let i = 0; i < tabs.length; i++) {
-    if (tabs.at(i).text() === 'Load from Storage') {
-      tabs.at(i).simulate('click');
+  for (let i = 0; i < labels.length; i++) {
+    if (labels.at(i).text() === 'Load from Storage') {
+      labels.at(i).simulate('click');
       clickedStorage = true;
       break;
     }

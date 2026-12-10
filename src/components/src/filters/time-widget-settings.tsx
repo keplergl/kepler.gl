@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useId, useMemo, useState} from 'react';
 import styled from 'styled-components';
+import moment from 'moment';
 import ItemSelector from '../common/item-selector/item-selector';
 import FieldSelectorFactory from '../common/field-selector';
 import Switch from '../common/switch';
-import {ArrowRight} from '../common/icons';
+import TippyTooltip from '../common/tippy-tooltip';
+import {ArrowDown} from '../common/icons';
+import {IconRoundSmall, Input, PanelLabel, PanelLabelBold} from '../common/styled-components';
 import {
   TIME_AGGREGATION,
   AGGREGATION_TYPES,
   ALL_FIELD_TYPES,
   DEFAULT_COLOR_UI,
+  DEFAULT_TIME_FORMAT,
+  SCALE_TYPE_NAMES,
   durationMillisecond,
   durationSecond,
   durationMinute,
@@ -21,10 +26,20 @@ import {
   durationMonth,
   durationYear
 } from '@kepler.gl/constants';
-import {TimeRangeFilter, Field, ColorRange, ColorUI, NestedPartial} from '@kepler.gl/types';
+import {
+  TimeRangeFilter,
+  RangeFilter,
+  Field,
+  ColorRange,
+  ColorUI,
+  NestedPartial
+} from '@kepler.gl/types';
 import {Datasets} from '@kepler.gl/table';
+import {Layer} from '@kepler.gl/layers';
 import {
   getDefaultTimeFormat,
+  getNumericPlotInterval,
+  isLayerHistogramSupported,
   PLOT_NUM_GROUPS_ALL,
   PLOT_NUM_GROUPS_OPTIONS,
   DEFAULT_PLOT_NUM_GROUPS,
@@ -50,11 +65,150 @@ const INTERVAL_UNITS = [
   {id: 'year', label: 'Year', duration: durationYear}
 ];
 
+const TIME_FORMAT_OPTIONS = ['12-hour', '24-hour'] as const;
+const GROUP_SOURCE_OPTIONS = [
+  {id: 'independent', label: 'Independent'},
+  {id: 'layer', label: 'From layer'}
+];
+const SELECTOR_WIDTH = '160px';
+
+type HourCycle = (typeof TIME_FORMAT_OPTIONS)[number];
+
+const FORMAT_TOKENS =
+  /(\[[^[]*\])|(\\.)|(LTS|LT|[Hh]mm(ss)?|[Hh]{1,2}|k{1,2}|mm?|ss?|S{1,9}|[Aa]|.)/g;
+
+function tokenizeTimeFormat(format: string): string[] {
+  const tokens = format.match(FORMAT_TOKENS) || [];
+  return tokens.flatMap(token => {
+    if (token !== 'LT' && token !== 'LTS') {
+      return token;
+    }
+    const localizedFormat = moment.localeData().longDateFormat(token);
+    return localizedFormat?.match(FORMAT_TOKENS) || token;
+  });
+}
+
+function getHourTokenCycle(token: string): HourCycle | null {
+  if (/^(H{1,2}|k{1,2}|Hmm(ss)?)$/.test(token)) {
+    return '24-hour';
+  }
+  if (/^(h{1,2}|hmm(ss)?)$/.test(token)) {
+    return '12-hour';
+  }
+  return null;
+}
+
+function getHourCycle(format: string): HourCycle | null {
+  for (const token of tokenizeTimeFormat(format)) {
+    const hourCycle = getHourTokenCycle(token);
+    if (hourCycle) {
+      return hourCycle;
+    }
+  }
+  return null;
+}
+
+function getLocaleHourCycle(): HourCycle {
+  return getHourCycle(moment.localeData().longDateFormat('LT')) || '24-hour';
+}
+
+function updateHourCycle(format: string, hourCycle: HourCycle): string {
+  const tokens = tokenizeTimeFormat(format);
+  const hourIndexes: number[] = [];
+  const meridiemIndexes: number[] = [];
+
+  tokens.forEach((token, index) => {
+    if (getHourTokenCycle(token)) {
+      hourIndexes.push(index);
+      if (/^[Hh]mm(ss)?$/.test(token)) {
+        tokens[index] = `${hourCycle === '24-hour' ? 'H' : 'h'}${token.slice(1)}`;
+      } else {
+        tokens[index] = hourCycle === '24-hour' ? 'HH' : token.length === 2 ? 'hh' : 'h';
+      }
+    } else if (/^[Aa]$/.test(token)) {
+      meridiemIndexes.push(index);
+    }
+  });
+
+  if (!hourIndexes.length) {
+    return `${format} ${hourCycle === '24-hour' ? 'HH:mm' : 'hh:mm A'}`;
+  }
+
+  if (hourCycle === '24-hour') {
+    meridiemIndexes.forEach(index => {
+      tokens[index] = '';
+      const adjacentIndex = index < hourIndexes[0] ? index + 1 : index - 1;
+      if (/^\s$/.test(tokens[adjacentIndex] || '')) {
+        tokens[adjacentIndex] = '';
+      }
+    });
+    return tokens.join('');
+  }
+
+  if (!meridiemIndexes.length) {
+    const localeTokens = tokenizeTimeFormat(moment.localeData().longDateFormat('LT'));
+    const localeHourIndex = localeTokens.findIndex(token => Boolean(getHourTokenCycle(token)));
+    const localeMeridiemIndex = localeTokens.findIndex(token => /^[Aa]$/.test(token));
+    const meridiemToken = localeMeridiemIndex >= 0 ? localeTokens[localeMeridiemIndex] : 'A';
+
+    if (localeMeridiemIndex >= 0 && localeMeridiemIndex < localeHourIndex) {
+      tokens.splice(hourIndexes[0], 0, meridiemToken, ' ');
+    } else {
+      const lastTimeTokenIndex = tokens.reduce(
+        (lastIndex, token, index) =>
+          index >= hourIndexes[0] && /^(m{1,2}|s{1,2}|S{1,9})$/.test(token) ? index : lastIndex,
+        hourIndexes[hourIndexes.length - 1]
+      );
+      tokens.splice(lastTimeTokenIndex + 1, 0, ' ', meridiemToken);
+    }
+  }
+
+  return tokens.join('');
+}
+
 const SettingsPanel = styled.div`
+  position: relative;
   display: flex;
   flex-direction: column;
-  padding: 4px 0 8px 0;
+  padding: 12px;
+  margin-bottom: 8px;
+  background: ${props => props.theme.panelContentBackground};
+  border-top: 1px solid ${props => props.theme.panelBorderColor};
+  border-bottom: 1px solid ${props => props.theme.panelBorderColor};
   gap: 12px;
+
+  .timezone-field-selector {
+    max-width: 100%;
+  }
+
+  .timezone-field-selector .item-selector__dropdown {
+    ${props => props.theme.secondaryInput};
+  }
+`;
+
+const HideSettingsButton = styled(IconRoundSmall)`
+  position: absolute;
+  bottom: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: ${props => props.theme.panelContentBackground};
+  color: ${props => props.theme.textColor};
+
+  &:hover {
+    background: ${props => props.theme.panelBackgroundHover};
+    color: ${props => props.theme.panelHeaderIconHover};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.activeColor};
+    outline-offset: -2px;
+  }
 `;
 
 const AxisSection = styled.div`
@@ -63,13 +217,12 @@ const AxisSection = styled.div`
   gap: 6px;
 `;
 
-const AxisHeader = styled.div`
+const AxisHeader = styled(PanelLabelBold).attrs({as: 'div'})`
   display: flex;
   align-items: center;
   gap: 4px;
   color: ${props => props.theme.textColor};
-  font-size: 11px;
-  font-weight: 600;
+  margin-bottom: 0;
   white-space: nowrap;
 `;
 
@@ -77,82 +230,64 @@ const AxisRow = styled.div`
   display: flex;
   align-items: flex-end;
   flex-wrap: wrap;
-  gap: 25px;
+  gap: 12px;
 `;
 
 const FieldBlock = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  min-width: min(${SELECTOR_WIDTH}, 100%);
+  max-width: 100%;
 `;
 
-const FieldLabel = styled.span`
-  color: ${props => props.theme.labelColor};
-  font-size: 10px;
-  font-weight: 400;
+const ControlLabel = styled(PanelLabel)`
   white-space: nowrap;
 `;
 
+const FieldLabel = styled(ControlLabel).attrs({as: 'span'})``;
+
 const FieldValue = styled.span`
   color: ${props => props.theme.textColor};
-  font-size: 11px;
-  font-weight: 500;
-  width: 160px;
-  height: 28px;
-  display: flex;
-  align-items: center;
+  font-size: ${props => props.theme.inputFontSize};
+  font-weight: ${props => props.theme.inputFontWeight};
+  width: ${SELECTOR_WIDTH};
+  max-width: 100%;
+  height: ${props => props.theme.inputBoxHeight};
+  line-height: ${props => props.theme.inputBoxHeight};
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 `;
 
 const SelectorWrapper = styled.div`
-  width: 120px;
-
-  .item-selector__dropdown {
-    background: ${props => props.theme.secondaryInputBgd};
-    border-color: ${props => props.theme.secondaryInputBorderColor};
-    height: 28px;
-    padding: 2px 8px;
-    font-size: 11px;
-  }
+  width: ${SELECTOR_WIDTH};
+  max-width: 100%;
 `;
 
 const FieldSelectorWrapper = styled.div`
-  width: 160px;
-
-  .item-selector__dropdown {
-    background: ${props => props.theme.secondaryInputBgd};
-    border-color: ${props => props.theme.secondaryInputBorderColor};
-    height: 28px;
-    padding: 2px 8px;
-    font-size: 11px;
-  }
+  width: ${SELECTOR_WIDTH};
+  max-width: 100%;
 `;
 
 type StepInputProps = {
   $hasError?: boolean;
+  $fullWidth?: boolean;
 };
 
-const StepInput = styled.input<StepInputProps>`
-  width: 48px;
-  height: 28px;
-  padding: 2px 8px;
-  font-size: 11px;
-  border-radius: 4px;
-  border: 1px solid
-    ${props => (props.$hasError ? props.theme.errorColor : props.theme.secondaryInputBorderColor)};
-  background: ${props => props.theme.secondaryInputBgd};
-  color: ${props => props.theme.textColor};
-  outline: none;
-
-  &::-webkit-outer-spin-button,
-  &::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-  }
+const StepInput = styled(Input)<StepInputProps>`
+  width: ${props => (props.$fullWidth ? SELECTOR_WIDTH : '48px')};
+  min-width: 0;
+  max-width: 100%;
+  padding: ${props =>
+    props.$fullWidth ? props.theme.inputPadding : props.theme.inputPaddingSmall};
+  border-color: ${props =>
+    props.$hasError ? props.theme.errorColor : props.theme.secondaryInputBorderColor};
   -moz-appearance: textfield;
 
   &:focus {
     border-color: ${props =>
-      props.$hasError ? props.theme.errorColor : props.theme.primaryBtnBgd};
+      props.$hasError ? props.theme.errorColor : props.theme.secondaryInputBorderActiveColor};
   }
 `;
 
@@ -161,34 +296,32 @@ type UnitSelectorWrapperProps = {
 };
 
 const UnitSelectorWrapper = styled.div<UnitSelectorWrapperProps>`
-  width: 110px;
+  width: 108px;
+  min-width: 0;
+  max-width: 100%;
 
   .item-selector__dropdown {
-    background: ${props => props.theme.secondaryInputBgd};
     border-color: ${props =>
       props.$hasError ? props.theme.errorColor : props.theme.secondaryInputBorderColor};
-    height: 28px;
-    padding: 2px 8px;
-    font-size: 11px;
   }
 `;
 
 const IntervalGroup = styled.div`
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 `;
 
 const ErrorMessage = styled.span`
   color: ${props => props.theme.errorColor};
-  font-size: 10px;
+  font-size: ${props => props.theme.inputFontSize};
   white-space: nowrap;
 `;
 
 const SwitchBlock = styled.div`
   display: flex;
   align-items: center;
-  height: 28px;
+  height: ${props => props.theme.inputBoxHeight};
 `;
 
 type DisabledOverlayProps = {
@@ -196,6 +329,8 @@ type DisabledOverlayProps = {
 };
 
 const DisabledBlock = styled.div<DisabledOverlayProps>`
+  min-width: 0;
+  max-width: 100%;
   opacity: ${props => (props.$disabled ? 0.4 : 1)};
   pointer-events: ${props => (props.$disabled ? 'none' : 'auto')};
 `;
@@ -203,6 +338,7 @@ const DisabledBlock = styled.div<DisabledOverlayProps>`
 const ColorSelectorWrap = styled.div`
   position: relative;
   width: 180px;
+  max-width: 100%;
 
   .color-selector__dropdown {
     position: absolute;
@@ -273,10 +409,13 @@ function colorRangeFromColorUI(
 }
 
 export type TimeWidgetSettingsProps = {
-  filter: TimeRangeFilter;
+  onClose?: () => void;
+  filter: TimeRangeFilter | RangeFilter;
   datasets: Datasets;
+  layers?: readonly Layer[];
   setFilterPlot: (newProp: any, valueIndex?: number) => void;
   onTimezoneChange: (timezone: string) => void;
+  onTimeFormatChange: (timeFormat: string) => void;
 };
 
 function parseInterval(intervalId: string | undefined): {step: number; unit: string} {
@@ -295,44 +434,59 @@ function TimeWidgetSettingsFactory(
   ColorSelector: ReturnType<typeof ColorSelectorFactory>
 ) {
   const TimeWidgetSettings: React.FC<TimeWidgetSettingsProps> = ({
+    onClose,
     filter,
     datasets,
+    layers = [],
     setFilterPlot,
-    onTimezoneChange
+    onTimezoneChange,
+    onTimeFormatChange
   }) => {
+    const controlId = useId();
+    const intervalId = `${controlId}-interval`;
+    const fitYId = `${controlId}-fit-y`;
+    const groupOthersId = `${controlId}-group-others`;
+    const isTimeFilter = filter.type === 'timeRange';
     const {plotType} = filter;
-    const currentInterval = plotType?.interval;
+    const currentInterval = isTimeFilter ? plotType?.interval : undefined;
     const currentAggregation = plotType?.aggregation || AGGREGATION_TYPES.average;
 
     const {step: parsedStep, unit: parsedUnit} = useMemo(
       () => parseInterval(currentInterval),
       [currentInterval]
     );
+    const intervalStep = useMemo(
+      () => (isTimeFilter ? parsedStep : getNumericPlotInterval(filter)),
+      [filter, isTimeFilter, parsedStep]
+    );
 
-    const [stepValue, setStepValue] = useState<string>(String(parsedStep));
+    const [stepValue, setStepValue] = useState<string>(String(intervalStep));
     const [unitValue, setUnitValue] = useState<string>(parsedUnit);
 
     useEffect(() => {
-      setStepValue(String(parsedStep));
-    }, [parsedStep]);
+      setStepValue(String(intervalStep));
+    }, [intervalStep]);
 
     useEffect(() => {
       setUnitValue(parsedUnit);
     }, [parsedUnit]);
 
     const effectiveStep = useMemo(() => {
-      const num = parseInt(stepValue, 10);
-      return num > 0 ? num : parsedStep;
-    }, [stepValue, parsedStep]);
+      const num = isTimeFilter ? parseInt(stepValue, 10) : Number(stepValue);
+      return num > 0 ? num : intervalStep;
+    }, [intervalStep, isTimeFilter, stepValue]);
 
     const isIntervalTooSmall = useCallback(
       (step: number, unit: string) => {
         const timeSpan = filter.domain ? filter.domain[1] - filter.domain[0] : 0;
+        if (!isTimeFilter) {
+          return timeSpan / step > MAX_BINS;
+        }
         const unitDuration = INTERVAL_UNITS.find(u => u.id === unit)?.duration || durationDay;
         const count = timeSpan / (step * unitDuration);
         return count > MAX_BINS;
       },
-      [filter.domain]
+      [filter.domain, isTimeFilter]
     );
 
     const intervalTooSmall = useMemo(() => {
@@ -358,17 +512,42 @@ function TimeWidgetSettingsFactory(
     );
 
     const groupBy = filter.plotType?.groupBy;
+    const groupSource = groupBy?.source === 'layer' ? 'layer' : 'independent';
+    const useLayerGrouping = !filter.yAxis && groupSource === 'layer';
+    const sourceLayers = useMemo(
+      () => layers.filter(layer => isLayerHistogramSupported(layer, filter.dataId[0])),
+      [layers, filter.dataId]
+    );
+    const sourceLayer = sourceLayers.find(layer => layer.id === groupBy?.layerId);
+    const sourceLayerOptions = useMemo(
+      () => sourceLayers.map(layer => ({id: layer.id, label: layer.config.label || layer.id})),
+      [sourceLayers]
+    );
+    const displaySourceLayer = useCallback(
+      option => {
+        if (typeof option !== 'string') return option?.label || '';
+        const supported = sourceLayerOptions.find(layer => layer.id === option);
+        if (supported) return supported.label;
+        const label = layers.find(layer => layer.id === option)?.config.label || option;
+        return `${label} (unavailable)`;
+      },
+      [layers, sourceLayerOptions]
+    );
 
     const applyInterval = useCallback(
       (step: number, unit: string) => {
         if (isIntervalTooSmall(step, unit)) {
           return;
         }
-        const intervalId = `${step}-${unit}`;
-        const defaultTimeFormat = getDefaultTimeFormat(intervalId);
-        setFilterPlot({plotType: {interval: intervalId, defaultTimeFormat}});
+        if (isTimeFilter) {
+          const intervalId = `${step}-${unit}`;
+          const defaultTimeFormat = getDefaultTimeFormat(intervalId);
+          setFilterPlot({plotType: {interval: intervalId, defaultTimeFormat}});
+        } else {
+          setFilterPlot({plotType: {numericInterval: step}});
+        }
       },
-      [setFilterPlot, isIntervalTooSmall]
+      [setFilterPlot, isIntervalTooSmall, isTimeFilter]
     );
 
     const onStepChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -377,13 +556,13 @@ function TimeWidgetSettingsFactory(
     }, []);
 
     const onStepBlur = useCallback(() => {
-      const num = parseInt(stepValue, 10);
+      const num = isTimeFilter ? parseInt(stepValue, 10) : Number(stepValue);
       if (num > 0) {
         applyInterval(num, unitValue);
       } else {
-        setStepValue(String(parsedStep));
+        setStepValue(String(intervalStep));
       }
-    }, [stepValue, unitValue, parsedStep, applyInterval]);
+    }, [stepValue, unitValue, intervalStep, applyInterval, isTimeFilter]);
 
     const onStepKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
       if (e.key === 'Enter') {
@@ -427,6 +606,24 @@ function TimeWidgetSettingsFactory(
           plotType: {groupBy: field ? {fieldName: field.name} : null}
         }),
       [setFilterPlot]
+    );
+
+    const _setGroupSource = useCallback(
+      source => {
+        if (source === 'independent' || source === 'layer') {
+          setFilterPlot({plotType: {groupBy: {source}}});
+        }
+      },
+      [setFilterPlot]
+    );
+
+    const _setSourceLayer = useCallback(
+      layerId => {
+        if (sourceLayers.some(layer => layer.id === layerId)) {
+          setFilterPlot({plotType: {groupBy: {source: 'layer', layerId}}});
+        }
+      },
+      [setFilterPlot, sourceLayers]
     );
 
     const _setNumGroups = useCallback(
@@ -493,64 +690,134 @@ function TimeWidgetSettingsFactory(
       [aggregationOptions]
     );
 
+    const timeFilter = isTimeFilter ? filter : null;
+    const effectiveTimeFormat =
+      (typeof timeFilter?.timeFormat === 'string'
+        ? timeFilter.timeFormat
+        : timeFilter?.defaultTimeFormat) || DEFAULT_TIME_FORMAT;
+    const selectedTimeFormat = getHourCycle(effectiveTimeFormat) || getLocaleHourCycle();
+    const xAxisName = (Array.isArray(filter.name) ? filter.name[0] : filter.name) || '';
+    const xAxisLabel = `${xAxisName}${filter.endName?.[0] ? ` → ${filter.endName[0]}` : ''}`;
+
+    const handleTimeFormatChange = useCallback(
+      (value: unknown) => {
+        if (value === '12-hour' || value === '24-hour') {
+          onTimeFormatChange(updateHourCycle(effectiveTimeFormat, value));
+        }
+      },
+      [effectiveTimeFormat, onTimeFormatChange]
+    );
+
     return (
       <SettingsPanel className="time-widget--settings">
+        {onClose ? (
+          <TippyTooltip
+            placement="top"
+            delay={[500, 0]}
+            render={() => <span role="tooltip">Hide settings</span>}
+          >
+            <HideSettingsButton
+              as="button"
+              type="button"
+              className="time-widget__hide-settings"
+              aria-label="Hide settings"
+              onClick={onClose}
+            >
+              <ArrowDown height="18px" />
+            </HideSettingsButton>
+          </TippyTooltip>
+        ) : null}
         <AxisSection>
-          <AxisHeader>
-            <ArrowRight height="10px" />X Axis
-          </AxisHeader>
+          <AxisHeader>X Axis</AxisHeader>
           <AxisRow>
             <FieldBlock>
-              <FieldLabel>Select Field</FieldLabel>
-              <FieldValue>
-                {Array.isArray(filter.name) ? filter.name[0] : filter.name}
-                {filter.endName?.[0] ? ` → ${filter.endName[0]}` : ''}
-              </FieldValue>
+              <FieldLabel>Field</FieldLabel>
+              <TippyTooltip
+                placement="top"
+                delay={[500, 0]}
+                render={() => <span role="tooltip">{xAxisLabel}</span>}
+              >
+                <FieldValue>{xAxisLabel}</FieldValue>
+              </TippyTooltip>
             </FieldBlock>
             <FieldBlock>
-              <FieldLabel>Interval</FieldLabel>
+              <ControlLabel htmlFor={intervalId}>
+                {isTimeFilter ? 'Interval' : 'Bin size'}
+              </ControlLabel>
               <IntervalGroup>
                 <StepInput
+                  id={intervalId}
+                  secondary
                   type="number"
-                  min={1}
+                  data-testid={isTimeFilter ? undefined : 'numeric-bin-size'}
+                  min={isTimeFilter ? 1 : filter.step}
+                  step={isTimeFilter ? 1 : 'any'}
                   value={stepValue}
                   onChange={onStepChange}
                   onBlur={onStepBlur}
                   onKeyDown={onStepKeyDown}
                   $hasError={intervalTooSmall}
+                  $fullWidth={!isTimeFilter}
                 />
-                <UnitSelectorWrapper $hasError={intervalTooSmall}>
-                  <ItemSelector
-                    selectedItems={unitValue}
-                    options={INTERVAL_UNITS}
-                    multiSelect={false}
-                    onChange={onUnitChange}
-                    getOptionValue={o => o.id}
-                    displayOption={displayUnitOption}
-                    placement="top"
-                    searchable={false}
-                  />
-                </UnitSelectorWrapper>
+                {isTimeFilter ? (
+                  <UnitSelectorWrapper $hasError={intervalTooSmall}>
+                    <ItemSelector
+                      inputTheme="secondary"
+                      selectedItems={unitValue}
+                      options={INTERVAL_UNITS}
+                      multiSelect={false}
+                      onChange={onUnitChange}
+                      getOptionValue={o => o.id}
+                      displayOption={displayUnitOption}
+                      placement="top"
+                      searchable={false}
+                    />
+                  </UnitSelectorWrapper>
+                ) : null}
               </IntervalGroup>
             </FieldBlock>
-            <FieldBlock>
-              <FieldLabel>
-                <FormattedMessage id="filterManager.timezone" />
-              </FieldLabel>
-              <TimezoneSelector timezone={filter.timezone} onChange={onTimezoneChange} />
-            </FieldBlock>
+            {isTimeFilter ? (
+              <>
+                <FieldBlock>
+                  <FieldLabel>
+                    <FormattedMessage id="filterManager.timezone" />
+                  </FieldLabel>
+                  <TimezoneSelector timezone={filter.timezone} onChange={onTimezoneChange} />
+                </FieldBlock>
+                <FieldBlock>
+                  <FieldLabel id="time-widget-time-format-label">
+                    <FormattedMessage id="filterManager.timeFormat" />
+                  </FieldLabel>
+                  <SelectorWrapper
+                    data-testid="time-widget-time-format"
+                    aria-labelledby="time-widget-time-format-label"
+                  >
+                    <ItemSelector
+                      inputTheme="secondary"
+                      selectedItems={selectedTimeFormat}
+                      options={TIME_FORMAT_OPTIONS}
+                      multiSelect={false}
+                      searchable={false}
+                      placement="top"
+                      onChange={handleTimeFormatChange}
+                    />
+                  </SelectorWrapper>
+                </FieldBlock>
+              </>
+            ) : null}
           </AxisRow>
-          {intervalTooSmall ? <ErrorMessage>Interval is too small</ErrorMessage> : null}
+          {intervalTooSmall ? (
+            <ErrorMessage>{isTimeFilter ? 'Interval' : 'Bin size'} is too small</ErrorMessage>
+          ) : null}
         </AxisSection>
         <AxisSection>
-          <AxisHeader>
-            <ArrowRight height="10px" />Y Axis
-          </AxisHeader>
+          <AxisHeader>Y Axis</AxisHeader>
           <AxisRow>
             <FieldBlock>
               <FieldLabel>Select Field</FieldLabel>
               <FieldSelectorWrapper>
                 <FieldSelector
+                  inputTheme="secondary"
                   fields={yAxisFields}
                   placement="top"
                   id="selected-time-widget-field"
@@ -565,8 +832,9 @@ function TimeWidgetSettingsFactory(
             <DisabledBlock $disabled={!filter.yAxis}>
               <FieldBlock>
                 <FieldLabel>Aggregation</FieldLabel>
-                <SelectorWrapper>
+                <SelectorWrapper data-testid="time-widget-aggregation">
                   <ItemSelector
+                    inputTheme="secondary"
                     selectedItems={currentAggregation}
                     options={aggregationOptions}
                     multiSelect={false}
@@ -581,11 +849,11 @@ function TimeWidgetSettingsFactory(
             </DisabledBlock>
             <DisabledBlock $disabled={!filter.yAxis}>
               <FieldBlock>
-                <FieldLabel>Fit Y</FieldLabel>
+                <ControlLabel htmlFor={fitYId}>Fit Y</ControlLabel>
                 <SwitchBlock>
                   <Switch
                     checked={Boolean(filter.plotType?.yAxisAutoRange)}
-                    id={`${filter.id}-y-axis-auto-range`}
+                    id={fitYId}
                     onChange={_toggleYAxisAutoRange}
                     secondary
                   />
@@ -594,92 +862,167 @@ function TimeWidgetSettingsFactory(
             </DisabledBlock>
           </AxisRow>
         </AxisSection>
-        {filter.yAxis ? (
-          <AxisSection className="time-widget__group-by">
-            <AxisHeader>
-              <ArrowRight height="10px" />
-              <FormattedMessage id="filterManager.groupBy" />
-            </AxisHeader>
-            <AxisRow>
+        <AxisSection className="time-widget__group-by">
+          <AxisHeader>
+            <FormattedMessage id="filterManager.groupBy" />
+          </AxisHeader>
+          <AxisRow>
+            {!filter.yAxis ? (
               <FieldBlock>
-                <FieldLabel>
-                  <FormattedMessage id="filterManager.groupByField" />
-                </FieldLabel>
-                <FieldSelectorWrapper>
-                  <FieldSelector
-                    fields={groupByFields}
+                <FieldLabel>Mode</FieldLabel>
+                <SelectorWrapper>
+                  <ItemSelector
+                    inputTheme="secondary"
+                    selectedItems={groupSource}
+                    options={GROUP_SOURCE_OPTIONS}
+                    multiSelect={false}
+                    searchable={false}
                     placement="top"
-                    id="time-widget-group-by-field"
-                    value={groupBy?.fieldName || null}
-                    onSelect={_setGroupByField}
-                    erasable
-                    showToken={false}
+                    onChange={_setGroupSource}
+                    getOptionValue={option => option.id}
+                    displayOption={option =>
+                      typeof option === 'string'
+                        ? GROUP_SOURCE_OPTIONS.find(source => source.id === option)?.label || ''
+                        : option.label
+                    }
                   />
-                </FieldSelectorWrapper>
+                </SelectorWrapper>
               </FieldBlock>
-              <DisabledBlock $disabled={!groupBy?.fieldName}>
+            ) : null}
+            {useLayerGrouping ? (
+              <>
                 <FieldBlock>
-                  <FieldLabel>
-                    <FormattedMessage id="filterManager.maxGroups" />
-                  </FieldLabel>
-                  <SelectorWrapper>
+                  <FieldLabel>Source layer</FieldLabel>
+                  <SelectorWrapper data-testid="time-widget-source-layer">
                     <ItemSelector
-                      selectedItems={
-                        groupBy?.numGroups === PLOT_NUM_GROUPS_ALL
-                          ? MAX_PLOT_NUM_GROUPS
-                          : groupBy?.numGroups ?? DEFAULT_PLOT_NUM_GROUPS
-                      }
-                      options={PLOT_NUM_GROUPS_OPTIONS}
+                      inputTheme="secondary"
+                      selectedItems={groupBy?.layerId || null}
+                      options={sourceLayerOptions}
                       multiSelect={false}
                       searchable={false}
-                      onChange={_setNumGroups}
-                      displayOption={displayNumGroups}
-                      getOptionValue={opt => opt}
                       placement="top"
-                      disabled={!groupBy?.fieldName}
+                      onChange={_setSourceLayer}
+                      getOptionValue={option => option.id}
+                      displayOption={displaySourceLayer}
+                      disabled={!sourceLayerOptions.length}
                     />
                   </SelectorWrapper>
                 </FieldBlock>
-              </DisabledBlock>
-              <DisabledBlock $disabled={!groupBy?.fieldName}>
+                {sourceLayer ? (
+                  <>
+                    <FieldBlock>
+                      <FieldLabel>Field</FieldLabel>
+                      <TippyTooltip
+                        placement="top"
+                        delay={[500, 0]}
+                        render={() => (
+                          <span role="tooltip">{sourceLayer.config.colorField?.name}</span>
+                        )}
+                      >
+                        <FieldValue>{sourceLayer.config.colorField?.name}</FieldValue>
+                      </TippyTooltip>
+                    </FieldBlock>
+                    <FieldBlock>
+                      <FieldLabel>Scale</FieldLabel>
+                      <FieldValue>
+                        {SCALE_TYPE_NAMES[sourceLayer.config.colorScale || ''] ||
+                          sourceLayer.config.colorScale}
+                      </FieldValue>
+                    </FieldBlock>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <>
                 <FieldBlock>
                   <FieldLabel>
-                    <FormattedMessage id="filterManager.groupOthers" />
+                    <FormattedMessage id="filterManager.groupByField" />
                   </FieldLabel>
-                  <SwitchBlock>
-                    <Switch
-                      checked={Boolean(groupBy?.groupOthers)}
-                      id={`${filter.id}-group-others`}
-                      onChange={_toggleGroupOthers}
-                      disabled={!groupBy?.fieldName}
-                      secondary
+                  <FieldSelectorWrapper>
+                    <FieldSelector
+                      inputTheme="secondary"
+                      fields={groupByFields}
+                      placement="top"
+                      id="time-widget-group-by-field"
+                      value={groupBy?.fieldName || null}
+                      onSelect={_setGroupByField}
+                      erasable
+                      showToken={false}
                     />
-                  </SwitchBlock>
+                  </FieldSelectorWrapper>
                 </FieldBlock>
-              </DisabledBlock>
-              {groupBy?.fieldName && groupBy.colorRange ? (
-                <FieldBlock>
-                  <FieldLabel>
-                    <FormattedMessage id="filterManager.seriesColors" />
-                  </FieldLabel>
-                  <ColorSelectorWrap>
-                    <ColorSelector
-                      colorSets={[
-                        {
-                          selectedColor: groupBy.colorRange,
-                          isRange: true,
-                          setColor: colorRange => _setGroupColor(colorRange as ColorRange)
-                        } as ColorSet
-                      ]}
-                      colorUI={groupBy.colorUI || DEFAULT_COLOR_UI}
-                      setColorUI={_setGroupColorUI}
-                    />
-                  </ColorSelectorWrap>
-                </FieldBlock>
-              ) : null}
-            </AxisRow>
-          </AxisSection>
-        ) : null}
+                <DisabledBlock $disabled={!groupBy?.fieldName}>
+                  <FieldBlock>
+                    <FieldLabel>
+                      <FormattedMessage id="filterManager.maxGroups" />
+                    </FieldLabel>
+                    <SelectorWrapper>
+                      <ItemSelector
+                        inputTheme="secondary"
+                        selectedItems={
+                          groupBy?.numGroups === PLOT_NUM_GROUPS_ALL
+                            ? MAX_PLOT_NUM_GROUPS
+                            : groupBy?.numGroups ?? DEFAULT_PLOT_NUM_GROUPS
+                        }
+                        options={PLOT_NUM_GROUPS_OPTIONS}
+                        multiSelect={false}
+                        searchable={false}
+                        onChange={_setNumGroups}
+                        displayOption={displayNumGroups}
+                        getOptionValue={opt => opt}
+                        placement="top"
+                        disabled={!groupBy?.fieldName}
+                      />
+                    </SelectorWrapper>
+                  </FieldBlock>
+                </DisabledBlock>
+                <DisabledBlock $disabled={!groupBy?.fieldName}>
+                  <FieldBlock>
+                    <ControlLabel htmlFor={groupOthersId}>
+                      <FormattedMessage id="filterManager.groupOthers" />
+                    </ControlLabel>
+                    <SwitchBlock>
+                      <Switch
+                        checked={Boolean(groupBy?.groupOthers)}
+                        id={groupOthersId}
+                        onChange={_toggleGroupOthers}
+                        disabled={!groupBy?.fieldName}
+                        secondary
+                      />
+                    </SwitchBlock>
+                  </FieldBlock>
+                </DisabledBlock>
+                {groupBy?.fieldName && groupBy.colorRange ? (
+                  <FieldBlock>
+                    <FieldLabel>
+                      <FormattedMessage id="filterManager.seriesColors" />
+                    </FieldLabel>
+                    <ColorSelectorWrap>
+                      <ColorSelector
+                        colorSets={[
+                          {
+                            selectedColor: groupBy.colorRange,
+                            isRange: true,
+                            setColor: colorRange => _setGroupColor(colorRange as ColorRange)
+                          } as ColorSet
+                        ]}
+                        colorUI={groupBy.colorUI || DEFAULT_COLOR_UI}
+                        setColorUI={_setGroupColorUI}
+                      />
+                    </ColorSelectorWrap>
+                  </FieldBlock>
+                ) : null}
+              </>
+            )}
+          </AxisRow>
+          {useLayerGrouping && !sourceLayer && (groupBy?.layerId || !sourceLayers.length) ? (
+            <PanelLabel as="div" role="status">
+              {groupBy?.layerId
+                ? 'The selected layer is unavailable or no longer supports grouped bins. Choose another layer.'
+                : 'No compatible layers are available for this dataset.'}
+            </PanelLabel>
+          ) : null}
+        </AxisSection>
       </SettingsPanel>
     );
   };

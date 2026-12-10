@@ -2,27 +2,71 @@
 // Copyright contributors to the kepler.gl project
 
 import {Buffer} from 'buffer';
-import {Feature, Position, BBox} from 'geojson';
+import {Feature, Geometry, Position, BBox} from 'geojson';
 import normalize from '@mapbox/geojson-normalize';
-import {bbox} from '@turf/bbox';
 import {ascending} from 'd3-array';
-import {center} from '@turf/center';
-import {AllGeoJSON} from '@turf/helpers';
 import {parseSync} from '@loaders.gl/core';
 import {WKTLoader} from '@loaders.gl/wkt';
 import {convertWKBToGeometry, convertGeoArrowGeometryToGeoJSON} from '@loaders.gl/gis';
 import {BinaryFeatureCollection} from '@loaders.gl/schema';
-import {DataContainerInterface, getSampleData} from '@kepler.gl/utils';
+import {DataContainerInterface, getSampleData, timeToUnixMilli} from '@kepler.gl/utils';
+import {getTripTimestampFormat, normalizeTripTimestamp} from '../trip-layer/trip-timestamp';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {LayerColumns, ProtoDatasetField} from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
 
 import {GeojsonLayerMetaProps, assignPointPairToLayerColumn} from '../layer-utils';
 import {LayerBaseConfig} from '../base-layer';
+import type GeoJsonLayer from './geojson-layer';
+import {applyDefaultColorField} from '../layer-color-utils';
 
 export type GetFeature = (d: any) => Feature;
 export type GeojsonDataMaps = (Feature | BinaryFeatureCollection | null)[];
 export type GeojsonPointDataMaps = (number[] | number[][] | null)[];
+
+/**
+ * Count polygon outline positions in already-parsed geometry, stopping at the
+ * budget. Ring lengths include holes and closing positions. No coordinate
+ * values are visited, and no sampling can miss a single detailed outlier.
+ */
+export function getPolygonPositionCount(features: GeojsonDataMaps, limit = Infinity): number {
+  let count = 0;
+  const addPolygon = (rings: Position[][]) => {
+    if (!Array.isArray(rings)) return;
+    for (const ring of rings) {
+      count += Array.isArray(ring) ? ring.length : 0;
+      if (count >= limit) break;
+    }
+  };
+  const addGeometry = (geometry: Geometry | null) => {
+    if (!geometry || count >= limit) return;
+    if (geometry.type === 'Polygon') {
+      addPolygon(geometry.coordinates);
+    } else if (geometry.type === 'MultiPolygon' && Array.isArray(geometry.coordinates)) {
+      for (const polygon of geometry.coordinates) {
+        addPolygon(polygon);
+        if (count >= limit) break;
+      }
+    } else if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
+      for (const child of geometry.geometries) {
+        addGeometry(child);
+        if (count >= limit) break;
+      }
+    }
+  };
+  for (const feature of features) {
+    if (!feature) continue;
+    if ('geometry' in feature) {
+      addGeometry(feature.geometry);
+    } else if ('polygons' in feature && feature.polygons) {
+      // GeoArrow/WKB chunks already contain packed positions; size is 2 or 3.
+      const positions = feature.polygons.positions;
+      count += positions.value.length / positions.size;
+    }
+    if (count >= limit) break;
+  }
+  return count;
+}
 
 export const COLUMN_MODE_GEOJSON = 'geojson';
 
@@ -53,6 +97,36 @@ export function fieldIsGeoArrow(geoField?: ProtoDatasetField | null): boolean {
   return Boolean(geoField?.metadata?.get('ARROW:extension:name'));
 }
 
+/** Apply automatic color settings without preventing normal layer initialization. */
+export function applyDefaultGeojsonColorField(layer: GeoJsonLayer, dataset: KeplerTable): void {
+  const previousConfig = layer.config;
+  try {
+    const {featureTypes} = layer.meta;
+    const colorChannel =
+      featureTypes?.polygon || featureTypes?.point
+        ? 'color'
+        : featureTypes?.line
+        ? 'strokeColor'
+        : null;
+    const embeddedColorField =
+      colorChannel === 'color' ? 'fillColor' : colorChannel === 'strokeColor' ? 'lineColor' : null;
+    const hasEmbeddedColor = Boolean(
+      embeddedColorField &&
+        layer.dataToFeature.some(
+          feature => feature && 'properties' in feature && feature.properties?.[embeddedColorField]
+        )
+    );
+    if (!colorChannel || hasEmbeddedColor) {
+      return;
+    }
+
+    applyDefaultColorField(layer, dataset, colorChannel);
+  } catch {
+    // Automatic coloring is optional; discard partially applied settings on failure.
+    layer.config = previousConfig;
+  }
+}
+
 function toArrayBuffer(
   rawFeature: ArrayBuffer | {buffer: ArrayBufferLike; byteOffset: number; byteLength: number}
 ): ArrayBuffer {
@@ -73,16 +147,99 @@ function isBinaryGeometry(value: unknown): value is Uint8Array | ArrayBuffer {
   return ArrayBuffer.isView(value) && (value as Uint8Array).BYTES_PER_ELEMENT === 1;
 }
 
-function isLngLat(pos: unknown): pos is number[] {
-  const values = pos as {length?: number; 0?: unknown; 1?: unknown} | null;
-  return (
-    Boolean(values) &&
-    (Array.isArray(pos) || ArrayBuffer.isView(pos)) &&
-    (values as {length: number}).length >= 2 &&
-    Number.isFinite(Number(values?.[0])) &&
-    Number.isFinite(Number(values?.[1]))
-  );
+/** Keep the existing decoder for ordinary WKB; decode collection envelopes here. */
+function parseWkbGeometry(buffer: ArrayBuffer): Geometry | null {
+  try {
+    return convertWKBToGeometry(buffer);
+  } catch {
+    // loaders.gl does not yet decode WKB GeometryCollection (type 7).
+  }
+  const view = new DataView(buffer);
+  const header = (offset: number) => {
+    const order = view.getUint8(offset);
+    if (order !== 0 && order !== 1) throw new Error('Invalid WKB byte order');
+    const littleEndian = order === 1;
+    const rawType = view.getUint32(offset + 1, littleEndian);
+    const type = rawType & 0x1fffffff;
+    const kind = type % 1000;
+    if (kind < 1 || kind > 7 || type >= 4000) throw new Error('Unsupported WKB type');
+    const dimensions =
+      2 +
+      Number(Boolean(rawType & 0x80000000) || [1, 3].includes(Math.floor(type / 1000))) +
+      Number(Boolean(rawType & 0x40000000) || [2, 3].includes(Math.floor(type / 1000)));
+    return {kind, littleEndian, dimensions, start: offset + 5 + (rawType & 0x20000000 ? 4 : 0)};
+  };
+  const endOfGeometry = (offset: number, depth: number): number => {
+    if (depth > 32) throw new Error('WKB nesting limit exceeded');
+    const {kind, start, dimensions, littleEndian} = header(offset);
+    let cursor = start;
+    if (kind === 1) cursor += dimensions * 8;
+    else {
+      const count = view.getUint32(cursor, littleEndian);
+      cursor += 4;
+      if (kind === 2) cursor += count * dimensions * 8;
+      else {
+        if (count > (buffer.byteLength - cursor) / (kind === 3 ? 4 : 5))
+          throw new Error('Truncated WKB');
+        for (let i = 0; i < count; i++) {
+          if (kind === 3) {
+            const points = view.getUint32(cursor, littleEndian);
+            cursor += 4 + points * dimensions * 8;
+          } else cursor = endOfGeometry(cursor, depth + 1);
+        }
+      }
+    }
+    if (cursor > buffer.byteLength) throw new Error('Truncated WKB');
+    return cursor;
+  };
+  const readGeometry = (offset: number, depth: number): {geometry: Geometry; end: number} => {
+    if (depth > 32) throw new Error('WKB nesting limit exceeded');
+    const {kind, start, littleEndian} = header(offset);
+    if (kind !== 7) {
+      const end = endOfGeometry(offset, depth);
+      return {geometry: convertWKBToGeometry(buffer.slice(offset, end)), end};
+    }
+    const count = view.getUint32(start, littleEndian);
+    let cursor = start + 4;
+    if (count > (buffer.byteLength - cursor) / 5) throw new Error('Truncated WKB');
+    const geometries: Geometry[] = [];
+    for (let i = 0; i < count; i++) {
+      const child = readGeometry(cursor, depth + 1);
+      geometries.push(child.geometry);
+      cursor = child.end;
+    }
+    return {geometry: {type: 'GeometryCollection', geometries}, end: cursor};
+  };
+  try {
+    if (header(0).kind !== 7) return null;
+    const {geometry, end} = readGeometry(0, 0);
+    return end === buffer.byteLength ? geometry : null;
+  } catch {
+    return null;
+  }
 }
+
+function isFiniteOrdinate(value: unknown): boolean {
+  return typeof value === 'number'
+    ? Number.isFinite(value)
+    : typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value));
+}
+
+function isLngLat(pos: unknown): pos is Position {
+  if (!Array.isArray(pos) && !ArrayBuffer.isView(pos)) return false;
+  const values = pos as ArrayLike<unknown>;
+  return isFiniteOrdinate(values[0]) && isFiniteOrdinate(values[1]);
+}
+
+// Levels of nesting above a single position in each coordinate-bearing geometry.
+const positionDepth = {
+  Point: 0,
+  MultiPoint: 1,
+  LineString: 1,
+  MultiLineString: 2,
+  Polygon: 2,
+  MultiPolygon: 3
+} as const;
 
 /**
  * Extract all vertex [lng, lat] coordinates from a GeoJSON geometry.
@@ -95,18 +252,22 @@ export function getAllPositions(geometry: any): number[][] {
     return (geometry.geometries || []).flatMap(getAllPositions);
   }
   const positions: number[][] = [];
-  collectPositions(geometry.coordinates, positions);
+  visitPositions(geometry.coordinates, positionDepth[geometry.type], (lng, lat) =>
+    positions.push([lng, lat])
+  );
   return positions;
 }
 
-function collectPositions(node: unknown, out: number[][]): void {
-  if (isLngLat(node)) {
-    out.push([Number(node[0]), Number(node[1])]);
-    return;
-  }
-  if (Array.isArray(node)) {
+function visitPositions(
+  node: unknown,
+  depth: number,
+  visit: (lng: number, lat: number) => void
+): void {
+  if (depth === 0) {
+    if (isLngLat(node)) visit(Number(node[0]), Number(node[1]));
+  } else if (depth > 0 && Array.isArray(node)) {
     for (const child of node) {
-      collectPositions(child, out);
+      visitPositions(child, depth - 1, visit);
     }
   }
 }
@@ -141,6 +302,22 @@ function featureFromGeometry(parsedGeo: unknown, properties: null): Feature | nu
   return {properties, ...normalized.features[0]};
 }
 
+/** deck.gl accepts one collection level; keep one feature per source row. */
+function flattenGeometryCollection(geometry: Geometry): Geometry {
+  if (geometry?.type !== 'GeometryCollection' || !Array.isArray(geometry.geometries)) {
+    return geometry;
+  }
+  return {
+    ...geometry,
+    geometries: geometry.geometries.flatMap(child => {
+      const flattened = flattenGeometryCollection(child);
+      return flattened?.type === 'GeometryCollection' && Array.isArray(flattened.geometries)
+        ? flattened.geometries
+        : [flattened];
+    })
+  };
+}
+
 /**
  * Convert a hovered feature to outline-only geometry for the hover overlay.
  * The overlay is stroked and not filled, so polygon tessellation (earcut) is wasted
@@ -169,6 +346,9 @@ export function featureToHoverOutline(feature: Feature): Feature {
         coordinates: geometry.coordinates.flat()
       }
     };
+  }
+  if (geometry.type === 'GeometryCollection') {
+    return {...feature, geometry: flattenGeometryCollection(geometry)};
   }
   return feature;
 }
@@ -206,8 +386,8 @@ export function parseGeoJsonRawFeature(
   // Support WKB geometry provided as binary (e.g., from Parquet/GeoParquet/DuckDB)
   if (isBinaryGeometry(rawFeature)) {
     try {
-      const parsedGeo = convertWKBToGeometry(toArrayBuffer(rawFeature));
-      return featureFromGeometry(parsedGeo, properties);
+      const parsedGeo = parseWkbGeometry(toArrayBuffer(rawFeature));
+      return parsedGeo ? featureFromGeometry(parsedGeo, properties) : null;
     } catch (e) {
       return null;
     }
@@ -269,24 +449,28 @@ export function getGeojsonLayerMeta({
 
   // get bounds from features
   const bounds = getGeojsonBounds(dataToFeature);
-  // if any of the feature has properties.radius set to be true
+  // Explicit feature radii, including zero, are in fixed map units.
   const fixedRadius = Boolean(
-    dataToFeature.find(d => d && 'properties' in d && d.properties?.radius)
+    dataToFeature.find(d => d && 'properties' in d && d.properties?.radius != null)
   );
 
   // keep a record of what type of geometry the collection has
   const featureTypes = getGeojsonFeatureTypes(dataToFeature);
 
-  const meanCenters: Array<number[] | null> = [];
+  // Consumers use source-row indexes, including table mode's grouped features.
+  const meanCenters: Array<number[] | null> = new Array(dataContainer.numRows()).fill(null);
   for (let i = 0; i < dataToFeature.length; i++) {
     const feature = dataToFeature[i];
-    if (feature) {
-      try {
-        // TODO: use line interpolate to get center of line for LineString
-        const cent = center(feature as AllGeoJSON);
-        meanCenters.push(cent?.geometry?.coordinates ?? null);
-      } catch (e) {
-        meanCenters.push(null);
+    if (!feature) continue;
+
+    const centroid = 'geometry' in feature ? getFeatureCenter(feature) : null;
+
+    if (config.columnMode === COLUMN_MODE_GEOJSON) {
+      meanCenters[i] = centroid;
+    } else if ('geometry' in feature && feature.geometry?.type === 'LineString') {
+      // Compute once per group and share the center with its valid source rows.
+      for (const coordinate of feature.geometry.coordinates as CoordsType[]) {
+        meanCenters[coordinate.datumIndex] = centroid;
       }
     }
   }
@@ -324,6 +508,7 @@ export function getGeojsonDataMaps(
 
     if (feature && feature.geometry && acceptableTypes.includes(feature.geometry.type)) {
       const cleaned = Object.assign({}, feature);
+      cleaned.geometry = flattenGeometryCollection(feature.geometry);
       // store index of the data in feature properties
       cleaned.properties = Object.assign({}, feature.properties ?? {}, {index});
 
@@ -403,7 +588,7 @@ function parseGeometryFromString(geoString: string): Feature | null {
       // try parse as WKB hex string
       try {
         const buffer = Buffer.from(geoString, 'hex');
-        parsedGeo = convertWKBToGeometry(toArrayBuffer(buffer));
+        parsedGeo = parseWkbGeometry(toArrayBuffer(buffer));
       } catch (e) {
         return null;
       }
@@ -426,30 +611,55 @@ function parseGeometryFromString(geoString: string): Feature | null {
   return normalized.features[0];
 }
 
-/**
- * Get geojson bounds
- */
+type Bounds2D = [number, number, number, number];
+
+function getGeometryBounds(geometry: Geometry | null): Bounds2D | null {
+  const bounds: Bounds2D = [Infinity, Infinity, -Infinity, -Infinity];
+  const addPosition = (lng: number, lat: number) => {
+    bounds[0] = Math.min(bounds[0], lng);
+    bounds[1] = Math.min(bounds[1], lat);
+    bounds[2] = Math.max(bounds[2], lng);
+    bounds[3] = Math.max(bounds[3], lat);
+  };
+  const addGeometry = (geom: Geometry | null): boolean => {
+    if (geom?.type === 'GeometryCollection') {
+      // A malformed member invalidates the collection, including any positions visited so far.
+      return Array.isArray(geom.geometries) && geom.geometries.every(addGeometry);
+    }
+    if (!geom?.coordinates?.length || typeof positionDepth[geom.type] !== 'number') return false;
+    visitPositions(geom.coordinates, positionDepth[geom.type], addPosition);
+    return true;
+  };
+  return addGeometry(geometry) && Number.isFinite(bounds[0]) ? bounds : null;
+}
+
+function getFeatureCenter(feature: Feature): number[] | null {
+  const bounds = getGeometryBounds(feature.geometry);
+  if (!bounds) return null;
+  // Retain explicit feature bounds for label placement, including 3D bounding boxes.
+  const {bbox} = feature;
+  const extent =
+    Array.isArray(bbox) && (bbox.length === 4 || bbox.length === 6) && bbox.every(Number.isFinite)
+      ? bbox
+      : bounds;
+  const dimensions = extent.length / 2;
+  return [extent[0] / 2 + extent[dimensions] / 2, extent[1] / 2 + extent[dimensions + 1] / 2];
+}
+
+/** Get layer bounds from sampled features. */
 export function getGeojsonBounds(features: GeojsonDataMaps = []): BBox | null {
-  // 70 ms for 10,000 polygons
-  // here we only pick couple
   const maxCount = 10000;
   const samples = features.length > maxCount ? getSampleData(features, maxCount) : features;
-
-  const validSingleGeometry = geom => geom.coordinates && geom.coordinates.length;
-  const validGeometryCollection = geom =>
-    geom.geometries && geom.geometries.length && geom.geometries.every(validSingleGeometry);
-  const nonEmpty = samples.filter(
-    d => d && d.geometry && (validSingleGeometry(d.geometry) || validGeometryCollection(d.geometry))
-  );
-
-  try {
-    return bbox({
-      type: 'FeatureCollection',
-      features: nonEmpty
-    });
-  } catch (e) {
-    return null;
+  const bounds: Bounds2D = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const feature of samples) {
+    const extent = feature && 'geometry' in feature && getGeometryBounds(feature.geometry);
+    if (!extent) continue;
+    bounds[0] = Math.min(bounds[0], extent[0]);
+    bounds[1] = Math.min(bounds[1], extent[1]);
+    bounds[2] = Math.max(bounds[2], extent[2]);
+    bounds[3] = Math.max(bounds[3], extent[3]);
   }
+  return Number.isFinite(bounds[0]) ? bounds : null;
 }
 
 export const featureToDeckGlGeoType = {
@@ -473,13 +683,18 @@ export type DeckGlGeoTypes = {
 export function getGeojsonFeatureTypes(allFeatures: GeojsonDataMaps): DeckGlGeoTypes {
   // @ts-expect-error some test cases only have 1 geotype
   const featureTypes: DeckGlGeoTypes = {};
+  const addGeometry = geometry => {
+    if (geometry?.type === 'GeometryCollection') {
+      if (Array.isArray(geometry.geometries)) geometry.geometries.forEach(addGeometry);
+    } else {
+      const geoType = featureToDeckGlGeoType[geometry?.type];
+      if (geoType) featureTypes[geoType] = true;
+    }
+  };
   for (let f = 0; f < allFeatures.length; f++) {
     const feature = allFeatures[f];
     if (feature && 'geometry' in feature) {
-      const geoType = featureToDeckGlGeoType[feature.geometry && feature.geometry.type];
-      if (geoType) {
-        featureTypes[geoType] = true;
-      }
+      addGeometry(feature.geometry);
     }
   }
 
@@ -494,9 +709,11 @@ type CoordsType = [number, number, number, number | null] & {
 export function groupColumnsAsGeoJson(
   dataContainer: DataContainerInterface,
   columns: LayerColumns,
-  sortByColumn = 'timestamp'
+  sortByColumn = 'timestamp',
+  // Optional output for table-mode Trip animation, aligned with the returned features.
+  dataToTimeStamp?: number[][]
 ): Feature[] {
-  const groupedById: {[key: string]: CoordsType[]} = {};
+  const groupedById: {[key: string]: CoordsType[]} = Object.create(null);
   const sortByFieldIdx = columns[sortByColumn].fieldIdx;
   const sortByRequired = !columns[sortByColumn].optional;
   for (let index = 0; index < dataContainer.numRows(); index++) {
@@ -524,24 +741,47 @@ export function groupColumnsAsGeoJson(
     if (
       Number.isFinite(lon) &&
       Number.isFinite(lat) &&
-      (!sortByRequired || (sortByRequired && sortBy))
+      (!sortByRequired || sortBy || sortBy === 0)
     ) {
       // only push points if lat,lng,and sortby exist
       groupedById[id].push(coords);
     }
   }
 
-  const result: Feature[] = Object.entries(groupedById).map(
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    ([_, items]: [string, CoordsType[]], index) => ({
+  const groups = Object.values(groupedById);
+  const timeFormat = sortByColumn === 'timestamp' && getTripTimestampFormat(groups)?.format;
+
+  const result: Feature[] = groups.map((items, index) => {
+    if (sortByFieldIdx > -1) {
+      if (!timeFormat || items.every(item => typeof item[3] === 'number')) {
+        // Numeric timestamps already sort chronologically, without parsing or a sort cache.
+        items.sort((a, b) => ascending(a[3] as any, b[3] as any));
+        if (timeFormat && dataToTimeStamp) {
+          dataToTimeStamp[index] = items.map(
+            item => timeToUnixMilli(item[3] as number, timeFormat)!
+          );
+        }
+      } else {
+        // Parse once, then retain the sorted timestamps for Trip animation.
+        const sorted = items
+          .map(item => ({
+            item,
+            time: timeToUnixMilli(normalizeTripTimestamp(item[3]!), timeFormat)!
+          }))
+          .sort((a, b) => ascending(a.time, b.time));
+        sorted.forEach(({item}, i) => {
+          items[i] = item;
+        });
+        if (dataToTimeStamp) {
+          dataToTimeStamp[index] = sorted.map(({time}) => time);
+        }
+      }
+    }
+    return {
       type: 'Feature' as const,
       geometry: {
         type: 'LineString' as const,
-        // Sort by columns if has sortByField
-        // TODO: items are expected in Position[] format?
-        coordinates: (sortByFieldIdx > -1
-          ? items.sort((a, b) => ascending(a[3] as any, b[3] as any))
-          : items) as Position[]
+        coordinates: items as Position[]
       },
       properties: {
         index,
@@ -549,8 +789,8 @@ export function groupColumnsAsGeoJson(
         // Note: this can cause row materialization in case of non-row based containers
         values: items.map(item => dataContainer.rowAsArray(item.datumIndex))
       }
-    })
-  );
+    };
+  });
   return result;
 }
 
@@ -637,8 +877,7 @@ export function applyFiltersToTableColumns(
         properties: {
           // @ts-expect-error BinaryFeatureCollection
           ...feature.properties,
-          // @ts-expect-error BinaryFeatureCollection
-          values: feature.geometry.coordinates.map(c => dataContainer.rowAsArray(c.datumIndex))
+          values: filteredCoords.map(c => dataContainer.rowAsArray(c.datumIndex))
         }
       });
     }

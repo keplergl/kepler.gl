@@ -12,6 +12,9 @@ import {useParams, useSearchParams, useLocation} from 'react-router-dom';
 import {WebMercatorViewport} from '@deck.gl/core';
 import {setMapBoundary} from '@openassistant/kepler-assistant';
 import {AiAssistantPanel} from '@openassistant/kepler-assistant';
+import {KeplerWebMcp} from './kepler-webmcp';
+import {KeplerMcpBridge} from './kepler-mcp-bridge';
+import {disposeVideoExportService} from './kepler-video-export';
 import {panelBorderColor, theme} from '@kepler.gl/styles';
 import {ParsedConfig} from '@kepler.gl/types';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -19,6 +22,7 @@ import {injectComponents} from '@kepler.gl/components';
 import {SqlPanel} from '@kepler.gl/duckdb/components';
 import Banner from './components/banner';
 import Announcement, {FormLink} from './components/announcement';
+import AssistantApiKeyHelp from './components/assistant-api-key-help';
 import {replaceLoadDataModal} from './factories/load-data-modal';
 import {replaceMapControl} from './factories/map-control';
 import {replacePanelHeader} from './factories/panel-header';
@@ -68,6 +72,7 @@ import sampleAnimateTrip, {
 import sampleGpsData from './data/sample-gps-data';
 import sampleRowData, {config as rowDataConfig} from './data/sample-row-data';
 import {sampleFlowData, config as flowDataConfig} from './data/sample-flow-data';
+import {createContourCsv, contourConfig, contourDataId} from './data/sample-contour-data';
 import {processCsvData, processGeojson, processRowObject} from '@kepler.gl/processors';
 
 /* eslint-enable no-unused-vars */
@@ -156,6 +161,8 @@ const App = props => {
   const query = Object.fromEntries(searchParams.entries());
   const dispatch = useDispatch();
   const reduxStore = useStore();
+
+  useEffect(() => () => disposeVideoExportService(reduxStore), [reduxStore]);
 
   // TODO find another way to check for existence of duckDb plugin
   const duckDbPluginEnabled = (getApplicationConfig().plugins || []).some(p => p.name === 'duckdb');
@@ -673,6 +680,27 @@ const App = props => {
     );
   }, [dispatch]);
 
+  const _loadContourData = useCallback(
+    (scattered = false) => {
+      dispatch(
+        addDataToMap({
+          datasets: [
+            {
+              info: {
+                label: scattered ? 'Synthetic scattered samples' : 'Synthetic scalar grid',
+                id: contourDataId
+              },
+              data: processCsvData(createContourCsv(scattered))
+            }
+          ],
+          config: contourConfig as ParsedConfig,
+          options: {keepExistingConfig: true}
+        })
+      );
+    },
+    [dispatch]
+  );
+
   const _loadFlowData = useCallback(() => {
     dispatch(
       addDataToMap({
@@ -847,6 +875,10 @@ const App = props => {
   }, [dispatch]);
 
   const _loadSampleData = useCallback(() => {
+    const sample = new URLSearchParams(window.location.search).get('sample');
+    if (sample === 'contour' || sample === 'contour-scattered') {
+      _loadContourData(sample === 'contour-scattered');
+    }
     // _loadPointData();
     // _loadGeojsonData();
     // _loadTripGeoJson();
@@ -880,6 +912,7 @@ const App = props => {
     _replaceData,
     _loadVectorTileData,
     _loadFlowData,
+    _loadContourData,
     _loadWmsLayer,
     _loadRasterTileLayer,
     _loadBitmapLayer,
@@ -943,20 +976,31 @@ const App = props => {
               {isAiAssistantPanelOpen && (
                 <>
                   <StyledVerticalResizeHandle />
-                  <Panel defaultSize={30} minSize={20}>
-                    <AiAssistantPanel
-                      reduxStore={reduxStore}
-                      stateAccessors={{
-                        getVisState: () =>
-                          (reduxStore?.getState() as any)?.demo?.keplerGl?.map?.visState,
-                        getMapBoundary: () =>
-                          (reduxStore?.getState() as any)?.demo?.aiAssistant?.keplerGl?.mapBoundary
-                      }}
-                    />
+                  <Panel className="kepler-ai-assistant" defaultSize={30} minSize={20}>
+                    <div style={{display: 'flex', flexDirection: 'column', height: '100%'}}>
+                      <AssistantApiKeyHelp />
+                      <div style={{flex: 1, minHeight: 0}}>
+                        <AiAssistantPanel
+                          reduxStore={reduxStore}
+                          stateAccessors={{
+                            getVisState: () =>
+                              (reduxStore?.getState() as any)?.demo?.keplerGl?.map?.visState,
+                            getMapBoundary: () =>
+                              (reduxStore?.getState() as any)?.demo?.aiAssistant?.keplerGl
+                                ?.mapBoundary
+                          }}
+                        />
+                      </div>
+                    </div>
                   </Panel>
                 </>
               )}
             </PanelGroup>
+            {/* Agent surfaces. Both render nothing: WebMCP registers the tools
+                with the browser; the bridge connects out to a local kepler-mcp
+                server when the page was opened with ?mcp=<token>. */}
+            <KeplerWebMcp reduxStore={reduxStore} />
+            <KeplerMcpBridge reduxStore={reduxStore} />
           </div>
         </GlobalStyle>
       </ThemeProvider>

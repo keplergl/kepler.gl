@@ -80,19 +80,20 @@ export function formatNumber(n: number): string {
   return Number(n.toPrecision(4)).toString();
 }
 
-function modeValue(values: number[]): number {
-  const counts = new Map<number, number>();
-  let best = values[0];
-  let bestCount = 0;
-  for (const value of values) {
-    const next = (counts.get(value) || 0) + 1;
-    counts.set(value, next);
-    if (next > bestCount) {
-      best = value;
-      bestCount = next;
+class ModeCounter<T> {
+  private counts = new Map<T, number>();
+  private maxCount = 0;
+
+  constructor(public value: T) {}
+
+  add(value: T): void {
+    const count = (this.counts.get(value) ?? 0) + 1;
+    this.counts.set(value, count);
+    if (count > this.maxCount) {
+      this.value = value;
+      this.maxCount = count;
     }
   }
-  return best;
 }
 
 function aggregateValues(values: number[], technique: ChartAggregation | null | undefined): number {
@@ -120,8 +121,13 @@ function aggregateValues(values: number[], technique: ChartAggregation | null | 
     case 'p75':
     case 'p95':
       return quantile(values, PERCENTILE_AGGREGATIONS[technique] as number) ?? 0;
-    case 'mode':
-      return modeValue(values);
+    case 'mode': {
+      const mode = new ModeCounter(0);
+      for (const value of values) {
+        mode.add(value);
+      }
+      return mode.value;
+    }
     case 'countUnique':
       return new Set(values).size;
     case 'count':
@@ -158,7 +164,7 @@ function toKey(value: unknown): string {
     return '';
   }
   if (value instanceof Date) {
-    return value.toISOString();
+    return Number.isNaN(value.getTime()) ? '' : value.toISOString();
   }
   return String(value);
 }
@@ -277,24 +283,27 @@ function exactBinThresholds(min: number, max: number, numBins: number): number[]
 
 /** Separates lossless numeric-bin identity (`x0`, `x1`) from compact display labels. */
 const NUMERIC_BIN_KEY_SEP = '\u001f';
+const TIME_BIN_KEY_PREFIX = `time${NUMERIC_BIN_KEY_SEP}`;
 
 function numericBinKey(x0: number, x1: number): string {
   return `${x0}${NUMERIC_BIN_KEY_SEP}${x1}`;
 }
 
-/** Display label for a bin key; numeric histogram keys decode to compact ranges. */
+/** Display label for a bin key; histogram identities decode to readable ranges. */
 export function displayBinKey(key: string): string {
-  const text = String(key);
+  const original = String(key);
+  const isTimeBin = original.startsWith(TIME_BIN_KEY_PREFIX);
+  const text = isTimeBin ? original.slice(TIME_BIN_KEY_PREFIX.length) : original;
   const sep = text.indexOf(NUMERIC_BIN_KEY_SEP);
   if (sep < 0) {
-    return text;
+    return original;
   }
   const x0 = Number(text.slice(0, sep));
   const x1 = Number(text.slice(sep + 1));
   if (Number.isFinite(x0) && Number.isFinite(x1)) {
-    return `${formatNumber(x0)} – ${formatNumber(x1)}`;
+    return isTimeBin ? formatTimeBinRange(x0, x1) : `${formatNumber(x0)} – ${formatNumber(x1)}`;
   }
-  return text;
+  return original;
 }
 
 function numericGroupMap(
@@ -454,10 +463,23 @@ function equalWidthTimeBins(
   const bins = hist(points);
   const groups = new Map<string, number[]>();
   const filterValues = new Map<string, Array<string | number | boolean>>();
-  bins.forEach(bin => {
+  const lastBinForLabel = new Map<string, number>();
+  const labels = bins.map((bin, index) => {
+    const label = formatTimeBinRange(bin.x0 ?? min, bin.x1 ?? max);
+    lastBinForLabel.set(label, index);
+    return label;
+  });
+  bins.forEach((bin, index) => {
     const x0 = bin.x0 ?? min;
     const x1 = bin.x1 ?? max;
-    const key = formatTimeBinRange(x0, x1);
+    const label = labels[index];
+    // Display labels can collide below minute/day precision. Keep the old key on
+    // the last bin (the one previously retained) so saved cross-filters still
+    // select that same range; give the other bins lossless range identities.
+    const key =
+      lastBinForLabel.get(label) === index
+        ? label
+        : `${TIME_BIN_KEY_PREFIX}${numericBinKey(x0, x1)}`;
     groups.set(
       key,
       bin.map(d => d.idx)
@@ -467,6 +489,65 @@ function equalWidthTimeBins(
   return {groups, filterValues};
 }
 
+// Date-only strings describe calendar days, not local-midnight instants.
+// Parse numeric dates and zone-less year-first timestamps in UTC, like time filters.
+// Explicit offsets, Date objects and epoch numbers retain their instant.
+function chartTimeValue(raw: unknown, format?: string): number {
+  if (raw === null || raw === undefined || raw === '') {
+    return NaN;
+  }
+  if (typeof raw === 'string') {
+    const value = raw.trim();
+    const timestamp =
+      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d+))?)?$/.exec(
+        value
+      );
+    if (timestamp) {
+      const [, y, m, d, h, min, sec = '0', fraction = '0'] = timestamp;
+      const year = Number(y);
+      const month = Number(m) - 1;
+      const day = Number(d);
+      const hour = Number(h);
+      const minute = Number(min);
+      const second = Number(sec);
+      const millisecond = Number(fraction.slice(0, 3).padEnd(3, '0'));
+      const date = new Date(0);
+      date.setUTCFullYear(year, month, day);
+      if (
+        date.getUTCFullYear() !== year ||
+        date.getUTCMonth() !== month ||
+        date.getUTCDate() !== day ||
+        hour > 24 ||
+        minute > 59 ||
+        second > 59 ||
+        (hour === 24 && (minute !== 0 || second !== 0 || Number(fraction) !== 0))
+      ) {
+        return NaN;
+      }
+      // ISO 24:00 denotes the following midnight. Fractions retain millisecond precision.
+      date.setUTCHours(hour, minute, second, millisecond);
+      return date.getTime();
+    }
+    const yearFirst = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(value);
+    const slashDate = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
+    const parts = yearFirst || slashDate;
+    if (parts) {
+      const year = Number(parts[yearFirst ? 1 : 3]);
+      const dayFirst = format === 'D/M/YYYY' || format === 'DD/MM/YYYY';
+      const month = Number(parts[yearFirst || dayFirst ? 2 : 1]) - 1;
+      const day = Number(parts[yearFirst ? 3 : dayFirst ? 1 : 2]);
+      const date = new Date(0);
+      date.setUTCFullYear(year, month, day);
+      return date.getUTCFullYear() === year &&
+        date.getUTCMonth() === month &&
+        date.getUTCDate() === day
+        ? date.getTime()
+        : NaN;
+    }
+  }
+  return raw instanceof Date ? raw.getTime() : new Date(raw as string | number).getTime();
+}
+
 function timeGroupMap(
   indexes: number[],
   dataset: ChartableDataset,
@@ -474,11 +555,11 @@ function timeGroupMap(
   interval?: string,
   numBins = 0
 ): {groups: Map<string, number[]>; filterValues: Map<string, Array<string | number | boolean>>} {
+  const format = dataset.fields.find(field => field.name === fieldName)?.format;
   const points = indexes
     .map(idx => {
       const raw = dataset.getValue(fieldName, idx);
-      const date = raw instanceof Date ? raw : new Date(raw);
-      const t = date.getTime();
+      const t = chartTimeValue(raw, format);
       return Number.isNaN(t) ? null : {idx, t};
     })
     .filter((d): d is {idx: number; t: number} => d !== null);
@@ -719,6 +800,15 @@ export function buildGroupedBins({
   return truncateBins(bins, numGroups, groupOthers);
 }
 
+function averageIndexes(
+  indexes: number[],
+  dataset: ChartableDataset,
+  valueField: string
+): number | undefined {
+  return mean(indexes, idx => toNumber(dataset.getValue(valueField, idx)) ?? undefined);
+}
+
+/** Numeric callers keep `value`; use `formattedValue` for non-numeric display results. */
 export function buildBigNumber({
   dataset,
   applyFilters,
@@ -727,17 +817,39 @@ export function buildBigNumber({
   dataset: ChartableDataset;
   applyFilters: boolean;
   axis?: ChartAxis;
-}): {value: number; count: number} {
+}): {value: number; count: number; formattedValue?: string} {
   const indexes = getChartIndexes(dataset, applyFilters);
-  return {
-    count: indexes.length,
-    value: aggregateIndexes(
-      indexes,
-      dataset,
-      presentFieldName(dataset, axis?.field?.name),
-      (axis?.aggregation as ChartAggregation) || 'count'
-    )
-  };
+  const count = indexes.length;
+  const aggregation = (axis?.aggregation as ChartAggregation) || 'count';
+  if (aggregation === 'count' || !axis?.field?.name) {
+    return {value: count, count};
+  }
+  const field = dataset.fields.find(({name}) => name === axis.field?.name);
+  if (!field) {
+    return {value: count, count};
+  }
+  if (aggregation === 'average') {
+    const value = averageIndexes(indexes, dataset, field.name);
+    return value === undefined ? {value: 0, count, formattedValue: '—'} : {value, count};
+  }
+  if (aggregation === 'mode' && field.type === 'string') {
+    // Preserve category spelling for display and numeric coercion for API callers.
+    const labelMode = new ModeCounter('—');
+    const numericMode = new ModeCounter(0);
+    for (const idx of indexes) {
+      const value = dataset.getValue(field.name, idx);
+      const label = toKey(value);
+      if (label !== '') {
+        labelMode.add(label);
+      }
+      const number = toNumber(value);
+      if (number !== null) {
+        numericMode.add(number);
+      }
+    }
+    return {value: numericMode.value, count, formattedValue: labelMode.value};
+  }
+  return {value: aggregateIndexes(indexes, dataset, field.name, aggregation), count};
 }
 
 /**
@@ -768,6 +880,17 @@ function pickAxisEntries(
     .sort((a, b) => b[1].length - a[1].length || String(a[0]).localeCompare(String(b[0])))
     .slice(0, limit)
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+}
+
+function aggregateMatrixCell(
+  indexes: number[],
+  dataset: ChartableDataset,
+  field: string | undefined,
+  aggregation: ChartAggregation
+): number | undefined {
+  return aggregation === 'average' && field
+    ? averageIndexes(indexes, dataset, field)
+    : aggregateIndexes(indexes, dataset, field, aggregation);
 }
 
 export function buildHeatmapCells({
@@ -812,17 +935,17 @@ export function buildHeatmapCells({
   const aggregation = (valueAxis?.aggregation as ChartAggregation) || 'count';
   const cells: HeatmapCell[] = [];
 
-  // Full cartesian grid so the view always shows a table (zeros for empty cells).
+  // Keep every combination in the grid, even when an average is undefined.
   xEntries.forEach(([x, xIdxs]) => {
     yKeys.forEach(y => {
       const ySet = ySets.get(y);
       const intersected = ySet ? xIdxs.filter(idx => ySet.has(idx)) : [];
+      const value = aggregateMatrixCell(intersected, dataset, valueField, aggregation);
       cells.push({
         x,
         y,
-        value: intersected.length
-          ? aggregateIndexes(intersected, dataset, valueField, aggregation)
-          : 0,
+        value: value ?? 0,
+        ...(value === undefined ? {isMissing: true} : {}),
         filterValueX: xResult.filterValues.get(x) || [x],
         filterValueY: yResult.filterValues.get(y) || [y]
       });
@@ -886,20 +1009,25 @@ export function buildPivotTable({
 
   const valueField = presentFieldName(dataset, valueAxis?.field?.name);
   const aggregation = (valueAxis?.aggregation as ChartAggregation) || 'count';
-  const values: Record<string, Record<string, number>> = {};
+  const values: PivotTableResult['values'] = {};
+  let missingValues: PivotTableResult['missingValues'];
 
   rowKeys.forEach(row => {
     values[row] = {};
     const rowSet = rowSets.get(row);
     columnEntries.forEach(([col, colIdxs]) => {
       const intersected = rowSet ? colIdxs.filter(idx => rowSet.has(idx)) : [];
-      values[row][col] = intersected.length
-        ? aggregateIndexes(intersected, dataset, valueField, aggregation)
-        : 0;
+      const value = aggregateMatrixCell(intersected, dataset, valueField, aggregation);
+      values[row][col] = value ?? 0;
+      if (value === undefined) {
+        missingValues ??= Object.create(null) as NonNullable<PivotTableResult['missingValues']>;
+        missingValues[row] ??= Object.create(null);
+        missingValues[row][col] = true;
+      }
     });
   });
 
-  return {rowKeys, columnKeys, values};
+  return {rowKeys, columnKeys, values, ...(missingValues ? {missingValues} : {})};
 }
 
 export function buildTimeSeries({

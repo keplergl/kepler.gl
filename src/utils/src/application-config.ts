@@ -95,6 +95,7 @@ export type KeplerAcceptedFileFormat =
   | 'arrow'
   | 'feather'
   | 'parquet'
+  | 'pmtiles'
   | 'shp'
   | 'shapefile'
   | 'zip'
@@ -119,6 +120,13 @@ export type KeplerApplicationConfig = {
   defaultExportJsonSettings?: {
     hasData?: boolean;
   };
+  /**
+   * Whether to show editable application name and website controls for exported maps.
+   * Enabled by default.
+   */
+  enableCustomExportBranding?: boolean;
+  /** Show the Paste tab for text data in Add Data. Enabled by default. */
+  supportPaste?: boolean;
   baseMapLibraryConfig?: Record<BaseMapLibraryType, BaseMapLibraryConfig>;
   plugins?: any[];
   // KeplerTable alternative
@@ -128,8 +136,6 @@ export type KeplerApplicationConfig = {
 
   // Disable progressive loading for arrow files
   useArrowProgressiveLoading?: boolean;
-  // Show built-in banner associated with the current version of Kepler.gl
-  showReleaseBanner?: boolean;
   // Use the onFilteredItemsChange callback for DataFilterExtension.
   // Enabling this option may cause performance issues when dealing with a large number of layers or sublayers,
   // especially if large Arrow files are split into relatively small batches (should be fixed in the future).
@@ -137,6 +143,17 @@ export type KeplerApplicationConfig = {
 
   // A URL to the CDN where the kepler.gl assets are hosted.
   cdnUrl?: string;
+  /**
+   * Folder that Export data loads sql.js from to write GeoPackage files. It must hold
+   * `sql-wasm.js` and `sql-wasm.wasm` from the sql.js version kepler.gl depends on.
+   * Empty loads them from jsDelivr.
+   */
+  sqlJsUrl?: string;
+  /**
+   * URL of `parquet_wasm_bg.wasm` from the parquet-wasm version kepler.gl depends on,
+   * which Export data uses to write GeoParquet files. Empty loads it from unpkg.
+   */
+  parquetWasmUrl?: string;
 
   // Raster Tile layer config
   // Raster Tile layer is under development and not ready for production use. Disabled by default.
@@ -162,6 +179,11 @@ export type KeplerApplicationConfig = {
   // WMS layer is under development and not ready for production use. Disabled by default.
   enableWMSLayer?: boolean;
 
+  // Zarr layer config -- Experimental
+  // Enabled by default. Set false to hide Zarr in Add Data and layer type pickers.
+  // Existing Zarr layers in saved maps can still render.
+  enableZarrLayer?: boolean;
+
   // Flow layer config
   enableFlowLayer?: boolean;
 
@@ -179,6 +201,21 @@ export type KeplerApplicationConfig = {
   // Flow Field (streamlines) layer config
   enableFlowFieldLayer?: boolean;
 
+  // Contour layer config -- Experimental
+  // Enabled by default. Set false to hide Contour in layer type pickers.
+  // Existing Contour layers in saved maps can still render.
+  enableContourLayer?: boolean;
+
+  // Voronoi Mosaic layer config
+  // Enabled by default. Set false to hide Voronoi in layer type pickers.
+  // Existing Voronoi layers in saved maps can still render.
+  enableVoronoiLayer?: boolean;
+
+  // Donut layer config
+  // Enabled by default. Set false to hide Donut in layer type pickers.
+  // Existing Donut layers in saved maps can still render.
+  enableDonutLayer?: boolean;
+
   /** Whether to show example URLs in tileset setup forms (vector tile, raster tile, WMS, 3D tile) */
   showInlineTilesetExamples?: boolean;
 
@@ -190,6 +227,14 @@ export type KeplerApplicationConfig = {
    *  Note: values above 60 may cause rendering artifacts with some basemap tile providers. */
   maxPitch?: number;
 
+  /**
+   * Draw flat-map layers on every visible world copy. Disabled by default because
+   * each copy adds rendering and picking work. With it disabled, layers can be
+   * missing on adjacent world copies across the antimeridian. Enable with
+   * `initApplicationConfig({enableMapRepeat: true})`.
+   */
+  enableMapRepeat?: boolean;
+
   /** Whether to enable the annotations feature. Enabled by default. */
   enableAnnotations?: boolean;
 
@@ -200,8 +245,20 @@ export type KeplerApplicationConfig = {
    */
   enableDrawOnMapSketches?: boolean;
 
+  /**
+   * Calculate numeric layer scales from rows inside that layer's polygon filters.
+   * Disabled by default so polygon edits preserve the dataset's scale domains.
+   */
+  enablePolygonFilteredLayerDomains?: boolean;
+
   /** Whether to show the map navigation control (zoom buttons and compass). Enabled by default. */
   enableMapNavigationControl?: boolean;
+
+  /**
+   * Whether to enable the map context menu for coordinates and annotations. Enabled by default.
+   * Disable this when the host application handles the map's context menu event.
+   */
+  enableMapContextMenu?: boolean;
 
   /** Whether to show the map scale bar at the bottom-left of the map. Enabled by default. */
   enableMapScale?: boolean;
@@ -230,6 +287,12 @@ export type KeplerApplicationConfig = {
   enableLayerGroups?: boolean;
 
   /**
+   * Whether to show per-layer tooltip field controls. Enabled by default.
+   * Existing tooltip field overrides still apply when the controls are hidden.
+   */
+  enableLayerTooltipFields?: boolean;
+
+  /**
    * Named UI themes to cycle (`dark`, `light`, `space`, `base`).
    * Empty (default): dark theme, no switcher.
    * One theme: that theme is used, no switcher.
@@ -255,6 +318,25 @@ export type KeplerApplicationConfig = {
    * name and description card. Enabled by default.
    */
   enableMapInfo?: boolean;
+
+  /** Whether to show the Bookmarks panel in Interactions. Enabled by default. */
+  enableCameraBookmarks?: boolean;
+
+  /** Whether to show the Camera animation panel in Interactions. Enabled by default. */
+  enableCameraTour?: boolean;
+
+  /** Whether to show the experimental Animation editor map-control button and panel. Enabled by default. */
+  enableAnimationEditor?: boolean;
+
+  /**
+   * Snap floating legends, bookmarks/camera animation, and the animation editor
+   * to nearby widgets, the side panel, and right-side buttons while dragging.
+   * Resized top/bottom edges also align with nearby floating widget edges.
+   * Enabled by default. Uses an 8px tolerance and an 8px adjacent gap within
+   * the same map, respecting map margins and resize limits. Does not dock
+   * widgets or alter saved position formats.
+   */
+  enableFloatingWidgetSnapping?: boolean;
 
   /**
    * Master switch for power-user JSON editors. When false, every section editor is hidden.
@@ -398,6 +480,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   defaultExportJsonSettings: {
     hasData: true
   },
+  enableCustomExportBranding: true,
+  supportPaste: true,
 
   baseMapLibraryConfig: {
     maplibre: {
@@ -417,6 +501,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   },
 
   cdnUrl: KEPLER_UNFOLDED_BUCKET,
+  sqlJsUrl: '',
+  parquetWasmUrl: '',
 
   plugins: [],
   // The default table class is KeplerTable.
@@ -424,8 +510,7 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   table: null,
   database: null,
 
-  useArrowProgressiveLoading: true,
-  showReleaseBanner: true,
+  useArrowProgressiveLoading: false,
   useOnFilteredItemsChange: false,
 
   // Raster Tile layer config
@@ -442,6 +527,9 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   // WMS layer config
   enableWMSLayer: true,
 
+  // Zarr layer config -- experimental, disable via initApplicationConfig
+  enableZarrLayer: true,
+
   // Flow layer config
   enableFlowLayer: true,
 
@@ -457,6 +545,15 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   // Flow Field layer config
   enableFlowFieldLayer: true,
 
+  // Contour layer config -- disable via initApplicationConfig
+  enableContourLayer: true,
+
+  // Voronoi Mosaic layer config -- disable via initApplicationConfig
+  enableVoronoiLayer: true,
+
+  // Donut layer config -- disable via initApplicationConfig
+  enableDonutLayer: true,
+
   showInlineTilesetExamples: true,
 
   // Image export config
@@ -465,11 +562,17 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   maxPitch: 60,
 
+  enableMapRepeat: false,
+
   enableAnnotations: true,
 
   enableDrawOnMapSketches: true,
 
+  enablePolygonFilteredLayerDomains: false,
+
   enableMapNavigationControl: true,
+
+  enableMapContextMenu: true,
 
   enableMapScale: true,
 
@@ -481,6 +584,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableLayerGroups: true,
 
+  enableLayerTooltipFields: true,
+
   themes: [],
 
   enableColumnStats: true,
@@ -490,6 +595,14 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableChartsPanel: true,
 
   enableMapInfo: true,
+
+  enableCameraBookmarks: true,
+
+  enableCameraTour: true,
+
+  enableAnimationEditor: true,
+
+  enableFloatingWidgetSnapping: true,
 
   enableJsonEditors: true,
   enableLayerJsonEditor: true,

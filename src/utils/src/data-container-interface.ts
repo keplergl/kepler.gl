@@ -17,22 +17,22 @@ export interface DataContainerInterface {
    * Updates the data container with new data.
    * @param updateData updated data, e.g. for arrow data container, it's an array of arrow columns or an arrow.Table; for row data container, it's an array of rows.
    */
-  update?(updateData: any[] | arrow.Table): void;
+  update?(updateData: any[] | arrow.Table, options?: Record<string, unknown>): void;
 
   /**
-   * Append rows in place. Implemented by row containers; Arrow/DuckDB omit this.
-   * @returns false when the rows are rejected (wrong shape) and the container is unchanged.
+   * Append rows in place. Implemented by row and Arrow containers.
+   * @returns false when the rows are rejected (wrong shape or unsupported Arrow type) and the container is unchanged.
    */
   append?(rows: any[][]): boolean;
 
   /**
-   * Replace one row in place. Implemented by row containers; Arrow/DuckDB omit this.
+   * Replace one row in place. Implemented by row and Arrow containers.
    * @returns false when the index or row is rejected and the container is unchanged.
    */
   replace?(index: number, row: any[]): boolean;
 
   /**
-   * Remove rows by index in place. Implemented by row containers; Arrow/DuckDB omit this.
+   * Remove rows by index in place. Implemented by row and Arrow containers.
    * @returns false when any index is invalid and the container is unchanged.
    */
   remove?(indexes: number[]): boolean;

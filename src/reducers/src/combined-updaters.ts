@@ -12,8 +12,7 @@ import {
   updateVisDataUpdater as visStateUpdateVisDataUpdater,
   setMapInfoUpdater,
   layerTypeChangeUpdater,
-  toggleSplitMapUpdater as visStateToggleSplitMapUpdater,
-  prepareStateForDatasetReplace
+  toggleSplitMapUpdater as visStateToggleSplitMapUpdater
 } from './vis-state-updaters';
 import {
   receiveMapConfigUpdater as stateMapConfigUpdater,
@@ -25,7 +24,8 @@ import {
   mapStyleChangeUpdater,
   receiveMapConfigUpdater as styleMapConfigUpdater
 } from './map-style-updaters';
-import {filesToDataPayload} from '@kepler.gl/processors';
+import {fileCacheToProgressiveSteps, filesToDataPayload} from '@kepler.gl/processors';
+import type {FileCacheItem} from '@kepler.gl/processors';
 import {payload_, apply_, with_, if_, compose_, merge_, pick_} from './composer-helpers';
 import {MapState, UiState, AddDataToMapPayload, ParsedConfig, ProtoDataset} from '@kepler.gl/types';
 import {MapStyle} from './map-style-updaters';
@@ -34,6 +34,7 @@ import {
   loadFilesSuccessUpdaterAction,
   ConfirmReplaceDatasetUpdaterAction,
   StageLoadedFilesUpdaterAction,
+  loadFilesSuccess,
   MapStyleChangeUpdaterAction,
   LayerTypeChangeUpdaterAction,
   ToggleSplitMapUpdaterAction,
@@ -59,6 +60,14 @@ export type KeplerGlState = {
   mapStyle: MapStyle;
   uiState: UiState;
   providerState: ProviderState;
+};
+
+type ProgressiveLoadFilesSuccessAction = loadFilesSuccessUpdaterAction & {
+  progressiveSteps?: FileCacheItem[][];
+};
+
+type ProgressiveLoadContinuation = ReturnType<typeof loadFilesSuccess> & {
+  progressiveSteps: FileCacheItem[][];
 };
 
 // compose action to apply result multiple reducers, with the output of one
@@ -121,6 +130,20 @@ export const defaultAddDataToMapOptions = {
 };
 
 /**
+ * @typedef {Object} Dataset
+ * @memberof combinedUpdaters
+ * @property info -info of a dataset
+ * @property info.id - id of this dataset. If config is defined, `id` should matches the `dataId` in config.
+ * @property info.label - A display name of this dataset
+ * @property data - ***required** The data object, in a tabular format with 2 properties `fields` and `rows`
+ * @property data.fields - ***required** Array of fields,
+ * @property data.fields.name - ***required** Name of the field,
+ * @property data.rows - ***required** Array of rows, in a tabular format with `fields` and `rows`
+ *
+ * @public
+ */
+
+/**
  * Combine data and full configuration update in a single action
  *
  * @memberof combinedUpdaters
@@ -133,22 +156,17 @@ export const defaultAddDataToMapOptions = {
  * @param [action.payload.config] map config
  * @param [action.payload.info] map info contains title and description
  * @returns nextState
- *
- * @typedef {Object} Dataset
- * @property info -info of a dataset
- * @property info.id - id of this dataset. If config is defined, `id` should matches the `dataId` in config.
- * @property info.label - A display name of this dataset
- * @property data - ***required** The data object, in a tabular format with 2 properties `fields` and `rows`
- * @property data.fields - ***required** Array of fields,
- * @property data.fields.name - ***required** Name of the field,
- * @property data.rows - ***required** Array of rows, in a tabular format with `fields` and `rows`
- *
  * @public
  */
 export const addDataToMapUpdater = (
   state: KeplerGlState,
-  {payload}: {payload: AddDataToMapPayload}
+  action: {payload: AddDataToMapPayload; onFinish?: ProgressiveLoadContinuation}
 ): KeplerGlState => {
+  const {payload, onFinish} = action;
+  // Internal context carried only by replaceDataInMapUpdater.
+  const {replacement} = action as typeof action & {
+    replacement?: {datasetToReplaceId: string; deleteOriginalDataset: boolean};
+  };
   const {datasets, config, info} = payload;
 
   const options = {
@@ -168,7 +186,8 @@ export const addDataToMapUpdater = (
         apply_<VisState, any>(visStateUpdateVisDataUpdater, {
           datasets,
           options,
-          config
+          config,
+          onFinish
         })
       )
     ])(state);
@@ -198,7 +217,9 @@ export const addDataToMapUpdater = (
       apply_<VisState, any>(visStateUpdateVisDataUpdater, {
         datasets,
         options,
-        config: parsedConfig
+        config: parsedConfig,
+        onFinish,
+        replacement
       })
     ),
 
@@ -236,13 +257,25 @@ export const addDataToMapUpdater = (
 
 export const loadFilesSuccessUpdater = (
   state: KeplerGlState,
-  action: loadFilesSuccessUpdaterAction
+  action: ProgressiveLoadFilesSuccessAction
 ): KeplerGlState => {
   if (isStaleFileLoadFinish(state.visState.fileLoading, action.loadId)) {
     return state;
   }
-  // still more to load
-  const payloads = filesToDataPayload(action.result, action.options);
+  const progressiveSteps = Object.prototype.hasOwnProperty.call(action, 'progressiveSteps')
+    ? [action.result, ...(action.progressiveSteps || [])]
+    : fileCacheToProgressiveSteps(action.result);
+  const [currentStep = action.result, ...remainingSteps] = progressiveSteps;
+  const payloads = filesToDataPayload(currentStep, action.options);
+  // The first progressive snapshot may fit the map to the newly created layer.
+  // Later snapshots only replace that layer's data and must not keep moving the viewport.
+  const continuationOptions = {...action.options, centerMap: false};
+  const onFinish: ProgressiveLoadContinuation | undefined = remainingSteps.length
+    ? {
+        ...loadFilesSuccess(remainingSteps[0], continuationOptions),
+        progressiveSteps: remainingSteps.slice(1)
+      }
+    : undefined;
   const nextState = compose_([
     pick_('visState')(
       merge_({
@@ -253,9 +286,14 @@ export const loadFilesSuccessUpdater = (
     )
   ])(state);
   // make multiple add data to map calls
-  const stateWithData = compose_(payloads.map(p => apply_(addDataToMapUpdater, payload_(p))))(
-    nextState
-  );
+  const stateWithData = compose_(
+    payloads.map((p, index) =>
+      apply_(addDataToMapUpdater, {
+        ...payload_(p),
+        ...(onFinish && index === payloads.length - 1 ? {onFinish} : {})
+      })
+    )
+  )(nextState);
   return stateWithData as KeplerGlState;
 };
 
@@ -702,9 +740,10 @@ export const setMapSplitModeUpdater = (
 
   let newUiState = uiStateToggleSplitMapUpdater(state.uiState);
 
-  const isSplit = newVisState.splitMaps.length !== 0;
+  const isEnteringSplit =
+    prevMode === MapSplitMode.SINGLE_MAP && newVisState.splitMaps.length !== 0;
   const isLegendActive = newUiState.mapControls?.mapLegend?.active;
-  if (isSplit && !isLegendActive) {
+  if (isEnteringSplit && !isLegendActive) {
     newUiState = toggleMapControlUpdater(newUiState, {
       payload: {panelId: 'mapLegend', index: 0}
     });
@@ -744,22 +783,13 @@ export const replaceDataInMapUpdater = (
   if (!dataIdToUse) {
     return state;
   }
-  // remove dataset and put dependencies in toBeMerged
-  const preparedState = {
-    ...state,
-    visState: prepareStateForDatasetReplace(state.visState, datasetToReplaceId, dataIdToUse, {
-      deleteOriginalDataset
-    })
-  };
-
-  const nextState = addDataToMapUpdater(
-    preparedState,
-    payload_({
+  // Keep the original and its dependencies visible until creation succeeds.
+  const action = {
+    payload: {
       datasets: datasetToUse,
-      // should zoom to new dataset
       options: addDataToMapOptions
-    })
-  );
-
-  return nextState;
+    },
+    replacement: {datasetToReplaceId, deleteOriginalDataset}
+  };
+  return addDataToMapUpdater(state, action);
 };

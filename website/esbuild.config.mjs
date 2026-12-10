@@ -7,12 +7,14 @@ import process from 'node:process';
 import { dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import WebsitePackage from '../package.json' with {type: 'json'};
 
 const require = createRequire(import.meta.url);
 
 const args = process.argv;
+const isProduction = args.includes('--build') || args.includes('--production');
+const nodeEnv = isProduction ? 'production' : 'development';
 const LIB_DIR = '../';
 const NODE_MODULES_DIR = join(LIB_DIR, 'node_modules');
 const WEBSITE_NODE_MODULES_DIR = './node_modules';
@@ -58,7 +60,7 @@ function buildTailwind({watch}) {
 const RESOLVE_LOCAL_ALIASES = {
   react: `${NODE_MODULES_DIR}/react`,
   'react-dom': `${NODE_MODULES_DIR}/react-dom`,
-  'react-redux': `${NODE_MODULES_DIR}/react-redux/lib`,
+  'react-redux': `${NODE_MODULES_DIR}/react-redux`,
   'styled-components': `${NODE_MODULES_DIR}/styled-components`,
   'react-intl': `${NODE_MODULES_DIR}/react-intl`,
   'react-router-dom': `${WEBSITE_NODE_MODULES_DIR}/react-router-dom`,
@@ -75,6 +77,16 @@ workspaces.forEach(workspace => {
   RESOLVE_LOCAL_ALIASES[`@kepler.gl/${moduleName}`] = join(SRC_DIR, `${moduleName}/src`);
 });
 
+// mcp ships the map-management skill markdown as a subpath export; the
+// longer key wins over the `@kepler.gl/mcp` src alias above.
+RESOLVE_LOCAL_ALIASES['@kepler.gl/mcp/skill/kepler/SKILL.md'] = join(
+  SRC_DIR,
+  'mcp',
+  'skill',
+  'kepler',
+  'SKILL.md'
+);
+
 const config = {
   platform: 'browser',
   format: 'iife',
@@ -83,6 +95,7 @@ const config = {
   loader: {
     '.js': 'jsx',
     '.css': 'css',
+    '.md': 'text',
     '.png': 'file',
     '.jpg': 'file',
     '.svg': 'file',
@@ -96,7 +109,8 @@ const config = {
   outfile: 'dist/bundle.js',
   bundle: true,
   define: {
-    NODE_ENV: JSON.stringify(process.env.NODE_ENV || 'production'),
+    NODE_ENV: JSON.stringify(nodeEnv),
+    'process.env.NODE_ENV': JSON.stringify(nodeEnv),
     'process.env.MapboxAccessToken': JSON.stringify(process.env.MapboxAccessToken || ''),
     'process.env.DropboxClientId': JSON.stringify(process.env.DropboxClientId || ''),
     'process.env.MapboxExportToken': JSON.stringify(process.env.MapboxExportToken || ''),
@@ -187,7 +201,7 @@ function validateEnvVariable(variable, instruction) {
 }
 
 (async () => {
-  if (args.includes('--build')) {
+  if (isProduction) {
     // Validate environment variables before production build
     const ENV_VARIABLES_WITH_INSTRUCTIONS = {
       MapboxAccessToken: 'Get your Mapbox token at https://www.mapbox.com/help/how-access-tokens-work/',
@@ -204,7 +218,16 @@ function validateEnvVariable(variable, instruction) {
     Object.entries(ENV_VARIABLES_WITH_INSTRUCTIONS).forEach(([variable, instruction]) => {
       validateEnvVariable(variable, instruction);
     });
+  }
 
+  // The website bundles workspace sources directly, including the generated
+  // Excel worker. Netlify runs this command without bootstrapping the workspaces.
+  execFileSync(process.execPath, ['build-excel.mjs', '--worker-only'], {
+    cwd: join(SRC_DIR, 'processors'),
+    stdio: 'inherit'
+  });
+
+  if (args.includes('--build')) {
     // Compile the SQLRooms/Tailwind stylesheet before bundling so
     // dist/tailwind.css exists alongside the JS bundle.
     buildTailwind({watch: false});
@@ -229,8 +252,8 @@ function validateEnvVariable(variable, instruction) {
     await esbuild
       .context({
         ...config,
-        minify: false,
-        sourcemap: true,
+        minify: isProduction,
+        sourcemap: !isProduction,
         alias: RESOLVE_LOCAL_ALIASES,
         banner: {
           js: `new EventSource('/esbuild').addEventListener('change', () => location.reload());`

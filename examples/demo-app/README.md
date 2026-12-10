@@ -4,14 +4,32 @@ This is the src code of kepler.gl demo app. You can copy this folder out and run
 
 > The AI assistant (panel, control, reducer) comes from the published
 > **`@openassistant/kepler-assistant`** package (`^0.0.12`), which temporarily
-> vendors the `@kepler.gl/mcp` map surface (this repo's `src/mcp/` module is
-> removed for now). kepler.gl is a **static website**: it only provides the map
-> surface *interface* (`@kepler.gl/mcp`) plus a WebSocket listener — it never
-> runs an MCP server. Any MCP server (kepler-assistant's own, or any harness
-> like Claude Code / Codex driving the map) is **user-provided** and follows the
-> `@kepler.gl/mcp` interface, while the command registry executes on the
-> in-browser map. See [`docs/NEXT_PLAN.md`](docs/NEXT_PLAN.md) for the permanent
-> separation back into a kepler.gl `src/mcp/` module.
+> vendors the `@kepler.gl/mcp` map surface. kepler.gl is a **static website**:
+> it exposes the map surface *interface* (`@kepler.gl/mcp`) and registers those
+> commands with the browser's WebMCP API — it never runs an MCP server.
+
+#### Agent surfaces
+
+The demo exposes the DuckDB-free `map.*` command catalog to agents two ways.
+Both are silent — there is no status chip — and share
+`kepler-mcp-shared.ts`, which builds the catalog and the redux-backed command
+context.
+
+- **WebMCP** (`kepler-webmcp.tsx`) — registers the tools with the browser's
+  native [WebMCP](https://webmachinelearning.github.io/webmcp/) API
+  (`document.modelContext`, with a `navigator.modelContext` fallback) for
+  harnesses that have a built-in browser with WebMCP enabled: Chrome 149+ with
+  the origin trial, or `chrome://flags/#enable-webmcp-testing`. Without it the
+  surface is inert. Tool names fold `map.load-data` → `map_load_data` (dots are
+  common MCP-tool-name poison); the original command id is kept in the
+  description and every result string.
+- **MCP bridge** (`kepler-mcp-bridge.tsx`) — for harnesses without WebMCP
+  (Codex Desktop, the Codex CLI, Claude Code). Follow the
+  [MCP setup guide](../../plugins/kepler.gl/README.md#mcp-server) to prepare the
+  checkout, register the server with your client, and connect this app through
+  the bridge's browser link. The server listens on a loopback WebSocket and
+  supplies a one-time token so the page can connect back.
+  Nothing connects unless the page was opened with `?mcp=<token>`.
 
 #### Pre requirement
 - [Node.js ^20.x](http://nodejs.org): We use Node to generate the documentation, run a
@@ -25,7 +43,8 @@ This is the src code of kepler.gl demo app. You can copy this folder out and run
 Go to the root directory and install the dependencies using yarn:
 
 ```sh
-yarn bootstrap
+yarn install --immutable
+yarn bootstrap:prepare
 ```
 
 If install fails while building the `gl` package, use Node 24.21.0 from the repo root `.nvmrc` (`nvm install` / `nvm use`), or see [Troubleshooting: gl package install](../../contributing/DEVELOPERS.md#troubleshooting-gl-package-install).
@@ -68,6 +87,22 @@ yarn start:local
 
 #### Optional: runtime `/config.json`
 
+The HTML entry point is `index.html`; both `yarn build` and `yarn start` copy it to `dist/index.html`. Edit the source file rather than the generated copy.
+
 After a production build (`yarn build`), you can override tokens and demo-app settings without rebuilding by placing a `config.json` next to `dist/index.html` (i.e. `examples/demo-app/dist/config.json`). The app fetches origin-root `/config.json` so SPA routes like `/demo/:id` still find it. To read the config from another location, set `window.__KEPLER_CONFIG_HREF__` (Docker: `KEPLER_CONFIG_HREF`) before `bundle.js` loads, or add a `<base href>` and `config.json` resolves against that base. Neither option hosts the app at a browser-visible sub-path — assets and router routes are root-absolute (see `docker/README.md`). Copy `docker/config.example.json` as a starter; see `docker/config.full-example.json` and `docker/README.md` for the full schema, Compose mounts, and `KEPLER_*` env overrides. `mapConfigUrl` only replaces the `samples.json` catalogue — sample rows still need absolute data/config URLs (see `docker/samples.example.json`). `ASSETS_URL` is the gallery tab thumbnail CDN and is not runtime-configurable.
 
 [yarn-install]: https://yarnpkg.com/getting-started/install
+
+#### Zarr layer
+
+The demo app enables the experimental Zarr layer by default. To hide Zarr from **Add Data → Tilesets** and the layer type pickers, set this in `config.json`:
+
+```json
+{
+  "applicationConfig": {
+    "enableZarrLayer": false
+  }
+}
+```
+
+Runtime configuration overrides the demo defaults before the app starts. Existing Zarr layers in saved maps can still render; this flag controls the UI for adding layers. See the [Zarr layer guide](../../docs/user-guides/c-types-of-layers/s-zarr-layer.md) for usage and library configuration.

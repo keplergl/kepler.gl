@@ -121,6 +121,36 @@ test('gpuFilterUtils -> assignGpuChannel', t => {
   t.end();
 });
 
+test('gpuFilterUtils -> assignGpuChannel requires a free channel for every shared dataset', t => {
+  const occupied = [0, 1, 2, 3].map(channel => ({
+    id: `occupied-${channel}`,
+    dataId: ['full'],
+    gpu: true,
+    gpuChannel: [channel]
+  }));
+  const cases = [
+    {dataId: ['available', 'full'], gpuChannel: [0]},
+    {dataId: ['full', 'available'], gpuChannel: []},
+    {dataId: ['available', 'full'], gpuChannel: [0, 0]}
+  ];
+
+  cases.forEach(({dataId, gpuChannel}) => {
+    const filter = {id: 'shared', dataId, gpu: true, gpuChannel};
+    const originalChannels = gpuChannel.slice();
+    const result = assignGpuChannel(filter, occupied);
+    t.equal(result.gpu, false, 'falls back for a missing, sparse, or conflicting channel');
+    t.deepEqual(filter.gpuChannel, originalChannels, 'preserves the input filter channels');
+  });
+
+  const available = assignGpuChannel(
+    {id: 'shared', dataId: ['available', 'full'], gpu: true, gpuChannel: [0]},
+    occupied.slice(0, 3)
+  );
+  t.equal(available.gpu, true, 'keeps GPU filtering when every dataset has room');
+  t.deepEqual(available.gpuChannel, [0, 3], 'uses the remaining channel in the second dataset');
+  t.end();
+});
+
 test('gpuFilterUtils -> assignGpuChannels', t => {
   const testCases = [
     {
@@ -298,6 +328,35 @@ test('gpuFilterUtils -> getGpuFilterProps unchanged for single-channel filters',
   t.equal(gpu.filterValueUpdateTriggers.gpuFilter_1, null);
   t.equal(Object.prototype.hasOwnProperty.call(filters[0], 'gpuEndChannel'), false);
 
+  const row = {index: 1, value: 6};
+  const activeValues = gpu.filterValueAccessor(null)()(row);
+  filters.forEach((filter, index) => {
+    const channel = filter.gpuChannel[0];
+    const disabledFilters = filters.map((f, i) => (i === index ? {...f, enabled: false} : f));
+    const disabled = getGpuFilterProps(disabledFilters, 'ds', fields, gpu);
+    t.deepEqual(
+      disabled.filterRange,
+      gpu.filterRange.map((range, i) => (i === channel ? [0, 0] : range)),
+      `${filter.type}: disabling leaves the other filter range intact`
+    );
+    t.equal(disabled.filterValueUpdateTriggers[`gpuFilter_${channel}`], null);
+    t.deepEqual(
+      disabled.filterValueAccessor(null)()(row),
+      activeValues.map((value, i) => (i === channel ? 0 : value)),
+      `${filter.type}: the disabled channel passes every row`
+    );
+
+    const reenabled = getGpuFilterProps(
+      disabledFilters.map((f, i) => (i === index ? {...f, enabled: true} : f)),
+      'ds',
+      fields,
+      disabled
+    );
+    t.deepEqual(reenabled.filterRange, gpu.filterRange, `${filter.type}: restores saved ranges`);
+    t.deepEqual(reenabled.filterValueUpdateTriggers, gpu.filterValueUpdateTriggers);
+    t.deepEqual(reenabled.filterValueAccessor(null)()(row), activeValues);
+  });
+
   t.end();
 });
 
@@ -337,6 +396,31 @@ test('gpuFilterUtils -> getGpuFilterProps interval overlap ranges', t => {
     'start trigger uses start field'
   );
   t.equal(gpu.filterValueUpdateTriggers.gpuFilter_1.name, 'end', 'end trigger uses end field');
+
+  const disabled = getGpuFilterProps([{...filters[0], enabled: false}], 'ds', fields, gpu);
+  t.deepEqual(
+    disabled.filterRange,
+    [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0]
+    ],
+    'disabling an interval neutralizes both start and end ranges'
+  );
+  t.equal(disabled.filterValueUpdateTriggers.gpuFilter_0, null);
+  t.equal(disabled.filterValueUpdateTriggers.gpuFilter_1, null);
+  const row = {index: 1};
+  t.deepEqual(disabled.filterValueAccessor(null)()(row), [0, 0, 0, 0]);
+
+  const reenabled = getGpuFilterProps([{...filters[0], enabled: true}], 'ds', fields, disabled);
+  t.deepEqual(reenabled.filterRange, gpu.filterRange, 're-enabling restores the interval window');
+  t.deepEqual(reenabled.filterValueUpdateTriggers, gpu.filterValueUpdateTriggers);
+  t.deepEqual(
+    reenabled.filterValueAccessor(null)()(row),
+    [1000, 3000, 0, 0],
+    're-enabling restores both timestamp accessors'
+  );
 
   t.end();
 });

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {Field, Millisecond} from './types';
-import {ColorMap, ColorRange, ColorUI} from './layers';
+import {Field, Millisecond, RGBColor} from './types';
+import {ColorMap, ColorRange, ColorUI, LayerPropertyTransition} from './layers';
 import {MapSplitMode, MapViewMode} from '@kepler.gl/constants';
 type MapViewState = {
   latitude: number;
@@ -144,6 +144,9 @@ export type LineChartGroupBy = {
 };
 
 export type PlotGroupBy = {
+  /** Omitted in older configs, which keep independent grouping. */
+  source?: 'independent' | 'layer';
+  layerId?: string;
   fieldName?: string;
   numGroups: number | 'ALL';
   groupOthers: boolean;
@@ -158,9 +161,9 @@ export type LineChart = {
 
   // Is this a valid part of LineChart?
   aggregation: string;
-  interval: string;
+  interval: string | number | null;
   yAxis: string;
-  bins?: Bins;
+  bins?: Bins | Bin[];
   /** Cache key for timeline series grouping. Null when the plot is a single series. */
   groupBy?: LineChartGroupBy | null;
 };
@@ -178,9 +181,13 @@ export type FilterBase<L extends LineChart> = {
   inverted?: boolean;
 
   // time range filter specific
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   fixedDomain: boolean;
   view: FilterViewType;
   isAnimating: boolean;
+  animationWindow?: string;
+  /** Whether playback repeats. Missing values preserve looping in older saved maps. */
+  animationLoop?: boolean;
   speed: number;
   showTimeDisplay?: boolean;
 
@@ -284,6 +291,8 @@ export interface Bin {
   indexes: number[];
   x0: number;
   x1: number;
+  /** Derived categorical counts within this bin; unrepresented rows retain the base color. */
+  segments?: {name: string; color: string; count: number}[];
 }
 
 export interface Bins {
@@ -298,11 +307,12 @@ export interface TimeBins {
 
 export interface PlotType {
   interval: ValueOf<Interval>;
+  numericInterval?: number;
   type: ValueOf<PlotTypes>;
   aggregation: ValueOf<AggregationTypes>;
   defaultTimeFormat: string;
   colorsByDataId?: {[dataId: string]: string};
-  /** Categorical series split for the timeline line chart. */
+  /** Categorical split for timeline histogram bins and line chart series. */
   groupBy?: PlotGroupBy | null;
   yAxisAutoRange?: boolean;
 }
@@ -350,6 +360,7 @@ export type LayerOrderGroup = {
   label: string;
   isVisible: boolean;
   layerOrder: LayerOrder;
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   isIncludedInLegend: boolean;
 };
 
@@ -363,6 +374,7 @@ export type LayerOrderHierarchy = LayerOrderHierarchyEntry[];
 export type AnimationConfigTimeFormat = 'L' | 'L LT' | 'L LTS';
 
 export type AnimationConfig = {
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   domain: [number, number] | null;
   currentTime: number | null;
   speed: number;
@@ -379,16 +391,9 @@ export type AnimationConfig = {
   hideControl?: boolean;
 };
 
-export type FilterAnimationConfig = Pick<
-  TimeRangeFilter,
-  | 'dataId'
-  | 'value'
-  | 'animationWindow'
-  | 'speed'
-  | 'syncedWithLayerTimeline'
-  | 'syncTimelineMode'
-  | 'timezone'
->;
+export type FilterAnimationConfig = Pick<Filter, 'dataId' | 'value' | 'speed'> &
+  Required<Pick<Filter, 'animationWindow'>> &
+  Partial<Pick<TimeRangeFilter, 'syncedWithLayerTimeline' | 'syncTimelineMode' | 'timezone'>>;
 
 export type Timeline = {
   domain: [number, number] | null;
@@ -420,21 +425,28 @@ export type TooltipInfo = BaseInteraction & {
     fieldsToShow: {
       [key: string]: TooltipField[];
     };
+    timezone?: string | null;
     compareMode: boolean;
     compareType: CompareType;
   };
 };
+export type GeocoderFocusMode = 'fitBounds' | 'centerPin';
 export type Geocoder = BaseInteraction & {
   id: 'geocoder';
   position: number[] | null;
   config: {
     limitSearch: boolean;
+    color: RGBColor;
+    focusMode?: GeocoderFocusMode;
   };
 };
+export type BrushEndpoint = 'source' | 'target' | 'source_target';
 export type Brush = BaseInteraction & {
   id: 'brush';
   config: {
     size: number;
+    endpoint?: BrushEndpoint;
+    showBrush?: boolean;
   };
 };
 export type Coordinate = BaseInteraction & {
@@ -461,7 +473,7 @@ export type ZoomOpacityStops = {
   /** Zoom where opacity returns to 0. */
   gone: number;
 };
-/** Layers that share one zoom envelope. */
+/** Layers and reserved map targets that share one zoom envelope. */
 export type ZoomOpacityController = {
   id: string;
   layerIds: string[];
@@ -541,9 +553,12 @@ export type BaseMapStyle = {
 export declare type ExportImage = {
   ratio: EXPORT_IMG_RATIOS;
   resolution: ExportResolutionOption;
+  customDimensions?: {width: number; height: number};
   legend: boolean;
   /** When true, include the charts panel in the exported image. */
   charts: boolean;
+  /** When true, omit the basemap and preserve transparent pixels in the exported image. */
+  transparentBackground?: boolean;
   mapH: number;
   mapW: number;
   imageSize: {
@@ -582,6 +597,14 @@ export type ExportMap = {
   fileName: string;
   /** When false, dataset access tokens are omitted from exported HTML and JSON. */
   includeLayerApiKeys: boolean;
+  /** Optional application name override for exported HTML and JSON. */
+  appName?: string;
+  /** Optional application website override for exported HTML and JSON. */
+  appWebsite?: string;
+  /** Optional application icon URL override for exported HTML and JSON. */
+  appIcon?: string;
+  /** Optional application name color override for exported HTML and JSON. */
+  appNameColor?: string;
 };
 
 export type ExportVideo = {
@@ -653,7 +676,13 @@ export type UiTheme = string;
 
 export type PanelListView = string;
 
+/** Transient playback requests; never serialized with the saved map. */
+export type CameraTourPlaybackRequest =
+  | {action: 'play' | 'pause'}
+  | {action: 'seek'; elapsedMs: number};
+
 export type UiState = {
+  cameraTourPlaybackRequest?: CameraTourPlaybackRequest & {sequence: number};
   readOnly: boolean;
   activeSidePanel: string | null;
   currentModal: string | null;

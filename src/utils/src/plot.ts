@@ -9,11 +9,17 @@ import {
   histogram as d3Histogram,
   ticks
 } from 'd3-array';
+import {format as d3Format} from 'd3-format';
 import isEqual from 'es-toolkit/compat/isEqual';
-import {getFilterMappedValue, getInitialInterval, intervalToFunction} from './time';
-import moment from 'moment';
+import {
+  getFilterMappedValue,
+  getInitialInterval,
+  getIntervalByTicks,
+  intervalToFunction
+} from './time';
 import {
   Bin,
+  Bins,
   TimeBins,
   Millisecond,
   TimeRangeFilter,
@@ -33,8 +39,10 @@ import {
 import {notNullorUndefined, toArray} from '@kepler.gl/common-utils';
 import {
   ANIMATION_WINDOW,
+  ALL_FIELD_TYPES,
   BINS,
-  durationDay,
+  BINS_LARGE,
+  FILTER_TYPES,
   TIME_AGGREGATION,
   AGGREGATION_TYPES,
   PLOT_TYPES,
@@ -45,7 +53,7 @@ import {
   DEFAULT_CUSTOM_PALETTE
 } from '@kepler.gl/constants';
 
-import {isNumber, roundValToStep} from './data-utils';
+import {formatNumber, isNumber, roundValToStep} from './data-utils';
 import {aggregate, AGGREGATION_NAME} from './aggregation';
 import {capitalizeFirstLetter} from './strings';
 import {getDefaultTimeFormat} from './format';
@@ -272,6 +280,8 @@ export function histogramFromDomain(
   }));
 }
 
+const timeBinDomains = new WeakMap<TimeBins, number[]>();
+
 /**
  * @param filter
  * @param datasets
@@ -283,7 +293,10 @@ export function getTimeBins(
   interval: PlotType['interval'],
   plotBaseIndexByDataId?: Record<string, number[]>
 ): TimeBins {
-  let bins = filter.timeBins || {};
+  interval = getTimeBinConfig(interval, filter.domain).interval;
+  const cachedDomain = filter.timeBins && timeBinDomains.get(filter.timeBins);
+  // Preserve caller-supplied caches; invalidate a domain change once it is known.
+  let bins = cachedDomain && !isEqual(cachedDomain, filter.domain) ? {} : filter.timeBins || {};
 
   filter.dataId.forEach(dataId => {
     // reuse bins if filterData did not change
@@ -309,6 +322,7 @@ export function getTimeBins(
     };
   });
 
+  timeBinDomains.set(bins, Array.isArray(filter.domain) ? filter.domain.slice(0, 2) : []);
   return bins;
 }
 
@@ -335,24 +349,283 @@ export function binByTime(indexes, dataset, interval, filter) {
 }
 
 export function getBinThresholds(interval: string, domain: number[]): number[] {
-  const timeInterval = intervalToFunction(interval);
-  const [t0, t1] = domain;
+  return getTimeBinConfig(interval, domain).thresholds.slice();
+}
 
-  if (!timeInterval) {
-    // if time interval is not defined
-    // this should not happen
-    return [t0, t0 + durationDay];
+const MAX_TIME_BINS = 2048;
+// Weak keys keep validation local to live domains without retaining old filters.
+const timeBinConfigs = new WeakMap<
+  number[],
+  {requestedInterval: string; domain: number[]; result: {interval: string; thresholds: number[]}}
+>();
+
+/** Resolve the interval and its complete domain together, never truncating a plot. */
+function getTimeBinConfig(interval: string, domain: number[]) {
+  if (
+    !Array.isArray(domain) ||
+    domain.length !== 2 ||
+    !domain.every(value => Number.isFinite(value) && Number.isFinite(new Date(value).getTime())) ||
+    domain[1] < domain[0]
+  ) {
+    return {interval, thresholds: [] as number[]};
   }
-  const floor = timeInterval.floor(t0).getTime();
-  const ceiling = timeInterval.ceil(t1).getTime();
-  const binThresholds = timeInterval.range(floor, ceiling + 1).map(t => moment.utc(t).valueOf());
-  const lastStep = binThresholds[binThresholds.length - 1];
-  if (lastStep === t1) {
-    // when last step equal to domain max, add one more step
-    binThresholds.push(moment.utc(timeInterval.offset(lastStep)).valueOf());
+  const cached = timeBinConfigs.get(domain);
+  if (
+    cached &&
+    isEqual(cached.domain, domain) &&
+    (cached.requestedInterval === interval || cached.result.interval === interval)
+  ) {
+    return cached.result;
   }
 
-  return binThresholds;
+  const build = (id: string): number[] | null => {
+    const match = /^(\d+)-(millisecond|second|minute|hour|day|week|month|year)$/.exec(id);
+    const step = Number(match?.[1]);
+    if (!match || !Number.isSafeInteger(step) || step <= 0) return null;
+    let timeInterval = intervalToFunction(id);
+    if (!timeInterval) return null;
+    // Filtered D3 intervals can loop internally after Date overflow. Near the
+    // Date limits, walk at most one field cycle using the unfiltered interval.
+    const period = {second: 60, minute: 60, hour: 24, day: 31, month: 12}[match[2]];
+    if (step > 1 && period) {
+      const base = intervalToFunction(`1-${match[2]}`);
+      if (
+        !Number.isFinite(Number(base.offset(domain[0], -period))) ||
+        !Number.isFinite(Number(base.offset(domain[1], period)))
+      ) {
+        const field = {
+          second: (date: Date) => date.getUTCSeconds(),
+          minute: (date: Date) => date.getUTCMinutes(),
+          hour: (date: Date) => date.getUTCHours(),
+          day: (date: Date) => date.getUTCDate() - 1,
+          month: (date: Date) => date.getUTCMonth()
+        }[match[2]];
+        if (!field) return null;
+        const walk = (value: number, direction: number, includeCurrent = false) => {
+          let date = base.floor(value);
+          for (let index = 0; index < period; index++) {
+            if (!includeCurrent || index) date = base.offset(date, direction);
+            if (!Number.isFinite(Number(date))) return date;
+            if (field(date) % step === 0) return date;
+          }
+          return new Date(NaN);
+        };
+        timeInterval = {
+          floor: value => walk(value, -1, true),
+          offset: value => walk(value, 1)
+        };
+      }
+    }
+    if (match[2] === 'week' && step > 1) {
+      // D3's filtered week.offset walks every intervening week. Use the same
+      // epoch alignment without an unbounded scan for large configured steps.
+      const week = intervalToFunction('1-week');
+      timeInterval = {
+        floor(value) {
+          const floor = week.floor(value);
+          const remainder = ((week.count(0, floor) % step) + step) % step;
+          return week.offset(floor, -remainder);
+        },
+        offset: value => week.offset(value, step)
+      };
+    }
+    let boundary = Number(timeInterval.floor(domain[0]));
+    const thresholds: number[] = [];
+    // Include the first boundary strictly after max, even when max is aligned.
+    // This preserves the existing inclusive maximum bin and calendar padding.
+    for (let index = 0; index <= MAX_TIME_BINS; index++) {
+      if (!Number.isFinite(boundary)) return null;
+      thresholds.push(boundary);
+      if (boundary > domain[1]) return thresholds;
+      const next = Number(timeInterval.floor(timeInterval.offset(boundary)));
+      if (!(next > boundary)) return null;
+      boundary = next;
+    }
+    return null;
+  };
+
+  const requestedInterval = interval;
+  let thresholds = build(interval);
+  // Domain-only fallback avoids copying/sorting every timestamp on refresh.
+  // Retry fewer ticks when the nearest interval still exceeds the cap.
+  for (let target = BINS_LARGE; !thresholds && target >= 1; target /= 10) {
+    interval = getIntervalByTicks(target, domain[0], domain[1]);
+    thresholds = build(interval);
+  }
+  const result = {interval, thresholds: thresholds || []};
+  timeBinConfigs.set(domain, {requestedInterval, domain: domain.slice(), result});
+  return result;
+}
+
+function normalizeTimePlotType(
+  plotType: TimeRangeFilter['plotType'],
+  domain: number[]
+): TimeRangeFilter['plotType'] {
+  const {interval} = getTimeBinConfig(plotType.interval, domain);
+  return interval === plotType.interval
+    ? plotType
+    : {...plotType, interval, defaultTimeFormat: getDefaultTimeFormat(interval)};
+}
+
+const MAX_NUMERIC_BINS = 2048;
+
+function getNumericBinCount(domain: number[], interval: number): number {
+  const [start, end] = domain;
+  const rawCount = (end - start) / interval;
+  const roundedCount = Math.round(rawCount);
+  return Math.abs(rawCount - roundedCount) <= Number.EPSILON * Math.max(1, Math.abs(rawCount)) * 16
+    ? roundedCount
+    : Math.ceil(rawCount);
+}
+
+function normalizeNumericInterval(domain: number[], interval?: number): number | undefined {
+  if (!Number.isFinite(interval) || !(Number(interval) > 0)) {
+    return undefined;
+  }
+  if (
+    Array.isArray(domain) &&
+    domain.length >= 2 &&
+    domain.every(Number.isFinite) &&
+    domain[1] > domain[0] &&
+    getNumericBinCount(domain, Number(interval)) > MAX_NUMERIC_BINS
+  ) {
+    return undefined;
+  }
+  return Number(interval);
+}
+
+/**
+ * Build histogram thresholds in the numeric field's own units.
+ * Unlike time intervals, numeric intervals are anchored to the filter domain
+ * and never pass through calendar conversion.
+ */
+export function getNumericBinThresholds(
+  domain: number[],
+  interval?: number,
+  numBins = BINS
+): number[] {
+  if (!Array.isArray(domain) || domain.length < 2 || !domain.every(Number.isFinite)) {
+    return [];
+  }
+
+  const [start, end] = domain;
+  if (!(end > start)) {
+    return [start, end];
+  }
+
+  if (!Number.isFinite(interval) || !(Number(interval) > 0)) {
+    const numericTicks = ticks(start, end, numBins).filter(value => value > start && value < end);
+    return [start, ...numericTicks, end];
+  }
+
+  const width = Number(interval);
+  const count = getNumericBinCount(domain, width);
+  if (count > MAX_NUMERIC_BINS) {
+    return getNumericBinThresholds(domain, undefined, numBins);
+  }
+
+  const thresholds = [start];
+  for (let index = 1; index < count; index++) {
+    const boundary = start + index * width;
+    if (boundary > thresholds[thresholds.length - 1] && boundary < end) {
+      thresholds.push(boundary);
+    }
+  }
+  if (end > thresholds[thresholds.length - 1]) {
+    thresholds.push(end);
+  }
+  return thresholds;
+}
+
+const float64View = new DataView(new ArrayBuffer(8));
+
+function adjacentFloat(value: number, direction: -1 | 1): number {
+  if (Number.isNaN(value) || value === direction * Infinity) {
+    return value;
+  }
+  if (value === 0) {
+    return direction > 0 ? Number.MIN_VALUE : -Number.MIN_VALUE;
+  }
+
+  float64View.setFloat64(0, value, false);
+  let high = float64View.getUint32(0, false);
+  let low = float64View.getUint32(4, false);
+  const incrementBits = value > 0 === direction > 0;
+
+  if (incrementBits) {
+    low = (low + 1) >>> 0;
+    if (low === 0) {
+      high = (high + 1) >>> 0;
+    }
+  } else if (low === 0) {
+    low = 0xffffffff;
+    high = (high - 1) >>> 0;
+  } else {
+    low = (low - 1) >>> 0;
+  }
+
+  float64View.setUint32(0, high, false);
+  float64View.setUint32(4, low, false);
+  return float64View.getFloat64(0, false);
+}
+
+/** Return the next representable IEEE-754 number above value. */
+export function nextUp(value: number): number {
+  return adjacentFloat(value, 1);
+}
+
+/** Return the next representable IEEE-754 number below value. */
+export function nextDown(value: number): number {
+  return adjacentFloat(value, -1);
+}
+
+/**
+ * Smallest useful range width across a numeric domain. It is large enough to
+ * move either endpoint by one representable value and never exceeds the span.
+ */
+export function getNumericRangeMinimum(domain: number[]): number {
+  if (!Array.isArray(domain) || domain.length < 2 || !domain.every(Number.isFinite)) {
+    return 0;
+  }
+  const [start, end] = domain;
+  const span = end - start;
+  if (!(span > 0)) {
+    return 0;
+  }
+  const startResolution = nextUp(start) - start;
+  const endResolution = end - nextDown(end);
+  return Math.min(span, Math.max(startResolution, endResolution));
+}
+
+/** Infer the regular numeric bin width, ignoring tiny padded edge bins. */
+export function getNumericPlotInterval(filter: RangeFilter): number {
+  if (Number.isFinite(filter.plotType?.numericInterval) && filter.plotType.numericInterval > 0) {
+    return filter.plotType.numericInterval;
+  }
+  const bins = Object.values(filter.bins || {}).find(value => value?.length);
+  const binWidths = (bins || [])
+    .map(bin => bin.x1 - bin.x0)
+    .filter(width => Number.isFinite(width) && width > 0)
+    .sort((a, b) => a - b);
+  const binWidth = binWidths.length ? binWidths[Math.floor(binWidths.length / 2)] : 0;
+  if (binWidth > 0) {
+    return Number(binWidth.toPrecision(10));
+  }
+  const span = filter.domain?.[1] - filter.domain?.[0];
+  return span > 0 ? Number((span / BINS).toPrecision(10)) : filter.step;
+}
+
+/** Return the plotted bin boundaries for either a time or numeric range filter. */
+export function getFilterBinThresholds(filter: TimeRangeFilter | RangeFilter): number[] {
+  if (filter.type === FILTER_TYPES.timeRange) {
+    return getBinThresholds(filter.plotType?.interval, filter.domain);
+  }
+
+  const firstBins = Object.values(filter.bins || {}).find(Boolean) || [];
+  if (firstBins.length) {
+    return [...firstBins.map(bin => bin.x0), firstBins[firstBins.length - 1].x1];
+  }
+  return getNumericBinThresholds(filter.domain, filter.plotType?.numericInterval);
 }
 
 /**
@@ -422,10 +695,27 @@ function getSkipIndexes(dataset, filter, skipFieldNames?: string[]) {
     return [];
   }
   const valueIndex = filter.dataId.findIndex(id => id === dataset.id);
+  // Channels identify the plotted GPU filter precisely when another filter uses the same field.
+  if (filter.gpu && valueIndex >= 0) {
+    const assignedChannels = [
+      filter.gpuChannel?.[valueIndex],
+      filter.gpuEndChannel?.[valueIndex]
+    ].filter(Number.isFinite) as number[];
+
+    if (assignedChannels.length) {
+      return assignedChannels;
+    }
+  }
+  // CPU filters are already omitted from baseIndex, so every GPU channel remains applicable.
+  if (filter.gpu === false && valueIndex >= 0) {
+    return [];
+  }
+
   const filterColumn = filter.name[valueIndex];
+  const filterEndColumn = filter.endName?.[valueIndex];
 
   return gpuFilters.reduce((accu, item, idx) => {
-    if (item && filterColumn === item.name) {
+    if (item && (filterColumn === item.name || filterEndColumn === item.name)) {
       accu.push(idx);
     }
     return accu;
@@ -450,11 +740,16 @@ export function validBin(b) {
 
 /**
  * Turn a histogram brush or slider position into one bin.
- * Interval playback steps by bin, and the filter comparison is inclusive, so
- * the window is [binStart, nextBinStart - 1]. The last threshold is the end
- * of the domain, not the start of another bin.
+ * Interval playback steps by bin, and the filter comparison is inclusive.
+ * Time bins preserve their millisecond offset. Numeric bins use the immediate
+ * representable predecessor of the next mark so their membership matches D3's
+ * half-open bins; only the final numeric bin includes its upper boundary.
  */
-export function intervalBinFromMarks(marks: number[], value: number): [number, number] {
+export function intervalBinFromMarks(
+  marks: number[],
+  value: number,
+  endOffset = 1
+): [number, number] {
   if (!marks.length || !Number.isFinite(value)) {
     return [value, value];
   }
@@ -470,7 +765,13 @@ export function intervalBinFromMarks(marks: number[], value: number): [number, n
   if (idx > lastBin) {
     idx = lastBin;
   }
-  return [marks[idx], marks[idx + 1] - 1];
+  const start = marks[idx];
+  const end = marks[idx + 1];
+  if (endOffset === 0) {
+    return [start, idx === lastBin ? end : Math.max(start, nextDown(end))];
+  }
+  const offset = Number.isFinite(endOffset) && endOffset > 0 ? Math.min(endOffset, end - start) : 0;
+  return [start, Math.max(start, end - offset)];
 }
 
 export function snapToMarks(value: number, marks: number[]): number {
@@ -564,7 +865,7 @@ export const getAggregationOptiosnBasedOnField = field => {
 function getDelta(
   bins: LineDatum[],
   y: unknown,
-  _interval: PlotType['interval']
+  _interval: PlotType['interval'] | number | null
 ): Partial<LineDatum> & {delta: 'last'; pct: number | null} {
   // if (WOW[interval]) return getWow(bins, y, interval);
   const lastBin = bins[bins.length - 1];
@@ -675,7 +976,11 @@ export function mergePlotGroupBy(
   const source = next || {};
   const numGroups = source.numGroups ?? prev?.numGroups ?? DEFAULT_PLOT_NUM_GROUPS;
   const colorRange = source.colorRange ?? prev?.colorRange ?? defaultPlotGroupColorRange(numGroups);
+  const groupingSource = source.source ?? prev?.source;
+  const layerId = source.layerId ?? prev?.layerId;
   return {
+    ...(groupingSource !== undefined ? {source: groupingSource} : {}),
+    ...(layerId !== undefined ? {layerId} : {}),
     fieldName: source.fieldName !== undefined ? source.fieldName : prev?.fieldName,
     numGroups,
     groupOthers: Boolean(source.groupOthers !== undefined ? source.groupOthers : prev?.groupOthers),
@@ -783,6 +1088,293 @@ function groupLimit(numGroups: number | typeof PLOT_NUM_GROUPS_ALL): number {
   return Math.min(numGroups, MAX_PLOT_NUM_GROUPS);
 }
 
+function histogramCategoryKey(value: unknown, numeric: boolean): string | null {
+  return numeric &&
+    typeof value !== 'bigint' &&
+    (typeof value !== 'number' || !Number.isFinite(value))
+    ? null
+    : toGroupKey(value);
+}
+
+function histogramGroupValueAccessor(
+  dataset,
+  fieldName: string
+): ((index: number) => unknown) | null {
+  const field = dataset?.fields?.find(item => item.name === fieldName);
+  if (!field?.valueAccessor) return null;
+  const numeric = field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real;
+  return index => {
+    const value = field.valueAccessor({index});
+    if (
+      numeric &&
+      typeof value === 'number' &&
+      Number.isInteger(value) &&
+      !Number.isSafeInteger(value)
+    ) {
+      // Table accessors convert Int64 cells to Number; categories need the exact raw integer.
+      const rawValue = dataset.dataContainer?.valueAt?.(index, field.fieldIdx);
+      if (typeof rawValue === 'bigint') return rawValue;
+    }
+    return value;
+  };
+}
+
+// Filter updates replace dataset wrappers, but keep the accessor and data revision.
+// Weak keys release the domain when its field is replaced or the dataset is removed.
+const histogramCategoryDomains = new WeakMap<
+  Field['valueAccessor'],
+  {
+    dataContainer: DataContainerInterface;
+    dataRevision: number;
+    allIndexes: number[];
+    numeric: boolean;
+    order: Map<string, number>;
+    canUseNumericRanges: boolean;
+    lower: number;
+    upper: number;
+  }
+>();
+
+function histogramCategoryDomain(
+  dataset,
+  field: Field,
+  numeric: boolean,
+  getGroup: (index: number) => unknown
+) {
+  const {dataContainer, dataRevision, allIndexes} = dataset;
+  const cached = histogramCategoryDomains.get(field.valueAccessor);
+  if (
+    cached &&
+    cached.dataContainer === dataContainer &&
+    cached.dataRevision === dataRevision &&
+    cached.allIndexes === allIndexes &&
+    cached.numeric === numeric
+  ) {
+    return cached;
+  }
+  const order = new Map<string, number>();
+  let canUseNumericRanges = numeric;
+  let lower = Infinity;
+  let upper = -Infinity;
+  for (const index of allIndexes || []) {
+    const value = getGroup(index);
+    const key = histogramCategoryKey(value, numeric);
+    if (key === null) continue;
+    if (!order.has(key)) order.set(key, order.size);
+    if (numeric) {
+      const number = Number(value);
+      lower = Math.min(lower, number);
+      upper = Math.max(upper, number);
+      if (typeof value === 'bigint' && !Number.isSafeInteger(number)) {
+        canUseNumericRanges = false;
+      }
+    }
+  }
+  const domain = {
+    dataContainer,
+    dataRevision,
+    allIndexes,
+    numeric,
+    order,
+    canUseNumericRanges,
+    lower,
+    upper
+  };
+  // Callers without a revision cannot promise that an accessor's data is unchanged.
+  if (Number.isFinite(dataRevision) && allIndexes) {
+    histogramCategoryDomains.set(field.valueAccessor, domain);
+  }
+  return domain;
+}
+
+/** Colors used by the complete domain, without coloring every distinct category. */
+function histogramDomainColors(colorRange: ColorRange | undefined, order: Map<string, number>) {
+  const palette = colorRange?.colors?.length ? colorRange.colors : FALLBACK_SERIES_COLORS;
+  const counts = palette.map((_, index) =>
+    Math.max(0, Math.ceil((order.size - index) / palette.length))
+  );
+  const mappedColors = new Map<string, string>();
+  for (const [values, color] of colorRange?.colorMap || []) {
+    if (!color || (!Array.isArray(values) && (values === null || values === undefined))) continue;
+    for (const value of Array.isArray(values) ? values : [values]) {
+      const key = String(value);
+      const index = order.get(key);
+      // mappedSeriesColor uses the first matching override.
+      if (index !== undefined && !mappedColors.has(key)) {
+        counts[index % palette.length]--;
+        mappedColors.set(key, color);
+      }
+    }
+  }
+  return [...palette.filter((_, index) => counts[index] > 0), ...mappedColors.values()];
+}
+
+/** Split counts by category or numeric range, preserving the original bin totals and indexes. */
+export function getCategoricalHistogram(
+  bins: Bins,
+  datasets: Datasets,
+  plotType: Filter['plotType']
+): {bins: Bins; legend: {name: string; color: string}[]} | null {
+  const groupBy = groupByCacheValue(plotType);
+  if (!groupBy || !bins) {
+    return null;
+  }
+
+  const accessors = new Map<string, (index: number) => unknown>();
+  for (const dataId of Object.keys(bins)) {
+    const getGroup = histogramGroupValueAccessor(datasets?.[dataId], groupBy.fieldName);
+    if (getGroup) {
+      accessors.set(dataId, getGroup);
+    }
+  }
+  const numericFields =
+    accessors.size > 0 &&
+    Array.from(accessors.keys()).every(dataId => {
+      const field = datasets[dataId].fields.find(item => item.name === groupBy.fieldName);
+      return field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real;
+    });
+  let canUseNumericRanges = numericFields;
+  let getCategoryKey = (value: unknown): string | null => {
+    if (numericFields && typeof value === 'bigint' && !Number.isSafeInteger(Number(value))) {
+      // Preserve exact categories for Int64 identifiers that Number cannot represent.
+      canUseNumericRanges = false;
+    }
+    return histogramCategoryKey(value, numericFields);
+  };
+  let categoryOrder = new Map<string, number>();
+  let presentCategories = new Set<string>();
+  let lower = Infinity;
+  let upper = -Infinity;
+  for (const [dataId, getGroup] of accessors) {
+    // Use the complete dataset to keep a category's color stable as other filters change.
+    const dataset = datasets[dataId];
+    const field = dataset.fields.find(item => item.name === groupBy.fieldName);
+    const domain = histogramCategoryDomain(dataset, field, numericFields, getGroup);
+    canUseNumericRanges = canUseNumericRanges && domain.canUseNumericRanges;
+    lower = Math.min(lower, domain.lower);
+    upper = Math.max(upper, domain.upper);
+    // Reuse the usual single-dataset order; copy only when adding uncached categories.
+    if (!categoryOrder.size) {
+      categoryOrder = domain.order;
+    } else {
+      categoryOrder = new Map(categoryOrder);
+      for (const key of domain.order.keys()) {
+        if (!categoryOrder.has(key)) categoryOrder.set(key, categoryOrder.size);
+      }
+    }
+    for (const bin of bins[dataId] || []) {
+      for (const index of bin.indexes || []) {
+        const key = getCategoryKey(getGroup(index));
+        if (key !== null) {
+          if (!categoryOrder.has(key)) {
+            if (categoryOrder === domain.order) categoryOrder = new Map(categoryOrder);
+            categoryOrder.set(key, categoryOrder.size);
+          }
+          if (numericFields) {
+            lower = Math.min(lower, Number(key));
+            upper = Math.max(upper, Number(key));
+          }
+          presentCategories.add(key);
+        }
+      }
+    }
+  }
+  if (!presentCategories.size) {
+    return null;
+  }
+
+  const limit = Math.max(1, Math.floor(groupLimit(groupBy.numGroups)));
+  if (canUseNumericRanges && categoryOrder.size > limit) {
+    const boundaries = [lower];
+    for (let index = 1; index < limit; index++) {
+      const fraction = index / limit;
+      // Convex interpolation avoids overflowing upper - lower on extreme finite domains.
+      const boundary = lower * (1 - fraction) + upper * fraction;
+      if (
+        Number.isFinite(boundary) &&
+        boundary > boundaries[boundaries.length - 1] &&
+        boundary < upper
+      ) {
+        boundaries.push(boundary);
+      }
+    }
+    boundaries.push(upper);
+    let labels = boundaries.map(value => formatNumber(value, ALL_FIELD_TYPES.real));
+    // Keep labels compact, adding precision only when different bounds would look identical.
+    // Membership still uses the original numeric thresholds, never the rounded labels.
+    for (
+      let precision = 5;
+      precision <= 17 &&
+      (new Set(labels).size < labels.length || labels.some(label => label.length > 24));
+      precision++
+    ) {
+      labels = boundaries.map(d3Format(`.${precision}~g`));
+    }
+    const ranges = boundaries.slice(1).map((_, index) => {
+      const last = index === boundaries.length - 2;
+      return `${labels[index]} ≤ x ${last ? '≤' : '<'} ${labels[index + 1]}`;
+    });
+    const thresholds = boundaries.slice(1, -1);
+    const numericKey = getCategoryKey;
+    getCategoryKey = value => {
+      const key = numericKey(value);
+      return key === null ? null : ranges[bisectRight(thresholds, Number(key))];
+    };
+    presentCategories = new Set(
+      Array.from(presentCategories, key => ranges[bisectRight(thresholds, Number(key))])
+    );
+    categoryOrder = new Map(ranges.map((name, index) => [name, index]));
+  }
+
+  const colorRange = plotType?.groupBy?.colorRange;
+  const order = Array.from(categoryOrder.keys()).filter(name => presentCategories.has(name));
+  const keep = order.slice(0, limit);
+  const rest = order.slice(keep.length);
+  const legend = keep.map(name => ({
+    name,
+    color: seriesColor(colorRange, name, categoryOrder.get(name)!)
+  }));
+  const keyToGroup = new Map(keep.map((name, index) => [name, index]));
+  if (groupBy.groupOthers && rest.length) {
+    const othersIndex = legend.length;
+    let othersName = PLOT_GROUP_OTHERS_NAME;
+    let suffix = 1;
+    while (categoryOrder.has(othersName)) {
+      othersName = `${PLOT_GROUP_OTHERS_NAME} (grouped${suffix > 1 ? ` ${suffix}` : ''})`;
+      suffix += 1;
+    }
+    legend.push({
+      name: othersName,
+      color: othersSeriesColor(colorRange, histogramDomainColors(colorRange, categoryOrder))
+    });
+    rest.forEach(key => keyToGroup.set(key, othersIndex));
+  }
+
+  const groupedBins: Bins = {};
+  for (const dataId of Object.keys(bins)) {
+    const getGroup = accessors.get(dataId);
+    groupedBins[dataId] = getGroup
+      ? (bins[dataId] || []).map(bin => {
+          const counts = new Array<number>(legend.length).fill(0);
+          for (const index of bin.indexes || []) {
+            const key = getCategoryKey(getGroup(index));
+            const groupIndex = key === null ? undefined : keyToGroup.get(key);
+            if (groupIndex !== undefined) {
+              counts[groupIndex] += 1;
+            }
+          }
+          return {
+            ...bin,
+            segments: legend.flatMap((group, index) =>
+              counts[index] ? [{...group, count: counts[index]}] : []
+            )
+          };
+        })
+      : bins[dataId];
+  }
+  return {bins: groupedBins, legend};
+}
+
 /**
  * Split time bins into one line per group-by value.
  * Groups keep first-seen order, then the list is capped at numGroups.
@@ -799,7 +1391,7 @@ function buildGroupedLineSeries({
   dataset: Datasets[string];
   plotType: Filter['plotType'];
   getYValue: (bin: Bin) => number;
-  interval: PlotType['interval'];
+  interval: PlotType['interval'] | number | null;
 }): {series: LineChartSeries; points: LineDatum[]} | null {
   const cache = groupByCacheValue(plotType);
   if (!cache) {
@@ -915,15 +1507,20 @@ export function lineChartSeriesLegend(
  */
 export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
   const {dataId, yAxis, plotType, lineChart} = filter;
-  const {aggregation, interval} = plotType;
+  const {interval} = plotType;
+  const aggregation = plotType.aggregation || AGGREGATION_TYPES.average;
   const seriesDataId = dataId[0];
-  const bins = (filter as TimeRangeFilter).timeBins?.[seriesDataId]?.[interval];
+  const isNumericFilter = filter.type === FILTER_TYPES.range;
+  const binning = isNumericFilter ? plotType.numericInterval ?? null : interval;
+  const bins = isNumericFilter
+    ? (filter as RangeFilter).bins?.[seriesDataId]
+    : (filter as TimeRangeFilter).timeBins?.[seriesDataId]?.[interval];
   const groupBy = groupByCacheValue(plotType);
 
   if (
     lineChart &&
     lineChart.aggregation === aggregation &&
-    lineChart.interval === interval &&
+    lineChart.interval === binning &&
     lineChart.yAxis === yAxis?.name &&
     isEqual(lineChart.groupBy ?? null, groupBy) &&
     // we need to make sure we validate bins because of cross filter data changes
@@ -937,7 +1534,7 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
   const getYValue = getValueAggrFunc(yAxis, aggregation, dataset);
   const grouped =
     groupBy && bins?.length
-      ? buildGroupedLineSeries({bins, dataset, plotType, getYValue, interval})
+      ? buildGroupedLineSeries({bins, dataset, plotType, getYValue, interval: binning})
       : null;
 
   const init: LineDatum[] = [];
@@ -945,7 +1542,7 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
     ? grouped.points
     : (bins || []).reduce((accu, bin) => {
         const y = getYValue(bin);
-        const delta = getDelta(accu, y, interval);
+        const delta = getDelta(accu, y, binning);
         accu.push({
           x: bin.x0,
           y,
@@ -955,7 +1552,7 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
       }, init);
 
   const yDomain = extent<{y: any}>(series, d => d.y);
-  const xDomain = bins ? [bins[0].x0, bins[bins.length - 1].x1] : [];
+  const xDomain = bins?.length ? [bins[0].x0, bins[bins.length - 1].x1] : [];
 
   // treat missing data as another series
   const split = grouped ? grouped.series : splitSeries(series);
@@ -966,7 +1563,7 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
     yDomain,
     // @ts-ignore
     xDomain,
-    interval,
+    interval: binning,
     aggregation,
     // @ts-ignore
     series: split,
@@ -974,10 +1571,9 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
     fieldType: yAxis ? yAxis.type : 'integer',
     yAxis: yAxis ? yAxis.name : null,
     allTime: {
-      title: `All Time Average`,
+      title: isNumericFilter ? `All Range Average` : `All Time Average`,
       value: aggregate(series, AGGREGATION_TYPES.average, d => d.y)
     },
-    // @ts-expect-error bins is Bins[], not a Bins map. Refactor to use correct types.
     bins,
     ...(groupBy ? {groupBy} : {})
   };
@@ -1013,7 +1609,7 @@ type MinVisStateForAnimationWindow = {
 
 export function adjustValueToAnimationWindow<S extends MinVisStateForAnimationWindow>(
   state: S,
-  filter: TimeRangeFilter,
+  filter: TimeRangeFilter | RangeFilter,
   plotBaseIndexByDataId?: Record<string, number[]>
 ) {
   const {
@@ -1022,10 +1618,23 @@ export function adjustValueToAnimationWindow<S extends MinVisStateForAnimationWi
     animationWindow
   } = filter;
 
-  const interval = plotType.interval || getInitialInterval(filter, state.datasets);
-  const bins = getTimeBins(filter, state.datasets, interval, plotBaseIndexByDataId);
-  const datasetBins = bins && Object.keys(bins).length && Object.values(bins)[0][interval];
+  const isTimeFilter = filter.type === FILTER_TYPES.timeRange;
+  const timePlotType = isTimeFilter
+    ? normalizeTimePlotType(
+        {...plotType, interval: plotType.interval || getInitialInterval(filter, state.datasets)},
+        filter.domain
+      )
+    : plotType;
+  const interval = isTimeFilter ? timePlotType.interval : undefined;
+  const bins = isTimeFilter
+    ? getTimeBins(filter, state.datasets, interval, plotBaseIndexByDataId)
+    : getRangeFilterBins(filter, state.datasets, BINS, plotBaseIndexByDataId);
+  const firstBins = bins && Object.keys(bins).length ? Object.values(bins)[0] : null;
+  const datasetBins = isTimeFilter ? firstBins?.[interval] : firstBins;
   const thresholds = (datasetBins || []).map(b => b.x0);
+  const numericIntervalMarks = datasetBins?.length
+    ? [...thresholds, datasetBins[datasetBins.length - 1].x1]
+    : thresholds;
 
   let val0 = value0;
   let val1 = value1;
@@ -1033,10 +1642,18 @@ export function adjustValueToAnimationWindow<S extends MinVisStateForAnimationWi
   if (animationWindow === ANIMATION_WINDOW.interval) {
     val0 = snapToMarks(value1, thresholds);
     idx = thresholds.indexOf(val0);
-    // x1 is the next bin's start. The filter keeps rows where value <= end,
-    // so stop one millisecond early and leave that boundary to the next bin.
-    const binEnd = idx > -1 ? datasetBins[idx].x1 : NaN;
-    val1 = Number.isFinite(binEnd) && binEnd > val0 ? binEnd - 1 : binEnd;
+    if (isTimeFilter) {
+      // Time histograms discard empty bins. Use the selected cached bin's
+      // actual end instead of the next non-empty bin's start so sparse
+      // calendar intervals do not absorb the empty gap between them.
+      const binEnd = idx > -1 ? datasetBins?.[idx]?.x1 : NaN;
+      val1 =
+        Number.isFinite(binEnd) && binEnd > val0
+          ? Math.max(val0, binEnd - Math.min(1, binEnd - val0))
+          : binEnd;
+    } else {
+      [, val1] = intervalBinFromMarks(numericIntervalMarks, val0, 0);
+    }
   } else {
     // fit current value to window
     val0 = snapToMarks(value0, thresholds);
@@ -1052,17 +1669,16 @@ export function adjustValueToAnimationWindow<S extends MinVisStateForAnimationWi
     }
   }
 
-  const updatedFilter = {
+  return {
     ...filter,
-    plotType: {
-      ...filter.plotType,
-      interval
-    },
-    timeBins: bins,
+    ...(isTimeFilter
+      ? {
+          plotType: timePlotType,
+          timeBins: bins
+        }
+      : {bins}),
     value: [val0, val1]
   };
-
-  return updatedFilter;
 }
 
 /**
@@ -1103,6 +1719,11 @@ export function updateTimeFilterPlotType(
   if (typeof nextPlotType !== 'object' || !nextPlotType.aggregation || !nextPlotType.interval) {
     nextPlotType = getDefaultPlotType(filter, datasets);
   }
+  const normalizedPlotType = normalizeTimePlotType(nextPlotType, filter.domain);
+  if (normalizedPlotType.interval !== nextPlotType.interval) {
+    nextFilter = {...filter, timeBins: undefined, lineChart: undefined};
+  }
+  nextPlotType = normalizedPlotType;
 
   if (filter.dataId.length > 1) {
     nextPlotType = {
@@ -1162,7 +1783,16 @@ export function getRangeFilterBins(
           plotBaseIndexByDataId?.[dataId]
         );
         const valueAccessor = index => field.valueAccessor({index});
-        acc[dataId] = histogramFromDomain(domain, indexes, numBins, valueAccessor);
+        const numericInterval = filter.plotType?.numericInterval;
+        acc[dataId] =
+          Number.isFinite(numericInterval) && numericInterval > 0
+            ? histogramFromThreshold(
+                getNumericBinThresholds(domain, numericInterval, numBins),
+                indexes,
+                valueAccessor,
+                false
+              )
+            : histogramFromDomain(domain, indexes, numBins, valueAccessor);
       }
     }
     return acc;
@@ -1176,11 +1806,6 @@ export function updateRangeFilterPlotType(
   _dataId?: string,
   plotBaseIndexByDataId?: Record<string, number[]>
 ): RangeFilter {
-  const nextFilter = {
-    ...filter,
-    plotType
-  };
-
   // if (dataId) {
   //   // clear bins
   //   nextFilter = {
@@ -1192,11 +1817,36 @@ export function updateRangeFilterPlotType(
   //   };
   // }
 
-  return {
+  const configuredNumericInterval = plotType?.numericInterval;
+  const numericInterval = normalizeNumericInterval(filter.domain, configuredNumericInterval);
+  const shouldUseAutomaticBins =
+    configuredNumericInterval !== undefined && numericInterval === undefined;
+  let nextPlotType = plotType;
+  if (shouldUseAutomaticBins) {
+    const {numericInterval: _numericInterval, ...automaticPlotType} = nextPlotType || {};
+    nextPlotType = automaticPlotType;
+  }
+  if (filter.dataId.length > 1) {
+    nextPlotType = {
+      ...nextPlotType,
+      colorsByDataId: getFilterPlotColorsByDataId(filter, datasets, nextPlotType.colorsByDataId)
+    };
+  }
+
+  const nextFilter = {
     ...filter,
-    plotType,
+    ...(shouldUseAutomaticBins ? {bins: undefined, lineChart: undefined} : {}),
+    plotType: nextPlotType
+  };
+
+  let updatedFilter = {
+    ...nextFilter,
     bins: getRangeFilterBins(nextFilter, datasets, BINS, plotBaseIndexByDataId)
   };
+  if (nextPlotType.type === PLOT_TYPES.lineChart) {
+    updatedFilter = {...updatedFilter, lineChart: getLineChart(datasets, updatedFilter)};
+  }
+  return updatedFilter;
 }
 
 export function getChartTitle(yAxis: Field, plotType: PlotType): string {

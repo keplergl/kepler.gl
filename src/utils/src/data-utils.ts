@@ -4,6 +4,7 @@
 import assert from 'assert';
 import {format as d3Format} from 'd3-format';
 import moment from 'moment-timezone';
+import {StructRow} from 'apache-arrow';
 
 import {convertGeoArrowGeometryToGeoJSON} from '@loaders.gl/gis';
 
@@ -124,12 +125,33 @@ export function getSampleData(data, sampleSize = 500, getValue = d => d) {
   return output;
 }
 
+// CSV inference takes the format from one row. Other ISO timestamps in the
+// column can specify a different precision or zone.
+const ISO_DATE_TIME_FORMAT = /^YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?Z{0,2}$/;
+const ISO_ZONED_TIMESTAMP =
+  /^\d{4}-\d{2}-(\d{2})([T ])\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/;
+
 /**
  * Convert different time format to unix milliseconds
  */
 export function timeToUnixMilli(value: string | number | Date, format: string): Millisecond | null {
   if (notNullorUndefined(value)) {
     if (typeof value === 'string') {
+      const timestamp = ISO_ZONED_TIMESTAMP.exec(value);
+      if (timestamp && ISO_DATE_TIME_FORMAT.test(format)) {
+        const [, day, separator, fraction, zone] = timestamp;
+        // Date.parse accepts this standard form but can roll invalid month-end
+        // dates forward. Validate those and other ISO variants with Moment.
+        if (
+          day <= '28' &&
+          separator === 'T' &&
+          (!fraction || fraction.length === 3) &&
+          (zone === 'Z' || zone.includes(':'))
+        ) {
+          return Date.parse(value);
+        }
+        return moment.utc(value, moment.ISO_8601, true).valueOf();
+      }
       return moment.utc(value, format).valueOf();
     }
     if (typeof value === 'number') {
@@ -317,6 +339,15 @@ export const FIELD_DISPLAY_FORMAT: {
       ? `[${String(d)}]`
       : '',
   [ALL_FIELD_TYPES.geoarrow]: (data, field) => {
+    if (
+      data instanceof StructRow &&
+      field?.metadata?.get('ARROW:extension:name') === 'geoarrow.point'
+    ) {
+      const {x, y, z} = data.toJSON();
+      const coordinates = [x, y];
+      if (z != null) coordinates.push(z);
+      return JSON.stringify({type: 'Point', coordinates});
+    }
     if (isArrowVector(data)) {
       try {
         const encoding = field?.metadata?.get('ARROW:extension:name');
@@ -367,7 +398,8 @@ export const parseFieldValue = (value: any, type: string, field?: Field): string
  */
 export function getFormatter(
   format?: string | Record<string, string> | null,
-  field?: Field
+  field?: Field,
+  timezone?: string | null
 ): FieldFormatter {
   if (!format) {
     return defaultFormatter;
@@ -375,9 +407,9 @@ export function getFormatter(
   const tooltipFormat = Object.values(TOOLTIP_FORMATS).find(f => f[TOOLTIP_KEY] === format);
 
   if (tooltipFormat) {
-    return applyDefaultFormat(tooltipFormat as TooltipFormat);
+    return applyDefaultFormat(tooltipFormat as TooltipFormat, timezone);
   } else if (typeof format === 'string' && field) {
-    return applyCustomFormat(format, field);
+    return applyCustomFormat(format, field, timezone);
   }
 
   return defaultFormatter;
@@ -408,7 +440,10 @@ export function applyValueMap(format) {
   return v => format[v];
 }
 
-export function applyDefaultFormat(tooltipFormat: TooltipFormat): (v: any) => string {
+export function applyDefaultFormat(
+  tooltipFormat: TooltipFormat,
+  timezone?: string | null
+): (v: any) => string {
   if (!tooltipFormat || !tooltipFormat.format) {
     return defaultFormatter;
   }
@@ -418,7 +453,7 @@ export function applyDefaultFormat(tooltipFormat: TooltipFormat): (v: any) => st
       return formatNumeric(tooltipFormat.format);
     case TOOLTIP_FORMAT_TYPES.DATE:
     case TOOLTIP_FORMAT_TYPES.DATE_TIME:
-      return datetimeFormatter(null)(tooltipFormat.format);
+      return datetimeFormatter(timezone)(tooltipFormat.format);
     case TOOLTIP_FORMAT_TYPES.PERCENTAGE: {
       const format = formatNumeric(TOOLTIP_FORMATS.DECIMAL_DECIMAL_FIXED_2.format);
       return v => `${format(v)}%`;
@@ -441,14 +476,18 @@ export function getBooleanFormatter(format: string): FieldFormatter {
   }
 }
 // Allow user to specify custom tooltip format via config
-export function applyCustomFormat(format, field: {type?: string}): FieldFormatter {
+export function applyCustomFormat(
+  format,
+  field: {type?: string},
+  timezone?: string | null
+): FieldFormatter {
   switch (field.type) {
     case ALL_FIELD_TYPES.real:
     case ALL_FIELD_TYPES.integer:
       return formatNumeric(format);
     case ALL_FIELD_TYPES.date:
     case ALL_FIELD_TYPES.timestamp:
-      return datetimeFormatter(null)(format);
+      return datetimeFormatter(timezone)(format);
     default:
       return v => v;
   }
@@ -543,8 +582,11 @@ export function reverseFormatNumber(str: string): number {
 export function datetimeFormatter(
   timezone?: string | null
 ): (format?: string) => (ts: number) => string {
-  return timezone
-    ? format => ts => moment.utc(ts).tz(timezone).format(format)
-    : // return empty string for missing values, while preserving Unix epoch zero
-      format => ts => ts || ts === 0 ? moment.utc(ts).format(format) : '';
+  // return empty string for missing values, while preserving Unix epoch zero
+  return format => ts =>
+    ts || ts === 0
+      ? timezone
+        ? moment.utc(ts).tz(timezone).format(format)
+        : moment.utc(ts).format(format)
+      : '';
 }

@@ -6,16 +6,19 @@ import get from 'es-toolkit/compat/get';
 import isEqual from 'es-toolkit/compat/isEqual';
 import {ascending, extent} from 'd3-array';
 
-import {booleanWithin} from '@turf/boolean-within';
+import {booleanPointInPolygon} from '@turf/boolean-point-in-polygon';
 import {point as turfPoint} from '@turf/helpers';
 import {Decimal} from 'decimal.js';
 import {
   ALL_FIELD_TYPES,
+  DatasetType,
   FILTER_TYPES,
   ANIMATION_WINDOW,
   PLOT_TYPES,
   LAYER_TYPES,
-  FILTER_VIEW_TYPES
+  FILTER_VIEW_TYPES,
+  GEOARROW_EXTENSIONS,
+  GEOARROW_METADATA_KEY
 } from '@kepler.gl/constants';
 // import {VisState} from '@kepler.gl/schemas';
 import * as ScaleUtils from './data-scale-utils';
@@ -43,6 +46,7 @@ import {
 
 import {generateHashId, toArray, notNullorUndefined, getCentroid} from '@kepler.gl/common-utils';
 import {DataContainerInterface} from './data-container-interface';
+import {getApplicationConfig} from './application-config';
 import {set} from './utils';
 import {timeToUnixMilli, unique} from './data-utils';
 import {
@@ -151,6 +155,17 @@ export function isTimeIntervalFilter(filter: Filter, datasetIdx = 0): boolean {
   );
 }
 
+/**
+ * Numeric interval playback uses half-open histogram bins. GPU range filters
+ * are inclusive and use Float32 precision, so exact bin membership must use
+ * the CPU path while this mode is active.
+ */
+export function isNumericIntervalFilter(filter: Filter): boolean {
+  return (
+    filter?.type === FILTER_TYPES.range && filter.animationWindow === ANIMATION_WINDOW.interval
+  );
+}
+
 function isFullTimeDomainValue(filter: TimeRangeFilter): boolean {
   return (
     Array.isArray(filter.value) &&
@@ -250,7 +265,10 @@ export function getDefaultFilter({
  */
 export function shouldApplyFilter(filter: Filter, datasetId: string): boolean {
   const dataIds = toArray(filter.dataId);
-  return dataIds.includes(datasetId) && filter.value !== null;
+  const datasetIndex = dataIds.indexOf(datasetId);
+  const hasSelectedField =
+    filter.type === FILTER_TYPES.polygon || Boolean(toArray(filter.name)[datasetIndex]);
+  return datasetIndex >= 0 && hasSelectedField && filter.value !== null;
 }
 
 /**
@@ -508,6 +526,25 @@ export function getFilterProps(
   }
 }
 
+/**
+ * Returns whether two field types can share the same filter value and domain.
+ */
+export function areFilterFieldTypesCompatible(
+  fieldType?: string | null,
+  candidateFieldType?: string | null
+): boolean {
+  if (!fieldType || !candidateFieldType) {
+    return false;
+  }
+
+  if (fieldType === candidateFieldType) {
+    return true;
+  }
+
+  const numericFieldTypes: string[] = [ALL_FIELD_TYPES.integer, ALL_FIELD_TYPES.real];
+  return numericFieldTypes.includes(fieldType) && numericFieldTypes.includes(candidateFieldType);
+}
+
 function hasFiniteLngLat(pos: unknown): pos is number[] {
   if (pos == null || !(Array.isArray(pos) || ArrayBuffer.isView(pos))) {
     return false;
@@ -524,11 +561,38 @@ function hasFiniteLngLat(pos: unknown): pos is number[] {
 }
 
 export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
+  if (
+    (layer.type === LAYER_TYPES.flow || getApplicationConfig().enablePolygonFilteredLayerDomains) &&
+    layer.hasAllColumns?.() === false
+  ) {
+    return () => false;
+  }
   const getPosition = layer.getPositionAccessor(dataContainer);
 
   switch (layer.type) {
     case LAYER_TYPES.point:
+    case LAYER_TYPES.donut:
     case LAYER_TYPES.icon:
+    case LAYER_TYPES.voronoi:
+      if (
+        layer.config?.columnMode === 'geoarrow' &&
+        dataContainer
+          .getField?.(layer.config.columns.geoarrow.fieldIdx)
+          ?.metadata?.get(GEOARROW_METADATA_KEY) === GEOARROW_EXTENSIONS.MULTIPOINT
+      ) {
+        return data => {
+          const points = dataContainer.valueAt(data.index, layer.config.columns.geoarrow.fieldIdx);
+          // Match GeoJSON MultiPoint semantics: any valid point retains the whole feature.
+          for (const point of points ?? []) {
+            const coord =
+              typeof point?.get === 'function'
+                ? [point.get(0), point.get(1)]
+                : [point?.x, point?.y];
+            if (hasFiniteLngLat(coord) && isInPolygon(coord, filter.value)) return true;
+          }
+          return false;
+        };
+      }
       if (layer.config?.columnMode === 'geojson' && layer.dataToFeature?.length) {
         return data => {
           const coordinates = layer.dataToFeature[data.index];
@@ -560,8 +624,17 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
         const pos = getPosition(data);
         return hasFiniteLngLat(pos) && isInPolygon(pos, filter.value);
       };
+    case LAYER_TYPES.flow:
     case LAYER_TYPES.arc:
     case LAYER_TYPES.line:
+      if (layer.config?.columnMode === 'neighbors') {
+        // Neighbor links are expanded from retained source rows, like other row filters.
+        // Their position accessor returns only the source, not a second endpoint.
+        return data => {
+          const pos = getPosition(data);
+          return hasFiniteLngLat(pos) && isInPolygon(pos, filter.value);
+        };
+      }
       return data => {
         const pos = getPosition(data);
         return (
@@ -594,6 +667,7 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
         return layer.isInPolygon(data, data.index, filter.value);
       };
     case LAYER_TYPES.heatmap:
+    case LAYER_TYPES.contour:
       if (layer.centroids?.length) {
         return data => {
           const centroid = layer.centroids[data.index];
@@ -634,27 +708,45 @@ export function computePolygonFilteredIndexByLayer(
 
   const result: Record<string, number[]> = {};
   for (const layer of layers.filter(candidate => candidate.config?.dataId === dataId)) {
-    const applicableFilters = polygonFilters.filter(
-      filter => filter.layerId && filter.layerId.includes(layer.id)
-    );
-
-    if (!applicableFilters.length) {
+    const matchesPolygon = matchLayerPolygons(layer, polygonFilters, dataContainer);
+    if (!matchesPolygon) {
       continue;
     }
-
-    const filterFunctors = applicableFilters.map(filter => {
-      const matches = getPolygonFilterFunctor(layer, filter, dataContainer);
-      return filter.inverted ? (data: {index: number}) => !matches(data) : matches;
-    });
     const filterContext = {index: -1};
 
     result[layer.id] = baseFilteredIndex.filter(index => {
       filterContext.index = index;
-      return filterFunctors.every(fn => fn(filterContext));
+      return matchesPolygon(filterContext);
     });
   }
 
   return result;
+}
+
+/** @internal Build the combined predicate from this dataset's polygon filters. */
+export function getLayerPolygonFilter(
+  layer: {id: string},
+  filters: Filter[],
+  dataContainer: DataContainerInterface
+): filterFunction | undefined {
+  const polygons = filters.filter(
+    filter => filter.type === FILTER_TYPES.polygon && filter.enabled !== false
+  );
+  return matchLayerPolygons(layer, polygons, dataContainer);
+}
+
+function matchLayerPolygons(
+  layer: {id: string},
+  polygons: Filter[],
+  dataContainer: DataContainerInterface
+): filterFunction | undefined {
+  const predicates = polygons
+    .filter(filter => filter.layerId && filter.layerId.includes(layer.id))
+    .map(filter => {
+      const matches = getPolygonFilterFunctor(layer, filter, dataContainer);
+      return filter.inverted ? (row: {index: number}) => !matches(row) : matches;
+    });
+  return predicates.length ? row => predicates.every(matches => matches(row)) : undefined;
 }
 
 /**
@@ -899,7 +991,10 @@ export function getFilterRecord(
         : filterRecord.dynamicDomain
       ).push(f);
 
-      (f.gpu && !opt.cpuOnly ? filterRecord.gpu : filterRecord.cpu).push(f);
+      (f.gpu && !opt.cpuOnly && !isNumericIntervalFilter(f)
+        ? filterRecord.gpu
+        : filterRecord.cpu
+      ).push(f);
     }
   });
 
@@ -926,7 +1021,7 @@ export function diffFilters(
         filterChanged = set([record, filter.id], 'added', filterChanged);
       } else {
         // check  what has changed
-        ['name', 'endName', 'value', 'dataId', 'inverted'].forEach(prop => {
+        ['name', 'endName', 'value', 'dataId', 'inverted', 'enabled'].forEach(prop => {
           if (filter[prop] !== oldFilter[prop]) {
             filterChanged = set([record, filter.id], `${prop}_changed`, filterChanged);
           }
@@ -946,9 +1041,9 @@ export function diffFilters(
 }
 
 /**
- * Call by parsing filters from URL
- * Check if value of filter within filter domain, if not adjust it to match
- * filter domain
+ * Adjust a saved filter value to the current domain. Preserve explicit boolean
+ * predicates even when their value is absent from the domain, so restoring or
+ * updating a dataset does not select the opposite rows.
  *
  * @returns value - adjusted value to match filter or null to remove filter
  */
@@ -977,10 +1072,12 @@ export function adjustValueToFilterDomain(value: Filter['value'], {domain, type}
         return [];
       }
       const filteredValue = value.filter(d => domain.includes(d));
-      return filteredValue.length ? filteredValue : [];
+      // An empty selection disables filtering. Keep an unmatched predicate instead
+      // of turning a saved selection into an unfiltered dataset.
+      return filteredValue.length ? filteredValue : value.slice();
     }
     case FILTER_TYPES.select:
-      return domain.includes(value) ? value : true;
+      return typeof value === 'boolean' || domain.includes(value) ? value : true;
     case FILTER_TYPES.polygon:
       return value;
 
@@ -1001,7 +1098,7 @@ export function getNumericFieldDomain(
 
   const mappedValue = dataContainer.mapIndex(valueAccessor);
 
-  if (dataContainer.numRows() > 1) {
+  if (dataContainer.numRows() > 0) {
     domain = ScaleUtils.getLinearDomain(mappedValue);
     const diff = domain[1] - domain[0];
 
@@ -1116,16 +1213,16 @@ export function isInRange(val: any, domain: number[]): boolean {
 }
 
 /**
- * Determines whether a point is within the provided polygon
+ * Determines whether a point is inside or on the boundary of the provided polygon
  *
- * @param point as input search [lat, lng]
+ * @param point as input search [lng, lat]
  * @param polygon Points must be within these (Multi)Polygon(s)
  * @return {boolean}
  */
 export function isInPolygon(point: number[], polygon: any): boolean {
   // turfPoint requires a plain array; Arrow accessors can return typed arrays
   const lngLat = Array.isArray(point) ? point : [Number(point[0]), Number(point[1])];
-  return booleanWithin(turfPoint(lngLat), polygon);
+  return booleanPointInPolygon(turfPoint(lngLat), polygon, {ignoreBoundary: false});
 }
 export function getTimeWidgetTitleFormatter(domain: [number, number]): string | null {
   if (!isValidTimeDomain(domain)) {
@@ -1318,6 +1415,7 @@ export function applyFilterFieldName<K extends KeplerTableModel<K, L>, L>(
   let newFilter = {
     ...filter,
     ...filterProps,
+    ...(filterDatasetIndex > 0 && filter.fieldType ? {fieldType: filter.fieldType} : {}),
     name: Object.assign([...toArray(filter.name)], {[filterDatasetIndex]: fieldName}),
     fieldIdx: Object.assign([...toArray(filter.fieldIdx)], {
       [filterDatasetIndex]: fieldIndex
@@ -1325,6 +1423,45 @@ export function applyFilterFieldName<K extends KeplerTableModel<K, L>, L>(
     // Make sure plotType is not overwritten by the default empty plotType
     ...(filter.plotType ? {plotType: filter.plotType} : {})
   };
+
+  if (
+    filter.type === newFilter.type &&
+    (filter.type === FILTER_TYPES.range || filter.type === FILTER_TYPES.multiSelect)
+  ) {
+    newFilter = {...newFilter, view: filter.view};
+  }
+
+  if (filter.type === FILTER_TYPES.timeRange && newFilter.type === FILTER_TYPES.range) {
+    const {
+      timeBins: _timeBins,
+      timezone: _timezone,
+      timeFormat: _timeFormat,
+      defaultTimeFormat: _defaultTimeFormat,
+      syncedWithLayerTimeline: _syncedWithLayerTimeline,
+      syncTimelineMode: _syncTimelineMode,
+      ...numericFilter
+    } = newFilter as TimeRangeFilter;
+    const {
+      interval: _interval,
+      defaultTimeFormat: _plotTimeFormat,
+      ...numericPlotType
+    } = numericFilter.plotType || {};
+    newFilter = {
+      ...numericFilter,
+      isAnimating: false,
+      animationWindow: ANIMATION_WINDOW.free,
+      plotType: numericPlotType,
+      lineChart: undefined
+    };
+  } else if (filter.type === FILTER_TYPES.range && newFilter.type === FILTER_TYPES.timeRange) {
+    const {numericInterval: _numericInterval, ...timePlotType} = newFilter.plotType || {};
+    newFilter = {
+      ...newFilter,
+      bins: undefined,
+      plotType: timePlotType,
+      lineChart: undefined
+    };
+  }
 
   if (newFilter.type !== FILTER_TYPES.timeRange) {
     newFilter = omitTimeIntervalFields(newFilter);
@@ -1482,12 +1619,24 @@ export function mergeFilterDomain(
   }
   filter.dataId.forEach((filterDataId, idx) => {
     const dataset = datasets[filterDataId];
-    const filterProps = dataset.getColumnFilterProps(filter.name[idx]);
-    domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), filterProps);
+    const fieldName = filter.name[idx];
+    if (fieldName) {
+      const filterProps = dataset.getColumnFilterProps(fieldName);
+      domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), filterProps);
+    }
     const endName = toArray((filter as TimeRangeFilter).endName)[idx];
     if (endName) {
       const endProps = dataset.getColumnFilterProps(endName);
-      domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), endProps);
+      // All-null ends are open intervals. Their synthetic timestamp domain
+      // does not represent an observation and must not extend the timeline.
+      if (
+        endProps &&
+        'mappedValue' in endProps &&
+        Array.isArray(endProps.mappedValue) &&
+        endProps.mappedValue.some(Number.isFinite)
+      ) {
+        domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), endProps);
+      }
     }
   });
   return domainSteps;
@@ -1509,7 +1658,10 @@ export function mergeFilterDomainStep(
     return filter;
   }
 
-  if ((filter.fieldType && filter.fieldType !== filterProps.fieldType) || !filterProps.domain) {
+  if (
+    (filter.fieldType && !areFilterFieldTypesCompatible(filter.fieldType, filterProps.fieldType)) ||
+    !filterProps.domain
+  ) {
     return filter;
   }
 
@@ -1520,6 +1672,7 @@ export function mergeFilterDomainStep(
   const newFilter = {
     ...filter,
     ...filterProps,
+    ...(filter.fieldType ? {fieldType: filter.fieldType} : {}),
     // use min max as default domain
     domain: [sortedDomain[0], sortedDomain[sortedDomain.length - 1]]
   };
@@ -1545,7 +1698,13 @@ export function mergeFilterDomainStep(
       };
     }
     case ALL_FIELD_TYPES.real:
-    case ALL_FIELD_TYPES.integer:
+    case ALL_FIELD_TYPES.integer: {
+      const steps = [
+        'step' in filter ? filter.step : undefined,
+        'step' in filterProps ? filterProps.step : undefined
+      ].filter((step): step is number => typeof step === 'number');
+      return steps.length ? {...newFilter, step: Math.min(...steps)} : newFilter;
+    }
     default:
       return newFilter;
   }
@@ -1698,6 +1857,20 @@ export function validateFiltersUpdateDatasets<
             ...animatableLayers.map(l => l.config.animation.domain || [0, 0]),
             validatedFilter.domain
           ]);
+        }
+
+        // Tile metadata only lists suggestions, not every value present in remote tiles.
+        // Preserve explicit string selections without scanning or downloading tile data.
+        if (
+          validatedFilter.type === FILTER_TYPES.multiSelect &&
+          datasetIds.some(id => datasets[id]?.type === DatasetType.VECTOR_TILE) &&
+          Array.isArray(filterToValidate.value)
+        ) {
+          domain = unique([
+            ...(domain || []),
+            ...filterToValidate.value.filter(value => typeof value === 'string')
+          ]);
+          validatedFilter.domain = domain;
         }
 
         validatedFilter.value = adjustValueToFilterDomain(filterToValidate.value, {

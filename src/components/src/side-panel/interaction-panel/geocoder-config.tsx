@@ -4,8 +4,13 @@
 import React from 'react';
 import styled from 'styled-components';
 import Switch from '../../common/switch';
-import {SidePanelSection} from '../../common/styled-components';
+import {PanelLabel, SidePanelSection} from '../../common/styled-components';
 import {FormattedMessage} from '@kepler.gl/localization';
+import {GEOCODER_ICON_COLOR} from '@kepler.gl/constants';
+import {GeocoderFocusMode, RGBColor} from '@kepler.gl/types';
+import {injectIntl, IntlShape} from 'react-intl';
+import ItemSelector from '../../common/item-selector/item-selector';
+import ColorSelectorFactory from '../layer-panel/color-selector';
 
 const LimitSwitchWrapper = styled.div`
   color: ${props => props.theme.labelColor};
@@ -16,15 +21,24 @@ const LimitSwitchWrapper = styled.div`
   margin-bottom: 8px;
 `;
 
-type GeocoderConfigProps = {
-  config: {
-    limitSearch: boolean;
-  };
-  onChange: (config: {limitSearch: boolean}) => void;
+type Config = {
+  limitSearch: boolean;
+  color?: RGBColor;
+  focusMode?: GeocoderFocusMode;
 };
 
-function GeocoderConfigFactory() {
-  const GeocoderConfig = ({config, onChange}: GeocoderConfigProps) => (
+const focusModes: GeocoderFocusMode[] = ['fitBounds', 'centerPin'];
+
+type GeocoderConfigProps = {
+  config: Config;
+  onChange: (config: Config) => void;
+  intl: IntlShape;
+};
+
+GeocoderConfigFactory.deps = [ColorSelectorFactory];
+
+function GeocoderConfigFactory(ColorSelector: ReturnType<typeof ColorSelectorFactory>) {
+  const GeocoderConfig = ({config, onChange, intl}: GeocoderConfigProps) => (
     <SidePanelSection>
       <LimitSwitchWrapper>
         <FormattedMessage id="geocoder.limitSearch" />
@@ -40,10 +54,41 @@ function GeocoderConfigFactory() {
           secondary
         />
       </LimitSwitchWrapper>
+      <PanelLabel>
+        <FormattedMessage id="geocoder.pinColor" />
+      </PanelLabel>
+      <ColorSelector
+        colorSets={[
+          {
+            selectedColor: config?.color ?? GEOCODER_ICON_COLOR,
+            setColor: color => onChange({...config, color: color as RGBColor})
+          }
+        ]}
+        inputTheme="secondary"
+      />
+      <SidePanelSection>
+        <PanelLabel>
+          <FormattedMessage id="geocoder.focusMode" />
+        </PanelLabel>
+        <ItemSelector
+          options={focusModes}
+          selectedItems={config?.focusMode === 'centerPin' ? 'centerPin' : 'fitBounds'}
+          getOptionValue={mode => mode}
+          displayOption={mode => intl.formatMessage({id: `geocoder.focusModes.${mode}`})}
+          onChange={focusMode => {
+            if (focusMode === 'fitBounds' || focusMode === 'centerPin') {
+              onChange({...config, focusMode});
+            }
+          }}
+          inputTheme="secondary"
+          multiSelect={false}
+          searchable={false}
+        />
+      </SidePanelSection>
     </SidePanelSection>
   );
 
-  return GeocoderConfig;
+  return injectIntl(GeocoderConfig);
 }
 
 export default GeocoderConfigFactory;

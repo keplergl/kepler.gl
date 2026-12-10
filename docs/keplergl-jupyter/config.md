@@ -64,4 +64,42 @@ All layers, filters and tooltips are associated with a specific dataset. Therefo
 
 You can use the same config on another dataset with the same name and schema.
 
+## Geometry column
+
+A saved GeoJSON layer identifies its dataset with `config.dataId` and its geometry field with `config.columns.geojson`. When you load a GeoJSON file, kepler.gl puts the feature geometry in `_geojson`. When you load the same file with `geopandas.read_file()` and pass the GeoDataFrame to the widget, the field takes the frame's active geometry column name (usually `geometry`).
+
+If the saved layer refers to a missing geometry field, kepler.gl drops that layer along with its `colorField` setting. Tooltips can still show the requested attributes because `fieldsToShow` matches fields on the dataset independently.
+
+To reuse the config, edit the saved layer that should draw the frame's active geometry. In the example from [issue #2971](https://github.com/keplergl/kepler.gl/issues/2971), the layer ID and the key in `data={"data_1": gdf}` both happen to be `"data_1"`. Select the layer by its ID and use the dataset key as a string.
+
+```python
+layer = next(layer for layer in config["config"]["visState"]["layers"] if layer["id"] == "data_1")
+layer["config"]["dataId"] = "data_1"
+layer["config"]["columns"]["geojson"] = gdf.geometry.name
+```
+
+Use this config in the widget and with `save_to_html()`. For a GeoDataFrame with rows, the exporter writes GeoJSON and changes the active geometry field reference to `_geojson` in the embedded config. For a zero-row frame, it exports the original field names, so the layer still needs the frame's geometry column name.
+
+The widget supports quantile coloring for a signed or unsigned 64-bit integer column when every non-null value is between `-(2**53 - 1)` and `2**53 - 1`, inclusive. If a value falls outside that range, the widget preserves the entire column as `BigInt`, and quantile coloring on that column remains unsupported.
+
+## Drawn polygons and rectangles
+
+The widget stores sketches in `map_1.config["config"]["visState"]["editor"]["features"]`. When a shape filters a layer, the polygon filter holds its GeoJSON feature in `value`. The rectangle tool applies a filter automatically. Keep a point layer visible when drawing a rectangle. A rectangle with no layer to filter is omitted from the saved config.
+
+To print the bounds of each rectangle drawn on the visible layer, run this cell after drawing.
+
+```python
+from shapely.geometry import shape
+
+vis = map_1.config.get("config", {}).get("visState", {})
+for filt in vis.get("filters", []):
+    if filt["type"] == "polygon":
+        feature = filt["value"]
+        if feature["properties"].get("shape") == "Rectangle":
+            west, south, east, north = shape(feature["geometry"]).bounds
+            print(west, south, east, north)
+```
+
+The [Drawn features notebook](https://github.com/keplergl/kepler.gl/blob/master/bindings/python/notebooks/Drawn%20features.ipynb) reads both sketches and filter polygons, lists the points inside or on each boundary, and saves the widget config to a JSON file. Reload it with the same dataset name to restore the drawing. Use `map_1.save_to_html(file_name="drawn-map.html", center_map=False)` to export the current map with its saved view.
+
 [connect_data_config]: https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/jupyter_connect_data_w_config.png

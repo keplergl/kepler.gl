@@ -1,19 +1,163 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {
+  AGGREGATION_TYPES,
+  ALL_FIELD_TYPES,
+  ANIMATION_WINDOW,
+  FILTER_TYPES,
+  PLOT_TYPES,
+  SORT_ORDER
+} from '@kepler.gl/constants';
 import {VisStateActions} from '@kepler.gl/actions';
 import {KeplerTable} from '@kepler.gl/table';
 import SchemaManager, {VisState} from '@kepler.gl/schemas';
+import {processArrowBatches} from '@kepler.gl/processors';
+import {
+  exportMapToHTML,
+  exportToJsonString,
+  getMapJSON,
+  ArrowDataContainer
+} from '@kepler.gl/utils';
+import * as arrow from 'apache-arrow';
+import {drainTasksForTesting, errorTaskInTest, succeedTaskInTest} from '@kepler.gl/tasks';
+import type {PolygonFilter, RangeFilter, TimeRangeFilter} from '@kepler.gl/types';
 
 import visStateReducer from './vis-state';
+import {getLayerHoverProp} from './layer-utils';
+import {validateLayerWithData} from './vis-state-merger';
 import {INITIAL_VIS_STATE} from './vis-state-updaters';
 
 const reduceVisState = visStateReducer as (state: VisState, action: unknown) => VisState;
 
-function makeCities() {
+function arrowCities() {
+  const source = new arrow.Table({
+    lat: arrow.vectorFromArray([37, null], new arrow.Float64()),
+    lng: arrow.vectorFromArray([-122, -123], new arrow.Float64()),
+    population: arrow.vectorFromArray([1000, null], new arrow.Int32())
+  });
+  const data = processArrowBatches(source.batches);
+  if (!data) throw new Error('Expected Arrow data');
+  return reduceVisState(
+    withTables(makeTable('cities', data)),
+    VisStateActions.addLayer({
+      id: 'cities-layer',
+      type: 'point',
+      config: {
+        dataId: 'cities',
+        columns: {lat: 'lat', lng: 'lng'},
+        colorField: {name: 'population', type: ALL_FIELD_TYPES.integer}
+      }
+    })
+  );
+}
+
+describe('Arrow column order through edits and saved maps', () => {
+  test.each(['0', '2020', '4294967294', '00', '02020', '-1', '1.0', '1e3', '4294967295'])(
+    'rename to %s preserves descriptor/vector order',
+    name => {
+      const initial = arrowCities();
+      const original = initial.datasets.cities.dataContainer as ArrowDataContainer;
+      const next = reduceVisState(
+        initial,
+        VisStateActions.renameTableColumn('cities', 'population', name)
+      );
+      const table = next.datasets.cities;
+      const dc = table.dataContainer as ArrowDataContainer;
+      expect(table.fields.map(f => f.name)).toEqual(['lat', 'lng', name]);
+      expect(dc.getTable().schema.fields.map(f => f.name)).toEqual(['lat', 'lng', name]);
+      expect(dc.flattenData()).toEqual([
+        [37, -122, 1000],
+        [null, -123, null]
+      ]);
+      expect(table.fields.map(f => f.valueAccessor({index: 0}))).toEqual([37, -122, 1000]);
+      table.fields.forEach((_, i) => {
+        expect(dc.getColumn(i).data[0].values.buffer).toBe(
+          original.getColumn(i).data[0].values.buffer
+        );
+      });
+      expect(initial.datasets.cities.fields[2].name).toBe('population');
+      expect(original.getTable().schema.fields[2].name).toBe('population');
+      expect(original.rowAsArray(0)).toEqual([37, -122, 1000]);
+      const layer = next.layers[0];
+      expect(layer.getPositionAccessor(dc)({index: 0})).toEqual([-122, 37, 0]);
+      layer.formatLayerData(next.datasets);
+      expect(Array.from((layer as any).geoArrowVector.get(0))).toEqual([-122, 37, 0]);
+      expect(layer.config.colorField?.name).toBe(name);
+    }
+  );
+
+  test('JSON, HTML and native IPC reload retain the renamed values and positions', () => {
+    const next = reduceVisState(
+      arrowCities(),
+      VisStateActions.renameTableColumn('cities', 'population', '2020')
+    );
+    const saved = getMapJSON(
+      {visState: next, mapState: {}, mapStyle: {}, uiState: {}},
+      {hasData: true}
+    );
+    const json = JSON.parse(exportToJsonString(saved));
+    const html = exportMapToHTML({...saved, mode: 'READ'});
+    const datasetsMatch = html.match(/const datasets = (.+);/);
+    const configMatch = html.match(/const config = (.+);/);
+    if (!datasetsMatch || !configMatch) throw new Error('Expected embedded map data');
+    const htmlData = JSON.parse(datasetsMatch[1]);
+    const htmlConfig = JSON.parse(configMatch[1]);
+    for (const document of [json, {datasets: htmlData, config: htmlConfig}]) {
+      const loaded = SchemaManager.load(document);
+      const dataset = loaded.datasets?.[0];
+      if (!dataset) throw new Error('Expected reloaded dataset');
+      const table = makeTable('cities', dataset.data);
+      expect(table.fields.map(f => f.name)).toEqual(['lat', 'lng', '2020']);
+      expect(table.dataContainer.rowAsArray(0)).toEqual([37, -122, 1000]);
+      expect(next.layers[0].getPositionAccessor(table.dataContainer)({index: 0})).toEqual([
+        -122, 37, 0
+      ]);
+    }
+    const dc = next.datasets.cities.dataContainer as ArrowDataContainer;
+    const ipc = arrow.tableFromIPC(arrow.tableToIPC(dc.getTable()));
+    const processed = processArrowBatches(ipc.batches);
+    if (!processed) throw new Error('Expected IPC data');
+    const restored = makeTable('cities', processed);
+    expect(restored.dataContainer.rowAsArray(0)).toEqual([37, -122, 1000]);
+    expect(ipc.schema.fields.map(f => f.name)).toEqual(['lat', 'lng', '2020']);
+    expect(ipc.getChild('2020')?.get(0)).toBe(1000);
+  });
+});
+
+function makeTable(id: string, data: Parameters<KeplerTable['updateSchema']>[0]) {
   const table = new KeplerTable({
-    info: {id: 'cities', label: 'cities', type: 'local'},
+    info: {id, label: id, type: 'local'},
+    color: [0, 0, 0]
+  });
+  return table.updateSchema(data);
+}
+
+function withTables(...tables: KeplerTable[]): VisState {
+  return {
+    ...INITIAL_VIS_STATE,
+    datasets: Object.fromEntries(tables.map(table => [table.id, table]))
+  };
+}
+
+function withFilter(state: VisState, dataId: string, column: string): VisState {
+  return reduceVisState(state, VisStateActions.createOrUpdateFilter(undefined, dataId, column));
+}
+
+function withSyncedFilter(primary: KeplerTable, secondary: KeplerTable, column: string): VisState {
+  return reduceVisState(
+    withFilter(withTables(primary, secondary), primary.id, column),
+    VisStateActions.setFilter(0, ['dataId', 'name'], [secondary.id, column], 1)
+  );
+}
+
+function changeType(state: VisState, dataId: string, column: string, type: string): VisState {
+  return reduceVisState(state, VisStateActions.changeTableColumnType(dataId, column, type));
+}
+
+function makeCities(id = 'cities') {
+  const table = new KeplerTable({
+    info: {id, label: id, type: 'local'},
     color: [0, 0, 0]
   });
   table.updateSchema({
@@ -93,6 +237,10 @@ function withCities(): VisState {
 }
 
 describe('column edits', () => {
+  beforeEach(() => {
+    drainTasksForTesting();
+  });
+
   test('rename changes the field identity stored in layers, filters, and saved maps', () => {
     let state = withCities();
     state.datasets.cities.hiddenColumns = ['region', 'pop'];
@@ -171,6 +319,657 @@ describe('column edits', () => {
     expect(kept.datasets.only.fields.map(field => field.name)).toEqual(['region']);
   });
 
+  test('deleting an unrelated column preserves an inverted numeric histogram', () => {
+    const table = makeTable('data', {
+      fields: [
+        {name: 'unused', type: ALL_FIELD_TYPES.string},
+        {name: 'value', type: ALL_FIELD_TYPES.integer},
+        {name: 'category', type: ALL_FIELD_TYPES.string}
+      ],
+      rows: [
+        ['x', 1, 'A'],
+        ['x', 2, 'B'],
+        ['x', 3, 'A']
+      ]
+    });
+    let state = withFilter(withTables(table), 'data', 'category');
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', ['A']));
+    state = withFilter(state, 'data', 'value');
+    state = reduceVisState(state, VisStateActions.setFilter(1, 'value', [2, 2]));
+    state = reduceVisState(state, VisStateActions.setFilter(1, 'inverted', true));
+    const histogramCount = () =>
+      (state.filters[1] as RangeFilter).bins?.data?.reduce((sum, bin) => sum + bin.count, 0);
+    expect(histogramCount()).toBe(2);
+
+    state = reduceVisState(state, VisStateActions.deleteTableColumn('data', 'unused'));
+
+    expect(histogramCount()).toBe(2);
+    expect(state.datasets.data.filteredIndex).toEqual([0, 2]);
+    expect(state.datasets.data.fields.map(field => field.type)).toEqual([
+      ALL_FIELD_TYPES.integer,
+      ALL_FIELD_TYPES.string
+    ]);
+  });
+
+  test('type change converts values and reconciles incompatible references', () => {
+    let state = withCities();
+    state = reduceVisState(
+      state,
+      VisStateActions.addLayer({
+        id: 'cities-heatmap',
+        type: 'heatmap',
+        config: {
+          dataId: 'cities',
+          label: 'cities heatmap',
+          color: [255, 0, 0],
+          columns: {lat: 'lat', lng: 'lng'},
+          weightField: {name: 'pop', type: 'integer'},
+          textLabel: [{field: {name: 'pop', type: 'integer'}}]
+        }
+      })
+    );
+    state = changeType(state, 'cities', 'pop', ALL_FIELD_TYPES.string);
+
+    const pop = state.datasets.cities.fields.find(field => field.name === 'pop');
+    expect(pop).toMatchObject({type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''});
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)[3]).toBe('10');
+    expect(state.layers).toHaveLength(2);
+    expect(
+      (state.layers.find(layer => layer.id === 'cities-heatmap')?.config as {weightField?: unknown})
+        .weightField
+    ).toBeNull();
+    expect(
+      state.layers.find(layer => layer.id === 'cities-heatmap')?.config.textLabel[0].field
+    ).toMatchObject({name: 'pop', type: 'string'});
+    expect(state.charts[0].yAxis?.field).toEqual({name: 'pop', type: 'string'});
+  });
+
+  test('changing a filtered integer to string resets the incompatible range and warns', () => {
+    const table = makeTable('values', {
+      fields: [{name: 'value', type: ALL_FIELD_TYPES.integer}],
+      rows: [[10], [15], [20], [30]]
+    });
+    let state = withFilter(withTables(table), 'values', 'value');
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', [10, 20]));
+    drainTasksForTesting();
+    state = changeType(state, 'values', 'value', ALL_FIELD_TYPES.string);
+
+    expect(state.filters[0]).toMatchObject({type: FILTER_TYPES.multiSelect, value: []});
+    expect(state.datasets.values.filteredIndex).toEqual([0, 1, 2, 3]);
+    expect(state.datasets.values.dataContainer.rowAsArray(1)).toEqual(['15']);
+    const [task] = drainTasksForTesting();
+    expect(succeedTaskInTest(task, undefined).payload).toMatchObject({
+      type: 'warning',
+      message: expect.stringContaining('reset its numeric range filter')
+    });
+
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', ['15']));
+    expect(state.datasets.values.filteredIndex).toEqual([1]);
+  });
+
+  test.each(['barChart', 'heatmapChart'] as const)(
+    'converting a selected %s axis to text clears its selection and owned filters',
+    type => {
+      const table = makeCities();
+      const heatmap = type === 'heatmapChart';
+      const filterId = 'selection';
+      const xId = heatmap ? `${filterId}-x` : filterId;
+      let state = withTables(table);
+      state = reduceVisState(
+        state,
+        VisStateActions.addChart({
+          ...withCities().charts[0],
+          type,
+          xAxis: {field: {name: 'pop', type: 'integer'}, aggregation: 'uniqueBin'},
+          yAxis: {field: {name: 'region', type: 'string'}, aggregation: 'uniqueBin'},
+          crossFilter: {
+            enabled: true,
+            filterId,
+            fieldNames: heatmap ? {x: 'pop', y: 'region'} : {x: 'pop'},
+            value: heatmap ? {x: '10|west', y: 'west'} : {x: '10'}
+          }
+        })
+      );
+      state = reduceVisState(
+        state,
+        VisStateActions.createOrUpdateFilter(xId, 'cities', 'pop', [10, 10])
+      );
+      if (heatmap) {
+        state = reduceVisState(
+          state,
+          VisStateActions.createOrUpdateFilter(`${filterId}-y`, 'cities', 'region', ['west'])
+        );
+      }
+      state = reduceVisState(
+        state,
+        VisStateActions.createOrUpdateFilter('manual', 'cities', 'region', ['west', 'east'])
+      );
+
+      state = changeType(state, 'cities', 'pop', ALL_FIELD_TYPES.string);
+      expect(state.charts[0].crossFilter).toMatchObject({enabled: true, filterId, value: {}});
+      expect(state.charts[0].crossFilter?.value).toEqual({});
+      expect(state.filters.map(filter => filter.id)).toEqual(['manual']);
+      expect(state.datasets.cities.filteredIndex).toEqual([0, 1]);
+
+      state = reduceVisState(
+        state,
+        VisStateActions.createOrUpdateFilter(xId, 'cities', 'pop', ['10'])
+      );
+      expect(state.datasets.cities.filteredIndex).toEqual([0]);
+    }
+  );
+
+  test('type change preserves polygon filters targeting the dataset', () => {
+    let state = withCities();
+    const polygonFilter: PolygonFilter = {
+      id: 'polygon-filter',
+      dataId: ['cities'],
+      enabled: true,
+      fixedDomain: true,
+      view: 'side',
+      isAnimating: false,
+      speed: 1,
+      name: [],
+      type: FILTER_TYPES.polygon,
+      fieldIdx: [],
+      domain: null,
+      value: {
+        type: 'Feature',
+        id: 'polygon-selection',
+        properties: {filterId: 'polygon-filter'},
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [-123, 37],
+              [-122, 37],
+              [-122, 38],
+              [-123, 37]
+            ]
+          ]
+        }
+      },
+      plotType: {type: PLOT_TYPES.histogram},
+      yAxis: null,
+      layerId: ['cities-layer'],
+      gpu: false
+    };
+
+    state = {...state, filters: [...state.filters, polygonFilter]};
+    state = changeType(state, 'cities', 'pop', ALL_FIELD_TYPES.string);
+
+    expect(state.filters.find(filter => filter.id === polygonFilter.id)).toBe(polygonFilter);
+
+    state = reduceVisState(state, VisStateActions.deleteTableColumn('cities', 'lat'));
+
+    expect(state.layers).toHaveLength(0);
+    expect(state.filters.find(filter => filter.id === polygonFilter.id)).toBeUndefined();
+    expect(state.datasets.cities.filterRecord?.gpu).not.toContainEqual(
+      expect.objectContaining({id: polygonFilter.id})
+    );
+    expect(state.datasets.cities.filterRecord?.cpu).not.toContainEqual(
+      expect.objectContaining({id: polygonFilter.id})
+    );
+  });
+
+  test('type change preserves an existing sort on another column', () => {
+    let state = withCities();
+    state = reduceVisState(
+      state,
+      VisStateActions.sortTableColumn('cities', 'region', SORT_ORDER.ASCENDING)
+    );
+    expect(state.datasets.cities.sortColumn).toEqual({region: SORT_ORDER.ASCENDING});
+    expect(state.datasets.cities.sortOrder).toEqual([1, 0]);
+
+    state = changeType(state, 'cities', 'pop', ALL_FIELD_TYPES.string);
+
+    expect(state.datasets.cities.sortColumn).toEqual({region: SORT_ORDER.ASCENDING});
+    expect(state.datasets.cities.sortOrder).toEqual([1, 0]);
+  });
+
+  test('type change clears timeline state when a time filter becomes non-time', () => {
+    const events = makeTable('events', {
+      fields: [
+        {name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'DATETIME'},
+        {name: 'amount', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        ['2024-01-01T00:00:00Z', 10],
+        ['2024-01-02T00:00:00Z', 20]
+      ]
+    });
+    let state = withFilter(withTables(events), 'events', 'start');
+    state = {
+      ...state,
+      filters: [
+        {
+          ...(state.filters[0] as TimeRangeFilter),
+          syncedWithLayerTimeline: true,
+          syncTimelineMode: 1 as const,
+          isAnimating: true,
+          animationWindow: ANIMATION_WINDOW.interval,
+          timeBins: {events: {day: []}},
+          lineChart: {
+            series: [],
+            yDomain: [0, 1],
+            xDomain: [0, 1],
+            aggregation: 'sum',
+            interval: 'day',
+            yAxis: 'amount'
+          },
+          timezone: 'UTC',
+          invertTrendColor: true,
+          showTimeDisplay: true,
+          yAxis: state.datasets.events.fields[1],
+          plotType: {type: PLOT_TYPES.lineChart, interval: 'day', aggregation: 'sum'}
+        }
+      ]
+    };
+
+    state = changeType(state, 'events', 'start', ALL_FIELD_TYPES.string);
+
+    const filter = state.filters[0];
+    expect(filter.type).toBe('multiSelect');
+    expect(filter).not.toHaveProperty('syncedWithLayerTimeline');
+    expect(filter).not.toHaveProperty('syncTimelineMode');
+    expect(filter).not.toHaveProperty('timeBins');
+    expect(filter).not.toHaveProperty('lineChart');
+    expect(filter).not.toHaveProperty('timezone');
+    expect(filter).not.toHaveProperty('invertTrendColor');
+    expect(filter).not.toHaveProperty('showTimeDisplay');
+    expect(filter).toMatchObject({
+      fixedDomain: false,
+      isAnimating: false,
+      animationWindow: ANIMATION_WINDOW.free,
+      yAxis: null,
+      plotType: {type: PLOT_TYPES.histogram}
+    });
+  });
+
+  test('type change detaches an incompatible synced filter member and refilters its dataset', () => {
+    const primary = makeTable('primary', {
+      fields: [{name: 'value', type: ALL_FIELD_TYPES.integer}],
+      rows: [[1], [2]]
+    });
+    const secondary = makeTable('secondary', {
+      fields: [{name: 'value', type: ALL_FIELD_TYPES.integer}],
+      rows: [[1], [3]]
+    });
+
+    let state = withSyncedFilter(primary, secondary, 'value');
+    expect(state.filters[0].dataId).toEqual(['primary', 'secondary']);
+    expect(state.datasets.secondary.filterRecord?.gpu).toHaveLength(1);
+
+    state = changeType(state, 'secondary', 'value', ALL_FIELD_TYPES.string);
+
+    expect(state.filters[0].dataId).toEqual(['primary']);
+    expect(state.filters[0].name).toEqual(['value']);
+    expect(state.filters[0].type).toBe('range');
+    expect(state.datasets.secondary.filterRecord).toMatchObject({
+      dynamicDomain: [],
+      fixedDomain: [],
+      cpu: [],
+      gpu: []
+    });
+  });
+
+  test('changing a synced secondary dataset does not reconcile the primary plot axis', () => {
+    const makeEvents = (id: string) =>
+      makeTable(id, {
+        fields: [
+          {name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+          {name: 'amount', type: ALL_FIELD_TYPES.integer}
+        ],
+        rows: [
+          [1_700_000_000, 10],
+          [1_700_000_020, 20]
+        ]
+      });
+    const primary = makeEvents('primary');
+    const secondary = makeEvents('secondary');
+    let state = withSyncedFilter(primary, secondary, 'start');
+    state = reduceVisState(
+      state,
+      VisStateActions.setFilterPlot(0, {yAxis: state.datasets.primary.fields[1]})
+    );
+
+    state = changeType(state, 'secondary', 'amount', ALL_FIELD_TYPES.string);
+
+    expect(state.filters[0].dataId).toEqual(['primary', 'secondary']);
+    expect(state.filters[0].yAxis).toMatchObject({name: 'amount', type: 'integer'});
+    expect(state.filters[0].plotType.type).toBe('lineChart');
+  });
+
+  test('detaching a synced primary dataset rebuilds the plot for the new primary', () => {
+    const primary = makeTable('primary', {
+      fields: [
+        {name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+        {name: 'amount', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [1_700_000_000, 10],
+        [1_700_000_020, 20]
+      ]
+    });
+    const secondary = makeTable('secondary', {
+      fields: [{name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'}],
+      rows: [[1_700_000_040], [1_700_000_060]]
+    });
+    let state = withSyncedFilter(primary, secondary, 'start');
+    state = reduceVisState(
+      state,
+      VisStateActions.setFilterPlot(0, {yAxis: state.datasets.primary.fields[1]})
+    );
+    expect(state.filters[0].lineChart).toBeDefined();
+
+    state = changeType(state, 'primary', 'start', ALL_FIELD_TYPES.string);
+
+    expect(state.filters[0].dataId).toEqual(['secondary']);
+    expect(state.filters[0].name).toEqual(['start']);
+    expect(state.filters[0].type).toBe('timeRange');
+    expect(state.filters[0].yAxis).toBeNull();
+    expect(state.filters[0].plotType.type).toBe('histogram');
+    expect(state.filters[0].lineChart).toBeUndefined();
+  });
+
+  test('grouped timeline series survive a rename and rebuild when group values collapse', () => {
+    const events = makeTable('events', {
+      fields: [
+        {name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+        {name: 'group', type: ALL_FIELD_TYPES.string},
+        {name: 'amount', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [1_700_000_000, '01', 10],
+        [1_700_000_020, '1', 20]
+      ]
+    });
+    let state = withFilter(withTables(events), 'events', 'start');
+    state = reduceVisState(
+      state,
+      VisStateActions.setFilterPlot(0, {yAxis: state.datasets.events.fields[2]})
+    );
+    state = reduceVisState(
+      state,
+      VisStateActions.setFilterPlot(0, {
+        plotType: {groupBy: {fieldName: 'group', numGroups: 'ALL', groupOthers: false}}
+      })
+    );
+    const seriesBefore = state.filters[0].lineChart?.series as {names?: string[]};
+    expect(new Set(seriesBefore.names)).toEqual(new Set(['01', '1']));
+
+    state = reduceVisState(state, VisStateActions.renameTableColumn('events', 'group', 'category'));
+    expect(state.filters[0].lineChart?.series).toEqual(seriesBefore);
+    expect(state.filters[0].plotType.groupBy.fieldName).toBe('category');
+    expect(state.datasets.events.fields[1].type).toBe(ALL_FIELD_TYPES.string);
+
+    state = changeType(state, 'events', 'category', ALL_FIELD_TYPES.integer);
+
+    const namesAfter = (state.filters[0].lineChart?.series as {names?: string[]}).names;
+    expect(new Set(namesAfter)).toEqual(new Set(['1']));
+  });
+
+  test('type change clears an interval end field that is no longer a timestamp', () => {
+    const events = makeTable('events', {
+      fields: [
+        {name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+        {name: 'end', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+        {name: 'value', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [1_700_000_000, 1_700_086_400, 10],
+        [1_700_000_020, 1_700_172_800, 20]
+      ]
+    });
+    let state = withTables(events);
+    state = reduceVisState(
+      state,
+      VisStateActions.addChart({
+        id: 'events-chart',
+        title: 'Events',
+        type: 'barChart',
+        dataId: 'events',
+        applyFilters: true,
+        display: {},
+        chartDisplay: {},
+        xAxis: {
+          field: {name: 'end', type: 'timestamp'},
+          aggregation: 'timeBin',
+          interval: 'day',
+          title: 'end'
+        },
+        yAxis: {field: {name: 'value', type: 'integer'}, aggregation: 'sum', title: 'value'}
+      })
+    );
+    state = withFilter(state, 'events', 'start');
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'endName', 'end', 0));
+    state = reduceVisState(
+      state,
+      VisStateActions.setFilterPlot(0, {yAxis: state.datasets.events.fields[2]})
+    );
+    expect(state.filters[0].endName).toEqual(['end']);
+    expect(state.filters[0].yAxis?.name).toBe('value');
+
+    state = changeType(state, 'events', 'value', ALL_FIELD_TYPES.string);
+    expect(state.filters[0].yAxis).toBeNull();
+    expect(state.filters[0].plotType.type).toBe('histogram');
+    expect(state.filters[0].endName).toEqual(['end']);
+    expect(state.charts[0].yAxis).toMatchObject({
+      field: {name: 'value', type: 'string'},
+      aggregation: 'sum'
+    });
+    let timeFilter = state.filters[0] as TimeRangeFilter;
+    const interval = timeFilter.plotType.interval;
+    const intervalBins = timeFilter.timeBins?.events?.[interval];
+    expect(intervalBins?.reduce((sum, bin) => sum + bin.count, 0)).toBeGreaterThan(2);
+
+    state = changeType(state, 'events', 'end', ALL_FIELD_TYPES.string);
+    expect(state.filters[0].type).toBe('timeRange');
+    expect(state.filters[0].endName).toBeUndefined();
+    expect(state.filters[0].endFieldIdx).toBeUndefined();
+    timeFilter = state.filters[0] as TimeRangeFilter;
+    const bins = timeFilter.timeBins?.events?.[interval];
+    expect(bins?.reduce((sum, bin) => sum + bin.count, 0)).toBe(2);
+    expect(state.charts[0].xAxis).toMatchObject({
+      field: {name: 'end', type: 'string'},
+      aggregation: 'uniqueBin'
+    });
+    expect(state.charts[0].xAxis?.interval).toBeUndefined();
+  });
+
+  test('invalid type change is atomic and schedules a precise error', () => {
+    const state = withCities();
+    const next = changeType(state, 'cities', 'region', ALL_FIELD_TYPES.integer);
+
+    expect(next.datasets.cities).toBe(state.datasets.cities);
+    expect(next.datasets.cities.fields.find(field => field.name === 'region')?.type).toBe(
+      ALL_FIELD_TYPES.string
+    );
+    expect(next.datasets.cities.dataContainer.rowAsArray(0)[2]).toBe('west');
+
+    const tasks = drainTasksForTesting();
+    expect(tasks).toHaveLength(1);
+    const notification = succeedTaskInTest(tasks[0], undefined);
+    expect(notification.payload.message).toContain(
+      'Cannot change “region” to integer: row 1 value “west” is not a safe integer'
+    );
+    expect(notification.payload.message).toContain('No values were changed.');
+  });
+
+  test('late column statistics cannot overwrite a changed column', () => {
+    let state = withCities();
+    state = reduceVisState(state, VisStateActions.loadColumnStats('cities', 'pop'));
+    const requestRevision = state.datasets.cities.dataRevision;
+    const [task] = drainTasksForTesting();
+    const result = {type: 'numeric', mean: 25};
+    const staleSuccess = succeedTaskInTest(task, {
+      result,
+      filterProps: {type: FILTER_TYPES.range}
+    });
+    expect(staleSuccess).toMatchObject({
+      fieldType: ALL_FIELD_TYPES.integer
+    });
+
+    state = changeType(state, 'cities', 'pop', ALL_FIELD_TYPES.string);
+    expect(state.datasets.cities.dataRevision).toBe(requestRevision + 1);
+    const changedState = state;
+
+    state = reduceVisState(state, staleSuccess);
+
+    expect(state).toBe(changedState);
+    const changedField = state.datasets.cities.fields.find(field => field.name === 'pop');
+    expect(changedField).toMatchObject({type: ALL_FIELD_TYPES.string});
+    expect(changedField).not.toHaveProperty('isLoadingStats');
+    expect(
+      state.datasets.cities.fields.find(field => field.name === 'pop')?.filterProps?.columnStats
+    ).not.toBe(result);
+  });
+
+  test('a transient missing refresh field cannot clear the active filter or layer color', () => {
+    let state = withCities();
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', ['west']));
+    const filter = state.filters[0];
+    const layer = state.layers.find(candidate => candidate.config.colorField?.name === 'region');
+    expect(layer).toBeDefined();
+    const fields = state.datasets.cities.fields;
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {
+        notModified: false,
+        etag: 'invalid-snapshot',
+        data: {
+          fields: fields.filter(field => field.name !== 'region'),
+          rows: [[39, -122, 7]]
+        }
+      })
+    );
+
+    expect(state.filters[0]).toBe(filter);
+    expect(state.layers).toContain(layer);
+    expect(state.datasets.cities.fields.map(field => field.name)).toContain('region');
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)[2]).toBe('west');
+    expect(state.datasets.cities.metadata).toMatchObject({
+      refreshStatus: 'error',
+      refreshError: expect.stringContaining('region')
+    });
+    expect(state.datasets.cities.metadata?.etag).not.toBe('invalid-snapshot');
+
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {
+        notModified: false,
+        etag: 'valid-snapshot',
+        data: {
+          fields,
+          rows: [
+            [39, -122, 'west', 7],
+            [40, -121, 'east', 12]
+          ]
+        }
+      })
+    );
+
+    expect(state.filters[0].value).toEqual(['west']);
+    expect(state.layers).toContain(layer);
+    expect(state.datasets.cities.filteredIndex).toEqual([0]);
+    expect(state.datasets.cities.metadata).toMatchObject({
+      refreshStatus: 'idle',
+      etag: 'valid-snapshot'
+    });
+    expect(state.datasets.cities.metadata?.refreshError).toBeUndefined();
+  });
+
+  test('refresh keeps a field used only for point fill opacity', () => {
+    let state = withCities();
+    state = reduceVisState(
+      state,
+      VisStateActions.layerVisConfigChange(state.layers[0], {fillOpacityField: 'pop'})
+    );
+    const layer = state.layers[0];
+    const fields = state.datasets.cities.fields;
+    const refresh = (data: Parameters<typeof VisStateActions.refreshDatasetSuccess>[1]['data']) =>
+      VisStateActions.refreshDatasetSuccess('cities', {notModified: false, data});
+
+    state = reduceVisState(
+      state,
+      refresh({fields: fields.slice(0, 3), rows: [[39, -122, 'east']]})
+    );
+    expect(state.datasets.cities.metadata?.refreshError).toContain('pop');
+    expect(state.layers[0]).toBe(layer);
+    state = reduceVisState(state, refresh({fields, rows: [[39, -122, 'east', 12]]}));
+    expect(state.layers[0].config.visConfig.fillOpacityField).toBe('pop');
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)[3]).toBe(12);
+  });
+
+  test.each(['amount', 'group'])('refresh keeps the timeline plot binding to %s', missing => {
+    const events = makeTable('events', {
+      fields: [
+        {name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+        {name: 'group', type: ALL_FIELD_TYPES.string},
+        {name: 'amount', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [
+        [1700000000, 'west', 10],
+        [1700000020, 'east', 20]
+      ]
+    });
+    let state = withFilter(withTables(events), 'events', 'start');
+    state = reduceVisState(state, VisStateActions.setFilterPlot(0, {yAxis: events.fields[2]}));
+    state = reduceVisState(
+      state,
+      VisStateActions.setFilterPlot(0, {
+        plotType: {groupBy: {fieldName: 'group', numGroups: 'ALL', groupOthers: false}}
+      })
+    );
+    const filter = state.filters[0];
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('events', {
+        notModified: false,
+        data: {fields: events.fields.filter(field => field.name !== missing), rows: []}
+      })
+    );
+    expect(state.datasets.events.metadata?.refreshError).toContain(missing);
+    expect(state.filters[0]).toBe(filter);
+  });
+
+  test.each(['refresh', 'append'])('pending statistics complete after a normal %s', update => {
+    let state = withCities();
+    const types = state.datasets.cities.fields.map(field => field.type);
+    state = reduceVisState(state, VisStateActions.loadColumnStats('cities', 'pop'));
+    const [task] = drainTasksForTesting();
+    state = reduceVisState(state, VisStateActions.pinTableColumn('cities', 'region'));
+    const row = [41, -75, 'north', 50];
+    state = reduceVisState(
+      state,
+      update === 'refresh'
+        ? VisStateActions.refreshDatasetSuccess('cities', {
+            notModified: false,
+            data: {fields: state.datasets.cities.fields, rows: [row]}
+          })
+        : VisStateActions.addToDataset('cities', [row])
+    );
+
+    const result = {type: 'numeric', mean: 25};
+    const successState = reduceVisState(
+      state,
+      succeedTaskInTest(task, {result, filterProps: {type: FILTER_TYPES.range}})
+    );
+    const logError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errorState = reduceVisState(state, errorTaskInTest(task, new Error('stats failed')));
+    logError.mockRestore();
+
+    expect(state.datasets.cities.fields.map(field => field.type)).toEqual(types);
+    expect(successState.datasets.cities.fields[3]).toMatchObject({
+      isLoadingStats: false,
+      filterProps: {columnStats: result}
+    });
+    expect(errorState.datasets.cities.fields[3].isLoadingStats).toBe(false);
+    expect(state.datasets.cities.dataContainer.rowAsArray(update === 'refresh' ? 0 : 2)).toEqual(
+      row
+    );
+  });
+
   test('duplicate rename and non-tabular datasets are ignored', () => {
     const state = withCities();
     const duplicate = reduceVisState(
@@ -197,6 +996,7 @@ describe('column edits', () => {
     );
     expect(unchanged).toBe(tiled);
     expect(reduceVisState(tiled, VisStateActions.deleteTableColumn('tiles', 'pop'))).toBe(tiled);
+    expect(changeType(tiled, 'tiles', 'pop', ALL_FIELD_TYPES.string)).toBe(tiled);
   });
 
   test('externally hosted datasets ignore rename and delete', () => {
@@ -217,6 +1017,103 @@ describe('column edits', () => {
       reduceVisState(state, VisStateActions.renameTableColumn('remote', 'region', 'area'))
     ).toBe(state);
     expect(reduceVisState(state, VisStateActions.deleteTableColumn('remote', 'pop'))).toBe(state);
+    expect(changeType(state, 'remote', 'pop', ALL_FIELD_TYPES.string)).toBe(state);
     expect(state.datasets.remote.fields[0].displayName).toBe('Region');
   });
+});
+
+test('same-dataset cell comparisons aggregate missing tooltip fields without showing them on pin', () => {
+  const state = withCities();
+  const pin = new state.layerClasses.hexagon({id: 'pinned', dataId: 'cities'});
+  const hover = new state.layerClasses.hexagon({id: 'hovered', dataId: 'cities'});
+  pin.updateLayerConfig({tooltipFields: ['lat']});
+  hover.updateLayerConfig({tooltipFields: ['pop']});
+  pin.updateLayerVisConfig({colorAggregation: AGGREGATION_TYPES.sum});
+  hover.updateLayerVisConfig({colorAggregation: AGGREGATION_TYPES.sum});
+  const getCell = (
+    idx: number,
+    indexes: number[],
+    comparisonLayer?: ReturnType<typeof getLayerHoverProp>
+  ) =>
+    getLayerHoverProp({
+      ...state,
+      layers: [pin, hover],
+      layersToRender: {pinned: true, hovered: true},
+      hoverInfo: {
+        picked: true,
+        object: {points: indexes.map(index => ({index}))},
+        layer: {props: {idx}}
+      } as unknown as VisState['hoverInfo'],
+      comparisonLayer
+    });
+
+  const compare = getCell(1, [1]);
+  expect(compare?.data).toHaveProperty('aggregatedData.pop.value', 40);
+  expect(getCell(0, [0])?.data).not.toHaveProperty('aggregatedData.pop');
+
+  const pinned = getCell(0, [0], compare);
+  expect(pinned?.fieldsToShow.map(field => field.name)).toEqual(['lat']);
+  expect(pinned?.data).toHaveProperty('aggregatedData.pop.value', 10);
+
+  pin.updateLayerVisConfig({colorAggregation: AGGREGATION_TYPES.average});
+  expect(getCell(0, [0], compare)?.data).not.toHaveProperty('aggregatedData.pop');
+});
+
+test('layer tooltip fields are ordered, survive reload and follow column edits', () => {
+  let state = withCities();
+  const [first] = state.layers;
+  const layerData = state.layerData[0];
+  const save = () =>
+    SchemaManager.getConfigToSave({visState: state, mapState: {}, mapStyle: {}, uiState: {}});
+  expect(save().config.visState.layers?.[0].config).not.toHaveProperty('tooltipFields');
+  state = reduceVisState(
+    state,
+    VisStateActions.layerConfigChange(first, {tooltipFields: ['pop', 'region']})
+  );
+  expect(state.layerData[0]).toBe(layerData);
+  const second = new state.layerClasses.point({id: 'another', dataId: 'cities'});
+  second.updateLayerConfig({columns: state.layers[0].config.columns});
+  state = {
+    ...state,
+    layers: [...state.layers, second],
+    layerOrder: [...state.layerOrder, second.id]
+  };
+
+  const hoverFields = (index: number) =>
+    getLayerHoverProp({
+      ...state,
+      layersToRender: {[state.layers[index].id]: true},
+      hoverInfo: {
+        picked: true,
+        object: {index: 0},
+        layer: {props: {idx: index}}
+      } as unknown as VisState['hoverInfo']
+    })?.fieldsToShow.map(field => field.name);
+
+  expect(hoverFields(0)).toEqual(['pop', 'region']);
+  expect(hoverFields(1)).toEqual(['region']);
+  state = reduceVisState(state, VisStateActions.renameTableColumn('cities', 'region', 'area'));
+  expect(hoverFields(0)).toEqual(['pop', 'area']);
+  state = reduceVisState(state, VisStateActions.deleteTableColumn('cities', 'pop'));
+  expect(hoverFields(0)).toEqual(['area']);
+
+  state = reduceVisState(
+    state,
+    VisStateActions.layerConfigChange(state.layers[1], {tooltipFields: []})
+  );
+  expect(hoverFields(1)).toEqual([]);
+  const parsed = SchemaManager.parseSavedConfig(save());
+  const restored = parsed?.visState?.layers?.map(
+    layer =>
+      validateLayerWithData(state.datasets.cities, layer, state.layerClasses)?.config.tooltipFields
+  );
+  expect(restored).toEqual([['area'], []]);
+
+  const other = makeCities('other');
+  state = {...state, datasets: {...state.datasets, other}};
+  state = reduceVisState(
+    state,
+    VisStateActions.layerConfigChange(state.layers[0], {dataId: 'other'})
+  );
+  expect(state.layers[0].config.tooltipFields).toBeUndefined();
 });

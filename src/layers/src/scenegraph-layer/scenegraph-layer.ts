@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {ScenegraphLayer as DeckScenegraphLayer} from '@deck.gl/mesh-layers';
 import {load} from '@loaders.gl/core';
 import {GLTFLoader, postProcessGLTF} from '@loaders.gl/gltf';
 
 import Layer, {LayerBaseConfig} from '../base-layer';
+import {getFilterDataFunc} from '../aggregation-layer';
 import ScenegraphLayerIcon from './scenegraph-layer-icon';
 import ScenegraphInfoModalFactory from './scenegraph-info-modal';
 import {
@@ -270,6 +272,8 @@ export default class ScenegraphLayer extends Layer {
   dataToFeature: any[] = [];
   centroids: Array<number[] | null> = [];
   private _geojsonFieldIdx = -1;
+  private _geojsonDataContainer: DataContainerInterface | null = null;
+  private _geojsonDataRevision: number | undefined;
   private _geojsonBounds: [number, number, number, number] | null = null;
 
   constructor(props) {
@@ -285,6 +289,40 @@ export default class ScenegraphLayer extends Layer {
 
     // prepare layer info modal
     this._layerInfoModal = ScenegraphInfoModalFactory();
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'scenegraphColor', label: 'Model color', type: 'color'},
+      {
+        name: 'sizeScale',
+        label: 'Model size',
+        range: this.visConfigSettings.sizeScale.range,
+        step: this.visConfigSettings.sizeScale.step
+      },
+      {
+        name: 'angleX',
+        label: 'Rotation X',
+        range: this.visConfigSettings.angleX.range,
+        step: this.visConfigSettings.angleX.step
+      },
+      {
+        name: 'angleY',
+        label: 'Rotation Y',
+        range: this.visConfigSettings.angleY.range,
+        step: this.visConfigSettings.angleY.step
+      },
+      {
+        name: 'angleZ',
+        label: 'Rotation Z',
+        range: this.visConfigSettings.angleZ.range,
+        step: this.visConfigSettings.angleZ.step
+      }
+    ];
+    return props.filter(
+      prop => prop.name !== 'scenegraphColor' || this.config.visConfig.scenegraphColorEnabled
+    );
   }
 
   get type(): '3D' {
@@ -360,12 +398,29 @@ export default class ScenegraphLayer extends Layer {
     const {columnMode} = this.config;
     return {
       ...triggers,
-      getData: {...triggers.getData, columnMode},
+      getData: {
+        ...triggers.getData,
+        columnMode,
+        filterRange: dataset.gpuFilter.filterRange,
+        ...dataset.gpuFilter.filterValueUpdateTriggers
+      },
       getMeta: {...triggers.getMeta, columnMode}
     };
   }
 
-  calculateDataAttribute({filteredIndex}: KeplerTable, getPosition) {
+  calculateDataAttribute(dataset: KeplerTable, getPosition) {
+    const {gpuFilter, dataContainer} = dataset;
+    // ScenegraphLayer has no DataFilterExtension, so apply its active channels on the CPU.
+    const hasFilter = Object.values(gpuFilter.filterValueUpdateTriggers).some(
+      trigger => trigger !== null
+    );
+    const filterData = getFilterDataFunc(
+      gpuFilter.filterRange,
+      gpuFilter.filterValueAccessor(dataContainer)()
+    );
+    const filteredIndex = hasFilter
+      ? dataset.filteredIndex.filter(index => filterData({index}))
+      : dataset.filteredIndex;
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
       return this._calculateGeojsonDataAttribute(filteredIndex);
     }
@@ -390,21 +445,20 @@ export default class ScenegraphLayer extends Layer {
 
   /**
    * Place one model per GeoJSON feature at its centroid.
-   * Points use their coordinate; lines and polygons use the vertex average.
+   * Points preserve their altitude; other geometries use the ground-level vertex average.
    */
   private _calculateGeojsonDataAttribute(filteredIndex: number[]) {
     const data: ScenegraphLayerData[] = [];
 
     for (let i = 0; i < filteredIndex.length; i++) {
       const index = filteredIndex[i];
+      const geometry = this.dataToFeature[index]?.geometry;
       const centroid =
-        this.centroids[index] ||
-        (this.dataToFeature[index]?.geometry
-          ? getCentroidFromGeometry(this.dataToFeature[index].geometry)
-          : null);
+        this.centroids[index] || (geometry ? getCentroidFromGeometry(geometry) : null);
       if (centroid && Number.isFinite(centroid[0]) && Number.isFinite(centroid[1])) {
+        const altitude = geometry?.type === 'Point' ? geometry.coordinates?.[2] : undefined;
         data.push({
-          position: [centroid[0], centroid[1], 0],
+          position: [centroid[0], centroid[1], Number.isFinite(altitude) ? altitude : 0],
           index
         });
       }
@@ -440,7 +494,7 @@ export default class ScenegraphLayer extends Layer {
         geoField?.metadata && typeof (geoField.metadata as Map<string, string>).get === 'function'
           ? (geoField.metadata as Map<string, string>).get(GEOARROW_METADATA_KEY)
           : (geoField?.metadata as Record<string, string> | undefined)?.[GEOARROW_METADATA_KEY];
-      this._buildGeojsonDataToFeature(dataContainer, getFeature, encoding);
+      this._buildGeojsonDataToFeature(dataset, getFeature, encoding);
       this.updateMeta({bounds: this._geojsonBounds});
       return;
     }
@@ -452,18 +506,23 @@ export default class ScenegraphLayer extends Layer {
   }
 
   private _buildGeojsonDataToFeature(
-    dataContainer: DataContainerInterface,
+    dataset: KeplerTable,
     getFeature: (d: {index: number}) => unknown,
     geoArrowEncoding?: string | null
   ) {
+    const {dataContainer, dataRevision} = dataset;
     const fieldIdx = this.config.columns.geojson?.fieldIdx ?? -1;
     if (
       this.dataToFeature.length === dataContainer.numRows() &&
-      this._geojsonFieldIdx === fieldIdx
+      this._geojsonFieldIdx === fieldIdx &&
+      this._geojsonDataContainer === dataContainer &&
+      this._geojsonDataRevision === dataRevision
     ) {
       return;
     }
     this._geojsonFieldIdx = fieldIdx;
+    this._geojsonDataContainer = dataContainer;
+    this._geojsonDataRevision = dataRevision;
     this.dataToFeature = [];
     this.centroids = [];
 

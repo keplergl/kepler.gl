@@ -8,7 +8,7 @@ import uniq from 'es-toolkit/compat/uniq';
 import {DATA_TYPES} from 'type-analyzer';
 
 import {MVTSource, TileJSON} from '@loaders.gl/mvt';
-import {PMTilesSource, PMTilesMetadata} from '@loaders.gl/pmtiles';
+import {PMTilesSource, PMTilesMetadata, type PMTilesTileSource} from '@loaders.gl/pmtiles';
 
 import {
   analyzerTypeToFieldType,
@@ -429,7 +429,9 @@ function collectAttributes(layers: TippecanoeLayer[] = []): VectorTileField[] {
   // parse indexed attribute, and put index key unidentified back as normal field
   for (const [name, attrs] of Object.entries(indexedAttributes)) {
     const {indexedField, unidentified} = parseIndexedField(name, attrs);
-    fields[indexedField.name] = indexedField;
+    if (indexedField) {
+      fields[indexedField.name] = indexedField;
+    }
     for (const unidentifiedAttr of unidentified) {
       if (unidentifiedAttr.attribute) {
         fields[unidentifiedAttr.attribute] =
@@ -459,7 +461,7 @@ function parseIndexedField(
   attrs: TippecanoeLayerAttribute[]
 ): {
   unidentified: TippecanoeLayerAttribute[];
-  indexedField: VectorTileField;
+  indexedField: VectorTileField | undefined;
 } {
   const unidentified: TippecanoeLayerAttribute[] = [];
   // analyze time format
@@ -488,7 +490,7 @@ function parseIndexedField(
         fieldTs = Number(indexKey);
       }
       const epoch = timeToUnixMilli(fieldTs, analyzedType.format);
-      if (epoch) {
+      if (epoch !== null && Number.isFinite(epoch)) {
         field.indexBy.mappedValue[epoch] = fieldName;
       }
     } else {
@@ -497,7 +499,7 @@ function parseIndexedField(
     }
   }
 
-  if (field.indexBy && field.indexBy.type === ALL_FIELD_TYPES.timestamp) {
+  if (field?.indexBy && field.indexBy.type === ALL_FIELD_TYPES.timestamp) {
     field.indexBy.timeDomain = getTimeAnimationDomain(
       Object.keys(field.indexBy.mappedValue).map(Number)
     );
@@ -530,7 +532,8 @@ export function getFilterProps(
         formatNumberByStep(min, step, 'floor'),
         formatNumberByStep(max, step, 'ceil')
       ];
-      const filterProps: NumericFieldFilterProps = {
+      const filterProps: NumericFieldFilterProps & {fieldType: string} = {
+        fieldType,
         domain,
         value: domain as [number, number],
         type: FILTER_TYPES.range,
@@ -544,7 +547,8 @@ export function getFilterProps(
     case ALL_FIELD_TYPES.boolean: {
       // Represent boolean as numeric range [0,1] to enable GPU filtering for vector tiles
       const domain: [number, number] = [0, 1];
-      const filterProps: NumericFieldFilterProps = {
+      const filterProps: NumericFieldFilterProps & {fieldType: string} = {
+        fieldType,
         domain,
         value: domain,
         type: FILTER_TYPES.range,
@@ -557,9 +561,10 @@ export function getFilterProps(
 
     default: {
       // Assume string for all other fields
-      const filterProps: StringFieldFilterProps = {
+      const filterProps: StringFieldFilterProps & {fieldType: string} = {
+        fieldType,
         domain: attribute.values as string[],
-        value: attribute.values as string[],
+        value: [],
         type: FILTER_TYPES.multiSelect,
         gpu: false
       };
@@ -605,6 +610,16 @@ function getAttributeDomain(type: string | null, attribute: TippecanoeLayerAttri
  */
 function mergeAttributeDomain(field: KeplerField, attribute: TippecanoeLayerAttribute): void {
   switch (field.type) {
+    case ALL_FIELD_TYPES.string: {
+      const filterProps = field.filterProps as StringFieldFilterProps | undefined;
+      if (filterProps && attributeTypeToFieldType(attribute.type).type === ALL_FIELD_TYPES.string) {
+        filterProps.domain = uniq([
+          ...(filterProps.domain || []),
+          ...(attribute.values || [])
+        ]).filter((value): value is string => typeof value === 'string');
+      }
+      return;
+    }
     case ALL_FIELD_TYPES.real:
     case ALL_FIELD_TYPES.integer: {
       const domain = field.metadata?.domain || field.filterProps?.domain;
@@ -697,12 +712,10 @@ export function matchDatasetType(dataset: KeplerDataset, layer: KeplerLayer): bo
   );
 }
 
-type GetFieldsFromTileProps = {
-  remoteTileFormat: RemoteTileFormat;
-  tilesetUrl: string | null;
-  metadataUrl: string | null;
-  metadata: VectorTileMetadata | null;
-};
+type GetFieldsFromTileProps = {metadata: VectorTileMetadata | null} & (
+  | {tileSource: Pick<PMTilesTileSource, 'getTileData'>}
+  | {remoteTileFormat: RemoteTileFormat; tilesetUrl: string | null; metadataUrl: string | null}
+);
 
 /**
  * Extracts fields from a tile and updates the metadata object with found fields.
@@ -712,19 +725,13 @@ type GetFieldsFromTileProps = {
  * @param params.metadataUrl The URL of the metadata.
  * @param params.metadata The metadata object containing fields and tile properties.
  */
-export const getFieldsFromTile = async ({
-  remoteTileFormat,
-  tilesetUrl,
-  metadataUrl,
-  metadata
-}: GetFieldsFromTileProps) => {
+export const getFieldsFromTile = async (props: GetFieldsFromTileProps) => {
+  const {metadata} = props;
   try {
     if (
-      tilesetUrl &&
-      metadataUrl &&
       metadata &&
       metadata.fields?.length === 0 &&
-      metadata.minZoom &&
+      notNullOrUndefined(metadata.minZoom) &&
       metadata.bounds?.length === 4 &&
       (!metadata.pmtilesType || metadata.pmtilesType === PMTilesType.MVT)
     ) {
@@ -732,14 +739,19 @@ export const getFieldsFromTile = async ({
       const lat = (metadata.bounds[1] + metadata.bounds[3]) / 2;
       const tileIndices = lonLatToTileIndex(lon, lat, metadata.minZoom);
 
-      const tileSource =
-        remoteTileFormat === RemoteTileFormat.MVT
-          ? MVTSource.createDataSource(decodeURIComponent(tilesetUrl), {
-              mvt: {
-                metadataUrl: decodeURIComponent(metadataUrl)
-              }
-            })
-          : PMTilesSource.createDataSource(tilesetUrl, {});
+      let tileSource;
+      if ('tileSource' in props) {
+        tileSource = props.tileSource;
+      } else {
+        const {remoteTileFormat, tilesetUrl, metadataUrl} = props;
+        if (!tilesetUrl || !metadataUrl) return;
+        tileSource =
+          remoteTileFormat === RemoteTileFormat.MVT
+            ? MVTSource.createDataSource(decodeURIComponent(tilesetUrl), {
+                mvt: {metadataUrl: decodeURIComponent(metadataUrl)}
+              })
+            : PMTilesSource.createDataSource(tilesetUrl, {});
+      }
       const tile = await tileSource.getTileData({index: tileIndices} as any);
       const updatedFields = tileToFields(tile).map(f => {
         return {

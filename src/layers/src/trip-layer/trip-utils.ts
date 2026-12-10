@@ -3,9 +3,10 @@
 
 import {parseGeoJsonRawFeature, getGeojsonFeatureTypes} from '../geojson-layer/geojson-utils';
 import {DataContainerInterface, getSampleContainerData, timeToUnixMilli} from '@kepler.gl/utils';
-import {containValidTime, notNullorUndefined} from '@kepler.gl/common-utils';
+import {notNullorUndefined} from '@kepler.gl/common-utils';
+import {getTripTimestampFormat, normalizeTripTimestamp} from './trip-timestamp';
 import {Field} from '@kepler.gl/types';
-import type {Feature, GeoJsonProperties, Geometry} from 'geojson';
+import type {Feature} from 'geojson';
 
 /**
  * Parse geojson from string
@@ -43,10 +44,10 @@ export function isTripGeoJsonField(dataContainer: DataContainerInterface, field:
       ? getSampleContainerData(dataContainer, maxCount)
       : dataContainer;
 
-  const features: Feature<Geometry, GeoJsonProperties>[] = sampleRawFeatures
+  const features = sampleRawFeatures
     .mapIndex(field.valueAccessor)
     .map(rawFeature => parseGeoJsonRawFeature(rawFeature))
-    .filter(notNullorUndefined);
+    .filter((feature): feature is Feature => feature?.geometry != null);
   const featureTypes = getGeojsonFeatureTypes(features);
 
   // condition 1: contain line string
@@ -63,9 +64,7 @@ export function isTripGeoJsonField(dataContainer: DataContainerInterface, field:
   if (!geom || geom.type === 'GeometryCollection' || !('coordinates' in geom)) {
     return false;
   }
-  const tsHolder = (geom.coordinates as number[][]).map(coord => String(coord[3]));
-
-  return Boolean(containValidTime(tsHolder));
+  return Boolean(getTripTimestampFormat([geom.coordinates as number[][]]));
 }
 
 /**
@@ -77,28 +76,23 @@ export function parseTripGeoJsonTimestamp(dataToFeature: any[]): {
   dataToTimeStamp: number[][];
   animationDomain: [number, number] | null;
 } {
-  // Analyze type based on coordinates of the 1st lineString
-  // select a sample trip to analyze time format
   const empty: {dataToTimeStamp: number[][]; animationDomain: null} = {
     dataToTimeStamp: [],
     animationDomain: null
   };
-  const sampleTrip = dataToFeature.find(f => f?.geometry?.coordinates?.[0]?.length > 3);
-
-  // if no valid geometry
-  if (!sampleTrip) {
-    return empty;
-  }
-
-  const analyzedType = containValidTime(sampleTrip.geometry.coordinates.map(coord => coord[3]));
-
+  const paths = dataToFeature
+    .map(f => f?.geometry?.coordinates)
+    .filter(path => path?.[0]?.length > 3);
+  const analyzedType = getTripTimestampFormat(paths);
   if (!analyzedType) {
     return empty;
   }
 
   const {format} = analyzedType;
   const getTimeValue = coord =>
-    coord && notNullorUndefined(coord[3]) ? timeToUnixMilli(coord[3], format) : null;
+    coord && notNullorUndefined(coord[3])
+      ? timeToUnixMilli(normalizeTripTimestamp(coord[3]), format)
+      : null;
 
   const dataToTimeStamp: number[][] = dataToFeature.map(f =>
     f && f.geometry && Array.isArray(f.geometry.coordinates)
@@ -113,7 +107,7 @@ export function parseTripGeoJsonTimestamp(dataToFeature: any[]): {
 
 function findMinFromSorted(list: number[]) {
   // check if list is null since the default value [] will only be applied when the param is undefined
-  return list?.find(d => notNullorUndefined(d) && Number.isFinite(d)) || null;
+  return list?.find(d => notNullorUndefined(d) && Number.isFinite(d)) ?? null;
 }
 
 function findMaxFromSorted(list: number[] | null = []) {

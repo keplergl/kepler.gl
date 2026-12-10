@@ -2,8 +2,20 @@
 // Copyright contributors to the kepler.gl project
 
 import TripLayer from './trip-layer';
+import {
+  getAnimationDomainFromTimestamps,
+  isTripGeoJsonField,
+  parseTripGeoJsonTimestamp
+} from './trip-utils';
 import KeplerTable from '@kepler.gl/table';
-import {ALL_FIELD_TYPES, SCALE_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, SCALE_TYPES} from '@kepler.gl/constants';
+import {timeToUnixMilli} from '@kepler.gl/utils';
+import {console as Console} from 'global/window';
+
+jest.mock('@kepler.gl/utils', () => {
+  const actual = jest.requireActual('@kepler.gl/utils');
+  return {...actual, timeToUnixMilli: jest.fn(actual.timeToUnixMilli)};
+});
 
 /**
  * Build a small taxi-trip table: 3 trips (2 points each) across 3 companies.
@@ -11,11 +23,11 @@ import {ALL_FIELD_TYPES, SCALE_TYPES} from '@kepler.gl/constants';
  * trip occupies rows 0-1, so reading the color field by feature index would
  * return the first trip's company for the first two features.
  */
-async function makeTripTable() {
+async function makeTripTable(rows?: any[][]) {
   const table = new KeplerTable({color: [255, 0, 0]} as any);
   await table.importData({
     data: {
-      rows: [
+      rows: rows ?? [
         // trip 1 (Uber): 2 points
         ['t1', 37.77, -122.42, '2024-01-01 00:00:00', 'Uber'],
         ['t1', 37.78, -122.41, '2024-01-01 00:00:10', 'Uber'],
@@ -91,6 +103,35 @@ describe('TripLayer stroke width slider', () => {
   });
 });
 
+describe('TripLayer model rotation accessors', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('preserves zero rotations without missing-accessor warnings', () => {
+    const layer = new TripLayer({id: 'trip_rotations'});
+    layer.updateLayerVisConfig({adjustRoll: 0, adjustPitch: 0, adjustYaw: 45});
+    const warn = jest.spyOn(Console, 'warn').mockImplementation(() => undefined);
+
+    const accessors = layer.getAttributeAccessors({dataContainer: null as any});
+
+    expect(accessors).toMatchObject({getAdjustRoll: 0, getAdjustPitch: 0, getAdjustYaw: 45});
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test.each([null, undefined])('warns when a rotation accessor is %s', value => {
+    const layer = new TripLayer({id: 'trip_missing_rotation'});
+    layer.updateLayerVisConfig({adjustRoll: value, adjustPitch: 0, adjustYaw: 45});
+    const warn = jest.spyOn(Console, 'warn').mockImplementation(() => undefined);
+
+    const accessors = layer.getAttributeAccessors({dataContainer: null as any});
+
+    expect(accessors.getAdjustRoll).toBe(value);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('Failed to provide accessor function for getAdjustRoll');
+  });
+});
+
 describe('TripLayer TABLE mode color by field', () => {
   it('getColor accessor maps each trip to its own company color', async () => {
     const table = await makeTripTable();
@@ -106,5 +147,900 @@ describe('TripLayer TABLE mode color by field', () => {
     expect(colors[0]).toEqual([0, 168, 107]);
     expect(colors[1]).toEqual([0, 0, 0]);
     expect(colors[2]).toEqual([232, 33, 39]);
+  });
+});
+
+// The discarded middle vertex bends east; the retained trail runs due north.
+async function makeFilteredModelTrip() {
+  const table = new KeplerTable({color: [255, 0, 0]} as any);
+  await table.importData({
+    data: {
+      rows: [
+        ['removed', 0, 50, '2024-01-01 00:00:00', 'Uber', 0, 45],
+        ['trip', 0, 0, '2024-01-01 00:00:00', 'Uber', 0, 45],
+        ['trip', 10, 0, '2024-01-01 00:00:10', 'Lyft', 0, 30],
+        ['trip', 15, 10, '2024-01-01 00:00:15', 'Uber', 0, 45],
+        ['trip', 20, 0, '2024-01-01 00:00:20', 'Waymo', 0, 60]
+      ],
+      fields: [
+        {name: 'id', type: ALL_FIELD_TYPES.string},
+        {name: 'latitude', type: ALL_FIELD_TYPES.real},
+        {name: 'longitude', type: ALL_FIELD_TYPES.real},
+        {name: 'timestamp', type: ALL_FIELD_TYPES.timestamp},
+        {name: 'company', type: ALL_FIELD_TYPES.string},
+        {name: 'altitude', type: ALL_FIELD_TYPES.real},
+        {name: 'heading', type: ALL_FIELD_TYPES.real}
+      ]
+    } as any
+  });
+  const layer = makeTripLayer(table);
+  layer.updateLayerConfig({
+    columns: {...layer.config.columns, altitude: {value: 'altitude', fieldIdx: 5}}
+  });
+  layer.updateLayerConfig({textLabel: [{...DEFAULT_TEXT_LABEL, field: table.fields[4]}]});
+  layer.updateLayerVisConfig({
+    scenegraphEnabled: true,
+    scenegraph: 'custom',
+    scenegraphCustomModelUrl: 'https://example.com/model.glb',
+    scenegraphColorEnabled: true,
+    scenegraphUseTrailColor: true
+  });
+  return {table, layer};
+}
+
+describe('TripLayer models follow filtered vertices', () => {
+  test('positions, headings, labels, hover rows and vertex colors share the retained trajectory', async () => {
+    const {table, layer} = await makeFilteredModelTrip();
+    table.filteredIndex = [2, 4];
+    const data = layer.formatLayerData({[table.id]: table}, null);
+    const feature = data.data[0];
+    expect(feature.properties.index).toBe(1);
+    expect(data.getPath(feature).map(c => c.slice(0, 2))).toEqual([
+      [0, 10],
+      [0, 20]
+    ]);
+    const start = Date.UTC(2024, 0, 1);
+    for (const seconds of [15, 10, 20]) {
+      const animationConfig = {
+        domain: layer.config.animation.domain,
+        currentTime: start + seconds * 1000
+      };
+      const [, model, label] = layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 4, latitude: 0, longitude: 0},
+        animationConfig,
+        visible: true,
+        layerCallbacks: {},
+        idx: 0
+      });
+      expect(model.props.getPosition(feature)).toEqual([0, seconds, 0]);
+      expect(label.props.getPosition(feature)).toEqual([0, seconds, 0]);
+      expect(label.props.getText(feature)).toBe('Waymo');
+      expect(
+        layer.getHoverData(feature, table.dataContainer, table.fields, animationConfig)
+      ).toEqual(table.dataContainer.rowAsArray(4));
+      // Both retained vertices head north. Removing the eastward vertex must also remove its yaw.
+      const matrix = model.props.getTransformMatrix(feature);
+      expect(Array.from(matrix).every(Number.isFinite)).toBe(true);
+      expect(matrix[0]).toBeCloseTo(0);
+      // Also retain the supported per-vertex color accessor behavior.
+      const getColor = layer._getColorGetter(
+        {
+          getColor: () => [
+            [10, 20, 30],
+            [40, 50, 60]
+          ]
+        },
+        animationConfig
+      );
+      if (typeof getColor !== 'function') {
+        throw new Error('Expected a per-vertex color accessor');
+      }
+      expect(getColor(feature)).toEqual([40, 50, 60]);
+    }
+    for (const seconds of [0, 9, 21]) {
+      const animationConfig = {
+        domain: layer.config.animation.domain,
+        currentTime: start + seconds * 1000
+      };
+      const [, model] = layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 4, latitude: 0, longitude: 0},
+        animationConfig
+      });
+      expect(model.props.getPosition(feature)).toEqual([0, 0, -Number.MAX_VALUE]);
+    }
+  });
+
+  test.each([[[4]], [[]], [[0, 1, 2, 3, 4]]])(
+    'handles one, zero and all retained vertices (%j)',
+    async indices => {
+      const {table, layer} = await makeFilteredModelTrip();
+      table.filteredIndex = indices;
+      const data = layer.formatLayerData({[table.id]: table}, null);
+      const animationConfig = {
+        domain: layer.config.animation.domain,
+        currentTime: Date.UTC(2024, 0, 1, 0, 0, 20)
+      };
+      const [, model] = layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 4, latitude: 0, longitude: 0},
+        animationConfig
+      });
+      expect(data.data).toHaveLength(indices.length === 0 ? 0 : indices.length === 1 ? 1 : 2);
+      if (indices.length) {
+        const feature = data.data.find(f => f.properties.index === 1);
+        expect(model.props.getPosition(feature)).toEqual([0, 20, 0]);
+        expect(Array.from(model.props.getTransformMatrix(feature)).every(Number.isFinite)).toBe(
+          true
+        );
+      }
+    }
+  );
+
+  test.each([false, true])(
+    'keeps the configured yaw for a single retained vertex (invert=%s)',
+    async invertYaw => {
+      const {table, layer} = await makeFilteredModelTrip();
+      table.filteredIndex = [4];
+      layer.config.yawField = table.fields[6];
+      layer.updateLayerVisConfig({invertYaw});
+      const data = layer.formatLayerData({[table.id]: table}, null);
+      const [, model, label] = layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 4, latitude: 0, longitude: 0},
+        animationConfig: {
+          domain: layer.config.animation.domain,
+          currentTime: Date.UTC(2024, 0, 1, 0, 0, 20)
+        }
+      });
+      const feature = data.data[0];
+      const matrix = model.props.getTransformMatrix(feature);
+      expect((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI).toBeCloseTo(invertYaw ? 150 : 30);
+      expect(model.props.getPosition(feature)).toEqual([0, 20, 0]);
+      expect(label.props.getText(feature)).toBe('Waymo');
+    }
+  );
+
+  test.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true]
+  ])('interpolates configured yaw (filtered=%s, invert=%s)', async (filtered, invertYaw) => {
+    const {table, layer} = await makeFilteredModelTrip();
+    await table.update({
+      fields: table.fields,
+      rows: [
+        ['trip', 0, 0, '2024-01-01 00:00:00', 'Uber', 0, 0],
+        ['trip', 10, 0, '2024-01-01 00:00:10', 'Lyft', 0, 20],
+        ['trip', 20, 0, '2024-01-01 00:00:20', 'Waymo', 0, 80]
+      ]
+    });
+    if (filtered) table.filteredIndex = [1, 2];
+    layer.config.yawField = table.fields[6];
+    layer.updateLayerVisConfig({invertYaw});
+    const data = layer.formatLayerData({[table.id]: table}, null);
+    const feature = data.data[0];
+    const cases = filtered
+      ? [
+          [10, 20],
+          [15, 50],
+          [20, 80]
+        ]
+      : [
+          [0, 0],
+          [5, 10],
+          [10, 20],
+          [15, 50],
+          [20, 80]
+        ];
+
+    for (const [seconds, heading] of cases) {
+      const options = {
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 4, latitude: 0, longitude: 0},
+        animationConfig: {
+          domain: layer.config.animation.domain,
+          currentTime: Date.UTC(2024, 0, 1) + seconds * 1000
+        }
+      };
+      const [, model, label] = layer.renderLayer(options);
+      const matrix = model.props.getTransformMatrix(feature);
+      const expectedYaw = 90 - (invertYaw ? -heading : heading);
+      expect((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI).toBeCloseTo(expectedYaw);
+      expect(model.props.getPosition(feature)).toEqual([0, seconds, 0]);
+      expect(label.props.getPosition(feature)).toEqual([0, seconds, 0]);
+
+      // Geometry-derived direction uses the retained path, independently of yaw-field inversion.
+      layer.config.yawField = null;
+      const [, geometricModel] = layer.renderLayer(options);
+      expect(geometricModel.props.getTransformMatrix(feature)[0]).toBeCloseTo(0);
+      layer.config.yawField = table.fields[6];
+    }
+  });
+
+  test.each([
+    [undefined, 80, false],
+    [null, 80, false],
+    [NaN, 80, false],
+    [Infinity, 80, false],
+    [20, null, false],
+    [20, 80, true]
+  ])(
+    'keeps endpoint yaw when the first segment cannot interpolate (%s, %s, duplicate=%s)',
+    async (firstHeading, lastHeading, duplicateTime) => {
+      const {table, layer} = await makeFilteredModelTrip();
+      await table.update({
+        fields: table.fields,
+        rows: [
+          ['trip', 10, 0, '2024-01-01 00:00:10', 'Uber', 0, firstHeading],
+          [
+            'trip',
+            20,
+            0,
+            duplicateTime ? '2024-01-01 00:00:10' : '2024-01-01 00:00:20',
+            'Waymo',
+            0,
+            lastHeading
+          ]
+        ]
+      });
+      layer.config.yawField = table.fields[6];
+      const data = layer.formatLayerData({[table.id]: table}, null);
+      for (const invertYaw of [false, true]) {
+        layer.updateLayerVisConfig({invertYaw});
+        const [, model] = layer.renderLayer({
+          data,
+          gpuFilter: table.gpuFilter,
+          mapState: {zoom: 4, latitude: 0, longitude: 0},
+          animationConfig: {
+            domain: layer.config.animation.domain,
+            currentTime: Date.UTC(2024, 0, 1, 0, 0, duplicateTime ? 10 : 15)
+          }
+        });
+        const matrix = model.props.getTransformMatrix(data.data[0]);
+        const expectedYaw = 90 - (invertYaw ? -1 : 1) * Number(lastHeading);
+        expect((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI).toBeCloseTo(expectedYaw);
+      }
+    }
+  );
+
+  test.each([
+    {
+      times: [0, 10, 20],
+      frames: [
+        [0, 0],
+        [5, 5],
+        [10, 10],
+        [15, 15],
+        [20, 20]
+      ]
+    },
+    {
+      times: [0, 0, 10],
+      frames: [
+        [0, 10],
+        [5, 15],
+        [10, 20]
+      ]
+    },
+    {
+      times: [0, 10, 10, 20],
+      frames: [
+        [0, 0],
+        [5, 5],
+        [10, 20],
+        [15, 25],
+        [20, 30]
+      ]
+    },
+    {
+      times: [0, 10, 10],
+      frames: [
+        [0, 0],
+        [5, 5],
+        [10, 20]
+      ]
+    },
+    {
+      times: [0, 10, 10],
+      stationary: true,
+      frames: [
+        [0, 0],
+        [5, 0],
+        [10, 0]
+      ]
+    },
+    {times: [10, 10, 10], frames: [[10, 20]]},
+    {times: [10, 10], frames: [[10, 10]]},
+    {times: [10], frames: [[10, 0]]},
+    {
+      times: [0, 10, 10, 20],
+      filteredIndex: [0, 1, 2],
+      frames: [
+        [0, 0],
+        [5, 5],
+        [10, 20]
+      ]
+    }
+  ])(
+    'keeps positions and headings finite through repeated times ($times)',
+    async ({times, frames, filteredIndex, stationary}) => {
+      const {table, layer} = await makeFilteredModelTrip();
+      await table.update({
+        fields: table.fields,
+        rows: times.map((seconds, index) => [
+          'trip',
+          stationary ? 0 : index * 10,
+          0,
+          new Date(Date.UTC(2024, 0, 1) + seconds * 1000).toISOString(),
+          `point-${index}`,
+          0,
+          stationary ? 0 : index * 10
+        ])
+      });
+      if (filteredIndex) table.filteredIndex = filteredIndex;
+      layer.config.yawField = table.fields[6];
+      const data = layer.formatLayerData({[table.id]: table}, null);
+      const feature = data.data[0];
+      const timestamps = data.getTimestamps(feature);
+      const renderAt = seconds =>
+        layer.renderLayer({
+          data,
+          gpuFilter: table.gpuFilter,
+          mapState: {zoom: 4, latitude: 0, longitude: 0},
+          animationConfig: {
+            domain: layer.config.animation.domain,
+            currentTime: Date.UTC(2024, 0, 1) + seconds * 1000
+          }
+        });
+
+      // Seeking backward and replaying the last frame must keep the same endpoint.
+      for (const [seconds, position] of [...frames, ...frames.slice().reverse()]) {
+        const [, model, label] = renderAt(seconds);
+        expect(model.props.getPosition(feature)).toEqual([0, position, 0]);
+        expect(label.props.getPosition(feature)).toEqual([0, position, 0]);
+        const matrix = model.props.getTransformMatrix(feature);
+        expect(Array.from(matrix).every(Number.isFinite)).toBe(true);
+        expect((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI).toBeCloseTo(90 - position);
+        expect(data.getTimestamps(feature)).toBe(timestamps);
+      }
+
+      const lastIndex = (filteredIndex ?? times.map((_, index) => index)).slice(-1)[0];
+      layer.config.rollField = table.fields[6];
+      layer.config.pitchField = table.fields[6];
+      const [, lastModel, lastLabel] = renderAt(times[lastIndex]);
+      expect(Array.from(lastModel.props.getTransformMatrix(feature)).every(Number.isFinite)).toBe(
+        true
+      );
+      expect(lastLabel.props.getText(feature)).toBe(`point-${lastIndex}`);
+      for (const seconds of [times[0] - 1, times[lastIndex] + 1]) {
+        const [, model, label] = renderAt(seconds);
+        expect(model.props.getPosition(feature)).toEqual([0, 0, -Number.MAX_VALUE]);
+        expect(label.props.getPosition(feature)).toEqual([0, 0, -Number.MAX_VALUE]);
+      }
+    }
+  );
+
+  test('reuses filtered timestamps across frames and refreshes them after filters or data change', async () => {
+    const {table, layer} = await makeFilteredModelTrip();
+    const start = Date.UTC(2024, 0, 1);
+    table.filteredIndex = [2, 4];
+    let data = layer.formatLayerData({[table.id]: table}, null);
+    let feature = data.data[0];
+    const firstTimes = data.getTimestamps(feature);
+    expect(firstTimes).toEqual([start + 10000, start + 20000]);
+    for (const seconds of [11, 15, 19]) {
+      const [, model, label] = layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 4, latitude: 0, longitude: 0},
+        animationConfig: {
+          domain: layer.config.animation.domain,
+          currentTime: start + seconds * 1000
+        }
+      });
+      expect(model.props.getPosition(feature)).toEqual([0, seconds, 0]);
+      expect(label.props.getText(feature)).toBe('Waymo');
+      expect(Array.from(model.props.getTransformMatrix(feature)).every(Number.isFinite)).toBe(true);
+      expect(data.getTimestamps(feature)).toBe(firstTimes);
+    }
+
+    table.filteredIndex = [3, 4];
+    data = layer.formatLayerData({[table.id]: table}, data);
+    feature = data.data[0];
+    const nextTimes = data.getTimestamps(feature);
+    expect(nextTimes).toEqual([start + 15000, start + 20000]);
+    expect(nextTimes).not.toBe(firstTimes);
+
+    const rows = Array.from({length: table.dataContainer.numRows()}, (_, i) => [
+      ...table.dataContainer.rowAsArray(i)
+    ]);
+    rows[3][3] = '2024-01-01 00:00:30';
+    rows[4][3] = '2024-01-01 00:00:40';
+    await table.update({rows, fields: table.fields});
+    table.filteredIndex = [3, 4];
+    data = layer.formatLayerData({[table.id]: table}, data);
+    feature = data.data[0];
+    expect(data.getTimestamps(feature)).toEqual([start + 30000, start + 40000]);
+    expect(data.getTimestamps(feature)).not.toBe(nextTimes);
+    const [, model] = layer.renderLayer({
+      data,
+      gpuFilter: table.gpuFilter,
+      mapState: {zoom: 4, latitude: 0, longitude: 0},
+      animationConfig: {domain: layer.config.animation.domain, currentTime: start + 35000}
+    });
+    expect(model.props.getPosition(feature)).toEqual([5, 17.5, 0]);
+
+    table.filteredIndex = [];
+    data = layer.formatLayerData({[table.id]: table}, data);
+    expect(data.data).toEqual([]);
+    table.filteredIndex = [2, 4];
+    data = layer.formatLayerData({[table.id]: table}, data);
+    expect(data.getTimestamps(data.data[0])).toEqual([start + 10000, start + 40000]);
+  });
+});
+
+describe('TripLayer text label collision', () => {
+  test('renders moving labels with collision off, on, and off again', async () => {
+    const table = await makeTripTable();
+    const layer = makeTripLayer(table);
+    const field = table.fields[4];
+    let previousData = null;
+
+    for (const collisionEnabled of [false, true, false]) {
+      layer.updateLayerConfig({textLabel: [{...DEFAULT_TEXT_LABEL, field, collisionEnabled}]});
+      const data = layer.formatLayerData({[table.id]: table}, previousData);
+      const domain = layer.config.animation.domain;
+      if (!domain) {
+        throw new Error('Trip data should provide an animation domain');
+      }
+      const [trail, text] = layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 10, latitude: 37.77, longitude: -122.42},
+        animationConfig: {domain, currentTime: domain[0] + 5000},
+        visible: true,
+        layerCallbacks: {},
+        idx: 0
+      });
+      expect(text.props.getText(data.data[0])).toBe('Uber');
+      expect(text.props.getPosition(data.data[0])[0]).toBeCloseTo(-122.415);
+      expect(text.props.getPosition(data.data[0])[1]).toBeCloseTo(37.775);
+      expect(text.props.extensions).toHaveLength(collisionEnabled ? 1 : 0);
+      expect(text.props.extensions.map(extension => extension.constructor.extensionName)).toEqual(
+        collisionEnabled ? ['CollisionFilterExtension'] : []
+      );
+      expect(trail.props.extensions.map(extension => extension.constructor.extensionName)).toEqual([
+        'DataFilterExtension'
+      ]);
+      previousData = data;
+    }
+  });
+});
+
+describe('TripLayer TABLE mode grouping', () => {
+  test.each([
+    {
+      name: 'month/day dates crossing a year',
+      times: ['01/01/2024 00:00:00', '12/31/2023 23:59:50'],
+      expected: [Date.UTC(2023, 11, 31, 23, 59, 50), Date.UTC(2024, 0, 1)]
+    },
+    {
+      name: 'ISO dates with timezone offsets',
+      times: ['2024-01-01T00:00:00+00:00', '2024-01-01T00:59:50+01:00'],
+      expected: [Date.UTC(2023, 11, 31, 23, 59, 50), Date.UTC(2024, 0, 1)]
+    },
+    {
+      name: 'numeric Unix milliseconds',
+      times: [1704067200000, 1704067190000],
+      expected: [1704067190000, 1704067200000]
+    },
+    {
+      name: 'numeric Unix seconds',
+      times: [1704067200, 1704067190],
+      expected: [1704067190000, 1704067200000]
+    }
+  ])('orders $name chronologically while retaining row alignment', async ({times, expected}) => {
+    const rows = [
+      ['t1', 20, 10, times[0], 'Uber'],
+      ['t1', 21, 11, times[1], 'Lyft'],
+      ['t1', 22, 12, times[0], 'Waymo']
+    ];
+    const table = await makeTripTable(rows);
+    const layer = makeTripLayer(table);
+    jest.mocked(timeToUnixMilli).mockClear();
+    layer.updateLayerMeta(table);
+    const feature = layer.dataToFeature[0] as any;
+
+    expect(timeToUnixMilli).toHaveBeenCalledTimes(rows.length);
+    expect(layer.dataToTimeStamp[0]).toEqual([expected[0], expected[1], expected[1]]);
+    expect(layer.config.animation.domain).toEqual(expected);
+    expect(feature.geometry.coordinates.map(coord => coord.slice(0, 2))).toEqual([
+      [11, 21],
+      [10, 20],
+      [12, 22]
+    ]);
+    expect(feature.geometry.coordinates.map(coord => coord[3])).toEqual([
+      times[1],
+      times[0],
+      times[0]
+    ]);
+    expect(feature.properties.values).toEqual([rows[1], rows[0], rows[2]]);
+    expect(feature.geometry.coordinates.map(coord => coord.datumIndex)).toEqual([1, 0, 2]);
+  });
+
+  test('aligns timestamps with empty and nonempty trips and refreshes them with the data', async () => {
+    const rows = [
+      ['empty', null, 10, '01/01/2024 00:00:00', 'Uber'],
+      ['t1', 20, 10, '01/01/2024 00:00:00', 'Uber'],
+      ['t1', 21, 11, '12/31/2023 23:59:50', 'Lyft'],
+      ['t2', 22, 12, '01/01/2024 00:00:10', 'Waymo']
+    ];
+    const table = await makeTripTable(rows);
+    const layer = makeTripLayer(table);
+    layer.updateLayerMeta(table);
+
+    expect(layer.dataToTimeStamp).toEqual([
+      [],
+      [Date.UTC(2023, 11, 31, 23, 59, 50), Date.UTC(2024, 0, 1)],
+      [Date.UTC(2024, 0, 1, 0, 0, 10)]
+    ]);
+
+    const replacement = await makeTripTable([
+      ['t1', 20, 10, '01/02/2024 00:00:00', 'Uber'],
+      ['t1', 21, 11, '01/01/2024 23:59:50', 'Lyft']
+    ]);
+    layer.updateLayerMeta(replacement);
+    expect(layer.dataToTimeStamp).toEqual([
+      [Date.UTC(2024, 0, 1, 23, 59, 50), Date.UTC(2024, 0, 2)]
+    ]);
+    expect(layer.config.animation.domain).toEqual([
+      Date.UTC(2024, 0, 1, 23, 59, 50),
+      Date.UTC(2024, 0, 2)
+    ]);
+  });
+
+  test.each([{rows: []}, {rows: [['t1', 20, 10, 'not a timestamp', 'Uber']]}])(
+    'keeps animation disabled when timestamps cannot be inferred ($rows)',
+    async ({rows}) => {
+      const table = await makeTripTable(rows);
+      const layer = makeTripLayer(table);
+      layer.updateLayerMeta(table);
+
+      expect(layer.dataToTimeStamp).toEqual([]);
+      expect(layer.config.animation.domain).toBeNull();
+    }
+  );
+
+  test.each(['constructor', '__proto__', 'toString'])(
+    'groups the valid trip ID %s without consulting inherited object properties',
+    async id => {
+      const rows = [
+        [id, 20, 10, '2024-01-01 00:00:10', 'Uber'],
+        ['ordinary', 40, 30, '2024-01-01 00:00:00', 'Lyft'],
+        [id, 21, 11, '2024-01-01 00:00:00', 'Uber']
+      ];
+      const table = await makeTripTable(rows);
+      const layer = makeTripLayer(table);
+      layer.updateLayerMeta(table);
+
+      expect(layer.dataToFeature).toHaveLength(2);
+      expect(layer.dataToFeature.map((feature: any) => feature.properties.values)).toEqual([
+        [rows[2], rows[0]],
+        [rows[1]]
+      ]);
+    }
+  );
+
+  test('preserves ID coercion and ordering, skips missing IDs and required timestamps', async () => {
+    const time = '2024-01-01 00:00:00';
+    const rows = [
+      ['10', 20, 10, time, 'Uber'],
+      [2, 20, 11, time, 'Uber'],
+      ['2', 20, 12, time, 'Uber'],
+      ['', 20, 13, time, 'Uber'],
+      ['ordinary', 20, 14, time, 'Uber'],
+      [null, 20, 15, time, 'Uber'],
+      [undefined, 20, 16, time, 'Uber'],
+      ['ordinary', 20, 17, null, 'Uber'],
+      ['ordinary', 20, 18, undefined, 'Uber'],
+      ['ordinary', 20, 19, '', 'Uber'],
+      ['ordinary', 20, 20, 0, 'Uber'],
+      ['ordinary', null, 21, time, 'Uber'],
+      ['ordinary', 20, null, time, 'Uber']
+    ];
+    const table = await makeTripTable(rows);
+    const layer = makeTripLayer(table);
+    layer.updateLayerMeta(table);
+
+    expect(layer.dataToFeature.map((feature: any) => feature.properties.values)).toEqual([
+      [rows[1], rows[2]],
+      [rows[0]],
+      [rows[3]],
+      [rows[10], rows[4]]
+    ]);
+  });
+});
+
+describe('TripLayer timestamps at zero', () => {
+  const numericStringCases = [
+    {times: ['0', '60'], expected: [0, 60000]},
+    {times: ['-60.5', '0'], expected: [-60500, 0]},
+    {times: ['10000000000', '10000060000'], expected: [10000000000, 10000060000]},
+    {times: ['1704067200', '1704067260'], expected: [1704067200000, 1704067260000]},
+    {times: ['1704067200000', '1704067260000'], expected: [1704067200000, 1704067260000]}
+  ];
+
+  test.each([
+    ...numericStringCases,
+    {times: [0, 1565577261000], expected: [0, 1565577261000]},
+    {times: [0, 1565577261], expected: [0, 1565577261000]},
+    {times: [0, 60], expected: [0, 60000]},
+    {times: [-3600, -60], expected: [-3600000, -60000]},
+    {times: ['1970-01-01', '1970-01-02'], expected: [0, 86400000]},
+    {times: [0], expected: [0, 0]}
+  ])('retains table vertices and animates $times', async ({times, expected}) => {
+    const table = await makeTripTable(
+      times.map((time, index) => ['t1', 37.77 + index / 100, -122.42, time, 'Uber'])
+    );
+    const layer = makeTripLayer(table);
+    const data = layer.formatLayerData({[table.id]: table}, null);
+    expect(data.data).toHaveLength(1);
+    expect(data.data[0].geometry.coordinates).toHaveLength(times.length);
+    expect(layer.config.animation.domain).toEqual(expected);
+    expect(data.getTimestamps(data.data[0])).toEqual(times.length === 1 ? [0] : expected);
+    const layers = layer.renderLayer({
+      data,
+      gpuFilter: table.gpuFilter,
+      mapState: {zoom: 10, latitude: 37.77, longitude: -122.42},
+      animationConfig: {domain: layer.config.animation.domain, currentTime: expected[0]},
+      visible: true,
+      layerCallbacks: {},
+      idx: 0
+    });
+    expect(layers.length).toBeGreaterThan(0);
+  });
+
+  test.each([
+    ...numericStringCases,
+    {times: [0, 1565577261000], expected: [0, 1565577261000]},
+    {times: [0, 1565577261], expected: [0, 1565577261000]},
+    {times: [0, 60], expected: [0, 60000]},
+    {times: [-3600, -60], expected: [-3600000, -60000]},
+    {times: [10000000000, 10000060000], expected: [10000000000, 10000060000]},
+    {times: ['1970-01-01', '1970-01-02'], expected: [0, 86400000]}
+  ])('includes GeoJSON trips beginning at $times', ({times, expected}) => {
+    const result = parseTripGeoJsonTimestamp([
+      {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: times.map((time, index) => [index, index, 0, time])
+        }
+      }
+    ]);
+    expect(result.animationDomain).toEqual(expected);
+    expect(result.dataToTimeStamp).toEqual([expected]);
+  });
+
+  test.each([
+    {zero: 0, later: 1565577261},
+    {zero: '0', later: 1565577261},
+    {zero: '0', later: '1565577261000'}
+  ])('uses $later to infer units after a trip containing only $zero', async ({zero, later}) => {
+    const table = await makeTripTable([
+      ['zero', 0, 0, zero, 'Uber'],
+      ['later', 1, 1, later, 'Uber']
+    ]);
+    const layer = makeTripLayer(table);
+    layer.updateLayerMeta(table);
+    expect(layer.config.animation.domain).toEqual([0, 1565577261000]);
+    expect(parseTripGeoJsonTimestamp(layer.dataToFeature).animationDomain).toEqual([
+      0, 1565577261000
+    ]);
+  });
+
+  test('uses millisecond units across trips when only the later trip identifies them', async () => {
+    const table = await makeTripTable([
+      ['early', 0, 0, '60', 'Uber'],
+      ['later', 1, 1, '1704067200000', 'Uber']
+    ]);
+    const layer = makeTripLayer(table);
+    layer.updateLayerMeta(table);
+    const expected = [[60], [1704067200000]];
+    expect(layer.dataToTimeStamp).toEqual(expected);
+    expect(parseTripGeoJsonTimestamp(layer.dataToFeature).dataToTimeStamp).toEqual(expected);
+  });
+
+  test.each([
+    {name: 'null timestamp', missing: [1, 1, 0, null]},
+    {name: 'undefined timestamp', missing: [1, 1, 0, undefined]},
+    {name: 'null coordinate', missing: null},
+    {name: 'undefined coordinate', missing: undefined}
+  ])('ignores a $name when sampling while preserving its timestamp position', ({missing}) => {
+    const feature = coordinates => ({
+      type: 'Feature',
+      properties: {},
+      geometry: {type: 'LineString', coordinates}
+    });
+    const zeroTrip = feature([[0, 0, 0, 0], missing]);
+    const laterTrip = feature([
+      [2, 2, 0, 1565577261],
+      [3, 3, 0, 1565577262]
+    ]);
+    const laterTimes = [1565577261000, 1565577262000];
+
+    expect(parseTripGeoJsonTimestamp([zeroTrip, laterTrip])).toEqual({
+      dataToTimeStamp: [[0, null], laterTimes],
+      animationDomain: [0, laterTimes[1]]
+    });
+    expect(parseTripGeoJsonTimestamp([zeroTrip])).toEqual({
+      dataToTimeStamp: [[0, null]],
+      animationDomain: [0, 0]
+    });
+    expect(
+      parseTripGeoJsonTimestamp([
+        feature([...zeroTrip.geometry.coordinates, ...laterTrip.geometry.coordinates])
+      ])
+    ).toEqual({
+      dataToTimeStamp: [[0, null, ...laterTimes]],
+      animationDomain: [0, laterTimes[1]]
+    });
+  });
+
+  test('does not infer a format from only missing times, but retains a later zero trip', () => {
+    const missingTrip = {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'LineString',
+        coordinates: [[0, 0, 0, null], null, [1, 1, 0, undefined]]
+      }
+    };
+    expect(parseTripGeoJsonTimestamp([missingTrip])).toEqual({
+      dataToTimeStamp: [],
+      animationDomain: null
+    });
+    const zeroTrip = {
+      ...missingTrip,
+      geometry: {type: 'LineString', coordinates: [[2, 2, 0, 0]]}
+    };
+    expect(parseTripGeoJsonTimestamp([missingTrip, zeroTrip])).toEqual({
+      dataToTimeStamp: [[null, null, null], [0]],
+      animationDomain: [0, 0]
+    });
+  });
+
+  test('skips missing and invalid times while retaining zero minima', () => {
+    expect(
+      getAnimationDomainFromTimestamps([
+        null,
+        [],
+        [NaN, Infinity],
+        [null, undefined, NaN, 0, 10],
+        [20, 30]
+      ] as any)
+    ).toEqual([0, 30]);
+    expect(getAnimationDomainFromTimestamps([[0]])).toEqual([0, 0]);
+  });
+});
+
+describe('early Unix GeoJSON trip detection', () => {
+  async function makeGeojsonTrip(coordinates: unknown[][]) {
+    const table = new KeplerTable({
+      info: {id: 'early-trip', label: 'early trip'},
+      color: [0, 0, 0]
+    });
+    await table.importData({
+      data: {
+        fields: [{name: 'geometry', type: ALL_FIELD_TYPES.geojson, analyzerType: 'GEOMETRY'}],
+        rows: [
+          [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {type: 'LineString', coordinates}
+            }
+          ]
+        ]
+      } as any
+    });
+    return table;
+  }
+
+  test.each([
+    {times: [0, 60], domain: [0, 60000]},
+    {times: [-3600, -60], domain: [-3600000, -60000]},
+    {times: [1704067200, 1704067260], domain: [1704067200000, 1704067260000]},
+    {times: [1704067200000, 1704067260000], domain: [1704067200000, 1704067260000]}
+  ])('creates an animated trip layer for $times', async ({times, domain}) => {
+    const table = await makeGeojsonTrip(times.map((time, index) => [index, index, 0, time]));
+    const field = table.fields.find(item => item.name === 'geometry');
+    expect(field && isTripGeoJsonField(table.dataContainer, field)).toBe(true);
+
+    const {props} = TripLayer.findDefaultLayerProps(table);
+    expect(props).toHaveLength(1);
+    const layer = new TripLayer({dataId: table.id, ...props[0]});
+    layer.setInitialLayerConfig(table);
+    expect(layer.type).toBe('trip');
+    expect(layer.config.animation.domain).toEqual(domain);
+  });
+
+  test('does not treat a non-numeric fourth coordinate as a trip', async () => {
+    const table = await makeGeojsonTrip([
+      [0, 0, 0, 'hello'],
+      [1, 1, 0, 'hello']
+    ]);
+    const field = table.fields.find(item => item.name === 'geometry');
+    expect(field && isTripGeoJsonField(table.dataContainer, field)).toBe(false);
+    expect(TripLayer.findDefaultLayerProps(table).props).toHaveLength(0);
+  });
+});
+
+describe('TripLayer GeoJSON stroke styles', () => {
+  test('preserves zero width in rendered trips and gives mapped fields precedence', async () => {
+    const table = new KeplerTable({info: {id: 'trip-width'}, color: [0, 0, 0]});
+    await table.importData({
+      data: {
+        fields: [{name: 'geometry', type: ALL_FIELD_TYPES.geojson, analyzerType: 'GEOMETRY'}],
+        rows: [0, 12, null, undefined].map(lineWidth => [
+          {
+            type: 'Feature',
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [0, 0, 0, 1565578213],
+                [1, 1, 0, 1565578217]
+              ]
+            },
+            properties: {lineWidth}
+          }
+        ])
+      } as any
+    });
+    const layer = new TripLayer({
+      dataId: table.id,
+      columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+    });
+    layer.setInitialLayerConfig(table);
+    const data = layer.formatLayerData({[table.id]: table}, null);
+    const animationDomain = layer.config.animation.domain;
+    if (!animationDomain) throw new Error('Expected trip animation domain');
+    const [rendered] = layer.renderLayer({
+      data,
+      gpuFilter: table.gpuFilter,
+      idx: 0,
+      visible: true,
+      layerCallbacks: {},
+      mapState: {zoom: 4, latitude: 0, longitude: 0},
+      animationConfig: {
+        domain: animationDomain,
+        currentTime: animationDomain[0]
+      }
+    });
+    expect(rendered.props.data.map(rendered.props.getWidth)).toEqual([0, 12, 1, 1]);
+
+    layer.updateLayerConfig({
+      sizeField: {name: 'size', type: 'real', valueAccessor: d => d.value} as any,
+      sizeDomain: [0, 10],
+      sizeScale: 'linear'
+    });
+    layer.updateLayerVisConfig({sizeRange: [0, 10]});
+    const {getWidth} = layer.getAttributeAccessors({
+      dataAccessor: () => d => d,
+      dataContainer: {} as any
+    });
+    expect([0, 5, null].map(value => getWidth({value, properties: {lineWidth: 12}}))).toEqual([
+      0, 5, 0
+    ]);
+    expect(getWidth({value: 5, properties: {lineWidth: 0}})).toBe(5);
   });
 });

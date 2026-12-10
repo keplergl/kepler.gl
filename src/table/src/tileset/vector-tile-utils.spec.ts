@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {MVTSource} from '@loaders.gl/mvt';
 import {DATA_TYPES} from 'type-analyzer';
 
-import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, FILTER_TYPES, RemoteTileFormat} from '@kepler.gl/constants';
 
-import {getTileUrl, getMetaUrl, parseVectorMetadata as parseMetadata} from './vector-tile-utils';
+import {
+  getTileUrl,
+  getMetaUrl,
+  getFieldsFromTile,
+  parseVectorMetadata as parseMetadata
+} from './vector-tile-utils';
 import {
   PMTILES_METADATA,
   PMTILES_METADATA_NUMERIC_TYPES,
@@ -103,6 +109,7 @@ test('parseMetadata, metadata from MVTSource and Mapbox URL', () => {
         format: '',
         filterProps: {
           domain: [],
+          fieldType: ALL_FIELD_TYPES.string,
           value: [],
           type: 'multiSelect',
           gpu: false
@@ -139,6 +146,7 @@ test('parseMetadata, PMTiles from PMTileSource', () => {
         type: ALL_FIELD_TYPES.real,
         analyzerType: DATA_TYPES.FLOAT,
         filterProps: {
+          fieldType: ALL_FIELD_TYPES.real,
           domain: [-1, 10],
           value: [-1, 10],
           type: FILTER_TYPES.range,
@@ -155,7 +163,8 @@ test('parseMetadata, PMTiles from PMTileSource', () => {
         analyzerType: DATA_TYPES.STRING,
         filterProps: {
           domain: ['Africa', 'Asia', 'Europe', 'North America', 'Oceania', 'South America'],
-          value: ['Africa', 'Asia', 'Europe', 'North America', 'Oceania', 'South America'],
+          fieldType: ALL_FIELD_TYPES.string,
+          value: [],
           type: FILTER_TYPES.multiSelect,
           gpu: false
         }
@@ -164,6 +173,135 @@ test('parseMetadata, PMTiles from PMTileSource', () => {
     pmtilesType: 'mvt'
   });
 });
+
+test.each([
+  ['category', 'category'],
+  ['category|2020-01-01', 'category|2021-01-01']
+])(
+  'parseMetadata merges categorical choices from %s and %s without selecting them',
+  (first, second) => {
+    const metadata = parseMetadata({
+      tilejson: {
+        layers: [
+          {
+            id: 'features',
+            fields: [
+              {name: first, type: 'utf8', values: ['A']},
+              {name: second, type: 'utf8', values: ['B', 'A']}
+            ]
+          }
+        ]
+      }
+    } as any);
+    expect(metadata?.fields[0].filterProps).toEqual({
+      fieldType: ALL_FIELD_TYPES.string,
+      domain: ['A', 'B'],
+      value: [],
+      type: FILTER_TYPES.multiSelect,
+      gpu: false
+    });
+  }
+);
+
+test.each(['air|quality', 'value|'])(
+  'parseMetadata preserves the literal non-date field %s',
+  name => {
+    const metadata = parseMetadata({
+      tilejson: {
+        layers: [{id: 'features', fields: [{name, type: 'int', min: 0, max: 10}]}]
+      }
+    } as any);
+    expect(metadata?.fields).toHaveLength(1);
+    expect(metadata?.fields[0]).toMatchObject({
+      name,
+      id: name,
+      type: ALL_FIELD_TYPES.integer
+    });
+    expect(metadata?.fields[0].filterProps?.domain?.slice()).toEqual([0, 10]);
+    expect(metadata?.fields[0]).not.toHaveProperty('indexBy');
+  }
+);
+
+test('parseMetadata keeps literal pipe fields alongside ordinary and dated fields', () => {
+  const metadata = parseMetadata({
+    tilejson: {
+      layers: [
+        {
+          id: 'features',
+          fields: [
+            {name: 'ordinary', type: 'int', min: 0, max: 10},
+            {name: 'value|', type: 'int', min: 1, max: 2},
+            {name: 'value|quality', type: 'int', min: 3, max: 4},
+            {name: 'value|2020-01-01', type: 'int', min: 5, max: 6},
+            {name: 'value|2021-01-01', type: 'int', min: 7, max: 8}
+          ]
+        }
+      ]
+    }
+  } as any);
+  expect(metadata?.fields.map(field => field.name)).toEqual([
+    'ordinary',
+    'value',
+    'value|',
+    'value|quality'
+  ]);
+  expect(metadata?.fields.find(field => field.name === 'value')).toMatchObject({
+    indexBy: {
+      type: ALL_FIELD_TYPES.date,
+      mappedValue: {
+        [Date.UTC(2020, 0, 1)]: 'value|2020-01-01',
+        [Date.UTC(2021, 0, 1)]: 'value|2021-01-01'
+      }
+    }
+  });
+});
+
+test.each([
+  ['int', [7]],
+  ['int', ['7']],
+  ['bool', [true]],
+  ['utf8', [7, null, 'clinic']],
+  ['utf8', undefined]
+])('parseMetadata excludes incompatible %s values from string domains', (type, values) => {
+  const metadata = parseMetadata({
+    tilejson: {
+      layers: [
+        {id: 'strings', fields: [{name: 'class', type: 'utf8', values: ['clinic']}]},
+        {id: 'mixed', fields: [{name: 'class', type, values}]},
+        {id: 'later', fields: [{name: 'class', type: 'utf8', values: ['pharmacy', 'clinic']}]}
+      ]
+    }
+  } as any);
+  expect(metadata?.fields[0].filterProps).toMatchObject({
+    domain: ['clinic', 'pharmacy'],
+    value: [],
+    fieldType: ALL_FIELD_TYPES.string,
+    gpu: false
+  });
+});
+
+test.each([
+  ['int', ALL_FIELD_TYPES.integer, [0, 100]],
+  ['bool', ALL_FIELD_TYPES.boolean, [0, 1]]
+])(
+  'parseMetadata retains %s ranges when later fields contain strings',
+  (type, fieldType, domain) => {
+    const metadata = parseMetadata({
+      tilejson: {
+        layers: [
+          {id: 'ranges', fields: [{name: 'value', type, min: 0, max: 100}]},
+          {id: 'strings', fields: [{name: 'value', type: 'utf8', values: ['clinic']}]}
+        ]
+      }
+    } as any);
+    expect(metadata?.fields[0].filterProps).toMatchObject({
+      fieldType,
+      type: FILTER_TYPES.range,
+      gpu: true
+    });
+    expect(metadata?.fields[0].filterProps?.domain?.slice()).toEqual(domain);
+  }
+);
 
 test('parseMetadata, PMTiles with numeric type aliases (float64, int32, uint64, bool)', () => {
   const result = parseMetadata(PMTILES_METADATA_NUMERIC_TYPES, {
@@ -187,6 +325,7 @@ test('parseMetadata, PMTiles with numeric type aliases (float64, int32, uint64, 
         type: ALL_FIELD_TYPES.real,
         analyzerType: DATA_TYPES.FLOAT,
         filterProps: {
+          fieldType: ALL_FIELD_TYPES.real,
           domain: [0, 100],
           value: [0, 100],
           type: FILTER_TYPES.range,
@@ -202,6 +341,7 @@ test('parseMetadata, PMTiles with numeric type aliases (float64, int32, uint64, 
         type: ALL_FIELD_TYPES.integer,
         analyzerType: DATA_TYPES.INT,
         filterProps: {
+          fieldType: ALL_FIELD_TYPES.integer,
           domain: [1, 999],
           value: [1, 999],
           type: FILTER_TYPES.range,
@@ -217,6 +357,7 @@ test('parseMetadata, PMTiles with numeric type aliases (float64, int32, uint64, 
         type: ALL_FIELD_TYPES.integer,
         analyzerType: DATA_TYPES.INT,
         filterProps: {
+          fieldType: ALL_FIELD_TYPES.integer,
           domain: [0, 1000000],
           value: [0, 1000000],
           type: FILTER_TYPES.range,
@@ -232,6 +373,7 @@ test('parseMetadata, PMTiles with numeric type aliases (float64, int32, uint64, 
         type: ALL_FIELD_TYPES.boolean,
         analyzerType: DATA_TYPES.BOOLEAN,
         filterProps: {
+          fieldType: ALL_FIELD_TYPES.boolean,
           domain: [0, 1],
           value: [0, 1],
           type: FILTER_TYPES.range,
@@ -342,4 +484,72 @@ describe('getMetaUrl', () => {
   ])('%s', (input, expected) => {
     expect(getMetaUrl(input)).toEqual(expected);
   });
+});
+
+test.each(['1970-01-01', '1970-01-01T00:00:00Z'])(
+  'retains the epoch time step indexed by %s',
+  epoch => {
+    const metadata = parseMetadata({
+      tilejson: {
+        layers: [
+          {
+            id: 'features',
+            fields: [
+              {name: `value|${epoch}`, type: 'float64', min: 1, max: 2},
+              {name: 'value|1970-01-02', type: 'float64', min: 3, max: 4}
+            ]
+          }
+        ]
+      }
+    } as any);
+    expect(metadata?.fields).toHaveLength(1);
+    expect(metadata?.fields[0]).toMatchObject({
+      name: 'value',
+      indexBy: {
+        mappedValue: {'0': `value|${epoch}`, '86400000': 'value|1970-01-02'},
+        ...(epoch.includes('T')
+          ? {timeDomain: {domain: [0, 86400000], mappedValue: [0, 86400000]}}
+          : {})
+      }
+    });
+  }
+);
+
+test('getFieldsFromTile reads the fields from a tile when minZoom is 0', async () => {
+  const getTileData = jest.fn().mockResolvedValue({features: [{properties: {height: 1.5}}]});
+  const source = jest.spyOn(MVTSource, 'createDataSource').mockReturnValue({getTileData} as any);
+  const metadata = {
+    metaJson: null,
+    bounds: [-10, -10, 10, 10],
+    center: null,
+    maxZoom: 5,
+    minZoom: 0,
+    fields: []
+  };
+  try {
+    await getFieldsFromTile({
+      remoteTileFormat: RemoteTileFormat.MVT,
+      tilesetUrl: 'http://www.example.com/{z}/{x}/{y}.pbf',
+      metadataUrl: 'http://www.example.com/metadata.json',
+      metadata
+    });
+  } finally {
+    source.mockRestore();
+  }
+  expect(getTileData).toHaveBeenCalledWith({index: {x: 0, y: 0, z: 0}});
+  expect(metadata.fields).toMatchObject([{name: 'height', type: ALL_FIELD_TYPES.real}]);
+});
+
+test('getFieldsFromTile samples an open local archive when its metadata has no fields', async () => {
+  const getTileData = jest.fn().mockResolvedValue({features: [{properties: {kind: 'school'}}]});
+  const metadata = {
+    metaJson: null,
+    bounds: [-10, -10, 10, 10],
+    center: null,
+    maxZoom: 5,
+    minZoom: 0,
+    fields: []
+  };
+  await getFieldsFromTile({tileSource: {getTileData}, metadata});
+  expect(metadata.fields).toMatchObject([{name: 'kind', type: ALL_FIELD_TYPES.string}]);
 });

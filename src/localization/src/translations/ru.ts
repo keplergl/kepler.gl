@@ -376,6 +376,8 @@ export default {
     animationByWindow: 'Перемещение временного окна',
     animationByIncremental: 'Дополнительное временное окно',
     animationByInterval: 'Шаг по интервалу',
+    previousInterval: 'Предыдущий интервал',
+    nextInterval: 'Следующий интервал',
     speed: 'скорость',
     play: 'проиграть',
     pause: 'пауза',
@@ -587,6 +589,7 @@ export default {
     loadData: {
       upload: 'Загрузить файлы',
       tileset: 'Набор тайлов',
+      storageShort: 'Из хранилища',
       storage: 'Загрузить из хранилища'
     },
     tripInfo: {

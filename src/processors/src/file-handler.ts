@@ -3,31 +3,53 @@
 
 import {parseInBatches} from '@loaders.gl/core';
 import {Loader} from '@loaders.gl/loader-utils';
+import {getBinaryGeometriesFromArrow, BinaryDataFromGeoArrow} from '@loaders.gl/gis';
+import * as arrow from 'apache-arrow';
+import {
+  hardClone,
+  parseGeoArrowOnWorker,
+  ParseGeoArrowInput,
+  ParseGeoArrowResult
+} from '@loaders.gl/arrow';
 import {
   isPlainObject,
   generateHashIdFromString,
   getApplicationConfig,
   getError,
-  isArrowTable
+  isArrowTable,
+  convertStructToFixedSizeList
 } from '@kepler.gl/utils';
 import {generateHashId} from '@kepler.gl/common-utils';
-import {DATASET_FORMATS, DatasetType, REMOTE_FILE_EXTENSIONS} from '@kepler.gl/constants';
+import {
+  ALL_FIELD_TYPES,
+  DATASET_FORMATS,
+  DatasetType,
+  GEOARROW_EXTENSIONS,
+  GEOARROW_METADATA_KEY,
+  REMOTE_FILE_EXTENSIONS,
+  REMOTE_TILE,
+  RemoteTileFormat
+} from '@kepler.gl/constants';
 import {
   AddDataToMapOptions,
   AddDataToMapPayload,
+  GeoArrowBinaryData,
   LoadedMap,
   ProcessorResult
 } from '@kepler.gl/types';
-import {KeplerTable} from '@kepler.gl/table';
-import type {Feature, FeatureCollection} from 'geojson';
+import {getFieldsFromTile, KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
+import type * as GeoJSON from 'geojson';
 
 import {
   processArrowBatches,
+  processConvertedGeojson,
+  processCsvData,
   processGeojson,
   processKeplerglJSON,
   processRowObject
 } from './data-processor';
 
+import {processObjectRows} from './object-rows';
 import {FileCacheItem, ValidKeplerGlMap} from './types';
 import {getKeplerLoaders, isKeplerFileFormatAccepted} from './loader-registry';
 import {
@@ -75,17 +97,29 @@ const GIS_TABLE_LOADER_OPTIONS = {
   shape: 'geojson-table'
 };
 
+const WORKER_GEOARROW_ENCODINGS = new Set<string>([
+  GEOARROW_EXTENSIONS.POINT,
+  GEOARROW_EXTENSIONS.LINESTRING,
+  GEOARROW_EXTENSIONS.POLYGON,
+  GEOARROW_EXTENSIONS.MULTIPOINT,
+  GEOARROW_EXTENSIONS.MULTILINESTRING,
+  GEOARROW_EXTENSIONS.MULTIPOLYGON
+]);
+
 const EXCEL_LOADER_OPTIONS = {
   shape: 'object-row-table'
 };
 
 export type ProcessFileDataContent = {
   data: unknown;
+  localPMTiles?: boolean;
   fileName: string;
+  mimeType?: string;
   length?: number;
   progress?: {rowCount?: number; rowCountInBatch?: number; percent?: number};
   /**  metadata e.g. for arrow data, metadata could be the schema.fields */
   metadata?: Map<string, string>;
+  schema?: {metadata?: Record<string, string>};
   /** Remote URL this file was fetched from, if any. */
   sourceUrl?: string;
   /** User-selected or inferred remote file format (csv, geojson, parquet, …). */
@@ -103,9 +137,240 @@ export type ProcessFileDataContent = {
    * progressive Arrow loads so each batch does not copy the growing table.
    */
   skipArrowCompact?: boolean;
+  /** Build cumulative Arrow snapshots that can be replayed after Add Data confirmation. */
+  prepareProgressiveReplay?: boolean;
 };
 
 export {isArrowTable};
+
+type ParseGeoArrowWorker = (data: ParseGeoArrowInput) => Promise<ParseGeoArrowResult>;
+
+function combineGeoArrowWorkerChunks(parsed: GeoArrowBinaryData): GeoArrowBinaryData | undefined {
+  const combined: GeoArrowBinaryData = {};
+
+  Object.entries(parsed).forEach(([columnIndex, chunks]) => {
+    const ordered = Object.entries(chunks)
+      .map(([chunkIndex, data]) => ({chunkIndex: Number(chunkIndex), data}))
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+    if (!ordered.length) {
+      return;
+    }
+
+    const featureTypes = {point: false, line: false, polygon: false};
+    const bounds: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    const binaryGeometries: any[] = [];
+    const meanCenters: Array<number[] | null> = [];
+    let hasMeanCenters = true;
+
+    ordered.forEach(({data}) => {
+      data.binaryGeometries.forEach(geometry => binaryGeometries.push(geometry));
+      featureTypes.point ||= data.featureTypes.point;
+      featureTypes.line ||= data.featureTypes.line;
+      featureTypes.polygon ||= data.featureTypes.polygon;
+      bounds[0] = Math.min(bounds[0], data.bounds[0]);
+      bounds[1] = Math.min(bounds[1], data.bounds[1]);
+      bounds[2] = Math.max(bounds[2], data.bounds[2]);
+      bounds[3] = Math.max(bounds[3], data.bounds[3]);
+      if (data.meanCenters) {
+        data.meanCenters.forEach(center => meanCenters.push(center));
+      } else {
+        hasMeanCenters = false;
+      }
+    });
+
+    combined[Number(columnIndex)] = {
+      0: {
+        binaryGeometries,
+        featureTypes,
+        bounds,
+        ...(hasMeanCenters ? {meanCenters} : {})
+      }
+    };
+  });
+
+  return Object.keys(combined).length ? combined : undefined;
+}
+
+function geoArrowWorkerChunksThrough(
+  parsed: GeoArrowBinaryData | undefined,
+  lastChunkIndex: number
+): GeoArrowBinaryData | undefined {
+  if (!parsed) {
+    return undefined;
+  }
+
+  const selected: GeoArrowBinaryData = {};
+  Object.entries(parsed).forEach(([columnIndex, chunks]) => {
+    const selectedChunks = Object.fromEntries(
+      Object.entries(chunks).filter(([chunkIndex]) => Number(chunkIndex) <= lastChunkIndex)
+    );
+    if (Object.keys(selectedChunks).length) {
+      selected[Number(columnIndex)] = selectedChunks;
+    }
+  });
+  return Object.keys(selected).length ? selected : undefined;
+}
+
+function createProgressiveArrowData(
+  source: NonNullable<ProcessorResult>,
+  finalData: NonNullable<ProcessorResult>,
+  geoArrowBinaryData?: GeoArrowBinaryData
+): Array<NonNullable<ProcessorResult>> | undefined {
+  const chunks = source.cols?.[0]?.data;
+  if (!Array.isArray(chunks) || chunks.length < 2 || !source.cols) {
+    return undefined;
+  }
+
+  const {geoArrowBinaryData: _sourceCache, ...sourceWithoutCache} = source;
+  const snapshots: Array<NonNullable<ProcessorResult>> = [];
+  let rowCount = 0;
+  // The final snapshot uses the normally processed (and usually compacted)
+  // table. Intermediate snapshots retain record-batch boundaries.
+  for (let chunkIndex = 0; chunkIndex < chunks.length - 1; chunkIndex++) {
+    rowCount += chunks[chunkIndex].length;
+    const cols = source.cols.map(column => column.slice(0, rowCount));
+    const snapshotCache = geoArrowWorkerChunksThrough(geoArrowBinaryData, chunkIndex);
+    snapshots.push({
+      ...sourceWithoutCache,
+      cols,
+      ...(snapshotCache ? {geoArrowBinaryData: snapshotCache} : {})
+    });
+  }
+  snapshots.push(finalData);
+  return snapshots;
+}
+
+/**
+ * Convert native GeoArrow chunks to deck.gl binary features without blocking
+ * the main thread. WKB/WKT remain on the synchronous fallback because the
+ * loaders.gl triangulation worker only supports native GeoArrow encodings.
+ */
+export async function parseGeoArrowBatchesOnWorkers(
+  data: NonNullable<ProcessorResult>,
+  options: {
+    latestOnly?: boolean;
+    parseOnWorker?: ParseGeoArrowWorker;
+    /** Merge per-batch worker output when the final Arrow table was compacted to one chunk. */
+    targetChunkCount?: number;
+  } = {}
+): Promise<GeoArrowBinaryData | undefined> {
+  const parseOnWorker = options.parseOnWorker || parseGeoArrowOnWorker;
+  if (!options.parseOnWorker && typeof globalThis.Worker === 'undefined') {
+    return undefined;
+  }
+
+  const jobs: Array<{
+    columnIndex: number;
+    chunkIndex: number;
+    result: Promise<ParseGeoArrowResult>;
+    fallback: () => BinaryDataFromGeoArrow;
+  }> = [];
+  data.fields.forEach((field, columnIndex) => {
+    const encoding = field.metadata?.get?.(GEOARROW_METADATA_KEY);
+    const geoColumn = data.cols?.[columnIndex];
+    if (!WORKER_GEOARROW_ENCODINGS.has(encoding) || !geoColumn?.data?.length) {
+      return;
+    }
+
+    const chunkIndexes = options.latestOnly
+      ? [geoColumn.data.length - 1]
+      : geoColumn.data.map((_, index) => index);
+    chunkIndexes.forEach(chunkIndex => {
+      const geometryChunk =
+        encoding === GEOARROW_EXTENSIONS.POINT
+          ? convertStructToFixedSizeList(geoColumn.data[chunkIndex])
+          : geoColumn.data[chunkIndex];
+      const chunkCopy = hardClone(geometryChunk, true);
+      const chunkOffset = geoColumn.data
+        .slice(0, chunkIndex)
+        .reduce((offset, chunk) => offset + chunk.length, 0);
+      const chunkType = chunkCopy.type as typeof chunkCopy.type & {listSize?: number};
+      const transferableType = {
+        ...chunkType,
+        typeId: chunkType.typeId,
+        ...(chunkType.listSize !== undefined ? {listSize: chunkType.listSize} : {})
+      } as ParseGeoArrowInput['chunkData']['type'];
+      const sourceData: ParseGeoArrowInput = {
+        operation: 'parse-geoarrow',
+        chunkData: {
+          type: transferableType,
+          offset: chunkCopy.offset,
+          length: chunkCopy.length,
+          nullCount: chunkCopy.nullCount,
+          buffers: chunkCopy.buffers,
+          children: chunkCopy.children,
+          dictionary: chunkCopy.dictionary
+        },
+        chunkIndex,
+        chunkOffset,
+        geometryEncoding: encoding,
+        calculateMeanCenters: true,
+        triangle: true
+      };
+      jobs.push({
+        columnIndex,
+        chunkIndex,
+        result: parseOnWorker(sourceData),
+        fallback: () =>
+          getBinaryGeometriesFromArrow(
+            // Use the original buffers: the worker copy may be transferred.
+            // A local Data wrapper also accepts chunks from another Arrow runtime.
+            arrow.makeVector(
+              new arrow.Data(
+                geometryChunk.type,
+                geometryChunk.offset,
+                geometryChunk.length,
+                geometryChunk.nullCount,
+                geometryChunk.buffers,
+                geometryChunk.children,
+                geometryChunk.dictionary
+              )
+            ),
+            sourceData.geometryEncoding,
+            {
+              chunkOffset,
+              calculateMeanCenters: true,
+              triangulate: true
+            }
+          )
+      });
+    });
+  });
+
+  if (!jobs.length) {
+    return undefined;
+  }
+
+  const parsed: GeoArrowBinaryData = {};
+  const results = await Promise.allSettled(jobs.map(job => job.result));
+  // A partial cache can look complete after compaction merges surviving chunks
+  // into one. Reparse every selected original batch if acceleration failed.
+  // Using the originals also avoids parsing padding in newly compacted buffers.
+  const useFallback = results.some(
+    result => result.status !== 'fulfilled' || !result.value.binaryDataFromGeoArrow
+  );
+  results.forEach((result, index) => {
+    const {columnIndex, chunkIndex, fallback} = jobs[index];
+    const binaryData = useFallback
+      ? fallback()
+      : result.status === 'fulfilled'
+      ? result.value.binaryDataFromGeoArrow
+      : undefined;
+    if (!binaryData) {
+      return;
+    }
+    parsed[columnIndex] = parsed[columnIndex] || {};
+    parsed[columnIndex][chunkIndex] = binaryData;
+  });
+
+  if (!Object.keys(parsed).length) {
+    return undefined;
+  }
+
+  return options.targetChunkCount === 1 && !options.latestOnly
+    ? combineGeoArrowWorkerChunks(parsed)
+    : parsed;
+}
 
 /**
  * check if data is an ArrowData object, which is an array of RecordBatch
@@ -116,6 +381,9 @@ export function isArrowData(data: any): boolean {
   return Array.isArray(data) && Boolean(data.length && data[0].data && data[0].schema);
 }
 
+type Feature = GeoJSON.Feature<GeoJSON.Geometry | null>;
+type FeatureCollection = GeoJSON.FeatureCollection<GeoJSON.Geometry | null>;
+
 export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
   // json can be feature collection
   // or single feature
@@ -123,7 +391,12 @@ export function isGeoJson(json: unknown): json is Feature | FeatureCollection {
 }
 
 export function isFeature(json: unknown): json is Feature {
-  return isPlainObject(json) && json.type === 'Feature' && Boolean(json.geometry);
+  return (
+    isPlainObject(json) &&
+    json.type === 'Feature' &&
+    (Boolean(json.geometry) ||
+      (json.geometry === null && (json.properties === null || isPlainObject(json.properties))))
+  );
 }
 
 export function isFeatureCollection(json: unknown): json is FeatureCollection {
@@ -131,7 +404,9 @@ export function isFeatureCollection(json: unknown): json is FeatureCollection {
 }
 
 export function isGeoJsonFeatureArray(json: unknown): json is Feature[] {
-  return Array.isArray(json) && json.length > 0 && isFeature(json[0]);
+  if (!Array.isArray(json) || !isFeature(json[0])) return false;
+  // A null-geometry first row can also occur in a generic NDJSON table.
+  return json[0].geometry !== null || json.every(isFeature);
 }
 
 /**
@@ -365,6 +640,44 @@ export async function* readBatch(
   }
 }
 
+// Keep the archive as a range-readable tile source through Add Data confirmation.
+async function* readLocalPMTiles(file: File, fileName: string) {
+  yield {data: file, fileName, localPMTiles: true};
+}
+
+async function processLocalPMTiles(file: File, fileName: string): Promise<FileCacheItem> {
+  const {PMTilesSource} = await import('@loaders.gl/pmtiles');
+  const tileSource = PMTilesSource.createDataSource(file, {});
+  const rawMetadata = await tileSource.metadata;
+  const isVector = rawMetadata.tileMIMEType === 'application/vnd.mapbox-vector-tile';
+  if (!isVector && !rawMetadata.tileMIMEType.startsWith('image/')) {
+    throw new Error('Unsupported PMTiles tile type');
+  }
+  if (!isVector && !getApplicationConfig().enableRasterTileLayer) {
+    throw new Error('Raster tile layers are disabled');
+  }
+  const metadata = parseVectorMetadata(rawMetadata);
+  const type = isVector ? DatasetType.VECTOR_TILE : DatasetType.RASTER_TILE;
+  if (isVector) await getFieldsFromTile({tileSource, metadata});
+  return {
+    info: {
+      id: generateHashIdFromString(`${type}:${fileName}`),
+      label: fileName,
+      format: DATASET_FORMATS.row,
+      type
+    },
+    data: {fields: metadata?.fields || [], rows: []},
+    metadata: {
+      ...metadata,
+      size: file.size,
+      localPMTilesFile: file,
+      ...(isVector
+        ? {type: REMOTE_TILE, remoteTileFormat: RemoteTileFormat.PMTILES}
+        : {rasterTileServerUrls: getApplicationConfig().rasterServerUrls})
+    }
+  };
+}
+
 export async function readFileInBatches({
   file,
   loaders = [],
@@ -381,6 +694,15 @@ export async function readFileInBatches({
   fileName?: string;
 }): Promise<AsyncGenerator> {
   const displayFileName = fileName || file.name;
+  const sourceUrl = (file as File & {keplerSourceUrl?: string}).keplerSourceUrl;
+  if (
+    !sourceUrl &&
+    getDroppedFileExtension(file.name) === 'pmtiles' &&
+    isKeplerFileFormatAccepted('pmtiles') &&
+    !loaders.some(loader => loader.extensions?.includes('pmtiles'))
+  ) {
+    return readLocalPMTiles(file, displayFileName);
+  }
   // Local drops expand mixed zips in the load queue before this runs. A `.zip`
   // that still arrives here is a shapefile archive (remote URL, or a direct call).
   if (isZipFileName(file.name) && isKeplerFileFormatAccepted('shp')) {
@@ -427,7 +749,6 @@ export async function readFileInBatches({
 
   const batchIterator = await parseInBatches(file, loaders, loadOptions);
   const progressIterator = makeProgressIterator(batchIterator, {size: file.size});
-  const sourceUrl = (file as File & {keplerSourceUrl?: string}).keplerSourceUrl;
   const keplerFormat = (file as File & {keplerFormat?: string}).keplerFormat;
   const refreshIntervalMs = (file as File & {keplerRefreshIntervalMs?: number})
     .keplerRefreshIntervalMs;
@@ -454,6 +775,9 @@ export async function processFileData({
   fileCache: FileCacheItem[];
 }): Promise<FileCacheItem[]> {
   const {fileName, data} = content;
+  if (content.localPMTiles && data instanceof File) {
+    return [...fileCache, await processLocalPMTiles(data, fileName)];
+  }
   let format: string | undefined;
   let processor: ((data: any) => ProcessorResult | LoadedMap | null) | undefined;
   // Hash the source URL when present so two remote files that share a filename
@@ -469,7 +793,12 @@ export async function processFileData({
     format = processorResult.format;
     processor = processorResult.processor;
   } else {
-    // use default processors
+    // The CSV loader supplies its format even for extensionless CSV or TSV.
+    // JSON and other tabular loaders retain their own inference behavior.
+    const processTable =
+      content.schema?.metadata?.['loaders.gl#format'] === 'csv'
+        ? rows => processObjectRows(rows, processCsvData)
+        : processRowObject;
     const geojsonData = getGeoJsonFromLoaderResult(data);
     if (isArrowData(data)) {
       format = DATASET_FORMATS.arrow;
@@ -479,11 +808,13 @@ export async function processFileData({
       processor = processKeplerglJSON;
     } else if (geojsonData) {
       format = DATASET_FORMATS.geojson;
-      processor = () => processGeojson(geojsonData);
+      // JSONLoader emits a jsonpath key even for a single, unstreamed Feature.
+      const nativeJson = 'jsonpath' in content || content.mimeType === 'application/x-ndjson';
+      const processFeatures = nativeJson ? processGeojson : processConvertedGeojson;
+      processor = () => processFeatures(geojsonData);
     } else if (isRowObject(data)) {
-      // csv file goes here
       format = DATASET_FORMATS.row;
-      processor = processRowObject;
+      processor = processTable;
     } else if (isPlainObject(data)) {
       const tableRows = data.data;
       if (
@@ -491,7 +822,7 @@ export async function processFileData({
         Array.isArray(tableRows)
       ) {
         format = DATASET_FORMATS.row;
-        processor = () => processRowObject(tableRows);
+        processor = () => processTable(tableRows);
       }
     }
   }
@@ -505,6 +836,41 @@ export async function processFileData({
           : await processor(data);
     } catch (error) {
       throw new Error(`Can not process uploaded file, ${getError(error as Error)}`);
+    }
+
+    let progressiveData: Array<NonNullable<ProcessorResult>> | undefined;
+    if (format === DATASET_FORMATS.arrow && result?.cols) {
+      const latestOnly = Boolean(content.skipArrowCompact);
+      const targetChunkCount = result.cols[0]?.data?.length ?? 0;
+      let workerSource = result;
+
+      // Final file processing compacts Arrow batches to keep the number of deck.gl
+      // sublayers low. Schedule worker jobs from the original batches first so
+      // geometry conversion and triangulation can still run in parallel, then
+      // combine their output to match the single compacted table chunk.
+      if (!latestOnly && Array.isArray(data) && data.length > targetChunkCount) {
+        const sourceTable = new arrow.Table(data as arrow.RecordBatch[]);
+        const cols = [...Array(sourceTable.numCols).keys()].map(i => sourceTable.getChildAt(i));
+        workerSource = {...result, cols};
+      }
+
+      const workerGeoArrowBinaryData = await parseGeoArrowBatchesOnWorkers(workerSource, {
+        latestOnly
+      });
+      const geoArrowBinaryData =
+        targetChunkCount === 1 && !latestOnly && workerGeoArrowBinaryData
+          ? combineGeoArrowWorkerChunks(workerGeoArrowBinaryData)
+          : workerGeoArrowBinaryData;
+      if (geoArrowBinaryData) {
+        result = {...result, geoArrowBinaryData};
+      }
+      if (content.prepareProgressiveReplay && !latestOnly) {
+        progressiveData = createProgressiveArrowData(
+          workerSource,
+          result,
+          workerGeoArrowBinaryData
+        );
+      }
     }
 
     const sourceUrl = content.sourceUrl;
@@ -531,6 +897,7 @@ export async function processFileData({
       ...fileCache,
       {
         data: result,
+        ...(progressiveData ? {progressiveData} : {}),
         info: {
           id,
           label: content.fileName,
@@ -543,6 +910,25 @@ export async function processFileData({
   } else {
     throw new Error('Can not process uploaded file, unknown file format');
   }
+}
+
+/**
+ * Expand staged files into cumulative payloads for one redraw per Arrow batch.
+ * Non-progressive files are present only in the first payload.
+ */
+export function fileCacheToProgressiveSteps(fileCache: FileCacheItem[]): FileCacheItem[][] {
+  const numberOfSteps = Math.max(1, ...fileCache.map(file => file.progressiveData?.length || 1));
+
+  return Array.from({length: numberOfSteps}, (_, stepIndex) =>
+    fileCache.flatMap(file => {
+      const {progressiveData, ...fileWithoutProgressiveData} = file;
+      if (!progressiveData) {
+        return stepIndex === 0 ? [fileWithoutProgressiveData] : [];
+      }
+      const data = progressiveData[stepIndex];
+      return data ? [{...fileWithoutProgressiveData, data}] : [];
+    })
+  ).filter(step => step.length);
 }
 
 export function filesToDataPayload(
@@ -573,7 +959,18 @@ export function filesToDataPayload(
             id: info?.id || generateHashId(4),
             ...(info || {})
           },
-          ...(file.metadata ? {metadata: file.metadata} : {})
+          ...(file.metadata ? {metadata: file.metadata} : {}),
+          ...(file.metadata?.localPMTilesFile instanceof Blob
+            ? {
+                supportedFilterTypes: [
+                  ALL_FIELD_TYPES.real,
+                  ALL_FIELD_TYPES.integer,
+                  ALL_FIELD_TYPES.boolean,
+                  ...(info.type === DatasetType.VECTOR_TILE ? [ALL_FIELD_TYPES.string] : [])
+                ],
+                disableDataOperation: true
+              }
+            : {})
         };
         accu.datasets.push(newDataset);
       }

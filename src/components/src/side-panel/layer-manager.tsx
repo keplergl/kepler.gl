@@ -209,6 +209,10 @@ function LayerManagerFactory(
     const enableA5Layer = getApplicationConfig().enableA5Layer;
     const enableGeohashLayer = getApplicationConfig().enableGeohashLayer;
     const enableFlowFieldLayer = getApplicationConfig().enableFlowFieldLayer;
+    const enableContourLayer = getApplicationConfig().enableContourLayer;
+    const enableVoronoiLayer = getApplicationConfig().enableVoronoiLayer;
+    const enableDonutLayer = getApplicationConfig().enableDonutLayer;
+    const enableZarrLayer = getApplicationConfig().enableZarrLayer;
     const enableLayerGroups = getApplicationConfig().enableLayerGroups;
 
     const filteredLayerClasses = useMemo(() => {
@@ -237,6 +241,22 @@ function LayerManagerFactory(
         const {flowField: _flowField, ...rest} = filteredClasses;
         filteredClasses = rest as LayerClassesType;
       }
+      if (!enableContourLayer) {
+        const {contour: _contour, ...rest} = filteredClasses;
+        filteredClasses = rest as LayerClassesType;
+      }
+      if (!enableVoronoiLayer) {
+        const {voronoi: _voronoi, ...rest} = filteredClasses;
+        filteredClasses = rest as LayerClassesType;
+      }
+      if (!enableDonutLayer) {
+        const {donut: _donut, ...rest} = filteredClasses;
+        filteredClasses = rest as LayerClassesType;
+      }
+      if (!enableZarrLayer) {
+        const {zarr: _zarr, ...rest} = filteredClasses;
+        filteredClasses = rest as LayerClassesType;
+      }
       return filteredClasses as LayerClassesType;
     }, [
       enableRasterTileLayer,
@@ -245,6 +265,10 @@ function LayerManagerFactory(
       enableA5Layer,
       enableGeohashLayer,
       enableFlowFieldLayer,
+      enableContourLayer,
+      enableVoronoiLayer,
+      enableDonutLayer,
+      enableZarrLayer,
       layerClasses
     ]);
 
@@ -278,7 +302,8 @@ function LayerManagerFactory(
                 id="new-layer-group"
                 onClick={onAddGroup}
                 IconComponent={Folder}
-                tooltip="Create layer group"
+                tooltip="tooltip.createLayerGroup"
+                ariaLabel={intl.formatMessage({id: 'tooltip.createLayerGroup'})}
               />
             ) : null}
             <AddLayerButton datasets={datasets} onAdd={onAddLayer} />

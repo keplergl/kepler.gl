@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {FramePreviewCallbacks} from './render-preview-frame';
 import React, {Component, createRef} from 'react';
 import {easeInOut} from 'popmotion';
 import download from 'downloadjs';
 import styled from 'styled-components';
 import {Button} from '../common';
+import {StyledModalInputFootnote} from '../common/styled-components';
+import {createNativeWebMEncoder} from './native-webm-encoder';
+import {
+  NATIVE_WEBM_FORMAT,
+  NATIVE_WEBM_FALLBACK,
+  VIDEO_ENCODING_ERROR
+} from './video-export-formats';
 import {
   DeckAdapter,
   KeplerAnimation,
@@ -20,7 +28,21 @@ import type {DeckProps, MapViewState} from '@deck.gl/core';
 import {FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 
 import {parseSetCameraType, scaleToVideoExport, getResolutionSetting} from './hubble-utils';
+import {getCameraTourDuration} from '@kepler.gl/utils';
+import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
+import {createAnnotationVideoEncoder} from './video-annotation-encoder';
+import {
+  CAMERA_TOUR_PRESET,
+  getCameraTourExportKeyframes,
+  getAnimationExportDuration,
+  resolveCameraTourExportFrame
+} from './camera-tour-export';
 import {GlobeExportVideoPreview} from './globe-export-video-preview';
+import {
+  programmaticTimecode,
+  withVideoExportErrors,
+  type ProgrammaticVideoExport
+} from './programmatic-video-export';
 import SwipeExportSettings from './swipe-export-settings';
 import {
   drawStarsBackground,
@@ -48,6 +70,8 @@ export type GlobeExportVideoSettings = {
 };
 
 type GlobeExportVideoPanelContainerProps = {
+  framePreview?: FramePreviewCallbacks;
+  programmaticExport?: ProgrammaticVideoExport;
   initialState?: Partial<GlobeExportVideoPanelContainerState>;
   glContext?: WebGL2RenderingContext;
   exportVideoWidth: number;
@@ -76,6 +100,8 @@ type GlobeExportVideoPanelContainerState = {
   previewing: boolean;
   saving: boolean;
   currentTimeMs: number;
+  encodingError?: string;
+  encodingNotice?: string;
   memo?: {viewState: MapViewState};
 };
 
@@ -234,16 +260,54 @@ export class GlobeExportVideoPanelContainer extends Component<
 
   getTimecode(): Timecode {
     const {durationMs} = this.state;
-    return {start: 0, end: durationMs, framerate: 30};
+    return programmaticTimecode(
+      {start: 0, end: durationMs, framerate: 30},
+      this.props.programmaticExport
+    );
   }
 
   getEncoder() {
     const {mediaType} = this.state;
-    return ENCODERS[mediaType];
+    const Encoder =
+      mediaType === NATIVE_WEBM_FORMAT.value
+        ? createNativeWebMEncoder({
+            onFallback: () => this.setState({encodingNotice: NATIVE_WEBM_FALLBACK})
+          })
+        : ENCODERS[mediaType];
+    return withVideoExportErrors(
+      createAnnotationVideoEncoder(
+        Encoder,
+        () => ({
+          annotations: this.props.mapData.visState.annotations || [],
+          readoutValues: getAnnotationReadoutValues(
+            this.props.mapData.visState?.annotations || [],
+            this.props.mapData.visState,
+            this.state.currentTimeMs
+          ),
+          interactionConfig: this.props.mapData.visState.interactionConfig,
+          mapState: {...this.props.mapData.mapState, ...this.state.viewState},
+          animationTimeMs: this.state.currentTimeMs,
+          ...this._getContainer()
+        }),
+        encoder => this.activeEncoder === encoder,
+        error => {
+          console.error('Video annotation capture failed:', error);
+          this.onEncodingError(this.activeEncoder);
+        }
+      ),
+      this.props.programmaticExport
+    );
   }
 
   getCameraKeyframes() {
     const {viewState, cameraPreset, durationMs} = this.state;
+    const tourFrames = getCameraTourExportKeyframes(
+      this.props.mapData.visState.cameraTour,
+      cameraPreset,
+      durationMs,
+      this.getCanvasSize()
+    );
+    if (tourFrames) return tourFrames;
     const {longitude, latitude, zoom, pitch, bearing} = viewState!;
     const {width, height} = this.getCanvasSize();
     return {
@@ -305,7 +369,15 @@ export class GlobeExportVideoPanelContainer extends Component<
   }
 
   setViewState = (viewState: MapViewState) => {
-    this.setState({viewState});
+    this.setState({
+      viewState: resolveCameraTourExportFrame(
+        viewState,
+        this.props.mapData.visState.cameraTour,
+        this.state.viewState,
+        Boolean(this.props.mapData.mapState.globe?.enabled),
+        this.props.mapData.mapState.zoomOffset || 0
+      )
+    });
   };
 
   /** CSS background color (area the globe doesn't cover), from globe config. */
@@ -331,7 +403,13 @@ export class GlobeExportVideoPanelContainer extends Component<
   }
 
   setMediaType = (mediaType: string) => this.setStateAndNotify({mediaType});
-  setCameraPreset = (cameraPreset: string) => this.setStateAndNotify({cameraPreset});
+  setCameraPreset = (cameraPreset: string) => {
+    const duration = getAnimationExportDuration(this.props.mapData.visState);
+    this.setStateAndNotify({
+      cameraPreset,
+      ...(cameraPreset === CAMERA_TOUR_PRESET && duration > 0 ? {durationMs: duration} : {})
+    });
+  };
   setFileName = (fileName: string) => this.setStateAndNotify({fileName});
   setResolution = (resolution: string) => this.setStateAndNotify({resolution});
   setDuration = (durationMs: number) => this.setStateAndNotify({durationMs});
@@ -388,6 +466,8 @@ export class GlobeExportVideoPanelContainer extends Component<
 
     this.setState({
       rendering: true,
+      encodingError: undefined,
+      encodingNotice: undefined,
       saving: false,
       currentTimeMs: 0,
       memo: {viewState: {...this.state.viewState!}}
@@ -403,7 +483,7 @@ export class GlobeExportVideoPanelContainer extends Component<
     this.activeEncoder = encoder;
     encoder.start();
 
-    const frameLengthMs = Math.floor(1000 / timecode.framerate);
+    let frameIndex = 0;
     let timeMs = timecode.start;
     let retryCount = 0;
     const MAX_RETRIES = 60;
@@ -457,32 +537,48 @@ export class GlobeExportVideoPanelContainer extends Component<
               offCtx.fillStyle = this.getBackgroundColor();
               offCtx.fillRect(0, 0, width, height);
               if (this.areStarsEnabled()) {
-                drawStarsBackground(offCtx, width, height);
+                drawStarsBackground(offCtx, width, height, this.state.viewState!);
               }
               offCtx.drawImage(deckCanvas, 0, 0, width, height);
             }
 
-            encoder.add(offscreen).then(() => {
-              if (this.activeEncoder !== encoder) return;
-              timeMs += frameLengthMs;
-              if (timeMs > timecode.end) {
-                this.setState({saving: true});
-                encoder.save().then((blob: Blob | null) => {
-                  if (this.activeEncoder !== encoder) return;
-                  if (blob) {
-                    download(blob, filename + encoder.extension, encoder.mimeType);
-                  }
-                  this.setState({
-                    rendering: false,
-                    saving: false,
-                    currentTimeMs: 0,
-                    viewState: {...this.state.memo!.viewState}
-                  });
-                });
-              } else {
-                captureNextFrame();
-              }
-            });
+            encoder
+              .add(offscreen)
+              .then(() => {
+                if (this.activeEncoder !== encoder) return;
+                frameIndex++;
+                timeMs = timecode.start + (frameIndex * 1000) / timecode.framerate;
+                if (timeMs > timecode.end) {
+                  this.setState({saving: true});
+                  encoder
+                    .save()
+                    .then((blob: Blob | null) => {
+                      if (this.activeEncoder !== encoder) return;
+                      if (blob && !this.props.programmaticExport) {
+                        download(blob, filename + encoder.extension, encoder.mimeType);
+                      }
+                      this.setState({
+                        rendering: false,
+                        saving: false,
+                        currentTimeMs: 0,
+                        viewState: {...this.state.memo!.viewState}
+                      });
+                      if (this.props.programmaticExport) {
+                        if (blob?.size) this.props.programmaticExport.onComplete(blob);
+                        else
+                          this.props.programmaticExport.onError(
+                            new Error(
+                              'Video export produced an empty file. Retry with a lower resolution.'
+                            )
+                          );
+                      }
+                    })
+                    .catch(() => this.onEncodingError(encoder));
+                } else {
+                  captureNextFrame();
+                }
+              })
+              .catch(() => this.onEncodingError(encoder));
           });
         });
       };
@@ -494,11 +590,18 @@ export class GlobeExportVideoPanelContainer extends Component<
     setTimeout(() => captureNextFrame(), 500);
   };
 
+  onEncodingError = (encoder: any) => {
+    if (this.activeEncoder !== encoder) return;
+    this.onStop();
+    this.setState({encodingError: VIDEO_ENCODING_ERROR, saving: false});
+  };
+
   onStop = ({abort = false}: {abort?: boolean} = {}) => {
     if (this.animationFrameId) {
       cancelAnimationFrame(this.animationFrameId);
       this.animationFrameId = null;
     }
+    this.activeEncoder?.cancel?.();
     this.activeEncoder = null;
     if (!abort) {
       this.setState({
@@ -534,9 +637,18 @@ export class GlobeExportVideoPanelContainer extends Component<
     }
 
     const isActive = rendering || previewing;
+    const cameraTourDurationMs = getCameraTourDuration(mapData.visState.cameraTour);
 
     return (
       <div className="export-video-panel">
+        {(this.state.encodingError || this.state.encodingNotice) && (
+          <StyledModalInputFootnote
+            error={Boolean(this.state.encodingError)}
+            role={this.state.encodingError ? 'alert' : 'status'}
+          >
+            {this.state.encodingError || this.state.encodingNotice}
+          </StyledModalInputFootnote>
+        )}
         <PanelBody $exportVideoWidth={exportVideoWidth}>
           <GlobeExportVideoPreview
             ref={this.previewRef}
@@ -549,6 +661,13 @@ export class GlobeExportVideoPanelContainer extends Component<
             rendering={rendering}
             saving={saving}
             durationMs={durationMs}
+            animationTimeMs={
+              this.props.framePreview
+                ? this.props.framePreview.animationTimeMs
+                : isActive
+                ? currentTimeMs
+                : undefined
+            }
             deckProps={deckProps}
             mapProps={this.props.mapProps}
             backgroundColor={this.getBackgroundColor()}
@@ -560,6 +679,8 @@ export class GlobeExportVideoPanelContainer extends Component<
             resolution={resolution}
             fileName={fileName}
             cameraPreset={cameraPreset}
+            hasCameraTour={cameraTourDurationMs > 0}
+            cameraTourDurationMs={getAnimationExportDuration(mapData.visState)}
             frameRate={timecode.framerate}
             onChangeDuration={this.setDuration}
             onChangeMediaType={this.setMediaType}

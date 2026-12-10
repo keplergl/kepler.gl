@@ -21,7 +21,8 @@ import {
   calculateExportImageSize,
   getApplicationConfig,
   getConfiguredThemes,
-  getDefaultUiTheme
+  getDefaultUiTheme,
+  isValidCustomPngSize
 } from '@kepler.gl/utils';
 import {payload_, apply_, compose_} from './composer-helpers';
 
@@ -127,6 +128,15 @@ export const DEFAULT_MAP_CONTROLS: MapControls = {
     }),
     {} as MapControls
   ),
+  // Camera controls are UI preferences; saved camera snapshots remain independent.
+  cameraTour: {...DEFAULT_MAP_CONTROLS_FEATURES},
+  cameraTourPath: {...DEFAULT_MAP_CONTROLS_FEATURES, show: false},
+  cameraBookmarks: {
+    ...DEFAULT_MAP_CONTROLS_FEATURES,
+    show: false,
+    active: true,
+    settings: {position: {x: 60, y: 20, anchorX: 'right', anchorY: 'top'}, contentHeight: -1}
+  },
   // Open by default so a saved title shows on load. An empty map still hides the card.
   mapInfo: {
     ...DEFAULT_MAP_CONTROLS_FEATURES,
@@ -142,6 +152,7 @@ export const DEFAULT_MAP_CONTROLS: MapControls = {
  * @property resolution Default: `'ONE_X'`,
  * @property legend Default: `false`,
  * @property charts Default: `false`,
+ * @property transparentBackground Default: `false`,
  * @property mapH Default: 0,
  * @property mapW Default: 0,
  * @property imageSize Default: {zoomOffset: 0, scale: 1, imageW: 0, imageH: 0},
@@ -158,6 +169,7 @@ export const DEFAULT_EXPORT_IMAGE: ExportImage = {
   resolution: RESOLUTIONS.ONE_X,
   legend: false,
   charts: false,
+  transparentBackground: false,
   mapH: 0,
   mapW: 0,
   imageSize: {
@@ -249,7 +261,7 @@ export const DEFAULT_EXPORT_MAP: ExportMap = {
  * Default initial `exportVideo` settings
  * @memberof uiStateUpdaters
  * @constant
- * @property mediaType Default: `'webm'`
+ * @property mediaType Default: `'webm-native'` (legacy WebM when unsupported)
  * @property cameraPreset Default: `'None'`
  * @property fileName Default: `'kepler.gl'`
  * @property resolution Default: `'1280x720'`
@@ -257,7 +269,7 @@ export const DEFAULT_EXPORT_MAP: ExportMap = {
  * @public
  */
 export const DEFAULT_EXPORT_VIDEO: ExportVideo = {
-  mediaType: 'webm', // use webm as default as gif export tends to freeze on larger recordings
+  mediaType: 'webm-native', // the export modal probes codec support before choosing the encoder
   cameraPreset: 'None',
   fileName: 'kepler.gl',
   resolution: '1280x720',
@@ -320,6 +332,17 @@ export const INITIAL_UI_STATE: UiState = {
 };
 
 /* Updaters */
+export const controlCameraTourUpdater = (
+  state: UiState,
+  action: ReturnType<typeof UIStateActions.controlCameraTour>
+): UiState => ({
+  ...state,
+  cameraTourPlaybackRequest: {
+    ...action.payload,
+    sequence: (state.cameraTourPlaybackRequest?.sequence ?? 0) + 1
+  }
+});
+
 /**
  * @memberof uiStateUpdaters
  */
@@ -495,7 +518,12 @@ export const setMapControlVisibilityUpdater = (
   state: UiState,
   {payload: {panelId, show}}: UIStateActions.setMapControlVisibilityUpdaterAction
 ): UiState => {
-  if (!state.mapControls?.[panelId]) {
+  const mapControl =
+    state.mapControls?.[panelId] ??
+    (panelId === 'cameraBookmarks' || panelId === 'cameraTour' || panelId === 'cameraTourPath'
+      ? DEFAULT_MAP_CONTROLS[panelId]
+      : undefined);
+  if (!mapControl) {
     return state;
   }
 
@@ -504,7 +532,7 @@ export const setMapControlVisibilityUpdater = (
     mapControls: {
       ...state.mapControls,
       [panelId]: {
-        ...state.mapControls[panelId],
+        ...mapControl,
         show: Boolean(show)
       }
     }
@@ -524,7 +552,10 @@ export const setMapControlSettingsUpdater = (
   state: UiState,
   {payload: {panelId, settings}}: UIStateActions.setMapControlSettingsUpdaterAction
 ): UiState => {
-  const mapControl = state.mapControls?.[panelId] as MapControlMapLegend | undefined;
+  const mapControl = (state.mapControls?.[panelId] ??
+    (panelId === 'cameraBookmarks' || panelId === 'cameraTour'
+      ? DEFAULT_MAP_CONTROLS[panelId]
+      : undefined)) as MapControlMapLegend | undefined;
   if (!mapControl) {
     return state;
   }
@@ -589,12 +620,29 @@ export const setExportImageSettingUpdater = (
   {payload: newSetting}: UIStateActions.SetExportImageSettingUpdaterAction
 ): UiState => {
   const updated = {...state.exportImage, ...newSetting};
+  const {customDimensions} = updated;
+  if (
+    updated.ratio === EXPORT_IMG_RATIOS.CUSTOM &&
+    customDimensions &&
+    !isValidCustomPngSize(customDimensions.width, customDimensions.height)
+  ) {
+    return state;
+  }
   const imageSize = calculateExportImageSize(updated) || state.exportImage.imageSize;
+  const customSizeChanged =
+    ((updated.ratio === EXPORT_IMG_RATIOS.CUSTOM && customDimensions) ||
+      (state.exportImage.ratio === EXPORT_IMG_RATIOS.CUSTOM &&
+        state.exportImage.customDimensions)) &&
+    (updated.ratio !== state.exportImage.ratio ||
+      imageSize.imageW !== state.exportImage.imageSize.imageW ||
+      imageSize.imageH !== state.exportImage.imageSize.imageH ||
+      imageSize.scale !== state.exportImage.imageSize.scale);
 
   return {
     ...state,
     exportImage: {
       ...updated,
+      ...(customSizeChanged ? {processing: true, imageDataUri: '', error: false} : {}),
       imageSize
     }
   };
@@ -647,17 +695,20 @@ export const setExportImageErrorUpdater = (
  * @memberof uiStateUpdaters
  * @public
  */
-export const cleanupExportImageUpdater = (state: UiState): UiState => ({
-  ...state,
-  exportImage: {
-    ...state.exportImage,
-    exporting: false,
-    imageDataUri: '',
-    error: false,
-    processing: false,
-    center: false
-  }
-});
+export const cleanupExportImageUpdater = (state: UiState): UiState => {
+  const {customDimensions, ...exportImage} = state.exportImage;
+  return {
+    ...state,
+    exportImage: {
+      ...exportImage,
+      exporting: false,
+      imageDataUri: '',
+      error: false,
+      processing: false,
+      center: false
+    }
+  };
+};
 
 /**
  * Set `exportVideo` settings: mediaType, cameraPreset, fileName, resolution, durationMs
@@ -859,6 +910,24 @@ export const setExportMapHTMLModeUpdater = (
       ...state.exportMap[EXPORT_MAP_FORMATS.HTML],
       mode
     }
+  }
+});
+
+/**
+ * Set application branding overrides for exported maps.
+ * @param state - `uiState`
+ * @param action
+ * @param action.payload application name, website, icon, and/or name color overrides
+ * @return nextState
+ */
+export const setExportMapBrandingUpdater = (
+  state: UiState,
+  {payload}: UIStateActions.SetExportMapBrandingUpdaterAction
+): UiState => ({
+  ...state,
+  exportMap: {
+    ...state.exportMap,
+    ...payload
   }
 });
 
@@ -1155,6 +1224,27 @@ export const receiveMapConfigUpdater = (
         }
       }
     };
+  }
+
+  const savedBookmarks = uiState.mapControls?.cameraBookmarks;
+  if (typeof savedBookmarks?.show === 'boolean') {
+    newState = {
+      ...newState,
+      mapControls: {
+        ...newState.mapControls,
+        cameraBookmarks: {
+          ...DEFAULT_MAP_CONTROLS.cameraBookmarks!,
+          ...newState.mapControls.cameraBookmarks,
+          show: savedBookmarks.show,
+          activeMapIndex: 0
+        }
+      }
+    };
+  }
+  if (savedBookmarks?.settings) {
+    newState = setMapControlSettingsUpdater(newState, {
+      payload: {panelId: 'cameraBookmarks', settings: savedBookmarks.settings}
+    } as UIStateActions.setMapControlSettingsUpdaterAction);
   }
 
   if (uiState.mapControls?.mapLegend?.settings) {

@@ -1,5 +1,7 @@
 # Raster Tile Layer — How to add (experimental)
 
+To add a local `.pmtiles` archive, drop it into **Add Data → Upload**. Kepler.gl reads the archive to select the vector or raster layer. After reopening a saved map, upload the same file again to reconnect its layer.
+
 Use Raster Tile layer to visualize satellite/aerial imagery from raster pmtiles or COGs via STAC metadata.
 
 1. Open Add Data → Tilesets.
@@ -33,6 +35,12 @@ When a COG URL is detected, kepler.gl automatically fetches STAC metadata from t
 - **Elevation is not available** when using the public TiTiler service.
 - The COG file must be publicly accessible over HTTPS. Extensionless URLs that are not a `/cog` path also need CORS so kepler.gl can read `Content-Type`.
 - If the "Raster tile servers" field is empty when you paste a COG URL, it will be auto-filled with `https://titiler.xyz`.
+
+# Animate a single-band value cutoff
+
+In **Single Band** mode, turn on **Maximum band value** and enter a cutoff in the units stored in the raster. The layer stays unchanged until you enter a value. For example, if the band contains tide arrival levels in metres, a cutoff of `1.8` shows cells at or below 1.8 m. The existing NoData mask still applies. Use a COG or a STAC raster that serves numeric band tiles, not a pre-colored PMTiles or bitmap source. The comparison uses Float32 precision, so it cannot distinguish all adjacent integer values above 16,777,216.
+
+In **Create Animation**, add a **Maximum band value** property track for the raster layer and enter the starting and ending levels. The animation changes which cells are visible without changing the color scale or requesting new tiles for each threshold.
 
 # Elevation
 

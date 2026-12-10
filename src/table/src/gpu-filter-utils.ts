@@ -4,7 +4,12 @@
 import moment from 'moment';
 import {MAX_GPU_FILTERS, FILTER_TYPES} from '@kepler.gl/constants';
 import {Field, Filter, TimeRangeFilter} from '@kepler.gl/types';
-import {set, DataContainerInterface, isTimeIntervalFilter} from '@kepler.gl/utils';
+import {
+  set,
+  DataContainerInterface,
+  isNumericIntervalFilter,
+  isTimeIntervalFilter
+} from '@kepler.gl/utils';
 import {toArray, notNullorUndefined} from '@kepler.gl/common-utils';
 
 import {GpuFilter} from './kepler-table';
@@ -72,7 +77,7 @@ export function assignGpuChannel(filter: Filter, filters: Filter[]) {
     return filter;
   }
 
-  const gpuChannel = filter.gpuChannel || [];
+  const gpuChannel = [...(filter.gpuChannel || [])];
 
   filter.dataId.forEach((dataId, datasetIdx) => {
     const findGpuChannel = channel => f =>
@@ -95,11 +100,13 @@ export function assignGpuChannel(filter: Filter, filters: Filter[]) {
       }
       i++;
     }
+
+    gpuChannel[datasetIdx] = undefined as unknown as number;
   });
 
   // if cannot find channel for all dataid, set gpu back to false
   // TODO: refactor filter to handle same filter different gpu mode
-  if (!gpuChannel.length || !gpuChannel.every(Number.isFinite)) {
+  if (!gpuChannel.length || !filter.dataId.every((_, idx) => Number.isFinite(gpuChannel[idx]))) {
     return {
       ...filter,
       gpu: false
@@ -303,6 +310,8 @@ function findFilterOnGpuChannel(
   return filters.find(
     f =>
       f.gpu &&
+      f.enabled !== false &&
+      !isNumericIntervalFilter(f) &&
       f.dataId.includes(dataId) &&
       f.gpuChannel &&
       f.gpuChannel[f.dataId.indexOf(dataId)] === channel
@@ -317,6 +326,8 @@ function findFilterOnGpuEndChannel(
   return filters.find(
     f =>
       f.gpu &&
+      f.enabled !== false &&
+      !isNumericIntervalFilter(f) &&
       f.dataId.includes(dataId) &&
       f.gpuEndChannel &&
       f.gpuEndChannel[f.dataId.indexOf(dataId)] === channel

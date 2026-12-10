@@ -6,8 +6,12 @@ import DeckGL from '@deck.gl/react';
 import type {Deck, DeckProps, MapViewState} from '@deck.gl/core';
 import styled from 'styled-components';
 
+import {getStarsBackgroundStyle} from '@kepler.gl/deckgl-layers';
 import {DeckAdapter} from '@hubble.gl/core';
 import {EXPORT_DECK_DEVICE_PROPS, getGlobeExportLayers} from './hubble-utils';
+
+import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
+import {VideoAnnotationOverlay} from './video-annotation-overlay';
 
 const PreviewContainer = styled.div<{
   $width: number;
@@ -36,6 +40,7 @@ export type GlobeExportVideoPreviewProps = {
   saving: boolean;
   setViewState: (viewState: MapViewState) => void;
   durationMs: number;
+  animationTimeMs?: number;
   /** CSS color string for the area the globe does not cover. */
   backgroundColor: string;
   mapProps?: Record<string, any>;
@@ -74,8 +79,13 @@ export class GlobeExportVideoPreview extends Component<GlobeExportVideoPreviewPr
   areLayersLoaded(): boolean {
     const deck = this.deckRef.current;
     if (!deck) return false;
-    const layers = deck.props.layers || [];
-    return layers.length > 0 && layers.every((layer: any) => layer.isLoaded);
+    const layers = (deck.props.layers || []) as any[];
+    return (
+      layers.length > 0 &&
+      layers
+        .flat(Infinity)
+        .every((layer: any) => !layer || layer.props?.visible === false || layer.isLoaded)
+    );
   }
 
   render() {
@@ -99,7 +109,9 @@ export class GlobeExportVideoPreview extends Component<GlobeExportVideoPreviewPr
       mapIndex: 0,
       mapboxApiAccessToken: mapProps?.mapboxApiAccessToken,
       mapboxApiUrl: mapProps?.mapboxApiUrl,
-      viewState
+      viewState,
+      animationTimeMs: this.props.animationTimeMs,
+      onLayerError: deckProps?.onError ?? undefined
     });
 
     // adapter.getProps injects `_animate` (and toggles `controller` off while
@@ -128,6 +140,11 @@ export class GlobeExportVideoPreview extends Component<GlobeExportVideoPreviewPr
         $height={height}
         $background={backgroundColor}
         $starsImage={starsImage}
+        style={
+          starsImage
+            ? getStarsBackgroundStyle(viewState, width, height, width / resolution[0])
+            : undefined
+        }
       >
         <DeckGL
           ref={ref => {
@@ -140,6 +157,21 @@ export class GlobeExportVideoPreview extends Component<GlobeExportVideoPreviewPr
           useDevicePixels={pixelRatio}
           width={width}
           height={height}
+        />
+        <VideoAnnotationOverlay
+          frame={{
+            annotations: this.props.mapData.visState?.annotations || [],
+            readoutValues: getAnnotationReadoutValues(
+              this.props.mapData.visState?.annotations || [],
+              this.props.mapData.visState,
+              this.props.animationTimeMs
+            ),
+            interactionConfig: this.props.mapData.visState?.interactionConfig,
+            mapState: {...this.props.mapData.mapState, ...this.props.viewState},
+            animationTimeMs: this.props.animationTimeMs,
+            width,
+            height
+          }}
         />
       </PreviewContainer>
     );

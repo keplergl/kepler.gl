@@ -24,15 +24,21 @@ import {
   RangeFieldDomain,
   SelectFieldDomain,
   MultiSelectFieldDomain,
-  TimeRangeFieldDomain
+  TimeRangeFieldDomain,
+  VisualChannelDomain
 } from '@kepler.gl/types';
 
 import {getGpuFilterProps, getDatasetFieldIndexForFilter} from './gpu-filter-utils';
+import {columnContainsBigInts} from './dataset-ops/normalize-bigint-columns';
 
 import {
   getSortingFunction,
+  getApplicationConfig,
+  isNumber,
+  naturalBreaks,
   timeToUnixMilli,
   createDataContainer,
+  ArrowDataContainer,
   DataForm,
   diffFilters,
   filterDataByFilterTypes,
@@ -41,6 +47,7 @@ import {
   getFilterProps,
   getFilterRecord,
   computePolygonFilteredIndexByLayer,
+  getLayerPolygonFilter,
   mergePolygonLayerIndexes,
   getNumericFieldDomain,
   getTimestampFieldDomain,
@@ -56,6 +63,127 @@ import {generateHashId, notNullorUndefined} from '@kepler.gl/common-utils';
 
 // TODO isolate layer type, depends on @kepler.gl/layers
 type Layer = any;
+
+/** @internal Field and scale needed to calculate one layer domain. */
+export type LayerDomainRequest<F extends Field = Field> = {
+  field: F;
+  scaleType: string;
+  range?: ColorRange;
+};
+
+function getColumnDomain(
+  dataContainer: DataContainerInterface,
+  field: Field,
+  scaleType: string,
+  range: ColorRange | undefined,
+  rows: number[]
+) {
+  if (!SCALE_TYPES[scaleType]) {
+    Console.error(`scale type ${scaleType} not supported`);
+    return null;
+  }
+
+  const {valueAccessor} = field;
+  const indexValueAccessor = i => valueAccessor({index: i});
+  const sortFunction = getSortingFunction(field.type);
+
+  switch (scaleType) {
+    case SCALE_TYPES.ordinal:
+    case SCALE_TYPES.customOrdinal:
+    case SCALE_TYPES.point:
+      // do not recalculate ordinal domain based on filtered data
+      // don't need to update ordinal domain every time
+      return getOrdinalDomain(dataContainer, valueAccessor);
+
+    case SCALE_TYPES.quantile:
+      return getQuantileDomain(rows, indexValueAccessor, sortFunction);
+
+    case SCALE_TYPES.jenks:
+      if (!range?.colors) {
+        Console.error(
+          'the range is either missing or it does not have colors available for Jenks scale domain calculation'
+        );
+        return null;
+      }
+      return getJenksDomain(rows, indexValueAccessor, range.colors.length);
+
+    case SCALE_TYPES.log:
+      return getLogDomain(rows, indexValueAccessor);
+
+    case SCALE_TYPES.quantize:
+    case SCALE_TYPES.linear:
+    case SCALE_TYPES.sqrt:
+    case SCALE_TYPES.custom:
+    default:
+      return getLinearDomain(rows, indexValueAccessor);
+  }
+}
+
+type DomainAccumulator = {
+  add: (row: {index: number}) => void;
+  finish: () => number[];
+};
+
+const categoricalScales = new Set<string>([
+  SCALE_TYPES.ordinal,
+  SCALE_TYPES.customOrdinal,
+  SCALE_TYPES.point
+]);
+
+function createDomainAccumulator({
+  field,
+  scaleType,
+  range
+}: LayerDomainRequest): DomainAccumulator | undefined {
+  if (categoricalScales.has(scaleType)) return undefined;
+  switch (scaleType) {
+    case SCALE_TYPES.quantile: {
+      const values: number[] = [];
+      return {
+        add: row => {
+          const value = field.valueAccessor(row);
+          if (notNullorUndefined(value)) values.push(value);
+        },
+        finish: () => values.sort(getSortingFunction(field.type))
+      };
+    }
+
+    case SCALE_TYPES.jenks: {
+      if (!range?.colors) return undefined;
+      const values: number[] = [];
+      return {
+        add: row => {
+          const value = field.valueAccessor(row);
+          if (isNumber(value)) values.push(value);
+        },
+        finish: () => naturalBreaks(values, range.colors.length)
+      };
+    }
+
+    default: {
+      if (!SCALE_TYPES[scaleType]) return undefined;
+      let min: number | undefined;
+      let max: number | undefined;
+      return {
+        add: row => {
+          const value = field.valueAccessor(row);
+          // Match d3.extent's handling of null and NaN.
+          if (value == null) return;
+          if (min === undefined) {
+            if (value >= value) min = max = value;
+          } else {
+            if (value < min) min = value;
+            if (value > max!) max = value;
+          }
+        },
+        finish: () => {
+          const lower = min ?? 0;
+          return [scaleType === SCALE_TYPES.log && lower === 0 ? 1e-5 : lower, max ?? 1];
+        }
+      };
+    }
+  }
+}
 
 export type GpuFilter = {
   filterRange: number[][];
@@ -108,7 +236,7 @@ export type TimeFieldFilterProps = TimeRangeFieldDomain & {
 const FID_KEY = 'name';
 
 const ROW_EDIT_NOT_IMPLEMENTED =
-  'In-place row edits (append, upsert, delete) are not implemented for Arrow/DuckDB tables. DuckDB INSERT and Arrow concat are not supported yet. Use addDataToMap with keepExistingConfig to replace the table.';
+  'In-place row edits (append, upsert, delete) are not implemented for this table. DuckDB tables omit row edits (no INSERT yet). Use addDataToMap with keepExistingConfig to replace the table.';
 
 function warnRowEditsUnavailable(method: string): void {
   Console.warn(`KeplerTable.${method}: ${ROW_EDIT_NOT_IMPLEMENTED}`);
@@ -257,6 +385,7 @@ class KeplerTable<F extends Field = Field> {
     const dataContainer = createDataContainer(dataContainerData, {
       fields: data.fields,
       arrowTable: data.arrowTable,
+      geoArrowBinaryData: data.geoArrowBinaryData,
       inputDataFormat
     });
 
@@ -276,6 +405,11 @@ class KeplerTable<F extends Field = Field> {
     this.filteredIndex = allIndexes;
     this.filteredIndexForDomain = allIndexes;
     this.filteredIndexByLayer = {};
+    this.sortColumn = undefined;
+    // Keep sorting unset on initial imports; only invalidate an existing sort state.
+    if (this.sortOrder !== undefined) {
+      this.sortOrder = null;
+    }
     this.fieldPairs = findPointFieldPairs(fields);
     // @ts-expect-error Make sure that fields satisfies F extends Field
     this.fields = fields;
@@ -290,13 +424,29 @@ class KeplerTable<F extends Field = Field> {
    */
   async update(data: ProtoDataset['data']) {
     // Arrow/DuckDB incremental loads pass `cols` (and empty `rows`). Row snapshots
-    // for remote refresh pass `rows` only. Keep the column path close to the
-    // pre-refresh update() so filters/gpuFilter are not wiped on a normal load.
+    // for remote refresh pass `rows` only. Preserve the GPU filter configuration
+    // on column updates, but invalidate cached filter results for every snapshot.
     const isRowSnapshot = !data.cols && Array.isArray(data.rows);
 
-    if (data.fields?.length && !fieldNamesMatch(this.fields, data.fields)) {
-      await this.importData({data});
+    if (
+      data.fields?.length &&
+      (!fieldNamesMatch(this.fields, data.fields) ||
+        (isRowSnapshot &&
+          data.fields.some(
+            (field, index) =>
+              (field.type !== undefined && field.type !== this.fields[index].type) ||
+              (field.format !== undefined &&
+                (field.format || '') !== (this.fields[index].format || ''))
+          )))
+    ) {
+      // Refresh reducers reapply filters synchronously, before importData's await
+      // settles. Drop snapshot caches before they can reuse stale row indexes.
+      this.filteredIdxCPU = undefined;
+      this.filterRecord = undefined;
+      this.filterRecordCPU = undefined;
+      this.changedFilters = undefined;
       this.dataRevision += 1;
+      await this.importData({data});
       return this;
     }
 
@@ -304,13 +454,24 @@ class KeplerTable<F extends Field = Field> {
     const dataContainerData = isRowSnapshot ? data.rows : data.arrowTable ?? data.cols ?? data.rows;
 
     if (typeof this.dataContainer.update === 'function') {
-      this.dataContainer.update(dataContainerData);
+      this.dataContainer.update(dataContainerData, {
+        geoArrowBinaryData: data.geoArrowBinaryData
+      });
     } else if (isRowSnapshot) {
       this.dataContainer = createDataContainer(dataContainerData, {
         fields: data.fields || this.fields,
         inputDataFormat: DataForm.ROWS_ARRAY
       });
     }
+
+    // Column snapshots can reorder or replace rows without changing the schema,
+    // invalidating row-indexed timestamp mappings. Collect only already-cached
+    // field names so unused columns stay lazy and refresh scans stay limited.
+    const timestampFieldsToRebuild = isRowSnapshot
+      ? []
+      : this.fields
+          .filter(f => f.type === ALL_FIELD_TYPES.timestamp && f.filterProps)
+          .map(f => f.name);
 
     if (isRowSnapshot) {
       this.fields = this.fields.map((f, i) => {
@@ -320,24 +481,43 @@ class KeplerTable<F extends Field = Field> {
           valueAccessor: getFieldValueAccessor(f, i, this.dataContainer)
         };
       }) as F[];
-      this.filterRecord = undefined;
-      this.filterRecordCPU = undefined;
-      this.changedFilters = undefined;
       this.gpuFilter = getGpuFilterProps([], this.id, this.fields, undefined);
+    } else if (timestampFieldsToRebuild.length) {
+      // getColumnFilterProps returns existing filterProps without recomputing.
+      // Remove the stale cache so it reads the new snapshot, while preserving
+      // the GPU filter configuration and channels across column updates.
+      this.fields = this.fields.map(f => {
+        if (f.type !== ALL_FIELD_TYPES.timestamp || !f.filterProps) {
+          return f;
+        }
+        const {filterProps: _filterProps, ...rest} = f;
+        return rest;
+      }) as F[];
     }
 
     this.allIndexes = this.dataContainer.getPlainIndex();
     this.filteredIndex = this.allIndexes;
     this.filteredIndexForDomain = this.allIndexes;
     this.filteredIndexByLayer = {};
+    this.filteredIdxCPU = undefined;
+    this.filterRecord = undefined;
+    this.filterRecordCPU = undefined;
+    this.changedFilters = undefined;
+    this.sortColumn = undefined;
+    this.sortOrder = null;
     this.dataRevision += 1;
+
+    // Rebuild after row indexes and filter results are reset: CPU/GPU consumers
+    // read mappedValue directly. Caching the new mapping here avoids rescanning
+    // timestamps on later filter interactions.
+    timestampFieldsToRebuild.forEach(name => this.getColumnFilterProps(name));
 
     return this;
   }
 
   /**
-   * Append column-ordered rows in place. No-op for Arrow/DuckDB (no `append`).
-   * Accessors stay bound: the container instance is not replaced.
+   * Append column-ordered rows in place. Accessors stay bound: the container
+   * instance is not replaced. No-op when the container has no `append`.
    * @returns false when the payload is rejected and the table is unchanged.
    */
   appendRows(rows: any[][]): boolean {
@@ -368,7 +548,7 @@ class KeplerTable<F extends Field = Field> {
 
   /**
    * Replace rows that share `keyField` and append the rest. Last incoming row
-   * wins for a repeated key. No-op for Arrow/DuckDB.
+   * wins for a repeated key. No-op when the container has no `append`/`replace`.
    * @returns false when the payload is rejected and the table is unchanged.
    */
   upsertRows(rows: any[][], keyField: string): boolean {
@@ -388,6 +568,16 @@ class KeplerTable<F extends Field = Field> {
       return false;
     }
 
+    // Match Arrow keys after encoding so accepted representations such as an
+    // Int64 decimal string or a Date compare equal to the stored column value.
+    const keys =
+      this.dataContainer instanceof ArrowDataContainer
+        ? this.dataContainer.getRowEditKeys(rows, keyIdx)
+        : rows.map(row => row[keyIdx]);
+    if (!keys) {
+      return false;
+    }
+
     const start = this.dataContainer.numRows();
     const keyToIndex = new Map<unknown, number>();
     for (let i = 0; i < start; i++) {
@@ -398,31 +588,32 @@ class KeplerTable<F extends Field = Field> {
     }
 
     const lastByKey = new Map<unknown, any[]>();
-    const keyOrder: unknown[] = [];
-    for (const row of rows) {
-      const key = row[keyIdx];
-      if (!lastByKey.has(key)) {
-        keyOrder.push(key);
-      }
-      lastByKey.set(key, row);
-    }
+    rows.forEach((row, index) => lastByKey.set(keys[index], row));
 
+    const replacements = new Map<number, any[]>();
     const toAppend: any[][] = [];
-    for (const key of keyOrder) {
-      const row = lastByKey.get(key);
-      if (!row) {
-        continue;
-      }
+    for (const [key, row] of lastByKey) {
       const existing = keyToIndex.get(key);
       if (existing !== undefined) {
-        this.dataContainer.replace(existing, row);
+        replacements.set(existing, row);
       } else {
         toAppend.push(row);
       }
     }
 
-    if (toAppend.length && !this.dataContainer.append(toAppend)) {
-      return false;
+    if (this.dataContainer instanceof ArrowDataContainer) {
+      if (!this.dataContainer.replaceRows(replacements, toAppend)) {
+        return false;
+      }
+    } else {
+      // Append can reject or throw. Do it before overwriting existing rows so a
+      // failed append leaves those rows and their cached state untouched.
+      if (toAppend.length && !this.dataContainer.append(toAppend)) {
+        return false;
+      }
+      for (const [index, row] of replacements) {
+        this.dataContainer.replace(index, row);
+      }
     }
 
     const nextIndexes =
@@ -436,7 +627,7 @@ class KeplerTable<F extends Field = Field> {
   }
 
   /**
-   * Remove rows by index in place. No-op for Arrow/DuckDB (no `remove`).
+   * Remove rows by index in place. No-op when the container has no `remove`.
    * @returns false when any index is invalid and the table is unchanged.
    */
   removeRows(indexes: number[]): boolean {
@@ -743,46 +934,105 @@ class KeplerTable<F extends Field = Field> {
     scaleType: string,
     range?: ColorRange
   ): number[] | string[] | [number, number] | null {
-    const {dataContainer, filteredIndexForDomain} = this;
+    return getColumnDomain(
+      this.dataContainer,
+      field,
+      scaleType,
+      range,
+      this.filteredIndexForDomain
+    );
+  }
 
-    if (!SCALE_TYPES[scaleType]) {
-      Console.error(`scale type ${scaleType} not supported`);
-      return null;
+  /** @internal Use the dataset's domain rows with this layer's polygon filters. */
+  getColumnLayerDomainForLayer(field: F, scaleType: string, layer: Layer, range?: ColorRange) {
+    return this.getColumnLayerDomainsForLayer(layer, [{field, scaleType, range}])[0];
+  }
+
+  /** @internal Calculate all requested domains in one pass over polygon membership. */
+  getColumnLayerDomainsForLayer(
+    layer: Layer,
+    columns: readonly LayerDomainRequest<F>[]
+  ): (VisualChannelDomain | null)[] {
+    const layerRows = this.filteredIndexByLayer[layer.id];
+    if (
+      !getApplicationConfig().enablePolygonFilteredLayerDomains ||
+      !layerRows ||
+      !this.filterRecord
+    ) {
+      return columns.map(({field, scaleType, range}) =>
+        this.getColumnLayerDomain(field, scaleType, range)
+      );
     }
 
-    const {valueAccessor} = field;
-    const indexValueAccessor = i => valueAccessor({index: i});
-    const sortFunction = getSortingFunction(field.type);
+    const {cpu, dynamicDomain, fixedDomain} = this.filterRecord;
+    const canReuseRenderRows = cpu.every(filter => dynamicDomain.includes(filter));
+    if (
+      this.filteredIndexForDomain === this.filteredIndex ||
+      (canReuseRenderRows && cpu.length === dynamicDomain.length)
+    ) {
+      return columns.map(({field, scaleType, range}) =>
+        categoricalScales.has(scaleType)
+          ? this.getColumnLayerDomain(field, scaleType, range)
+          : getColumnDomain(this.dataContainer, field, scaleType, range, layerRows)
+      );
+    }
 
-    switch (scaleType) {
-      case SCALE_TYPES.ordinal:
-      case SCALE_TYPES.customOrdinal:
-      case SCALE_TYPES.point:
-        // do not recalculate ordinal domain based on filtered data
-        // don't need to update ordinal domain every time
-        return getOrdinalDomain(dataContainer, valueAccessor);
+    const accumulators = columns.map(createDomainAccumulator);
+    const active = accumulators.filter((accumulator): accumulator is DomainAccumulator =>
+      Boolean(accumulator)
+    );
+    if (active.length) {
+      const row = {index: -1};
+      for (const index of this.iteratePolygonDomainRows(
+        layer,
+        layerRows,
+        fixedDomain,
+        canReuseRenderRows
+      )) {
+        row.index = index;
+        for (const accumulator of active) accumulator.add(row);
+      }
+    }
+    return columns.map(
+      ({field, scaleType, range}, i) =>
+        accumulators[i]?.finish() ?? this.getColumnLayerDomain(field, scaleType, range)
+    );
+  }
 
-      case SCALE_TYPES.quantile:
-        return getQuantileDomain(filteredIndexForDomain, indexValueAccessor, sortFunction);
+  private *iteratePolygonDomainRows(
+    layer: Layer,
+    renderRows: number[],
+    fixedDomain: Filter[],
+    canReuseRenderRows: boolean
+  ): IterableIterator<number> {
+    const domainRows = this.filteredIndexForDomain;
+    if (canReuseRenderRows) {
+      // Dynamic GPU filters can narrow the domain further. Intersect the existing sorted indexes.
+      let domainOffset = 0;
+      for (const index of renderRows) {
+        while (domainRows[domainOffset] < index) domainOffset++;
+        if (domainOffset === domainRows.length) break;
+        if (domainRows[domainOffset] === index) yield index;
+      }
+      return;
+    }
 
-      case SCALE_TYPES.jenks:
-        if (!range?.colors) {
-          Console.error(
-            'the range is either missing or it does not have colors available for Jenks scale domain calculation'
-          );
-          return null;
-        }
-        return getJenksDomain(filteredIndexForDomain, indexValueAccessor, range.colors.length);
-
-      case SCALE_TYPES.log:
-        return getLogDomain(filteredIndexForDomain, indexValueAccessor);
-
-      case SCALE_TYPES.quantize:
-      case SCALE_TYPES.linear:
-      case SCALE_TYPES.sqrt:
-      case SCALE_TYPES.custom:
-      default:
-        return getLinearDomain(filteredIndexForDomain, indexValueAccessor);
+    // Reuse the renderer's polygon result for CPU-visible rows. Evaluate geometry only for
+    // domain rows hidden by fixed-domain CPU filters, which the renderer never checked.
+    const matchesPolygon = getLayerPolygonFilter(layer, fixedDomain, this.dataContainer);
+    const cpuRows = this.filteredIndex;
+    const row = {index: -1};
+    let cpuOffset = 0;
+    let renderOffset = 0;
+    for (const index of domainRows) {
+      while (cpuRows[cpuOffset] < index) cpuOffset++;
+      if (cpuRows[cpuOffset] === index) {
+        while (renderRows[renderOffset] < index) renderOffset++;
+        if (renderRows[renderOffset] === index) yield index;
+      } else {
+        row.index = index;
+        if (!matchesPolygon || matchesPolygon(row)) yield index;
+      }
     }
   }
 
@@ -819,74 +1069,75 @@ export type Datasets = {
 // have to double excape
 const specialCharacterSet = `[#_&@\\.\\-\\ ]`;
 
-function foundMatchingFields(re, suffixPair, allNames, fieldName) {
-  const partnerIdx = allNames.findIndex(
-    d => d === fieldName.replace(re, match => match.replace(suffixPair[0], suffixPair[1]))
-  );
-  let altIdx = -1;
-  if (partnerIdx > -1) {
-    // if found partner, go on and look for altitude
-    ALTITUDE_FIELDS.some(alt => {
-      altIdx = allNames.findIndex(
-        d => d === fieldName.replace(re, match => match.replace(suffixPair[0], alt))
-      );
-      return altIdx > -1;
-    });
-  }
-  return {partnerIdx, altIdx};
-}
-/**
- * Find point fields pairs from fields
- *
- * @param fields
- * @returns found point fields
- */
+const pointFieldPatterns = [
+  ...TRIP_POINT_FIELDS.map(([lat, lng]) => ({
+    lat,
+    lng,
+    separated: new RegExp(`(^|${specialCharacterSet})${lat}(${specialCharacterSet}|$)`)
+  })),
+  ...TRIP_POINT_FIELDS.map(([lat, lng]) => ({
+    lat,
+    lng,
+    camelCase: lat[0].toUpperCase() + lat.slice(1)
+  }))
+];
+
+/** Find coordinate pairs and their matching altitude and numeric radius fields. */
 export function findPointFieldPairs(fields: Field[]): FieldPair[] {
-  const allNames = fields.map(f => f.name.toLowerCase());
+  const names = fields.map(field => field.name.toLowerCase());
+  const indexByName = new Map<string, number>();
+  names.forEach((name, index) => {
+    if (!indexByName.has(name)) indexByName.set(name, index);
+  });
 
-  // get list of all fields with matching suffixes
-  const acc: FieldPair[] = [];
-  return allNames.reduce((carry, fieldName, idx) => {
-    // This search for pairs will early exit if found.
-    for (const suffixPair of TRIP_POINT_FIELDS) {
-      // match first suffix
-      // (^|[#_&@\.\-\ ])lat([#_&@\.\-\ ]|$)
-      const re = new RegExp(`(^|${specialCharacterSet})${suffixPair[0]}(${specialCharacterSet}|$)`);
+  const reference = (fieldIdx: number) => ({fieldIdx, value: fields[fieldIdx].name});
+  const pairs: FieldPair[] = [];
+  const camelCasePairs: FieldPair[] = [];
 
-      if (re.test(fieldName)) {
-        const {partnerIdx, altIdx} = foundMatchingFields(re, suffixPair, allNames, fieldName);
+  names.forEach((name, idx) => {
+    for (const pattern of pointFieldPatterns) {
+      const {lat, lng} = pattern;
+      const separated = 'separated' in pattern ? pattern.separated : undefined;
+      const camelCase = 'camelCase' in pattern ? pattern.camelCase : undefined;
+      // Keep the existing delimiter matcher ahead of camelCase. Require a
+      // capitalized suffix so unrelated words ending in "lat" are not inferred.
+      const replace = separated?.test(name)
+        ? (suffix: string) => name.replace(separated, match => match.replace(lat, suffix))
+        : camelCase && fields[idx].name.endsWith(camelCase)
+        ? (suffix: string) => name.slice(0, -lat.length) + suffix
+        : null;
+      if (!replace) continue;
 
-        if (partnerIdx > -1) {
-          const trimName = fieldName.replace(re, '').trim();
+      const partnerIdx = indexByName.get(replace(lng));
+      if (partnerIdx === undefined) continue;
 
-          carry.push({
-            defaultName: trimName || 'point',
-            pair: {
-              lat: {
-                fieldIdx: idx,
-                value: fields[idx].name
-              },
-              lng: {
-                fieldIdx: partnerIdx,
-                value: fields[partnerIdx].name
-              },
-              ...(altIdx > -1
-                ? {
-                    altitude: {
-                      fieldIdx: altIdx,
-                      value: fields[altIdx].name
-                    }
-                  }
-                : {})
-            },
-            suffix: suffixPair
-          });
-          return carry;
-        }
-      }
+      const altIdx = ALTITUDE_FIELDS.map(alt => indexByName.get(replace(alt))).find(
+        index => index !== undefined
+      );
+      const radiusIdx = indexByName.get(replace('radius'));
+      const radiusType = radiusIdx === undefined ? undefined : fields[radiusIdx].type;
+      const trimName = separated ? name.replace(separated, '').trim() : replace('').trim();
+
+      // Some automatic layers use just the first one or two pairs. Keep
+      // the pairs recognized before camelCase support ahead of newly found pairs.
+      const matchedPairs = separated ? pairs : camelCasePairs;
+      matchedPairs.push({
+        defaultName: trimName || 'point',
+        pair: {
+          lat: reference(idx),
+          lng: reference(partnerIdx),
+          ...(altIdx === undefined ? {} : {altitude: reference(altIdx)}),
+          ...(radiusIdx !== undefined &&
+          (radiusType === ALL_FIELD_TYPES.integer || radiusType === ALL_FIELD_TYPES.real)
+            ? {radius: reference(radiusIdx)}
+            : {})
+        },
+        suffix: [lat, lng]
+      });
+      break;
     }
-    return carry;
-  }, acc);
+  });
+  return pairs.concat(camelCasePairs);
 }
 
 /**
@@ -1022,7 +1273,7 @@ export function getFieldValueAccessor<
     const format = f.format || '';
     return (d: {index: number} | any[]) => timeToUnixMilli(readFieldValue(i, dc, d), format);
   }
-  if (isInt64ArrowColumn(dc, i)) {
+  if (columnContainsBigInts(f) || isInt64ArrowColumn(dc, i)) {
     return (d: {index: number} | any[]) => {
       const value = readFieldValue(i, dc, d);
       return value == null ? value : Number(value);

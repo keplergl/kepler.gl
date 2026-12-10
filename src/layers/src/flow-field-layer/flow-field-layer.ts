@@ -12,18 +12,33 @@
 // Not the origin–destination Flow layer, and not @deck.gl-community geo-layers
 // ParticleLayer / WindLayer (those take a station WindField).
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {WebMercatorViewport} from '@deck.gl/core';
 import {ClipExtension} from '@deck.gl/extensions';
 import {PathLayer, PolygonLayer} from '@deck.gl/layers';
 import {TripsLayer} from '@deck.gl/geo-layers';
-import {GEOJSON_FIELDS, GEOARROW_METADATA_KEY, LAYER_TYPES} from '@kepler.gl/constants';
+import {ScenegraphLayer} from '@deck.gl/mesh-layers';
+import {Matrix4, Quaternion} from '@math.gl/core';
+import {lngLatToWorld} from '@math.gl/web-mercator';
+import {bisectRight} from 'd3-array';
+import {
+  CUSTOM_SCENEGRAPH_MODEL_ID,
+  GEOJSON_FIELDS,
+  GEOARROW_METADATA_KEY,
+  LAYER_TYPES,
+  SCALE_TYPES,
+  TRIP_LAYER_SCENEGRAPH_MODELS
+} from '@kepler.gl/constants';
 import {default as KeplerTable} from '@kepler.gl/table';
-import {Field} from '@kepler.gl/types';
+import {Field, LayerBaseConfig, LayerColorConfig, LayerSizeConfig} from '@kepler.gl/types';
 import {DATA_TYPES} from 'type-analyzer';
 import Layer, {LayerBaseConfigPartial} from '../base-layer';
+import {getFilterDataFunc} from '../aggregation-layer';
 import {getCentroidFromGeometry, parseGeoJsonRawFeature} from '../geojson-layer/geojson-utils';
 import {FindDefaultLayerPropsReturnValue} from '../layer-utils';
 import FlowFieldLayerIcon from './flow-field-layer-icon';
+import {fetchGltf} from '../scenegraph-layer/scenegraph-layer';
+import {tripVisConfigs} from '../trip-layer/trip-layer';
 
 type FlowPoint = {lat: number; lng: number; u: number; v: number; alt?: number};
 /** Point with a scalar height used to derive downhill u/v. */
@@ -43,10 +58,29 @@ type FlowGrid = {
   maxSpeed: number;
 };
 
+type FlowViewportState = {
+  streamlines: FlowTrip[];
+  streamlinesKey: string;
+  lineCache: Map<string, FlowTrip | null>;
+  cacheMeta: string;
+  viewSig: string;
+  moving: boolean;
+  settleTimer: ReturnType<typeof setTimeout> | number;
+  clipBounds: number[] | null;
+  onRedrawNeeded?: (() => void) | null;
+};
+
+type FlowAnimationProps = {cycleSeconds?: number; seamlessLoop?: boolean};
+
+function flowAnimationTime({cycleSeconds, seamlessLoop}: FlowAnimationProps): number {
+  const phase = (performance.now() / 1000 / Math.max(1, cycleSeconds || 20)) % 1;
+  return seamlessLoop ? 1 + phase : phase;
+}
+
 // Animate currentTime inside deck.gl so we never call kepler's onRedrawNeeded.
 // That callback dispatches updateMap({}) every frame, which MapViewStateContext
 // treats as an external viewport change and snaps pan/zoom back.
-class AnimatedTripsLayer extends TripsLayer<any, {cycleSeconds?: number; seamlessLoop?: boolean}> {
+class AnimatedTripsLayer extends TripsLayer<any, FlowAnimationProps> {
   draw(params: any) {
     // Skip until the PathLayer model exists. Calling PathLayer.draw without it
     // (or with empty/invalid geometry mid-update) can throw and disable the layer.
@@ -54,9 +88,7 @@ class AnimatedTripsLayer extends TripsLayer<any, {cycleSeconds?: number; seamles
       this.setNeedsRedraw();
       return;
     }
-    const cycle = Math.max(1, this.props.cycleSeconds || 20);
-    const phase = (performance.now() / 1000 / cycle) % 1;
-    const currentTime = this.props.seamlessLoop ? 1 + phase : phase;
+    const currentTime = flowAnimationTime(this.props);
     const {fadeTrail, trailLength} = this.props;
     this.state.model.shaderInputs.setProps({trips: {fadeTrail, trailLength, currentTime}});
     PathLayer.prototype.draw.call(this, params);
@@ -65,6 +97,26 @@ class AnimatedTripsLayer extends TripsLayer<any, {cycleSeconds?: number; seamles
 }
 
 AnimatedTripsLayer.layerName = 'AnimatedTripsLayer';
+
+// Only model positions/transforms change each frame; the cached trails and colors
+// remain untouched. Keep animation inside deck.gl, just like AnimatedTripsLayer.
+class AnimatedFlowScenegraphLayer extends ScenegraphLayer<
+  FlowTrip,
+  FlowAnimationProps & {animationTime: {currentTime: number}}
+> {
+  draw(params: any) {
+    if (!this.state.scenegraph) return;
+    this.props.animationTime.currentTime = flowAnimationTime(this.props);
+    const attributes = this.getAttributeManager();
+    attributes?.invalidate('getPosition');
+    attributes?.invalidate('getTransformMatrix');
+    this._updateAttributes();
+    super.draw(params);
+    this.setNeedsRedraw();
+  }
+}
+
+AnimatedFlowScenegraphLayer.layerName = 'AnimatedFlowScenegraphLayer';
 
 const clipExtension = new ClipExtension();
 
@@ -118,14 +170,14 @@ const SUPPORTED_COLUMN_MODES = [
 ];
 
 const COLUMN_LABELS = {
-  lat: 'Lat',
-  lng: 'Lng',
-  geojson: 'GeoJSON',
-  u: 'U (Eastward)',
-  v: 'V (Northward)',
-  speed: 'Speed',
-  direction: 'Direction (From)',
-  altitude: 'Altitude'
+  lat: 'lat',
+  lng: 'lng',
+  geojson: 'geojson',
+  u: 'flowField.u',
+  v: 'flowField.v',
+  speed: 'flowField.speed',
+  direction: 'flowField.direction',
+  altitude: 'altitude'
 };
 
 function normalizeColumnMode(mode: string | undefined): string {
@@ -250,6 +302,22 @@ function centroidFromRawFeature(
 }
 
 export const flowFieldVisConfigs = {
+  showTrails: {
+    type: 'boolean',
+    defaultValue: true,
+    label: 'layerVisConfigs.flowField.showTrails',
+    property: 'showTrails'
+  },
+  scenegraph: tripVisConfigs.scenegraph,
+  scenegraphEnabled: tripVisConfigs.scenegraphEnabled,
+  scenegraphCustomModelUrl: tripVisConfigs.scenegraphCustomModelUrl,
+  scenegraphColor: tripVisConfigs.scenegraphColor,
+  scenegraphColorEnabled: tripVisConfigs.scenegraphColorEnabled,
+  scenegraphUseTrailColor: tripVisConfigs.scenegraphUseTrailColor,
+  sizeScale: tripVisConfigs.sizeScale,
+  adjustRoll: tripVisConfigs.adjustRoll,
+  adjustPitch: tripVisConfigs.adjustPitch,
+  adjustYaw: tripVisConfigs.adjustYaw,
   opacity: {
     type: 'number',
     defaultValue: 0.55,
@@ -1297,6 +1365,36 @@ function collectStreamlines(
   return lines;
 }
 
+function sampleTripHead(trip: FlowTrip, currentTime: number, elevationMultiplier: number) {
+  const {path, timestamps} = trip;
+  // A half-open interval prevents two models appearing at a seamless-loop join.
+  if (currentTime < timestamps[0] || currentTime >= timestamps[timestamps.length - 1]) {
+    return null;
+  }
+  const index = bisectRight(timestamps, currentTime);
+  const start = path[index - 1];
+  const end = path[index];
+  if (!start || !end) return null;
+  const fraction =
+    (currentTime - timestamps[index - 1]) / (timestamps[index] - timestamps[index - 1]);
+  const position = [
+    start[0] + (end[0] - start[0]) * fraction,
+    start[1] + (end[1] - start[1]) * fraction,
+    ((start[2] || 0) + ((end[2] || 0) - (start[2] || 0)) * fraction) * elevationMultiplier
+  ];
+  const a = lngLatToWorld(start);
+  const b = lngLatToWorld(end);
+  return {position, yaw: Math.atan2(b[1] - a[1], b[0] - a[0])};
+}
+
+function modelRotation(roll: number, pitch: number, yaw: number) {
+  const radians = Math.PI / 180;
+  return new Quaternion()
+    .rotateZ(yaw * radians)
+    .rotateY(pitch * radians)
+    .rotateX(roll * radians);
+}
+
 /** Midpoint cell bounds around axis node i (half-way to neighbors). */
 function axisCellEdges(values: number[], i: number): [number, number] {
   const n = values.length;
@@ -1393,28 +1491,86 @@ function buildDebugGridLayers(
 }
 
 export default class FlowFieldLayer extends Layer {
-  declare _streamlines: FlowTrip[];
-  declare _streamlinesKey: string;
-  declare _lineCache: Map<string, FlowTrip | null>;
-  declare _cacheMeta: string;
-  declare _viewSig: string;
-  declare _moving: boolean;
-  declare _settleTimer: ReturnType<typeof setTimeout> | number;
-  declare _clipBounds: number[] | null;
-  declare _onRedrawNeeded: (() => void) | null | undefined;
+  private _viewportStates = new Map<number, FlowViewportState>();
 
   constructor(props: any) {
     super(props);
     this.registerVisConfig(flowFieldVisConfigs);
-    this._streamlines = [];
-    this._streamlinesKey = '';
-    this._lineCache = new Map();
-    this._cacheMeta = '';
-    this._viewSig = '';
-    this._moving = false;
-    this._settleTimer = 0;
-    this._clipBounds = null;
-    this._onRedrawNeeded = null;
+  }
+
+  private _resetViewportStates(): void {
+    for (const state of this._viewportStates.values()) {
+      clearTimeout(state.settleTimer);
+    }
+    this._viewportStates.clear();
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Trail color', type: 'color'},
+      {name: 'scenegraphColor', label: 'Model color', type: 'color'},
+      {
+        name: 'strokeWidth',
+        label: 'Stroke width',
+        range: this.visConfigSettings.strokeWidth.range,
+        step: this.visConfigSettings.strokeWidth.step
+      },
+      {
+        name: 'trailLength',
+        label: 'Trail length',
+        range: this.visConfigSettings.trailLength.range,
+        step: this.visConfigSettings.trailLength.step
+      },
+      {
+        name: 'elevationMultiplier',
+        label: 'Elevation multiplier',
+        range: this.visConfigSettings.elevationMultiplier.range,
+        step: this.visConfigSettings.elevationMultiplier.step
+      },
+      {
+        name: 'sizeScale',
+        label: 'Model size',
+        range: this.visConfigSettings.sizeScale.range,
+        step: this.visConfigSettings.sizeScale.step
+      },
+      {
+        name: 'adjustRoll',
+        label: 'Model roll',
+        range: this.visConfigSettings.adjustRoll.range,
+        step: this.visConfigSettings.adjustRoll.step
+      },
+      {
+        name: 'adjustPitch',
+        label: 'Model pitch',
+        range: this.visConfigSettings.adjustPitch.range,
+        step: this.visConfigSettings.adjustPitch.step
+      },
+      {
+        name: 'adjustYaw',
+        label: 'Model yaw',
+        range: this.visConfigSettings.adjustYaw.range,
+        step: this.visConfigSettings.adjustYaw.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' ||
+          (!this.config.visConfig.colorBySpeed &&
+            (this.config.visConfig.showTrails !== false ||
+              (this.config.visConfig.scenegraphEnabled &&
+                this.config.visConfig.scenegraphColorEnabled &&
+                this.config.visConfig.scenegraphUseTrailColor)))) &&
+        (!['strokeWidth', 'trailLength'].includes(prop.name) ||
+          this.config.visConfig.showTrails !== false) &&
+        (!['sizeScale', 'adjustRoll', 'adjustPitch', 'adjustYaw', 'scenegraphColor'].includes(
+          prop.name
+        ) ||
+          this.config.visConfig.scenegraphEnabled) &&
+        (prop.name !== 'scenegraphColor' ||
+          (this.config.visConfig.scenegraphColorEnabled &&
+            !this.config.visConfig.scenegraphUseTrailColor))
+    );
   }
 
   get type(): string {
@@ -1444,6 +1600,7 @@ export default class FlowFieldLayer extends Layer {
   get noneLayerDataAffectingProps() {
     return [
       ...super.noneLayerDataAffectingProps,
+      'showTrails',
       'strokeWidth',
       'trailLength',
       'cycleSeconds',
@@ -1453,8 +1610,27 @@ export default class FlowFieldLayer extends Layer {
       'zoomResponse',
       'colorBySpeed',
       'colorRange',
-      'elevationMultiplier'
+      'elevationMultiplier',
+      'scenegraph',
+      'scenegraphEnabled',
+      'scenegraphCustomModelUrl',
+      'scenegraphColor',
+      'scenegraphColorEnabled',
+      'scenegraphUseTrailColor',
+      'sizeScale',
+      'adjustRoll',
+      'adjustPitch',
+      'adjustYaw'
     ];
+  }
+
+  getVisualChannelDescription(key: string) {
+    return key === 'color'
+      ? {
+          label: 'property.color',
+          measure: this.config.visConfig.colorBySpeed ? 'tooltip.speed' : undefined
+        }
+      : super.getVisualChannelDescription(key);
   }
 
   hasAllColumns(): boolean {
@@ -1463,6 +1639,25 @@ export default class FlowFieldLayer extends Layer {
     }
     // Position: either lat+lng or a GeoJSON geometry column.
     return hasLatLngPosition(this.config.columns) || hasGeojsonPosition(this.config.columns);
+  }
+
+  updateLayerConfig<
+    LayerConfig extends LayerBaseConfig &
+      Partial<LayerColorConfig & LayerSizeConfig> = LayerBaseConfig
+  >(newConfig: Partial<LayerConfig>): this {
+    const {columns, dataId} = this.config;
+    super.updateLayerConfig(newConfig);
+    const positionsChanged = ['lat', 'lng', 'geojson'].some(
+      key =>
+        columns[key]?.fieldIdx !== this.config.columns[key]?.fieldIdx ||
+        columns[key]?.value !== this.config.columns[key]?.value
+    );
+    // Incomplete columns make the reducer skip formatLayerData. Invalidate the
+    // old extent here; formatting restores bounds once the layer is configured.
+    if (positionsChanged || dataId !== this.config.dataId) {
+      this.updateMeta({bounds: null});
+    }
+    return this;
   }
 
   getDefaultLayerConfig(config: LayerBaseConfigPartial = {} as LayerBaseConfigPartial) {
@@ -1546,6 +1741,14 @@ export default class FlowFieldLayer extends Layer {
   }
 
   formatLayerData(datasets: any) {
+    this.updateMeta({bounds: null});
+    // Streamline colors use the grid speed, not a copied color-by-field channel.
+    // Reset the legend too when the data no longer produces a grid.
+    this.updateLayerConfig({
+      colorField: null,
+      colorScale: SCALE_TYPES.quantize,
+      colorDomain: [0, 1]
+    });
     if (this.config.dataId === null) {
       return {};
     }
@@ -1553,7 +1756,17 @@ export default class FlowFieldLayer extends Layer {
     if (!dataset) {
       return {};
     }
-    const {dataContainer, filteredIndex, fields} = dataset;
+    const {dataContainer, fields, gpuFilter} = dataset;
+    // Numeric GPU filters are not included in the CPU index, but the grid is built on CPU.
+    const hasFilter = Object.values(gpuFilter.filterValueUpdateTriggers).some(
+      trigger => trigger !== null
+    );
+    const filterData = hasFilter
+      ? getFilterDataFunc(gpuFilter.filterRange, gpuFilter.filterValueAccessor(dataContainer)())
+      : null;
+    const filteredIndex = filterData
+      ? dataset.filteredIndex.filter(index => filterData({index}))
+      : dataset.filteredIndex;
     const {lat, lng, geojson, u, v, speed, direction, altitude} = this.config.columns;
     const mode = normalizeColumnMode(this.config.columnMode);
     // Prefer lat/lng when both are set; GeoJSON is the fallback position source.
@@ -1572,10 +1785,13 @@ export default class FlowFieldLayer extends Layer {
 
     const geoEncoding = useGeojson ? getGeoArrowEncoding(fields?.[geojson.fieldIdx]) : undefined;
 
-    const readLatLng = (idx: number): {lat: number; lng: number} | null => {
+    const readLatLng = (
+      idx: number,
+      container = dataContainer
+    ): {lat: number; lng: number} | null => {
       if (useGeojson) {
         const centroid = centroidFromRawFeature(
-          dataContainer.valueAt(idx, geojson.fieldIdx),
+          container.valueAt(idx, geojson.fieldIdx),
           geoEncoding
         );
         if (!centroid) {
@@ -1583,13 +1799,20 @@ export default class FlowFieldLayer extends Layer {
         }
         return {lng: centroid[0], lat: centroid[1]};
       }
-      const latVal = dataContainer.valueAt(idx, lat.fieldIdx);
-      const lngVal = dataContainer.valueAt(idx, lng.fieldIdx);
+      const latVal = container.valueAt(idx, lat.fieldIdx);
+      const lngVal = container.valueAt(idx, lng.fieldIdx);
       if (!Number.isFinite(latVal) || !Number.isFinite(lngVal)) {
         return null;
       }
       return {lat: latVal, lng: lngVal};
     };
+
+    // Zoom to layer uses the dataset's positions, independently of flow values and filters.
+    const bounds = this.getPointsBounds(dataContainer, ({index}, container) => {
+      const position = readLatLng(index, container);
+      return position ? [position.lng, position.lat] : [];
+    });
+    this.updateMeta({bounds});
 
     if (altitudeMode) {
       if (!altitude || altitude.fieldIdx < 0) {
@@ -1605,17 +1828,15 @@ export default class FlowFieldLayer extends Layer {
         }
         altPoints.push({lat: pos.lat, lng: pos.lng, alt: altVal});
       }
-      this._streamlinesKey = '';
-      this._cacheMeta = '';
-      this._lineCache = new Map();
-      this._clipBounds = null;
-      this._viewSig = '';
-      this._moving = false;
+      this._resetViewportStates();
       const grid = buildGridFromAltitude(
         altPoints,
         this.config.visConfig.smoothing,
         this.config.visConfig.gridResolution
       );
+      if (grid) {
+        this.updateLayerConfig({colorDomain: [grid.minSpeed, grid.maxSpeed]});
+      }
       return {data: altPoints, grid};
     }
 
@@ -1634,10 +1855,10 @@ export default class FlowFieldLayer extends Layer {
       let uu;
       let vv;
       if (speedMode) {
-        const converted = meteorologicalToUV(
-          dataContainer.valueAt(idx, speed.fieldIdx),
-          dataContainer.valueAt(idx, direction.fieldIdx)
-        );
+        const speedValue = dataContainer.valueAt(idx, speed.fieldIdx);
+        const directionValue = dataContainer.valueAt(idx, direction.fieldIdx);
+        if (!Number.isFinite(speedValue) || !Number.isFinite(directionValue)) continue;
+        const converted = meteorologicalToUV(speedValue, directionValue);
         uu = converted.u;
         vv = converted.v;
       } else {
@@ -1656,29 +1877,42 @@ export default class FlowFieldLayer extends Layer {
       });
     }
 
-    this._streamlinesKey = '';
-    this._cacheMeta = '';
-    this._lineCache = new Map();
-    this._clipBounds = null;
-    this._viewSig = '';
-    this._moving = false;
+    this._resetViewportStates();
     const grid = buildGrid(
       points,
       this.config.visConfig.smoothing,
       this.config.visConfig.gridResolution
     );
+    if (grid) {
+      this.updateLayerConfig({colorDomain: [grid.minSpeed, grid.maxSpeed]});
+    }
     return {data: points, grid};
   }
 
   renderLayer(opts: any) {
-    const {data, mapState, layerCallbacks, visible} = opts;
+    const {data, mapState, layerCallbacks, visible, mapIndex = 0} = opts;
     const {visConfig, isVisible, color} = this.config;
     // Honor split-map visibility from renderDeckGlLayer (`visible`), not only config.
     if (!isVisible || visible === false || !data?.grid) {
       return [];
     }
 
-    this._onRedrawNeeded = layerCallbacks?.onRedrawNeeded;
+    // Map indices are stable across redraws, pans, and split close/reopen.
+    let viewport = this._viewportStates.get(mapIndex);
+    if (!viewport) {
+      viewport = {
+        streamlines: [],
+        streamlinesKey: '',
+        lineCache: new Map(),
+        cacheMeta: '',
+        viewSig: '',
+        moving: false,
+        settleTimer: 0,
+        clipBounds: null
+      };
+      this._viewportStates.set(mapIndex, viewport);
+    }
+    viewport.onRedrawNeeded = layerCallbacks?.onRedrawNeeded;
 
     const meta = [
       visConfig.linesPerScreen,
@@ -1687,41 +1921,56 @@ export default class FlowFieldLayer extends Layer {
       visConfig.seamlessLoop ? 1 : 0
     ].join(':');
 
-    if (this._cacheMeta !== meta) {
-      this._lineCache = new Map();
-      this._cacheMeta = meta;
-      this._streamlinesKey = '';
-      this._moving = false;
+    if (viewport.cacheMeta !== meta) {
+      viewport.lineCache = new Map();
+      viewport.cacheMeta = meta;
+      viewport.streamlinesKey = '';
+      viewport.moving = false;
+      clearTimeout(viewport.settleTimer);
+      viewport.settleTimer = 0;
     }
 
     const viewSig = viewSignature(mapState);
-    if (this._viewSig && this._viewSig !== viewSig) {
-      this._moving = true;
-      if (this._settleTimer) {
-        clearTimeout(this._settleTimer);
+    if (viewport.viewSig && viewport.viewSig !== viewSig) {
+      viewport.moving = true;
+      if (viewport.settleTimer) {
+        clearTimeout(viewport.settleTimer);
       }
-      this._settleTimer = setTimeout(() => {
-        this._moving = false;
-        this._streamlinesKey = '';
-        this._onRedrawNeeded?.();
+      viewport.settleTimer = setTimeout(() => {
+        viewport.settleTimer = 0;
+        viewport.moving = false;
+        viewport.streamlinesKey = '';
+        viewport.onRedrawNeeded?.();
       }, SETTLE_MS);
     }
-    this._viewSig = viewSig;
+    viewport.viewSig = viewSig;
 
-    if (!this._moving) {
+    if (!viewport.moving) {
       let seedWindow = streamlineWindow(data.grid, mapState, visConfig);
-      if (this._streamlinesKey !== seedWindow.rangeKey) {
-        this._streamlines = collectStreamlines(data.grid, visConfig, this._lineCache, seedWindow);
-        if (!this._streamlines.length) {
+      if (viewport.streamlinesKey !== seedWindow.rangeKey) {
+        viewport.streamlines = collectStreamlines(
+          data.grid,
+          visConfig,
+          viewport.lineCache,
+          seedWindow
+        );
+        if (!viewport.streamlines.length) {
           seedWindow = streamlineWindow(data.grid, mapState, {...visConfig, zoomResponse: 0});
-          this._streamlines = collectStreamlines(data.grid, visConfig, this._lineCache, seedWindow);
+          viewport.streamlines = collectStreamlines(
+            data.grid,
+            visConfig,
+            viewport.lineCache,
+            seedWindow
+          );
         }
-        this._streamlinesKey = seedWindow.rangeKey;
-        this._clipBounds = seedWindow.clipBounds;
+        viewport.streamlinesKey = seedWindow.rangeKey;
+        viewport.clipBounds = seedWindow.clipBounds;
       }
     }
 
-    const trips = (this._streamlines || []).filter(isValidTrip);
+    // collectStreamlines validates every trip before caching this array. Keep its
+    // identity on redraws so deck.gl does not rebuild unchanged trail attributes.
+    const trips = viewport.streamlines;
     const blendingParameters = mapState?.layerParameters ?? {};
     const elevationMultiplier = Math.max(0, visConfig.elevationMultiplier ?? 1);
     const debugLayers = visConfig.debugGrid
@@ -1739,7 +1988,7 @@ export default class FlowFieldLayer extends Layer {
     const opacity = Math.max(0, Math.min(1, visConfig.opacity ?? 0.85));
     const [r, g, b] = color || [186, 233, 223];
     const view = viewportBounds(mapState);
-    const clipBounds = this._clipBounds || [view.minLng, view.minLat, view.maxLng, view.maxLat];
+    const clipBounds = viewport.clipBounds || [view.minLng, view.minLat, view.maxLng, view.maxLat];
     if (!clipBounds.every(isFiniteNumber)) {
       return debugLayers;
     }
@@ -1753,6 +2002,77 @@ export default class FlowFieldLayer extends Layer {
     ) as any;
 
     const hasAltitude = Boolean(data.grid?.alt);
+
+    const model = visConfig.scenegraphEnabled
+      ? TRIP_LAYER_SCENEGRAPH_MODELS.find(d => d.id === visConfig.scenegraph)
+      : null;
+    const modelUrl =
+      model?.id === CUSTOM_SCENEGRAPH_MODEL_ID ? visConfig.scenegraphCustomModelUrl : model?.url;
+    const modelLayers: AnimatedFlowScenegraphLayer[] = [];
+    if (model && modelUrl) {
+      const animationTime = {currentTime: flowAnimationTime(visConfig)};
+      const rotation = modelRotation(
+        visConfig.adjustRoll || 0,
+        -(visConfig.adjustPitch || 0),
+        -(visConfig.adjustYaw || 0)
+      ).multiply(modelRotation(model.angles[0], model.angles[1], model.angles[2]));
+      const scale = model.scale * Math.pow(2, visConfig.sizeScale ?? 1);
+      const getHead = (trip: FlowTrip) =>
+        sampleTripHead(trip, animationTime.currentTime, elevationMultiplier);
+      const modelColor = visConfig.scenegraphColorEnabled
+        ? visConfig.scenegraphUseTrailColor
+          ? getColor
+          : visConfig.scenegraphColor || [255, 255, 255]
+        : [255, 255, 255];
+      modelLayers.push(
+        new AnimatedFlowScenegraphLayer({
+          id: `${this.id}-scenegraph`,
+          data: trips,
+          scenegraph: modelUrl,
+          fetch: fetchGltf,
+          animationTime,
+          cycleSeconds: visConfig.cycleSeconds,
+          seamlessLoop: visConfig.seamlessLoop,
+          getPosition: trip => getHead(trip)?.position || [0, 0, 0],
+          getTransformMatrix: trip => {
+            const head = getHead(trip);
+            return new Matrix4()
+              .fromQuaternion(new Quaternion().rotateZ(head?.yaw || 0).multiply(rotation))
+              .scale(head ? scale : 0);
+          },
+          getColor: modelColor,
+          _lighting: 'pbr',
+          _animations: {'*': {speed: 5}},
+          pickable: false,
+          wrapLongitude: false,
+          parameters: {depthTest: true, ...blendingParameters},
+          extensions: [clipExtension],
+          clipByInstance: true,
+          clipBounds,
+          updateTriggers: {
+            getPosition: elevationMultiplier,
+            getTransformMatrix: [elevationMultiplier, scale, ...rotation],
+            getColor: [
+              visConfig.scenegraphColorEnabled,
+              visConfig.scenegraphUseTrailColor,
+              visConfig.scenegraphColor,
+              visConfig.colorBySpeed,
+              visConfig.colorRange,
+              minSpeed,
+              maxSpeed,
+              r,
+              g,
+              b,
+              opacity
+            ]
+          }
+        } as any)
+      );
+    }
+
+    if (visConfig.showTrails === false) {
+      return [...debugLayers, ...modelLayers];
+    }
 
     return [
       ...debugLayers,
@@ -1790,7 +2110,8 @@ export default class FlowFieldLayer extends Layer {
         extensions: [clipExtension],
         clipByInstance: false,
         clipBounds
-      } as any)
+      } as any),
+      ...modelLayers
     ];
   }
 }

@@ -7,14 +7,23 @@
 
 **kepler.gl is a pure client side app. Data lives only in your machine/browser.  No information or maps is sent back up to our server.**
 
-- Choose one of three ways to add data to your map
+- Choose how to add data to your map
 
 |   |   |
 |---|---|
 | **Local files**  | <span style="font-weight:normal">Upload CSV, GeoJSON, GeoJSONL, KML, GPX, TCX, Shapefile, Excel, FlatGeobuf, Arrow, or Parquet files, or a zip of those files. Files are parsed in your browser, so available memory limits how large a file you can load. For data that does not fit in memory, use a tileset instead.<span>  |
+| **Paste** | Paste CSV text with a header row, GeoJSON, or a list of H3 cell IDs separated by commas or whitespace. Kepler.gl detects the format and reports invalid inputs before importing. |
 | **From URL**  | Directly load data or map json by pasting a remote URL. Supported extensions include `csv`, `geojson`, `json`, `geojsonl`, `kml`, `gpx`, `tcx`, `shp`, `xlsx`, `fgb`, `arrow`, and `parquet`. Make sure the url contains the file extension. CORS policy must be defined on your custom url domain. |
 | **Sample data**  | Load one of kepler.gl’s sample datasets. The sample map data and config are directly loaded from  [kepler.gl-data github][kepler.gl-data-github] repo  |
 
+
+The **Paste** tab is available by default. Embedding apps can hide it before mounting Kepler.gl without disabling file imports:
+
+```ts
+import {initApplicationConfig} from '@kepler.gl/utils';
+
+initApplicationConfig({supportPaste: false});
+```
 
 ## Supported Projection Coordinate System
 kepler.gl only supports **[Web Mercator](https://en.wikipedia.org/wiki/Web_Mercator_projection) EPSG:3857 -- WGS84**.
@@ -97,6 +106,53 @@ id,geometry
 ```
 
 ### GeoJSON
+
+**Large integer identifiers:** Encode identifiers outside JavaScript’s safe integer range (±9,007,199,254,740,991) as JSON strings in the source file or pasted GeoJSON. For example, use `"record_id": "9007199254740993"` rather than `"record_id": 9007199254740993`. Unquoted values can round during import, making different IDs appear identical. Changing the field type after import cannot recover the original digits.
+
+**Reserved property name:** Kepler.gl uses `_geojson` for its internal geometry column. A feature property named `_geojson` will not appear as a separate dataset field and is omitted from GeoJSON export. To keep the value, rename the key inside each feature's `properties` object to an unused name, such as `source_code`, before importing. Leave the feature's `geometry` unchanged.
+
+#### Coordinate order and legacy arrays
+
+**Use explicit GeoJSON for new data.** Its positions use `[longitude, latitude]`, with optional altitude. Bare arrays are a legacy shorthand with different point and line conventions:
+
+| Input | Coordinate order | Parser behavior |
+| --- | --- | --- |
+| GeoJSON geometry | `[longitude, latitude]` | Keeps coordinate order |
+| Bare point `[-74, 40]` | `[longitude, latitude]` | Keeps coordinate order |
+| Bare line `[[40, -74], [41, -73]]` | `[latitude, longitude]` | Reverses each pair |
+
+Bare arrays must be actual values in a field treated as `geojson`; names such as `_geojson` and `all_points` can trigger that detection. For CSV, use a [complete geometry string](#3-embed-geometries-in-csv), not an array-looking string.
+
+**Bare lines discard altitude and later components.** For those values, use explicit GeoJSON and, for animation, the [Trip layer format](../c-types-of-layers/k-trip.md).
+
+For example, this geometry represents the same locations as the bare line above:
+
+```json
+{
+  "type": "LineString",
+  "coordinates": [[-74, 40], [-73, 41]]
+}
+```
+
+Use it as a dataset cell, or wrap it in a Feature for a standalone GeoJSON file.
+
+##### Why we keep the existing convention
+
+- **Compatibility:** changing bare lines to longitude-first would move existing lines and saved maps.
+- **Both conventions are used:** [Leaflet](https://leafletjs.com/reference.html#polyline) and [`@mapbox/polyline.decode()`](https://github.com/mapbox/polyline#readme) use latitude first; [GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946#section-3.1.1) uses longitude first. Ambiguous coordinate values cannot reliably reveal the intended order.
+- **An explicit alternative exists:** GeoJSON already accepts longitude-first lines. Making the shorthand forms uniform does not justify a compatibility break.
+
+The swap dates to the [2018 source](https://github.com/keplergl/kepler.gl/blob/10655c7b141fc8dbe561526eefa040f11b106697/src/layers/geojson-layer/geojson-utils.js#L52-L62); its original motivation is unknown. The branch became unreachable in [#699](https://github.com/keplergl/kepler.gl/pull/699) and was restored in [#3642](https://github.com/keplergl/kepler.gl/pull/3642). [#4009](https://github.com/keplergl/kepler.gl/pull/4009) retains its behavior, including the loss of extra components.
+
+##### Export and import
+
+| Export | What happens |
+| --- | --- |
+| **Map JSON with data** | Saves original cells. Bare arrays are interpreted again on import; export does not normalize or repeatedly swap them. |
+| **Map HTML** | Embeds data and normally pins a kepler.gl version. Behavior stays the same while that runtime is retained. |
+| **Data as GeoJSON**, where available | Writes explicit longitude-first geometries at their interpreted locations. |
+
+Keeping the parser convention preserves existing map locations. No coordinate-order migration or automatic detection is introduced.
 
 #### 1. Feature types
 

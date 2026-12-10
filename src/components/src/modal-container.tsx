@@ -6,7 +6,7 @@ import {css} from 'styled-components';
 import get from 'es-toolkit/compat/get';
 import document from 'global/document';
 
-import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {
   exportData,
   getFileFormatNames,
@@ -54,7 +54,13 @@ import {
   OVERWRITE_MAP_ID
 } from '@kepler.gl/constants';
 
-import {MapState, UiState, OnSuccessCallBack, OnErrorCallBack} from '@kepler.gl/types';
+import {
+  MapState,
+  UiState,
+  OnSuccessCallBack,
+  OnErrorCallBack,
+  ProtoDataset
+} from '@kepler.gl/types';
 
 import {
   VisStateActions,
@@ -97,12 +103,17 @@ const ExportVideoModalStyle = css`
   max-width: 960px;
 `;
 
+export const ExportMapModalStyle = css`
+  max-width: 728px;
+`;
+
 const DefaultStyle = css`
   max-width: 960px;
 `;
 
 export type ModalContainerProps = {
   appName: string;
+  appWebsite?: string;
   rootNode: React.ReactInstance | null | undefined;
   containerW: number;
   containerH: number;
@@ -289,6 +300,24 @@ export default function ModalContainerFactory(
       });
     };
 
+    _onAddPastedData = (dataset: ProtoDataset) => {
+      const baseLabel = dataset.info.label;
+      let label = baseLabel;
+      if (label) {
+        const usedLabels = new Set(
+          Object.values(this.props.visState.datasets).map(item => item.label)
+        );
+        for (let suffix = 2; usedLabels.has(label); suffix++) {
+          label = `${baseLabel} ${suffix}`;
+        }
+      }
+      this.props.visStateActions.updateVisData(
+        label === baseLabel ? dataset : {...dataset, info: {...dataset.info, label}},
+        {autoCreateLayers: true, centerMap: true, padding: 48}
+      );
+      this._closeModal();
+    };
+
     _onTilesetAdded = (
       tileset: {name: string; type: string; metadata: Record<string, any>},
       processedMetadata?: Record<string, any>,
@@ -305,11 +334,12 @@ export default function ModalContainerFactory(
             ...processedMetadata,
             ...tileset.metadata
           },
-          // Vector tile layer supports GPU filtering for numeric and boolean fields
+          // Numeric/boolean ranges use GPU filtering; vector tiles also support string categories.
           supportedFilterTypes: [
             ALL_FIELD_TYPES.real,
             ALL_FIELD_TYPES.integer,
-            ALL_FIELD_TYPES.boolean
+            ALL_FIELD_TYPES.boolean,
+            ...(tileset.type === DatasetType.VECTOR_TILE ? [ALL_FIELD_TYPES.string] : [])
           ],
           disableDataOperation: true
         },
@@ -322,11 +352,9 @@ export default function ModalContainerFactory(
     };
 
     _onExportImage = () => {
-      if (!this.props.uiState.exportImage.processing) {
-        exportImage(
-          this.props.uiState.exportImage,
-          this.props.uiState.exportImage.fileName || `${this.props.appName}.png`
-        );
+      const {exportImage: image} = this.props.uiState;
+      if (!image.processing && image.imageDataUri) {
+        exportImage(image, image.fileName || `${this.props.appName}.png`);
         this.props.uiStateActions.cleanupExportImage();
         this._closeModal();
       }
@@ -341,23 +369,48 @@ export default function ModalContainerFactory(
       });
     };
 
+    _onExportMapError = (error: unknown) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.props.uiStateActions.addNotification({
+        id: 'EXPORT_MAP_ERROR_ID',
+        type: 'error',
+        topic: 'global',
+        message: `Failed to export map: ${detail}`
+      });
+    };
+
     _onExportMap = () => {
       const {uiState} = this._propsWithMapInfoDraft();
-      const {format, includeLayerApiKeys, fileName} = uiState.exportMap;
-      (format === EXPORT_MAP_FORMATS.HTML ? exportHtml : exportJson)(
-        this._propsWithMapInfoDraft(),
-        {
-          ...(uiState.exportMap[format] || {}),
-          includeLayerApiKeys,
-          fileName
-        }
-      );
-      this._commitMapInfoDraft();
-      this._closeModal();
+      const {format, includeLayerApiKeys, fileName, appName, appWebsite, appIcon, appNameColor} =
+        uiState.exportMap;
+      try {
+        (format === EXPORT_MAP_FORMATS.HTML ? exportHtml : exportJson)(
+          this._propsWithMapInfoDraft(),
+          {
+            ...(uiState.exportMap[format] || {}),
+            includeLayerApiKeys,
+            fileName,
+            appName,
+            appWebsite,
+            appIcon,
+            appNameColor
+          }
+        );
+        this._commitMapInfoDraft();
+        this._closeModal();
+      } catch (error) {
+        this._onExportMapError(error);
+      }
     };
 
     _exportFileToCloud = ({provider, isPublic, overwrite, closeModal}) => {
-      const toSave = exportMap(this._propsWithMapInfoDraft());
+      let toSave;
+      try {
+        toSave = exportMap(this._propsWithMapInfoDraft());
+      } catch (error) {
+        this._onExportMapError(error);
+        return;
+      }
       this._commitMapInfoDraft();
 
       this.props.providerActions.exportFileToCloud({
@@ -449,6 +502,7 @@ export default function ModalContainerFactory(
                 showAllTableColumns={visStateActions.showAllTableColumns}
                 copyTableColumn={visStateActions.copyTableColumn}
                 renameTableColumn={visStateActions.renameTableColumn}
+                changeTableColumnType={visStateActions.changeTableColumnType}
                 deleteTableColumn={visStateActions.deleteTableColumn}
                 createFilterFromColumn={(id, column) =>
                   visStateActions.createOrUpdateFilter(undefined, id, column)
@@ -475,7 +529,12 @@ export default function ModalContainerFactory(
             // validate options
             if (datasetKeyToRemove && datasets && datasets[datasetKeyToRemove]) {
               template = (
-                <DeleteDatasetModal dataset={datasets[datasetKeyToRemove]} layers={layers} />
+                <DeleteDatasetModal
+                  dataset={datasets[datasetKeyToRemove]}
+                  layers={layers}
+                  filters={visState.filters}
+                  datasets={datasets}
+                />
               );
               modalProps = {
                 title: 'modal.title.deleteDataset',
@@ -499,6 +558,8 @@ export default function ModalContainerFactory(
                 {...providerState}
                 onClose={this._closeModal}
                 onFileUpload={this._onFileUpload}
+                onAddPastedData={this._onAddPastedData}
+                layerClasses={visState.layerClasses}
                 onAddRemoteDataset={this._onAddRemoteDataset}
                 onConfirmAddData={this._onConfirmAddData}
                 stagedToAdd={visState.stagedToAdd}
@@ -542,7 +603,7 @@ export default function ModalContainerFactory(
               onConfirm: this._onExportImage,
               confirmButton: {
                 large: true,
-                disabled: uiState.exportImage.processing,
+                disabled: uiState.exportImage.processing || !uiState.exportImage.imageDataUri,
                 children: 'modal.button.download'
               }
             };
@@ -580,12 +641,16 @@ export default function ModalContainerFactory(
             });
             template = (
               <ExportMapModal
+                datasets={visState.datasets}
+                appName={this.props.appName}
+                appWebsite={this.props.appWebsite}
                 config={keplerGlConfig}
                 options={uiState.exportMap}
                 mapInfo={visState.mapInfo}
                 onChangeExportMapFormat={uiStateActions.setExportMapFormat}
                 onEditUserMapboxAccessToken={uiStateActions.setUserMapboxAccessToken}
                 onChangeExportMapHTMLMode={uiStateActions.setExportHTMLMapMode}
+                onChangeExportMapBranding={uiStateActions.setExportMapBranding}
                 onChangeExportIncludeLayerApiKeys={uiStateActions.setExportIncludeLayerApiKeys}
                 onChangeExportMapFileName={uiStateActions.setExportMapFileName}
                 onMapInfoDraft={this._onMapInfoDraft}
@@ -593,7 +658,7 @@ export default function ModalContainerFactory(
             );
             modalProps = {
               title: 'modal.title.exportMap',
-              cssStyle: '',
+              cssStyle: ExportMapModalStyle,
               footer: true,
               onCancel: this._closeModal,
               onConfirm: this._onExportMap,
@@ -613,6 +678,7 @@ export default function ModalContainerFactory(
                 mapStyle={mapStyle}
                 visState={visState}
                 exportVideo={uiState.exportVideo}
+                cameraAnimationEnabled={Boolean(uiState.mapControls?.cameraTour?.show)}
                 containerW={containerW}
                 visStateActions={visStateActions}
                 uiStateActions={uiStateActions}
@@ -662,7 +728,7 @@ export default function ModalContainerFactory(
                 fileName={uiState.exportMap.fileName}
                 onChangeFileName={uiStateActions.setExportMapFileName}
                 onMapInfoDraft={this._onMapInfoDraft}
-                onSetMapInfo={visStateActions.setMapInfo}
+                onSetMapInfo={this._onMapInfoDraft}
                 cleanupExportImage={uiStateActions.cleanupExportImage}
                 onUpdateImageSetting={uiStateActions.setExportImageSetting}
                 onCancel={this._closeModal}

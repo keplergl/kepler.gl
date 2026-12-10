@@ -10,6 +10,12 @@ Single feature layers render 1 feature
 
 Point layers draw points for a given event or object based on its location - latitude and longitude.
 
+## Voronoi Mosaic
+
+[Voronoi Mosaic](t-voronoi.md) creates irregular nearest-site cells around point locations.
+Color cells by an attribute to compare stores, stations, sensors, and facilities. Cell
+boundaries follow the point distribution; they do not represent travel-time catchments.
+
 ## Arc
 
 ![Arc layer](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/c-arc-layer.png 'Arc layer')
@@ -153,6 +159,14 @@ Supported URL templates:
   - landsat-c2-l1 — https://planetarycomputer.microsoft.com/api/stac/v1/collections/landsat-c2-l1
 
 For step-by-step instructions, see [Raster Tile Layer — How to add](./n-raster-tile-layer.md).
+
+## Zarr Layer (experimental)
+
+Zarr layers display raster slices from remote climate and weather datasets. Select a variable and use numeric, categorical, or time coordinates as a timeline axis.
+
+Zarr is enabled by default, including in the demo app. Set `enableZarrLayer: false` in the application configuration to hide it from Add Data and the layer type pickers. Existing saved Zarr layers can still render.
+
+For setup, timeline controls, and save/load behavior, see [Zarr Layer](./s-zarr-layer.md).
 
 ## WMS Layer (experimental)
 

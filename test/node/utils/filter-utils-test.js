@@ -5,6 +5,7 @@ import test from 'tape';
 import moment from 'moment';
 
 import {getDatasetFieldIndexForFilter, KeplerTable} from '@kepler.gl/table';
+import {processCsvData} from '@kepler.gl/processors';
 
 import {
   isValidFilterValue,
@@ -17,21 +18,41 @@ import {
   getPolygonFilterFunctor,
   diffFilters,
   getTimestampFieldDomain,
+  getNumericFieldDomain,
+  getFilterProps,
   scaleSourceDomainToDestination,
   mergeFilterWithTimeline,
   createDataContainer,
+  shouldApplyFilter,
   isTimeIntervalFilter,
   timeWindowOverlapsInterval,
   applyTimeFilterEndFieldName,
   validateFilterWithData,
+  validateFiltersUpdateDatasets,
   disableGpuIfInverted,
-  getPlotBaseIndexByDataId
+  getPlotBaseIndexByDataId,
+  areFilterFieldTypesCompatible,
+  mergeFilterDomainStep
 } from '@kepler.gl/utils';
 
-import {FILTER_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
 import {mockPolygonFeature, mockPolygonData} from '../../fixtures/polygon';
 
 /* eslint-disable max-statements */
+test('filterUtils -> shouldApplyFilter skips an unselected synced field', t => {
+  const filter = {
+    ...getDefaultFilter({dataId: ['first', 'second']}),
+    type: FILTER_TYPES.range,
+    name: ['value', ''],
+    value: [0, 1]
+  };
+
+  t.equal(shouldApplyFilter(filter, 'first'), true, 'applies the selected dataset field');
+  t.equal(shouldApplyFilter(filter, 'second'), false, 'skips the empty dataset field');
+  t.equal(shouldApplyFilter(filter, 'missing'), false, 'skips an unrelated dataset');
+  t.end();
+});
+
 test('filterUtils -> adjustValueToFilterDomain', t => {
   // TODO: needs id
   const rangeFilter = getDefaultFilter();
@@ -105,8 +126,8 @@ test('filterUtils -> adjustValueToFilterDomain', t => {
 
   t.deepEqual(
     adjustValueToFilterDomain([1, 2], multiSelectFilter),
-    [],
-    'should return [] if nothing matched to multiSelect filter'
+    [1, 2],
+    'should retain a nonempty selection when nothing matches the domain'
   );
 
   // TODO needs id
@@ -132,6 +153,60 @@ test('filterUtils -> adjustValueToFilterDomain', t => {
     'should return true if nothing matched to select filter'
   );
 
+  t.end();
+});
+
+test('filterUtils -> adjustValueToFilterDomain preserves explicit boolean selections', t => {
+  for (const domain of [[true, false], [true], [false], []]) {
+    const filter = {type: FILTER_TYPES.select, domain};
+    for (const value of [true, false]) {
+      t.equal(
+        adjustValueToFilterDomain(value, filter),
+        value,
+        `preserves ${value} with domain ${JSON.stringify(domain)}`
+      );
+    }
+    for (const value of [undefined, null, 0, 'false', []]) {
+      t.equal(
+        adjustValueToFilterDomain(value, filter),
+        true,
+        'missing and invalid boolean selections retain the true default'
+      );
+    }
+  }
+  t.end();
+});
+
+test('filterUtils -> compatible numeric filter field types', t => {
+  t.ok(
+    areFilterFieldTypesCompatible(ALL_FIELD_TYPES.integer, ALL_FIELD_TYPES.real),
+    'integer filters accept real fields'
+  );
+  t.ok(
+    areFilterFieldTypesCompatible(ALL_FIELD_TYPES.real, ALL_FIELD_TYPES.integer),
+    'real filters accept integer fields'
+  );
+  t.notOk(
+    areFilterFieldTypesCompatible(ALL_FIELD_TYPES.integer, ALL_FIELD_TYPES.string),
+    'numeric filters reject string fields'
+  );
+
+  const merged = mergeFilterDomainStep(
+    {
+      fieldType: ALL_FIELD_TYPES.real,
+      domain: [0.25, 1.5],
+      step: 0.25
+    },
+    {
+      fieldType: ALL_FIELD_TYPES.integer,
+      domain: [-1, 3],
+      step: 1
+    }
+  );
+
+  t.deepEqual(merged.domain, [-1, 3], 'merges integer and real domains');
+  t.equal(merged.fieldType, ALL_FIELD_TYPES.real, 'keeps the first field type');
+  t.equal(merged.step, 0.25, 'keeps the finest numeric step');
   t.end();
 });
 
@@ -463,6 +538,52 @@ test('filterUtils -> diffFilters', t => {
   t.end();
 });
 
+test('filterUtils -> matches equivalent instants in imported CSV timestamps', t => {
+  const wholeSeconds = [
+    'UTC,37.77,-122.42,2024-01-02T00:00:00Z',
+    'PlusTwo,37.78,-122.41,2024-01-02T02:00:00+02:00',
+    'MinusFive,37.76,-122.43,2024-01-01T19:00:00-05:00'
+  ];
+  const fractionalSeconds = [
+    'FractionPlusTwo,37.78,-122.41,2024-01-02T02:00:00.125+02:00',
+    'FractionUTC,37.77,-122.42,2024-01-02T00:00:00.125Z',
+    'FractionZero,37.76,-122.43,2024-01-02T00:00:00.125+00:00'
+  ];
+  const midnight = Date.UTC(2024, 0, 2);
+  const cases = [
+    ['whole seconds first', [...wholeSeconds, ...fractionalSeconds]],
+    ['fractional seconds first', [...fractionalSeconds, ...wholeSeconds]]
+  ];
+
+  for (const [order, rows] of cases) {
+    const csv = ['id,lat,lng,when', ...rows, 'Next,37.75,-122.44,2024-01-03T00:00:00Z'].join('\n');
+    const dataset = new KeplerTable({info: {id: 'ds'}, color: [0, 0, 0]});
+    dataset.updateSchema(processCsvData(csv));
+    const {filter} = validateFilterWithData(
+      {ds: dataset},
+      'ds',
+      {...getDefaultFilter({dataId: ['ds']}), name: ['when'], type: FILTER_TYPES.timeRange},
+      []
+    );
+    t.equal(filter.domain[0], midnight, `${order}: domain starts at midnight UTC`);
+
+    for (const [instant, ids] of [
+      [midnight, ['UTC', 'PlusTwo', 'MinusFive']],
+      [midnight + 125, ['FractionPlusTwo', 'FractionUTC', 'FractionZero']]
+    ]) {
+      const exact = {...filter, value: [instant, instant]};
+      dataset.filterTable([exact], []);
+      dataset.filterTableCPU([exact], []);
+      t.deepEqual(
+        dataset.filteredIdxCPU.map(index => dataset.dataContainer.valueAt(index, 0)),
+        ids,
+        `${order}: filtered table at ${new Date(instant).toISOString()}`
+      );
+    }
+  }
+  t.end();
+});
+
 test('filterUtils -> getTimestampFieldDomain', t => {
   const timeData = {
     zero: {
@@ -667,6 +788,76 @@ test('filterUtils -> mergeFilterWithTimeline', t => {
     'New filter and animationConfig should have the same domain'
   );
 
+  t.end();
+});
+
+test('filterUtils -> polygon filters include boundaries', t => {
+  const ring = [
+    [0, 0],
+    [2, 0],
+    [2, 2],
+    [0, 2],
+    [0, 0]
+  ];
+  const polygon = {type: 'Polygon', coordinates: [ring]};
+  const feature = {type: 'Feature', properties: {}, geometry: polygon};
+  [
+    [1, 0],
+    [2, 1],
+    [1, 2],
+    [0, 1],
+    [0, 0],
+    [2, 2],
+    [1, 1]
+  ].forEach(point => {
+    t.equal(isInPolygon(point, polygon), true, `includes ${point}`);
+    t.equal(isInPolygon(point, feature), true, `includes feature point ${point}`);
+  });
+  t.equal(isInPolygon([1, -Number.EPSILON], polygon), false, 'no boundary tolerance outside');
+  t.equal(isInPolygon(new Float64Array([1, 0]), polygon), true, 'typed array on edge');
+
+  const hole = [
+    [0.5, 0.5],
+    [0.5, 1.5],
+    [1.5, 1.5],
+    [1.5, 0.5],
+    [0.5, 0.5]
+  ];
+  const holed = {type: 'Polygon', coordinates: [ring, hole]};
+  t.equal(isInPolygon([1, 1], holed), false, 'hole interior stays excluded');
+  t.equal(isInPolygon([0.5, 1], holed), true, 'hole edge is polygon boundary');
+  t.equal(isInPolygon([0.5, 0.5], holed), true, 'hole vertex is polygon boundary');
+  t.equal(isInPolygon([0.25, 1], holed), true, 'polygon interior stays included');
+
+  const multiPolygon = {
+    type: 'MultiPolygon',
+    coordinates: [[ring, hole], [ring.map(([x, y]) => [x + 4, y])]]
+  };
+  t.equal(isInPolygon([1, 1], multiPolygon), false, 'multipolygon hole stays excluded');
+  t.equal(isInPolygon([5, 0], multiPolygon), true, 'second polygon edge included');
+  t.equal(isInPolygon([6, 2], multiPolygon), true, 'second polygon vertex included');
+  t.equal(isInPolygon([5, 1], multiPolygon), true, 'second polygon interior included');
+  t.equal(isInPolygon([3, 1], multiPolygon), false, 'gap between polygons excluded');
+
+  ['point', 'grid', 'hexagon', 'cluster'].forEach(type => {
+    const fn = getPolygonFilterFunctor(
+      {type, getPositionAccessor: () => d => d.position},
+      {value: feature},
+      null
+    );
+    t.equal(fn({position: [1, 0]}), true, `${type} keeps edge`);
+    t.equal(fn({position: [3, 0]}), false, `${type} excludes outside`);
+  });
+  ['arc', 'line'].forEach(type => {
+    const fn = getPolygonFilterFunctor(
+      {type, getPositionAccessor: () => d => d.position},
+      {value: feature},
+      null
+    );
+    t.equal(fn({position: [1, 0, 0, 2, 2, 0]}), true, `${type} keeps boundary endpoints`);
+    t.equal(fn({position: [1, 0, 0, 3, 1, 0]}), false, `${type} requires destination inside`);
+    t.equal(fn({position: [3, 1, 0, 1, 0, 0]}), false, `${type} requires source inside`);
+  });
   t.end();
 });
 
@@ -1061,6 +1252,21 @@ test('filterUtils -> applyTimeFilterEndFieldName', t => {
   t.notOk(cleared.endName, 'clearing end field should remove endName');
   t.deepEqual(cleared.domain, [0, 10], 'domain should shrink back to the start field');
 
+  dataset.fields[1].filterProps = {
+    fieldType: 'timestamp',
+    mappedValue: [null, null],
+    domain: [-100, 100],
+    step: 1
+  };
+  const {filter: openEnded} = applyTimeFilterEndFieldName(filter, {ds: dataset}, 'ds', 'end', 0);
+  t.deepEqual(openEnded.endName, ['end'], 'all-null end fields remain bound as open intervals');
+  t.deepEqual(
+    openEnded.domain,
+    [0, 10],
+    'all-null end fallback domain does not extend the timeline'
+  );
+  t.deepEqual(openEnded.value, [0, 10], 'open intervals keep the native start selection');
+
   t.end();
 });
 
@@ -1306,5 +1512,159 @@ test('filterUtils -> diffFilters notices inverted', t => {
     'toggling filter out should recompute CPU filters'
   );
 
+  t.end();
+});
+
+test('filterUtils -> restoring tile filters preserves categories absent from metadata', t => {
+  for (const type of ['vector-tile', undefined]) {
+    for (const domain of [[], ['known']]) {
+      const dataset = new KeplerTable({info: {id: 'ds', type}, color: [0, 0, 0]});
+      dataset.updateSchema({fields: [{name: 'category', type: 'string'}], rows: []});
+      dataset.fields[0].filterProps = {
+        fieldType: 'string',
+        type: FILTER_TYPES.multiSelect,
+        domain,
+        value: [],
+        gpu: false
+      };
+      const saved = {
+        ...getDefaultFilter({dataId: ['ds']}),
+        name: ['category'],
+        type: FILTER_TYPES.multiSelect,
+        value: ['007 café'],
+        inverted: true
+      };
+      const {validated, failed} = validateFiltersUpdateDatasets(
+        {datasets: {ds: dataset}, layers: [], isMergingDatasets: {}},
+        [saved]
+      );
+      t.equal(failed.length, 0, 'filter restores');
+      t.deepEqual(
+        validated[0].value,
+        ['007 café'],
+        'an entirely absent selection stays active for ordinary and tile filters'
+      );
+      t.deepEqual(dataset.fields[0].filterProps.domain, domain, 'metadata is not mutated');
+      t.equal(validated[0].inverted, true, 'inversion preserved');
+      if (type) {
+        const predicate = getFilterFunction(
+          {valueAccessor: row => row.value},
+          'ds',
+          {...validated[0], inverted: false},
+          [],
+          null
+        );
+        t.equal(predicate({value: '007 café'}), true, 'matches the exact absent category');
+        t.equal(predicate({value: 'known'}), false, 'rejects other categories');
+        t.equal(predicate({value: null}), false, 'does not coerce missing categories');
+      }
+    }
+  }
+  t.end();
+});
+
+test('filterUtils -> numeric filters keep the only row at the full domain', t => {
+  [42, -42, 0, 0.25, -0.25].forEach(value => {
+    const dataContainer = createDataContainer([[value]]);
+    const valueAccessor = d => dataContainer.valueAt(d.index, 0);
+    const field = {type: ALL_FIELD_TYPES.real, valueAccessor};
+    const fieldDomain = getNumericFieldDomain(dataContainer, valueAccessor);
+    const filter = {...getFilterProps(field, fieldDomain), enabled: true};
+    const predicate = getFilterFunction(field, 'single', filter, [], dataContainer);
+    const repeated = createDataContainer([[value], [value]]);
+
+    t.equal(predicate({index: 0}), true, `full-domain filter keeps the single value ${value}`);
+    t.deepEqual(
+      fieldDomain,
+      getNumericFieldDomain(repeated, d => repeated.valueAt(d.index, 0)),
+      `single value ${value} uses the same domain as repeated values`
+    );
+    t.ok(
+      fieldDomain.domain[1] > fieldDomain.domain[0],
+      'constant domain is expanded for the slider'
+    );
+  });
+  t.end();
+});
+
+test('filterUtils -> numeric domains retain fallback for empty or missing data', t => {
+  [[], [[null]], [[undefined]], [[NaN]]].forEach(rows => {
+    const dataContainer = createDataContainer(rows);
+    const result = getNumericFieldDomain(dataContainer, d => dataContainer.valueAt(d.index, 0));
+    t.deepEqual(result.domain, [0, 1], 'missing numeric values retain the fallback domain');
+    t.ok(Number.isFinite(result.step) && result.step > 0, 'step remains finite and positive');
+  });
+  t.end();
+});
+
+test('filterUtils -> restored missing categories never become an unselected filter', t => {
+  const dataset = new KeplerTable({info: {id: 'ds'}, color: [0, 0, 0]});
+  dataset.updateSchema({
+    fields: [{name: 'category', type: 'string', analyzerType: 'STRING'}],
+    rows: [['B']]
+  });
+  for (const value of [['A'], [0], []]) {
+    const saved = {
+      ...getDefaultFilter({dataId: ['ds']}),
+      name: ['category'],
+      type: FILTER_TYPES.multiSelect,
+      value
+    };
+    const {validated, failed} = validateFiltersUpdateDatasets(
+      {datasets: {ds: dataset}, layers: [], isMergingDatasets: {}},
+      [JSON.parse(JSON.stringify(saved))]
+    );
+    t.equal(failed.length, 0, 'saved filter restores against changed data');
+    t.deepEqual(validated[0].value, value, 'restoration preserves the explicit predicate');
+    t.deepEqual(saved.value, value, 'saved config is unchanged');
+    t.equal(
+      isValidFilterValue(validated[0].type, validated[0].value),
+      Boolean(value.length),
+      'only the explicitly empty selection disables filtering'
+    );
+    if (value.length) {
+      const predicate = getFilterFunction(
+        dataset.fields[0],
+        'ds',
+        validated[0],
+        [],
+        dataset.dataContainer
+      );
+      t.equal(predicate({index: 0}), false, 'unmatched saved category excludes the current row');
+      const inverted = getFilterFunction(
+        dataset.fields[0],
+        'ds',
+        {...validated[0], inverted: true},
+        [],
+        dataset.dataContainer
+      );
+      t.equal(inverted({index: 0}), true, 'inversion retains the original predicate meaning');
+      const serialized = JSON.parse(JSON.stringify(validated[0]));
+      t.deepEqual(serialized.value, value, 'subsequent save preserves the absent selection');
+    }
+  }
+  t.end();
+});
+
+test('filterUtils -> absent categories survive empty data and match when data returns', t => {
+  let value = ['A'];
+  for (const domain of [[], ['B'], ['A', 'B']]) {
+    value = adjustValueToFilterDomain(value, {type: FILTER_TYPES.multiSelect, domain});
+    t.deepEqual(value, ['A'], 'domain updates do not erase an unmatched selection');
+  }
+  const predicate = getFilterFunction(
+    {valueAccessor: row => row.value},
+    'ds',
+    {type: FILTER_TYPES.multiSelect, value, enabled: true},
+    [],
+    null
+  );
+  t.equal(predicate({value: 'A'}), true, 'returning selected category matches');
+  t.equal(predicate({value: 'B'}), false, 'unselected category stays excluded');
+  t.deepEqual(
+    adjustValueToFilterDomain([], {type: FILTER_TYPES.multiSelect, domain: ['B']}),
+    [],
+    'explicitly clearing the selection stays empty'
+  );
   t.end();
 });

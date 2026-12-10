@@ -146,10 +146,27 @@ export function getDataType(
 function getPixelRange(
   stac: CompleteSTACObject,
   dtype: DataTypeOfTheBand | null,
-  [minRasterStatsValue, maxRasterStatsValue]: [number | undefined, number | undefined]
+  [minRasterStatsValue, maxRasterStatsValue]: [number | undefined, number | undefined],
+  useBandStatistics = false
 ): [number, number] | null {
   if (!dtype) {
     return null;
+  }
+
+  if (useBandStatistics) {
+    // Metadata is optional and may contain invalid or degenerate ranges. A constant
+    // range is valid; the continuous stretch maps it to the middle of the palette.
+    const min = minRasterStatsValue ?? NaN;
+    const max = maxRasterStatsValue ?? NaN;
+    if (Number.isFinite(min) && Number.isFinite(max) && min <= max) {
+      return [min, max];
+    }
+    const typeMax = dtypeMaxValue[dtype];
+    if (typeMax === null || !Number.isFinite(typeMax)) {
+      // Keep tile loading available. The renderer can use the loaded viewport range.
+      return [NaN, NaN];
+    }
+    return [dtype.startsWith('int') ? -typeMax - 1 : 0, typeMax];
   }
 
   // TODO: might not always be desired to leave min pixel value at 0
@@ -414,7 +431,7 @@ export function getSingleBandPresetOptions(
  * @returns [minPixelValue, maxPixelValue]
  */
 export function getMinMaxFromTile2DHeaders(tiles: (Tile2DHeader | null)[]): [number, number] {
-  const minValues: (number | null)[] = tiles
+  const minValues: number[] = tiles
     .map((tile: Tile2DHeader | null) => {
       if (!tile || !tile.data) {
         return null;
@@ -422,8 +439,8 @@ export function getMinMaxFromTile2DHeaders(tiles: (Tile2DHeader | null)[]): [num
       const {minPixelValue} = tile.data;
       return minPixelValue;
     })
-    .filter(value => value);
-  const maxValues: (number | null)[] = tiles
+    .filter((value): value is number => Number.isFinite(value));
+  const maxValues: number[] = tiles
     .map((tile: Tile2DHeader | null) => {
       if (!tile || !tile.data) {
         return null;
@@ -431,9 +448,8 @@ export function getMinMaxFromTile2DHeaders(tiles: (Tile2DHeader | null)[]): [num
       const {maxPixelValue} = tile.data;
       return maxPixelValue;
     })
-    .filter(value => value);
-  // We can cast to number[] because we have filtered null values
-  return [Math.min(...(minValues as number[])), Math.max(...(maxValues as number[]))];
+    .filter((value): value is number => Number.isFinite(value));
+  return [Math.min(...minValues), Math.max(...maxValues)];
 }
 
 /**
@@ -473,7 +489,12 @@ export function getDataSourceParams(
     presetId,
     presetOptions?.singleBand
   );
-  const pixelRange = getPixelRange(stac, dtype, [minRasterStatsValue, maxRasterStatsValue]);
+  const pixelRange = getPixelRange(
+    stac,
+    dtype,
+    [minRasterStatsValue, maxRasterStatsValue],
+    bandCombination === BandCombination.Single && presetOptions?.useBandStatistics
+  );
 
   if (!pixelRange || !dtype) {
     return null;
@@ -756,19 +777,33 @@ export function generateCategoricalBitmapArray(
   categoricalOptions: CategoricalColormapOptions
 ): Uint8Array | null {
   const {colorMap, minValue = 0, maxValue = CATEGORICAL_TEXTURE_WIDTH - 1} = categoricalOptions;
-  if (!colorMap) {
+  if (
+    !colorMap ||
+    !Number.isFinite(minValue) ||
+    !Number.isFinite(maxValue) ||
+    minValue > maxValue
+  ) {
     return null;
   }
   const colorScaleMaxValue = maxValue - minValue;
   const step = CATEGORICAL_TEXTURE_WIDTH / (colorScaleMaxValue + 1);
   const data = new Uint8Array(CATEGORICAL_TEXTURE_WIDTH * 4);
   for (const [value, color] of colorMap) {
-    if (typeof value !== 'number') {
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value < minValue ||
+      value > maxValue
+    ) {
       continue;
     }
     const rgb = hexToRgb(color);
-    const minPixel = Math.floor(value * step);
-    const maxPixel = Math.floor((value + 1) * step - 1);
+    // Include texels whose centers lie within this class interval.
+    const minPixel = Math.max(0, Math.ceil((value - minValue) * step - 0.5));
+    const maxPixel = Math.min(
+      CATEGORICAL_TEXTURE_WIDTH - 1,
+      Math.ceil((value - minValue + 1) * step - 0.5) - 1
+    );
     for (let i = minPixel; i <= maxPixel; i++) {
       data.set([...rgb, CATEGORICAL_TEXTURE_WIDTH - 1], i * 4);
     }

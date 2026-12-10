@@ -18,12 +18,27 @@ export type EffectDescription = {
   parameters: EffectParameterDescription[];
 };
 
+export type EffectParameterAnimation = {
+  /** Stable identity for a block in a timed sequence. */
+  id: string;
+  startValue: number | number[];
+  endValue: number | number[];
+  easing: 'linear' | 'easeInOut';
+  /** Explicit start and end in elapsed milliseconds. */
+  startTimeMs: number;
+  endTimeMs: number;
+};
+
+/** An ordered sequence of explicit timed blocks for each property. */
+export type EffectAnimation = Record<string, EffectParameterAnimation[]>;
+
 export type EffectUpdateProps = {
   isEnabled: boolean;
   isConfigActive: boolean;
   isJsonEditorActive: boolean;
   // effect specific parameters for a deck.gl effect (uniforms)
   parameters: {[key: string]: any};
+  animation?: EffectAnimation;
 };
 
 export type EffectProps = EffectUpdateProps & {
@@ -41,6 +56,7 @@ export interface Effect {
   isJsonEditorActive: boolean;
   // effect specific parameters for a deck.gl effect (uniforms)
   parameters: {[key: string]: any};
+  animation?: EffectAnimation;
   deckEffect: any;
   _uiConfig: EffectParameterDescription[];
 

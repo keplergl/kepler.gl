@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {useIntl} from 'react-intl';
 import styled from 'styled-components';
 import {FormattedMessage} from '@kepler.gl/localization';
 
 import {Table} from '@kepler.gl/layers';
-import {Tooltip} from '../../common/styled-components';
+import {InlineInput, Tooltip} from '../../common/styled-components';
 import {WarningSign} from '../../common/icons';
+import {getLocalPMTilesFileStatus, type LocalPMTilesMetadata} from '../../common/local-pmtiles';
 import DatasetTagFactory from './dataset-tag';
 import CustomPicker from '../layer-panel/custom-picker';
 import {Portaled} from '../..';
@@ -80,7 +82,7 @@ const DataTagAction = styled.div<{$alwaysVisible?: boolean}>`
   opacity: ${props => (props.$alwaysVisible ? 1 : 0)};
 `;
 
-const StyledRefreshError = styled.div`
+const StyledDatasetWarning = styled.div`
   display: inline-flex;
   align-items: center;
   margin-left: 8px;
@@ -94,7 +96,7 @@ type MiniDataset = {
   label?: string;
   disableDataOperation?: boolean;
   type?: string;
-  metadata?: {
+  metadata?: LocalPMTilesMetadata & {
     refreshError?: string;
     derivedDataset?: unknown;
   };
@@ -113,6 +115,7 @@ export type DatasetTitleProps = {
   addJoin?: ActionHandler<typeof VisStateActions.addJoin>;
   addSpatialJoin?: ActionHandler<typeof VisStateActions.addSpatialJoin>;
   addSuitability?: ActionHandler<typeof VisStateActions.addSuitability>;
+  renameDataset?: ActionHandler<typeof VisStateActions.renameDataset>;
   replaceDataset?: ActionHandler<typeof openReplaceDatasetModal>;
 };
 
@@ -138,24 +141,26 @@ const ShowDataTable = ({id, showDatasetTable}: ShowDataTableProps) => (
   </DataTagAction>
 );
 
-const RefreshErrorIcon = ({id, message}: {id: string; message: string}) => (
-  <StyledRefreshError
-    className="dataset-refresh-error"
+const DatasetWarningIcon = ({
+  id,
+  label,
+  className,
+  children
+}: React.PropsWithChildren<{id: string; label: string; className?: string}>) => (
+  <StyledDatasetWarning
+    className={className}
     data-tip
-    data-for={`refresh-error-${id}`}
+    data-for={id}
     onClick={e => e.stopPropagation()}
     role="img"
-    aria-label={message}
+    tabIndex={0}
+    aria-label={label}
   >
     <WarningSign height="14px" />
-    <Tooltip id={`refresh-error-${id}`} type="error" effect="solid">
-      <span>
-        <FormattedMessage id="datasetTitle.refreshFailed" />
-        {': '}
-        {message}
-      </span>
+    <Tooltip id={id} type="error" effect="solid">
+      <span>{children ?? label}</span>
     </Tooltip>
-  </StyledRefreshError>
+  </StyledDatasetWarning>
 );
 
 const DatasetTitleRoot = styled.div`
@@ -181,9 +186,16 @@ export default function DatasetTitleFactory(
     addJoin,
     addSpatialJoin,
     addSuitability,
+    renameDataset,
     replaceDataset
   }) => {
     const [displayColorPicker, setDisplayColorPicker] = useState(false);
+    const [renameDraft, setRenameDraft] = useState<string | null>(null);
+    const renameInput = useRef<HTMLInputElement>(null);
+    const menuToggle = useRef<HTMLButtonElement>(null);
+    const restoreMenuFocus = useRef(false);
+    const intl = useIntl();
+    const isRenaming = renameDraft !== null;
     const root = useRef(null);
     const datasetId = dataset.id;
     const _handleClick = useCallback(
@@ -217,6 +229,24 @@ export default function DatasetTitleFactory(
       [onTitleClick, showDatasetTable, datasetId, dataset.disableDataOperation]
     );
 
+    const startRename = () => setRenameDraft(dataset.label ?? '');
+    const finishRename = (value: string | null) => {
+      setRenameDraft(null);
+      const label = value?.trim();
+      if (label && label !== dataset.label) {
+        renameDataset?.(datasetId, label);
+      }
+    };
+    useEffect(() => {
+      if (isRenaming) {
+        renameInput.current?.focus();
+        renameInput.current?.select();
+      } else if (restoreMenuFocus.current) {
+        restoreMenuFocus.current = false;
+        menuToggle.current?.focus();
+      }
+    }, [isRenaming]);
+
     const refreshError = dataset.metadata?.refreshError;
 
     return (
@@ -226,13 +256,49 @@ export default function DatasetTitleFactory(
           $clickable={Boolean(showDatasetTable || onTitleClick)}
         >
           <DatasetTitleHeader $clickable={Boolean(showDatasetTable || onTitleClick)}>
-            <DatasetTag
-              dataset={dataset}
-              onClick={_onClickTitle}
-              updateTableColor={updateTableColor}
-              onClickSquare={_handleClick}
-            />
-            {refreshError ? <RefreshErrorIcon id={datasetId} message={refreshError} /> : null}
+            {isRenaming ? (
+              <InlineInput
+                ref={renameInput}
+                aria-label={intl.formatMessage({id: 'datasetTitle.renameDataset'})}
+                value={renameDraft}
+                onChange={event => setRenameDraft(event.target.value)}
+                onBlur={event => finishRename(event.currentTarget.value)}
+                onClick={event => event.stopPropagation()}
+                onKeyDown={event => {
+                  event.stopPropagation();
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === 'Enter' || event.key === 'Escape') {
+                    event.preventDefault();
+                    restoreMenuFocus.current = true;
+                    finishRename(event.key === 'Enter' ? event.currentTarget.value : null);
+                  }
+                }}
+              />
+            ) : (
+              <DatasetTag
+                dataset={dataset}
+                onClick={_onClickTitle}
+                updateTableColor={updateTableColor}
+                onClickSquare={_handleClick}
+              />
+            )}
+            {getLocalPMTilesFileStatus(dataset) === 'missing' ? (
+              <DatasetWarningIcon
+                id={`missing-pmtiles-${datasetId}`}
+                label={intl.formatMessage({id: 'datasetTitle.missingLocalPMTiles'})}
+              />
+            ) : null}
+            {refreshError ? (
+              <DatasetWarningIcon
+                id={`refresh-error-${datasetId}`}
+                className="dataset-refresh-error"
+                label={refreshError}
+              >
+                <FormattedMessage id="datasetTitle.refreshFailed" />
+                {': '}
+                {refreshError}
+              </DatasetWarningIcon>
+            ) : null}
           </DatasetTitleHeader>
           <Portaled
             isOpened={displayColorPicker !== false}
@@ -256,6 +322,8 @@ export default function DatasetTitleFactory(
               addSpatialJoin={addSpatialJoin}
               addSuitability={addSuitability}
               replaceDataset={replaceDataset}
+              onRename={renameDataset && !dataset.disableDataOperation ? startRename : undefined}
+              toggleRef={menuToggle}
               showDeleteDataset={showDeleteDataset}
               removeDataset={removeDataset}
               onToggleRefreshSettings={onToggleRefreshSettings}

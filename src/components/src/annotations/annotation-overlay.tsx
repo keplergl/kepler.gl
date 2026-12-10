@@ -12,15 +12,19 @@ import {
   useSensor,
   useSensors
 } from '@dnd-kit/core';
-import {Annotation} from '@kepler.gl/types';
+import {Annotation, RulerAnnotation} from '@kepler.gl/types';
+import {AnnotationKind} from '@kepler.gl/constants';
+import {getLayerOpacityFactor, getAnimatedVisibility} from '@kepler.gl/utils';
 import {ActionHandler, updateAnnotation, setSelectedAnnotation} from '@kepler.gl/actions';
-import AnnotationNode from './annotation-node';
+import AnnotationNode, {RulerEndpointHandles} from './annotation-node';
 import AnnotationText from './annotation-text';
 import {
   MapViewport,
   PickWorldPosition,
-  isPointVisibleOnGlobe,
+  PickElevation,
+  isAnnotationVisibleOnGlobe,
   movePoint,
+  moveRulerEndpoint,
   moveText,
   resizeCircle
 } from './annotation-utils';
@@ -52,6 +56,10 @@ const AnnotationTextContainer = styled.div`
 
 export type AnnotationOverlayProps = {
   annotations: Annotation[];
+  readoutValues?: Record<string, string>;
+  getAnnotationOpacity?: (annotationId: string) => number;
+  /** Elapsed presentation time; omitted outside animation preview or export. */
+  animationTimeMs?: number | null;
   selectedAnnotationId: string | null;
   isEditingAnnotationText: boolean;
   isAnnotationMode: boolean;
@@ -59,12 +67,16 @@ export type AnnotationOverlayProps = {
   viewport: MapViewport;
   isGlobeEnabled?: boolean;
   pickWorldPosition?: PickWorldPosition;
+  pickElevation?: PickElevation;
   updateAnnotation: ActionHandler<typeof updateAnnotation>;
   setSelectedAnnotation: ActionHandler<typeof setSelectedAnnotation>;
 };
 
 const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   annotations,
+  readoutValues,
+  getAnnotationOpacity = () => 1,
+  animationTimeMs,
   selectedAnnotationId,
   isEditingAnnotationText,
   isAnnotationMode,
@@ -72,21 +84,27 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   viewport,
   isGlobeEnabled,
   pickWorldPosition,
+  pickElevation,
   updateAnnotation: onUpdateAnnotation,
   setSelectedAnnotation: onSetSelectedAnnotation
 }) => {
+  const getOpacity = useCallback(
+    (annotation: Annotation) =>
+      getAnnotationOpacity(annotation.id) * getLayerOpacityFactor(annotation, animationTimeMs),
+    [getAnnotationOpacity, animationTimeMs]
+  );
   const annotationsToRender = useMemo(
     () =>
       annotations
         .filter(
           ann =>
             (ann.mapIndex ?? 0) === mapIndex &&
-            ann.isVisible &&
+            getAnimatedVisibility(ann, animationTimeMs) &&
             // Hide annotations on the far side of the globe (occluded by the planet)
-            (!isGlobeEnabled || isPointVisibleOnGlobe(ann.anchorPoint, viewport))
+            (!isGlobeEnabled || isAnnotationVisibleOnGlobe(ann, viewport))
         )
         .reverse(),
-    [annotations, mapIndex, isGlobeEnabled, viewport]
+    [annotations, mapIndex, isGlobeEnabled, viewport, animationTimeMs]
   );
 
   const draggedAnnotationRef = React.useRef<Annotation | null>(null);
@@ -140,7 +158,13 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
       let changes: Partial<Annotation> = {};
       switch (handleKind) {
         case 'MOVE_POINT':
-          changes = movePoint(draggedAnn, ev.delta, viewport, pickWorldPosition);
+          changes = movePoint(draggedAnn, ev.delta, viewport, pickWorldPosition, pickElevation);
+          break;
+        case 'MOVE_RULER_START':
+          changes = moveRulerEndpoint(draggedAnn, 'start', ev.delta, viewport, pickWorldPosition);
+          break;
+        case 'MOVE_RULER_END':
+          changes = moveRulerEndpoint(draggedAnn, 'end', ev.delta, viewport, pickWorldPosition);
           break;
         case 'MOVE_TEXT':
           changes = moveText(draggedAnn, ev.delta, viewport, pickWorldPosition);
@@ -153,7 +177,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
         onUpdateAnnotation(annId, changes);
       }
     },
-    [viewport, onUpdateAnnotation, pickWorldPosition]
+    [viewport, onUpdateAnnotation, pickWorldPosition, pickElevation]
   );
 
   const handleDragEnd = useCallback((_ev: DragEndEvent) => {
@@ -188,12 +212,15 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
         onDragEnd={handleDragEnd}
+        onDragCancel={handleDragEnd}
       >
         <AnnotationSvgContainer width={width} height={height}>
           {annotationsToRender.map(annotation => (
             <AnnotationNode
+              isGlobeEnabled={isGlobeEnabled}
               key={annotation.id}
               annotation={annotation}
+              opacity={getOpacity(annotation)}
               viewport={viewport}
               isEditing={isAnnotationMode}
               isSelected={annotation.id === selectedAnnotationId}
@@ -203,8 +230,11 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
         <AnnotationTextContainer style={{width, height}}>
           {annotationsToRender.map(annotation => (
             <AnnotationText
+              isGlobeEnabled={isGlobeEnabled}
               key={annotation.id}
               annotation={annotation}
+              readoutValue={readoutValues?.[annotation.id]}
+              opacity={getOpacity(annotation)}
               viewport={viewport}
               isEditing={isAnnotationMode}
               isSelected={annotation.id === selectedAnnotationId}
@@ -217,6 +247,24 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
             />
           ))}
         </AnnotationTextContainer>
+        <AnnotationSvgContainer width={width} height={height}>
+          {annotationsToRender
+            .filter(
+              (annotation): annotation is RulerAnnotation =>
+                annotation.kind === AnnotationKind.RULER
+            )
+            .map(annotation => (
+              <RulerEndpointHandles
+                isGlobeEnabled={isGlobeEnabled}
+                key={annotation.id}
+                annotation={annotation}
+                opacity={getOpacity(annotation)}
+                viewport={viewport}
+                isEditing={isAnnotationMode}
+                isSelected={annotation.id === selectedAnnotationId}
+              />
+            ))}
+        </AnnotationSvgContainer>
       </DndContext>
     </AnnotationOverlayContainer>
   );

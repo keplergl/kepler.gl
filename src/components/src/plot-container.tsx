@@ -17,7 +17,7 @@ import MapContainerFactory from './map-container';
 import MapsLayoutFactory from './maps-layout';
 import {MapViewStateContextProvider} from './map-view-state-context';
 
-import {GEOCODER_LAYER_ID} from '@kepler.gl/constants';
+import {EMPTY_MAPBOX_STYLE, EXPORT_IMG_RATIOS, GEOCODER_LAYER_ID} from '@kepler.gl/constants';
 import {Effect, SplitMap, ExportImage} from '@kepler.gl/types';
 import {
   ActionHandler,
@@ -45,6 +45,7 @@ const DOM_FILTER_FUNC = node => {
   return !CLASS_FILTER.some(cls => classes.includes(cls));
 };
 const OUT_OF_SCREEN_POSITION = -9999;
+const PNG_EXPORT_LIMIT_ERROR = 'These dimensions exceed your browser’s image export limits.';
 
 /**
  * Calculates legend zoom based on export height
@@ -116,6 +117,7 @@ interface PlotContainerProps {
   resolution?: string;
   legend?: boolean;
   charts?: boolean;
+  transparentBackground?: boolean;
   center?: boolean;
   imageSize: ExportImage['imageSize'];
   escapeXhtmlForWebpack?: boolean;
@@ -147,6 +149,7 @@ export default function PlotContainerFactory(
     resolution,
     legend = false,
     charts = false,
+    transparentBackground = false,
     center,
     imageSize,
     escapeXhtmlForWebpack,
@@ -166,6 +169,19 @@ export default function PlotContainerFactory(
     logoComponent
   }: PlotContainerProps) {
     const plottingAreaRef = useRef<HTMLDivElement>(null);
+    const maxDeckRenderEdge = useRef(Infinity);
+    const hostOnDeckInitialized: ((deck: unknown, device: unknown) => void) | undefined =
+      mapFields.onDeckInitialized;
+    const onDeckInitialized = useCallback(
+      (deck: unknown, device?: {limits?: {maxTextureDimension2D?: number}}) => {
+        const maxEdge = device?.limits?.maxTextureDimension2D;
+        if (maxEdge && maxEdge > 0) {
+          maxDeckRenderEdge.current = Math.min(maxDeckRenderEdge.current, maxEdge);
+        }
+        hostOnDeckInitialized?.(deck, device);
+      },
+      [hostOnDeckInitialized]
+    );
     const [plotEffects] = useState<Effect[]>(() =>
       mapFields.visState.effects.map(effect => effect.clone())
     );
@@ -175,6 +191,11 @@ export default function PlotContainerFactory(
     const deckLayersLoadingRef = useRef(true);
     const mapStyleLoadedRef = useRef(false);
     const screenshotTakenRef = useRef(false);
+    const captureGenerationRef = useRef(0);
+    const renderedMapStylesRef = useRef<{
+      bottomMapStyle: unknown;
+      topMapStyle: unknown;
+    } | null>(null);
 
     // Memoize the scale calculation
     const scale = useMemo(() => {
@@ -207,29 +228,90 @@ export default function PlotContainerFactory(
     // Memoize the map style
     const scaledMapStyle = useMemo(() => {
       const mapStyle = mapFields.mapStyle;
+
+      if (transparentBackground) {
+        return {
+          ...mapStyle,
+          bottomMapStyle: EMPTY_MAPBOX_STYLE,
+          topMapStyle: undefined
+        };
+      }
+
       return {
         ...mapStyle,
         bottomMapStyle: scaleMapStyleByResolution(mapStyle.bottomMapStyle, scale),
         topMapStyle: scaleMapStyleByResolution(mapStyle.topMapStyle, scale)
       };
-    }, [mapFields.mapStyle, scale]);
+    }, [mapFields.mapStyle, scale, transparentBackground]);
+
+    const isGlobeMode = Boolean(mapState.globe?.enabled);
+    const effectiveBottomMapStyle = isGlobeMode
+      ? EMPTY_MAPBOX_STYLE
+      : scaledMapStyle.bottomMapStyle ?? EMPTY_MAPBOX_STYLE;
+    const effectiveTopMapStyle = isGlobeMode ? undefined : scaledMapStyle.topMapStyle;
+
+    useEffect(() => {
+      const previousMapStyles = renderedMapStylesRef.current;
+      const mapStyleChanged =
+        !previousMapStyles ||
+        previousMapStyles.bottomMapStyle !== effectiveBottomMapStyle ||
+        previousMapStyles.topMapStyle !== effectiveTopMapStyle;
+
+      captureGenerationRef.current += 1;
+      screenshotTakenRef.current = false;
+      deckLayersLoadingRef.current = true;
+      if (mapStyleChanged) {
+        mapStyleLoadedRef.current = false;
+      }
+      renderedMapStylesRef.current = {
+        bottomMapStyle: effectiveBottomMapStyle,
+        topMapStyle: effectiveTopMapStyle
+      };
+    }, [
+      effectiveBottomMapStyle,
+      effectiveTopMapStyle,
+      transparentBackground,
+      imageSize.imageW,
+      imageSize.imageH,
+      scale
+    ]);
 
     // Memoize the retrieveNewScreenshot callback
     const debouncedScreenshot = useMemo(
       () =>
-        debounce(() => {
+        debounce((captureGeneration: number) => {
+          if (captureGeneration !== captureGenerationRef.current) {
+            return;
+          }
           if (plottingAreaRef.current) {
-            convertToPng(plottingAreaRef.current, {
-              filter: DOM_FILTER_FUNC,
-              width: imageSize.imageW,
-              height: imageSize.imageH,
-              escapeXhtmlForWebpack
-            })
-              .then(setExportImageDataUri)
+            const drawWidth = imageSize.imageW / (splitMaps.length > 1 ? 2 : 1);
+            const exceedsDeckLimit =
+              ratio === EXPORT_IMG_RATIOS.CUSTOM &&
+              Math.max(drawWidth, imageSize.imageH) > maxDeckRenderEdge.current;
+            const capture = exceedsDeckLimit
+              ? Promise.reject(new Error(PNG_EXPORT_LIMIT_ERROR))
+              : convertToPng(plottingAreaRef.current, {
+                  filter: DOM_FILTER_FUNC,
+                  width: imageSize.imageW,
+                  height: imageSize.imageH,
+                  escapeXhtmlForWebpack,
+                  ...(transparentBackground ? {style: {backgroundColor: 'transparent'}} : {})
+                });
+            capture
+              .then(dataUri => {
+                if (captureGeneration === captureGenerationRef.current) {
+                  if (dataUri === 'data:,') {
+                    throw new Error(PNG_EXPORT_LIMIT_ERROR);
+                  }
+                  setExportImageDataUri(dataUri);
+                }
+              })
               .catch(err => {
-                setExportImageError(err);
-                if (enableErrorNotification) {
-                  addNotification(exportImageError({err}));
+                if (captureGeneration === captureGenerationRef.current) {
+                  setExportImageError(err);
+                  if (enableErrorNotification) {
+                    addNotification(exportImageError({err}));
+                  }
                 }
               });
           }
@@ -237,7 +319,10 @@ export default function PlotContainerFactory(
       [
         imageSize.imageW,
         imageSize.imageH,
+        ratio,
+        splitMaps.length,
         escapeXhtmlForWebpack,
+        transparentBackground,
         setExportImageDataUri,
         setExportImageError,
         enableErrorNotification,
@@ -245,7 +330,12 @@ export default function PlotContainerFactory(
       ]
     );
 
-    const retrieveNewScreenshot = useCallback(debouncedScreenshot, [debouncedScreenshot]);
+    useEffect(() => () => debouncedScreenshot.cancel(), [debouncedScreenshot]);
+
+    const retrieveNewScreenshot = useCallback(
+      () => debouncedScreenshot(captureGenerationRef.current),
+      [debouncedScreenshot]
+    );
 
     const tryScreenshot = useCallback(() => {
       if (mapStyleLoadedRef.current && !deckLayersLoadingRef.current) {
@@ -268,7 +358,10 @@ export default function PlotContainerFactory(
     // Memoize the onMapRender callback
     const debouncedMapRender = useMemo(
       () =>
-        debounce(map => {
+        debounce((map, captureGeneration: number) => {
+          if (captureGeneration !== captureGenerationRef.current) {
+            return;
+          }
           if (map.isStyleLoaded()) {
             mapStyleLoadedRef.current = true;
             tryScreenshot();
@@ -277,7 +370,12 @@ export default function PlotContainerFactory(
       [tryScreenshot]
     );
 
-    const onMapRender = useCallback(debouncedMapRender, [debouncedMapRender]);
+    useEffect(() => () => debouncedMapRender.cancel(), [debouncedMapRender]);
+
+    const onMapRender = useCallback(
+      map => debouncedMapRender(map, captureGenerationRef.current),
+      [debouncedMapRender]
+    );
 
     const deckRenderCallbacks = useMemo(
       () => ({
@@ -306,12 +404,22 @@ export default function PlotContainerFactory(
         ratio !== undefined ||
         resolution !== undefined ||
         legend !== undefined ||
-        charts !== undefined
+        charts !== undefined ||
+        transparentBackground !== undefined
       ) {
         setExportImageSetting({processing: true});
         tryScreenshot();
       }
-    }, [ratio, resolution, legend, charts, setExportImageSetting, tryScreenshot]);
+    }, [
+      ratio,
+      resolution,
+      legend,
+      charts,
+      transparentBackground,
+      scale,
+      setExportImageSetting,
+      tryScreenshot
+    ]);
 
     // Memoize size calculations
     const {size, width, height} = useMemo(() => {
@@ -366,6 +474,7 @@ export default function PlotContainerFactory(
         ...mapFields,
         mapStyle: scaledMapStyle,
         mapState: newMapState,
+        transparentBackground,
         mapControls: {
           mapLegend: {
             show: Boolean(legend),
@@ -378,6 +487,7 @@ export default function PlotContainerFactory(
           }
         },
         onMapRender,
+        onDeckInitialized,
         isExport: true,
         deckGlProps: {
           ...mapFields.deckGlProps,
@@ -403,7 +513,9 @@ export default function PlotContainerFactory(
         newMapState,
         legend,
         charts,
+        transparentBackground,
         onMapRender,
+        onDeckInitialized,
         deckRenderCallbacks,
         plotEffects,
         logoComponent

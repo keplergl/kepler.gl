@@ -10,6 +10,8 @@ import * as visStateUpdaters from './vis-state-updaters';
  * It is used to generate documentation
  */
 const actionHandler = {
+  [ActionTypes.SET_CAMERA_BOOKMARKS]: visStateUpdaters.setCameraBookmarksUpdater,
+  [ActionTypes.SET_CAMERA_TOUR]: visStateUpdaters.setCameraTourUpdater,
   [ActionTypes.ADD_FILTER]: visStateUpdaters.addFilterUpdater,
 
   [ActionTypes.CREATE_OR_UPDATE_FILTER]: visStateUpdaters.createOrUpdateFilterUpdater,
@@ -146,6 +148,8 @@ const actionHandler = {
   [ActionTypes.UPDATE_DATASET]: visStateUpdaters.updateDatasetUpdater,
 
   [ActionTypes.RENAME_TABLE_COLUMN]: visStateUpdaters.renameTableColumnUpdater,
+
+  [ActionTypes.CHANGE_TABLE_COLUMN_TYPE]: visStateUpdaters.changeTableColumnTypeUpdater,
 
   [ActionTypes.DELETE_TABLE_COLUMN]: visStateUpdaters.deleteTableColumnUpdater,
 

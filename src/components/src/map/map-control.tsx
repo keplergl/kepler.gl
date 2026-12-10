@@ -4,6 +4,7 @@
 import React from 'react';
 import styled from 'styled-components';
 import KeplerGlLogo from '../common/logo';
+import CameraBookmarkControl from './camera-bookmark-control';
 
 // factories
 import SplitMapButtonFactory from './split-map-button';
@@ -15,6 +16,10 @@ import ThemeToggleButtonFactory from './theme-toggle-button';
 import MapNavigationControlFactory from './map-navigation-control';
 import {Layer} from '@kepler.gl/layers';
 import {
+  Annotation,
+  CameraBookmark,
+  CameraTour,
+  Effect,
   Editor,
   LayerVisConfig,
   LayerOrder,
@@ -23,6 +28,7 @@ import {
   MapState,
   ChartConfig
 } from '@kepler.gl/types';
+import type {VisState} from '@kepler.gl/schemas';
 import {Datasets} from '@kepler.gl/table';
 import {MapStateActions, UIStateActions, VisStateActions} from '@kepler.gl/actions';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -31,6 +37,7 @@ import {MapViewMode} from '@kepler.gl/constants';
 import AnnotationControlFactory from './annotations/annotation-control';
 import MapInfoPanelFactory from './map-info-panel';
 import ViewportJsonEditorControlFactory from './viewport-json-editor';
+import MapAnimationControlFactory from './animation-control';
 
 interface StyledMapControlProps {
   $top?: number;
@@ -61,6 +68,7 @@ export type MapControlProps = {
   primary: boolean;
   layers: Layer[];
   layerOrder?: LayerOrder;
+  dataTimeSource?: Pick<VisState, 'layers' | 'animationConfig' | 'filters'>;
   layersToRender: {[key: string]: boolean};
   mapIndex: number;
   mapControls: MapControls;
@@ -92,8 +100,15 @@ export type MapControlProps = {
   themeName?: string;
   logoComponent?: React.FC | React.ReactNode;
   isExport?: boolean;
+  cameraBookmarks?: CameraBookmark[];
+  cameraTour?: CameraTour | null;
+  effects?: Effect[];
+  annotations?: readonly Annotation[];
+  onEditCamera?: (stopId?: string) => void;
+  onCameraBookmarksChange?: (bookmarks: CameraBookmark[]) => void;
 
   setMapControlSettings: typeof UIStateActions.setMapControlSettings;
+  setMapControlVisibility?: typeof UIStateActions.setMapControlVisibility;
   activeSidePanel: string | null;
 
   // optional
@@ -122,7 +137,8 @@ MapControlFactory.deps = [
   AnnotationControlFactory,
   MapNavigationControlFactory,
   ViewportJsonEditorControlFactory,
-  MapInfoPanelFactory
+  MapInfoPanelFactory,
+  MapAnimationControlFactory
 ];
 
 function MapControlFactory(
@@ -135,7 +151,8 @@ function MapControlFactory(
   AnnotationControl: ReturnType<typeof AnnotationControlFactory>,
   MapNavigationControl: ReturnType<typeof MapNavigationControlFactory>,
   ViewportJsonEditorControl: ReturnType<typeof ViewportJsonEditorControlFactory>,
-  MapInfoPanel: ReturnType<typeof MapInfoPanelFactory>
+  MapInfoPanel: ReturnType<typeof MapInfoPanelFactory>,
+  AnimationControl?: ReturnType<typeof MapAnimationControlFactory>
 ) {
   const DEFAULT_ACTIONS = [
     MapInfoPanel,
@@ -146,7 +163,8 @@ function MapControlFactory(
     LocalePanel,
     ThemeToggleButton,
     ViewportJsonEditorControl,
-    MapLegendPanel
+    MapLegendPanel,
+    ...(AnimationControl ? [AnimationControl] : [])
   ];
 
   const MapControl: React.FC<MapControlProps> & {
@@ -177,6 +195,18 @@ function MapControlFactory(
     };
     return (
       <StyledMapControl className="map-control" $top={top}>
+        <CameraBookmarkControl
+          mapIndex={mapIndex}
+          bookmarks={restProps.cameraBookmarks}
+          onBookmarksChange={restProps.readOnly ? undefined : restProps.onCameraBookmarksChange}
+          mapControls={restProps.mapControls}
+          setMapControlSettings={restProps.setMapControlSettings}
+          setMapControlVisibility={restProps.setMapControlVisibility}
+          activeSidePanel={restProps.activeSidePanel}
+          mapState={mapState}
+          mapStateActions={mapStateActions}
+          isExport={restProps.isExport}
+        />
         {actionComponents.map((ActionComponent, index) => (
           <ActionComponent key={index} className="map-control-action" {...actionComponentProps} />
         ))}
@@ -195,7 +225,7 @@ function MapControlFactory(
 
   MapControl.displayName = 'MapControl';
 
-  return MapControl;
+  return Object.assign(React.memo(MapControl), {defaultActionComponents: DEFAULT_ACTIONS});
 }
 
 export default MapControlFactory;

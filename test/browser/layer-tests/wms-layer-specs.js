@@ -4,6 +4,7 @@
 import test from 'tape-catch';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {testCreateCases} from 'test/helpers/layer-utils';
+import {validateBounds} from '@kepler.gl/utils';
 
 const {WMSLayer} = KeplerGlLayers;
 
@@ -11,10 +12,7 @@ const {WMSLayer} = KeplerGlLayers;
 const MOCK_WMS_LAYER_CONFIG = {
   name: 'test_layer',
   title: 'Test WMS Layer',
-  boundingBox: [
-    [-180, -90],
-    [180, 90]
-  ],
+  boundingBox: [-180, -90, 180, 90],
   queryable: true
 };
 
@@ -381,15 +379,43 @@ test('#WMSLayer -> updateLayerMeta', t => {
     layer.updateLayerMeta({type: 'wms-tile'});
   }, 'should update meta with WMS dataset');
 
+  t.deepEqual(layer.meta.bounds, [-180, -90, 180, 90], 'should set bounds from bounding box');
+
+  t.end();
+});
+
+test('#WMSLayer -> zoom bounds follow the selected service layer', t => {
+  const first = {...MOCK_WMS_LAYER_CONFIG, boundingBox: [-10, -5, 10, 5]};
+  const second = {...first, name: 'second_layer', boundingBox: [30, 40, 35, 45]};
+  const withoutBounds = {...first, name: 'no_bounds', boundingBox: null};
+  const dataset = {
+    ...MOCK_WMS_DATASET,
+    metadata: {...MOCK_WMS_DATASET.metadata, layers: [first, second, withoutBounds]}
+  };
+  const layer = createWMSLayer({visConfig: {wmsLayer: first}});
+  const format = () => layer.formatLayerData({'wms-dataset': dataset});
+  format();
   t.deepEqual(
     layer.meta.bounds,
-    [
-      [-180, -90],
-      [180, 90]
-    ],
-    'should set bounds from bounding box'
+    first.boundingBox,
+    'initial bounds locate the first service layer'
   );
+  t.ok(validateBounds(layer.meta.bounds), 'published bounds are accepted by zoom to layer');
 
+  layer.updateLayerVisConfig({wmsLayer: second});
+  format();
+  t.deepEqual(layer.meta.bounds, second.boundingBox, 'switching service layer updates zoom bounds');
+
+  layer.updateLayerVisConfig({wmsLayer: withoutBounds});
+  format();
+  t.equal(layer.meta.bounds, null, 'a service layer without bounds clears the previous extent');
+
+  layer.updateLayerVisConfig({wmsLayer: first});
+  format();
+  t.deepEqual(layer.meta.bounds, first.boundingBox, 'switching back restores the first extent');
+  layer.updateLayerVisConfig({wmsLayer: null});
+  format();
+  t.equal(layer.meta.bounds, null, 'clearing the selected service layer clears the extent');
   t.end();
 });
 
@@ -482,23 +508,64 @@ test('#WMSLayer -> edge cases and error handling', t => {
   const hoveredObject = invisibleLayer.hasHoveredObject(mockObjectInfo);
   t.ok(hoveredObject, 'should return hovered object even when layer is not visible');
 
-  // Test getWMSFeatureInfo with no deckLayerRef
+  // Test getWMSFeatureInfo with no picked deck layer
   layer['getWMSFeatureInfo'](100, 200)
     .then(result => {
-      t.equal(result, null, 'should return null when no deckLayerRef');
+      t.equal(result, null, 'should return null when no picked deck layer');
     })
     .catch(_error => {
-      t.fail('should not throw error when no deckLayerRef');
+      t.fail('should not throw error when no picked deck layer');
     });
 
-  // Test deckLayerRef storage
-  layer.renderLayer(MOCK_RENDER_OPTS);
-  t.ok(layer['deckLayerRef'], 'should store deckLayerRef after first render');
+  t.end();
+});
 
-  const firstRef = layer['deckLayerRef'];
-  layer.renderLayer(MOCK_RENDER_OPTS);
-  t.ok(layer['deckLayerRef'], 'should have deckLayerRef after second render');
-  t.notEqual(layer['deckLayerRef'], firstRef, 'should update deckLayerRef on new render');
+test('#WMSLayer -> split-map clicks query the picked panel image', async t => {
+  const layer = createWMSLayer({visConfig: {allowHover: true}});
+  const calls = [];
+  const results = [];
+  const opts = {
+    ...MOCK_RENDER_OPTS,
+    visible: true,
+    layerCallbacks: {onWMSFeatureInfo: result => results.push(result)}
+  };
+  const [left] = layer.renderLayer(opts);
+  const [right] = layer.renderLayer({...opts, mapState: {longitude: 60, zoom: 5}});
+  const configurePanel = (deckLayer, bbox, width, response) => {
+    deckLayer.state = {
+      lastRequestParameters: {bbox, width, height: 100, layers: ['test_layer']},
+      imageSource: {
+        getFeatureInfoText: async params => {
+          calls.push(params);
+          return response;
+        }
+      }
+    };
+  };
+  configurePanel(left, [-10, -5, 10, 5], 200, 'left');
+  configurePanel(right, [55, 20, 65, 30], 400, 'right');
+  layer.parseWMSFeatureInfo = value => [{name: 'PANEL', value}];
+  const coordinate = [0, 0];
+  const clickResult = left.props.onClick({
+    layer: left,
+    bitmap: {pixel: [17, 23]},
+    coordinate
+  });
+  t.equal(clickResult, undefined, 'click propagates to the normal selection handler');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  t.deepEqual(calls[0].bbox, [-10, -5, 10, 5], 'uses the left image bounds');
+  t.equal(calls[0].width, 200, 'uses the left image resolution');
+  t.deepEqual([calls[0].x, calls[0].y], [17, 23], 'uses pixels picked from that image');
+  t.deepEqual(results[0].featureInfo, [{name: 'PANEL', value: 'left'}]);
+  t.equal(results[0].coordinate, coordinate, 'preserves the selection coordinate identity');
 
+  const [hiddenRight] = layer.renderLayer({...opts, visible: false});
+  configurePanel(hiddenRight, [100, 20, 110, 30], 600, 'hidden');
+  await layer._onClick(opts.layerCallbacks, {
+    layer: left,
+    bitmap: {pixel: [4, 5]},
+    coordinate: [1, 1]
+  });
+  t.deepEqual(calls[1].bbox, [-10, -5, 10, 5], 'a hidden panel render cannot replace the source');
   t.end();
 });

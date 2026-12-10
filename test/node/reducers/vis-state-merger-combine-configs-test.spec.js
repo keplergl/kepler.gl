@@ -5,6 +5,26 @@ import {VIS_STATE_MERGERS} from '@kepler.gl/reducers';
 
 const TEST_CASES = [
   {
+    testMessage: 'interactionConfig preserves the first explicit brushing endpoint',
+    propName: 'interactionConfig',
+    configsToMerge: [
+      {brush: {enabled: true, size: 3}},
+      {brush: {enabled: true, size: 2, endpoint: 'target'}},
+      {brush: {enabled: true, size: 5, endpoint: 'source'}}
+    ],
+    expected: {brush: {enabled: true, size: 5, endpoint: 'target'}}
+  },
+  {
+    testMessage: 'interactionConfig preserves the first explicit geocoder result focus',
+    propName: 'interactionConfig',
+    configsToMerge: [
+      {geocoder: {enabled: false}},
+      {geocoder: {enabled: true, focusMode: 'centerPin'}},
+      {geocoder: {enabled: true, focusMode: 'fitBounds'}}
+    ],
+    expected: {geocoder: {enabled: true, limitSearch: false, focusMode: 'centerPin'}}
+  },
+  {
     testMessage:
       "interactionConfig (with input configs' tooltips.fieldsToShow with no repeated fields)",
     propName: 'interactionConfig',
@@ -20,10 +40,11 @@ const TEST_CASES = [
             ],
             'trip-dataset': [{name: 'vendor', format: null}]
           },
+          timezone: 'America/Guayaquil',
           compareMode: true,
           compareType: 'absolute'
         },
-        geocoder: {enabled: true},
+        geocoder: {enabled: true, color: [255, 0, 0]},
         brush: {enabled: true, size: 0.5},
         coordinate: {enabled: false}
       },
@@ -33,10 +54,11 @@ const TEST_CASES = [
           fieldsToShow: {
             'trip-dataset': [{name: 'customer', format: null}]
           },
+          timezone: 'UTC',
           compareMode: true,
           compareType: 'relative'
         },
-        geocoder: {enabled: true},
+        geocoder: {enabled: true, color: [0, 128, 255]},
         brush: {enabled: true, size: 2},
         coordinate: {enabled: false}
       },
@@ -44,11 +66,24 @@ const TEST_CASES = [
         tooltip: {
           enabled: true,
           fieldsToShow: {},
+          timezone: 'America/Guayaquil',
           compareMode: true,
           compareType: 'relative'
         },
         geocoder: {enabled: false},
         brush: {enabled: true, size: 3},
+        coordinate: {enabled: false}
+      },
+      {
+        tooltip: {
+          enabled: false,
+          fieldsToShow: {},
+          timezone: null,
+          compareMode: false,
+          compareType: 'relative'
+        },
+        geocoder: {enabled: false},
+        brush: {enabled: false, size: 1},
         coordinate: {enabled: false}
       }
     ],
@@ -66,10 +101,11 @@ const TEST_CASES = [
             {name: 'customer', format: null}
           ]
         },
+        timezone: 'America/Guayaquil',
         compareMode: true,
         compareType: 'relative'
       },
-      geocoder: {enabled: true, limitSearch: false},
+      geocoder: {enabled: true, limitSearch: false, color: [255, 0, 0]},
       brush: {enabled: true, size: 3},
       coordinate: {enabled: false}
     }
@@ -150,6 +186,38 @@ const TEST_CASES = [
       geocoder: {enabled: true, limitSearch: false},
       brush: {enabled: true, size: 3},
       coordinate: {enabled: false}
+    }
+  },
+  {
+    testMessage: 'interactionConfig (with an explicitly null tooltip timezone)',
+    propName: 'interactionConfig',
+    configsToMerge: [
+      {
+        tooltip: {
+          enabled: true,
+          fieldsToShow: {},
+          timezone: null,
+          compareMode: false,
+          compareType: 'absolute'
+        }
+      },
+      {
+        tooltip: {
+          enabled: false,
+          fieldsToShow: {},
+          compareMode: false,
+          compareType: 'absolute'
+        }
+      }
+    ],
+    expected: {
+      tooltip: {
+        enabled: true,
+        fieldsToShow: {},
+        timezone: null,
+        compareMode: false,
+        compareType: 'absolute'
+      }
     }
   },
   {

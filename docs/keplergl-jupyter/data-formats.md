@@ -1,6 +1,6 @@
 # Data Formats
 
-kepler.gl supports **CSV**, **GeoJSON**, Pandas **DataFrame** or GeoPandas **GeoDataFrame**.
+kepler.gl supports **CSV**, **GeoJSON**, Pandas **DataFrame**, GeoPandas **GeoDataFrame**, or a PyArrow **Table**.
 
 ## CSV
 
@@ -80,6 +80,8 @@ map_1.add_data(data=df, name='cities')
 
 kepler.gl accepts [geopandas.GeoDataFrame][geo_data_frame]. In the live Jupyter widget, GeoDataFrames are serialized via [GeoArrow](https://geoarrow.org/) which preserves geometry types and coordinate reference systems as-is (no reprojection). When exporting to HTML with `.save_to_html()`, GeoDataFrames are reprojected to latitude/longitude (EPSG:4326) if the active `geometry` column uses a different CRS.
 
+The widget keeps the name of the active geometry column (usually `geometry`). If you reuse a layer saved from a GeoJSON file, update its geometry field reference to match the frame. See [Geometry column](config.md#geometry-column).
+
 ```python
 import geopandas as gpd
 
@@ -108,6 +110,47 @@ gdf = gpd.GeoDataFrame({
 map_1.add_data(data=gdf, name='events')
 ```
 
+### Trip GeoJSON from points
+
+A trip is a GeoJSON `LineString` whose positions are `[longitude, latitude, altitude, timestamp]`. Shapely stores positions on a geometry, so a point GeoDataFrame has to be grouped into trips and sorted by time before it can animate. `geodataframe_to_trip_geojson` assigns that list directly to `coordinates`.
+
+```python
+import geopandas as gpd
+from shapely.geometry import Point
+from keplergl import KeplerGl, geodataframe_to_trip_geojson
+
+points = gpd.GeoDataFrame(
+    {
+        "vendor": ["A", "A", "A"],
+        # Stored out of time order. The trip is sorted before it is returned.
+        "timestamp": [1564184409, 1564184363, 1564184396],
+    },
+    geometry=[
+        Point(-74.20998, 40.81746),
+        Point(-74.20986, 40.81773),
+        Point(-74.20987, 40.81765),
+    ],
+    crs="EPSG:4326",
+)
+
+trips = geodataframe_to_trip_geojson(points, timestamp="timestamp", group_by="vendor")
+map_1 = KeplerGl(data={"trips": trips})
+```
+
+`trips` has one feature. Its coordinates are:
+
+```python
+[
+    [-74.20986, 40.81773, 0, 1564184363],
+    [-74.20987, 40.81765, 0, 1564184396],
+    [-74.20998, 40.81746, 0, 1564184409],
+]
+```
+
+Loading this FeatureCollection creates a Trips layer. Use the same time unit throughout the dataset. `timestamp` can name a column or index containing Unix seconds, whole Unix milliseconds, or datetimes. Integers, floats, decimals, `datetime` values, pandas timestamps, and NumPy `datetime64` scalars are accepted, including an object column of those scalars. The helper interprets naive datetimes and `datetime64` as UTC and respects explicit timezone offsets. It sorts the points before rounding fractional seconds to the millisecond precision used by the animation.
+
+`altitude` defaults to `0` and can name a numeric column. With no `group_by`, every point belongs to the same trip.
+
 ### Empty or all-null geometries
 
 GeoDataFrames with empty or all-null geometry columns are handled gracefully. The widget will not raise an error when adding such data.
@@ -120,6 +163,23 @@ gdf_empty = gpd.GeoDataFrame({
 
 map_1.add_data(data=gdf_empty, name='empty_geom')
 ```
+
+## PyArrow Table
+
+The Jupyter widget accepts a [pyarrow.Table][pyarrow_table]. The widget sends the table as Arrow IPC regardless of `use_arrow`. It reads each geometry column using its GeoArrow extension name. It supports WKB, WKT, and native Point, LineString, Polygon, and their multipart types.
+
+```python
+import geoarrow.pyarrow as ga
+import pyarrow as pa
+
+table = pa.Table.from_arrays(
+    [pa.array([1], type=pa.int64()), ga.as_geoarrow(["POINT (-83.026753 42.513481)"])],
+    ["id", "geometry"],
+)
+map_1.add_data(data=table, name="test", use_arrow=True)
+```
+
+`.save_to_html()` embeds a PyArrow table as rows or GeoJSON. `.save_to_json()` writes the table's rows into the Kepler JSON file.
 
 ## WKT
 
@@ -144,3 +204,4 @@ map_1.add_data(df_w_wkt, "df_w_wkt")
 [features]: https://tools.ietf.org/html/rfc7946#section-3.2
 [data_frame]: https://pandas.pydata.org/pandas-docs/stable/reference/api/pandas.DataFrame.html
 [geo_data_frame]: https://geopandas.readthedocs.io/en/latest/data_structures.html#geodataframe
+[pyarrow_table]: https://arrow.apache.org/docs/python/generated/pyarrow.Table.html

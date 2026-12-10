@@ -380,6 +380,8 @@ export default {
     animationByWindow: 'Finestra Temporal Mòbil',
     animationByIncremental: 'Finestra Temporal Incremental',
     animationByInterval: 'Pas per interval',
+    previousInterval: 'Interval anterior',
+    nextInterval: 'Interval següent',
     speed: 'velocitat',
     play: 'iniciar',
     pause: 'pausar',
@@ -586,6 +588,7 @@ export default {
     loadData: {
       upload: 'Carregar arxius',
       tileset: 'Conjunt de mosaic',
+      storageShort: 'Des de l’emmagatzematge',
       storage: "Carregar des d'emmagatzematge"
     },
     tripInfo: {

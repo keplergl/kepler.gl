@@ -2,6 +2,9 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape-catch';
+import {timeToUnixMilli} from '@kepler.gl/utils';
+import {processCsvData, processRowObject} from '@kepler.gl/processors';
+import {KeplerTable} from '@kepler.gl/table';
 
 import {
   ChartType,
@@ -113,6 +116,48 @@ test('charts -> buildBigNumber count and sum', t => {
   t.end();
 });
 
+test('charts -> big number mode counts numeric rows in an imported string field', t => {
+  const rows = ['unknown', 7, 7, 'other', 'spare'].map(code => ({code}));
+  const table = new KeplerTable({info: {id: 'mixed-codes'}, color: [0, 0, 0]});
+  table.updateSchema(processRowObject(rows));
+  const dataset = toChartableDataset(table);
+  const field = dataset.fields.find(f => f.name === 'code');
+  t.equal(field.type, 'string');
+  const result = buildBigNumber({dataset, applyFilters: false, axis: {field, aggregation: 'mode'}});
+  t.equal(result.formattedValue, '7', 'the most frequent category includes numeric rows');
+  t.equal(result.value, 7, 'numeric callers receive the mode');
+  t.end();
+});
+
+test('charts -> big number mode skips invalid dates in a mixed column', t => {
+  const codes = ['unknown', 7, 7, 'other', 'spare', new Date(NaN)];
+  const table = new KeplerTable({info: {id: 'mixed-dates'}, color: [0, 0, 0]});
+  table.updateSchema(processRowObject(codes.map(code => ({code}))));
+  const dataset = toChartableDataset(table);
+  const chart = createChart({type: ChartType.bigNumber, dataset});
+  chart.axis = {field: {name: 'code', type: 'string'}, aggregation: 'mode'};
+  const view = computeDatasetChart(chart, dataset);
+  t.equal(view.formattedValue, '7', 'displays the most frequent category');
+  t.equal(view.value, 7, 'returns the numeric mode');
+  const invalidOnly = computeDatasetChart(chart, {...dataset, filteredIndex: [codes.length - 1]});
+  t.equal(invalidOnly.formattedValue, '—', 'an invalid date alone has no mode');
+  t.end();
+});
+
+test('charts -> big number mode preserves text labels and the numeric result independently', t => {
+  const axis = {field: {name: 'category', type: 'string'}, aggregation: 'mode'};
+  for (const [categories, label] of [
+    [['007', '007', 'X'], '007'],
+    [['X', 'X', '007', '7'], 'X']
+  ]) {
+    const dataset = mockDataset(categories.map(category => ({category})));
+    const result = buildBigNumber({dataset, applyFilters: false, axis});
+    t.equal(result.formattedValue, label, 'displays the original category');
+    t.equal(result.value, 7, 'preserves the mode of the numeric values');
+  }
+  t.end();
+});
+
 test('charts -> buildBigNumber percentiles and countUnique', t => {
   const dataset = mockDataset([
     {category: 'A', value: 10, time: new Date('2020-01-01'), id: '1'},
@@ -206,6 +251,168 @@ test('charts -> numeric bins keep distinct keys when compact labels collide', t 
   t.end();
 });
 
+test('charts -> time bins retain every range when display labels collide', t => {
+  const start = Date.UTC(2020, 0, 1);
+  const rows = Array.from({length: 31}, (_, i) => ({time: start + i * 1000, category: 'A'}));
+  const dataset = mockDataset(rows);
+  const timeAxis = {field: {name: 'time', type: 'timestamp'}, aggregation: BinType.timeBin};
+  const categoryAxis = {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin};
+  const valueAxis = {field: null, aggregation: 'count'};
+  const chart = {
+    ...createChart({type: ChartType.barChart, dataset}),
+    xAxis: timeAxis,
+    yAxis: valueAxis,
+    numGroups: 10
+  };
+  const {bins} = computeDatasetChart(chart, dataset);
+  t.equal(bins.length, 10, 'all ten bins survive');
+  t.equal(new Set(bins.map(bin => bin.key)).size, 10, 'each bin has its own identity');
+  t.deepEqual(
+    bins.map(bin => bin.count),
+    [3, 3, 3, 3, 3, 3, 3, 3, 3, 4]
+  );
+  t.equal(
+    bins.reduce((total, bin) => total + bin.value, 0),
+    31,
+    'no rows are lost'
+  );
+  t.deepEqual(
+    bins.map(bin => bin.filterValue),
+    bins.map((_, i) => [start + i * 3000, start + (i + 1) * 3000]),
+    'each bin keeps its own original numeric filter range in chronological order'
+  );
+  const label = '2020-01-01 00:00 – 2020-01-01 00:00';
+  t.ok(
+    bins.every(bin => displayBinKey(bin.key) === label),
+    'readable labels are unchanged'
+  );
+  t.equal(bins[9].key, label, 'legacy selected key still identifies the previously retained bin');
+  const identities = bins.map(({key, filterValue}) => ({key, filterValue}));
+  t.deepEqual(
+    JSON.parse(JSON.stringify(identities)),
+    identities,
+    'identities and ranges survive JSON'
+  );
+  t.deepEqual(computeDatasetChart(chart, dataset).bins, bins, 'identities are deterministic');
+  const horizontal = computeDatasetChart(
+    {...chart, type: ChartType.horizontalBar, xAxis: valueAxis, yAxis: timeAxis},
+    dataset
+  );
+  t.deepEqual(horizontal.bins, bins, 'horizontal charts use the same bins');
+  const grouped = buildGroupedBins({
+    dataset,
+    applyFilters: true,
+    binAxis: timeAxis,
+    valueAxis,
+    groupByAxis: categoryAxis
+  });
+  t.deepEqual(
+    grouped.map(bin => bin.series[0].count),
+    bins.map(bin => bin.count)
+  );
+  const cells = buildHeatmapCells({
+    dataset,
+    applyFilters: true,
+    xAxis: timeAxis,
+    yAxis: categoryAxis,
+    valueAxis
+  });
+  t.equal(cells.length, 10, 'heatmap keeps every time column');
+  t.deepEqual(
+    cells.map(cell => cell.filterValueX),
+    bins.map(bin => bin.filterValue)
+  );
+  t.deepEqual(
+    cells.map(cell => cell.value),
+    bins.map(bin => bin.value)
+  );
+  const table = buildPivotTable({
+    dataset,
+    applyFilters: true,
+    xAxis: timeAxis,
+    yAxis: categoryAxis,
+    valueAxis
+  });
+  t.deepEqual(
+    table.columnKeys,
+    bins.map(bin => bin.key),
+    'pivot preserves ordered identities'
+  );
+  t.deepEqual(
+    table.columnKeys.map(key => table.values.A[key]),
+    bins.map(bin => bin.count)
+  );
+  t.end();
+});
+
+test('charts -> time range identities handle fine precision, UTC boundaries, and empty input', t => {
+  const timeAxis = {field: {name: 'time', type: 'timestamp'}, aggregation: BinType.timeBin};
+  const cases = [
+    ['epoch zero', 0, 30],
+    ['negative epoch', -30000, -15000],
+    ['across epoch', -15000, 15000],
+    ['fractional millisecond boundaries', 0, 1],
+    ['millisecond boundaries at modern epoch', Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 1) + 1],
+    ['crossing UTC midnight', Date.UTC(2020, 0, 1, 23, 59, 59), Date.UTC(2020, 0, 2, 0, 0, 1)],
+    ['subday bins with date-only labels', Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 16)],
+    [
+      'DST fall back',
+      Date.parse('2020-11-01T01:00:00-04:00'),
+      Date.parse('2020-11-01T01:00:00-05:00')
+    ]
+  ];
+  for (const [name, start, end] of cases) {
+    const dataset = mockDataset([{time: start}, {time: new Date(end)}]);
+    const bins = buildGroupedBins({dataset, applyFilters: true, binAxis: timeAxis, numGroups: 10});
+    t.equal(bins.length, 10, `${name}: all ranges remain`);
+    t.equal(new Set(bins.map(bin => bin.key)).size, 10, `${name}: unique identities`);
+    t.equal(
+      bins.reduce((n, bin) => n + bin.count, 0),
+      2,
+      `${name}: rows are retained`
+    );
+    t.equal(bins[0].filterValue[0], start, `${name}: starts at minimum`);
+    t.equal(bins[9].filterValue[1], end, `${name}: ends at maximum`);
+    t.ok(
+      bins.every((bin, i) => i === 0 || bins[i - 1].filterValue[1] === bin.filterValue[0]),
+      `${name}: adjacent ranges remain ordered`
+    );
+  }
+  for (const rows of [[], [{time: 'invalid'}, {time: new Date(NaN)}]]) {
+    t.deepEqual(
+      buildGroupedBins({dataset: mockDataset(rows), applyFilters: true, binAxis: timeAxis}),
+      []
+    );
+  }
+  const identical = buildGroupedBins({
+    dataset: mockDataset([{time: 0}, {time: 0}]),
+    applyFilters: true,
+    binAxis: timeAxis
+  });
+  t.equal(identical.length, 1, 'equal timestamps still produce one bin');
+  t.equal(identical[0].count, 2);
+  t.deepEqual(identical[0].filterValue, [0, 0]);
+  const unique = buildGroupedBins({
+    dataset: mockDataset([{time: '2020-01-01T00:00:00Z'}, {time: '2020-01-11T00:00:00Z'}]),
+    applyFilters: true,
+    binAxis: timeAxis
+  });
+  t.ok(
+    unique.every(bin => bin.key === displayBinKey(bin.key)),
+    'noncolliding keys are unchanged'
+  );
+  const period = buildTimeSeries({
+    dataset: mockDataset([{time: 0}, {time: 30000}]),
+    indexes: [0, 1],
+    xAxis: timeAxis,
+    interval: 'hour'
+  });
+  t.equal(period.length, 1, 'period grouping is unchanged');
+  t.equal(period[0].key, '1970-01-01 00:00');
+  t.equal(period[0].count, 2);
+  t.end();
+});
+
 test('charts -> heatmap and pivot table', t => {
   const dataset = mockDataset([
     {category: 'A', value: 10, time: new Date('2020-01-01'), id: 'x'},
@@ -253,6 +460,152 @@ test('charts -> time series and hover indexes', t => {
   });
   chart.chartDisplay.idField = 'id';
   t.deepEqual(getHoverRowIndexes(dataset, chart, 0), [0, 1]);
+  t.end();
+});
+
+test('charts -> calendar dates use UTC days without shifting timestamp instants', t => {
+  const values = [
+    '09/17/2016',
+    '9/17/2016',
+    '2016/9/17',
+    '2016-09-17',
+    new Date('2016-09-17T00:00:00Z'),
+    Date.UTC(2016, 8, 17),
+    '2016-09-17T00:00:00+03:00',
+    '2016-09-17T23:00:00-04:00',
+    null,
+    undefined,
+    '',
+    'invalid',
+    '02/30/2016',
+    '2016-02-30',
+    '13/17/2016'
+  ];
+  const dataset = mockDataset(values.map(time => ({time, value: 1})));
+  const options = {
+    dataset,
+    indexes: dataset.allIndexes,
+    xAxis: {field: {name: 'time', type: 'date'}, aggregation: BinType.timeBin},
+    yAxis: {field: {name: 'value', type: 'real'}, aggregation: 'sum'},
+    interval: 'day'
+  };
+  const bins = buildTimeSeries(options);
+  t.deepEqual(
+    bins.map(bin => [bin.key, bin.value]),
+    [
+      ['2016-09-16', 1],
+      ['2016-09-17', 6],
+      ['2016-09-18', 1]
+    ]
+  );
+  t.deepEqual(bins[1].filterValue, [Date.UTC(2016, 8, 17), Date.UTC(2016, 8, 18)]);
+  const grouped = buildGroupedBins({
+    dataset: mockDataset([
+      {time: '09/17/2016', value: 1},
+      {time: '09/19/2016', value: 1}
+    ]),
+    numGroups: 2,
+    applyFilters: true,
+    binAxis: {...options.xAxis, interval: 'day'},
+    valueAxis: options.yAxis
+  });
+  t.equal(grouped.length, 2, 'uses the requested two time bins');
+  t.equal(grouped[0].filterValue[0], Date.UTC(2016, 8, 17));
+  t.equal(grouped[grouped.length - 1].filterValue[1], Date.UTC(2016, 8, 19));
+  t.end();
+});
+
+test('charts -> zone-less year-first timestamps use UTC instants', t => {
+  const cases = [
+    ['2016-09-17 00:00:00', Date.UTC(2016, 8, 17)],
+    ['2016-9-7 1:2:3', Date.UTC(2016, 8, 7, 1, 2, 3)],
+    ['2016/9/17 0:0:0', Date.UTC(2016, 8, 17)],
+    ['2016-09-17T00:00', Date.UTC(2016, 8, 17)],
+    ['2016-09-17T12:34:56.123456', Date.UTC(2016, 8, 17, 12, 34, 56, 123)],
+    [' 2016-09-17 12:34:56.1 ', Date.UTC(2016, 8, 17, 12, 34, 56, 100)],
+    ['2016-02-29 00:00:00', Date.UTC(2016, 1, 29)],
+    ['2016-09-17T24:00:00', Date.UTC(2016, 8, 18)],
+    ['2020-03-08 02:30:00', Date.UTC(2020, 2, 8, 2, 30)],
+    ['2020-11-01 01:30:00', Date.UTC(2020, 10, 1, 1, 30)],
+    ['0099-01-01 00:00:00', Date.parse('0099-01-01T00:00:00Z')],
+    ['2016-09-17T00:00:00Z', Date.UTC(2016, 8, 17)],
+    ['2016-09-17T00:00:00+03:00', Date.UTC(2016, 8, 16, 21)],
+    ['2016-09-17T23:00:00-04:00', Date.UTC(2016, 8, 18, 3)],
+    [new Date('2016-09-17T00:00:00Z'), Date.UTC(2016, 8, 17)],
+    [0, 0],
+    [-1000, -1000]
+  ];
+  const timeAxis = {field: {name: 'time', type: 'timestamp'}, aggregation: BinType.timeBin};
+  for (const [time, expected] of cases) {
+    const dataset = mockDataset([{time}]);
+    const bins = buildGroupedBins({dataset, applyFilters: true, binAxis: timeAxis});
+    t.equal(bins.length, 1, `${time}: row is retained`);
+    t.deepEqual(bins[0]?.filterValue, [expected, expected], `${time}: expected instant`);
+  }
+  const value = '2016-09-17 00:00:00';
+  const expected = timeToUnixMilli(value, 'YYYY-M-D H:m:s');
+  const dataset = mockDataset([{time: value}]);
+  const bins = buildTimeSeries({
+    dataset,
+    indexes: dataset.allIndexes,
+    xAxis: timeAxis,
+    interval: 'day'
+  });
+  t.equal(bins[0].key, '2016-09-17', 'calendar day agrees with the field parser');
+  t.deepEqual(bins[0].filterValue, [expected, expected + 86400000]);
+  t.end();
+});
+
+test('charts -> zone-less timestamps reject invalid calendars and clocks', t => {
+  const values = [
+    '2016-02-30 00:00:00',
+    '2015-02-29T12:00:00',
+    '2016-13-01 00:00:00',
+    '2016-00-01 00:00:00',
+    '2016-01-00 00:00:00',
+    '2016-09-17 25:00:00',
+    '2016-09-17 00:60:00',
+    '2016-09-17 00:00:60',
+    '2016-09-17T24:00:01',
+    '2016-09-17T24:00:00.1',
+    null,
+    undefined,
+    '',
+    ' '
+  ];
+  const dataset = mockDataset(values.map(time => ({time})));
+  t.deepEqual(
+    buildTimeSeries({
+      dataset,
+      indexes: dataset.allIndexes,
+      xAxis: {field: {name: 'time', type: 'timestamp'}, aggregation: BinType.timeBin},
+      interval: 'day'
+    }),
+    []
+  );
+  t.end();
+});
+
+test('charts -> zone-less time bins retain UTC range identities for saved selections', t => {
+  const times = ['2016-09-17 00:00:00', '2016-09-17 00:00:30', '2016-09-17 00:01:00'];
+  const dataset = mockDataset(times.map(time => ({time})));
+  const utcDataset = mockDataset(times.map(time => ({time: time.replace(' ', 'T') + 'Z'})));
+  const chart = createChart({type: ChartType.barChart, dataset});
+  chart.xAxis = {
+    field: {name: 'time', type: 'timestamp'},
+    aggregation: BinType.timeBin,
+    numBins: 10
+  };
+  const utcBins = computeDatasetChart(chart, utcDataset).bins;
+  chart.crossFilter = {
+    enabled: true,
+    fieldNames: {x: 'time'},
+    value: {x: utcBins[0].key}
+  };
+  const restored = JSON.parse(JSON.stringify(chart));
+  const bins = computeDatasetChart(restored, dataset).bins;
+  t.deepEqual(bins, utcBins, 'keys, membership, and filter ranges agree with explicit UTC');
+  t.equal(bins[0].key, restored.crossFilter.value.x, 'saved UTC selection keeps its identity');
   t.end();
 });
 
@@ -378,5 +731,79 @@ test('charts -> stale line-chart field does not emit bins', t => {
   const view = computeDatasetChart(chart, dataset);
   t.equal(view.kind, 'line');
   t.deepEqual(view.bins, []);
+  t.end();
+});
+
+test('charts -> imported day-first dates retain rows and calendar-day filters', t => {
+  const data = processCsvData('date,value\n17/09/2016,1\n05/06/2016,2\n18/09/2016,3');
+  const table = new KeplerTable({info: {id: 'day-first'}, color: [0, 0, 0]});
+  table.updateSchema(data);
+  const dataset = toChartableDataset(table);
+  const options = {
+    dataset,
+    indexes: dataset.allIndexes,
+    xAxis: {field: {name: 'date', type: 'date'}, aggregation: BinType.timeBin},
+    yAxis: {field: {name: 'value', type: 'integer'}, aggregation: 'sum'},
+    interval: 'day'
+  };
+  t.equal(dataset.fields[0].format, 'D/M/YYYY');
+  const bins = buildTimeSeries(options);
+  t.deepEqual(
+    bins.map(bin => [bin.key, bin.value, bin.count]),
+    [
+      ['2016-06-05', 2, 1],
+      ['2016-09-17', 1, 1],
+      ['2016-09-18', 3, 1]
+    ]
+  );
+  t.deepEqual(bins[0].filterValue, [Date.UTC(2016, 5, 5), Date.UTC(2016, 5, 6)]);
+  const grouped = buildGroupedBins({
+    dataset,
+    applyFilters: true,
+    numGroups: 2,
+    binAxis: options.xAxis,
+    valueAxis: options.yAxis
+  });
+  t.equal(
+    grouped.reduce((count, bin) => count + bin.count, 0),
+    3,
+    'all rows reach time bins'
+  );
+  t.equal(
+    grouped.reduce((sum, bin) => sum + bin.value, 0),
+    6
+  );
+  t.end();
+});
+
+test('charts -> slash dates follow declared format and preserve the month-first default', t => {
+  for (const format of ['D/M/YYYY', 'DD/MM/YYYY', 'M/D/YYYY', undefined]) {
+    const dataset = mockDataset([
+      {time: '05/06/2016'},
+      {time: '17/09/2016'},
+      {time: '31/02/2016'},
+      {time: null},
+      {time: ''}
+    ]);
+    dataset.fields.find(field => field.name === 'time').format = format;
+    const bins = buildTimeSeries({
+      dataset,
+      indexes: dataset.allIndexes,
+      xAxis: {field: {name: 'time', type: 'date'}, aggregation: BinType.timeBin},
+      yAxis: {aggregation: 'count'},
+      interval: 'day'
+    });
+    const dayFirst = format?.startsWith('D');
+    t.deepEqual(
+      bins.map(bin => [bin.key, bin.count]),
+      dayFirst
+        ? [
+            ['2016-06-05', 1],
+            ['2016-09-17', 1]
+          ]
+        : [['2016-05-06', 1]],
+      `respects ${format || 'missing format'}, skipping invalid values`
+    );
+  }
   t.end();
 });

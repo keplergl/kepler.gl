@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {Component, createRef, ComponentType, MouseEventHandler, RefObject} from 'react';
+import {flushSync} from 'react-dom';
 import classnames from 'classnames';
 import uniqBy from 'es-toolkit/compat/uniqBy';
 import styled, {IStyledComponent, keyframes} from 'styled-components';
@@ -87,6 +88,8 @@ export type ItemSelectorProps<Option> = {
   showArrow?: boolean;
   searchOptions?: (value: any, opt: Option) => any;
   searchable?: boolean;
+  /** Minimum input length for adding a value outside the suggestions. */
+  allowCustomValues?: number;
   displayOption?: string | ((opt: Option) => string);
   getOptionValue?: string | ((opt: Option) => any);
   filterOption?: string | ((opt: Option) => boolean);
@@ -100,6 +103,8 @@ export type ItemSelectorProps<Option> = {
   onBlur?: () => void;
   placeholder?: string;
   closeOnSelect?: boolean;
+  /** Remove a selected option when it is chosen again. */
+  toggleSelectedOptions?: boolean;
   /**
    * Paint a spinner over the open list before `onChange`. Used when the
    * change parses a large dataset and would freeze the open selector.
@@ -118,13 +123,14 @@ export type ItemSelectorProps<Option> = {
 };
 
 class ItemSelectorUnmemoized extends Component<
-  ItemSelectorProps<any>,
+  ItemSelectorProps<any> & {dismissOnTab?: boolean},
   {showTypeahead: boolean; dimensions?: any; preparing: boolean}
 > {
   static defaultProps = {
     multiSelect: true,
     placeholder: 'placeholder.enterValue',
     closeOnSelect: true,
+    toggleSelectedOptions: false,
     searchable: true,
     DropDownRenderComponent: DropdownList,
     DropDownLineItemRenderComponent: ListItem,
@@ -222,9 +228,16 @@ class ItemSelectorUnmemoized extends Component<
     );
 
     const previousSelected = toArray(this.props.selectedItems);
+    const itemValue = item == null ? item : getValue(item);
+    const selectedIndex =
+      item != null && this.props.toggleSelectedOptions
+        ? previousSelected.findIndex(selectedItem => getValue(selectedItem) === itemValue)
+        : -1;
     const nextValue = this.props.multiSelect
-      ? uniqBy(previousSelected.concat(toArray(item)), getValue)
-      : getValue(item);
+      ? selectedIndex >= 0
+        ? previousSelected.filter((_, index) => index !== selectedIndex)
+        : uniqBy(previousSelected.concat(toArray(item)), getValue)
+      : itemValue;
 
     const apply = () => {
       this.props.onChange(nextValue);
@@ -233,7 +246,9 @@ class ItemSelectorUnmemoized extends Component<
       }
       this._preparingSelection = false;
       if (this.props.closeOnSelect) {
-        this.setState({showTypeahead: false, preparing: false});
+        this.setState({showTypeahead: false, preparing: false}, () => {
+          if (!this.props.multiSelect) this.root.current?.focus();
+        });
         this._onBlur();
       } else {
         this.setState({preparing: false});
@@ -260,7 +275,7 @@ class ItemSelectorUnmemoized extends Component<
     this.props.onChange(null);
   };
 
-  _showTypeahead: MouseEventHandler = e => {
+  _showTypeahead = (e: React.SyntheticEvent<unknown>) => {
     e.stopPropagation();
     if (!this.props.disabled) {
       if (this.props.onOpen) {
@@ -270,6 +285,30 @@ class ItemSelectorUnmemoized extends Component<
         showTypeahead: true
       });
     }
+  };
+
+  _handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (this.props.multiSelect || this.props.disabled) return;
+    if (event.key === 'Escape' && this.state.showTypeahead) {
+      event.preventDefault();
+      event.stopPropagation();
+      this._hideTypeahead();
+      this.root.current?.focus();
+    } else if (
+      event.target === event.currentTarget &&
+      ['Enter', ' ', 'ArrowDown'].includes(event.key)
+    ) {
+      event.preventDefault();
+      this._showTypeahead(event);
+    }
+  };
+
+  _dismissOnTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return;
+    event.stopPropagation();
+    // Unmount the modal before the browser moves focus from the trigger in either direction.
+    flushSync(this._hideTypeahead);
+    this.root.current?.focus();
   };
 
   _renderDropdown(intl: IntlShape) {
@@ -284,7 +323,10 @@ class ItemSelectorUnmemoized extends Component<
     return (
       <Portaled left={0} top={0} isOpened={this.state.showTypeahead} onClose={this._hideTypeahead}>
         <DropDownWrapperComponent placement={placement} width={dimensions?.width}>
-          <DropdownFrame $preparing={preparing}>
+          <DropdownFrame
+            $preparing={preparing}
+            onKeyDownCapture={this.props.dismissOnTab ? this._dismissOnTab : undefined}
+          >
             <Typeahead
               customClasses={{
                 results: 'list-selector',
@@ -293,6 +335,7 @@ class ItemSelectorUnmemoized extends Component<
                 listAnchor: 'list__item__anchor'
               }}
               options={this.props.options}
+              allowCustomValues={this.props.allowCustomValues}
               filterOption={this.props.filterOption}
               fixedOptions={this.props.fixedOptions}
               placeholder={
@@ -341,7 +384,15 @@ class ItemSelectorUnmemoized extends Component<
     const intl = this.props.intl;
 
     return (
-      <div className={classnames('item-selector', this.props.className)} ref={this.root}>
+      <div
+        className={classnames('item-selector', this.props.className)}
+        ref={this.root}
+        role={this.props.multiSelect ? undefined : 'button'}
+        tabIndex={!this.props.multiSelect && !disabled ? 0 : undefined}
+        aria-expanded={this.props.multiSelect ? undefined : this.state.showTypeahead}
+        aria-disabled={this.props.multiSelect ? undefined : Boolean(disabled)}
+        onKeyDown={this._handleKeyDown}
+      >
         <div style={{position: 'relative'}}>
           {/* this part is used to display the label */}
           {this.props.multiSelect ? (
@@ -374,7 +425,9 @@ class ItemSelectorUnmemoized extends Component<
   }
 }
 
-const ItemSelector = React.memo(ItemSelectorUnmemoized);
+export const ItemSelector = React.memo(ItemSelectorUnmemoized);
 ItemSelector.displayName = 'ItemSelector';
 
-export default injectIntl(ItemSelector);
+export default injectIntl<'intl', Omit<React.ComponentProps<typeof ItemSelector>, 'dismissOnTab'>>(
+  ItemSelector
+);

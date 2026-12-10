@@ -22,6 +22,9 @@ jobs:
       # use Volta to manage yarn/node versions
       - uses: volta-cli/action@v4
 
+      - name: Validate plugin manifests
+        run: node scripts/validate-plugin-manifests.js
+
       - name: Get Yarn cache directory
         id: yarn-cache-dir
         run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
@@ -38,7 +41,7 @@ jobs:
         run: sudo apt-get install xvfb
 
       - name: Install Dependencies
-        run: yarn install --immutable && yarn bootstrap
+        run: yarn install --immutable && yarn bootstrap:prepare
         env:
           HUSKY: 0
           PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: true
@@ -58,7 +61,8 @@ jobs:
           corepack yarn install:example
           cd website && corepack yarn && cd ..
           for d in examples/custom-reducer examples/custom-theme examples/open-modal examples/replace-component examples/node-app; do
-            (cd "$d" && corepack yarn)
+            # Templates resolve fresh published dependencies; only demo apps keep locks.
+            (cd "$d" && touch yarn.lock && YARN_ENABLE_IMMUTABLE_INSTALLS=false corepack yarn)
           done
 
       # - name: Install Puppeteer
@@ -86,7 +90,10 @@ jobs:
         run: xvfb-run --auto-servernum yarn cover
 
       - name: Coveralls
-        uses: coverallsapp/github-action@master
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         continue-on-error: true
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          # Preserve the legacy action's single merged-report input.
+          file: coverage/lcov.info
+          coverage-reporter-version: v0.6.22

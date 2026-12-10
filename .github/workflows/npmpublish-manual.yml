@@ -1,0 +1,151 @@
+name: npm Manual Publisher
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version already committed in package.json
+        type: string
+        required: true
+        default: 3.3.0-alpha.37 # Updated by release:prepare.
+      publish:
+        description: Publish the checked workspace and bundle tarballs to npm
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Do not cancel an upload halfway through when another run is requested.
+concurrency:
+  group: npm-manual-publisher
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.artifacts.outputs.artifact-id }}
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+
+    steps:
+      - name: Validate publish selection
+        if: inputs.publish
+        run: |
+          if [[ "$GITHUB_RUN_ATTEMPT" != "1" ]]; then
+            echo "Publishing runs cannot rebuild artifacts on retry. Re-run only the failed publish job."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != "refs/heads/master" || "$GITHUB_REPOSITORY" != "keplergl/kepler.gl" ]]; then
+            echo "Publishing is only allowed from master in keplergl/kepler.gl."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: volta-cli/action@615a78f6c83e116339c53b94f3f82b4d6c0b7d18 # v5.0.0
+
+      - name: Set up Node and npm
+        run: |
+          volta install "node@$(node -p 'require("./package.json").volta.node')"
+          volta install npm@11.19.0
+
+      - run: yarn install --immutable && yarn bootstrap:prepare
+        env:
+          HUSKY: 0
+          PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: true
+
+      - name: Check and pack workspaces and bundle
+        run: node scripts/publish-release.js prepare "$RELEASE_VERSION" "$RUNNER_TEMP/npm-release"
+        env:
+          HUSKY: 0
+
+      - name: Save checked tarballs for publishing and retries
+        id: artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/npm-release
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: false
+
+  publish:
+    needs: prepare
+    if: inputs.publish && github.ref == 'refs/heads/master' && github.repository == 'keplergl/kepler.gl'
+    # npm Trusted Publisher registrations must leave the environment empty.
+    # The master check prevents mistakes; repository workflow editors are trusted.
+    runs-on: ubuntu-26.04
+    # Continue when npm publish succeeds; do not wait for registry visibility.
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: volta-cli/action@615a78f6c83e116339c53b94f3f82b4d6c0b7d18 # v5.0.0
+
+      - name: Set up Node and npm
+        run: |
+          volta install "node@$(node -p 'require("./package.json").volta.node')"
+          volta install npm@11.19.0
+
+      # An empty artifact-ids input would otherwise download every artifact.
+      - name: Require the original artifact ID
+        env:
+          RELEASE_ARTIFACT_ID: ${{ needs.prepare.outputs.artifact-id }}
+        run: |
+          if [[ ! "$RELEASE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "The original release artifact ID is missing or invalid; refusing to publish."
+            exit 1
+          fi
+
+      - name: Download the original checked tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact-id }}
+          path: ${{ runner.temp }}/npm-release
+          merge-multiple: true
+
+      # The legacy workflow has a release trigger and no shared concurrency group.
+      # Check immediately before publishing; never change its state automatically.
+      - name: Require the legacy publisher to be disabled and idle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          legacy="repos/$GITHUB_REPOSITORY/actions/workflows/npmpublish.yml"
+          state=$(gh api "$legacy" --jq '.state')
+          if [[ "$state" != "disabled_manually" ]]; then
+            echo "Disable the Node.js Package workflow in GitHub Actions before publishing here."
+            exit 1
+          fi
+          runs=$(gh api --paginate --slurp "$legacy/runs?per_page=100")
+          if ! node -e '
+            const pages = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (!Array.isArray(pages) || !pages.length || !pages.every(page =>
+              Array.isArray(page.workflow_runs) && page.workflow_runs.every(run => run?.status === "completed")
+            )) process.exit(1);
+          ' <<< "$runs"; then
+            echo "The legacy publisher has unfinished runs or unreadable run metadata. Wait for or cancel them before retrying."
+            exit 1
+          fi
+
+      - name: Publish missing workspaces and bundle
+        run: node scripts/publish-release.js publish "$RELEASE_VERSION" "$RUNNER_TEMP/npm-release"
+
+      - name: Create GitHub release
+        env:
+          GH_RELEASE_GITHUB_API_TOKEN: ${{ github.token }}
+        run: npm exec --yes --package=gh-release@7.0.2 -- gh-release --yes --target_commitish "$GITHUB_SHA"

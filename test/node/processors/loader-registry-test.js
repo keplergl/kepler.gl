@@ -2,13 +2,21 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import {resolveObjectURL} from 'node:buffer';
+import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
+import {Worker} from 'node:worker_threads';
 import {
+  filesToDataPayload,
   getAcceptedKeplerLoaderEntries,
   getAcceptedRemoteFileFormats,
   getKeplerLoaders,
   isKeplerFileFormatAccepted,
   KeplerCSVLoader,
+  processCsvData,
   processFileData,
+  processGeojson,
+  processRowObject,
   readFileInBatches
 } from '@kepler.gl/processors';
 import {
@@ -16,7 +24,11 @@ import {
   getFileExtensions,
   getFileFormatNames
 } from '@kepler.gl/reducers';
+import {DatasetType, PMTilesType} from '@kepler.gl/constants';
 import {initApplicationConfig} from '@kepler.gl/utils';
+import {KeplerGlLayers} from '@kepler.gl/layers';
+import SchemaManager, {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
+import {createNewDataEntryMock} from 'test/helpers/table-utils';
 import {tableFromJSON, tableToIPC} from 'apache-arrow';
 
 test('#loader-registry -> resolves matching loaders lazily', async t => {
@@ -122,8 +134,8 @@ test('#loader-registry -> CSV parser is async and dynamically loaded', async t =
   t.end();
 });
 
-async function readLastBatch(file) {
-  const generator = await readFileInBatches({file, fileCache: [], loaders: [], loadOptions: {}});
+async function readLastBatch(file, options = {}) {
+  const generator = await readFileInBatches({file, ...options});
   let last;
   for await (const batch of generator) {
     last = batch;
@@ -131,8 +143,246 @@ async function readLastBatch(file) {
   return last;
 }
 
+// Minimal v3 archive with an empty root directory and uncompressed JSON metadata.
+function pmtilesFile(tileType, maxZoom = 10) {
+  const header = Buffer.alloc(127);
+  header.write('PMTiles');
+  header[7] = 3;
+  header.writeBigUInt64LE(127n, 8); // root directory offset
+  header.writeBigUInt64LE(1n, 16); // root directory length
+  header.writeBigUInt64LE(128n, 24); // metadata offset
+  header.writeBigUInt64LE(2n, 32); // metadata length
+  header[97] = 1; // internal compression: none
+  header[98] = 1; // tile compression: none
+  header[99] = tileType;
+  header[101] = maxZoom;
+  return new File([header, Uint8Array.of(0), '{}'], 'local.PMTILES');
+}
+
+test('#loader-registry -> local PMTiles are staged as range-readable tile datasets', async t => {
+  for (const [tileType, type, kind] of [
+    [1, DatasetType.VECTOR_TILE, PMTilesType.MVT],
+    [2, DatasetType.RASTER_TILE, PMTilesType.RASTER]
+  ]) {
+    const file = pmtilesFile(tileType);
+    file.arrayBuffer = file.stream = () => {
+      throw new Error('The uploader tried to read the entire archive');
+    };
+    const content = await readLastBatch(file);
+    const cache = await processFileData({content, fileCache: []});
+    const [
+      {
+        datasets: [dataset]
+      }
+    ] = filesToDataPayload(cache);
+    t.equal(dataset.info.type, type, 'tile type comes from the archive header');
+    t.equal(dataset.info.label, file.name, 'selection keeps the original filename');
+    t.equal(dataset.metadata.pmtilesType, kind, 'metadata is ready when the file is staged');
+    t.equal(dataset.metadata.maxZoom, 10, 'archive zoom range survives confirmation');
+    t.equal(dataset.disableDataOperation, true, 'tile data stays read-only');
+    t.equal(dataset.metadata.localPMTilesFile, file, 'the renderer receives the original archive');
+  }
+  for (const file of [pmtilesFile(0), new File(['invalid'], 'bad.pmtiles')]) {
+    const content = await readLastBatch(file);
+    try {
+      await processFileData({content, fileCache: []});
+      t.fail('invalid or unsupported archives must fail during staging');
+    } catch (error) {
+      t.ok(error instanceof Error, 'invalid or unsupported archives report a load error');
+    }
+  }
+  t.end();
+});
+
+test('#loader-registry -> dropping the same PMTiles filename reconnects the saved dataset', async t => {
+  async function droppedDataset(file) {
+    const content = await readLastBatch(file);
+    const cache = await processFileData({content, fileCache: []});
+    return filesToDataPayload(cache)[0].datasets[0];
+  }
+
+  const ids = [];
+  for (const [type, Layer] of [
+    [1, KeplerGlLayers.VectorTileLayer],
+    [2, KeplerGlLayers.RasterTileLayer]
+  ]) {
+    const first = pmtilesFile(type);
+    const original = await droppedDataset(first);
+    const id = original.info.id;
+    ids.push(id);
+    const live = await createNewDataEntryMock(original);
+    live[id].label = 'Styled map dataset';
+    const saved = JSON.parse(JSON.stringify(datasetSchema[VERSIONS.v1].save(live[id])));
+    t.notOk('localPMTilesFile' in saved.metadata, 'JSON omits the session file');
+    const [parsed] = SchemaManager.parseSavedData([{version: 'v1', data: saved}]);
+    const restored = await createNewDataEntryMock(parsed);
+    t.notOk(restored[id].metadata.localPMTilesFile, 'restored map waits for the file');
+
+    const second = pmtilesFile(type, 12);
+    const dropped = await droppedDataset(second);
+    t.equal(dropped.info.id, id, 'same filename targets the saved layer');
+    for (const previous of [restored, live]) {
+      const layer = new Layer({id: 'styled-layer', dataId: id});
+      const oldData = layer.formatLayerData(previous, undefined, {});
+      const datasets = await createNewDataEntryMock(dropped, previous);
+      const updated = datasets[id];
+      const layerData = layer.formatLayerData(datasets, oldData, {});
+      t.equal(
+        layerData.tileSource.data,
+        second,
+        'the existing layer renders from the newly selected file'
+      );
+      t.equal(updated.metadata.maxZoom, 12, 'metadata comes from the new archive');
+      t.equal(updated.label, 'Styled map dataset', 'keeps the existing display name');
+      t.deepEqual(updated.color, previous[id].color, 'keeps the existing dataset color');
+      t.ok(updated.dataRevision > previous[id].dataRevision, 'invalidates cached tile data');
+    }
+    t.equal(live[id].metadata.localPMTilesFile, first, 'the old table is untouched');
+  }
+  t.notEqual(ids[0], ids[1], 'vector and raster files with the same name create separate datasets');
+  t.end();
+});
+
+test('#loader-registry -> staged URL tiles keep their existing dataset operations', t => {
+  for (const [type, metadata] of [
+    [
+      DatasetType.VECTOR_TILE,
+      {remoteTileFormat: 'mvt', tilesetDataUrl: 'https://example.com/{z}/{x}/{y}.pbf'}
+    ],
+    [DatasetType.RASTER_TILE, {metadataUrl: 'https://example.com/stac/item.json'}]
+  ]) {
+    const info = {id: 'remote', label: 'Remote tiles', type, format: 'row'};
+    const data = {fields: [], rows: []};
+    const [{datasets}] = filesToDataPayload([{info, data, metadata}]);
+    t.deepEqual(datasets, [{info, data, metadata}], 'forwards the URL dataset as supplied');
+  }
+  t.end();
+});
+
+function checkColumn(t, data, name, type, values, source) {
+  const field = data.fields.find(f => f.name === name);
+  t.equal(field?.type, type, `${source} infers ${name} as ${type}`);
+  t.deepEqual(
+    data.rows.map(row => row[field?.fieldIdx]),
+    values,
+    `${source} keeps ${name} values`
+  );
+}
+
+test('#loader-registry -> CSV imports keep mixed integer and fractional values', async t => {
+  const rows = [
+    ['1.2', '10', '02108', '9007199254740993'],
+    ['15.1419', '11', '00601', '9007199254740995'],
+    ['100', '12', '02109', '9007199254740997']
+  ];
+
+  for (const input of [rows, [...rows].reverse()]) {
+    const csv = ['value,count,zipcode,large_id', ...input.map(row => row.join(','))].join('\n');
+    const direct = processCsvData(csv);
+    const batch = await readLastBatch(new File([csv], 'data.csv', {type: 'text/csv'}));
+    const [streamed] = await processFileData({content: batch, fileCache: []});
+
+    for (const result of [direct, streamed.data]) {
+      t.deepEqual(
+        result.fields.map(field => field.type),
+        ['real', 'integer', 'integer', 'string'],
+        'infer real measurements without changing counts or identifiers'
+      );
+      t.deepEqual(
+        result.rows,
+        input.map(([value, count, zip, id]) => [Number(value), Number(count), Number(zip), id]),
+        'preserve fractional digits and existing count and identifier conversions'
+      );
+    }
+  }
+  t.end();
+});
+
+test('#loader-registry -> CSV integer samples widen when any numeric value has a fraction', async t => {
+  for (const [values, type, expected] of [
+    [['1', '2', '1.5'], 'real', [1, 2, 1.5]],
+    [['1', '2', '1.5e-2'], 'real', [1, 2, 0.015]],
+    [['02108', '1.5'], 'real', [2108, 1.5]],
+    [['1', '', '1.5'], 'real', [1, null, 1.5]],
+    [['5', '9007199254740993', '1.5'], 'real', [5, 9007199254740992, 1.5]],
+    [['1', '2', '3'], 'integer', [1, 2, 3]],
+    [['1', '2', '3.0'], 'integer', [1, 2, 3]],
+    [['', '', ''], 'string', [null, null, null]],
+    [['1e16', '2e16', '3e16'], 'real', [1e16, 2e16, 3e16]],
+    [['1e23', '2e23', '3e23'], 'real', [1e23, 2e23, 3e23]]
+  ]) {
+    for (const reverse of [false, true]) {
+      const input = reverse ? [...values].reverse() : values;
+      const expectedValues = reverse ? [...expected].reverse() : expected;
+      const csv = ['value,label', ...input.map(value => `${value},row`)].join('\n');
+      const direct = processCsvData(csv);
+      const batch = await readLastBatch(new File([csv], 'data.csv', {type: 'text/csv'}));
+      const [streamed] = await processFileData({content: batch, fileCache: []});
+
+      for (const result of [direct, streamed.data]) {
+        const fixture = JSON.stringify(input);
+        t.equal(result.fields[0].type, type, `infer the numeric type: ${fixture}`);
+        t.deepEqual(
+          result.rows.map(row => row[0]),
+          expectedValues,
+          `parse values: ${fixture}`
+        );
+      }
+    }
+  }
+  t.end();
+});
+
+test('#loader-registry -> CSV widening requires all present samples to be finite decimal numbers', async t => {
+  for (const invalid of ['text', '1.5kg', '0x10', 'Infinity', '1e999']) {
+    for (const input of [
+      ['5', '10', '1.5', invalid],
+      [invalid, '1.5', '10', '5']
+    ]) {
+      const csv = ['value', ...input].join('\n');
+      const direct = processCsvData(csv);
+      const batch = await readLastBatch(new File([csv], 'data.csv', {type: 'text/csv'}));
+      const [streamed] = await processFileData({content: batch, fileCache: []});
+
+      for (const result of [direct, streamed.data]) {
+        t.equal(result.fields[0].type, 'integer', `do not widen a sample containing ${invalid}`);
+      }
+    }
+  }
+  t.end();
+});
+
+test('#loader-registry -> CSV row arrays widen numeric samples while ignoring missing values', t => {
+  for (const values of [
+    [1, 2, 1.5],
+    [1, null, 1.5, undefined]
+  ]) {
+    const result = processCsvData(
+      values.map(value => [value]),
+      ['value']
+    );
+    t.equal(result.fields[0].type, 'real', 'a fractional number widens the integer sample');
+    t.deepEqual(
+      result.rows.map(row => row[0]),
+      values,
+      'preserve numbers and missing values'
+    );
+  }
+  t.end();
+});
+
+test('#loader-registry -> CSV number inference does not change JSON row imports', async t => {
+  const rows = [{value: '1.2'}, {value: '15.1419'}, {value: '100'}];
+  const file = new File([JSON.stringify(rows)], 'rows.json', {type: 'application/json'});
+  const batch = await readLastBatch(file);
+  const [streamed] = await processFileData({content: batch, fileCache: []});
+
+  t.equal(streamed.data.fields[0].type, 'integer', 'retain existing JSON inference');
+  t.end();
+});
+
 test('#loader-registry -> extensionless octet-stream Arrow is not parsed as FlatGeobuf', async t => {
-  const bytes = tableToIPC(tableFromJSON([{name: 'alpha', value: 1}]), 'file');
+  const bytes = tableToIPC(tableFromJSON([{name: '001', value: 1}]), 'file');
   const file = new File([bytes], 'abc123', {type: 'application/octet-stream'});
   const batch = await readLastBatch(file);
   const processed = await processFileData({content: batch, fileCache: []});
@@ -141,6 +391,12 @@ test('#loader-registry -> extensionless octet-stream Arrow is not parsed as Flat
   t.ok(
     processed[0].data.fields.some(field => field.name === 'name'),
     'should keep Arrow columns, not GIS features'
+  );
+  const {fields, cols} = processed[0].data;
+  t.equal(
+    cols[fields.find(f => f.name === 'name').fieldIdx].get(0),
+    '001',
+    'keeps the Arrow string'
   );
   t.end();
 });
@@ -161,8 +417,9 @@ test('#loader-registry -> file loading uses the async loader path', async t => {
 });
 
 test('#loader-registry -> geojsonl files become GeoJSON datasets', async t => {
+  const unlocated = {type: 'Feature', geometry: null, id: 'pending', properties: {name: 'alpha'}};
   const geojsonl = [
-    '{"type":"Feature","properties":{"name":"alpha"},"geometry":{"type":"Point","coordinates":[-122.4,37.8]}}',
+    JSON.stringify(unlocated),
     '{"type":"Feature","properties":{"name":"beta"},"geometry":{"type":"Point","coordinates":[-122.5,37.9]}}'
   ].join('\n');
   const file = new File([geojsonl], 'places.geojsonl', {type: ''});
@@ -171,17 +428,135 @@ test('#loader-registry -> geojsonl files become GeoJSON datasets', async t => {
 
   t.equal(processed[0].info.format, 'geojson', 'geojsonl should process as geojson');
   t.equal(processed[0].data.rows.length, 2, 'should keep both features');
+  t.deepEqual(processed[0].data.rows[0], [unlocated, 'alpha'], 'retains the ID and attributes');
   t.end();
 });
 
-test('#loader-registry -> ndjson row files stay row datasets', async t => {
-  const ndjson = '{"name":"alpha","value":1}\n{"name":"beta","value":2}\n';
-  const file = new File([ndjson], 'rows.ndjson', {type: ''});
-  const batch = await readLastBatch(file);
-  const processed = await processFileData({content: batch, fileCache: []});
+test('#loader-registry -> GeoJSON files preserve authored string identifiers and values', async t => {
+  const properties = [
+    {identifier: '100', status: '12', mixedCode: 10},
+    {identifier: '001', status: 'NaN', mixedCode: '001'},
+    {identifier: null, status: null, mixedCode: null}
+  ];
+  const features = properties.map((props, index) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [index, index]},
+    properties: props
+  }));
+  const collection = JSON.stringify({type: 'FeatureCollection', features});
+  for (const [name, input, type, loadOptions] of [
+    ['codes.geojson', collection],
+    ['codes.geojsonl', features.map(feature => JSON.stringify(feature)).join('\n')],
+    ['codes', collection, 'application/geo+json', {core: {metadata: false}}]
+  ]) {
+    const batch = await readLastBatch(new File([input], name, {type}), {
+      fileName: 'display.kml',
+      loadOptions
+    });
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+    t.deepEqual(
+      data.rows.map(([feature, ...row]) => [feature.properties, row]),
+      properties.map(props => [props, Object.values(props)]),
+      `${name} retains the literal strings, integer and actual null`
+    );
+    t.deepEqual(
+      data.fields.slice(1).map(field => field.type),
+      ['string', 'string', 'string'],
+      `${name} avoids declaring padded or null-like strings as numbers`
+    );
+  }
+  t.end();
+});
 
-  t.equal(processed[0].info.format, 'row', 'generic NDJSON should process as rows');
-  t.equal(processed[0].data.rows.length, 2, 'should keep both rows');
+test('#loader-registry -> a later batch can establish a native GeoJSON string field', async t => {
+  const codes = [...Array.from({length: 51}, (_, i) => String(100 + i)), '-007', '+008', null];
+  const features = codes.map((code, i) => ({
+    type: 'Feature',
+    id: `station-${i}`,
+    geometry: i === 0 ? null : {type: 'Point', coordinates: [i, 2, 10]},
+    properties: {code, count: String(i + 1), tags: {label: '001'}}
+  }));
+  for (const [name, text, type] of [
+    [
+      'stations.geojson',
+      JSON.stringify({type: 'FeatureCollection', features}),
+      'application/geo+json'
+    ],
+    ['stations.json', JSON.stringify(features), 'application/json'],
+    ['stations', features.map(f => JSON.stringify(f)).join('\n'), 'application/geo+x-ndjson']
+  ]) {
+    const file = new File([text], name, {type});
+    const batches = await readFileInBatches({
+      file,
+      loadOptions: {core: {batchSize: 10, batchDebounceMs: 0, metadata: false}}
+    });
+    let last;
+    let dataBatches = 0;
+    for await (const batch of batches) {
+      if (batch.batchType === 'data') dataBatches++;
+      last = batch;
+    }
+    t.ok(dataBatches > 1, `${name} streamed multiple data batches`);
+    const [dataset] = await processFileData({content: last, fileCache: []});
+    t.equal(dataset.info.format, 'geojson', name);
+    checkColumn(t, dataset.data, 'code', 'string', codes, name);
+    checkColumn(
+      t,
+      dataset.data,
+      'count',
+      'integer',
+      features.map((_, i) => i + 1),
+      name
+    );
+    t.deepEqual(
+      dataset.data.rows.map(([f]) => [f.id, f.geometry, f.properties.tags]),
+      features.map(f => [f.id, f.geometry, f.properties.tags]),
+      `${name} preserves feature IDs, unlocated and 3D geometry, and nested properties`
+    );
+  }
+  t.end();
+});
+
+test('#loader-registry -> a single GeoJSON feature keeps its padded ID', async t => {
+  const feature = {type: 'Feature', geometry: null, properties: {id: '001'}};
+  const batch = await readLastBatch(new File([JSON.stringify(feature)], 'single.geojson'));
+  const [{data}] = await processFileData({content: batch, fileCache: []});
+  t.equal(data.fields[1].type, 'string');
+  t.equal(data.rows[0][1], '001');
+  t.end();
+});
+
+test('#loader-registry -> CSV, JSON and NDJSON rows keep numeric and null inference', async t => {
+  const rows = [
+    {value: '001', count: '10'},
+    {value: '012', count: 'NaN'}
+  ];
+  for (const [name, input] of [
+    ['rows.csv', 'value,count\n001,10\n012,NaN'],
+    ['rows.json', JSON.stringify(rows)],
+    ['rows.ndjson', rows.map(row => JSON.stringify(row)).join('\n')]
+  ]) {
+    const batch = await readLastBatch(new File([input], name));
+    const [dataset] = await processFileData({content: batch, fileCache: []});
+
+    t.equal(dataset.info.format, 'row', name);
+    checkColumn(t, dataset.data, 'value', 'integer', [1, 12], name);
+    checkColumn(t, dataset.data, 'count', 'integer', [10, null], name);
+  }
+  t.end();
+});
+
+test('#loader-registry -> a null geometry does not turn ordinary NDJSON rows into features', async t => {
+  for (const extra of [{}, {properties: null}]) {
+    const rows = [
+      {type: 'Feature', geometry: null, title: 'Map search', ...extra},
+      {type: 'Bug', geometry: null, title: 'Missing label', ...extra}
+    ];
+    const file = new File([rows.map(row => JSON.stringify(row)).join('\n')], 'items.ndjson');
+    const [result] = await processFileData({content: await readLastBatch(file), fileCache: []});
+    t.equal(result.info.format, 'row');
+    t.deepEqual(result.data.rows, rows.map(Object.values));
+  }
   t.end();
 });
 
@@ -202,10 +577,42 @@ test('#loader-registry -> kml files become GeoJSON datasets', async t => {
   t.end();
 });
 
+test('#loader-registry -> KML retains integer fields with zero-padded values', async t => {
+  const placemarks = ['001', '012'].map(
+    value => `<Placemark>
+    <ExtendedData><SchemaData schemaUrl="#stations">
+      <SimpleData name="capacity">${value}</SimpleData>
+    </SchemaData></ExtendedData>
+    <Point><coordinates>2,3</coordinates></Point>
+  </Placemark>`
+  );
+  const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+    <Schema name="stations" id="stations"><SimpleField name="capacity" type="int"/></Schema>
+    ${placemarks.join('')}
+  </Document></kml>`;
+  const [kmlLoader] = await getKeplerLoaders({name: 'stations.kml'});
+  for (const [name, options] of [
+    ['stations.kml', {}],
+    ['stations.kml', {fileName: 'stations.geojson', loadOptions: {core: {metadata: false}}}],
+    ['stations.geojson', {loaders: [{...kmlLoader, extensions: ['geojson']}]}]
+  ]) {
+    const batch = await readLastBatch(new File([kml], name), options);
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+    const capacity = data.fields.find(field => field.name === 'capacity');
+    t.equal(capacity.type, 'integer', 'keeps capacity eligible for numeric range filters');
+    t.deepEqual(
+      data.rows.map(row => row[capacity.fieldIdx]),
+      [1, 12],
+      'parses the numeric values'
+    );
+  }
+  t.end();
+});
+
 test('#loader-registry -> gpx files become GeoJSON datasets', async t => {
   const gpx = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="kepler-test">
-  <wpt lat="37.8" lon="-122.4"><name>alpha</name></wpt>
+  <wpt lat="37.8" lon="-122.4"><name>001</name></wpt>
 </gpx>`;
   const file = new File([gpx], 'track.gpx', {type: ''});
   const batch = await readLastBatch(file);
@@ -213,6 +620,7 @@ test('#loader-registry -> gpx files become GeoJSON datasets', async t => {
 
   t.equal(processed[0].info.format, 'geojson', 'GPX should process as geojson');
   t.equal(processed[0].data.rows.length, 1, 'should parse the GPX waypoint');
+  checkColumn(t, processed[0].data, 'name', 'integer', [1], 'GPX');
   t.end();
 });
 
@@ -223,6 +631,7 @@ test('#loader-registry -> tcx files become GeoJSON datasets', async t => {
     <Activity Sport="Running">
       <Id>2020-01-01T00:00:00Z</Id>
       <Lap StartTime="2020-01-01T00:00:00Z">
+        <DistanceMeters>012</DistanceMeters>
         <Track>
           <Trackpoint>
             <Time>2020-01-01T00:00:00Z</Time>
@@ -249,6 +658,7 @@ test('#loader-registry -> tcx files become GeoJSON datasets', async t => {
 
   t.equal(processed[0].info.format, 'geojson', 'TCX should process as geojson');
   t.ok(processed[0].data.rows.length >= 1, 'should parse the TCX track');
+  checkColumn(t, processed[0].data, 'distanceMeters', 'integer', [12], 'TCX');
   t.end();
 });
 
@@ -256,7 +666,7 @@ test('#loader-registry -> excel files become row datasets', async t => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const XLSX = require('xlsx');
   const workbook = XLSX.utils.book_new();
-  const sheet = XLSX.utils.json_to_sheet([{name: 'alpha', value: 1}]);
+  const sheet = XLSX.utils.json_to_sheet([{name: '001', value: 1}]);
   XLSX.utils.book_append_sheet(workbook, sheet, 'Sheet1');
   const buffer = XLSX.write(workbook, {type: 'array', bookType: 'xlsx'});
   const file = new File([buffer], 'table.xlsx', {type: ''});
@@ -265,6 +675,69 @@ test('#loader-registry -> excel files become row datasets', async t => {
 
   t.equal(processed[0].info.format, 'row', 'Excel should process as rows');
   t.equal(processed[0].data.rows.length, 1, 'should keep the spreadsheet row');
+  checkColumn(t, processed[0].data, 'name', 'integer', [1], 'Excel');
+  t.end();
+});
+
+test('#loader-registry -> the default Excel worker reads a local workbook offline', async t => {
+  const originalWorker = globalThis.Worker;
+  let worker;
+  try {
+    globalThis.Worker = Worker;
+    const [loader] = await getKeplerLoaders({name: 'cities.xls'});
+    t.equal(loader.worker, true, 'browser imports use a worker by default');
+    const source = await resolveObjectURL(loader.options.excel.workerUrl).text();
+    // Run the selected worker in isolation with the Web Worker message API.
+    worker = new Worker(
+      `const {parentPort} = require('node:worker_threads');
+       globalThis.self = globalThis;
+       globalThis.postMessage = message => parentPort.postMessage(message);
+       parentPort.on('message', data => globalThis.onmessage({data}));
+       ${source}`,
+      {eval: true}
+    );
+    const file = readFileSync(require.resolve('../../fixtures/cities-windows-1251.xls'));
+    const reply = once(worker, 'message', {signal: AbortSignal.timeout(10000)});
+    worker.postMessage({
+      source: 'loaders.gl',
+      type: 'process',
+      payload: {input: Uint8Array.from(file).buffer}
+    });
+    const [message] = await reply;
+    t.deepEqual(message.payload.result, {shape: 'object-row-table', data: [{City: 'Київ'}]});
+  } finally {
+    if (originalWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = originalWorker;
+    await worker?.terminate();
+  }
+  t.end();
+});
+
+test('#loader-registry -> Excel sheet selection across workbook formats', async t => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['city'], ['Kyiv']]), 'First');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['city'], ['Lviv']]), 'Second');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([]), 'Empty');
+
+  for (const bookType of ['xlsx', 'xls', 'xlsm', 'xlsb']) {
+    const bytes = XLSX.write(workbook, {type: 'array', bookType});
+    const file = new File([bytes], `cities.${bookType}`);
+    for (const [sheet, cities] of [
+      ['Second', ['Lviv']],
+      ['Missing', ['Kyiv']],
+      ['Empty', []]
+    ]) {
+      const batch = await readLastBatch(file, {loadOptions: {excel: {sheet}}});
+      const [dataset] = await processFileData({content: batch, fileCache: []});
+      t.deepEqual(
+        dataset.data.rows,
+        cities.map(city => [city]),
+        `${bookType} with sheet ${sheet}`
+      );
+    }
+  }
   t.end();
 });
 
@@ -275,7 +748,7 @@ test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => 
     features: [
       {
         type: 'Feature',
-        properties: {name: 'alpha'},
+        properties: {name: '001', reading: 'NULL'},
         geometry: {type: 'Point', coordinates: [-122.4, 37.8]}
       }
     ]
@@ -286,6 +759,8 @@ test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => 
 
   t.equal(processed[0].info.format, 'geojson', 'FlatGeobuf should process as geojson');
   t.equal(processed[0].data.rows.length, 1, 'should keep the FlatGeobuf feature');
+  checkColumn(t, processed[0].data, 'name', 'integer', [1], 'FlatGeobuf');
+  checkColumn(t, processed[0].data, 'reading', 'string', [null], 'FlatGeobuf');
   t.end();
 });
 
@@ -311,14 +786,15 @@ test('#loader-registry -> acceptedFileFormats defaults to all formats', t => {
   t.ok(getFileExtensions({loaders: []}).includes('shp'), 'file picker includes shp');
   t.ok(getFileExtensions({loaders: []}).includes('zip'), 'file picker includes shapefile zip');
   t.ok(getFileExtensions({loaders: []}).includes('xlsx'), 'file picker includes xlsx');
+  t.ok(getFileExtensions({loaders: []}).includes('pmtiles'), 'file picker includes PMTiles');
   t.ok(getFileExtensions({loaders: []}).includes('fgb'), 'file picker includes fgb');
   t.ok(getAcceptedRemoteFileFormats().includes('shp'), 'remote format list includes shp');
   t.ok(getAcceptedRemoteFileFormats().includes('xlsx'), 'remote format list includes xlsx');
   t.ok(getAcceptedRemoteFileFormats().includes('fgb'), 'remote format list includes fgb');
   t.deepEqual(
     getDisplayedFileExtensions({loaders: []}),
-    ['csv', 'json', 'geojson', 'arrow', 'parquet', 'geojsonl', 'kml', 'gpx', 'tcx'],
-    'Add Data icons omit Shapefile, Excel, and FlatGeobuf'
+    ['csv', 'json', 'geojson', 'parquet', 'pmtiles', 'arrow', 'geojsonl', 'kml', 'gpx', 'tcx'],
+    'Add Data shows Parquet fourth and PMTiles fifth'
   );
   t.deepEqual(
     getFileFormatNames({loaders: []}),
@@ -335,7 +811,8 @@ test('#loader-registry -> acceptedFileFormats defaults to all formats', t => {
       'Shapefile',
       'Zip',
       'Excel',
-      'FlatGeobuf'
+      'FlatGeobuf',
+      'PMTiles'
     ],
     'upload copy lists format families, not every alias'
   );
@@ -389,6 +866,75 @@ test('#loader-registry -> acceptedFileFormats restricts loaders and UI lists', a
     t.equal(csvLoaders[0], KeplerCSVLoader, 'CSV still resolves when accepted');
   } finally {
     initApplicationConfig({acceptedFileFormats: null});
+  }
+  t.end();
+});
+
+test('#loader-registry -> direct and streamed CSV infer mixed reporting dates as text', async t => {
+  const reported = ['2025-03-18', '2024', '2024 launch'];
+  for (const [values, expectedType, expectedFormat, name = 'reporting.csv'] of [
+    [reported, 'string', ''],
+    [[...reported].reverse(), 'string', '', 'reporting'],
+    [['2025-03-18', '', '2024-02-29'], 'date', 'YYYY-M-D'],
+    [['2025-03-18', '\\N', '2024-02-29'], 'date', 'YYYY-M-D'],
+    [['2025-03-18', '\\\\N', '2024-02-29'], 'string', ''],
+    [['17/09/2016', 'NA', '05/06/2016'], 'string', ''],
+    [['05/06/2016', 'NULL', '17/09/2016'], 'date', 'D/M/YYYY']
+  ]) {
+    const csv = `Reported,Control\n${values.map(value => `${value},label`).join('\n')}`;
+    const file = new File([csv], name, {type: 'text/csv'});
+    const batch = await readLastBatch(file);
+    const processed = await processFileData({content: batch, fileCache: []});
+    for (const [path, {fields, rows}] of [
+      ['direct', processCsvData(csv)],
+      ['streamed', processed[0].data]
+    ]) {
+      const fixture = `${path}: ${JSON.stringify(values)}`;
+      t.equal(fields[0].type, expectedType, fixture);
+      t.equal(fields[0].format, expectedFormat, fixture);
+      t.deepEqual(
+        rows.map(row => row[0]),
+        values.map(value => (value === '' || value === 'NULL' ? null : value)),
+        fixture
+      );
+    }
+  }
+  t.end();
+});
+
+test('#loader-registry -> JSON and GeoJSON keep their existing date inference', async t => {
+  const values = ['2025-03-18', '2024', '2024 launch'];
+  const rowObjects = values.map(Reported => ({Reported}));
+  const features = {
+    type: 'FeatureCollection',
+    features: rowObjects.map((properties, index) => ({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [index, index]},
+      properties
+    }))
+  };
+  const datasets = [
+    ['row objects', processRowObject(rowObjects)],
+    ['GeoJSON', processGeojson(features)]
+  ];
+  for (const [name, text, type] of [
+    ['reports.json', JSON.stringify(rowObjects), 'application/json'],
+    ['reports.ndjson', rowObjects.map(row => JSON.stringify(row)).join('\n'), 'application/ndjson'],
+    ['reports.geojson', JSON.stringify(features), 'application/geo+json']
+  ]) {
+    const batch = await readLastBatch(new File([text], name, {type}));
+    const [dataset] = await processFileData({content: batch, fileCache: []});
+    datasets.push([name, dataset.data]);
+  }
+  for (const [name, {fields, rows}] of datasets) {
+    const index = fields.findIndex(field => field.name === 'Reported');
+    t.equal(fields[index].type, 'date', `${name} keeps the previously inferred field type`);
+    t.equal(fields[index].format, 'YYYY-M-D', `${name} keeps the previous format`);
+    t.deepEqual(
+      rows.map(row => row[index]),
+      values,
+      `${name} preserves source values`
+    );
   }
   t.end();
 });

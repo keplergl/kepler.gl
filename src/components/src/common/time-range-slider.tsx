@@ -9,10 +9,19 @@ import RangeSliderFactory from './range-slider';
 import TimeSliderMarkerFactory from './time-slider-marker';
 import PlaybackControlsFactory from './animation-control/playback-controls';
 import TimeRangeSliderTimeTitleFactory from './time-range-slider-time-title';
-import {LineChart, Timeline, AnimationConfig, TimeBins, Filter} from '@kepler.gl/types';
+import {
+  LineChart,
+  Timeline,
+  AnimationConfig,
+  TimeBins,
+  Filter,
+  Bins,
+  KeplerLayer
+} from '@kepler.gl/types';
 import {ActionHandler, setFilterPlot} from '@kepler.gl/actions';
 import {ANIMATION_WINDOW} from '@kepler.gl/constants';
-import {getBinThresholds, intervalBinFromMarks} from '@kepler.gl/utils';
+import {intervalBinFromMarks} from '@kepler.gl/utils';
+import {Datasets} from '@kepler.gl/table';
 import AnimationControlFactory from './animation-control/animation-control';
 import {BaseComponentProps} from '../types';
 
@@ -25,10 +34,12 @@ type TimeRangeSliderProps = {
   isEnlarged?: boolean;
   isMinified?: boolean;
   hideTimeTitle?: boolean;
+  showControls?: boolean;
   isAnimating: boolean;
   timeFormat: string;
   timezone?: string | null;
   timeBins?: TimeBins;
+  bins?: Bins;
   plotType?: {
     [key: string]: any;
   };
@@ -36,7 +47,7 @@ type TimeRangeSliderProps = {
   step: number;
   isAnimatable?: boolean;
   speed: number;
-  animationWindow: string;
+  animationWindow?: string;
   resetAnimation?: () => void;
   toggleAnimation: () => void;
   exportAnimation?: () => void;
@@ -48,6 +59,10 @@ type TimeRangeSliderProps = {
   invertTrendColor?: boolean;
   animationConfig?: AnimationConfig;
   filter?: Filter;
+  datasets?: Datasets;
+  layers?: readonly KeplerLayer[];
+  isTime?: boolean;
+  formatValue?: (value: number) => string;
 };
 
 export type StyledSliderContainerProps = BaseComponentProps & {
@@ -115,18 +130,20 @@ export default function TimeRangeSliderFactory(
       isEnlarged,
       isMinified,
       hideTimeTitle,
+      showControls = true,
       isAnimating,
       resetAnimation,
       timeFormat,
       timezone,
       timeBins,
+      bins,
       plotType,
       lineChart,
       invertTrendColor,
       step,
       isAnimatable,
       speed,
-      animationWindow,
+      animationWindow = ANIMATION_WINDOW.free,
       updateAnimationSpeed,
       setFilterAnimationWindow,
       toggleAnimation,
@@ -134,16 +151,20 @@ export default function TimeRangeSliderFactory(
       onChange,
       setFilterPlot,
       timeline,
-      filter
+      filter,
+      datasets,
+      layers,
+      isTime = true,
+      formatValue
     } = props;
 
     const binMarks = useMemo(() => {
-      if (animationWindow !== ANIMATION_WINDOW.interval || !plotType?.interval || !domain) {
+      if (animationWindow !== ANIMATION_WINDOW.interval || !domain) {
         return null;
       }
-      const thresholds = getBinThresholds(plotType.interval, domain);
+      const thresholds = timeline?.marks || [];
       return thresholds.length > 1 ? thresholds : null;
-    }, [animationWindow, domain, plotType?.interval]);
+    }, [animationWindow, domain, timeline?.marks]);
 
     const byInterval = Boolean(binMarks);
     const sliderRange = useMemo(() => {
@@ -162,28 +183,28 @@ export default function TimeRangeSliderFactory(
           // A point brush reports the same mark twice. The single handle reports
           // [domain start, handle], so the moving edge picks the bin.
           const anchor = val[0] === val[1] ? val[0] : val[1];
-          onChange(intervalBinFromMarks(binMarks, anchor));
+          onChange(intervalBinFromMarks(binMarks, anchor, isTime ? 1 : 0));
           return;
         }
         onChange(val);
       },
-      [binMarks, byInterval, onChange]
+      [binMarks, byInterval, isTime, onChange]
     );
 
     const throttledOnchange = useMemo(() => throttle(onSliderChange, 20), [onSliderChange]);
     useEffect(() => () => throttledOnchange.cancel(), [throttledOnchange]);
 
     const binsForInterval = useMemo(
-      () => getTimeBinsForInterval(timeBins, plotType?.interval),
-      [timeBins, plotType?.interval]
+      () => (isTime ? getTimeBinsForInterval(timeBins, plotType?.interval) : bins || {}),
+      [bins, isTime, plotType?.interval, timeBins]
     );
     const width = animationControlWidth + (exportAnimation ? animationControlExportWidth : 0);
 
     const style = useMemo(
       () => ({
-        width: isEnlarged ? `calc(100% - ${width}px)` : '100%'
+        width: isEnlarged && showControls ? `calc(100% - ${width}px)` : '100%'
       }),
-      [isEnlarged, width]
+      [isEnlarged, showControls, width]
     );
 
     return (
@@ -195,6 +216,8 @@ export default function TimeRangeSliderFactory(
               timezone={timezone}
               value={value}
               isEnlarged={isEnlarged}
+              isTime={isTime}
+              fieldType={filter?.fieldType}
             />
           </div>
         ) : null}
@@ -206,6 +229,9 @@ export default function TimeRangeSliderFactory(
           {!isMinified ? (
             <div className="timeline-container" style={style}>
               <RangeSlider
+                filter={filter}
+                datasets={datasets}
+                layers={layers}
                 range={byInterval ? sliderRange : domain}
                 value0={byInterval && sliderRange ? sliderRange[0] : value[0]}
                 value1={byInterval ? value[0] : value[1]}
@@ -222,6 +248,7 @@ export default function TimeRangeSliderFactory(
                 animationWindow={animationWindow}
                 onChange={throttledOnchange}
                 xAxis={TimeSliderMarker}
+                isTime={isTime}
                 timezone={timezone}
                 timeFormat={timeFormat}
                 setFilterPlot={setFilterPlot}
@@ -239,11 +266,13 @@ export default function TimeRangeSliderFactory(
               setAnimationWindow={setFilterAnimationWindow}
               exportAnimation={exportAnimation}
               showTimeDisplay={false}
+              showControls={showControls}
               timeline={timeline}
               filter={filter}
+              formatTimelineValue={formatValue}
             />
           )}
-          {isEnlarged && !isMinified ? (
+          {showControls && isEnlarged && !isMinified ? (
             <PlaybackControls
               isAnimatable={isAnimatable}
               width={width}

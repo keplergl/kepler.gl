@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {getDataTimeSettings, getDataTimeTracks} from '../animation/data-time';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import type {DeckProps} from '@deck.gl/core';
+import type {FramePreviewCallbacks} from './render-preview-frame';
 import styled, {ThemeProvider, useTheme} from 'styled-components';
 
 import {
   DEFAULT_MAPBOX_API_URL,
+  LIGHT_AND_SHADOW_EFFECT,
+  LIGHT_AND_SHADOW_EFFECT_TIME_MODES,
   NO_MAP_ID,
   EMPTY_MAPBOX_STYLE,
   MapSplitMode
@@ -34,10 +39,20 @@ import {
   getTimeRangeFilterKeyframes,
   getAnimatableFilters,
   getResolutionSetting,
+  RESOLUTIONS,
   getVideoExportContainer,
-  scaleToVideoExport
+  scaleToVideoExport,
+  scaleZoomOpacityForVideoExport
 } from './hubble-utils';
-import {useFogHeightAnimation} from './fog-height-animation';
+import {useEffectAnimation} from './effect-animation';
+import {getCameraTourDuration} from '@kepler.gl/utils';
+import {
+  CAMERA_TOUR_PRESET,
+  getAnimationExportDuration,
+  withCameraTourExport
+} from './camera-tour-export';
+import {getNativeWebMConfig, NATIVE_WEBM_FORMAT} from './video-export-formats';
+import {renderNativeVideo, type ProgrammaticVideoExport} from './programmatic-video-export';
 
 type SwipeContainerType = React.ComponentType<any>;
 
@@ -56,7 +71,10 @@ function loadHubble(): Promise<HubbleModule> {
   if (_hubblePromise) return _hubblePromise;
   _hubblePromise = import('@hubble.gl/react').then(
     async mod => {
-      _hubbleModule = mod as unknown as HubbleModule;
+      _hubbleModule = {
+        ...mod,
+        ExportVideoPanelContainer: withCameraTourExport(mod.ExportVideoPanelContainer)
+      } as unknown as HubbleModule;
       try {
         const swipeMod = await import('./swipe-export-video-container');
         _swipeContainer = swipeMod.SwipeExportVideoPanelContainer;
@@ -213,16 +231,20 @@ export type VideoConfiguration = {
 };
 
 export interface ExportVideoModalProps {
+  programmaticExport?: ProgrammaticVideoExport;
   mapboxApiAccessToken: string;
   mapboxApiUrl?: string;
   mapState: any;
   mapStyle: MapStyle;
   visState: any;
   exportVideo: ExportVideo;
+  cameraAnimationEnabled?: boolean;
   containerW: number;
   visStateActions: typeof VisStateActions;
   uiStateActions: typeof UIStateActions;
   onClose: () => void;
+  /** Internal headless capture using the same native preview as video export. */
+  framePreview?: FramePreviewCallbacks;
 }
 
 const HUBBLE_PANEL_OVERHEAD = 2 * 32 + 24 + 280;
@@ -231,17 +253,24 @@ const MODAL_HORIZONTAL_PADDING = 144;
 
 const ExportVideoModalFactory = () => {
   const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
+    programmaticExport,
     mapboxApiAccessToken,
     mapboxApiUrl = DEFAULT_MAPBOX_API_URL,
     mapState,
     mapStyle,
-    visState,
+    visState: savedVisState,
     exportVideo,
+    cameraAnimationEnabled = true,
     containerW,
     visStateActions,
     uiStateActions,
-    onClose
+    onClose,
+    framePreview
   }) => {
+    const visState = useMemo(
+      () => (cameraAnimationEnabled ? savedVisState : {...savedVisState, cameraTour: undefined}),
+      [savedVisState, cameraAnimationEnabled]
+    );
     const [hubble, setHubble] = useState<HubbleModule | null>(_hubbleModule);
     const shadowCompositingRef = useRef<InstanceType<typeof DeckShadowCompositingEffect> | null>(
       null
@@ -259,9 +288,10 @@ const ExportVideoModalFactory = () => {
           .then(setHubble)
           .catch(err => {
             setHubbleError(err?.message || 'Failed to load video export module');
+            framePreview?.onError(err);
           });
       }
-    }, [hubble, hubbleError]);
+    }, [hubble, hubbleError, framePreview]);
 
     useEffect(() => {
       return () => {
@@ -276,12 +306,49 @@ const ExportVideoModalFactory = () => {
       const modalInnerW =
         Math.min(EXPORT_VIDEO_MODAL_MAX_WIDTH, containerW * 0.7, containerW) -
         MODAL_HORIZONTAL_PADDING;
-      return Math.max(320, Math.min(540, modalInnerW - HUBBLE_PANEL_OVERHEAD));
-    }, [containerW]);
+      const width = Math.max(320, Math.min(540, modalInnerW - HUBBLE_PANEL_OVERHEAD));
+      return framePreview ? Math.min(framePreview.width, width) : width;
+    }, [containerW, framePreview]);
 
-    const [videoConfiguration, setVideoConfiguration] = useState<VideoConfiguration>({
-      ...exportVideo
-    });
+    const cameraTourDurationMs = getCameraTourDuration(visState.cameraTour);
+    const hasCameraTour = cameraTourDurationMs > 0;
+    const animationDurationMs = getAnimationExportDuration(visState);
+    const [videoConfiguration, setVideoConfiguration] = useState<VideoConfiguration>(() => ({
+      ...exportVideo,
+      mediaType: exportVideo.mediaType || NATIVE_WEBM_FORMAT.value,
+      ...(!programmaticExport && hasCameraTour
+        ? {cameraPreset: CAMERA_TOUR_PRESET}
+        : !cameraAnimationEnabled && exportVideo.cameraPreset === CAMERA_TOUR_PRESET
+        ? {cameraPreset: 'None'}
+        : {}),
+      ...(!programmaticExport && animationDurationMs > 0 ? {durationMs: animationDurationMs} : {}),
+      ...(framePreview
+        ? {mediaType: 'png', resolution: `${framePreview.width}x${framePreview.height}`}
+        : {})
+    }));
+
+    const [defaultFormatReady, setDefaultFormatReady] = useState(
+      () => videoConfiguration.mediaType !== NATIVE_WEBM_FORMAT.value
+    );
+    useEffect(() => {
+      if (defaultFormatReady) return;
+      let canceled = false;
+      const {width, height} = getResolutionSetting(videoConfiguration.resolution || '1280x720');
+      getNativeWebMConfig(width, height)
+        .then(supported => {
+          if (canceled) return;
+          if (!supported) setVideoConfiguration(previous => ({...previous, mediaType: 'webm'}));
+          setDefaultFormatReady(true);
+        })
+        .catch(() => {
+          if (canceled) return;
+          setVideoConfiguration(previous => ({...previous, mediaType: 'webm'}));
+          setDefaultFormatReady(true);
+        });
+      return () => {
+        canceled = true;
+      };
+    }, [defaultFormatReady, videoConfiguration.resolution]);
 
     const keplerState = useMemo(() => {
       // Hubble (and our globe/swipe containers) run scaleToVideoExport on
@@ -297,6 +364,32 @@ const ExportVideoModalFactory = () => {
         ...mapState,
         ...scaleToVideoExport(mapState, container)
       };
+      // Match image export: keep zoom-scaled radii and elevations proportional
+      // to the map when fitting it into the smaller video preview.
+      exportMapState.zoomOffset = (mapState.zoomOffset || 0) + exportMapState.zoom - mapState.zoom;
+      const interactionConfig = scaleZoomOpacityForVideoExport(
+        visState.interactionConfig,
+        exportMapState.zoom - mapState.zoom
+      );
+      const exportVisState = visState.cameraTour
+        ? {
+            ...visState,
+            cameraTour: {
+              ...visState.cameraTour,
+              stops: visState.cameraTour.stops.map(stop => ({
+                ...stop,
+                camera: {
+                  ...stop.camera,
+                  zoom: scaleToVideoExport({...mapState, ...stop.camera}, container).zoom
+                }
+              }))
+            }
+          }
+        : visState;
+      const exportVisStateWithFades =
+        interactionConfig === visState.interactionConfig
+          ? exportVisState
+          : {...exportVisState, interactionConfig};
 
       if (mapStyle?.styleType === NO_MAP_ID) {
         const noMapEntry = mapStyle.mapStyles?.[NO_MAP_ID];
@@ -320,7 +413,7 @@ const ExportVideoModalFactory = () => {
             JSON.stringify(bgStyle)
           )}`;
           return {
-            visState,
+            visState: exportVisStateWithFades,
             mapState: exportMapState,
             mapStyle: {
               ...mapStyle,
@@ -332,7 +425,7 @@ const ExportVideoModalFactory = () => {
           };
         }
       }
-      return {visState, mapState: exportMapState, mapStyle};
+      return {visState: exportVisStateWithFades, mapState: exportMapState, mapStyle};
     }, [visState, mapState, mapStyle, exportVideoWidth, videoConfiguration.resolution]);
 
     const onUpdateMap = useCallback(
@@ -367,7 +460,56 @@ const ExportVideoModalFactory = () => {
 
     const hubbleContainerRef = useRef<any>(null);
 
-    useFogHeightAnimation(videoEffects, hubbleContainerRef);
+    useEffect(() => {
+      if (hubbleError && programmaticExport) {
+        programmaticExport.onError(
+          new Error(`Unable to load the video renderer: ${hubbleError}. Reload the app and retry.`)
+        );
+      }
+    }, [hubbleError, programmaticExport]);
+
+    useEffect(() => {
+      if (!programmaticExport || !hubble || !defaultFormatReady || !hubbleContainerRef.current)
+        return undefined;
+      return renderNativeVideo(hubbleContainerRef.current, programmaticExport);
+    }, [hubble, defaultFormatReady, programmaticExport]);
+
+    const authoredDataTime = useMemo(() => getDataTimeTracks(visState).length > 0, [visState]);
+    const dataTimeLighting =
+      authoredDataTime &&
+      visState.effects?.some(
+        (effect: Effect) =>
+          effect.isEnabled &&
+          effect.type === LIGHT_AND_SHADOW_EFFECT.type &&
+          effect.parameters.timeMode === LIGHT_AND_SHADOW_EFFECT_TIME_MODES.animation
+      );
+    const updateAnimatedLighting = useCallback(
+      (elapsedMs?: number) => {
+        const {tripTime, changedFilters} = getDataTimeSettings(visState, elapsedMs);
+        computeDeckEffects({
+          visState: {
+            ...visState,
+            ...(tripTime !== null && {
+              animationConfig: {...visState.animationConfig, currentTime: tripTime}
+            }),
+            ...(changedFilters.size > 0 && {
+              filters: visState.filters.map(filter => changedFilters.get(filter.id) ?? filter)
+            }),
+            effects: videoEffects,
+            effectOrder: visState.effectOrder || videoEffects.map(effect => effect.id)
+          },
+          mapState: {...mapState, ...hubbleContainerRef.current?.state?.viewState},
+          isExport: true
+        });
+      },
+      [visState, videoEffects, mapState]
+    );
+    const animateEffects = useEffectAnimation(
+      videoEffects,
+      hubbleContainerRef,
+      updateAnimatedLighting,
+      dataTimeLighting
+    );
 
     const deckEffects = useMemo(() => {
       if (videoEffects.length === 0) return [];
@@ -390,13 +532,38 @@ const ExportVideoModalFactory = () => {
       return effects;
     }, [visState, videoEffects, mapState]);
 
+    const onBeforeRender = useCallback<NonNullable<DeckProps['onBeforeRender']>>(
+      ({device}) => {
+        const canvasContext = device.canvasContext;
+        if (canvasContext && !canvasContext.props.autoResize) {
+          // MapLibre owns this canvas. A quality change resizes its buffer
+          // without changing CSS size, so luma's observer may not fire. Sync
+          // the cached size before Deck computes viewports and effect buffers.
+          const {width, height} = canvasContext.canvas;
+          canvasContext.setDrawingBufferSize(width, height);
+        }
+        if (!framePreview || framePreview.animationTimeMs !== undefined) animateEffects();
+      },
+      [animateEffects, framePreview]
+    );
+
     const deckPropsWithEffects = useMemo(
       () => ({
         ...hubbleDeckGlProps,
         _isExport: true,
-        effects: deckEffects
+        effects: deckEffects,
+        onBeforeRender,
+        ...(programmaticExport
+          ? {onError: (error: Error) => programmaticExport.onError(error)}
+          : {}),
+        ...(framePreview
+          ? {
+              onAfterRender: () => framePreview.onRender(hubbleContainerRef.current),
+              onError: framePreview.onError
+            }
+          : {})
       }),
-      [hubbleDeckGlProps, deckEffects]
+      [hubbleDeckGlProps, deckEffects, onBeforeRender, framePreview, programmaticExport]
     );
 
     const onViewChange = useCallback(
@@ -406,8 +573,17 @@ const ExportVideoModalFactory = () => {
     );
 
     const staticMapProps = useMemo(
-      () => getStaticMapProps(keplerState, onViewChange, mapboxApiAccessToken, mapboxApiUrl),
-      [keplerState, onViewChange, mapboxApiAccessToken, mapboxApiUrl]
+      () => ({
+        ...getStaticMapProps(keplerState, onViewChange, mapboxApiAccessToken, mapboxApiUrl),
+        ...(framePreview
+          ? {
+              onRender: (event: any) =>
+                framePreview.onRender(hubbleContainerRef.current, event.target),
+              onError: (event: any) => framePreview.onError(event.error || event)
+            }
+          : {})
+      }),
+      [keplerState, onViewChange, mapboxApiAccessToken, mapboxApiUrl, framePreview]
     );
 
     const isSwipeMode = mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE && mapState.isSplit;
@@ -416,37 +592,90 @@ const ExportVideoModalFactory = () => {
     // itself; the flat maplibre base map must be disabled so it doesn't render a
     // 2D Mercator map behind/around the globe.
     const isGlobeEnabled = Boolean(mapState?.globe?.enabled);
-    const didSyncExportCameraRef = useRef(false);
+    const exportCameraScaleRef = useRef<{
+      panel: unknown;
+      zoomOffset: number;
+      width: number;
+      height: number;
+    } | null>(null);
 
     // Hubble's ExportVideoPanelContainer constructor always runs its own
     // scaleToVideoExport (fitBounds of screen corners), which recenters a pitched
-    // camera. Push the already-corrected camera after mount so the preview matches
-    // the main map. Globe/swipe containers use our scaler and don't need this.
+    // camera. Correct it after mount, then keep the current and restore cameras
+    // aligned with the export fade stops when the preview's scale changes.
     useLayoutEffect(() => {
-      if (isSwipeMode || isGlobeEnabled || didSyncExportCameraRef.current) return;
-      const panel = hubbleContainerRef.current as {
-        setViewState?: (viewState: Record<string, any>) => void;
-        setState?: (state: Record<string, any>) => void;
-      } | null;
+      const panel = hubbleContainerRef.current;
       if (!panel) return;
       const {longitude, latitude, zoom, pitch, bearing, altitude, minZoom, maxZoom, width, height} =
         keplerState.mapState;
-      const viewState = {
-        longitude,
-        latitude,
-        zoom,
-        pitch,
-        bearing,
-        altitude,
-        minZoom,
-        maxZoom,
-        width,
-        height
-      };
-      panel.setViewState?.(viewState);
-      panel.setState?.({viewState, memo: {viewState}});
-      didSyncExportCameraRef.current = true;
-    }, [hubble, isSwipeMode, isGlobeEnabled, keplerState.mapState]);
+      const zoomOffset = zoom - mapState.zoom;
+      const previous = exportCameraScaleRef.current;
+      exportCameraScaleRef.current = {panel, zoomOffset, width, height};
+
+      if (!previous || previous.panel !== panel) {
+        // Swipe and globe already use our scaler in their constructors.
+        if (isSwipeMode || isGlobeEnabled) return;
+        const viewState = {
+          longitude,
+          latitude,
+          zoom,
+          pitch,
+          bearing,
+          altitude,
+          minZoom,
+          maxZoom,
+          width,
+          height
+        };
+        panel.setViewState?.(viewState);
+        panel.setState?.({viewState, memo: {viewState}});
+      } else if (
+        previous.zoomOffset !== zoomOffset ||
+        previous.width !== width ||
+        previous.height !== height
+      ) {
+        const zoomDelta = zoomOffset - previous.zoomOffset;
+        const rescaleCamera = (camera: Record<string, any>) => ({
+          ...camera,
+          zoom: camera.zoom + zoomDelta,
+          minZoom,
+          maxZoom,
+          ...(isGlobeEnabled ? {zoomOffset: keplerState.mapState.zoomOffset} : {}),
+          width,
+          height
+        });
+        panel.setState(
+          (state: {viewState: Record<string, any>; memo?: {viewState: Record<string, any>}}) => ({
+            viewState: rescaleCamera(state.viewState),
+            ...(state.memo
+              ? {memo: {...state.memo, viewState: rescaleCamera(state.memo.viewState)}}
+              : {})
+          })
+        );
+      }
+    }, [
+      hubble,
+      defaultFormatReady,
+      isSwipeMode,
+      isGlobeEnabled,
+      keplerState.mapState,
+      mapState.zoom
+    ]);
+
+    useLayoutEffect(() => {
+      const panel = hubbleContainerRef.current;
+      if (!framePreview || !panel) return;
+      panel.setState(
+        {
+          previewing: false,
+          currentTimeMs: framePreview.animationTimeMs ?? 0,
+          // Previewing normally lowers globe/swipe resolution to CSS size. A
+          // still capture keeps their native output buffers at export size.
+          rendering: true
+        },
+        () => framePreview.onReady(panel)
+      );
+    }, [hubble, defaultFormatReady, framePreview]);
 
     useEffect(() => {
       // Same freeze as before: hubble.gl writes window.devicePixelRatio to scale
@@ -455,13 +684,21 @@ const ExportVideoModalFactory = () => {
       // so preview stays aligned and recording still uses the selected quality.
       if (isSwipeMode || isGlobeEnabled) return undefined;
 
-      const {width} = getResolutionSetting(videoConfiguration.resolution || '');
-      const scaledDpr = exportVideoWidth ? Math.max(1, width / exportVideoWidth) : 1;
       const descriptor = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
 
       Object.defineProperty(window, 'devicePixelRatio', {
         configurable: true,
-        get: () => scaledDpr,
+        get: () => {
+          // Hubble resizes its map in the child's componentDidUpdate, before
+          // this effect reruns. Read the live settings so that resize and Deck
+          // both use the new ratio, including while preview playback requests 1.
+          const panel = hubbleContainerRef.current;
+          const {width} = getResolutionSetting(
+            panel?.state?.resolution || videoConfiguration.resolution || ''
+          );
+          const previewWidth = panel?.props?.exportVideoWidth ?? exportVideoWidth;
+          return previewWidth ? Math.max(1, width / previewWidth) : 1;
+        },
         set: () => {
           // no-op: ignore hubble.gl dropping DPR to 1 during preview
         }
@@ -478,16 +715,16 @@ const ExportVideoModalFactory = () => {
 
     const onFilterFrameUpdate = useCallback(
       (filterIdx: number, name: string, value: any) => {
-        visStateActions.setFilterAnimationTime(filterIdx, name, value);
+        if (!authoredDataTime) visStateActions.setFilterAnimationTime(filterIdx, name, value);
       },
-      [visStateActions]
+      [visStateActions, authoredDataTime]
     );
 
     const onTripFrameUpdate = useCallback(
       (value: any) => {
-        visStateActions.setLayerAnimationTime(value);
+        if (!authoredDataTime) visStateActions.setLayerAnimationTime(value);
       },
-      [visStateActions]
+      [visStateActions, authoredDataTime]
     );
 
     const topLayer = useMemo(
@@ -496,8 +733,57 @@ const ExportVideoModalFactory = () => {
     );
 
     const animatableFilters = useMemo(() => getAnimatableFilters(keplerState), [keplerState]);
+    const keplerUI = useMemo(
+      () => ({
+        ...KEPLER_UI,
+        ItemSelector: (props: any) => {
+          const resolutionRatio = props.options?.find(option => option?.aspectRatio)?.aspectRatio;
+          return (
+            <LightItemSelector
+              {...props}
+              {...(props.options?.some(option => option?.value === 'webm') &&
+              videoConfiguration.mediaType === NATIVE_WEBM_FORMAT.value
+                ? {selectedItems: NATIVE_WEBM_FORMAT}
+                : {})}
+              {...(resolutionRatio
+                ? {
+                    selectedItems: getResolutionSetting(
+                      videoConfiguration.resolution || props.selectedItems?.value || '1280x720'
+                    )
+                  }
+                : {})}
+              options={
+                resolutionRatio
+                  ? RESOLUTIONS.filter(option => option.aspectRatio === resolutionRatio)
+                  : props.options?.some(option => option?.value === 'webm')
+                  ? [...props.options, NATIVE_WEBM_FORMAT]
+                  : hasCameraTour && props.options?.includes('Orbit (90º)')
+                  ? [...props.options, CAMERA_TOUR_PRESET]
+                  : props.options
+              }
+            />
+          );
+        },
+        Slider: (props: any) => (
+          <LightSlider
+            {...props}
+            maxValue={
+              props.maxValue === 10000
+                ? Math.max(10000, animationDurationMs, props.value1)
+                : props.maxValue
+            }
+          />
+        )
+      }),
+      [
+        hasCameraTour,
+        animationDurationMs,
+        videoConfiguration.mediaType,
+        videoConfiguration.resolution
+      ]
+    );
 
-    if (!hubble) {
+    if (!hubble || !defaultFormatReady) {
       return (
         <StyledExportVideoModalContent className="export-video-modal">
           {hubbleError ? (
@@ -524,10 +810,13 @@ const ExportVideoModalFactory = () => {
     const GlobeContainer = _globeContainer;
 
     return (
-      <KeplerUIContext.Provider value={KEPLER_UI}>
+      <KeplerUIContext.Provider value={keplerUI}>
         <StyledExportVideoModalContent className="export-video-modal">
           {isSwipeMode && SwipeContainer ? (
             <SwipeContainer
+              programmaticExport={programmaticExport}
+              ref={hubbleContainerRef}
+              framePreview={framePreview}
               initialState={videoConfiguration}
               mapData={keplerState}
               onSettingsChange={onUpdateVideoConfiguration}
@@ -553,7 +842,9 @@ const ExportVideoModalFactory = () => {
             // from the mapbox base map's render event, which doesn't fire in
             // globe mode (base map disabled), so its export would hang.
             <GlobeContainer
+              programmaticExport={programmaticExport}
               ref={hubbleContainerRef}
+              framePreview={framePreview}
               initialState={videoConfiguration}
               mapData={keplerState}
               onSettingsChange={onUpdateVideoConfiguration}
@@ -570,7 +861,9 @@ const ExportVideoModalFactory = () => {
             />
           ) : (
             <ExportVideoPanelContainer
+              programmaticExport={programmaticExport}
               ref={hubbleContainerRef}
+              framePreview={framePreview}
               initialState={videoConfiguration}
               mapData={keplerState}
               onSettingsChange={onUpdateVideoConfiguration}

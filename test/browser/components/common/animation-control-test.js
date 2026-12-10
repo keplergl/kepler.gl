@@ -1,30 +1,130 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React from 'react';
+import React, {act, useState} from 'react';
 import test from 'tape';
 import sinon from 'sinon';
 import moment from 'moment';
-import {setLayerAnimationTimeConfig} from '@kepler.gl/actions';
-import {getTimelineFromAnimationConfig} from '@kepler.gl/utils';
+import animationWindow from 'global/window';
+import {
+  setFilter,
+  setFilterAnimationTime,
+  setFilterAnimationWindow,
+  setFilterPlot,
+  setLayerAnimationTimeConfig
+} from '@kepler.gl/actions';
+import {getNumericRangeMinimum, getTimelineFromAnimationConfig} from '@kepler.gl/utils';
 
 import {ANIMATION_WINDOW} from '@kepler.gl/constants';
 import {IntlWrapper, mountWithTheme} from 'test/helpers/component-utils';
 import {
   AnimationControlFactory,
   AnimationControllerFactory,
+  FilterAnimationControllerFactory,
   PlaybackControlsFactory,
   FloatingTimeDisplayFactory,
   appInjector,
   IconButton
 } from '@kepler.gl/components';
-import {StateWTripGeojson} from 'test/helpers/mock-state';
+import {StateWFilters, StateWTripGeojson} from 'test/helpers/mock-state';
 
-import {visStateReducer as reducer} from '@kepler.gl/reducers';
+import {visStateReducer as reducer, updateAnimationDomain} from '@kepler.gl/reducers';
 
 const AnimationControl = appInjector.get(AnimationControlFactory);
 const PlaybackControls = appInjector.get(PlaybackControlsFactory);
 const FloatingTimeDisplay = appInjector.get(FloatingTimeDisplayFactory);
+
+test('Components -> AnimationController -> stop at end keeps the final frame and can replay', t => {
+  const AnimationController = AnimationControllerFactory();
+  const clock = sinon.useFakeTimers();
+  let frameId = 0;
+  const frames = new Map();
+  const requestFrame = sinon.stub(animationWindow, 'requestAnimationFrame').callsFake(callback => {
+    frames.set(++frameId, callback);
+    return frameId;
+  });
+  const cancelFrame = sinon
+    .stub(animationWindow, 'cancelAnimationFrame')
+    .callsFake(id => frames.delete(id));
+  const cases = [
+    {mode: 'free', domain: [0, 100], value: [0, 40], expected: [60, 100]},
+    {mode: 'incremental', domain: [0, 95], value: [0, 40], steps: [0, 50], expected: [0, 100]},
+    {
+      mode: 'incremental',
+      domain: [0, 0.1],
+      value: [0, 0.04],
+      minimumIncrement: 0.001,
+      expected: [0, 0.1]
+    },
+    {mode: 'interval', domain: [0, 100], value: [0, 49], steps: [0, 50, 100], expected: [100, 2]},
+    {mode: 'point', domain: [0, 100], value: 0, expected: 100}
+  ];
+
+  try {
+    cases.forEach(({mode, domain, value: initialValue, steps, minimumIncrement, expected}) => {
+      const ended = sinon.spy();
+      const values = [];
+      function Player() {
+        const [value, setValue] = useState(initialValue);
+        const [playing, setPlaying] = useState(false);
+        return (
+          <div>
+            <button onClick={() => setPlaying(true)}>Play</button>
+            <output>{playing ? 'Playing' : 'Paused'}</output>
+            <AnimationController
+              domain={domain}
+              value={value}
+              steps={steps}
+              minimumIncrement={minimumIncrement}
+              animationWindow={mode}
+              baseSpeed={1}
+              loop={false}
+              isAnimating={playing}
+              setTimelineValue={next => {
+                values.push(next);
+                setValue(next);
+              }}
+              onAnimationEnd={() => {
+                ended();
+                setPlaying(false);
+              }}
+            />
+          </div>
+        );
+      }
+      const wrapper = mountWithTheme(<Player />);
+      const advance = () => {
+        const entry = frames.entries().next().value;
+        if (entry) {
+          frames.delete(entry[0]);
+          act(() => {
+            clock.tick(20000);
+            entry[1]();
+          });
+          wrapper.update();
+        }
+      };
+      wrapper.find('button').simulate('click');
+      for (let frame = 0; frame < 4 && frames.size; frame++) advance();
+      t.deepEqual(values[values.length - 1], expected, `${mode} retains the complete final frame`);
+      t.equal(ended.callCount, 1, `${mode} signals completion once`);
+      t.equal(wrapper.find('output').text(), 'Paused', `${mode} pauses the owner`);
+      t.equal(frames.size, 0, `${mode} schedules no frames after completion`);
+
+      wrapper.find('button').simulate('click');
+      t.notDeepEqual(values[values.length - 1], expected, `${mode} restarts from the beginning`);
+      for (let frame = 0; frame < 4 && frames.size; frame++) advance();
+      t.deepEqual(values[values.length - 1], expected, `${mode} reaches the final frame on replay`);
+      t.equal(ended.callCount, 2, `${mode} completes replay once`);
+      wrapper.unmount();
+    });
+  } finally {
+    requestFrame.restore();
+    cancelFrame.restore();
+    clock.restore();
+  }
+  t.end();
+});
 
 test('Components -> AnimationControl.render', t => {
   t.doesNotThrow(() => {
@@ -200,6 +300,43 @@ test('Components -> AnimationControl -> time display -> custom timezone and time
   t.end();
 });
 
+test('Components -> AnimationController -> visits every merged time step before looping', t => {
+  const AnimationController = AnimationControllerFactory();
+  const cases = [
+    Array.from({length: 13}, (_, i) => i),
+    [999999999999, 1000000000000, 1000000000001]
+  ];
+
+  cases.forEach(expected => {
+    const domain = [expected[0], expected[expected.length - 1]];
+    const {animationConfig} = updateAnimationDomain({
+      layers: [
+        {
+          config: {
+            isVisible: true,
+            animation: {enabled: true, domain, timeSteps: expected}
+          }
+        }
+      ],
+      animationConfig: {currentTime: domain[0]}
+    });
+    const visited = [domain[0]];
+    for (let i = 0; i < expected.length; i++) {
+      const [nextValue] = new AnimationController({
+        domain,
+        value: visited[visited.length - 1],
+        steps: animationConfig.timeSteps,
+        setTimelineValue: () => {}
+      })._nextFrameByTimeStep();
+      visited.push(nextValue);
+    }
+
+    t.deepEqual(visited, [...expected, expected[0]], 'visits all steps in order, then loops');
+  });
+
+  t.end();
+});
+
 test('Components -> AnimationController -> incremental window sweeps to the end of the data', t => {
   const AnimationController = AnimationControllerFactory();
   // domain runs from the first timestamp to the last one; the histogram bins
@@ -247,6 +384,188 @@ test('Components -> AnimationController -> incremental window sweeps to the end 
     'should loop back to the anchor at the domain end when there are no bins'
   );
 
+  t.end();
+});
+
+test('Components -> AnimationController -> fractional incremental window resets in numeric units', t => {
+  const AnimationController = AnimationControllerFactory();
+  const setTimelineValue = sinon.spy();
+  const controller = new AnimationController({
+    animationWindow: ANIMATION_WINDOW.incremental,
+    domain: [0, 0.1],
+    value: [0, 0.1],
+    speed: 1,
+    baseSpeed: 10,
+    minimumIncrement: 0.001,
+    setTimelineValue
+  });
+
+  t.deepEqual(
+    controller._nextFrameByDomain(),
+    [0, 0.001],
+    'numeric playback should loop to a fractional window inside its domain'
+  );
+
+  controller._resetAnimationByDomain();
+  t.deepEqual(
+    setTimelineValue.firstCall.args[0],
+    [0, 0.001],
+    'numeric reset should use its supplied fractional minimum increment'
+  );
+
+  const midSweep = new AnimationController({
+    animationWindow: ANIMATION_WINDOW.incremental,
+    domain: [0, 0.1],
+    value: [0, 0.095],
+    speed: 1,
+    baseSpeed: 10,
+    minimumIncrement: 0.001,
+    setTimelineValue: () => {}
+  })._nextFrameByDomain();
+  t.deepEqual(midSweep, [0, 0.1], 'numeric playback should clamp its final frame to the maximum');
+
+  t.end();
+});
+
+test('Components -> AnimationController -> numeric playback advances at representable extremes', t => {
+  const AnimationController = AnimationControllerFactory();
+
+  for (const domain of [
+    [0, 1e-20],
+    [1e12, 1e12 + 0.001],
+    [0, 0.1]
+  ]) {
+    const minimumIncrement = getNumericRangeMinimum(domain);
+    const reset = new AnimationController({
+      animationWindow: ANIMATION_WINDOW.incremental,
+      domain,
+      value: [...domain],
+      speed: 1,
+      minimumIncrement,
+      setTimelineValue: () => {}
+    })._nextFrameByDomain();
+    t.ok(reset[1] > domain[0], `${domain} reset should advance beyond its anchor`);
+    t.ok(reset[1] < domain[1], `${domain} reset should not jump to the domain maximum`);
+
+    const advanced = new AnimationController({
+      animationWindow: ANIMATION_WINDOW.incremental,
+      domain,
+      value: reset,
+      speed: 1,
+      minimumIncrement,
+      setTimelineValue: () => {}
+    })._nextFrameByDomain();
+    t.ok(advanced[1] > reset[1], `${domain} should advance after looping instead of freezing`);
+    t.ok(advanced[1] <= domain[1], `${domain} should remain inside its domain`);
+  }
+
+  t.end();
+});
+
+test('Components -> FilterAnimationController -> numeric incremental bins stay in domain', t => {
+  const AnimationController = AnimationControllerFactory();
+  const FilterAnimationController = FilterAnimationControllerFactory(AnimationController);
+  let visState = reducer(StateWFilters.visState, setFilter(0, 'name', 'gps_data.lat'));
+  visState = reducer(visState, setFilterPlot(0, {plotType: {numericInterval: 0.01}}));
+  visState = reducer(
+    visState,
+    setFilterAnimationWindow({
+      id: visState.filters[0].id,
+      animationWindow: ANIMATION_WINDOW.incremental
+    })
+  );
+
+  const filter = visState.filters[0];
+  const domain = [29.987000000000005, 30.061420000000005];
+  t.deepEqual(filter.domain, domain, 'fixture should use the gps_data.lat numeric domain');
+
+  const wrapper = mountWithTheme(
+    <FilterAnimationController
+      filter={filter}
+      filterIdx={0}
+      setFilterAnimationTime={(idx, prop, value) => {
+        visState = reducer(visState, setFilterAnimationTime(idx, prop, value));
+      }}
+    >
+      {() => null}
+    </FilterAnimationController>
+  );
+  const controllerProps = wrapper.find(AnimationController).props();
+  t.equal(
+    controllerProps.steps[controllerProps.steps.length - 1],
+    domain[1],
+    'explicit numeric bins should exercise the terminal maximum step'
+  );
+
+  let value = [...domain];
+  let resets = 0;
+  let reachedMaximum = false;
+  const violations = [];
+  for (let frame = 0; frame < 1300 && resets < 2; frame++) {
+    const nextValue = new AnimationController({
+      ...controllerProps,
+      value,
+      baseSpeed: 600
+    })._nextFrameByDomain();
+    if (
+      !Array.isArray(nextValue) ||
+      nextValue[0] !== domain[0] ||
+      nextValue[1] < domain[0] ||
+      nextValue[1] > domain[1]
+    ) {
+      violations.push({frame, value: nextValue});
+    }
+    reachedMaximum ||= nextValue[1] === domain[1];
+    if (nextValue[1] < value[1]) {
+      resets++;
+    }
+    controllerProps.updateAnimation(nextValue);
+    value = visState.filters[0].value;
+  }
+
+  t.deepEqual(violations, [], 'every reducer-applied frame should stay inside the numeric domain');
+  t.ok(reachedMaximum, 'a complete numeric sweep should include the exact domain maximum');
+  t.equal(resets, 2, 'numeric incremental playback should complete and restart two cycles');
+  wrapper.unmount();
+  t.end();
+});
+
+test('Components -> FilterAnimationController -> completion pauses a synced filter at its final time', t => {
+  let controllerProps;
+  const Controller = props => {
+    controllerProps = props;
+    return null;
+  };
+  const FilterAnimationController = FilterAnimationControllerFactory(Controller);
+  const filter = {
+    ...StateWFilters.visState.filters[0],
+    animationLoop: false,
+    isAnimating: true,
+    syncedWithLayerTimeline: true,
+    syncTimelineMode: 1
+  };
+  let state = {...StateWFilters.visState, filters: [filter]};
+  const wrapper = mountWithTheme(
+    <FilterAnimationController
+      filter={filter}
+      filterIdx={0}
+      setFilterAnimationTime={(idx, prop, value) => {
+        state = reducer(state, setFilterAnimationTime(idx, prop, value));
+      }}
+    />
+  );
+  t.equal(controllerProps.loop, false, 'passes the saved stop-at-end preference to playback');
+  const finalValue = [filter.value[0], filter.domain[1]];
+  controllerProps.updateAnimation(finalValue);
+  controllerProps.onAnimationEnd();
+  t.deepEqual(state.filters[0].value, finalValue, 'keeps the final selected range');
+  t.equal(state.filters[0].isAnimating, false, 'stops the filter playing state');
+  t.equal(
+    state.animationConfig.currentTime,
+    finalValue[1],
+    'keeps linked layers at the final time'
+  );
+  wrapper.unmount();
   t.end();
 });
 

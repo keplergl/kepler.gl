@@ -22,6 +22,10 @@ const StyledImagePreview = styled.div.attrs({
     padding: 8px 0px;
   }
 
+  .instruction {
+    text-align: center;
+  }
+
   .preview-image {
     background: #e2e2e2;
     border-radius: 4px;
@@ -32,11 +36,21 @@ const StyledImagePreview = styled.div.attrs({
     overflow: hidden;
   }
 
+  .preview-image--transparent {
+    background-color: #fff;
+    background-image: linear-gradient(45deg, #d2d2d2 25%, transparent 25%),
+      linear-gradient(-45deg, #d2d2d2 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #d2d2d2 75%),
+      linear-gradient(-45deg, transparent 75%, #d2d2d2 75%);
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    background-size: 16px 16px;
+  }
+
   .preview-image-container {
     position: relative;
     width: 100%;
     height: 0;
-    padding-bottom: var(--aspect-ratio);
+    padding-bottom: min(var(--aspect-ratio), 400px);
     max-height: 400px;
   }
 
@@ -75,6 +89,7 @@ interface ImagePreviewProps {
   exportImage?: ExportImage;
   width?: number;
   showDimension?: boolean;
+  processingMessage?: React.ReactNode;
 }
 
 /**
@@ -83,11 +98,16 @@ interface ImagePreviewProps {
  * @param {number} [props.width]
  * @param {boolean} [props.showDimension]
  */
-const ImagePreview = ({exportImage, showDimension = false}: ImagePreviewProps) => {
+const ImagePreview = ({
+  exportImage,
+  showDimension = false,
+  processingMessage
+}: ImagePreviewProps) => {
   const {
     error,
     imageDataUri,
     processing,
+    transparentBackground,
     imageSize: {imageW = 0, imageH = 0} = {}
   } = exportImage || {};
 
@@ -101,7 +121,7 @@ const ImagePreview = ({exportImage, showDimension = false}: ImagePreviewProps) =
           {imageW} pixel x {imageH} pixel
         </div>
       ) : null}
-      <div className="preview-image">
+      <div className={`preview-image${transparentBackground ? ' preview-image--transparent' : ''}`}>
         <div className="preview-image-container">
           {processing ? (
             <div className="preview-image-spinner">
@@ -112,10 +132,19 @@ const ImagePreview = ({exportImage, showDimension = false}: ImagePreviewProps) =
               <span>{error.message || 'Generate map image failed!'}</span>
             </div>
           ) : (
-            <img className="preview-image-placeholder" src={imageDataUri} alt="Map preview" />
+            <img
+              className="preview-image-placeholder"
+              src={imageDataUri || undefined}
+              alt="Map preview"
+            />
           )}
         </div>
       </div>
+      {processingMessage ? (
+        <div role="status" className="instruction">
+          <span style={{visibility: processing ? 'visible' : 'hidden'}}>{processingMessage}</span>
+        </div>
+      ) : null}
     </StyledImagePreview>
   );
 };

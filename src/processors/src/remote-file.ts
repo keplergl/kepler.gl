@@ -2,15 +2,20 @@
 // Copyright contributors to the kepler.gl project
 
 import {parseUri} from '@kepler.gl/common-utils';
+import type {Loader, LoaderOptions} from '@loaders.gl/loader-utils';
+import {sha256} from '@noble/hashes/sha256';
+import {bytesToHex} from '@noble/hashes/utils';
 import {
   DATASET_FORMATS,
   DatasetType,
+  getDatasetRefreshIntervalMs,
+  getRemoteSourceFormat,
   MIME_TO_REMOTE_FILE_EXTENSION,
   REMOTE_FILE_EXTENSIONS,
   REMOTE_FILE_MIME_TYPES,
   RemoteFileFormat
 } from '@kepler.gl/constants';
-import {ProcessorResult} from '@kepler.gl/types';
+import {ProcessorResult, ProtoDataset} from '@kepler.gl/types';
 import {generateHashIdFromString} from '@kepler.gl/utils';
 
 import {
@@ -20,6 +25,13 @@ import {
   readFileInBatches
 } from './file-handler';
 import {FileCacheItem} from './types';
+import {KeplerCSVLoader} from './kepler-csv-loader';
+import {
+  createCompanionFetch,
+  expandZipArchive,
+  getDroppedFileExtension,
+  isZipFileName
+} from './shapefile-files';
 
 export type KeplerRemoteFile = File & {
   keplerSourceUrl?: string;
@@ -44,6 +56,7 @@ export type FetchRemoteFileOptions = {
   lastModified?: string;
   /** Bypass the HTTP cache. Used for poll/reload, not the first remote URL load. */
   bypassCache?: boolean;
+  signal?: AbortSignal;
 };
 
 export type FetchRemoteFileResult = {
@@ -132,27 +145,31 @@ export function getFileNameForRemoteUrl(
 }
 
 /**
- * Fetch a remote dataset URL. Honors If-None-Match / If-Modified-Since when etag
- * or lastModified are provided so unchanged files can skip a re-parse.
+ * Fetch a remote dataset URL. Uses conditional headers for same-origin requests
+ * (or outside a browser) so unchanged files can skip a re-parse.
  */
 export async function fetchRemoteFile(
   url: string,
   options: FetchRemoteFileOptions = {}
 ): Promise<FetchRemoteFileResult> {
-  const {format, onProgress, etag, lastModified, bypassCache} = options;
+  const {format, onProgress, etag, lastModified, bypassCache, signal} = options;
   if (!isRemoteDatasetUrl(url)) {
     throw new Error('Remote dataset URL must use http or https');
   }
   const headers: Record<string, string> = {};
-  if (etag) {
+  // Conditional headers trigger CORS preflights, which simple file servers may
+  // not support even when they allow cross-origin GET requests.
+  const isCrossOrigin = typeof location !== 'undefined' && new URL(url).origin !== location.origin;
+  if (etag && !isCrossOrigin) {
     headers['If-None-Match'] = etag;
   }
-  if (lastModified) {
+  if (lastModified && !isCrossOrigin) {
     headers['If-Modified-Since'] = lastModified;
   }
   const response = await fetch(url, {
     ...(bypassCache ? {cache: 'no-store' as RequestCache} : {}),
-    ...(Object.keys(headers).length ? {headers} : {})
+    ...(Object.keys(headers).length ? {headers} : {}),
+    ...(signal ? {signal} : {})
   });
   if (response.status === 304) {
     return {
@@ -224,6 +241,7 @@ export function remoteDatasetFromUrl(url: string, format?: string | null): FileC
     },
     metadata: {
       source: url,
+      ...(isZipFileName(label) ? {expandArchive: true} : {}),
       ...(sourceFormat ? {sourceFormat} : {})
     }
   };
@@ -244,6 +262,93 @@ export async function fetchRemoteFileAsKeplerFile(
     throw new Error(`Failed to fetch ${url} (304 Not Modified)`);
   }
   return result.file;
+}
+
+/** Import a newly staged archive. Saved URL references still hydrate as one dataset. */
+export async function loadRemoteZipDatasets(
+  reference: FileCacheItem,
+  onProgress: (progress: RemoteLoadProgress) => void,
+  loaders: Loader[] = [],
+  loadOptions: LoaderOptions = {},
+  hasDataset: (id: string) => boolean = () => false
+): Promise<Array<FileCacheItem | Error>> {
+  const {source, expandArchive: _expandArchive, ...metadata} = reference.metadata || {};
+  if (!source) throw new Error('Missing ZIP source URL');
+  const archive = await fetchRemoteFileAsKeplerFile(source, undefined, onProgress);
+  onProgress({loaded: archive.size, total: archive.size, percent: 1, phase: 'processing'});
+  await waitForNextPaint();
+  const skipped: string[] = [];
+  const expansion = await expandZipArchive(
+    archive,
+    loaders.flatMap(loader => loader?.extensions || []),
+    name => skipped.push(name)
+  ).catch(error => {
+    if (skipped.length) throw new Error(`${error.message}: ${skipped.join(', ')}`);
+    throw error;
+  });
+  const results: Array<FileCacheItem | Error> = [];
+  const files = expansion.kind === 'shapefile' ? [expansion.shapefile] : expansion.datasets;
+  // A network fetch override cannot read sidecars inside the archive.
+  const fetch = createCompanionFetch([...files, ...expansion.companions]);
+  const shapeOptions = {
+    ...loadOptions,
+    fetch,
+    worker: false,
+    core: {...loadOptions.core, fetch, worker: false}
+  };
+
+  // Saved ZIP references always read the first shapefile, regardless of its name.
+  const shape = files.find(file => getDroppedFileExtension(file.name) === 'shp');
+  const ordered = shape ? [shape, ...files.filter(file => file !== shape)] : files;
+
+  for (const file of ordered) {
+    try {
+      const content = await readRemoteFileContent({
+        file,
+        loaders,
+        loadOptions: getDroppedFileExtension(file.name) === 'shp' ? shapeOptions : loadOptions
+      });
+      if (!content) throw new Error('No data loaded');
+      const [item] = await processFileData({content, fileCache: []});
+      if (!isTabularProcessorResult(item.data)) throw new Error('Archive member is not a dataset');
+      // Embedded IDs are scoped to the URL and filename without storing signed URLs.
+      const id = `zip-${bytesToHex(sha256(JSON.stringify([source, file.name])))}`;
+      if (file === shape) {
+        results.push({
+          ...reference,
+          data: item.data,
+          metadata: {
+            ...metadata,
+            source,
+            size: archive.size,
+            etag: archive.keplerEtag,
+            lastModified: archive.keplerLastModified,
+            lastFetchedAt: Date.now(),
+            refreshStatus: 'idle'
+          }
+        });
+        // Update a named layer too if this file was previously imported as a sibling.
+        if (!hasDataset(id)) continue;
+      }
+      results.push({...item, info: {...item.info, id}});
+    } catch (error) {
+      results.push(new Error(`${file.name}: ${error instanceof Error ? error.message : error}`));
+    }
+  }
+  return results.concat(skipped.map(name => new Error(`Unsupported archive member: ${name}`)));
+}
+
+async function readRemoteFileContent(
+  options: Parameters<typeof readFileInBatches>[0],
+  signal?: AbortSignal
+): Promise<ProcessFileDataContent | undefined> {
+  const batches = await readFileInBatches(options);
+  let content: ProcessFileDataContent | undefined;
+  for await (const batch of batches) {
+    signal?.throwIfAborted();
+    content = batch as ProcessFileDataContent;
+  }
+  return content;
 }
 
 /** Two frames are enough for the processing indicator to paint. */
@@ -350,6 +455,50 @@ function isTabularProcessorResult(data: unknown): data is NonNullable<ProcessorR
   );
 }
 
+async function matchesCsvHeader(text: string, fields: string[]): Promise<boolean> {
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const blankLines = '(?:[ \\t]*[\\r\\n])*';
+  // Keep exact quote validation: the CSV parser accepts some malformed records.
+  const matchesRecord = (header: string[], strict: boolean) =>
+    [',', '\t', ';', '|'].some(delimiter => {
+      const record = header
+        .map(name => {
+          const quoted = escape(`"${name.replace(/"/g, '""')}"`);
+          const needsQuotes =
+            /["\r\n]/.test(name) || (strict ? /[,\t;|]/.test(name) : name.includes(delimiter));
+          return needsQuotes ? quoted : `(?:${escape(name)}|${quoted})`;
+        })
+        .join(escape(delimiter));
+      return new RegExp(`^\\uFEFF?${blankLines}${record}${blankLines}$`).test(text);
+    });
+  // Quoted names remain unambiguous even when the loader guesses another delimiter.
+  if (fields.some(name => name.trim()) && matchesRecord(fields, true)) return true;
+  // A lone bare name containing delimiters has no separator to disambiguate it.
+  if (fields.length === 1) return false;
+
+  // Reuse the same streaming parser as import, exposing the header as a row.
+  const rows: string[][] = [];
+  for await (const batch of KeplerCSVLoader.parseInBatches!([new TextEncoder().encode(text)], {
+    csv: {
+      shape: 'array-row-table',
+      // @ts-expect-error loaders.gl accepts false but its type only declares 'auto'.
+      header: false
+    }
+  })) {
+    rows.push(...batch.data);
+  }
+  if (rows.length !== 1) return false;
+  const header = rows[0];
+  // processRowObject uses Object.keys, which sorts integer-named columns.
+  const names = Object.keys(Object.fromEntries(header.map(name => [name, null])));
+  return (
+    header.length === fields.length &&
+    names.length === fields.length &&
+    names.every((name, i) => name === fields[i]) &&
+    matchesRecord(header, false)
+  );
+}
+
 /**
  * Fetch, parse, and process a remote file into Kepler dataset data.
  * Used when reloading an `externally-hosted` dataset from a saved map config
@@ -363,14 +512,18 @@ export async function loadExternallyHostedDataset(metadata: {
   lastModified?: string;
   bypassCache?: boolean;
   onProgress?: (progress: RemoteLoadProgress) => void;
+  /** Established CSV columns, supplied only when refreshing an existing table. */
+  csvHeader?: string[];
+  signal?: AbortSignal;
 }): Promise<LoadExternallyHostedDatasetResult> {
-  const {source, format, etag, lastModified, size, bypassCache, onProgress} = metadata;
+  const {source, format, etag, lastModified, size, bypassCache, onProgress, signal} = metadata;
   const fetched = await fetchRemoteFile(source, {
     format,
     etag,
     lastModified,
     bypassCache,
-    onProgress
+    onProgress,
+    signal
   });
   if (fetched.notModified || !fetched.file) {
     return {
@@ -390,17 +543,26 @@ export async function loadExternallyHostedDataset(metadata: {
   });
   // Let the loading indicator paint a processing state before parse blocks the tab.
   await waitForNextPaint();
+  signal?.throwIfAborted();
 
-  const batches = await readFileInBatches({
-    file: fetched.file,
-    fileCache: [],
-    loaders: [],
-    loadOptions: {}
-  });
-
-  let content: ProcessFileDataContent | undefined;
-  for await (const batch of batches) {
-    content = batch as ProcessFileDataContent;
+  const content = await readRemoteFileContent({file: fetched.file}, signal);
+  // CSVLoader emits no data batch for a header-only file. Keep its populated
+  // parsing path intact; recognize only a header matching this existing table.
+  if (
+    metadata.csvHeader?.length &&
+    KeplerCSVLoader.extensions.some(extension =>
+      fetched.file!.name.toLowerCase().endsWith(`.${extension}`)
+    ) &&
+    (!content || (Array.isArray(content.data) && !content.data.length)) &&
+    (await matchesCsvHeader(await fetched.file.text(), metadata.csvHeader))
+  ) {
+    return {
+      data: {fields: [], rows: []},
+      notModified: false,
+      etag: fetched.etag,
+      lastModified: fetched.lastModified,
+      size: fetched.size
+    };
   }
   if (!content) {
     throw new Error(`No data loaded from ${source}`);
@@ -429,4 +591,58 @@ export async function loadExternallyHostedDataset(metadata: {
 
 export function isExternallyHostedFile(file: File): file is KeplerRemoteFile {
   return Boolean((file as KeplerRemoteFile).keplerSourceUrl);
+}
+
+// A loader can return a valid empty table. Only the actual loaded data
+// object, never a serialized reference, should bypass a second download.
+const hydratedEmptyData = new WeakSet<ProtoDataset['data']>();
+
+function hasTabularDatasetData(data?: ProtoDataset['data'] | null): boolean {
+  return Boolean(
+    data &&
+      (data.rows?.length || data.cols?.length || data.arrowTable || hydratedEmptyData.has(data))
+  );
+}
+
+export function needsExternallyHostedHydrate(dataset: ProtoDataset): boolean {
+  return (
+    dataset.info?.type === DatasetType.EXTERNALLY_HOSTED &&
+    typeof dataset.metadata?.source === 'string' &&
+    !hasTabularDatasetData(dataset.data)
+  );
+}
+
+/** Resolve a saved reference using the same metadata rules as an ordinary map load. */
+export async function hydrateExternallyHostedDataset(
+  dataset: ProtoDataset,
+  options: {onProgress?: (progress: RemoteLoadProgress) => void; signal?: AbortSignal} = {}
+): Promise<ProtoDataset> {
+  if (!needsExternallyHostedHydrate(dataset)) {
+    return dataset;
+  }
+  const loaded = await loadExternallyHostedDataset({
+    source: dataset.metadata?.source as string,
+    format: getRemoteSourceFormat(dataset.metadata),
+    size: typeof dataset.metadata?.size === 'number' ? dataset.metadata.size : undefined,
+    bypassCache: getDatasetRefreshIntervalMs(dataset.metadata) > 0,
+    ...options
+  });
+  if (!loaded.data) {
+    throw new Error(`No data loaded from ${dataset.metadata?.source}`);
+  }
+  if (!hasTabularDatasetData(loaded.data)) {
+    hydratedEmptyData.add(loaded.data);
+  }
+  return {
+    ...dataset,
+    data: loaded.data,
+    metadata: {
+      ...dataset.metadata,
+      etag: loaded.etag,
+      lastModified: loaded.lastModified,
+      ...(typeof loaded.size === 'number' ? {size: loaded.size} : {}),
+      lastFetchedAt: Date.now(),
+      refreshStatus: 'idle'
+    }
+  };
 }

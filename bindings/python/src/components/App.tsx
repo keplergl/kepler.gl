@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useState, useRef} from 'react';
+import React, {useEffect, useLayoutEffect, useState, useRef} from 'react';
 import {injectComponents} from '@kepler.gl/components';
 import {KEPLER_ID} from '../store';
 import {theme as basicTheme, themeLT, themeBS} from '@kepler.gl/styles';
@@ -28,7 +28,7 @@ function resolveTheme(themeValue: string): object | undefined {
 
 export function App({model}: AppProps) {
   const [height, setHeight] = useState(model.get('height'));
-  const [width, setWidth] = useState(800);
+  const [width, setWidth] = useState<number | null>(null);
   const [mapboxToken, setMapboxToken] = useState(model.get('mapbox_token') || '');
   const [theme, setTheme] = useState(model.get('theme') || '');
   const [appName, setAppName] = useState(model.get('app_name') || 'kepler.gl');
@@ -58,19 +58,27 @@ export function App({model}: AppProps) {
     return () => model.off('change:app_name', handleAppNameChange);
   }, [model]);
 
-  // Observe container width changes
-  useEffect(() => {
-    if (!containerRef.current) return;
+  // Measure the notebook cell before mounting Kepler so the first map
+  // render uses the cell width.
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const applyWidth = (nextWidth: number) => {
+      if (nextWidth > 0) {
+        setWidth(nextWidth);
+      }
+    };
+
+    applyWidth(container.clientWidth);
 
     const resizeObserver = new ResizeObserver(entries => {
       for (const entry of entries) {
-        if (entry.contentRect.width > 0) {
-          setWidth(entry.contentRect.width);
-        }
+        applyWidth(entry.contentRect.width);
       }
     });
 
-    resizeObserver.observe(containerRef.current);
+    resizeObserver.observe(container);
     return () => resizeObserver.disconnect();
   }, []);
 
@@ -78,14 +86,16 @@ export function App({model}: AppProps) {
 
   return (
     <div ref={containerRef} style={{width: '100%', height}}>
-      <KeplerGl
-        id={KEPLER_ID}
-        width={width}
-        height={height}
-        mapboxApiAccessToken={mapboxToken}
-        appName={appName}
-        {...(resolvedTheme ? {theme: resolvedTheme} : {})}
-      />
+      {width !== null ? (
+        <KeplerGl
+          id={KEPLER_ID}
+          width={width}
+          height={height}
+          mapboxApiAccessToken={mapboxToken}
+          appName={appName}
+          {...(resolvedTheme ? {theme: resolvedTheme} : {})}
+        />
+      ) : null}
     </div>
   );
 }

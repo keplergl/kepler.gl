@@ -96,9 +96,9 @@ Install dependencies with Yarn
 yarn dlx puppeteer
 
 
-# Install JavaScript dependencies:
-yarn install
-yarn bootstrap
+# Install JavaScript dependencies, then prepare compatibility patches and workspace entries:
+yarn install --immutable
+yarn bootstrap:prepare
 
 # Setup Mapbox access token locally
 export MapboxAccessToken=<MapboxAccessToken>
@@ -114,6 +114,10 @@ export FoursquareUserMapsURL=<FoursquareUserMapsURL>
 # Start the kepler.gl demo app
 yarn start
 ```
+
+After the first install, `yarn bootstrap` can reinstall dependencies and run the same preparation.
+The initial `yarn install` is required because Yarn 4 cannot run project scripts before its
+`node_modules` state exists.
 
 An demo app will be served at `http://localhost:8080/`
 
@@ -162,51 +166,56 @@ npm run start:deck-src
 
 ## Running Tests
 
-- We write node and browser tests with [Tape][tape], [Enzyme][enzyme], [jsDom](https://www.npmjs.com/package/jsdom) and [@probe.gl/test-util](https://uber-web.github.io/probe.gl/docs/modules/test-utils/browser-driver), and lint with [ESLint][eslint]. Make sure to run test before submitting your PR. To run all of the tests once
+Run commands from the repository root on Node >= 20 (the Volta pin matches CI).
+The test suite combines [Jest](https://jestjs.io/) with [Tape][tape]:
+
+- Jest discovers `*.spec.ts` and `*.spec.tsx` beside the source in `src/`, plus
+  `*.spec.js` under `src/` and `test/`. Use [Testing Library](https://testing-library.com/)
+  for new React component tests.
+- Tape tests live under `test/node/` and `test/browser/`. Import each new `*-test.js`
+  file in the nearest `index.js`; an unimported file will not run. Browser Tape
+  tests normally run in [jsdom](https://www.npmjs.com/package/jsdom).
 
 ```bash
+# Jest, then Tape in Node and jsdom (does not run lint or headless browser tests)
 yarn test
-```
 
-- Yarn test runs lint and 3 tests in different env. To run them separately
+# Run one Jest suite while iterating
+yarn test-jest --runTestsByPath src/layers/src/layer-text-label.spec.ts --watchAll=false
 
-```bash
-# lint
-yarn lint
-
-# node tests
+# Run each harness separately
+yarn test-jest --watchAll=false
 yarn test-node
-
-# jsdom tests
 yarn test-browser
 
-# headless browser tests, uses probe.gl to run browser tests with puppeteer
-yarn test-headless
+# Tape in Node and jsdom without tap-spec formatting (does not run Jest)
+yarn test-fast
+
+# Typecheck plus Jest
+yarn agent:check
+
+# Required local verification: circular dependencies, typecheck, Jest, Tape and SQLRooms
+yarn agent:verify
 ```
 
-- Here are some handy scripts / tricks for debugging tests
+ESLint is separate from `yarn test`. `yarn lint:check` typechecks and runs ESLint
+without changing files. `yarn lint` also applies fixes, so it can rewrite unrelated
+files. CI currently uses ESLint with `--fix` because of existing formatting issues.
+The Jest lint override covers the discovered spec extensions; some rules remain
+warnings while existing test patterns are reviewed. Do not commit focused `.only`
+tests after debugging.
 
-1. add `.only` to errored tests to only run 1 test at a time
-
-```js
-test.only('MapContainerFactory', t => {
-  // tests
-}
-```
-
-2. run all tests in chromium browser. This runs node, browser and headless browser tests in chromium browser and logs the output, you can step through the code with chrome developer tools
+The browser-driver commands are separate, optional checks:
 
 ```bash
+# Headless Chromium via Puppeteer and probe.gl
+yarn test-headless
+
+# Open Chromium to debug the browser suites with developer tools
 yarn test-browser-drive
 ```
 
-3. Fast tests, runs node and browser tests without tap-spec output
-
-```bash
-yarn test-fast
-```
-
-To generate a coverage report
+To generate and merge Tape and Jest coverage reports:
 
 ```bash
 yarn cover
@@ -214,19 +223,14 @@ yarn cover
 
 ## Test React components
 
-Enzyme is no longer supported therefore we are now transitioning to [testing library](https://testing-library.com/).
+Write new component tests with [React Testing Library](https://testing-library.com/docs/react-testing-library/intro)
+and Jest. Testing Library dependencies are already installed. Enzyme is no longer
+supported or installed; do not introduce new Enzyme tests. Existing Tape suites
+remain part of the test run and should not be removed as part of a component test
+migration.
 
-We have introduced an eslint rule to deprecate the usage of enzyme so if you attempt to create new tests using enzyme
-it will throw an error when running lint.
-
-In order to create new tests cases please take advantage of [Testing Library](https://testing-library.com/).
-All necessary dependencies are already installed, you can start testing your React components by following this
-[doc](https://testing-library.com/docs/react-testing-library/intro);
-
-### Migrating enzyme to React testing library
-
-If you are interested in migrating enzyme tests to RTL (react testing library) feel free to check
-the [official migration guidelines](https://testing-library.com/docs/react-testing-library/migrate-from-enzyme/)
+For older test examples, see the
+[Enzyme migration guide](https://testing-library.com/docs/react-testing-library/migrate-from-enzyme/).
 
 ## Coding Rules
 
@@ -386,42 +390,31 @@ By generating builds for new and updated PRs we support CI/CD so developers can 
 
 ### Publish kepler.gl package to NPM
 
-#### Requirements
+1. **Prepare the release PR** from an up-to-date checkout of `master`. The release commit includes local edits and untracked, non-ignored files. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
 
-To prepare a new release you need the following tool:
+   ```bash
+   git fetch --tags
+   yarn release:prepare 3.3.0-alpha.24
+   ```
 
-- [gh-release](https://www.npmjs.com/package/gh-release): this tool facilitates the creation of a new git tag (using package.json version number) and a github release (different from npm release)
+   After updating versions, the changelog and the publisher's default version, the command runs `yarn release:check`. When both dry runs pass, it creates `chore/<version>`, stages all changes, makes a signed-off `chore: <version>` commit and pushes the branch to `origin`. It opens a draft PR against `master`, requests review from Xun Li (`lixun910`) and prints the PR URL.
 
-Setup `gh-release` with your github api token ([instructions](https://www.npmjs.com/package/gh-release#command-line-interface))
+2. **Review the generated changes** and push any changelog edits to the release branch. Mark the PR ready for review and merge it into `master` after review.
 
-### Push a new release
+3. **Publish** through GitHub **Actions → npm Manual Publisher → Run workflow**. Select `master`, confirm the prefilled version, and check **publish**. CI checks again, publishes the packages to npm `latest` (including alphas), and creates the GitHub release automatically.
 
-In order to publish a new version of kepler.gl a developer must perform the following steps:
+After publishing, run `yarn example-version`, refresh affected example lockfiles, and commit those updates.
 
-1. Bump the version across all workspace packages and the root `package.json`:
+#### Publisher setup
 
-```bash
-yarn bump-version <new-version>
-# e.g. yarn bump-version 3.3.0
-```
+Keep the old **Node.js Package** workflow disabled and idle. Each published package needs [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) configured for `keplergl/kepler.gl`, workflow `npmpublish-manual.yml`, with the environment name empty.
 
-This updates `"version"` and all `@kepler.gl/*` cross-references in every `src/*/package.json` and in the root `package.json`.
+#### If a step fails
 
-2. Update **CHANGELOG.md** with the latest commit changes. Print commits with `git log --pretty=oneline --abbrev-commit`
-3. Create a new PR for review.
-4. Once the PR is reviewed and merged, pull the latest changes locally.
-5. Run `gh-release`: this command will create a new Github Release with the new updated CHANGELOG.md section.
-6. Once the new Github Release is created, Github will automatically trigger a new Github Action flow that will automatically build and publish the new package version to NPM registry.
-
-**After Release is completed and pushed**
-
-- Update each of the example folder `package.json` kepler.gl dependency with the new version. To update all examples, run:
-
-```bash
-yarn example-version
-```
-
-This step is required after the new version is published otherwise it would fail.
+- If local checks fail, fix the prepared changes and run `yarn release:check` again. Once it passes, create the release branch, commit, push and open the PR as described above.
+- If a Git or GitHub step fails after checks pass, keep the prepared files or commit. Use `git status` to see where preparation stopped, then resume with the failed step. If the push succeeded, check for an existing PR on the release branch before retrying `gh pr create`.
+- **CI preparation:** start a new run if preparation failed before publishing began.
+- **CI publishing:** use **Re-run failed jobs** on the same run. Do not rerun all jobs or start a new run to resume uploads. Missing artifacts or an already-existing GitHub release need manual review.
 
 ## Gitbook documentation
 
@@ -459,7 +452,6 @@ For both scenarios, changes will be propagated from one system to the other and 
 [demo-app]: http://kepler.gl/#/demo
 [documentationjs]: https://documentation.js.org/
 [eslint]: https://eslint.org/
-[enzyme]: https://airbnb.io/enzyme/
 [git-revert]: https://git-scm.com/docs/git-revert
 [git-setup]: https://help.github.com/articles/set-up-git
 [github]: https://github.com/keplergl/kepler.gl

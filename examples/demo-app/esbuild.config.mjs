@@ -55,6 +55,7 @@ const KEPLER_SRC_ALIASES = Object.fromEntries(
     'effects',
     'layers',
     'localization',
+    'mcp',
     'processors',
     'reducers',
     'schemas',
@@ -75,7 +76,10 @@ const getKeplerAliases = () => ({
   // Chart factories live on a package subpath so the main components barrel
   // does not load `@kepler.gl/charts`. The `@kepler.gl/components` alias is a
   // file (index.ts), so this longer key is required.
-  '@kepler.gl/components/charts': join(SRC_DIR, 'components', 'src', 'charts.ts')
+  '@kepler.gl/components/charts': join(SRC_DIR, 'components', 'src', 'charts.ts'),
+  // mcp ships the map-management skill markdown as a subpath export; the
+  // longer key wins over the `@kepler.gl/mcp` src alias above.
+  '@kepler.gl/mcp/skill/kepler/SKILL.md': join(SRC_DIR, 'mcp', 'skill', 'kepler', 'SKILL.md')
 });
 
 /**
@@ -174,20 +178,23 @@ const NODE_ENV = JSON.stringify(process.env.NODE_ENV || 'production');
 const config = {
   platform: 'browser',
   format: 'iife',
+  // Use the demo's module resolution for DuckDB subpaths. Apply class-field
+  // semantics to aliased dependencies as well so H3 geometry keeps its attributes.
+  tsconfigRaw: {
+    extends: join(__dirname, 'tsconfig.json'),
+    compilerOptions: {useDefineForClassFields: false}
+  },
   logLevel: 'info',
   // Silence noisy warnings from prebuilt third-party deps (e.g. @deck.gl-community
   // editable-layers ships files with a Preact `@jsxImportSource` pragma).
   logOverride: {
     'unsupported-jsx-comment': 'silent'
   },
-  // Use demo-app tsconfig (no path mappings). Walking up to the monorepo
-  // tsconfig would rewrite `@kepler.gl/pkg` → `src/pkg/src` but not subpaths
-  // like `@kepler.gl/duckdb/components`, splitting the applicationConfig singleton.
-  tsconfig: join(__dirname, 'tsconfig.json'),
   inject: ['src/react19-shim.js'],
   loader: {
     '.js': 'jsx',
     '.css': 'css',
+    '.md': 'text',
     '.ttf': 'file',
     '.woff': 'file',
     '.woff2': 'file'
@@ -371,6 +378,11 @@ function openURL(url) {
 }
 
 (async () => {
+  // Keep the HTML entry point in source control outside the generated output.
+  // Both builds and dev sessions must work after dist has been removed.
+  fs.mkdirSync('dist', {recursive: true});
+  fs.copyFileSync(join(__dirname, 'index.html'), 'dist/index.html');
+
   // local dev
 
   const modules = ['@deck.gl', '@loaders.gl', '@luma.gl', '@probe.gl'];

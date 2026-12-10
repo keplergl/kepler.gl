@@ -4,6 +4,9 @@
 import React, {ChangeEvent, useMemo, useState} from 'react';
 import styled, {ThemeProvider, useTheme} from 'styled-components';
 import {SwipeEasing} from './swipe-composite-utils';
+import {NATIVE_WEBM_FORMAT} from './video-export-formats';
+import {CAMERA_TOUR_PRESET} from './camera-tour-export';
+import {RESOLUTIONS} from './hubble-utils';
 
 import Slider from '../common/slider/slider';
 import ItemSelector from '../common/item-selector/item-selector';
@@ -98,20 +101,12 @@ const EASING_OPTIONS = [
 const FORMAT_OPTIONS = [
   {value: 'gif', label: 'GIF'},
   {value: 'webm', label: 'WebM Video'},
+  NATIVE_WEBM_FORMAT,
   {value: 'png', label: 'PNG Sequence'},
   {value: 'jpeg', label: 'JPEG Sequence'}
 ];
 
 const DEFAULT_PREVIEW_RESOLUTIONS: Record<string, string> = {'16:9': '1280x720', '4:3': '1280x960'};
-
-const RESOLUTION_OPTIONS = [
-  {value: '960x540', label: 'Good (540p)', aspectRatio: '16:9'},
-  {value: '1280x720', label: 'High (720p)', aspectRatio: '16:9'},
-  {value: '1920x1080', label: 'Highest (1080p)', aspectRatio: '16:9'},
-  {value: '640x480', label: 'Good (480p)', aspectRatio: '4:3'},
-  {value: '1280x960', label: 'High (960p)', aspectRatio: '4:3'},
-  {value: '1920x1440', label: 'Highest (1440p)', aspectRatio: '4:3'}
-];
 
 const CAMERA_PRESETS = [
   'None',
@@ -130,6 +125,8 @@ export type SwipeExportSettingsProps = {
   resolution: string;
   fileName: string;
   cameraPreset: string;
+  hasCameraTour?: boolean;
+  cameraTourDurationMs?: number;
   frameRate: number;
   onChangeDuration: (value: number) => void;
   onChangeMediaType: (value: string) => void;
@@ -206,6 +203,8 @@ const displayOption = (o: any) => o.label;
 const AnimationTab: React.FC<{
   durationMs: number;
   cameraPreset: string;
+  hasCameraTour?: boolean;
+  cameraTourDurationMs?: number;
   swipeStartPct: number;
   swipeEndPct: number;
   swipeEasing: SwipeEasing;
@@ -219,6 +218,8 @@ const AnimationTab: React.FC<{
 }> = ({
   durationMs,
   cameraPreset,
+  hasCameraTour,
+  cameraTourDurationMs = 0,
   swipeStartPct,
   swipeEndPct,
   swipeEasing,
@@ -243,7 +244,7 @@ const AnimationTab: React.FC<{
             value1={durationMs}
             step={100}
             minValue={100}
-            maxValue={10000}
+            maxValue={Math.max(10000, cameraTourDurationMs, durationMs)}
             onSlider1Change={(v: number) => {
               if (!disabled) onChangeDuration(v);
             }}
@@ -255,7 +256,7 @@ const AnimationTab: React.FC<{
       <StyledLabelCell>Camera</StyledLabelCell>
       <LightItemSelector
         selectedItems={cameraPreset}
-        options={CAMERA_PRESETS}
+        options={hasCameraTour ? [...CAMERA_PRESETS, CAMERA_TOUR_PRESET] : CAMERA_PRESETS}
         multiSelect={false}
         searchable={false}
         onChange={onChangeCameraPreset}
@@ -380,10 +381,8 @@ const SettingsTab: React.FC<{
 
       <StyledLabelCell>Quality</StyledLabelCell>
       <LightItemSelector
-        selectedItems={
-          RESOLUTION_OPTIONS.find(o => o.value === resolution) || RESOLUTION_OPTIONS[1]
-        }
-        options={RESOLUTION_OPTIONS.filter(o => o.aspectRatio === aspRatio)}
+        selectedItems={RESOLUTIONS.find(o => o.value === resolution) || RESOLUTIONS[1]}
+        options={RESOLUTIONS.filter(o => o.aspectRatio === aspRatio)}
         multiSelect={false}
         searchable={false}
         onChange={(val: any) => onChangeResolution(val?.value || val)}
@@ -410,6 +409,8 @@ const SwipeExportSettings: React.FC<SwipeExportSettingsProps> = ({
   resolution,
   fileName,
   cameraPreset,
+  hasCameraTour,
+  cameraTourDurationMs = 0,
   frameRate,
   onChangeDuration,
   onChangeMediaType,
@@ -448,6 +449,8 @@ const SwipeExportSettings: React.FC<SwipeExportSettingsProps> = ({
         <AnimationTab
           durationMs={durationMs}
           cameraPreset={cameraPreset}
+          hasCameraTour={hasCameraTour}
+          cameraTourDurationMs={cameraTourDurationMs}
           swipeStartPct={swipeStartPct}
           swipeEndPct={swipeEndPct}
           swipeEasing={swipeEasing}

@@ -7,15 +7,19 @@ import {LAYER_VIS_CONFIGS, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {migrateLegacyScenegraphVisConfig} from '@kepler.gl/layers';
 import {
   colorRangeBackwardCompatibility,
+  normalizeCameraBookmarks,
+  normalizeCameraTour,
+  normalizeLayerPropertyTransitions,
   isFilterValidToSave,
-  findById,
-  isPlainObject
+  findById
 } from '@kepler.gl/utils';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import Schema from './schema';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {
   AddDataToMapOptions,
+  CameraBookmark,
+  CameraTour,
   AnimationConfig,
   Editor,
   FileLoading,
@@ -59,6 +63,8 @@ export type modifiedType = {
 };
 
 export interface VisState {
+  cameraTour: CameraTour | null;
+  cameraBookmarks: CameraBookmark[];
   mapInfo: MapInfo;
   layers: Layer[];
   layerData: any[];
@@ -102,6 +108,8 @@ export interface VisState {
   loadingProgress: Record<string, number>;
   /** Remote datasets whose download finished and whose parse is still running. */
   loadingProcessing?: Record<string, boolean>;
+  /** Latest in-flight replacement for each original dataset; never saved. */
+  pendingDatasetReplacements?: Record<string, {requestId: string; targetId?: string}>;
   loaders: Loader[];
   loadOptions: object;
   initialState?: Partial<VisState>;
@@ -109,6 +117,7 @@ export interface VisState {
   schema: typeof KeplerGLSchema;
   preserveLayerOrder?: string[];
   preserveFilterOrder?: string[];
+  preserveAnnotationOrder?: string[];
   preserveDatasetOrder?: string[];
   isMergingDatasets: {
     [datasetId: string]: boolean;
@@ -414,8 +423,9 @@ class ColumnSchemaV1 extends Schema {
 class TextLabelSchemaV1 extends Schema {
   save(textLabel) {
     return {
-      [this.key]: textLabel.map(tl => ({
+      [this.key]: textLabel.map(({angleField, ...tl}) => ({
         ...tl,
+        ...(angleField ? {angleField} : {}),
         field: tl.field ? pick(tl.field, ['name', 'type']) : null
       }))
     };
@@ -564,6 +574,17 @@ class VisConfigSchemaV1 extends Schema {
   }
 }
 
+class LayerPropertyTransitionsSchema extends Schema {
+  save(value: unknown) {
+    const propertyTransitions = normalizeLayerPropertyTransitions(value);
+    return propertyTransitions !== undefined ? {propertyTransitions} : {};
+  }
+
+  load(value: unknown) {
+    return this.save(value);
+  }
+}
+
 export const layerPropsV1 = {
   id: null,
   type: null,
@@ -576,12 +597,15 @@ export const layerPropsV1 = {
       label: null,
       color: null,
       highlightColor: null,
+      tooltipFields: null,
+      uniqueIdField: null,
       columns: new ColumnSchemaV1({
         version: VERSIONS.v1,
         key: 'columns'
       }),
       isVisible: null,
       isIncludedInLegend: null,
+      propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
       visConfig: new VisConfigSchemaV1({
         version: VERSIONS.v1
       }),
@@ -604,30 +628,21 @@ export class LayerSchemaV0 extends Schema {
   save(layers: Layer[], parents: [VisState]): {layers: SavedLayer[]} {
     const [visState] = parents.slice(-1);
 
-    return {
-      [this.key as 'layers']: visState.layerOrder.reduce((saved, entry) => {
-        if (isPlainObject(entry)) {
-          const group = entry as Record<string, unknown>;
-          const groupLayerOrder = group.layerOrder as any[];
-          if (groupLayerOrder) {
-            groupLayerOrder.forEach(nestedEntry => {
-              if (typeof nestedEntry === 'string') {
-                const layer = findById(nestedEntry)(layers);
-                if (layer?.isValidToSave()) {
-                  saved.push(this.savePropertiesOrApplySchema(layer).layers);
-                }
-              }
-            });
+    const saved: SavedLayer[] = [];
+    const saveLayersInOrder = (order: LayerOrder) => {
+      for (const entry of order) {
+        if (typeof entry === 'string') {
+          const layer = findById(entry)(layers);
+          if (layer?.isValidToSave()) {
+            saved.push(this.savePropertiesOrApplySchema(layer).layers);
           }
-          return saved;
+        } else if (Array.isArray(entry?.layerOrder)) {
+          saveLayersInOrder(entry.layerOrder);
         }
-        const layer = findById(entry as string)(layers);
-        if (layer?.isValidToSave()) {
-          saved.push(this.savePropertiesOrApplySchema(layer).layers);
-        }
-        return saved;
-      }, [] as SavedLayer[])
+      }
     };
+    saveLayersInOrder(visState.layerOrder);
+    return {[this.key as 'layers']: saved};
   }
 
   load(layers: SavedLayer[] | MinSavedLayer[] | undefined): {
@@ -852,7 +867,8 @@ export const effectPropsV1 = {
   id: null,
   type: null,
   isEnabled: null,
-  parameters: null
+  parameters: null,
+  animation: null
 };
 
 export const chartPropsV1 = {
@@ -955,9 +971,17 @@ export class EffectsSchema extends Schema {
 }
 
 const annotationPropsV1 = {
+  verticalScale: null,
+  elevation: null,
+  rulerStyle: null,
+  labelBackground: null,
+  viewport: null,
+  readout: null,
+  geographicReadout: null,
   id: null,
   kind: null,
   isVisible: null,
+  propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
   autoSize: null,
   autoSizeY: null,
   anchorPoint: null,
@@ -973,7 +997,10 @@ const annotationPropsV1 = {
   textVerticalPosition: null,
   armLength: null,
   angle: null,
-  radiusInMeters: null
+  radiusInMeters: null,
+  endPoint: null,
+  showCustomText: null,
+  showDistance: null
 };
 
 export class AnnotationsSchema extends Schema {
@@ -981,27 +1008,39 @@ export class AnnotationsSchema extends Schema {
 
   save(annotations) {
     return {
-      [this.key]: annotations.map(
-        annotation => this.savePropertiesOrApplySchema(annotation).annotations
-      )
+      [this.key]: annotations.map(annotation => {
+        const {viewport, readout} = annotation;
+        // Older loaders reject a geographic annotation containing the viewport-only readout key.
+        const compatible =
+          !viewport && readout
+            ? {...annotation, readout: undefined, geographicReadout: readout}
+            : annotation;
+        return this.savePropertiesOrApplySchema(compatible).annotations;
+      })
     };
   }
 
   load(annotations) {
     return {
-      [this.key]: annotations.map(
-        annotation => this.loadPropertiesOrApplySchema(annotation).annotations
-      )
+      [this.key]: annotations.map(annotation => {
+        const {geographicReadout, ...loaded} =
+          this.loadPropertiesOrApplySchema(annotation).annotations;
+        return !loaded.viewport && geographicReadout != null
+          ? {...loaded, readout: geographicReadout}
+          : loaded;
+      })
     };
   }
 }
 
 export const filterPropsV1 = {
   ...filterPropsV0,
+  propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
   plotType: new PlotTypeSchema({
     version: VERSIONS.v1
   }),
   animationWindow: null,
+  animationLoop: null,
   yAxis: new DimensionFieldSchema({
     version: VERSIONS.v1,
     key: 'yAxis',
@@ -1048,7 +1087,35 @@ export const propertiesV0 = {
   overlayBlending: null
 };
 
+class CameraBookmarksSchema extends Schema {
+  key = 'cameraBookmarks';
+
+  save(value: unknown) {
+    const bookmarks = normalizeCameraBookmarks(value);
+    return bookmarks.length ? {[this.key]: bookmarks} : {};
+  }
+
+  load(value: unknown) {
+    return {[this.key]: normalizeCameraBookmarks(value)};
+  }
+}
+
+class CameraTourSchema extends Schema {
+  key = 'cameraTour';
+
+  save(value: unknown) {
+    const tour = normalizeCameraTour(value);
+    return tour ? {[this.key]: tour} : {};
+  }
+
+  load(value: unknown) {
+    return {[this.key]: normalizeCameraTour(value)};
+  }
+}
+
 export const propertiesV1 = {
+  cameraTour: new CameraTourSchema(),
+  cameraBookmarks: new CameraBookmarksSchema(),
   filters: new FilterSchemaV0({
     version: VERSIONS.v1,
     properties: filterPropsV1
@@ -1083,6 +1150,7 @@ export const propertiesV1 = {
     version: VERSIONS.v1,
     properties: {
       currentTime: null,
+      propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
       speed: null,
       timeFormat: null,
       timezone: null

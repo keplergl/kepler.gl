@@ -16,9 +16,14 @@ import {
   getThresholdsFromQuantiles,
   getDomainStepsbyZoom,
   getQuantLabelFormat,
+  formatNumber,
   getHistogramDomain,
   getQuantLegends,
-  getCategoricalColorMap
+  getCategoricalColorMap,
+  getCategoricalColorScale,
+  addCategoricalValuesToColorMap,
+  removeCategoricalValueFromColorMap,
+  selectRestCategoricalColorMapByIndex
 } from '@kepler.gl/utils';
 import {StateWFilesFiltersLayerColor} from 'test/helpers/mock-state';
 import {SCALE_FUNC, SCALE_TYPES} from '@kepler.gl/constants';
@@ -39,6 +44,31 @@ test('DataScaleUtils -> getOrdinalDomain', t => {
     [0, 'a', 'b'],
     'should get correct ordinal domain'
   );
+
+  for (const [values, expected] of [
+    [
+      [10, 2, 1, null, undefined, 2],
+      [1, 2, 10]
+    ],
+    [
+      [-2, -10, 0, 1.5, 1.05],
+      [-10, -2, 0, 1.05, 1.5]
+    ],
+    [
+      ['2', '10', '1'],
+      ['1', '10', '2']
+    ],
+    [
+      [2, '10', 1],
+      [1, '10', 2]
+    ]
+  ]) {
+    t.deepEqual(
+      getOrdinalDomain(createDataContainer(values.map(value => [value])), valueAccessor),
+      expected,
+      'sorts numeric domains numerically without coercing string or mixed categories'
+    );
+  }
 
   t.end();
 });
@@ -321,6 +351,102 @@ test('DataScaleUtils -> getQuantLegends', t => {
   t.end();
 });
 
+test('DataScaleUtils -> getQuantLegends preserves zero boundaries', t => {
+  const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffffff'];
+  const labelFormat = n => n.toFixed(1);
+  [SCALE_TYPES.threshold, SCALE_TYPES.custom, SCALE_TYPES.jenks].forEach(scaleType => {
+    const format = scaleType === SCALE_TYPES.custom ? String : labelFormat;
+    [
+      [0, 2],
+      [-2, 0],
+      [-2, 0, 2]
+    ].forEach(domain => {
+      const range = colors.slice(0, domain.length + 1);
+      const scale = SCALE_FUNC[scaleType]().domain(domain).range(range);
+      scale.scaleType = scaleType;
+
+      const legends = getQuantLegends(scale, labelFormat);
+      const expected = range.map((data, index) => ({
+        data,
+        label:
+          index === 0
+            ? `Less than ${format(domain[0])}`
+            : index === domain.length
+            ? `${format(domain[index - 1])} or more`
+            : `${format(domain[index - 1])} to ${format(domain[index])}`,
+        range: [domain[index - 1], domain[index]],
+        inputs: [domain[index - 1] ?? null, domain[index] ?? null]
+      }));
+
+      t.deepEqual(legends, expected, `${scaleType} preserves zero in domain ${domain}`);
+    });
+
+    [0, -0].forEach(boundary => {
+      const scale = SCALE_FUNC[scaleType]().domain([boundary]).range(colors.slice(0, 2));
+      scale.scaleType = scaleType;
+      t.deepEqual(
+        getQuantLegends(scale).map(({label, inputs}) => ({label, inputs})),
+        [
+          {label: 'Less than 0', inputs: [null, 0]},
+          {label: '0 or more', inputs: [0, null]}
+        ],
+        `${scaleType} formats ${
+          Object.is(boundary, -0) ? 'negative' : 'positive'
+        } zero without a label formatter`
+      );
+    });
+  });
+  t.end();
+});
+
+test('DataScaleUtils -> getQuantLegends handles missing and invalid boundaries', t => {
+  [SCALE_TYPES.threshold, SCALE_TYPES.custom, SCALE_TYPES.jenks].forEach(scaleType => {
+    [null, undefined, NaN, ''].forEach(boundary => {
+      const scale = SCALE_FUNC[scaleType]().domain([boundary]).range(['#ff0000', '#00ff00']);
+      scale.scaleType = scaleType;
+      t.deepEqual(
+        getQuantLegends(scale, d3Format('.1f')).map(({label}) => label),
+        ['Less than no value', 'no value or more'],
+        `${scaleType} treats ${boundary} as an invalid boundary`
+      );
+    });
+
+    const scale = SCALE_FUNC[scaleType]().domain([]).range([]);
+    scale.scaleType = scaleType;
+    t.deepEqual(getQuantLegends(scale), [], `${scaleType} handles an empty scale`);
+  });
+  t.end();
+});
+
+test('DataScaleUtils -> getQuantLegends preserves string and infinite bounds', t => {
+  const format = n => Number(n).toFixed(1);
+  [SCALE_TYPES.threshold, SCALE_TYPES.custom, SCALE_TYPES.jenks].forEach(scaleType => {
+    ['0', '2.5', Infinity, -Infinity].forEach(boundary => {
+      const scale = SCALE_FUNC[scaleType]().domain([boundary]).range(['#ff0000', '#00ff00']);
+      scale.scaleType = scaleType;
+      [undefined, format].forEach(labelFormat => {
+        const value = Number(boundary);
+        // Preserve the shared formatter's handling of SI prefixes on infinite bounds.
+        const label =
+          labelFormat && scaleType !== SCALE_TYPES.custom
+            ? labelFormat(value)
+            : formatNumber(value);
+        t.deepEqual(
+          getQuantLegends(scale, labelFormat).map(({label, inputs}) => ({label, inputs})),
+          [
+            {label: `Less than ${label}`, inputs: [null, value]},
+            {label: `${label} or more`, inputs: [value, null]}
+          ],
+          `${scaleType} preserves ${boundary} with ${
+            labelFormat ? 'injected' : 'default'
+          } formatting`
+        );
+      });
+    });
+  });
+  t.end();
+});
+
 test('DataScaleUtils -> getCategoricalColorMap -> basic functionality', t => {
   // Test empty inputs
   t.deepEqual(
@@ -560,25 +686,25 @@ test('DataScaleUtils -> getCategoricalColorMap -> sorting behavior', t => {
     'should sort strings alphabetically'
   );
 
-  // Test numeric sorting (JavaScript default sort converts to strings)
+  // Numeric categories follow numeric palette order
   t.deepEqual(
     getCategoricalColorMap(['#ff0000', '#00ff00', '#0000ff'], [10, 2, 1]),
     [
       [1, '#ff0000'],
-      [10, '#00ff00'],
-      [2, '#0000ff']
+      [2, '#00ff00'],
+      [10, '#0000ff']
     ],
-    'should sort numbers lexicographically (as strings)'
+    'should sort numbers numerically'
   );
 
-  // Test lexicographic sorting with multi-digit numbers
+  // Overflow categories retain numeric ordering
   t.deepEqual(
     getCategoricalColorMap(['#ff0000', '#00ff00'], [100, 20, 3]),
     [
-      [100, '#ff0000'],
-      [[20, 3], '#00ff00']
+      [3, '#ff0000'],
+      [[20, 100], '#00ff00']
     ],
-    'should sort multi-digit numbers lexicographically: 100 comes before 20'
+    'should assign the lowest numeric category first and group the rest in numeric order'
   );
 
   // Test mixed string-number sorting (numbers come first when converted to strings)
@@ -602,6 +728,44 @@ test('DataScaleUtils -> getCategoricalColorMap -> sorting behavior', t => {
     'should be case sensitive in sorting'
   );
 
+  t.end();
+});
+
+test('DataScaleUtils -> numeric categorical colors preserve explicit assignments', t => {
+  const colors = ['#ff0000', '#00ff00', '#0000ff'];
+  const domain = [10, 2, 1];
+  const automaticScale = getCategoricalColorScale(domain, {colors}, false);
+  t.deepEqual([1, 2, 10].map(automaticScale), colors, 'automatic palette follows numeric order');
+
+  const reversedColors = [...colors].reverse();
+  const reversedScale = getCategoricalColorScale(domain, {colors: reversedColors}, false);
+  t.deepEqual(
+    [1, 2, 10].map(reversedScale),
+    reversedColors,
+    'preserves reversed palette direction'
+  );
+
+  const colorMap = [
+    [10, colors[0]],
+    [1, colors[1]],
+    [2, colors[2]]
+  ];
+  const savedScale = getCategoricalColorScale(domain, {colors, colorMap}, false);
+  t.deepEqual(
+    [10, 1, 2].map(savedScale),
+    colors,
+    'saved category-to-color assignments are preserved'
+  );
+  t.deepEqual(domain, [10, 2, 1], 'does not mutate the source domain');
+  t.deepEqual(
+    colorMap,
+    [
+      [10, colors[0]],
+      [1, colors[1]],
+      [2, colors[2]]
+    ],
+    'does not mutate saved assignments'
+  );
   t.end();
 });
 
@@ -828,5 +992,168 @@ test('DataScaleUtils -> getCategoricalColorMap -> boundary conditions', t => {
     'should transition correctly from excess colors to matching'
   );
 
+  t.end();
+});
+
+test('DataScaleUtils -> adding categories preserves and deduplicates existing values', t => {
+  for (const category of [0, '0', '', 1]) {
+    for (const existing of [category, [category]]) {
+      const colorMap = [[existing, '#ff0000']];
+      const original = cloneDeep(colorMap);
+      t.deepEqual(
+        addCategoricalValuesToColorMap(colorMap, [2, 2], 0),
+        [[[category, 2], '#ff0000']],
+        'adding a category preserves the existing scalar or array value'
+      );
+      t.deepEqual(
+        addCategoricalValuesToColorMap(colorMap, [category], 0),
+        [[[category], '#ff0000']],
+        'adding the existing category does not duplicate it'
+      );
+      t.deepEqual(
+        addCategoricalValuesToColorMap(colorMap, [], 0),
+        [[[category], '#ff0000']],
+        'an empty selection preserves the existing category'
+      );
+      t.deepEqual(colorMap, original, 'does not mutate the current palette');
+    }
+  }
+  for (const empty of [null, undefined, []]) {
+    t.deepEqual(
+      addCategoricalValuesToColorMap([[empty, '#ff0000']], [0], 0),
+      [[[0], '#ff0000']],
+      'an empty color accepts zero'
+    );
+  }
+  t.end();
+});
+
+test('DataScaleUtils -> moving categories clears their previous color', t => {
+  for (const category of [0, '0', '', 1]) {
+    for (const existing of [category, [category]]) {
+      const colorMap = [
+        [existing, '#ff0000'],
+        [null, '#00ff00'],
+        [[category, 2], '#0000ff']
+      ];
+      const original = cloneDeep(colorMap);
+      const result = addCategoricalValuesToColorMap(colorMap, [category], 1);
+      t.deepEqual(
+        result,
+        [
+          [Array.isArray(existing) ? [] : null, '#ff0000'],
+          [[category], '#00ff00'],
+          [[2], '#0000ff']
+        ],
+        'only the selected color retains the moved category'
+      );
+      t.deepEqual(
+        addCategoricalValuesToColorMap(result, [category], 1),
+        result,
+        'reassigning the same category is idempotent'
+      );
+      t.deepEqual(colorMap, original, 'does not mutate the current palette');
+    }
+  }
+  t.deepEqual(
+    addCategoricalValuesToColorMap(
+      [
+        [0, '#ff0000'],
+        ['0', '#00ff00']
+      ],
+      [0],
+      0
+    ),
+    [
+      [[0], '#ff0000'],
+      ['0', '#00ff00']
+    ],
+    'numeric zero and string zero remain distinct categories'
+  );
+  t.end();
+});
+
+test('DataScaleUtils -> removing categories handles scalar zero and empty colors', t => {
+  for (const category of [0, '0', '', 1]) {
+    for (const existing of [category, [category]]) {
+      const colorMap = [
+        [existing, '#ff0000'],
+        [2, '#00ff00']
+      ];
+      const original = cloneDeep(colorMap);
+      t.deepEqual(
+        removeCategoricalValueFromColorMap(colorMap, 2, 0),
+        [
+          [[category], '#ff0000'],
+          [2, '#00ff00']
+        ],
+        'removing an absent category preserves the existing category'
+      );
+      t.deepEqual(
+        removeCategoricalValueFromColorMap(colorMap, category, 0),
+        [
+          [[], '#ff0000'],
+          [2, '#00ff00']
+        ],
+        'removes the selected category without changing other colors'
+      );
+      t.deepEqual(colorMap, original, 'does not mutate the current palette');
+    }
+  }
+  for (const empty of [null, undefined, []]) {
+    t.deepEqual(
+      removeCategoricalValueFromColorMap([[empty, '#ff0000']], 0, 0),
+      [[Array.isArray(empty) ? [] : null, '#ff0000']],
+      'removing zero from an empty color preserves its empty representation'
+    );
+  }
+  for (const missing of [null, undefined]) {
+    t.equal(addCategoricalValuesToColorMap(missing, [0], 0), missing, 'handles missing palette');
+    t.equal(removeCategoricalValueFromColorMap(missing, 0, 0), missing, 'handles missing palette');
+  }
+  t.end();
+});
+
+test('DataScaleUtils -> selecting the rest preserves assigned zero categories', t => {
+  for (const zero of [0, [0], '0', ['0']]) {
+    const colorMap = [
+      [zero, '#ff0000'],
+      [1, '#00ff00'],
+      [null, '#0000ff']
+    ];
+    const original = cloneDeep(colorMap);
+    const result = selectRestCategoricalColorMapByIndex(colorMap, 2, [0, 1, 2]);
+    t.deepEqual(
+      result,
+      [
+        [zero, '#ff0000'],
+        [1, '#00ff00'],
+        [['2'], '#0000ff']
+      ],
+      'only unused categories receive the rest color'
+    );
+    t.deepEqual(colorMap, original, 'does not mutate the current palette');
+    t.deepEqual(
+      selectRestCategoricalColorMapByIndex(result, 2, [0, 1, 2]),
+      result,
+      'repeated selection does not duplicate categories'
+    );
+  }
+  t.deepEqual(
+    selectRestCategoricalColorMapByIndex(
+      [
+        [0, '#ff0000'],
+        [null, '#0000ff']
+      ],
+      1,
+      [0]
+    ),
+    [
+      [0, '#ff0000'],
+      [[], '#0000ff']
+    ],
+    'an entirely assigned domain adds no categories'
+  );
+  t.equal(selectRestCategoricalColorMapByIndex(null, 0, [0]), null, 'handles missing color map');
   t.end();
 });

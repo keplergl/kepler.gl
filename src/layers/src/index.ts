@@ -23,8 +23,15 @@ export {
   COLUMN_MODE_TABLE
 } from './geojson-layer/geojson-layer';
 import {default as ClusterLayer} from './cluster-layer/cluster-layer';
+import DonutLayer from './donut-layer/donut-layer';
+export {default as DonutLayer} from './donut-layer/donut-layer';
+export {DONUT_COLORS, DONUT_NEUTRAL_COLOR, getDonutCategories} from './donut-layer/donut-utils';
+export type {DonutCategory, DonutComposition} from './donut-layer/donut-utils';
 import {default as IconLayer} from './icon-layer/icon-layer';
 import {default as HeatmapLayer} from './heatmap-layer/heatmap-layer';
+import {default as ContourLayer} from './contour-layer/contour-layer';
+import VoronoiLayer from './voronoi-layer/voronoi-layer';
+export {default as VoronoiLayer} from './voronoi-layer/voronoi-layer';
 export {MAX_ZOOM_LEVEL} from './heatmap-layer/heatmap-layer';
 import {default as H3Layer} from './h3-hexagon-layer/h3-hexagon-layer';
 export {defaultElevation as h3DefaultElevation} from './h3-hexagon-layer/h3-hexagon-layer';
@@ -78,6 +85,20 @@ export {
   BitmapBoundsEditMode,
   BITMAP_MOVE_HANDLE_TYPE
 } from './bitmap-layer/bitmap-bounds-edit-mode';
+
+import {default as ZarrLayer} from './zarr-layer/zarr-layer';
+export {
+  default as ZarrLayer,
+  findNearestTimeIndex,
+  getZarrSelection,
+  getZarrMaxZoom,
+  getZarrSublayerId,
+  getZarrTileByteLength,
+  zarrVisConfigs
+} from './zarr-layer/zarr-layer';
+export {default as ZarrLayerIcon} from './zarr-layer/zarr-layer-icon';
+export {applyZarrColormap, estimateZarrDataRange} from './zarr-layer/zarr-colormap';
+export type {ZarrColormapOptions, ZarrTileImage} from './zarr-layer/zarr-colormap';
 export {
   CATEGORICAL_COLORMAP_ID,
   DATA_SOURCE_COLOR_DEFAULTS,
@@ -129,8 +150,11 @@ export const KeplerGlLayers = {
   HexagonLayer,
   GeojsonLayer,
   ClusterLayer,
+  DonutLayer,
   IconLayer,
   HeatmapLayer,
+  ContourLayer,
+  VoronoiLayer,
   H3Layer,
   ScenegraphLayer,
   TripLayer,
@@ -143,7 +167,8 @@ export const KeplerGlLayers = {
   RasterTileLayer,
   WMSLayer,
   Tile3DLayer,
-  BitmapOverlayLayer
+  BitmapOverlayLayer,
+  ZarrLayer
 };
 
 export type LayerClassesType = typeof LayerClasses;
@@ -155,8 +180,11 @@ export const LayerClasses = {
   [LAYER_TYPES.hexagon]: HexagonLayer,
   [LAYER_TYPES.geojson]: GeojsonLayer,
   [LAYER_TYPES.cluster]: ClusterLayer,
+  [LAYER_TYPES.donut]: DonutLayer,
   [LAYER_TYPES.icon]: IconLayer,
   [LAYER_TYPES.heatmap]: HeatmapLayer,
+  [LAYER_TYPES.contour]: ContourLayer,
+  [LAYER_TYPES.voronoi]: VoronoiLayer,
   [LAYER_TYPES.hexagonId]: H3Layer,
   [LAYER_TYPES['3D']]: ScenegraphLayer,
   [LAYER_TYPES.trip]: TripLayer,
@@ -169,7 +197,8 @@ export const LayerClasses = {
   [LAYER_TYPES['rasterTile']]: RasterTileLayer,
   [LAYER_TYPES.wms]: WMSLayer,
   [LAYER_TYPES.tile3d]: Tile3DLayer,
-  [LAYER_TYPES.bitmap]: BitmapOverlayLayer
+  [LAYER_TYPES.bitmap]: BitmapOverlayLayer,
+  [LAYER_TYPES.zarr]: ZarrLayer
 };
 
 export * from './mapbox-utils';

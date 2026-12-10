@@ -22,7 +22,13 @@ export type ChartableDataset = {
   color?: [number, number, number];
   allIndexes: number[];
   filteredIndex: number[];
-  fields: Array<{name: string; displayName?: string; type: string; fieldIdx?: number}>;
+  fields: Array<{
+    name: string;
+    displayName?: string;
+    type: string;
+    fieldIdx?: number;
+    format?: string;
+  }>;
   getValue: (fieldName: string, rowIdx: number) => any;
 };
 
@@ -48,6 +54,8 @@ export type HeatmapCell = {
   x: string;
   y: string;
   value: number;
+  /** Distinguishes an undefined average from the numeric fallback in value. */
+  isMissing?: true;
   /** Numeric/time `[min, max]`, categorical `[key]`, or boolean `[true]`/`[false]` for the X bin. */
   filterValueX?: Array<string | number | boolean>;
   /** Numeric/time `[min, max]`, categorical `[key]`, or boolean `[true]`/`[false]` for the Y bin. */
@@ -58,6 +66,8 @@ export type PivotTableResult = {
   rowKeys: string[];
   columnKeys: string[];
   values: Record<string, Record<string, number>>;
+  /** Sparse mask for undefined averages; values retains its numeric fallback. */
+  missingValues?: Record<string, Record<string, true>>;
 };
 
 export function isLayerChartConfig(chart: ChartConfig): chart is LayerChartConfig {

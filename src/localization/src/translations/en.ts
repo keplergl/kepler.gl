@@ -37,6 +37,13 @@ export default {
     valueEquals: 'Value equals',
     dataSource: 'Data Source',
     brushRadius: 'Brush Radius (km)',
+    showBrush: 'Show brush',
+    brushArcLineEndpoints: 'Arc and line endpoints',
+    brushEndpoints: {
+      source_target: 'Both',
+      source: 'Start',
+      target: 'End'
+    },
     empty: ' '
   },
   mapLayers: {
@@ -65,6 +72,7 @@ export default {
       label: 'label',
       labelWithId: 'Label {labelId}',
       fontSize: 'Font size',
+      angleField: 'Rotation field (degrees)',
       fontWeight: 'Font weight',
       fontColor: 'Font color',
       backgroundColor: 'Background color',
@@ -90,6 +98,15 @@ export default {
     }
   },
   layer: {
+    showTilesetBounds: 'Show tileset bounds',
+    tilesetExtent: 'Tileset extent',
+    debug: 'Debug',
+    tilesetBoundsDescription:
+      'Metadata extent only. Tiles may be empty within these bounds or at some zoom levels; filters do not change this outline.',
+    pmtilesBoundsDescription:
+      'Gray: metadata bounds. Blue: indexed tile coverage that fades as you zoom in. Coverage may be incomplete; tile contents are not checked.',
+    tilesetZoomRange: 'Archive zoom levels: {min}–{max}',
+    tilesetBoundsUnavailable: 'Bounds are unavailable in this tileset’s metadata.',
     required: 'Required*',
     columnModesSeparator: 'Or',
     radius: 'Radius',
@@ -103,6 +120,8 @@ export default {
     strokeWidth: 'Stroke Width',
     strokeColor: 'Stroke Color',
     basic: 'Basic',
+    tooltipFields: 'Tooltip fields',
+    customTooltipFields: 'Use layer-specific fields',
     trailLength: 'Trail Length',
     trailLengthDescription: 'Number of seconds for a path to completely fade out',
     newLayer: 'new layer',
@@ -130,6 +149,8 @@ export default {
       '3D tiles failed to load. The access token may be missing, invalid, or expired. Enter a new access token below.',
     tile3dLoadError: '3D tiles failed to load. Check the tileset URL and try again.',
     bounds: 'Bounds',
+    variable: 'Variable',
+    dimensions: 'Dimensions',
     imageSource: 'Image Source',
     alignment: 'Alignment',
     uniqueIdField: 'Unique ID Field',
@@ -145,8 +166,11 @@ export default {
       polygon: 'polygon',
       geojson: 'geojson',
       cluster: 'cluster',
+      donut: 'Donut',
       icon: 'icon',
       heatmap: 'heatmap',
+      contour: 'contour',
+      voronoi: 'Voronoi Mosaic',
       hexagon: 'hexagon',
       hexagonid: 'H3',
       trip: 'trip',
@@ -159,7 +183,8 @@ export default {
       rastertile: 'raster tile',
       wms: 'WMS',
       tile3d: '3D tile',
-      bitmap: 'bitmap'
+      bitmap: 'bitmap',
+      zarr: 'Zarr'
     },
     wms: {
       hover: 'Value:'
@@ -171,14 +196,54 @@ export default {
     aggregation: 'Aggregation'
   },
   layerVisConfigs: {
+    dashedLines: 'Dashed strokes',
+    dashLength: 'Dash length',
+    dashLengthDescription: 'Length of each dash, as a multiple of half the stroke width.',
+    gapLength: 'Gap length',
+    gapLengthDescription: 'Space between dashes, as a multiple of half the stroke width.',
+    donut: {
+      composition: 'Composition',
+      description:
+        'Choose 1–6 nonnegative numeric fields representing comparable parts of a whole. One field fills the ring with its color; multiple fields show shares of their total. Missing values count as zero. Invalid values are ignored and counted in the tooltip. Zero totals are hidden.',
+      addField: 'Add numeric field',
+      missingFields:
+        'A selected field is missing or is no longer numeric. Choose a replacement field.',
+      color: 'Color for {field}',
+      label: 'Label for {field}',
+      remove: 'Remove {field}',
+      showTotal: 'Show total in center',
+      total: 'Total of selected fields',
+      pointCount: 'Points',
+      cluster: 'Cluster',
+      aggregationDescription:
+        'Combine nearby points as you zoom out. Selected fields are summed before calculating shares. Filters apply before grouping. Missing values count as zero. Invalid values are ignored per field and counted in the tooltip. Groups with zero totals are hidden.',
+      empty: 'Total is zero; no composition to display.',
+      missing: 'A selected field is unavailable; shares and total cannot be calculated.',
+      ignoredValues:
+        '{count, plural, one {# invalid value ignored.} other {# invalid values ignored.}}',
+      invalid: 'Values exceed the supported numeric range; shares and total are unavailable.'
+    },
+    voronoi: {
+      bounds: 'Cell Bounds',
+      boundsPadding: 'Bounds Padding (%)',
+      boundsPaddingDescription:
+        'Extend the dataset bounds on each side. Cells represent nearest sites in the map projection, not travel-time catchments.'
+    },
     angle: 'Angle',
     strokeWidth: 'Stroke Width (Pixels)',
     strokeWidthRange: 'Stroke Width Range',
     radius: 'Radius',
+    enterCustomValue: 'Enter custom value',
+    useSlider: 'Use slider',
+    sliderAction: '{action} for {setting}',
     fixedRadius: 'Fixed Radius to meter',
     fixedRadiusDescription: 'Map radius to absolute radius in meters, e.g. 5 to 5 meters',
     radiusRange: 'Radius Range',
     clusterRadius: 'Cluster Radius in Pixels',
+    clusterRadiusInMeters: 'Use Meters',
+    clusterRadiusInMetersDescription:
+      'Group points by ground distance, independently of zoom. Pixel and meter radius values are saved separately.',
+    clusterRadiusMeters: 'Cluster Radius in Meters',
     radiusRangePixels: 'Radius Range in pixels',
     minClusterSize: 'Min Points per Cluster',
     minClusterSizeDescription:
@@ -189,20 +254,59 @@ export default {
     opacity: 'Opacity',
     imageUrl: 'Image URL',
     showBounds: 'Show Bounds',
-    editBounds: 'Drag corners to resize, center to move',
+    editBounds: 'Move / resize image',
     alignMode: 'Align to map',
+    bitmapRotation: 'Rotation (°)',
+    editWarp: 'Edit warp grid',
+    bitmapWarpHelp:
+      'Drag a grid point to match a landmark. Drag the blue handle above the grid to rotate the image.',
+    refineBitmapGrid: 'Refine to 5 × 5',
+    resetBitmapGrid: 'Reset warp',
     boundsWest: 'West',
     boundsSouth: 'South',
     boundsEast: 'East',
     boundsNorth: 'North',
     pointSize: 'Point Size',
+    point: {
+      visual: 'Visual',
+      glow: 'Glow',
+      glowExtent: 'Extent',
+      glowExtentDescription: 'Halo radius as a multiple of the point radius.',
+      glowStrength: 'Strength',
+      pulseRipple: 'Pulse / Ripple',
+      pulseMode: 'Effect',
+      pulse: 'Pulse',
+      ripple: 'Ripple',
+      pulseSpeed: 'Speed (cycles/s)',
+      pulseTrigger: 'Trigger',
+      continuous: 'Continuous',
+      event: 'At event time',
+      pulseTimeField: 'Event timestamp',
+      fillOpacityField: 'Opacity based on',
+      fillOpacityScale: 'Opacity scale',
+      fillOpacityLinear: 'Linear',
+      fillOpacityRaw: 'Raw (0–1)',
+      fillOpacityRange: 'Opacity range (%)',
+      pulseDuration: 'Duration (timeline seconds)',
+      pulseFilterMissing:
+        'Add an enabled timeline animation filter on the same timestamp column to play this effect.',
+      pulseExpansion: 'Expansion',
+      pulseExpansionDescription: 'Maximum radius as a multiple of the point radius.'
+    },
     coverage: 'Coverage',
     outline: 'Outline',
     colorRange: 'Color range',
+    zarrRescale: 'Value range',
+    zarrVariable: 'Variable',
+    zarrAxis: 'Timeline axis',
+    zarrFrame: 'Timeline frame',
+    zarrDimensionIndexes: 'Dimensions',
     stroke: 'Stroke',
     strokeColor: 'Stroke Color',
     strokeColorRange: 'Stroke Color range',
     targetColor: 'Target Color',
+    sourceOpacity: 'Source Opacity',
+    targetOpacity: 'Target Opacity',
     targetArrow: 'Target Arrow',
     targetArrowDescription: 'Draw an arrowhead at the end of each arc or line',
     targetArrowShape: 'Arrow Shape',
@@ -210,6 +314,17 @@ export default {
     colorAggregation: 'Color Aggregation',
     heightAggregation: 'Height Aggregation',
     weightAggregation: 'Weight Aggregation',
+    heatmap: {
+      surface: '3D Surface',
+      surfaceHeight: 'Maximum height (m)',
+      surfaceHeightDescription:
+        'Maximum surface height in meters, independent of intensity. Tilt the map to see the surface. Height represents density, not terrain elevation.',
+      surfaceLighting: 'Surface shading',
+      surfaceContours: 'Surface contours',
+      surfaceContourStep: 'Contour step',
+      surfaceContourStepDescription:
+        'Density interval between contour lines. Smaller values show more lines.'
+    },
     resolutionRange: 'Resolution range',
     sizeScale: 'Size Scale',
     worldUnitSize: 'World Unit Size',
@@ -237,6 +352,8 @@ export default {
     heightMultiplier: 'Height Multiplier',
     fixedHeight: 'Fixed height',
     fixedHeightDescription: 'Use height without modifications',
+    zeroCountHeight: 'Start count heights at zero',
+    zeroCountHeightDescription: 'Make hexagon height proportional to point count.',
     invertHeight: 'Invert height',
     invertHeightDescription: 'Map the lowest values to the greatest height',
     fixedElevation: 'Fixed elevation',
@@ -285,8 +402,38 @@ export default {
       locationTotalsEnabled: 'Location Totals',
       maxTopFlowsDisplayNum: 'Max Top Flows'
     },
+    contour: {
+      surface: 'Surface',
+      enable3d: '3D surface',
+      enable3dDescription:
+        'Drape the existing contour fills and outlines over the smoothed surface.',
+      elevationScale: 'Elevation multiplier',
+      elevationScaleDescription:
+        'At 1×, the smoothed minimum-to-maximum relief is 10% of the grid’s longest dimension. Thresholds remain in the original data units.',
+      levelsGroup: 'Contour levels',
+      fillGroup: 'Fill',
+      colorByLevel: 'Color by level',
+      customOutlineColor: 'Custom outline color',
+      weightDescription:
+        'Average a numeric column within each cell. Leave empty to show point density (point count per cell).',
+      gridResolution: 'Grid resolution',
+      gridResolutionDescription:
+        'Maximum cells along the longer geographic axis. Cell size adapts to the data bounds; the shorter axis scales proportionally.',
+      smoothing: 'Smoothing',
+      smoothingDescription: 'Gaussian smoothing in grid cells. Empty cells contribute zero.',
+      levels: 'Number of levels',
+      below: 'Fill below each level',
+      customRange: 'Custom level range',
+      noValueRange:
+        'The selected weight or point counts must have a nonzero finite range to use the range slider.',
+      minimum: 'Minimum level',
+      maximum: 'Maximum level',
+      fillOpacity: 'Opacity',
+      thickness: 'Outline width'
+    },
     flowField: {
       streamlines: 'Streamlines',
+      showTrails: 'Show Trails',
       animation: 'Animation',
       field: 'Field',
       colorGroupDescription: 'Single layer color, or a speed palette when Color By Speed is on.',
@@ -356,6 +503,8 @@ export default {
     type: 'Type',
     lineWidth: 'Line Width',
     color: 'Color',
+    customText: 'Custom Text',
+    distance: 'Distance',
     textSide: 'Text Side',
     textPlacement: 'Placement'
   },
@@ -394,7 +543,7 @@ export default {
     distanceFog:
       'Fades distant objects into a fog color based on their depth from the camera, enhancing the sense of depth. Control density, start distance, range, and fog color.',
     surfaceFog:
-      'Renders a fog layer at a specific elevation above the terrain surface. Adjust elevation, transition thickness, density, color, and an optional noise pattern.'
+      'Renders fog or reflective water at a set elevation. Adjust elevation, transition thickness, density, and color.'
   },
   layerConfiguration: {
     defaultDescription: 'Calculate {property} based on selected field',
@@ -416,6 +565,7 @@ export default {
     filterOutHint: 'Hide rows that match this filter and keep the rest.',
     timezone: 'Time Zone',
     selectTimezone: 'Select display timezone',
+    timeFormat: 'Time Format',
     groupBy: 'Group By',
     groupByField: 'Group by field',
     maxGroups: 'Max number of groups',
@@ -427,8 +577,12 @@ export default {
     showDataTable: 'Show data table',
     moreSettings: 'More settings',
     removeDataset: 'Remove dataset',
+    rename: 'Rename',
+    renameDataset: 'Rename dataset',
     refreshDataset: 'Refresh dataset',
     refreshFailed: 'Refresh failed',
+    missingLocalPMTiles:
+      'Local PMTiles file is missing. Upload the original file with the same filename in Add Data → Upload to show this dataset.',
     refreshSettings: 'Refresh settings',
     refreshOff: 'Off',
     refresh10s: '10s',
@@ -549,6 +703,7 @@ export default {
     wmsTile: 'WMS tile',
     tile3d: '3D tile',
     bitmap: 'Bitmap image',
+    zarr: 'Zarr',
     remoteFile: '{rowCount} rows (remote)',
     refreshInterval: 'Refresh',
     refreshCustomSeconds: 'Seconds',
@@ -558,6 +713,7 @@ export default {
   tooltip: {
     hideLayer: 'Hide layer',
     showLayer: 'Show layer',
+    layerHiddenByGroup: 'Show the layer group first',
     hideFeature: 'Hide feature',
     showFeature: 'Show feature',
     hide: 'Hide',
@@ -568,8 +724,16 @@ export default {
     resetAfterError: 'Try to enable the layer after an error',
     layerSettings: 'Layer settings',
     moreOptions: 'More options',
+    createLayerGroup: 'Create layer group',
+    removeLayerGroup: 'Remove group',
+    removeLayerGroupNamed: 'Remove group {name}',
+    toggleLayerGroupVisibility: 'Toggle group visibility',
+    showLayerGroupNamed: 'Show group {name}',
+    toggleLayerGroupContent: 'Toggle group content',
+    layerGroupContentNamed: 'Show layers in group {name}',
     interactionSettings: 'Interaction settings',
     closePanel: 'Close current panel',
+    floatingFilter: 'Toggle floating filter',
     switchToDualView: 'Switch to dual map view',
     selectSplitMode: 'Select map view mode',
     singleView: 'Single',
@@ -599,17 +763,25 @@ export default {
     removeBaseMapStyle: 'Remove base map style',
     delete: 'Delete',
     timePlayback: 'Time Playback',
-    timeFilterSync: 'Sync with a column from another dataset',
+    timeFilterSync: 'Add synced filter',
     cloudStorage: 'Cloud Storage',
     '3DMap': '3D Map',
     animationByWindow: 'Moving Time Window',
     animationByIncremental: 'Incremental Time Window',
     animationByInterval: 'Step by Interval',
+    movingWindow: 'Moving window',
+    cumulativeWindow: 'Cumulative',
+    singleInterval: 'Single interval',
+    loopPlayback: 'Loop playback',
+    previousInterval: 'Previous interval',
+    nextInterval: 'Next interval',
     speed: 'Speed',
     play: 'Play',
     pause: 'Pause',
     reset: 'Reset',
     export: 'Export',
+    videoExport: 'Video Export',
+    settings: 'Settings',
     timeLayerSync: 'Link with the layer timeline',
     timeLayerUnsync: 'Unlink with the layer timeline',
     syncTimelineStart: 'Start of current filter timeframe',
@@ -743,11 +915,24 @@ export default {
       resolutionTitle: 'Resolution',
       resolutionDescription: 'High resolution is better for prints.',
       resolutionPlaceholder: 'Select resolution...',
+      customWidth: 'Width (px)',
+      customHeight: 'Height (px)',
+      applyDimensions: 'Update preview',
+      customResolutionLimits:
+        'Enter whole pixels, from 1 to {edge, number} per side and up to {pixels, number} total.',
+      customDimensionMin: 'Enter at least 1 pixel.',
+      customDimensionMax: 'Enter at most {edge, number} pixels.',
+      customDimensionInteger: 'Enter a whole number of pixels.',
+      customDimensionArea:
+        'Reduce the width or height to stay within {pixels, number} total pixels.',
       optionsTitle: 'Options',
+      transparentBackground: 'Transparent background',
+      transparentBackgroundHelp: 'Hide basemap',
       mapLegendTitle: 'Map Legend',
       mapLegendAdd: 'Add legend on map',
       chartsTitle: 'Charts',
-      chartsAdd: 'Add charts on map'
+      chartsAdd: 'Add charts on map',
+      preparingPreview: 'Preparing the image preview. Download is unavailable until it is ready.'
     },
     exportVideo: {
       animation: 'Animation',
@@ -771,10 +956,17 @@ export default {
       show: 'Show',
       allData: 'All Data',
       filteredData: 'Filtered Data',
+      sortColumn: 'Sort {column}',
+      formatColumn: 'Format {column}',
+      columnOptions: 'Options for {column}',
+      sortedAscending: 'Sorted ascending',
+      sortedDescending: 'Sorted descending',
       rowCount: '{rowCount, plural, one {# row} other {# rows}}'
     },
     deleteData: {
-      warning: 'you are going to delete this dataset. It will affect {length} layers'
+      warning: 'you are going to delete this dataset. It will affect {length} layers',
+      syncedRangeReset:
+        'Deleting this dataset will reset a synced numeric filter to the full remaining range.'
     },
     addStyle: {
       publishTitle:
@@ -821,14 +1013,31 @@ export default {
     },
     exportMap: {
       formatTitle: 'Map format',
-      formatSubtitle: 'Choose the format to export your map to',
+      formatSubtitle: 'Choose an export format',
+      formatHelpLabel: 'About HTML and JSON formats',
+      formatHtmlHelp: 'A standalone interactive map you can open in a browser.',
+      formatJsonHelp: 'Map data and configuration you can reopen in kepler.gl.',
+      localPMTilesNotice:
+        'Local PMTiles files stay on your device. After opening the exported map, use Add Data → Upload to re-add the files with their original names.',
+      mapDetailsTitle: 'Map details',
       nameTitle: 'Name',
       descriptionTitle: 'Description',
+      appNameTitle: 'Application name',
+      appNameColorTitle: 'Application name color',
+      appWebsiteTitle: 'Website',
+      appIconTitle: 'Icon URL',
+      appIconHelpLabel: 'Icon requirements',
+      appIconHelp:
+        'Use a direct, publicly accessible HTTP(S) URL to an image, such as SVG or PNG. Icons fit within 22 × 15 px and keep their proportions. A transparent background is recommended. Leave blank for the default kepler.gl icon.',
+      brandingPreviewTitle: 'Preview',
+      includeApiKeysTitle: 'Layer API keys',
       includeApiKeys: 'Include layer API keys',
+      includeApiKeysHelpLabel: 'About layer API keys',
       includeApiKeysSubtitle:
         'When unchecked, access tokens stored on layers are removed from the exported file.',
       html: {
         selection: 'Export your map into an interactive html file.',
+        localPMTilesEditMode: 'Choose “{mode}” before exporting to enable uploads in the HTML map.',
         tokenTitle: 'Mapbox access token',
         tokenSubtitle: 'Use your own Mapbox access token in the html (optional)',
         tokenPlaceholder: 'Paste your Mapbox access token',
@@ -836,14 +1045,21 @@ export default {
           '* If you do not provide your own token, the map may fail to display at any time when we replace ours to avoid misuse. ',
         tokenSecurityWarning:
           '* Warning: your Mapbox token will be embedded in the exported HTML file. Anyone with access to this file can see and use your token. Use a scoped token with URL restrictions when possible. ',
+        tokenSharedNotice:
+          'If this map uses Mapbox and you do not provide your own token, it may stop displaying when the shared token changes.',
+        tokenEmbeddedNotice:
+          'Your Mapbox token will be visible to anyone with the exported HTML. Use a scoped token with URL restrictions.',
         tokenDisclaimer: 'You can change the Mapbox token later using the following instructions: ',
-        tokenUpdate: 'How to update an existing map token.',
-        modeTitle: 'Map Mode',
-        modeSubtitle1: 'Select the app mode. More ',
-        modeSubtitle2: 'info',
+        tokenUpdate: 'Learn how to update the token.',
+        modeTitle: 'Map mode',
+        modeSubtitle1: 'Choose what viewers can do.',
+        modeSubtitle2: 'Learn more',
+        modeHelpLabel: 'About map modes',
+        modeReadHelp: 'Hides editing controls; viewers can still explore the map.',
+        modeEditHelp: 'Shows editing controls so viewers can change the map.',
         modeDescription: 'Allow users to {mode} the map',
-        read: 'read',
-        edit: 'edit'
+        read: 'View only',
+        edit: 'View and edit'
       },
       json: {
         configTitle: 'Map Config',
@@ -867,6 +1083,22 @@ export default {
     loadData: {
       upload: 'Load Files',
       tileset: 'Tileset',
+      pasteData: 'Paste',
+      pasteLabel: 'Paste data',
+      pasteHelp:
+        'Supported formats: <strong>GeoJSON</strong>, <strong>CSV</strong> with headers, and <strong>H3 cell IDs</strong> separated by commas or whitespace.',
+      pasteHelpWithoutH3:
+        'Supported formats: <strong>GeoJSON</strong> and <strong>CSV</strong> with headers.',
+      pasteCsvLabel: 'Pasted CSV',
+      pasteGeojsonLabel: 'Pasted GeoJSON',
+      pasteInvalidCsv: 'Enter CSV with column headers and at least one data row.',
+      pasteInvalidGeojson: 'Enter valid GeoJSON with at least one geometry.',
+      pasteH3Unavailable: 'H3 cell ID lists are not enabled in this app.',
+      h3Label: 'H3 cell IDs',
+      h3Invalid:
+        '{count, plural, one {# invalid H3 cell ID} other {# invalid H3 cell IDs}}: {examples}',
+      pasteTooLong: 'Paste at most {limit, number} characters at a time.',
+      storageShort: 'From Storage',
       storage: 'Load from Storage',
       autoCreateLayers: 'Auto create layers',
       autoCreateLayersInfo:
@@ -984,6 +1216,8 @@ ${'```'}
       goToPage: 'Go to your Kepler.gl {displayName} page',
       storageMaps: 'Storage / Maps',
       noSavedMaps: 'No saved maps yet',
+      searchMaps: 'Search saved maps by title',
+      noMatchingMaps: 'No saved maps match your search',
       foursquareStorageMessage:
         'Only maps saved with Kepler.gl > Save > Foursquare Storage option are shown here'
     }
@@ -1017,14 +1251,55 @@ ${'```'}
     legendHideInvisible: 'Hide hidden layers in legend',
     legendAllLayers: 'All Layers',
     fadeOnZoom: 'Fade on zoom',
-    fadeOnZoomHint: 'Fade layers as the map zooms. Configure a zoom range to show layers.',
+    fadeOnZoomHint: 'Set a zoom range to fade layers and annotations.',
     fadeOnZoomAdd: 'Add controller',
-    fadeOnZoomLayers: 'Layers',
+    fadeOnZoomLayers: 'Layers and annotations',
     fadeOnZoomAppear: 'Appear',
     fadeOnZoomFullStart: 'Full start',
     fadeOnZoomFullEnd: 'Full end',
     fadeOnZoomDisappear: 'Disappear',
     fadeOnZoomDelete: 'Remove controller'
+  },
+  camera: {
+    enableBookmarks: 'Enable bookmarks',
+    copyCoordinates: 'Copy coordinates',
+    copiedCoordinates: 'Coordinates copied',
+    copyFailed: 'Could not copy coordinates',
+    animation: 'Camera animation',
+    animationAndBookmarks: 'Animation & Bookmarks',
+    animationHint: 'Animate the map between saved views.',
+    enableAnimation: 'Enable camera animation',
+    stop: 'Stop',
+    stopName: 'Stop name',
+    stopTrack: 'Animation stops',
+    holdSegment: 'Hold',
+    travelSegment: 'Travel',
+    pickCurrentLocation: 'Pick current location',
+    currentView: 'Current view',
+    addStop: 'Add stop',
+    endOfTour: 'End of tour',
+    hold: 'Hold (s)',
+    travel: 'Travel to next (s)',
+    duplicate: 'Duplicate',
+    goToStop: 'Go to stop',
+    scrub: 'Camera tour time',
+    elapsed: 'Elapsed time',
+    duration: 'Tour duration',
+    pause: 'Pause',
+    play: 'Play',
+    restart: 'Restart',
+    bookmarks: 'Bookmarks',
+    bookmark: 'Bookmark',
+    bookmarkName: 'Bookmark name',
+    reorderBookmark: 'Reorder bookmark',
+    captureBookmark: 'Add Bookmark',
+    bookmarksHint: 'Save views to revisit later.',
+    singleMap: 'Use a single 2D or 3D map to edit camera views.',
+    goTo: 'Go to',
+    updateView: 'Update view',
+    up: 'Up',
+    down: 'Down',
+    delete: 'Delete'
   },
   layerBlending: {
     title: 'Layer Blending',
@@ -1048,6 +1323,7 @@ ${'```'}
     id: 'id',
     timestamp: 'time',
     icon: 'icon',
+    angle: 'angle (degrees)',
     geojson: 'geojson',
     geoarrow: 'geoarrow',
     geoarrow0: 'geoarrow source',
@@ -1071,7 +1347,20 @@ ${'```'}
     hexagon: {
       worldUnitSize: 'Hexagon Radius (km)'
     },
+    contour: {
+      lat: 'Latitude',
+      lng: 'Longitude',
+      value: 'Value',
+      weight: 'Weight',
+      density: 'Point count'
+    },
     hex_id: 'hex id',
+    flowField: {
+      u: 'U (Eastward)',
+      v: 'V (Northward)',
+      speed: 'Speed',
+      direction: 'Direction (From)'
+    },
     flow: {
       source: {
         lat: 'source lat',
@@ -1090,6 +1379,12 @@ ${'```'}
   },
   color: {
     customPalette: 'Custom Palette',
+    hexColors: 'Hex colors',
+    hexColorsInvalid: 'Enter six-digit hex colors separated by commas or spaces.',
+    hexColorsCount: 'Enter between 2 and {max} colors.',
+    hexColorsMatch: 'Enter {count} colors to match the existing color bands.',
+    hexColorsLabelConflict:
+      'Keep bands with custom legend labels and use distinct colors for them.',
     steps: 'Steps',
     type: 'Type',
     colorBlindSafe: 'Colorblind Safe',
@@ -1146,9 +1441,16 @@ ${'```'}
   },
   geocoder: {
     title: 'Enter an address or coordinates, ex 37.79,-122.40',
-    limitSearch: 'Limit Search to Viewport'
+    limitSearch: 'Limit Search to Viewport',
+    pinColor: 'Pin Color',
+    focusMode: 'Result Focus',
+    focusModes: {
+      fitBounds: 'Fit result area',
+      centerPin: 'Center on pin'
+    }
   },
   fieldSelector: {
+    reorderField: 'Reorder {field}',
     clearAll: 'Clear All',
     formatting: 'Formatting'
   },
@@ -1172,6 +1474,9 @@ ${'```'}
     min: 'Min',
     max: 'Max',
     layers: {
+      contour: {
+        levels: 'Contour levels'
+      },
       line: {
         singleColor: {
           sourceColor: 'Source',

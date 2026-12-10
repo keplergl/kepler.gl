@@ -16,7 +16,6 @@ import {
   isSearchableStac,
   CompleteSTACObject,
   GetTileDataCustomProps,
-  DataSourceParams,
   PresetOption,
   RasterTileLayer,
   CATEGORICAL_COLORMAP_ID,
@@ -241,16 +240,15 @@ function isDataSourceColorRangeAvailable(
   preset: string,
   singleBandPresetOptions: PresetOption['singleBand']
 ): boolean {
-  let minPixelValue: number | null = null;
-  let maxPixelValue: number | null = null;
-  const dataSourceParams: DataSourceParams | null = layer.getDataSourceParams(stac, preset, {
-    singleBand: singleBandPresetOptions
+  const dataSourceParams = layer.getDataSourceParams(stac, preset, {
+    singleBand: singleBandPresetOptions,
+    useBandStatistics:
+      layer.config.visConfig.useBandStatistics && !layer.config.visConfig.colorRange.colorMap
   });
-  if (dataSourceParams) {
-    minPixelValue = dataSourceParams.minPixelValue;
-    maxPixelValue = dataSourceParams.maxPixelValue;
-  }
-  return minPixelValue !== null && maxPixelValue !== null;
+  return (
+    Number.isFinite(dataSourceParams?.minPixelValue) &&
+    Number.isFinite(dataSourceParams?.maxPixelValue)
+  );
 }
 
 /**
@@ -661,6 +659,12 @@ function RasterTileLayerConfiguratorFactory(
         {/* Rescaling */}
         {rescalingAllowed && (
           <LayerConfigGroup {...visConfiguratorProps} label="Rescaling">
+            {bandCombination === 'single' && (
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.useBandStatistics}
+              />
+            )}
             <VisConfigSwitch
               {...visConfiguratorProps}
               {...layer.visConfigSettings.dynamicColor}
@@ -709,6 +713,38 @@ function RasterTileLayerConfiguratorFactory(
             collapsible
           >
             <VisConfigSlider {...layer.visConfigSettings.filterRange} {...visConfiguratorProps} />
+          </LayerConfigGroup>
+        )}
+
+        {bandCombination === 'single' && (
+          <LayerConfigGroup
+            {...layer.visConfigSettings.valueThresholdEnabled}
+            {...visConfiguratorProps}
+            collapsible
+          >
+            <Input
+              key={layer.config.visConfig.valueThreshold}
+              type="number"
+              aria-label="Maximum band value in source units"
+              title="Maximum band value in source units"
+              step="any"
+              placeholder="No cutoff"
+              defaultValue={layer.config.visConfig.valueThreshold ?? undefined}
+              onBlur={event => {
+                const value = event.currentTarget.valueAsNumber;
+                if (Number.isFinite(Math.fround(value))) {
+                  onVisConfigChange({valueThreshold: value});
+                } else {
+                  event.currentTarget.value = String(layer.config.visConfig.valueThreshold ?? '');
+                }
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
+            />
           </LayerConfigGroup>
         )}
 

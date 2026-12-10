@@ -49,16 +49,18 @@ const CREDENTIAL_TO_CLOUD_KEY = {
   GoogleDriveClientId: 'GOOGLE_DRIVE_CLIENT_ID'
 };
 
-// One adapter for the process. applyDemoApplicationDefaults() runs on import
-// and again before the /config.json overlay; a new adapter each call would
-// boot DuckDB twice.
-const duckdbDatabase = new DuckDBWasmAdapter({
-  config: {
-    query: {
-      castBigIntToDouble: true
-    }
-  }
-});
+// Reuse one adapter across config reloads. Node also imports this module to
+// read the demo settings and has no browser Worker for DuckDB Wasm.
+const duckdbDefaults =
+  typeof Worker === 'undefined'
+    ? {}
+    : {
+        plugins: [keplerGlDuckDBPlugin],
+        table: KeplerGlDuckDbTable,
+        database: new DuckDBWasmAdapter({config: {query: {castBigIntToDouble: true}}}),
+        // Dataset creation in DuckDB must finish before the next Arrow batch.
+        useArrowProgressiveLoading: false
+      };
 
 /**
  * Built-in demo-app applicationConfig defaults (previously set in reducers/index.js).
@@ -72,14 +74,9 @@ const duckdbDatabase = new DuckDBWasmAdapter({
  */
 export function applyDemoApplicationDefaults() {
   initApplicationConfig({
-    plugins: [keplerGlDuckDBPlugin],
-    table: KeplerGlDuckDbTable,
-    database: duckdbDatabase,
-    // progressive loading is sync, doesn't wait properly for a dataset to be created in DuckDB
-    useArrowProgressiveLoading: false,
+    ...duckdbDefaults,
     showReleaseBanner: false,
-    enableA5Layer: true,
-    enableGeohashLayer: true,
+    enableZarrLayer: true,
     customIcons: [
       {
         id: 'custom-star',

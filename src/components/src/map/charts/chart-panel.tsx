@@ -12,6 +12,7 @@ import {
   LayerChartType,
   computeChart,
   getCrossFilterFields,
+  heatmapCellKey,
   isLayerChartConfig,
   toChartableDataset,
   propsForChartDatasetChange,
@@ -35,7 +36,7 @@ import {
 } from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Layer} from '@kepler.gl/layers';
-import {Datasets} from '@kepler.gl/table';
+import {Datasets, getGpuFilterProps} from '@kepler.gl/table';
 import {ColorRange, ColorUI, Filter, NestedPartial, RGBColor} from '@kepler.gl/types';
 import {generateHashId} from '@kepler.gl/common-utils';
 import {
@@ -204,6 +205,17 @@ function toCrossFilterValue(
   return [fallback];
 }
 
+function selectedChartKey(chart: ChartConfig): string | undefined {
+  const value = chart.crossFilter?.enabled ? chart.crossFilter.value : undefined;
+  if (value?.x == null) {
+    return undefined;
+  }
+  const key = String(value.x);
+  return chart.type === ChartType.heatmapChart && value.y != null
+    ? heatmapCellKey(key, String(value.y))
+    : key;
+}
+
 function chartOwnedFilterIds(chart: ChartConfig): string[] {
   const id = chart.crossFilter?.filterId;
   if (!id) {
@@ -265,8 +277,6 @@ function toMapFilteredChartDataset(
   dataset: Datasets[string] | undefined,
   options?: {
     dataId?: string | null;
-    skipFieldName?: string | null;
-    skipFieldNames?: string[] | null;
     skipFilterIds?: string[] | null;
     layers?: Layer[];
   }
@@ -274,21 +284,31 @@ function toMapFilteredChartDataset(
   if (!dataset) {
     return null;
   }
-  const skipNames = (options?.skipFieldNames || []).filter(Boolean) as string[];
-  if (options?.skipFieldName) {
-    skipNames.push(options.skipFieldName);
-  }
-  const uniqueSkip = Array.from(new Set(skipNames));
   const skipFilterIds = (options?.skipFilterIds || []).filter(Boolean);
   const cpuIndex =
     options?.dataId && skipFilterIds.length
       ? cpuIndexExcludingFilterIds(dataset, options.dataId, skipFilterIds, options.layers || [])
       : undefined;
-  const plotSource = cpuIndex ? ({...dataset, filteredIndex: cpuIndex} as typeof dataset) : dataset;
+  const gpuFilters = dataset.filterRecord?.gpu;
+  const remainingGpuFilters = skipFilterIds.length
+    ? gpuFilters?.filter(filter => !skipFilterIds.includes(filter.id))
+    : gpuFilters;
+  // Exclude only owned filters, not every filter on the same field. Reuse the
+  // normal channel builder so mixed CPU/GPU and two-axis charts stay consistent.
+  const gpuFilter =
+    remainingGpuFilters && remainingGpuFilters.length !== gpuFilters?.length
+      ? getGpuFilterProps(remainingGpuFilters, dataset.id, dataset.fields)
+      : dataset.gpuFilter;
+  const plotSource =
+    cpuIndex || gpuFilter !== dataset.gpuFilter
+      ? ({
+          ...dataset,
+          gpuFilter,
+          filteredIndex: cpuIndex || dataset.filteredIndex
+        } as typeof dataset)
+      : dataset;
   const filteredIndex =
-    plotSource.gpuFilter?.filterValueAccessor != null
-      ? runGpuFilterForPlot(plotSource, undefined, uniqueSkip.length ? uniqueSkip : undefined)
-      : cpuIndex;
+    plotSource.gpuFilter?.filterValueAccessor != null ? runGpuFilterForPlot(plotSource) : cpuIndex;
   return toChartableDataset(dataset, filteredIndex ? {filteredIndex} : undefined);
 }
 
@@ -469,6 +489,8 @@ export type ChartPanelProps = {
   visStateActions?: typeof VisStateActions;
   /** When true, hide edit chrome and only render chart views (pinned overlay). */
   readOnly?: boolean;
+  /** Hide the pinned-overlay action when the chart view is fully immutable. */
+  hidePinAction?: boolean;
 };
 
 ChartPanelContentFactory.deps = [
@@ -489,7 +511,8 @@ export function ChartPanelContentFactory(
     datasets,
     layers,
     visStateActions,
-    readOnly = false
+    readOnly = false,
+    hidePinAction = false
   }) => {
     const [colorUIByChart, setColorUIByChart] = useState<Record<string, ColorUI>>({});
 
@@ -561,9 +584,7 @@ export function ChartPanelContentFactory(
           return;
         }
         const filterId = chart.crossFilter?.filterId || `chart-${chart.id}-${generateHashId(4)}`;
-        const alreadySelected =
-          chart.crossFilter?.enabled && String(chart.crossFilter.value?.x) === key;
-        if (alreadySelected) {
+        if (selectedChartKey(chart) === key) {
           // Disable and drop owned filters (heatmap uses filterId-x / filterId-y).
           visStateActions?.updateChart(chart.id, {
             crossFilter: {
@@ -599,7 +620,7 @@ export function ChartPanelContentFactory(
               enabled: true,
               filterId,
               fieldNames: {x: xField, y: yField},
-              value: {x: key, y: extra.y}
+              value: {x: `${extra.x}|${extra.y}`, y: extra.y}
             }
           });
           return;
@@ -624,13 +645,11 @@ export function ChartPanelContentFactory(
       <ChartList className="chart-panel">
         {charts.map(chart => {
           const rawDataset = chart.dataId ? datasets[chart.dataId] : undefined;
-          const crossFilterFields = getCrossFilterFields(chart);
           const dataset = chart.dataId
             ? chart.applyFilters
               ? toMapFilteredChartDataset(rawDataset, {
                   dataId: chart.dataId,
                   // Keep this chart's bins stable while its own cross-filter drives the map.
-                  skipFieldNames: chart.crossFilter?.enabled ? crossFilterFields : null,
                   skipFilterIds: chart.crossFilter?.enabled ? chartOwnedFilterIds(chart) : null,
                   layers
                 })
@@ -639,19 +658,19 @@ export function ChartPanelContentFactory(
           const fields = dataset?.fields || [];
           const rawView = computeChart(chart, dataset);
           const view =
-            rawView.kind === 'bigNumber'
+            rawView.kind === 'bigNumber' && rawView.formattedValue === undefined
               ? {
                   ...rawView,
                   formattedValue: formatBigNumberTick(rawView.value, rawView.format)
                 }
               : rawView;
-          const selectedKey =
-            chart.crossFilter?.enabled && chart.crossFilter.value?.x != null
-              ? String(chart.crossFilter.value.x)
-              : undefined;
           return (
-            <ChartCard key={chart.id} className="chart-card" $showPinOnHover={readOnly}>
-              {readOnly ? (
+            <ChartCard
+              key={chart.id}
+              className="chart-card"
+              $showPinOnHover={readOnly && !hidePinAction}
+            >
+              {readOnly && !hidePinAction ? (
                 <>
                   <ChartHeaderAction
                     className="chart-card__pin-action"
@@ -773,7 +792,7 @@ export function ChartPanelContentFactory(
               </ChartCardHeader>
               <ChartRenderer
                 data={view}
-                selectedKey={selectedKey}
+                selectedKey={selectedChartKey(chart)}
                 onSelect={(key, extra) => onSelectBin(chart, key, extra)}
                 showCaption={
                   chart.type === ChartType.bigNumber
@@ -1516,7 +1535,8 @@ export function ChartPanelContentFactory(
   };
 
   ChartPanelContent.displayName = 'ChartPanelContent';
-  return ChartPanelContent;
+  // Also skip aggregation when the parent rerenders with unchanged chart inputs.
+  return React.memo(ChartPanelContent);
 }
 
 export default ChartPanelContentFactory;

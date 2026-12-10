@@ -22,13 +22,21 @@ declare module '@deck.gl/core' {
   export {default as WebMercatorViewport} from '@deck.gl/core/dist/viewports/web-mercator-viewport';
   export {default as MapView} from '@deck.gl/core/dist/views/map-view';
   export {default as View} from '@deck.gl/core/dist/views/view';
+  export {default as LinearInterpolator} from '@deck.gl/core/dist/transitions/linear-interpolator';
   export {default as FlyToInterpolator} from '@deck.gl/core/dist/transitions/fly-to-interpolator';
   export {default as PostProcessEffect} from '@deck.gl/core/dist/effects/post-process-effect';
   export {default as LightingEffect} from '@deck.gl/core/dist/effects/lighting/lighting-effect';
   export {AmbientLight} from '@deck.gl/core/dist/effects/lighting/ambient-light';
   export {default as _SunLight} from '@deck.gl/core/dist/effects/lighting/sun-light';
   export {COORDINATE_SYSTEM, OPERATION, UNIT} from '@deck.gl/core/dist/lib/constants';
-  export {color, picking, project, project32, shadow} from '@deck.gl/core/dist/shaderlib/index';
+  export {
+    color,
+    picking,
+    project,
+    project32,
+    phongMaterial,
+    shadow
+  } from '@deck.gl/core/dist/shaderlib/index';
   export {default as Attribute} from '@deck.gl/core/dist/lib/attribute/attribute';
   export {default as AttributeManager} from '@deck.gl/core/dist/lib/attribute/attribute-manager';
   export {default as Tesselator} from '@deck.gl/core/dist/utils/tesselator';
@@ -177,5 +185,7 @@ declare module '@deck.gl/extensions' {
 }
 
 declare module '@luma.gl/core' {
+  export {UniformStore} from '@luma.gl/core/dist/portable/uniform-store';
+  export type {Framebuffer} from '@luma.gl/core/dist/adapter/resources/framebuffer';
   export {Texture, type TextureProps} from '@luma.gl/core/dist/adapter/resources/texture';
 }

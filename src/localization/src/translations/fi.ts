@@ -378,6 +378,8 @@ export default {
     animationByWindow: 'Liukuva aikaikkuna',
     animationByIncremental: 'Kasvava aikaikkuna',
     animationByInterval: 'Askel intervallin mukaan',
+    previousInterval: 'Edellinen intervalli',
+    nextInterval: 'Seuraava intervalli',
     speed: 'nopeus',
     play: 'toista',
     pause: 'tauko',
@@ -584,6 +586,7 @@ export default {
     loadData: {
       upload: 'Lataa tiedostot',
       tileset: 'Tiilijoukko',
+      storageShort: 'Tallennustilasta',
       storage: 'Lataa tallennustilasta'
     },
     tripInfo: {

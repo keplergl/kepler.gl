@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
+
 import * as arrow from 'apache-arrow';
 import {point as turfPoint} from '@turf/helpers';
 import {booleanWithin} from '@turf/boolean-within';
@@ -12,6 +14,7 @@ import Layer, {
   defaultGetFieldValue,
   LayerBaseConfig,
   LayerBaseConfigPartial,
+  LayerBounds,
   LayerColorConfig,
   LayerElevationOffsetConfig,
   LayerHeightConfig,
@@ -20,16 +23,19 @@ import Layer, {
   LayerStrokeColorConfig,
   UpdateTriggers
 } from '../base-layer';
+import {PathStyleExtension} from '@deck.gl/extensions';
 import {GeoJsonLayer as DeckGLGeoJsonLayer, GeoJsonLayerProps} from '@deck.gl/layers';
 import {
   getGeojsonLayerMeta,
+  getPolygonPositionCount,
   GeojsonDataMaps,
   DeckGlGeoTypes,
   detectTableColumns,
   COLUMN_MODE_GEOJSON,
   applyFiltersToTableColumns,
   fieldIsGeoArrow,
-  featureToHoverOutline
+  featureToHoverOutline,
+  applyDefaultGeojsonColorField
 } from './geojson-utils';
 import {
   getGeojsonLayerMetaFromArrow,
@@ -37,6 +43,7 @@ import {
   getHoveredObjectFromArrow
 } from '../layer-utils';
 import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
+import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import GeojsonLayerIcon from './geojson-layer-icon';
 import {
   GEOJSON_FIELDS,
@@ -71,6 +78,9 @@ const SUPPORTED_ANALYZER_TYPES = {
 export const geojsonVisConfigs: {
   opacity: 'opacity';
   strokeOpacity: VisConfigNumber;
+  dashedLines: VisConfigBoolean;
+  dashLength: VisConfigNumber;
+  gapLength: VisConfigNumber;
   thickness: VisConfigNumber;
   strokeColor: 'strokeColor';
   colorRange: 'colorRange';
@@ -96,6 +106,35 @@ export const geojsonVisConfigs: {
   strokeOpacity: {
     ...LAYER_VIS_CONFIGS.opacity,
     property: 'strokeOpacity'
+  },
+  dashedLines: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.dashedLines',
+    group: 'stroke',
+    property: 'dashedLines'
+  },
+  dashLength: {
+    type: 'number',
+    defaultValue: 3,
+    label: 'layerVisConfigs.dashLength',
+    description: 'layerVisConfigs.dashLengthDescription',
+    isRanged: false,
+    range: [0.1, 20],
+    step: 0.1,
+    group: 'stroke',
+    property: 'dashLength'
+  },
+  gapLength: {
+    type: 'number',
+    defaultValue: 2,
+    label: 'layerVisConfigs.gapLength',
+    description: 'layerVisConfigs.gapLengthDescription',
+    isRanged: false,
+    range: [0.1, 20],
+    step: 0.1,
+    group: 'stroke',
+    property: 'gapLength'
   },
   thickness: {
     ...LAYER_VIS_CONFIGS.thickness,
@@ -131,6 +170,9 @@ export const geojsonVisConfigs: {
 export type GeoJsonVisConfigSettings = {
   opacity: VisConfigNumber;
   strokeOpacity: VisConfigNumber;
+  dashedLines: VisConfigBoolean;
+  dashLength: VisConfigNumber;
+  gapLength: VisConfigNumber;
   thickness: VisConfigNumber;
   strokeColor: VisConfigColorSelect;
   colorRange: VisConfigColorRange;
@@ -160,6 +202,9 @@ export type GeoJsonLayerColumnsConfig = {
 export type GeoJsonLayerVisConfig = {
   opacity: number;
   strokeOpacity: number;
+  dashedLines: boolean;
+  dashLength: number;
+  gapLength: number;
   thickness: number;
   strokeColor: RGBColor;
   colorRange: ColorRange;
@@ -195,6 +240,7 @@ export type GeoJsonLayerConfig = Merge<
   GeoJsonLayerVisualChannelConfig;
 
 export type GeoJsonLayerMeta = {
+  bounds?: LayerBounds;
   featureTypes?: DeckGlGeoTypes;
   fixedRadius?: boolean;
 };
@@ -289,6 +335,10 @@ export function getTextLabelPosition(
 
 // don't use strokes by default for datasets with large number of polygons
 const DEFAULT_POLYGON_STROKE_LIMIT = 100000;
+// A conservative initial-render budget, not a device-specific FPS guarantee.
+// Users can still enable strokes explicitly; saved configurations do not use
+// this default.
+const DEFAULT_POLYGON_STROKE_POSITION_LIMIT = 100000;
 
 export const COLUMN_MODE_TABLE = 'table';
 const SUPPORTED_COLUMN_MODES = [
@@ -306,6 +356,22 @@ const SUPPORTED_COLUMN_MODES = [
 ];
 const DEFAULT_COLUMN_MODE = COLUMN_MODE_GEOJSON;
 
+const geoJsonDashExtension = new PathStyleExtension({dash: true});
+const LINESTRING_SUBLAYER_ID = 'linestrings';
+const DASHED_LINESTRING_SUBLAYER_ID = 'dashed-linestrings';
+
+class DashedGeoJsonLayer extends DeckGLGeoJsonLayer {
+  protected getSubLayerProps(props?: {id?: string; [key: string]: unknown}) {
+    const sublayer = super.getSubLayerProps(props);
+    // deck.gl transfers attributes between matching IDs. Keep the dashed path's
+    // buffers out of the solid path when the extension is removed.
+    if (props?.id === LINESTRING_SUBLAYER_ID) {
+      sublayer.id = `${this.id}-${DASHED_LINESTRING_SUBLAYER_ID}`;
+    }
+    return sublayer;
+  }
+}
+
 export default class GeoJsonLayer extends Layer {
   declare config: GeoJsonLayerConfig;
   declare visConfigSettings: GeoJsonVisConfigSettings;
@@ -317,6 +383,9 @@ export default class GeoJsonLayer extends Layer {
   filteredIndex: Uint8ClampedArray | null = null;
   filteredIndexTrigger: number[] | null = null;
   centroids: Array<number[] | null> = [];
+  private _geometryDataRevision: number | undefined;
+  private _geometryColumnIndex: number | undefined;
+  private _geometryArrowChunks: arrow.Data[] = [];
   // Stable hover overlay data so deck.gl does not re-parse the feature every redraw.
   _hoverOverlayIndex: number | null = null;
   _hoverOverlayData: Feature[] | null = null;
@@ -336,6 +405,58 @@ export default class GeoJsonLayer extends Layer {
       [COLUMN_MODE_TABLE]: GeojsonInfoModalFactory(COLUMN_MODE_TABLE),
       [COLUMN_MODE_GEOJSON]: GeojsonInfoModalFactory(COLUMN_MODE_GEOJSON)
     };
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Fill color', type: 'color'},
+      {name: 'strokeColor', label: 'Stroke color', type: 'color'},
+      {
+        name: 'radius',
+        label: 'Radius',
+        range: this.visConfigSettings.radius.range,
+        step: this.visConfigSettings.radius.step
+      },
+      {
+        name: 'thickness',
+        label: 'Stroke width',
+        range: this.visConfigSettings.thickness.range,
+        step: this.visConfigSettings.thickness.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      },
+      {
+        name: 'strokeOpacity',
+        label: 'Stroke opacity',
+        range: this.visConfigSettings.strokeOpacity.range,
+        step: this.visConfigSettings.strokeOpacity.step
+      },
+      {
+        name: 'elevationOffset',
+        label: 'Elevation offset',
+        range: this.visConfigSettings.elevationOffset.range,
+        step: this.visConfigSettings.elevationOffset.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
+        (prop.name !== 'strokeColor' ||
+          (this.config.visConfig.stroked && !this.config.strokeColorField)) &&
+        (prop.name !== 'radius' ||
+          (!this.config.radiusField &&
+            !this.meta.fixedRadius &&
+            (!this.meta.featureTypes || this.meta.featureTypes.point))) &&
+        (prop.name !== 'thickness' || this.config.visConfig.stroked) &&
+        (prop.name !== 'elevationScale' || this.isExtruded()) &&
+        (prop.name !== 'strokeOpacity' || this.config.visConfig.stroked) &&
+        (prop.name !== 'elevationOffset' || !this.config.elevationOffsetField)
+    );
   }
 
   get type() {
@@ -421,7 +542,7 @@ export default class GeoJsonLayer extends Layer {
         accessor: 'getLineWidth',
         condition: config => config.visConfig.stroked,
         nullValue: 0,
-        getAttributeValue: () => d => d.properties.lineWidth || defaultLineWidth
+        getAttributeValue: () => d => d.properties.lineWidth ?? defaultLineWidth
       },
       height: {
         property: 'height',
@@ -436,7 +557,7 @@ export default class GeoJsonLayer extends Layer {
         accessor: 'getElevation',
         condition: config => config.visConfig.enable3d,
         nullValue: 0,
-        getAttributeValue: () => d => d.properties.elevation || defaultElevation
+        getAttributeValue: () => d => d.properties.elevation ?? defaultElevation
       },
       elevationOffset: {
         property: 'elevationOffset',
@@ -468,7 +589,7 @@ export default class GeoJsonLayer extends Layer {
         channelScaleType: CHANNEL_SCALES.radius,
         accessor: 'getPointRadius',
         nullValue: 0,
-        getAttributeValue: () => d => d.properties.radius || defaultRadius
+        getAttributeValue: () => d => d.properties.radius ?? defaultRadius
       }
     };
   }
@@ -493,7 +614,7 @@ export default class GeoJsonLayer extends Layer {
     }
 
     return {
-      props: foundColumns.map(columns => ({
+      props: foundColumns.slice(0, 2).map(columns => ({
         label: (typeof label === 'string' && label.replace(/\.[^/.]+$/, '')) || this.type,
         columns,
         isVisible: true
@@ -543,16 +664,23 @@ export default class GeoJsonLayer extends Layer {
     return null;
   }
 
+  private usesDashedLines() {
+    return Boolean(this.meta.featureTypes?.line && this.config.visConfig.dashedLines === true);
+  }
+
   getFilteredItemCount() {
     // return -polygons-fill or -polygons-stroke
-    // + -linestrings
+    // + the active path sublayer
     // + -points-circle
     if (Object.keys(this.filteredItemCount).length) {
       const polygonCount =
         this.filteredItemCount[`${this.id}-polygons-fill`] ||
         this.filteredItemCount[`${this.id}-polygons-stroke`] ||
         0;
-      const linestringCount = this.filteredItemCount[`${this.id}-linestrings`] || 0;
+      const lineId = this.usesDashedLines()
+        ? DASHED_LINESTRING_SUBLAYER_ID
+        : LINESTRING_SUBLAYER_ID;
+      const linestringCount = this.filteredItemCount[`${this.id}-${lineId}`] || 0;
       const pointCount = this.filteredItemCount[`${this.id}-points-circle`] || 0;
 
       return polygonCount + linestringCount + pointCount;
@@ -621,7 +749,7 @@ export default class GeoJsonLayer extends Layer {
 
     const textLabelData = supportsTextLabels
       ? ((data as GeojsonDataMaps) || [])
-          .filter(d => d && 'properties' in d)
+          .filter(d => d && 'properties' in d && this.centroids[d.properties?.index])
           .map(d => ({index: (d as Feature).properties?.index}))
       : [];
 
@@ -694,16 +822,40 @@ export default class GeoJsonLayer extends Layer {
   }
 
   updateLayerMeta(dataset: KeplerTable) {
-    const {dataContainer} = dataset;
-
-    this.dataContainer = dataContainer;
+    const {dataContainer, dataRevision} = dataset;
+    const columnIndex = this.config.columns.geojson.fieldIdx;
 
     this.geoArrowMode = fieldIsGeoArrow(
       geoFieldAccessor(this.config.columns)(dataset.dataContainer)
     );
+    const geoColumn =
+      this.geoArrowMode && dataContainer instanceof ArrowDataContainer
+        ? geoColumnAccessor(this.config.columns)(dataContainer)
+        : null;
+    const sameSource =
+      this.dataContainer === dataContainer && this._geometryColumnIndex === columnIndex;
+    const sourceChanged = !sameSource || this._geometryDataRevision !== dataRevision;
+    // A revision also advances during progressive Arrow loads. Retain parsed
+    // chunks only when the new column actually appends to the same chunks.
+    const appendedArrowChunk =
+      sameSource &&
+      this._geometryArrowChunks.length > 0 &&
+      geoColumn?.data.length === this._geometryArrowChunks.length + 1 &&
+      this._geometryArrowChunks.every((chunk, i) => chunk === geoColumn.data[i]);
+    if (sourceChanged) {
+      if (!appendedArrowChunk) {
+        this.dataToFeature = [];
+        this.centroids = [];
+      }
+      this._hoverOverlayIndex = null;
+      this._hoverOverlayData = null;
+    }
+    this.dataContainer = dataContainer;
+    this._geometryDataRevision = dataRevision;
+    this._geometryColumnIndex = columnIndex;
+    this._geometryArrowChunks = geoColumn?.data.slice() || [];
 
     if (this.geoArrowMode && dataContainer instanceof ArrowDataContainer) {
-      const geoColumn = geoColumnAccessor(this.config.columns)(dataContainer);
       const geoField = geoFieldAccessor(this.config.columns)(dataContainer);
 
       // update the latest batch/chunk of geoarrow data when loading data incrementally
@@ -740,6 +892,7 @@ export default class GeoJsonLayer extends Layer {
             dataContainer,
             geoColumn,
             geoField,
+            columnIndex: this.config.columns.geojson.fieldIdx,
             ...(isIncrementalLoad ? {chunkIndex: this.dataToFeature.length} : null)
           });
         if (isIncrementalLoad) {
@@ -749,7 +902,26 @@ export default class GeoJsonLayer extends Layer {
           this.centroids = centroids || [];
           this.dataToFeature = dataToFeature;
         }
-        this.updateMeta({bounds, fixedRadius, featureTypes});
+        const previousBounds = isIncrementalLoad ? this.meta.bounds : null;
+        this.updateMeta({
+          bounds:
+            previousBounds && bounds
+              ? [
+                  Math.min(previousBounds[0], bounds[0]),
+                  Math.min(previousBounds[1], bounds[1]),
+                  Math.max(previousBounds[2], bounds[2]),
+                  Math.max(previousBounds[3], bounds[3])
+                ]
+              : bounds || previousBounds,
+          fixedRadius,
+          featureTypes: isIncrementalLoad
+            ? {
+                point: Boolean(this.meta.featureTypes?.point || featureTypes?.point),
+                line: Boolean(this.meta.featureTypes?.line || featureTypes?.line),
+                polygon: Boolean(this.meta.featureTypes?.polygon || featureTypes?.polygon)
+              }
+            : featureTypes
+        });
       }
     } else if (this.dataToFeature.length === 0 || this.config.columnMode === COLUMN_MODE_TABLE) {
       const getFeature = this.getPositionAccessor(dataContainer);
@@ -787,6 +959,7 @@ export default class GeoJsonLayer extends Layer {
     }
 
     this.updateLayerMeta(dataset);
+    applyDefaultGeojsonColorField(this, dataset);
 
     const {featureTypes} = this.meta;
     // default settings is stroke: true, filled: false
@@ -794,7 +967,10 @@ export default class GeoJsonLayer extends Layer {
       // set both fill and stroke to true
       return this.updateLayerVisConfig({
         filled: true,
-        stroked: dataContainer.numRows() < DEFAULT_POLYGON_STROKE_LIMIT,
+        stroked:
+          dataContainer.numRows() < DEFAULT_POLYGON_STROKE_LIMIT &&
+          getPolygonPositionCount(this.dataToFeature, DEFAULT_POLYGON_STROKE_POSITION_LIMIT) <
+            DEFAULT_POLYGON_STROKE_POSITION_LIMIT,
         strokeColor: colorMaker.next().value
       });
     } else if (featureTypes && featureTypes.point) {
@@ -846,7 +1022,12 @@ export default class GeoJsonLayer extends Layer {
       return this._hoverOverlayData;
     }
 
-    const hoveredObject = this.hasHoveredObject(objectInfo);
+    // Redux may retain a pick from before a refresh. Resolve its row against
+    // the current geometry instead of caching the old feature again.
+    const hoveredObject =
+      !this.geoArrowMode && this.config.columnMode === COLUMN_MODE_GEOJSON && this.dataContainer
+        ? this.dataToFeature[objectInfo.object?.properties?.index ?? index]
+        : this.hasHoveredObject(objectInfo);
     if (!hoveredObject) {
       this._hoverOverlayIndex = null;
       this._hoverOverlayData = null;
@@ -854,7 +1035,7 @@ export default class GeoJsonLayer extends Layer {
     }
 
     this._hoverOverlayIndex = index;
-    this._hoverOverlayData = [featureToHoverOutline(hoveredObject)];
+    this._hoverOverlayData = [featureToHoverOutline(hoveredObject as Feature)];
     return this._hoverOverlayData;
   }
 
@@ -880,8 +1061,8 @@ export default class GeoJsonLayer extends Layer {
     };
   }
 
-  getVisualChannelUpdateTriggers() {
-    const triggers = super.getVisualChannelUpdateTriggers();
+  getVisualChannelUpdateTriggers(opts?: {ageStyleTriggers?: Record<string, unknown>}) {
+    const triggers = super.getVisualChannelUpdateTriggers(opts);
     if (triggers.getElevation) {
       triggers.getElevation = {
         ...triggers.getElevation,
@@ -891,15 +1072,21 @@ export default class GeoJsonLayer extends Layer {
     return triggers;
   }
 
-  getElevationZoomFactor({zoom, zoomOffset = 0}) {
-    return this.config.visConfig.fixedHeight ? 1 : Math.pow(2, Math.max(8 - zoom + zoomOffset, 0));
+  getElevationZoomFactor(mapState: LayerZoomState) {
+    return this.config.visConfig.fixedHeight
+      ? 1
+      : Math.pow(2, Math.max(8 - getVisualZoom(mapState) + (mapState.zoomOffset ?? 0), 0));
   }
 
   renderLayer(opts) {
+    opts = this.getAgeStyledLayerProps(opts);
     const {data: dataProps, gpuFilter, objectHovered, mapState, interactionConfig} = opts;
 
     const {fixedRadius, featureTypes} = this.meta;
-    const radiusScale = this.getRadiusScaleByZoom(mapState, fixedRadius);
+    const radiusScale = this.getRadiusScaleByZoom(
+      mapState,
+      this.config.radiusField ? false : fixedRadius
+    );
     const zoomFactor = this.getZoomFactor(mapState);
     const eleZoomFactor = this.getElevationZoomFactor(mapState);
 
@@ -915,7 +1102,7 @@ export default class GeoJsonLayer extends Layer {
     };
 
     const updateTriggers = {
-      ...this.getVisualChannelUpdateTriggers(),
+      ...this.getVisualChannelUpdateTriggers(opts),
       getFilterValue: gpuFilter.filterValueUpdateTriggers,
       getFiltered: this.filteredIndexTrigger
     } as UpdateTriggers;
@@ -925,9 +1112,10 @@ export default class GeoJsonLayer extends Layer {
       opacity: visConfig.strokeOpacity
     };
 
-    const pickable =
+    const hoverPickable =
       (interactionConfig.tooltip.enabled && visConfig.allowHover) ||
       Boolean(opts.experimentalContext?.isAnnotationMode && extruded);
+    const pickable = hoverPickable || Boolean(opts.experimentalContext?.pick3DSurfaces && extruded);
     const hoverOverlayData = extruded ? null : this._getHoverOverlayData(objectHovered);
 
     const {data, ...props} = dataProps;
@@ -940,10 +1128,26 @@ export default class GeoJsonLayer extends Layer {
       visible: defaultLayerProps.visible
     };
 
+    const dashedLines = this.usesDashedLines();
+    const dashPattern = (['dashLength', 'gapLength'] as const).map(property => {
+      const value = visConfig[property];
+      return Number.isFinite(value) && value > 0
+        ? value
+        : this.visConfigSettings[property].defaultValue;
+    });
     // arrow table can have multiple chunks, a deck.gl layer is created for each chunk
     const deckLayerData = this.geoArrowMode ? data : [data];
     const deckLayers = deckLayerData.map((d, i) => {
-      return new DeckGLGeoJsonLayer({
+      const extensions = [...defaultLayerProps.extensions, new FilterArrowExtension()];
+      const linestringProps = dashedLines
+        ? {
+            ...opaOverwrite,
+            extensions: [...extensions, geoJsonDashExtension],
+            getDashArray: dashPattern
+          }
+        : opaOverwrite;
+      const GeoJsonLayerClass = dashedLines ? DashedGeoJsonLayer : DeckGLGeoJsonLayer;
+      return new GeoJsonLayerClass({
         ...defaultLayerProps,
         ...layerProps,
         ...props,
@@ -951,7 +1155,7 @@ export default class GeoJsonLayer extends Layer {
         id: deckLayerData.length > 1 ? `${this.id}-${i}` : this.id,
         pickable,
         highlightColor: HIGHLIGH_COLOR_3D,
-        autoHighlight: extruded && pickable,
+        autoHighlight: extruded && hoverPickable,
         stroked: visConfig.stroked && !offsetActive,
         filled: visConfig.filled,
         extruded,
@@ -962,7 +1166,7 @@ export default class GeoJsonLayer extends Layer {
         jointRounded: true,
         getElevation: offsetActive && !visConfig.enable3d ? 0 : props.getElevation,
         updateTriggers,
-        extensions: [...defaultLayerProps.extensions, new FilterArrowExtension()],
+        extensions,
         _subLayerProps: {
           'polygons-fill': {
             type: OffsetSolidPolygonLayer,
@@ -975,7 +1179,7 @@ export default class GeoJsonLayer extends Layer {
             }
           },
           ...(featureTypes?.polygon ? {'polygons-stroke': opaOverwrite} : {}),
-          ...(featureTypes?.line ? {linestrings: opaOverwrite} : {}),
+          ...(featureTypes?.line ? {linestrings: linestringProps} : {}),
           ...(featureTypes?.point
             ? {
                 points: {
@@ -1001,8 +1205,8 @@ export default class GeoJsonLayer extends Layer {
               getLineWidth: props.getLineWidth,
               getPointRadius: props.getPointRadius,
               getElevation: props.getElevation,
-              getLineColor: this.config.highlightColor,
-              getFillColor: this.config.highlightColor,
+              getLineColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
+              getFillColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
               // always draw outline
               stroked: true,
               filled: false

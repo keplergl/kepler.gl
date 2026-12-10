@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {A5Layer as DeckA5Layer} from '@deck.gl/geo-layers';
 import {GeoJsonLayer} from '@deck.gl/layers';
+import {cellToBoundary, hexToU64} from 'a5-js';
 import type {Feature} from 'geojson';
 import {
   HIGHLIGH_COLOR_3D,
@@ -33,6 +35,7 @@ import {
 import A5LayerIcon from './a5-layer-icon';
 import {a5TokenToPolygonGeo, getA5Center, normalizeA5Token, validA5Token} from './a5-utils';
 import {DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
+import {applyDefaultColorField} from '../layer-color-utils';
 
 export type A5GeometryLayerVisConfigSettings = {
   opacity: VisConfigNumber;
@@ -84,6 +87,20 @@ export type A5GeometryLayerData = {
   index: number;
   token: string;
 };
+
+// deck.gl still decodes A5 0.x IDs. Use our A5 1.x dependency for the cell
+// geometry as well as centers and hover outlines, including in published packages.
+class A5Layer extends DeckA5Layer<A5GeometryLayerData> {
+  static layerName = 'A5Layer';
+
+  indexToBounds(): ReturnType<DeckA5Layer<A5GeometryLayerData>['indexToBounds']> {
+    return {
+      ...super.indexToBounds(),
+      getPolygon: ({token}: A5GeometryLayerData) =>
+        cellToBoundary(hexToU64(token), {closedRing: true, segments: 'auto'}).flat()
+    };
+  }
+}
 
 const zoomFactorValue = 8;
 const DEFAULT_LINE_SCALE_VALUE = 8;
@@ -170,6 +187,34 @@ export default class A5GeometryLayer extends Layer {
       A5TokenAccessor(this.config.columns)(dataContainer);
   }
 
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Fill color', type: 'color'},
+      {name: 'strokeColor', label: 'Stroke color', type: 'color'},
+      {
+        name: 'thickness',
+        label: 'Stroke width',
+        range: this.visConfigSettings.thickness.range,
+        step: this.visConfigSettings.thickness.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
+        (prop.name !== 'strokeColor' ||
+          (this.config.visConfig.stroked && !this.config.strokeColorField)) &&
+        (prop.name !== 'thickness' || this.config.visConfig.stroked) &&
+        (prop.name !== 'elevationScale' || this.config.visConfig.enable3d)
+    );
+  }
+
   get type(): 'a5' {
     return 'a5';
   }
@@ -215,6 +260,7 @@ export default class A5GeometryLayer extends Layer {
       },
       height: {
         property: 'height',
+        fixed: 'fixedHeight',
         field: 'heightField',
         scale: 'heightScale',
         domain: 'heightDomain',
@@ -248,6 +294,11 @@ export default class A5GeometryLayer extends Layer {
         strokeColorRange: DEFAULT_COLOR_UI
       }
     };
+  }
+
+  setInitialLayerConfig(dataset: KeplerTable) {
+    applyDefaultColorField(this, dataset);
+    return this;
   }
 
   static findDefaultLayerProps({fields = []}: KeplerTable) {
@@ -339,7 +390,12 @@ export default class A5GeometryLayer extends Layer {
     );
   }
 
+  getSelectionFeature(object: {token?: string}) {
+    return a5TokenToPolygonGeo(object, {isClosed: true});
+  }
+
   renderLayer(opts) {
+    opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, objectHovered, interactionConfig, mapState} = opts;
 
     const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
@@ -351,12 +407,12 @@ export default class A5GeometryLayer extends Layer {
     const hoveredObject = this.hasHoveredObject(objectHovered);
 
     const updateTriggers = {
-      ...this.getVisualChannelUpdateTriggers(),
+      ...this.getVisualChannelUpdateTriggers(opts),
       getFilterValue: gpuFilter.filterValueUpdateTriggers
     };
 
     return [
-      new DeckA5Layer({
+      new A5Layer({
         ...defaultLayerProps,
         ...interactionConfig,
         ...data,
@@ -392,7 +448,7 @@ export default class A5GeometryLayer extends Layer {
               ...this.getDefaultHoverLayerProps(),
               visible: defaultLayerProps.visible,
               data: [a5TokenToPolygonGeo(hoveredObject)].filter(Boolean) as Feature[],
-              getLineColor: config.highlightColor,
+              getLineColor: opts.ageStyleHighlightColor ?? config.highlightColor,
               lineWidthScale: DEFAULT_LINE_SCALE_VALUE * zoomFactor,
               wrapLongitude: false
             })

@@ -2,8 +2,13 @@
 // Copyright contributors to the kepler.gl project
 
 import {cellToParent, h3GetResolution, h3IsValid, latLngToCell} from '@kepler.gl/common-utils';
-import {isInPolygon} from '@kepler.gl/utils';
+import {booleanWithin} from '@turf/boolean-within';
+import {parseSync} from '@loaders.gl/core';
+import {WKTLoader} from '@loaders.gl/wkt';
 import type {Feature, Geometry, Position} from 'geojson';
+
+const WKT_PREFIX_RE =
+  /^\s*(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\s*[(ZME]/i;
 
 function isLngLat(pos: unknown): pos is Position {
   return (
@@ -26,13 +31,16 @@ function collectPositions(node: unknown, out: number[][]): void {
   }
 }
 
-export function parseGeometry(raw: unknown): Feature | null {
+export function parseGeometry(raw: unknown, allowBareCollection = false): Feature | null {
   if (raw == null) {
     return null;
   }
   if (typeof raw === 'string') {
     try {
-      return parseGeometry(JSON.parse(raw));
+      return parseGeometry(
+        WKT_PREFIX_RE.test(raw) ? parseSync(raw, WKTLoader) : JSON.parse(raw),
+        allowBareCollection
+      );
     } catch {
       return null;
     }
@@ -47,11 +55,19 @@ export function parseGeometry(raw: unknown): Feature | null {
   if (typeof raw !== 'object') {
     return null;
   }
-  const value = raw as {type?: string; geometry?: Geometry; coordinates?: unknown};
+  const value = raw as {
+    type?: string;
+    geometry?: Geometry;
+    coordinates?: unknown;
+    geometries?: unknown;
+  };
   if (value.type === 'Feature' && value.geometry) {
     return raw as Feature;
   }
-  if (value.type && value.coordinates) {
+  if (
+    (value.type && value.coordinates) ||
+    (allowBareCollection && value.type === 'GeometryCollection' && Array.isArray(value.geometries))
+  ) {
     return {type: 'Feature', geometry: raw as Geometry, properties: {}};
   }
   return null;
@@ -170,7 +186,8 @@ export function isPolygonFeature(feature: Feature | null): boolean {
 }
 
 export function polygonContainsPoint(polygon: Feature, lngLat: [number, number]): boolean {
-  return isInPolygon(lngLat, polygon);
+  // Spatial joins use strict within semantics, unlike inclusive polygon filters.
+  return booleanWithin({type: 'Point', coordinates: lngLat}, polygon);
 }
 
 export function h3ContainsPoint(h3Index: unknown, lngLat: [number, number]): boolean {

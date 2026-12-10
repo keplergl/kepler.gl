@@ -20,6 +20,7 @@ import {
 import {useIntl} from 'react-intl';
 import {VisState} from '@kepler.gl/schemas';
 import {capitalizeFirstLetter} from '@kepler.gl/utils';
+import {DonutTooltip} from './donut-layer-info';
 
 export const StyledLayerName = styled(CenterFlexbox)`
   color: ${props => props.theme.textColorHl};
@@ -162,6 +163,7 @@ export type EntryInfoRowProps = {
   primaryData?: LayerHoverProp['primaryData'];
   compareType?: CompareType;
   currentTime?: VisState['animationConfig']['currentTime'];
+  timezone?: LayerHoverProp['timezone'];
   item: TooltipField;
 };
 
@@ -172,7 +174,8 @@ const EntryInfoRow: React.FC<EntryInfoRowProps> = ({
   data,
   primaryData,
   compareType,
-  currentTime
+  currentTime,
+  timezone
 }) => {
   const fieldIdx = fields.findIndex(f => f.name === item.name);
   if (fieldIdx < 0) {
@@ -204,7 +207,7 @@ const EntryInfoRow: React.FC<EntryInfoRowProps> = ({
     }
   }
 
-  const displayValue = getTooltipDisplayValue({item, field, value});
+  const displayValue = getTooltipDisplayValue({item, field, value, timezone});
 
   return (
     <Row
@@ -266,13 +269,15 @@ const CellInfo = ({
   data,
   layer,
   primaryData,
-  compareType
+  compareType,
+  timezone
 }: {
   data: AggregationLayerHoverData;
   fieldsToShow: TooltipField[];
   layer: Layer;
   primaryData?: AggregationLayerHoverData | null;
   compareType?: CompareType;
+  timezone?: LayerHoverProp['timezone'];
 }) => {
   const {colorField, sizeField} = layer.config as any;
   const isComparing = Boolean(primaryData);
@@ -280,18 +285,28 @@ const CellInfo = ({
   const colorValue = useMemo(() => {
     if (colorField && layer.visualChannels.color) {
       const item = fieldsToShow.find(field => field.name === colorField.name);
-      return getTooltipDisplayValue({item, field: colorField, value: data.colorValue});
+      return getTooltipDisplayValue({
+        item,
+        field: colorField,
+        value: data.colorValue,
+        timezone
+      });
     }
     return null;
-  }, [fieldsToShow, colorField, layer, data.colorValue]);
+  }, [fieldsToShow, colorField, layer, data.colorValue, timezone]);
 
   const elevationValue = useMemo(() => {
     if (sizeField && layer.visualChannels.size) {
       const item = fieldsToShow.find(field => field.name === sizeField.name);
-      return getTooltipDisplayValue({item, field: sizeField, value: data.elevationValue});
+      return getTooltipDisplayValue({
+        item,
+        field: sizeField,
+        value: data.elevationValue,
+        timezone
+      });
     }
     return null;
-  }, [fieldsToShow, sizeField, layer, data.elevationValue]);
+  }, [fieldsToShow, sizeField, layer, data.elevationValue, timezone]);
 
   const colorDelta = useMemo(() => {
     if (!primaryData || !colorField || !('colorValue' in primaryData)) return null;
@@ -342,14 +357,21 @@ const CellInfo = ({
 
   const colorMeasure = layer.getVisualChannelDescription('color').measure;
   const sizeMeasure = layer.getVisualChannelDescription('size').measure;
+  const isSizeMeasureDuplicate =
+    colorField?.name === sizeField?.name &&
+    colorMeasure === sizeMeasure &&
+    colorValue === elevationValue &&
+    colorDelta === elevationDelta;
   return (
     <tbody>
-      <Row
-        name={'total points'}
-        key="count"
-        value={String(data.points && data.points.length)}
-        isComparing={isComparing}
-      />
+      {Array.isArray(data.points) ? (
+        <Row
+          name={'total points'}
+          key="count"
+          value={String(data.points.length)}
+          isComparing={isComparing}
+        />
+      ) : null}
       {colorField && layer.visualChannels.color && colorMeasure ? (
         <Row
           name={colorMeasure}
@@ -359,7 +381,7 @@ const CellInfo = ({
           isComparing={isComparing}
         />
       ) : null}
-      {sizeField && layer.visualChannels.size && sizeMeasure ? (
+      {sizeField && layer.visualChannels.size && sizeMeasure && !isSizeMeasureDuplicate ? (
         <Row
           name={sizeMeasure}
           key="size"
@@ -390,6 +412,7 @@ const LayerHoverInfoFactory = () => {
     }
 
     const hasFieldsToShow =
+      data.donut ||
       (data.fieldValues && Object.keys(data.fieldValues).length > 0) ||
       (data.wmsFeatureData && data.wmsFeatureData.length > 0) ||
       (data.rasterFeatureData && data.rasterFeatureData.length > 0) ||
@@ -402,8 +425,10 @@ const LayerHoverInfoFactory = () => {
           {props.layer.config.label}
         </StyledLayerName>
         {hasFieldsToShow && <StyledDivider />}
-        <StyledTable className={props.primaryData ? 'comparing' : undefined}>
-          {data.wmsFeatureData || data.rasterFeatureData ? (
+        <StyledTable className={data.donut ? 'donut' : props.primaryData ? 'comparing' : undefined}>
+          {data.donut ? (
+            <DonutTooltip composition={data.donut} />
+          ) : data.wmsFeatureData || data.rasterFeatureData ? (
             <FeatureInfoRows
               rows={data.wmsFeatureData || data.rasterFeatureData}
               primaryRows={

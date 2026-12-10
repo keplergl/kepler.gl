@@ -139,7 +139,17 @@ export function mockStateWithFileUpload() {
     );
   });
 
-  return updatedState;
+  // Saved-map fixtures deliberately use a uniform GeoJSON fill, independent of defaults.
+  return applyActions(keplerGlReducer, updatedState, [
+    {
+      action: VisStateActions.layerVisualChannelConfigChange,
+      payload: [
+        updatedState.visState.layers.find(layer => layer.type === 'geojson'),
+        {colorField: null},
+        'color'
+      ]
+    }
+  ]);
 }
 
 function mockStateWithLayerCustomColorBreaksLegends() {
@@ -835,7 +845,8 @@ export const expectedSavedLayer0 = {
       fixedHeight: false,
       colorAggregation: 'count',
       sizeAggregation: 'count',
-      enable3d: false
+      enable3d: false,
+      zeroCountHeight: false
     },
     textLabel: [SAVED_AGGREGATION_COUNT_TEXT_LABEL]
   },
@@ -877,7 +888,8 @@ export const expectedLoadedLayer0 = {
       // LAYER_VIS_CONFIGS.aggregation.defaultValue is AGGREGATION_TYPES.average,
       colorAggregation: 'count',
       sizeAggregation: 'count',
-      enable3d: false
+      enable3d: false,
+      zeroCountHeight: false
     },
     colorField: null,
     colorScale: 'quantile',
@@ -934,7 +946,17 @@ export const expectedSavedLayer1 = {
       radiusRange: [0, 50],
       allowHover: true,
       showNeighborOnHover: false,
-      showHighlightColor: true
+      showHighlightColor: true,
+      glowEnabled: false,
+      glowExtent: 2,
+      glowStrength: 0.5,
+      pulseEnabled: false,
+      pulseMode: 'pulse',
+      pulseSpeed: 1,
+      pulseExpansion: 2,
+      pulseTrigger: 'continuous',
+      pulseTimeField: '',
+      pulseDurationMs: 1000
     }
   },
   visualChannels: {
@@ -979,7 +1001,17 @@ export const expectedLoadedLayer1 = {
       radiusRange: [0, 50],
       allowHover: true,
       showNeighborOnHover: false,
-      showHighlightColor: true
+      showHighlightColor: true,
+      glowEnabled: false,
+      glowExtent: 2,
+      glowStrength: 0.5,
+      pulseEnabled: false,
+      pulseMode: 'pulse',
+      pulseSpeed: 1,
+      pulseExpansion: 2,
+      pulseTrigger: 'continuous',
+      pulseTimeField: '',
+      pulseDurationMs: 1000
     },
     colorField: {
       name: 'gps_data.types',
@@ -1038,6 +1070,9 @@ export const expectedSavedLayer2 = {
       enable3d: false,
       wireframe: false,
       strokeOpacity: 0.8,
+      dashedLines: false,
+      dashLength: 3,
+      gapLength: 2,
       allowHover: true
     },
     textLabel: [DEFAULT_TEXT_LABEL]
@@ -1079,6 +1114,9 @@ export const expectedLoadedLayer2 = {
       strokeColorRange: DEFAULT_COLOR_RANGE,
       strokeColor: [11, 11, 11],
       strokeOpacity: 0.8,
+      dashedLines: false,
+      dashLength: 3,
+      gapLength: 2,
       radius: 10,
       sizeRange: [0, 10],
       radiusRange: [0, 50],

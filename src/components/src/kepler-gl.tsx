@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {Component, createRef, Dispatch} from 'react';
+import React, {Component, createRef, Dispatch, useContext, useMemo} from 'react';
 import Console from 'global/console';
 import {bindActionCreators} from 'redux';
 import styled, {withTheme, StyleSheetManager, ThemeProvider} from 'styled-components';
@@ -9,6 +9,7 @@ import {createSelector} from 'reselect';
 import {connect as keplerGlConnect} from './connect/keplergl-connect';
 import {IntlProvider} from 'react-intl';
 import {messages} from '@kepler.gl/localization';
+import {projectDataTimeFrame} from './animation/data-time-frame';
 import {RootContext, FeatureFlagsContextProvider, FeatureFlags} from './context';
 import {
   AttributionWithStyle,
@@ -46,21 +47,27 @@ import {
   THEME,
   DEFAULT_MAPBOX_API_URL,
   GEOCODER_DATASET_NAME,
+  GEOCODER_ICON_COLOR,
   MISSING_MAPBOX_TOKEN
 } from '@kepler.gl/constants';
 
 import SidePanelFactory from './side-panel';
-import MapContainerFactory from './map-container';
+import MapContainerFactory, {MapContainerProps} from './map-container';
 import MapsLayoutFactory from './maps-layout';
+import {MapViewStateContextProvider} from './map-view-state-context';
 import BottomWidgetFactory from './bottom-widget';
 import ModalContainerFactory from './modal-container';
 import PlotContainerFactory from './plot-container';
 import NotificationPanelFactory from './notification-panel';
 import GeoCoderPanelFactory from './geocoder-panel';
 import EffectManagerFactory from './effects/effect-manager';
+import EffectAnimationPreviewProvider, {
+  EffectAnimationPreviewContext
+} from './effects/effect-animation-preview';
 import DndContextFactory from './dnd-context';
 import {CloudListProvider} from './hooks/use-cloud-list-provider';
 import RemoteDatasetRefreshController from './remote-dataset-refresh-controller';
+import CameraTourPlaybackProvider from './side-panel/interaction-panel/camera-tour-playback-provider';
 
 import {
   filterObjectByPredicate,
@@ -232,6 +239,9 @@ export const sidePanelSelector = (props: KeplerGLProps, availableProviders, filt
   datasets: filteredDatasets,
   filters: props.visState.filters,
   layers: props.visState.layers,
+  annotations: props.visState.annotations,
+  cameraBookmarks: props.visState.cameraBookmarks,
+  cameraTour: props.visState.cameraTour,
   layerOrder: props.visState.layerOrder,
   layerClasses: props.visState.layerClasses,
   interactionConfig: props.visState.interactionConfig,
@@ -254,6 +264,7 @@ export const plotContainerSelector = (props: KeplerGLProps) => ({
   resolution: props.uiState.exportImage.resolution,
   legend: props.uiState.exportImage.legend,
   charts: props.uiState.exportImage.charts,
+  transparentBackground: props.uiState.exportImage.transparentBackground,
   center: props.uiState.exportImage.center,
   imageSize: props.uiState.exportImage.imageSize,
   escapeXhtmlForWebpack: props.uiState.exportImage.escapeXhtmlForWebpack,
@@ -277,11 +288,15 @@ export const bottomWidgetSelector = (props: KeplerGLProps, theme) => ({
   animationConfig: props.visState.animationConfig,
   visStateActions: props.visStateActions,
   toggleModal: props.uiStateActions.toggleModal,
-  sidePanelWidth: props.uiState.readOnly ? 0 : props.sidePanelWidth + theme.sidePanel.margin.left
+  sidePanelWidth:
+    props.readOnly || props.uiState.readOnly
+      ? 0
+      : props.sidePanelWidth + theme.sidePanel.margin.left
 });
 
 export const modalContainerSelector = (props: KeplerGLProps, rootNode) => ({
   appName: props.appName ? props.appName : DEFAULT_KEPLER_GL_PROPS.appName,
+  appWebsite: props.appWebsite,
   mapStyle: props.mapStyle,
   visState: props.visState,
   mapState: props.mapState,
@@ -319,7 +334,9 @@ export const geoCoderPanelSelector = (
   removeDataset: props.visStateActions.removeDataset,
   updateMap: props.mapStateActions.updateMap,
   appWidth: dimensions.width,
-  limitSearch: props.visState.interactionConfig.geocoder.config?.limitSearch ?? false
+  limitSearch: props.visState.interactionConfig.geocoder.config?.limitSearch ?? false,
+  focusMode: props.visState.interactionConfig.geocoder.config?.focusMode,
+  color: props.visState.interactionConfig.geocoder.config?.color ?? GEOCODER_ICON_COLOR
 });
 
 /**
@@ -517,6 +534,23 @@ function KeplerGlFactory(
   NotificationPanel: ReturnType<typeof NotificationPanelFactory>,
   DndContext: ReturnType<typeof DndContextFactory>
 ): React.ComponentType<KeplerGLBasicProps & {selector: (...args: any[]) => KeplerGlState}> {
+  const PreviewMapContainer = (props: MapContainerProps) => {
+    const preview = useContext(EffectAnimationPreviewContext);
+    const frame = useMemo(
+      () => projectDataTimeFrame(props.visState, preview?.animationTimeMs),
+      [props.visState, preview?.animationTimeMs]
+    );
+    return (
+      <MapContainer
+        {...props}
+        animationSourceVisState={props.visState}
+        animationSourceEffects={props.visState.effects}
+        animationTimeMs={preview?.animationTimeMs}
+        visState={preview?.effects ? {...frame, effects: preview.effects} : frame}
+      />
+    );
+  };
+
   /** @typedef {import('./kepler-gl').UnconnectedKeplerGlProps} KeplerGlProps */
   /** @augments React.Component<KeplerGlProps> */
   class KeplerGL extends Component<
@@ -679,7 +713,7 @@ function KeplerGlFactory(
 
       const mapContainers = !isSplit
         ? [
-            <MapContainer
+            <PreviewMapContainer
               primary={true}
               key={0}
               index={0}
@@ -689,7 +723,7 @@ function KeplerGlFactory(
             />
           ]
         : splitMaps.map((settings, index) => (
-            <MapContainer
+            <PreviewMapContainer
               key={index}
               index={index}
               primary={index === 1}
@@ -723,18 +757,43 @@ function KeplerGlFactory(
                         datasets={visState.datasets}
                         refreshDataset={this.props.visStateActions.refreshDataset}
                       />
-                      <DndContext visState={visState}>
-                        {!uiState.readOnly && !readOnly && <SidePanel {...sideFields} />}
-                        <MapsLayout
-                          className="maps"
+                      <EffectAnimationPreviewProvider
+                        effects={visState.effects}
+                        enabled={!uiState.currentModal && !isExportingImage}
+                        cameraTour={visState.cameraTour}
+                        cameraEnabled={Boolean(uiState.mapControls.cameraTour?.show)}
+                        updateMap={this.props.mapStateActions.updateMap}
+                        globe={Boolean(this.props.mapState.globe?.enabled)}
+                        layers={visState.layers}
+                        animationConfig={visState.animationConfig}
+                        filters={visState.filters}
+                        layerOrder={visState.layerOrder}
+                        annotations={visState.annotations}
+                      >
+                        <CameraTourPlaybackProvider
+                          tour={visState.cameraTour}
                           mapState={this.props.mapState}
-                          onSetSwipeComparePercentage={
-                            this.props.mapStateActions.setSwipeComparePercentage
-                          }
+                          updateMap={this.props.mapStateActions.updateMap}
+                          enabled={Boolean(uiState.mapControls.cameraTour?.show)}
+                          request={uiState.cameraTourPlaybackRequest}
                         >
-                          {mapContainers}
-                        </MapsLayout>
-                      </DndContext>
+                          <MapViewStateContextProvider mapState={this.props.mapState}>
+                            <DndContext visState={visState}>
+                              {!uiState.readOnly && !readOnly && <SidePanel {...sideFields} />}
+                              <MapsLayout
+                                provideViewState={false}
+                                className="maps"
+                                mapState={this.props.mapState}
+                                onSetSwipeComparePercentage={
+                                  this.props.mapStateActions.setSwipeComparePercentage
+                                }
+                              >
+                                {mapContainers}
+                              </MapsLayout>
+                            </DndContext>
+                          </MapViewStateContextProvider>
+                        </CameraTourPlaybackProvider>
+                      </EffectAnimationPreviewProvider>
                       {isExportingImage && <PlotContainer {...plotContainerFields} />}
                       {/* 1 geocoder: single mode OR split mode and synced viewports */}
                       {!isViewportDisjointed(this.props) && interactionConfig.geocoder.enabled && (
@@ -760,6 +819,7 @@ function KeplerGlFactory(
                           rootRef={this.bottomWidgetRef}
                           {...bottomWidgetFields}
                           containerW={dimensions.width}
+                          readOnly={readOnly}
                           theme={theme}
                         />
                       </BottomWidgetOuter>

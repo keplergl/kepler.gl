@@ -2,6 +2,34 @@
 // Copyright contributors to the kepler.gl project
 
 // UTILS
+export {
+  DEFAULT_RULER_STYLE,
+  normalizeRulerStyle,
+  normalizeAnnotationLabelBackground
+} from './annotation-ruler';
+export {
+  normalizeAnnotationViewport,
+  normalizeAnnotationReadout,
+  normalizeAnnotationCaption
+} from './annotation-caption';
+export {getCameraSnapshot, normalizeCameraBookmarks, cameraForMap} from './camera-utils';
+export {normalizeCameraTour, getCameraTourDuration, evaluateCameraTour} from './camera-tour';
+export {
+  getLayerOpacityFactor,
+  getAnnotationOpacityDuration,
+  VISIBILITY_PROPERTY,
+  getAnimatedVisibility,
+  getAnimatedNumber,
+  getAnimationGroups,
+  getAnimatableProperties,
+  DEFAULT_LAYER_ANIMATABLE_PROPS,
+  normalizeLayerPropertyTransitions,
+  getLayerPropertyTransitions,
+  getLayerAnimationTracks,
+  getLayerAnimationDuration,
+  getLayerAnimationOpacityFactor,
+  getLayerAnimatedConfig
+} from './layer-visibility';
 
 export {
   colorMaybeToRGB,
@@ -50,6 +78,12 @@ export type {
 export {
   adjustValueToAnimationWindow,
   getBinThresholds,
+  getNumericBinThresholds,
+  getNumericPlotInterval,
+  getNumericRangeMinimum,
+  nextDown,
+  nextUp,
+  getFilterBinThresholds,
   intervalBinFromMarks,
   histogramFromThreshold,
   histogramFromValues,
@@ -60,6 +94,7 @@ export {
   runGpuFilterForPlot,
   updateTimeFilterPlotType,
   getLineChart,
+  getCategoricalHistogram,
   mergePlotGroupBy,
   lineChartSeriesLegend,
   defaultPlotGroupColorRange,
@@ -69,6 +104,7 @@ export {
   DEFAULT_PLOT_NUM_GROUPS,
   MAX_PLOT_NUM_GROUPS
 } from './plot';
+export {getLayerHistogram, isLayerHistogramSupported} from './layer-histogram';
 // eslint-disable-next-line prettier/prettier
 export * from './data-utils';
 export type {FieldFormatter} from './data-utils';
@@ -88,6 +124,7 @@ export {maybeHexToGeo, getPositionFromHexValue} from './position-utils';
 export {
   datasetColorMaker,
   findDefaultColorField,
+  findDefaultColorFieldWithValues,
   getFieldFormatLabels,
   getFormatLabels,
   validateInputData
@@ -95,6 +132,9 @@ export {
 export {exportMapToHTML} from './export-map-html';
 export {
   calculateExportImageSize,
+  isValidCustomPngSize,
+  MAX_CUSTOM_PNG_EDGE,
+  MAX_CUSTOM_PNG_PIXELS,
   convertToPng,
   dataURItoBlob,
   downloadFile,
@@ -158,6 +198,8 @@ export * from './map-utils';
 
 export {
   ArrowDataContainer,
+  createArrowVector,
+  convertStructToFixedSizeList,
   compactArrowTable,
   arrowDataTypeToAnalyzerDataType,
   arrowDataTypeToFieldType,
@@ -257,3 +299,18 @@ export type {KeplerTableModel} from './types';
 
 export {valueToPosition, positionToValue, createSliderScale} from './slider-scale-utils';
 export type {SliderScaleConfig} from './slider-scale-utils';
+
+export {
+  DEFAULT_ANNOTATION_ELEVATION,
+  DEFAULT_MAP_HEIGHT_ELEVATION,
+  ELEVATION_UNIT_METERS,
+  normalizeAnnotationElevation,
+  getAnnotationElevationLabels,
+  getElevationReferenceStatus
+} from './annotation-elevation';
+
+export {
+  DEFAULT_ANNOTATION_VERTICAL_SCALE,
+  normalizeAnnotationVerticalScale,
+  getAnnotationVerticalScaleTicks
+} from './annotation-vertical-scale';

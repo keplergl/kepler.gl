@@ -222,6 +222,25 @@ export const LAYER_VIS_CONFIGS: LayerVisConfigSettings = {
     property: 'radiusRange',
     allowCustomValue: true
   },
+  clusterRadiusInMeters: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.clusterRadiusInMeters',
+    description: 'layerVisConfigs.clusterRadiusInMetersDescription',
+    group: PROPERTY_GROUPS.radius,
+    property: 'clusterRadiusInMeters'
+  },
+  clusterRadiusMeters: {
+    type: 'number',
+    label: 'layerVisConfigs.clusterRadiusMeters',
+    defaultValue: 40,
+    isRanged: false,
+    range: [1, 10000],
+    step: 1,
+    group: PROPERTY_GROUPS.radius,
+    property: 'clusterRadiusMeters',
+    allowCustomValue: true
+  },
   minClusterSize: {
     type: 'number',
     label: 'layerVisConfigs.minClusterSize',
@@ -660,8 +679,11 @@ export const LAYER_TYPES = keyMirror({
   hexagon: null,
   geojson: null,
   cluster: null,
+  donut: null,
   icon: null,
   heatmap: null,
+  contour: null,
+  voronoi: null,
   hexagonId: null,
   '3D': null,
   trip: null,
@@ -674,7 +696,8 @@ export const LAYER_TYPES = keyMirror({
   rasterTile: null,
   wms: null,
   tile3d: null,
-  bitmap: null
+  bitmap: null,
+  zarr: null
 });
 
 export const EDITOR_AVAILABLE_LAYERS: string[] = [
@@ -683,9 +706,13 @@ export const EDITOR_AVAILABLE_LAYERS: string[] = [
   LAYER_TYPES.grid,
   LAYER_TYPES.hexagon,
   LAYER_TYPES.cluster,
+  LAYER_TYPES.donut,
   LAYER_TYPES.arc,
   LAYER_TYPES.line,
+  LAYER_TYPES.flow,
   LAYER_TYPES.hexagonId,
   LAYER_TYPES.geojson,
-  LAYER_TYPES.heatmap
+  LAYER_TYPES.heatmap,
+  LAYER_TYPES.contour,
+  LAYER_TYPES.voronoi
 ];

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {CompositeLayer, GetPickingInfoParams, LayersList, PickingInfo} from '@deck.gl/core';
+import {
+  CompositeLayer,
+  GetPickingInfoParams,
+  LayersList,
+  PickingInfo,
+  UpdateParameters
+} from '@deck.gl/core';
 import {ScatterplotLayer} from '@deck.gl/layers';
 
 import geoViewport from '@mapbox/geo-viewport';
@@ -37,13 +43,20 @@ function processGeoJSON(this: CPUAggregator, step, props, aggregation, {viewport
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function getClusters(this: CPUAggregator, step, props, aggregation, {viewport}) {
   const {geoJSON, clusterBuilder} = this.state;
-  const {clusterRadius, zoom, width, height, minPointCount} = props;
+  const {clusterRadius, clusterRadiusInMeters, zoom, width, height, minPointCount} = props;
   const {longitude, latitude} = viewport;
 
   // zoom needs to be an integer for the different map utils. Also helps with cache key.
   const bbox = geoViewport.bounds([longitude, latitude], zoom, [width, height]);
   const clusters =
-    clusterBuilder?.clustersAtZoom({bbox, clusterRadius, geoJSON, zoom, minPointCount}) ?? [];
+    clusterBuilder?.clustersAtZoom({
+      bbox,
+      clusterRadius,
+      clusterRadiusInMeters,
+      geoJSON,
+      zoom,
+      minPointCount
+    }) ?? [];
 
   this.setState({
     layerData: {data: clusters}
@@ -82,8 +95,15 @@ export const clusterAggregation: AggregationType = {
     {
       key: 'clustering',
       triggers: {
+        viewport: {
+          prop: 'viewport',
+          updateTrigger: 'viewport'
+        },
         clusterRadius: {
           prop: 'clusterRadius'
+        },
+        clusterRadiusInMeters: {
+          prop: 'clusterRadiusInMeters'
         },
         zoom: {
           prop: 'zoom'
@@ -152,6 +172,7 @@ const clusterLayerDimensions: [DimensionType<RGBAColor>, DimensionType<number>] 
 
 const defaultProps = {
   clusterRadius: defaultRadius,
+  clusterRadiusInMeters: false,
   minPointCount: defaultMinPointCount,
   colorDomain: null,
   colorRange: DEFAULT_COLOR_RANGE,
@@ -185,6 +206,10 @@ export default class ClusterLayer extends CompositeLayer {
     };
   }
 
+  shouldUpdateState(params: UpdateParameters<this>): boolean {
+    return super.shouldUpdateState(params) || params.changeFlags.viewportChanged;
+  }
+
   updateState({
     oldProps,
     props,
@@ -196,7 +221,18 @@ export default class ClusterLayer extends CompositeLayer {
   }) {
     this.setState({
       aggregatorState: (this.state as unknown as ClusterLayerState).cpuAggregator.updateState(
-        {oldProps, props, changeFlags},
+        {
+          oldProps,
+          props,
+          changeFlags: {
+            ...changeFlags,
+            // Refresh the viewport query without rebuilding the GeoJSON or cluster index.
+            updateTriggersChanged: {
+              ...changeFlags.updateTriggersChanged,
+              viewport: changeFlags.viewportChanged
+            }
+          }
+        },
         {
           viewport: this.context.viewport,
           // @ts-expect-error props passed for internal calculation

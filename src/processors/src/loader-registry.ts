@@ -6,6 +6,7 @@ import {REMOTE_FILE_FORMATS, type RemoteFileFormat} from '@kepler.gl/constants';
 import {getApplicationConfig} from '@kepler.gl/utils';
 
 import {KeplerCSVLoader} from './kepler-csv-loader';
+import {KeplerExcelLoader} from './kepler-excel-loader';
 
 export type KeplerLoaderEntry = {
   id: string;
@@ -24,6 +25,7 @@ function getFileExtension(fileName = ''): string {
   return match ? match[1].toLowerCase() : '';
 }
 
+const JSON_MIME_TYPES = ['application/json', 'application/geo+json'];
 const NDJSON_EXTENSIONS = ['ndjson', 'jsonl', 'ndgeojson', 'geojsonl', 'ldgeojson'];
 const NDJSON_MIME_TYPES = [
   'application/x-ndjson',
@@ -45,8 +47,11 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
   {
     id: 'json',
     extensions: ['json', 'geojson'],
-    mimeTypes: ['application/json', 'application/geo+json'],
-    load: async () => (await import('@loaders.gl/json')).JSONLoader
+    mimeTypes: JSON_MIME_TYPES,
+    load: async () => ({
+      ...(await import('@loaders.gl/json')).JSONLoader,
+      mimeTypes: JSON_MIME_TYPES
+    })
   },
   {
     id: 'ndjson',
@@ -57,7 +62,12 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
       return {
         ...NDJSONLoader,
         extensions: NDJSON_EXTENSIONS,
-        mimeTypes: NDJSON_MIME_TYPES
+        mimeTypes: NDJSON_MIME_TYPES,
+        async *parseInBatches(...args: Parameters<typeof NDJSONLoader.parseInBatches>) {
+          for await (const batch of NDJSONLoader.parseInBatches(...args)) {
+            yield {...batch, mimeType: 'application/x-ndjson'};
+          }
+        }
       };
     }
   },
@@ -104,15 +114,19 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     }
   },
   {
-    id: 'excel',
-    extensions: ['xlsx', 'xls', 'xlsm', 'xlsb'],
-    mimeTypes: [
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'application/vnd.ms-excel',
-      'application/vnd.ms-excel.sheet.macroenabled.12',
-      'application/vnd.ms-excel.sheet.binary.macroenabled.12'
-    ],
-    load: async () => (await import('@loaders.gl/excel')).ExcelLoader
+    id: KeplerExcelLoader.id,
+    extensions: KeplerExcelLoader.extensions,
+    mimeTypes: KeplerExcelLoader.mimeTypes,
+    load: async () => {
+      // loaders.gl handles Node's opt-in worker_threads separately.
+      if (typeof Worker === 'undefined') return KeplerExcelLoader;
+      if (typeof URL.createObjectURL !== 'function') return {...KeplerExcelLoader, worker: false};
+      const {default: workerUrl} = await import('#excel-worker-url');
+      return {
+        ...KeplerExcelLoader,
+        options: {excel: {...KeplerExcelLoader.options.excel, workerUrl}}
+      };
+    }
   },
   {
     id: 'flatgeobuf',
@@ -177,7 +191,8 @@ const TOKEN_TO_LOADER_ID: Record<string, string> = {
   xlsb: 'excel',
   excel: 'excel',
   fgb: 'flatgeobuf',
-  flatgeobuf: 'flatgeobuf'
+  flatgeobuf: 'flatgeobuf',
+  pmtiles: 'pmtiles'
 };
 
 const REMOTE_FORMAT_TO_LOADER_ID: Record<Exclude<RemoteFileFormat, 'auto'>, string> = {

@@ -31,7 +31,9 @@ import {
   LayerOrder,
   LayerOrderGroup,
   ProtoDataset,
-  ChartConfig
+  ChartConfig,
+  CameraBookmark,
+  CameraTour
 } from '@kepler.gl/types';
 import {createAction} from '@reduxjs/toolkit';
 
@@ -851,6 +853,12 @@ export function removeChart(
   };
 }
 
+/** Replace the ordered collection of saved camera bookmarks. */
+export const setCameraBookmarks = createAction<CameraBookmark[]>(ActionTypes.SET_CAMERA_BOOKMARKS);
+
+/** Replace the single authored camera tour; null removes it. */
+export const setCameraTour = createAction<CameraTour | null>(ActionTypes.SET_CAMERA_TOUR);
+
 // Annotation Actions
 
 export type AddAnnotationUpdaterAction = {
@@ -1117,7 +1125,8 @@ export type AddToDatasetOptions = {
   /**
    * Field name used as a unique key. Matching rows are replaced in place;
    * keys that are not in the table are appended. Last incoming row wins when
-   * the same key appears twice. Row tables only — Arrow/DuckDB no-op with a warning.
+   * the same key appears twice. DuckDB tables no-op with a warning. Nested, binary, and
+   * geoarrow Arrow columns also no-op (primitive Arrow columns concat in place).
    */
   upsertBy?: string;
 };
@@ -1128,13 +1137,14 @@ export type AddToDatasetUpdaterAction = {
   options?: AddToDatasetOptions;
 };
 /**
- * Append rows to an existing in-memory row dataset without `addDataToMap`.
+ * Append rows to an existing in-memory row or Arrow dataset without `addDataToMap`.
  * Keeps layer identity and style. Pass `options.upsertBy` to replace rows that
  * share that key and append the rest.
  *
- * Not implemented for Arrow or DuckDB tables (no INSERT / concat yet); those
- * calls warn and leave the table unchanged. Use `addDataToMap` with
- * `keepExistingConfig` for a full replace.
+ * DuckDB tables (no INSERT yet) warn and leave the table unchanged. Arrow
+ * tables concat primitive columns in place; nested, binary, and geoarrow
+ * columns are rejected. Use `addDataToMap` with `keepExistingConfig` for a
+ * full replace.
  * @memberof visStateActions
  * @param dataId dataset id
  * @param rows one row or an array of rows (arrays in field order, or objects keyed by field name)
@@ -1166,12 +1176,12 @@ export type RemoveFromDatasetUpdaterAction = {
   byField?: RemoveFromDatasetByField;
 };
 /**
- * Delete rows from an existing in-memory row dataset without restyling layers.
+ * Delete rows from an existing in-memory row or Arrow dataset without restyling layers.
  * The second argument is either row indexes or `{field, values}` to match a
  * column (e.g. an id). Out-of-range indexes are a no-op for the whole action.
  *
- * Not implemented for Arrow or DuckDB tables; those calls warn and leave the
- * table unchanged. For a full table replace use `addDataToMap` with
+ * DuckDB tables warn and leave the table unchanged. Arrow tables concat the
+ * kept slices in place. For a full table replace use `addDataToMap` with
  * `keepExistingConfig`.
  * @memberof visStateActions
  * @param dataId dataset id
@@ -1372,6 +1382,7 @@ export type LoadColumnStatsSuccessUpdaterAction = {
   fieldName: string;
   result: any;
   filterProps?: any;
+  fieldType?: string;
 };
 
 /**
@@ -1383,7 +1394,8 @@ export function loadColumnStatsSuccess(
   dataId: string,
   fieldName: string,
   result: any,
-  filterProps?: any
+  filterProps?: any,
+  request?: {fieldType: string}
 ): Merge<
   LoadColumnStatsSuccessUpdaterAction,
   {type: typeof ActionTypes.LOAD_COLUMN_STATS_SUCCESS}
@@ -1393,7 +1405,8 @@ export function loadColumnStatsSuccess(
     dataId,
     fieldName,
     result,
-    filterProps
+    filterProps,
+    ...request
   };
 }
 
@@ -1401,6 +1414,7 @@ export type LoadColumnStatsErrorUpdaterAction = {
   dataId: string;
   fieldName: string;
   error: Error;
+  fieldType?: string;
 };
 
 /**
@@ -1411,13 +1425,15 @@ export type LoadColumnStatsErrorUpdaterAction = {
 export function loadColumnStatsError(
   dataId: string,
   fieldName: string,
-  error: Error
+  error: Error,
+  request?: {fieldType: string}
 ): Merge<LoadColumnStatsErrorUpdaterAction, {type: typeof ActionTypes.LOAD_COLUMN_STATS_ERROR}> {
   return {
     type: ActionTypes.LOAD_COLUMN_STATS_ERROR,
     dataId,
     fieldName,
-    error
+    error,
+    ...request
   };
 }
 
@@ -1579,6 +1595,33 @@ export function renameTableColumn(
     dataId,
     fieldName,
     newName
+  };
+}
+
+export type ChangeTableColumnTypeUpdaterAction = {
+  dataId: string;
+  fieldName: string;
+  newType: string;
+};
+/**
+ * Convert every value in a dataset column and update its field type atomically.
+ * Invalid values leave the dataset unchanged and produce an error notification.
+ * @param dataId - dataset id
+ * @param fieldName - column name
+ * @param newType - target kepler.gl field type
+ * @returns action
+ * @public
+ */
+export function changeTableColumnType(
+  dataId: string,
+  fieldName: string,
+  newType: string
+): Merge<ChangeTableColumnTypeUpdaterAction, {type: typeof ActionTypes.CHANGE_TABLE_COLUMN_TYPE}> {
+  return {
+    type: ActionTypes.CHANGE_TABLE_COLUMN_TYPE,
+    dataId,
+    fieldName,
+    newType
   };
 }
 
@@ -2394,6 +2437,7 @@ type FileContent = {
   fileName: string;
   header: string[];
   data: any;
+  prepareProgressiveReplay?: boolean;
 };
 export type NextFileBatchUpdaterAction = {
   payload: {

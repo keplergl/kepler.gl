@@ -4,16 +4,18 @@
 import {generateHashId} from '@kepler.gl/common-utils';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {ProtoDataset} from '@kepler.gl/types';
+import {timeToUnixMilli} from '@kepler.gl/utils';
 
 import {aggregateValues, resultFieldType} from './aggregations';
 import {copyFieldAs, makeResultProtoDataset, uniqueColumnName} from './proto-dataset';
+import {datasetMapKey} from './structured-key';
 import {findFieldByName, rowCount, rowValue} from './table-helpers';
 import {DatasetOpsTable, GroupByDatasetConfig} from './types';
 
 const NULL_GROUP_KEY = Symbol('dataset-ops-null-group');
 
-function groupMapKey(key: unknown): string | symbol {
-  return key === null || key === undefined ? NULL_GROUP_KEY : String(key);
+function groupMapKey(key: unknown): string | symbol | object {
+  return key === null || key === undefined ? NULL_GROUP_KEY : datasetMapKey(key);
 }
 
 export function groupByDataset(
@@ -28,7 +30,7 @@ export function groupByDataset(
   const aggregationEntries = Object.entries(config.aggregations).filter(
     ([fieldName]) => fieldName !== groupField.name
   );
-  const grouped = new Map<string | symbol, {key: unknown; indexes: number[]}>();
+  const grouped = new Map<string | symbol | object, {key: unknown; indexes: number[]}>();
   const n = rowCount(dataset);
 
   for (let i = 0; i < n; i++) {
@@ -50,20 +52,44 @@ export function groupByDataset(
       throw new Error(`Aggregation field "${fieldName}" was not found`);
     }
     const name = uniqueColumnName(`${fieldName}_${technique}`, usedNames);
+    const isTimeExtremum =
+      (technique === 'minimum' || technique === 'maximum') &&
+      (sourceField.type === ALL_FIELD_TYPES.timestamp || sourceField.type === ALL_FIELD_TYPES.date);
     fields.push({
       name,
+      ...(isTimeExtremum ? {format: sourceField.format} : {}),
       type: resultFieldType(technique, sourceField.type),
       analyzerType:
         technique === 'count' || technique === 'countUnique'
           ? ALL_FIELD_TYPES.integer
           : sourceField.analyzerType || sourceField.type
     });
-    return {sourceField, technique};
+    return {sourceField, technique, isTimeExtremum};
   });
 
   const rows = Array.from(grouped.values()).map(({key, indexes}) => {
     const row: unknown[] = [key];
-    for (const {sourceField, technique} of aggMeta) {
+    for (const {sourceField, technique, isTimeExtremum} of aggMeta) {
+      if (isTimeExtremum) {
+        let selectedValue: unknown = null;
+        let selectedTime: number | null = null;
+        for (const index of indexes) {
+          const value = rowValue(dataset, index, sourceField);
+          const time = timeToUnixMilli(value as string | number | Date, sourceField.format || '');
+          if (
+            time !== null &&
+            Number.isFinite(time) &&
+            (selectedTime === null ||
+              (technique === 'minimum' ? time < selectedTime : time > selectedTime))
+          ) {
+            // Compare normalized instants, preserving the first original value on ties.
+            selectedValue = value;
+            selectedTime = time;
+          }
+        }
+        row.push(selectedValue);
+        continue;
+      }
       const values = indexes.map(index => rowValue(dataset, index, sourceField));
       row.push(aggregateValues(values, technique));
     }
@@ -77,6 +103,7 @@ export function groupByDataset(
     label: config.label || `group-by-${config.resultId || generateHashId(6)}`,
     resultId: config.resultId,
     fields,
-    rows
+    rows,
+    normalizeBigInts: true
   });
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import memoize from 'es-toolkit/compat/memoize';
 import uniq from 'es-toolkit/compat/uniq';
 import {interpolateArray} from 'd3-interpolate';
@@ -37,7 +38,11 @@ import {
   applyFiltersToTableColumns
 } from '../geojson-layer/geojson-utils';
 
-import {isTripGeoJsonField, parseTripGeoJsonTimestamp} from './trip-utils';
+import {
+  getAnimationDomainFromTimestamps,
+  isTripGeoJsonField,
+  parseTripGeoJsonTimestamp
+} from './trip-utils';
 import TripInfoModalFactory from './trip-info-modal';
 import {bisectRight} from 'd3-array';
 import {
@@ -59,12 +64,17 @@ import {DataContainerInterface} from '@kepler.gl/utils';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {ScenegraphLayer as DeckScenegraphLayer} from '@deck.gl/mesh-layers';
 import {fetchGltf} from '../scenegraph-layer/scenegraph-layer';
+import type {Feature, LineString} from 'geojson';
 
 export type TripLayerVisConfigSettings = {
   opacity: VisConfigNumber;
   thickness: VisConfigNumber;
   colorRange: VisConfigColorRange;
   trailLength: VisConfigNumber;
+  sizeScale: VisConfigNumber;
+  adjustRoll: VisConfigNumber;
+  adjustPitch: VisConfigNumber;
+  adjustYaw: VisConfigNumber;
   sizeRange: VisConfigRange;
   scenegraphCustomModelUrl: VisConfigInput;
 };
@@ -303,6 +313,7 @@ export default class TripLayer extends Layer {
 
   dataToFeature: GeojsonDataMaps;
   dataToTimeStamp: any[];
+  private _filteredTimestamps = new WeakMap<Feature, number[]>();
   getFeature: (columns: TripLayerColumnsConfig) => (dataContainer: DataContainerInterface) => any;
   _layerInfoModal: Record<string, () => JSX.Element>;
 
@@ -327,6 +338,61 @@ export default class TripLayer extends Layer {
   static get type(): 'trip' {
     return 'trip';
   }
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Trail color', type: 'color'},
+      {name: 'scenegraphColor', label: 'Model color', type: 'color'},
+      {
+        name: 'thickness',
+        label: 'Stroke width',
+        range: this.visConfigSettings.thickness.range,
+        step: this.visConfigSettings.thickness.step
+      },
+      {
+        name: 'trailLength',
+        label: 'Trail length',
+        range: this.visConfigSettings.trailLength.range,
+        step: this.visConfigSettings.trailLength.step
+      },
+      {
+        name: 'sizeScale',
+        label: 'Model size',
+        range: this.visConfigSettings.sizeScale.range,
+        step: this.visConfigSettings.sizeScale.step
+      },
+      {
+        name: 'adjustRoll',
+        label: 'Model roll',
+        range: this.visConfigSettings.adjustRoll.range,
+        step: this.visConfigSettings.adjustRoll.step
+      },
+      {
+        name: 'adjustPitch',
+        label: 'Model pitch',
+        range: this.visConfigSettings.adjustPitch.range,
+        step: this.visConfigSettings.adjustPitch.step
+      },
+      {
+        name: 'adjustYaw',
+        label: 'Model yaw',
+        range: this.visConfigSettings.adjustYaw.range,
+        step: this.visConfigSettings.adjustYaw.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' || !this.config.colorField) &&
+        (!['sizeScale', 'adjustRoll', 'adjustPitch', 'adjustYaw', 'scenegraphColor'].includes(
+          prop.name
+        ) ||
+          this.config.visConfig.scenegraphEnabled) &&
+        (prop.name !== 'scenegraphColor' ||
+          (this.config.visConfig.scenegraphColorEnabled &&
+            !this.config.visConfig.scenegraphUseTrailColor))
+    );
+  }
+
   get type() {
     return TripLayer.type;
   }
@@ -368,7 +434,7 @@ export default class TripLayer extends Layer {
         accessor: 'getWidth',
         condition: config => config.visConfig.stroked,
         nullValue: 0,
-        getAttributeValue: () => d => d.properties.lineWidth || defaultLineWidth
+        getAttributeValue: () => d => d.properties.lineWidth ?? defaultLineWidth
       },
       adjustRoll: {
         fixed: 'fixedRoll',
@@ -551,7 +617,7 @@ export default class TripLayer extends Layer {
       // index for dataContainer is saved to feature.properties
       return dataContainer.row(object.properties.index);
     }
-    return this._findDatumForFeatureByTime(object.properties.index, animationConfig)?.datum;
+    return this._findDatumForFeatureByTime(object, animationConfig)?.datum;
   }
 
   calculateDataAttribute(dataset: KeplerTable) {
@@ -591,7 +657,7 @@ export default class TripLayer extends Layer {
       }
 
       const getText = (f, animationConfig) => {
-        const {datum} = this._findDatumForFeatureByTime(f.properties.index, animationConfig);
+        const {datum} = this._findDatumForFeatureByTime(f, animationConfig);
         return getSingleTextLabelValue({field, format: ''}, datum);
       };
 
@@ -608,13 +674,38 @@ export default class TripLayer extends Layer {
     });
   }
 
+  private _getTimestamps(feature: Feature<LineString, {index: number}>) {
+    const {index} = feature.properties;
+    const timestamps = this.dataToTimeStamp[index];
+    const originalFeature = this.dataToFeature[index] as Feature<LineString, {index: number}>;
+    if (
+      !timestamps ||
+      this.config.columnMode !== COLUMN_MODE_TABLE ||
+      feature === originalFeature
+    ) {
+      return timestamps;
+    }
+
+    const cached = this._filteredTimestamps.get(feature);
+    if (cached) return cached;
+
+    // Filtering creates new features; cache their timestamps across animation frames.
+    // Coordinate references preserve the ordering of the normalized source timestamps.
+    const retainedCoordinates = new Set(feature.geometry.coordinates);
+    const filteredTimestamps = timestamps.filter((_, i) =>
+      retainedCoordinates.has(originalFeature.geometry.coordinates[i])
+    );
+    this._filteredTimestamps.set(feature, filteredTimestamps);
+    return filteredTimestamps;
+  }
+
   // Called from gpu-filter-utils.getFilterValueAccessor(), which passes
   // (dataContainer, feature, fieldIndex). The trip carries its own materialised
   // rows in properties.values, so the data container is not needed here.
   _getColumnModeValueAccessor = (dc, feature) => {
     return field => {
       if (field.fieldIdx === this.config.columns.timestamp?.fieldIdx) {
-        return this.dataToTimeStamp[feature.properties.index];
+        return this._getTimestamps(feature);
       }
       return feature.properties.values.map(v => field.valueAccessor(v));
     };
@@ -680,7 +771,7 @@ export default class TripLayer extends Layer {
       data,
       getFilterValue,
       getPath: d => d.geometry.coordinates,
-      getTimestamps: d => this.dataToTimeStamp[d.properties.index],
+      getTimestamps: d => this._getTimestamps(d),
       textLabels,
       ...accessors
     };
@@ -698,6 +789,7 @@ export default class TripLayer extends Layer {
   updateLayerMeta(dataset: KeplerTable) {
     const {dataContainer} = dataset;
     let getFeature;
+    let timestamps: ReturnType<typeof parseTripGeoJsonTimestamp>;
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
       getFeature = this.getPositionAccessor(dataContainer);
       if (getFeature === this.meta.getFeature) {
@@ -705,14 +797,28 @@ export default class TripLayer extends Layer {
         return;
       }
       this.dataToFeature = getGeojsonDataMaps(dataContainer, getFeature);
+      timestamps = parseTripGeoJsonTimestamp(this.dataToFeature);
     } else {
       this.dataContainer = dataContainer;
-      this.dataToFeature = groupColumnsAsGeoJson(dataContainer, this.config.columns, 'timestamp');
+      const dataToTimeStamp: number[][] = [];
+      this.dataToFeature = groupColumnsAsGeoJson(
+        dataContainer,
+        this.config.columns,
+        'timestamp',
+        dataToTimeStamp
+      );
+      timestamps = {
+        dataToTimeStamp,
+        animationDomain: dataToTimeStamp.length
+          ? getAnimationDomainFromTimestamps(dataToTimeStamp)
+          : null
+      };
     }
 
-    const {dataToTimeStamp, animationDomain} = parseTripGeoJsonTimestamp(this.dataToFeature);
+    const {dataToTimeStamp, animationDomain} = timestamps;
 
     this.dataToTimeStamp = dataToTimeStamp;
+    this._filteredTimestamps = new WeakMap();
     this.updateAnimationDomain(animationDomain);
 
     // get bounds from features
@@ -817,7 +923,7 @@ export default class TripLayer extends Layer {
 
     const getPixelOffset = getTextOffsetByRadius(10, () => 1, mapState);
     const getPosition = f => {
-      const {coords} = this._findDatumForFeatureByTime(f.properties.index, animationConfig);
+      const {coords} = this._findDatumForFeatureByTime(f, animationConfig);
       if (!coords) {
         return [0, 0, -Number.MAX_VALUE];
       }
@@ -932,10 +1038,7 @@ export default class TripLayer extends Layer {
     }
 
     return feature => {
-      const dataForTime = this._findDatumForFeatureByTime(
-        feature.properties.index,
-        animationConfig
-      );
+      const dataForTime = this._findDatumForFeatureByTime(feature, animationConfig);
       const {idx} = dataForTime;
       const {coordinates} = feature.geometry;
       let roll = 0;
@@ -1011,9 +1114,15 @@ export default class TripLayer extends Layer {
       prevYaw = idx > 1 ? getYawFromSpeedVector(coordinates[idx - 2], coordinates[idx - 1]) : 0;
       nextYaw = getYawFromSpeedVector(coordinates[idx - 1], coordinates[idx]);
     }
-    if (idx > 1) {
+    if (
+      idx > 1 ||
+      (yawField &&
+        Number.isFinite(prevDatum?.[yawField.fieldIdx]) &&
+        Number.isFinite(datum?.[yawField.fieldIdx]) &&
+        Number.isFinite(advancement))
+    ) {
       yaw = interpolateAngle(prevYaw ?? 0, nextYaw ?? 0, advancement);
-    } else if (idx > 0) {
+    } else if (idx > 0 || (idx === 0 && yawField && datum)) {
       yaw = nextYaw ?? 0;
     }
     return yaw;
@@ -1029,11 +1138,8 @@ export default class TripLayer extends Layer {
           case COLUMN_MODE_TABLE:
             return feature => {
               const colors = data.getColor(feature);
-              if (this.config.colorField) {
-                const {idx} = this._findDatumForFeatureByTime(
-                  feature.properties.index,
-                  animationConfig
-                );
+              if (this.config.colorField && Array.isArray(colors[0])) {
+                const {idx} = this._findDatumForFeatureByTime(feature, animationConfig);
                 return idx >= 0 ? colors[idx] : SCENEGRAPH_DEFAULT_COLOR;
               }
               return colors;
@@ -1049,18 +1155,16 @@ export default class TripLayer extends Layer {
   }
 
   private _findDatumForFeatureByTime(
-    featureIndex: number,
+    feature,
     animationConfig: AnimationConfig,
     interpolateCoords = true
   ): DatumForFeatureByTime {
     const {currentTime} = animationConfig ?? {};
     if (notNullorUndefined(currentTime)) {
-      const object = this.dataToFeature[featureIndex];
-      const timestamps = this.dataToTimeStamp[featureIndex];
+      const timestamps = this._getTimestamps(feature) ?? [];
       let idx = bisectRight(timestamps, currentTime);
-      // @ts-expect-error type geometry?
-      const coordinates = object?.geometry?.coordinates;
-      if (!coordinates) {
+      const coordinates = feature?.geometry?.coordinates;
+      if (!coordinates?.length || !timestamps.length) {
         return {idx: -1, coords: null, datum: null, prevDatum: null, advancement: 0};
       }
       if (idx >= coordinates.length) idx = coordinates.length - 1;
@@ -1069,7 +1173,10 @@ export default class TripLayer extends Layer {
         let coords = coordinates[idx].slice(0, 3);
         const prevCoords = idx > 0 ? coordinates[idx - 1].slice(0, 3) : null;
         const timeDiff = idx > 0 ? timestamps[idx] - timestamps[idx - 1] : 0;
-        const advancement = idx > 0 ? (currentTime - timestamps[idx - 1]) / timeDiff : 0;
+        // Clamping bisectRight at the last vertex can select a zero-duration segment.
+        // Use its endpoint instead of dividing 0/0.
+        const advancement =
+          idx > 0 ? (timeDiff === 0 ? 1 : (currentTime - timestamps[idx - 1]) / timeDiff) : 0;
 
         if (interpolateCoords) {
           coords = interpolateArray(prevCoords, coords)(advancement);
@@ -1104,8 +1211,8 @@ export default class TripLayer extends Layer {
       keyframes: {startDatum: any; endDatum: any; factor: number};
     }[] = [];
     for (let i = 0; i < this.dataToFeature.length; i++) {
-      const df = this._findDatumForFeatureByTime(i, animationConfig, true);
       const feature = this.dataToFeature[i];
+      const df = this._findDatumForFeatureByTime(feature, animationConfig, true);
       data.push({
         position: df.coords,
         orientation: {

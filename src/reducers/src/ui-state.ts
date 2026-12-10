@@ -10,6 +10,7 @@ import * as uiStateUpdaters from './ui-state-updaters';
  * It is used to generate documentation
  */
 const actionHandler = {
+  [ActionTypes.CONTROL_CAMERA_TOUR]: uiStateUpdaters.controlCameraTourUpdater,
   [ActionTypes.INIT]: uiStateUpdaters.initUiStateUpdater,
   [ActionTypes.TOGGLE_SIDE_PANEL]: uiStateUpdaters.toggleSidePanelUpdater,
   [ActionTypes.TOGGLE_MODAL]: uiStateUpdaters.toggleModalUpdater,
@@ -41,6 +42,7 @@ const actionHandler = {
   [ActionTypes.SET_EXPORT_MAP_FORMAT]: uiStateUpdaters.setExportMapFormatUpdater,
 
   [ActionTypes.SET_EXPORT_MAP_HTML_MODE]: uiStateUpdaters.setExportMapHTMLModeUpdater,
+  [ActionTypes.SET_EXPORT_MAP_BRANDING]: uiStateUpdaters.setExportMapBrandingUpdater,
   [ActionTypes.SET_EXPORT_MAP_FILE_NAME]: uiStateUpdaters.setExportMapFileNameUpdater,
   [ActionTypes.SET_EXPORT_INCLUDE_LAYER_API_KEYS]:
     uiStateUpdaters.setExportIncludeLayerApiKeysUpdater,

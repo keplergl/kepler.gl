@@ -17,10 +17,14 @@ jobs:
       # use Volta to manage yarn/node versions
       - uses: volta-cli/action@v4
 
-      - run: yarn install --immutable && yarn bootstrap
+      - run: yarn install --immutable && yarn bootstrap:prepare
         env:
           HUSKY: 0
           PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: true
+
+      - name: Check workspace and bundle releases
+        run: yarn release:check
+
       - name: Login to NPM
         run: npm config set "//registry.npmjs.org/:_authToken=${NPM_AUTH_TOKEN}"
 

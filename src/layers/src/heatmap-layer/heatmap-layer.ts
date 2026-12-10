@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
+import {createSelector} from 'reselect';
 import KeplerHeatmapLayer from './deck-heatmap-layer';
+import {getVisualZoom} from '../layer-zoom';
 import {
   CHANNEL_SCALES,
   ALL_FIELD_TYPES,
@@ -23,6 +26,7 @@ import {
   ColorRange,
   VisConfigColorRange,
   VisConfigNumber,
+  VisConfigBoolean,
   VisConfigSelection,
   HexColor,
   RGBColor,
@@ -58,6 +62,11 @@ export type HeatmapLayerVisConfigSettings = {
   intensity: VisConfigNumber;
   threshold: VisConfigNumber;
   aggregation: VisConfigSelection;
+  surfaceEnabled: VisConfigBoolean;
+  surfaceHeight: VisConfigNumber;
+  surfaceLighting: VisConfigBoolean;
+  surfaceContours: VisConfigBoolean;
+  surfaceContourStep: VisConfigNumber;
 };
 
 export type HeatmapLayerColumnsConfig = {
@@ -79,6 +88,11 @@ export type HeatmapLayerVisConfig = {
   intensity: number;
   threshold: number;
   aggregation: string;
+  surfaceEnabled: boolean;
+  surfaceHeight: number;
+  surfaceLighting: boolean;
+  surfaceContours: boolean;
+  surfaceContourStep: number;
 };
 
 export type HeatmapLayerVisualChannelConfig = LayerWeightConfig &
@@ -153,7 +167,54 @@ export const heatmapVisConfigs: {
   intensity: VisConfigNumber;
   threshold: VisConfigNumber;
   aggregation: VisConfigSelection;
+  surfaceEnabled: VisConfigBoolean;
+  surfaceHeight: VisConfigNumber;
+  surfaceLighting: VisConfigBoolean;
+  surfaceContours: VisConfigBoolean;
+  surfaceContourStep: VisConfigNumber;
 } = {
+  surfaceEnabled: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.heatmap.surface',
+    property: 'surfaceEnabled'
+  } as VisConfigBoolean,
+  surfaceHeight: {
+    type: 'number',
+    defaultValue: 1000,
+    label: 'layerVisConfigs.heatmap.surfaceHeight',
+    description: 'layerVisConfigs.heatmap.surfaceHeightDescription',
+    property: 'surfaceHeight',
+    isRanged: false,
+    range: [0, 100000],
+    step: 10,
+    focusRange: [0, 5000],
+    focusWeight: 0.7
+  } as VisConfigNumber,
+  surfaceLighting: {
+    type: 'boolean',
+    defaultValue: true,
+    label: 'layerVisConfigs.heatmap.surfaceLighting',
+    property: 'surfaceLighting'
+  } as VisConfigBoolean,
+  surfaceContours: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.heatmap.surfaceContours',
+    property: 'surfaceContours'
+  } as VisConfigBoolean,
+  surfaceContourStep: {
+    type: 'number',
+    defaultValue: 0.1,
+    label: 'layerVisConfigs.heatmap.surfaceContourStep',
+    description: 'layerVisConfigs.heatmap.surfaceContourStepDescription',
+    property: 'surfaceContourStep',
+    isRanged: false,
+    range: [0.01, 100],
+    step: 0.01,
+    focusRange: [0.01, 1],
+    focusWeight: 0.5
+  } as VisConfigNumber,
   opacity: 'opacity',
   colorRange: 'colorRange',
   radius: 'heatmapRadius',
@@ -241,9 +302,13 @@ class HeatmapLayer extends Layer {
   declare visConfigSettings: HeatmapLayerVisConfigSettings;
   declare config: HeatmapLayerConfig;
 
+  colorRampSelector = createSelector((colors: HexColor[]) => colors, toColorRamp);
+
   dataToFeature: any[] = [];
   centroids: Array<number[] | null> = [];
   private _geojsonFieldIdx = -1;
+  private _geojsonDataContainer: DataContainerInterface | null = null;
+  private _geojsonDataRevision: number | undefined;
   private _geojsonBounds: [number, number, number, number] | null = null;
 
   constructor(props) {
@@ -260,6 +325,48 @@ class HeatmapLayer extends Layer {
           return pointPosAccessor(this.config.columns)(dataContainer);
       }
     };
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {
+        name: 'radius',
+        label: 'Radius',
+        range: this.visConfigSettings.radius.range,
+        step: this.visConfigSettings.radius.step
+      },
+      {
+        name: 'intensity',
+        label: 'Intensity',
+        range: this.visConfigSettings.intensity.range,
+        step: this.visConfigSettings.intensity.step
+      },
+      {
+        name: 'threshold',
+        label: 'Threshold',
+        range: this.visConfigSettings.threshold.range,
+        step: this.visConfigSettings.threshold.step
+      },
+      {
+        name: 'surfaceHeight',
+        label: 'Surface height',
+        range: this.visConfigSettings.surfaceHeight.range,
+        step: this.visConfigSettings.surfaceHeight.step
+      },
+      {
+        name: 'surfaceContourStep',
+        label: 'Surface contour step',
+        range: this.visConfigSettings.surfaceContourStep.range,
+        step: this.visConfigSettings.surfaceContourStep.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'surfaceHeight' || this.config.visConfig.surfaceEnabled) &&
+        (prop.name !== 'surfaceContourStep' ||
+          (this.config.visConfig.surfaceEnabled && this.config.visConfig.surfaceContours))
+    );
   }
 
   get type(): 'heatmap' {
@@ -285,7 +392,12 @@ class HeatmapLayer extends Layer {
       'radius',
       'intensity',
       'threshold',
-      'aggregation'
+      'aggregation',
+      'surfaceEnabled',
+      'surfaceHeight',
+      'surfaceLighting',
+      'surfaceContours',
+      'surfaceContourStep'
     ];
   }
 
@@ -442,7 +554,7 @@ class HeatmapLayer extends Layer {
         geoField?.metadata && typeof (geoField.metadata as Map<string, string>).get === 'function'
           ? (geoField.metadata as Map<string, string>).get(GEOARROW_METADATA_KEY)
           : (geoField?.metadata as Record<string, string> | undefined)?.[GEOARROW_METADATA_KEY];
-      this._buildGeojsonDataToFeature(dataContainer, getFeature, encoding);
+      this._buildGeojsonDataToFeature(dataset, getFeature, encoding);
       this.updateMeta({bounds: this._geojsonBounds});
     } else {
       this.dataToFeature = [];
@@ -455,21 +567,26 @@ class HeatmapLayer extends Layer {
 
   /**
    * Parse raw GeoJSON values into Feature objects and store them.
-   * Re-parses when the data container size changes (new data load or column switch).
+   * Re-parses when the source container, revision, size or geometry column changes.
    */
   private _buildGeojsonDataToFeature(
-    dataContainer: DataContainerInterface,
+    dataset: KeplerTable,
     getFeature: any,
     geoArrowEncoding?: string | null
   ) {
+    const {dataContainer, dataRevision} = dataset;
     const fieldIdx = this.config.columns.geojson.fieldIdx;
     if (
       this.dataToFeature.length === dataContainer.numRows() &&
-      this._geojsonFieldIdx === fieldIdx
+      this._geojsonFieldIdx === fieldIdx &&
+      this._geojsonDataContainer === dataContainer &&
+      this._geojsonDataRevision === dataRevision
     ) {
       return;
     }
     this._geojsonFieldIdx = fieldIdx;
+    this._geojsonDataContainer = dataContainer;
+    this._geojsonDataRevision = dataRevision;
     this.dataToFeature = [];
     this.centroids = [];
 
@@ -568,8 +685,9 @@ class HeatmapLayer extends Layer {
       ? (d: {position: number[]}) => d.position
       : this.getPositionAccessor(dataContainer);
 
-    const hasFilter = Object.values(gpuFilter.filterRange).some((arr: any) =>
-      arr.some(v => v !== 0)
+    // An active selection at the domain minimum also normalizes to [0, 0].
+    const hasFilter = Object.values(gpuFilter.filterValueUpdateTriggers).some(
+      trigger => trigger !== null
     );
 
     let filteredData = data;
@@ -598,7 +716,9 @@ class HeatmapLayer extends Layer {
   }
 
   getDefaultDeckLayerProps(opts) {
-    const baseProp = super.getDefaultDeckLayerProps(opts);
+    // Filtering happens on the CPU. Unused GPU-filter callbacks can change on
+    // every render and incorrectly invalidate deck.gl's density aggregation.
+    const baseProp = super.getDefaultDeckLayerProps({...opts, gpuFilter: undefined});
     return {
       ...baseProp,
       // gpu data filtering via DataFilterExtension is not supported in aggregation layers
@@ -632,21 +752,24 @@ class HeatmapLayer extends Layer {
 
     const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
     const {visConfig} = this.config;
-    const colorRange = toColorRamp(visConfig.colorRange.colors);
+    const colorRange = this.colorRampSelector(visConfig.colorRange.colors);
 
+    const visualZoom = getVisualZoom(mapState);
     const intensity = interpolateByZoom(
-      mapState.zoom,
+      visualZoom,
       0,
       visConfig.intensity,
       MAX_ZOOM_LEVEL,
       3 * visConfig.intensity
     );
-    const radiusPixels = interpolateByZoom(mapState.zoom, 0, 2, MAX_ZOOM_LEVEL, visConfig.radius);
+    const radiusPixels = interpolateByZoom(visualZoom, 0, 2, MAX_ZOOM_LEVEL, visConfig.radius);
 
     const updateTriggers = {
       getPosition: {columns: this.config.columns, columnMode: this.config.columnMode},
       getWeight: {
-        weightField: this.config.weightField
+        weightField: this.config.weightField,
+        weightScale: this.config.weightScale,
+        weightDomain: this.config.weightDomain
       }
     };
 
@@ -661,7 +784,18 @@ class HeatmapLayer extends Layer {
         updateTriggers,
         colorRange,
         weightsTextureSize: 512,
-        debounceTimeout: 0,
+        // Reuse the density texture while panning and refresh after settling.
+        debounceTimeout: 150,
+        surface: visConfig.surfaceEnabled,
+        surfaceHeight: Number.isFinite(visConfig.surfaceHeight)
+          ? Math.max(0, visConfig.surfaceHeight)
+          : 1000,
+        surfaceLighting: visConfig.surfaceLighting !== false,
+        surfaceContours: Boolean(visConfig.surfaceContours),
+        surfaceContourStep:
+          Number.isFinite(visConfig.surfaceContourStep) && visConfig.surfaceContourStep > 0
+            ? visConfig.surfaceContourStep
+            : 0.1,
         // globe-mode extensions
         globeMode,
         densityBounds: densityBounds && densityBounds.length === 4 ? densityBounds : null

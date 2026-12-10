@@ -22,6 +22,9 @@ uniform rasterProcessingUniforms {
   // linear_rescale
   float linear_rescale_scaler;
   float linear_rescale_offset;
+  float linear_rescale_inputMin;
+  float linear_rescale_inputScale;
+  int linear_rescale_clampOutput;
 
   // gamma_contrast
   float gamma_contrast_gamma1;
@@ -38,6 +41,8 @@ uniform rasterProcessingUniforms {
   int colormap_categoricalMinValue;
   int colormap_categoricalMaxValue;
   int colormap_maxPixelValue;
+  float colormap_inputScale;
+  float colormap_inputOffset;
 
   // bandFilter
   float bandFilter_min1;
@@ -48,6 +53,10 @@ uniform rasterProcessingUniforms {
   float bandFilter_max3;
   float bandFilter_min4;
   float bandFilter_max4;
+
+  // rawBandThreshold
+  highp float rawBandThreshold_maximum;
+  int rawBandThreshold_channel;
 
   // saturation
   float saturation_value;
@@ -71,6 +80,9 @@ uniform rasterProcessingUniforms {
 const ALIAS_DEFINES = `\
 #define linear_rescale_scaler_ALIAS rasterProcessing.linear_rescale_scaler
 #define linear_rescale_offset_ALIAS rasterProcessing.linear_rescale_offset
+#define linear_rescale_inputMin_ALIAS rasterProcessing.linear_rescale_inputMin
+#define linear_rescale_inputScale_ALIAS rasterProcessing.linear_rescale_inputScale
+#define linear_rescale_clampOutput_ALIAS rasterProcessing.linear_rescale_clampOutput
 #define gamma_contrast_gamma1_ALIAS rasterProcessing.gamma_contrast_gamma1
 #define gamma_contrast_gamma2_ALIAS rasterProcessing.gamma_contrast_gamma2
 #define gamma_contrast_gamma3_ALIAS rasterProcessing.gamma_contrast_gamma3
@@ -81,6 +93,8 @@ const ALIAS_DEFINES = `\
 #define colormap_categoricalMinValue_ALIAS rasterProcessing.colormap_categoricalMinValue
 #define colormap_categoricalMaxValue_ALIAS rasterProcessing.colormap_categoricalMaxValue
 #define colormap_maxPixelValue_ALIAS rasterProcessing.colormap_maxPixelValue
+#define colormap_inputScale_ALIAS rasterProcessing.colormap_inputScale
+#define colormap_inputOffset_ALIAS rasterProcessing.colormap_inputOffset
 #define bandFilter_min1_ALIAS rasterProcessing.bandFilter_min1
 #define bandFilter_max1_ALIAS rasterProcessing.bandFilter_max1
 #define bandFilter_min2_ALIAS rasterProcessing.bandFilter_min2
@@ -89,6 +103,8 @@ const ALIAS_DEFINES = `\
 #define bandFilter_max3_ALIAS rasterProcessing.bandFilter_max3
 #define bandFilter_min4_ALIAS rasterProcessing.bandFilter_min4
 #define bandFilter_max4_ALIAS rasterProcessing.bandFilter_max4
+#define rawBandThreshold_maximum_ALIAS rasterProcessing.rawBandThreshold_maximum
+#define rawBandThreshold_channel_ALIAS rasterProcessing.rawBandThreshold_channel
 #define saturation_value_ALIAS rasterProcessing.saturation_value
 #define reorder_bands_ordering_ALIAS rasterProcessing.reorder_bands_ordering
 #define mask_keepMin_ALIAS rasterProcessing.mask_keepMin
@@ -105,6 +121,9 @@ export const rasterProcessingUniforms = {
   uniformTypes: {
     linear_rescale_scaler: 'f32',
     linear_rescale_offset: 'f32',
+    linear_rescale_inputMin: 'f32',
+    linear_rescale_inputScale: 'f32',
+    linear_rescale_clampOutput: 'i32',
     gamma_contrast_gamma1: 'f32',
     gamma_contrast_gamma2: 'f32',
     gamma_contrast_gamma3: 'f32',
@@ -115,6 +134,8 @@ export const rasterProcessingUniforms = {
     colormap_categoricalMinValue: 'i32',
     colormap_categoricalMaxValue: 'i32',
     colormap_maxPixelValue: 'i32',
+    colormap_inputScale: 'f32',
+    colormap_inputOffset: 'f32',
     bandFilter_min1: 'f32',
     bandFilter_max1: 'f32',
     bandFilter_min2: 'f32',
@@ -123,6 +144,8 @@ export const rasterProcessingUniforms = {
     bandFilter_max3: 'f32',
     bandFilter_min4: 'f32',
     bandFilter_max4: 'f32',
+    rawBandThreshold_maximum: 'f32',
+    rawBandThreshold_channel: 'i32',
     saturation_value: 'f32',
     reorder_bands_ordering: 'mat4x4<f32>',
     mask_keepMin: 'f32',
@@ -138,7 +161,10 @@ export const rasterProcessingUniforms = {
 export const UNIFORM_NAME_MAP: Record<string, Record<string, string>> = {
   linear_rescale: {
     scaler: 'linear_rescale_scaler',
-    offset: 'linear_rescale_offset'
+    offset: 'linear_rescale_offset',
+    inputMin: 'linear_rescale_inputMin',
+    inputScale: 'linear_rescale_inputScale',
+    clampOutput: 'linear_rescale_clampOutput'
   },
   gamma_contrast: {
     gamma1: 'gamma_contrast_gamma1',
@@ -154,8 +180,11 @@ export const UNIFORM_NAME_MAP: Record<string, Record<string, string>> = {
     hasCategoricalColors: 'colormap_hasCategoricalColors',
     categoricalMinValue: 'colormap_categoricalMinValue',
     categoricalMaxValue: 'colormap_categoricalMaxValue',
-    maxPixelValue: 'colormap_maxPixelValue'
+    maxPixelValue: 'colormap_maxPixelValue',
+    inputScale: 'colormap_inputScale',
+    inputOffset: 'colormap_inputOffset'
   },
+  rawBandThreshold: {maximum: 'rawBandThreshold_maximum', channel: 'rawBandThreshold_channel'},
   bandFilter: {
     min1: 'bandFilter_min1',
     max1: 'bandFilter_max1',

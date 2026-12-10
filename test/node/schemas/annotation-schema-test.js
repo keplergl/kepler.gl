@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
+
 import test from 'tape';
 import {AnnotationsSchema} from '@kepler.gl/schemas';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {VERSIONS} from '@kepler.gl/schemas';
 
 const annotationPropsV1 = {
+  rulerStyle: null,
+  labelBackground: null,
+  viewport: null,
+  readout: null,
   id: null,
   kind: null,
   isVisible: null,
@@ -25,12 +31,15 @@ const annotationPropsV1 = {
   textVerticalPosition: null,
   armLength: null,
   angle: null,
-  radiusInMeters: null
+  radiusInMeters: null,
+  endPoint: null,
+  showCustomText: null,
+  showDistance: null
 };
 
 const schema = new AnnotationsSchema({
   version: VERSIONS.v1,
-  properties: annotationPropsV1
+  properties: {...annotationPropsV1, geographicReadout: null, elevation: null}
 });
 
 const makePointAnnotation = (overrides = {}) => ({
@@ -102,6 +111,27 @@ const makeTextAnnotation = (overrides = {}) => ({
   ...overrides
 });
 
+const makeRulerAnnotation = (overrides = {}) => ({
+  id: 'ann-ruler-1',
+  kind: AnnotationKind.RULER,
+  isVisible: true,
+  autoSize: true,
+  autoSizeY: true,
+  anchorPoint: [-122.4, 37.8, 20],
+  endPoint: [-122.39, 37.81, 80],
+  label: 'Measured span',
+  editorState: null,
+  mapIndex: 0,
+  lineColor: '#FFFFFF',
+  lineWidth: 2,
+  textWidth: 120,
+  textHeight: 40,
+  textVerticalAlign: 'middle',
+  showCustomText: false,
+  showDistance: true,
+  ...overrides
+});
+
 test('#AnnotationsSchema -> save', t => {
   const annotations = [makePointAnnotation(), makeCircleAnnotation()];
 
@@ -164,12 +194,17 @@ test('#AnnotationsSchema -> load', t => {
 });
 
 test('#AnnotationsSchema -> save/load round-trip', t => {
-  const original = [makePointAnnotation(), makeCircleAnnotation(), makeTextAnnotation()];
+  const original = [
+    makePointAnnotation(),
+    makeCircleAnnotation(),
+    makeTextAnnotation(),
+    makeRulerAnnotation()
+  ];
 
   const saved = schema.save(original);
   const loaded = schema.load(saved.annotations);
 
-  t.equal(loaded.annotations.length, 3, 'should round-trip 3 annotations');
+  t.equal(loaded.annotations.length, 4, 'should round-trip 4 annotations');
 
   // Check point
   t.equal(loaded.annotations[0].id, 'ann-point-1', 'point id round-trips');
@@ -203,6 +238,16 @@ test('#AnnotationsSchema -> save/load round-trip', t => {
   t.equal(loaded.annotations[2].id, 'ann-text-1', 'text id round-trips');
   t.equal(loaded.annotations[2].kind, AnnotationKind.TEXT, 'text kind round-trips');
   t.equal(loaded.annotations[2].textVerticalAlign, 'middle', 'text textVerticalAlign round-trips');
+
+  // Check ruler
+  t.equal(loaded.annotations[3].kind, AnnotationKind.RULER, 'ruler kind round-trips');
+  t.deepEqual(
+    loaded.annotations[3].endPoint,
+    [-122.39, 37.81, 80],
+    'ruler 3D endPoint round-trips'
+  );
+  t.equal(loaded.annotations[3].showCustomText, false, 'custom text checkbox round-trips');
+  t.equal(loaded.annotations[3].showDistance, true, 'distance checkbox round-trips');
 
   t.end();
 });
@@ -250,5 +295,110 @@ test('#AnnotationsSchema -> 3D anchorPoint round-trips', t => {
     'should load [lng, lat, altitude]'
   );
 
+  t.end();
+});
+
+test('#AnnotationsSchema -> viewport captions and readouts round-trip', t => {
+  const annotations = [
+    makeTextAnnotation({viewport: {anchor: 'bottom-right', margin: [24, 32]}}),
+    makeTextAnnotation({
+      id: 'date',
+      viewport: {anchor: 'top', margin: [12, 16]},
+      readout: {type: 'time', format: 'YYYY-MM-DD'}
+    }),
+    makeTextAnnotation({
+      id: 'count',
+      viewport: {anchor: 'left', margin: [20, 40]},
+      readout: {type: 'count', dataId: 'observations'}
+    }),
+    makeTextAnnotation({
+      id: 'map-count',
+      readout: {type: 'count', dataId: 'observations'}
+    })
+  ];
+  const saved = schema.save(annotations).annotations;
+  t.notOk(
+    saved[3].readout,
+    'older loaders will not mistake geographic data for an invalid caption'
+  );
+  t.deepEqual(
+    saved[3].anchorPoint,
+    annotations[3].anchorPoint,
+    'older loaders still see its location'
+  );
+  const wire = JSON.parse(JSON.stringify(saved));
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const legacyReadout = oldSchema.load(wire).annotations[3];
+  t.notOk(legacyReadout.readout, 'the old schema treats the annotation as static');
+  t.equal(legacyReadout.label, annotations[3].label, 'the old schema keeps the authored label');
+  const loaded = schema.load(wire).annotations;
+  loaded.forEach((annotation, index) => {
+    t.deepEqual(annotation.viewport, annotations[index].viewport, 'preserves placement');
+    t.deepEqual(annotation.readout, annotations[index].readout, 'preserves content source');
+  });
+  const legacy = schema.load(schema.save([makeTextAnnotation()]).annotations).annotations[0];
+  t.notOk(legacy.viewport, 'legacy text stays geographic');
+  t.notOk(legacy.readout, 'legacy text remains static');
+  t.end();
+});
+
+test('#AnnotationsSchema -> styled rulers preserve presentation and endpoints', t => {
+  const rulerStyle = {
+    unit: 'km',
+    precision: 1,
+    prefix: 'Span ',
+    suffix: '',
+    placement: 'below',
+    offset: 24,
+    dimensionLine: true,
+    startLabel: 'A',
+    endLabel: 'B'
+  };
+  const labelBackground = {color: '#123456', opacity: 0.7, padding: 8};
+  const ruler = makeRulerAnnotation({rulerStyle, labelBackground});
+  const saved = JSON.parse(
+    JSON.stringify(schema.save([ruler, makeRulerAnnotation({id: 'legacy'})]))
+  );
+  const loaded = schema.load(saved.annotations).annotations;
+  t.deepEqual(loaded[0].rulerStyle, rulerStyle, 'presentation round-trips');
+  t.deepEqual(loaded[0].labelBackground, labelBackground, 'background round-trips');
+  t.deepEqual(loaded[0].anchorPoint, ruler.anchorPoint, 'start endpoint round-trips');
+  t.deepEqual(loaded[0].endPoint, ruler.endPoint, 'end endpoint round-trips');
+  t.notOk(loaded[1].rulerStyle, 'legacy ruler does not opt in');
+  t.notOk(loaded[1].labelBackground, 'legacy background stays transparent');
+  t.end();
+});
+
+test('#AnnotationsSchema -> point elevation round-trips independently from drawing altitude', t => {
+  const elevation = {
+    ...DEFAULT_ANNOTATION_ELEVATION,
+    value: -1000,
+    datum: 'MSL',
+    field: {dataId: 'data', name: 'elevation'},
+    reference: {value: 0, unit: 'm', datum: 'MSL', displayZ: 5900}
+  };
+  const annotation = makePointAnnotation({anchorPoint: [10, 20, 4900], elevation});
+  const saved = JSON.parse(
+    JSON.stringify(schema.save([annotation, makePointAnnotation({id: 'legacy'})]))
+  );
+  const loaded = schema.load(saved.annotations).annotations;
+  t.deepEqual(loaded[0].elevation, elevation, 'source, datum, format and guide round-trip');
+  t.deepEqual(loaded[0].anchorPoint, annotation.anchorPoint, 'drawing height stays separate');
+  t.notOk(loaded[1].elevation, 'legacy point stays unchanged');
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  t.notOk(
+    oldSchema.load(saved.annotations).annotations[0].elevation,
+    'older schemas ignore optional settings'
+  );
+  t.end();
+});
+
+test('#AnnotationsSchema -> map height mode and anchor survive JSON save/load', t => {
+  const elevation = {...DEFAULT_ANNOTATION_ELEVATION, source: 'map', outputUnit: 'm'};
+  const annotation = makePointAnnotation({anchorPoint: [10, 20, -1000], elevation});
+  const saved = JSON.parse(JSON.stringify(schema.save([annotation])));
+  const loaded = schema.load(saved.annotations).annotations[0];
+  t.deepEqual(loaded.elevation, elevation, 'explicit map-height mode round-trips');
+  t.deepEqual(loaded.anchorPoint, annotation.anchorPoint, 'negative drawing height round-trips');
   t.end();
 });

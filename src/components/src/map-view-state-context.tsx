@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useState, useEffect, createContext} from 'react';
+import React, {useState, useEffect, useMemo, createContext} from 'react';
 import isEqual from 'es-toolkit/compat/isEqual';
 import pick from 'es-toolkit/compat/pick';
 type MapViewState = {
@@ -13,6 +13,8 @@ type MapViewState = {
   maxPitch?: number;
   minZoom?: number;
   maxZoom?: number;
+  transitionDuration?: number;
+  transitionInterpolator?: object;
 };
 import {pickViewportPropsFromMapState} from '@kepler.gl/reducers';
 
@@ -46,7 +48,11 @@ export const MapViewStateContextProvider = ({
   const {isSplit, isViewportSynced} = mapState || {};
 
   // Store locally map view states by mapIndex
-  const [viewStates, setViewStates] = useState([mapState]);
+  const [viewStates, setViewStates] = useState(
+    isSplit && !isViewportSynced && mapState.splitMapViewports?.length
+      ? (mapState.splitMapViewports as MapState[])
+      : [mapState]
+  );
 
   // Detect and apply outside viewport changes
   // (e.g. from geocoder or when switching to 3d mode)
@@ -60,25 +66,37 @@ export const MapViewStateContextProvider = ({
       if (mapState.splitMapViewports?.some((s, i) => hasChanged(s, viewStates[i]))) {
         setViewStates(mapState.splitMapViewports as MapState[]);
       }
-    } else if (hasChanged(primaryState, mapState)) {
-      setViewStates([pickViewportPropsFromMapState(mapState)] as MapState[]);
+    } else if (viewStates.length !== 1 || hasChanged(primaryState, mapState)) {
+      // Leaving independent split mode must also discard a stale secondary camera.
+      // External navigation carries transient deck.gl options that the viewport picker omits.
+      // Keep them for rendering, but exclude them from equality above so live-view echoes
+      // do not restart an animation.
+      setViewStates([
+        {
+          ...pickViewportPropsFromMapState(mapState),
+          ...pick(mapState, ['transitionDuration', 'transitionInterpolator'])
+        }
+      ] as MapState[]);
     }
     // Only update internalViewState when viewState changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapState]);
 
-  const value = {
-    getInternalViewState: (index = 0) => viewStates[index] ?? viewStates[0],
-    setInternalViewState: (newViewState, index = 0) => {
-      setViewStates(prevViewStates => {
-        if (isSplit && !isViewportSynced) {
-          const nextViewStates = [...prevViewStates];
-          nextViewStates[index] = newViewState as MapState;
-          return nextViewStates;
-        }
-        return [newViewState] as MapState[];
-      });
-    }
-  } as MapViewStateContextType;
+  const value = useMemo<MapViewStateContextType>(
+    () => ({
+      getInternalViewState: (index = 0) => viewStates[index] ?? viewStates[0],
+      setInternalViewState: (newViewState, index = 0) => {
+        setViewStates(prevViewStates => {
+          if (isSplit && !isViewportSynced) {
+            const nextViewStates = [...prevViewStates];
+            nextViewStates[index] = newViewState as MapState;
+            return nextViewStates;
+          }
+          return [newViewState] as MapState[];
+        });
+      }
+    }),
+    [viewStates, isSplit, isViewportSynced]
+  );
   return <MapViewStateContext.Provider value={value}>{children}</MapViewStateContext.Provider>;
 };

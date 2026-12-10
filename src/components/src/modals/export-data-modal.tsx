@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect} from 'react';
+import React, {useEffect, useId, useRef} from 'react';
 import styled from 'styled-components';
 import {injectIntl, IntlShape} from 'react-intl';
 
@@ -15,11 +15,43 @@ import {
   StyledModalContent,
   CheckMark
 } from '../common/styled-components';
+import {ItemSelector} from '../common/item-selector/item-selector';
+import {ListItem, ListItemProps} from '../common/item-selector/dropdown-list';
 import {StyledWarning} from './export-map-modal/components';
 
 const CompactExportSection = styled(StyledExportSection)`
   margin: 12px 0;
+
+  .item-selector {
+    width: 250px;
+    max-width: 100%;
+    align-self: flex-start;
+  }
+
+  && .selection :focus {
+    outline: 2px solid ${props => props.theme.textColorLT};
+    outline-offset: 1px;
+  }
 `;
+
+const FilterOptionCard = styled(StyledFilteredOption)`
+  font-family: inherit;
+  line-height: inherit;
+`;
+
+const selectorProps = {
+  dismissOnTab: true,
+  multiSelect: false,
+  searchable: false,
+  inputTheme: 'light',
+  showArrow: true,
+  getOptionValue: 'id'
+};
+
+// The selector compares displayOption to highlight a row. Match datasets by ID and render their label.
+const DatasetListItem = (props: ListItemProps<{label: string}>) => (
+  <ListItem {...props} displayOption={dataset => dataset.label} />
+);
 
 const getDataRowCount = (
   datasets: Datasets,
@@ -82,21 +114,43 @@ const ExportDataModalFactory = () => {
     onChangeExportSelectedDataset,
     intl
   }: ExportDataModalProps) => {
+    const datasetId = useId();
+    const dataTypeId = useId();
+    const filterOptionsId = useId();
+    const escapeFromDropdown = useRef(false);
+    const unfilteredCard = useRef<HTMLButtonElement>(null);
+    const filteredCard = useRef<HTMLButtonElement>(null);
     useEffect(() => {
       const toCPUFilter = selectedDataset || Object.keys(datasets);
       applyCPUFilter(toCPUFilter);
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const onSelectDataset: React.ChangeEventHandler<HTMLSelectElement> = ({target: {value}}) => {
-      applyCPUFilter(value);
-      onChangeExportSelectedDataset(value);
+    const onFilterKeyDown = (
+      event: React.KeyboardEvent<HTMLButtonElement>,
+      isFiltered: boolean
+    ) => {
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        const otherCard = isFiltered ? unfilteredCard.current : filteredCard.current;
+        otherCard?.focus();
+        otherCard?.click();
+      }
     };
 
-    const onSelectDataType: React.ChangeEventHandler<HTMLSelectElement> = ({target: {value}}) => {
-      onChangeExportDataType(value);
-    };
-
+    const allDatasets = intl.formatMessage({id: 'modal.exportData.allDatasets'});
+    const datasetOptions = [
+      {id: allDatasets, label: allDatasets},
+      ...Object.entries(datasets).map(([id, dataset]) => ({
+        id,
+        label: dataset.label || id
+      }))
+    ];
+    const datasetOption =
+      datasetOptions.find(option => option.id === selectedDataset) ?? datasetOptions[0];
+    const availableDataTypes = supportedDataTypes.filter(option => option.available);
+    const dataTypeOption =
+      supportedDataTypes.find(option => option.id === dataType) ?? availableDataTypes[0];
     const exportAllDatasets = selectedDataset ? !datasets[selectedDataset] : true;
     const showTiledDatasetWarning = Object.keys(datasets).some(datasetId => {
       return (
@@ -104,90 +158,115 @@ const ExportDataModalFactory = () => {
           datasets[datasetId].type === DatasetType.RASTER_TILE ||
           datasets[datasetId].type === DatasetType.WMS_TILE ||
           datasets[datasetId].type === DatasetType.TILE_3D ||
-          datasets[datasetId].type === DatasetType.BITMAP) &&
+          datasets[datasetId].type === DatasetType.BITMAP ||
+          datasets[datasetId].type === DatasetType.ZARR) &&
         (selectedDataset === datasetId || exportAllDatasets)
       );
     });
 
     return (
-      <StyledModalContent className="export-data-modal">
+      <StyledModalContent
+        className="export-data-modal"
+        onKeyDownCapture={event => {
+          // The portaled menu handles Escape on keydown. The export dialog closes on keyup.
+          if (event.key === 'Escape') {
+            escapeFromDropdown.current = !event.currentTarget.contains(event.target as Node);
+          }
+        }}
+        onKeyUp={event => {
+          if (event.key === 'Escape' && escapeFromDropdown.current) event.stopPropagation();
+        }}
+      >
         <div>
           <CompactExportSection>
             <div className="description">
-              <div className="title">
+              <div id={datasetId} className="title">
                 <FormattedMessage id={'modal.exportData.datasetTitle'} />
               </div>
               <div className="subtitle">
                 <FormattedMessage id={'modal.exportData.datasetSubtitle'} />
               </div>
             </div>
-            <div className="selection">
-              <select value={selectedDataset} onChange={onSelectDataset}>
-                {[intl.formatMessage({id: 'modal.exportData.allDatasets'})]
-                  .concat(Object.keys(datasets))
-                  .map(d => (
-                    <option key={d} value={d}>
-                      {(datasets[d] && datasets[d].label) || d}
-                    </option>
-                  ))}
-              </select>
+            <div className="selection" role="group" aria-labelledby={datasetId}>
+              <ItemSelector
+                {...selectorProps}
+                intl={intl}
+                selectedItems={datasetOption}
+                options={datasetOptions}
+                displayOption="id"
+                DropDownLineItemRenderComponent={DatasetListItem}
+                onChange={id => {
+                  if (typeof id === 'string' && id !== datasetOption.id) {
+                    applyCPUFilter(id);
+                    onChangeExportSelectedDataset(id);
+                  }
+                }}
+              />
             </div>
           </CompactExportSection>
           <CompactExportSection>
             <div className="description">
-              <div className="title">
+              <div id={dataTypeId} className="title">
                 <FormattedMessage id={'modal.exportData.dataTypeTitle'} />
               </div>
               <div className="subtitle">
                 <FormattedMessage id={'modal.exportData.dataTypeSubtitle'} />
               </div>
             </div>
-            <div className="selection">
-              <select className="data-type-select" value={dataType} onChange={onSelectDataType}>
-                {supportedDataTypes.map(op => (
-                  <option key={op.id} value={op.id} disabled={!op.available}>
-                    {op.label}
-                  </option>
-                ))}
-              </select>
+            <div className="selection" role="group" aria-labelledby={dataTypeId}>
+              <ItemSelector
+                {...selectorProps}
+                intl={intl}
+                selectedItems={dataTypeOption}
+                options={availableDataTypes}
+                displayOption="label"
+                disabled={!availableDataTypes.length}
+                onChange={id => {
+                  if (typeof id === 'string' && id !== dataTypeOption?.id)
+                    onChangeExportDataType(id);
+                }}
+              />
             </div>
           </CompactExportSection>
           <CompactExportSection>
             <div className="description">
-              <div className="title">
+              <div id={filterOptionsId} className="title">
                 <FormattedMessage id={'modal.exportData.filterDataTitle'} />
               </div>
               <div className="subtitle">
                 <FormattedMessage id={'modal.exportData.filterDataSubtitle'} />
               </div>
             </div>
-            <div className="selection">
-              <StyledFilteredOption
-                className="unfiltered-option"
-                selected={!filtered}
-                onClick={() => onChangeExportFiltered(false)}
-              >
-                <div className="filter-option-title">
-                  <FormattedMessage id={'modal.exportData.unfilteredData'} />
-                </div>
-                <div className="filter-option-subtitle">
-                  {getDataRowCount(datasets, selectedDataset, false, intl)}
-                </div>
-                {!filtered && <CheckMark />}
-              </StyledFilteredOption>
-              <StyledFilteredOption
-                className="filtered-option"
-                selected={filtered}
-                onClick={() => onChangeExportFiltered(true)}
-              >
-                <div className="filter-option-title">
-                  <FormattedMessage id={'modal.exportData.filteredData'} />
-                </div>
-                <div className="filter-option-subtitle">
-                  {getDataRowCount(datasets, selectedDataset, true, intl)}
-                </div>
-                {filtered && <CheckMark />}
-              </StyledFilteredOption>
+            <div className="selection" role="radiogroup" aria-labelledby={filterOptionsId}>
+              {[false, true].map(isFiltered => {
+                const option = isFiltered ? 'filtered' : 'unfiltered';
+                const optionId = `${filterOptionsId}-${option}`;
+                const selected = Boolean(filtered) === isFiltered;
+                return (
+                  <FilterOptionCard
+                    as="button"
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-labelledby={`${optionId}-title`}
+                    aria-describedby={`${optionId}-count`}
+                    key={option}
+                    ref={isFiltered ? filteredCard : unfilteredCard}
+                    className={`${option}-option`}
+                    selected={selected}
+                    onClick={selected ? undefined : () => onChangeExportFiltered(isFiltered)}
+                    onKeyDown={event => onFilterKeyDown(event, isFiltered)}
+                  >
+                    <span id={`${optionId}-title`} className="filter-option-title">
+                      <FormattedMessage id={`modal.exportData.${option}Data`} />
+                    </span>
+                    <span id={`${optionId}-count`} className="filter-option-subtitle">
+                      {getDataRowCount(datasets, selectedDataset, isFiltered, intl)}
+                    </span>
+                    {selected && <CheckMark aria-hidden="true" />}
+                  </FilterOptionCard>
+                );
+              })}
             </div>
           </CompactExportSection>
           {showTiledDatasetWarning ? (

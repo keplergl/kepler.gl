@@ -3,13 +3,16 @@
 
 import test from 'tape';
 import * as arrow from 'apache-arrow';
+import Console from 'global/console';
 
 import {
   SUPPORTED_DUCKDB_DROP_EXTENSIONS,
+  getDuckDBColumnTypes,
   getDuckDBColumnTypesMap,
   castDuckDBTypesForKepler,
   setGeoArrowWKBExtension,
   removeUnsupportedExtensions,
+  restoreArrowTable,
   restoreUnsupportedExtensions,
   isGeoArrowPoint,
   isGeoArrowLineString,
@@ -22,8 +25,140 @@ import {
   sanitizeDuckDBTableName,
   quoteTableName
 } from '../../../src/duckdb/src/table/duckdb-table-utils';
+import {KeplerGlDuckDbTable} from '../../../src/duckdb/src/table/duckdb-table';
 
 import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
+
+test('restoreArrowTable -> numeric names preserve column order and supplied schema', t => {
+  const columns = [
+    arrow.vectorFromArray([37, null], new arrow.Float64()),
+    arrow.vectorFromArray([1000, 2000], new arrow.Int32())
+  ];
+  const fields = ['lat', '2020'].map(
+    (name, i) => new arrow.Field(name, columns[i].type, true, new Map([['source', name]]))
+  );
+  const schema = new arrow.Schema(fields, new Map([['source', 'original']]));
+  for (const originalSchema of [undefined, schema]) {
+    const restored = restoreArrowTable(columns, fields, originalSchema);
+    t.deepEqual(
+      restored.schema.fields.map(f => f.name),
+      ['lat', '2020']
+    );
+    t.deepEqual(Array.from(restored.getChildAt(0)), [37, null]);
+    t.deepEqual(Array.from(restored.getChildAt(1)), [1000, 2000]);
+    columns.forEach((column, i) => {
+      t.equal(restored.getChildAt(i).type.toString(), column.type.toString());
+      t.equal(restored.getChildAt(i).data[0].values.buffer, column.data[0].values.buffer);
+    });
+    if (originalSchema) {
+      t.deepEqual(restored.schema.metadata, schema.metadata);
+      t.deepEqual(restored.schema.fields[0].metadata, fields[0].metadata);
+    }
+    t.equal(arrow.tableFromIPC(arrow.tableToIPC(restored)).getChild('2020').get(0), 1000);
+    const empty = restoreArrowTable(
+      columns.map(column => column.slice(0, 0)),
+      fields,
+      originalSchema
+    );
+    t.equal(empty.numRows, 0);
+    t.equal(empty.getChildAt(1).type.toString(), 'Int32');
+  }
+  t.end();
+});
+
+test('duckdb-utils -> column types prefer PRAGMA and read columns by name', async t => {
+  const queries = [];
+  // PRAGMA has additional columns, and its name/type fields need not be first.
+  const result = arrow.tableFromArrays({
+    cid: [0, 1, 2],
+    type: ['BIGINT', 'GEOMETRY', 'VARCHAR[]'],
+    name: ['id', 'shape', 'tags'],
+    notnull: [true, false, false]
+  });
+  const connection = {
+    query: async sql => {
+      queries.push(sql);
+      return result;
+    }
+  };
+
+  t.deepEqual(await getDuckDBColumnTypes(connection, 'trip "data"'), [
+    {name: 'id', type: 'BIGINT'},
+    {name: 'shape', type: 'GEOMETRY'},
+    {name: 'tags', type: 'VARCHAR[]'}
+  ]);
+  t.deepEqual(
+    queries,
+    ['PRAGMA table_info("trip ""data""")'],
+    'quotes identifiers and avoids DESCRIBE'
+  );
+  t.end();
+});
+
+test('duckdb-utils -> empty PRAGMA schema does not trigger fallback', async t => {
+  const queries = [];
+  const result = arrow.tableFromArrays({name: ['id'], type: ['INTEGER']}).slice(0, 0);
+  const connection = {
+    query: async sql => {
+      queries.push(sql);
+      return result;
+    }
+  };
+
+  t.deepEqual(await getDuckDBColumnTypes(connection, 'empty'), []);
+  t.deepEqual(queries, ['PRAGMA table_info("empty")']);
+  t.end();
+});
+
+test('duckdb-utils -> DESCRIBE recovers from PRAGMA failure', async t => {
+  const queries = [];
+  const result = arrow.tableFromArrays({
+    column_name: ['value', 'created_at'],
+    column_type: ['DECIMAL(18,3)', 'TIMESTAMP'],
+    null: ['YES', 'NO']
+  });
+  const connection = {
+    query: async sql => {
+      queries.push(sql);
+      if (queries.length === 1) throw new Error('PRAGMA unavailable');
+      return result;
+    }
+  };
+
+  t.deepEqual(await getDuckDBColumnTypes(connection, '"analytics"."events"'), [
+    {name: 'value', type: 'DECIMAL(18,3)'},
+    {name: 'created_at', type: 'TIMESTAMP'}
+  ]);
+  t.deepEqual(queries, [
+    'PRAGMA table_info("analytics"."events")',
+    'DESCRIBE "analytics"."events"'
+  ]);
+  t.end();
+});
+
+test('duckdb-utils -> failed schema queries retain both causes', async t => {
+  const queries = [];
+  const primaryError = new Error('PRAGMA failed');
+  const fallbackError = new Error('DESCRIBE failed');
+  const connection = {
+    query: async sql => {
+      queries.push(sql);
+      throw queries.length === 1 ? primaryError : fallbackError;
+    }
+  };
+
+  try {
+    await getDuckDBColumnTypes(connection, 'missing');
+    t.fail('should reject when neither query succeeds');
+  } catch (error) {
+    t.ok(error instanceof Error);
+    t.ok(error.message.includes('missing'), 'error identifies the requested table');
+    t.equal(error.cause.primaryError, primaryError, 'preserves original PRAGMA failure');
+    t.equal(error.cause.fallbackError, fallbackError, 'preserves original DESCRIBE failure');
+  }
+  t.deepEqual(queries, ['PRAGMA table_info("missing")', 'DESCRIBE "missing"']);
+  t.end();
+});
 
 // Test getDuckDBColumnTypesMap
 test('duckdb-utils -> getDuckDBColumnTypesMap', t => {
@@ -588,5 +723,35 @@ test('duckdb-utils -> SUPPORTED_DUCKDB_DROP_EXTENSIONS', t => {
   t.ok(SUPPORTED_DUCKDB_DROP_EXTENSIONS.includes('arrow'), 'should include arrow');
   t.equal(SUPPORTED_DUCKDB_DROP_EXTENSIONS.length, 5, 'should have 5 supported extensions');
 
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> row edits stay a warned no-op', t => {
+  const snapshot = arrow.tableFromJSON([{id: 'a', value: 1}]);
+  const table = new KeplerGlDuckDbTable({info: {id: 'duck', label: 'duck'}}).updateSchema({
+    fields: [
+      {name: 'id', type: 'string'},
+      {name: 'value', type: 'real'}
+    ],
+    cols: snapshot.schema.fields.map((_, i) => snapshot.getChildAt(i)),
+    arrowTable: snapshot,
+    rows: []
+  });
+  const originalWarn = Console.warn;
+  const warnings = [];
+  Console.warn = message => warnings.push(String(message));
+
+  try {
+    t.equal(table.appendRows([['b', 2]]), false, 'appendRows should no-op');
+    t.equal(table.upsertRows([['a', 2]], 'id'), false, 'upsertRows should no-op');
+    t.equal(table.removeRows([0]), false, 'removeRows should no-op');
+    t.deepEqual(table.dataContainer.flattenData(), [['a', 1]], 'snapshot stays unchanged');
+    t.ok(
+      warnings.some(message => message.includes('DuckDB INSERT')),
+      'should warn that DuckDB INSERT is not implemented'
+    );
+  } finally {
+    Console.warn = originalWarn;
+  }
   t.end();
 });

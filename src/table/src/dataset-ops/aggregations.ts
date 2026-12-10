@@ -108,12 +108,23 @@ export function aggregateValues(values: unknown[], technique: DatasetOpAggregati
   if (technique === DATASET_OPS_AGGREGATIONS.merge) {
     return mergeGeometries(values);
   }
-  const defined = values.filter(notNullorUndefined);
   if (technique === DATASET_OPS_AGGREGATIONS.count) {
     return values.length;
   }
+  const defined = values.filter(notNullorUndefined);
   if (!defined.length) {
-    return null;
+    return technique === DATASET_OPS_AGGREGATIONS.countUnique ? 0 : null;
+  }
+  if (
+    technique === DATASET_OPS_AGGREGATIONS.sum ||
+    technique === DATASET_OPS_AGGREGATIONS.average ||
+    technique === DATASET_OPS_AGGREGATIONS.median
+  ) {
+    // D3 arithmetic requires Numbers. Keep raw BigInts for exact extrema/distinct counts
+    // and leave the source data unchanged; arithmetic results use Number precision.
+    return aggregate(defined, technique, value =>
+      typeof value === 'bigint' ? Number(value) : value
+    );
   }
   return aggregate(defined, technique);
 }
@@ -124,7 +135,8 @@ export function resultFieldType(technique: DatasetOpAggregation, sourceType?: st
   }
   if (
     technique === DATASET_OPS_AGGREGATIONS.count ||
-    technique === DATASET_OPS_AGGREGATIONS.countUnique
+    technique === DATASET_OPS_AGGREGATIONS.countUnique ||
+    (technique === DATASET_OPS_AGGREGATIONS.sum && sourceType === ALL_FIELD_TYPES.boolean)
   ) {
     return ALL_FIELD_TYPES.integer;
   }

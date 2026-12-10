@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {isBlob, omit} from 'es-toolkit';
 import pick from 'es-toolkit/compat/pick';
+import isPlainObject from 'es-toolkit/compat/isPlainObject';
 import {console as globalConsole} from 'global/window';
 import * as arrow from 'apache-arrow';
 
@@ -107,15 +109,60 @@ export const propertiesV1 = {
   disableDataOperation: null
 };
 
+/** Convert nested Arrow lists/structs and BigInts without changing live values. */
+function getValueForSaving(value: any, ancestors = new Set<object>()): any {
+  if (typeof value === 'bigint') {
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : value.toString();
+  }
+  // Leave custom JSON representations intact; Arrow wrappers need normalization below.
+  if (
+    typeof value?.toJSON === 'function' &&
+    !(value instanceof arrow.StructRow) &&
+    !(value instanceof arrow.Vector)
+  ) {
+    return value;
+  }
+  const plain = value instanceof arrow.StructRow ? value.toJSON() : value;
+  const isList = Array.isArray(plain) || plain instanceof arrow.Vector;
+  if (!isList && !isPlainObject(plain)) return value;
+  if (ancestors.has(value)) throw new TypeError('Cannot export circular dataset values');
+  ancestors.add(value);
+  let saved = plain;
+  if (isList) {
+    const items = plain instanceof arrow.Vector ? Array.from(plain) : plain;
+    saved = items;
+    for (let i = 0; i < items.length; i++) {
+      const next = getValueForSaving(items[i], ancestors);
+      if (next === items[i]) continue;
+      if (saved === items) saved = items.slice();
+      saved[i] = next;
+    }
+  } else {
+    for (const key of Object.keys(plain)) {
+      const next = getValueForSaving(plain[key], ancestors);
+      if (next === plain[key]) continue;
+      if (saved === plain) saved = {...plain};
+      saved[key] = next;
+    }
+  }
+  ancestors.delete(value);
+  return saved;
+}
+
 /**
  * TODO Consider moving this cast to ArrowDataContainer?
  * Prepare a data container for export as part of json / html files.
  * 1) Arrow tables can store Timestamps as BigInts, so convert numbers to ISOStrings compatible with Kepler.gl's TIMESTAMP.
  * 2) Geoarrow binary buffers converted to hex wkb
+ * 3) Int64 values outside the safe integer range saved as exact decimal strings
  * @param dataContainer A data container to flatten.
  * @returns Row based data.
  */
-const getAllDataForSaving = (dataContainer: DataContainerInterface): any[][] => {
+const getAllDataForSaving = (
+  dataContainer: DataContainerInterface,
+  fields: KeplerTable['fields']
+): any[][] => {
   const allData = dataContainer.flattenData();
 
   if (dataContainer instanceof ArrowDataContainer) {
@@ -123,26 +170,41 @@ const getAllDataForSaving = (dataContainer: DataContainerInterface): any[][] => 
 
     for (let columnIndex = 0; columnIndex < numColumns; ++columnIndex) {
       const column = dataContainer.getColumn(columnIndex);
-      const field = dataContainer.getField(columnIndex);
 
-      if (
-        arrow.DataType.isTimestamp(column.type) ||
-        arrow.DataType.isDate(column.type) ||
-        arrow.DataType.isTime(column.type)
-      ) {
+      if (arrow.DataType.isTime(column.type)) {
+        // Arrow Time values are raw units since midnight, unlike Timestamp getters
+        // which already return milliseconds. Time64 getters return BigInt.
+        const divisor = [0.001, 1, 1000, 1000000][column.type.unit];
         allData.forEach(row => {
-          row[columnIndex] = new Date(row[columnIndex]).toISOString();
+          const value = row[columnIndex];
+          row[columnIndex] = value == null ? null : new Date(Number(value) / divisor).toISOString();
         });
-      } else if (field?.type === ALL_FIELD_TYPES.geoarrow) {
-        const formatter = FIELD_DISPLAY_FORMAT[ALL_FIELD_TYPES.geoarrow];
+      } else if (arrow.DataType.isTimestamp(column.type) || arrow.DataType.isDate(column.type)) {
         allData.forEach(row => {
-          row[columnIndex] = formatter(row[columnIndex], field);
+          const value = row[columnIndex];
+          row[columnIndex] = value == null ? null : new Date(value).toISOString();
         });
       }
     }
   }
 
-  return allData;
+  // Joins produce row containers, but their cells can still contain Arrow geometry.
+  const geometryFields = fields.filter(field => field.type === ALL_FIELD_TYPES.geoarrow);
+  const savedRows = geometryFields.length
+    ? allData.map(row => {
+        if (row === null) return row;
+        const savedRow = row.slice();
+        for (const field of geometryFields) {
+          savedRow[field.fieldIdx] = FIELD_DISPLAY_FORMAT[ALL_FIELD_TYPES.geoarrow](
+            row[field.fieldIdx],
+            field
+          );
+        }
+        return savedRow;
+      })
+    : allData;
+  // Row containers expose live rows: copy only values that need conversion.
+  return getValueForSaving(savedRows);
 };
 
 /**
@@ -169,6 +231,17 @@ export class DatasetSchema extends Schema {
   key = 'dataset';
 
   save(dataset: KeplerTable): SavedDatasetV1['data'] {
+    if (dataset.type === DatasetType.ZARR && dataset.metadata?.url) {
+      // Rebuild variable grids and coordinate lists from the store on load,
+      // using the same remote metadata refresh as other tiled datasets.
+      return this.savePropertiesOrApplySchema({
+        ...dataset,
+        allData: [],
+        fields: [],
+        metadata: pick(dataset.metadata, ['url', 'variable', 'label', 'attribution'])
+      })[this.key];
+    }
+
     if (dataset.type === DatasetType.EXTERNALLY_HOSTED && dataset.metadata?.source) {
       // Keep the remote URL instead of inlining rows so shared map configs stay small.
       const sourceFormat = getRemoteSourceFormat(dataset.metadata);
@@ -193,7 +266,7 @@ export class DatasetSchema extends Schema {
     const datasetFlattened = dataset.dataContainer
       ? {
           ...dataset,
-          allData: getAllDataForSaving(dataset.dataContainer),
+          allData: getAllDataForSaving(dataset.dataContainer, dataset.fields),
           fields: getFieldsForSaving(dataset.fields),
           // we use flattenData to save arrow tables,
           // but once flattened it's not an arrow file anymore.
@@ -206,7 +279,11 @@ export class DatasetSchema extends Schema {
         }
       : dataset;
 
-    return this.savePropertiesOrApplySchema(datasetFlattened)[this.key];
+    const saved = this.savePropertiesOrApplySchema(datasetFlattened)[this.key];
+    if (isBlob(saved.metadata?.localPMTilesFile)) {
+      saved.metadata = omit(saved.metadata, ['localPMTilesFile']);
+    }
+    return saved;
   }
   load(dataset: SavedDatasetV1['data']): ProtoDataset {
     const {fields, allData} = dataset;

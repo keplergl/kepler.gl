@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import Console from 'global/console';
+import type {Feature as GeoJsonFeature} from 'geojson';
 
 import {GEOCODER_LAYER_ID, LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
 import {Layer as DeckLayer} from '@deck.gl/core';
@@ -9,6 +10,7 @@ type DeckLayerProps = any;
 import {
   Field,
   LayerVisConfig,
+  VisualChannel,
   TooltipField,
   CompareType,
   SplitMapLayers,
@@ -35,7 +37,15 @@ import {
 
 import KeplerTable from '@kepler.gl/table';
 import {VisState} from '@kepler.gl/schemas';
-import {isFunction, getMapLayersFromSplitMaps, DataRow, isPlainObject} from '@kepler.gl/utils';
+import {
+  isFunction,
+  getMapLayersFromSplitMaps,
+  DataRow,
+  isPlainObject,
+  getLayerAnimationOpacityFactor,
+  getAnimatedVisibility,
+  getLayerAnimatedConfig
+} from '@kepler.gl/utils';
 import {arrayMove, generateHashId} from '@kepler.gl/common-utils';
 import {getLayerZoomOpacityFactor} from './interaction-utils';
 
@@ -47,6 +57,7 @@ export type LayersToRender = {
 
 export type AggregationLayerHoverData = {
   points: any[];
+  cellOutline?: number[][];
   colorValue?: any;
   elevationValue?: any;
   aggregatedData?: Record<
@@ -63,9 +74,11 @@ export type LayerHoverProp = {
   fields: Field[];
   fieldsToShow: TooltipField[];
   layer: Layer;
+  selectionFeature?: GeoJsonFeature;
   primaryData?: DataRow | AggregationLayerHoverData | any[] | null;
   compareType?: CompareType;
   currentTime?: VisState['animationConfig']['currentTime'];
+  timezone?: string | null;
 };
 
 /**
@@ -186,7 +199,7 @@ export function calculateLayerData<S extends MinVisStateForLayerData>(
       return {layer, layerData: {}};
     }
 
-    layerData = layer.formatLayerData(state.datasets, oldLayerData);
+    layerData = layer.formatLayerData(state.datasets, oldLayerData, state.animationConfig);
 
     // At this point the data for the layer is updated without errors
     if (!layer.isValid) {
@@ -225,7 +238,8 @@ export function getLayerHoverProp({
   hoverInfo,
   layers,
   layersToRender,
-  datasets
+  datasets,
+  comparisonLayer
 }: {
   interactionConfig: VisState['interactionConfig'];
   animationConfig: VisState['animationConfig'];
@@ -233,6 +247,7 @@ export function getLayerHoverProp({
   layers: VisState['layers'];
   layersToRender: LayersToRender;
   datasets: VisState['datasets'];
+  comparisonLayer?: Pick<LayerHoverProp, 'layer' | 'fieldsToShow'> | null;
 }): LayerHoverProp | null {
   if (interactionConfig.tooltip.enabled && hoverInfo && hoverInfo.picked) {
     // if anything hovered
@@ -250,30 +265,54 @@ export function getLayerHoverProp({
     ) {
       // if layer is visible and have hovered data
       const {
-        config: {dataId}
+        config: {dataId, tooltipFields}
       } = layer;
       if (!dataId) {
         return null;
       }
       const {dataContainer, fields} = datasets[dataId];
+      const datasetFields = interactionConfig.tooltip.config.fieldsToShow[dataId];
+      const fieldsToShow = tooltipFields
+        ? tooltipFields.map(
+            name => datasetFields?.find(field => field.name === name) ?? {name, format: null}
+          )
+        : datasetFields;
+      let hoverFields = fields;
+      if (layer.isAggregated) {
+        const requestedFields = new Set((fieldsToShow || []).map(field => field.name));
+        // Compute the pinned cell's comparison fields, but keep its visible rows unchanged.
+        if (
+          comparisonLayer?.layer.isAggregated &&
+          comparisonLayer.layer !== layer &&
+          comparisonLayer.fieldsToShow !== fieldsToShow &&
+          comparisonLayer.layer.config.dataId === dataId &&
+          comparisonLayer.layer.config.visConfig.colorAggregation ===
+            layer.config.visConfig.colorAggregation
+        ) {
+          comparisonLayer.fieldsToShow?.forEach(field => requestedFields.add(field.name));
+        }
+        hoverFields = fields.filter(field => requestedFields.has(field.name));
+      }
       const data: DataRow | null = layer.getHoverData(
         object || hoverInfo.index,
         dataContainer,
-        fields,
+        hoverFields,
         animationConfig,
         hoverInfo
       );
       if (!data) {
         return null;
       }
-      const fieldsToShow = interactionConfig.tooltip.config.fieldsToShow[dataId];
 
+      const selectionFeature = layer.getSelectionFeature?.(object, overlay);
       return {
+        ...(selectionFeature ? {selectionFeature} : {}),
         data,
         fields,
         fieldsToShow,
         layer,
-        currentTime: animationConfig.currentTime
+        currentTime: animationConfig.currentTime,
+        timezone: interactionConfig.tooltip.config.timezone
       };
     }
   }
@@ -329,8 +368,60 @@ function applyZoomOpacityToDeckLayer(deckLayer: any, factor: number): any {
     opacity,
     // Fully faded layers are not pickable.
     visible: deckLayer.props?.visible !== false && factor > 0,
+    ...(factor === 0 ? {pickable: false} : {}),
     ...(subLayerProps ? {_subLayerProps: subLayerProps} : {})
   });
+}
+
+/** Apply frame values only while rendering, then restore the authored config. */
+function renderLayerWithAnimation(
+  layer: Layer,
+  renderOptions: Parameters<Layer['renderLayer']>[0],
+  animationTimeMs?: number | null
+) {
+  const {data, mapState, interactionConfig} = renderOptions;
+  const animatedConfig = getLayerAnimatedConfig(layer, animationTimeMs);
+  if (animatedConfig.isVisible === false) return [];
+  const authoredConfig = layer.config;
+  const renderConfig = Object.keys(animatedConfig).length
+    ? {
+        ...authoredConfig,
+        ...animatedConfig,
+        visConfig: {...authoredConfig.visConfig, ...animatedConfig.visConfig}
+      }
+    : authoredConfig;
+  let frameData = data;
+  if (isPlainObject(data) && (animatedConfig.color || animatedConfig.visConfig)) {
+    // Fixed visual values are cached by formatLayerData. Refresh their accessors
+    // against this frame, retaining field scales, geometry and feature styling.
+    const accessors: Record<string, unknown> = {};
+    for (const channel of Object.values(layer.visualChannels ?? {}) as VisualChannel[]) {
+      const {accessor, field, getAttributeValue, defaultValue} = channel;
+      if (!accessor || renderConfig[field]) {
+        continue;
+      }
+      accessors[accessor] =
+        typeof getAttributeValue === 'function'
+          ? getAttributeValue(renderConfig)
+          : typeof defaultValue === 'function'
+          ? defaultValue(renderConfig)
+          : defaultValue;
+    }
+    if (Object.keys(accessors).length) frameData = {...data, ...accessors};
+  }
+  let rendered;
+  try {
+    // Keep the real instance for private fields and caches. Deferred accessors
+    // capture config/values during render, before authored settings are restored.
+    if (renderConfig !== authoredConfig) layer.config = renderConfig;
+    rendered = layer.renderLayer({...renderOptions, data: frameData});
+  } finally {
+    if (renderConfig !== authoredConfig) layer.config = authoredConfig;
+  }
+  const factor =
+    getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig) *
+    getLayerAnimationOpacityFactor(layer, animationTimeMs);
+  return applyZoomOpacityToDeckLayer(rendered, factor);
 }
 
 export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: any}) {
@@ -342,8 +433,11 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
     hoverInfo,
     clicked,
     mapState,
+    mapIndex,
     interactionConfig,
     animationConfig,
+    animationTimeMs,
+    filters,
     mapLayers,
     experimentalContext
   } = props;
@@ -353,31 +447,54 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
   // in split mode a layer missing from mapLayers is hidden, so coerce to a boolean
   // instead of leaking undefined into deck.gl's visible prop
   const visible = !mapLayers || Boolean(mapLayers[layer.id]);
-  // Layer is Layer class
-  const rendered = layer.renderLayer({
-    data,
-    gpuFilter,
-    idx: layerIndex,
-    interactionConfig,
-    layerCallbacks,
-    mapState,
-    animationConfig,
-    objectHovered,
-    visible,
-    dataset,
-    experimentalContext
-  });
-  const factor = getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig);
-  return applyZoomOpacityToDeckLayer(rendered, factor);
+  try {
+    return renderLayerWithAnimation(
+      layer,
+      {
+        data,
+        gpuFilter,
+        idx: layerIndex,
+        interactionConfig,
+        layerCallbacks,
+        mapState,
+        mapIndex,
+        animationConfig,
+        filters,
+        objectHovered,
+        visible,
+        dataset,
+        experimentalContext
+      },
+      animationTimeMs
+    );
+  } catch (error) {
+    // A synchronous renderer failure must not escape into React and unmount
+    // the map. Keep the imported data and let the other layers render.
+    Console.error(error);
+    layerCallbacks.onLayerError?.(error instanceof Error ? error : new Error(String(error)));
+    return [];
+  }
 }
 
-export function isLayerRenderable(layer: Layer, layerData) {
-  return layer.id !== GEOCODER_LAYER_ID && layer.shouldRenderLayer(layerData);
+export function isLayerRenderable(layer: Layer, layerData, animationTimeMs?: number | null) {
+  if (layer.id === GEOCODER_LAYER_ID) return false;
+  const config = layer.config;
+  if (config.isVisible || !getAnimatedVisibility(config, animationTimeMs)) {
+    return layer.shouldRenderLayer(layerData);
+  }
+  // Tile and bitmap layers also check visibility in their data readiness predicate.
+  // Evaluate it with the same transient config the renderer will see on a show frame.
+  try {
+    layer.config = {...config, isVisible: true};
+    return layer.shouldRenderLayer(layerData);
+  } finally {
+    layer.config = config;
+  }
 }
 
-export function isLayerVisible(layer, mapLayers) {
+export function isLayerVisible(layer, mapLayers, animationTimeMs?: number | null) {
   return (
-    layer.config.isVisible &&
+    getAnimatedVisibility(layer.config, animationTimeMs) &&
     // if layer.id is not in mapLayers, don't render it
     (!mapLayers || (mapLayers && mapLayers[layer.id]))
   );
@@ -388,17 +505,15 @@ export function isLayerVisible(layer, mapLayers) {
 // return {[id]: true \ false}
 export function prepareLayersForDeck(
   layers: Layer[],
-  layerData: VisState['layerData']
-): {
-  [key: string]: boolean;
-} {
-  return layers.reduce(
-    (accu, layer, idx) => ({
-      ...accu,
-      [layer.id]:
-        isLayerRenderable(layer, layerData[idx]) && layer.overlayType === OVERLAY_TYPE_CONST.deckgl
-    }),
-    {}
+  layerData: VisState['layerData'],
+  animationTimeMs?: number | null
+): LayersToRender {
+  return Object.fromEntries(
+    layers.map((layer, idx) => [
+      layer.id,
+      layer.overlayType === OVERLAY_TYPE_CONST.deckgl &&
+        isLayerRenderable(layer, layerData[idx], animationTimeMs)
+    ])
   );
 }
 
@@ -408,14 +523,18 @@ export function prepareLayersForDeck(
 export function prepareLayersToRender(
   layers: Layer[],
   layerData: VisState['layerData'],
-  mapLayers?: SplitMapLayers | undefined | null
+  mapLayers?: SplitMapLayers | undefined | null,
+  animationTimeMs?: number | null,
+  layerOrder?: LayerOrder
 ): LayersToRender {
-  return layers.reduce(
-    (accu, layer, idx) => ({
-      ...accu,
-      [layer.id]: isLayerRenderable(layer, layerData[idx]) && isLayerVisible(layer, mapLayers)
-    }),
-    {}
+  const hiddenByGroup = getLayersHiddenByGroup(layerOrder, animationTimeMs);
+  return Object.fromEntries(
+    layers.map((layer, idx) => [
+      layer.id,
+      !hiddenByGroup.has(layer.id) &&
+        isLayerVisible(layer, mapLayers, animationTimeMs) &&
+        isLayerRenderable(layer, layerData[idx], animationTimeMs)
+    ])
   );
 }
 
@@ -447,6 +566,7 @@ export type ComputeDeckLayersProps = {
     editor: Editor;
     editorMenuActive: boolean;
     onSetFeatures: (features: Feature[]) => any;
+    pickWorldPosition?: (xy: [number, number]) => number[] | null;
     setSelectedFeature: (
       feature: Feature | null,
       selectionContext?: FeatureSelectionContext
@@ -484,11 +604,15 @@ function computeDeckLayersFromLayerOrder(
     hoverInfo: any;
     clicked: any;
     mapState: any;
+    mapIndex?: number;
     interactionConfig: any;
     animationConfig: any;
+    animationTimeMs?: number | null;
+    filters?: VisState['filters'];
     mapLayers: any;
     hasShadowEffect: boolean;
     isAnnotationMode?: boolean;
+    pick3DSurfaces: boolean;
   },
   layerCallbacks?: any
 ): any[] {
@@ -497,11 +621,15 @@ function computeDeckLayersFromLayerOrder(
     hoverInfo,
     clicked,
     mapState,
+    mapIndex,
     interactionConfig,
     animationConfig,
+    animationTimeMs,
+    filters,
     mapLayers,
     hasShadowEffect,
-    isAnnotationMode
+    isAnnotationMode,
+    pick3DSurfaces
   } = renderProps;
   return layerOrder
     .slice()
@@ -509,7 +637,7 @@ function computeDeckLayersFromLayerOrder(
     .reduce((overlays, element) => {
       if (isPlainObject(element)) {
         const layerGroup = element as LayerOrderGroup;
-        if (!layerGroup.isVisible) {
+        if (!getAnimatedVisibility(layerGroup, animationTimeMs)) {
           return overlays;
         }
         return overlays.concat(
@@ -545,12 +673,16 @@ function computeDeckLayersFromLayerOrder(
           hoverInfo,
           clicked,
           mapState,
+          mapIndex,
           interactionConfig,
           animationConfig,
+          animationTimeMs,
+          filters,
           mapLayers,
           experimentalContext: {
             hasShadowEffect,
-            isAnnotationMode
+            isAnnotationMode,
+            pick3DSurfaces
           }
         },
         bindedLayerCallbacks
@@ -561,7 +693,7 @@ function computeDeckLayersFromLayerOrder(
 
 // eslint-disable-next-line complexity
 export function computeDeckLayers(
-  {visState, mapState, mapStyle}: any,
+  {visState, mapState, mapStyle, animationTimeMs}: any,
   options?: ComputeDeckLayersProps,
   layerCallbacks?: LayerCallbacks,
   deckGlProps?: any
@@ -576,6 +708,7 @@ export function computeDeckLayers(
     clicked,
     interactionConfig,
     animationConfig,
+    filters,
     splitMaps
   } = visState;
 
@@ -588,6 +721,7 @@ export function computeDeckLayers(
     editorInfo,
     isAnnotationMode
   } = options || {};
+  const pick3DSurfaces = Boolean(editorInfo?.pickWorldPosition);
 
   let dataLayers: any[] = [];
 
@@ -598,7 +732,8 @@ export function computeDeckLayers(
   if (layerData && layerData.length) {
     const mapLayers = getMapLayersFromSplitMaps(splitMaps, mapIndex || 0);
 
-    const currentLayersForDeck = layersForDeck || prepareLayersForDeck(layers, layerData);
+    const currentLayersForDeck =
+      layersForDeck || prepareLayersForDeck(layers, layerData, animationTimeMs);
 
     dataLayers = layerOrder
       .slice()
@@ -606,7 +741,7 @@ export function computeDeckLayers(
       .reduce((overlays, element) => {
         if (isPlainObject(element)) {
           const layerGroup = element as LayerOrderGroup;
-          if (!layerGroup.isVisible) {
+          if (!getAnimatedVisibility(layerGroup, animationTimeMs)) {
             return overlays;
           }
           return overlays.concat(
@@ -620,11 +755,15 @@ export function computeDeckLayers(
                 hoverInfo,
                 clicked,
                 mapState,
+                mapIndex,
                 interactionConfig,
                 animationConfig,
+                animationTimeMs,
+                filters,
                 mapLayers,
                 hasShadowEffect,
-                isAnnotationMode
+                isAnnotationMode,
+                pick3DSurfaces
               },
               layerCallbacks
             )
@@ -652,12 +791,16 @@ export function computeDeckLayers(
             hoverInfo,
             clicked,
             mapState,
+            mapIndex,
             interactionConfig,
             animationConfig,
+            animationTimeMs,
+            filters,
             mapLayers,
             experimentalContext: {
               hasShadowEffect,
-              isAnnotationMode
+              isAnnotationMode,
+              pick3DSurfaces
             }
           },
           bindedLayerCallbacks
@@ -682,7 +825,7 @@ export function computeDeckLayers(
         mapboxApiAccessToken,
         mapboxApiUrl,
         threeDBuildingColor: mapStyle.threeDBuildingColor,
-        pickable: Boolean(isAnnotationMode),
+        pickable: Boolean(isAnnotationMode) || pick3DSurfaces,
         updateTriggers: {
           getFillColor: mapStyle.threeDBuildingColor
         }
@@ -909,6 +1052,23 @@ export function updateLayerGroupInLayerOrder(
     }
     return entry;
   });
+}
+
+export function getLayersHiddenByGroup(
+  order: LayerOrder = [],
+  animationTimeMs?: number | null,
+  hidden = new Set<string>()
+) {
+  for (const group of order) {
+    if (group && typeof group === 'object') {
+      if (getAnimatedVisibility(group, animationTimeMs)) {
+        getLayersHiddenByGroup(group.layerOrder, animationTimeMs, hidden);
+      } else {
+        getFlatLayerOrder(group.layerOrder).forEach(id => hidden.add(id));
+      }
+    }
+  }
+  return hidden;
 }
 
 export function getFlatLayerOrder(layerOrder: LayerOrder): FlatLayerOrder {

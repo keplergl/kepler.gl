@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {MapView, type MapViewState} from '@deck.gl/core';
+import {TileLayer} from '@deck.gl/geo-layers';
 import {
   DEFAULT_MAPBOX_API_URL,
   EMPTY_MAPBOX_STYLE,
@@ -16,7 +17,9 @@ import {computeDeckLayers} from '@kepler.gl/reducers';
 import {isMapboxURL, transformMapboxUrl} from 'maplibregl-mapbox-request-transformer';
 import {point} from '@turf/helpers';
 import {transformTranslate} from '@turf/transform-translate';
-import {TimeRangeFilter} from '@kepler.gl/types';
+import {InteractionConfig, LayerCallbacks, TimeRangeFilter} from '@kepler.gl/types';
+
+import {projectDataTimeFrame} from '../animation/data-time-frame';
 
 type KeplerState = {
   visState: any;
@@ -112,11 +115,12 @@ export function getTimeRangeFilterKeyframes({
         return getKeyFramesFree(filter);
       }
 
-      const delta = Math.round(duration / bins.length);
-
       return {
-        timings: bins.map((_, idx) => timings[0] + delta * idx),
-        keyframes: bins.map(bin => ({value: [bin.x0, bin.x1]})),
+        timings: [...bins.map((_, idx) => timings[0] + (duration * idx) / bins.length), timings[1]],
+        // Hubble's interval evaluator returns the start of the current segment.
+        // A terminal hold gives the last bin its own segment instead of leaving
+        // the animation on the penultimate bin through the end of the recording.
+        keyframes: [...bins, bins[bins.length - 1]].map(bin => ({value: [bin.x0, bin.x1]})),
         easings: hold
       };
     }
@@ -239,12 +243,11 @@ export function getHubbleDeckGlProps(
   //   verbatim (skipping its internal 2D-only createKeplerLayers path), and the
   //   kepler layers are built from `mapState.globe`, so composite layers (e.g.
   //   the heatmap) emit their globe-conforming sublayers.
-  const globeBaseLayers = getGlobeBaseLayers({
-    mapboxApiAccessToken: mapboxApiAccessToken || '',
+  const globeBaseLayers = getGlobeExportBaseLayers(keplerState, mapboxApiAccessToken);
+  const globeTopLayers = getGlobeTopLayers({
     globe,
-    mapStyleType: keplerState.mapStyle?.styleType
+    zoom: keplerState.mapState.zoom - (keplerState.mapState.zoomOffset || 0)
   });
-  const globeTopLayers = getGlobeTopLayers({globe});
   const dataLayers = computeDeckLayers(keplerState, {
     primaryMap: true,
     mapboxApiAccessToken,
@@ -261,15 +264,15 @@ export function getHubbleDeckGlProps(
   // fires and the export hangs. Provide an explicit initialViewState (deck.gl
   // uses it to seed the controller when no controlled viewState is supplied) so
   // the globe camera is valid, tiles resolve, and interaction works.
-  const {longitude, latitude, zoom, pitch, bearing} = keplerState.mapState || {};
+  const {longitude, latitude, zoom, pitch, bearing, minZoom, maxZoom} = keplerState.mapState || {};
   const initialViewState = {
     longitude,
     latitude,
     zoom,
     pitch: pitch || 0,
     bearing: bearing || 0,
-    minZoom: GLOBE_MIN_ZOOM,
-    maxZoom: GLOBE_MAX_ZOOM
+    minZoom: minZoom ?? GLOBE_MIN_ZOOM,
+    maxZoom: maxZoom ?? GLOBE_MAX_ZOOM
   };
 
   return {
@@ -280,8 +283,8 @@ export function getHubbleDeckGlProps(
     // Match the interactive globe controller bounds so panning/zoom feels the
     // same in the preview as on the main map.
     controller: {
-      minZoom: GLOBE_MIN_ZOOM,
-      maxZoom: GLOBE_MAX_ZOOM
+      minZoom: minZoom ?? GLOBE_MIN_ZOOM,
+      maxZoom: maxZoom ?? GLOBE_MAX_ZOOM
     },
     initialViewState,
     views: new KeplerGlobeView({
@@ -297,7 +300,60 @@ export function getHubbleDeckGlProps(
       clear: true,
       clearColor: false
     }),
-    layers: [...globeBaseLayers, ...dataLayers, ...globeTopLayers]
+    layers: [
+      ...globeBaseLayers,
+      ...scaleGlobeExportTileLayers(dataLayers, keplerState.mapState.zoomOffset || 0),
+      ...globeTopLayers
+    ]
+  };
+}
+
+/** Tile selection uses viewport zoom, so retain live-map detail after fitting the preview. */
+function scaleGlobeExportTileLayers(layers: any[], zoomOffset: number): any[] {
+  if (!zoomOffset) return layers;
+  return layers.map(layer =>
+    Array.isArray(layer)
+      ? scaleGlobeExportTileLayers(layer, zoomOffset)
+      : layer instanceof TileLayer
+      ? layer.clone({zoomOffset: (layer.props.zoomOffset || 0) - zoomOffset})
+      : layer
+  );
+}
+
+/** Preserve source-map tile detail and atmosphere fades in the smaller export viewport. */
+function getGlobeExportBaseLayers(keplerState: KeplerState, mapboxApiAccessToken = '') {
+  const {globe, latitude, zoom, zoomOffset = 0} = keplerState.mapState;
+  return scaleGlobeExportTileLayers(
+    getGlobeBaseLayers({
+      mapboxApiAccessToken,
+      globe,
+      mapStyleType: keplerState.mapStyle?.styleType,
+      latitude,
+      zoom: zoom - zoomOffset
+    }),
+    zoomOffset
+  );
+}
+
+function getExportLayerCallbacks(
+  keplerState: KeplerState,
+  onLayerError?: (error: Error) => void
+): LayerCallbacks | undefined {
+  if (!onLayerError) return undefined;
+  return {
+    onLayerError: (_index, error) => onLayerError(error),
+    onTilesetLoadError: (index, kind) => {
+      // Tile3D reports a failed request as loaded so the live spinner can stop.
+      // Captures must reject the missing tileset; null only clears a prior error.
+      if (kind === null) return;
+      const layer = keplerState.visState.layers[index];
+      onLayerError(
+        new Error(
+          `Tileset for layer "${layer.config.label || layer.id}" could not load. ` +
+            (kind === 'token' ? 'Check its access token.' : 'Check its URL and connection.')
+        )
+      );
+    }
   };
 }
 
@@ -314,33 +370,110 @@ export function getGlobeExportLayers(
     mapIndex,
     mapboxApiAccessToken,
     mapboxApiUrl,
-    viewState
+    viewState,
+    animationTimeMs,
+    onLayerError
   }: {
     mapIndex: number;
     mapboxApiAccessToken?: string;
     mapboxApiUrl?: string;
     viewState?: MapViewState;
+    animationTimeMs?: number;
+    onLayerError?: (error: Error) => void;
   }
 ) {
   const globe = keplerState.mapState?.globe;
-  const globeBaseLayers = getGlobeBaseLayers({
-    mapboxApiAccessToken: mapboxApiAccessToken || '',
+  const frameState = {
+    ...keplerState,
+    visState: projectDataTimeFrame(keplerState.visState, animationTimeMs),
+    animationTimeMs,
+    mapState: {...keplerState.mapState, ...viewState}
+  };
+  const globeBaseLayers = getGlobeExportBaseLayers(frameState, mapboxApiAccessToken);
+  const globeTopLayers = getGlobeTopLayers({
     globe,
-    mapStyleType: keplerState.mapStyle?.styleType
+    zoom: frameState.mapState.zoom - (frameState.mapState.zoomOffset || 0)
   });
-  const globeTopLayers = getGlobeTopLayers({globe});
   // Same as hubble createKeplerLayers: fold the animated camera into mapState so
   // zoom-dependent props (scatterplot radiusScale) update each frame.
   const dataLayers = computeDeckLayers(
-    viewState ? {...keplerState, mapState: {...keplerState.mapState, ...viewState}} : keplerState,
+    frameState,
     {
       mapIndex,
       primaryMap: mapIndex === 0,
       mapboxApiAccessToken,
       mapboxApiUrl
-    }
+    },
+    getExportLayerCallbacks(keplerState, onLayerError)
   );
-  return [...globeBaseLayers, ...dataLayers, ...globeTopLayers];
+  return [
+    ...globeBaseLayers,
+    ...scaleGlobeExportTileLayers(dataLayers, frameState.mapState.zoomOffset || 0),
+    ...globeTopLayers
+  ];
+}
+
+/** Use the same opacity and split-visibility rules as the live map for each frame. */
+export function getFlatExportLayers(
+  keplerState: KeplerState,
+  {
+    mapIndex,
+    viewState,
+    beforeId,
+    animationTimeMs,
+    onLayerError
+  }: {
+    mapIndex: number;
+    viewState?: MapViewState;
+    beforeId?: string;
+    animationTimeMs?: number;
+    onLayerError?: (error: Error) => void;
+  }
+) {
+  if (!keplerState.visState.layerData?.length) return [];
+  return (
+    computeDeckLayers(
+      {
+        ...keplerState,
+        visState: projectDataTimeFrame(keplerState.visState, animationTimeMs),
+        animationTimeMs,
+        mapState: {...keplerState.mapState, ...viewState}
+      },
+      {mapIndex, primaryMap: false},
+      getExportLayerCallbacks(keplerState, onLayerError)
+    )
+      .flat(Infinity)
+      // Capture must not wait for asynchronous resources belonging to invisible layers.
+      .filter((layer: any) => layer && layer.props?.visible !== false)
+      .map((layer: any) => layer.clone({pickable: false, beforeId}))
+  );
+}
+
+/** Match authored fade thresholds to the resized preview camera without changing saved settings. */
+export function scaleZoomOpacityForVideoExport(
+  interactionConfig: InteractionConfig | undefined,
+  zoomOffset: number
+): InteractionConfig | undefined {
+  const zoomOpacity = interactionConfig?.zoomOpacity;
+  if (!zoomOpacity || !Number.isFinite(zoomOffset) || zoomOffset === 0) return interactionConfig;
+  return {
+    ...interactionConfig,
+    zoomOpacity: {
+      ...zoomOpacity,
+      config: {
+        ...zoomOpacity.config,
+        controllers: (zoomOpacity.config?.controllers || []).map(controller => ({
+          ...controller,
+          stops: {
+            appear: controller.stops.appear + zoomOffset,
+            full: controller.stops.full + zoomOffset,
+            fade: controller.stops.fade + zoomOffset,
+            gone: controller.stops.gone + zoomOffset
+          }
+        }))
+      }
+    }
+  };
 }
 
 export function getAnimatableFilters(keplerState: KeplerState): TimeRangeFilter[] {
@@ -359,9 +492,11 @@ type VideoExportViewState = MapViewState & {
   height?: number;
   altitude?: number;
   globe?: {enabled?: boolean};
+  zoomOffset?: number;
 };
 
 type ScaledVideoViewState = MapViewState & {
+  zoomOffset?: number;
   width: number;
   height: number;
   altitude?: number;
@@ -378,11 +513,12 @@ export function scaleToVideoExport(
   const isGlobe = Boolean(viewState.globe?.enabled);
   const srcWidth = Number(viewState.width) || 0;
   const srcHeight = Number(viewState.height) || 0;
-  const canScaleZoom = !isGlobe && srcWidth > 0 && srcHeight > 0;
-  const zoom = canScaleZoom
-    ? viewState.zoom +
-      (Math.log2(Math.min(container.width / srcWidth, container.height / srcHeight)) || 0)
-    : viewState.zoom;
+  const zoomDelta =
+    srcWidth > 0 && srcHeight > 0
+      ? Math.log2(Math.min(container.width / srcWidth, container.height / srcHeight)) || 0
+      : 0;
+  const zoom = viewState.zoom + zoomDelta;
+  const minZoom = Math.max(-2, (viewState.minZoom ?? 0) + zoomDelta);
 
   return {
     longitude: viewState.longitude,
@@ -391,8 +527,24 @@ export function scaleToVideoExport(
     pitch: viewState.pitch,
     bearing: viewState.bearing,
     altitude: viewState.altitude,
-    minZoom: viewState.minZoom,
-    maxZoom: viewState.maxZoom,
+    // Flat previews can need negative zoom even when the authored camera is
+    // above zero. Move its limits with the camera so MapLibre does not enlarge
+    // the fitted view; -2 is the lowest minimum its public setter accepts.
+    minZoom,
+    maxZoom:
+      viewState.maxZoom === undefined
+        ? undefined
+        : Math.max(minZoom, viewState.maxZoom + zoomDelta),
+    // Globe zoom is also measured in pixels. Shift its controller limits with
+    // the preview, or the controller/tour clamp would undo the resize. Retain
+    // the cumulative offset for layer sizing and authored-camera evaluation.
+    ...(isGlobe
+      ? {
+          minZoom: GLOBE_MIN_ZOOM + (viewState.zoomOffset || 0) + zoomDelta,
+          maxZoom: GLOBE_MAX_ZOOM + (viewState.zoomOffset || 0) + zoomDelta,
+          zoomOffset: (viewState.zoomOffset || 0) + zoomDelta
+        }
+      : {}),
     width: container.width,
     height: container.height
   };
@@ -427,19 +579,37 @@ export function parseSetCameraType(strCameraType: string, viewState: MapViewStat
   return modifiedViewState;
 }
 
-type Resolution = {value: string; label: string; width: number; height: number};
+type Resolution = {
+  value: string;
+  label: string;
+  width: number;
+  height: number;
+  aspectRatio: string;
+};
 
-const RESOLUTIONS: Resolution[] = [
-  {value: '960x540', label: 'Good (540p)', width: 960, height: 540},
-  {value: '1280x720', label: 'High (720p)', width: 1280, height: 720},
-  {value: '1920x1080', label: 'Highest (1080p)', width: 1920, height: 1080},
-  {value: '640x480', label: 'Good (480p)', width: 640, height: 480},
-  {value: '1280x960', label: 'High (960p)', width: 1280, height: 960},
-  {value: '1920x1440', label: 'Highest (1440p)', width: 1920, height: 1440}
+export const RESOLUTIONS: Resolution[] = [
+  {value: '960x540', label: 'Good (540p)', width: 960, height: 540, aspectRatio: '16:9'},
+  {value: '1280x720', label: 'High (720p)', width: 1280, height: 720, aspectRatio: '16:9'},
+  {value: '1920x1080', label: 'Full HD (1080p)', width: 1920, height: 1080, aspectRatio: '16:9'},
+  {value: '2560x1440', label: 'Quad HD (1440p)', width: 2560, height: 1440, aspectRatio: '16:9'},
+  {value: '3840x2160', label: 'Ultra HD (4K)', width: 3840, height: 2160, aspectRatio: '16:9'},
+  {value: '640x480', label: 'Good (480p)', width: 640, height: 480, aspectRatio: '4:3'},
+  {value: '1280x960', label: 'High (960p)', width: 1280, height: 960, aspectRatio: '4:3'},
+  {value: '1920x1440', label: 'Highest (1440p)', width: 1920, height: 1440, aspectRatio: '4:3'}
 ];
 
 export function getResolutionSetting(value: string): Resolution {
-  return RESOLUTIONS.find(r => r.value === value) || RESOLUTIONS[0];
+  const preset = RESOLUTIONS.find(r => r.value === value);
+  if (preset) return preset;
+  const dimensions = /^(\d+)x(\d+)$/.exec(value);
+  if (dimensions) {
+    const width = Number(dimensions[1]);
+    const height = Number(dimensions[2]);
+    if (width > 0 && height > 0 && width <= 8192 && height <= 8192) {
+      return {value, label: value, width, height, aspectRatio: `${width}:${height}`};
+    }
+  }
+  return RESOLUTIONS[0];
 }
 
 /** CSS size of the video-export preview, matching hubble's `_getContainer`. */

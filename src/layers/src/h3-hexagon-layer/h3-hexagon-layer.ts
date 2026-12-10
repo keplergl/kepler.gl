@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import Layer, {
   LayerBaseConfig,
   LayerBaseConfigPartial,
@@ -9,7 +10,7 @@ import Layer, {
   LayerSizeConfig
 } from '../base-layer';
 import {BrushingExtension} from '@deck.gl/extensions';
-import {GeoJsonLayer} from '@deck.gl/layers';
+import {GeoJsonLayer, PolygonLayer} from '@deck.gl/layers';
 import {H3HexagonLayer} from '@deck.gl/geo-layers';
 import type {Feature} from 'geojson';
 import {EnhancedColumnLayer} from '@kepler.gl/deckgl-layers';
@@ -20,7 +21,8 @@ import {
   getHexFields,
   Centroid
 } from '@kepler.gl/common-utils';
-import {findDefaultColorField, DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
+import {DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
+import {applyDefaultColorField} from '../layer-color-utils';
 import H3HexagonLayerIcon from './h3-hexagon-layer-icon';
 import {
   ALL_FIELD_TYPES,
@@ -167,6 +169,53 @@ export const HexagonIdVisConfigs: {
 };
 
 const brushingExtension = new BrushingExtension();
+
+// deck.gl's high-precision path only supports uniform coverage. Apply the
+// coverage accessor to its polygon geometry while keeping its renderer selection.
+class H3HexagonLayerWithCoverage extends H3HexagonLayer<
+  HexagonIdLayerData,
+  {getCoverage: number | ((object: HexagonIdLayerData) => number)}
+> {
+  renderLayers() {
+    const layer = super.renderLayers();
+    const {getCoverage} = this.props;
+    if (!(layer instanceof PolygonLayer) || typeof getCoverage !== 'function') {
+      return layer;
+    }
+    const {getPolygon, updateTriggers} = layer.props;
+    if (typeof getPolygon !== 'function') {
+      return layer;
+    }
+
+    return layer.clone({
+      getPolygon: (object, objectInfo) => {
+        const coverage = getCoverage(object);
+        const polygon = getPolygon(object, objectInfo) as Float64Array;
+        if (coverage === 1) {
+          return polygon;
+        }
+        const [lng, lat] = object.centroid;
+        for (let i = 0; i < polygon.length; i += 2) {
+          // Keep dateline-crossing vertices on the same side as the cell center.
+          const delta = polygon[i] - lng;
+          const lngOffset = delta > 180 ? delta - 360 : delta < -180 ? delta + 360 : delta;
+          polygon[i] = lng + lngOffset * coverage;
+          polygon[i + 1] = lat + (polygon[i + 1] - lat) * coverage;
+        }
+        return polygon;
+      },
+      updateTriggers: {
+        ...updateTriggers,
+        // deck.gl compares trigger values shallowly; avoid nesting freshly created objects.
+        getPolygon: {
+          ...updateTriggers.getPolygon,
+          ...this.props.updateTriggers.getCoverage
+        }
+      }
+    });
+  }
+}
+
 export default class HexagonIdLayer extends Layer {
   dataToFeature: {centroids: Centroid[]};
 
@@ -182,6 +231,47 @@ export default class HexagonIdLayer extends Layer {
         ? hexIdAccessor(this.config.columns)(dataContainer)
         : hexIdExAccessor(this.config.columns)(dataContainer);
     };
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Fill color', type: 'color'},
+      {name: 'strokeColor', label: 'Stroke color', type: 'color'},
+      {
+        name: 'thickness',
+        label: 'Stroke width',
+        range: this.visConfigSettings.thickness.range,
+        step: this.visConfigSettings.thickness.step
+      },
+      {
+        name: 'strokeOpacity',
+        label: 'Stroke opacity',
+        range: this.visConfigSettings.strokeOpacity.range,
+        step: this.visConfigSettings.strokeOpacity.step
+      },
+      {
+        name: 'coverage',
+        label: 'Coverage',
+        range: this.visConfigSettings.coverage.range,
+        step: this.visConfigSettings.coverage.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
+        (prop.name !== 'strokeColor' ||
+          (this.config.visConfig.outline && !this.config[this.visualChannels.strokeColor.field])) &&
+        (!['thickness', 'strokeOpacity'].includes(prop.name) || this.config.visConfig.outline) &&
+        (prop.name !== 'coverage' || !this.config.coverageField) &&
+        (prop.name !== 'elevationScale' || this.config.visConfig.enable3d)
+    );
   }
 
   get type(): 'hexagonId' {
@@ -245,19 +335,8 @@ export default class HexagonIdLayer extends Layer {
     };
   }
 
-  setInitialLayerConfig(dataset) {
-    if (!dataset.dataContainer.numRows()) {
-      return this;
-    }
-    const defaultColorField = findDefaultColorField(dataset);
-
-    if (defaultColorField) {
-      this.updateLayerConfig<HexagonIdLayerConfig>({
-        colorField: defaultColorField
-      });
-      this.updateLayerVisualChannel(dataset, 'color');
-    }
-
+  setInitialLayerConfig(dataset: KeplerTable) {
+    applyDefaultColorField(this, dataset);
     return this;
   }
 
@@ -391,19 +470,21 @@ export default class HexagonIdLayer extends Layer {
   }
 
   renderLayer(opts) {
+    opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, objectHovered, mapState, interactionConfig} = opts;
 
     const zoomFactor = this.getZoomFactor(mapState);
     const eleZoomFactor = this.getElevationZoomFactor(mapState);
     const {config} = this;
     const {visConfig} = config;
-    const updateTriggers = this.getVisualChannelUpdateTriggers();
+    const updateTriggers = this.getVisualChannelUpdateTriggers(opts);
 
     const h3HexagonLayerTriggers = {
       getHexagon: this.config.columns,
       getFillColor: updateTriggers.getFillColor,
       getLineColor: updateTriggers.getLineColor,
       getElevation: updateTriggers.getElevation,
+      getCoverage: updateTriggers.getCoverage,
       getFilterValue: gpuFilter.filterValueUpdateTriggers
     };
 
@@ -430,7 +511,7 @@ export default class HexagonIdLayer extends Layer {
     };
 
     return [
-      new H3HexagonLayer({
+      new H3HexagonLayerWithCoverage({
         ...defaultLayerProps,
         ...data,
         ...brushingProps,
@@ -472,7 +553,7 @@ export default class HexagonIdLayer extends Layer {
               ...this.getDefaultHoverLayerProps(),
               visible: defaultLayerProps.visible,
               data: [idToPolygonGeo(hoveredObject)].filter(Boolean) as Feature[],
-              getLineColor: config.highlightColor,
+              getLineColor: opts.ageStyleHighlightColor ?? config.highlightColor,
               lineWidthScale: DEFAULT_LINE_SCALE_VALUE * zoomFactor,
               wrapLongitude: false
             })

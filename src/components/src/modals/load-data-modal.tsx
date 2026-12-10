@@ -18,11 +18,13 @@ import LoadTilesetFactory from './tilesets-modals/load-tileset';
 import ModalTabsFactory from './modal-tabs';
 import LoadingDialog from './loading-dialog';
 import AutoCreateLayersCheckbox from './auto-create-layers-checkbox';
+import PasteData from './paste-data';
 
 import {LOADING_METHODS} from '@kepler.gl/constants';
 import {media} from '@kepler.gl/styles';
-import {FileLoading, FileLoadingProgress, LoadFiles} from '@kepler.gl/types';
-import {isTest} from '@kepler.gl/utils';
+import type {LayerClassesType} from '@kepler.gl/layers';
+import {getApplicationConfig} from '@kepler.gl/utils';
+import {FileLoading, FileLoadingProgress, LoadFiles, ProtoDataset} from '@kepler.gl/types';
 
 const StyledLoadDataModal = styled.div.attrs({
   className: 'load-data-modal'
@@ -205,13 +207,13 @@ const ProcessingStatus = styled.div.attrs({
   height: 32px;
 `;
 
+const PASTE_DATA_METHOD = 'pasteData';
+
 const noop = () => {
   return;
 };
 const getDefaultMethod = <T,>(methods: T[] = []) =>
-  // Try sample data modal by default for DuckDB preview
-  // Note: In tests only 3 loading methods are available
-  Array.isArray(methods) ? get(methods, [isTest() && methods.length > 4 ? 4 : 0]) : null;
+  Array.isArray(methods) ? get(methods, [0]) : null;
 export interface LoadingMethod {
   id: string;
   label: string;
@@ -289,6 +291,8 @@ function progressErrors(progress: FileLoadingProgress = {}): string[] {
 type LoadDataModalProps = {
   // call backs
   onFileUpload: (files: File[]) => void;
+  onAddPastedData?: (dataset: ProtoDataset) => void;
+  layerClasses?: Partial<LayerClassesType>;
   onAddRemoteDataset?: (remote: {url: string; format?: string}) => void;
   onConfirmAddData?: (options: LoadDataOptions) => void;
   stagedToAdd?: Array<{
@@ -347,6 +351,11 @@ export function LoadDataModalFactory(
       elementType: LoadTileset
     },
     {
+      id: PASTE_DATA_METHOD,
+      label: 'modal.loadData.pasteData',
+      elementType: PasteData
+    },
+    {
       id: LOADING_METHODS.storage,
       label: 'modal.loadData.storage',
       elementType: LoadStorageMap
@@ -357,6 +366,8 @@ export function LoadDataModalFactory(
     defaultLoadingMethods: LoadDataModalProps['loadingMethods'];
   } = ({
     onFileUpload = noop,
+    onAddPastedData,
+    layerClasses,
     onAddRemoteDataset = noop,
     onTilesetAdded = noop,
     onConfirmAddData = noop,
@@ -372,9 +383,11 @@ export function LoadDataModalFactory(
   }: LoadDataModalProps) => {
     const intl = useIntl();
     const isReplace = Boolean(replaceDatasetId);
+    const canPasteData =
+      !isReplace && Boolean(onAddPastedData && getApplicationConfig().supportPaste);
     const availableMethods = isReplace
       ? loadingMethods.filter(method => method.id === LOADING_METHODS.upload)
-      : loadingMethods;
+      : loadingMethods.filter(method => method.id !== PASTE_DATA_METHOD || canPasteData);
     const [autoCreateLayers, setAutoCreateLayers] = useState(true);
     const [preparingLayers, setPreparingLayers] = useState(false);
     const prepareFrames = useRef<number[]>([]);
@@ -411,7 +424,11 @@ export function LoadDataModalFactory(
     const onTilesetDraftChange = useCallback((draft: TilesetDraft) => {
       setTilesetDraft(draft);
     }, []);
-    const [currentMethod, toggleMethod] = useState(getDefaultMethod(availableMethods));
+    const [selectedMethod, toggleMethod] = useState(getDefaultMethod(availableMethods));
+    const currentMethod =
+      selectedMethod?.id === PASTE_DATA_METHOD && !canPasteData
+        ? getDefaultMethod(availableMethods)
+        : selectedMethod;
     const selectMethod = useCallback((method: LoadingMethod) => {
       setTilesetDraft(null);
       toggleMethod(method);
@@ -492,7 +509,8 @@ export function LoadDataModalFactory(
             replaceDataset: isReplace
           }
         : {}),
-      ...(isTileset ? {confirmInParent: true, onTilesetDraftChange} : {})
+      ...(isTileset ? {confirmInParent: true, onTilesetDraftChange} : {}),
+      ...(currentMethod?.id === PASTE_DATA_METHOD ? {onAddPastedData, layerClasses} : {})
     };
     const ElementType = currentMethod?.elementType;
 
