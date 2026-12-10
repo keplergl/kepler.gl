@@ -65,7 +65,7 @@ import {
   LayerColumn
 } from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
-import {DataContainerInterface, ArrowDataContainer} from '@kepler.gl/utils';
+import {DataContainerInterface, ArrowDataContainer, getApplicationConfig} from '@kepler.gl/utils';
 import {FilterArrowExtension, OffsetSolidPolygonLayer} from '@kepler.gl/deckgl-layers';
 import GeojsonInfoModalFactory from './geojson-info-modal';
 
@@ -938,7 +938,7 @@ export default class GeoJsonLayer extends Layer {
   }
 
   setInitialLayerConfig(dataset: KeplerTable) {
-    const {dataContainer} = dataset;
+    const {dataContainer, metadata} = dataset;
     if (!dataContainer.numRows()) {
       return this;
     }
@@ -964,10 +964,10 @@ export default class GeoJsonLayer extends Layer {
     const {featureTypes} = this.meta;
     // default settings is stroke: true, filled: false
     if (featureTypes && featureTypes.polygon) {
-      // set both fill and stroke to true
       return this.updateLayerVisConfig({
         filled: true,
         stroked:
+          !(metadata?.format === 'arrow' && getApplicationConfig().useArrowProgressiveLoading) &&
           dataContainer.numRows() < DEFAULT_POLYGON_STROKE_LIMIT &&
           getPolygonPositionCount(this.dataToFeature, DEFAULT_POLYGON_STROKE_POSITION_LIMIT) <
             DEFAULT_POLYGON_STROKE_POSITION_LIMIT,

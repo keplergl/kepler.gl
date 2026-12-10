@@ -3,7 +3,7 @@
 
 import GeoJsonLayer, {GeoJsonLayerConfig, getTextLabelPosition} from './geojson-layer';
 import {ALL_FIELD_TYPES, LAYER_VIS_CONFIGS} from '@kepler.gl/constants';
-import {getPolygonFilterFunctor, valueToPosition} from '@kepler.gl/utils';
+import {getApplicationConfig, getPolygonFilterFunctor, valueToPosition} from '@kepler.gl/utils';
 import {KeplerTable, copyTableAndUpdate} from '@kepler.gl/table';
 import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
@@ -818,7 +818,7 @@ describe('GeoJsonLayer source revisions', () => {
       })
     );
   const arrowTable = (column: arrow.Vector, encoding: string) =>
-    new KeplerTable({info: {id: 'refresh'}, color: [1, 2, 3]}).updateSchema({
+    new KeplerTable({info: {id: 'refresh', format: 'arrow'}, color: [1, 2, 3]}).updateSchema({
       fields: [
         {
           name: 'geometry',
@@ -852,6 +852,20 @@ describe('GeoJsonLayer source revisions', () => {
       expect(layer.dataToFeature).toBe(data.data);
     }
   );
+
+  test.each([true, false])('defaults Arrow polygon strokes in progressive mode %s', enabled => {
+    const config = getApplicationConfig();
+    const setting = jest.replaceProperty(config, 'useArrowProgressiveLoading', enabled);
+    try {
+      const wkb = convertGeometryToWKB({type: 'Polygon', coordinates: polygon(0).coordinates});
+      const column = arrow.vectorFromArray([new Uint8Array(wkb)], new arrow.Binary());
+      const dataset = arrowTable(column, GEOARROW_EXTENSIONS.WKB);
+      expect(layerFor(dataset).config.visConfig.stroked).toBe(!enabled);
+      expect(layerFor(rowTable(polygon(0))).config.visConfig.stroked).toBe(true);
+    } finally {
+      setting.restore();
+    }
+  });
 
   test('retains parsed Arrow chunks only for real appends, and rebuilds after compaction', async () => {
     const first = pointVector([[1, 2]]);
