@@ -372,9 +372,26 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
           }(Redux, KeplerGl, savedStyleType));
 
           const middleWares = (function createMiddlewares(keplerGl) {
-            return keplerGl.enhanceReduxMiddleware([
-              // Add other middlewares here
-            ]);
+            // The mount-time style load can share the request started by addDataToMap.
+            // Give that initial style one retry if the shared request fails.
+            let styleToRetry = savedStyleType || keplerGl.DEFAULT_BASE_MAP_STYLE;
+            const retryInitialBasemap = ({dispatch, getState}) => next => action => {
+              const result = next(action);
+              if (!styleToRetry) return result;
+
+              const mapStyle = getState().keplerGl.map?.mapStyle;
+              if (mapStyle?.styleType !== styleToRetry || mapStyle.mapStyles[styleToRetry]?.style) {
+                styleToRetry = null;
+              } else if (
+                action.type === keplerGl.ActionTypes.LOAD_MAP_STYLE_ERR &&
+                keplerGl.unwrap(action).payload.ids.includes(styleToRetry)
+              ) {
+                styleToRetry = null;
+                dispatch(keplerGl.mapStyleChange(mapStyle.styleType));
+              }
+              return result;
+            };
+            return keplerGl.enhanceReduxMiddleware([retryInitialBasemap]);
           }(KeplerGl));
 
           const enhancers = (function craeteEnhancers(redux, middles) {

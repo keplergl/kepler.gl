@@ -6,9 +6,21 @@ import checkExportViewport from '../../../bindings/python/tests/check-export-vie
 
 import * as redux from 'redux';
 import pick from 'es-toolkit/compat/pick';
-import {addDataToMap, registerEntry} from '@kepler.gl/actions';
+import {
+  ActionTypes,
+  addDataToMap,
+  forwardTo,
+  loadMapStyles,
+  mapStyleChange,
+  registerEntry,
+  unwrap
+} from '@kepler.gl/actions';
 import {KeplerGlSchema} from '@kepler.gl/schemas';
-import keplerGlReducer, {INITIAL_MAP_STATE, INITIAL_UI_STATE} from '@kepler.gl/reducers';
+import keplerGlReducer, {
+  enhanceReduxMiddleware,
+  INITIAL_MAP_STATE,
+  INITIAL_UI_STATE
+} from '@kepler.gl/reducers';
 import {
   getMapJSON,
   exportToJsonString,
@@ -89,6 +101,64 @@ test('exportUtils -> ExportHtml restores the camera before the first map render'
         t.deepEqual(readCamera(), expected, 'mounting the component preserves the camera');
       }
     });
+  }
+  t.end();
+});
+
+test('exportUtils -> ExportHtml retries the initial basemap once after a 503', async t => {
+  const originalFetch = global.fetch;
+  t.teardown(() => {
+    global.fetch = originalFetch;
+  });
+  const styleType = 'dark-matter';
+  const style = {version: 8, sources: {}, layers: []};
+  const html = exportMapToHTML({
+    datasets: [],
+    config: {version: 'v1', config: {mapStyle: {styleType}}},
+    mode: 'READ'
+  });
+
+  for (const statuses of [[503, 200], [503, 503], [200]]) {
+    const requests = [];
+    global.fetch = async url => {
+      const status = statuses[requests.length] ?? 200;
+      requests.push(url);
+      return new Response(status === 200 ? JSON.stringify(style) : 'Unavailable', {status});
+    };
+    let mapStore;
+    checkExportViewport(html, undefined, {
+      redux,
+      keplerGl: {
+        KeplerGlSchema,
+        keplerGlReducer,
+        INITIAL_UI_STATE,
+        registerEntry,
+        addDataToMap,
+        enhanceReduxMiddleware,
+        ActionTypes,
+        mapStyleChange,
+        unwrap
+      },
+      onMapMount({id, mint}, store) {
+        mapStore = store;
+        // The component loads its style list while the saved style request is in flight.
+        forwardTo(
+          id,
+          store.dispatch
+        )(loadMapStyles(store.getState().keplerGl[id].mapStyle.mapStyles));
+        store.dispatch(registerEntry({id, mint}));
+      }
+    });
+    // Let the mocked fetch responses and their Redux task continuations settle.
+    await new Promise(resolve => setImmediate(resolve));
+    t.equal(requests.length, statuses.length, `request count for ${statuses.join(' → ')}`);
+    t.equal(new Set(requests).size, 1, 'all requests target the same style URL');
+    const mapStyle = mapStore.getState().keplerGl.map.mapStyle;
+    t.deepEqual(
+      mapStyle.mapStyles[styleType].style,
+      statuses.includes(200) ? style : undefined,
+      'only a successful response installs the basemap'
+    );
   }
   t.end();
 });
