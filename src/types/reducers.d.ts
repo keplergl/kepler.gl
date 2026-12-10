@@ -179,6 +179,8 @@ export type FilterBase<L extends LineChart> = {
    * Undefined is treated as false so older saved maps stay unchanged.
    */
   inverted?: boolean;
+  /** Expand an untouched integer selection as vector tiles supply new bounds. */
+  followsTileDomain?: boolean;
 
   // time range filter specific
   propertyTransitions?: Record<string, LayerPropertyTransition[]>;

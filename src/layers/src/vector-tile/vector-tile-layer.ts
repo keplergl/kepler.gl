@@ -897,8 +897,9 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const getFilterCategory = data.getFilterCategory || NO_CATEGORY_FILTER;
     // Keep the categorical channel enabled even when no categorical filter is active,
     // so filters can be added to already initialized tile sublayers.
+    // Merged tile ranges can span more integers than a single float32 can distinguish.
     defaultLayerProps.extensions = defaultLayerProps.extensions.map(
-      extension => new DataFilterExtension({...extension.opts, categorySize: 1})
+      extension => new DataFilterExtension({...extension.opts, categorySize: 1, fp64: true})
     );
     const eleZoomFactor = this.getElevationZoomFactor(mapState);
 

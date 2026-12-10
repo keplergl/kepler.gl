@@ -1862,6 +1862,7 @@ export function validateFiltersUpdateDatasets<
         // A saved integer selection may extend beyond the tiles loaded so far.
         if (
           validatedFilter.type === FILTER_TYPES.range &&
+          !filterToValidate.followsTileDomain &&
           domain &&
           datasetIds.some(
             (id, i) =>
@@ -1893,10 +1894,10 @@ export function validateFiltersUpdateDatasets<
           validatedFilter.domain = domain;
         }
 
-        validatedFilter.value = adjustValueToFilterDomain(filterToValidate.value, {
-          ...validatedFilter,
-          domain
-        });
+        validatedFilter.value =
+          validatedFilter.type === FILTER_TYPES.range && filterToValidate.followsTileDomain
+            ? domain
+            : adjustValueToFilterDomain(filterToValidate.value, {...validatedFilter, domain});
 
         validated.push(updateFilterPlot(datasets, validatedFilter, undefined, layers));
         updatedDatasets = {

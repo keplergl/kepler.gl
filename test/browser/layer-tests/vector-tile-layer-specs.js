@@ -26,6 +26,7 @@ import {
   setInitialLayerConfig
 } from '@kepler.gl/reducers';
 import {drainTasksForTesting} from '@kepler.gl/tasks';
+import {propertiesV1 as visStateProperties} from '@kepler.gl/schemas';
 import {preparedDataset, dataId} from 'test/helpers/layer-utils';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {MISSING_VALUE_COLOR, NO_VALUE_COLOR, RemoteTileFormat} from '@kepler.gl/constants';
@@ -146,23 +147,36 @@ function categoricalFilterFixture() {
   return {layer, table, features, filter, render};
 }
 
-test('#VectorTileLayer -> integer filters learn missing bounds from loaded tiles', t => {
-  const {layer, table} = categoricalFilterFixture();
-  const id = table.id;
+function integerTileTable(id, ranges = [{}]) {
+  const table = new KeplerTable({info: {id, type: 'vector-tile'}, color: [0, 0, 0]});
   const {fields} = parseVectorMetadata({
-    layers: [{name: 'roads', fields: [{name: 'grade', type: 'int32'}]}]
+    layers: ranges.map((bounds, index) => ({
+      name: `source-${index}`,
+      fields: [{name: 'grade', type: 'int32', ...bounds}]
+    }))
   });
   table.updateSchema({fields, rows: []});
-  let state = {
+  return table;
+}
+
+function integerTileFilterState(...tables) {
+  const state = {
     ...INITIAL_VIS_STATE,
-    datasets: {[id]: table},
-    filters: [getDefaultFilter({dataId: id})]
+    datasets: Object.fromEntries(tables.map(table => [table.id, table])),
+    filters: [getDefaultFilter({dataId: tables[0].id})]
   };
+  return setFilterUpdater(state, {idx: 0, prop: 'name', value: 'grade'});
+}
+
+test('#VectorTileLayer -> integer filters learn missing bounds from loaded tiles', t => {
+  const id = 'roads';
+  const layer = new VectorTileLayer({id, dataId: id});
+  let state = integerTileFilterState(integerTileTable(id));
   const setFilter = (prop, value) => {
     state = setFilterUpdater(state, {idx: 0, prop, value});
   };
-  setFilter('name', 'grade');
-  const saved = {...state.filters[0], value: [40, 80]};
+  // A legacy saved filter contains only the explicit selection.
+  const saved = {id: 'saved', dataId: [id], name: ['grade'], type: 'range', value: [40, 80]};
   const restored = validateFiltersUpdateDatasets(state, [saved]).validated[0];
   t.deepEqual(
     restored.value,
@@ -209,6 +223,103 @@ test('#VectorTileLayer -> integer filters learn missing bounds from loaded tiles
   const previous = state;
   load([5, 5, NaN, undefined], false);
   t.equal(state, previous, 'tiles with no new extremes do not update the filter');
+  t.end();
+});
+
+test('#VectorTileLayer -> an exact integer filter distinguishes adjacent values across source layers', t => {
+  const table = integerTileTable('tiles', [
+    {min: 100000000, max: 100000010},
+    {min: 0, max: 10}
+  ]);
+  const initial = integerTileFilterState(table);
+  t.deepEqual(initial.filters[0].domain, [0, 100000010], 'the slider includes both sources');
+  const layer = new VectorTileLayer({id: 'tiles', dataId: table.id});
+  const grades = [100000000, 100000001, 100000002];
+  const features = grades.map((grade, index) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [index, 0]},
+    properties: {grade}
+  }));
+  const manager = new LayerManager(device, {
+    viewport: new WebMercatorViewport({width: 64, height: 64, zoom: 2})
+  });
+  try {
+    for (const selected of grades.slice(0, 2)) {
+      const state = setFilterUpdater(initial, {idx: 0, prop: 'value', value: [selected, selected]});
+      const dataset = state.datasets[table.id];
+      const data = layer.formatLayerData(state.datasets, undefined, {});
+      const [mvt] = layer.renderLayer({
+        dataset,
+        data: {...data, tileSource: {}},
+        gpuFilter: dataset.gpuFilter,
+        mapState: INITIAL_MAP_STATE,
+        animationConfig: {},
+        layerCallbacks: {},
+        visible: true
+      });
+      manager.setLayers([
+        layer.renderSubLayers({
+          ...mvt.props,
+          id: 'integer-tile',
+          data: features,
+          tile: {index: {z: 2}}
+        })
+      ]);
+      const points = manager.getLayers().find(l => l.id.endsWith('-points-circle'));
+      const attribute = points.getAttributeManager().getAttributes().filterValues;
+      const [min, max] = points.props.filterRange[0];
+      const matches = grades.filter((_, index) => {
+        const value = attribute.value[index * attribute.size];
+        return value >= min && value <= max;
+      });
+      t.deepEqual(matches, [selected], `only grade ${selected} passes`);
+      t.ok(attribute.getValue().filterValues64Low, 'the shader receives the low-order bits');
+    }
+  } finally {
+    manager.finalize();
+    t.end();
+  }
+});
+
+test('#VectorTileLayer -> syncing an untouched integer filter follows both datasets', t => {
+  for (const edited of [false, true]) {
+    let state = integerTileFilterState(integerTileTable('roads'), integerTileTable('trails'));
+    if (edited) state = setFilterUpdater(state, {idx: 0, prop: 'value', value: [0, 1]});
+    state = setFilterUpdater(state, {idx: 0, prop: 'dataId', value: 'trails', valueIndex: 1});
+    state = setFilterUpdater(state, {idx: 0, prop: 'name', value: 'grade', valueIndex: 1});
+    state = updateTileFilterRangesUpdater(state, {dataId: 'roads', ranges: {grade: [15, 32]}});
+    state = updateTileFilterRangesUpdater(state, {dataId: 'trails', ranges: {grade: [40, 50]}});
+    t.deepEqual(
+      state.filters[0].value,
+      edited ? [0, 1] : [15, 50],
+      edited ? 'preserves an explicit selection equal to the placeholder' : 'includes both sources'
+    );
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> saving before the first tile preserves integer filter intent', t => {
+  for (const edited of [false, true]) {
+    let state = integerTileFilterState(integerTileTable('roads'));
+    if (edited) state = setFilterUpdater(state, {idx: 0, prop: 'value', value: [0, 1]});
+    const saved = JSON.parse(JSON.stringify(visStateProperties.filters.save(state.filters)));
+    const {filters} = visStateProperties.filters.load(saved.filters);
+    const tile = {dataId: 'roads', ranges: {grade: [15, 32]}};
+    for (const tileAlreadyLoaded of [false, true]) {
+      let fresh = {...INITIAL_VIS_STATE, datasets: {roads: integerTileTable('roads')}};
+      if (tileAlreadyLoaded) fresh = updateTileFilterRangesUpdater(fresh, tile);
+      const restored = validateFiltersUpdateDatasets(fresh, filters);
+      state = {...fresh, datasets: restored.updatedDatasets, filters: restored.validated};
+      if (!tileAlreadyLoaded) state = updateTileFilterRangesUpdater(state, tile);
+      t.deepEqual(
+        state.filters[0].value,
+        edited ? [0, 1] : [15, 32],
+        `${edited ? 'explicit selection' : 'default'} restored ${
+          tileAlreadyLoaded ? 'after' : 'before'
+        } tile load`
+      );
+    }
+  }
   t.end();
 });
 

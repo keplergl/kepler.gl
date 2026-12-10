@@ -1935,6 +1935,20 @@ function _removeFilterDataIdAtValueIndex(filter, valueIndex, datasets) {
   };
 }
 
+// A new primary field starts with the full range. Syncing datasets keeps that intent
+// until the user chooses endpoints, even when the merged domain is a new array.
+function setDefaultTileFilterValue(filter: Filter, datasets: VisState['datasets']): Filter {
+  const followsTileDomain =
+    filter.type === FILTER_TYPES.range &&
+    filter.dataId.some((id, i) => {
+      const dataset = datasets[id];
+      const field = dataset?.fields[filter.fieldIdx[i]];
+      return dataset?.type === DatasetType.VECTOR_TILE && field && getTileFilterBounds(field);
+    });
+  if (followsTileDomain) return {...filter, followsTileDomain: true, value: filter.domain};
+  return filter.followsTileDomain ? {...filter, followsTileDomain: false} : filter;
+}
+
 /** *
  * Updates a single property of a filter
  */
@@ -1953,6 +1967,9 @@ function _updateFilterProp(state, filter, prop, value, valueIndex, datasetIds?) 
         state.datasets,
         state.filters
       );
+      if (filter.followsTileDomain) {
+        filter = setDefaultTileFilterValue(filter, state.datasets);
+      }
       datasetIdsToFilter = uniq([...oldDataId, ...filter.dataId]);
       break;
     }
@@ -1971,6 +1988,9 @@ function _updateFilterProp(state, filter, prop, value, valueIndex, datasetIds?) 
       );
       if (updatedFilter) {
         filter = updatedFilter;
+        if (valueIndex === 0 || filter.followsTileDomain) {
+          filter = setDefaultTileFilterValue(filter, state.datasets);
+        }
         if (filter.gpu) {
           filter = setFilterGpuMode(filter, state.filters);
           filter = assignGpuChannel(filter, state.filters);
@@ -2070,6 +2090,9 @@ function _updateFilterProp(state, filter, prop, value, valueIndex, datasetIds?) 
     }
 
     default:
+      if (prop === 'value' && filter.followsTileDomain) {
+        filter = {...filter, followsTileDomain: false};
+      }
       filter = set([prop], value, filter);
       datasetIdsToFilter = [...filter.dataId];
       break;
@@ -5002,12 +5025,15 @@ export function updateTileFilterRangesUpdater(
     const props = mergeFilterDomain(filter, datasets);
     if (!props?.domain) return filter;
     filter.dataId.forEach(id => affected.add(id));
-    // The default selection follows the domain. An edited or restored selection is explicit.
-    const followsDomain = filter.value === filter.domain;
-    const domain = followsDomain
+    const domain = filter.followsTileDomain
       ? props.domain
       : [Math.min(props.domain[0], filter.value[0]), Math.max(props.domain[1], filter.value[1])];
-    return {...filter, domain, step: props.step, value: followsDomain ? domain : filter.value};
+    return {
+      ...filter,
+      domain,
+      step: props.step,
+      value: filter.followsTileDomain ? domain : filter.value
+    };
   });
   let next: VisState = {...state, datasets, filters};
   for (const id of affected) next = reapplyFiltersAndLayerData(next, id);
