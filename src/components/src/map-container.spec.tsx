@@ -188,6 +188,26 @@ describe('globe view transitions', () => {
     expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
   });
 
+  test('keeps the visible native basemap under the same deck view through the flat handoff', () => {
+    const map = setup();
+    const flatViewId = map.props().views.id;
+    map.switchTo(true);
+    expect(map.props().views.id).toBe(flatViewId);
+    act(() => jest.advanceTimersByTime(1000));
+
+    map.switchTo(false);
+    act(() => jest.advanceTimersByTime(800));
+    expect(map.projection().nativeOpacity).toBe(1);
+    // Deck keys the React subtree containing the native map by its view ID.
+    const visibleViewId = map.props().views.id;
+    const visibleBasemap = map.props().children();
+    act(() => jest.advanceTimersByTime(100));
+    expect(map.projection()).toBeNull();
+    expect(map.props().views.id).toBe(visibleViewId);
+    expect(map.props().children.key).toBe(visibleBasemap.key);
+    expect(map.props().children.type).toBe(visibleBasemap.type);
+  });
+
   test('hands off basemaps on a stationary plane in both directions', () => {
     const map = setup();
     for (const entering of [true, false]) {

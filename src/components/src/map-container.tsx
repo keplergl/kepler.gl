@@ -1717,6 +1717,9 @@ export default function MapContainerFactory(
         ? deckGlProps?.views()
         : isGlobeMode
         ? new KeplerGlobeView({
+            // Deck keys the native basemap subtree by view ID. Keep the flat
+            // view's key while its canvas is visible on either handoff.
+            id: projection ? MapView.displayName : undefined,
             resolution: 5,
             // The visible background around the globe is painted by the map
             // container's CSS background (see styleSelector), NOT by a per-view
