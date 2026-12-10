@@ -11,7 +11,7 @@ import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
-import {EDITOR_MODES} from '@kepler.gl/constants';
+import {EDITOR_MODES, GLOBE_MIN_ZOOM, GLOBE_MAX_ZOOM, MapViewMode} from '@kepler.gl/constants';
 import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers} from '@kepler.gl/layers';
 import MapContainerFactory from './map-container';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
@@ -26,7 +26,7 @@ import {
   visStateUpdaters,
   wmsFeatureInfoUpdater
 } from '@kepler.gl/reducers';
-import {addAnnotation, updateMap} from '@kepler.gl/actions';
+import {addAnnotation, setMapViewMode, updateMap} from '@kepler.gl/actions';
 import {MapViewStateContext, MapViewStateContextProvider} from './map-view-state-context';
 import type {CameraTour} from '@kepler.gl/types';
 import {theme} from '@kepler.gl/styles';
@@ -90,7 +90,7 @@ describe('globe view transitions', () => {
     jest.useRealTimers();
   });
 
-  function setup(extra = {}, flatBearing = 0) {
+  function setup(extra = {}, flatBearing = 0, flatZoom = 2) {
     (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
     const renderDeck = MapContainer.prototype._renderDeckOverlay;
     let props: any;
@@ -104,30 +104,37 @@ describe('globe view transitions', () => {
       });
     const ref = createRef<any>();
     const points = new ScatterplotLayer({id: 'landmark', data: [[-177, 32]], getPosition: d => d});
-    const pane = (globe: boolean, pitch = 0) => (
-      <MapContainer
-        ref={ref}
-        mapState={{
-          ...INITIAL_MAP_STATE,
-          width: 640,
-          height: 480,
-          longitude: 179,
-          latitude: 32,
-          zoom: 2,
-          pitch,
-          bearing: pitch ? 24 : globe ? 0 : flatBearing,
-          globe: {...INITIAL_MAP_STATE.globe, enabled: globe}
-        }}
-        mapStyle={INITIAL_MAP_STYLE}
-        mapControls={INITIAL_UI_STATE.mapControls}
-        mapStateActions={{}}
-        visStateActions={{}}
-        uiStateActions={{}}
-        visState={INITIAL_VIS_STATE}
-        generateDeckGLLayers={() => [points]}
-        {...extra}
-      />
-    );
+    const pane = (globe: boolean, pitch = 0) => {
+      const flatState = {
+        ...INITIAL_MAP_STATE,
+        width: 640,
+        height: 480,
+        longitude: 179,
+        latitude: 32,
+        zoom: flatZoom,
+        pitch,
+        bearing: pitch ? 24 : flatBearing
+      };
+      const mapState = globe
+        ? mapStateUpdaters.setMapViewModeUpdater(flatState, setMapViewMode(MapViewMode.MODE_GLOBE))
+        : flatState;
+      return (
+        <MapViewStateContextProvider mapState={mapState}>
+          <MapContainer
+            ref={ref}
+            mapState={mapState}
+            mapStyle={INITIAL_MAP_STYLE}
+            mapControls={INITIAL_UI_STATE.mapControls}
+            mapStateActions={{}}
+            visStateActions={{}}
+            uiStateActions={{}}
+            visState={INITIAL_VIS_STATE}
+            generateDeckGLLayers={() => [points]}
+            {...extra}
+          />
+        </MapViewStateContextProvider>
+      );
+    };
     const view = render(pane(false), {
       wrapper: ({children}) => (
         <ThemeProvider theme={theme}>
@@ -187,6 +194,29 @@ describe('globe view transitions', () => {
     expect(map.props().layers.some(l => l.id === 'globe-background')).toBe(true);
     expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
   });
+
+  test.each([1.25, GLOBE_MAX_ZOOM + 1])(
+    'keeps the painted flat map at zoom %s while the globe tiles load',
+    flatZoom => {
+      const map = setup({}, 0, flatZoom);
+      const globeZoom = Math.max(GLOBE_MIN_ZOOM, Math.min(GLOBE_MAX_ZOOM, flatZoom));
+      const source = map.props().children.props;
+      Object.assign(map.deck, {
+        layerManager: {
+          getLayers: () => [
+            {id: 'globe-basemap-mvt-layer-carto', props: {TilesetClass: Object}, isLoaded: false}
+          ]
+        }
+      });
+      map.switchTo(true);
+      act(() => jest.advanceTimersByTime(240));
+      const flat = map.props().children().props;
+      expect(map.projection().fraction).toBe(0);
+      expect(flat.viewState.zoom).toBe(flatZoom);
+      expect([flat.minZoom, flat.maxZoom]).toEqual([source.minZoom, source.maxZoom]);
+      expect(map.props().viewState.zoom).toBe(globeZoom);
+    }
+  );
 
   test('starts the atmosphere fade after the globe settles and restores interaction immediately', () => {
     const map = setup();

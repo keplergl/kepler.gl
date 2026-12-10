@@ -9,15 +9,33 @@ import type {MapState} from '@kepler.gl/types';
 
 type Camera = Pick<
   MapState,
-  'width' | 'height' | 'longitude' | 'latitude' | 'zoom' | 'pitch' | 'bearing'
+  | 'width'
+  | 'height'
+  | 'longitude'
+  | 'latitude'
+  | 'zoom'
+  | 'pitch'
+  | 'bearing'
+  | 'minZoom'
+  | 'maxZoom'
 >;
 
 function camera(state: MapState, index: number): Camera {
-  const {longitude, latitude, zoom, pitch, bearing} = {
+  const {longitude, latitude, zoom, pitch, bearing, minZoom, maxZoom} = {
     ...state,
     ...(state.isSplit && !state.isViewportSynced ? state.splitMapViewports[index] : {})
   };
-  return {longitude, latitude, zoom, pitch, bearing, width: state.width, height: state.height};
+  return {
+    longitude,
+    latitude,
+    zoom,
+    pitch,
+    bearing,
+    minZoom,
+    maxZoom,
+    width: state.width,
+    height: state.height
+  };
 }
 
 const DURATION = 850;
@@ -28,6 +46,7 @@ const RADIUS = 256;
 
 export class ProjectionMix {
   flat: WebMercatorViewport;
+  readonly flatZoomBounds: Pick<Camera, 'minZoom' | 'maxZoom'>;
   readonly flatTarget: WebMercatorViewport;
   readonly flatStart?: WebMercatorViewport;
   readonly globeCamera: Camera;
@@ -81,8 +100,10 @@ export class ProjectionMix {
     const entering = Boolean(after.globe?.enabled);
     this.fadingAtmosphere = !entering && !previous && Boolean(before.globe?.config.atmosphere);
     this.globeCamera = camera(entering ? after : before, index);
+    const flatCamera = camera(entering ? before : after, index);
+    this.flatZoomBounds = {minZoom: flatCamera.minZoom, maxZoom: flatCamera.maxZoom};
     this.flatTarget = new WebMercatorViewport({
-      ...camera(entering ? before : after, index),
+      ...flatCamera,
       farZMultiplier: 1.2,
       repeat
     });

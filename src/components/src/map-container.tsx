@@ -2118,8 +2118,12 @@ export default function MapContainerFactory(
       const effectiveMaxPitch = useMapboxAdapter
         ? Math.min(configMaxPitch, MAPBOX_MAX_PITCH)
         : configMaxPitch;
+      const projection = this.state.projection;
       const mapProps: Record<string, any> = {
         ...internalViewState,
+        // The native map enforces zoom limits independently of viewState. Keep
+        // its flat limits while the globe camera moves to its own zoom range.
+        ...projection?.flatZoomBounds,
         maxPitch: effectiveMaxPitch,
         preserveDrawingBuffer: this.props.isExport ?? false,
         mapboxAccessToken: currentStyle?.accessToken || mapboxApiAccessToken,
@@ -2141,7 +2145,6 @@ export default function MapContainerFactory(
       const hasGeocoderLayer = Boolean(layers.find(l => l.id === GEOCODER_LAYER_ID));
       const isSplit = Boolean(mapState.isSplit);
 
-      const projection = this.state.projection;
       const flatMapStyle = projection
         ? {opacity: `var(--kepler-flat-opacity, ${projection.nativeOpacity})`}
         : undefined;
