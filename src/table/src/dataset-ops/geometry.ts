@@ -4,7 +4,7 @@
 import {cellToParent, h3GetResolution, h3IsValid, latLngToCell} from '@kepler.gl/common-utils';
 import {booleanWithin} from '@turf/boolean-within';
 import {parseSync} from '@loaders.gl/core';
-import {WKTLoader} from '@loaders.gl/wkt';
+import {WKBLoader, WKTLoader} from '@loaders.gl/wkt';
 import type {Feature, Geometry, Position} from 'geojson';
 
 const WKT_PREFIX_RE =
@@ -31,9 +31,91 @@ function collectPositions(node: unknown, out: number[][]): void {
   }
 }
 
+/** Keep the existing decoder for ordinary WKB; decode collection envelopes here. */
+function parseWkbGeometry(buffer: ArrayBuffer): Geometry | null {
+  try {
+    return WKBLoader.parseSync(buffer);
+  } catch {
+    // loaders.gl does not yet decode WKB GeometryCollection (type 7).
+  }
+  const view = new DataView(buffer);
+  const header = (offset: number) => {
+    const order = view.getUint8(offset);
+    if (order !== 0 && order !== 1) throw new Error('Invalid WKB byte order');
+    const littleEndian = order === 1;
+    const rawType = view.getUint32(offset + 1, littleEndian);
+    const type = rawType & 0x1fffffff;
+    const kind = type % 1000;
+    if (kind < 1 || kind > 7 || type >= 4000) throw new Error('Unsupported WKB type');
+    const dimensions =
+      2 +
+      Number(Boolean(rawType & 0x80000000) || [1, 3].includes(Math.floor(type / 1000))) +
+      Number(Boolean(rawType & 0x40000000) || [2, 3].includes(Math.floor(type / 1000)));
+    return {kind, littleEndian, dimensions, start: offset + 5 + (rawType & 0x20000000 ? 4 : 0)};
+  };
+  const endOfGeometry = (offset: number, depth: number): number => {
+    if (depth > 32) throw new Error('WKB nesting limit exceeded');
+    const {kind, start, dimensions, littleEndian} = header(offset);
+    let cursor = start;
+    if (kind === 1) cursor += dimensions * 8;
+    else {
+      const count = view.getUint32(cursor, littleEndian);
+      cursor += 4;
+      if (kind === 2) cursor += count * dimensions * 8;
+      else {
+        if (count > (buffer.byteLength - cursor) / (kind === 3 ? 4 : 5))
+          throw new Error('Truncated WKB');
+        for (let i = 0; i < count; i++) {
+          if (kind === 3) {
+            const points = view.getUint32(cursor, littleEndian);
+            cursor += 4 + points * dimensions * 8;
+          } else cursor = endOfGeometry(cursor, depth + 1);
+        }
+      }
+    }
+    if (cursor > buffer.byteLength) throw new Error('Truncated WKB');
+    return cursor;
+  };
+  const readGeometry = (offset: number, depth: number): {geometry: Geometry; end: number} => {
+    if (depth > 32) throw new Error('WKB nesting limit exceeded');
+    const {kind, start, littleEndian} = header(offset);
+    if (kind !== 7) {
+      const end = endOfGeometry(offset, depth);
+      return {geometry: WKBLoader.parseSync(buffer.slice(offset, end)), end};
+    }
+    const count = view.getUint32(start, littleEndian);
+    let cursor = start + 4;
+    if (count > (buffer.byteLength - cursor) / 5) throw new Error('Truncated WKB');
+    const geometries: Geometry[] = [];
+    for (let i = 0; i < count; i++) {
+      const child = readGeometry(cursor, depth + 1);
+      geometries.push(child.geometry);
+      cursor = child.end;
+    }
+    return {geometry: {type: 'GeometryCollection', geometries}, end: cursor};
+  };
+  try {
+    if (header(0).kind !== 7) return null;
+    const {geometry, end} = readGeometry(0, 0);
+    return end === buffer.byteLength ? geometry : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseGeometry(raw: unknown, allowBareCollection = false): Feature | null {
   if (raw == null) {
     return null;
+  }
+  if (
+    raw instanceof ArrayBuffer ||
+    (ArrayBuffer.isView(raw) && (raw as Uint8Array).BYTES_PER_ELEMENT === 1)
+  ) {
+    const buffer =
+      raw instanceof ArrayBuffer
+        ? raw
+        : (raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
+    return parseGeometry(parseWkbGeometry(buffer), allowBareCollection);
   }
   if (typeof raw === 'string') {
     try {
