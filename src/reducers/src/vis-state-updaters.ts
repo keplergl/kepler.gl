@@ -224,6 +224,8 @@ import {
   Datasets,
   KeplerTable,
   FilterProps,
+  getTileFilterBounds,
+  getFilterProps as getTileFilterProps,
   buildChangeColumnTypeData,
   formatColumnTypeConversionError,
   assignGpuChannel,
@@ -4952,6 +4954,64 @@ export function renameDatasetUpdater(
   action: VisStateActions.RenameDatasetUpdaterAction
 ): VisState {
   return updateDatasetPropsUpdater(state, {dataId: action.dataId, props: {label: action.label}});
+}
+
+/** @internal Extend incomplete ranges as vector tiles arrive, keeping explicit selections. */
+export function updateTileFilterRangesUpdater(
+  state: VisState,
+  {dataId, ranges}: ReturnType<typeof VisStateActions.updateTileFilterRanges>
+): VisState {
+  const dataset = state.datasets[dataId];
+  if (dataset?.type !== DatasetType.VECTOR_TILE) return state;
+
+  const changed = new Set<string>();
+  const fields = dataset.fields.map(field => {
+    const range = ranges[field.name];
+    const known = getTileFilterBounds(field);
+    if (
+      !known ||
+      !Array.isArray(range) ||
+      range.length !== 2 ||
+      !range.every(Number.isFinite) ||
+      range[0] > range[1]
+    ) {
+      return field;
+    }
+    const min = Math.min(known.min ?? Infinity, range[0]);
+    const max = Math.max(known.max ?? -Infinity, range[1]);
+    if (min === known.min && max === known.max) return field;
+
+    changed.add(field.name);
+    return {
+      ...field,
+      metadata: {...field.metadata, tileFilterBounds: {min, max}},
+      filterProps: {...field.filterProps, ...getTileFilterProps(field.type, {min, max, values: []})}
+    };
+  });
+  if (!changed.size) return state;
+
+  const datasets = {...state.datasets, [dataId]: copyTableAndUpdate(dataset, {fields})};
+  const affected = new Set<string>();
+  const filters = state.filters.map(filter => {
+    if (
+      filter.type !== FILTER_TYPES.range ||
+      !changed.has(filter.name[filter.dataId.indexOf(dataId)])
+    ) {
+      return filter;
+    }
+    const props = mergeFilterDomain(filter, datasets);
+    if (!props?.domain) return filter;
+    filter.dataId.forEach(id => affected.add(id));
+    // The default selection follows the domain. An edited or restored selection is explicit.
+    const followsDomain = filter.value === filter.domain;
+    const domain = followsDomain
+      ? props.domain
+      : [Math.min(props.domain[0], filter.value[0]), Math.max(props.domain[1], filter.value[1])];
+    return {...filter, domain, step: props.step, value: followsDomain ? domain : filter.value};
+  });
+  let next: VisState = {...state, datasets, filters};
+  for (const id of affected) next = reapplyFiltersAndLayerData(next, id);
+  return next;
 }
 
 const ALLOWED_UPDATE_DATASET_PROPS = ['label', 'color', 'metadata'];

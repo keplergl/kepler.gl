@@ -1512,6 +1512,21 @@ export default function MapContainerFactory(
           onLayerError: this._onLayerError,
           onLayerHover: this._onLayerHover,
           onSetLayerDomain: this._onLayerSetDomain,
+          onTileFilterRanges: (idx, ranges) => {
+            const layer = visState.layers[idx];
+            const source = visState.layerData[idx]?.tileSource;
+            const current = this.props.visState;
+            const currentIndex = current.layers.findIndex(item => item.id === layer.id);
+            const dataId = layer.config.dataId;
+            if (
+              !this.unmounted &&
+              dataId &&
+              current.layers[currentIndex]?.config.dataId === dataId &&
+              current.layerData[currentIndex]?.tileSource === source
+            ) {
+              visStateActions.updateTileFilterRanges(dataId, ranges);
+            }
+          },
           onLayerVisConfigChange: (idx, config) =>
             this._onLayerVisConfigChange(visState.layers[idx], config),
           onFilteredItemsChange: this._onLayerFilteredItemsChange,

@@ -203,6 +203,7 @@ const actionHandler = {
   [ActionTypes.SET_LAYER_ANIMATION_TIME_CONFIG]:
     visStateUpdaters.setLayerAnimationTimeConfigUpdater,
 
+  [ActionTypes.UPDATE_TILE_FILTER_RANGES]: visStateUpdaters.updateTileFilterRangesUpdater,
   [ActionTypes.LAYER_FILTERED_ITEMS_CHANGE]: visStateUpdaters.layerFilteredItemsChangeUpdater,
 
   [ActionTypes.WMS_FEATURE_INFO]: visStateUpdaters.wmsFeatureInfoUpdater,

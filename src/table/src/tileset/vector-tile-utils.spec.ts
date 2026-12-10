@@ -303,6 +303,46 @@ test.each([
   }
 );
 
+test.each([
+  [{}, [-4, 0]],
+  [{min: -20}, [-20, 0]],
+  [{max: 15}, [-4, 15]]
+])('parseMetadata fills missing integer bounds from finite values (%j)', (bounds, domain) => {
+  const metadata = parseMetadata({
+    layers: [
+      {
+        name: 'roads',
+        fields: [{name: 'grade', type: 'int32', values: [null, '50', -4, Infinity, 0], ...bounds}]
+      }
+    ]
+  } as any);
+
+  expect(metadata?.fields[0].filterProps).toMatchObject({
+    domain,
+    value: domain,
+    type: FILTER_TYPES.range,
+    gpu: true
+  });
+});
+
+test('parseMetadata merges integer filter bounds and selection across source layers', () => {
+  const metadata = parseMetadata({
+    tilejson: {
+      layers: [
+        {name: 'roads', fields: [{name: 'grade', type: 'int32', min: 0, max: 10}]},
+        {name: 'trails', fields: [{name: 'grade', type: 'int32', min: -5, max: 200}]}
+      ]
+    }
+  } as any);
+
+  expect(metadata?.fields).toHaveLength(1);
+  expect(metadata?.fields[0].filterProps).toMatchObject({
+    domain: [-5, 200],
+    value: [-5, 200],
+    step: 1
+  });
+});
+
 test('parseMetadata, PMTiles with numeric type aliases (float64, int32, uint64, bool)', () => {
   const result = parseMetadata(PMTILES_METADATA_NUMERIC_TYPES, {
     tileUrl: 'https://example.com/numeric_types.pmtiles'

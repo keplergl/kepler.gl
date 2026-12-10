@@ -32,6 +32,7 @@ import {
 } from '@kepler.gl/constants';
 import {
   getTileUrl,
+  getTileFilterRangeUpdates,
   KeplerTable as KeplerDataset,
   Datasets as KeplerDatasets,
   GpuFilter,
@@ -137,6 +138,7 @@ type VectorTileLayerRenderOptions = Merge<
     data: any;
     animationConfig: AnimationConfig;
     gpuFilter: GpuFilter;
+    dataset?: KeplerDataset;
     layerCallbacks: BindedLayerCallbacks;
     objectHovered: {
       index: number;
@@ -946,11 +948,23 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
         isGlobeMode: Boolean((mapState as any)?.globe?.enabled)
       });
 
+      const fields = opts.dataset?.fields;
       const layers = [
         new CustomMVTLayer({
           ...defaultLayerProps,
           ...data,
           onViewportLoad: this.onViewportLoad,
+          ...(fields && layerCallbacks.onTileFilterRanges
+            ? {
+                onTileLoad: (tile: VectorTile) => {
+                  const content = tile.content;
+                  const features = Array.isArray(content) ? content : content?.features;
+                  if (!features?.length) return;
+                  const ranges = getTileFilterRangeUpdates(fields, features);
+                  if (Object.keys(ranges).length) layerCallbacks.onTileFilterRanges?.(ranges);
+                }
+              }
+            : {}),
           data: isBlob(data.tileSource.data) ? data.tileSource.data : data.tilesetDataUrl,
           getTileData: data.tileSource?.getTileData,
           tileSource: data.tileSource,

@@ -1859,6 +1859,26 @@ export function validateFiltersUpdateDatasets<
           ]);
         }
 
+        // A saved integer selection may extend beyond the tiles loaded so far.
+        if (
+          validatedFilter.type === FILTER_TYPES.range &&
+          domain &&
+          datasetIds.some(
+            (id, i) =>
+              datasets[id]?.type === DatasetType.VECTOR_TILE &&
+              datasets[id].fields[validatedFilter.fieldIdx[i]]?.metadata?.tileFilterBounds
+          ) &&
+          Array.isArray(filterToValidate.value) &&
+          filterToValidate.value.length === 2 &&
+          filterToValidate.value.every(Number.isFinite)
+        ) {
+          domain = [
+            Math.min(domain[0], filterToValidate.value[0]),
+            Math.max(domain[1], filterToValidate.value[1])
+          ];
+          validatedFilter.domain = domain;
+        }
+
         // Tile metadata only lists suggestions, not every value present in remote tiles.
         // Preserve explicit string selections without scanning or downloading tile data.
         if (

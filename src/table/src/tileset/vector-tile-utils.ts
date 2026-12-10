@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {DATA_TYPES as ANALYZER_DATA_TYPES} from 'type-analyzer';
-import {ascending} from 'd3-array';
+import {ascending, extent, max, min} from 'd3-array';
 import Console from 'global/console';
 import uniq from 'es-toolkit/compat/uniq';
 import {DATA_TYPES} from 'type-analyzer';
@@ -39,6 +39,8 @@ export function isTileDataset(dataset: KeplerDataset | {type: string}): boolean 
   return Boolean(dataset?.type === DatasetType.VECTOR_TILE);
 }
 
+type TileFilterBounds = {min?: number; max?: number};
+
 type VectorTileField = {
   analyzerType: string;
   name: string;
@@ -46,6 +48,7 @@ type VectorTileField = {
   format: string;
   type: string;
   filterProps?: FilterProps;
+  metadata?: KeplerField['metadata'];
 };
 
 export type VectorTileMetadata = {
@@ -508,16 +511,6 @@ function parseIndexedField(
   return {unidentified, indexedField: field};
 }
 
-function compare(num1: number | undefined, num2: number | undefined, operator: string): number {
-  return Number.isFinite(num1) && Number.isFinite(num2)
-    ? Math[operator](num1 as number, num2 as number)
-    : Number.isFinite(num1)
-    ? (num1 as number)
-    : Number.isFinite(num2)
-    ? (num2 as number)
-    : NaN;
-}
-
 export function getFilterProps(
   fieldType: string,
   attribute: TippecanoeLayerAttribute
@@ -525,7 +518,11 @@ export function getFilterProps(
   switch (fieldType) {
     case ALL_FIELD_TYPES.real:
     case ALL_FIELD_TYPES.integer: {
-      const [min, max] = getAttributeDomain(fieldType, attribute);
+      const bounds = getNumericBounds(attribute);
+      // TileJSON can declare an integer field before any values have loaded.
+      // Use the empty-table range until the first tile supplies the missing bounds.
+      const min = bounds.min ?? (fieldType === ALL_FIELD_TYPES.integer ? bounds.max ?? 0 : NaN);
+      const max = bounds.max ?? (fieldType === ALL_FIELD_TYPES.integer ? bounds.min ?? 1 : NaN);
       const diff = max - min;
       const step = getNumericStepSize(diff) || 0.1;
       const domain = [
@@ -580,29 +577,71 @@ function attributeToField(attribute: TippecanoeLayerAttribute = {values: []}): V
   // min: 0.24375
   // type: "number"
   const fieldTypes = attributeTypeToFieldType(attribute.type);
+  const inferBounds =
+    fieldTypes.type === ALL_FIELD_TYPES.integer &&
+    (!Number.isFinite(attribute.min) || !Number.isFinite(attribute.max));
   return {
     name: attribute.attribute as string,
     id: attribute.attribute as string,
     format: '',
     filterProps: getFilterProps(fieldTypes.type, attribute),
+    ...(inferBounds ? {metadata: {tileFilterBounds: getNumericBounds(attribute)}} : {}),
     ...fieldTypes
   };
 }
 
-function getAttributeDomain(type: string | null, attribute: TippecanoeLayerAttribute): number[] {
-  switch (type) {
-    case ALL_FIELD_TYPES.real:
-    case ALL_FIELD_TYPES.integer:
-      return [
-        Number.isFinite(attribute.min) ? (attribute.min as number) : NaN,
-        Number.isFinite(attribute.max) ? (attribute.max as number) : NaN
-      ];
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
 
-    case ALL_FIELD_TYPES.boolean:
-      return [0, 1];
-    default:
-      return [0, 1];
+function getNumericBounds(attribute: TippecanoeLayerAttribute): TileFilterBounds {
+  const min = finiteNumber(attribute.min);
+  const max = finiteNumber(attribute.max);
+  if (min !== undefined && max !== undefined) return {min, max};
+
+  const [sampleMin, sampleMax] = extent<string | number, number>(
+    attribute.values || [],
+    finiteNumber
+  );
+  return {min: min ?? sampleMin, max: max ?? sampleMax};
+}
+
+// Only fields with incomplete source statistics need to inspect decoded features.
+export function getTileFilterBounds(field: KeplerField): TileFilterBounds | undefined {
+  if (field.type !== ALL_FIELD_TYPES.integer) return undefined;
+  if (field.metadata?.tileFilterBounds) return field.metadata.tileFilterBounds;
+  const domain = field.filterProps?.domain;
+  if (Array.isArray(domain) && domain.length === 2 && domain.every(Number.isFinite)) {
+    return undefined;
   }
+  return {min: finiteNumber(domain?.[0]), max: finiteNumber(domain?.[1])};
+}
+
+export function getTileFilterRangeUpdates(
+  fields: KeplerField[],
+  features: {properties: Record<string, unknown> | null}[]
+) {
+  const ranges: [string, [number, number]][] = [];
+  for (const field of fields) {
+    const bounds = getTileFilterBounds(field);
+    if (!bounds) continue;
+    const names = field.indexBy ? Object.values(field.indexBy.mappedValue) : [field.name];
+    let low = Infinity;
+    let high = -Infinity;
+    for (const name of names) {
+      for (const feature of features) {
+        const value = finiteNumber(feature.properties?.[name]);
+        if (value !== undefined) {
+          low = Math.min(low, value);
+          high = Math.max(high, value);
+        }
+      }
+    }
+    if (low <= high && (low < (bounds.min ?? Infinity) || high > (bounds.max ?? -Infinity))) {
+      ranges.push([field.name, [low, high]]);
+    }
+  }
+  return Object.fromEntries(ranges);
 }
 
 /**
@@ -622,10 +661,24 @@ function mergeAttributeDomain(field: KeplerField, attribute: TippecanoeLayerAttr
     }
     case ALL_FIELD_TYPES.real:
     case ALL_FIELD_TYPES.integer: {
-      const domain = field.metadata?.domain || field.filterProps?.domain;
-      if (domain) {
-        domain.min = compare(attribute.min, domain[0], 'min');
-        domain.max = compare(attribute.max, domain[1], 'max');
+      const type = attributeTypeToFieldType(attribute.type).type;
+      if (type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real) {
+        const incoming = getNumericBounds(attribute);
+        const domain = field.filterProps?.domain as number[];
+        const previous = field.metadata?.tileFilterBounds ?? {min: domain[0], max: domain[1]};
+        const bounds = {
+          min: min([previous.min, incoming.min]),
+          max: max([previous.max, incoming.max])
+        };
+        if (
+          field.type === ALL_FIELD_TYPES.integer &&
+          (field.metadata?.tileFilterBounds ||
+            !Number.isFinite(attribute.min) ||
+            !Number.isFinite(attribute.max))
+        ) {
+          field.metadata = {...field.metadata, tileFilterBounds: bounds};
+        }
+        field.filterProps = getFilterProps(field.type, {...bounds, values: []});
       }
       return;
     }
@@ -791,6 +844,16 @@ const tileToFields = (tile: {features: Feature[]}): KeplerField[] => {
         (f.type === 'integer' || f.type === 'float') &&
         typeof tile.features[0].properties[f.name] === 'string';
 
+      if (f.type === ALL_FIELD_TYPES.integer && !forceString) {
+        const [min, max] = extent(tile.features, feature =>
+          finiteNumber(feature.properties?.[f.name])
+        );
+        return {
+          ...f,
+          metadata: {tileFilterBounds: {min, max}},
+          filterProps: getFilterProps(f.type, {min, max, values: []})
+        };
+      }
       return {
         ...f,
         analyzerType: forceString ? ANALYZER_DATA_TYPES.STRING : f.analyzerType,

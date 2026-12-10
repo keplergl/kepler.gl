@@ -18,6 +18,8 @@ import {
   INITIAL_MAP_STATE,
   INITIAL_VIS_STATE,
   setLayerAnimationTimeUpdater,
+  setFilterUpdater,
+  updateTileFilterRangesUpdater,
   updateVisDataUpdater,
   createNewDatasetSuccessUpdater,
   findDefaultLayer,
@@ -28,7 +30,12 @@ import {preparedDataset, dataId} from 'test/helpers/layer-utils';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {MISSING_VALUE_COLOR, NO_VALUE_COLOR, RemoteTileFormat} from '@kepler.gl/constants';
 import {KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
-import {getFilterProps, getLayerBlendingParameters} from '@kepler.gl/utils';
+import {
+  getDefaultFilter,
+  getFilterProps,
+  getLayerBlendingParameters,
+  validateFiltersUpdateDatasets
+} from '@kepler.gl/utils';
 
 const {VectorTileLayer} = KeplerGlLayers;
 
@@ -138,6 +145,72 @@ function categoricalFilterFixture() {
   };
   return {layer, table, features, filter, render};
 }
+
+test('#VectorTileLayer -> integer filters learn missing bounds from loaded tiles', t => {
+  const {layer, table} = categoricalFilterFixture();
+  const id = table.id;
+  const {fields} = parseVectorMetadata({
+    layers: [{name: 'roads', fields: [{name: 'grade', type: 'int32'}]}]
+  });
+  table.updateSchema({fields, rows: []});
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets: {[id]: table},
+    filters: [getDefaultFilter({dataId: id})]
+  };
+  const setFilter = (prop, value) => {
+    state = setFilterUpdater(state, {idx: 0, prop, value});
+  };
+  setFilter('name', 'grade');
+  const saved = {...state.filters[0], value: [40, 80]};
+  const restored = validateFiltersUpdateDatasets(state, [saved]).validated[0];
+  t.deepEqual(
+    restored.value,
+    [40, 80],
+    'restoring a filter before tiles load preserves its selection'
+  );
+
+  function load(values, collection) {
+    const dataset = state.datasets[id];
+    const data = layer.formatLayerData(state.datasets, undefined, {});
+    const [mvt] = layer.renderLayer({
+      dataset,
+      data: {...data, tileSource: {}},
+      gpuFilter: dataset.gpuFilter,
+      mapState: INITIAL_MAP_STATE,
+      animationConfig: {},
+      visible: true,
+      layerCallbacks: {
+        onTileFilterRanges(ranges) {
+          state = updateTileFilterRangesUpdater(state, {dataId: id, ranges});
+        }
+      }
+    });
+    const features = values.map(grade => ({properties: {grade}}));
+    mvt.props.onTileLoad({content: collection ? {features} : features});
+  }
+
+  load([15, 32, null, '99'], true);
+  t.deepEqual(state.filters[0].domain, [15, 32], 'first observations establish the actual bounds');
+  t.deepEqual(state.filters[0].value, [15, 32], 'newly added filter initially includes all values');
+  load([-4, 50], false);
+  t.deepEqual(state.filters[0].value, [-4, 50], 'untouched selection expands with loaded tiles');
+
+  setFilter('value', [0, 20]);
+  load([-10, 100], true);
+  t.deepEqual(state.filters[0].domain, [-10, 100], 'bounds expand across source tiles');
+  t.deepEqual(state.filters[0].value, [0, 20], 'a narrower selection is preserved');
+  t.deepEqual(
+    state.datasets[id].gpuFilter.filterRange[0],
+    [10, 30],
+    'GPU range uses the new lower bound'
+  );
+
+  const previous = state;
+  load([5, 5, NaN, undefined], false);
+  t.equal(state, previous, 'tiles with no new extremes do not update the filter');
+  t.end();
+});
 
 test('#VectorTileLayer -> preserves a zero stroke width', t => {
   const {layer, render} = categoricalFilterFixture();
