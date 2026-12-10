@@ -626,11 +626,20 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 if (!deck || sizedDecks.has(deck)) return true;
                 const canvas = deck.getCanvas();
                 if (canvas?.clientWidth === undefined) return true;
-                const {clientWidth, clientHeight} = canvas;
-                // DOM measurements round fractional CSS pixels, e.g. in a split view.
-                if (!clientWidth || !clientHeight ||
-                    Math.abs(deck.width - clientWidth) > 1 ||
-                    Math.abs(deck.height - clientHeight) > 1) return false;
+                // Deck measures the content box. Client dimensions also include CSS padding.
+                const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
+                const contentWidth =
+                  canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                const contentHeight =
+                  canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+                // Client dimensions round fractional CSS pixels, e.g. in a split view.
+                if (
+                  !(contentWidth > 0 && contentHeight > 0) ||
+                  Math.abs(deck.width - contentWidth) > 1 ||
+                  Math.abs(deck.height - contentHeight) > 1
+                ) {
+                  return false;
+                }
                 sizedDecks.add(deck);
                 return true;
               }

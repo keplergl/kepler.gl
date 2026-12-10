@@ -88,7 +88,19 @@ test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup
     onMapMount({deckGlProps}) {
       // Without a layer filter Deck draws the layers on every pass.
       const draws = deck => deckGlProps?.layerFilter?.({layer: {context: {deck}}}) ?? true;
-      const canvas = {clientWidth: 1280, clientHeight: 800, width: 2560, height: 1600};
+      const canvas = {
+        clientWidth: 1280,
+        clientHeight: 800,
+        width: 2560,
+        height: 1600,
+        ownerDocument: {defaultView: {getComputedStyle: element => element.style}},
+        style: {paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px'}
+      };
+      const hiddenCanvas = {...canvas, clientWidth: 0, clientHeight: 0, style: {}};
+      t.notOk(
+        draws({width: 300, height: 150, getCanvas: () => hiddenCanvas}),
+        'wait for layout when the canvas has no resolved CSS dimensions'
+      );
       const deck = {width: 300, height: 150, getCanvas: () => canvas};
       t.notOk(draws(deck), 'skip the placeholder viewport stretched to the size of the map');
       deck.width = canvas.clientWidth;
@@ -97,12 +109,29 @@ test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup
       t.ok(draws(deck), 'draw when the viewport matches the CSS size on a high-DPI display');
 
       // Each pane of a split map owns its canvas and can become ready independently.
-      const pane = {clientWidth: 641, clientHeight: 800};
+      const pane = {...canvas, clientWidth: 641, clientHeight: 800};
       const splitDeck = {width: 300, height: 150, getCanvas: () => pane};
       t.notOk(draws(splitDeck), 'a second map waits for its own canvas');
       splitDeck.width = 640.5;
       splitDeck.height = 800;
       t.ok(draws(splitDeck), 'a fractional pane width can draw after layout');
+
+      const paddedCanvas = {
+        ...canvas,
+        clientWidth: 953,
+        clientHeight: 701,
+        style: {
+          paddingTop: '2.5px',
+          paddingRight: '5px',
+          paddingBottom: '3.5px',
+          paddingLeft: '2px'
+        }
+      };
+      const paddedDeck = {width: 300, height: 150, getCanvas: () => paddedCanvas};
+      t.notOk(draws(paddedDeck), 'padding does not let the placeholder draw');
+      paddedDeck.width = 946;
+      paddedDeck.height = 695;
+      t.ok(draws(paddedDeck), 'a padded canvas draws when Deck matches its content box');
     }
   });
   t.end();
