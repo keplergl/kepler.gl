@@ -7,15 +7,20 @@ import React, {useContext} from 'react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 import configureStore from 'redux-mock-store';
-import {fireEvent, screen, within} from '@testing-library/react';
+import {act, fireEvent, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {WebMercatorViewport} from '@math.gl/web-mercator';
 
-import {AnnotationKind} from '@kepler.gl/constants';
+import {AnnotationKind, MapSplitMode} from '@kepler.gl/constants';
 import {DEFAULT_RULER_STYLE} from '@kepler.gl/utils';
 import {Annotation, AnnotationElevation, PointAnnotation} from '@kepler.gl/types';
-import {VisStateActions} from '@kepler.gl/actions';
-import {INITIAL_MAP_STATE, INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
+import {MapStateActions, VisStateActions} from '@kepler.gl/actions';
+import {
+  INITIAL_MAP_STATE,
+  INITIAL_VIS_STATE,
+  keplerGlReducerCore,
+  visStateReducer
+} from '@kepler.gl/reducers';
 import {theme} from '@kepler.gl/styles';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -107,30 +112,127 @@ describe('AnnotationManager placement', () => {
     expect(y).toBeCloseTo(300);
   });
 
-  test('uses the first map center when independent split cameras differ', () => {
-    const left = {...INITIAL_MAP_STATE, longitude: 10, latitude: 20};
-    const right = {...INITIAL_MAP_STATE, longitude: 100, latitude: 30};
+  test.each([MapSplitMode.DUAL_MAP, MapSplitMode.SWIPE_COMPARE])(
+    'adds to the selected pane at its camera center in %s',
+    mapSplitMode => {
+      const left = {...INITIAL_MAP_STATE, longitude: 10, latitude: 20};
+      const right = {...INITIAL_MAP_STATE, longitude: 100, latitude: 30};
+      const synced = mapSplitMode === MapSplitMode.SWIPE_COMPARE;
+      const mapState = {
+        ...left,
+        isSplit: true,
+        mapSplitMode,
+        isViewportSynced: synced,
+        splitMapViewports: synced ? [] : [left, right]
+      };
+      const store = mockStore({visState: INITIAL_VIS_STATE, mapState});
+      renderWithTheme(
+        <IntlWrapper>
+          <Provider store={store}>
+            <MapViewStateContextProvider mapState={mapState}>
+              <AnnotationManager />
+            </MapViewStateContextProvider>
+          </Provider>
+        </IntlWrapper>
+      );
+
+      const panes = within(screen.getByRole('group', {name: 'Add to pane'}));
+      const add = screen.getByRole('button', {name: 'Add'});
+      expect(panes.getByRole('button', {name: 'Left', pressed: true})).toBeInTheDocument();
+      fireEvent.click(add);
+      fireEvent.click(panes.getByRole('button', {name: 'Right'}));
+      fireEvent.click(add);
+
+      const rightCenter = synced ? left : right;
+      expect(store.getActions()).toEqual([
+        VisStateActions.addAnnotation({anchorPoint: [left.longitude, left.latitude], mapIndex: 0}),
+        VisStateActions.addAnnotation({
+          anchorPoint: [rightCenter.longitude, rightCenter.latitude],
+          mapIndex: 1
+        })
+      ]);
+    }
+  );
+
+  test('uses the saved center of the selected pane when its live camera is unavailable', () => {
     const mapState = {
-      ...right,
+      ...INITIAL_MAP_STATE,
       isSplit: true,
       isViewportSynced: false,
-      splitMapViewports: [left, right]
+      splitMapViewports: [INITIAL_MAP_STATE, {longitude: 85, latitude: -20}]
     };
     const store = mockStore({visState: INITIAL_VIS_STATE, mapState});
     renderWithTheme(
       <IntlWrapper>
         <Provider store={store}>
-          <MapViewStateContextProvider mapState={mapState}>
-            <AnnotationManager />
-          </MapViewStateContextProvider>
+          <AnnotationManager />
         </Provider>
       </IntlWrapper>
     );
 
-    fireEvent.click(screen.getByText('Add'));
-
+    fireEvent.click(screen.getByRole('button', {name: 'Right'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Add'}));
     expect(store.getActions()).toEqual([
-      VisStateActions.addAnnotation({anchorPoint: [left.longitude, left.latitude]})
+      VisStateActions.addAnnotation({anchorPoint: [85, -20], mapIndex: 1})
+    ]);
+  });
+
+  function renderSplitRuler(mapSplitMode: MapSplitMode) {
+    const store = createStore(keplerGlReducerCore);
+    store.dispatch(MapStateActions.setMapSplitMode({mapSplitMode}));
+    store.dispatch(
+      VisStateActions.addAnnotation({
+        kind: AnnotationKind.RULER,
+        anchorPoint: [10, 20, 30],
+        endPoint: [40, 50, 60],
+        label: 'Measured span'
+      })
+    );
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+
+    return store;
+  }
+
+  test.each([MapSplitMode.DUAL_MAP, MapSplitMode.SWIPE_COMPARE])(
+    'moves an existing annotation between panes independently of the Add selector in %s',
+    mapSplitMode => {
+      const store = renderSplitRuler(mapSplitMode);
+      const original = store.getState().visState.annotations[0];
+      const pane = within(screen.getByRole('group', {name: 'Map pane'}));
+      expect(pane.getByRole('button', {name: 'Left', pressed: true})).toBeInTheDocument();
+      fireEvent.click(pane.getByRole('button', {name: 'Right'}));
+      expect(store.getState().visState.annotations).toEqual([{...original, mapIndex: 1}]);
+      expect(pane.getByRole('button', {name: 'Right', pressed: true})).toBeInTheDocument();
+      const addTo = within(screen.getByRole('group', {name: 'Add to pane'}));
+      expect(addTo.getByRole('button', {name: 'Left', pressed: true})).toBeInTheDocument();
+      fireEvent.click(pane.getByRole('button', {name: 'Left'}));
+      expect(store.getState().visState.annotations).toEqual([{...original, mapIndex: 0}]);
+    }
+  );
+
+  test('returns to single-map adding after the right pane was selected', () => {
+    const store = renderSplitRuler(MapSplitMode.DUAL_MAP);
+    const panes = within(screen.getByRole('group', {name: 'Add to pane'}));
+    fireEvent.click(panes.getByRole('button', {name: 'Right'}));
+    act(() => {
+      store.dispatch(MapStateActions.setMapSplitMode({mapSplitMode: MapSplitMode.SINGLE_MAP}));
+    });
+
+    expect(screen.queryByRole('group', {name: 'Add to pane'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', {name: 'Map pane'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: 'Add'}));
+    const annotations = store.getState().visState.annotations;
+    expect(annotations).toHaveLength(2);
+    expect(annotations[0].mapIndex).toBeUndefined();
+    expect(annotations[0].anchorPoint).toEqual([
+      INITIAL_MAP_STATE.longitude,
+      INITIAL_MAP_STATE.latitude
     ]);
   });
 

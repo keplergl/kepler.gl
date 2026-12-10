@@ -20,6 +20,8 @@ Click the **Annotations** button in the map controls. Its tooltip reads **Show a
 
 Keep the panel open to edit annotations. Closing it hides editing handles while leaving visible annotations on the map.
 
+In **Dual Map** and **Swipe Compare**, choose **Left** or **Right** under **Add to pane**, then click **Add** to place an annotation at that pane’s map center. The default is **Left**. To move an existing annotation, expand its settings and change **Map pane**. Its coordinates or viewport placement stay the same.
+
 Each annotation's settings start with five type icons: **Text**, **Point**, **Arrow**, **Circle**, and **Ruler**. Click an icon to switch the annotation's type. The active type is highlighted; hover over an icon to see its name.
 
 ## Create a ruler

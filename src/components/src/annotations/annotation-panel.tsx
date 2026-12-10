@@ -158,7 +158,7 @@ const StyledPanelTitle = styled.div`
   letter-spacing: 1.25px;
 `;
 
-const StyledAddButton = styled.div`
+const StyledAddButton = styled.button`
   display: flex;
   align-items: center;
   height: ${props => props.theme.inputBoxHeight};
@@ -346,6 +346,36 @@ const StyledConfigLabel = styled.div`
   color: ${props => props.theme.effectPanelTextSecondary1};
   text-transform: capitalize;
 `;
+
+function PaneSelector({
+  label,
+  mapIndex,
+  onChange
+}: {
+  label: string;
+  mapIndex: number;
+  onChange: (mapIndex: number) => void;
+}) {
+  return (
+    <StyledConfigRow>
+      <StyledConfigLabel>{label}</StyledConfigLabel>
+      <ButtonGroup role="group" aria-label={label}>
+        {['annotationManager.leftPane', 'annotationManager.rightPane'].map((id, index) => (
+          <Button
+            key={id}
+            type="button"
+            small
+            secondary={mapIndex !== index}
+            aria-pressed={mapIndex === index}
+            onClick={() => onChange(index)}
+          >
+            <FormattedMessage id={id} />
+          </Button>
+        ))}
+      </ButtonGroup>
+    </StyledConfigRow>
+  );
+}
 
 const StyledSelect = styled(ItemSelector).attrs({size: 'small'})`
   width: 100px;
@@ -1111,15 +1141,20 @@ export default function AnnotationManagerFactory(): React.FC<any> {
   }) => {
     const {annotations, selectedAnnotationId} = visState;
     const {getInternalViewState} = useContext(MapViewStateContext);
+    const [addMapIndex, setAddMapIndex] = React.useState(0);
 
     const handleAddAnnotation = useCallback(() => {
-      // Annotations default to map 0. Its live camera can be ahead of Redux
-      // while the debounced viewport update is still pending.
-      const camera = getCameraSnapshot(getInternalViewState(0)) ?? mapState;
+      const mapIndex = mapState.isSplit ? addMapIndex : 0;
+      const camera =
+        getCameraSnapshot(getInternalViewState(mapIndex)) ??
+        (mapState.isSplit && !mapState.isViewportSynced
+          ? {...mapState, ...mapState.splitMapViewports?.[mapIndex]}
+          : mapState);
       visStateActions.addAnnotation({
-        anchorPoint: [camera.longitude, camera.latitude]
+        anchorPoint: [camera.longitude, camera.latitude],
+        ...(mapState.isSplit && {mapIndex})
       });
-    }, [visStateActions, getInternalViewState, mapState]);
+    }, [visStateActions, getInternalViewState, mapState, addMapIndex]);
 
     const handleSelectAnnotation = useCallback(
       (id: string) => {
@@ -1233,11 +1268,18 @@ export default function AnnotationManagerFactory(): React.FC<any> {
               <StyledPanelTitle>
                 {intl.formatMessage({id: 'annotationManager.title', defaultMessage: 'Annotations'})}
               </StyledPanelTitle>
-              <StyledAddButton onClick={handleAddAnnotation}>
+              <StyledAddButton type="button" onClick={handleAddAnnotation}>
                 <StyledAddIcon />
                 {intl.formatMessage({id: 'annotationManager.addAnnotation', defaultMessage: 'Add'})}
               </StyledAddButton>
             </StyledPanelHeaderRow>
+            {mapState.isSplit && (
+              <PaneSelector
+                label={intl.formatMessage({id: 'annotationManager.addToPane'})}
+                mapIndex={addMapIndex}
+                onChange={setAddMapIndex}
+              />
+            )}
           </StyledAnnotationPanelHeader>
           <StyledAnnotationPanelContent>
             {annotations.map(annotation => {
@@ -1374,6 +1416,15 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                           );
                         })}
                       </StyledAnnotationTypeGroup>
+                      {mapState.isSplit && (
+                        <PaneSelector
+                          label={intl.formatMessage({id: 'annotationManager.mapPane'})}
+                          mapIndex={annotation.mapIndex ?? 0}
+                          onChange={mapIndex =>
+                            visStateActions.updateAnnotation(annotation.id, {mapIndex})
+                          }
+                        />
+                      )}
                       {annotation.kind === AnnotationKind.TEXT ? (
                         <CaptionSettings
                           annotation={annotation}
