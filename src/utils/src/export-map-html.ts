@@ -373,8 +373,10 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
 
           const middleWares = (function createMiddlewares(keplerGl) {
             // The mount-time style load can share the request started by addDataToMap.
-            // Give that initial style one retry if the shared request fails.
+            // Preserve the old 500 ms recovery window without delaying the saved camera.
+            const retryAt = performance.now() + 500;
             let styleToRetry = savedStyleType || keplerGl.DEFAULT_BASE_MAP_STYLE;
+            let retryScheduled = false;
             const retryInitialBasemap = ({dispatch, getState}) => next => action => {
               const result = next(action);
               if (!styleToRetry) return result;
@@ -383,11 +385,19 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
               if (mapStyle?.styleType !== styleToRetry || mapStyle.mapStyles[styleToRetry]?.style) {
                 styleToRetry = null;
               } else if (
+                !retryScheduled &&
                 action.type === keplerGl.ActionTypes.LOAD_MAP_STYLE_ERR &&
                 keplerGl.unwrap(action).payload.ids.includes(styleToRetry)
               ) {
-                styleToRetry = null;
-                dispatch(keplerGl.mapStyleChange(mapStyle.styleType));
+                retryScheduled = true;
+                window.setTimeout(() => {
+                  // A different selection or a successful load clears styleToRetry above.
+                  const id = styleToRetry;
+                  styleToRetry = null;
+                  if (id && !getState().keplerGl.map.mapStyle.isLoading[id]) {
+                    dispatch(keplerGl.mapStyleChange(id));
+                  }
+                }, Math.max(0, retryAt - performance.now()));
               }
               return result;
             };

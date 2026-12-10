@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const {runInNewContext} = require('node:vm');
 
-function checkExportViewport(html, fixedHeight, {redux, keplerGl, onMapMount} = {}) {
+function checkExportViewport(html, fixedHeight, {redux, keplerGl, onMapMount, clock} = {}) {
   const host = {clientWidth: 960, clientHeight: fixedHeight ?? 540};
   const dimensions = [];
   let notifyResize;
@@ -58,7 +58,8 @@ function checkExportViewport(html, fixedHeight, {redux, keplerGl, onMapMount} = 
       ...keplerGl
     },
     document: {getElementById: id => (id === 'app' ? host : null)},
-    window: {innerWidth: 800, innerHeight: 600, setTimeout: noop},
+    performance: clock ? {now: () => clock.now} : performance,
+    window: {innerWidth: 800, innerHeight: 600, setTimeout: clock?.setTimeout ?? noop},
     ResizeObserver: class {
       constructor(callback) {
         notifyResize = callback;

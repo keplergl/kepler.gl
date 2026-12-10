@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import sinon from 'sinon';
 import checkExportViewport from '../../../bindings/python/tests/check-export-viewport.cjs';
 
 import * as redux from 'redux';
@@ -33,7 +34,7 @@ import {
   exportMapToHTML
 } from '@kepler.gl/utils';
 import {resolveMapboxTokenForExport} from '../../../src/utils/src/export-utils';
-import {EXPORT_IMG_RATIOS, RESOLUTIONS} from '@kepler.gl/constants';
+import {EXPORT_IMG_RATIOS, NO_MAP_ID, RESOLUTIONS} from '@kepler.gl/constants';
 
 test('exportUtils -> ExportJson', t => {
   const state = keplerGlReducer(undefined, registerEntry({id: 'test'})).test;
@@ -126,15 +127,28 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
     mode: 'READ'
   });
 
-  for (const statuses of [[503, 200], [503, 503], [200]]) {
+  const flushTasks = () => new Promise(resolve => setImmediate(resolve));
+  for (const {availableAt, expected, switchStyle, installStyle} of [
+    {availableAt: 200, expected: [503, 200]},
+    {availableAt: Infinity, expected: [503, 503]},
+    {availableAt: 0, expected: [200]},
+    {availableAt: 200, expected: [503], switchStyle: true},
+    {availableAt: 200, expected: [503], installStyle: true}
+  ]) {
+    const clock = sinon.clock.create();
     const requests = [];
     global.fetch = async url => {
-      const status = statuses[requests.length] ?? 200;
-      requests.push(url);
+      const status = clock.now < availableAt ? 503 : 200;
+      requests.push({url, status});
+      if (requests.length === 1) {
+        // The first response arrives partway through the outage.
+        await new Promise(resolve => clock.setTimeout(resolve, 100));
+      }
       return new Response(status === 200 ? JSON.stringify(style) : 'Unavailable', {status});
     };
     let mapStore;
     checkExportViewport(html, undefined, {
+      clock,
       redux,
       keplerGl: {
         KeplerGlSchema,
@@ -157,18 +171,37 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
         store.dispatch(registerEntry({id, mint}));
       }
     });
-    // Let the mocked fetch responses and their Redux task continuations settle.
-    await new Promise(resolve => setImmediate(resolve));
-    t.equal(requests.length, statuses.length, `request count for ${statuses.join(' → ')}`);
+    await flushTasks();
+    clock.tick(100);
+    await flushTasks();
+    clock.tick(100);
+    if (switchStyle) {
+      mapStore.dispatch(mapStyleChange(NO_MAP_ID));
+    } else if (installStyle) {
+      mapStore.dispatch(loadMapStyles({[basemap.id]: {...basemap, style}}));
+    }
+    clock.tick(299);
+    await flushTasks();
+    t.equal(requests.length, 1, 'only the initial request is sent before 500 ms');
+    clock.tick(1);
+    await flushTasks();
+    t.equal(requests.length, expected.length, 'eligible retries run at 500 ms from startup');
+    clock.tick(1000);
+    await flushTasks();
     t.deepEqual(
       requests,
-      statuses.map(() => basemap.url),
-      'all requests target the saved basemap URL'
+      expected.map(status => ({url: basemap.url, status})),
+      `saved basemap responses: ${expected.join(' → ')}`
     );
     const mapStyle = mapStore.getState().keplerGl.map.mapStyle;
+    t.equal(
+      mapStyle.styleType,
+      switchStyle ? NO_MAP_ID : basemap.id,
+      'the retry respects the current selection'
+    );
     t.deepEqual(
       mapStyle.mapStyles[basemap.id].style,
-      statuses.includes(200) ? style : undefined,
+      installStyle || expected.includes(200) ? style : undefined,
       'only a successful response installs the basemap'
     );
   }
