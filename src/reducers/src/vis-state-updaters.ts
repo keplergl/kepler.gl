@@ -1512,7 +1512,7 @@ export function layerVisConfigChangeUpdater(
   const props = Object.keys(action.newVisConfig);
 
   const newLayer =
-    oldLayer.type === 'bitmap' || oldLayer.type === LAYER_TYPES.geojson
+    oldLayer.type === 'bitmap'
       ? oldLayer.updateLayerVisConfig(action.newVisConfig)
       : oldLayer.updateLayerConfig({
           visConfig: {...oldLayer.config.visConfig, ...action.newVisConfig}

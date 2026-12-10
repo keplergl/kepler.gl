@@ -278,8 +278,6 @@ class KeplerTable<F extends Field = Field> {
    * snapshots (the dataContainer instance stays the same).
    */
   dataRevision = 0;
-  /** Present only while a progressive Arrow file is loading. */
-  declare isPartialArrow?: true;
 
   allIndexes: number[] = [];
   filteredIndex: number[] = [];
@@ -359,11 +357,6 @@ class KeplerTable<F extends Field = Field> {
     this.gpuFilter = getGpuFilterProps([], this.id, [], undefined);
   }
 
-  private setPartialArrow(isPartial: boolean | undefined) {
-    if (isPartial) this.isPartialArrow = true;
-    else delete this.isPartialArrow;
-  }
-
   async importData({data}: {data: ProtoDataset['data']}) {
     this.updateSchema(data);
   }
@@ -408,7 +401,6 @@ class KeplerTable<F extends Field = Field> {
 
     const allIndexes = dataContainer.getPlainIndex();
     this.dataContainer = dataContainer;
-    this.setPartialArrow(data.isPartialArrow);
     this.allIndexes = allIndexes;
     this.filteredIndex = allIndexes;
     this.filteredIndexForDomain = allIndexes;
@@ -513,7 +505,6 @@ class KeplerTable<F extends Field = Field> {
     this.changedFilters = undefined;
     this.sortColumn = undefined;
     this.sortOrder = null;
-    this.setPartialArrow(data.isPartialArrow);
     this.dataRevision += 1;
 
     // Rebuild after row indexes and filter results are reset: CPU/GPU consumers

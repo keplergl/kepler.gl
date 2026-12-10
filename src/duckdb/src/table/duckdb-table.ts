@@ -387,7 +387,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
 
     const {fields, cols} = await this.createTableAndGetArrow(data);
 
-    super.importData({data: {fields, cols, rows: [], isPartialArrow: data.isPartialArrow}});
+    super.importData({data: {fields, cols, rows: []}});
   }
 
   async update(data) {
@@ -399,7 +399,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
 
     const {cols} = await this.createTableAndGetArrow(data);
 
-    return super.update({cols, rows: [], fields: [], isPartialArrow: data.isPartialArrow});
+    return super.update({cols, rows: [], fields: []});
   }
 
   /**

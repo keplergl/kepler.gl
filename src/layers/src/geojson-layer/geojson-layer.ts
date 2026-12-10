@@ -65,7 +65,7 @@ import {
   LayerColumn
 } from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
-import {DataContainerInterface, ArrowDataContainer} from '@kepler.gl/utils';
+import {DataContainerInterface, ArrowDataContainer, getApplicationConfig} from '@kepler.gl/utils';
 import {FilterArrowExtension, OffsetSolidPolygonLayer} from '@kepler.gl/deckgl-layers';
 import GeojsonInfoModalFactory from './geojson-info-modal';
 
@@ -383,12 +383,6 @@ export default class GeoJsonLayer extends Layer {
   filteredIndex: Uint8ClampedArray | null = null;
   filteredIndexTrigger: number[] | null = null;
   centroids: Array<number[] | null> = [];
-  // A partial batch can contain only lines or nulls before its first polygon arrives.
-  private _progressivePolygonDefaults?: {
-    visConfig: GeoJsonLayerVisConfig;
-    stroke: boolean;
-    fillOnFirstPolygon: boolean;
-  };
   private _geometryDataRevision: number | undefined;
   private _geometryColumnIndex: number | undefined;
   private _geometryArrowChunks: arrow.Data[] = [];
@@ -941,63 +935,10 @@ export default class GeoJsonLayer extends Layer {
       this.dataToFeature = dataToFeature;
       this.updateMeta({bounds, fixedRadius, featureTypes});
     }
-
-    this.updateProgressivePolygonDefaults(dataset);
-  }
-
-  private defaultPolygonStroke(dataset: KeplerTable) {
-    return (
-      !dataset.isPartialArrow &&
-      dataset.dataContainer.numRows() < DEFAULT_POLYGON_STROKE_LIMIT &&
-      getPolygonPositionCount(this.dataToFeature, DEFAULT_POLYGON_STROKE_POSITION_LIMIT) <
-        DEFAULT_POLYGON_STROKE_POSITION_LIMIT
-    );
-  }
-
-  private updateProgressivePolygonDefaults(dataset: KeplerTable) {
-    const defaults = this._progressivePolygonDefaults;
-    if (!defaults || defaults.visConfig !== this.config.visConfig) return;
-
-    if (this.meta.featureTypes?.polygon) {
-      if (defaults.fillOnFirstPolygon) {
-        super.updateLayerVisConfig({filled: true});
-        defaults.fillOnFirstPolygon = false;
-      }
-      if (defaults.stroke) {
-        const stroked = this.defaultPolygonStroke(dataset);
-        if (this.config.visConfig.stroked !== stroked) super.updateLayerVisConfig({stroked});
-      }
-    }
-    if (dataset.isPartialArrow) defaults.visConfig = this.config.visConfig;
-    else this._progressivePolygonDefaults = undefined;
-  }
-
-  updateLayerVisConfig(patch: Record<string, unknown>) {
-    const defaults = this._progressivePolygonDefaults;
-    const wasAutomatic = defaults?.visConfig === this.config.visConfig;
-    const layer = super.updateLayerVisConfig(patch);
-    if (defaults && wasAutomatic) {
-      if (patch?.stroked !== undefined) defaults.stroke = false;
-      if (patch?.filled !== undefined) defaults.fillOnFirstPolygon = false;
-      defaults.visConfig = this.config.visConfig;
-    }
-    return layer;
   }
 
   setInitialLayerConfig(dataset: KeplerTable) {
-    const layer = this.setInitialGeometryConfig(dataset);
-    this._progressivePolygonDefaults = dataset.isPartialArrow
-      ? {
-          visConfig: this.config.visConfig,
-          stroke: true,
-          fillOnFirstPolygon: !this.meta.featureTypes?.polygon && !this.config.visConfig.filled
-        }
-      : undefined;
-    return layer;
-  }
-
-  private setInitialGeometryConfig(dataset: KeplerTable) {
-    const {dataContainer} = dataset;
+    const {dataContainer, metadata} = dataset;
     if (!dataContainer.numRows()) {
       return this;
     }
@@ -1025,7 +966,11 @@ export default class GeoJsonLayer extends Layer {
     if (featureTypes && featureTypes.polygon) {
       return this.updateLayerVisConfig({
         filled: true,
-        stroked: this.defaultPolygonStroke(dataset),
+        stroked:
+          !(metadata?.format === 'arrow' && getApplicationConfig().useArrowProgressiveLoading) &&
+          dataContainer.numRows() < DEFAULT_POLYGON_STROKE_LIMIT &&
+          getPolygonPositionCount(this.dataToFeature, DEFAULT_POLYGON_STROKE_POSITION_LIMIT) <
+            DEFAULT_POLYGON_STROKE_POSITION_LIMIT,
         strokeColor: colorMaker.next().value
       });
     } else if (featureTypes && featureTypes.point) {
