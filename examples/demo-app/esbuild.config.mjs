@@ -8,7 +8,7 @@ import {dotenvRun} from '@dotenv-run/esbuild';
 
 import process from 'node:process';
 import fs from 'node:fs';
-import {execSync, spawn} from 'node:child_process';
+import {execFileSync, execSync, spawn} from 'node:child_process';
 import {join} from 'node:path';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -378,6 +378,13 @@ function openURL(url) {
 }
 
 (async () => {
+  // The demo bundles processors from source. A clean Netlify checkout needs
+  // the Excel worker before esbuild can resolve its package import.
+  execFileSync(process.execPath, ['build-excel.mjs', '--worker-only'], {
+    cwd: join(SRC_DIR, 'processors'),
+    stdio: 'inherit'
+  });
+
   // Keep the HTML entry point in source control outside the generated output.
   // Both builds and dev sessions must work after dist has been removed.
   fs.mkdirSync('dist', {recursive: true});
