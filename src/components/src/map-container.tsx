@@ -18,7 +18,12 @@ import {VisStateActions, MapStateActions, UIStateActions} from '@kepler.gl/actio
 import MapPopoverFactory from './map/map-popover';
 import MapControlFactory from './map/map-control';
 import MapScaleFactory from './map/map-scale';
-import {ProjectionMix, projectBasemap, projectLayer, projectionTileset} from './map/projection-mix';
+import {
+  ProjectionMix,
+  projectGlobeLayers,
+  projectLayer,
+  projectionTileset
+} from './map/projection-mix';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
@@ -1700,7 +1705,7 @@ export default function MapContainerFactory(
           : [];
       const finalDeckGlLayers = isGlobeMode
         ? [
-            ...projectBasemap(globeBaseLayers, projection, this._projectionTileset),
+            ...projectGlobeLayers(globeBaseLayers, projection, this._projectionTileset),
             ...(projection
               ? (deckGlLayers as unknown as DeckLayer[])
                   .flat(Infinity)
@@ -1709,7 +1714,7 @@ export default function MapContainerFactory(
               : deckGlLayers),
             ...cameraPathLayers,
             ...brushLayers,
-            ...(projection ? [] : globeTopLayers)
+            ...projectGlobeLayers(globeTopLayers, projection, this._projectionTileset)
           ]
         : [...deckGlLayers, ...cameraPathLayers, ...brushLayers];
 

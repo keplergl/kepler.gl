@@ -188,6 +188,36 @@ describe('globe view transitions', () => {
     expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
   });
 
+  test('starts the atmosphere fade after the globe settles and restores interaction immediately', () => {
+    const map = setup();
+    const atmosphere = () => map.props().layers.filter(l => l.id.startsWith('atmosphere'));
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(825));
+    const hidden = atmosphere();
+    expect(hidden.map(l => l.id).sort()).toEqual([
+      'atmosphere',
+      'atmosphere-huge-halo',
+      'atmosphere-sky'
+    ]);
+    for (const layer of hidden) {
+      expect(layer.props.visible).toBe(false);
+      expect(layer.props.opacity).toBe(0);
+    }
+    act(() => jest.advanceTimersByTime(75));
+    expect(map.projection()).toBeNull();
+    expect(map.props().controller).toBeTruthy();
+    const shown = atmosphere();
+    expect(shown.map(l => l.id)).toEqual(hidden.map(l => l.id));
+    for (const layer of shown) {
+      expect(layer.props.visible).toBe(true);
+      expect(layer.props.opacity).toBe(1);
+      expect(layer.props.transitions.opacity).toBeGreaterThan(0);
+      expect(layer.props.transitions.opacity).toBeLessThan(250);
+    }
+    map.switchTo(false);
+    expect(atmosphere().every(l => !l.props.visible)).toBe(true);
+  });
+
   test('keeps the visible native basemap under the same deck view through the flat handoff', () => {
     const map = setup();
     const flatViewId = map.props().views.id;

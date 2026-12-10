@@ -54,6 +54,16 @@ describe('globe atmosphere and occlusion uniforms', () => {
     }
   );
 
+  test.each([getGlobeAtmosphereLayer, getGlobeAtmosphereSkyLayer, getGlobeHugeHaloLayer])(
+    'combines layer opacity with the atmosphere fade at the current zoom',
+    factory => {
+      const layer = factory({config: {...DEFAULT_GLOBE_CONFIG, hugeHalo: true}, zoom: 4.75});
+      for (const opacity of [0, 0.4, 1]) {
+        expect(draw(layer?.clone({opacity})).fAtmosphereZoomFade).toBeCloseTo(0.5 * opacity);
+      }
+    }
+  );
+
   test('disables terminator opacity independently of its saved strength', () => {
     const config = {...DEFAULT_GLOBE_CONFIG, terminatorOpacity: 0.4};
     expect(

@@ -393,14 +393,23 @@ export function projectLayer(
   });
 }
 
-// Each strip ends at a tile meridian, so the sphere can open along a cut
-// outside the camera center without a single world-spanning closing triangle.
-export function projectBasemap(
+const ATMOSPHERE_FADE = {opacity: 180};
+
+export function projectGlobeLayers(
   layers: Layer[],
   mix: ProjectionMix | null,
   TilesetClass: typeof Tileset2D
 ) {
   return layers.flatMap(layer => {
+    if (layer.id === 'atmosphere' || layer.id.startsWith('atmosphere-')) {
+      // Keep the globe-shaped meshes mounted but hidden while the surface bends.
+      // Matching layer IDs lets deck fade them in once the globe is interactive.
+      return [
+        mix
+          ? layer.clone({visible: false, opacity: 0, transitions: {opacity: 0}})
+          : layer.clone({transitions: ATMOSPHERE_FADE})
+      ];
+    }
     if (layer.id.startsWith('globe-basemap-') || layer.id.startsWith('globe-satellite-')) {
       const tiles = layer.clone({TilesetClass} as any);
       return [mix ? projectLayer(tiles, mix, 'overlay') : tiles];
@@ -409,6 +418,7 @@ export function projectBasemap(
     if (layer.id !== 'globe-background' && layer.id !== 'globe-background-north-pole') return [];
     const basemapPart = layer.id === 'globe-background' ? 'ground' : 'overlay';
     const south = basemapPart === 'ground' ? -90 : 85;
+    // End each strip at a tile meridian to avoid a world-spanning closing triangle.
     return [-180, -90, 0, 90].map(west => {
       const east = west + 90;
       const strip = layer.clone({
