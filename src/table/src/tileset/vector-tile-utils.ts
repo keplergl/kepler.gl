@@ -621,21 +621,45 @@ export function getTileFilterRangeUpdates(
   fields: KeplerField[],
   features: {properties: Record<string, unknown> | null}[]
 ) {
-  const ranges: [string, [number, number]][] = [];
-  for (const field of fields) {
+  const propertiesToScan = new Map<string, [number, number]>();
+  const tracked = fields.flatMap(field => {
     const bounds = getTileFilterBounds(field);
-    if (!bounds) continue;
+    if (!bounds) return [];
     const names = field.indexBy ? Object.values(field.indexBy.mappedValue) : [field.name];
+    const extents = names.map(name => {
+      let range = propertiesToScan.get(name);
+      if (!range) {
+        range = [Infinity, -Infinity];
+        propertiesToScan.set(name, range);
+      }
+      return range;
+    });
+    return [{field, bounds, extents}];
+  });
+  if (!propertiesToScan.size) return {};
+
+  // Indexed time series can have hundreds of dates and just one value per feature.
+  const scanPresentKeys = tracked.some(({field}) => field.indexBy);
+  for (const {properties} of features) {
+    if (!properties) continue;
+    const names = scanPresentKeys ? Object.keys(properties) : propertiesToScan.keys();
+    for (const name of names) {
+      const range = propertiesToScan.get(name);
+      const value = finiteNumber(properties[name]);
+      if (range && value !== undefined) {
+        range[0] = Math.min(range[0], value);
+        range[1] = Math.max(range[1], value);
+      }
+    }
+  }
+
+  const ranges: [string, [number, number]][] = [];
+  for (const {field, bounds, extents} of tracked) {
     let low = Infinity;
     let high = -Infinity;
-    for (const name of names) {
-      for (const feature of features) {
-        const value = finiteNumber(feature.properties?.[name]);
-        if (value !== undefined) {
-          low = Math.min(low, value);
-          high = Math.max(high, value);
-        }
-      }
+    for (const [minValue, maxValue] of extents) {
+      low = Math.min(low, minValue);
+      high = Math.max(high, maxValue);
     }
     if (low <= high && (low < (bounds.min ?? Infinity) || high > (bounds.max ?? -Infinity))) {
       ranges.push([field.name, [low, high]]);

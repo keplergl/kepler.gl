@@ -14,7 +14,11 @@ import {
   getRemoteSourceFormat
 } from '@kepler.gl/constants';
 import {ProtoDataset, RGBColor, JsonObject} from '@kepler.gl/types';
-import {KeplerTable} from '@kepler.gl/table';
+import {
+  type FilterProps,
+  getFilterProps as getTileFilterProps,
+  KeplerTable
+} from '@kepler.gl/table';
 import {VERSIONS} from './versions';
 import Schema from './schema';
 import {getFieldsFromData, getSampleForTypeAnalyze} from '@kepler.gl/common-utils';
@@ -25,6 +29,8 @@ export type SavedField = {
   type: string;
   format?: string;
   analyzerType?: string;
+  metadata?: ProtoDataset['data']['fields'][number]['metadata'];
+  filterProps?: FilterProps;
 };
 
 export type ParsedField = {
@@ -75,9 +81,23 @@ export const fieldPropertiesV1 = {
 };
 
 export class FieldSchema extends Schema {
-  save(fields) {
+  save(fields, parents: {type?: string}[] = []) {
+    const isVectorTile = parents.at(-1)?.type === DatasetType.VECTOR_TILE;
     return {
-      [this.key]: fields.map(f => this.savePropertiesOrApplySchema(f)[this.key])
+      [this.key]: fields.map(field => {
+        const saved = this.savePropertiesOrApplySchema(field)[this.key];
+        // Learned bounds already live in metadata. Retain declared integer ranges
+        // as well so a map can open when its TileJSON is unavailable.
+        if (
+          isVectorTile &&
+          field.type === ALL_FIELD_TYPES.integer &&
+          !field.metadata?.tileFilterBounds &&
+          field.filterProps
+        ) {
+          saved.filterProps = field.filterProps;
+        }
+        return saved;
+      })
     };
   }
   load(fields) {
@@ -288,6 +308,14 @@ export class DatasetSchema extends Schema {
   load(dataset: SavedDatasetV1['data']): ProtoDataset {
     const {fields, allData} = dataset;
     let updatedFields = fields;
+    if (dataset.type === DatasetType.VECTOR_TILE) {
+      updatedFields = fields?.map(field => {
+        const bounds = field.metadata?.tileFilterBounds;
+        return field.type === ALL_FIELD_TYPES.integer && bounds
+          ? {...field, filterProps: getTileFilterProps(field.type, {...bounds, values: []})}
+          : field;
+      });
+    }
 
     // recalculate field type
     // because we have updated type-analyzer

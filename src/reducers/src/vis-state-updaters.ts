@@ -1943,7 +1943,7 @@ function setDefaultTileFilterValue(filter: Filter, datasets: VisState['datasets'
     filter.dataId.some((id, i) => {
       const dataset = datasets[id];
       const field = dataset?.fields[filter.fieldIdx[i]];
-      return dataset?.type === DatasetType.VECTOR_TILE && field && getTileFilterBounds(field);
+      return dataset?.type === DatasetType.VECTOR_TILE && field?.type === ALL_FIELD_TYPES.integer;
     });
   if (followsTileDomain) return {...filter, followsTileDomain: true, value: filter.domain};
   return filter.followsTileDomain ? {...filter, followsTileDomain: false} : filter;

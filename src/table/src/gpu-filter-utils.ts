@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import moment from 'moment';
-import {MAX_GPU_FILTERS, FILTER_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DatasetType, MAX_GPU_FILTERS, FILTER_TYPES} from '@kepler.gl/constants';
 import {Field, Filter, TimeRangeFilter} from '@kepler.gl/types';
 import {
   set,
@@ -235,7 +235,12 @@ function isEndGpuChannel(filter: Filter, dataId: string, channelIndex: number): 
 }
 
 const getFilterValueAccessor =
-  (channels: (Filter | undefined)[], dataId: string, fields: any[]) =>
+  (
+    channels: (Filter | undefined)[],
+    dataId: string,
+    fields: any[],
+    exactRanges: ([number, number] | undefined)[]
+  ) =>
   (dc: DataContainerInterface) =>
   (
     getIndex = defaultGetIndex,
@@ -278,6 +283,11 @@ const getFilterValueAccessor =
         return Number.MIN_SAFE_INTEGER;
       }
 
+      const exactRange = exactRanges[channelIndex];
+      if (exactRange) {
+        return Number(value >= exactRange[0] && value <= exactRange[1]);
+      }
+
       return Array.isArray(value)
         ? value.map(v => v - filter.domain?.[0])
         : value - filter.domain?.[0];
@@ -299,7 +309,13 @@ const getFilterValueAccessor =
   };
 
 function isFilterTriggerEqual(a, b) {
-  return a === b || (a?.name === b?.name && a?.domain0 === b?.domain0);
+  return (
+    a === b ||
+    (a?.name === b?.name &&
+      a?.domain0 === b?.domain0 &&
+      a?.exactMin === b?.exactMin &&
+      a?.exactMax === b?.exactMax)
+  );
 }
 
 function findFilterOnGpuChannel(
@@ -341,10 +357,12 @@ export function getGpuFilterProps(
   filters: Filter[],
   dataId: string,
   fields: Field[],
-  oldGpuFilter?: GpuFilter
+  oldGpuFilter?: GpuFilter,
+  datasetType?: string
 ): GpuFilter {
   const filterRange = getEmptyFilterRange();
   const triggers: GpuFilter['filterValueUpdateTriggers'] = {};
+  const exactRanges: ([number, number] | undefined)[] = [];
 
   // array of filter for each channel, undefined, if no filter is assigned to that channel
   const channels: (Filter | undefined)[] = [];
@@ -358,7 +376,20 @@ export function getGpuFilterProps(
       filter && datasetIdx > -1 && isTimeIntervalFilter(filter, datasetIdx)
     );
 
-    if (endFilter) {
+    // Above this span, even deck.gl's two float32 components can lose a unit.
+    // Compare the original integer before upload and send one inclusion bit instead.
+    const exactRange =
+      datasetType === DatasetType.VECTOR_TILE &&
+      filter?.type === FILTER_TYPES.range &&
+      fields[filter.fieldIdx[datasetIdx]]?.type === ALL_FIELD_TYPES.integer &&
+      filter.domain &&
+      filter.domain[1] - filter.domain[0] > 2 ** 48
+        ? filter.value
+        : undefined;
+    exactRanges.push(exactRange);
+    if (exactRange) {
+      filterRange[i] = [1, 1];
+    } else if (endFilter) {
       filterRange[i][0] = endFilter.value[0] - endFilter.domain?.[0];
       filterRange[i][1] = endFilter.domain?.[1] - endFilter.domain?.[0];
     } else if (isIntervalStart && filter) {
@@ -378,7 +409,8 @@ export function getGpuFilterProps(
     const trigger = assigned
       ? {
           name: triggerName || assigned.name[datasetIdx],
-          domain0: assigned.domain?.[0]
+          domain0: assigned.domain?.[0],
+          ...(exactRange && {exactMin: exactRange[0], exactMax: exactRange[1]})
         }
       : null;
     // don't create a new object, cause deck.gl use shallow compare
@@ -388,7 +420,7 @@ export function getGpuFilterProps(
     channels.push(assigned);
   }
 
-  const filterValueAccessor = getFilterValueAccessor(channels, dataId, fields);
+  const filterValueAccessor = getFilterValueAccessor(channels, dataId, fields, exactRanges);
 
   return {
     filterRange,

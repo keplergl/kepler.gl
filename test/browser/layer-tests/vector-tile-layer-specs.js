@@ -26,7 +26,7 @@ import {
   setInitialLayerConfig
 } from '@kepler.gl/reducers';
 import {drainTasksForTesting} from '@kepler.gl/tasks';
-import {propertiesV1 as visStateProperties} from '@kepler.gl/schemas';
+import {datasetSchema, propertiesV1 as visStateProperties} from '@kepler.gl/schemas';
 import {preparedDataset, dataId} from 'test/helpers/layer-utils';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {MISSING_VALUE_COLOR, NO_VALUE_COLOR, RemoteTileFormat} from '@kepler.gl/constants';
@@ -226,15 +226,15 @@ test('#VectorTileLayer -> integer filters learn missing bounds from loaded tiles
   t.end();
 });
 
-test('#VectorTileLayer -> an exact integer filter distinguishes adjacent values across source layers', t => {
+async function checkIntegerTileMatches(t, minGrade, type) {
   const table = integerTileTable('tiles', [
-    {min: 100000000, max: 100000010},
-    {min: 0, max: 10}
+    {type, min: minGrade, max: minGrade + 10},
+    {type, min: 0, max: 10}
   ]);
   const initial = integerTileFilterState(table);
-  t.deepEqual(initial.filters[0].domain, [0, 100000010], 'the slider includes both sources');
+  t.deepEqual(initial.filters[0].domain, [0, minGrade + 10], 'the slider includes both sources');
   const layer = new VectorTileLayer({id: 'tiles', dataId: table.id});
-  const grades = [100000000, 100000001, 100000002];
+  const grades = [minGrade, minGrade + 1, minGrade + 8];
   const features = grades.map((grade, index) => ({
     type: 'Feature',
     geometry: {type: 'Point', coordinates: [index, 0]},
@@ -244,8 +244,12 @@ test('#VectorTileLayer -> an exact integer filter distinguishes adjacent values 
     viewport: new WebMercatorViewport({width: 64, height: 64, zoom: 2})
   });
   try {
-    for (const selected of grades.slice(0, 2)) {
-      const state = setFilterUpdater(initial, {idx: 0, prop: 'value', value: [selected, selected]});
+    for (const [low, high] of [
+      [grades[0], grades[0]],
+      [grades[1], grades[1]],
+      [grades[1], grades[2]]
+    ]) {
+      const state = setFilterUpdater(initial, {idx: 0, prop: 'value', value: [low, high]});
       const dataset = state.datasets[table.id];
       const data = layer.formatLayerData(state.datasets, undefined, {});
       const [mvt] = layer.renderLayer({
@@ -268,17 +272,35 @@ test('#VectorTileLayer -> an exact integer filter distinguishes adjacent values 
       const points = manager.getLayers().find(l => l.id.endsWith('-points-circle'));
       const attribute = points.getAttributeManager().getAttributes().filterValues;
       const [min, max] = points.props.filterRange[0];
+      // Read the high/low float32 components that deck.gl actually uploaded.
+      const stride = attribute.getBufferLayout().byteStride;
+      const bytes = await attribute.getBuffer().readAsync(0, grades.length * stride);
+      const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
       const matches = grades.filter((_, index) => {
-        const value = attribute.value[index * attribute.size];
+        const offset = (index * stride) / 4;
+        const value = floats[offset] + floats[offset + attribute.size];
         return value >= min && value <= max;
       });
-      t.deepEqual(matches, [selected], `only grade ${selected} passes`);
+      t.deepEqual(
+        matches,
+        grades.filter(grade => grade >= low && grade <= high),
+        `rendered features match the selected range [${low}, ${high}]`
+      );
       t.ok(attribute.getValue().filterValues64Low, 'the shader receives the low-order bits');
     }
   } finally {
     manager.finalize();
-    t.end();
   }
+}
+
+test('#VectorTileLayer -> an exact integer filter distinguishes adjacent values across source layers', async t => {
+  await checkIntegerTileMatches(t, 100000000, 'int32');
+  t.end();
+});
+
+test('#VectorTileLayer -> uploaded int64 predicates distinguish adjacent safe integers on cached tiles', async t => {
+  await checkIntegerTileMatches(t, 2 ** 52 + 2 ** 27, 'int64');
+  t.end();
 });
 
 test('#VectorTileLayer -> syncing an untouched integer filter follows both datasets', t => {
@@ -293,6 +315,74 @@ test('#VectorTileLayer -> syncing an untouched integer filter follows both datas
       state.filters[0].value,
       edited ? [0, 1] : [15, 50],
       edited ? 'preserves an explicit selection equal to the placeholder' : 'includes both sources'
+    );
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> mixed declared and learned bounds sync in either order', t => {
+  for (const boundedFirst of [true, false]) {
+    for (const edited of [false, true]) {
+      const bounded = integerTileTable('bounded', [{min: 15, max: 32}]);
+      const learned = integerTileTable('learned');
+      const [first, second] = boundedFirst ? [bounded, learned] : [learned, bounded];
+      let state = integerTileFilterState(first, second);
+      const original = state.filters[0].value;
+      if (edited) state = setFilterUpdater(state, {idx: 0, prop: 'value', value: original});
+      state = setFilterUpdater(state, {
+        idx: 0,
+        prop: ['dataId', 'name'],
+        value: [second.id, 'grade'],
+        valueIndex: 1
+      });
+      state = updateTileFilterRangesUpdater(state, {dataId: 'learned', ranges: {grade: [40, 50]}});
+      t.deepEqual(
+        state.filters[0].value,
+        edited ? original : [15, 50],
+        `${first.id} first, ${edited ? 'explicit range' : 'untouched range'}`
+      );
+    }
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> saved datasets restore integer ranges without a metadata refresh', async t => {
+  for (const learned of [true, false]) {
+    const table = integerTileTable('roads', learned ? [{}] : [{min: 15, max: 32}]);
+    let state = integerTileFilterState(table);
+    const tile = {dataId: 'roads', ranges: {grade: [15, 32]}};
+    if (learned) state = updateTileFilterRangesUpdater(state, tile);
+    const saved = JSON.parse(
+      JSON.stringify({
+        data: datasetSchema.v1.save(state.datasets.roads),
+        filters: visStateProperties.filters.save(state.filters).filters
+      })
+    );
+    const proto = datasetSchema.v1.load(saved.data);
+    const restored = new KeplerTable({
+      info: proto.info,
+      metadata: proto.metadata,
+      color: saved.data.color
+    });
+    await restored.importData({data: proto.data});
+    const fresh = {...INITIAL_VIS_STATE, datasets: {roads: restored}};
+    const {validated, updatedDatasets} = validateFiltersUpdateDatasets(
+      fresh,
+      visStateProperties.filters.load(saved.filters).filters
+    );
+    state = {...fresh, datasets: updatedDatasets, filters: validated};
+    t.deepEqual(state.filters[0].value, [15, 32], 'the saved range is usable before tile replay');
+    state = updateTileFilterRangesUpdater(state, tile);
+    t.deepEqual(
+      state.filters[0].domain,
+      [15, 32],
+      'replaying the same bounds preserves the domain'
+    );
+    state = updateTileFilterRangesUpdater(state, {dataId: 'roads', ranges: {grade: [10, 40]}});
+    t.deepEqual(
+      state.filters[0].value,
+      learned ? [10, 40] : [15, 32],
+      'only incomplete source statistics continue learning'
     );
   }
   t.end();

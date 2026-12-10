@@ -10,6 +10,7 @@ import {
   getTileUrl,
   getMetaUrl,
   getFieldsFromTile,
+  getTileFilterRangeUpdates,
   parseVectorMetadata as parseMetadata
 } from './vector-tile-utils';
 import {
@@ -323,6 +324,39 @@ test.each([
     type: FILTER_TYPES.range,
     gpu: true
   });
+});
+
+test('sparse tiles merge observed dates and report only fields with new extrema', () => {
+  const field = {
+    name: 'grade',
+    displayName: 'grade',
+    type: 'integer',
+    format: '',
+    fieldIdx: 0,
+    valueAccessor: () => null,
+    metadata: {tileFilterBounds: {min: 10, max: 20}}
+  };
+  const fields = [
+    field,
+    {
+      ...field,
+      name: 'count',
+      indexBy: {
+        type: 'date',
+        format: 'YYYY',
+        mappedValue: {2020: 'count|2020', 2021: 'count|2021'},
+        timeDomain: {domain: [2020, 2021] as [number, number], timeSteps: [2020, 2021]}
+      }
+    }
+  ];
+  expect(
+    getTileFilterRangeUpdates(fields, [
+      {properties: {grade: 14, 'count|2021': 42}},
+      {properties: {grade: 18, 'count|2020': -1, 'count|other': 100}},
+      {properties: {'count|2021': null}},
+      {properties: null}
+    ])
+  ).toEqual({count: [-1, 42]});
 });
 
 test('parseMetadata merges integer filter bounds and selection across source layers', () => {
