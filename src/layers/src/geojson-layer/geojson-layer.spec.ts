@@ -1574,12 +1574,12 @@ describe('GeoJsonLayer numeric feature styles', () => {
       updateTriggers: {getFillColor: highlighted.updateTriggers.getFillColor}
     });
     expect(polygonProps.updateTriggers.getFillColor).toBe(highlighted.updateTriggers.getFillColor);
-    expect(highlighted.getFillColor(data.data[0])).toEqual([30, 50, 70, 38]);
-    expect(highlighted.getLineColor(data.data[0])).toEqual([80, 100, 120, 38]);
-    expect(highlighted.getFillColor(data.data[1])).toEqual([30, 50, 70]);
-    expect(draw(0).props.getFillColor(data.data[0])).toEqual([30, 50, 70]);
-    expect(getRowClass).toHaveBeenCalledTimes(2);
-    expect(draw().props.getFillColor(data.data[0])).toEqual([30, 50, 70]);
+    expect(highlighted.getFiltered(data.data[0]) - 2).toBe(0);
+    expect(highlighted.getFiltered(data.data[1]) - 2).toBe(highlighted.legendSelectedClass);
+    expect(highlighted.getFillColor(data.data[0])).toEqual([30, 50, 70]);
+    expect(highlighted.getLineColor(data.data[0])).toEqual([80, 100, 120]);
+    expect(draw(0).props.legendSelectedClass).toBe(0);
+    expect(draw().props.legendSelectedClass).toBe(-1);
   });
 
   test('dashes line features only when enabled, without replacing data or existing extensions', async () => {

@@ -4,7 +4,9 @@
 import test from 'tape';
 import {LayerManager, MapView, _GlobeView} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
-import {ScatterplotLayer} from '@deck.gl/layers';
+import {GeoJsonLayer, ScatterplotLayer} from '@deck.gl/layers';
+import {DataFilterExtension, PathStyleExtension} from '@deck.gl/extensions';
+import {highlightLegendFeatures} from '../../../src/layers/src/layer-legend-highlight';
 import {spawnSync} from 'child_process';
 import {visStateSchemaV1} from '@kepler.gl/schemas';
 import PulseRippleExtension, {
@@ -23,7 +25,11 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import * as arrow from 'apache-arrow';
 
 import {DEFAULT_TEXT_LABEL, PROJECTED_PIXEL_SIZE_MULTIPLIER} from '@kepler.gl/constants';
-import {EnhancedMultiIconLayer, EnhancedTextBackgroundLayer} from '@kepler.gl/deckgl-layers';
+import {
+  EnhancedMultiIconLayer,
+  EnhancedTextBackgroundLayer,
+  FilterArrowExtension
+} from '@kepler.gl/deckgl-layers';
 import {GeoArrowScatterplotLayer} from '@kepler.gl/deckgl-arrow-layers';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {arrowSchemaToFields, processArrowBatches, processGeojson} from '@kepler.gl/processors';
@@ -2648,7 +2654,7 @@ test('#PointLayer -> Glow and Pulse / Ripple rendering and saved settings', t =>
   t.end();
 });
 
-test('#PointLayer -> ordinary, continuous and event shaders compile and link in WebGL2', t => {
+test('Point shader variants and dashed GeoJSON legend highlighting compile and link in WebGL2', t => {
   const viewport = new MapView().makeViewport({
     width: 1,
     height: 1,
@@ -2667,6 +2673,37 @@ test('#PointLayer -> ordinary, continuous and event shaders compile and link in 
       const model = layer.getModels()[0];
       sources.push({vs: model.vs, fs: model.fs});
     }
+    const filters = [new DataFilterExtension({filterSize: 4}), new FilterArrowExtension()];
+    const line = new GeoJsonLayer({
+      id: 'highlighted-dashes',
+      data: [
+        {
+          type: 'Feature',
+          properties: {index: 0},
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [0, 0],
+              [1, 1]
+            ]
+          }
+        }
+      ],
+      extensions: filters,
+      _subLayerProps: {
+        linestrings: {extensions: [...filters, new PathStyleExtension({dash: true})]}
+      }
+    });
+    // The filtered dashed path already uses the WebGL2 minimum of 16 slots.
+    const [highlighted] = highlightLegendFeatures(
+      [line],
+      {layerId: line.id, classIndex: 0, getRowClass: row => row.index},
+      {dataContainer: {}, dataRevision: 0},
+      d => d.properties
+    );
+    manager.setLayers([highlighted]);
+    const [model] = highlighted.getSubLayers()[0].getModels();
+    sources.push({vs: model.vs, fs: model.fs});
   } finally {
     manager.finalize();
   }
@@ -2716,7 +2753,7 @@ test('#PointLayer -> ordinary, continuous and event shaders compile and link in 
     {input: JSON.stringify(sources), encoding: 'utf8', timeout: 30000}
   );
   t.equal(result.status, 0, result.stderr || 'shader compiler exits successfully');
-  t.equal(result.stdout?.trim(), '3', 'ordinary, continuous and event shaders compile and link');
+  t.equal(result.stdout?.trim(), '4', 'all four shader variants compile and link');
   t.end();
 });
 

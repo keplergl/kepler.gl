@@ -1247,7 +1247,12 @@ export default class GeoJsonLayer extends Layer {
       rendered,
       opts.legendHighlight,
       opts.dataset,
-      this.visualChannelRowAccessor
+      this.visualChannelRowAccessor,
+      Boolean(
+        opts.legendHighlight ||
+          (opts.interactionConfig?.legend?.enabled &&
+            opts.interactionConfig.legend.config?.highlightRanges)
+      )
     );
   }
 }
