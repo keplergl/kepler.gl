@@ -111,8 +111,19 @@ describe('exportMapToHTML stylesheets', () => {
     expect(urls.some(url => url.endsWith('/keplergl.min.css'))).toBe(false);
   });
 
+  test.each(['3.1.0-alpha.1', '3.1.10', '3.2.6', '3.3.0-alpha.10'])(
+    'links the published stylesheet for pinned %s without a metadata lookup',
+    version => {
+      const doc = new DOMParser().parseFromString(exportMapToHTML({}, version), 'text/html');
+      const link = doc.querySelector('link[rel="stylesheet"][href$="/keplergl.min.css"]');
+      expect(link?.getAttribute('href')).toBe(
+        `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.css`
+      );
+    }
+  );
+
   test.each([
-    ['3.2.6', ['/umd/keplergl.min.js', '/umd/keplergl.min.css'], true],
+    ['3.2.x', ['/umd/keplergl.min.js', '/umd/keplergl.min.css'], true],
     ['3.3.0-alpha.35', ['/umd/keplergl.min.js'], false],
     ['latest', [], false]
   ] as const)('loads only published styles for %s', async (version, paths, hasStyles) => {

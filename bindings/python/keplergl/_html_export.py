@@ -9,6 +9,7 @@ import json
 import html
 import math
 import pathlib
+import re
 import sys
 import warnings
 from typing import Optional
@@ -25,6 +26,8 @@ from .serializers import (
 )
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.35"
+# Published pins with UMD CSS, from 3.1.0-alpha.1 through 3.3.0-alpha.10.
+_LEGACY_UMD_CSS = re.compile(r"v?3\.(?:1\.(?:[0-9]|10|0-alpha\.[1-7])|2\.[0-6]|3\.0-alpha\.(?:[0-9]|10))")
 
 REACT_VERSION = "19.1.0"
 REACT_DOM_VERSION = "19.1.0"
@@ -645,7 +648,8 @@ def export_map_html(
     kepler_stylesheet = ""
     if kepler_gl_version != DEFAULT_KEPLER_GL_CDN_VERSION:
         href = html.escape(f"{kepler_umd}/keplergl.min.css", quote=True)
-        kepler_stylesheet = f'<link rel="stylesheet" data-kepler-stylesheet="{href}">'
+        attr = "href" if _LEGACY_UMD_CSS.fullmatch(kepler_gl_version) else "data-kepler-stylesheet"
+        kepler_stylesheet = f'<link rel="stylesheet" {attr}="{href}">'
     es_module_shims_version_json = _json_for_script(ES_MODULE_SHIMS_VERSION)
 
     return f"""\

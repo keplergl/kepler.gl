@@ -991,7 +991,9 @@ class TestExportMapHtml:
             kepler_gl_version="3.2.6",
         )
         assert "unpkg.com/kepler.gl@3.2.6/umd/keplergl.min.js" in html
-        assert "unpkg.com/kepler.gl@3.2.6/umd/keplergl.min.css" in html
+        parser = _ScriptTextParser()
+        parser.feed(html)
+        assert {"rel": "stylesheet", "href": "https://unpkg.com/kepler.gl@3.2.6/umd/keplergl.min.css"} in parser.links
 
     def test_js_only_renderer_override_has_no_stylesheet_request(self, sample_df):
         page = export_map_html(data={"test": sample_df}, config={}, kepler_gl_version="3.3.0-alpha.37")

@@ -24,6 +24,9 @@ const STYLED_COMPONENTS_VERSION = '6.1.19';
 // document (native ES modules/import maps are blocked under the file:// origin).
 const ES_MODULE_SHIMS_VERSION = '2.8.1';
 const DEFAULT_APP_NAME_COLOR = '#1FBAD6';
+// Published pins with UMD CSS, from 3.1.0-alpha.1 through 3.3.0-alpha.10.
+const LEGACY_UMD_CSS =
+  /^v?3\.(?:1\.(?:[0-9]|10|0-alpha\.[1-7])|2\.[0-6]|3\.0-alpha\.(?:[0-9]|10))$/;
 
 /** Escape serialized JSON for interpolation into an inline `<script>`. */
 function escapeScriptJSON(serialized: string): string {
@@ -119,12 +122,11 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
   const mapboxApiAccessToken = options.mapboxApiAccessToken || 'PROVIDE_MAPBOX_TOKEN';
   const keplerUmd = `https://unpkg.com/kepler.gl@${version}/umd`;
   const keplerScriptUrl = `${keplerUmd}/keplergl.min.js`;
+  const styleAttribute = LEGACY_UMD_CSS.test(version) ? 'href' : 'data-kepler-stylesheet';
   const keplerStylesheet =
     version === KEPLER_GL_VERSION
       ? ''
-      : `<link rel="stylesheet" data-kepler-stylesheet="${escapeHTML(
-          keplerUmd
-        )}/keplergl.min.css">`;
+      : `<link rel="stylesheet" ${styleAttribute}="${escapeHTML(keplerUmd)}/keplergl.min.css">`;
 
   return `
     <!DOCTYPE html>
@@ -393,8 +395,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
 
           const middleWares = (function createMiddlewares(keplerGl) {
             // The mount-time style load can share the request started by addDataToMap.
-            // Preserve the old 500 ms recovery window without delaying the saved camera.
-            const retryAt = performance.now() + 500;
+            // Give the service time to recover even if preparing the saved map took a while.
             let styleToRetry = savedStyleType || keplerGl.DEFAULT_BASE_MAP_STYLE;
             let retryScheduled = false;
             const retryInitialBasemap = ({dispatch, getState}) => next => action => {
@@ -417,7 +418,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                   if (id && !getState().keplerGl.map.mapStyle.isLoading[id]) {
                     dispatch(keplerGl.mapStyleChange(id));
                   }
-                }, Math.max(0, retryAt - performance.now()));
+                }, 500);
               }
               return result;
             };
@@ -646,19 +647,17 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 if (!deck || sizedDecks.has(deck)) return true;
                 const canvas = deck.getCanvas();
                 if (canvas?.clientWidth === undefined) return true;
-                // Deck measures the content box. Client dimensions also include CSS padding.
-                const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
-                const contentWidth =
-                  canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-                const contentHeight =
-                  canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+                // Older Deck versions measure the client box. Newer versions exclude padding.
                 // Client dimensions round fractional CSS pixels, e.g. in a split view.
-                if (
-                  !(contentWidth > 0 && contentHeight > 0) ||
-                  Math.abs(deck.width - contentWidth) > 1 ||
-                  Math.abs(deck.height - contentHeight) > 1
-                ) {
-                  return false;
+                const matches = (width, height) =>
+                  width > 0 && height > 0 &&
+                  Math.abs(deck.width - width) <= 1 && Math.abs(deck.height - height) <= 1;
+                if (!matches(canvas.clientWidth, canvas.clientHeight)) {
+                  const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
+                  if (!matches(
+                    canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+                    canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+                  )) return false;
                 }
                 sizedDecks.add(deck);
                 return true;
