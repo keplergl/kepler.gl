@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useMemo} from 'react';
+import React, {useCallback, useContext, useEffect, useMemo} from 'react';
 import styled, {css} from 'styled-components';
 
 import {SCALE_TYPES} from '@kepler.gl/constants';
 import {Layer} from '@kepler.gl/layers';
-import {ColorRange, HexColor, MapState} from '@kepler.gl/types';
+import {ColorRange, Field, HexColor, MapState} from '@kepler.gl/types';
 import {
+  getIndexedColorScale,
   getLayerColorScale,
   getLegendOfScale,
   getVisualChannelScaleByZoom,
@@ -17,7 +18,8 @@ import {
 } from '@kepler.gl/utils';
 
 import {Reset} from './icons';
-import {InlineInput} from './styled-components';
+import {Button, InlineInput} from './styled-components';
+import {LegendHighlightContext} from '../map/legend-highlight';
 
 const ROW_H = 15;
 const GAP = 2;
@@ -186,7 +188,28 @@ const StyledLabel = styled.div`
   white-space: nowrap;
 `;
 
+const SwatchButton = styled(Button)`
+  padding: 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  &[aria-pressed='true'],
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.textColorHl};
+    outline-offset: -1px;
+  }
+`;
+
+type SwatchInteraction = {
+  pinned: boolean;
+  preview: () => void;
+  leave: () => void;
+  toggle: () => void;
+};
+
 export type LegendRowProps = {
+  interaction?: SwatchInteraction;
   label: string;
   customLabel?: string;
   displayLabel?: boolean;
@@ -205,6 +228,7 @@ export function LegendRowFactory(
   const LegendRow: React.FC<LegendRowProps> = ({
     label = '',
     displayLabel,
+    interaction,
     color,
     onUpdateLabel,
     onResetLabel
@@ -216,8 +240,32 @@ export function LegendRowFactory(
     const onReset = useCallback(() => onResetLabel && onResetLabel(color), [color, onResetLabel]);
     const value = displayLabel ? String(label ?? '') : '';
     return (
-      <StyledLegendRow>
-        <LegendColorDisplay color={color} />
+      <StyledLegendRow
+        onMouseEnter={interaction?.preview}
+        onMouseLeave={interaction?.leave}
+        onClick={
+          interaction
+            ? event => {
+                if (!(event.target as Element).closest('button, input, [role="button"]'))
+                  interaction.toggle();
+              }
+            : undefined
+        }
+      >
+        {interaction ? (
+          <SwatchButton
+            type="button"
+            aria-label={String(label)}
+            aria-pressed={interaction.pinned}
+            onFocus={interaction.preview}
+            onBlur={interaction.leave}
+            onClick={interaction.toggle}
+          >
+            <LegendColorDisplay color={color} />
+          </SwatchButton>
+        ) : (
+          <LegendColorDisplay color={color} />
+        )}
         {onUpdateLabel ? (
           <LegendRowEditor disabled={!onUpdateLabel} label={value} color={color} onEdit={onEdit} />
         ) : (
@@ -306,7 +354,7 @@ function overrideByCustomLegend({colorLegends, currentLegends}: OverrideByCustom
   return currentLegends;
 }
 
-export function useLayerColorLegends(
+function useLayerColorLegendData(
   layer: ColorLegendProps['layer'],
   scaleType: ColorLegendProps['scaleType'],
   domain: ColorLegendProps['domain'],
@@ -315,7 +363,7 @@ export function useLayerColorLegends(
   fieldType: ColorLegendProps['fieldType'],
   labelFormat: ColorLegendProps['labelFormat'],
   mapState: ColorLegendProps['mapState']
-): Legend[] {
+) {
   const scale = useMemo(
     () => getLayerColorScale({range, domain, scaleType, isFixed, layer}),
     [range, domain, scaleType, isFixed, layer]
@@ -352,11 +400,22 @@ export function useLayerColorLegends(
     [range?.colorLegends, currentLegends]
   );
 
-  return LegendsWithCustomLegends || [];
+  return {
+    legends: (LegendsWithCustomLegends || []) as Legend[],
+    count: currentLegends?.length ?? 0,
+    scale: scaleByZoom
+  };
+}
+
+export function useLayerColorLegends(
+  ...args: Parameters<typeof useLayerColorLegendData>
+): Legend[] {
+  return useLayerColorLegendData(...args).legends;
 }
 
 export type ColorLegendProps = {
   layer: Layer;
+  colorField?: Field | null;
   scaleType: string;
   domain: number[] | string[];
   fieldType?: string | null;
@@ -382,6 +441,7 @@ ColorLegendFactory.deps = [LegendRowFactory];
 function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
   const ColorLegend: React.FC<ColorLegendProps> = ({
     layer,
+    colorField,
     isFixed,
     isExpanded,
     domain,
@@ -398,7 +458,7 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
   }) => {
     const {colorLegends} = range || {};
 
-    const legends = useLayerColorLegends(
+    const {legends, count, scale} = useLayerColorLegendData(
       layer,
       scaleType,
       domain,
@@ -408,6 +468,39 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
       labelFormat,
       mapState
     );
+
+    const highlight = useContext(LegendHighlightContext);
+    const release = highlight?.release;
+    const getRowClass = useMemo(() => {
+      if (
+        !release ||
+        !scale?.copy ||
+        !colorField?.valueAccessor ||
+        (layer.type !== 'point' && layer.type !== 'geojson') ||
+        (!scale.invertExtent &&
+          scaleType !== SCALE_TYPES.ordinal &&
+          scaleType !== SCALE_TYPES.customOrdinal)
+      ) {
+        return null;
+      }
+      let classify: (value: unknown) => number | undefined;
+      if (scaleType === SCALE_TYPES.customOrdinal && range?.colorMap) {
+        const members = new Map<unknown, number>();
+        range.colorMap.forEach(([values], index) => {
+          for (const value of Array.isArray(values) ? values : [values]) members.set(value, index);
+        });
+        classify = value => members.get(value);
+      } else {
+        classify = getIndexedColorScale(scale, scaleType);
+      }
+      return (row: {index: number}) => {
+        const value = colorField.valueAccessor(row);
+        return value == null ? -1 : classify(value) ?? -1;
+      };
+    }, [release, scale, scaleType, range?.colorMap, colorField, layer.type]);
+    useEffect(() => {
+      return getRowClass ? () => release?.(getRowClass) : undefined;
+    }, [release, getRowClass]);
 
     const onUpdateLabel = useCallback(
       (color, newValue) => {
@@ -471,8 +564,24 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
                 ? endpointLabels.max
                 : ''
               : undefined;
+          const item =
+            highlight && getRowClass && i < count
+              ? {layerId: layer.id, getRowClass, classIndex: i}
+              : null;
           return (
             <LegendRow
+              interaction={
+                item && highlight
+                  ? {
+                      pinned:
+                        highlight.pinned?.getRowClass === getRowClass &&
+                        highlight.pinned?.classIndex === i,
+                      preview: () => highlight.setPreview(item),
+                      leave: () => highlight.setPreview(null),
+                      toggle: () => highlight.togglePin(item)
+                    }
+                  : undefined
+              }
               key={`${legend.data}-${i}`}
               label={endpointLabel !== undefined ? endpointLabel : legend.label}
               displayLabel={displayLabel}

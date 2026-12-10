@@ -1540,6 +1540,48 @@ describe('GeoJsonLayer numeric feature styles', () => {
       mapState: {zoom, width: 800, height: 600}
     })[0];
 
+  test('legend highlight follows the feature row and preserves both authored colors on clear', async () => {
+    const {layer, dataset} = await initializeGeoJsonColumnLayer([
+      {geometry: polygon(0), properties: {}},
+      {geometry: polygon(1), properties: {}}
+    ]);
+    layer.updateLayerConfig<GeoJsonLayerConfig>({
+      colorField: null,
+      color: [30, 50, 70],
+      strokeColorField: null
+    });
+    layer.updateLayerVisConfig({filled: true, stroked: true, strokeColor: [80, 100, 120]});
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {}) as {data: unknown[]};
+    const getRowClass = jest.fn(({index}) => index);
+    const draw = (classIndex?: number) =>
+      layer.renderLayer({
+        data,
+        dataset,
+        gpuFilter: dataset.gpuFilter,
+        idx: 0,
+        visible: true,
+        layerCallbacks: {},
+        interactionConfig: {tooltip: {enabled: false}},
+        mapState: {zoom: 8, width: 800, height: 600},
+        legendHighlight:
+          classIndex === undefined ? undefined : {layerId: layer.id, getRowClass, classIndex}
+      })[0];
+    const highlightedLayer = draw(1);
+    highlightedLayer.state = {binary: false};
+    const highlighted = highlightedLayer.props;
+    const polygonProps = highlightedLayer.getSubLayerProps({
+      id: 'polygons-fill',
+      updateTriggers: {getFillColor: highlighted.updateTriggers.getFillColor}
+    });
+    expect(polygonProps.updateTriggers.getFillColor).toBe(highlighted.updateTriggers.getFillColor);
+    expect(highlighted.getFillColor(data.data[0])).toEqual([30, 50, 70, 38]);
+    expect(highlighted.getLineColor(data.data[0])).toEqual([80, 100, 120, 38]);
+    expect(highlighted.getFillColor(data.data[1])).toEqual([30, 50, 70]);
+    expect(draw(0).props.getFillColor(data.data[0])).toEqual([30, 50, 70]);
+    expect(getRowClass).toHaveBeenCalledTimes(2);
+    expect(draw().props.getFillColor(data.data[0])).toEqual([30, 50, 70]);
+  });
+
   test('dashes line features only when enabled, without replacing data or existing extensions', async () => {
     const {layer, dataset} = await initializeGeoJsonLayer([
       {geometry: line(0), properties: {}},

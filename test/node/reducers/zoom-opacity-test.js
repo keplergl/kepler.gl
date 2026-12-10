@@ -185,6 +185,21 @@ test('renderDeckGlLayer -> zoom opacity', t => {
   t.equal(rising[0].props.opacity, 0.4, 'scales the layer opacity on the way up');
   t.equal(rising[0].props.visible, true, 'stays visible while fading');
 
+  const focused = renderDeckGlLayer(
+    {
+      datasets: {},
+      layer,
+      layerIndex: 0,
+      data: {},
+      mapState: {zoom: 3},
+      interactionConfig: {...interactionConfig, legend: {config: {fadeOtherLayers: true}}},
+      legendHighlight: {layerId: 'other'}
+    },
+    {}
+  );
+  t.equal(focused[0].props.opacity, 0.06, 'legend dimming multiplies the effective zoom opacity');
+  t.equal(deckLayer.props.opacity, 0.8, 'clearing focus retains the authored opacity');
+
   const stroked = {
     props: {
       opacity: 0.8,

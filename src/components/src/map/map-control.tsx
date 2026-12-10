@@ -9,7 +9,7 @@ import CameraBookmarkControl from './camera-bookmark-control';
 // factories
 import SplitMapButtonFactory from './split-map-button';
 import Toggle3dButtonFactory from './toggle-3d-button';
-import MapLegendPanelFactory from './map-legend-panel';
+import MapLegendPanelFactory, {MapLegendPanelProps} from './map-legend-panel';
 import MapDrawPanelFactory from './map-draw-panel';
 import LocalePanelFactory from './locale-panel';
 import ThemeToggleButtonFactory from './theme-toggle-button';
@@ -92,6 +92,7 @@ export type MapControlProps = {
   onLayerVisConfigChange: (oldLayer: Layer, newVisConfig: Partial<LayerVisConfig>) => void;
   onToggleLayerVisibility?: (layer: Layer) => void;
   hideInvisibleLayers?: boolean;
+  legendHighlight?: MapLegendPanelProps['legendHighlight'];
   top: number;
   onSetLocale: typeof UIStateActions.setLocale;
   onSetTheme: typeof UIStateActions.setTheme;

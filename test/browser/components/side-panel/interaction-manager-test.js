@@ -315,13 +315,23 @@ test('Components -> InteractionManager legend section', t => {
   t.equal(interactionConfigChange.args[0][0].id, 'legend');
   t.deepEqual(interactionConfigChange.args[0][0].config, {hideInvisibleLayers: true});
 
+  t.ok(
+    wrapper.find('input#legend-fade-other-layers').at(0).prop('disabled'),
+    'cross-layer fading requires range highlighting'
+  );
+  wrapper.find('input#legend-highlight-ranges').at(0).simulate('change');
+  t.deepEqual(interactionConfigChange.lastCall.args[0].config, {
+    hideInvisibleLayers: false,
+    highlightRanges: true
+  });
+
   wrapper.find('input#legend-toggle').at(0).simulate('change');
   t.equal(
     interactionConfigChange.callCount,
-    2,
+    3,
     'toggling the legend header switch updates interaction config'
   );
-  t.equal(interactionConfigChange.args[1][0].enabled, false);
+  t.equal(interactionConfigChange.lastCall.args[0].enabled, false);
   // Turning off while the map legend is open should close it.
   t.equal(toggleMapControl.callCount, 1, 'disabling Interactions legend closes the map legend');
   t.deepEqual(toggleMapControl.args[0], ['mapLegend', 0]);

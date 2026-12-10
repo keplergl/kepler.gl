@@ -231,6 +231,30 @@ describe.each([false, true])('text label data refresh (Arrow: %s)', useArrow => 
   const readLabel = (rendered, index = 0) =>
     useArrow ? rendered.props.getText.get(index) : rendered.props.getText({index});
 
+  test('legend focus dims point fills and hides labels of nonmatching rows', () => {
+    const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
+      labelSnapshot(['A', 'B'], useArrow)
+    );
+    const layer = makeLabelLayer(dataset);
+    layer.updateLayerConfig({color: [20, 40, 60]});
+    const data = layer.formatLayerData({[dataset.id]: dataset}, null);
+    const [points, labels] = layer.renderLayer({
+      data,
+      dataset,
+      gpuFilter: dataset.gpuFilter,
+      layerCallbacks: {},
+      idx: 0,
+      visible: true,
+      interactionConfig: {brush: {enabled: false, config: {size: 1}}},
+      mapState: {latitude: 0, longitude: 0, zoom: 8, width: 800, height: 600},
+      legendHighlight: {layerId: layer.id, classIndex: 1, getRowClass: ({index}) => index}
+    });
+    expect(points.props.getFillColor({index: 0})).toEqual([20, 40, 60, 38]);
+    expect(points.props.getFillColor({index: 1})).toEqual([20, 40, 60]);
+    expect(labels.props.getSize({index: 0})).toBe(0);
+    expect(labels.props.getSize({index: 1})).toBeGreaterThan(0);
+  });
+
   test('updates same-container and same-row-count replacement labels and glyphs', async () => {
     const table = new KeplerTable({color: [0, 0, 0]}).updateSchema(labelSnapshot(['A'], useArrow));
     const layer = makeLabelLayer(table);

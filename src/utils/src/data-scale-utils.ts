@@ -291,6 +291,16 @@ export function getOrdinalLegends(scale: D3ScaleFunction): ColorBreakOrdinal[] {
   }));
 }
 
+/** Preserve the scale's break rules even when multiple entries share a color. */
+export function getIndexedColorScale(scale: D3ScaleFunction, scaleType: string) {
+  const ordinal = scaleType === SCALE_TYPES.ordinal || scaleType === SCALE_TYPES.customOrdinal;
+  const count = ordinal ? scale.domain().length : scale.range().length;
+  const indexed = scale.copy().range(Array.from({length: count}, (_, i) => i));
+  indexed.scaleType = scaleType;
+  indexed.unknown?.(undefined);
+  return indexed;
+}
+
 const defaultFormat = d => d;
 
 const getTimeLabelFormat = domain => {

@@ -130,6 +130,19 @@ describe('updateMapboxLayers', () => {
     }
   });
 
+  test('temporarily hides and restores overlays without rebuilding their style layer', () => {
+    const map = makeMap();
+    const visible = makeOverlay();
+    const hidden = {...visible, isVisible: false};
+    update(map, {density: hidden}, {density: visible} as any);
+    update(map, {density: visible}, {density: hidden} as any);
+    expect(map.setLayoutProperty.mock.calls).toEqual([
+      ['density', 'visibility', 'none'],
+      ['density', 'visibility', 'visible']
+    ]);
+    expect(map.addLayer).not.toHaveBeenCalled();
+  });
+
   test('updates an existing source without replacing unchanged layer config', () => {
     const map = makeMap();
     const setData = jest.fn();

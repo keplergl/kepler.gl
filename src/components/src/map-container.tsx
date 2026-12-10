@@ -1489,6 +1489,7 @@ export default function MapContainerFactory(
           mapboxApiAccessToken,
           mapboxApiUrl,
           layersForDeck,
+          legendHighlight: this._visibleLegendRange(),
           isAnnotationMode: Boolean(mapControls?.annotation?.active) && !this.props.readOnly,
           editorInfo: primaryMap
             ? {
@@ -1794,8 +1795,37 @@ export default function MapContainerFactory(
       );
     }
 
+    _legendHighlight() {
+      const {mapControls, visState, isExport} = this.props;
+      const legend = visState.interactionConfig?.legend;
+      return !isExport &&
+        mapControls?.mapLegend?.active &&
+        mapControls.mapLegend.show &&
+        legend?.enabled &&
+        legend.config?.highlightRanges
+        ? this.context?.legendHighlight
+        : undefined;
+    }
+
+    _visibleLegendRange() {
+      const active = this._legendHighlight()?.active;
+      return active && this.layersToRenderSelector(this.props)[active.layerId] ? active : undefined;
+    }
+
     _updateMapboxLayers() {
-      const mapboxLayers = this.mapboxLayersSelector(this.props);
+      let mapboxLayers: NonNullable<Parameters<typeof updateMapboxLayers>[1]> = this.mapboxLayersSelector(
+        this.props
+      );
+      // Native style overlays have no common opacity property across layer types.
+      if (
+        Object.keys(mapboxLayers).length &&
+        this.props.visState.interactionConfig.legend?.config?.fadeOtherLayers &&
+        this._visibleLegendRange()
+      ) {
+        mapboxLayers = Object.fromEntries(
+          Object.entries(mapboxLayers).map(([id, overlay]) => [id, {...overlay, isVisible: false}])
+        );
+      }
       if (!Object.keys(mapboxLayers).length && !Object.keys(this.previousLayers).length) {
         return;
       }
@@ -2063,6 +2093,7 @@ export default function MapContainerFactory(
               onConvertEditorFeaturesToLayer={visStateActions.convertEditorFeaturesToLayer}
               onLayerVisConfigChange={visStateActions.layerVisConfigChange}
               onToggleLayerVisibility={this._handleToggleLayerVisibility}
+              legendHighlight={this._legendHighlight()}
               hideInvisibleLayers={Boolean(interactionConfig.legend?.config?.hideInvisibleLayers)}
               mapHeight={mapState.height}
               setMapControlSettings={uiStateActions.setMapControlSettings}

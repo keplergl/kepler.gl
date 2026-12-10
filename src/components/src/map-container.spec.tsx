@@ -86,6 +86,25 @@ const visibilitySwitch = (startValue: number, endValue: number) => ({
   ]
 });
 
+test('legend ranges affect only live panes where the selected layer is visible', () => {
+  const active = {layerId: 'points', classIndex: 0, getRowClass: () => 0};
+  const props = {
+    mapControls: {mapLegend: {show: true, active: true}},
+    visState: {interactionConfig: {legend: {enabled: true, config: {highlightRanges: true}}}}
+  };
+  const map = new MapContainer(props);
+  map.context = {legendHighlight: {active}};
+  map.layersToRenderSelector = jest.fn().mockReturnValue({points: true});
+  expect(map._visibleLegendRange()).toBe(active);
+  map.layersToRenderSelector.mockReturnValue({points: false});
+  expect(map._visibleLegendRange()).toBeUndefined();
+  map.layersToRenderSelector.mockReturnValue({points: true});
+  map.props = {...props, isExport: true};
+  expect(map._visibleLegendRange()).toBeUndefined();
+  map.props = {...props, mapControls: {mapLegend: {show: true, active: false}}};
+  expect(map._visibleLegendRange()).toBeUndefined();
+});
+
 test('a saved-hidden bitmap is rendered at its show frame in the live map and video export', () => {
   const layer = new BitmapOverlayLayer({id: 'image', dataId: 'image-data'});
   layer.updateLayerConfig({isVisible: false, propertyTransitions: visibilitySwitch(0, 1)});
