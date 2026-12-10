@@ -121,6 +121,7 @@ import {
   BASE_SPEED,
   COMPARE_TYPES,
   DEFAULT_TEXT_LABEL,
+  EDITOR_AVAILABLE_LAYERS,
   EDITOR_MODES,
   FILTER_TYPES,
   FILTER_VIEW_TYPES,
@@ -715,6 +716,14 @@ function updatelayerVisibilty(state: VisState, newLayer: Layer, isVisible?: bool
   return newState;
 }
 
+const layersThatRefreshPolygonMembership = [
+  LAYER_TYPES.s2,
+  LAYER_TYPES.a5,
+  LAYER_TYPES.geohash,
+  LAYER_TYPES['3D'],
+  LAYER_TYPES.flowField
+];
+
 /**
  * Update layer base config: dataId, label, column, isVisible
  * @memberof visStateUpdaters
@@ -746,8 +755,11 @@ export function layerConfigChangeUpdater(
   let newLayer = oldLayer.updateLayerConfig(action.newConfig);
   let newState = state;
   const {dataId} = newLayer.config;
+  const updatePolygonDomains = getApplicationConfig().enablePolygonFilteredLayerDomains;
+  const refreshPolygonMembership =
+    updatePolygonDomains || layersThatRefreshPolygonMembership.some(type => type === newLayer.type);
   const polygon =
-    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    refreshPolygonMembership &&
     dataId &&
     (props.includes('columns') || props.includes('columnMode')) &&
     state.filters.find(
@@ -774,7 +786,9 @@ export function layerConfigChangeUpdater(
     const layers = state.layers.map((layer, i) => (i === idx ? newLayer : layer));
     const datasets = applyFiltersToDatasets([dataId], state.datasets, state.filters, layers);
     newState = updateFilterPlotsAfterFiltering({...state, layers, datasets}, [dataId]);
-    newLayer = newLayer.updateLayerDomain(datasets, polygon);
+    if (updatePolygonDomains) {
+      newLayer = newLayer.updateLayerDomain(datasets, polygon);
+    }
   }
 
   let layerData;
@@ -6608,6 +6622,20 @@ export function setPolygonFilterAllLayersUpdater(
   payload: VisStateActions.SetPolygonFilterAllLayersUpdaterAction
 ): VisState {
   const {feature} = payload;
+  const visibleLayerIds = get(payload, 'visibleLayerIds') as string[] | undefined;
+  const layerIds = state.layers
+    .filter(
+      layer =>
+        EDITOR_AVAILABLE_LAYERS.includes(layer.type || '') &&
+        (Array.isArray(visibleLayerIds) ? visibleLayerIds.includes(layer.id) : layer.config.isVisible)
+    )
+    .map(layer => layer.id);
+  if (!layerIds.length) {
+    return setSelectedFeatureUpdater(
+      {...state, editor: {...state.editor, mode: EDITOR_MODES.EDIT}},
+      {feature}
+    );
+  }
 
   const newFilter = generatePolygonFilter([], feature);
   const filterIdx = state.filters.length;
@@ -6623,15 +6651,10 @@ export function setPolygonFilterAllLayersUpdater(
     }
   };
 
-  const visibleLayerIds = get(payload, 'visibleLayerIds');
-  const allLayerIds = Array.isArray(visibleLayerIds)
-    ? visibleLayerIds
-    : state.layers.filter(l => l.config.isVisible).map(l => l.id);
-
   return setFilterUpdater(newState, {
     idx: filterIdx,
     prop: 'layerId',
-    value: allLayerIds
+    value: layerIds
   });
 }
 

@@ -48,10 +48,12 @@ Right-click a sketch and choose **Edit Properties** to add, change, or remove na
 
 Polygons, rectangles, and circles can filter other layers so that only features inside the shape remain visible.
 
-- **Rectangle** becomes a filter as soon as you finish drawing it.
+- **Rectangle** filters the visible layers that support polygon filtering as soon as you finish drawing it. If none are visible, the rectangle stays a sketch.
 - **Polygon** and **Circle** stay a sketch until you right-click and choose **Filter Layers**, then pick the layers to filter.
 
 For a Flow layer, both the origin and destination must fall inside the shape or on its boundary. In H3 mode, the filter uses the cell centers.
+
+H3, S2, A5, and Geohash layers use cell centers. 3D Models use the location where each model is placed. Flow Field selects source observations before building its grid.
 
 Filtered shapes use a dashed outline. A filter icon appears on the shape; click it to select the filter.
 
