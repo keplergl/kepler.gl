@@ -834,6 +834,23 @@ test('adds and edits a contour elevation transition using its native range', () 
   fireEvent.click(screen.getByRole('menuitem', {name: 'Contours'}));
   expect(screen.queryByRole('menuitem', {name: 'Elevation multiplier'})).toBeNull();
   expect(source.config.propertyTransitions?.elevationScale).toHaveLength(1);
+  source.updateLayerConfig({
+    propertyTransitions: {
+      ...source.config.propertyTransitions,
+      enable3d: [
+        {
+          id: 'raise',
+          startTimeMs: 2000,
+          endTimeMs: 2000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear'
+        }
+      ]
+    }
+  });
+  rerender(<Editor {...props} />);
+  expect(screen.getByRole('menuitem', {name: 'Elevation multiplier'})).toBeInTheDocument();
 });
 
 test('choosing a native layer property creates its block and opens range-aware settings', () => {
