@@ -1,122 +1,84 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useId, useLayoutEffect, useRef, useState} from 'react';
+import React, {useLayoutEffect, useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {Viewport, WebMercatorViewport} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
-import styled, {keyframes} from 'styled-components';
-import {createProjectionFields} from './projection-mix';
+import styled from 'styled-components';
+import {createProjectionRenderer} from './projection-mix';
 
-const DURATION = 650;
-const outgoing = keyframes`0%, 30% { opacity: 1; } 70%, 100% { opacity: 0; }`;
-const incoming = keyframes`0%, 30% { opacity: 0; } 70%, 100% { opacity: 1; }`;
-
-const Surface = styled.div<{$filterId: string}>`
+const DURATION = 850;
+const Surface = styled.div`
   position: absolute;
   inset: 0;
-
-  &::view-transition-group(root) {
-    animation-duration: ${DURATION}ms;
-  }
-  &::view-transition-old(root) {
-    animation: ${outgoing} ${DURATION}ms linear both;
-    filter: url('#${props => props.$filterId}-old');
-    mix-blend-mode: plus-lighter;
-  }
-  &::view-transition-new(root) {
-    animation: ${incoming} ${DURATION}ms linear both;
-    filter: url('#${props => props.$filterId}-new');
-    mix-blend-mode: plus-lighter;
-  }
 `;
 
-type Fields = NonNullable<ReturnType<typeof createProjectionFields>>;
-
-function ProjectionFilter({id, flat}: {id: string; flat: boolean}) {
-  return (
-    <filter id={id} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-      <feImage width="100%" height="100%" preserveAspectRatio="none" result="a" />
-      <feImage width="100%" height="100%" preserveAspectRatio="none" result="b" />
-      <feComposite in="a" in2="b" operator="arithmetic" k2="1" result="field" />
-      <feDisplacementMap
-        in="SourceGraphic"
-        in2="field"
-        xChannelSelector="R"
-        yChannelSelector="G"
-        result="warped"
-      />
-      {flat && (
-        <>
-          <feColorMatrix
-            in="field"
-            type="matrix"
-            values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 1 0 0"
-          />
-          <feComponentTransfer result="coverage">
-            <feFuncA type="linear" intercept="1" />
-          </feComponentTransfer>
-          <feComposite in="warped" in2="coverage" operator="in" />
-        </>
-      )}
-    </filter>
-  );
-}
-
-function bindProjectionFilter(filter: SVGFilterElement, fields: Fields, flat: boolean) {
-  const [a, b] = Array.from(filter.querySelectorAll('feImage'));
-  for (const image of [a, b]) {
-    image.setAttribute('href', fields.url);
-    image.setAttribute('width', String(fields.width * fields.atlasCols));
-    image.setAttribute('height', String(fields.height * fields.atlasRows));
-  }
-  const blend = filter.querySelector('feComposite')!;
-  const warp = filter.querySelector('feDisplacementMap')!;
-  const coverage = filter.querySelector('feFuncA');
-  let lastIndex = -1;
-  return (globeFraction: number) => {
-    const time = globeFraction * fields.intervals;
-    const index = Math.min(Math.floor(time), fields.intervals - 1);
-    if (index !== lastIndex) {
-      [a, b].forEach((image, offset) => {
-        const cell = index + offset;
-        image.setAttribute('x', String(-(cell % fields.atlasCols) * fields.width));
-        image.setAttribute('y', String(-Math.floor(cell / fields.atlasCols) * fields.height));
-      });
-      lastIndex = index;
+// Read a WebGL drawing buffer inside its own render callback. With the normal
+// preserveDrawingBuffer=false setting it can already be empty in the next frame.
+export function copyRenderFrame(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  subscribe: (read: () => void) => () => void,
+  redraw: () => void,
+  signal: AbortSignal
+): Promise<HTMLCanvasElement | null> {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve(null);
+    const finish = (image: HTMLCanvasElement | null) => {
+      unsubscribe();
+      signal.removeEventListener('abort', abort);
+      clearTimeout(timeout);
+      resolve(image);
+    };
+    const abort = () => finish(null);
+    const unsubscribe = subscribe(() => {
+      const image = canvas.ownerDocument.createElement('canvas');
+      image.width = width;
+      image.height = height;
+      const ctx = image.getContext('2d');
+      try {
+        if (ctx) ctx.drawImage(canvas, 0, 0, width, height);
+        finish(ctx ? image : null);
+      } catch {
+        // A removed or resized WebGL canvas may no longer have a drawable frame.
+        finish(null);
+      }
+    });
+    const timeout = setTimeout(abort, 250);
+    signal.addEventListener('abort', abort, {once: true});
+    try {
+      redraw();
+    } catch {
+      abort();
     }
-    blend.setAttribute('k2', String(1 - (time - index)));
-    blend.setAttribute('k3', String(time - index));
-    warp.setAttribute('scale', String(fields.scale * (flat ? -globeFraction : 1 - globeFraction)));
-    coverage?.setAttribute('intercept', String(Math.max(0, 1 - 4 * globeFraction)));
-  };
+  });
 }
-
-// TypeScript's DOM library only declares the document-wide version.
-type MapSurface = HTMLDivElement & {
-  startViewTransition?: (update: () => Promise<void>) => ViewTransition;
-};
 
 type Props = React.PropsWithChildren<{
   globe: boolean;
   enabled: boolean;
-  frameListener: React.MutableRefObject<((globe: boolean) => void) | null>;
   getViewport: () => Viewport | undefined;
+  capture: (
+    view: Viewport,
+    globe: boolean,
+    signal: AbortSignal
+  ) => Promise<HTMLCanvasElement | null>;
   style: React.CSSProperties;
 }>;
 
 export default function GlobeViewTransition({
   globe,
   enabled,
-  frameListener,
   getViewport,
+  capture,
   children,
   style
 }: Props) {
-  const surface = useRef<MapSurface>(null);
-  const filters = useRef<SVGSVGElement>(null);
-  const id = `kepler-projection-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const overlay = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
   const [displayedGlobe, setDisplayedGlobe] = useState(globe);
   const committed = useRef({globe, children, style});
   const scene = displayedGlobe === globe ? {globe, children, style} : committed.current;
@@ -126,130 +88,133 @@ export default function GlobeViewTransition({
 
   useLayoutEffect(() => {
     if (committed.current.globe === globe) return;
-    const element = surface.current;
-    const win = element?.ownerDocument.defaultView;
+    const host = overlay.current;
+    const pane = surface.current;
+    const win = pane?.ownerDocument.defaultView;
+    const source = getViewport();
     if (
       !enabled ||
-      !element?.startViewTransition ||
-      !win ||
-      win.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      !win?.WebGLRenderingContext ||
+      !host ||
+      !pane ||
+      !source ||
+      win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
+      !(globe ? source instanceof WebMercatorViewport : source instanceof GlobeViewport)
     ) {
       setDisplayedGlobe(globe);
       return;
     }
 
-    const filterRoot = filters.current;
-    const source = getViewport();
-    if (!(globe ? source instanceof WebMercatorViewport : source instanceof GlobeViewport)) {
-      setDisplayedGlobe(globe);
-      return;
-    }
-    let cancelled = false;
-    let finishFrame: (() => void) | undefined;
-    let animationFrame = 0;
-    let draw: ((t: number) => void) | undefined;
-    const transition = element.startViewTransition(async () => {
-      if (cancelled) return;
-      // Subscribe before committing: the renderer can draw synchronously.
-      const frame = new Promise<void>(resolve => {
-        const timeout = setTimeout(() => finishFrame?.(), 500);
-        finishFrame = () => {
-          clearTimeout(timeout);
-          frameListener.current = null;
-          resolve();
-        };
-        frameListener.current = renderedGlobe => {
-          if (renderedGlobe === globe) finishFrame?.();
-        };
-      });
+    const abort = new AbortController();
+    let frame = 0;
+    let renderer: ReturnType<typeof createProjectionRenderer> = null;
+    const release = () => {
+      win.cancelAnimationFrame(frame);
+      renderer?.dispose();
+      renderer = null;
+      host.replaceChildren();
+      host.removeAttribute('style');
+    };
+    const show = (image: HTMLCanvasElement) => {
+      Object.assign(image.style, {position: 'absolute', inset: '0', width: '100%', height: '100%'});
+      return image;
+    };
+    const copyBackground = () => {
+      const css = win.getComputedStyle(pane);
+      host.style.backgroundColor = css.backgroundColor;
+      host.style.backgroundImage = css.backgroundImage;
+      host.style.backgroundSize = css.backgroundSize;
+      host.style.backgroundPosition = css.backgroundPosition;
+    };
+
+    const animate = async () => {
+      const from = await capture(source, !globe, abort.signal);
+      if (abort.signal.aborted) return;
+      if (!from) {
+        setDisplayedGlobe(globe);
+        return;
+      }
+      copyBackground();
+      host.replaceChildren(show(from));
+
       flushSync(() => setDisplayedGlobe(globe));
-      await frame;
-      if (cancelled) return;
+      // Allow the map adapter to attach the new style and canvas after the commit.
+      await new Promise<void>(resolve => win.requestAnimationFrame(() => resolve()));
+      if (abort.signal.aborted) return;
       const destination = getViewport();
       const flat = globe ? source : destination;
       const sphere = globe ? destination : source;
-      const nodes = filterRoot?.querySelectorAll('filter');
-      const fields =
-        flat instanceof WebMercatorViewport &&
-        sphere &&
-        sphere instanceof GlobeViewport &&
-        nodes?.length === 2 &&
-        createProjectionFields(element.ownerDocument, flat, sphere);
-      if (!fields || !nodes) {
-        transition.skipTransition();
+      if (
+        !(flat instanceof WebMercatorViewport) ||
+        !sphere ||
+        !(sphere instanceof GlobeViewport) ||
+        !destination
+      ) {
+        release();
         return;
       }
-      const atlas = new win.Image();
-      atlas.src = fields.url;
-      try {
-        await atlas.decode?.();
-      } catch {
-        // A blocked image (for example an embedding page's CSP) must still switch views.
-        transition.skipTransition();
+      const to = await capture(destination, globe, abort.signal);
+      if (abort.signal.aborted) return;
+      // A cold basemap can miss its first render. Keep bending the available
+      // source and reveal the live destination as its own tiles arrive.
+      const flatImage = globe ? from : to;
+      const globeImage = globe ? to : from;
+      renderer = createProjectionRenderer(flat, sphere, flatImage, globeImage);
+      if (!renderer) {
+        release();
         return;
       }
-      if (cancelled) return;
-      const drawFlat = bindProjectionFilter(nodes[globe ? 0 : 1], fields, true);
-      const drawGlobe = bindProjectionFilter(nodes[globe ? 1 : 0], fields, false);
-      draw = t => {
-        const globeFraction = globe ? t : 1 - t;
-        drawFlat(globeFraction);
-        drawGlobe(globeFraction);
+      if (globe) copyBackground();
+      // These backdrops fill sky and repeated worlds outside the geographic mesh.
+      host.replaceChildren(
+        ...[flatImage, globeImage, renderer.canvas]
+          .filter((canvas): canvas is HTMLCanvasElement => Boolean(canvas))
+          .map(show)
+      );
+      const draw = (t: number) => {
+        const f = globe ? t : 1 - t;
+        if (flatImage) flatImage.style.opacity = String(Math.max(0, 1 - f * 6));
+        if (globeImage) globeImage.style.opacity = String(Math.max(0, (f - 0.78) / 0.22));
+        host.style.opacity = String(Math.min(1, (1 - t) / 0.1));
+        renderer!.draw(f);
       };
       draw(0);
-    });
-    void transition.ready.then(
-      () => {
-        if (!draw || cancelled) return;
-        const start = win.performance.now();
-        const tick = (now: number) => {
-          const t = Math.min(1, Math.max(0, (now - start) / DURATION));
-          draw?.(t * t * (3 - 2 * t));
-          if (t < 1) animationFrame = win.requestAnimationFrame(tick);
-        };
-        animationFrame = win.requestAnimationFrame(tick);
-      },
-      () => undefined
-    );
-
-    const release = () => {
-      win.cancelAnimationFrame(animationFrame);
-      draw = undefined;
-      filterRoot?.querySelectorAll('feImage').forEach(image => image.removeAttribute('href'));
+      // Start the clock on the first painted frame, after shader compilation.
+      let start: number | undefined;
+      const tick = (now: number) => {
+        start ??= now;
+        const t = Math.min(1, (now - start) / DURATION);
+        draw(t * t * (3 - 2 * t));
+        if (t < 1) frame = win.requestAnimationFrame(tick);
+        else release();
+      };
+      frame = win.requestAnimationFrame(tick);
     };
-    void transition.finished.then(
-      () => {
-        if (!cancelled) release();
-      },
-      () => undefined
-    );
+    void animate().catch(() => {
+      if (!abort.signal.aborted) {
+        release();
+        setDisplayedGlobe(globe);
+      }
+    });
     return () => {
-      cancelled = true;
-      finishFrame?.();
-      transition.skipTransition();
+      abort.abort();
       release();
     };
-  }, [globe, enabled, frameListener, getViewport]);
-
+  }, [globe, enabled, capture, getViewport]);
   return (
     <>
-      <Surface ref={surface} $filterId={id} style={scene.style}>
+      <Surface ref={surface} style={scene.style}>
         {scene.children}
       </Surface>
-      {enabled && (
-        <svg
-          ref={filters}
-          width="0"
-          height="0"
-          style={{position: 'absolute', pointerEvents: 'none'}}
-          aria-hidden="true"
-        >
-          <defs>
-            <ProjectionFilter id={`${id}-old`} flat={scene.globe} />
-            <ProjectionFilter id={`${id}-new`} flat={!scene.globe} />
-          </defs>
-        </svg>
-      )}
+      {enabled && <TransitionOverlay ref={overlay} aria-hidden="true" />}
     </>
   );
 }
+
+const TransitionOverlay = styled(Surface)`
+  pointer-events: none;
+  overflow: hidden;
+  &:empty {
+    display: none;
+  }
+`;

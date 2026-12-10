@@ -67,11 +67,10 @@ import {initApplicationConfig} from '@kepler.gl/utils';
 initApplicationConfig({enableGlobeView: false});
 ```
 
-Switching between Globe and either Top or 3D moves locations between their
-Mercator and globe positions on browsers that support element-scoped view
-transitions. The animation reprojects the rendered images using ground
-coordinates. Tall buildings and elevated paths follow the surface during the
-animation and regain their exact shape at the destination. The map switches immediately
+Switching between Globe and either Top or 3D bends a geographic mesh between
+the two camera projections. The mesh carries the basemap and data together.
+Elevated features use their rendered appearance during the motion and regain
+their exact geometry at the destination. The map switches immediately
 when the user prefers reduced motion. To disable the animation in an embedded map,
 set `initApplicationConfig({enableGlobeViewTransition: false})`.
 

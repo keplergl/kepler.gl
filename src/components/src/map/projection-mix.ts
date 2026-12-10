@@ -3,145 +3,202 @@
 
 import type {Viewport, WebMercatorViewport} from '@deck.gl/core';
 
-type Vertex = {x: number; y: number; dx: number; dy: number; depth: number};
-type Triangle = [Vertex, Vertex, Vertex];
+function clipPosition(view: Viewport, [x, y, z]: number[]) {
+  const m = view.viewProjectionMatrix;
+  return [0, 1, 2, 3].map(i => m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i]);
+}
 
-// A displacement field varies smoothly over the ground. Its resolution is independent of
-// device pixel ratio and dataset size. The browser resamples the original, full-size images.
-const FIELD_SIZE = 96;
-const INTERVALS = 12;
+// Sample the whole geographic sheet, including land hidden behind the globe. Add
+// detail inside the current camera footprint so the mesh works at city zooms too.
+function axis(low: number, high: number, center: number, span: number, cells: number) {
+  const values = new Set<number>();
+  const start = Math.max(low, center - span);
+  const end = Math.min(high, center + span);
+  for (let i = 0; i <= cells; i++) {
+    values.add(low + ((high - low) * i) / cells);
+    if (end - start < (high - low) / 2) values.add(start + ((end - start) * i) / cells);
+  }
+  return [...values].sort((a, b) => a - b);
+}
 
 export function buildProjectionMesh(flat: WebMercatorViewport, globe: Viewport) {
-  const {width, height} = flat;
-  if (width <= 1 || height <= 1 || width !== globe.width || height !== globe.height) return null;
-  const step = Math.max(width, height) / FIELD_SIZE;
-  const cols = Math.max(2, Math.round(width / step));
-  const rows = Math.max(2, Math.round(height / step));
-  const nx = Math.ceil(cols / 2);
-  const ny = Math.ceil(rows / 2);
-  const grid: (Vertex | null)[][] = [];
-  const triangles: Triangle[] = [];
-  let maxDelta = 1;
-
-  for (let j = 0; j <= ny; j++) {
-    const row: (Vertex | null)[] = [];
-    for (let i = 0; i <= nx; i++) {
-      const x = (i / nx) * width;
-      const y = (j / ny) * height;
-      const [lon, lat] = flat.unproject([x, y]);
-      const location = [lon, lat, 0];
-      const [gx, gy, depth] = globe.project(location);
-      // Discard sky above a pitched Mercator horizon and secondary world copies.
-      if (
-        Math.abs(lon - flat.longitude) > 180 ||
-        Math.abs(lat) > 85.051129 ||
-        flat.project(location)[2] > 1 ||
-        ![gx, gy, depth].every(Number.isFinite)
-      ) {
-        row.push(null);
-        continue;
-      }
-      const dx = gx - x;
-      const dy = gy - y;
-      row.push({x, y, dx, dy, depth});
-      maxDelta = Math.max(maxDelta, Math.abs(dx), Math.abs(dy));
-    }
-    grid.push(row);
-    if (!j) continue;
-    const prev = grid[j - 1];
-    for (let i = 0; i < nx; i++) {
-      const a = prev[i],
-        b = prev[i + 1],
-        c = row[i + 1],
-        d = row[i];
-      if (a && b && c) triangles.push([a, b, c]);
-      if (a && c && d) triangles.push([a, c, d]);
-    }
-  }
-  if (!triangles.length) return null;
-  // In a fold, the near surface owns the pixel. Far faces reverse winding as the
-  // sheet closes and are discarded during rasterization.
-  const depth = ([a, b, c]: Triangle) => a.depth + b.depth + c.depth;
-  triangles.sort((a, b) => depth(b) - depth(a));
-  return {
-    width,
-    height,
-    cols,
-    rows,
-    triangles,
-    maxDelta: Math.min(maxDelta, Math.max(width, height))
-  };
-}
-
-type Mesh = NonNullable<ReturnType<typeof buildProjectionMesh>>;
-
-// Rasterize the inverse map at p = flat + t * (globe - flat). Red and green encode
-// the same geographic displacement for both images: sample flat at p - t*d and
-// globe at p + (1-t)*d. Blue marks where flat-map ground still covers the screen.
-export function projectionField(mesh: Mesh, t: number, pixels: Uint8ClampedArray) {
-  const {width, height, cols, rows, maxDelta, triangles} = mesh;
-  for (let i = 0; i < pixels.length; i += 4) {
-    pixels[i] = pixels[i + 1] = 128;
-    pixels[i + 2] = 0;
-    pixels[i + 3] = 255;
-  }
-  const sx = cols / width;
-  const sy = rows / height;
-  for (const [a, b, c] of triangles) {
-    const ax = (a.x + t * a.dx) * sx,
-      ay = (a.y + t * a.dy) * sy;
-    const bx = (b.x + t * b.dx) * sx,
-      by = (b.y + t * b.dy) * sy;
-    const cx = (c.x + t * c.dx) * sx,
-      cy = (c.y + t * c.dy) * sy;
-    const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-    if (area <= 1e-8) continue;
-    const left = Math.max(0, Math.ceil(Math.min(ax, bx, cx) - 0.5));
-    const right = Math.min(cols - 1, Math.floor(Math.max(ax, bx, cx) - 0.5));
-    const top = Math.max(0, Math.ceil(Math.min(ay, by, cy) - 0.5));
-    const bottom = Math.min(rows - 1, Math.floor(Math.max(ay, by, cy) - 0.5));
-    for (let y = top; y <= bottom; y++) {
-      for (let x = left; x <= right; x++) {
-        const px = x + 0.5 - ax,
-          py = y + 0.5 - ay;
-        const u = (px * (cy - ay) - py * (cx - ax)) / area;
-        const v = ((bx - ax) * py - (by - ay) * px) / area;
-        if (u < -1e-6 || v < -1e-6 || u + v > 1.000001) continue;
-        const offset = (y * cols + x) * 4;
-        pixels[offset] =
-          127.5 + (127.5 / maxDelta) * (a.dx + u * (b.dx - a.dx) + v * (c.dx - a.dx));
-        pixels[offset + 1] =
-          127.5 + (127.5 / maxDelta) * (a.dy + u * (b.dy - a.dy) + v * (c.dy - a.dy));
-        pixels[offset + 2] = 255;
+  if (
+    flat.width <= 1 ||
+    flat.height <= 1 ||
+    flat.width !== globe.width ||
+    flat.height !== globe.height
+  )
+    return null;
+  const {longitude, latitude} = flat;
+  const span = (360 * Math.max(flat.width, flat.height)) / (512 * 2 ** flat.zoom);
+  const lons = axis(longitude - 180, longitude + 180, longitude, span, 96);
+  const lats = axis(-89.9, 89.9, latitude, span, 72);
+  // Normalize homogeneous coordinates at the camera target before mixing them.
+  // This keeps a pitched sheet in perspective as its far edge rolls out of view.
+  const center = [longitude, latitude, 0];
+  const anchor = globe.projectPosition(center);
+  const flatW = clipPosition(flat, flat.projectPosition(center))[3];
+  const globeW = clipPosition(globe, anchor)[3];
+  if (!(flatW > 0 && globeW > 0)) return null;
+  const vertices = new Float32Array(lons.length * lats.length * 14);
+  const indices = new Uint16Array((lons.length - 1) * (lats.length - 1) * 6);
+  let v = 0;
+  let index = 0;
+  for (let j = 0; j < lats.length; j++) {
+    for (let i = 0; i < lons.length; i++) {
+      const lon = lons[i],
+        lat = lats[j];
+      const flatLimit = 85.051129;
+      const f = flat.projectPosition([lon, Math.max(-flatLimit, Math.min(flatLimit, lat)), 0]);
+      const g = globe.projectPosition([lon, lat, 0]);
+      // A sphere with double the radius and half the angular span provides a
+      // curved control surface tangent at the same geographic camera target.
+      const halfAngle = globe.projectPosition([(longitude + lon) / 2, (latitude + lat) / 2, 0]);
+      const bent = halfAngle.map((value, k) => 2 * value - anchor[k]);
+      for (const value of clipPosition(flat, f)) vertices[v++] = value / flatW;
+      for (const value of clipPosition(globe, g)) vertices[v++] = value / globeW;
+      for (const value of clipPosition(globe, bent)) vertices[v++] = value / globeW;
+      const radius = Math.hypot(...g);
+      const camera = globe.cameraPosition;
+      // Signed horizon test, interpolated per fragment. A point behind the
+      // limb has no color in the captured globe, even if its UV is on screen.
+      vertices[v++] =
+        (g[0] * camera[0] + g[1] * camera[1] + g[2] * camera[2]) / (radius * radius) - 1;
+      vertices[v++] = flatLimit - Math.abs(lat);
+      if (i && j) {
+        const ne = j * lons.length + i;
+        const sw = ne - lons.length - 1;
+        indices.set([sw, sw + 1, ne, sw, ne, ne - 1], index);
+        index += 6;
       }
     }
   }
+  return {vertices, indices};
 }
 
-export function createProjectionFields(doc: Document, flat: WebMercatorViewport, globe: Viewport) {
+const vertex = `
+  attribute vec4 flatClip;
+  attribute vec4 globeClip;
+  attribute vec4 bentClip;
+  attribute vec2 coverage;
+  varying vec2 validity;
+  uniform float curvature;
+  varying vec3 flatUV;
+  varying vec3 globeUV;
+  void main() {
+    gl_Position = mix(mix(flatClip, bentClip, curvature), mix(bentClip, globeClip, curvature), curvature);
+    validity = coverage;
+    flatUV = vec3(0.5 * (flatClip.xy + flatClip.w), flatClip.w);
+    globeUV = vec3(0.5 * (globeClip.xy + globeClip.w), globeClip.w);
+  }`;
+
+const fragment = `
+  precision highp float;
+  uniform sampler2D flatMap;
+  uniform sampler2D globeMap;
+  uniform bool hasFlat;
+  uniform bool hasGlobe;
+  uniform float curvature;
+  varying vec3 flatUV;
+  varying vec3 globeUV;
+  varying vec2 validity;
+  float coverageUV(vec2 uv, float w) {
+    vec2 edge = min(uv, 1.0 - uv);
+    return w > 0.0 ? smoothstep(0.0, 0.012, min(edge.x, edge.y)) : 0.0;
+  }
+  void main() {
+    vec2 f = flatUV.xy / flatUV.z;
+    vec2 g = globeUV.xy / globeUV.z;
+    float flatWeight = hasFlat ? coverageUV(f, flatUV.z) * smoothstep(-0.05, 0.05, validity.y) : 0.0;
+    float globeWeight = hasGlobe ? coverageUV(g, globeUV.z) * smoothstep(0.0, 0.015, validity.x) : 0.0;
+    if (max(flatWeight, globeWeight) <= 0.0) discard;
+    // Continue sampling the same geography until it reaches the globe. At the
+    // edge of a capture, feather into the other source where it has coverage.
+    float transfer = smoothstep(0.78, 1.0, curvature);
+    float material = flatWeight == 0.0 ? 1.0 : globeWeight * max(1.0 - flatWeight, transfer);
+    vec4 color = mix(texture2D(flatMap, f), texture2D(globeMap, g), material);
+    // Newly revealed polar ground is outside the flat camera. Introduce it as
+    // the globe closes rather than stretching the globe rim across the open sheet.
+    float revealed = hasFlat ? smoothstep(0.60, 0.97, curvature) : 1.0;
+    gl_FragColor = color * max(flatWeight, globeWeight * revealed);
+  }`;
+
+export function createProjectionRenderer(
+  flat: WebMercatorViewport,
+  globe: Viewport,
+  flatImage: HTMLCanvasElement | null,
+  globeImage: HTMLCanvasElement | null
+) {
   const mesh = buildProjectionMesh(flat, globe);
-  if (!mesh) return null;
-  // Pack the fields in one small texture. Both SVG filters can sample successive
-  // fields without allocating or decoding an image on each animation frame.
-  const atlasCols = Math.ceil(Math.sqrt(INTERVALS + 1));
-  const atlasRows = Math.ceil((INTERVALS + 1) / atlasCols);
-  const canvas = doc.createElement('canvas');
-  canvas.width = mesh.cols * atlasCols;
-  canvas.height = mesh.rows * atlasRows;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  const image = ctx.createImageData(mesh.cols, mesh.rows);
-  for (let i = 0; i <= INTERVALS; i++) {
-    projectionField(mesh, i / INTERVALS, image.data);
-    ctx.putImageData(image, (i % atlasCols) * mesh.cols, Math.floor(i / atlasCols) * mesh.rows);
+  const image = flatImage ?? globeImage;
+  if (!mesh || !image) return null;
+  const canvas = image.ownerDocument.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const gl = canvas.getContext('webgl', {alpha: true, depth: true, antialias: true});
+  if (!gl) return null;
+  const dispose = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
+  try {
+    const program = gl.createProgram()!;
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, vertex],
+      [gl.FRAGMENT_SHADER, fragment]
+    ] as const) {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+      throw new Error('Projection shader unavailable');
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
+    for (const [index, name] of ['flatClip', 'globeClip', 'bentClip', 'coverage'].entries()) {
+      const location = gl.getAttribLocation(program, name);
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(
+        location,
+        name === 'coverage' ? 2 : 4,
+        gl.FLOAT,
+        false,
+        56,
+        index * 16
+      );
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.uniform1i(gl.getUniformLocation(program, 'hasFlat'), Number(Boolean(flatImage)));
+    gl.uniform1i(gl.getUniformLocation(program, 'hasGlobe'), Number(Boolean(globeImage)));
+    for (const [index, texture] of [flatImage ?? image, globeImage ?? image].entries()) {
+      gl.activeTexture(gl.TEXTURE0 + index);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texture);
+      gl.uniform1i(gl.getUniformLocation(program, index ? 'globeMap' : 'flatMap'), index);
+    }
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    const curvature = gl.getUniformLocation(program, 'curvature');
+    return {
+      canvas,
+      dispose,
+      draw(fraction: number) {
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.uniform1f(curvature, fraction);
+        gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
+      }
+    };
+  } catch {
+    // Custom cross-origin canvases or a lost GL context can prevent a texture upload.
+    dispose();
+    return null;
   }
-  return {
-    width: flat.width,
-    height: flat.height,
-    scale: 2 * mesh.maxDelta,
-    atlasCols,
-    atlasRows,
-    intervals: INTERVALS,
-    url: canvas.toDataURL()
-  };
 }

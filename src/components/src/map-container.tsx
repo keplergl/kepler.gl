@@ -18,7 +18,7 @@ import {VisStateActions, MapStateActions, UIStateActions} from '@kepler.gl/actio
 import MapPopoverFactory from './map/map-popover';
 import MapControlFactory from './map/map-control';
 import MapScaleFactory from './map/map-scale';
-import GlobeViewTransition from './map/globe-view-transition';
+import GlobeViewTransition, {copyRenderFrame} from './map/globe-view-transition';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
@@ -402,7 +402,59 @@ export default function MapContainerFactory(
       const viewports = this._deck.getViewports();
       return viewports.length === 1 ? viewports[0] : undefined;
     };
-    _projectionFrame = {current: null as ((globe: boolean) => void) | null};
+    _projectionDeckFrame: (() => void) | null = null;
+    _topMap: GetMapRef | null = null;
+    _setTopMapRef = ref => {
+      this._topMap = ref?.getMap() ?? null;
+    };
+    _captureProjection = async (viewport, globe: boolean, signal: AbortSignal) => {
+      const deck = this._deck;
+      const canvas = deck?.getCanvas();
+      if (!canvas) return null;
+      // Use CSS pixels for the transient texture; keep high-DPI renderer buffers intact.
+      const {width, height} = viewport;
+      const copyMap = (map: GetMapRef) =>
+        copyRenderFrame(
+          map.getCanvas(),
+          width,
+          height,
+          read => {
+            map.on('render', read);
+            return () => map.off('render', read);
+          },
+          () => {
+            // MapLibre can repaint synchronously. Legacy Mapbox schedules its next render.
+            const native = map as GetMapRef & {redraw?: () => void};
+            if (native.redraw) native.redraw();
+            else map.triggerRepaint();
+          },
+          signal
+        );
+      const copyDeck = () =>
+        copyRenderFrame(
+          canvas,
+          width,
+          height,
+          read => {
+            this._projectionDeckFrame = read;
+            return () => {
+              if (this._projectionDeckFrame === read) this._projectionDeckFrame = null;
+            };
+          },
+          () => deck.redraw('projection transition'),
+          signal
+        );
+      const layers = await Promise.all([
+        ...(!globe && this._map ? [copyMap(this._map)] : []),
+        copyDeck(),
+        ...(!globe && this._topMap ? [copyMap(this._topMap)] : [])
+      ]);
+      const image = layers[0];
+      if (!image || layers.some(layer => !layer)) return null;
+      const ctx = image.getContext('2d')!;
+      for (const layer of layers.slice(1)) ctx.drawImage(layer!, 0, 0);
+      return image;
+    };
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
     _basemapIdleListener: (() => void) | null = null;
@@ -410,13 +462,6 @@ export default function MapContainerFactory(
     _lastAnnotationTerrainAttempt = -Infinity;
 
     _onMapRender = () => {
-      if (
-        this._projectionFrame.current &&
-        !this.props.mapState.globe?.enabled &&
-        this._map?.loaded?.()
-      ) {
-        this._projectionFrame.current(false);
-      }
       // A missing DEM must not cause a covering-tile lookup on every frame.
       // Annotation edits and map binding still resolve immediately.
       if (performance.now() - this._lastAnnotationTerrainAttempt >= 1000) {
@@ -1767,14 +1812,7 @@ export default function MapContainerFactory(
                 deckRenderCallbacks.onDeckAfterRender(allDeckGlProps);
               }
 
-              if (
-                primaryMap &&
-                isGlobeMode &&
-                this._projectionFrame.current &&
-                !areAnyDeckLayersLoading(globeBaseLayers)
-              ) {
-                this._projectionFrame.current(true);
-              }
+              if (primaryMap) this._projectionDeckFrame?.();
 
               const anyActiveLayerLoading = areAnyDeckLayersLoading(allDeckGlProps.layers);
               if (anyActiveLayerLoading !== this.anyActiveLayerLoading) {
@@ -2108,7 +2146,7 @@ export default function MapContainerFactory(
           <GlobeViewTransition
             globe={Boolean(mapState.globe?.enabled)}
             enabled={!isExport && getApplicationConfig().enableGlobeViewTransition}
-            frameListener={this._projectionFrame}
+            capture={this._captureProjection}
             getViewport={this._getTransitionViewport}
             style={surfaceStyle}
           >
@@ -2165,6 +2203,7 @@ export default function MapContainerFactory(
             {mapStyle.topMapStyle && !mapState.globe?.enabled ? (
               <ResolvedMapComponent
                 key={`top-${baseMapLibraryName}`}
+                ref={this._setTopMapRef}
                 viewState={internalViewState}
                 maxPitch={effectiveMaxPitch}
                 mapStyle={mapStyle.topMapStyle}
