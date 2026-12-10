@@ -47,6 +47,7 @@ import Portaled from '../common/portaled';
 import RangeSliderFactory from '../common/range-slider';
 import useOnClickOutside from '../hooks/use-on-click-outside';
 import {CameraTourActionButton} from '../side-panel/interaction-panel/camera-tour-playback-controls';
+import {ColorBlock} from '../side-panel/layer-panel/color-selector';
 import EffectAnimationControl from '../effects/effect-animation-control';
 import {EffectDateTimeInput} from '../effects/effect-time-configurator';
 import {DataTimeTarget} from './data-time';
@@ -443,6 +444,19 @@ const MenuHeading = styled.div`
   padding: 6px;
   color: ${props => props.theme.subtextColor};
   font-size: 10px;
+`;
+
+const ColorPreview = styled.span`
+  display: flex;
+  align-items: center;
+  gap: 3px;
+
+  ${ColorBlock} {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    box-shadow: inset 0 0 0 1px ${props => props.theme.panelBorderColor};
+  }
 `;
 
 const title = (value: string) =>
@@ -1759,7 +1773,25 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                             )
                           )
                         }
-                      />
+                      >
+                        {Array.isArray(block.startValue) && Array.isArray(block.endValue) ? (
+                          <ColorPreview>
+                            <ColorBlock
+                              as="span"
+                              role="img"
+                              aria-label="Start color"
+                              backgroundcolor={block.startValue}
+                            />
+                            →
+                            <ColorBlock
+                              as="span"
+                              role="img"
+                              aria-label="End color"
+                              backgroundcolor={block.endValue}
+                            />
+                          </ColorPreview>
+                        ) : null}
+                      </AnimationBlock>
                     ))}
                     <Cursor $position={percent(playhead)} />
                   </Track>

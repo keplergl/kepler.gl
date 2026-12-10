@@ -964,9 +964,11 @@ test('layer color blocks use authored colors and edit both endpoints through the
     endValue: endColor,
     easing: 'linear'
   });
-  expect(screen.getByRole('button', {name: 'Color 1 · Points'})).toHaveTextContent(
-    `${rgbToHex(startColor)} → ${rgbToHex(endColor)}`
-  );
+  const block = screen.getByRole('button', {name: 'Color 1 · Points'});
+  expect(block).toHaveAccessibleDescription(`${rgbToHex(startColor)} → ${rgbToHex(endColor)}`);
+  const [startSwatch, endSwatch] = within(block).getAllByRole('img');
+  expect(startSwatch).toHaveStyle({backgroundColor: rgbToHex(startColor)});
+  expect(endSwatch).toHaveStyle({backgroundColor: rgbToHex(endColor)});
   expect(source.config.propertyTransitions!.radius).toEqual(radius);
   expect(source.config.color).toEqual([10, 20, 30]);
   expect(props.onAnnotationChange).not.toHaveBeenCalled();
