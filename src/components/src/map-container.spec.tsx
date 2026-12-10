@@ -214,8 +214,77 @@ describe('globe view transitions', () => {
       expect(layer.props.transitions.opacity).toBeGreaterThan(0);
       expect(layer.props.transitions.opacity).toBeLessThan(250);
     }
+  });
+
+  test('fades the atmosphere on the stationary globe before flattening', () => {
+    const map = setup();
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(1000));
+    let interpolating = true;
+    const atmosphere = () => map.props().layers.filter(l => l.id.startsWith('atmosphere'));
+    Object.assign(map.deck, {
+      layerManager: {
+        getLayers: () =>
+          atmosphere().map(l => ({
+            props: l.props,
+            hasUniformTransition: () => interpolating
+          }))
+      }
+    });
+
     map.switchTo(false);
+    for (const layer of atmosphere()) {
+      expect(layer.props.visible).toBe(true);
+      expect(layer.props.opacity).toBe(0);
+      expect(layer.props.transitions.opacity).toBeGreaterThan(0);
+      expect(layer.props.transitions.opacity).toBeLessThan(250);
+    }
+    act(() => jest.advanceTimersByTime(180));
+    expect(map.projection().fraction).toBe(1);
+    expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
+    expect(map.props().layers.some(l => l.id === 'globe-background')).toBe(true);
+    interpolating = false;
+    act(() => jest.advanceTimersByTime(64));
+    expect(map.projection().fraction).toBeLessThan(1);
     expect(atmosphere().every(l => !l.props.visible)).toBe(true);
+    act(() => jest.advanceTimersByTime(900));
+    expect(map.props().views).toBeInstanceOf(MapView);
+  });
+
+  test('reverses a departing halo while the surface is still a native globe', () => {
+    const map = setup();
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(1000));
+    Object.assign(map.deck, {
+      layerManager: {
+        getLayers: () => [{props: {zoomFade: 1}, hasUniformTransition: () => true}]
+      }
+    });
+    map.switchTo(false);
+    act(() => jest.advanceTimersByTime(80));
+    map.switchTo(true);
+    expect(map.projection()).toBeNull();
+    const halo = map.props().layers.find(l => l.id === 'atmosphere-sky');
+    expect(halo.props.visible).toBe(true);
+    expect(halo.props.opacity).toBe(1);
+    expect(halo.props.transitions.opacity).toBeGreaterThan(0);
+    expect(map.props().controller).toBeTruthy();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.projection()).toBeNull();
+  });
+
+  test('starts flattening immediately when zoom has hidden the atmosphere', () => {
+    const map = setup();
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(1000));
+    Object.assign(map.deck, {
+      layerManager: {
+        getLayers: () => [{props: {zoomFade: 0}, hasUniformTransition: () => true}]
+      }
+    });
+    map.switchTo(false);
+    act(() => jest.advanceTimersByTime(32));
+    expect(map.projection().fraction).toBeLessThan(1);
   });
 
   test('keeps the visible native basemap under the same deck view through the flat handoff', () => {
@@ -266,6 +335,7 @@ describe('globe view transitions', () => {
     const map = setup();
     for (const entering of [true, false]) {
       map.switchTo(entering);
+      act(() => jest.advanceTimersByTime(16));
       const mix = map.projection();
       const viewport = new GlobeViewport(mix.globeCamera);
       const layers = map.props().layers;
@@ -385,6 +455,7 @@ describe('globe view transitions', () => {
     const map = setup();
     for (const entering of [true, false]) {
       map.switchTo(entering);
+      act(() => jest.advanceTimersByTime(16));
       const mix = map.projection();
       const globe = new GlobeViewport(mix.globeCamera);
       const vector = map.props().layers.find(l => l.id.startsWith('globe-basemap-mvt'));

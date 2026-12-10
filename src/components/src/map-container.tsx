@@ -386,15 +386,17 @@ export default function MapContainerFactory(
           typeof window !== 'undefined' &&
           window.WebGL2RenderingContext &&
           !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        projection = supported
-          ? new ProjectionMix(
-              before,
-              after,
-              props.index ?? 0,
-              Boolean(getApplicationConfig().enableMapRepeat),
-              projection ?? undefined
-            )
-          : null;
+        // Reversing the halo fade only retargets opacity. The globe is still round.
+        projection =
+          supported && !(after.globe?.enabled && projection?.fadingAtmosphere)
+            ? new ProjectionMix(
+                before,
+                after,
+                props.index ?? 0,
+                Boolean(getApplicationConfig().enableMapRepeat),
+                projection ?? undefined
+              )
+            : null;
       } else if (
         before?.width !== after?.width ||
         before?.height !== after?.height ||
@@ -461,7 +463,7 @@ export default function MapContainerFactory(
     _ref = createRef<HTMLDivElement>();
     _projectionSurface = createRef<HTMLDivElement>();
     _projectionFrame = 0;
-    _projectionTileset = projectionTileset(() => this.state.projection);
+    _projectionTileset = projectionTileset(() => this.state.projection?.surface ?? null);
     _animateProjection() {
       if (this._projectionFrame) cancelAnimationFrame(this._projectionFrame);
       this._projectionFrame = 0;
@@ -484,6 +486,25 @@ export default function MapContainerFactory(
       const tick = (now: number) => {
         if (this.state.projection !== mix) return;
         firstFrame ??= now;
+        if (mix.fadingAtmosphere) {
+          // Wait for deck's opacity interpolation, including the first frame
+          // when the layer manager may still hold the previous globe layers.
+          const elapsed = now - firstFrame;
+          const fading = this._deck.layerManager
+            ?.getLayers({layerIds: ['atmosphere']})
+            .some(
+              layer =>
+                layer.props.zoomFade > 0 &&
+                (layer.hasUniformTransition() ||
+                  (layer.props.opacity > 0 && elapsed < layer.props.transitions?.opacity))
+            );
+          if (fading) {
+            this._projectionFrame = requestAnimationFrame(tick);
+            return;
+          }
+          mix.fadingAtmosphere = false;
+          this.forceUpdate();
+        }
         // Give newly mounted tiles a bounded warm-up while the flat map is
         // still visible. A slow or unavailable tile server cannot block a switch.
         if (
@@ -1703,14 +1724,15 @@ export default function MapContainerFactory(
               mapState: internalMapState
             })
           : [];
+      const surfaceProjection = projection?.surface;
       const finalDeckGlLayers = isGlobeMode
         ? [
             ...projectGlobeLayers(globeBaseLayers, projection, this._projectionTileset),
-            ...(projection
+            ...(surfaceProjection
               ? (deckGlLayers as unknown as DeckLayer[])
                   .flat(Infinity)
                   .filter(Boolean)
-                  .map(layer => projectLayer(layer, projection))
+                  .map(layer => projectLayer(layer, surfaceProjection))
               : deckGlLayers),
             ...cameraPathLayers,
             ...brushLayers,

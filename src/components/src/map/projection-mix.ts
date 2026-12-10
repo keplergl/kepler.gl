@@ -34,9 +34,15 @@ export class ProjectionMix {
   readonly target: number;
   readonly start: number;
   fraction: number;
+  fadingAtmosphere: boolean;
   private cameras?: ReturnType<typeof tangentCameras>;
   private frame?: ReturnType<typeof surfaceUniforms>;
   private frameFraction = -1;
+
+  // Keep the native globe geometry until its atmosphere has finished fading.
+  get surface(): ProjectionMix | null {
+    return this.fadingAtmosphere ? null : this;
+  }
 
   // Switch cartography on a stationary plane. The detailed native map must
   // be gone before the first geographic vertex departs from that plane.
@@ -73,6 +79,7 @@ export class ProjectionMix {
     previous?: ProjectionMix
   ) {
     const entering = Boolean(after.globe?.enabled);
+    this.fadingAtmosphere = !entering && !previous && Boolean(before.globe?.config.atmosphere);
     this.globeCamera = camera(entering ? after : before, index);
     this.flatTarget = new WebMercatorViewport({
       ...camera(entering ? before : after, index),
@@ -397,17 +404,21 @@ const ATMOSPHERE_FADE = {opacity: 180};
 
 export function projectGlobeLayers(
   layers: Layer[],
-  mix: ProjectionMix | null,
+  transition: ProjectionMix | null,
   TilesetClass: typeof Tileset2D
 ) {
+  const mix = transition?.surface;
   return layers.flatMap(layer => {
     if (layer.id === 'atmosphere' || layer.id.startsWith('atmosphere-')) {
-      // Keep the globe-shaped meshes mounted but hidden while the surface bends.
-      // Matching layer IDs lets deck fade them in once the globe is interactive.
+      // Deck interpolates the same meshes in both directions on the native globe.
+      // Once bending starts the spherical meshes must no longer draw.
       return [
         mix
           ? layer.clone({visible: false, opacity: 0, transitions: {opacity: 0}})
-          : layer.clone({transitions: ATMOSPHERE_FADE})
+          : layer.clone({
+              opacity: transition ? 0 : layer.props.opacity,
+              transitions: ATMOSPHERE_FADE
+            })
       ];
     }
     if (layer.id.startsWith('globe-basemap-') || layer.id.startsWith('globe-satellite-')) {
