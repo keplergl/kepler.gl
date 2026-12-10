@@ -627,10 +627,24 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 const canvas = deck.getCanvas();
                 if (canvas?.clientWidth === undefined) return true;
                 const {clientWidth, clientHeight} = canvas;
-                // DOM measurements round fractional CSS pixels, e.g. in a split view.
-                if (!clientWidth || !clientHeight ||
-                    Math.abs(deck.width - clientWidth) > 1 ||
-                    Math.abs(deck.height - clientHeight) > 1) return false;
+                if (!clientWidth || !clientHeight) return false;
+                const fitsCanvas = (width, height) => {
+                  // Client dimensions round fractional CSS pixels, e.g. in a split view.
+                  const matches = (w, h) => w > 0 && h > 0 &&
+                    Math.abs(width - w) <= 1 && Math.abs(height - h) <= 1;
+                  if (matches(clientWidth, clientHeight)) return true;
+                  // ResizeObserver reports the content box in inline/block order.
+                  const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
+                  const w = clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                  const h = clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+                  return matches(w, h) || (/^(vertical|sideways)-/.test(style.writingMode) && matches(h, w));
+                };
+                if (!fitsCanvas(deck.width, deck.height)) return false;
+                // Older Deck can report a ready viewport before its intrinsic buffer resizes.
+                if (canvas.width === 300 && canvas.height === 150) {
+                  const size = deck.device?.canvasContext?.getCSSSize?.();
+                  if (size && !fitsCanvas(...size)) return false;
+                }
                 sizedDecks.add(deck);
                 return true;
               }

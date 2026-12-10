@@ -88,7 +88,14 @@ test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup
     onMapMount({deckGlProps}) {
       // Without a layer filter Deck draws the layers on every pass.
       const draws = deck => deckGlProps?.layerFilter?.({layer: {context: {deck}}}) ?? true;
-      const canvas = {clientWidth: 1280, clientHeight: 800, width: 2560, height: 1600};
+      const canvas = {
+        clientWidth: 1280,
+        clientHeight: 800,
+        width: 2560,
+        height: 1600,
+        style: {paddingLeft: '0px', paddingRight: '0px', paddingTop: '0px', paddingBottom: '0px'},
+        ownerDocument: {defaultView: {getComputedStyle: element => element.style}}
+      };
       const deck = {width: 300, height: 150, getCanvas: () => canvas};
       t.notOk(draws(deck), 'skip the placeholder viewport stretched to the size of the map');
       deck.width = canvas.clientWidth;
@@ -97,12 +104,56 @@ test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup
       t.ok(draws(deck), 'draw when the viewport matches the CSS size on a high-DPI display');
 
       // Each pane of a split map owns its canvas and can become ready independently.
-      const pane = {clientWidth: 641, clientHeight: 800};
+      const pane = {...canvas, clientWidth: 641};
       const splitDeck = {width: 300, height: 150, getCanvas: () => pane};
       t.notOk(draws(splitDeck), 'a second map waits for its own canvas');
       splitDeck.width = 640.5;
       splitDeck.height = 800;
       t.ok(draws(splitDeck), 'a fractional pane width can draw after layout');
+
+      // Four pixels of canvas padding on each side in the Melbourne export.
+      const padded = {
+        ...canvas,
+        clientWidth: 953,
+        clientHeight: 701,
+        width: 300,
+        height: 150,
+        style: {paddingLeft: '4px', paddingRight: '4px', paddingTop: '4px', paddingBottom: '4px'}
+      };
+      const current = {width: 308, height: 158, getCanvas: () => padded};
+      t.notOk(draws(current), 'padding does not let the stretched first frame draw');
+      const legacy = {
+        width: 953,
+        height: 701,
+        getCanvas: () => padded,
+        device: {canvasContext: {getCSSSize: () => [308, 158]}}
+      };
+      t.notOk(draws(legacy), 'a ready legacy viewport still waits for its intrinsic buffer');
+      padded.width = 945;
+      padded.height = 693;
+      current.width = 945;
+      current.height = 693;
+      t.ok(draws(current), 'the first content-sized viewport draws with padding');
+      t.ok(draws(legacy), 'the first client-sized legacy viewport draws after buffer resize');
+
+      // A vertical content box can legitimately have a 300 x 150 backing buffer.
+      const vertical = {
+        ...padded,
+        clientWidth: 158,
+        clientHeight: 308,
+        width: 300,
+        height: 150,
+        style: {...padded.style, writingMode: 'vertical-rl'}
+      };
+      t.ok(
+        draws({
+          width: 300,
+          height: 150,
+          getCanvas: () => vertical,
+          device: {canvasContext: {getCSSSize: () => [300, 150]}}
+        }),
+        'a settled intrinsic-sized canvas draws with logical dimensions'
+      );
     }
   });
   t.end();
