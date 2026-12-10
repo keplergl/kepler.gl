@@ -503,11 +503,8 @@ export default function MapContainerFactory(
         }
         start ??= now;
         const done = mix.advance(now - start);
-        surface?.style.setProperty(
-          '--kepler-flat-opacity',
-          String(Math.max(0, 1 - mix.fraction / 0.18))
-        );
-        if (mix.flatStart && mix.fraction < 0.18 && !done) this.forceUpdate();
+        surface?.style.setProperty('--kepler-flat-opacity', String(mix.nativeOpacity));
+        if (mix.flatStart && mix.nativeOpacity > 0 && !done) this.forceUpdate();
         this._deck.redraw('projection transition');
         if (done) this.setState({projection: null});
         else this._projectionFrame = requestAnimationFrame(tick);
@@ -2116,7 +2113,7 @@ export default function MapContainerFactory(
 
       const projection = this.state.projection;
       const flatMapStyle = projection
-        ? {opacity: `var(--kepler-flat-opacity, ${projection.start === 0 ? 1 : 0})`}
+        ? {opacity: `var(--kepler-flat-opacity, ${projection.nativeOpacity})`}
         : undefined;
       const deck = this._renderDeckOverlay(layersForDeck, {
         primaryMap: true,

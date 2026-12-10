@@ -3933,6 +3933,7 @@ __metadata:
     "@loaders.gl/pmtiles": "npm:^4.4.5"
     "@loaders.gl/wms": "npm:4.4.5"
     "@mapbox/mapbox-sdk": "npm:^0.15.3"
+    "@math.gl/core": "npm:^4.1.0"
     "@math.gl/web-mercator": "npm:^4.1.0"
     "@tippyjs/react": "npm:^4.2.0"
     "@turf/distance": "npm:^7.2.0"

@@ -3,6 +3,7 @@
 
 import {Layer, LayerExtension, Viewport, WebMercatorViewport} from '@deck.gl/core';
 import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
+import {Matrix4, Quaternion} from '@math.gl/core';
 import type {MapState} from '@kepler.gl/types';
 
 type Camera = Pick<
@@ -19,6 +20,8 @@ function camera(state: MapState, index: number): Camera {
 }
 
 const DURATION = 850;
+const HANDOFF = 0.14;
+const RADIUS = 256;
 
 export class ProjectionMix {
   flat: WebMercatorViewport;
@@ -28,28 +31,27 @@ export class ProjectionMix {
   readonly target: number;
   readonly start: number;
   fraction: number;
-  private camera?: {view: Viewport; clipScale: number; mask: ReturnType<typeof horizonMask>};
+  private cameras?: ReturnType<typeof tangentCameras>;
+  private frame?: ReturnType<typeof surfaceUniforms>;
+  private frameFraction = -1;
+
+  // Switch cartography on a stationary plane. The detailed native map must
+  // be gone before the first geographic vertex departs from that plane.
+  get nativeOpacity() {
+    return Math.min(1, Math.max(0, (HANDOFF - this.fraction) / (HANDOFF / 2)));
+  }
 
   cameraUniforms(view: Viewport) {
-    if (this.camera?.view !== view) {
-      this.camera = {
-        view,
-        clipScale: centerW(view, this.globeCamera) / centerW(this.flat, this.flat),
-        mask: horizonMask(view)
-      };
+    if (this.cameras?.view !== view) {
+      this.cameras = tangentCameras(view, this.flat, this.globeCamera);
+      this.frame = undefined;
     }
-    const {rayScale, axis, paneCos, limbCos} = this.camera.mask;
-    // Close the mask during the flat basemap handoff. By the time the far
-    // hemisphere folds over, only its rounded silhouette should be visible.
-    const open = Math.max(0, 1 - this.fraction / 0.18) ** 7;
-    // Give elevated points and billboards their full extent at the globe endpoint.
-    const release = Math.max(0, (this.fraction - 0.7) / 0.3);
-    const weight = (1 - open) * (1 - release * release * (3 - 2 * release));
-    return {
-      clipScale: this.camera.clipScale,
-      rayScale,
-      maskCone: [...axis, paneCos + (limbCos - paneCos) * weight]
-    };
+    if (!this.frame || this.frameFraction !== this.fraction) {
+      const curvature = Math.max(0, (this.fraction - HANDOFF) / (1 - HANDOFF));
+      this.frame = surfaceUniforms(this.cameras, curvature);
+      this.frameFraction = this.fraction;
+    }
+    return this.frame;
   }
 
   constructor(
@@ -93,133 +95,163 @@ export class ProjectionMix {
         farZMultiplier: 1.2,
         repeat: this.repeat
       });
-      this.camera = undefined;
+      this.cameras = undefined;
     }
     return t === 1;
   }
 }
 
-// The globe and pitched Mercator cameras use different near planes. Match their
-// homogeneous scale at the camera target so perspective stays continuous.
-function centerW(view: Viewport, {longitude, latitude}: Pick<Camera, 'longitude' | 'latitude'>) {
-  const [x, y, z] = view.projectPosition([longitude, latitude, 0]);
-  const m = view.viewProjectionMatrix;
-  return m[3] * x + m[7] * y + m[11] * z + m[15];
+// Express both cameras in an east/north/up frame tangent to the map center.
+// At zero curvature a radian of Mercator X or Y occupies R cos(latitude)
+// tangent units. At unit curvature these are the globe's native common units.
+function tangentCameras(view: Viewport, flat: WebMercatorViewport, center: Camera) {
+  const lon = (center.longitude * Math.PI) / 180;
+  const lat = (center.latitude * Math.PI) / 180;
+  const cosLat = Math.cos(lat),
+    sinLat = Math.sin(lat);
+  const sinLon = Math.sin(lon),
+    cosLon = Math.cos(lon);
+  const up = [cosLat * sinLon, -cosLat * cosLon, sinLat];
+  const tangent = new Matrix4()
+    .setColumn(0, [cosLon, sinLon, 0, 0])
+    .setColumn(1, [-sinLat * sinLon, sinLat * cosLon, cosLat, 0])
+    .setColumn(2, [...up, 0])
+    .setColumn(3, [...up.map(value => value * RADIUS), 1]);
+  const flatOrigin = flat.projectPosition([center.longitude, center.latitude, 0]);
+  const flatView = new Matrix4(flat.viewMatrix)
+    .translate(flatOrigin)
+    .scale(1 / (Math.PI * Math.max(cosLat, 1e-5)));
+  const globeView = new Matrix4(view.viewMatrix).multiplyRight(tangent);
+  const pose = (matrix: Matrix4) => ({
+    rotation: new Quaternion().fromMatrix3(matrix.getRotationMatrix3()).normalize(),
+    translation: matrix.getTranslation(),
+    scale: matrix.getScale()[0]
+  });
+  return {
+    view,
+    flatProjection: flat.projectionMatrix,
+    flat: pose(flatView),
+    globe: pose(globeView),
+    origin: [lon, lat, ((flatOrigin[1] - 256) * Math.PI) / 256, cosLat]
+  };
 }
 
-// A ray from the eye is tangent to the globe when sin(angle) = radius / distance.
-// Measure the flat endpoint at the farthest pane corner. This also covers tilted
-// cameras, non-square panes and views where the globe fills the whole screen.
-function horizonMask(view: Viewport) {
-  const p = view.projectionMatrix;
-  const rayScale = [1 / p[0], 1 / p[5], p[8] / p[0], p[9] / p[5]];
-  const [x, y, z] = view.viewMatrix.slice(12, 15);
-  const length = Math.hypot(x, y, z);
-  const axis = [x / length, y / length, z / length];
-  const radius = 256; // deck.gl globe radius in common space
-  const limbCos = Math.sqrt(Math.max(0, 1 - (radius / Math.hypot(...view.cameraPosition)) ** 2));
-  let paneCos = limbCos;
-  for (const sx of [-1, 1]) {
-    for (const sy of [-1, 1]) {
-      const rx = sx * rayScale[0] + rayScale[2];
-      const ry = sy * rayScale[1] + rayScale[3];
-      paneCos = Math.min(paneCos, (rx * axis[0] + ry * axis[1] - axis[2]) / Math.hypot(rx, ry, 1));
-    }
-  }
-  return {rayScale, axis, paneCos, limbCos};
+function surfaceUniforms(cameras: ReturnType<typeof tangentCameras>, curvature: number) {
+  const {flat, globe, origin} = cameras;
+  // Slerp the orientations so even a half-turn from a rotated flat map keeps
+  // a full-width view throughout the animation.
+  const rotation = new Quaternion().slerp(flat.rotation, globe.rotation, curvature);
+  const translation = flat.translation.map(
+    (value, i) => value + curvature * (globe.translation[i] - value)
+  );
+  const view = new Matrix4()
+    .fromQuaternion(rotation)
+    .scale(flat.scale * (globe.scale / flat.scale) ** curvature)
+    .setColumn(3, [...translation, 1]);
+  const eye = view.clone().invert().transformAsPoint([0, 0, 0]);
+  const projection = new Matrix4(cameras.flatProjection).lerp(
+    cameras.view.projectionMatrix,
+    curvature
+  );
+  // A curved surface can recede beyond the flat camera's far plane. Keep the
+  // near plane and use infinite far depth until the native view takes over.
+  projection[14] *= 2 / (1 - projection[10]);
+  projection[10] = -1;
+  const maxLat = Math.atan(Math.sinh(Math.PI));
+  const poleGap = [-1, 1].map(sign => {
+    const pole = (sign * Math.PI) / 2;
+    const cap = Math.atan(Math.sinh(origin[2] + curvature * (sign * Math.PI - origin[2])));
+    return pole - cap - curvature * (pole - sign * maxLat);
+  });
+  return {surfaceMatrix: projection.multiplyRight(view), origin, eye, curvature, poleGap};
 }
-
-const projectionUniforms = `
-uniform projectionMixUniforms {
-  mat4 flatMatrix;
-  float clipScale;
-  float referenceX;
-  float fraction;
-  float basemap;
-  float repeatWorld;
-  vec4 rayScale;
-  vec4 maskCone;
-} projectionMix;
-`;
 
 const projectionModule = {
   name: 'projectionMix',
   vs: `
 #define KEPLER_PROJECTION_MIX
-${projectionUniforms}
-out vec3 projectionMixRay;
+uniform projectionMixUniforms {
+  mat4 surfaceMatrix;
+  float curvature;
+  float referenceX;
+  float fraction;
+  float basemap;
+  float repeatWorld;
+  vec4 origin;
+  vec3 eye;
+  vec2 poleGap;
+} projectionMix;
 out float projectionMixHorizon;
 out float projectionMixOpacity;
 `,
-  fs: `${projectionUniforms}
-in vec3 projectionMixRay;
-in float projectionMixHorizon;
-in float projectionMixOpacity;
-`,
+  fs: 'in float projectionMixHorizon;\nin float projectionMixOpacity;',
   uniformTypes: {
-    flatMatrix: 'mat4x4<f32>',
-    clipScale: 'f32',
+    surfaceMatrix: 'mat4x4<f32>',
+    curvature: 'f32',
     referenceX: 'f32',
     fraction: 'f32',
     basemap: 'f32',
     repeatWorld: 'f32',
-    rayScale: 'vec4<f32>',
-    maskCone: 'vec4<f32>'
+    origin: 'vec4<f32>',
+    eye: 'vec3<f32>',
+    poleGap: 'vec2<f32>'
   },
   inject: {
     'vs:DECKGL_FILTER_GL_POSITION': `
       vec3 sphere = geometry.position.xyz;
       float radius = max(length(sphere), 0.001);
-      float progress = projectionMix.fraction;
-      // Close the distant hemisphere first. A uniform Mercator/sphere mix leaves
-      // the world cut visible as two straight sides well into the transition.
-      vec3 center = normalize(project.cameraPosition);
-      float distanceFromCenter = 1. - dot(sphere / radius, center);
-      float edge = clamp((distanceFromCenter - 0.05) / 0.8, 0., 1.);
-      float edgeEase = edge * edge * (3. - 2. * edge);
-      float remaining = pow(1. - progress, 1. + 6. * edgeEase);
-      float f = 1. - remaining;
-      // Invert the globe's spherical coordinates into a 512-unit Mercator world.
       float longitude = atan(sphere.x, -sphere.y);
-      float latitudeY = sign(sphere.z) * log((radius + abs(sphere.z)) / max(length(sphere.xy), 1e-8));
-      vec2 xy = (vec2(longitude, clamp(latitudeY, -PI, PI)) + PI) * (256. / PI);
-      xy.x -= 512. * floor((xy.x - projectionMix.referenceX) / 512. + 0.5);
-      float cosLat = max(length(sphere.xy) / radius, 0.085);
-      float elevation = (radius - 256.) / (PI * cosLat);
-      vec4 flatClip = projectionMix.flatMatrix * vec4(xy, elevation, 1.);
-      flatClip *= projectionMix.clipScale;
-      vec4 delta = position - flatClip;
-      position = mix(flatClip, position, f);
-      // The silhouette is where the projected east/north tangents become
-      // collinear. Its location changes with both curvature and camera pitch.
-      vec3 east = vec3(-sphere.y, sphere.x, 0.);
-      vec3 north = vec3(-sphere.xy * sphere.z / max(length(sphere.xy), 1e-6), length(sphere.xy));
-      float flatScale = (256. / PI) * projectionMix.clipScale;
-      vec4 dx = mix(flatScale * projectionMix.flatMatrix[0], project.viewProjectionMatrix * vec4(east, 0.), f);
-      vec4 dy = mix(flatScale * projectionMix.flatMatrix[1] / cosLat, project.viewProjectionMatrix * vec4(north, 0.), f);
-      // Include the spatial derivative of the mix weight in both tangents.
-      float slope = -remaining * log(max(1. - progress, 1e-6)) * 36. * edge * (1. - edge) / 0.8;
-      dx -= delta * slope * dot(east / radius, center);
-      dy -= delta * slope * dot(north / radius, center);
-      vec2 ex = dx.xy * position.w - position.xy * dx.w;
-      vec2 ny = dy.xy * position.w - position.xy * dy.w;
-      projectionMixHorizon = (ex.x * ny.y - ex.y * ny.x) / max(position.w * position.w, 0.001);
-      // On a single-world flat map a point across the date line can first
-      // become visible as the globe closes. Introduce that copy at the handoff.
-      bool extraWorld = projectionMix.repeatWorld < 0.5 && (xy.x < 0. || xy.x > 512.);
-      projectionMixOpacity = mix(1., smoothstep(0., 0.18, progress), extraWorld ? 1. : projectionMix.basemap);
-    `,
-    // Use the final clip position so pixel offsets on lines, points and glyphs
-    // are masked at the same screen boundary as the land and water.
-    'vs:#main-end': `
-      projectionMixRay = vec3(gl_Position.xy * projectionMix.rayScale.xy +
-        gl_Position.w * projectionMix.rayScale.zw, -gl_Position.w);
+      float latitude = atan(sphere.z, length(sphere.xy));
+      float mercY = clamp(asinh(sphere.z / max(length(sphere.xy), 1e-8)), -PI, PI);
+      float x = (longitude + PI) * (256. / PI);
+      x -= 512. * floor((x - projectionMix.referenceX) / 512. + 0.5);
+      float dl = x * (PI / 256.) - PI - projectionMix.origin.x;
+      float dm = mercY - projectionMix.origin.z;
+      float lat0 = projectionMix.origin.y;
+      float cos0 = projectionMix.origin.w;
+      float k = projectionMix.curvature;
+      float elevation = radius - 256.;
+      vec3 normal = vec3(0., 0., 1.);
+      vec3 surface = vec3(256. * cos0 * vec2(dl, dm), 0.);
+      if (k > 0.0001) {
+        // Radius 256/k gives a plane at zero curvature and the native globe at
+        // one. Close the longitude seam on the far side of the same sphere.
+        float a = mod(dl + PI, 2. * PI) - PI;
+        float longitudeArc = k * a + (1. - k) * PI * sign(a) * pow(abs(a) / PI, 1. / k);
+        // Difference of inverse-Mercator latitudes, evaluated without
+        // subtracting nearly equal angles when the surface is almost flat.
+        float halfMerc = 0.5 * k * dm;
+        float db = 2. * atan(sinh(halfMerc) / cosh(projectionMix.origin.z + halfMerc));
+        float maxLat = ${Math.atan(Math.sinh(Math.PI))};
+        db += k * (latitude - clamp(latitude, -maxLat, maxLat));
+        // The flat map stops at +/-85.05 degrees. Close both polar caps
+        // on the evolving sphere so its edge stays continuous at high latitude.
+        float pole = latitude < lat0 ? -PI * 0.5 : PI * 0.5;
+        float gap = latitude < lat0 ? projectionMix.poleGap.x : projectionMix.poleGap.y;
+        float toPole = abs(latitude - lat0) / max(abs(pole - lat0), 1e-6);
+        db += gap * pow(min(toPole, 1.), 1. / k);
+        float bentLat = lat0 + db;
+        float halfLon = sin(longitudeArc * 0.5), halfLat = sin(db * 0.5);
+        float chord = 2. * cos(bentLat) * halfLon * halfLon;
+        vec3 displacement = vec3(
+          cos(bentLat) * sin(longitudeArc),
+          sin(db) + sin(lat0) * chord,
+          -2. * halfLat * halfLat - cos0 * chord
+        );
+        normal += displacement;
+        surface = (256. / k) * displacement;
+      }
+      float heightScale = mix(cos0 / max(cos(latitude), 0.085), 1., k);
+      position = projectionMix.surfaceMatrix * vec4(surface + normal * elevation * heightScale, 1.);
+      // A surface point is visible until its normal turns away from the eye.
+      projectionMixHorizon = dot(normal, projectionMix.eye - surface);
+      bool extraWorld = projectionMix.repeatWorld < 0.5 && (x < 0. || x > 512.);
+      float fade = smoothstep(0., ${HANDOFF / 2}, projectionMix.fraction);
+      projectionMixOpacity = mix(1., fade, extraWorld ? 1. : projectionMix.basemap);
     `,
     'fs:DECKGL_FILTER_COLOR': `
-      float edge = dot(normalize(projectionMixRay), projectionMix.maskCone.xyz) - projectionMix.maskCone.w;
-      float pixel = max(fwidth(edge), 1e-7);
-      if (projectionMixHorizon < 0. || edge < -pixel) discard;
-      color.a *= projectionMixOpacity * smoothstep(-pixel, pixel, edge);
+      if (projectionMixHorizon < 0.) discard;
+      color.a *= projectionMixOpacity;
     `
   }
 };
@@ -254,7 +286,6 @@ class ProjectionExtension extends LayerExtension<{
     const {mix, basemap, strip} = extension.opts;
     this.setShaderModuleProps({
       projectionMix: {
-        flatMatrix: mix.flat.viewProjectionMatrix,
         ...mix.cameraUniforms(this.context.viewport),
         referenceX: referenceX(this, mix.flat, strip),
         fraction: mix.fraction,

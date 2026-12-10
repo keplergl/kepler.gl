@@ -90,7 +90,7 @@ describe('globe view transitions', () => {
     jest.useRealTimers();
   });
 
-  function setup(extra = {}) {
+  function setup(extra = {}, flatBearing = 0) {
     (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
     const renderDeck = MapContainer.prototype._renderDeckOverlay;
     let props: any;
@@ -115,7 +115,7 @@ describe('globe view transitions', () => {
           latitude: 32,
           zoom: 2,
           pitch,
-          bearing: pitch ? 24 : 0,
+          bearing: pitch ? 24 : globe ? 0 : flatBearing,
           globe: {...INITIAL_MAP_STATE.globe, enabled: globe}
         }}
         mapStyle={INITIAL_MAP_STYLE}
@@ -188,34 +188,78 @@ describe('globe view transitions', () => {
     expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
   });
 
-  test('masks the outer tips while preserving the visible globe and the flat corners in both directions', () => {
+  test('hands off basemaps on a stationary plane in both directions', () => {
     const map = setup();
     for (const entering of [true, false]) {
       map.switchTo(entering, entering ? 0 : 50);
       const mix = map.projection();
       const globe = new GlobeViewport(mix.globeCamera);
-      const visible = (x: number, y: number) => {
-        const {rayScale, maskCone} = mix.cameraUniforms(globe);
-        const rx = ((2 * x) / globe.width - 1) * rayScale[0] + rayScale[2];
-        const ry = (1 - (2 * y) / globe.height) * rayScale[1] + rayScale[3];
-        return (
-          (rx * maskCone[0] + ry * maskCone[1] - maskCone[2]) / Math.hypot(rx, ry, 1) >= maskCone[3]
-        );
-      };
-      expect(visible(1, 1)).toBe(true);
-      // Check the handoff where polar tips were visible even though the
-      // globe already looked round at the midpoint.
-      act(() => jest.advanceTimersByTime(entering ? 220 : 680));
-      expect(mix.fraction).toBeGreaterThan(0.1);
-      expect(mix.fraction).toBeLessThan(0.2);
-      // This camera's globe limb is 267 CSS pixels from the center.
-      expect(visible(320 + 263, 240)).toBe(true);
-      expect(visible(320 + 280, 240)).toBe(false);
-      expect(visible(320 - 280, 240)).toBe(false);
-      expect(visible(320 + 200, 240 - 200)).toBe(false);
-      act(() => jest.advanceTimersByTime(850));
-      expect(visible(1, 1)).toBe(true);
+      // Sample the complete transition, including the frames where the old
+      // screen mask showed a second, flat map behind the globe.
+      const handoff: number[] = [];
+      const bending: number[] = [];
+      for (let elapsed = 0; elapsed <= 850; elapsed += 10) {
+        mix.advance(elapsed);
+        const {curvature} = mix.cameraUniforms(globe);
+        if (mix.nativeOpacity > 0 && mix.nativeOpacity < 1) handoff.push(curvature);
+        if (curvature > 0) bending.push(mix.nativeOpacity);
+      }
+      expect(handoff.length).toBeGreaterThan(1);
+      expect(handoff.every(k => k === 0)).toBe(true);
+      expect(bending.length).toBeGreaterThan(1);
+      expect(bending.every(opacity => opacity === 0)).toBe(true);
+      act(() => jest.advanceTimersByTime(1000));
     }
+  });
+
+  test('keeps the map visible through a half turn from a south-up flat camera', () => {
+    const map = setup({}, 180);
+    map.switchTo(true);
+    const mix = map.projection();
+    const globe = new GlobeViewport(mix.globeCamera);
+    // Measure the projected area of a small tangent patch at the map center.
+    // A linear blend of opposite camera orientations collapses it mid-turn.
+    const areaAt = (elapsed: number) => {
+      mix.advance(elapsed);
+      const {surfaceMatrix} = mix.cameraUniforms(globe);
+      const [x, y] = surfaceMatrix.transformAsPoint([0, 0, 0]);
+      const [ex, ey] = surfaceMatrix.transformAsPoint([1, 0, 0]);
+      const [nx, ny] = surfaceMatrix.transformAsPoint([0, 1, 0]);
+      return (ex - x) * (ny - y) - (ey - y) * (nx - x);
+    };
+    const endpointArea = Math.min(areaAt(0), areaAt(850));
+    expect(endpointArea).toBeGreaterThan(0);
+    for (let elapsed = 0; elapsed <= 850; elapsed += 25) {
+      expect(areaAt(elapsed)).toBeGreaterThan(endpointArea * 0.95);
+    }
+  });
+
+  test('the geometric horizon moves in from outside the pane and reaches the native globe limb', () => {
+    const map = setup();
+    map.switchTo(true);
+    const mix = map.projection();
+    const globe = new GlobeViewport(mix.globeCamera);
+    const limbX = (elapsed: number) => {
+      mix.advance(elapsed);
+      const {surfaceMatrix, eye, curvature} = mix.cameraUniforms(globe);
+      // For this north-up camera the eye is directly above the tangent point.
+      const radius = 256 / curvature;
+      const cosine = radius / (radius + eye[2]);
+      const point = [radius * Math.sqrt(1 - cosine ** 2), 0, radius * (cosine - 1)];
+      const [x] = surfaceMatrix.transformAsPoint(point);
+      return ((1 + x) * globe.width) / 2;
+    };
+    const early = limbX(235),
+      middle = limbX(500),
+      end = limbX(850);
+    expect(early).toBeGreaterThan(globe.width);
+    expect(middle).toBeGreaterThan(end + 20);
+    expect(middle).toBeLessThan(early);
+    // The native sphere's angular radius is asin(radius / distance to eye).
+    const distance = Math.hypot(...globe.cameraPosition);
+    const nativeRadius =
+      (globe.height * globe.projectionMatrix[5] * 256) / (2 * Math.sqrt(distance ** 2 - 256 ** 2));
+    expect(end).toBeCloseTo(globe.width / 2 + nativeRadius, 5);
   });
 
   test('uses both cameras for tile coverage and keeps complete date-line tiles adjacent in Mercator', () => {
