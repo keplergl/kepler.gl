@@ -3,6 +3,7 @@
 
 import {Layer, LayerExtension, Viewport, WebMercatorViewport} from '@deck.gl/core';
 import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
+import {PathLayer} from '@deck.gl/layers';
 import {Matrix4, Quaternion} from '@math.gl/core';
 import type {MapState} from '@kepler.gl/types';
 
@@ -180,6 +181,7 @@ uniform projectionMixUniforms {
   vec4 origin;
   vec3 eye;
   vec2 poleGap;
+  float tileOpacity;
 } projectionMix;
 out float projectionMixHorizon;
 out float projectionMixOpacity;
@@ -194,7 +196,8 @@ out float projectionMixOpacity;
     repeatWorld: 'f32',
     origin: 'vec4<f32>',
     eye: 'vec3<f32>',
-    poleGap: 'vec2<f32>'
+    poleGap: 'vec2<f32>',
+    tileOpacity: 'f32'
   },
   inject: {
     'vs:DECKGL_FILTER_GL_POSITION': `
@@ -247,23 +250,32 @@ out float projectionMixOpacity;
       projectionMixHorizon = dot(normal, projectionMix.eye - surface);
       bool extraWorld = projectionMix.repeatWorld < 0.5 && (x < 0. || x > 512.);
       float fade = smoothstep(0., ${HANDOFF / 2}, projectionMix.fraction);
-      projectionMixOpacity = mix(1., fade, extraWorld ? 1. : projectionMix.basemap);
+      projectionMixOpacity = projectionMix.tileOpacity * mix(1., fade, extraWorld ? 1. : projectionMix.basemap);
     `,
     'fs:DECKGL_FILTER_COLOR': `
-      if (projectionMixHorizon < 0.) discard;
+      if (projectionMixHorizon < 0. || projectionMixOpacity <= 0.) discard;
       color.a *= projectionMixOpacity;
     `
   }
 };
 
+type BasemapTile = {
+  bbox: {west: number; east: number};
+  projectionTileset?: {drawsTile: (id: string, stroke: boolean) => boolean};
+  id: string;
+};
+
+function getBasemapTile(layer: Layer) {
+  for (let p: Layer | null = layer; p; p = p.parent) {
+    const tile = (p.props as {tile?: BasemapTile}).tile;
+    if (tile) return tile;
+  }
+  return undefined;
+}
+
 // Pick one world copy for a whole tile. Independently wrapping its boundary
 // vertices can otherwise stretch the final triangle across the entire map.
-function referenceX(layer: Layer, flat: WebMercatorViewport, strip?: number) {
-  let longitude = strip;
-  for (let p: Layer | null = layer; longitude === undefined && p; p = p.parent) {
-    const tile = (p.props as {tile?: {bbox?: {west: number; east: number}}}).tile;
-    if (tile?.bbox) longitude = (tile.bbox.west + tile.bbox.east) / 2;
-  }
+function referenceX(flat: WebMercatorViewport, longitude?: number) {
   // The same hemisphere cut is shared by points, surface strips and all tile LODs.
   const center = Math.round(flat.longitude / 180) * 180;
   const lng =
@@ -284,10 +296,19 @@ class ProjectionExtension extends LayerExtension<{
 
   draw(this: Layer, _params: unknown, extension: ProjectionExtension) {
     const {mix, basemap, strip} = extension.opts;
+    const frame = mix.cameraUniforms(this.context.viewport);
+    const tile = basemap && strip === undefined ? getBasemapTile(this) : undefined;
+    const stroke = basemap && this instanceof PathLayer;
+    // Ground and water can cover the native map while still flat. Bring in
+    // the globe's line style with the bend, symmetrically in either direction.
+    const k = frame.curvature;
+    const strokeOpacity = stroke ? k * k * (3 - 2 * k) : 1;
+    const tileVisible = tile?.projectionTileset?.drawsTile(tile.id, stroke) ?? true;
     this.setShaderModuleProps({
       projectionMix: {
-        ...mix.cameraUniforms(this.context.viewport),
-        referenceX: referenceX(this, mix.flat, strip),
+        ...frame,
+        tileOpacity: tileVisible ? strokeOpacity : 0,
+        referenceX: referenceX(mix.flat, tile ? (tile.bbox.west + tile.bbox.east) / 2 : strip),
         fraction: mix.fraction,
         basemap: Number(basemap),
         repeatWorld: Number(mix.repeat)
@@ -302,6 +323,16 @@ class ProjectionExtension extends LayerExtension<{
 export function projectionTileset(getMix: () => ProjectionMix | null): typeof Tileset2D {
   return class extends Tileset2D {
     private globe: Viewport | null = null;
+    private strokeTiles = new Set<string>();
+    private strokeOnlyTiles = new Set<string>();
+
+    getTileMetadata(index: Parameters<Tileset2D['getTileMetadata']>[0]) {
+      return {...super.getTileMetadata(index), projectionTileset: this};
+    }
+
+    drawsTile(id: string, stroke: boolean) {
+      return stroke ? this.strokeTiles.has(id) : !this.strokeOnlyTiles.has(id);
+    }
 
     update(viewport: Viewport, options?: Parameters<Tileset2D['update']>[1]) {
       const mix = getMix();
@@ -316,8 +347,25 @@ export function projectionTileset(getMix: () => ProjectionMix | null): typeof Ti
       const coverage = {...options, minZoom: Math.max(1, options.minZoom ?? 0)};
       const indices = super.getTileIndices(coverage);
       const union = new Map(indices.map(index => [this.getTileId(index), index]));
-      for (const index of super.getTileIndices({...coverage, viewport: this.globe})) {
-        union.set(this.getTileId(index), index);
+      const globeCoverage = super.getTileIndices({...coverage, viewport: this.globe});
+      for (const index of globeCoverage) union.set(this.getTileId(index), index);
+
+      // Coverage can include finer Mercator tiles and hemisphere tiles even
+      // when the settled globe uses z0. Only its actual tile selection should
+      // contribute strokes. Keep the wider coverage for fills and imagery.
+      const globeTiles =
+        options.minZoom === coverage.minZoom
+          ? globeCoverage
+          : super.getTileIndices({...options, viewport: this.globe});
+      this.strokeTiles.clear();
+      this.strokeOnlyTiles.clear();
+      for (const index of globeTiles) {
+        const id = this.getTileId(index);
+        this.strokeTiles.add(id);
+        if (!union.has(id)) {
+          this.strokeOnlyTiles.add(id);
+          union.set(id, index);
+        }
       }
       return Array.from(union.values());
     }

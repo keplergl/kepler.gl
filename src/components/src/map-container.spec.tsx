@@ -8,7 +8,7 @@ import {IntlProvider} from 'react-intl';
 import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
-import {ScatterplotLayer} from '@deck.gl/layers';
+import {PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
 import {EDITOR_MODES} from '@kepler.gl/constants';
@@ -292,6 +292,56 @@ describe('globe view transitions', () => {
     };
     expect(reference(-180, -90) - reference(90, 180)).toBe(128);
     tileset.finalize();
+  });
+
+  test('only draws globe boundary detail from the settled globe tiles as the surface bends', () => {
+    const map = setup();
+    for (const entering of [true, false]) {
+      map.switchTo(entering);
+      const mix = map.projection();
+      const globe = new GlobeViewport(mix.globeCamera);
+      const vector = map.props().layers.find(l => l.id.startsWith('globe-basemap-mvt'));
+      const extension = vector.props.extensions[0];
+      const tileset = new vector.props.TilesetClass({
+        tileSize: 512,
+        minZoom: 0,
+        zoomOffset: -3,
+        extent: [-180, -85, 180, 85],
+        getTileData: () => []
+      });
+      tileset.update(globe);
+      // The native globe needs just the root tile here. The bend also uses
+      // hemisphere tiles to carry the surface across the date line.
+      const native = tileset.selectedTiles.find(tile => tile.index.z === 0);
+      const coverage = tileset.selectedTiles.find(tile => tile.index.z === 1);
+      expect(native).toBeDefined();
+      expect(coverage).toBeDefined();
+      const opacity = (layer, tile) => {
+        const uniforms = jest.fn();
+        Object.assign(layer, {
+          parent: {props: {tile}},
+          context: {viewport: globe},
+          setShaderModuleProps: uniforms
+        });
+        extension.draw.call(layer, {}, extension);
+        return uniforms.mock.lastCall[0].projectionMix.tileOpacity;
+      };
+      const stroke = new PathLayer({id: 'boundaries', data: []});
+      const fill = new SolidPolygonLayer({id: 'water', data: []});
+      const values = [0, 425, 850].map(elapsed => {
+        mix.advance(elapsed);
+        expect(opacity(stroke, coverage)).toBe(0);
+        expect(opacity(fill, coverage)).toBe(1);
+        expect(opacity(fill, native)).toBe(0);
+        return opacity(stroke, native);
+      });
+      expect(values[0]).toBe(entering ? 0 : 1);
+      expect(values[1]).toBeGreaterThan(0);
+      expect(values[1]).toBeLessThan(1);
+      expect(values[2]).toBe(entering ? 1 : 0);
+      tileset.finalize();
+      act(() => jest.advanceTimersByTime(1000));
+    }
   });
 
   test.each([
