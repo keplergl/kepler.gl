@@ -24,9 +24,6 @@ const STYLED_COMPONENTS_VERSION = '6.1.19';
 // document (native ES modules/import maps are blocked under the file:// origin).
 const ES_MODULE_SHIMS_VERSION = '2.8.1';
 const DEFAULT_APP_NAME_COLOR = '#1FBAD6';
-// Published pins with UMD CSS, from 3.1.0-alpha.1 through 3.3.0-alpha.10.
-const LEGACY_UMD_CSS =
-  /^v?3\.(?:1\.(?:[0-9]|10|0-alpha\.[1-7])|2\.[0-6]|3\.0-alpha\.(?:[0-9]|10))$/;
 
 /** Escape serialized JSON for interpolation into an inline `<script>`. */
 function escapeScriptJSON(serialized: string): string {
@@ -120,13 +117,8 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
   const appNameColor = normalizeAppNameColor(options.appNameColor);
   const branding = {appName, appWebsite, appIcon, appNameColor};
   const mapboxApiAccessToken = options.mapboxApiAccessToken || 'PROVIDE_MAPBOX_TOKEN';
-  const keplerUmd = `https://unpkg.com/kepler.gl@${version}/umd`;
-  const keplerScriptUrl = `${keplerUmd}/keplergl.min.js`;
-  const styleAttribute = LEGACY_UMD_CSS.test(version) ? 'href' : 'data-kepler-stylesheet';
-  const keplerStylesheet =
-    version === KEPLER_GL_VERSION
-      ? ''
-      : `<link rel="stylesheet" ${styleAttribute}="${escapeHTML(keplerUmd)}/keplergl.min.css">`;
+  const keplerStyleUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.css`;
+  const keplerScriptUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.js`;
 
   return `
     <!DOCTYPE html>
@@ -138,7 +130,8 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
         <!--Uber Font-->
         <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
 
-        ${keplerStylesheet}
+        <!--Kepler css-->
+        <link href="${escapeHTML(keplerStyleUrl)}" rel="stylesheet">
 
         <!--MapBox css-->
         <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">
@@ -185,21 +178,6 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
           // importmap-shim / module-shim tags below instead of deferring to the
           // native loader (which fails under file://).
           window.esmsInitOptions = {shimMode: true};
-
-          // The default renderer uses styled-components. An explicitly selected
-          // renderer may also publish a stylesheet alongside its UMD bundle.
-          const stylesheet = document.querySelector('link[data-kepler-stylesheet]');
-          if (stylesheet) {
-            const href = stylesheet.dataset.keplerStylesheet;
-            fetch(new URL('./?meta', href).href)
-              .then(response => response.ok ? response.json() : null)
-              .then(meta => {
-                if (meta?.files?.some(file => file.path === '/umd/keplergl.min.css')) {
-                  stylesheet.href = href;
-                }
-              })
-              .catch(() => {}); // Optional styles must not prevent the map from opening.
-          }
         </script>
         <script>
           // Replace the loading overlay with an error message.
@@ -395,7 +373,8 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
 
           const middleWares = (function createMiddlewares(keplerGl) {
             // The mount-time style load can share the request started by addDataToMap.
-            // Give the service time to recover even if preparing the saved map took a while.
+            // Preserve the old 500 ms recovery window without delaying the saved camera.
+            const retryAt = performance.now() + 500;
             let styleToRetry = savedStyleType || keplerGl.DEFAULT_BASE_MAP_STYLE;
             let retryScheduled = false;
             const retryInitialBasemap = ({dispatch, getState}) => next => action => {
@@ -418,7 +397,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                   if (id && !getState().keplerGl.map.mapStyle.isLoading[id]) {
                     dispatch(keplerGl.mapStyleChange(id));
                   }
-                }, 500);
+                }, Math.max(0, retryAt - performance.now()));
               }
               return result;
             };
@@ -647,20 +626,11 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 if (!deck || sizedDecks.has(deck)) return true;
                 const canvas = deck.getCanvas();
                 if (canvas?.clientWidth === undefined) return true;
-                // Older Deck versions measure the client box. Newer versions exclude padding.
-                // Client dimensions round fractional CSS pixels, e.g. in a split view.
-                const matches = (size, width, height) =>
-                  width > 0 && height > 0 &&
-                  Math.abs(size[0] - width) <= 1 && Math.abs(size[1] - height) <= 1;
-                const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
-                const width = canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-                const height = canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-                const viewportSize = [deck.width, deck.height];
-                if (!matches(viewportSize, canvas.clientWidth, canvas.clientHeight) &&
-                    !matches(viewportSize, width, height)) return false;
-                // Legacy Deck can publish the viewport before luma resizes its drawing surface.
-                const surfaceSize = deck.device?.canvasContext?.getCSSSize?.();
-                if (surfaceSize && !matches(surfaceSize, width, height)) return false;
+                const {clientWidth, clientHeight} = canvas;
+                // DOM measurements round fractional CSS pixels, e.g. in a split view.
+                if (!clientWidth || !clientHeight ||
+                    Math.abs(deck.width - clientWidth) > 1 ||
+                    Math.abs(deck.height - clientHeight) > 1) return false;
                 sizedDecks.add(deck);
                 return true;
               }

@@ -90,13 +90,10 @@ class _ScriptTextParser(HTMLParser):
 
     def __init__(self):
         super().__init__()
-        self.links = []
         self.texts = []
         self._chunks = None
 
     def handle_starttag(self, tag, attrs):
-        if tag == "link":
-            self.links.append(dict(attrs))
         if tag == "script":
             self._chunks = []
 
@@ -991,20 +988,12 @@ class TestExportMapHtml:
             kepler_gl_version="3.2.6",
         )
         assert "unpkg.com/kepler.gl@3.2.6/umd/keplergl.min.js" in html
-        parser = _ScriptTextParser()
-        parser.feed(html)
-        assert {"rel": "stylesheet", "href": "https://unpkg.com/kepler.gl@3.2.6/umd/keplergl.min.css"} in parser.links
-
-    def test_js_only_renderer_override_has_no_stylesheet_request(self, sample_df):
-        page = export_map_html(data={"test": sample_df}, config={}, kepler_gl_version="3.3.0-alpha.37")
-        parser = _ScriptTextParser()
-        parser.feed(page)
-        assert not any(link.get("href", "").endswith("/keplergl.min.css") for link in parser.links)
+        assert "unpkg.com/kepler.gl@3.2.6/umd/keplergl.min.css" in html
 
     def test_default_cdn_version(self, sample_df, widget_renderer_url):
         html = export_map_html(data={"test": sample_df}, config={})
         assert _decode_json_after(html, "\n      loadScript(") == widget_renderer_url
-        assert widget_renderer_url.replace('.min.js', '.min.css') not in html
+        assert "/umd/keplergl.min.css" not in html
 
     def test_contains_react_redux_deps(self, sample_df):
         html = export_map_html(data={"test": sample_df}, config={})
@@ -1393,7 +1382,7 @@ class TestExportMapHtml:
         script_url = f"https://unpkg.com/kepler.gl@{version}/umd/keplergl.min.js"
         style_url = f"https://unpkg.com/kepler.gl@{version}/umd/keplergl.min.css"
         assert _decode_json_after(page, "\n      loadScript(") == script_url
-        assert f'data-kepler-stylesheet="{html.escape(style_url, quote=True)}"' in page
+        assert f'href="{html.escape(style_url, quote=True)}"' in page
         assert f"<title>{html.escape(payload)} embedded map</title>" in page
 
     @pytest.mark.skipif(shutil.which("node") is None, reason="the exported script runs in JavaScript")

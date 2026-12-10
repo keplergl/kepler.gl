@@ -58,6 +58,7 @@ function checkExportViewport(html, fixedHeight, {redux, keplerGl, onMapMount, cl
       ...keplerGl
     },
     document: {getElementById: id => (id === 'app' ? host : null)},
+    performance: clock ? {now: () => clock.now} : performance,
     window: {innerWidth: 800, innerHeight: 600, setTimeout: clock?.setTimeout ?? noop},
     ResizeObserver: class {
       constructor(callback) {

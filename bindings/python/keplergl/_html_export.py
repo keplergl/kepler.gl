@@ -9,7 +9,6 @@ import json
 import html
 import math
 import pathlib
-import re
 import sys
 import warnings
 from typing import Optional
@@ -26,8 +25,6 @@ from .serializers import (
 )
 
 DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.35"
-# Published pins with UMD CSS, from 3.1.0-alpha.1 through 3.3.0-alpha.10.
-_LEGACY_UMD_CSS = re.compile(r"v?3\.(?:1\.(?:[0-9]|10|0-alpha\.[1-7])|2\.[0-6]|3\.0-alpha\.(?:[0-9]|10))")
 
 REACT_VERSION = "19.1.0"
 REACT_DOM_VERSION = "19.1.0"
@@ -645,11 +642,11 @@ def export_map_html(
     title_html = html.escape(app_name) if app_name else "kepler.gl"
     kepler_umd = f"https://unpkg.com/kepler.gl@{kepler_gl_version}/umd"
     kepler_script_json = _json_for_script(f"{kepler_umd}/keplergl.min.js")
+    # The widget's release ships a JS-only UMD bundle. Older releases also ship CSS.
     kepler_stylesheet = ""
     if kepler_gl_version != DEFAULT_KEPLER_GL_CDN_VERSION:
         href = html.escape(f"{kepler_umd}/keplergl.min.css", quote=True)
-        attr = "href" if _LEGACY_UMD_CSS.fullmatch(kepler_gl_version) else "data-kepler-stylesheet"
-        kepler_stylesheet = f'<link rel="stylesheet" {attr}="{href}">'
+        kepler_stylesheet = f'<link href="{href}" rel="stylesheet">'
     es_module_shims_version_json = _json_for_script(ES_MODULE_SHIMS_VERSION)
 
     return f"""\
@@ -677,21 +674,6 @@ def export_map_html(
     -->
     <script>
       window.esmsInitOptions = {{shimMode: true, version: {es_module_shims_version_json}}};
-
-      // The default renderer uses styled-components. An explicitly selected
-      // renderer may also publish a stylesheet alongside its UMD bundle.
-      const stylesheet = document.querySelector('link[data-kepler-stylesheet]');
-      if (stylesheet) {{
-        const href = stylesheet.dataset.keplerStylesheet;
-        fetch(new URL('./?meta', href).href)
-          .then(response => response.ok ? response.json() : null)
-          .then(meta => {{
-            if (meta?.files?.some(file => file.path === '/umd/keplergl.min.css')) {{
-              stylesheet.href = href;
-            }}
-          }})
-          .catch(() => {{}}); // Optional styles must not prevent the map from opening.
-      }}
     </script>
     <script async src="https://ga.jspm.io/npm:es-module-shims@{ES_MODULE_SHIMS_VERSION}/dist/es-module-shims.js" crossorigin="anonymous"></script>
 

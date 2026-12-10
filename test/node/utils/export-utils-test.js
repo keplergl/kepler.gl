@@ -88,19 +88,7 @@ test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup
     onMapMount({deckGlProps}) {
       // Without a layer filter Deck draws the layers on every pass.
       const draws = deck => deckGlProps?.layerFilter?.({layer: {context: {deck}}}) ?? true;
-      const canvas = {
-        clientWidth: 1280,
-        clientHeight: 800,
-        width: 2560,
-        height: 1600,
-        ownerDocument: {defaultView: {getComputedStyle: element => element.style}},
-        style: {paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px'}
-      };
-      const hiddenCanvas = {...canvas, clientWidth: 0, clientHeight: 0, style: {}};
-      t.notOk(
-        draws({width: 300, height: 150, getCanvas: () => hiddenCanvas}),
-        'wait for layout when the canvas has no resolved CSS dimensions'
-      );
+      const canvas = {clientWidth: 1280, clientHeight: 800, width: 2560, height: 1600};
       const deck = {width: 300, height: 150, getCanvas: () => canvas};
       t.notOk(draws(deck), 'skip the placeholder viewport stretched to the size of the map');
       deck.width = canvas.clientWidth;
@@ -109,49 +97,12 @@ test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup
       t.ok(draws(deck), 'draw when the viewport matches the CSS size on a high-DPI display');
 
       // Each pane of a split map owns its canvas and can become ready independently.
-      const pane = {...canvas, clientWidth: 641, clientHeight: 800};
+      const pane = {clientWidth: 641, clientHeight: 800};
       const splitDeck = {width: 300, height: 150, getCanvas: () => pane};
       t.notOk(draws(splitDeck), 'a second map waits for its own canvas');
       splitDeck.width = 640.5;
       splitDeck.height = 800;
       t.ok(draws(splitDeck), 'a fractional pane width can draw after layout');
-
-      const paddedCanvas = {
-        ...canvas,
-        clientWidth: 953,
-        clientHeight: 701,
-        style: {
-          paddingTop: '2.5px',
-          paddingRight: '5px',
-          paddingBottom: '3.5px',
-          paddingLeft: '2px'
-        }
-      };
-      const paddedDeck = {width: 300, height: 150, getCanvas: () => paddedCanvas};
-      t.notOk(draws(paddedDeck), 'padding does not let the placeholder draw');
-      const legacyDeck = {width: 953, height: 701, getCanvas: () => paddedCanvas};
-      t.ok(draws(legacyDeck), 'older Deck versions measure the padded client box');
-
-      // Legacy Deck updates its viewport before luma resizes the canvas backing buffer.
-      let surfaceSize = [307, 156];
-      const resizingDeck = {
-        ...legacyDeck,
-        device: {canvasContext: {getCSSSize: () => surfaceSize}}
-      };
-      paddedCanvas.width = 300;
-      paddedCanvas.height = 150;
-      t.notOk(
-        draws(resizingDeck),
-        'wait when the viewport is ready but the surface is still intrinsic'
-      );
-      surfaceSize = [946, 695];
-      paddedCanvas.width = 1892;
-      paddedCanvas.height = 1390;
-      t.ok(draws(resizingDeck), 'draw after surface resize regardless of device pixel density');
-
-      paddedDeck.width = 946;
-      paddedDeck.height = 695;
-      t.ok(draws(paddedDeck), 'a padded canvas draws when Deck matches its content box');
     }
   });
   t.end();
@@ -203,9 +154,8 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
   });
 
   const flushTasks = () => new Promise(resolve => setImmediate(resolve));
-  for (const {availableAt, expected, switchStyle, installStyle, preparationMs = 0} of [
+  for (const {availableAt, expected, switchStyle, installStyle} of [
     {availableAt: 200, expected: [503, 200]},
-    {availableAt: 850, preparationMs: 650, expected: [503, 200]},
     {availableAt: Infinity, expected: [503, 503]},
     {availableAt: 0, expected: [200]},
     {availableAt: 200, expected: [503], switchStyle: true},
@@ -227,12 +177,7 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
       clock,
       redux,
       keplerGl: {
-        KeplerGlSchema: {
-          load(...args) {
-            clock.tick(preparationMs);
-            return KeplerGlSchema.load(...args);
-          }
-        },
+        KeplerGlSchema,
         keplerGlReducer,
         INITIAL_UI_STATE,
         registerEntry,
@@ -261,12 +206,12 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
     } else if (installStyle) {
       mapStore.dispatch(loadMapStyles({[basemap.id]: {...basemap, style}}));
     }
-    clock.tick(399);
+    clock.tick(299);
     await flushTasks();
-    t.equal(requests.length, 1, 'no retry before 500 ms have elapsed since the error');
+    t.equal(requests.length, 1, 'only the initial request is sent before 500 ms');
     clock.tick(1);
     await flushTasks();
-    t.equal(requests.length, expected.length, 'eligible retries run 500 ms after the first error');
+    t.equal(requests.length, expected.length, 'eligible retries run at 500 ms from startup');
     clock.tick(1000);
     await flushTasks();
     t.deepEqual(
