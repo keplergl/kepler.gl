@@ -276,7 +276,7 @@ export type KeplerApplicationConfig = {
   /** Whether to show the option to switch to the globe view. Enabled by default. */
   enableGlobeView?: boolean;
 
-  /** Crossfade when entering or leaving globe view on supported browsers. Enabled by default. */
+  /** Animate the map projection when entering or leaving globe view on supported browsers. Enabled by default. */
   enableGlobeViewTransition?: boolean;
 
   /** Whether to enable the layer groups feature. Enabled by default. */

@@ -6,6 +6,9 @@ import {act, createEvent, fireEvent, render, screen} from '@testing-library/reac
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
+// @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
+import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
+import {buildProjectionMesh, projectionField} from './map/projection-mix';
 import {ScatterplotLayer} from '@deck.gl/layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
@@ -102,7 +105,11 @@ describe('globe view transitions', () => {
           width: 400,
           height: 300,
           pitch,
-          globe: {...INITIAL_MAP_STATE.globe, enabled: globe}
+          globe: {
+            ...INITIAL_MAP_STATE.globe,
+            enabled: globe,
+            config: {...INITIAL_MAP_STATE.globe?.config, stars: false}
+          }
         }}
         mapStyle={INITIAL_MAP_STYLE}
         mapControls={INITIAL_UI_STATE.mapControls}
@@ -123,11 +130,36 @@ describe('globe view transitions', () => {
       )
     });
     const canvas = view.container.querySelector('canvas')!;
-    const transition = {skipTransition: jest.fn(), ready: Promise.resolve()};
+    const camera = {width: 400, height: 300, longitude: 179, latitude: 35, zoom: 2};
+    ref.current._deck = {
+      isInitialized: true,
+      getViewports: () => [
+        canvas.dataset.mode === 'globe'
+          ? new GlobeViewport(camera)
+          : new WebMercatorViewport({...camera, pitch: ref.current.props.mapState.pitch})
+      ]
+    };
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      createImageData: (w, h) => ({data: new Uint8ClampedArray(w * h * 4)}),
+      putImageData: jest.fn()
+    } as any);
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/png;base64,test');
+    let ready!: () => void;
+    const transition = {
+      skipTransition: jest.fn(),
+      ready: new Promise<void>(resolve => {
+        ready = resolve;
+      }),
+      finished: new Promise<void>(() => undefined)
+    };
     const capture = jest.fn((_update: () => Promise<void>) => transition);
     if (supported) Object.assign(canvas.parentElement!, {startViewTransition: capture});
     return {
       canvas,
+      ready,
+      filters: () => view.container.querySelectorAll('filter'),
       capture,
       transition,
       ref,
@@ -137,9 +169,10 @@ describe('globe view transitions', () => {
     };
   }
 
-  test('crossfades in both directions using the same map canvas and waits for the destination frame', async () => {
+  test('reprojects both surfaces using the same map canvas and waits for the destination frame', async () => {
     expect(getApplicationConfig().enableGlobeViewTransition).toBe(true);
-    const {canvas, capture, switchTo, draw, ref} = setup();
+    jest.useFakeTimers();
+    const {canvas, capture, switchTo, draw, ref, ready, filters} = setup();
     switchTo(false, 50);
     expect(capture).not.toHaveBeenCalled();
     switchTo(true);
@@ -151,6 +184,15 @@ describe('globe view transitions', () => {
     expect(canvas.dataset.mode).toBe('globe');
     draw();
     await frame;
+    ready();
+    await Promise.resolve();
+    act(() => jest.advanceTimersByTime(320));
+    // Both snapshots must sample displaced coordinates during the same intermediate frame.
+    const [flatFilter, globeFilter] = Array.from(filters());
+    const displacement = (filter: SVGFilterElement) =>
+      Number(filter.querySelector('feDisplacementMap')?.getAttribute('scale'));
+    expect(displacement(flatFilter)).toBeLessThan(-1);
+    expect(displacement(globeFilter)).toBeGreaterThan(1);
     switchTo(false, 50);
     expect(canvas.dataset.mode).toBe('globe');
     act(() => {
@@ -167,7 +209,64 @@ describe('globe view transitions', () => {
     ref.current._onMapRender();
     await frame;
     expect(done).toHaveBeenCalled();
+    expect(displacement(filters()[0])).toBe(0);
+    expect(displacement(filters()[1])).toBeLessThan(-1);
     expect(canvas.isConnected).toBe(true);
+  });
+
+  test.each([
+    [0, 0],
+    [50, 24]
+  ])(
+    'registers a landmark across the antimeridian at intermediate projections (pitch %s, bearing %s)',
+    (pitch, bearing) => {
+      const camera = {width: 1000, height: 600, longitude: 179, latitude: 35, zoom: 2};
+      const flat = new WebMercatorViewport({...camera, pitch, bearing});
+      const globe = new GlobeViewport(camera);
+      // The same longitude on the plane's camera-adjacent world and on the globe.
+      const start = flat.project([225, 20]);
+      const end = globe.project([-135, 20]);
+      expect(Math.hypot(end[0] - start[0], end[1] - start[1])).toBeGreaterThan(20);
+      const mesh = buildProjectionMesh(flat, globe)!;
+      const pixels = new Uint8ClampedArray(mesh.cols * mesh.rows * 4);
+      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        projectionField(mesh, t, pixels);
+        const position = start.map((p, axis) => p + t * (end[axis] - p));
+        const x = (position[0] * mesh.cols) / mesh.width - 0.5;
+        const y = (position[1] * mesh.rows) / mesh.height - 0.5;
+        const x0 = Math.floor(x),
+          y0 = Math.floor(y);
+        const pixel = (dx: number, dy: number, channel: number) =>
+          pixels[((y0 + dy) * mesh.cols + x0 + dx) * 4 + channel];
+        expect(pixel(0, 0, 2)).toBe(255);
+        for (const axis of [0, 1]) {
+          // SVG interpolates between texel centers when scaling the field to the pane.
+          const nx = x - x0,
+            ny = y - y0;
+          const byte =
+            (1 - ny) * ((1 - nx) * pixel(0, 0, axis) + nx * pixel(1, 0, axis)) +
+            ny * ((1 - nx) * pixel(0, 1, axis) + nx * pixel(1, 1, axis));
+          const delta = (byte / 255 - 0.5) * 2 * mesh.maxDelta;
+          expect(Math.abs(position[axis] - t * delta - start[axis])).toBeLessThan(5);
+          expect(Math.abs(position[axis] + (1 - t) * delta - end[axis])).toBeLessThan(5);
+        }
+      }
+    }
+  );
+
+  test('a folded world exposes the globe background outside the limb and skips a resized pane', () => {
+    const camera = {width: 1000, height: 600, longitude: 0, latitude: 0, zoom: 1};
+    const flat = new WebMercatorViewport(camera);
+    const globe = new GlobeViewport(camera);
+    const mesh = buildProjectionMesh(flat, globe)!;
+    const field = new Uint8ClampedArray(mesh.cols * mesh.rows * 4);
+    const center = (Math.floor(mesh.rows / 2) * mesh.cols + Math.floor(mesh.cols / 2)) * 4;
+    projectionField(mesh, 0, field);
+    expect(field[2]).toBe(255);
+    projectionField(mesh, 1, field);
+    expect(field[2]).toBe(0);
+    expect(field[center + 2]).toBe(255);
+    expect(buildProjectionMesh(flat, new GlobeViewport({...camera, width: 750}))).toBeNull();
   });
 
   test('a slow basemap releases the snapshot and a superseded capture cannot replay the old mode', async () => {
@@ -191,23 +290,32 @@ describe('globe view transitions', () => {
     await act(() => capture.mock.calls[2][0]());
   });
 
-  test.each(['disabled', 'reduced motion', 'unsupported', 'export'])(
-    'switches immediately for %s',
-    reason => {
-      if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
-      if (reason === 'reduced motion') {
-        window.matchMedia = query =>
-          ({matches: query === '(prefers-reduced-motion: reduce)'} as MediaQueryList);
-      }
-      const {canvas, capture, switchTo} = setup({
-        supported: reason !== 'unsupported',
-        isExport: reason === 'export'
-      });
-      switchTo(true);
-      expect(canvas.dataset.mode).toBe('globe');
-      expect(capture).not.toHaveBeenCalled();
+  test.each([
+    'disabled',
+    'reduced motion',
+    'unsupported',
+    'export',
+    'initializing',
+    'multiple views'
+  ])('switches immediately for %s', reason => {
+    if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
+    if (reason === 'reduced motion') {
+      window.matchMedia = query =>
+        ({matches: query === '(prefers-reduced-motion: reduce)'} as MediaQueryList);
     }
-  );
+    const {canvas, capture, switchTo, ref} = setup({
+      supported: reason !== 'unsupported',
+      isExport: reason === 'export'
+    });
+    if (reason === 'initializing') ref.current._deck = {isInitialized: false};
+    if (reason === 'multiple views') {
+      const [viewport] = ref.current._deck.getViewports();
+      ref.current._deck.getViewports = () => [viewport, viewport];
+    }
+    switchTo(true);
+    expect(canvas.dataset.mode).toBe('globe');
+    expect(capture).not.toHaveBeenCalled();
+  });
 });
 
 describe('annotation placement during map initialization', () => {

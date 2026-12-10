@@ -397,6 +397,11 @@ export default function MapContainerFactory(
     _deck: any = null;
     _map: GetMapRef | null = null;
     _ref = createRef<HTMLDivElement>();
+    _getTransitionViewport = () => {
+      if (!this._deck?.isInitialized) return undefined;
+      const viewports = this._deck.getViewports();
+      return viewports.length === 1 ? viewports[0] : undefined;
+    };
     _projectionFrame = {current: null as ((globe: boolean) => void) | null};
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
@@ -2104,6 +2109,7 @@ export default function MapContainerFactory(
             globe={Boolean(mapState.globe?.enabled)}
             enabled={!isExport && getApplicationConfig().enableGlobeViewTransition}
             frameListener={this._projectionFrame}
+            getViewport={this._getTransitionViewport}
             style={surfaceStyle}
           >
             {deck}
