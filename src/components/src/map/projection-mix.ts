@@ -22,6 +22,8 @@ function camera(state: MapState, index: number): Camera {
 
 const DURATION = 850;
 const HANDOFF = 0.14;
+const FADE_SPAN = HANDOFF / 3;
+type BasemapPart = 'ground' | 'overlay';
 const RADIUS = 256;
 
 export class ProjectionMix {
@@ -39,7 +41,15 @@ export class ProjectionMix {
   // Switch cartography on a stationary plane. The detailed native map must
   // be gone before the first geographic vertex departs from that plane.
   get nativeOpacity() {
-    return Math.min(1, Math.max(0, (HANDOFF - this.fraction) / (HANDOFF / 2)));
+    return Math.min(1, Math.max(0, (HANDOFF - this.fraction) / FADE_SPAN));
+  }
+
+  basemapOpacity(part: BasemapPart) {
+    // Water and imagery cover the ground. As we return to flat, remove that
+    // ground first so translucent water blends directly onto the native ocean.
+    const start = part === 'ground' ? FADE_SPAN : 0;
+    const t = Math.max(0, Math.min(1, (this.fraction - start) / FADE_SPAN));
+    return t * t * (3 - 2 * t);
   }
 
   cameraUniforms(view: Viewport) {
@@ -176,7 +186,7 @@ uniform projectionMixUniforms {
   float curvature;
   float referenceX;
   float fraction;
-  float basemap;
+  float basemapOpacity;
   float repeatWorld;
   vec4 origin;
   vec3 eye;
@@ -192,7 +202,7 @@ out float projectionMixOpacity;
     curvature: 'f32',
     referenceX: 'f32',
     fraction: 'f32',
-    basemap: 'f32',
+    basemapOpacity: 'f32',
     repeatWorld: 'f32',
     origin: 'vec4<f32>',
     eye: 'vec3<f32>',
@@ -250,7 +260,7 @@ out float projectionMixOpacity;
       projectionMixHorizon = dot(normal, projectionMix.eye - surface);
       bool extraWorld = projectionMix.repeatWorld < 0.5 && (x < 0. || x > 512.);
       float fade = smoothstep(0., ${HANDOFF / 2}, projectionMix.fraction);
-      projectionMixOpacity = projectionMix.tileOpacity * mix(1., fade, extraWorld ? 1. : projectionMix.basemap);
+      projectionMixOpacity = projectionMix.tileOpacity * min(projectionMix.basemapOpacity, extraWorld ? fade : 1.);
     `,
     'fs:DECKGL_FILTER_COLOR': `
       if (projectionMixHorizon < 0. || projectionMixOpacity <= 0.) discard;
@@ -285,7 +295,7 @@ function referenceX(flat: WebMercatorViewport, longitude?: number) {
 
 class ProjectionExtension extends LayerExtension<{
   mix: ProjectionMix;
-  basemap: boolean;
+  basemap?: BasemapPart;
   strip?: number;
 }> {
   static extensionName = 'ProjectionExtension';
@@ -298,7 +308,7 @@ class ProjectionExtension extends LayerExtension<{
     const {mix, basemap, strip} = extension.opts;
     const frame = mix.cameraUniforms(this.context.viewport);
     const tile = basemap && strip === undefined ? getBasemapTile(this) : undefined;
-    const stroke = basemap && this instanceof PathLayer;
+    const stroke = Boolean(basemap) && this instanceof PathLayer;
     // Ground and water can cover the native map while still flat. Bring in
     // the globe's line style with the bend, symmetrically in either direction.
     const k = frame.curvature;
@@ -310,7 +320,7 @@ class ProjectionExtension extends LayerExtension<{
         tileOpacity: tileVisible ? strokeOpacity : 0,
         referenceX: referenceX(mix.flat, tile ? (tile.bbox.west + tile.bbox.east) / 2 : strip),
         fraction: mix.fraction,
-        basemap: Number(basemap),
+        basemapOpacity: basemap ? mix.basemapOpacity(basemap) : 1,
         repeatWorld: Number(mix.repeat)
       }
     });
@@ -372,7 +382,12 @@ export function projectionTileset(getMix: () => ProjectionMix | null): typeof Ti
   };
 }
 
-export function projectLayer(layer: Layer, mix: ProjectionMix, basemap = false, strip?: number) {
+export function projectLayer(
+  layer: Layer,
+  mix: ProjectionMix,
+  basemap?: BasemapPart,
+  strip?: number
+) {
   return layer.clone({
     extensions: [...layer.props.extensions, new ProjectionExtension({mix, basemap, strip})]
   });
@@ -388,11 +403,12 @@ export function projectBasemap(
   return layers.flatMap(layer => {
     if (layer.id.startsWith('globe-basemap-') || layer.id.startsWith('globe-satellite-')) {
       const tiles = layer.clone({TilesetClass} as any);
-      return [mix ? projectLayer(tiles, mix, true) : tiles];
+      return [mix ? projectLayer(tiles, mix, 'overlay') : tiles];
     }
     if (!mix) return [layer];
     if (layer.id !== 'globe-background' && layer.id !== 'globe-background-north-pole') return [];
-    const south = layer.id === 'globe-background' ? -90 : 85;
+    const basemapPart = layer.id === 'globe-background' ? 'ground' : 'overlay';
+    const south = basemapPart === 'ground' ? -90 : 85;
     return [-180, -90, 0, 90].map(west => {
       const east = west + 90;
       const strip = layer.clone({
@@ -407,7 +423,7 @@ export function projectBasemap(
         ],
         parameters: {...layer.props.parameters, cullMode: 'none'}
       });
-      return projectLayer(strip, mix, true, west + 45);
+      return projectLayer(strip, mix, basemapPart, west + 45);
     });
   });
 }

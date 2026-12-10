@@ -232,6 +232,43 @@ describe('globe view transitions', () => {
     }
   });
 
+  test('maintains the ocean color over the ground and polar cap throughout both handoffs', () => {
+    const map = setup();
+    for (const entering of [true, false]) {
+      map.switchTo(entering);
+      const mix = map.projection();
+      const viewport = new GlobeViewport(mix.globeCamera);
+      const layers = map.props().layers;
+      const ground = layers.find(l => l.id === 'globe-background-0');
+      const water = layers.find(l => l.id.startsWith('globe-basemap-mvt'));
+      const cap = layers.find(l => l.id === 'globe-background-north-pole-0');
+      const opacity = layer => {
+        const extension = layer.props.extensions[0];
+        const setShaderModuleProps = jest.fn();
+        extension.draw.call(
+          {props: layer.props, context: {viewport}, setShaderModuleProps},
+          {},
+          extension
+        );
+        return setShaderModuleProps.mock.lastCall[0].projectionMix.basemapOpacity;
+      };
+      let partialWaterFrames = 0;
+      for (let ms = 0; ms <= 850; ms += 5) {
+        mix.advance(ms);
+        const waterAlpha = opacity(water);
+        expect(opacity(cap)).toBe(waterAlpha);
+        if (waterAlpha > 0 && waterAlpha < 1) partialWaterFrames++;
+        // Composite a dark ocean (80) over pale ground (220) and black sky.
+        // When both basemaps agree on ocean color it must stay constant.
+        const groundAlpha = opacity(ground);
+        const underneath = 220 * groundAlpha + 80 * mix.nativeOpacity * (1 - groundAlpha);
+        expect(80 * waterAlpha + underneath * (1 - waterAlpha)).toBeCloseTo(80, 8);
+      }
+      expect(partialWaterFrames).toBeGreaterThan(1);
+      act(() => jest.advanceTimersByTime(1000));
+    }
+  });
+
   test('keeps the map visible through a half turn from a south-up flat camera', () => {
     const map = setup({}, 180);
     map.switchTo(true);
