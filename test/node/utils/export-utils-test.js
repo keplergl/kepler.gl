@@ -205,8 +205,9 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
   });
 
   const flushTasks = () => new Promise(resolve => setImmediate(resolve));
-  for (const {availableAt, expected, switchStyle, installStyle} of [
+  for (const {availableAt, expected, switchStyle, installStyle, preparationMs = 0} of [
     {availableAt: 200, expected: [503, 200]},
+    {availableAt: 850, preparationMs: 650, expected: [503, 200]},
     {availableAt: Infinity, expected: [503, 503]},
     {availableAt: 0, expected: [200]},
     {availableAt: 200, expected: [503], switchStyle: true},
@@ -228,7 +229,12 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
       clock,
       redux,
       keplerGl: {
-        KeplerGlSchema,
+        KeplerGlSchema: {
+          load(...args) {
+            clock.tick(preparationMs);
+            return KeplerGlSchema.load(...args);
+          }
+        },
         keplerGlReducer,
         INITIAL_UI_STATE,
         registerEntry,
@@ -257,12 +263,12 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
     } else if (installStyle) {
       mapStore.dispatch(loadMapStyles({[basemap.id]: {...basemap, style}}));
     }
-    clock.tick(299);
+    clock.tick(399);
     await flushTasks();
-    t.equal(requests.length, 1, 'only the initial request is sent before 500 ms');
+    t.equal(requests.length, 1, 'no retry before 500 ms have elapsed since the error');
     clock.tick(1);
     await flushTasks();
-    t.equal(requests.length, expected.length, 'eligible retries run at 500 ms from startup');
+    t.equal(requests.length, expected.length, 'eligible retries run 500 ms after the first error');
     clock.tick(1000);
     await flushTasks();
     t.deepEqual(

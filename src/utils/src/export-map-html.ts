@@ -373,8 +373,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
 
           const middleWares = (function createMiddlewares(keplerGl) {
             // The mount-time style load can share the request started by addDataToMap.
-            // Preserve the old 500 ms recovery window without delaying the saved camera.
-            const retryAt = performance.now() + 500;
+            // Give the basemap time to recover even when preparing the saved map took a while.
             let styleToRetry = savedStyleType || keplerGl.DEFAULT_BASE_MAP_STYLE;
             let retryScheduled = false;
             const retryInitialBasemap = ({dispatch, getState}) => next => action => {
@@ -397,7 +396,7 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                   if (id && !getState().keplerGl.map.mapStyle.isLoading[id]) {
                     dispatch(keplerGl.mapStyleChange(id));
                   }
-                }, Math.max(0, retryAt - performance.now()));
+                }, 500);
               }
               return result;
             };
