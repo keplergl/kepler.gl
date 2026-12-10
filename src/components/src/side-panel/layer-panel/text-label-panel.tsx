@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {ColorRange} from '@kepler.gl/types';
+import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, LAYER_TEXT_CONFIGS} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
-import React, {PureComponent} from 'react';
+import {Field, LayerTextLabel} from '@kepler.gl/types';
+import React, {memo, useRef, useState} from 'react';
 import styled from 'styled-components';
 
-import {Add} from '../../common/icons';
+import FieldSelectorFactory from '../../common/field-selector';
+import {Add, ArrowDown, ArrowRight} from '../../common/icons';
 import ItemSelector from '../../common/item-selector/item-selector';
 import RangeSliderFactory from '../../common/range-slider';
 import {
@@ -17,21 +19,45 @@ import {
   SpaceBetweenFlexbox
 } from '../../common/styled-components';
 import Switch from '../../common/switch';
-import LayerConfigGroupFactory, {
-  ConfigGroupCollapsibleContent,
-  ConfigGroupCollapsibleHeader
-} from './layer-config-group';
-
-import {ALL_FIELD_TYPES, LAYER_TEXT_CONFIGS, DEFAULT_TEXT_LABEL} from '@kepler.gl/constants';
-import {Field, LayerTextLabel, RGBAColor, RGBColor} from '@kepler.gl/types';
-import FieldSelectorFactory from '../../common/field-selector';
-import ColorSelectorFactory from './color-selector';
+import ColorSelectorFactory, {ColorBlock} from './color-selector';
+import LayerConfigGroupFactory from './layer-config-group';
 
 const SwitchWrapper = styled.div`
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  line-height: 11px;
   margin-bottom: 8px;
+`;
+
+const RowButton = styled(Button).attrs({link: true, small: true, type: 'button'})`
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 6px 0;
+  color: ${props => props.theme.textColor};
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.activeColor};
+    outline-offset: -2px;
+  }
+`;
+
+const FieldName = styled.span`
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+const Swatch = styled(ColorBlock)`
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0 6px;
+`;
+
+const EditorContent = styled.div`
+  padding-left: 12px;
 `;
 
 type TextLabelPanelProps = {
@@ -41,6 +67,20 @@ type TextLabelPanelProps = {
   textLabel: LayerTextLabel[];
   updateLayerTextLabel: (idx: number | 'all', prop: string, value: any) => void;
 };
+
+function EditorSection({title, children}: {title: string; children: React.ReactNode}) {
+  const [open, setOpen] = useState(false);
+  const Chevron = open ? ArrowDown : ArrowRight;
+  return (
+    <>
+      <RowButton aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Chevron height="12px" />
+        <FormattedMessage id={title} />
+      </RowButton>
+      {open ? children : null}
+    </>
+  );
+}
 
 TextLabelPanelFactory.deps = [
   RangeSliderFactory,
@@ -55,199 +95,271 @@ function TextLabelPanelFactory(
   FieldSelector: ReturnType<typeof FieldSelectorFactory>,
   ColorSelector: ReturnType<typeof ColorSelectorFactory>
 ): React.ComponentType<TextLabelPanelProps> {
-  class TextLabelPanel extends PureComponent<TextLabelPanelProps> {
-    render() {
-      const {updateLayerTextLabel, textLabel, fields, enableAngleField} = this.props;
-      const angleFields = enableAngleField
-        ? fields.filter(
-            ({type}) => type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real
-          )
-        : [];
-      const currentFields = textLabel.map(tl => tl.field && tl.field.name).filter(d => Boolean(d));
-
-      return (
-        <LayerConfigGroup label={'panel.text.label'} collapsible>
-          <ConfigGroupCollapsibleHeader>
-            <FieldSelector
-              fields={fields}
-              value={currentFields as string[]}
-              onSelect={selected => updateLayerTextLabel('all', 'fields', selected)}
-              multiSelect
+  function LabelEditor({
+    label,
+    id,
+    fields,
+    angleFields,
+    onChange
+  }: {
+    label: LayerTextLabel;
+    id: string;
+    fields: Field[];
+    angleFields: Field[];
+    onChange: (prop: keyof LayerTextLabel, value: unknown) => void;
+  }) {
+    return (
+      <EditorContent>
+        <SidePanelSection>
+          <FieldSelector
+            fields={fields}
+            value={label.field?.name}
+            onSelect={field => onChange('field', field)}
+            erasable
+          />
+        </SidePanelSection>
+        <SidePanelSection>
+          <PanelLabel>
+            <FormattedMessage id="panel.text.fontSize" />
+          </PanelLabel>
+          <RangeSlider
+            {...LAYER_TEXT_CONFIGS.fontSize}
+            value1={label.size}
+            onChange={v => onChange('size', v[1])}
+          />
+        </SidePanelSection>
+        <SidePanelSection>
+          <PanelLabel>
+            <FormattedMessage id="panel.text.fontColor" />
+          </PanelLabel>
+          <ColorSelector
+            colorSets={[{selectedColor: label.color, setColor: v => onChange('color', v)}]}
+          />
+        </SidePanelSection>
+        <EditorSection title="layer.appearance">
+          <SidePanelSection>
+            <PanelLabel>
+              <FormattedMessage id="panel.text.fontWeight" />
+            </PanelLabel>
+            <RangeSlider
+              {...LAYER_TEXT_CONFIGS.fontWeight}
+              value1={label.weight ?? DEFAULT_TEXT_LABEL.weight}
+              onChange={v => onChange('weight', v[1])}
             />
-          </ConfigGroupCollapsibleHeader>
-          <ConfigGroupCollapsibleContent>
+          </SidePanelSection>
+          <SidePanelSection>
+            <PanelLabel>
+              <FormattedMessage id="panel.text.outlineWidth" />
+            </PanelLabel>
+            <RangeSlider
+              {...LAYER_TEXT_CONFIGS.outlineWidth}
+              value1={label.outlineWidth}
+              onChange={v => onChange('outlineWidth', v[1])}
+            />
+          </SidePanelSection>
+          {label.outlineWidth > 0 ? (
             <SidePanelSection>
-              <SwitchWrapper>
-                <PanelLabel>
-                  <FormattedMessage id="panel.text.collisionEnabled" />
-                </PanelLabel>
-                <Switch
-                  checked={Boolean(textLabel[0]?.collisionEnabled)}
-                  id={`${this.props.id}-textCollisionEnabled`}
-                  onChange={() =>
-                    updateLayerTextLabel('all', 'collisionEnabled', !textLabel[0]?.collisionEnabled)
+              <PanelLabel>
+                <FormattedMessage id="panel.text.outlineColor" />
+              </PanelLabel>
+              <ColorSelector
+                useOpacity
+                colorSets={[
+                  {
+                    selectedColor: label.outlineColor,
+                    setColor: v => onChange('outlineColor', v)
                   }
-                />
-              </SwitchWrapper>
+                ]}
+              />
             </SidePanelSection>
-            {textLabel.map((tl, idx) => (
-              <div key={`${tl.field ? tl.field.name : 'null'}-${idx}`}>
-                <PanelLabel>
-                  <FormattedMessage id={'panel.text.labelWithId'} values={{labelId: idx + 1}} />
-                </PanelLabel>
-                <SidePanelSection>
-                  <FieldSelector
-                    fields={fields}
-                    value={(tl.field && tl.field.name) || 'placeholder.selectField'}
-                    placeholder={'placeholder.empty'}
-                    onSelect={v => updateLayerTextLabel(idx, 'field', v)}
-                    erasable
-                  />
-                </SidePanelSection>
-                {tl.field && angleFields.length > 0 ? (
-                  <SidePanelSection>
-                    <PanelLabel>
-                      <FormattedMessage id="panel.text.angleField" />
-                    </PanelLabel>
-                    <FieldSelector
-                      fields={angleFields}
-                      value={tl.angleField || 'placeholder.selectField'}
-                      onSelect={field =>
-                        updateLayerTextLabel(
-                          idx,
-                          'angleField',
-                          (field as Field | null)?.name ?? null
-                        )
-                      }
-                      erasable
-                    />
-                  </SidePanelSection>
-                ) : null}
-                <SidePanelSection>
-                  <PanelLabel>
-                    <FormattedMessage id="panel.text.fontSize" />
-                  </PanelLabel>
-                  <RangeSlider
-                    {...LAYER_TEXT_CONFIGS.fontSize}
-                    value1={tl.size}
-                    isRanged={false}
-                    onChange={v => updateLayerTextLabel(idx, 'size', v[1])}
-                  />
-                </SidePanelSection>
-                <SidePanelSection>
-                  <PanelLabel>
-                    <FormattedMessage id="panel.text.fontWeight" />
-                  </PanelLabel>
-                  <RangeSlider
-                    {...LAYER_TEXT_CONFIGS.fontWeight}
-                    value1={tl.weight ?? DEFAULT_TEXT_LABEL.weight}
-                    isRanged={false}
-                    onChange={v => updateLayerTextLabel(idx, 'weight', v[1])}
-                  />
-                </SidePanelSection>
-                <SidePanelSection>
-                  <PanelLabel>
-                    <FormattedMessage id="panel.text.fontColor" />
-                  </PanelLabel>
-                  <ColorSelector
-                    colorSets={[
-                      {
-                        selectedColor: tl.color,
-                        setColor: (v: RGBColor | RGBAColor | ColorRange) =>
-                          updateLayerTextLabel(idx, 'color', v)
-                      }
-                    ]}
-                  />
-                </SidePanelSection>
-
-                <SidePanelSection>
-                  <PanelLabel>
-                    <FormattedMessage id="panel.text.outlineWidth" />
-                  </PanelLabel>
-                  <RangeSlider
-                    {...LAYER_TEXT_CONFIGS.outlineWidth}
-                    value1={tl.outlineWidth}
-                    isRanged={false}
-                    onChange={v => updateLayerTextLabel(idx, 'outlineWidth', v[1])}
-                  />
-                </SidePanelSection>
-                <SidePanelSection>
-                  <PanelLabel>
-                    <FormattedMessage id="panel.text.outlineColor" />
-                  </PanelLabel>
-                  <ColorSelector
-                    colorSets={[
-                      {
-                        selectedColor: tl.outlineColor,
-                        setColor: v => updateLayerTextLabel(idx, 'outlineColor', v)
-                      }
-                    ]}
-                    useOpacity={true}
-                  />
-                </SidePanelSection>
-
-                <SidePanelSection>
-                  <SwitchWrapper>
-                    <PanelLabel>
-                      <FormattedMessage id="panel.text.backgroundColor" />
-                    </PanelLabel>
-                    <Switch
-                      checked={tl.background}
-                      id={`${this.props.id}-textBackgroundEnabled-${idx}`}
-                      onChange={() => updateLayerTextLabel(idx, 'background', !tl.background)}
-                    />
-                  </SwitchWrapper>
-
-                  <ColorSelector
-                    colorSets={[
-                      {
-                        selectedColor: tl.backgroundColor ?? [0, 0, 0, 255],
-                        setColor: v => updateLayerTextLabel(idx, 'backgroundColor', v)
-                      }
-                    ]}
-                    useOpacity={true}
-                    disabled={!tl.background}
-                  />
-                </SidePanelSection>
-
-                <SidePanelSection>
-                  <SpaceBetweenFlexbox>
-                    <SBFlexboxItem>
-                      <PanelLabel>
-                        <FormattedMessage id="panel.text.textAnchor" />
-                      </PanelLabel>
-                      <ItemSelector
-                        {...LAYER_TEXT_CONFIGS.textAnchor}
-                        selectedItems={tl.anchor}
-                        onChange={val => updateLayerTextLabel(idx, 'anchor', val)}
-                      />
-                    </SBFlexboxItem>
-                    <SBFlexboxItem>
-                      <PanelLabel>
-                        <FormattedMessage id="panel.text.alignment" />
-                      </PanelLabel>
-                      <ItemSelector
-                        {...LAYER_TEXT_CONFIGS.textAlignment}
-                        selectedItems={tl.alignment}
-                        onChange={val => updateLayerTextLabel(idx, 'alignment', val)}
-                      />
-                    </SBFlexboxItem>
-                  </SpaceBetweenFlexbox>
-                </SidePanelSection>
-              </div>
-            ))}
+          ) : null}
+          <SwitchWrapper>
+            <PanelLabel htmlFor={id}>
+              <FormattedMessage id="panel.text.backgroundColor" />
+            </PanelLabel>
+            <Switch
+              checked={label.background}
+              id={id}
+              onChange={() => onChange('background', !label.background)}
+            />
+          </SwitchWrapper>
+          {label.background ? (
             <SidePanelSection>
-              <Button link onClick={() => updateLayerTextLabel(textLabel.length, '', null)}>
-                <Add height="12px" />
-                <FormattedMessage id="panel.text.addMoreLabel" />
-              </Button>
+              <ColorSelector
+                useOpacity
+                colorSets={[
+                  {
+                    selectedColor: label.backgroundColor ?? [0, 0, 0, 255],
+                    setColor: v => onChange('backgroundColor', v)
+                  }
+                ]}
+              />
             </SidePanelSection>
-          </ConfigGroupCollapsibleContent>
-        </LayerConfigGroup>
-      );
-    }
+          ) : null}
+        </EditorSection>
+        <EditorSection title="annotationManager.textPlacement">
+          <SidePanelSection>
+            <SpaceBetweenFlexbox>
+              <SBFlexboxItem>
+                <PanelLabel>
+                  <FormattedMessage id="panel.text.textAnchor" />
+                </PanelLabel>
+                <ItemSelector
+                  {...LAYER_TEXT_CONFIGS.textAnchor}
+                  selectedItems={label.anchor}
+                  onChange={v => onChange('anchor', v)}
+                />
+              </SBFlexboxItem>
+              <SBFlexboxItem>
+                <PanelLabel>
+                  <FormattedMessage id="panel.text.alignment" />
+                </PanelLabel>
+                <ItemSelector
+                  {...LAYER_TEXT_CONFIGS.textAlignment}
+                  selectedItems={label.alignment}
+                  onChange={v => onChange('alignment', v)}
+                />
+              </SBFlexboxItem>
+            </SpaceBetweenFlexbox>
+          </SidePanelSection>
+          {angleFields.length ? (
+            <SidePanelSection>
+              <PanelLabel>
+                <FormattedMessage id="panel.text.angleField" />
+              </PanelLabel>
+              <FieldSelector
+                fields={angleFields}
+                value={label.angleField}
+                onSelect={field => onChange('angleField', (field as Field | null)?.name ?? null)}
+                erasable
+              />
+            </SidePanelSection>
+          ) : null}
+        </EditorSection>
+      </EditorContent>
+    );
   }
 
+  const TextLabelPanel = memo(function TextLabelPanel({
+    id,
+    fields,
+    enableAngleField,
+    textLabel,
+    updateLayerTextLabel
+  }: TextLabelPanelProps) {
+    const [selected, setSelected] = useState<number | 'add' | null>(null);
+    const addButton = useRef<HTMLButtonElement>(null);
+    const fieldNames = [
+      ...new Set(textLabel.flatMap(label => (label.field ? [label.field.name] : [])))
+    ];
+    const angleFields = enableAngleField
+      ? fields.filter(({type}) => type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real)
+      : [];
+
+    const selectFields = (selection: Field[]) => {
+      if (textLabel.length === 1 && !textLabel[0].field && selection.length === 1) {
+        // Reassign the last cleared label without discarding its style.
+        setSelected(0);
+        updateLayerTextLabel(0, 'field', selection[0]);
+        return;
+      }
+      const selectedNames = new Set(selection.map(field => field.name));
+      const kept = textLabel.filter(label => label.field && selectedNames.has(label.field.name));
+      if (selection.some(field => !fieldNames.includes(field.name))) {
+        // The reducer keeps existing instances in order, then appends new fields.
+        setSelected(kept.length);
+      } else if (typeof selected === 'number') {
+        const nextIndex = kept.indexOf(textLabel[selected]);
+        setSelected(nextIndex < 0 ? null : nextIndex);
+      }
+      updateLayerTextLabel('all', 'fields', selection);
+    };
+
+    const addField = (field: Field) => {
+      const empty = textLabel.findIndex(label => !label.field);
+      const index = empty < 0 ? textLabel.length : empty;
+      setSelected(index);
+      updateLayerTextLabel(index, 'field', field);
+      addButton.current?.focus();
+    };
+
+    return (
+      <LayerConfigGroup label="panel.text.label">
+        <FieldSelector
+          fields={fields}
+          value={fieldNames}
+          onSelect={selected => selectFields((selected ?? []) as Field[])}
+          multiSelect
+          closeOnSelect={false}
+        />
+        {fieldNames.length ? (
+          <SwitchWrapper>
+            <PanelLabel htmlFor={`${id}-textCollisionEnabled`}>
+              <FormattedMessage id="panel.text.collisionEnabled" />
+            </PanelLabel>
+            <Switch
+              checked={Boolean(textLabel[0]?.collisionEnabled)}
+              id={`${id}-textCollisionEnabled`}
+              onChange={() =>
+                updateLayerTextLabel('all', 'collisionEnabled', !textLabel[0]?.collisionEnabled)
+              }
+            />
+          </SwitchWrapper>
+        ) : null}
+        <Button
+          ref={addButton}
+          link
+          small
+          type="button"
+          aria-expanded={selected === 'add'}
+          onClick={() => setSelected(selected === 'add' ? null : 'add')}
+        >
+          <Add height="12px" />
+          <FormattedMessage id="panel.text.addMoreLabel" />
+        </Button>
+        {selected === 'add' ? (
+          <SidePanelSection>
+            <FieldSelector
+              fields={fields}
+              onSelect={field => field && addField(field as Field)}
+              erasable={false}
+            />
+          </SidePanelSection>
+        ) : null}
+        {textLabel.map((label, index) => {
+          if (!label.field) return null;
+          const open = index === selected;
+          const Chevron = open ? ArrowDown : ArrowRight;
+          const name =
+            fields.find(field => field.name === label.field?.name)?.displayName ||
+            label.field.displayName ||
+            label.field.name;
+          return (
+            <div key={`${index}-${label.field.name}`}>
+              <RowButton aria-expanded={open} onClick={() => setSelected(open ? null : index)}>
+                <Chevron height="12px" />
+                <FieldName title={name}>{name}</FieldName>
+                <Swatch as="span" aria-hidden="true" backgroundcolor={label.color} />
+                {label.size} px
+              </RowButton>
+              {open ? (
+                <LabelEditor
+                  id={`${id}-textBackgroundEnabled-${index}`}
+                  label={label}
+                  fields={fields}
+                  angleFields={angleFields}
+                  onChange={(prop, value) => {
+                    if (prop === 'field' && !value) setSelected(null);
+                    updateLayerTextLabel(index, prop, value);
+                  }}
+                />
+              ) : null}
+            </div>
+          );
+        })}
+      </LayerConfigGroup>
+    );
+  });
   return TextLabelPanel;
 }
 
