@@ -110,11 +110,19 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
   t.teardown(() => {
     global.fetch = originalFetch;
   });
-  const styleType = 'dark-matter';
+  // Style edits are cached by ID, so give the mock its own saved basemap.
+  const basemap = {
+    id: 'export-retry-test',
+    url: 'https://example.test/export-retry.json',
+    custom: true
+  };
   const style = {version: 8, sources: {}, layers: []};
   const html = exportMapToHTML({
     datasets: [],
-    config: {version: 'v1', config: {mapStyle: {styleType}}},
+    config: {
+      version: 'v1',
+      config: {mapStyle: {styleType: basemap.id, mapStyles: {[basemap.id]: basemap}}}
+    },
     mode: 'READ'
   });
 
@@ -152,10 +160,14 @@ test('exportUtils -> ExportHtml retries the initial basemap once after a 503', a
     // Let the mocked fetch responses and their Redux task continuations settle.
     await new Promise(resolve => setImmediate(resolve));
     t.equal(requests.length, statuses.length, `request count for ${statuses.join(' → ')}`);
-    t.equal(new Set(requests).size, 1, 'all requests target the same style URL');
+    t.deepEqual(
+      requests,
+      statuses.map(() => basemap.url),
+      'all requests target the saved basemap URL'
+    );
     const mapStyle = mapStore.getState().keplerGl.map.mapStyle;
     t.deepEqual(
-      mapStyle.mapStyles[styleType].style,
+      mapStyle.mapStyles[basemap.id].style,
       statuses.includes(200) ? style : undefined,
       'only a successful response installs the basemap'
     );
