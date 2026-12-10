@@ -383,6 +383,8 @@ export default class GeoJsonLayer extends Layer {
   filteredIndex: Uint8ClampedArray | null = null;
   filteredIndexTrigger: number[] | null = null;
   centroids: Array<number[] | null> = [];
+  // Only the config that still owns the automatic default may change on a later batch.
+  private _automaticStrokeConfig?: GeoJsonLayerVisConfig;
   private _geometryDataRevision: number | undefined;
   private _geometryColumnIndex: number | undefined;
   private _geometryArrowChunks: arrow.Data[] = [];
@@ -937,7 +939,43 @@ export default class GeoJsonLayer extends Layer {
     }
   }
 
+  private withinPolygonStrokeLimits(rowCount: number) {
+    return (
+      rowCount < DEFAULT_POLYGON_STROKE_LIMIT &&
+      getPolygonPositionCount(this.dataToFeature, DEFAULT_POLYGON_STROKE_POSITION_LIMIT) <
+        DEFAULT_POLYGON_STROKE_POSITION_LIMIT
+    );
+  }
+
+  updateLayerVisConfig(patch: Record<string, unknown>) {
+    const keepAutomaticStroke =
+      this._automaticStrokeConfig === this.config.visConfig && patch?.stroked === undefined;
+    const layer = super.updateLayerVisConfig(patch);
+    this._automaticStrokeConfig = keepAutomaticStroke ? this.config.visConfig : undefined;
+    return layer;
+  }
+
+  /** @internal Called after a progressive Arrow snapshot's geometry is ready. */
+  updateAutomaticPolygonStroke(rowCount: number) {
+    if (
+      this._automaticStrokeConfig === this.config.visConfig &&
+      this.meta.featureTypes?.polygon &&
+      !this.withinPolygonStrokeLimits(rowCount)
+    ) {
+      this.updateLayerVisConfig({stroked: false});
+    }
+  }
+
   setInitialLayerConfig(dataset: KeplerTable) {
+    const layer = this.setInitialGeometryConfig(dataset);
+    this._automaticStrokeConfig =
+      dataset.dataContainer instanceof ArrowDataContainer && this.config.visConfig.stroked
+        ? this.config.visConfig
+        : undefined;
+    return layer;
+  }
+
+  private setInitialGeometryConfig(dataset: KeplerTable) {
     const {dataContainer} = dataset;
     if (!dataContainer.numRows()) {
       return this;
@@ -964,13 +1002,9 @@ export default class GeoJsonLayer extends Layer {
     const {featureTypes} = this.meta;
     // default settings is stroke: true, filled: false
     if (featureTypes && featureTypes.polygon) {
-      // set both fill and stroke to true
       return this.updateLayerVisConfig({
         filled: true,
-        stroked:
-          dataContainer.numRows() < DEFAULT_POLYGON_STROKE_LIMIT &&
-          getPolygonPositionCount(this.dataToFeature, DEFAULT_POLYGON_STROKE_POSITION_LIMIT) <
-            DEFAULT_POLYGON_STROKE_POSITION_LIMIT,
+        stroked: this.withinPolygonStrokeLimits(dataContainer.numRows()),
         strokeColor: colorMaker.next().value
       });
     } else if (featureTypes && featureTypes.point) {

@@ -1512,7 +1512,7 @@ export function layerVisConfigChangeUpdater(
   const props = Object.keys(action.newVisConfig);
 
   const newLayer =
-    oldLayer.type === 'bitmap'
+    oldLayer.type === 'bitmap' || oldLayer.type === LAYER_TYPES.geojson
       ? oldLayer.updateLayerVisConfig(action.newVisConfig)
       : oldLayer.updateLayerConfig({
           visConfig: {...oldLayer.config.visConfig, ...action.newVisConfig}
@@ -4823,9 +4823,10 @@ function postMergeUpdater(mergedState: VisState, postMergerPayload: PostMergerPa
   );
   const dataEmpty = newDataIds.length < 1;
 
-  let newLayers = !dataEmpty
+  const existingDatasetLayers = !dataEmpty
     ? mergedState.layers.filter(l => l.config.dataId && newDataIds.includes(l.config.dataId))
     : [];
+  let newLayers = existingDatasetLayers;
 
   const newDataEntries = newDataIds.reduce(
     (accu, id) => ({
@@ -4881,6 +4882,13 @@ function postMergeUpdater(mergedState: VisState, postMergerPayload: PostMergerPa
     : uniq(Object.keys(newDataEntries).concat(datasetFiltered));
 
   let updatedState = updateAllLayerDomainData(mergedState, updatedDatasets, undefined);
+
+  for (const layer of existingDatasetLayers) {
+    const dataset = updatedState.datasets[layer.config.dataId];
+    if (layer instanceof LayerClasses.geojson && dataset?.metadata.format === 'arrow') {
+      layer.updateAutomaticPolygonStroke(dataset.dataContainer.numRows());
+    }
+  }
 
   // Polygon per-layer indexes need centroids / dataToFeature, which are only
   // populated by the layer-data pass above. Skip datasets whose targeted layers

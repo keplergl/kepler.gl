@@ -9,7 +9,9 @@ import {drainTasksForTesting, succeedTaskWithValues} from '@kepler.gl/tasks';
 import {KeplerTable} from '@kepler.gl/table';
 import {VisStateActions} from '@kepler.gl/actions';
 import {visStateReducer, INITIAL_VIS_STATE, validateLayerWithData} from '@kepler.gl/reducers';
-import {processGeojson} from '@kepler.gl/processors';
+import {processFileData, processGeojson} from '@kepler.gl/processors';
+import {Binary, Table, vectorFromArray} from 'apache-arrow';
+import {convertGeometryToWKB} from '@loaders.gl/gis';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {setInitialLayerConfig} from '../../../src/reducers/src/vis-state-updaters';
 
@@ -382,4 +384,101 @@ describe('saved polygon stroke choice', () => {
       expect(layer.config.visConfig.stroked).toBe(stroked);
     }
   );
+});
+
+describe('progressive Arrow polygon strokes', () => {
+  const square = new Uint8Array(
+    convertGeometryToWKB({
+      type: 'Polygon',
+      coordinates: [
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+          [0, 0]
+        ]
+      ]
+    })
+  );
+
+  async function snapshots(...batches) {
+    const batch = rows => {
+      const table = new Table({geometry: vectorFromArray(rows, new Binary())});
+      table.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.wkb');
+      return table.batches[0];
+    };
+    const [file] = await processFileData({
+      content: {
+        fileName: 'polygons.arrow',
+        data: batches.map(batch),
+        prepareProgressiveReplay: true
+      },
+      fileCache: []
+    });
+    const dataset = new KeplerTable({info: file.info, color: [0, 0, 0]});
+    const [first, ...remaining] = file.progressiveData;
+    await dataset.importData({data: first});
+    const commit = state =>
+      reducer(
+        state,
+        VisStateActions.createNewDatasetSuccess({
+          results: [{status: 'fulfilled', value: dataset}]
+        })
+      );
+    return {
+      initial: commit(INITIAL_VIS_STATE),
+      dataset,
+      next: async state => {
+        await dataset.update(remaining.shift());
+        return commit(state);
+      }
+    };
+  }
+
+  test.each([
+    ['100,000 positions', 20000, square],
+    ['100,000 rows with only one polygon', 100000, null]
+  ])('disables automatic strokes at %s', async (_label, rows, geometry) => {
+    const {initial, next} = await snapshots(
+      [square],
+      Array(rows - 2).fill(geometry),
+      [geometry],
+      [square]
+    );
+    const [layer] = initial.layers;
+    expect(layer.config.visConfig.stroked).toBe(true);
+    const edited = reducer(initial, VisStateActions.layerVisConfigChange(layer, {opacity: 0.3}));
+    const belowLimit = await next(edited);
+    expect(belowLimit.layers[0].config.visConfig.stroked).toBe(true);
+    const atLimit = await next(belowLimit);
+    expect(atLimit.layers[0].id).toBe(layer.id);
+    expect(atLimit.layers[0].config.visConfig).toMatchObject({
+      filled: true,
+      opacity: 0.3,
+      stroked: false
+    });
+    const reenabled = reducer(
+      atLimit,
+      VisStateActions.layerVisConfigChange(atLimit.layers[0], {stroked: true})
+    );
+    expect((await next(reenabled)).layers[0].config.visConfig.stroked).toBe(true);
+  });
+
+  test.each([true, false])('preserves explicit user and saved stroked=%s', async stroked => {
+    const {initial, dataset, next} = await snapshots([square], Array(99999).fill(null));
+    const [layer] = initial.layers;
+    const saved = validateLayerWithData(
+      dataset,
+      {
+        id: 'saved-polygon',
+        type: 'geojson',
+        config: {dataId: dataset.id, columns: {geojson: 'geometry'}, visConfig: {stroked}}
+      },
+      initial.layerClasses
+    );
+    const edited = reducer(initial, VisStateActions.layerVisConfigChange(layer, {stroked}));
+    const completed = await next({...edited, layers: [...edited.layers, saved]});
+    expect(completed.layers.map(l => l.config.visConfig.stroked)).toEqual([stroked, stroked]);
+  });
 });
