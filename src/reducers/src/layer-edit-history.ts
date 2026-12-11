@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {
-  ActionTypes,
-  layerConfigChange,
-  layerVisConfigChange,
-  reorderLayer
-} from '@kepler.gl/actions';
+import {ActionTypes, layerConfigChange, layerVisConfigChange} from '@kepler.gl/actions';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import type {VisState} from '@kepler.gl/schemas';
-import type {LayerOrder} from '@kepler.gl/types';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import isEqual from 'es-toolkit/compat/isEqual';
 import type {AnyAction} from 'redux';
@@ -38,9 +32,11 @@ const tracked = {
   }
 };
 
-type LayerEditSnapshot =
-  | {order: LayerOrder}
-  | {layerId: string; type: keyof typeof tracked; patch: Record<string, unknown>};
+type LayerEditSnapshot = {
+  layerId: string;
+  type: keyof typeof tracked;
+  patch: Record<string, unknown>;
+};
 type Entry = {before: LayerEditSnapshot; after: LayerEditSnapshot; group?: string};
 type LayerEditHistory = {past: Entry[]; future: Entry[]};
 type HistoryVisState = VisState & {layerEditHistory?: LayerEditHistory};
@@ -69,12 +65,6 @@ export function canApplyLayerEdit(visState: VisState, direction: 'undo' | 'redo'
 }
 
 function snapshot(state: VisState, action: AnyAction): LayerEditSnapshot | undefined {
-  if (
-    action.type === ActionTypes.REORDER_LAYER ||
-    action.type === ActionTypes.SWAP_LAYER_ORDER_ENTRIES
-  ) {
-    return {order: cloneDeep(state.layerOrder)};
-  }
   const {type} = action;
   if (!isTrackedLayerAction(type)) return;
   const edit = tracked[type];
@@ -87,7 +77,6 @@ function snapshot(state: VisState, action: AnyAction): LayerEditSnapshot | undef
 }
 
 function restoreAction(state: VisState, saved: LayerEditSnapshot) {
-  if ('order' in saved) return reorderLayer(cloneDeep(saved.order));
   const layer = state.layers.find(item => item.id === saved.layerId);
   if (!layer) return;
   return tracked[saved.type].apply(layer, cloneDeep(saved.patch));
@@ -215,12 +204,14 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
     if (resetActions.has(action.type) || didCommitReplacement(action, vis, next.visState)) {
       return setHistory(next, emptyHistory);
     }
-    // An older order could reintroduce a removed group or hide a newly added layer.
-    // Independent property edits still apply to layers that survived.
-    if (vis.layerOrder !== next.visState.layerOrder) {
+    // A structural edit starts a new branch. Older property edits still apply to surviving layers.
+    if (
+      vis.layerOrder !== next.visState.layerOrder &&
+      !isEqual(vis.layerOrder, next.visState.layerOrder)
+    ) {
       const ids = new Set(next.visState.layers.map(layer => layer.id));
       return setHistory(next, {
-        past: history.past.filter(({before}) => 'layerId' in before && ids.has(before.layerId)),
+        past: history.past.filter(({before}) => ids.has(before.layerId)),
         future: []
       });
     }

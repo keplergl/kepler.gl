@@ -13,6 +13,7 @@ import {
   receiveMapConfig,
   redoLayerEdit,
   reorderLayer,
+  swapLayerOrderEntries,
   replaceDataInMap,
   undoLayerEdit,
   updateDatasetProps,
@@ -84,12 +85,19 @@ test('restores layer color values and each completed rename independently', () =
   expect(layer.config.color).toEqual([1, 2, 3]);
 });
 
-test('restores nested orders and never reinstates an order invalidated by a structural change', () => {
+test('undo and redo affect layer properties across reorders and group changes', () => {
   let state = core(mapState(), addLayer(undefined, 'places'));
   const second = state.visState.layers[1].id;
   const layer = state.visState.layers[0];
   state = core(state, layerConfigChange(layer, {label: 'Stations'}));
-  const original = state.visState.layerOrder;
+  const swapped = [...state.visState.layerOrder].reverse();
+  state = core(state, swapLayerOrderEntries({originLayerId: second, destinationLayerId: layer.id}));
+  expect(state.visState.layerOrder).toEqual(swapped);
+  state = core(state, undoLayerEdit());
+  expect(layer.config.label).toBe('Points');
+  expect(state.visState.layerOrder).toEqual(swapped);
+  state = core(state, redoLayerEdit());
+  expect(layer.config.label).toBe('Stations');
   const order = [
     {
       id: 'group',
@@ -101,14 +109,35 @@ test('restores nested orders and never reinstates an order invalidated by a stru
   ];
   state = core(state, reorderLayer(order));
   state = core(state, undoLayerEdit());
-  expect(state.visState.layerOrder).toEqual(original);
+  expect(state.visState.layerOrder).toEqual(order);
+  expect(layer.config.label).toBe('Points');
   state = core(state, redoLayerEdit());
   expect(state.visState.layerOrder).toEqual(order);
+  expect(layer.config.label).toBe('Stations');
   state = core(state, addLayer(undefined, 'places'));
   const withNewLayer = state.visState.layerOrder;
   state = core(state, undoLayerEdit());
   expect(state.visState.layerOrder).toEqual(withNewLayer);
   expect(layer.config.label).toBe('Points');
+});
+
+test('only a changed order clears redo, and reordering adds no undo step', () => {
+  let state = core(mapState(), addLayer(undefined, 'places'));
+  const layer = state.visState.layers[0];
+  state = core(state, layerConfigChange(layer, {label: 'Stations'}));
+  state = core(state, undoLayerEdit());
+  state = core(state, reorderLayer([...state.visState.layerOrder]));
+  state = core(state, redoLayerEdit());
+  expect(layer.config.label).toBe('Stations');
+
+  state = core(state, undoLayerEdit());
+  const order = [...state.visState.layerOrder].reverse();
+  state = core(state, reorderLayer(order));
+  state = core(state, redoLayerEdit());
+  expect(layer.config.label).toBe('Points');
+  state = core(state, undoLayerEdit());
+  expect(layer.config.label).toBe('Points');
+  expect(state.visState.layerOrder).toEqual(order);
 });
 
 test('a no-op preserves redo and loading another configuration clears it', () => {

@@ -9,7 +9,7 @@ import {appInjector, KeplerGlFactory, SidePanelFactory} from '@kepler.gl/compone
 import {groupLayerEdit, keplerGlReducerCore} from '@kepler.gl/reducers';
 import {KeplerGlLayers, type Layer} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
-import {layerConfigChange, layerVisConfigChange, updateMap} from '@kepler.gl/actions';
+import {layerConfigChange, layerVisConfigChange, toggleModal, updateMap} from '@kepler.gl/actions';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -41,7 +41,7 @@ const MapEditor = KeplerGlFactory(
   Children
 );
 
-async function renderEditor(editedLayer?: Layer) {
+async function renderEditor(editedLayer?: Layer, Editor = MapEditor) {
   const dataset = new KeplerTable({info: {id: 'places', label: 'Places'}, color: [0, 0, 0]});
   const fields = ['lat', 'lng'].map((name, fieldIdx) => ({
     name,
@@ -75,7 +75,7 @@ async function renderEditor(editedLayer?: Layer) {
   });
   const view = renderWithTheme(
     <Provider store={store}>
-      <MapEditor
+      <Editor
         id="places"
         selector={state => state}
         dispatch={store.dispatch}
@@ -122,11 +122,18 @@ test('one opacity drag can be undone and redone with keyboard shortcuts without 
   expect(store.getState().mapState.longitude).toBe(42);
 });
 
-test('each focused layer rename is one edit, separate from embedded app actions', async () => {
-  const {root, layer, store} = await renderEditor();
+test('a focused rename stays grouped across host rerenders and separate from host edits', async () => {
+  let refreshHost: React.DispatchWithoutAction;
+  function Host(props: React.ComponentProps<typeof MapEditor>) {
+    const [, refresh] = React.useReducer((count: number) => count + 1, 0);
+    refreshHost = refresh;
+    return <MapEditor {...props} dispatch={action => props.dispatch(action)} />;
+  }
+  const {root, layer, store} = await renderEditor(undefined, Host);
   const name = screen.getByDisplayValue('Points');
   fireEvent.focus(name);
   fireEvent.change(name, {target: {value: 'Ci'}});
+  act(() => refreshHost());
   fireEvent.change(name, {target: {value: 'Cities'}});
   act(() => {
     store.dispatch(layerConfigChange(layer, {label: 'External name'}));
@@ -169,7 +176,22 @@ test.each([
   expect(editedLayer.config.visConfig[property]).toBe(0.2);
 });
 
-test('disabling layer history leaves map shortcuts to the host', async () => {
+test('an open modal leaves undo available after it closes', async () => {
+  const {root, store, layer} = await renderEditor();
+  act(() => {
+    store.dispatch(layerConfigChange(layer, {label: 'Stations'}));
+    store.dispatch(toggleModal('addData'));
+  });
+  expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(true);
+  expect(layer.config.label).toBe('Stations');
+  act(() => {
+    store.dispatch(toggleModal(null));
+  });
+  expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(false);
+  expect(layer.config.label).toBe('Points');
+});
+
+test('disabled map shortcuts pass through and a mounted map can re-enable history', async () => {
   const previous = getApplicationConfig().enableLayerEditHistory;
   try {
     initApplicationConfig({enableLayerEditHistory: false});
@@ -183,6 +205,17 @@ test('disabling layer history leaves map shortcuts to the host', async () => {
     expect(root).not.toHaveFocus();
     expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(true);
     expect(fireEvent.keyDown(root, {key: 'Z', metaKey: true, shiftKey: true})).toBe(true);
+    expect(layer.config.label).toBe('Stations');
+
+    initApplicationConfig({enableLayerEditHistory: true});
+    act(() => {
+      store.dispatch(updateMap({longitude: 42}));
+    });
+    fireEvent.focus(label);
+    fireEvent.change(label, {target: {value: 'Ci'}});
+    fireEvent.change(label, {target: {value: 'Cities'}});
+    fireEvent.blur(label);
+    expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(false);
     expect(layer.config.label).toBe('Stations');
   } finally {
     initApplicationConfig({enableLayerEditHistory: previous});

@@ -4,7 +4,6 @@
 import {useCallback, useState} from 'react';
 import {useDispatch} from 'react-redux';
 import {DragEndEvent, DragStartEvent} from '@dnd-kit/core';
-import type {AnyAction} from 'redux';
 import {reorderLayer, toggleLayerForMap} from '@kepler.gl/actions';
 import {
   DROPPABLE_MAP_CONTAINER_TYPE,
@@ -30,13 +29,11 @@ type DndLayersHook = {
   onDragEnd: (event: DragEndEvent) => void;
 };
 
-const useDndLayers = (
-  layers: Layer[],
-  layerOrder: LayerOrder,
-  mapDispatch?: (action: AnyAction) => void
-): DndLayersHook => {
-  const storeDispatch = useDispatch();
-  const dispatch = mapDispatch ?? storeDispatch;
+const useDndLayers: (layers: Layer[], layerOrder: LayerOrder) => DndLayersHook = (
+  layers,
+  layerOrder
+) => {
+  const dispatch = useDispatch();
 
   const [activeElement, setActiveElement] = useState<LayerOrderHierarchyEntry | undefined>();
 

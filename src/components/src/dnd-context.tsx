@@ -3,7 +3,6 @@
 
 import React, {useCallback, useMemo, PropsWithChildren} from 'react';
 import styled from 'styled-components';
-import type {AnyAction} from 'redux';
 import {
   DndContext as DndKitContext,
   DragOverlay,
@@ -34,7 +33,6 @@ import {
 
 export type DndContextProps = PropsWithChildren<{
   visState: VisState;
-  dispatch?: (action: AnyAction) => void;
 }>;
 
 export type DndContextComponent = React.FC<DndContextProps>;
@@ -131,14 +129,14 @@ function DndContextFactory(
     );
   };
 
-  const DndContext = ({children, visState, dispatch}: DndContextProps) => {
+  const DndContext = ({children, visState}: DndContextProps) => {
     const {datasets, layerOrder, layers, effects, effectOrder, splitMaps} = visState;
 
     const {
       activeElement,
       onDragStart: onLayerDragStart,
       onDragEnd: onLayerDragEnd
-    } = useDndLayers(layers, layerOrder, dispatch);
+    } = useDndLayers(layers, layerOrder);
     const {onDragStart: onEffectDragStart, onDragEnd: onEffectDragEnd} = useDndEffects(
       effects,
       effectOrder

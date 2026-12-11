@@ -85,7 +85,7 @@ beforeEach(() => {
 });
 
 describe('core drag-and-drop context', () => {
-  test.each([false, true])('routes layer drops with history enabled = %s', enabled => {
+  test.each([false, true])('keeps store-wide drag and drop with history enabled = %s', enabled => {
     const previous = getApplicationConfig().enableLayerEditHistory;
     try {
       initApplicationConfig({enableLayerEditHistory: enabled});
@@ -145,13 +145,11 @@ describe('core drag-and-drop context', () => {
         );
       dropOn('b', {type: 'layer'});
       expect(store.getState().first.visState.layerOrder).toEqual(['b', 'a']);
-      expect(store.getState().second.visState.layerOrder).toEqual(
-        enabled ? ['a', 'b'] : ['b', 'a']
-      );
+      expect(store.getState().second.visState.layerOrder).toEqual(['b', 'a']);
 
       dropOn('map-1', {type: 'map', index: 1});
       expect(store.getState().first.visState.splitMaps[1].layers.a).toBe(true);
-      expect(store.getState().second.visState.splitMaps[1].layers.a).toBe(!enabled);
+      expect(store.getState().second.visState.splitMaps[1].layers.a).toBe(true);
     } finally {
       initApplicationConfig({enableLayerEditHistory: previous});
     }

@@ -50,7 +50,7 @@ import {
   MISSING_MAPBOX_TOKEN
 } from '@kepler.gl/constants';
 
-import {handleLayerHistoryShortcut, LayerEditGestures} from './layer-history-shortcuts';
+import {LayerHistoryMapRoot, withLayerEditHistory} from './layer-history-shortcuts';
 import SidePanelFactory from './side-panel';
 import MapContainerFactory, {MapContainerProps} from './map-container';
 import MapsLayoutFactory from './maps-layout';
@@ -92,7 +92,7 @@ import {Provider} from '@kepler.gl/cloud-providers';
 
 // Maybe we should think about exporting this or creating a variable
 // as part of the base.js theme
-const GlobalStyle = styled.div`
+const GlobalStyle = styled(LayerHistoryMapRoot)`
   font-family: ${props => props.theme.fontFamily};
   font-weight: ${props => props.theme.fontWeight};
   font-size: ${props => props.theme.fontSize};
@@ -549,7 +549,7 @@ function KeplerGlFactory(
   /** @typedef {import('./kepler-gl').UnconnectedKeplerGlProps} KeplerGlProps */
   /** @augments React.Component<KeplerGlProps> */
   class KeplerGL extends Component<
-    KeplerGLProps & {selector: (...args: any[]) => KeplerGlState; gestures: LayerEditGestures},
+    KeplerGLProps & {selector: (...args: any[]) => KeplerGlState},
     KeplerGLCompState
   > {
     static defaultProps = DEFAULT_KEPLER_GL_PROPS;
@@ -668,10 +668,6 @@ function KeplerGlFactory(
       this.props.visStateActions.toggleLayerForMap(containerId, layerId);
     };
 
-    _onLayerHistoryKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-      handleLayerHistoryShortcut(event, this.props.visState, this.props.visStateActions);
-    };
-
     // eslint-disable-next-line complexity
     render() {
       const {
@@ -690,9 +686,6 @@ function KeplerGlFactory(
         cloudProviders = []
       } = this.props;
 
-      const {enableLayerEditHistory} = getApplicationConfig();
-      const enableHistoryShortcuts =
-        enableLayerEditHistory && !readOnly && !uiState.readOnly && !uiState.currentModal;
       const dimensions = this.state.dimensions || {width, height};
       const {
         splitMaps, // this will store support for split map view is necessary
@@ -743,6 +736,9 @@ function KeplerGlFactory(
                 <ThemeProvider theme={theme}>
                   <CloudListProvider providers={cloudProviders}>
                     <GlobalStyle
+                      editable={!readOnly && !uiState.readOnly && !uiState.currentModal}
+                      visState={visState}
+                      historyActions={this.props.visStateActions}
                       className="kepler-gl"
                       id={`kepler-gl__${id}`}
                       style={{
@@ -753,13 +749,6 @@ function KeplerGlFactory(
                         height: `${height}px`
                       }}
                       ref={this.root}
-                      {...(enableHistoryShortcuts && {
-                        tabIndex: -1,
-                        onPointerDownCapture: this.props.gestures.onPointerDown,
-                        onFocusCapture: this.props.gestures.onFocus,
-                        onBlurCapture: this.props.gestures.onBlur,
-                        onKeyDown: this._onLayerHistoryKeyDown
-                      })}
                     >
                       <NotificationPanel {...notificationPanelFields} />
                       <RemoteDatasetRefreshController
@@ -784,10 +773,7 @@ function KeplerGlFactory(
                           request={uiState.cameraTourPlaybackRequest}
                         >
                           <MapViewStateContextProvider mapState={this.props.mapState}>
-                            <DndContext
-                              visState={visState}
-                              dispatch={enableLayerEditHistory ? this.props.dispatch : undefined}
-                            >
+                            <DndContext visState={visState}>
                               {!uiState.readOnly && !readOnly && <SidePanel {...sideFields} />}
                               <MapsLayout
                                 provideViewState={false}
@@ -852,11 +838,7 @@ function KeplerGlFactory(
     mapStateToProps,
     makeMapDispatchToProps
   )(withTheme(KeplerGL));
-  return function MapRoot(props) {
-    const gestures = React.useMemo(() => new LayerEditGestures(props.dispatch), [props.dispatch]);
-    React.useEffect(() => () => gestures.endPointer(), [gestures]);
-    return <ConnectedMap {...props} gestures={gestures} />;
-  };
+  return withLayerEditHistory(ConnectedMap as ReturnType<typeof KeplerGlFactory>);
 }
 
 export function mapStateToProps(state: KeplerGlState, props: KeplerGLProps) {
@@ -900,10 +882,7 @@ export function makeGetActionCreators() {
 function makeMapDispatchToProps() {
   const getActionCreators = makeGetActionCreators();
   const mapDispatchToProps = (dispatch, ownProps) => {
-    const groupedActionCreators = getActionCreators(
-      ownProps.gestures?.dispatch ?? dispatch,
-      ownProps
-    );
+    const groupedActionCreators = getActionCreators(dispatch, ownProps);
 
     return {
       ...groupedActionCreators,
