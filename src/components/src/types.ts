@@ -12,8 +12,7 @@ import {
   InteractionConfig,
   MapState,
   UiState,
-  LayerOrder,
-  LayerEditHistory
+  LayerOrder
 } from '@kepler.gl/types';
 
 import {
@@ -46,7 +45,6 @@ export type SidePanelProps = {
   cameraTour?: CameraTour | null;
   layerClasses: LayerClassesType;
   layerOrder: LayerOrder;
-  layerEditHistory?: LayerEditHistory;
   mapStyle: MapStyle;
   mapState?: MapState;
   mapInfo: {title?: string; description?: string};

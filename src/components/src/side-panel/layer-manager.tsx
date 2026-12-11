@@ -22,29 +22,11 @@ import {LAYER_BLENDINGS, OVERLAY_BLENDINGS, PANEL_VIEW_TOGGLES} from '@kepler.gl
 import {Layer, LayerClassesType} from '@kepler.gl/layers';
 import {UIStateActions, VisStateActions, MapStateActions, ActionHandler} from '@kepler.gl/actions';
 import {SidePanelItem} from '../types';
-import {
-  MapState,
-  PanelListView,
-  LayerOrder,
-  LayerEditHistory,
-  LayerEditSnapshot
-} from '@kepler.gl/types';
+import {MapState, PanelListView, LayerOrder} from '@kepler.gl/types';
 import {Datasets} from '@kepler.gl/table';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import PanelHeaderActionFactory from './panel-header-action';
-import {ArrowLeft, ArrowRight, Folder} from '../common/icons';
-
-const historyMessageProperty: Record<LayerEditSnapshot['property'], string> = {
-  order: 'order',
-  label: 'label',
-  color: 'color',
-  strokeColor: 'color',
-  targetColor: 'color',
-  opacity: 'opacity',
-  strokeOpacity: 'opacity',
-  sourceOpacity: 'opacity',
-  targetOpacity: 'opacity'
-};
+import {Folder} from '../common/icons';
 
 type LayerBlendingSelectorProps = {
   layerBlending: string;
@@ -62,7 +44,6 @@ type LayerManagerProps = {
   datasets: Datasets;
   layers: Layer[];
   layerOrder: LayerOrder;
-  layerEditHistory?: LayerEditHistory;
   layerClasses: LayerClassesType;
   layerBlending: string;
   overlayBlending: string;
@@ -184,7 +165,6 @@ function LayerManagerFactory(
     datasets,
     intl,
     layerOrder,
-    layerEditHistory,
     panelListView,
     panelMetadata,
     layerClasses,
@@ -200,7 +180,6 @@ function LayerManagerFactory(
     mapStateActions,
     mapState
   }) => {
-    const historyControlId = React.useId();
     const {addLayer} = visStateActions;
     const {togglePanelListView} = uiStateActions;
     const onAddLayer = useCallback(
@@ -317,26 +296,6 @@ function LayerManagerFactory(
             className="layer-manager-title"
             title={intl.formatMessage({id: panelMetadata.label})}
           >
-            {getApplicationConfig().enableLayerEditHistory &&
-              (['undo', 'redo'] as const).map(direction => {
-                const undo = direction === 'undo';
-                const edit = (undo ? layerEditHistory?.past : layerEditHistory?.future)?.at(-1);
-                const name = edit ? historyMessageProperty[edit.before.property] : 'empty';
-                const message = `layerHistory.${direction}.${name}`;
-                return (
-                  <PanelHeaderAction
-                    key={direction}
-                    id={historyControlId}
-                    disabled={!edit}
-                    onClick={() =>
-                      undo ? visStateActions.undoLayerEdit() : visStateActions.redoLayerEdit()
-                    }
-                    IconComponent={undo ? ArrowLeft : ArrowRight}
-                    tooltip={message}
-                    ariaLabel={intl.formatMessage({id: message})}
-                  />
-                );
-              })}
             {enableLayerGroups ? (
               <PanelHeaderAction
                 className="layer-group__create"

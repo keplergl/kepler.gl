@@ -243,7 +243,6 @@ export const sidePanelSelector = (props: KeplerGLProps, availableProviders, filt
   cameraBookmarks: props.visState.cameraBookmarks,
   cameraTour: props.visState.cameraTour,
   layerOrder: props.visState.layerOrder,
-  layerEditHistory: props.visState.layerEditHistory,
   layerClasses: props.visState.layerClasses,
   interactionConfig: props.visState.interactionConfig,
   mapInfo: props.visState.mapInfo,

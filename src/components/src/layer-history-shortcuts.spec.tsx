@@ -88,10 +88,8 @@ async function renderEditor(editedLayer?: Layer) {
   return {root, toolbar, store, layer};
 }
 
-test('one opacity drag can be undone and redone from the panel or keyboard without moving the camera', async () => {
+test('one opacity drag can be undone and redone with keyboard shortcuts without moving the camera', async () => {
   const {root, toolbar, store, layer} = await renderEditor();
-  const buttons = (name: string) => within(toolbar).getByRole('button', {name});
-  expect(buttons('Undo')).toBeDisabled();
   const group = screen.getByText('Opacity based on').closest('.layer-config-group') as HTMLElement;
   const input = within(group).getByRole('spinbutton');
   const slider = input.closest('.kg-range-slider__slider')!.querySelector('.kg-slider')!;
@@ -109,16 +107,17 @@ test('one opacity drag can be undone and redone from the panel or keyboard witho
   });
   expect(fireEvent.keyDown(input, {key: 'z', ctrlKey: true})).toBe(true);
   expect(layer.config.visConfig.opacity).toBe(0.3);
-  fireEvent.click(buttons('Undo layer opacity change'));
+  expect(within(toolbar).queryByRole('button', {name: /undo|redo/i})).toBeNull();
+  expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(false);
   expect(layer.config.visConfig.opacity).toBe(0.8);
-  expect(buttons('Undo')).toBeDisabled();
-  fireEvent.keyDown(root, {key: 'Z', metaKey: true, shiftKey: true});
+  expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(true);
+  expect(fireEvent.keyDown(root, {key: 'y', ctrlKey: true})).toBe(true);
+  expect(layer.config.visConfig.opacity).toBe(0.8);
+  expect(fireEvent.keyDown(root, {key: 'Z', ctrlKey: true, shiftKey: true})).toBe(false);
   expect(layer.config.visConfig.opacity).toBe(0.3);
-  fireEvent.keyDown(root, {key: 'z', ctrlKey: true});
-  fireEvent.click(buttons('Redo layer opacity change'));
-  expect(layer.config.visConfig.opacity).toBe(0.3);
-  fireEvent.keyDown(root, {key: 'z', metaKey: true});
-  fireEvent.keyDown(root, {key: 'y', ctrlKey: true});
+  expect(fireEvent.keyDown(root, {key: 'z', metaKey: true})).toBe(false);
+  expect(layer.config.visConfig.opacity).toBe(0.8);
+  expect(fireEvent.keyDown(root, {key: 'Z', metaKey: true, shiftKey: true})).toBe(false);
   expect(layer.config.visConfig.opacity).toBe(0.3);
   expect(store.getState().mapState.longitude).toBe(42);
 });
@@ -127,28 +126,27 @@ test.each([
   ['strokeOpacity', KeplerGlLayers.GeojsonLayer],
   ['sourceOpacity', KeplerGlLayers.ArcLayer],
   ['targetOpacity', KeplerGlLayers.ArcLayer]
-] as const)('the toolbar undoes and redoes grouped %s edits', async (property, LayerClass) => {
+] as const)('keyboard shortcuts undo and redo grouped %s edits', async (property, LayerClass) => {
   const editedLayer: Layer = new LayerClass({id: 'edges', dataId: 'places', label: 'Edges'});
-  const {toolbar, store} = await renderEditor(editedLayer);
+  const {root, store} = await renderEditor(editedLayer);
   const original = editedLayer.config.visConfig[property];
   act(() => {
     store.dispatch(layerConfigChange(editedLayer, {label: 'Routes'}));
     store.dispatch(layerVisConfigChange(editedLayer, {[property]: 0.6}, 'drag'));
     store.dispatch(layerVisConfigChange(editedLayer, {[property]: 0.2}, 'drag'));
   });
-  fireEvent.click(within(toolbar).getByRole('button', {name: 'Undo layer opacity change'}));
+  fireEvent.keyDown(root, {key: 'z', ctrlKey: true});
   expect(editedLayer.config.visConfig[property]).toBe(original);
   expect(editedLayer.config.label).toBe('Routes');
-  fireEvent.click(within(toolbar).getByRole('button', {name: 'Redo layer opacity change'}));
+  fireEvent.keyDown(root, {key: 'Z', ctrlKey: true, shiftKey: true});
   expect(editedLayer.config.visConfig[property]).toBe(0.2);
 });
 
-test('disabling layer history hides the controls and leaves map shortcuts to the host', async () => {
+test('disabling layer history leaves map shortcuts to the host', async () => {
   const previous = getApplicationConfig().enableLayerEditHistory;
   try {
     initApplicationConfig({enableLayerEditHistory: false});
-    const {root, toolbar, store, layer} = await renderEditor();
-    expect(within(toolbar).queryByRole('button', {name: /undo|redo/i})).toBeNull();
+    const {root, store, layer} = await renderEditor();
 
     const label = root.querySelector('.layer__title__editor')!;
     fireEvent.change(label, {target: {value: 'Stations'}});

@@ -473,22 +473,6 @@ export default {
         'Draw the flow grid and highlight cells that have data. Useful when streamlines look sparse or empty.'
     }
   },
-  layerHistory: {
-    undo: {
-      empty: 'Undo',
-      label: 'Undo layer rename',
-      color: 'Undo layer color change',
-      opacity: 'Undo layer opacity change',
-      order: 'Undo layer reorder'
-    },
-    redo: {
-      empty: 'Redo',
-      label: 'Redo layer rename',
-      color: 'Redo layer color change',
-      opacity: 'Redo layer opacity change',
-      order: 'Redo layer reorder'
-    }
-  },
   layerManager: {
     addData: 'Add Data',
     addLayer: 'Add Layer',

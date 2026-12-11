@@ -28,16 +28,14 @@ export function handleLayerHistoryShortcut(
     event.nativeEvent.isComposing ||
     event.altKey ||
     (!event.ctrlKey && !event.metaKey) ||
+    event.key.toLowerCase() !== 'z' ||
     !(target instanceof Element) ||
     target.closest('.kepler-gl') !== event.currentTarget ||
     target.closest(editorSelector)
   )
     return;
-  const key = event.key.toLowerCase();
-  const redo =
-    (key === 'z' && event.shiftKey) ||
-    (key === 'y' && event.ctrlKey && !event.metaKey && !event.shiftKey);
-  if (redo ? !history?.future.length : key !== 'z' || !history?.past.length) return;
+  const redo = event.shiftKey;
+  if (!(redo ? history?.future.length : history?.past.length)) return;
   event.preventDefault();
   event.stopPropagation();
   if (redo) actions.redoLayerEdit();
