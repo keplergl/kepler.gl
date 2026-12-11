@@ -8061,6 +8061,84 @@ test('#visStateReducer -> POLYGON: reload saved geojson map keeps filtered layer
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: older saved rectangles filter their newly supported targets', t => {
+  const dataId = 'saved-rectangle-data';
+  // Older rectangles saved every visible layer ID, including types that ignored polygon filters.
+  const saved = {
+    datasets: [
+      {
+        version: 'v1',
+        data: {
+          id: dataId,
+          label: 'Saved rectangle data',
+          fields: [
+            {name: 'lat', type: 'real'},
+            {name: 'lng', type: 'real'},
+            {name: 's2', type: 'string'},
+            {name: 'position', type: 'geojson'}
+          ],
+          allData: [
+            [37.77, -122.42, '80858004', {type: 'Point', coordinates: [-122.42, 37.77]}],
+            [40.71, -74, '89c25a3', {type: 'Point', coordinates: [-74, 40.71]}]
+          ]
+        }
+      }
+    ],
+    config: {
+      version: 'v1',
+      config: {
+        visState: {
+          layers: [
+            {id: 'points', type: 'point', config: {dataId, columns: {lat: 'lat', lng: 'lng'}}},
+            {id: 'cells', type: 's2', config: {dataId, columns: {token: 's2'}}},
+            {
+              id: 'models',
+              type: '3D',
+              config: {dataId, columnMode: 'geojson', columns: {geojson: 'position'}}
+            }
+          ],
+          filters: [
+            {
+              id: 'saved-rectangle-filter',
+              type: 'polygon',
+              dataId: [dataId],
+              name: [],
+              layerId: ['points', 'cells', 'models'],
+              enabled: true,
+              value: {
+                id: 'saved-rectangle',
+                type: 'Feature',
+                properties: {shape: 'Rectangle', isClosed: true, bbox: [-123, 37, -122, 38]},
+                geometry: {
+                  type: 'Polygon',
+                  coordinates: [
+                    [
+                      [-123, 37],
+                      [-122, 37],
+                      [-122, 38],
+                      [-123, 38],
+                      [-123, 37]
+                    ]
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+  const loaded = SchemaManager.load(saved);
+  const reloaded = applyActions(reducer, INITIAL_VIS_STATE, [
+    {action: VisStateActions.updateVisData, payload: [loaded.datasets, {}, loaded.config]}
+  ]);
+  for (const id of ['points', 'cells', 'models']) {
+    const layer = reloaded.layers.find(candidate => candidate.id === id);
+    t.deepEqual(layerDataIndexes(reloaded, layer), [0], `${id} filters on the first load`);
+  }
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: setPolygonFilterLayer: H3', t => {
   const initialState = CloneDeep(StateWH3Layer).visState;
   const newState = reducer(
