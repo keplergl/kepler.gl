@@ -87,7 +87,7 @@ import {
   themeSpace,
   breakPointValues
 } from '@kepler.gl/styles';
-import {KeplerGlState} from '@kepler.gl/reducers';
+import {canApplyLayerEdit, KeplerGlState} from '@kepler.gl/reducers';
 import {Provider} from '@kepler.gl/cloud-providers';
 
 // Maybe we should think about exporting this or creating a variable
@@ -737,7 +737,8 @@ function KeplerGlFactory(
                   <CloudListProvider providers={cloudProviders}>
                     <GlobalStyle
                       editable={!readOnly && !uiState.readOnly && !uiState.currentModal}
-                      visState={visState}
+                      canUndo={canApplyLayerEdit(visState, 'undo')}
+                      canRedo={canApplyLayerEdit(visState, 'redo')}
                       historyActions={this.props.visStateActions}
                       className="kepler-gl"
                       id={`kepler-gl__${id}`}

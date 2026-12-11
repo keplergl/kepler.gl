@@ -108,6 +108,7 @@ test('one opacity drag can be undone and redone with keyboard shortcuts without 
   expect(fireEvent.keyDown(input, {key: 'z', ctrlKey: true})).toBe(true);
   expect(layer.config.visConfig.opacity).toBe(0.3);
   expect(within(toolbar).queryByRole('button', {name: /undo|redo/i})).toBeNull();
+  expect(fireEvent.keyDown(root, {key: 'Z', ctrlKey: true, shiftKey: true})).toBe(true);
   expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(false);
   expect(layer.config.visConfig.opacity).toBe(0.8);
   expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(true);

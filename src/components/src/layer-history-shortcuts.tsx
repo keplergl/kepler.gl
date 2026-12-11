@@ -5,8 +5,7 @@ import React, {createContext, forwardRef, useCallback, useContext, useEffect, us
 import type {AnyAction} from 'redux';
 import type {VisStateActions} from '@kepler.gl/actions';
 import {generateHashId} from '@kepler.gl/common-utils';
-import {canApplyLayerEdit, groupLayerEdit} from '@kepler.gl/reducers';
-import type {VisState} from '@kepler.gl/schemas';
+import {groupLayerEdit} from '@kepler.gl/reducers';
 import {getApplicationConfig} from '@kepler.gl/utils';
 
 const editorSelector =
@@ -37,12 +36,13 @@ export function withLayerEditHistory<P extends {dispatch: (action: AnyAction) =>
 
 type MapRootProps = React.HTMLAttributes<HTMLDivElement> & {
   editable: boolean;
-  visState: VisState;
+  canUndo: boolean;
+  canRedo: boolean;
   historyActions: Pick<typeof VisStateActions, 'undoLayerEdit' | 'redoLayerEdit'>;
 };
 
 export const LayerHistoryMapRoot = forwardRef<HTMLDivElement, MapRootProps>(
-  function LayerHistoryMapRoot({editable, visState, historyActions, ...divProps}, ref) {
+  function LayerHistoryMapRoot({editable, canUndo, canRedo, historyActions, ...divProps}, ref) {
     const context = useContext(EditGroupsContext);
     const groups = editable && getApplicationConfig().enableUndoRedo ? context : null;
     const endPointer = useCallback(
@@ -91,7 +91,9 @@ export const LayerHistoryMapRoot = forwardRef<HTMLDivElement, MapRootProps>(
 
     const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
       const target = event.target;
+      const available = event.shiftKey ? canRedo : canUndo;
       if (
+        !available ||
         event.defaultPrevented ||
         event.nativeEvent.isComposing ||
         event.altKey ||
@@ -102,11 +104,9 @@ export const LayerHistoryMapRoot = forwardRef<HTMLDivElement, MapRootProps>(
         target.closest(editorSelector)
       )
         return;
-      const redo = event.shiftKey;
-      if (!canApplyLayerEdit(visState, redo ? 'redo' : 'undo')) return;
       event.preventDefault();
       event.stopPropagation();
-      if (redo) historyActions.redoLayerEdit();
+      if (event.shiftKey) historyActions.redoLayerEdit();
       else historyActions.undoLayerEdit();
     };
 
