@@ -655,6 +655,30 @@ function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
   return {view, updateLayerConfig};
 }
 
+test('expands all four point label editors into the side panel scroll area', async () => {
+  const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+  const fields = ['name', 'city', 'region', 'category'].map((name, fieldIdx) => ({
+    name,
+    displayName: name,
+    type: 'string',
+    format: '',
+    fieldIdx
+  }));
+  await dataset.importData({data: {fields, rows: [['Pier', 'San Francisco', 'Bay Area', 'Stop']]}});
+  const layer = new KeplerGlLayers.PointLayer({dataId: dataset.id});
+  layer.updateLayerConfig({
+    textLabel: dataset.fields.map(field => ({...layer.config.textLabel[0], field}))
+  });
+  renderColumnConfigurator(layer, dataset);
+
+  const header = screen.getByText(/^label$/i);
+  const controls = screen.getByText('Label 4').closest('.layer-config-group__content__collapsible');
+  fireEvent.click(header);
+  expect(controls).toHaveStyle({maxHeight: 'none', overflow: 'visible'});
+  fireEvent.click(header);
+  expect(controls).toHaveStyle({maxHeight: '0', overflow: 'hidden'});
+});
+
 test.each([
   {columnMode: 'LAT_LNG', endpoint: 'source name', savedCount: null},
   {columnMode: 'H3', endpoint: 'source H3', savedCount: {value: 'route label', fieldIdx: 2}}
