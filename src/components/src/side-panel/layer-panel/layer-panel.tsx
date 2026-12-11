@@ -8,7 +8,6 @@ import React, {
   MouseEventHandler,
   TouchEventHandler
 } from 'react';
-import {generateHashId} from '@kepler.gl/common-utils';
 import {FormattedMessage} from '@kepler.gl/localization';
 import styled from 'styled-components';
 
@@ -16,7 +15,6 @@ import {ActionHandler, MapStateActions, VisStateActions, toggleModal} from '@kep
 import {dataTestIds, GLOBE_SUPPORTED_LAYERS} from '@kepler.gl/constants';
 import {Layer, LayerBaseConfig} from '@kepler.gl/layers';
 import {Datasets} from '@kepler.gl/table';
-import {getApplicationConfig} from '@kepler.gl/utils';
 import {ColorUI, LayerVisConfig, MapState, NestedPartial, SplitMap} from '@kepler.gl/types';
 import LayerConfiguratorFactory from './layer-configurator';
 import LayerPanelHeaderFactory from './layer-panel-header';
@@ -81,29 +79,8 @@ function LayerPanelFactory(
 ): React.ComponentType<LayerPanelProps> {
   class LayerPanel extends Component<LayerPanelProps, {isJsonEditorActive: boolean}> {
     state = {isJsonEditorActive: false};
-    private pointerGroup?: string;
-    private labelGroup?: string;
-
-    startPointerEdit = () => {
-      this.pointerGroup = generateHashId();
-      window.addEventListener('pointerup', this.endPointerEdit);
-      window.addEventListener('pointercancel', this.endPointerEdit);
-      window.addEventListener('blur', this.endPointerEdit);
-    };
-
-    endPointerEdit = () => {
-      this.pointerGroup = undefined;
-      window.removeEventListener('pointerup', this.endPointerEdit);
-      window.removeEventListener('pointercancel', this.endPointerEdit);
-      window.removeEventListener('blur', this.endPointerEdit);
-    };
-
-    componentWillUnmount() {
-      this.endPointerEdit();
-    }
-
     updateLayerConfig = (newProp: Partial<LayerBaseConfig>) => {
-      this.props.layerConfigChange(this.props.layer, newProp, this.pointerGroup);
+      this.props.layerConfigChange(this.props.layer, newProp);
     };
 
     updateLayerType = (newType: string) => {
@@ -113,7 +90,7 @@ function LayerPanelFactory(
     };
 
     updateLayerVisConfig = (newVisConfig: Partial<LayerVisConfig>) => {
-      this.props.layerVisConfigChange(this.props.layer, newVisConfig, this.pointerGroup);
+      this.props.layerVisConfigChange(this.props.layer, newVisConfig);
     };
 
     updateLayerColorUI = (...args: [string, NestedPartial<ColorUI>]) => {
@@ -133,12 +110,7 @@ function LayerPanelFactory(
     };
 
     _updateLayerLabel: ChangeEventHandler<HTMLInputElement> = ({target: {value}}) => {
-      if (getApplicationConfig().enableLayerEditHistory) {
-        this.labelGroup ??= generateHashId();
-      } else {
-        this.labelGroup = undefined;
-      }
-      this.props.layerConfigChange(this.props.layer, {label: value}, this.labelGroup);
+      this.updateLayerConfig({label: value});
     };
 
     _toggleVisibility: MouseEventHandler = e => {
@@ -230,12 +202,6 @@ function LayerPanelFactory(
           className={`layer-panel ${this.props.className}`}
           data-testid={dataTestIds.layerPanel}
           style={this.props.style}
-          onPointerDownCapture={
-            getApplicationConfig().enableLayerEditHistory ? this.startPointerEdit : undefined
-          }
-          onBlurCapture={() => {
-            this.labelGroup = undefined;
-          }}
           onMouseDown={this.props.onMouseDown}
           onTouchStart={this.props.onTouchStart}
         >

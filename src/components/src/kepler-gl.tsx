@@ -50,7 +50,7 @@ import {
   MISSING_MAPBOX_TOKEN
 } from '@kepler.gl/constants';
 
-import {handleLayerHistoryShortcut, focusMapForShortcut} from './layer-history-shortcuts';
+import {handleLayerHistoryShortcut, LayerEditGestures} from './layer-history-shortcuts';
 import SidePanelFactory from './side-panel';
 import MapContainerFactory, {MapContainerProps} from './map-container';
 import MapsLayoutFactory from './maps-layout';
@@ -549,7 +549,7 @@ function KeplerGlFactory(
   /** @typedef {import('./kepler-gl').UnconnectedKeplerGlProps} KeplerGlProps */
   /** @augments React.Component<KeplerGlProps> */
   class KeplerGL extends Component<
-    KeplerGLProps & {selector: (...args: any[]) => KeplerGlState},
+    KeplerGLProps & {selector: (...args: any[]) => KeplerGlState; gestures: LayerEditGestures},
     KeplerGLCompState
   > {
     static defaultProps = DEFAULT_KEPLER_GL_PROPS;
@@ -669,11 +669,7 @@ function KeplerGlFactory(
     };
 
     _onLayerHistoryKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-      handleLayerHistoryShortcut(
-        event,
-        this.props.visState.layerEditHistory,
-        this.props.visStateActions
-      );
+      handleLayerHistoryShortcut(event, this.props.visState, this.props.visStateActions);
     };
 
     // eslint-disable-next-line complexity
@@ -757,11 +753,13 @@ function KeplerGlFactory(
                         height: `${height}px`
                       }}
                       ref={this.root}
-                      tabIndex={enableHistoryShortcuts ? -1 : undefined}
-                      onPointerDownCapture={
-                        enableHistoryShortcuts ? focusMapForShortcut : undefined
-                      }
-                      onKeyDown={enableHistoryShortcuts ? this._onLayerHistoryKeyDown : undefined}
+                      {...(enableHistoryShortcuts && {
+                        tabIndex: -1,
+                        onPointerDownCapture: this.props.gestures.onPointerDown,
+                        onFocusCapture: this.props.gestures.onFocus,
+                        onBlurCapture: this.props.gestures.onBlur,
+                        onKeyDown: this._onLayerHistoryKeyDown
+                      })}
                     >
                       <NotificationPanel {...notificationPanelFields} />
                       <RemoteDatasetRefreshController
@@ -850,10 +848,15 @@ function KeplerGlFactory(
     }
   }
 
-  return keplerGlConnect(
+  const ConnectedMap = keplerGlConnect(
     mapStateToProps,
     makeMapDispatchToProps
-  )(withTheme(KeplerGL)) as ReturnType<typeof KeplerGlFactory>;
+  )(withTheme(KeplerGL));
+  return function MapRoot(props) {
+    const gestures = React.useMemo(() => new LayerEditGestures(props.dispatch), [props.dispatch]);
+    React.useEffect(() => () => gestures.endPointer(), [gestures]);
+    return <ConnectedMap {...props} gestures={gestures} />;
+  };
 }
 
 export function mapStateToProps(state: KeplerGlState, props: KeplerGLProps) {
@@ -897,7 +900,10 @@ export function makeGetActionCreators() {
 function makeMapDispatchToProps() {
   const getActionCreators = makeGetActionCreators();
   const mapDispatchToProps = (dispatch, ownProps) => {
-    const groupedActionCreators = getActionCreators(dispatch, ownProps);
+    const groupedActionCreators = getActionCreators(
+      ownProps.gestures?.dispatch ?? dispatch,
+      ownProps
+    );
 
     return {
       ...groupedActionCreators,

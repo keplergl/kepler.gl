@@ -6,7 +6,7 @@ import {act, fireEvent, screen, within} from '@testing-library/react';
 import {createStore} from 'redux';
 import {Provider} from 'react-redux';
 import {appInjector, KeplerGlFactory, SidePanelFactory} from '@kepler.gl/components';
-import {keplerGlReducerCore} from '@kepler.gl/reducers';
+import {groupLayerEdit, keplerGlReducerCore} from '@kepler.gl/reducers';
 import {KeplerGlLayers, type Layer} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 import {layerConfigChange, layerVisConfigChange, updateMap} from '@kepler.gl/actions';
@@ -122,6 +122,29 @@ test('one opacity drag can be undone and redone with keyboard shortcuts without 
   expect(store.getState().mapState.longitude).toBe(42);
 });
 
+test('each focused layer rename is one edit, separate from embedded app actions', async () => {
+  const {root, layer, store} = await renderEditor();
+  const name = screen.getByDisplayValue('Points');
+  fireEvent.focus(name);
+  fireEvent.change(name, {target: {value: 'Ci'}});
+  fireEvent.change(name, {target: {value: 'Cities'}});
+  act(() => {
+    store.dispatch(layerConfigChange(layer, {label: 'External name'}));
+  });
+  fireEvent.blur(name);
+  fireEvent.focus(name);
+  fireEvent.change(name, {target: {value: 'Station'}});
+  fireEvent.change(name, {target: {value: 'Stations'}});
+  fireEvent.blur(name);
+  fireEvent.focus(name);
+  fireEvent.change(name, {target: {value: 'Third rename'}});
+  fireEvent.blur(name);
+  for (const expected of ['Stations', 'External name', 'Cities', 'Points']) {
+    fireEvent.keyDown(root, {key: 'z', ctrlKey: true});
+    expect(layer.config.label).toBe(expected);
+  }
+});
+
 test.each([
   ['strokeOpacity', KeplerGlLayers.GeojsonLayer],
   ['sourceOpacity', KeplerGlLayers.ArcLayer],
@@ -132,8 +155,12 @@ test.each([
   const original = editedLayer.config.visConfig[property];
   act(() => {
     store.dispatch(layerConfigChange(editedLayer, {label: 'Routes'}));
-    store.dispatch(layerVisConfigChange(editedLayer, {[property]: 0.6}, 'drag'));
-    store.dispatch(layerVisConfigChange(editedLayer, {[property]: 0.2}, 'drag'));
+    store.dispatch(
+      groupLayerEdit(layerVisConfigChange(editedLayer, {[property]: 0.6}), {pointer: 'drag'})
+    );
+    store.dispatch(
+      groupLayerEdit(layerVisConfigChange(editedLayer, {[property]: 0.2}), {pointer: 'drag'})
+    );
   });
   fireEvent.keyDown(root, {key: 'z', ctrlKey: true});
   expect(editedLayer.config.visConfig[property]).toBe(original);

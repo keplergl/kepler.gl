@@ -72,7 +72,6 @@ export function applyLayerConfig(
 }
 
 export type LayerConfigChangeUpdaterAction = {
-  historyGroup?: string;
   oldLayer: Layer;
   newConfig: Partial<Layer['config']>;
 };
@@ -85,14 +84,12 @@ export type LayerConfigChangeUpdaterAction = {
  */
 export function layerConfigChange(
   oldLayer: Layer,
-  newConfig: Partial<LayerBaseConfig>,
-  historyGroup?: string
+  newConfig: Partial<LayerBaseConfig>
 ): Merge<LayerConfigChangeUpdaterAction, {type: typeof ActionTypes.LAYER_CONFIG_CHANGE}> {
   return {
     type: ActionTypes.LAYER_CONFIG_CHANGE,
     oldLayer,
-    newConfig,
-    ...(historyGroup ? {historyGroup} : {})
+    newConfig
   };
 }
 
@@ -240,7 +237,6 @@ export function layerVisualChannelConfigChange(
   };
 }
 export type LayerVisConfigChangeUpdaterAction = {
-  historyGroup?: string;
   oldLayer: Layer;
   newVisConfig: Partial<LayerVisConfig>;
 };
@@ -254,14 +250,12 @@ export type LayerVisConfigChangeUpdaterAction = {
  */
 export function layerVisConfigChange(
   oldLayer: Layer,
-  newVisConfig: Partial<LayerVisConfig>,
-  historyGroup?: string
+  newVisConfig: Partial<LayerVisConfig>
 ): Merge<LayerVisConfigChangeUpdaterAction, {type: typeof ActionTypes.LAYER_VIS_CONFIG_CHANGE}> {
   return {
     type: ActionTypes.LAYER_VIS_CONFIG_CHANGE,
     oldLayer,
-    newVisConfig,
-    ...(historyGroup ? {historyGroup} : {})
+    newVisConfig
   };
 }
 export type LayerColorUIChangeUpdaterAction = {

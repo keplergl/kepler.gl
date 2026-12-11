@@ -9,58 +9,88 @@ import {
 } from '@kepler.gl/actions';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import type {VisState} from '@kepler.gl/schemas';
-import type {LayerEditHistory, LayerEditSnapshot} from '@kepler.gl/types';
+import type {LayerOrder} from '@kepler.gl/types';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import isEqual from 'es-toolkit/compat/isEqual';
 import type {AnyAction} from 'redux';
 import type {KeplerGlState} from './core';
 
+type Layer = VisState['layers'][number];
+const tracked = {
+  [ActionTypes.LAYER_CONFIG_CHANGE]: {
+    patch: 'newConfig',
+    properties: new Set(['label', 'color']),
+    read: (layer: Layer): Record<string, unknown> => layer.config,
+    apply: layerConfigChange
+  },
+  [ActionTypes.LAYER_VIS_CONFIG_CHANGE]: {
+    patch: 'newVisConfig',
+    properties: new Set([
+      'strokeColor',
+      'targetColor',
+      'opacity',
+      'strokeOpacity',
+      'sourceOpacity',
+      'targetOpacity'
+    ]),
+    read: (layer: Layer) => layer.config.visConfig,
+    apply: layerVisConfigChange
+  }
+};
+
+type LayerEditSnapshot =
+  | {order: LayerOrder}
+  | {layerId: string; type: keyof typeof tracked; patch: Record<string, unknown>};
+type Entry = {before: LayerEditSnapshot; after: LayerEditSnapshot; group?: string};
+type LayerEditHistory = {past: Entry[]; future: Entry[]};
+type HistoryVisState = VisState & {layerEditHistory?: LayerEditHistory};
+
 const limit = 50;
 const emptyHistory: LayerEditHistory = {past: [], future: []};
+
+function isTrackedLayerAction(type: string): type is keyof typeof tracked {
+  return Object.prototype.hasOwnProperty.call(tracked, type);
+}
+
+// Only the map's bound UI actions pass through here; embedder dispatches stay independent.
+export function groupLayerEdit<T extends AnyAction>(
+  action: T,
+  groups: {pointer?: string; rename?: string}
+): T {
+  if ((!groups.pointer && !groups.rename) || !isTrackedLayerAction(action.type)) return action;
+  const group = action.newConfig?.label !== undefined ? groups.rename : groups.pointer;
+  return group ? {...action, meta: {...action.meta, layerEditGroup: group}} : action;
+}
+
+export function canApplyLayerEdit(visState: VisState, direction: 'undo' | 'redo'): boolean {
+  const state: HistoryVisState = visState;
+  const stack = direction === 'undo' ? 'past' : 'future';
+  return Boolean(state.layerEditHistory?.[stack].length);
+}
 
 function snapshot(state: VisState, action: AnyAction): LayerEditSnapshot | undefined {
   if (
     action.type === ActionTypes.REORDER_LAYER ||
     action.type === ActionTypes.SWAP_LAYER_ORDER_ENTRIES
   ) {
-    return {property: 'order', value: cloneDeep(state.layerOrder)};
+    return {order: cloneDeep(state.layerOrder)};
   }
-  const base = action.type === ActionTypes.LAYER_CONFIG_CHANGE;
-  if (!base && action.type !== ActionTypes.LAYER_VIS_CONFIG_CHANGE) return;
-  const keys = Object.keys((base ? action.newConfig : action.newVisConfig) ?? {});
-  if (keys.length !== 1) return;
+  const {type} = action;
+  if (!isTrackedLayerAction(type)) return;
+  const edit = tracked[type];
+  const keys = Object.keys(action[edit.patch] ?? {});
+  if (keys.length !== 1 || !edit.properties.has(keys[0])) return;
   const [property] = keys;
   const layer = state.layers.find(item => item.id === action.oldLayer?.id);
   if (!layer) return;
-  const layerId = layer.id;
-  if (base) {
-    if (property === 'label') return {property, layerId, value: layer.config.label};
-    if (property === 'color') return {property, layerId, value: cloneDeep(layer.config.color)};
-  } else {
-    const value = layer.config.visConfig[property];
-    if (
-      property === 'opacity' ||
-      property === 'strokeOpacity' ||
-      property === 'sourceOpacity' ||
-      property === 'targetOpacity'
-    ) {
-      return {property, layerId, value};
-    }
-    if (property === 'strokeColor' || property === 'targetColor') {
-      return {property, layerId, value: cloneDeep(value)};
-    }
-  }
-  return undefined;
+  return {layerId: layer.id, type, patch: {[property]: cloneDeep(edit.read(layer)[property])}};
 }
 
-function restoreAction(state: VisState, snapshot: LayerEditSnapshot) {
-  if (snapshot.property === 'order') return reorderLayer(cloneDeep(snapshot.value));
-  const layer = state.layers.find(item => item.id === snapshot.layerId);
+function restoreAction(state: VisState, saved: LayerEditSnapshot) {
+  if ('order' in saved) return reorderLayer(cloneDeep(saved.order));
+  const layer = state.layers.find(item => item.id === saved.layerId);
   if (!layer) return;
-  if (snapshot.property === 'label') return layerConfigChange(layer, {label: snapshot.value});
-  if (snapshot.property === 'color')
-    return layerConfigChange(layer, {color: cloneDeep(snapshot.value)});
-  return layerVisConfigChange(layer, {[snapshot.property]: cloneDeep(snapshot.value)});
+  return tracked[saved.type].apply(layer, cloneDeep(saved.patch));
 }
 
 function setHistory(state: KeplerGlState, layerEditHistory: LayerEditHistory) {
@@ -147,7 +177,7 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
       return {...next, visState};
     }
     if (!state?.visState) return reduce(state, action);
-    const vis: VisState = state.visState;
+    const vis: HistoryVisState = state.visState;
     const history = vis.layerEditHistory ?? emptyHistory;
     const redo = action.type === ActionTypes.REDO_LAYER_EDIT;
     if (redo || action.type === ActionTypes.UNDO_LAYER_EDIT) {
@@ -174,7 +204,7 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
       const after = snapshot(next.visState, action);
       if (!after || isEqual(before, after)) return next;
       const last = history.past.at(-1);
-      const group: string | undefined = action.historyGroup;
+      const group: string | undefined = action.meta?.layerEditGroup;
       const merge = group && group === last?.group && isEqual(before, last.after);
       const past = merge ? history.past.slice(0, -1) : history.past.slice(1 - limit);
       const start = merge ? last.before : before;
@@ -190,9 +220,7 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
     if (vis.layerOrder !== next.visState.layerOrder) {
       const ids = new Set(next.visState.layers.map(layer => layer.id));
       return setHistory(next, {
-        past: history.past.filter(
-          ({before}) => before.property !== 'order' && ids.has(before.layerId)
-        ),
+        past: history.past.filter(({before}) => 'layerId' in before && ids.has(before.layerId)),
         future: []
       });
     }

@@ -22,6 +22,7 @@ import {
 } from '@kepler.gl/actions';
 import rootReducer from './root';
 import core from './core';
+import {groupLayerEdit} from './layer-edit-history';
 
 function mapState() {
   const initial = core(undefined, {type: 'init'});
@@ -42,7 +43,7 @@ test('undo and redo a completed drag on the addressed map after a viewport chang
   const second = state.second.visState.layers[0];
   dispatch('second', layerVisConfigChange(second, {opacity: 0.7}));
   for (const opacity of [0.65, 0.5, 0.3]) {
-    dispatch('first', layerVisConfigChange(first, {opacity}, 'drag-1'));
+    dispatch('first', groupLayerEdit(layerVisConfigChange(first, {opacity}), {pointer: 'drag-1'}));
   }
   dispatch('first', updateMap({longitude: 42}));
   dispatch('first', undoLayerEdit());
@@ -64,9 +65,15 @@ test('restores layer color values and each completed rename independently', () =
   const layer = state.visState.layers[0];
   const original = [...layer.config.color];
   state = core(state, layerConfigChange(layer, {color: [1, 2, 3]}));
-  state = core(state, layerConfigChange(layer, {label: 'C'}, 'rename'));
-  state = core(state, layerConfigChange(layer, {label: 'Cities'}, 'rename'));
-  state = core(state, layerConfigChange(layer, {label: 'Towns'}, 'next-rename'));
+  state = core(state, groupLayerEdit(layerConfigChange(layer, {label: 'C'}), {rename: 'rename'}));
+  state = core(
+    state,
+    groupLayerEdit(layerConfigChange(layer, {label: 'Cities'}), {rename: 'rename'})
+  );
+  state = core(
+    state,
+    groupLayerEdit(layerConfigChange(layer, {label: 'Towns'}), {rename: 'next-rename'})
+  );
   state = core(state, undoLayerEdit());
   expect(layer.config.label).toBe('Cities');
   state = core(state, undoLayerEdit());
