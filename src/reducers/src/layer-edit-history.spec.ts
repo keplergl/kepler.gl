@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {KeplerGlLayers} from '@kepler.gl/layers';
+import {drainTasksForTesting, errorTaskInTest, succeedTaskInTest} from '@kepler.gl/tasks';
 import {KeplerTable} from '@kepler.gl/table';
 import type {RGBColor} from '@kepler.gl/types';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
@@ -12,6 +13,7 @@ import {
   receiveMapConfig,
   redoLayerEdit,
   reorderLayer,
+  replaceDataInMap,
   undoLayerEdit,
   updateDatasetProps,
   updateMap,
@@ -142,6 +144,56 @@ test.each([
   state = core(state, undoLayerEdit());
   expect(layer.config.label).toBe('Points');
   expect(state.visState.datasets[dataset.id].color).toEqual([4, 5, 6]);
+});
+
+describe('edits made while replacing a dataset', () => {
+  beforeEach(() => {
+    drainTasksForTesting();
+  });
+  afterEach(() => {
+    drainTasksForTesting();
+  });
+
+  test.each(['committed', 'failed', 'superseded'])('%s replacement', async outcome => {
+    const id = 'places';
+    const info = {id, label: 'Places'};
+    const fields = ['lat', 'lng'].map(name => ({name, type: 'real'}));
+    const data = {fields, rows: [[40, -70]]};
+    const newData = {fields, rows: [[41, -71]]};
+    const original = new KeplerTable({info, color: [1, 2, 3]});
+    const replacement = new KeplerTable({info, color: [1, 2, 3]});
+    await original.importData({data});
+    await replacement.importData({data: newData});
+    let state = mapState();
+    const layer = state.visState.layers[0];
+    layer.updateLayerConfig({
+      columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+    });
+    state.visState.datasets = {[id]: original};
+    const request = replaceDataInMap({datasetToReplaceId: id, datasetToUse: {info, data: newData}});
+    state = core(state, request);
+    const [task] = drainTasksForTesting();
+    if (outcome === 'superseded') state = core(state, request);
+
+    state = core(state, layerConfigChange(layer, {label: 'Stations'}));
+    state = core(state, layerVisConfigChange(layer, {opacity: 0.3}));
+    state = core(state, undoLayerEdit());
+    const completion =
+      outcome === 'failed'
+        ? errorTaskInTest(task, new Error('replacement failed'))
+        : succeedTaskInTest(task, replacement);
+    state = core(state, completion);
+
+    const committed = outcome === 'committed';
+    expect(state.visState.datasets[id]).toBe(committed ? replacement : original);
+    const currentLayer = state.visState.layers.find(item => item.id === layer.id);
+    expect(currentLayer?.config.label).toBe('Stations');
+    state = core(state, redoLayerEdit());
+    expect(currentLayer?.config.visConfig.opacity).toBe(committed ? 0.8 : 0.3);
+    state = core(state, undoLayerEdit());
+    state = core(state, undoLayerEdit());
+    expect(currentLayer?.config.label).toBe(committed ? 'Stations' : 'Points');
+  });
 });
 
 test('disabling history bypasses undo and redo and starts fresh when re-enabled', () => {

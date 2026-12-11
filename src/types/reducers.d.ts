@@ -368,7 +368,11 @@ export type LayerEditSnapshot =
   | {property: 'order'; value: LayerOrder}
   | {property: 'label'; layerId: string; value: string}
   | {property: 'color' | 'strokeColor' | 'targetColor'; layerId: string; value: RGBColor}
-  | {property: 'opacity'; layerId: string; value: number};
+  | {
+      property: 'opacity' | 'strokeOpacity' | 'sourceOpacity' | 'targetOpacity';
+      layerId: string;
+      value: number;
+    };
 
 export type LayerEditEntry = {
   before: LayerEditSnapshot;

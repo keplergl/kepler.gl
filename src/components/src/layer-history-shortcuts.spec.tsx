@@ -7,9 +7,9 @@ import {createStore} from 'redux';
 import {Provider} from 'react-redux';
 import {appInjector, KeplerGlFactory, SidePanelFactory} from '@kepler.gl/components';
 import {keplerGlReducerCore} from '@kepler.gl/reducers';
-import {KeplerGlLayers} from '@kepler.gl/layers';
+import {KeplerGlLayers, type Layer} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
-import {updateMap} from '@kepler.gl/actions';
+import {layerConfigChange, layerVisConfigChange, updateMap} from '@kepler.gl/actions';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -41,7 +41,7 @@ const MapEditor = KeplerGlFactory(
   Children
 );
 
-async function renderEditor() {
+async function renderEditor(editedLayer?: Layer) {
   const dataset = new KeplerTable({info: {id: 'places', label: 'Places'}, color: [0, 0, 0]});
   const fields = ['lat', 'lng'].map((name, fieldIdx) => ({
     name,
@@ -51,13 +51,15 @@ async function renderEditor() {
     format: ''
   }));
   await dataset.importData({data: {fields, rows: [[40, -70]]}});
-  const layer = new KeplerGlLayers.PointLayer({
-    dataId: dataset.id,
-    id: 'points',
-    label: 'Points',
-    isConfigActive: true,
-    columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
-  });
+  const layer =
+    editedLayer ??
+    new KeplerGlLayers.PointLayer({
+      dataId: dataset.id,
+      id: 'points',
+      label: 'Points',
+      isConfigActive: true,
+      columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+    });
   layer.updateLayerVisConfig({opacity: 0.8});
   const initial = keplerGlReducerCore(undefined, {type: 'init'});
   const store = createStore(keplerGlReducerCore, {
@@ -119,6 +121,26 @@ test('one opacity drag can be undone and redone from the panel or keyboard witho
   fireEvent.keyDown(root, {key: 'y', ctrlKey: true});
   expect(layer.config.visConfig.opacity).toBe(0.3);
   expect(store.getState().mapState.longitude).toBe(42);
+});
+
+test.each([
+  ['strokeOpacity', KeplerGlLayers.GeojsonLayer],
+  ['sourceOpacity', KeplerGlLayers.ArcLayer],
+  ['targetOpacity', KeplerGlLayers.ArcLayer]
+] as const)('the toolbar undoes and redoes grouped %s edits', async (property, LayerClass) => {
+  const editedLayer: Layer = new LayerClass({id: 'edges', dataId: 'places', label: 'Edges'});
+  const {toolbar, store} = await renderEditor(editedLayer);
+  const original = editedLayer.config.visConfig[property];
+  act(() => {
+    store.dispatch(layerConfigChange(editedLayer, {label: 'Routes'}));
+    store.dispatch(layerVisConfigChange(editedLayer, {[property]: 0.6}, 'drag'));
+    store.dispatch(layerVisConfigChange(editedLayer, {[property]: 0.2}, 'drag'));
+  });
+  fireEvent.click(within(toolbar).getByRole('button', {name: 'Undo layer opacity change'}));
+  expect(editedLayer.config.visConfig[property]).toBe(original);
+  expect(editedLayer.config.label).toBe('Routes');
+  fireEvent.click(within(toolbar).getByRole('button', {name: 'Redo layer opacity change'}));
+  expect(editedLayer.config.visConfig[property]).toBe(0.2);
 });
 
 test('disabling layer history hides the controls and leaves map shortcuts to the host', async () => {

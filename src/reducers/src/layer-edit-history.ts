@@ -38,7 +38,14 @@ function snapshot(state: VisState, action: AnyAction): LayerEditSnapshot | undef
     if (property === 'color') return {property, layerId, value: cloneDeep(layer.config.color)};
   } else {
     const value = layer.config.visConfig[property];
-    if (property === 'opacity') return {property, layerId, value};
+    if (
+      property === 'opacity' ||
+      property === 'strokeOpacity' ||
+      property === 'sourceOpacity' ||
+      property === 'targetOpacity'
+    ) {
+      return {property, layerId, value};
+    }
     if (property === 'strokeColor' || property === 'targetColor') {
       return {property, layerId, value: cloneDeep(value)};
     }
@@ -58,6 +65,18 @@ function restoreAction(state: VisState, snapshot: LayerEditSnapshot) {
 
 function setHistory(state: KeplerGlState, layerEditHistory: LayerEditHistory) {
   return {...state, visState: {...state.visState, layerEditHistory}};
+}
+
+function didCommitReplacement(action: AnyAction, previous: VisState, next: VisState): boolean {
+  if (action.type !== ActionTypes.CREATE_NEW_DATASET_SUCCESS || !action.payload.replacement) {
+    return false;
+  }
+  const [target] = action.payload.results;
+  // A committed replacement installs a fresh table, even when it reuses the dataset ID.
+  return (
+    target?.status === 'fulfilled' &&
+    previous.datasets[target.value.id] !== next.datasets[target.value.id]
+  );
 }
 
 const resetActions = new Set<string>([
@@ -163,7 +182,7 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
       return setHistory(next, {past, future: []});
     }
     if (next === state || (!history.past.length && !history.future.length)) return next;
-    if (resetActions.has(action.type)) {
+    if (resetActions.has(action.type) || didCommitReplacement(action, vis, next.visState)) {
       return setHistory(next, emptyHistory);
     }
     // An older order could reintroduce a removed group or hide a newly added layer.

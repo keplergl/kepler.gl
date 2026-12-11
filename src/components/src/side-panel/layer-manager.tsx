@@ -22,11 +22,29 @@ import {LAYER_BLENDINGS, OVERLAY_BLENDINGS, PANEL_VIEW_TOGGLES} from '@kepler.gl
 import {Layer, LayerClassesType} from '@kepler.gl/layers';
 import {UIStateActions, VisStateActions, MapStateActions, ActionHandler} from '@kepler.gl/actions';
 import {SidePanelItem} from '../types';
-import {MapState, PanelListView, LayerOrder, LayerEditHistory} from '@kepler.gl/types';
+import {
+  MapState,
+  PanelListView,
+  LayerOrder,
+  LayerEditHistory,
+  LayerEditSnapshot
+} from '@kepler.gl/types';
 import {Datasets} from '@kepler.gl/table';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import PanelHeaderActionFactory from './panel-header-action';
 import {ArrowLeft, ArrowRight, Folder} from '../common/icons';
+
+const historyMessageProperty: Record<LayerEditSnapshot['property'], string> = {
+  order: 'order',
+  label: 'label',
+  color: 'color',
+  strokeColor: 'color',
+  targetColor: 'color',
+  opacity: 'opacity',
+  strokeOpacity: 'opacity',
+  sourceOpacity: 'opacity',
+  targetOpacity: 'opacity'
+};
 
 type LayerBlendingSelectorProps = {
   layerBlending: string;
@@ -303,12 +321,8 @@ function LayerManagerFactory(
               (['undo', 'redo'] as const).map(direction => {
                 const undo = direction === 'undo';
                 const edit = (undo ? layerEditHistory?.past : layerEditHistory?.future)?.at(-1);
-                const property = edit?.before.property;
-                const name =
-                  property === 'targetColor' || property === 'strokeColor' ? 'color' : property;
-                const message = name
-                  ? `layerHistory.${direction}.${name}`
-                  : `layerHistory.${direction}.empty`;
+                const name = edit ? historyMessageProperty[edit.before.property] : 'empty';
+                const message = `layerHistory.${direction}.${name}`;
                 return (
                   <PanelHeaderAction
                     key={direction}
