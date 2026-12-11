@@ -255,7 +255,6 @@ Recent corrections intentionally change results for affected data. When upgradin
 
 - **GeoJSON style zeros:** explicit `elevation: 0`, `radius: 0`, and `lineWidth: 0` are preserved instead of replaced with defaults. Trip stroke width also preserves zero.
 - **Polygon filters:** points on a polygon edge or vertex are included. Spatial-join containment semantics are unchanged.
-- **Saved rectangles:** older maps may already list S2, A5, Geohash, 3D Models, or Flow Field as rectangle targets. When you reopen those maps, the rectangle now filters the layers it references.
 - **Dates:** complete slash dates use month-first by default; day-first is inferred only when all sampled dates are valid day-first and at least one day exceeds 12. Ambiguous dates such as `05/06/2016` still default to month-first. Charts interpret supported zone-less year-first timestamps in UTC, consistent with date aggregation.
 - **Raster colors:** continuous single-band palettes now use the full ramp, and integer rasters use reported statistics when available. Automatic Zarr ranges can widen as more tiles load. Review explicit color domains if a map must keep a fixed visual scale.
 - **Automatic layers:** recognized Icon and Flow Field datasets no longer also create a redundant Point layer. Highly detailed polygon datasets can start with strokes disabled; existing saved stroke settings are retained.
