@@ -19,6 +19,37 @@ test('build marks the ESM subtree without changing the CommonJS package scope', 
   assert.deepEqual(esmPackageJson, {type: 'module'});
 });
 
+test('SQLRooms packages imported by the adapter are peer dependencies only', () => {
+  // A nested copy of a SQLRooms package gives Kepler its own room store,
+  // disconnected from the host app's store.
+  const packageRoot = path.resolve(__dirname, '..');
+  const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+  const imported = new Set();
+  const visit = dir => {
+    for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) visit(file);
+      else if (/\.tsx?$/.test(entry.name) && !/\.spec\.tsx?$/.test(entry.name)) {
+        const source = fs.readFileSync(file, 'utf8');
+        for (const [, name] of source.matchAll(/['"](@sqlrooms\/[a-z0-9-]+)['"/]/g)) {
+          imported.add(name);
+        }
+      }
+    }
+  };
+  visit(path.join(packageRoot, 'src'));
+
+  assert(imported.size > 0);
+  for (const name of imported) {
+    assert.equal(packageJson.dependencies[name], undefined, `${name} must not be a dependency`);
+    assert.ok(packageJson.peerDependencies[name], `${name} must be a peer dependency`);
+    assert.ok(packageJson.devDependencies[name], `${name} must be a dev dependency for builds`);
+  }
+  for (const name of Object.keys(packageJson.dependencies)) {
+    assert(!name.startsWith('@sqlrooms/'), `${name} must be a peer dependency`);
+  }
+});
+
 test('config entry loads without the map or room runtime in CommonJS and ESM', () => {
   execFileSync(
     process.execPath,

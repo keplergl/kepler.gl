@@ -20,11 +20,87 @@ Use this package when you want a **map-first analytics experience** in a SQLRoom
 - Use `@sqlrooms/artifacts` when an app needs multiple user-managed map tabs;
   artifact state should own the selected map artifact.
 
-## Installation
+## Installing in a SQLRooms app
+
+### Peer dependencies
+
+The SQLRooms packages this adapter imports are peer dependencies. The app
+installs them, so the app and Kepler share one Zustand room store:
 
 ```bash
-npm install @kepler.gl/sqlrooms @sqlrooms/room-shell @sqlrooms/duckdb @sqlrooms/ui
+npm install @kepler.gl/sqlrooms \
+  @sqlrooms/room-shell @sqlrooms/ui @sqlrooms/duckdb-core @sqlrooms/s3-browser
 ```
+
+Install every `@sqlrooms/*` package at one version that satisfies the peer range
+(currently `^0.29.0`, which in 0.x means `>=0.29.0 <0.30.0`). Then check that
+only one copy of the room store is installed:
+
+```bash
+npm ls @sqlrooms/room-store
+```
+
+If that lists more than one version, the app has mixed SQLRooms versions. Kepler's
+state then lives in a different store from the app's, and the map does not see
+the app's tables.
+
+### Migrating from `@sqlrooms/kepler`
+
+`@sqlrooms/kepler` and `@sqlrooms/kepler-config` are deprecated in favor of this
+package.
+
+- Replace `@sqlrooms/kepler` imports with `@kepler.gl/sqlrooms`.
+- Replace `@sqlrooms/kepler-config` imports with `@kepler.gl/sqlrooms/config`.
+- `kepler.addConfigToMap(mapId, config)` now takes the saved Kepler config
+  (`NonNullable<KeplerMapSchema['config']>`), not a whole map entry:
+
+  ```ts
+  if (map.config) kepler.addConfigToMap(map.id, map.config);
+  ```
+
+Saved maps keep the same serialized format, so no data migration is needed.
+
+### Tailwind v4
+
+The adapter's components use Tailwind classes. Tailwind v4 only generates them if
+the app's stylesheet scans the package:
+
+```css
+@source '../node_modules/@kepler.gl/sqlrooms/dist/';
+```
+
+The path is relative to the stylesheet that contains the directive.
+
+### Vite (optional)
+
+Kepler depends on `react-virtualized`, whose ESM build fails in Vite's dependency
+pre-bundling. Add
+[`esbuild-plugin-react-virtualized`](https://www.npmjs.com/package/esbuild-plugin-react-virtualized):
+
+```ts
+import fixReactVirtualized from 'esbuild-plugin-react-virtualized';
+
+export default defineConfig({
+  optimizeDeps: {
+    esbuildOptions: {plugins: [fixReactVirtualized]}
+  }
+});
+```
+
+`styled-components` stays a regular dependency, pinned to the version all Kepler
+packages share, so Kepler's components and this adapter resolve the same copy.
+If the app also imports `styled-components`, install that same version and let
+Vite dedupe it so the app does not load a second instance:
+
+```ts
+export default defineConfig({
+  resolve: {dedupe: ['react', 'react-dom', 'styled-components']}
+});
+```
+
+In `npm ls styled-components`, the app and the `@kepler.gl/*` packages should
+resolve the same version. (`@hubble.gl/react`, used for video export, currently
+nests its own copy.)
 
 ## Quick start
 
@@ -333,8 +409,8 @@ The serialized map envelope and legacy tab migration retain their original
 format; moving the package does not require rewriting saved maps.
 
 The adapter depends on Kepler and SQLRooms. Kepler's foundational packages must
-not depend on this adapter. SQLRooms packages are pinned to the tested release
-`0.29.0`; Kepler packages follow this repository's version. Keep React,
+not depend on this adapter. SQLRooms packages are peer dependencies (`^0.29.0`)
+and are tested against `0.29.0`; Kepler packages follow this repository's version. Keep React,
 React Redux, React Intl, styled-components, and the deck.gl/luma.gl stack shared
 within the host application. SQLRooms room-store, room-shell, and UI contexts must
 also resolve to one copy (see the SQLRooms demo esbuild aliases).
