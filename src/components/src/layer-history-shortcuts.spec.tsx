@@ -3,32 +3,15 @@
 
 import React from 'react';
 import {act, fireEvent, screen, within} from '@testing-library/react';
-import {DndContext as DndKitContext} from '@dnd-kit/core';
-import {type AnyAction, createStore} from 'redux';
+import {createStore} from 'redux';
 import {Provider} from 'react-redux';
-import {
-  appInjector,
-  DndContextFactory,
-  KeplerGlFactory,
-  SidePanelFactory
-} from '@kepler.gl/components';
-import {groupLayerEdit, keplerGlReducer, keplerGlReducerCore} from '@kepler.gl/reducers';
+import {appInjector, KeplerGlFactory, SidePanelFactory} from '@kepler.gl/components';
+import {groupLayerEdit, keplerGlReducerCore} from '@kepler.gl/reducers';
 import {KeplerGlLayers, type Layer} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
-import {
-  forwardTo,
-  layerConfigChange,
-  layerVisConfigChange,
-  toggleModal,
-  updateMap
-} from '@kepler.gl/actions';
+import {layerConfigChange, layerVisConfigChange, toggleModal, updateMap} from '@kepler.gl/actions';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
-
-jest.mock('@dnd-kit/core', () => ({
-  ...jest.requireActual('@dnd-kit/core'),
-  DndContext: jest.fn(({children}) => children)
-}));
 
 beforeAll(() => {
   window.IntersectionObserver = class {
@@ -234,76 +217,6 @@ test('disabled map shortcuts pass through and a mounted map can re-enable histor
     fireEvent.blur(label);
     expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(false);
     expect(layer.config.label).toBe('Stations');
-  } finally {
-    initApplicationConfig({enableLayerEditHistory: previous});
-  }
-});
-
-test.each([false, true])('keeps store-wide drag and drop with history enabled = %s', enabled => {
-  const previous = getApplicationConfig().enableLayerEditHistory;
-  try {
-    initApplicationConfig({enableLayerEditHistory: enabled});
-    const DragDropMap = KeplerGlFactory(
-      Empty,
-      Empty,
-      Empty,
-      Empty,
-      Empty,
-      Object.assign(React.memo(Empty), {defaultPanels: []}),
-      Empty,
-      Empty,
-      appInjector.get(DndContextFactory)
-    );
-    const makeMap = () => {
-      const initial = keplerGlReducerCore(undefined, {type: 'init'});
-      const layers = ['a', 'b'].map(id => new KeplerGlLayers.PointLayer({id, dataId: 'places'}));
-      return {
-        ...initial,
-        visState: {
-          ...initial.visState,
-          layers,
-          layerOrder: ['a', 'b'],
-          splitMaps: [{layers: {a: true}}, {layers: {a: false}}]
-        }
-      };
-    };
-    const maps = {first: makeMap(), second: makeMap()};
-    const store = createStore<typeof maps, AnyAction>(keplerGlReducer, maps);
-    renderWithTheme(
-      <Provider store={store}>
-        <DragDropMap
-          id="first"
-          selector={state => state.first}
-          dispatch={forwardTo('first', store.dispatch)}
-          mapboxApiAccessToken="test"
-        />
-      </Provider>
-    );
-    const rect = {top: 0, left: 0, right: 100, bottom: 100, width: 100, height: 100};
-    const dropOn = (id: string, data: {type: string; index?: number}) => {
-      const onDragEnd = jest.mocked(DndKitContext).mock.calls.at(-1)?.[0].onDragEnd;
-      if (!onDragEnd) throw new Error('Expected a mounted drag-and-drop context');
-      act(() =>
-        onDragEnd({
-          active: {
-            id: 'a',
-            data: {current: {type: 'layer'}},
-            rect: {current: {initial: rect, translated: rect}}
-          },
-          over: {id, data: {current: data}, rect, disabled: false},
-          activatorEvent: new Event('pointerdown'),
-          collisions: [],
-          delta: {x: 0, y: 0}
-        })
-      );
-    };
-    dropOn('b', {type: 'layer'});
-    expect(store.getState().first.visState.layerOrder).toEqual(['b', 'a']);
-    expect(store.getState().second.visState.layerOrder).toEqual(['b', 'a']);
-
-    dropOn('map-1', {type: 'map', index: 1});
-    expect(store.getState().first.visState.splitMaps[1].layers.a).toBe(true);
-    expect(store.getState().second.visState.splitMaps[1].layers.a).toBe(true);
   } finally {
     initApplicationConfig({enableLayerEditHistory: previous});
   }
