@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import {IntlProvider} from 'react-intl';
 import {SORT_ORDER} from '@kepler.gl/constants';
 import {messages} from '@kepler.gl/localization';
+import {getColumnFormatter} from '@kepler.gl/utils';
 
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import HeaderCellFactory, {HeaderCellProps} from './header-cell';
@@ -50,6 +51,7 @@ function ColumnHeader({
   changeTableColumnType,
   deleteTableColumn,
   createFilterFromColumn,
+  setColumnDisplayFormat,
   metadata = colMeta,
   typeChangeValues,
   isPinned = false,
@@ -59,6 +61,7 @@ function ColumnHeader({
   changeTableColumnType?: (column: string, newType: string) => void;
   deleteTableColumn?: (column: string) => void;
   createFilterFromColumn?: (column: string) => void;
+  setColumnDisplayFormat?: HeaderCellProps['props']['setColumnDisplayFormat'];
   metadata?: typeof colMeta;
   typeChangeValues?: unknown[];
   isPinned?: boolean;
@@ -81,7 +84,8 @@ function ColumnHeader({
     renameTableColumn,
     changeTableColumnType,
     deleteTableColumn,
-    createFilterFromColumn
+    createFilterFromColumn,
+    setColumnDisplayFormat
   } as unknown as HeaderCellProps['props'];
 
   return (
@@ -117,6 +121,28 @@ function startRename(container: HTMLElement) {
   fireEvent.click(screen.getByText('Rename'));
   return screen.getByLabelText('Rename column') as HTMLInputElement;
 }
+
+test.each([
+  {label: '1234.567 → 1235', type: 'real', expected: '1235'},
+  {label: '1234.567 → 1,235', type: 'real', expected: '1,235'},
+  {label: '1234.567 → 1235', type: 'integer', expected: '1235'},
+  {label: '1234.567 → 1,235', type: 'integer', expected: '1,235'},
+  {label: '12345 → 12,345', type: 'real', expected: '1,234.567'}
+])('formats a $type column using $label', ({label, type, expected}) => {
+  const setColumnDisplayFormat = jest.fn();
+  const metadata = {...colMeta, region: {...colMeta.region, type}};
+  const {container} = renderWithTheme(
+    <ColumnHeader metadata={metadata} setColumnDisplayFormat={setColumnDisplayFormat} />
+  );
+
+  openMenu(container);
+  fireEvent.click(screen.getByText('Format Column'));
+  fireEvent.click(screen.getByText(label));
+
+  expect(setColumnDisplayFormat).toHaveBeenCalledTimes(1);
+  const {region: displayFormat} = setColumnDisplayFormat.mock.calls[0][0];
+  expect(getColumnFormatter({type, displayFormat})(1234.567)).toBe(expected);
+});
 
 test('offers the inverse column action after moving between unpinned and pinned sections', () => {
   function TableSections() {

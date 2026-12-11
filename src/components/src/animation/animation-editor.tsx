@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import styled, {useTheme} from 'styled-components';
 import type {
   Annotation,
@@ -11,6 +11,7 @@ import type {
   Effect,
   EffectParameterAnimation,
   EffectUpdateProps,
+  LayerOrder,
   LayerAnimatableProp,
   LayerPropertyTransition,
   RGBColor
@@ -19,8 +20,9 @@ import type {Layer} from '@kepler.gl/layers';
 import {
   getCameraTourDuration,
   normalizeCameraTour,
-  DEFAULT_LAYER_ANIMATABLE_PROPS,
-  getLayerAnimationTracks,
+  VISIBILITY_PROPERTY,
+  getAnimatableProperties,
+  getAnimationGroups,
   getLayerPropertyTransitions,
   isRgbColor,
   normalizeLayerPropertyTransitions,
@@ -29,13 +31,26 @@ import {
 } from '@kepler.gl/utils';
 import {getAnimatableEffectParameters} from '@kepler.gl/effects';
 import {Button, Input, PanelLabel} from '../common/styled-components';
-import {Add, ArrowDownSmall, Close, Pause, Play, Reset, Trash, ZoomOut} from '../common/icons';
+import {
+  Add,
+  ArrowDownSmall,
+  Close,
+  Pause,
+  Play,
+  Reset,
+  Trash,
+  ZoomIn,
+  ZoomOut
+} from '../common/icons';
 import Switch from '../common/switch';
 import Portaled from '../common/portaled';
 import RangeSliderFactory from '../common/range-slider';
 import useOnClickOutside from '../hooks/use-on-click-outside';
 import {CameraTourActionButton} from '../side-panel/interaction-panel/camera-tour-playback-controls';
+import {ColorBlock} from '../side-panel/layer-panel/color-selector';
 import EffectAnimationControl from '../effects/effect-animation-control';
+import {EffectDateTimeInput} from '../effects/effect-time-configurator';
+import {DataTimeTarget} from './data-time';
 import AnimationBlock from './animation-block';
 import CameraAnimationTrack, {CameraSegment, getCameraSegments} from './camera-animation-track';
 import CompactColorPicker, {StyledPanelDropdown} from '../effects/compact-color-picker';
@@ -61,6 +76,13 @@ export type AnimationEditorProps = {
   cameraEnabled?: boolean;
   layers?: readonly Layer[];
   annotations?: readonly Annotation[];
+  layerOrder?: LayerOrder;
+  dataTimeTargets?: DataTimeTarget[];
+  onDataTimeChange?: (
+    target: DataTimeTarget,
+    transitions: NonNullable<Annotation['propertyTransitions']>
+  ) => void;
+  onGroupChange?: (id: string, props: Pick<Annotation, 'propertyTransitions'>) => void;
   playback: AnimationEditorPlayback;
   updateEffectConfig: (
     event: Event | null | undefined,
@@ -70,6 +92,7 @@ export type AnimationEditorProps = {
   onLayerConfigChange?: (layer: Layer, config: Partial<Layer['config']>) => void;
   onAnnotationChange?: (id: string, props: AnnotationPropsPartial) => void;
   onCameraTourChange?: (tour: CameraTour) => void;
+  onAddCameraStop?: () => void;
   onEditCamera?: (stopId?: string) => void;
   onEditEffect?: (effectId: string) => void;
   onEditAnnotation?: (annotationId: string) => void;
@@ -78,10 +101,26 @@ export type AnimationEditorProps = {
 type Selection =
   | {kind: 'camera'; stopId: string; field: CameraSegment['field']}
   | {kind: 'effect'; effectId: string; name: string; blockId: string}
-  | {kind: 'layer'; layerId: string; propertyName: string; transitionId: string}
-  | {kind: 'annotation'; annotationId: string; transitionId: string};
+  | {
+      kind: 'property';
+      targetKind: PropertyTarget['kind'];
+      targetId: string;
+      propertyName: string;
+      transitionId: string;
+    };
 
-type AddTarget = {kind: 'layer' | 'annotation' | 'effect'; id: string};
+type PropertyTarget = {
+  kind: 'Layer' | 'Annotation' | 'Group' | 'Data time';
+  timezone?: string;
+  id: string;
+  label: string;
+  config: Pick<Annotation, 'isVisible' | 'propertyTransitions'>;
+  properties: readonly LayerAnimatableProp[];
+  layer?: Layer;
+  save?: (properties: NonNullable<Annotation['propertyTransitions']>) => void;
+  open?: () => void;
+};
+type AddTarget = {kind: PropertyTarget['kind'] | 'effect'; id: string};
 
 const Editor = styled.section`
   position: relative;
@@ -152,15 +191,24 @@ const Workspace = styled.div`
   min-height: 0;
   overflow: hidden;
 `;
-const Timeline = styled.div`
+const ROW_LABEL_WIDTH = 136;
+const TRACK_GUTTER = 12;
+const Timeline = styled.div<{$zoom: number}>`
   flex: 1;
   min-width: 0;
   overflow: auto;
   ${props => props.theme.sidePanelScrollBar};
+  > * {
+    min-width: 100%;
+    width: calc(
+      ${props => props.$zoom * 100}% -
+        ${props => (props.$zoom - 1) * (ROW_LABEL_WIDTH + TRACK_GUTTER)}px
+    );
+  }
 `;
 const Row = styled.div`
   display: grid;
-  grid-template-columns: 136px minmax(120px, 1fr);
+  grid-template-columns: ${ROW_LABEL_WIDTH}px minmax(120px, 1fr);
   min-height: 32px;
   border-bottom: 1px solid ${props => props.theme.panelBorderColor};
 `;
@@ -173,6 +221,9 @@ const RulerRow = styled(Row)`
   background: ${props => props.theme.mapPanelBackgroundColor};
 `;
 const RowLabel = styled(Button).attrs({link: true})`
+  position: sticky;
+  left: 0;
+  z-index: 6;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -185,7 +236,7 @@ const RowLabel = styled(Button).attrs({link: true})`
   letter-spacing: inherit;
   line-height: 12px;
   text-align: left;
-  background: transparent;
+  background: ${props => props.theme.mapPanelBackgroundColor};
   border: 0;
   border-radius: 0;
   border-right: 1px solid ${props => props.theme.panelBorderColor};
@@ -194,7 +245,7 @@ const RowLabel = styled(Button).attrs({link: true})`
   }
   &:not(button):hover {
     color: inherit;
-    background: transparent;
+    background: ${props => props.theme.mapPanelBackgroundColor};
   }
   &:focus-visible {
     box-shadow: inset 0 0 0 2px ${props => props.theme.activeColor};
@@ -214,7 +265,7 @@ const Track = styled.div<{$grid: number}>`
   position: relative;
   min-width: 0;
   // Keep end handles, their focus rings, and the playhead inside the timeline.
-  margin-right: 12px;
+  margin-right: ${TRACK_GUTTER}px;
   min-height: 32px;
   background-image: linear-gradient(
     to right,
@@ -395,18 +446,37 @@ const MenuHeading = styled.div`
   font-size: 10px;
 `;
 
+const ColorPreview = styled.span`
+  display: flex;
+  align-items: center;
+  gap: 3px;
+
+  ${ColorBlock} {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    box-shadow: inset 0 0 0 1px ${props => props.theme.panelBorderColor};
+  }
+`;
+
 const title = (value: string) =>
   value.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 const seconds = (value: number) => `${Math.round(value / 10) / 100} s`;
 const formatTimeInput = (value: string) =>
   value.trim() ? String(roundValToStep(0, 0.01, Number(value))) : value;
-const formatPropertyValue = (value: number | RGBColor, property: LayerAnimatableProp) =>
+const formatPropertyValue = (
+  value: number | RGBColor,
+  property: LayerAnimatableProp,
+  kind: PropertyTarget['kind']
+) =>
   Array.isArray(value)
     ? rgbToHex(value)
     : property.type === 'toggle'
     ? value === 1
       ? 'On'
       : 'Off'
+    : kind === 'Data time'
+    ? new Date(value).toISOString()
     : property.name === 'opacity'
     ? `${Math.round(value * 100)}%`
     : String(value);
@@ -438,6 +508,26 @@ function emptyTrackInterval(
   };
 }
 
+// Start in the first free interval at or after the playhead. Keep later blocks in place.
+function insertionAtPlayhead(
+  elapsed: number,
+  blocks: {startTimeMs: number; endTimeMs: number}[],
+  point = false
+) {
+  let startTimeMs = elapsed;
+  for (const block of blocks) {
+    if (block.startTimeMs > startTimeMs) {
+      return {
+        startTimeMs,
+        endTimeMs: point ? startTimeMs : Math.min(startTimeMs + 2000, block.startTimeMs)
+      };
+    }
+    if (point && startTimeMs === block.startTimeMs) startTimeMs += 1000;
+    else startTimeMs = Math.max(startTimeMs, block.endTimeMs);
+  }
+  return {startTimeMs, endTimeMs: point ? startTimeMs : startTimeMs + 2000};
+}
+
 function nextBlockId(name: string, blocks: {id?: string}[]) {
   let suffix = 1;
   while (blocks.some(block => block.id === `${name}-${suffix}`)) suffix++;
@@ -445,6 +535,7 @@ function nextBlockId(name: string, blocks: {id?: string}[]) {
 }
 
 function PropertySettings({
+  timezone,
   label,
   property,
   transition,
@@ -460,6 +551,7 @@ function PropertySettings({
   onSave: (transition: LayerPropertyTransition) => void;
   onRemove: () => void;
   onClose: () => void;
+  timezone?: string;
 }) {
   const id = useId();
   const opacity = property.name === 'opacity';
@@ -541,6 +633,51 @@ function PropertySettings({
         </InspectorHeaderActions>
       </InspectorHeader>
       <InspectorBody>
+        {timezone &&
+          (['startValue', 'endValue'] as const).map(key => (
+            <div key={key}>
+              <PanelLabel>
+                {key === 'startValue' ? 'Start data time' : 'End data time'} ({timezone})
+              </PanelLabel>
+              <EffectDateTimeInput
+                timestamp={Number(draft[key])}
+                timezone={timezone}
+                label={key === 'startValue' ? 'Start data time' : 'End data time'}
+                onChange={value => {
+                  const timestamp = Number(draft[key]);
+                  const remainder = Number.isFinite(timestamp)
+                    ? ((timestamp % 60000) + 60000) % 60000
+                    : 0;
+                  setDraft({...draft, [key]: String(value + remainder)});
+                }}
+              />
+              <PanelLabel htmlFor={`${id}-${key}-seconds`}>Seconds</PanelLabel>
+              <Input
+                id={`${id}-${key}-seconds`}
+                aria-label={`${key === 'startValue' ? 'Start' : 'End'} data seconds`}
+                secondary
+                type="number"
+                min={0}
+                max={59.999}
+                step={0.001}
+                value={
+                  Number.isFinite(Number(draft[key]))
+                    ? (((Number(draft[key]) % 60000) + 60000) % 60000) / 1000
+                    : ''
+                }
+                onChange={event => {
+                  const value = event.target.valueAsNumber;
+                  if (Number.isFinite(value) && value >= 0 && value < 60)
+                    setDraft({
+                      ...draft,
+                      [key]: String(
+                        Math.floor(Number(draft[key]) / 60000) * 60000 + Math.round(value * 1000)
+                      )
+                    });
+                }}
+              />
+            </div>
+          ))}
         <Fields>
           {property.type === 'color' &&
             colors &&
@@ -554,7 +691,7 @@ function PropertySettings({
               />
             ))}
           {[
-            ...(numericProperty
+            ...(numericProperty && !timezone
               ? [
                   {
                     key: 'startValue',
@@ -754,11 +891,16 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
     cameraEnabled = true,
     layers = [],
     annotations = [],
+    layerOrder,
+    onGroupChange,
+    dataTimeTargets = [],
+    onDataTimeChange,
     playback,
     updateEffectConfig,
     onLayerConfigChange,
     onAnnotationChange,
     onCameraTourChange,
+    onAddCameraStop,
     onEditCamera,
     onEditEffect,
     onEditAnnotation
@@ -789,7 +931,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
     const cameraTour = useMemo(() => normalizeCameraTour(tour), [tour]);
     const cameraSegments = cameraTour ? getCameraSegments(cameraTour) : [];
     const cameraDuration = getCameraTourDuration(cameraTour);
-    const tracks = getEffectAnimationTracks(effects);
+    const tracks = getEffectAnimationTracks(effects, true);
     const rows = tracks.flatMap(track =>
       [...new Set(track.parameters.map(parameter => parameter.name))].map(name => ({
         effect: track.effect,
@@ -797,40 +939,133 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
         parameters: track.parameters.filter(parameter => parameter.name === name)
       }))
     );
-    const layerTracks = layers
-      .flatMap(layer => getLayerAnimationTracks(layer).map(track => ({layer, ...track})))
+    const targets: PropertyTarget[] = [
+      ...dataTimeTargets.map(
+        (source): PropertyTarget => ({
+          kind: 'Data time',
+          timezone: source.timezone,
+          id: source.id,
+          label: source.label,
+          config: {...source.config, isVisible: source.filter?.enabled !== false},
+          properties: [source.property],
+          save: onDataTimeChange && (transitions => onDataTimeChange(source, transitions))
+        })
+      ),
+      ...layers.map(
+        (layer): PropertyTarget => ({
+          kind: 'Layer',
+          id: layer.id,
+          label: layer.config.label,
+          layer,
+          config: layer.config,
+          properties: getAnimatableProperties(layer.animatableProps),
+          save:
+            onLayerConfigChange &&
+            (propertyTransitions => onLayerConfigChange(layer, {propertyTransitions}))
+        })
+      ),
+      ...getAnimationGroups(layerOrder).map(
+        (group): PropertyTarget => ({
+          kind: 'Group',
+          id: group.id,
+          label: group.label,
+          config: group,
+          properties: [VISIBILITY_PROPERTY],
+          save:
+            onGroupChange && (propertyTransitions => onGroupChange(group.id, {propertyTransitions}))
+        })
+      ),
+      ...annotations.map(
+        (annotation, index): PropertyTarget => ({
+          kind: 'Annotation',
+          id: annotation.id,
+          label: annotation.label?.trim() || `Annotation ${index + 1}`,
+          config: annotation,
+          properties: getAnimatableProperties(),
+          save:
+            onAnnotationChange &&
+            (propertyTransitions => onAnnotationChange(annotation.id, {propertyTransitions})),
+          open: onEditAnnotation && (() => onEditAnnotation(annotation.id))
+        })
+      )
+    ];
+    const propertyTracks = targets
+      .flatMap(target =>
+        target.properties.map(property => ({
+          target,
+          property,
+          transitions: getLayerPropertyTransitions(target.config, property.name, property)
+        }))
+      )
       .filter(track => track.transitions.length);
-    const annotationTracks = annotations.map((annotation, index) => ({
-      annotation,
-      label: annotation.label?.trim() || `Annotation ${index + 1}`,
-      transitions: getLayerPropertyTransitions(annotation, 'opacity')
-    }));
     const configuredDuration = Math.max(
       playback.duration,
       cameraDuration,
       ...rows.flatMap(row => row.parameters.map(parameter => parameter.endTimeMs)),
-      ...layerTracks.flatMap(track => track.transitions.map(transition => transition.endTimeMs)),
-      ...annotationTracks.flatMap(track =>
-        track.transitions.map(transition => transition.endTimeMs)
-      )
+      ...propertyTracks.flatMap(track => track.transitions.map(transition => transition.endTimeMs))
     );
     const [duration, setDuration] = useState(configuredDuration || 10000);
     useEffect(() => {
       setDuration(previous => Math.max(previous, configuredDuration));
     }, [configuredDuration]);
-    const unit = 10 ** Math.floor(Math.log10(Math.max(1, duration / 6)));
-    const step = ([1, 2, 5, 10].find(value => value * unit >= duration / 6) ?? 10) * unit;
+    // The editor can author beyond the final enabled frame. Preview stays on that frame.
+    const [editTime, setEditTime] = useState<number | null>(null);
+    const playhead = Math.min(editTime ?? playback.elapsed, duration);
+    const seekPlayhead = (time: number, ...camera: [CameraSnapshot?]) => {
+      const next = Math.max(0, Math.min(time, duration));
+      setEditTime(next > playback.duration ? next : null);
+      playback.seek(Math.min(next, playback.duration), ...camera);
+    };
+    useEffect(() => {
+      if (editTime === null) return;
+      if (playback.running) {
+        setEditTime(null);
+      } else if (playhead <= playback.duration) {
+        // Adding an enabled block can make the editing position playable.
+        setEditTime(null);
+        playback.seek(playhead);
+      } else if (playback.elapsed < playback.duration) {
+        setEditTime(null);
+      }
+    }, [editTime, playhead, playback.running, playback.duration, playback.elapsed, playback.seek]);
+    const viewport = useRef<HTMLDivElement>(null);
+    const zoomFocus = useRef(0);
+    const [zoom, setZoom] = useState(1);
+    const [snap, setSnap] = useState(false);
+    const changeZoom = (value: number) => {
+      zoomFocus.current = playhead / duration;
+      setZoom(value);
+    };
+    useLayoutEffect(() => {
+      const element = viewport.current;
+      if (!element) return;
+      const width = Math.max(0, element.clientWidth - ROW_LABEL_WIDTH - TRACK_GUTTER);
+      element.scrollLeft = Math.max(
+        0,
+        Math.min(width * (zoom - 1), width * (zoom * zoomFocus.current - 0.5))
+      );
+    }, [zoom]);
+    const snapTracks = [
+      cameraSegments,
+      ...propertyTracks.map(row => row.transitions),
+      ...rows.map(row => row.parameters)
+    ];
+    const snapTargets = (ownTrack: {startTimeMs: number; endTimeMs: number}[]) =>
+      snap
+        ? () =>
+            snapTracks
+              .filter(track => track !== ownTrack)
+              .flatMap(track => track.flatMap(block => [block.startTimeMs, block.endTimeMs]))
+        : undefined;
+    const visibleSpan = duration / zoom;
+    const unit = 10 ** Math.floor(Math.log10(Math.max(1, visibleSpan / 6)));
+    const step = ([1, 2, 5, 10].find(value => value * unit >= visibleSpan / 6) ?? 10) * unit;
     const ticks = Array.from({length: Math.ceil(duration / step)}, (_, index) => index * step);
     const percent = (time: number) => Math.max(0, Math.min(100, (time / duration) * 100));
     const seekOnRuler = (event: React.MouseEvent<HTMLDivElement>) => {
       const rect = event.currentTarget.getBoundingClientRect();
       if (!(rect.width > 0) || !Number.isFinite(event.clientX)) return false;
-      playback.seek(
-        Math.max(
-          0,
-          Math.min(playback.duration, ((event.clientX - rect.left) / rect.width) * duration)
-        )
-      );
+      seekPlayhead(((event.clientX - rect.left) / rect.width) * duration);
       return true;
     };
     const endScrub = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -867,22 +1102,19 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
       selected?.kind === 'effect'
         ? effects.find(effect => effect.id === selected.effectId)
         : undefined;
-    const selectedLayerTrack =
-      selected?.kind === 'layer'
-        ? layerTracks.find(
-            track =>
-              track.layer.id === selected.layerId && track.property.name === selected.propertyName
+    const selectedTrack =
+      selected?.kind === 'property'
+        ? propertyTracks.find(
+            ({target, property}) =>
+              target.kind === selected.targetKind &&
+              target.id === selected.targetId &&
+              property.name === selected.propertyName
           )
         : undefined;
-    const selectedAnnotationTrack =
-      selected?.kind === 'annotation'
-        ? annotationTracks.find(track => track.annotation.id === selected.annotationId)
-        : undefined;
-    const selectedTransitions =
-      selectedLayerTrack?.transitions ?? selectedAnnotationTrack?.transitions;
+    const selectedTransitions = selectedTrack?.transitions;
     const selectedTransition =
-      selected?.kind === 'layer' || selected?.kind === 'annotation'
-        ? selectedTransitions?.find(transition => transition.id === selected.transitionId)
+      selected?.kind === 'property'
+        ? selectedTransitions?.find(block => block.id === selected.transitionId)
         : undefined;
     const select = (selection: Selection) => {
       setAdding(false);
@@ -905,40 +1137,24 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
       openSettings(selection, anchor);
       setConfirmRemoval(true);
     };
-    const saveLayerTransitions = (
-      layer: Layer,
+    const saveTransitions = (
+      target: PropertyTarget,
       property: LayerAnimatableProp,
       transitions: LayerPropertyTransition[]
     ) => {
       const normalized = normalizeLayerPropertyTransitions({[property.name]: transitions});
       if (
+        target.save &&
         normalized &&
         getLayerPropertyTransitions({propertyTransitions: normalized}, property.name, property)
           .length === transitions.length
       ) {
         playback.pause();
-        onLayerConfigChange?.(layer, {
-          propertyTransitions: {...layer.config.propertyTransitions, ...normalized}
-        });
-      }
-    };
-    const saveAnnotationTransitions = (
-      annotation: Annotation,
-      transitions: LayerPropertyTransition[]
-    ) => {
-      const normalized = normalizeLayerPropertyTransitions({opacity: transitions});
-      if (normalized) {
-        playback.pause();
-        onAnnotationChange?.(annotation.id, {
-          propertyTransitions: {...annotation.propertyTransitions, ...normalized}
-        });
+        target.save({...target.config.propertyTransitions, ...normalized});
       }
     };
     const saveSelectedTransitions = (transitions: LayerPropertyTransition[]) => {
-      if (selectedLayerTrack)
-        saveLayerTransitions(selectedLayerTrack.layer, selectedLayerTrack.property, transitions);
-      else if (selectedAnnotationTrack)
-        saveAnnotationTransitions(selectedAnnotationTrack.annotation, transitions);
+      if (selectedTrack) saveTransitions(selectedTrack.target, selectedTrack.property, transitions);
     };
     const removeSelected = () => {
       if (selectedEffect && selected?.kind === 'effect') {
@@ -961,20 +1177,11 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
       setConfirmRemoval(false);
     };
     const effectChoices = effects.flatMap(effect =>
-      getAnimatableEffectParameters(effect)
-        .filter(
-          parameter =>
-            !Object.prototype.hasOwnProperty.call(effect.animation ?? {}, parameter.name) &&
-            !rows.some(row => row.effect.id === effect.id && row.parameter.name === parameter.name)
-        )
-        .map(parameter => ({effect, parameter}))
+      getAnimatableEffectParameters(effect).map(parameter => ({effect, parameter}))
     );
-    const addLayer =
-      addTarget?.kind === 'layer' ? layers.find(layer => layer.id === addTarget.id) : undefined;
-    const addAnnotation =
-      addTarget?.kind === 'annotation'
-        ? annotationTracks.find(track => track.annotation.id === addTarget.id)
-        : undefined;
+    const propertyTarget = targets.find(
+      target => target.kind === addTarget?.kind && target.id === addTarget.id
+    );
     const addEffect =
       addTarget?.kind === 'effect' ? effects.find(effect => effect.id === addTarget.id) : undefined;
     const propertyBlockAt = (
@@ -1035,27 +1242,35 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
       );
     };
     const addProperty = (property: LayerAnimatableProp, anchor: HTMLElement) => {
-      if (!addLayer && !addAnnotation) return;
-      const transitions = addLayer
-        ? getLayerPropertyTransitions(addLayer.config, property.name, property)
-        : addAnnotation!.transitions;
-      const last = transitions[transitions.length - 1];
-      const startTimeMs = Math.max(
-        playback.elapsed,
-        last ? last.endTimeMs + (property.type === 'toggle' ? 1000 : 0) : 0
+      if (!propertyTarget) return;
+      const addLayer = propertyTarget.layer;
+      const transitions = getLayerPropertyTransitions(
+        propertyTarget.config,
+        property.name,
+        property
       );
-      let suffix = 1;
-      while (transitions.some(item => item.id === `${property.name}-${suffix}`)) suffix++;
+      const {startTimeMs, endTimeMs} = insertionAtPlayhead(
+        playhead,
+        transitions,
+        property.type === 'toggle'
+      );
+      const previous = transitions.filter(item => item.endTimeMs <= startTimeMs).at(-1);
+      const heldValue = previous?.endValue ?? transitions[0]?.startValue;
       const timing: Pick<LayerPropertyTransition, 'id' | 'startTimeMs' | 'endTimeMs' | 'easing'> = {
-        id: `${property.name}-${suffix}`,
+        id: nextBlockId(property.name, transitions),
         startTimeMs,
-        endTimeMs: startTimeMs + 2000,
+        endTimeMs,
         easing: 'easeInOut'
       };
       let transition: LayerPropertyTransition;
       if (property.type === 'toggle') {
         const value =
-          last?.endValue ?? Number(addLayer?.config.visConfig?.[property.name] === true);
+          heldValue ??
+          Number(
+            property === VISIBILITY_PROPERTY
+              ? propertyTarget.config.isVisible
+              : addLayer?.config.visConfig?.[property.name] === true
+          );
         if (typeof value !== 'number') return;
         transition = {
           ...timing,
@@ -1065,8 +1280,8 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
           endValue: 1 - value
         };
       } else if (property.type === 'color') {
-        const current = Array.isArray(last?.endValue)
-          ? last.endValue
+        const current = Array.isArray(heldValue)
+          ? heldValue
           : property.name === 'color'
           ? addLayer?.config.color
           : addLayer?.config.visConfig?.[property.name] ?? addLayer?.config.color;
@@ -1078,7 +1293,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
         };
       } else {
         const current = addLayer?.config.visConfig?.[property.name];
-        const previousValue = typeof last?.endValue === 'number' ? last.endValue : undefined;
+        const previousValue = typeof heldValue === 'number' ? heldValue : undefined;
         const initialValue =
           typeof current === 'number' && Number.isFinite(current)
             ? Math.max(property.range[0], Math.min(property.range[1], current))
@@ -1091,31 +1306,22 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
               ? previousValue === 1
                 ? 0
                 : 1
+              : propertyTarget.kind === 'Data time'
+              ? property.range[1]
               : previousValue ?? initialValue
         };
       }
-      if (addLayer) {
-        saveLayerTransitions(addLayer, property, [...transitions, transition]);
-        openSettings(
-          {
-            kind: 'layer',
-            layerId: addLayer.id,
-            propertyName: property.name,
-            transitionId: transition.id
-          },
-          anchor
-        );
-      } else if (addAnnotation) {
-        saveAnnotationTransitions(addAnnotation.annotation, [...transitions, transition]);
-        openSettings(
-          {
-            kind: 'annotation',
-            annotationId: addAnnotation.annotation.id,
-            transitionId: transition.id
-          },
-          anchor
-        );
-      }
+      saveTransitions(propertyTarget, property, [...transitions, transition]);
+      openSettings(
+        {
+          kind: 'property',
+          targetKind: propertyTarget.kind,
+          targetId: propertyTarget.id,
+          propertyName: property.name,
+          transitionId: transition.id
+        },
+        anchor
+      );
     };
     return (
       <Editor ref={editor} aria-label="Animation editor" className="animation-editor">
@@ -1131,18 +1337,21 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
           <CameraTourActionButton
             type="button"
             aria-label="Restart"
-            onClick={() => playback.seek(0)}
+            onClick={() => seekPlayhead(0)}
           >
             <Reset height="14px" />
           </CameraTourActionButton>
-          <ToolbarButton type="button" onClick={playback.stop}>
+          <ToolbarButton
+            type="button"
+            onClick={() => {
+              setEditTime(null);
+              playback.stop();
+            }}
+          >
             Stop
           </ToolbarButton>
-          <Readout
-            aria-label="Animation time"
-            $elapsedWidth={seconds(playback.duration).length + 3}
-          >
-            <span>{seconds(playback.elapsed)}</span> / {seconds(playback.duration)}
+          <Readout aria-label="Animation time" $elapsedWidth={seconds(duration).length + 3}>
+            <span>{seconds(playhead)}</span> / {seconds(duration)}
           </Readout>
           <Divider />
           <PanelLabel htmlFor={`${id}-speed`}>Speed</PanelLabel>
@@ -1168,13 +1377,40 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
             onChange={event => playback.setLoop(event.target.checked)}
           />
           <Spacer />
-          <ToolbarButton type="button" onClick={() => setDuration(configuredDuration || 10000)}>
+          <ToolbarButton
+            type="button"
+            aria-pressed={snap}
+            title="Snap to other tracks’ block edges"
+            onClick={() => setSnap(!snap)}
+          >
+            Snap
+          </ToolbarButton>
+          <ToolbarButton
+            type="button"
+            onClick={() => {
+              changeZoom(1);
+              const fittedDuration = configuredDuration || 10000;
+              if (playhead > fittedDuration) seekPlayhead(fittedDuration);
+              setDuration(fittedDuration);
+            }}
+          >
             Fit
           </ToolbarButton>
           <CameraTourActionButton
             type="button"
+            aria-label="Zoom in"
+            disabled={zoom >= 64}
+            onClick={() => changeZoom(zoom * 2)}
+          >
+            <ZoomIn height="16px" />
+          </CameraTourActionButton>
+          <CameraTourActionButton
+            type="button"
             aria-label="Zoom out"
-            onClick={() => setDuration(value => Math.min(Number.MAX_SAFE_INTEGER, value * 2))}
+            onClick={() => {
+              if (zoom > 1) changeZoom(zoom / 2);
+              else setDuration(value => Math.min(Number.MAX_SAFE_INTEGER, value * 2));
+            }}
           >
             <ZoomOut height="16px" />
           </CameraTourActionButton>
@@ -1214,32 +1450,18 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                     Back
                   </ToolbarButton>
                   <MenuHeading>
-                    {addLayer?.config.label ??
-                      addAnnotation?.label ??
-                      (addEffect && title(addEffect.type))}
+                    {propertyTarget?.label ?? (addEffect && title(addEffect.type))}
                   </MenuHeading>
-                  {addLayer &&
-                    (addLayer.animatableProps ?? DEFAULT_LAYER_ANIMATABLE_PROPS).map(property => (
-                      <ToolbarButton
-                        key={property.name}
-                        role="menuitem"
-                        type="button"
-                        onClick={event => addProperty(property, event.currentTarget)}
-                      >
-                        {property.label}
-                      </ToolbarButton>
-                    ))}
-                  {addAnnotation && (
+                  {propertyTarget?.properties.map(property => (
                     <ToolbarButton
+                      key={property.name}
                       role="menuitem"
                       type="button"
-                      onClick={event =>
-                        addProperty(DEFAULT_LAYER_ANIMATABLE_PROPS[0], event.currentTarget)
-                      }
+                      onClick={event => addProperty(property, event.currentTarget)}
                     >
-                      Opacity
+                      {property.label}
                     </ToolbarButton>
-                  )}
+                  ))}
                   {addEffect &&
                     effectChoices
                       .filter(choice => choice.effect.id === addEffect.id)
@@ -1249,23 +1471,31 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                           role="menuitem"
                           type="button"
                           onClick={event => {
+                            const blocks = effect.animation?.[parameter.name] ?? [];
+                            const timing = insertionAtPlayhead(playhead, blocks);
+                            const previous = blocks
+                              .filter(block => block.endTimeMs <= timing.startTimeMs)
+                              .at(-1);
                             const value =
-                              effect.parameters[parameter.name] ?? parameter.defaultValue;
-                            const blockId = `${parameter.name}-1`;
+                              previous?.endValue ??
+                              blocks[0]?.startValue ??
+                              effect.parameters[parameter.name] ??
+                              parameter.defaultValue;
+                            const blockId = nextBlockId(parameter.name, blocks);
+                            const block: EffectParameterAnimation = {
+                              id: blockId,
+                              ...timing,
+                              startValue: Array.isArray(value) ? [...value] : value,
+                              endValue: Array.isArray(value) ? [...value] : value,
+                              easing: 'easeInOut'
+                            };
                             playback.pause();
                             updateEffectConfig(null, effect.id, {
                               animation: {
                                 ...effect.animation,
-                                [parameter.name]: [
-                                  {
-                                    id: blockId,
-                                    startValue: value,
-                                    endValue: value,
-                                    easing: 'easeInOut',
-                                    startTimeMs: 0,
-                                    endTimeMs: 10000
-                                  }
-                                ]
+                                [parameter.name]: [...blocks, block].sort(
+                                  (a, b) => a.startTimeMs - b.startTimeMs
+                                )
                               }
                             });
                             openSettings(
@@ -1282,32 +1512,44 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                 </>
               ) : (
                 <>
-                  {onLayerConfigChange && layers.length > 0 && <MenuHeading>Layers</MenuHeading>}
-                  {onLayerConfigChange &&
-                    layers.map(layer => (
-                      <ToolbarButton
-                        key={layer.id}
-                        role="menuitem"
-                        type="button"
-                        onClick={() => setAddTarget({kind: 'layer', id: layer.id})}
-                      >
-                        {layer.config.label}
-                      </ToolbarButton>
-                    ))}
-                  {onAnnotationChange && annotations.length > 0 && (
-                    <MenuHeading>Annotations</MenuHeading>
+                  {onAddCameraStop && (
+                    <ToolbarButton
+                      role="menuitem"
+                      type="button"
+                      onClick={() => {
+                        setAdding(false);
+                        onAddCameraStop();
+                      }}
+                    >
+                      Add camera stop from current view
+                    </ToolbarButton>
                   )}
-                  {onAnnotationChange &&
-                    annotationTracks.map(({annotation, label}) => (
-                      <ToolbarButton
-                        key={`annotation-${annotation.id}`}
-                        role="menuitem"
-                        type="button"
-                        onClick={() => setAddTarget({kind: 'annotation', id: annotation.id})}
-                      >
-                        {label}
-                      </ToolbarButton>
-                    ))}
+                  {(['Layer', 'Group', 'Annotation', 'Data time'] as const).map(kind => {
+                    const editable = targets.filter(target => target.kind === kind && target.save);
+                    return (
+                      editable.length > 0 && (
+                        <React.Fragment key={kind}>
+                          <MenuHeading>
+                            {kind === 'Group'
+                              ? 'Layer groups'
+                              : kind === 'Data time'
+                              ? kind
+                              : kind + 's'}
+                          </MenuHeading>
+                          {editable.map(target => (
+                            <ToolbarButton
+                              key={target.id}
+                              role="menuitem"
+                              type="button"
+                              onClick={() => setAddTarget({kind, id: target.id})}
+                            >
+                              {target.label}
+                            </ToolbarButton>
+                          ))}
+                        </React.Fragment>
+                      )
+                    );
+                  })}
                   {effectChoices.length > 0 && <MenuHeading>Effects</MenuHeading>}
                   {effects
                     .filter(effect => effectChoices.some(choice => choice.effect.id === effect.id))
@@ -1327,7 +1569,13 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
           )}
         </Toolbar>
         <Workspace>
-          <Timeline>
+          <Timeline
+            ref={viewport}
+            $zoom={zoom}
+            aria-label="Timeline tracks"
+            role="region"
+            tabIndex={0}
+          >
             <RulerRow>
               <RowLabel as="div">
                 <small>Time · seconds</small>
@@ -1338,9 +1586,9 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                 aria-label="Animation playhead"
                 tabIndex={0}
                 aria-valuemin={0}
-                aria-valuemax={playback.duration}
-                aria-valuenow={playback.elapsed}
-                aria-valuetext={seconds(playback.elapsed)}
+                aria-valuemax={duration}
+                aria-valuenow={playhead}
+                aria-valuetext={seconds(playhead)}
                 onPointerDown={event => {
                   if (
                     scrubPointer.current !== null ||
@@ -1383,17 +1631,17 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                   const amount = event.shiftKey ? 1000 : 100;
                   const next =
                     event.key === 'ArrowLeft'
-                      ? playback.elapsed - amount
+                      ? playhead - amount
                       : event.key === 'ArrowRight'
-                      ? playback.elapsed + amount
+                      ? playhead + amount
                       : event.key === 'Home'
                       ? 0
                       : event.key === 'End'
-                      ? playback.duration
+                      ? duration
                       : null;
                   if (next !== null) {
                     event.preventDefault();
-                    playback.seek(Math.max(0, Math.min(playback.duration, next)));
+                    seekPlayhead(next);
                   }
                 }}
               >
@@ -1402,7 +1650,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                     {Math.round(time / 10) / 100}
                   </Tick>
                 ))}
-                <Playhead $position={percent(playback.elapsed)} />
+                <Playhead $position={percent(playhead)} />
               </Ruler>
             </RulerRow>
             {cameraTour && (
@@ -1419,13 +1667,14 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                 <Track $grid={(step / duration) * 100}>
                   <CameraAnimationTrack
                     tour={cameraTour}
+                    getSnapTimes={snapTargets(cameraSegments)}
                     durationMs={duration}
                     enabled={cameraEnabled}
                     selected={selected?.kind === 'camera' ? selected : undefined}
                     onSelect={segment =>
                       select({kind: 'camera', stopId: segment.stop.id, field: segment.field})
                     }
-                    onSeek={segment => playback.seek(segment.startTimeMs, segment.stop.camera)}
+                    onSeek={segment => seekPlayhead(segment.startTimeMs, segment.stop.camera)}
                     onOpen={(segment, anchor) =>
                       openSettings(
                         {kind: 'camera', stopId: segment.stop.id, field: segment.field},
@@ -1435,227 +1684,120 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                     onDragStart={playback.pause}
                     onChange={onCameraTourChange ? saveCameraDuration : undefined}
                   />
-                  <Cursor $position={percent(playback.elapsed)} />
+                  <Cursor $position={percent(playhead)} />
                 </Track>
               </Row>
             )}
-            {layerTracks.map(({layer, property, transitions}) => (
-              <Row
-                key={`${layer.id}-${property.name}`}
-                role="group"
-                aria-label={`Layer ${property.label.toLowerCase()}: ${layer.config.label}`}
-              >
-                <RowLabel as="div" title={layer.config.label}>
-                  <span>{layer.config.label}</span>
-                  <small>
-                    {property.label}
-                    {layer.config.isVisible ? '' : ' · Hidden'}
-                  </small>
-                </RowLabel>
-                <Track
-                  $grid={(step / duration) * 100}
-                  onDoubleClick={event => {
-                    if (!onLayerConfigChange) return;
-                    const transition = propertyBlockAt(event, property, transitions);
-                    if (!transition) return;
-                    saveLayerTransitions(layer, property, [...transitions, transition]);
-                    openSettings(
-                      {
-                        kind: 'layer',
-                        layerId: layer.id,
-                        propertyName: property.name,
-                        transitionId: transition.id
-                      },
-                      event.currentTarget,
-                      event.clientX
-                    );
-                  }}
-                >
-                  {transitions.map((transition, index) => (
-                    <AnimationBlock
-                      key={transition.id}
-                      label={
-                        property.type === 'toggle'
-                          ? formatPropertyValue(transition.endValue, property)
-                          : `${formatPropertyValue(
-                              transition.startValue,
-                              property
-                            )} → ${formatPropertyValue(transition.endValue, property)}`
-                      }
-                      editMode={property.type === 'toggle' ? 'point' : 'interval'}
-                      ariaLabel={`${property.label} ${index + 1} · ${layer.config.label}`}
-                      kind="layer"
-                      startTimeMs={transition.startTimeMs}
-                      endTimeMs={transition.endTimeMs}
-                      durationMs={duration}
-                      minTimeMs={transitions[index - 1]?.endTimeMs ?? 0}
-                      maxTimeMs={transitions[index + 1]?.startTimeMs ?? duration}
-                      selected={
-                        selected?.kind === 'layer' &&
-                        selected.layerId === layer.id &&
-                        selected.propertyName === property.name &&
-                        selected.transitionId === transition.id
-                      }
-                      onSelect={() =>
-                        select({
-                          kind: 'layer',
-                          layerId: layer.id,
-                          propertyName: property.name,
-                          transitionId: transition.id
-                        })
-                      }
-                      onOpen={anchor =>
-                        openSettings(
-                          {
-                            kind: 'layer',
-                            layerId: layer.id,
-                            propertyName: property.name,
-                            transitionId: transition.id
-                          },
-                          anchor
-                        )
-                      }
-                      onRequestRemove={
-                        onLayerConfigChange
-                          ? anchor =>
-                              requestRemoval(
-                                {
-                                  kind: 'layer',
-                                  layerId: layer.id,
-                                  propertyName: property.name,
-                                  transitionId: transition.id
-                                },
-                                anchor
-                              )
-                          : undefined
-                      }
-                      onDragStart={playback.pause}
-                      onChange={(startTimeMs, endTimeMs) =>
-                        saveLayerTransitions(
-                          layer,
-                          property,
-                          transitions.map(item =>
-                            item.id === transition.id ? {...item, startTimeMs, endTimeMs} : item
-                          )
-                        )
-                      }
-                    />
-                  ))}
-                  <Cursor $position={percent(playback.elapsed)} />
-                </Track>
-              </Row>
-            ))}
-            {annotationTracks
-              .filter(track => track.transitions.length)
-              .map(({annotation, label, transitions}) => (
+            {propertyTracks.map(({target, property, transitions}) => {
+              const selection = (transitionId: string): Selection => ({
+                kind: 'property',
+                targetKind: target.kind,
+                targetId: target.id,
+                propertyName: property.name,
+                transitionId
+              });
+              return (
                 <Row
-                  key={`annotation-${annotation.id}`}
+                  key={`${target.kind}-${target.id}-${property.name}`}
                   role="group"
-                  aria-label={`Annotation opacity: ${label}`}
+                  aria-label={`${target.kind} ${property.label.toLowerCase()}: ${target.label}`}
                 >
                   <RowLabel
-                    as={onEditAnnotation ? 'button' : 'div'}
-                    type={onEditAnnotation ? 'button' : undefined}
-                    title={label}
+                    as={target.open ? 'button' : 'div'}
+                    type={target.open ? 'button' : undefined}
+                    title={target.label}
                     aria-label={
-                      onEditAnnotation ? `Open annotation settings for ${label}` : undefined
+                      target.open ? `Open annotation settings for ${target.label}` : undefined
                     }
-                    onClick={onEditAnnotation ? () => onEditAnnotation(annotation.id) : undefined}
+                    onClick={target.open}
                   >
-                    <span>{label}</span>
+                    <span>{target.label}</span>
                     <small>
-                      {annotation.isVisible ? 'Annotation opacity' : 'Hidden annotation'}
+                      {target.kind === 'Annotation'
+                        ? target.config.isVisible
+                          ? `Annotation ${property.label.toLowerCase()}`
+                          : 'Hidden annotation'
+                        : property.label + (target.config.isVisible ? '' : ' · Hidden')}
                     </small>
                   </RowLabel>
                   <Track
                     $grid={(step / duration) * 100}
                     onDoubleClick={event => {
-                      if (!onAnnotationChange) return;
-                      const transition = propertyBlockAt(
-                        event,
-                        DEFAULT_LAYER_ANIMATABLE_PROPS[0],
-                        transitions
-                      );
-                      if (!transition) return;
-                      saveAnnotationTransitions(annotation, [...transitions, transition]);
-                      openSettings(
-                        {
-                          kind: 'annotation',
-                          annotationId: annotation.id,
-                          transitionId: transition.id
-                        },
-                        event.currentTarget,
-                        event.clientX
-                      );
+                      if (!target.save) return;
+                      const block = propertyBlockAt(event, property, transitions);
+                      if (!block) return;
+                      saveTransitions(target, property, [...transitions, block]);
+                      openSettings(selection(block.id), event.currentTarget, event.clientX);
                     }}
                   >
-                    {transitions.map((transition, index) => (
+                    {transitions.map((block, index) => (
                       <AnimationBlock
-                        key={transition.id}
-                        label={`${formatPropertyValue(
-                          transition.startValue,
-                          DEFAULT_LAYER_ANIMATABLE_PROPS[0]
-                        )} → ${formatPropertyValue(
-                          transition.endValue,
-                          DEFAULT_LAYER_ANIMATABLE_PROPS[0]
-                        )}`}
-                        ariaLabel={`Opacity ${index + 1} · ${label}`}
+                        key={block.id}
+                        label={
+                          property.type === 'toggle'
+                            ? formatPropertyValue(block.endValue, property, target.kind)
+                            : `${formatPropertyValue(
+                                block.startValue,
+                                property,
+                                target.kind
+                              )} → ${formatPropertyValue(block.endValue, property, target.kind)}`
+                        }
+                        editMode={property.type === 'toggle' ? 'point' : 'interval'}
+                        ariaLabel={`${property.label} ${index + 1} · ${target.label}`}
+                        getSnapTimes={snapTargets(transitions)}
                         kind="layer"
-                        startTimeMs={transition.startTimeMs}
-                        endTimeMs={transition.endTimeMs}
+                        startTimeMs={block.startTimeMs}
+                        endTimeMs={block.endTimeMs}
                         durationMs={duration}
                         minTimeMs={transitions[index - 1]?.endTimeMs ?? 0}
                         maxTimeMs={transitions[index + 1]?.startTimeMs ?? duration}
                         selected={
-                          selected?.kind === 'annotation' &&
-                          selected.annotationId === annotation.id &&
-                          selected.transitionId === transition.id
+                          selectedTrack?.target === target &&
+                          selectedTransition?.id === block.id &&
+                          selectedTrack?.property.name === property.name
                         }
-                        onSelect={() =>
-                          select({
-                            kind: 'annotation',
-                            annotationId: annotation.id,
-                            transitionId: transition.id
-                          })
-                        }
-                        onOpen={anchor =>
-                          openSettings(
-                            {
-                              kind: 'annotation',
-                              annotationId: annotation.id,
-                              transitionId: transition.id
-                            },
-                            anchor
-                          )
-                        }
+                        onSelect={() => select(selection(block.id))}
+                        onOpen={anchor => openSettings(selection(block.id), anchor)}
                         onRequestRemove={
-                          onAnnotationChange
-                            ? anchor =>
-                                requestRemoval(
-                                  {
-                                    kind: 'annotation',
-                                    annotationId: annotation.id,
-                                    transitionId: transition.id
-                                  },
-                                  anchor
-                                )
+                          target.save
+                            ? anchor => requestRemoval(selection(block.id), anchor)
                             : undefined
                         }
                         onDragStart={playback.pause}
                         onChange={(startTimeMs, endTimeMs) =>
-                          saveAnnotationTransitions(
-                            annotation,
+                          saveTransitions(
+                            target,
+                            property,
                             transitions.map(item =>
-                              item.id === transition.id ? {...item, startTimeMs, endTimeMs} : item
+                              item.id === block.id ? {...item, startTimeMs, endTimeMs} : item
                             )
                           )
                         }
-                      />
+                      >
+                        {Array.isArray(block.startValue) && Array.isArray(block.endValue) ? (
+                          <ColorPreview>
+                            <ColorBlock
+                              as="span"
+                              role="img"
+                              aria-label="Start color"
+                              backgroundcolor={block.startValue}
+                            />
+                            →
+                            <ColorBlock
+                              as="span"
+                              role="img"
+                              aria-label="End color"
+                              backgroundcolor={block.endValue}
+                            />
+                          </ColorPreview>
+                        ) : null}
+                      </AnimationBlock>
                     ))}
-                    <Cursor $position={percent(playback.elapsed)} />
+                    <Cursor $position={percent(playhead)} />
                   </Track>
                 </Row>
-              ))}
+              );
+            })}
             {rows.map(({effect, parameter: first, parameters}) => {
               const description = getAnimatableEffectParameters(effect).find(
                 item => item.name === first.name
@@ -1679,7 +1821,10 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                     onClick={onEditEffect ? () => onEditEffect(effect.id) : undefined}
                   >
                     <span>{title(effect.type)}</span>
-                    <small>{label}</small>
+                    <small>
+                      {label}
+                      {effect.isEnabled ? '' : ' · Disabled'}
+                    </small>
                   </RowLabel>
                   <Track
                     $grid={(step / duration) * 100}
@@ -1697,6 +1842,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                           key={parameter.id}
                           label={label}
                           ariaLabel={parameters.length > 1 ? `${label} ${index + 1}` : label}
+                          getSnapTimes={snapTargets(parameters)}
                           kind="effect"
                           startTimeMs={parameter.startTimeMs}
                           endTimeMs={parameter.endTimeMs}
@@ -1735,15 +1881,14 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                         />
                       );
                     })}
-                    <Cursor $position={percent(playback.elapsed)} />
+                    <Cursor $position={percent(playhead)} />
                   </Track>
                 </Row>
               );
             })}
-            {!rows.length &&
-              !layerTracks.length &&
-              !annotationTracks.some(track => track.transitions.length) &&
-              !cameraTour && <Empty>Add an action to begin.</Empty>}
+            {!rows.length && !propertyTracks.length && !cameraTour && (
+              <Empty>Add an action to begin.</Empty>
+            )}
           </Timeline>
         </Workspace>
         <Portaled
@@ -1768,9 +1913,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                 <PanelLabel>
                   {selectedEffect && selected?.kind === 'effect'
                     ? `${title(selectedEffect.type)} · ${title(selected.name)}`
-                    : `${
-                        selectedLayerTrack?.layer.config.label ?? selectedAnnotationTrack?.label
-                      } · ${selectedLayerTrack?.property.label ?? 'Opacity'}`}
+                    : `${selectedTrack?.target.label} · ${selectedTrack?.property.label}`}
                 </PanelLabel>
                 <InspectorActions>
                   <Button
@@ -1845,14 +1988,12 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
             ) : (
               selectedTransition &&
               selectedTransitions &&
-              ((selectedLayerTrack && onLayerConfigChange) ||
-                (selectedAnnotationTrack && onAnnotationChange)) && (
+              selectedTrack?.target.save && (
                 <PropertySettings
-                  key={`${selected?.kind}-${
-                    selectedLayerTrack?.layer.id ?? selectedAnnotationTrack?.annotation.id
-                  }-${selectedLayerTrack?.property.name ?? 'opacity'}-${selectedTransition.id}`}
-                  label={selectedLayerTrack?.layer.config.label ?? selectedAnnotationTrack!.label}
-                  property={selectedLayerTrack?.property ?? DEFAULT_LAYER_ANIMATABLE_PROPS[0]}
+                  key={`${selectedTrack.target.kind}-${selectedTrack.target.id}-${selectedTrack.property.name}-${selectedTransition.id}`}
+                  timezone={selectedTrack.target.timezone}
+                  label={selectedTrack.target.label}
+                  property={selectedTrack.property}
                   transition={selectedTransition}
                   transitions={selectedTransitions}
                   onClose={() => setPopup(null)}

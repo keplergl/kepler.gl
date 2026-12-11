@@ -275,7 +275,8 @@ export class SwipeExportVideoPanelContainer extends Component<
           annotations: this.props.mapData.visState.annotations || [],
           readoutValues: getAnnotationReadoutValues(
             this.props.mapData.visState?.annotations || [],
-            this.props.mapData.visState
+            this.props.mapData.visState,
+            this.state.currentTimeMs
           ),
           interactionConfig: this.props.mapData.visState.interactionConfig,
           mapState: {...this.props.mapData.mapState, ...this.state.viewState},

@@ -3,7 +3,7 @@
 
 import React from 'react';
 import {fireEvent, screen} from '@testing-library/react';
-import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import CustomPaletteFactory, {ColorPaletteInput, CategoricalSelector} from './custom-palette';
 import type {CustomPaletteProps} from './custom-palette';
 
@@ -28,7 +28,8 @@ const colors = ['#ff0000', '#00ff00', '#0000ff'];
 function renderPalette(
   type: string,
   values: (number | string | number[] | null)[],
-  ordinalDomain: number[] | string[] = [0, 1, 2, 3]
+  ordinalDomain: number[] | string[] = [0, 1, 2, 3],
+  overrides?: Partial<CustomPaletteProps['customPalette']>
 ) {
   const setColorPaletteUI = jest.fn();
   const customPalette = {
@@ -36,17 +37,21 @@ function renderPalette(
     type,
     category: 'Custom',
     colors,
-    colorMap: values.map((value, index) => [value, colors[index]])
+    colorLegends: {[colors[0]]: 'Low', [colors[1]]: 'Middle'},
+    colorMap: values.map((value, index) => [value, (overrides?.colors ?? colors)[index]]),
+    ...overrides
   } as CustomPaletteProps['customPalette'];
   const view = renderWithTheme(
-    <CustomPalette
-      customPalette={customPalette}
-      setColorPaletteUI={setColorPaletteUI}
-      showSketcher={false}
-      ordinalDomain={ordinalDomain}
-      onApply={jest.fn()}
-      onCancel={jest.fn()}
-    />
+    <IntlWrapper>
+      <CustomPalette
+        customPalette={customPalette}
+        setColorPaletteUI={setColorPaletteUI}
+        showSketcher={false}
+        ordinalDomain={ordinalDomain}
+        onApply={jest.fn()}
+        onCancel={jest.fn()}
+      />
+    </IntlWrapper>
   );
   return {...view, setColorPaletteUI, customPalette};
 }
@@ -62,6 +67,93 @@ function selectOption(value: string) {
   expect(option).toBeDefined();
   fireEvent.click(option as Element);
 }
+
+test('validates bulk hex input and preserves thresholds and legend labels', () => {
+  const {setColorPaletteUI} = renderPalette('custom', [0, 10, null]);
+  const input = screen.getByRole('textbox', {name: 'Hex colors'});
+  const confirm = screen.getByRole('button', {name: 'Confirm'});
+
+  fireEvent.change(input, {target: {value: '#445566, invalid, #778899'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter six-digit hex colors');
+  expect(input).toBeInvalid();
+  expect(confirm).toBeDisabled();
+  expect(setColorPaletteUI).not.toHaveBeenCalled();
+
+  fireEvent.change(input, {target: {value: '#445566, #778899'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter 3 colors');
+  expect(confirm).toBeDisabled();
+  expect(setColorPaletteUI).not.toHaveBeenCalled();
+
+  fireEvent.change(input, {target: {value: '#00ff00, 445566\n#778899'}});
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(confirm).toBeEnabled();
+  expect(setColorPaletteUI).toHaveBeenCalledWith({
+    customPalette: expect.objectContaining({
+      colors: ['#00FF00', '#445566', '#778899'],
+      colorMap: [
+        [0, '#00FF00'],
+        [10, '#445566'],
+        [null, '#778899']
+      ],
+      colorLegends: {'#00FF00': 'Low', '#445566': 'Middle'}
+    })
+  });
+});
+
+test.each([
+  {
+    name: 'labels only the first formerly repeated swatch',
+    source: ['#AA0000', '#AA0000', '#0000AA'],
+    legendKey: '#AA0000'
+  },
+  {
+    name: 'matches saved swatches and legend keys across hex casing',
+    source: ['#aa0000', '#00aa00', '#0000aa'],
+    legendKey: '#AA0000'
+  }
+])('$name', ({source, legendKey}) => {
+  const {setColorPaletteUI} = renderPalette('custom', [0, 10, null], undefined, {
+    colors: source,
+    colorLegends: {[legendKey]: 'Low'}
+  });
+  fireEvent.change(screen.getByRole('textbox', {name: 'Hex colors'}), {
+    target: {value: '#112233, #445566, #778899'}
+  });
+  expect(setColorPaletteUI).toHaveBeenCalledWith({
+    customPalette: expect.objectContaining({colorLegends: {'#112233': 'Low'}})
+  });
+});
+
+test('accepts repeated colors only when their label remains on the first band', () => {
+  const {setColorPaletteUI} = renderPalette('custom', [0, 10, null], undefined, {
+    colorLegends: {[colors[1].toUpperCase()]: 'Middle'}
+  });
+  const input = screen.getByRole('textbox', {name: 'Hex colors'});
+  const confirm = screen.getByRole('button', {name: 'Confirm'});
+
+  fireEvent.change(input, {target: {value: '#112233, #112233, #778899'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('distinct colors');
+  expect(confirm).toBeDisabled();
+  expect(setColorPaletteUI).not.toHaveBeenCalled();
+
+  fireEvent.change(input, {target: {value: '#112233, #778899, #778899'}});
+  expect(confirm).toBeEnabled();
+  expect(setColorPaletteUI).toHaveBeenCalledWith({
+    customPalette: expect.objectContaining({colorLegends: {'#778899': 'Middle'}})
+  });
+});
+
+test('rejects a shorter bulk palette that would remove a labeled band', () => {
+  const {setColorPaletteUI} = renderPalette('custom', [0, 10, null], undefined, {
+    colorMap: undefined,
+    colorLegends: {[colors[2]]: 'High'}
+  });
+  fireEvent.change(screen.getByRole('textbox', {name: 'Hex colors'}), {
+    target: {value: '#112233, #445566'}
+  });
+  expect(screen.getByRole('button', {name: 'Confirm'})).toBeDisabled();
+  expect(setColorPaletteUI).not.toHaveBeenCalled();
+});
 
 describe('custom palette numeric editing', () => {
   test('keeps typing local, commits on blur or Enter, and accepts updated values', () => {

@@ -26,6 +26,7 @@ import {
 
 jest.mock('@kepler.gl/utils', () => ({
   ...jest.requireActual('../../../utils/src/utils'),
+  hexToRgb: jest.requireActual('../../../utils/src/color-utils').hexToRgb,
   ...jest.requireActual('../../../utils/src/layer-visibility'),
   getMapLayersFromSplitMaps: jest.requireActual('../../../utils/src/map-utils')
     .getMapLayersFromSplitMaps,

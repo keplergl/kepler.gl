@@ -34,6 +34,8 @@ get animatableProps(): readonly LayerAnimatableProp[] {
 
 Only expose a property when the current renderer supports it. For example, a layer may omit a fixed radius or color when a data field controls that channel. Numeric descriptors retain their range and step; color descriptors use `type: 'color'` and show start/end color pickers. A color descriptor named `color` targets `config.color`; other supported properties target `config.visConfig`.
 
+Use **Add action → Add camera stop from current view** to start a tour or append the primary map view. For layer, annotation and effect properties, **Add action** places a block at the playhead, uses the next free interval if occupied, and shortens it to fit before the next block. Disabled effects keep editable rows. **Zoom in** centers on the playhead; scroll horizontally to inspect another part of the timeline. **Fit** restores the full range. Enable **Snap** to align dragged edges or whole blocks to another track’s boundaries.
+
 ## Built-in layer properties
 
 All layers support opacity. Additional properties appear when their corresponding feature is enabled:
@@ -61,6 +63,16 @@ All layers support opacity. Additional properties appear when their correspondin
 Fixed-color controls are omitted when a data field or palette controls that color. Model controls require models to be enabled, and extrusion controls require 3D rendering. Native property ranges and units match the layer configurator. Disabling a feature retains its saved transitions but makes them inactive until it is enabled again.
 
 Cluster, WMS and Zarr layers currently offer opacity only. Settings that change data generation or loading (such as contour resolution/levels, clustering, flow-field seeding, raster tile sources and Zarr slices), palettes and numeric ranges are not exposed as scalar transitions. Zarr slices retain their separate axis animation controls.
+
+## Data time
+
+Under **Add action → Data time**, choose **Shared trip time** or a time-range filter, then choose **Data time**. Each block maps an elapsed interval on the editor timeline to two data timestamps. The endpoint fields use the target’s timezone and accept fractional seconds. Reversing the timestamps plays data time backwards. Between blocks, the clock holds its last timestamp.
+
+Every trip uses the shared clock. Each filter track moves only its selected filter, using that filter’s point, incremental, interval, or fixed-width window. Preview and video export evaluate the same blocks. Stopping the editor restores the saved map time and filter windows.
+
+## Visibility
+
+Choose a layer, layer group, or annotation under **Add action → Visibility** to show or hide it at the playhead. A visibility switch takes effect on its exact frame during preview and export. Stopping returns to the saved visibility. A hidden group masks every child, including nested groups. Showing it reveals children according to their individual visibility at that time. Opacity continues to control fades independently.
 
 ## Instant switches
 

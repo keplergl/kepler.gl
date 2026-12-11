@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {isBlob, omit} from 'es-toolkit';
 import pick from 'es-toolkit/compat/pick';
 import isPlainObject from 'es-toolkit/compat/isPlainObject';
 import {console as globalConsole} from 'global/window';
@@ -278,7 +279,11 @@ export class DatasetSchema extends Schema {
         }
       : dataset;
 
-    return this.savePropertiesOrApplySchema(datasetFlattened)[this.key];
+    const saved = this.savePropertiesOrApplySchema(datasetFlattened)[this.key];
+    if (isBlob(saved.metadata?.localPMTilesFile)) {
+      saved.metadata = omit(saved.metadata, ['localPMTilesFile']);
+    }
+    return saved;
   }
   load(dataset: SavedDatasetV1['data']): ProtoDataset {
     const {fields, allData} = dataset;

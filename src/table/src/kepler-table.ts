@@ -24,7 +24,8 @@ import {
   RangeFieldDomain,
   SelectFieldDomain,
   MultiSelectFieldDomain,
-  TimeRangeFieldDomain
+  TimeRangeFieldDomain,
+  VisualChannelDomain
 } from '@kepler.gl/types';
 
 import {getGpuFilterProps, getDatasetFieldIndexForFilter} from './gpu-filter-utils';
@@ -32,6 +33,9 @@ import {columnContainsBigInts} from './dataset-ops/normalize-bigint-columns';
 
 import {
   getSortingFunction,
+  getApplicationConfig,
+  isNumber,
+  naturalBreaks,
   timeToUnixMilli,
   createDataContainer,
   ArrowDataContainer,
@@ -43,6 +47,7 @@ import {
   getFilterProps,
   getFilterRecord,
   computePolygonFilteredIndexByLayer,
+  getLayerPolygonFilter,
   mergePolygonLayerIndexes,
   getNumericFieldDomain,
   getTimestampFieldDomain,
@@ -58,6 +63,127 @@ import {generateHashId, notNullorUndefined} from '@kepler.gl/common-utils';
 
 // TODO isolate layer type, depends on @kepler.gl/layers
 type Layer = any;
+
+/** @internal Field and scale needed to calculate one layer domain. */
+export type LayerDomainRequest<F extends Field = Field> = {
+  field: F;
+  scaleType: string;
+  range?: ColorRange;
+};
+
+function getColumnDomain(
+  dataContainer: DataContainerInterface,
+  field: Field,
+  scaleType: string,
+  range: ColorRange | undefined,
+  rows: number[]
+) {
+  if (!SCALE_TYPES[scaleType]) {
+    Console.error(`scale type ${scaleType} not supported`);
+    return null;
+  }
+
+  const {valueAccessor} = field;
+  const indexValueAccessor = i => valueAccessor({index: i});
+  const sortFunction = getSortingFunction(field.type);
+
+  switch (scaleType) {
+    case SCALE_TYPES.ordinal:
+    case SCALE_TYPES.customOrdinal:
+    case SCALE_TYPES.point:
+      // do not recalculate ordinal domain based on filtered data
+      // don't need to update ordinal domain every time
+      return getOrdinalDomain(dataContainer, valueAccessor);
+
+    case SCALE_TYPES.quantile:
+      return getQuantileDomain(rows, indexValueAccessor, sortFunction);
+
+    case SCALE_TYPES.jenks:
+      if (!range?.colors) {
+        Console.error(
+          'the range is either missing or it does not have colors available for Jenks scale domain calculation'
+        );
+        return null;
+      }
+      return getJenksDomain(rows, indexValueAccessor, range.colors.length);
+
+    case SCALE_TYPES.log:
+      return getLogDomain(rows, indexValueAccessor);
+
+    case SCALE_TYPES.quantize:
+    case SCALE_TYPES.linear:
+    case SCALE_TYPES.sqrt:
+    case SCALE_TYPES.custom:
+    default:
+      return getLinearDomain(rows, indexValueAccessor);
+  }
+}
+
+type DomainAccumulator = {
+  add: (row: {index: number}) => void;
+  finish: () => number[];
+};
+
+const categoricalScales = new Set<string>([
+  SCALE_TYPES.ordinal,
+  SCALE_TYPES.customOrdinal,
+  SCALE_TYPES.point
+]);
+
+function createDomainAccumulator({
+  field,
+  scaleType,
+  range
+}: LayerDomainRequest): DomainAccumulator | undefined {
+  if (categoricalScales.has(scaleType)) return undefined;
+  switch (scaleType) {
+    case SCALE_TYPES.quantile: {
+      const values: number[] = [];
+      return {
+        add: row => {
+          const value = field.valueAccessor(row);
+          if (notNullorUndefined(value)) values.push(value);
+        },
+        finish: () => values.sort(getSortingFunction(field.type))
+      };
+    }
+
+    case SCALE_TYPES.jenks: {
+      if (!range?.colors) return undefined;
+      const values: number[] = [];
+      return {
+        add: row => {
+          const value = field.valueAccessor(row);
+          if (isNumber(value)) values.push(value);
+        },
+        finish: () => naturalBreaks(values, range.colors.length)
+      };
+    }
+
+    default: {
+      if (!SCALE_TYPES[scaleType]) return undefined;
+      let min: number | undefined;
+      let max: number | undefined;
+      return {
+        add: row => {
+          const value = field.valueAccessor(row);
+          // Match d3.extent's handling of null and NaN.
+          if (value == null) return;
+          if (min === undefined) {
+            if (value >= value) min = max = value;
+          } else {
+            if (value < min) min = value;
+            if (value > max!) max = value;
+          }
+        },
+        finish: () => {
+          const lower = min ?? 0;
+          return [scaleType === SCALE_TYPES.log && lower === 0 ? 1e-5 : lower, max ?? 1];
+        }
+      };
+    }
+  }
+}
 
 export type GpuFilter = {
   filterRange: number[][];
@@ -808,46 +934,105 @@ class KeplerTable<F extends Field = Field> {
     scaleType: string,
     range?: ColorRange
   ): number[] | string[] | [number, number] | null {
-    const {dataContainer, filteredIndexForDomain} = this;
+    return getColumnDomain(
+      this.dataContainer,
+      field,
+      scaleType,
+      range,
+      this.filteredIndexForDomain
+    );
+  }
 
-    if (!SCALE_TYPES[scaleType]) {
-      Console.error(`scale type ${scaleType} not supported`);
-      return null;
+  /** @internal Use the dataset's domain rows with this layer's polygon filters. */
+  getColumnLayerDomainForLayer(field: F, scaleType: string, layer: Layer, range?: ColorRange) {
+    return this.getColumnLayerDomainsForLayer(layer, [{field, scaleType, range}])[0];
+  }
+
+  /** @internal Calculate all requested domains in one pass over polygon membership. */
+  getColumnLayerDomainsForLayer(
+    layer: Layer,
+    columns: readonly LayerDomainRequest<F>[]
+  ): (VisualChannelDomain | null)[] {
+    const layerRows = this.filteredIndexByLayer[layer.id];
+    if (
+      !getApplicationConfig().enablePolygonFilteredLayerDomains ||
+      !layerRows ||
+      !this.filterRecord
+    ) {
+      return columns.map(({field, scaleType, range}) =>
+        this.getColumnLayerDomain(field, scaleType, range)
+      );
     }
 
-    const {valueAccessor} = field;
-    const indexValueAccessor = i => valueAccessor({index: i});
-    const sortFunction = getSortingFunction(field.type);
+    const {cpu, dynamicDomain, fixedDomain} = this.filterRecord;
+    const canReuseRenderRows = cpu.every(filter => dynamicDomain.includes(filter));
+    if (
+      this.filteredIndexForDomain === this.filteredIndex ||
+      (canReuseRenderRows && cpu.length === dynamicDomain.length)
+    ) {
+      return columns.map(({field, scaleType, range}) =>
+        categoricalScales.has(scaleType)
+          ? this.getColumnLayerDomain(field, scaleType, range)
+          : getColumnDomain(this.dataContainer, field, scaleType, range, layerRows)
+      );
+    }
 
-    switch (scaleType) {
-      case SCALE_TYPES.ordinal:
-      case SCALE_TYPES.customOrdinal:
-      case SCALE_TYPES.point:
-        // do not recalculate ordinal domain based on filtered data
-        // don't need to update ordinal domain every time
-        return getOrdinalDomain(dataContainer, valueAccessor);
+    const accumulators = columns.map(createDomainAccumulator);
+    const active = accumulators.filter((accumulator): accumulator is DomainAccumulator =>
+      Boolean(accumulator)
+    );
+    if (active.length) {
+      const row = {index: -1};
+      for (const index of this.iteratePolygonDomainRows(
+        layer,
+        layerRows,
+        fixedDomain,
+        canReuseRenderRows
+      )) {
+        row.index = index;
+        for (const accumulator of active) accumulator.add(row);
+      }
+    }
+    return columns.map(
+      ({field, scaleType, range}, i) =>
+        accumulators[i]?.finish() ?? this.getColumnLayerDomain(field, scaleType, range)
+    );
+  }
 
-      case SCALE_TYPES.quantile:
-        return getQuantileDomain(filteredIndexForDomain, indexValueAccessor, sortFunction);
+  private *iteratePolygonDomainRows(
+    layer: Layer,
+    renderRows: number[],
+    fixedDomain: Filter[],
+    canReuseRenderRows: boolean
+  ): IterableIterator<number> {
+    const domainRows = this.filteredIndexForDomain;
+    if (canReuseRenderRows) {
+      // Dynamic GPU filters can narrow the domain further. Intersect the existing sorted indexes.
+      let domainOffset = 0;
+      for (const index of renderRows) {
+        while (domainRows[domainOffset] < index) domainOffset++;
+        if (domainOffset === domainRows.length) break;
+        if (domainRows[domainOffset] === index) yield index;
+      }
+      return;
+    }
 
-      case SCALE_TYPES.jenks:
-        if (!range?.colors) {
-          Console.error(
-            'the range is either missing or it does not have colors available for Jenks scale domain calculation'
-          );
-          return null;
-        }
-        return getJenksDomain(filteredIndexForDomain, indexValueAccessor, range.colors.length);
-
-      case SCALE_TYPES.log:
-        return getLogDomain(filteredIndexForDomain, indexValueAccessor);
-
-      case SCALE_TYPES.quantize:
-      case SCALE_TYPES.linear:
-      case SCALE_TYPES.sqrt:
-      case SCALE_TYPES.custom:
-      default:
-        return getLinearDomain(filteredIndexForDomain, indexValueAccessor);
+    // Reuse the renderer's polygon result for CPU-visible rows. Evaluate geometry only for
+    // domain rows hidden by fixed-domain CPU filters, which the renderer never checked.
+    const matchesPolygon = getLayerPolygonFilter(layer, fixedDomain, this.dataContainer);
+    const cpuRows = this.filteredIndex;
+    const row = {index: -1};
+    let cpuOffset = 0;
+    let renderOffset = 0;
+    for (const index of domainRows) {
+      while (cpuRows[cpuOffset] < index) cpuOffset++;
+      if (cpuRows[cpuOffset] === index) {
+        while (renderRows[renderOffset] < index) renderOffset++;
+        if (renderRows[renderOffset] === index) yield index;
+      } else {
+        row.index = index;
+        if (!matchesPolygon || matchesPolygon(row)) yield index;
+      }
     }
   }
 

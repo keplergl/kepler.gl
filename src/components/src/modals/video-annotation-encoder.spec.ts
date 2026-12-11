@@ -140,3 +140,25 @@ test('can cancel annotation rasterization without discarding partial encoder out
   pending.resolve();
   await expect(result).rejects.toMatchObject({name: 'AbortError'});
 });
+
+test('composites a statically hidden caption starting on its show frame', async () => {
+  const {frame, encoder, canvas} = setup([{...annotation, isVisible: false}]);
+  frame.annotations[0].propertyTransitions = {
+    isVisible: [
+      {
+        id: 'show',
+        startTimeMs: 2000,
+        endTimeMs: 2000,
+        startValue: 0,
+        endValue: 1,
+        easing: 'linear'
+      }
+    ]
+  };
+  frame.animationTimeMs = 1999;
+  await encoder.add(canvas);
+  expect(compositeVideoAnnotations).not.toHaveBeenCalled();
+  frame.animationTimeMs = 2000;
+  await encoder.add(canvas);
+  expect(compositeVideoAnnotations).toHaveBeenCalledTimes(1);
+});

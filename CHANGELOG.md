@@ -15,6 +15,23 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.37] - Dec 9 2026
+
+- 4d33c26d8 feat(animation): add data-time blocks for trips and time filters (#4697)
+- 091c259fe feat(palettes): support bulk hex paste (#4704)
+- 874a5e9af feat(animation): schedule layer, group and annotation visibility (#4696)
+- 61382a90b fix(layers): update legend breaks for polygon filters (#4700)
+- b8fa9e7d5 feat(animation): add camera capture and timeline editing controls (#4695)
+- be4fc8630 fix(layers): account for the sidebar when zooming to a layer (#4701)
+- 41a645c96 chore(docs): prefer one pull request label (#4705)
+- 202ad8266 feat(format): add whole-number display presets (#4703)
+- 34112f120 fix(layers): exclude collision labels from the shadow pass (#4702)
+- 8447de40c fix(filters): preserve the stationary range handle (#4699)
+- 08d768617 fix(palettes): associate palette switch labels (#4698)
+- 97ccb7b49 feat(release): open a pull request after release checks pass (#4694)
+- a54b965b8 fix(layers): improve donut total contrast (#4690)
+- 26817c855 feat(tilesets): upload local PMTiles archives (#4688)
+
 ## [3.3.0-alpha.36] - Dec 6 2026
 
 - 28017dd62 fix(processors): bundle patched SheetJS for Excel imports (#4686)

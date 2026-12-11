@@ -1094,7 +1094,7 @@ export function mergeAnimationConfig<S extends VisState>(
   state: S,
   animation: NonNullable<ParsedConfig['visState']>['animationConfig']
 ): S {
-  if (animation && animation.currentTime) {
+  if (animation && (animation.currentTime != null || animation.propertyTransitions)) {
     return {
       ...state,
       animationConfig: {
@@ -1109,8 +1109,12 @@ export function mergeAnimationConfig<S extends VisState>(
 }
 
 function combineAnimationConfigs(configs: SavedAnimationConfig[]): SavedAnimationConfig {
+  const propertyTransitions = configs.find(
+    config => config.propertyTransitions?.dataTime?.length
+  )?.propertyTransitions;
   // get the smallest values of currentTime and speed among all configs
   return {
+    ...(propertyTransitions && {propertyTransitions}),
     currentTime: aggregate(configs, AGGREGATION_TYPES.minimum, c => c.currentTime) ?? null,
     speed: aggregate(configs, AGGREGATION_TYPES.minimum, c => c.speed) ?? null,
     // and the most common time format and timezone among the configs that set one

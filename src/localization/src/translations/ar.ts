@@ -118,6 +118,7 @@ export default {
     coverage: 'التغطية',
     stroke: 'الحد',
     strokeWidth: 'عرض الحد',
+    hoverOutlineWidth: 'عرض الحد عند التمرير',
     strokeColor: 'لون الحد',
     basic: 'أساسي',
     tooltipFields: 'حقول التلميح',

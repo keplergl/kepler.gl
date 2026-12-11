@@ -12,6 +12,7 @@ import {
   getGlobeClearColor,
   resolveGlobeBasemapProvider
 } from './globe-layers';
+import {KeplerGlobeView} from './globe-view';
 
 const globe = {enabled: true, config: {...DEFAULT_GLOBE_CONFIG, atmosphere: false}};
 const base = {globe, mapboxApiAccessToken: '', mapStyleType: 'dark'};
@@ -19,6 +20,15 @@ const vectorLayer = (options = {}): any =>
   getGlobeBaseLayers({...base, ...options}).find(layer => layer instanceof MVTLayer);
 
 describe('globe basemap adapter', () => {
+  test('renders the far face of the scattering shell with the broad halo disabled', () => {
+    const globe = {enabled: true, config: {...DEFAULT_GLOBE_CONFIG, hugeHalo: false}};
+    const layers = getGlobeBaseLayers({...base, globe});
+    const sky = layers.find(layer => layer.id === 'atmosphere-sky');
+    expect(sky).toBeDefined();
+    const parameters = {...new KeplerGlobeView().props.parameters, ...sky!.props.parameters};
+    expect(parameters.cullMode).toBe('front');
+  });
+
   test('respects selected library and falls back to token-free tiles', () => {
     expect(resolveGlobeBasemapProvider('maplibre', 'token')).toBe('carto');
     expect(resolveGlobeBasemapProvider('mapbox', 'token')).toBe('mapbox');

@@ -17,6 +17,11 @@ export {normalizeCameraTour, getCameraTourDuration, evaluateCameraTour} from './
 export {
   getLayerOpacityFactor,
   getAnnotationOpacityDuration,
+  VISIBILITY_PROPERTY,
+  getAnimatedVisibility,
+  getAnimatedNumber,
+  getAnimationGroups,
+  getAnimatableProperties,
   DEFAULT_LAYER_ANIMATABLE_PROPS,
   normalizeLayerPropertyTransitions,
   getLayerPropertyTransitions,

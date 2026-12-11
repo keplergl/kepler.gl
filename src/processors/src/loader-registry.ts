@@ -191,7 +191,8 @@ const TOKEN_TO_LOADER_ID: Record<string, string> = {
   xlsb: 'excel',
   excel: 'excel',
   fgb: 'flatgeobuf',
-  flatgeobuf: 'flatgeobuf'
+  flatgeobuf: 'flatgeobuf',
+  pmtiles: 'pmtiles'
 };
 
 const REMOTE_FORMAT_TO_LOADER_ID: Record<Exclude<RemoteFileFormat, 'auto'>, string> = {

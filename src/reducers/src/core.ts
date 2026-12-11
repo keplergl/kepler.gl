@@ -10,6 +10,7 @@ import {uiStateReducerFactory} from './ui-state';
 import {providerStateReducerFactory} from './provider-state';
 
 import composers from './composers';
+import {withLayerEditHistory} from './layer-edit-history';
 
 import {VisState} from '@kepler.gl/schemas';
 import {MapState, UiState} from '@kepler.gl/types';
@@ -40,12 +41,12 @@ const combined = (
 
 export const coreReducerFactory =
   (initialState: Partial<KeplerGlState> = {}, extraReducers = {}) =>
-  (state, action) => {
+  withLayerEditHistory((state, action) => {
     if (composers[action.type]) {
       return composers[action.type](state, action);
     }
     return combined(initialState, extraReducers)(state, action);
-  };
+  });
 
 export default coreReducerFactory();
 

@@ -94,7 +94,10 @@ describe('timed property transition commands', () => {
         }),
         expect.objectContaining({
           target: {type: 'annotation', id: 'label'},
-          properties: [expect.objectContaining({name: 'opacity', range: [0, 1]})]
+          properties: [
+            expect.objectContaining({name: 'opacity', range: [0, 1]}),
+            expect.objectContaining({name: 'isVisible', type: 'toggle'})
+          ]
         }),
         expect.objectContaining({
           target: {type: 'effect', id: 'dots'},

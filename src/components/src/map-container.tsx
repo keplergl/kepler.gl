@@ -254,6 +254,7 @@ export interface MapContainerProps {
   animationTimeMs?: number | null;
   /** Authored effects for editing while visState.effects contains playback clones. */
   animationSourceEffects?: Effect[];
+  animationSourceVisState?: VisState;
   primary?: boolean; // primary one will be reporting its size to appState
   readOnly?: boolean;
   isExport?: boolean;
@@ -470,15 +471,19 @@ export default function MapContainerFactory(
       getMapLayersFromSplitMaps
     );
     layerOrderSelector: PropSelector<VisState['layerOrder']> = props => props.visState.layerOrder;
+    animationTimeSelector = (props: MapContainerProps) => props.animationTimeMs;
     layersToRenderSelector: PropSelector<LayersToRender> = createSelector(
       this.layersSelector,
       this.layerDataSelector,
       this.mapLayersSelector,
+      this.animationTimeSelector,
+      this.layerOrderSelector,
       prepareLayersToRender
     );
     layersForDeckSelector = createSelector(
       this.layersSelector,
       this.layerDataSelector,
+      this.animationTimeSelector,
       prepareLayersForDeck
     );
     filtersSelector = props => props.visState.filters;
@@ -517,8 +522,9 @@ export default function MapContainerFactory(
       this.layerOrderSelector,
       this.layersToRenderSelector,
       this.generateMapboxLayerMethodSelector,
-      (layer, layerData, layerOrder, layersToRender, generateMapboxLayerMethod) =>
-        generateMapboxLayerMethod(layer, layerData, layerOrder, layersToRender)
+      this.animationTimeSelector,
+      (layer, layerData, layerOrder, layersToRender, generateMapboxLayerMethod, time) =>
+        generateMapboxLayerMethod(layer, layerData, layerOrder, layersToRender, time)
     );
 
     // Paint the configured flat-map background behind the renderer surfaces.
@@ -2027,6 +2033,7 @@ export default function MapContainerFactory(
               primary={Boolean(primary)}
               isExport={isExport}
               layers={layers}
+              dataTimeSource={this.props.animationSourceVisState ?? visState}
               layerOrder={layerOrder}
               layersToRender={layersToRender}
               mapIndex={index || 0}
@@ -2100,7 +2107,11 @@ export default function MapContainerFactory(
           ) : null}
           <AnnotationOverlay
             annotations={visState.annotations}
-            readoutValues={getAnnotationReadoutValues(visState.annotations, visState)}
+            readoutValues={getAnnotationReadoutValues(
+              visState.annotations,
+              visState,
+              this.props.animationTimeMs
+            )}
             animationTimeMs={this.props.animationTimeMs}
             getAnnotationOpacity={annotationId =>
               getLayerZoomOpacityFactor(

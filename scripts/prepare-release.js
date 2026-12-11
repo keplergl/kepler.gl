@@ -67,8 +67,9 @@ function prepareRelease(
     );
   }
 
+  const options = {cwd: repoRoot, stdio: 'inherit'};
   console.log(`Preparing ${version} with commits since ${tag}...`);
-  execFileSync('yarn', ['bump-version', version], {cwd: repoRoot, stdio: 'inherit'});
+  execFileSync('yarn', ['bump-version', version], options);
   fs.writeFileSync(changelogPath, updated);
   fs.writeFileSync(
     workflowPath,
@@ -76,13 +77,41 @@ function prepareRelease(
   );
   console.log('Running release checks...');
   try {
-    execFileSync('yarn', ['release:check'], {cwd: repoRoot, stdio: 'inherit'});
+    execFileSync('yarn', ['release:check'], options);
   } catch {
     throw new Error(
       'Release checks failed. Prepared changes are preserved. Fix the errors, then run yarn release:check.'
     );
   }
-  console.log(`Updated CHANGELOG.md for ${version}. Review the version and changelog changes.`);
+
+  const branch = `chore/${version}`;
+  if (git(['branch', '--show-current']).trim() !== branch) {
+    execFileSync('git', ['switch', '-c', branch], options);
+  }
+  execFileSync('git', ['add', '--all'], options);
+  execFileSync('git', ['commit', '--signoff', '-m', `chore: ${version}`], options);
+  execFileSync('git', ['push', '--set-upstream', 'origin', branch], options);
+  execFileSync(
+    'gh',
+    [
+      'pr',
+      'create',
+      '--repo',
+      'keplergl/kepler.gl',
+      '--base',
+      'master',
+      '--head',
+      branch,
+      '--draft',
+      '--title',
+      `chore(release): prepare ${version}`,
+      '--body',
+      `Prepare ${version} for publication. Both yarn release:check dry runs passed. Please review the version updates, changelog and publisher default.`,
+      '--reviewer',
+      'lixun910'
+    ],
+    options
+  );
 }
 
 if (require.main === module) {
@@ -90,7 +119,10 @@ if (require.main === module) {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
     console.log(usage);
     console.log('Uses the first CHANGELOG.md release heading and its local v<version> Git tag.');
-    console.log('Runs yarn release:check after preparing the version and changelog changes.');
+    console.log('Use an authenticated GitHub CLI (gh). The release commit includes local changes.');
+    console.log(
+      'After yarn release:check passes, pushes chore/<version> and opens a draft PR for lixun910.'
+    );
   } else {
     try {
       if (args.length !== 1) throw new Error(usage);

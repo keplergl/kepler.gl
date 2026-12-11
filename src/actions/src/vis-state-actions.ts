@@ -40,6 +40,9 @@ import {createAction} from '@reduxjs/toolkit';
 // TODO - import LoaderObject type from @loaders.gl/core when supported
 // TODO - import LoadOptions type from @loaders.gl/core when supported
 
+export const undoLayerEdit = createAction(ActionTypes.UNDO_LAYER_EDIT);
+export const redoLayerEdit = createAction(ActionTypes.REDO_LAYER_EDIT);
+
 export type ApplyLayerConfigUpdaterAction = {
   oldLayerId: string;
   newLayerConfig: ParsedLayer;

@@ -27,6 +27,13 @@ import {Field, LayerTextLabel, RGBAColor, RGBColor} from '@kepler.gl/types';
 import FieldSelectorFactory from '../../common/field-selector';
 import ColorSelectorFactory from './color-selector';
 
+const TextLabelControls = styled(ConfigGroupCollapsibleContent)`
+  .layer-config-group:not(.collapsed) & {
+    max-height: none;
+    overflow: visible;
+  }
+`;
+
 const SwitchWrapper = styled.div`
   display: flex;
   justify-content: space-between;
@@ -75,7 +82,7 @@ function TextLabelPanelFactory(
               multiSelect
             />
           </ConfigGroupCollapsibleHeader>
-          <ConfigGroupCollapsibleContent>
+          <TextLabelControls>
             <SidePanelSection>
               <SwitchWrapper>
                 <PanelLabel>
@@ -242,7 +249,7 @@ function TextLabelPanelFactory(
                 <FormattedMessage id="panel.text.addMoreLabel" />
               </Button>
             </SidePanelSection>
-          </ConfigGroupCollapsibleContent>
+          </TextLabelControls>
         </LayerConfigGroup>
       );
     }

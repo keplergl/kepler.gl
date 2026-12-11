@@ -67,6 +67,8 @@ import {
   normalizeAnnotationVerticalScale,
   normalizeRulerStyle,
   normalizeCameraTour,
+  getLayerPropertyTransitions,
+  VISIBILITY_PROPERTY,
   addNewLayersToSplitMap,
   snapToMarks,
   applyFilterFieldName,
@@ -212,7 +214,8 @@ import {
   RulerAnnotation,
   ProtoDataset,
   ChartConfig,
-  LayerChartConfig
+  LayerChartConfig,
+  LayerOrderGroup
 } from '@kepler.gl/types';
 import {Loader} from '@loaders.gl/loader-utils';
 import {addMetersToLngLat} from '@math.gl/web-mercator';
@@ -741,18 +744,48 @@ export function layerConfigChangeUpdater(
   }
 
   let newLayer = oldLayer.updateLayerConfig(action.newConfig);
+  let newState = state;
+  const {dataId} = newLayer.config;
+  const polygon =
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    dataId &&
+    (props.includes('columns') || props.includes('columnMode')) &&
+    state.filters.find(
+      filter =>
+        filter.type === FILTER_TYPES.polygon &&
+        filter.enabled !== false &&
+        filter.dataId.includes(dataId) &&
+        filter.layerId?.includes(newLayer.id)
+    );
+  if (dataId && polygon) {
+    const dataset = state.datasets[dataId];
+    // These polygon predicates read parsed geometry or cached centroids from the layer.
+    if (
+      newLayer.hasAllColumns() &&
+      (polygonFilterDependsOnLayerMeta(newLayer) ||
+        newLayer.type === LAYER_TYPES.hexagonId ||
+        props.includes('columnMode'))
+    ) {
+      newLayer.updateLayerMeta(
+        dataset,
+        newLayer.getPositionAccessor(dataset.dataContainer, dataset)
+      );
+    }
+    const layers = state.layers.map((layer, i) => (i === idx ? newLayer : layer));
+    const datasets = applyFiltersToDatasets([dataId], state.datasets, state.filters, layers);
+    newState = updateFilterPlotsAfterFiltering({...state, layers, datasets}, [dataId]);
+    newLayer = newLayer.updateLayerDomain(datasets, polygon);
+  }
 
   let layerData;
-
   if (newLayer.shouldCalculateLayerData(props)) {
     const oldLayerData = state.layerData[idx];
 
-    const updateLayerDataResult = calculateLayerData(newLayer, state, oldLayerData);
+    const updateLayerDataResult = calculateLayerData(newLayer, newState, oldLayerData);
     newLayer = updateLayerDataResult.layer;
     layerData = updateLayerDataResult.layerData;
   }
 
-  let newState = state;
   if ('isVisible' in action.newConfig) {
     newState = updatelayerVisibilty(newState, newLayer, action.newConfig.isVisible);
   }
@@ -1733,7 +1766,23 @@ export function setFilterUpdater<S extends VisState>(
 
   // dataId is an array
   // pass only the dataset we need to update
-  newState = updateAllLayerDomainData(newState, datasetIdsToFilter, newFilter);
+  const polygonLayerIds =
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    oldFilter.type === FILTER_TYPES.polygon &&
+    newFilter.type === FILTER_TYPES.polygon
+      ? new Set(
+          props.every(prop => prop === FILTER_UPDATER_PROPS.layerId)
+            ? xor(oldFilter.layerId ?? [], newFilter.layerId ?? [])
+            : [...(oldFilter.layerId ?? []), ...(newFilter.layerId ?? [])]
+        )
+      : undefined;
+  newState = updateLayerDomainData(
+    newState,
+    affectedDatasetIds,
+    newFilter,
+    polygonLayerIds,
+    oldFilter
+  );
 
   // If time range filter value was updated, adjust animation config
   if (newFilter.type === FILTER_TYPES.timeRange && props.includes('value')) {
@@ -2398,7 +2447,14 @@ function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.Filt
   newState = updateFilterPlotsAfterFiltering(newState, dataId);
   newState = set(['editor'], newEditor, newState);
 
-  return updateAllLayerDomainData(newState, dataId, undefined);
+  if (
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    removed.every(filter => filter.type === FILTER_TYPES.polygon)
+  ) {
+    const layerIds = new Set(removed.flatMap(filter => filter.layerId ?? []));
+    return updateLayerDomainData(newState, dataId, removed[0], layerIds);
+  }
+  return updateAllLayerDomainData(newState, dataId);
 }
 
 /**
@@ -2570,6 +2626,15 @@ export const removeLayerGroupUpdater = (
 // Keep the pre-toggle choices on the live group only. Saved maps keep their existing format.
 const hiddenBeforeGroupToggle = Symbol('hiddenBeforeGroupToggle');
 
+function hidesGroupMembers(group: LayerOrderGroup): boolean {
+  // Animated groups mask the map at render time. Keep each child's own visibility
+  // in its config so it can be restored on a show frame and survive saving.
+  return (
+    !group.isVisible &&
+    !getLayerPropertyTransitions(group, VISIBILITY_PROPERTY.name, VISIBILITY_PROPERTY).length
+  );
+}
+
 /**
  * Update a layer group (label, visibility, layer membership)
  * @memberof visStateUpdaters
@@ -2599,9 +2664,16 @@ export const updateLayerGroupUpdater = (
     ...options
   };
 
-  if (newLayerGroup.isVisible !== layerGroup.isVisible) {
+  const wasHidingMembers = hidesGroupMembers(layerGroup);
+  const hideMembers = hidesGroupMembers(newLayerGroup);
+  const restoreMembers =
+    wasHidingMembers &&
+    !hideMembers &&
+    (newLayerGroup.isVisible || newLayerGroup[hiddenBeforeGroupToggle] !== undefined);
+
+  if ((hideMembers && !wasHidingMembers) || restoreMembers) {
     const layerIds = new Set(getFlatLayerOrder(newLayerGroup.layerOrder));
-    if (newLayerGroup.isVisible) {
+    if (restoreMembers) {
       for (const id of newLayerGroup[hiddenBeforeGroupToggle] ?? []) {
         layerIds.delete(id);
       }
@@ -2613,13 +2685,15 @@ export const updateLayerGroupUpdater = (
     }
 
     newState = newState.layers.reduce((acc, layer) => {
-      if (layerIds.has(layer.id)) {
-        return layerConfigChangeUpdater(acc, {
-          oldLayer: layer,
-          newConfig: {isVisible: newLayerGroup.isVisible}
-        });
-      }
-      return acc;
+      if (!layerIds.has(layer.id)) return acc;
+      const next = layerConfigChangeUpdater(acc, {
+        oldLayer: layer,
+        newConfig: {isVisible: restoreMembers}
+      });
+      // A group toggle does not reassign an existing member to another map pane.
+      return acc.splitMaps.some(map => layer.id in map.layers)
+        ? {...next, splitMaps: acc.splitMaps}
+        : next;
     }, newState);
   }
 
@@ -6102,18 +6176,38 @@ export function updateAllLayerDomainData<S extends VisState>(
   dataId: string | string[],
   updatedFilter?: Filter
 ): S {
+  return updateLayerDomainData(state, dataId, updatedFilter);
+}
+
+function updateLayerDomainData<S extends VisState>(
+  state: S,
+  dataId: string | string[],
+  updatedFilter?: Filter,
+  affectedLayerIds?: ReadonlySet<string>,
+  previousFilter?: Filter
+): S {
   const dataIds = typeof dataId === 'string' ? [dataId] : dataId;
   const newLayers: Layer[] = [];
   const newLayerData: any[] = [];
   let picks = {clicked: state.clicked, hoverInfo: state.hoverInfo};
 
   state.layers.forEach((oldLayer, i) => {
-    if (oldLayer.config.dataId && dataIds.includes(oldLayer.config.dataId)) {
-      // No need to recalculate layer domain if filter has fixed domain
-      const newLayer =
-        updatedFilter && updatedFilter.fixedDomain
-          ? oldLayer
-          : oldLayer.updateLayerDomain(state.datasets, updatedFilter);
+    if (
+      oldLayer.config.dataId &&
+      dataIds.includes(oldLayer.config.dataId) &&
+      (!affectedLayerIds || affectedLayerIds.has(oldLayer.id))
+    ) {
+      // Releasing a dynamic filter changes the domain of every layer sharing its dataset.
+      const keepDomain =
+        updatedFilter?.fixedDomain &&
+        !(
+          getApplicationConfig().enablePolygonFilteredLayerDomains &&
+          (updatedFilter.type === FILTER_TYPES.polygon ||
+            (previousFilter && !previousFilter.fixedDomain))
+        );
+      const newLayer = keepDomain
+        ? oldLayer
+        : oldLayer.updateLayerDomain(state.datasets, updatedFilter);
 
       const previousData = state.layerData[i];
       const {layerData, layer} = calculateLayerData(newLayer, state, previousData);
