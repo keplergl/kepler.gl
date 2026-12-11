@@ -48,7 +48,7 @@ Right-click a sketch and choose **Edit Properties** to add, change, or remove na
 
 Polygons, rectangles, and circles can filter other layers so that only features inside the shape remain visible.
 
-- **Rectangle** filters the visible layers that support polygon filtering as soon as you finish drawing it. If none are visible, the rectangle stays a sketch.
+- **Rectangle** becomes a filter as soon as you finish drawing it.
 - **Polygon** and **Circle** stay a sketch until you right-click and choose **Filter Layers**, then pick the layers to filter.
 
 For a Flow layer, both the origin and destination must fall inside the shape or on its boundary. In H3 mode, the filter uses the cell centers.

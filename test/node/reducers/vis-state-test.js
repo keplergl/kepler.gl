@@ -8082,54 +8082,34 @@ test('#visStateReducer -> POLYGON: setPolygonFilterLayer: H3', t => {
   t.end();
 });
 
-testPolygonDomainModes('rectangle targets visible supported cell layers', (t, enabled) => {
+testPolygonDomainModes('S2, A5 and Geohash polygon filters use cell centers', (t, enabled) => {
   const dataId = 'cells';
   const a5Inside = u64ToHex(lonLatToCell([-122.42, 37.77], 12));
   const a5Outside = u64ToHex(lonLatToCell([-74, 40.71], 12));
   const table = new KeplerTable({info: {id: dataId}, color: [0, 0, 0]});
   table.importData({
     data: {
-      fields: ['s2', 'a5', 'geohash', 'alternate', 'track'].map(name => ({
-        name,
-        type: name === 'track' ? 'geojson' : 'string'
-      })),
+      fields: ['s2', 'a5', 'geohash', 'alternate'].map(name => ({name, type: 'string'})),
       rows: [
-        [null, null, null, null, null],
-        ['invalid!', 'invalid!', 'invalid!', 'invalid!', null],
-        ['80858004', a5Inside, '9q8yyk', '89c25a3', null],
-        [
-          '89c25a3',
-          a5Outside,
-          'dr5reg',
-          '80858004',
-          {
-            type: 'LineString',
-            coordinates: [
-              [-74, 40.71, 0, 1000000000],
-              [-73.9, 40.72, 0, 1000000060]
-            ]
-          }
-        ]
+        [null, null, null, null],
+        ['invalid!', 'invalid!', 'invalid!', 'invalid!'],
+        ['80858004', a5Inside, '9q8yyk', '89c25a3'],
+        ['89c25a3', a5Outside, 'dr5reg', '80858004']
       ]
     }
   });
   let state = {...INITIAL_VIS_STATE, datasets: {[dataId]: table}};
-  for (const [id, type, columnMode, columns, isVisible] of [
-    ['s2', 's2', undefined, {token: 's2'}, true],
-    ['a5', 'a5', undefined, {token: 'a5'}, true],
-    ['geohash', 'geohash', undefined, {token: 'geohash'}, true],
-    ['hidden', 's2', undefined, {token: 'alternate'}, false],
-    ['trip', 'trip', 'geojson', {geojson: 'track'}, true]
-  ]) {
+  const types = ['s2', 'a5', 'geohash'];
+  for (const type of types) {
     state = reducer(
       state,
-      VisStateActions.addLayer({id, type, config: {dataId, columnMode, columns, isVisible}})
+      VisStateActions.addLayer({id: type, type, config: {dataId, columns: {token: type}}})
     );
   }
-  const rectangle = {
+  const polygon = {
     type: 'Feature',
     id: 'san-francisco',
-    properties: {shape: 'Rectangle', isClosed: true, bbox: [-123, 37, -122, 38]},
+    properties: {isClosed: true},
     geometry: {
       type: 'Polygon',
       coordinates: [
@@ -8143,26 +8123,19 @@ testPolygonDomainModes('rectangle targets visible supported cell layers', (t, en
       ]
     }
   };
-  state = reducer(state, VisStateActions.setFeatures([rectangle]));
-  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(rectangle));
+  state = reducer(state, VisStateActions.setFeatures([polygon]));
 
-  t.deepEqual(state.filters[0].layerId, ['s2', 'a5', 'geohash'], 'rectangle targets eligible layers');
-  for (const type of ['s2', 'a5', 'geohash']) {
+  for (const type of types) {
     t.ok(EDITOR_AVAILABLE_LAYERS.includes(type), `${type} is selectable in the polygon layer picker`);
-    const layerData = state.layerData[state.layers.findIndex(layer => layer.id === type)];
-    t.deepEqual(
-      layerData.data.map(row => row.index),
-      [2],
-      `${type} selects the cell centered inside`
+    const layer = state.layers.find(candidate => candidate.id === type);
+    state = reducer(
+      state,
+      VisStateActions.setPolygonFilterLayer(layer, state.filters[0]?.value ?? polygon)
     );
+    t.deepEqual(layerDataIndexes(state, layer), [2], `${type} selects the cell centered inside`);
   }
   state = reducer(state, VisStateActions.applyCPUFilter(dataId));
-  t.deepEqual(state.datasets[dataId].filteredIdxCPU, [2], 'Trip does not widen the filtered export');
-  t.equal(
-    state.layerData[state.layers.findIndex(layer => layer.id === 'trip')].data.length,
-    1,
-    'Trip continues to display the outside track'
-  );
+  t.deepEqual(state.datasets[dataId].filteredIdxCPU, [2], 'filtered export uses the selected cells');
 
   const s2 = state.layers.find(layer => layer.id === 's2');
   state = reducer(
@@ -8178,15 +8151,6 @@ testPolygonDomainModes('rectangle targets visible supported cell layers', (t, en
   state = reducer(state, VisStateActions.setFilter(0, 'enabled', true));
   t.deepEqual(state.datasets[dataId].filteredIndexByLayer.s2, [3], 'reapplying uses the new column');
 
-  state = reducer(state, VisStateActions.removeFilter(0));
-  for (const layer of state.layers.filter(layer => layer.type !== 'trip' && layer.config.isVisible)) {
-    state = reducer(state, VisStateActions.layerConfigChange(layer, {isVisible: false}));
-  }
-  state = reducer(state, VisStateActions.setFeatures([rectangle]));
-  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(rectangle));
-  t.deepEqual(state.filters, [], 'a rectangle does not create a filter when only Trip is visible');
-  t.deepEqual(state.editor.features, [rectangle], 'the rectangle remains a sketch');
-  t.equal(state.editor.selectedFeature.id, rectangle.id, 'the sketch is selected for editing');
   t.end();
 });
 
