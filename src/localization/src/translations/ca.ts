@@ -91,6 +91,7 @@ export default {
     coverage: 'Cobertura',
     stroke: 'Traç',
     strokeWidth: 'Amplada de traç',
+    hoverOutlineWidth: 'Amplada del contorn en passar-hi el cursor',
     strokeColor: 'Color de traç',
     basic: 'Basic',
     trailLength: 'Longitud de pista',

@@ -118,6 +118,7 @@ export default {
     coverage: 'Coverage',
     stroke: 'Stroke',
     strokeWidth: 'Stroke Width',
+    hoverOutlineWidth: 'Hover Outline Width',
     strokeColor: 'Stroke Color',
     basic: 'Basic',
     tooltipFields: 'Tooltip fields',

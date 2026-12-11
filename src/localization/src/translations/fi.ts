@@ -90,6 +90,7 @@ export default {
     coverage: 'Kattavuus',
     stroke: 'Viiva',
     strokeWidth: 'Viivan paksuus',
+    hoverOutlineWidth: 'Ääriviivan paksuus osoitettaessa',
     strokeColor: 'Viivan väri',
     basic: 'Perus',
     trailLength: 'Jäljen pituus',

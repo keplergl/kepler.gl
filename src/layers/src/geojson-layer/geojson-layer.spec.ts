@@ -405,6 +405,36 @@ describe('GeoJsonLayer default color field', () => {
   });
 });
 
+describe('GeoJsonLayer stroke legend and animation', () => {
+  test.each([
+    {name: 'line only', geometries: [line(0)], activeWithoutOutlines: true},
+    {name: 'point only', geometries: [point(0)], activeWithoutOutlines: false},
+    {name: 'polygon only', geometries: [polygon(0)], activeWithoutOutlines: false},
+    {name: 'points and lines', geometries: [point(0), line(1)], activeWithoutOutlines: true},
+    {name: 'lines and polygons', geometries: [line(0), polygon(1)], activeWithoutOutlines: true},
+    {
+      name: 'mixed collection',
+      geometries: [{type: 'GeometryCollection', geometries: [point(0), line(1), polygon(2)]}],
+      activeWithoutOutlines: true
+    }
+  ])('$name with saved outlines on and off', async ({geometries, activeWithoutOutlines}) => {
+    const {layer} = await initializeGeoJsonLayer(
+      geometries.map(geometry => ({geometry, properties: {}}))
+    );
+    for (const stroked of [false, true]) {
+      layer.updateLayerVisConfig({stroked});
+      const active = stroked || activeWithoutOutlines;
+      const legend = layer.getLegendVisualChannels();
+      expect(legend.strokeColor.condition?.(layer.config)).toBe(active);
+      expect(legend.size.condition?.(layer.config)).toBe(active);
+      const properties = layer.animatableProps.map(property => property.name);
+      for (const property of ['strokeColor', 'thickness', 'strokeOpacity']) {
+        expect(properties.includes(property)).toBe(active);
+      }
+    }
+  });
+});
+
 describe('GeoJsonLayer default deck parameters', () => {
   const gpuFilter = null as any;
   const layerCallbacks = {};
