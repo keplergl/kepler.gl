@@ -233,7 +233,7 @@ describe('edits made while replacing a dataset', () => {
 });
 
 test('disabling history bypasses undo and redo and starts fresh when re-enabled', () => {
-  const previous = getApplicationConfig().enableLayerEditHistory;
+  const previous = getApplicationConfig().enableUndoRedo;
   try {
     expect(previous).toBe(true);
     let state = mapState();
@@ -241,7 +241,7 @@ test('disabling history bypasses undo and redo and starts fresh when re-enabled'
     state = core(state, layerConfigChange(layer, {label: 'Stations'}));
     state = core(state, layerVisConfigChange(layer, {opacity: 0.3}));
     state = core(state, undoLayerEdit());
-    initApplicationConfig({enableLayerEditHistory: false});
+    initApplicationConfig({enableUndoRedo: false});
     state = core(state, redoLayerEdit());
     expect(layer.config.visConfig.opacity).toBe(0.8);
     state = core(state, undoLayerEdit());
@@ -249,13 +249,13 @@ test('disabling history bypasses undo and redo and starts fresh when re-enabled'
     state = core(state, layerConfigChange(layer, {label: 'Towns'}));
     expect(state.visState.layerEditHistory).toBeUndefined();
 
-    initApplicationConfig({enableLayerEditHistory: true});
+    initApplicationConfig({enableUndoRedo: true});
     state = core(state, undoLayerEdit());
     expect(layer.config.label).toBe('Towns');
     state = core(state, layerConfigChange(layer, {label: 'Cities'}));
     core(state, undoLayerEdit());
     expect(layer.config.label).toBe('Towns');
   } finally {
-    initApplicationConfig({enableLayerEditHistory: previous});
+    initApplicationConfig({enableUndoRedo: previous});
   }
 });

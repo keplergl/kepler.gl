@@ -24,9 +24,7 @@ export function withLayerEditHistory<P extends {dispatch: (action: AnyAction) =>
     const {dispatch} = props;
     const dispatchEdit = useCallback(
       (action: AnyAction) =>
-        dispatch(
-          getApplicationConfig().enableLayerEditHistory ? groupLayerEdit(action, groups) : action
-        ),
+        dispatch(getApplicationConfig().enableUndoRedo ? groupLayerEdit(action, groups) : action),
       [dispatch, groups]
     );
     return (
@@ -46,7 +44,7 @@ type MapRootProps = React.HTMLAttributes<HTMLDivElement> & {
 export const LayerHistoryMapRoot = forwardRef<HTMLDivElement, MapRootProps>(
   function LayerHistoryMapRoot({editable, visState, historyActions, ...divProps}, ref) {
     const context = useContext(EditGroupsContext);
-    const groups = editable && getApplicationConfig().enableLayerEditHistory ? context : null;
+    const groups = editable && getApplicationConfig().enableUndoRedo ? context : null;
     const endPointer = useCallback(
       function endPointer() {
         if (groups) groups.pointer = undefined;

@@ -192,9 +192,9 @@ test('an open modal leaves undo available after it closes', async () => {
 });
 
 test('disabled map shortcuts pass through and a mounted map can re-enable history', async () => {
-  const previous = getApplicationConfig().enableLayerEditHistory;
+  const previous = getApplicationConfig().enableUndoRedo;
   try {
-    initApplicationConfig({enableLayerEditHistory: false});
+    initApplicationConfig({enableUndoRedo: false});
     const {root, store, layer} = await renderEditor();
 
     const label = root.querySelector('.layer__title__editor')!;
@@ -207,7 +207,7 @@ test('disabled map shortcuts pass through and a mounted map can re-enable histor
     expect(fireEvent.keyDown(root, {key: 'Z', metaKey: true, shiftKey: true})).toBe(true);
     expect(layer.config.label).toBe('Stations');
 
-    initApplicationConfig({enableLayerEditHistory: true});
+    initApplicationConfig({enableUndoRedo: true});
     act(() => {
       store.dispatch(updateMap({longitude: 42}));
     });
@@ -218,6 +218,6 @@ test('disabled map shortcuts pass through and a mounted map can re-enable histor
     expect(fireEvent.keyDown(root, {key: 'z', ctrlKey: true})).toBe(false);
     expect(layer.config.label).toBe('Stations');
   } finally {
-    initApplicationConfig({enableLayerEditHistory: previous});
+    initApplicationConfig({enableUndoRedo: previous});
   }
 });

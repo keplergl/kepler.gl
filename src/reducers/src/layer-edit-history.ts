@@ -158,7 +158,7 @@ type InstanceReducer = (state: any, action: any) => any;
 
 export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
   return (state, action) => {
-    if (!getApplicationConfig().enableLayerEditHistory) {
+    if (!getApplicationConfig().enableUndoRedo) {
       const next = reduce(state, action);
       if (!next.visState?.layerEditHistory) return next;
       // Discard history recorded before the host disabled the feature.

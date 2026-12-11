@@ -280,7 +280,7 @@ export type KeplerApplicationConfig = {
   enableLayerGroups?: boolean;
 
   /** Whether to record layer edits and enable undo/redo keyboard shortcuts. Enabled by default. */
-  enableLayerEditHistory?: boolean;
+  enableUndoRedo?: boolean;
 
   /**
    * Whether to show per-layer tooltip field controls. Enabled by default.
@@ -578,7 +578,7 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableLayerGroups: true,
 
-  enableLayerEditHistory: true,
+  enableUndoRedo: true,
 
   enableLayerTooltipFields: true,
 
