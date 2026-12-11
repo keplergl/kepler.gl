@@ -5,7 +5,12 @@ import {KeplerGlLayers} from '@kepler.gl/layers';
 import {drainTasksForTesting, errorTaskInTest, succeedTaskInTest} from '@kepler.gl/tasks';
 import {KeplerTable} from '@kepler.gl/table';
 import type {RGBColor} from '@kepler.gl/types';
-import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {
+  exportMapToHTML,
+  getApplicationConfig,
+  getMapJSON,
+  initApplicationConfig
+} from '@kepler.gl/utils';
 import {
   addLayer,
   layerConfigChange,
@@ -83,6 +88,38 @@ test('restores layer color values and each completed rename independently', () =
   expect(layer.config.color).toEqual(original);
   core(state, redoLayerEdit());
   expect(layer.config.color).toEqual([1, 2, 3]);
+});
+
+test('JSON and HTML exports save the current layer label and omit undo and redo history', async () => {
+  let state = mapState();
+  const layer = state.visState.layers[0];
+  const dataset = new KeplerTable({info: {id: 'places', label: 'Places'}, color: [0, 0, 0]});
+  const fields = ['lat', 'lng'].map(name => ({name, type: 'real'}));
+  await dataset.importData({data: {fields, rows: [[40, -70]]}});
+  state.visState.datasets = {[dataset.id]: dataset};
+  layer.updateLayerConfig({
+    columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+  });
+
+  for (const label of ['Past layer name', 'Published layer name', 'Future layer name']) {
+    state = core(state, layerConfigChange(layer, {label}));
+  }
+  state = core(state, undoLayerEdit());
+
+  const config = getMapJSON(state, {hasData: false});
+  const map = getMapJSON(state, {hasData: true});
+  for (const output of [JSON.stringify(config), JSON.stringify(map), exportMapToHTML(map)]) {
+    expect(output).toContain('Published layer name');
+    expect(output).not.toContain('layerEditHistory');
+    expect(output).not.toContain('Past layer name');
+    expect(output).not.toContain('Future layer name');
+  }
+
+  state = core(state, redoLayerEdit());
+  expect(layer.config.label).toBe('Future layer name');
+  state = core(state, undoLayerEdit());
+  state = core(state, undoLayerEdit());
+  expect(layer.config.label).toBe('Past layer name');
 });
 
 test('undo and redo affect layer properties across reorders and group changes', () => {
