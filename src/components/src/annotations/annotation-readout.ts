@@ -4,8 +4,10 @@
 import {Annotation, AnimationConfig, Filter, TimeRangeFilter} from '@kepler.gl/types';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {copyTable, Datasets, KeplerTable} from '@kepler.gl/table';
-import {datetimeFormatter} from '@kepler.gl/utils';
+import {datetimeFormatter, getAnimatedVisibility} from '@kepler.gl/utils';
 import type {Layer} from '@kepler.gl/layers';
+
+import {getDataTimeSettings} from '../animation/data-time';
 
 type ReadoutContext = {
   animationConfig?: Partial<AnimationConfig>;
@@ -26,11 +28,19 @@ export function getAnnotationReadoutValues(
   annotations: Annotation[],
   {
     animationConfig,
-    filters = EMPTY_FILTERS,
+    filters: savedFilters = EMPTY_FILTERS,
     datasets = {},
     layers = EMPTY_LAYERS
-  }: ReadoutContext = {}
+  }: ReadoutContext = {},
+  animationTimeMs?: number | null
 ): Record<string, string> {
+  const {tripTime, changedFilters} = getDataTimeSettings(
+    {animationConfig, filters: savedFilters, layers},
+    animationTimeMs
+  );
+  const filters = changedFilters.size
+    ? savedFilters.map(filter => changedFilters.get(filter.id) ?? filter)
+    : savedFilters;
   const timeFilters = filters.filter(
     (filter): filter is TimeRangeFilter => filter.enabled !== false && filter.type === 'timeRange'
   );
@@ -40,11 +50,11 @@ export function getAnnotationReadoutValues(
     timeFilters[0];
   const time = timeFilter
     ? timeFilter.value?.[timeFilter.syncedWithLayerTimeline ? timeFilter.syncTimelineMode ?? 1 : 1]
-    : animationConfig?.currentTime;
+    : tripTime ?? animationConfig?.currentTime;
   const values: Record<string, string> = Object.create(null);
   for (const annotation of annotations) {
     if (
-      !annotation.isVisible ||
+      !getAnimatedVisibility(annotation, animationTimeMs) ||
       (annotation.kind === AnnotationKind.RULER && !annotation.showCustomText) ||
       !annotation.readout
     ) {

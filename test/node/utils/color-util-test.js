@@ -183,6 +183,29 @@ test('ColorUtil -> sortCustomPaletteColor', t => {
 test('ColorUtil -> removeCustomPaletteColor', t => {
   const TEST_CASES = [
     {
+      input: [
+        {
+          colors: ['#aa0000', '#AA0000', '#0000FF'],
+          colorMap: [
+            ['a', '#aa0000'],
+            ['b', '#AA0000'],
+            ['c', '#0000FF']
+          ],
+          colorLegends: {'#AA0000': 'First'}
+        },
+        1
+      ],
+      expected: {
+        colors: ['#aa0000', '#0000FF'],
+        colorMap: [
+          ['a', '#aa0000'],
+          ['c', '#0000FF']
+        ],
+        colorLegends: {'#AA0000': 'First'}
+      },
+      msg: 'Removing a later occurrence keeps the first category and its label'
+    },
+    {
       input: [CUSTOM_PALETTE, 1],
       expected: {
         ...CUSTOM_PALETTE,

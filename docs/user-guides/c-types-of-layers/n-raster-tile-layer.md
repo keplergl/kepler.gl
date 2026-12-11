@@ -1,5 +1,7 @@
 # Raster Tile Layer — How to add (experimental)
 
+To add a local `.pmtiles` archive, drop it into **Add Data → Upload**. Kepler.gl reads the archive to select the vector or raster layer. After reopening a saved map, upload the same file again to reconnect its layer.
+
 Use Raster Tile layer to visualize satellite/aerial imagery from raster pmtiles or COGs via STAC metadata.
 
 1. Open Add Data → Tilesets.

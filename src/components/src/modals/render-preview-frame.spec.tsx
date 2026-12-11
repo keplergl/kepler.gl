@@ -25,6 +25,8 @@ jest.mock('@kepler.gl/reducers', () => ({
   calculateLayerData: jest.fn(layer => ({layer, layerData: {owner: layer}}))
 }));
 jest.mock('@kepler.gl/utils', () => ({
+  getAnimatedVisibility: jest.requireActual('../../../utils/src/layer-visibility')
+    .getAnimatedVisibility,
   applyFiltersToDatasets: (_ids, datasets) => datasets,
   cameraForMap: camera => camera,
   getCameraTourDuration: tour => tour?.duration || 0,

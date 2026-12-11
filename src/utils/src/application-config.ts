@@ -95,6 +95,7 @@ export type KeplerAcceptedFileFormat =
   | 'arrow'
   | 'feather'
   | 'parquet'
+  | 'pmtiles'
   | 'shp'
   | 'shapefile'
   | 'zip'
@@ -244,6 +245,12 @@ export type KeplerApplicationConfig = {
    */
   enableDrawOnMapSketches?: boolean;
 
+  /**
+   * Calculate numeric layer scales from rows inside that layer's polygon filters.
+   * Disabled by default so polygon edits preserve the dataset's scale domains.
+   */
+  enablePolygonFilteredLayerDomains?: boolean;
+
   /** Whether to show the map navigation control (zoom buttons and compass). Enabled by default. */
   enableMapNavigationControl?: boolean;
 
@@ -281,6 +288,9 @@ export type KeplerApplicationConfig = {
 
   /** Whether to enable the layer groups feature. Enabled by default. */
   enableLayerGroups?: boolean;
+
+  /** Whether to record layer edits and enable undo/redo keyboard shortcuts. Enabled by default. */
+  enableUndoRedo?: boolean;
 
   /**
    * Whether to show per-layer tooltip field controls. Enabled by default.
@@ -564,6 +574,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableDrawOnMapSketches: true,
 
+  enablePolygonFilteredLayerDomains: false,
+
   enableMapNavigationControl: true,
 
   enableMapContextMenu: true,
@@ -579,6 +591,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableGlobeViewTransition: true,
 
   enableLayerGroups: true,
+
+  enableUndoRedo: true,
 
   enableLayerTooltipFields: true,
 

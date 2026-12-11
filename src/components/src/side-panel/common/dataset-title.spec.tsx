@@ -2,13 +2,67 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useState} from 'react';
-import {fireEvent, screen} from '@testing-library/react';
+import {act, fireEvent, screen} from '@testing-library/react';
+import {DatasetType, PMTilesType} from '@kepler.gl/constants';
 
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import DatasetTagFactory from './dataset-tag';
-import DatasetTitleFactory from './dataset-title';
+import DatasetTitleFactory, {type DatasetTitleProps} from './dataset-title';
 
 const DatasetTitle = DatasetTitleFactory(DatasetTagFactory());
+
+const dataset = {
+  id: 'places',
+  label: 'Places',
+  color: [20, 40, 60]
+} satisfies DatasetTitleProps['dataset'];
+
+function titleFor(data: DatasetTitleProps['dataset']) {
+  return (
+    <IntlWrapper>
+      <DatasetTitle dataset={data} showDeleteDataset={false} updateTableColor={jest.fn()} />
+    </IntlWrapper>
+  );
+}
+
+test.each([
+  [DatasetType.VECTOR_TILE, PMTilesType.MVT],
+  [DatasetType.RASTER_TILE, PMTilesType.RASTER]
+] as const)('warns when a saved %s archive needs to be reconnected', (type, pmtilesType) => {
+  const metadata = {pmtilesType, size: 256};
+  const {rerender} = renderWithTheme(titleFor({...dataset, type, metadata}));
+  const warning = screen.getByRole('img', {name: /PMTiles.*Add Data → Upload/i});
+  act(() => warning.focus());
+  expect(warning).toHaveFocus();
+
+  const file = new File(['archive'], 'places.pmtiles');
+  rerender(titleFor({...dataset, type, metadata: {...metadata, localPMTilesFile: file}}));
+  expect(screen.queryByRole('img', {name: /PMTiles/i})).not.toBeInTheDocument();
+});
+
+test.each([
+  {type: '', metadata: {size: 256}},
+  {type: DatasetType.EXTERNALLY_HOSTED, metadata: {size: 256}},
+  {
+    type: DatasetType.VECTOR_TILE,
+    metadata: {
+      size: 256,
+      pmtilesType: PMTilesType.MVT,
+      tilesetDataUrl: 'https://example.com/a.pmtiles'
+    }
+  },
+  {
+    type: DatasetType.RASTER_TILE,
+    metadata: {
+      size: 256,
+      pmtilesType: PMTilesType.RASTER,
+      metadataUrl: 'https://example.com/a.pmtiles'
+    }
+  }
+])('keeps the local file warning off other datasets ($type)', data => {
+  renderWithTheme(titleFor({...dataset, ...data}));
+  expect(screen.queryByRole('img', {name: /PMTiles/i})).not.toBeInTheDocument();
+});
 
 test('renames a dataset from its menu without changing its ID or opening the table', () => {
   const renameDataset = jest.fn();

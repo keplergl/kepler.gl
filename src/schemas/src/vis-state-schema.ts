@@ -11,8 +11,7 @@ import {
   normalizeCameraTour,
   normalizeLayerPropertyTransitions,
   isFilterValidToSave,
-  findById,
-  isPlainObject
+  findById
 } from '@kepler.gl/utils';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import Schema from './schema';
@@ -629,30 +628,21 @@ export class LayerSchemaV0 extends Schema {
   save(layers: Layer[], parents: [VisState]): {layers: SavedLayer[]} {
     const [visState] = parents.slice(-1);
 
-    return {
-      [this.key as 'layers']: visState.layerOrder.reduce((saved, entry) => {
-        if (isPlainObject(entry)) {
-          const group = entry as Record<string, unknown>;
-          const groupLayerOrder = group.layerOrder as any[];
-          if (groupLayerOrder) {
-            groupLayerOrder.forEach(nestedEntry => {
-              if (typeof nestedEntry === 'string') {
-                const layer = findById(nestedEntry)(layers);
-                if (layer?.isValidToSave()) {
-                  saved.push(this.savePropertiesOrApplySchema(layer).layers);
-                }
-              }
-            });
+    const saved: SavedLayer[] = [];
+    const saveLayersInOrder = (order: LayerOrder) => {
+      for (const entry of order) {
+        if (typeof entry === 'string') {
+          const layer = findById(entry)(layers);
+          if (layer?.isValidToSave()) {
+            saved.push(this.savePropertiesOrApplySchema(layer).layers);
           }
-          return saved;
+        } else if (Array.isArray(entry?.layerOrder)) {
+          saveLayersInOrder(entry.layerOrder);
         }
-        const layer = findById(entry as string)(layers);
-        if (layer?.isValidToSave()) {
-          saved.push(this.savePropertiesOrApplySchema(layer).layers);
-        }
-        return saved;
-      }, [] as SavedLayer[])
+      }
     };
+    saveLayersInOrder(visState.layerOrder);
+    return {[this.key as 'layers']: saved};
   }
 
   load(layers: SavedLayer[] | MinSavedLayer[] | undefined): {
@@ -1045,6 +1035,7 @@ export class AnnotationsSchema extends Schema {
 
 export const filterPropsV1 = {
   ...filterPropsV0,
+  propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
   plotType: new PlotTypeSchema({
     version: VERSIONS.v1
   }),
@@ -1159,6 +1150,7 @@ export const propertiesV1 = {
     version: VERSIONS.v1,
     properties: {
       currentTime: null,
+      propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
       speed: null,
       timeFormat: null,
       timezone: null

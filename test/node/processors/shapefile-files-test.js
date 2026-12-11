@@ -256,6 +256,7 @@ test('#shapefile-files -> expandZipArchive splits mixed files into datasets', as
     },
     {name: 'nested/ignore.csv', data: Buffer.from('a\n1\n')},
     {name: 'readme.txt', data: Buffer.from('hi')},
+    {name: 'tiles.pmtiles', data: Buffer.alloc(0)},
     {name: 'inner.zip', data: Buffer.from('not-a-zip')}
   ]);
   const expansion = await expandZipArchive(new File([zip], 'bundle.zip'));

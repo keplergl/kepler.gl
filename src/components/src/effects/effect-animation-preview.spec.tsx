@@ -12,7 +12,12 @@ import {addEffect, receiveMapConfig} from '@kepler.gl/actions';
 import {INITIAL_MAP_STATE, keplerGlReducerCore} from '@kepler.gl/reducers';
 import SchemaManager from '@kepler.gl/schemas';
 import {theme} from '@kepler.gl/styles';
-import {evaluateCameraTour, getLayerAnimatedConfig, getLayerOpacityFactor} from '@kepler.gl/utils';
+import {
+  evaluateCameraTour,
+  getDefaultFilter,
+  getLayerAnimatedConfig,
+  getLayerOpacityFactor
+} from '@kepler.gl/utils';
 import type {Annotation, CameraTour, Effect, LayerPropertyTransition} from '@kepler.gl/types';
 import type {Layer} from '@kepler.gl/layers';
 import CameraTourPlaybackProvider, {
@@ -20,6 +25,7 @@ import CameraTourPlaybackProvider, {
 } from '../side-panel/interaction-panel/camera-tour-playback-provider';
 import CameraTourPlaybackControls from '../side-panel/interaction-panel/camera-tour-playback-controls';
 import EffectManagerFactory from './effect-manager';
+import type {DataTimeSource} from '../animation/data-time';
 import EffectAnimationPreviewProvider, {
   EffectAnimationPreviewContext
 } from './effect-animation-preview';
@@ -94,8 +100,10 @@ function setup(
     cameraTour,
     managerOpen = true,
     layers = [],
-    annotations = []
+    annotations = [],
+    filters
   }: {
+    filters?: DataTimeSource['filters'];
     cameraDuration?: number;
     cameraTour?: CameraTour;
     managerOpen?: boolean;
@@ -184,6 +192,7 @@ function setup(
         cameraEnabled={cameraDuration !== undefined}
         updateMap={updateMap}
         layers={layers}
+        filters={filters}
         annotations={annotations}
       >
         <CameraTourPlaybackProvider
@@ -1804,4 +1813,57 @@ test('invalid replacement camera stops do not interrupt independent effect playb
   act(() => view.playback().run());
   advanceFrame(1000);
   expect(view.parameters()[0].brightness).toBe(0.1);
+});
+
+test('visibility-only blocks on initially hidden items drive the preview clock', () => {
+  const note = {
+    ...animatedAnnotation(),
+    isVisible: false,
+    propertyTransitions: {
+      isVisible: [
+        {
+          id: 'show',
+          startTimeMs: 8000,
+          endTimeMs: 8000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear' as const
+        }
+      ]
+    }
+  };
+  const view = setup([], true, {annotations: [note]});
+  expect(view.playback().duration).toBe(9000);
+  act(() => view.playback().seek(8000));
+  expect(view.playback().animationTimeMs).toBe(8000);
+  expect(note.isVisible).toBe(false);
+});
+
+test('a single data filter supplies the preview clock without any camera, effect, or layer actions', () => {
+  const filter: NonNullable<DataTimeSource['filters']>[number] = {
+    ...getDefaultFilter({id: 'when', dataId: 'd'}),
+    type: 'timeRange',
+    domain: [10, 30],
+    value: [10, 20],
+    name: ['Date'],
+    propertyTransitions: {
+      dataTime: [
+        {
+          id: 'date',
+          startValue: 10,
+          endValue: 30,
+          startTimeMs: 1000,
+          endTimeMs: 5000,
+          easing: 'linear'
+        }
+      ]
+    }
+  };
+  const view = setup([], true, {filters: [filter]});
+  expect(view.playback().duration).toBe(5000);
+  act(() => view.playback().seek(2500));
+  expect(view.playback().animationTimeMs).toBe(2500);
+  act(() => view.playback().stop());
+  expect(view.playback().animationTimeMs).toBeNull();
+  expect(filter.value).toEqual([10, 20]);
 });

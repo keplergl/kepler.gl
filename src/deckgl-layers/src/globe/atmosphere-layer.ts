@@ -353,7 +353,8 @@ const ATMOSPHERE_PARAMETERS = {
 };
 
 const ATMOSPHERE_SKY_PARAMETERS = {
-  cullFace: 0x0404, // GL.FRONT
+  // Integrate scattering to the far side of the shell, overriding GlobeView's back-face culling.
+  cullMode: 'front' as const,
   depthMask: false,
   blendFunc: [0x0302, 0x0303, 1, 0x0303],
   blendEquation: [0x8006, 0x8006]

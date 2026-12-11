@@ -98,7 +98,7 @@ Name PRs using `type(scope): short description`. Use a lowercase type and scope,
 - `feat(globe): add atmosphere controls`
 - `perf(layer): avoid redundant attribute updates`
 
-When opening a PR, inspect the diff and use `gh label list --limit 200` to find the repository labels that describe the change. Apply each relevant label with `gh pr create --label`. For example, use `python` for Python integration changes, `docs` for documentation-only changes, `sqlrooms` for SQLRooms changes, `perf` for performance improvements, and `feature` for new functionality. A SQLRooms performance improvement can carry both `sqlrooms` and `perf`.
+When opening a PR, inspect the diff and use `gh label list --limit 200` to choose the label that best describes the change. Apply it with `gh pr create --label` (for example, `docs` for a documentation-only change). One label is usually enough. Add another only if it identifies a distinct, important aspect of the change. Skip the `javascript` label.
 
 When opening a PR, request review from Xun Li or Igor Dykhta using their verified GitHub usernames. If the PR author is one of them, request review from the other; do not request self-review.
 

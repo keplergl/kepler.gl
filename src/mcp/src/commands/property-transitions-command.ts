@@ -12,7 +12,7 @@ import {getAnimatableEffectParameters, validateEffectAnimation} from '@kepler.gl
 import type {Layer} from '@kepler.gl/layers';
 import type {Annotation, Effect, EffectParameterAnimation} from '@kepler.gl/types';
 import {
-  DEFAULT_LAYER_ANIMATABLE_PROPS,
+  getAnimatableProperties,
   getLayerPropertyTransitions,
   normalizeLayerPropertyTransitions
 } from '@kepler.gl/utils';
@@ -69,8 +69,8 @@ function properties(target: ResolvedTarget) {
   return target.type === 'effect'
     ? getAnimatableEffectParameters(target.entity)
     : target.type === 'layer'
-    ? target.entity.animatableProps ?? DEFAULT_LAYER_ANIMATABLE_PROPS
-    : DEFAULT_LAYER_ANIMATABLE_PROPS;
+    ? getAnimatableProperties(target.entity.animatableProps)
+    : getAnimatableProperties();
 }
 
 function tracks(target: ResolvedTarget): Record<string, EffectParameterAnimation[]> {
@@ -194,8 +194,8 @@ export function getPropertyTransitionsCommand(ctx: KeplerContext): RoomCommand {
         } else {
           const descriptor = (
             resolved.type === 'layer'
-              ? resolved.entity.animatableProps ?? DEFAULT_LAYER_ANIMATABLE_PROPS
-              : DEFAULT_LAYER_ANIMATABLE_PROPS
+              ? getAnimatableProperties(resolved.entity.animatableProps)
+              : getAnimatableProperties()
           ).find(property => property.name === name)!;
           const validated = getLayerPropertyTransitions(
             {propertyTransitions: normalizeLayerPropertyTransitions({[name]: proposed})},

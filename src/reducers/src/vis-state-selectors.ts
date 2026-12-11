@@ -32,7 +32,8 @@ const DEFAULT_FILE_EXTENSIONS = [
   'xls',
   'xlsm',
   'xlsb',
-  'fgb'
+  'fgb',
+  'pmtiles'
 ];
 // One chip per format family. Aliases (tsv, jsonl, ndgeojson, shapefile,
 // excel, flatgeobuf, sidecars, …) stay accepted via DEFAULT_FILE_EXTENSIONS
@@ -42,8 +43,9 @@ const DISPLAY_FILE_EXTENSIONS = [
   'csv',
   'json',
   'geojson',
-  'arrow',
   'parquet',
+  'pmtiles',
+  'arrow',
   'geojsonl',
   'kml',
   'gpx',
@@ -62,7 +64,8 @@ const DISPLAY_FILE_FORMATS = [
   'Shapefile',
   'Zip',
   'Excel',
-  'FlatGeobuf'
+  'FlatGeobuf',
+  'PMTiles'
 ];
 
 interface LoaderInfo {

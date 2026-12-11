@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {Field, Millisecond, RGBColor} from './types';
-import {ColorMap, ColorRange, ColorUI} from './layers';
+import {ColorMap, ColorRange, ColorUI, LayerPropertyTransition} from './layers';
 import {MapSplitMode, MapViewMode} from '@kepler.gl/constants';
 type MapViewState = {
   latitude: number;
@@ -181,6 +181,7 @@ export type FilterBase<L extends LineChart> = {
   inverted?: boolean;
 
   // time range filter specific
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   fixedDomain: boolean;
   view: FilterViewType;
   isAnimating: boolean;
@@ -359,6 +360,7 @@ export type LayerOrderGroup = {
   label: string;
   isVisible: boolean;
   layerOrder: LayerOrder;
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   isIncludedInLegend: boolean;
 };
 
@@ -372,6 +374,7 @@ export type LayerOrderHierarchy = LayerOrderHierarchyEntry[];
 export type AnimationConfigTimeFormat = 'L' | 'L LT' | 'L LTS';
 
 export type AnimationConfig = {
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   domain: [number, number] | null;
   currentTime: number | null;
   speed: number;

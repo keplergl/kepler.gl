@@ -46,6 +46,8 @@ import {geoJsonWithStyle} from 'test/fixtures/geojson';
 import {KeplerTable, findPointFieldPairs} from '@kepler.gl/table';
 import {
   getLayerAnimatedConfig,
+  getApplicationConfig,
+  initApplicationConfig,
   ArrowDataContainer,
   createDataContainer,
   findDefaultColorField,
@@ -2011,6 +2013,76 @@ test('layerUtils -> large datasets select numeric defaults without reading value
       };
     });
     t.equal(findDefaultColorFieldWithValues(dataset)?.name ?? null, expected);
+  }
+  t.end();
+});
+
+test('layerUtils -> polygon domains fall back to the legacy table API', async t => {
+  const previousFlag = getApplicationConfig().enablePolygonFilteredLayerDomains;
+  t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previousFlag}));
+  initApplicationConfig({enablePolygonFilteredLayerDomains: true});
+  const table = await createDefaultColorDataset([
+    {name: 'value', type: 'real', values: [1, 20, 100]}
+  ]);
+  table.getColumnLayerDomainForLayer = undefined;
+  table.getColumnLayerDomainsForLayer = undefined;
+  const datasets = {[table.id]: table};
+  const point = new PointLayer({id: 'legacy', dataId: table.id});
+  point.updateLayerConfig({
+    columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}},
+    colorField: table.fields.find(field => field.name === 'value'),
+    colorScale: 'quantize'
+  });
+  point.updateLayerVisConfig({fillOpacityField: 'value', fillOpacityScale: 'linear'});
+  for (const filteredIndexByLayer of [undefined, {legacy: [1]}]) {
+    table.filteredIndexByLayer = filteredIndexByLayer;
+    point.updateLayerDomain(datasets);
+    const data = point.formatLayerData(datasets);
+    t.deepEqual(point.config.colorDomain, [1, 100], 'uses the table color domain');
+    t.deepEqual(data.fillOpacityDomain, [1, 100], 'uses the table opacity domain');
+    t.equal(
+      data.data.length,
+      filteredIndexByLayer ? 1 : 3,
+      'respects the available rendering index'
+    );
+  }
+  t.end();
+});
+
+test('layerUtils -> filter updates honor channel changes made by an earlier custom hook', async t => {
+  const previous = getApplicationConfig().enablePolygonFilteredLayerDomains;
+  t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previous}));
+  class CustomPoint extends LayerClasses.point {
+    calculateLayerDomain(dataset, channel) {
+      if (channel.key === 'color') this.updateLayerConfig({strokeColorScale: 'ordinal'});
+      return super.calculateLayerDomain(dataset, channel);
+    }
+  }
+
+  const dataset = await createDefaultColorDataset([
+    {name: 'value', type: 'real', values: [20, 40, 60]}
+  ]);
+  const field = dataset.fields.find(f => f.name === 'value');
+  dataset.filteredIndexByLayer = {target: [1, 2]};
+  dataset.filterRecord = {cpu: [], gpu: [], fixedDomain: [], dynamicDomain: []};
+  for (const enabled of [false, true]) {
+    initApplicationConfig({enablePolygonFilteredLayerDomains: enabled});
+    const layer = new CustomPoint({id: 'target', dataId: dataset.id});
+    layer.updateLayerConfig({
+      colorField: field,
+      colorScale: 'quantize',
+      strokeColorField: field,
+      strokeColorScale: 'quantile',
+      strokeColorDomain: [7, 8]
+    });
+    layer.updateLayerDomain({[dataset.id]: dataset}, {type: 'range'});
+    t.deepEqual(
+      layer.config.colorDomain,
+      enabled ? [40, 60] : [20, 60],
+      `custom hook delegates the color domain with polygon domains ${enabled ? 'on' : 'off'}`
+    );
+    t.deepEqual(layer.config.strokeColorScale, 'ordinal', 'custom hook changes the stroke scale');
+    t.deepEqual(layer.config.strokeColorDomain, [7, 8], 'the now-ordinal channel keeps its domain');
   }
   t.end();
 });

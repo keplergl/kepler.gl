@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {getDataTimeSettings, getDataTimeTracks} from '../animation/data-time';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {DeckProps} from '@deck.gl/core';
 import type {FramePreviewCallbacks} from './render-preview-frame';
@@ -8,6 +9,8 @@ import styled, {ThemeProvider, useTheme} from 'styled-components';
 
 import {
   DEFAULT_MAPBOX_API_URL,
+  LIGHT_AND_SHADOW_EFFECT,
+  LIGHT_AND_SHADOW_EFFECT_TIME_MODES,
   NO_MAP_ID,
   EMPTY_MAPBOX_STYLE,
   MapSplitMode
@@ -471,21 +474,41 @@ const ExportVideoModalFactory = () => {
       return renderNativeVideo(hubbleContainerRef.current, programmaticExport);
     }, [hubble, defaultFormatReady, programmaticExport]);
 
-    const updateAnimatedLighting = useCallback(() => {
-      computeDeckEffects({
-        visState: {
-          ...visState,
-          effects: videoEffects,
-          effectOrder: visState.effectOrder || videoEffects.map(effect => effect.id)
-        },
-        mapState: {...mapState, ...hubbleContainerRef.current?.state?.viewState},
-        isExport: true
-      });
-    }, [visState, videoEffects, mapState]);
+    const authoredDataTime = useMemo(() => getDataTimeTracks(visState).length > 0, [visState]);
+    const dataTimeLighting =
+      authoredDataTime &&
+      visState.effects?.some(
+        (effect: Effect) =>
+          effect.isEnabled &&
+          effect.type === LIGHT_AND_SHADOW_EFFECT.type &&
+          effect.parameters.timeMode === LIGHT_AND_SHADOW_EFFECT_TIME_MODES.animation
+      );
+    const updateAnimatedLighting = useCallback(
+      (elapsedMs?: number) => {
+        const {tripTime, changedFilters} = getDataTimeSettings(visState, elapsedMs);
+        computeDeckEffects({
+          visState: {
+            ...visState,
+            ...(tripTime !== null && {
+              animationConfig: {...visState.animationConfig, currentTime: tripTime}
+            }),
+            ...(changedFilters.size > 0 && {
+              filters: visState.filters.map(filter => changedFilters.get(filter.id) ?? filter)
+            }),
+            effects: videoEffects,
+            effectOrder: visState.effectOrder || videoEffects.map(effect => effect.id)
+          },
+          mapState: {...mapState, ...hubbleContainerRef.current?.state?.viewState},
+          isExport: true
+        });
+      },
+      [visState, videoEffects, mapState]
+    );
     const animateEffects = useEffectAnimation(
       videoEffects,
       hubbleContainerRef,
-      updateAnimatedLighting
+      updateAnimatedLighting,
+      dataTimeLighting
     );
 
     const deckEffects = useMemo(() => {
@@ -692,16 +715,16 @@ const ExportVideoModalFactory = () => {
 
     const onFilterFrameUpdate = useCallback(
       (filterIdx: number, name: string, value: any) => {
-        visStateActions.setFilterAnimationTime(filterIdx, name, value);
+        if (!authoredDataTime) visStateActions.setFilterAnimationTime(filterIdx, name, value);
       },
-      [visStateActions]
+      [visStateActions, authoredDataTime]
     );
 
     const onTripFrameUpdate = useCallback(
       (value: any) => {
-        visStateActions.setLayerAnimationTime(value);
+        if (!authoredDataTime) visStateActions.setLayerAnimationTime(value);
       },
-      [visStateActions]
+      [visStateActions, authoredDataTime]
     );
 
     const topLayer = useMemo(

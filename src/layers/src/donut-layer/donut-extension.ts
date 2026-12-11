@@ -8,6 +8,7 @@ import {DONUT_COLORS, DONUT_NEUTRAL_COLOR} from './donut-utils';
 
 export type DonutExtensionProps = {
   donutColors?: RGBColor[];
+  fillCenter?: boolean;
   getDonutStart?: (row: any) => number[];
   getDonutEnd?: (row: any) => number[];
 };
@@ -21,6 +22,7 @@ layout(std140) uniform donutUniforms {
   vec3 color4;
   vec3 color5;
   vec3 neutralColor;
+  bool fillCenter;
 } donut;
 `;
 const donutUniforms = {
@@ -34,7 +36,8 @@ const donutUniforms = {
     color3: 'vec3<f32>',
     color4: 'vec3<f32>',
     color5: 'vec3<f32>',
-    neutralColor: 'vec3<f32>'
+    neutralColor: 'vec3<f32>',
+    fillCenter: 'i32'
   } as const
 };
 
@@ -43,6 +46,7 @@ export default class DonutExtension extends LayerExtension {
   static extensionName = 'DonutExtension';
   static defaultProps = {
     donutColors: DONUT_COLORS,
+    fillCenter: false,
     getDonutStart: {type: 'accessor', value: [0, 0, 0]},
     getDonutEnd: {type: 'accessor', value: [0, 0, 0]}
   };
@@ -66,15 +70,20 @@ export default class DonutExtension extends LayerExtension {
           float radius = length(geometry.uv);
           float edge = max(fwidth(radius), 0.001);
           float ring = smoothstep(0.6 - edge, 0.6 + edge, radius);
-          if (ring <= 0.0) discard;
+          if (!donut.fillCenter && ring <= 0.0) discard;
           float angle = mod(atan(geometry.uv.x, geometry.uv.y) / 6.28318530718 + 1.0, 1.0);
-          color.rgb = donutEnd.z <= 0.0 ? donut.neutralColor :
+          vec3 segmentColor = donutEnd.z <= 0.0 ? donut.neutralColor :
             angle < donutStart.x ? donut.color0 :
             angle < donutStart.y ? donut.color1 :
             angle < donutStart.z ? donut.color2 :
             angle < donutEnd.x ? donut.color3 :
             angle < donutEnd.y ? donut.color4 : donut.color5;
-          color.a *= ring;
+          if (donut.fillCenter) {
+            color.rgb = mix(color.rgb, segmentColor, ring);
+          } else {
+            color.rgb = segmentColor;
+            color.a *= ring;
+          }
         `
       }
     });
@@ -82,7 +91,10 @@ export default class DonutExtension extends LayerExtension {
 
   draw(this: Layer<DonutExtensionProps>) {
     const colors = this.props.donutColors || DONUT_COLORS;
-    const uniforms = {neutralColor: DONUT_NEUTRAL_COLOR.map(value => value / 255)};
+    const uniforms = {
+      neutralColor: DONUT_NEUTRAL_COLOR.map(value => value / 255),
+      fillCenter: this.props.fillCenter ? 1 : 0
+    };
     for (let index = 0; index < 6; index++) {
       uniforms[`color${index}`] = (colors[index] || DONUT_COLORS[index]).map(value => value / 255);
     }

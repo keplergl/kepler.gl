@@ -28,6 +28,7 @@ import {
   MapState,
   ChartConfig
 } from '@kepler.gl/types';
+import type {VisState} from '@kepler.gl/schemas';
 import {Datasets} from '@kepler.gl/table';
 import {MapStateActions, UIStateActions, VisStateActions} from '@kepler.gl/actions';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -67,6 +68,7 @@ export type MapControlProps = {
   primary: boolean;
   layers: Layer[];
   layerOrder?: LayerOrder;
+  dataTimeSource?: Pick<VisState, 'layers' | 'animationConfig' | 'filters'>;
   layersToRender: {[key: string]: boolean};
   mapIndex: number;
   mapControls: MapControls;

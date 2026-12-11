@@ -7,6 +7,7 @@ import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {Worker} from 'node:worker_threads';
 import {
+  filesToDataPayload,
   getAcceptedKeplerLoaderEntries,
   getAcceptedRemoteFileFormats,
   getKeplerLoaders,
@@ -23,7 +24,11 @@ import {
   getFileExtensions,
   getFileFormatNames
 } from '@kepler.gl/reducers';
+import {DatasetType, PMTilesType} from '@kepler.gl/constants';
 import {initApplicationConfig} from '@kepler.gl/utils';
+import {KeplerGlLayers} from '@kepler.gl/layers';
+import SchemaManager, {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
+import {createNewDataEntryMock} from 'test/helpers/table-utils';
 import {tableFromJSON, tableToIPC} from 'apache-arrow';
 
 test('#loader-registry -> resolves matching loaders lazily', async t => {
@@ -137,6 +142,122 @@ async function readLastBatch(file, options = {}) {
   }
   return last;
 }
+
+// Minimal v3 archive with an empty root directory and uncompressed JSON metadata.
+function pmtilesFile(tileType, maxZoom = 10) {
+  const header = Buffer.alloc(127);
+  header.write('PMTiles');
+  header[7] = 3;
+  header.writeBigUInt64LE(127n, 8); // root directory offset
+  header.writeBigUInt64LE(1n, 16); // root directory length
+  header.writeBigUInt64LE(128n, 24); // metadata offset
+  header.writeBigUInt64LE(2n, 32); // metadata length
+  header[97] = 1; // internal compression: none
+  header[98] = 1; // tile compression: none
+  header[99] = tileType;
+  header[101] = maxZoom;
+  return new File([header, Uint8Array.of(0), '{}'], 'local.PMTILES');
+}
+
+test('#loader-registry -> local PMTiles are staged as range-readable tile datasets', async t => {
+  for (const [tileType, type, kind] of [
+    [1, DatasetType.VECTOR_TILE, PMTilesType.MVT],
+    [2, DatasetType.RASTER_TILE, PMTilesType.RASTER]
+  ]) {
+    const file = pmtilesFile(tileType);
+    file.arrayBuffer = file.stream = () => {
+      throw new Error('The uploader tried to read the entire archive');
+    };
+    const content = await readLastBatch(file);
+    const cache = await processFileData({content, fileCache: []});
+    const [
+      {
+        datasets: [dataset]
+      }
+    ] = filesToDataPayload(cache);
+    t.equal(dataset.info.type, type, 'tile type comes from the archive header');
+    t.equal(dataset.info.label, file.name, 'selection keeps the original filename');
+    t.equal(dataset.metadata.pmtilesType, kind, 'metadata is ready when the file is staged');
+    t.equal(dataset.metadata.maxZoom, 10, 'archive zoom range survives confirmation');
+    t.equal(dataset.disableDataOperation, true, 'tile data stays read-only');
+    t.equal(dataset.metadata.localPMTilesFile, file, 'the renderer receives the original archive');
+  }
+  for (const file of [pmtilesFile(0), new File(['invalid'], 'bad.pmtiles')]) {
+    const content = await readLastBatch(file);
+    try {
+      await processFileData({content, fileCache: []});
+      t.fail('invalid or unsupported archives must fail during staging');
+    } catch (error) {
+      t.ok(error instanceof Error, 'invalid or unsupported archives report a load error');
+    }
+  }
+  t.end();
+});
+
+test('#loader-registry -> dropping the same PMTiles filename reconnects the saved dataset', async t => {
+  async function droppedDataset(file) {
+    const content = await readLastBatch(file);
+    const cache = await processFileData({content, fileCache: []});
+    return filesToDataPayload(cache)[0].datasets[0];
+  }
+
+  const ids = [];
+  for (const [type, Layer] of [
+    [1, KeplerGlLayers.VectorTileLayer],
+    [2, KeplerGlLayers.RasterTileLayer]
+  ]) {
+    const first = pmtilesFile(type);
+    const original = await droppedDataset(first);
+    const id = original.info.id;
+    ids.push(id);
+    const live = await createNewDataEntryMock(original);
+    live[id].label = 'Styled map dataset';
+    const saved = JSON.parse(JSON.stringify(datasetSchema[VERSIONS.v1].save(live[id])));
+    t.notOk('localPMTilesFile' in saved.metadata, 'JSON omits the session file');
+    const [parsed] = SchemaManager.parseSavedData([{version: 'v1', data: saved}]);
+    const restored = await createNewDataEntryMock(parsed);
+    t.notOk(restored[id].metadata.localPMTilesFile, 'restored map waits for the file');
+
+    const second = pmtilesFile(type, 12);
+    const dropped = await droppedDataset(second);
+    t.equal(dropped.info.id, id, 'same filename targets the saved layer');
+    for (const previous of [restored, live]) {
+      const layer = new Layer({id: 'styled-layer', dataId: id});
+      const oldData = layer.formatLayerData(previous, undefined, {});
+      const datasets = await createNewDataEntryMock(dropped, previous);
+      const updated = datasets[id];
+      const layerData = layer.formatLayerData(datasets, oldData, {});
+      t.equal(
+        layerData.tileSource.data,
+        second,
+        'the existing layer renders from the newly selected file'
+      );
+      t.equal(updated.metadata.maxZoom, 12, 'metadata comes from the new archive');
+      t.equal(updated.label, 'Styled map dataset', 'keeps the existing display name');
+      t.deepEqual(updated.color, previous[id].color, 'keeps the existing dataset color');
+      t.ok(updated.dataRevision > previous[id].dataRevision, 'invalidates cached tile data');
+    }
+    t.equal(live[id].metadata.localPMTilesFile, first, 'the old table is untouched');
+  }
+  t.notEqual(ids[0], ids[1], 'vector and raster files with the same name create separate datasets');
+  t.end();
+});
+
+test('#loader-registry -> staged URL tiles keep their existing dataset operations', t => {
+  for (const [type, metadata] of [
+    [
+      DatasetType.VECTOR_TILE,
+      {remoteTileFormat: 'mvt', tilesetDataUrl: 'https://example.com/{z}/{x}/{y}.pbf'}
+    ],
+    [DatasetType.RASTER_TILE, {metadataUrl: 'https://example.com/stac/item.json'}]
+  ]) {
+    const info = {id: 'remote', label: 'Remote tiles', type, format: 'row'};
+    const data = {fields: [], rows: []};
+    const [{datasets}] = filesToDataPayload([{info, data, metadata}]);
+    t.deepEqual(datasets, [{info, data, metadata}], 'forwards the URL dataset as supplied');
+  }
+  t.end();
+});
 
 function checkColumn(t, data, name, type, values, source) {
   const field = data.fields.find(f => f.name === name);
@@ -665,14 +786,15 @@ test('#loader-registry -> acceptedFileFormats defaults to all formats', t => {
   t.ok(getFileExtensions({loaders: []}).includes('shp'), 'file picker includes shp');
   t.ok(getFileExtensions({loaders: []}).includes('zip'), 'file picker includes shapefile zip');
   t.ok(getFileExtensions({loaders: []}).includes('xlsx'), 'file picker includes xlsx');
+  t.ok(getFileExtensions({loaders: []}).includes('pmtiles'), 'file picker includes PMTiles');
   t.ok(getFileExtensions({loaders: []}).includes('fgb'), 'file picker includes fgb');
   t.ok(getAcceptedRemoteFileFormats().includes('shp'), 'remote format list includes shp');
   t.ok(getAcceptedRemoteFileFormats().includes('xlsx'), 'remote format list includes xlsx');
   t.ok(getAcceptedRemoteFileFormats().includes('fgb'), 'remote format list includes fgb');
   t.deepEqual(
     getDisplayedFileExtensions({loaders: []}),
-    ['csv', 'json', 'geojson', 'arrow', 'parquet', 'geojsonl', 'kml', 'gpx', 'tcx'],
-    'Add Data icons omit Shapefile, Excel, and FlatGeobuf'
+    ['csv', 'json', 'geojson', 'parquet', 'pmtiles', 'arrow', 'geojsonl', 'kml', 'gpx', 'tcx'],
+    'Add Data shows Parquet fourth and PMTiles fifth'
   );
   t.deepEqual(
     getFileFormatNames({loaders: []}),
@@ -689,7 +811,8 @@ test('#loader-registry -> acceptedFileFormats defaults to all formats', t => {
       'Shapefile',
       'Zip',
       'Excel',
-      'FlatGeobuf'
+      'FlatGeobuf',
+      'PMTiles'
     ],
     'upload copy lists format families, not every alias'
   );

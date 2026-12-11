@@ -19,6 +19,8 @@ import {point} from '@turf/helpers';
 import {transformTranslate} from '@turf/transform-translate';
 import {InteractionConfig, LayerCallbacks, TimeRangeFilter} from '@kepler.gl/types';
 
+import {projectDataTimeFrame} from '../animation/data-time-frame';
+
 type KeplerState = {
   visState: any;
   mapState: any;
@@ -383,6 +385,7 @@ export function getGlobeExportLayers(
   const globe = keplerState.mapState?.globe;
   const frameState = {
     ...keplerState,
+    visState: projectDataTimeFrame(keplerState.visState, animationTimeMs),
     animationTimeMs,
     mapState: {...keplerState.mapState, ...viewState}
   };
@@ -430,7 +433,12 @@ export function getFlatExportLayers(
   if (!keplerState.visState.layerData?.length) return [];
   return (
     computeDeckLayers(
-      {...keplerState, animationTimeMs, mapState: {...keplerState.mapState, ...viewState}},
+      {
+        ...keplerState,
+        visState: projectDataTimeFrame(keplerState.visState, animationTimeMs),
+        animationTimeMs,
+        mapState: {...keplerState.mapState, ...viewState}
+      },
       {mapIndex, primaryMap: false},
       getExportLayerCallbacks(keplerState, onLayerError)
     )

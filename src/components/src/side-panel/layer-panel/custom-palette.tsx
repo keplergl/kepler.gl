@@ -7,6 +7,7 @@ import React, {
   PropsWithChildren,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState
@@ -32,12 +33,20 @@ import DropdownList, {ListItem} from '../../common/item-selector/dropdown-list';
 import {shouldForwardProp} from '../../common/styled-components';
 import {toArray} from '@kepler.gl/common-utils';
 import {KeyEvent} from '@kepler.gl/constants';
-import {ColorMap, ColorUI, HexColor, NestedPartial} from '@kepler.gl/types';
+import {FormattedMessage} from '@kepler.gl/localization';
+import {
+  ColorLegends,
+  ColorMap,
+  ColorRange,
+  ColorUI,
+  HexColor,
+  NestedPartial
+} from '@kepler.gl/types';
 import {
   addCategoricalValuesToColorMap,
   addCustomPaletteColor,
-  colorMapToCategoricalColorBreaks,
   colorMapToColorBreaks,
+  isHexColor,
   isNumericColorBreaks,
   resetCategoricalColorMapByIndex,
   removeCategoricalValueFromColorMap,
@@ -48,7 +57,7 @@ import {
 } from '@kepler.gl/utils';
 import {ColorBreak, ColorBreakOrdinal} from '@kepler.gl/utils';
 import {Add, Trash, VertDots} from '../../common/icons';
-import {Button, Input} from '../../common/styled-components';
+import {Button, Input, PanelLabel, TextArea} from '../../common/styled-components';
 import CustomPicker from './custom-picker';
 
 export type ActionIcons = {
@@ -822,9 +831,9 @@ export const CategoricalCustomPaletteInput: React.FC<CategoricalCustomPaletteInp
   );
 };
 
-export const BottomAction = ({onCancel, onConfirm}) => (
+export const BottomAction = ({onCancel, onConfirm, confirmDisabled = false}) => (
   <StyledButtonContainer>
-    <Button className="confirm-apply__button" small onClick={onConfirm}>
+    <Button className="confirm-apply__button" small onClick={onConfirm} disabled={confirmDisabled}>
       Confirm
     </Button>
     <Button link small onClick={onCancel}>
@@ -839,10 +848,66 @@ const StyledCustomPalette = styled.div.attrs({
   margin-top: 8px;
 `;
 
+const StyledHexColors = styled.div`
+  margin-bottom: 8px;
+  padding: 0 12px;
+
+  textarea {
+    box-sizing: border-box;
+    height: auto;
+    overflow: auto;
+    resize: vertical;
+    width: 100%;
+  }
+
+  [role='alert'] {
+    color: ${props => props.theme.errorColor};
+    margin: 4px 0 0;
+  }
+`;
+
+const MAX_CUSTOM_PALETTE_COLORS = 20;
+
+type BandLabels = (string | undefined)[];
+
+function normalizeHex(color: HexColor): HexColor {
+  return `#${color.replace(/^#/, '').toUpperCase()}`;
+}
+
+function getBandLabels({colors, colorLegends}: ColorRange): BandLabels {
+  const labels = new Map(
+    Object.entries(colorLegends ?? {}).map(([color, label]) => [normalizeHex(color), label])
+  );
+  // The legend applies a color-keyed label to the first matching band only.
+  return colors.map(color => {
+    const hex = normalizeHex(color);
+    const label = labels.get(hex);
+    labels.delete(hex);
+    return label;
+  });
+}
+
+function getColorLegends(colors: HexColor[], bandLabels: BandLabels): ColorLegends | null {
+  if (bandLabels.slice(colors.length).some(label => label !== undefined)) return null;
+
+  const colorLegends: ColorLegends = {};
+  const seen = new Set<HexColor>();
+  for (let index = 0; index < colors.length; index++) {
+    const hex = normalizeHex(colors[index]);
+    const label = bandLabels[index];
+    if (label !== undefined) {
+      if (seen.has(hex)) return null;
+      colorLegends[hex] = label;
+    }
+    seen.add(hex);
+  }
+  return colorLegends;
+}
+
 function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
   const CustomPalette: React.FC<CustomPaletteProps> = ({
     ordinalDomain,
-    customPalette,
+    customPalette: paletteFromProps,
     setColorPaletteUI,
     showSketcher,
     actionIcons = defaultActionIcons,
@@ -850,15 +915,99 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
     onApply
   }) => {
     const [isSorting, setIsSorting] = useState(false);
+    const [paletteDraft, setPaletteDraft] = useState<{
+      source: ColorRange;
+      palette: ColorRange;
+      bandLabels: BandLabels;
+    } | null>(null);
+    // A swatch swap can temporarily use the same color twice. Keep those edits local
+    // with their original band labels until the legend can represent them again.
+    const activePaletteDraft = paletteDraft?.source === paletteFromProps ? paletteDraft : null;
+    const customPalette = activePaletteDraft?.palette ?? paletteFromProps;
     const {colors, colorMap} = customPalette;
+    const bandLabels = useMemo(
+      () => activePaletteDraft?.bandLabels ?? getBandLabels(customPalette),
+      [activePaletteDraft, customPalette]
+    );
+    const updatePalette = useCallback(
+      (palette: ColorRange, labels = bandLabels) => {
+        const colorLegends = getColorLegends(palette.colors, labels);
+        if (!colorLegends) {
+          setPaletteDraft({source: paletteFromProps, palette, bandLabels: labels});
+          return;
+        }
+        setPaletteDraft(null);
+        setColorPaletteUI({
+          customPalette: {
+            ...palette,
+            ...(paletteFromProps.colorLegends ? {colorLegends} : {})
+          }
+        });
+      },
+      [bandLabels, paletteFromProps, setColorPaletteUI]
+    );
+
+    const updateColorMap = useCallback(
+      (colorMap: ColorRange['colorMap']) => {
+        const palette = {...customPalette, colorMap};
+        if (activePaletteDraft) {
+          setPaletteDraft({...activePaletteDraft, palette});
+        } else {
+          setColorPaletteUI({customPalette: palette});
+        }
+      },
+      [activePaletteDraft, customPalette, setColorPaletteUI]
+    );
+
+    const hexColorsId = useId();
+    const [hexDraft, setHexDraft] = useState<{
+      value: string;
+      colors: HexColor[];
+      error?: string;
+    } | null>(null);
+    // Swatch edits replace the palette array, so a draft for the old colors is stale.
+    const activeHexDraft = hexDraft?.colors === colors ? hexDraft : null;
+    const onHexColorsChange = ({target: {value}}: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const entries = value.split(/[,\s]+/).filter(Boolean);
+      const count = colorMap?.length;
+      const validCount = count
+        ? entries.length === count
+        : entries.length >= 2 && entries.length <= MAX_CUSTOM_PALETTE_COLORS;
+      const error = entries.some(entry => !isHexColor(entry))
+        ? 'color.hexColorsInvalid'
+        : !validCount
+        ? count
+          ? 'color.hexColorsMatch'
+          : 'color.hexColorsCount'
+        : undefined;
+
+      if (error) {
+        setHexDraft({value, colors, error});
+        return;
+      }
+
+      const nextColors = entries.map(normalizeHex);
+      if (!getColorLegends(nextColors, bandLabels)) {
+        setHexDraft({value, colors, error: 'color.hexColorsLabelConflict'});
+        return;
+      }
+
+      setHexDraft({value, colors: nextColors});
+      updatePalette({
+        ...customPalette,
+        colors: nextColors,
+        ...(colorMap?.length
+          ? {colorMap: colorMap.map(([band], index) => [band, nextColors[index]])}
+          : null)
+      });
+    };
+    const error =
+      activeHexDraft?.error ?? (activePaletteDraft ? 'color.hexColorsLabelConflict' : undefined);
+    const isCategorical = customPalette.type === 'customOrdinal';
+    const showCategoricalBreaks = isCategorical && ordinalDomain;
     const colorBreaks = useMemo(
-      () =>
-        colorMap
-          ? customPalette.type === 'custom'
-            ? colorMapToColorBreaks(colorMap)
-            : colorMapToCategoricalColorBreaks(colorMap)
-          : null,
-      [customPalette.type, colorMap]
+      () => (colorMap && !isCategorical ? colorMapToColorBreaks(colorMap) : null),
+      [isCategorical, colorMap]
     );
 
     const onPickerUpdate = useCallback(
@@ -869,12 +1018,10 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
             Number(showSketcher),
             color.hex
           );
-          setColorPaletteUI({
-            customPalette: newCustomPalette
-          });
+          updatePalette(newCustomPalette);
         }
       },
-      [customPalette, showSketcher, setColorPaletteUI]
+      [customPalette, showSketcher, updatePalette]
     );
     const onToggleSketcher = useCallback(
       val => {
@@ -886,23 +1033,19 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
     );
     const onDelete = useCallback(
       index => {
-        const newCustomPalette = removeCustomPaletteColor(customPalette, index);
-        setColorPaletteUI({
-          customPalette: newCustomPalette
-        });
+        const labels = bandLabels.filter((_, bandIndex) => bandIndex !== index);
+        updatePalette(removeCustomPaletteColor(customPalette, index), labels);
       },
-      [customPalette, setColorPaletteUI]
+      [bandLabels, customPalette, updatePalette]
     );
 
     const onAdd = useCallback(
       index => {
-        // add color at the end
-        const newCustomPalette = addCustomPaletteColor(customPalette, index);
-        setColorPaletteUI({
-          customPalette: newCustomPalette
-        });
+        const labels = [...bandLabels];
+        labels.splice(index + 1, 0, undefined);
+        updatePalette(addCustomPaletteColor(customPalette, index), labels);
       },
-      [customPalette, setColorPaletteUI]
+      [bandLabels, customPalette, updatePalette]
     );
 
     const onAddCategoricalStep = useCallback(() => {
@@ -917,10 +1060,11 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
       event => {
         event.stopPropagation();
         event.preventDefault();
+        if (error) return;
         onCancel();
         onApply(event);
       },
-      [onCancel, onApply]
+      [error, onCancel, onApply]
     );
 
     const onSortEnd = useCallback(
@@ -929,14 +1073,11 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
         if (over && active.id !== over.id) {
           const oldIndex = colors.findIndex((_, index) => `${index}` === active.id);
           const newIndex = colors.findIndex((_, index) => `${index}` === over.id);
-          const newCustomPalette = sortCustomPaletteColor(customPalette, oldIndex, newIndex);
-          setColorPaletteUI({
-            customPalette: newCustomPalette
-          });
+          updatePalette(sortCustomPaletteColor(customPalette, oldIndex, newIndex));
         }
         setIsSorting(false);
       },
-      [colors, customPalette, setIsSorting, setColorPaletteUI]
+      [colors, customPalette, setIsSorting, updatePalette]
     );
 
     const onSortStart = useCallback(() => {
@@ -945,13 +1086,11 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
 
     const inputColorHex = useCallback(
       (index, value) => {
-        const newCustomPalette = updateCustomPaletteColor(customPalette, index, value);
-        // setColors(newColors);
-        setColorPaletteUI({
-          customPalette: newCustomPalette
-        });
+        if (value !== colors[index].toUpperCase()) {
+          updatePalette(updateCustomPaletteColor(customPalette, index, value));
+        }
       },
-      [customPalette, setColorPaletteUI]
+      [colors, customPalette, updatePalette]
     );
 
     const editColorMapValue = useCallback(
@@ -971,14 +1110,9 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
           .concat(null);
         const sortedNewColorMap: ColorMap = newColorMap.map((cm, i) => [breaks[i], cm[1]]);
 
-        setColorPaletteUI({
-          customPalette: {
-            ...customPalette,
-            colorMap: sortedNewColorMap
-          }
-        });
+        updateColorMap(sortedNewColorMap);
       },
-      [setColorPaletteUI, customPalette]
+      [updateColorMap, customPalette]
     );
 
     // remove a selected category item from a color map
@@ -987,14 +1121,9 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
         if (!colorMap) {
           return;
         }
-        setColorPaletteUI({
-          customPalette: {
-            ...customPalette,
-            colorMap: removeCategoricalValueFromColorMap(colorMap, item, index)
-          }
-        });
+        updateColorMap(removeCategoricalValueFromColorMap(colorMap, item, index));
       },
-      [setColorPaletteUI, customPalette, colorMap]
+      [updateColorMap, colorMap]
     );
 
     // add selected categorical items to a color map
@@ -1003,14 +1132,9 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
         if (!colorMap) {
           return;
         }
-        setColorPaletteUI({
-          customPalette: {
-            ...customPalette,
-            colorMap: addCategoricalValuesToColorMap(colorMap, items, index)
-          }
-        });
+        updateColorMap(addCategoricalValuesToColorMap(colorMap, items, index));
       },
-      [setColorPaletteUI, customPalette, colorMap]
+      [updateColorMap, colorMap]
     );
 
     // reset a color map
@@ -1019,14 +1143,9 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
         if (!colorMap) {
           return;
         }
-        setColorPaletteUI({
-          customPalette: {
-            ...customPalette,
-            colorMap: resetCategoricalColorMapByIndex(colorMap, index)
-          }
-        });
+        updateColorMap(resetCategoricalColorMapByIndex(colorMap, index));
       },
-      [setColorPaletteUI, customPalette, colorMap]
+      [updateColorMap, colorMap]
     );
 
     // select the rest values for a color map
@@ -1035,25 +1154,42 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
         if (!colorMap) {
           return;
         }
-        setColorPaletteUI({
-          customPalette: {
-            ...customPalette,
-            colorMap: selectRestCategoricalColorMapByIndex(colorMap, index, ordinalDomain)
-          }
-        });
+        updateColorMap(selectRestCategoricalColorMapByIndex(colorMap, index, ordinalDomain));
       },
-      [setColorPaletteUI, customPalette, colorMap, ordinalDomain]
+      [updateColorMap, colorMap, ordinalDomain]
     );
 
     return (
       <StyledCustomPalette>
+        <StyledHexColors>
+          <PanelLabel htmlFor={hexColorsId}>
+            <FormattedMessage id="color.hexColors" />
+          </PanelLabel>
+          <TextArea
+            id={hexColorsId}
+            rows={2}
+            value={activeHexDraft?.value ?? colors.join(', ')}
+            onChange={onHexColorsChange}
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? `${hexColorsId}-error` : undefined}
+            spellCheck={false}
+          />
+          {error && (
+            <p id={`${hexColorsId}-error`} role="alert">
+              <FormattedMessage
+                id={error}
+                values={{count: colorMap?.length, max: MAX_CUSTOM_PALETTE_COLORS}}
+              />
+            </p>
+          )}
+        </StyledHexColors>
         <WrappedSortableContainer
           className="custom-palette__sortable-container"
           onSortEnd={onSortEnd}
           onSortStart={onSortStart}
         >
           {colors.map((color, index) =>
-            customPalette.type === 'custom' ? (
+            !showCategoricalBreaks ? (
               <CustomPaletteInput
                 key={index}
                 colorBreaks={colorBreaks}
@@ -1061,7 +1197,7 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
                 isSorting={isSorting}
                 color={color}
                 inputColorHex={inputColorHex}
-                disableAppend={colors.length >= 20}
+                disableAppend={colors.length >= MAX_CUSTOM_PALETTE_COLORS}
                 disableDelete={colors.length <= 2}
                 actionIcons={actionIcons}
                 onAdd={onAdd}
@@ -1070,29 +1206,27 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
                 editColorMapValue={editColorMapValue}
               />
             ) : (
-              ordinalDomain && (
-                <CategoricalCustomPaletteInput
-                  key={index}
-                  colorMap={colorMap}
-                  index={index}
-                  isSorting={isSorting}
-                  color={color}
-                  actionIcons={actionIcons}
-                  onAdd={onAdd}
-                  onDelete={onDelete}
-                  disableDelete={colors.length <= 2}
-                  onToggleSketcher={onToggleSketcher}
-                  addColorMapValue={addCategoricalColorMapValue}
-                  removeColorMapValue={removeCategoricalColorMapValue}
-                  resetColorMapValue={resetCategoricalColorMapValue}
-                  selectRestColorMapValue={selectRestCategoricalColorMap}
-                  allValues={ordinalDomain}
-                />
-              )
+              <CategoricalCustomPaletteInput
+                key={index}
+                colorMap={colorMap}
+                index={index}
+                isSorting={isSorting}
+                color={color}
+                actionIcons={actionIcons}
+                onAdd={onAdd}
+                onDelete={onDelete}
+                disableDelete={colors.length <= 2}
+                onToggleSketcher={onToggleSketcher}
+                addColorMapValue={addCategoricalColorMapValue}
+                removeColorMapValue={removeCategoricalColorMapValue}
+                resetColorMapValue={resetCategoricalColorMapValue}
+                selectRestColorMapValue={selectRestCategoricalColorMap}
+                allValues={ordinalDomain}
+              />
             )
           )}
         </WrappedSortableContainer>
-        {customPalette.type === 'customOrdinal' && (
+        {showCategoricalBreaks && (
           <StyledAddStepContainer>
             <AddColorStop onColorAdd={onAddCategoricalStep} IconComponent={actionIcons.add} />
             <Button link size="smal" onClick={onAddCategoricalStep}>
@@ -1102,7 +1236,7 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
         )}
         <DividerLine />
         {/* Cancel or Confirm Buttons */}
-        <BottomAction onCancel={onCancel} onConfirm={onConfirm} />
+        <BottomAction onCancel={onCancel} onConfirm={onConfirm} confirmDisabled={Boolean(error)} />
         <Portaled isOpened={showSketcher !== false} left={280} top={-300} onClose={onSwatchClose}>
           <CustomPicker color={colors[Number(showSketcher)]} onChange={onPickerUpdate} />
         </Portaled>

@@ -4,6 +4,7 @@
 import {
   getLayerOpacityFactor,
   getAnnotationOpacityDuration,
+  getAnimatedVisibility,
   DEFAULT_LAYER_ANIMATABLE_PROPS,
   normalizeLayerPropertyTransitions,
   getLayerPropertyTransitions,
@@ -609,4 +610,27 @@ test('toggle cuts hold boolean states at exact times without changing the saved 
       getLayerPropertyTransitions({propertyTransitions: {filled: invalid}}, 'filled', fill)
     ).toEqual([]);
   }
+});
+
+test('a visibility switch reveals a hidden item at the exact frame and preserves its saved state', () => {
+  const show = transition({
+    id: 'show',
+    startTimeMs: 2000,
+    endTimeMs: 2000,
+    startValue: 0,
+    endValue: 1
+  });
+  const config = {isVisible: false, propertyTransitions: {isVisible: [show]}};
+  expect(getLayerAnimationDuration([{config}])).toBe(3000);
+  expect(getAnimatedVisibility(config, 2000)).toBe(true);
+  expect(getLayerAnimatedConfig({config}, 2000)).toEqual({isVisible: true});
+  expect(getAnimatedVisibility(config, 1999)).toBe(false);
+  expect(getAnimatedVisibility(config, null)).toBe(false);
+  expect(
+    getAnimatedVisibility(
+      {...config, propertyTransitions: {isVisible: [{...show, endTimeMs: 3000}]}},
+      3000
+    )
+  ).toBe(false);
+  expect(config.isVisible).toBe(false);
 });

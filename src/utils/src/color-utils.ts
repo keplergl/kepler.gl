@@ -264,26 +264,24 @@ export function sortCustomPaletteColor(
  */
 export function removeCustomPaletteColor(customPalette: ColorRange, index: number): ColorRange {
   const {colors, colorMap, colorLegends} = customPalette;
-  const oldValue = colors[index];
-  const update: Partial<ColorRange> = {};
-  update.colors = [...colors];
+  if (colors.length <= 1 || !Number.isInteger(index) || index < 0 || index >= colors.length) {
+    return customPalette;
+  }
 
-  if (update.colors.length > 1) {
-    update.colors.splice(index, 1);
-  }
-  // update color map
+  const update: Partial<ColorRange> = {colors: colors.filter((_, i) => i !== index)};
   if (Array.isArray(colorMap)) {
-    // find colorMap index
-    const colorMapIndex = colorMap.findIndex(cm => cm[1] === oldValue);
-    if (colorMapIndex >= 0) {
-      update.colorMap = [...colorMap];
-      update.colorMap.splice(colorMapIndex, 1);
-    }
+    update.colorMap = colorMap.filter((_, i) => i !== index);
   }
-  // update color legend
-  if (colorLegends?.[oldValue]) {
-    update.colorLegends = {...colorLegends};
-    delete update.colorLegends[oldValue];
+  // Only the first band with this color owns the legend label.
+  if (colorLegends) {
+    const deletedHex = colors[index].replace(/^#/, '').toUpperCase();
+    const matchesDeletedColor = (color: HexColor) =>
+      color.replace(/^#/, '').toUpperCase() === deletedHex;
+    if (colors.findIndex(matchesDeletedColor) === index) {
+      update.colorLegends = Object.fromEntries(
+        Object.entries(colorLegends).filter(([color]) => !matchesDeletedColor(color))
+      );
+    }
   }
 
   return {
@@ -469,18 +467,14 @@ export function colorRangeBackwardCompatibility(colorRange: ColorRange): ColorRa
  * Initialize custom palette from current standard color range object
  */
 export function initializeCustomPalette(colorRange: ColorRange, colorMap?: ColorMap): ColorRange {
-  // TODO: check on `isReversed` key, whether we can remove it here
-  const customPalette = {
+  // Keep the field-specific palette name so the custom breaks editor can reuse its category map.
+  const hasGroupedCategories =
+    colorRange.type === SCALE_TYPES.customOrdinal && Boolean(colorMap ?? colorRange.colorMap);
+  return {
     ...colorRange,
-    name: DEFAULT_CUSTOM_PALETTE.name,
-    type: DEFAULT_CUSTOM_PALETTE.type,
+    name: (hasGroupedCategories && colorRange.name) || DEFAULT_CUSTOM_PALETTE.name,
+    type: hasGroupedCategories ? SCALE_TYPES.customOrdinal : DEFAULT_CUSTOM_PALETTE.type,
     category: DEFAULT_CUSTOM_PALETTE.category,
     ...(colorMap ? {colorMap} : {})
   };
-
-  // only customPalette.colors are needed for custom palette editor with custom ordinal scale
-  if (!colorMap && colorRange.type === SCALE_TYPES.customOrdinal) {
-    delete customPalette.colorMap;
-  }
-  return customPalette;
 }

@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
+import type {Geometry} from 'geojson';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {ThemeProvider} from 'styled-components';
@@ -18,6 +19,7 @@ import {
 import SchemaManager from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
+import type {LayerVisConfig} from '@kepler.gl/types';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import LayerConfiguratorFactory from './layer-configurator';
@@ -96,7 +98,7 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   }
 
   const user = userEvent.setup();
-  renderWithTheme(
+  const {container} = renderWithTheme(
     <IntlWrapper>
       <ControlledScaleSelector />
     </IntlWrapper>
@@ -104,7 +106,8 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   fireEvent.click(screen.getByText('Quantize'));
   fireEvent.click(await screen.findByText('Custom Breaks'));
 
-  const [firstBoundary, nextBoundary] = screen.getAllByRole('textbox');
+  const breakRows = container.querySelector('.custom-palette__sortable-container') as HTMLElement;
+  const [firstBoundary, nextBoundary] = within(breakRows).getAllByRole('textbox');
   await user.click(firstBoundary);
   fireEvent.change(firstBoundary, {target: {value: '4'}});
   // Include the browser keyCode used by the parent typeahead.
@@ -357,12 +360,29 @@ test.each([
   }
 );
 
-test.each([
-  ['polygon only', false, true, 0],
-  ['line only', true, false, 0],
-  ['mixed with polygon outlines off', true, true, 0],
-  ['mixed with polygon elevation offset', true, true, 25]
-])('groups editable dash lengths for GeoJSON lines: %s', async (_name, line, area, offset) => {
+const lineGeometry: Geometry = {
+  type: 'LineString',
+  coordinates: [
+    [0, 0],
+    [1, 1]
+  ]
+};
+const polygonGeometry: Geometry = {
+  type: 'Polygon',
+  coordinates: [
+    [
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [0, 0]
+    ]
+  ]
+};
+
+async function renderGeojsonConfigurator(
+  geometries: Geometry[],
+  visConfig: Partial<LayerVisConfig> = {}
+) {
   const dataset = new KeplerTable({
     info: {id: 'geometry', label: 'Geometry'},
     color: [0, 0, 0]
@@ -370,46 +390,7 @@ test.each([
   await dataset.importData({
     data: {
       fields: [{name: 'geometry', type: 'geojson', analyzerType: 'GEOMETRY'}],
-      rows: [
-        ...(line
-          ? [
-              [
-                {
-                  type: 'Feature',
-                  properties: {},
-                  geometry: {
-                    type: 'LineString',
-                    coordinates: [
-                      [0, 0],
-                      [1, 1]
-                    ]
-                  }
-                }
-              ]
-            ]
-          : []),
-        ...(area
-          ? [
-              [
-                {
-                  type: 'Feature',
-                  properties: {},
-                  geometry: {
-                    type: 'Polygon',
-                    coordinates: [
-                      [
-                        [0, 0],
-                        [0, 1],
-                        [1, 1],
-                        [0, 0]
-                      ]
-                    ]
-                  }
-                }
-              ]
-            ]
-          : [])
-      ]
+      rows: geometries.map(geometry => [{type: 'Feature', properties: {}, geometry}])
     }
   });
   const layer = new KeplerGlLayers.GeojsonLayer({
@@ -418,7 +399,7 @@ test.each([
     columns: {geojson: {value: 'geometry', fieldIdx: 0}}
   });
   layer.setInitialLayerConfig(dataset);
-  layer.updateLayerVisConfig({stroked: Boolean(offset), elevationOffset: offset});
+  layer.updateLayerVisConfig(visConfig);
   const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
   const Configurator = () => {
     const [, refresh] = React.useReducer(count => count + 1, 0);
@@ -435,7 +416,10 @@ test.each([
           refresh();
         }}
         updateLayerVisualChannelConfig={jest.fn()}
-        updateLayerColorUI={jest.fn()}
+        updateLayerColorUI={(property, config) => {
+          layer.updateLayerColorUI(property, config);
+          refresh();
+        }}
         updateLayerTextLabel={jest.fn()}
       />
     );
@@ -444,6 +428,123 @@ test.each([
     <IntlWrapper>
       <Configurator />
     </IntlWrapper>
+  );
+  return updateLayerVisConfig;
+}
+
+test('GeoJSON points can edit the hover outline width while ordinary outlines are off', async () => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator([
+    {type: 'Point', coordinates: [0, 0]}
+  ]);
+  const colorGroup = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
+  const outlines = within(colorGroup).getByRole('checkbox');
+  const hoverGroup = screen.getByText('Interaction').closest('.layer-config-group') as HTMLElement;
+  const allowHover = within(hoverGroup).getByRole('checkbox');
+  const user = userEvent.setup();
+
+  expect(outlines).not.toBeChecked();
+  expect(allowHover).toBeChecked();
+  await user.click(
+    screen.getByRole('button', {name: /enter custom value for hover outline width/i})
+  );
+  const width = screen.getByRole('spinbutton', {name: 'Hover Outline Width'});
+  fireEvent.change(width, {target: {value: '2'}});
+  fireEvent.blur(width);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({thickness: 2});
+  expect(outlines).not.toBeChecked();
+
+  fireEvent.click(allowHover);
+  const widthGroup = screen.getByText('Stroke Width').closest('.layer-config-group') as HTMLElement;
+  expect(width.closest('[inert]')).not.toBeNull();
+  fireEvent.click(outlines);
+  expect(width.closest('[inert]')).toBeNull();
+  expect(width).toHaveValue(2);
+  expect(within(widthGroup).getByRole('spinbutton')).toBe(width);
+  fireEvent.click(outlines);
+  fireEvent.click(allowHover);
+  expect(screen.getByRole('spinbutton', {name: 'Hover Outline Width'})).toHaveValue(2);
+});
+
+test.each([{enable3d: true}, {elevationOffset: 10}])(
+  'GeoJSON points disable width when the renderer omits the hover overlay: %j',
+  async visConfig => {
+    await renderGeojsonConfigurator([{type: 'Point', coordinates: [0, 0]}], {
+      ...visConfig,
+      allowHover: true,
+      stroked: false
+    });
+    const editWidth = screen.getByLabelText(/enter custom value for stroke width/i);
+    expect(editWidth.closest('[inert]')).not.toBeNull();
+    expect(screen.queryByText('Hover Outline Width')).toBeNull();
+  }
+);
+
+const pointGeometry: Geometry = {type: 'Point', coordinates: [1, 1]};
+const mixedCollection: Geometry = {
+  type: 'GeometryCollection',
+  geometries: [pointGeometry, lineGeometry, polygonGeometry]
+};
+
+test.each<[string, Geometry[], number]>([
+  ['points and lines', [pointGeometry, lineGeometry], 0],
+  ['a mixed collection', [mixedCollection], 0],
+  ['an elevated mixed collection', [mixedCollection], 25]
+])(
+  'GeoJSON line color and width stay editable in %s with outlines off',
+  async (_, geometries, offset) => {
+    const update = await renderGeojsonConfigurator(geometries, {
+      allowHover: false,
+      stroked: false,
+      elevationOffset: offset
+    });
+    const group = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
+    const outlines = within(group).getByRole('checkbox', {name: 'Outline'});
+    expect(outlines).not.toBeChecked();
+    const user = userEvent.setup();
+    if (offset) {
+      expect(outlines).toBeDisabled();
+    } else {
+      await user.click(within(group).getByText('Outline'));
+      expect(outlines).toBeChecked();
+      await user.click(within(group).getByText('Outline'));
+      expect(outlines).not.toBeChecked();
+    }
+
+    await user.click(group.querySelector('.color-selector__selector') as HTMLElement);
+    await user.click(within(group).getByText('Color Picker'));
+    fireEvent.change(within(group).getByLabelText(/hex/i), {target: {value: '123456'}});
+    expect(update).toHaveBeenLastCalledWith({strokeColor: [18, 52, 86]});
+
+    await user.click(screen.getByRole('button', {name: /enter custom value for stroke width/i}));
+    const width = screen.getByRole('spinbutton', {name: /stroke width/i});
+    fireEvent.change(width, {target: {value: '3'}});
+    fireEvent.blur(width);
+    expect(update).toHaveBeenLastCalledWith({thickness: 3});
+    expect(outlines).not.toBeChecked();
+  }
+);
+
+test('GeoJSON line-only stroke color is editable with a saved stroked setting of false', async () => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator([lineGeometry], {stroked: false});
+  const group = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
+  expect(within(group).queryByRole('checkbox')).toBeNull();
+
+  const user = userEvent.setup();
+  await user.click(group.querySelector('.color-selector__selector') as HTMLElement);
+  await user.click(within(group).getByText('Color Picker'));
+  fireEvent.change(within(group).getByLabelText(/hex/i), {target: {value: '123456'}});
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({strokeColor: [18, 52, 86]});
+});
+
+test.each<[string, boolean, boolean, number]>([
+  ['polygon only', false, true, 0],
+  ['line only', true, false, 0],
+  ['mixed with polygon outlines off', true, true, 0],
+  ['mixed with polygon elevation offset', true, true, 25]
+])('groups editable dash lengths for GeoJSON lines: %s', async (_name, line, area, offset) => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator(
+    [...(line ? [lineGeometry] : []), ...(area ? [polygonGeometry] : [])],
+    {stroked: Boolean(offset), elevationOffset: offset}
   );
   const dashGroup = screen.queryByText('Dashed strokes')?.closest('.layer-config-group');
   const toggle = dashGroup
@@ -653,6 +754,30 @@ function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
   );
   return {view, updateLayerConfig};
 }
+
+test('expands all four point label editors into the side panel scroll area', async () => {
+  const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+  const fields = ['name', 'city', 'region', 'category'].map((name, fieldIdx) => ({
+    name,
+    displayName: name,
+    type: 'string',
+    format: '',
+    fieldIdx
+  }));
+  await dataset.importData({data: {fields, rows: [['Pier', 'San Francisco', 'Bay Area', 'Stop']]}});
+  const layer = new KeplerGlLayers.PointLayer({dataId: dataset.id});
+  layer.updateLayerConfig({
+    textLabel: dataset.fields.map(field => ({...layer.config.textLabel[0], field}))
+  });
+  renderColumnConfigurator(layer, dataset);
+
+  const header = screen.getByText(/^label$/i);
+  const controls = screen.getByText('Label 4').closest('.layer-config-group__content__collapsible');
+  fireEvent.click(header);
+  expect(controls).toHaveStyle({maxHeight: 'none', overflow: 'visible'});
+  fireEvent.click(header);
+  expect(controls).toHaveStyle({maxHeight: '0', overflow: 'hidden'});
+});
 
 test.each([
   {columnMode: 'LAT_LNG', endpoint: 'source name', savedCount: null},

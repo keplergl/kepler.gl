@@ -12,6 +12,7 @@ import {
   getLegendOfScale,
   getVisualChannelScaleByZoom,
   colorMapToCategoricalColorBreaks,
+  isHexColor,
   isObject
 } from '@kepler.gl/utils';
 
@@ -245,20 +246,26 @@ export function LegendRowFactory(
   return LegendRow;
 }
 
+function legendColorKey(color: unknown) {
+  return typeof color === 'string' && isHexColor(color)
+    ? color.replace(/^#/, '').toUpperCase()
+    : color;
+}
+
 const overrideColorLegends = (colorLegends, overrides) => {
   const {data, labels} = overrides;
 
   const newColorLegends = [...colorLegends];
+  const colorKeys = colorLegends.map(row => legendColorKey(row.data));
 
   data.forEach((datum, index) => {
-    const currentIndex = colorLegends.findIndex(d => d.data === datum);
+    const currentIndex = colorKeys.indexOf(legendColorKey(datum));
     if (currentIndex !== -1) {
       newColorLegends[currentIndex] = {
         label: labels[index],
         data: datum,
         override: true
       };
-      newColorLegends[currentIndex].label = labels[index];
     } else {
       newColorLegends.push({
         data: datum,

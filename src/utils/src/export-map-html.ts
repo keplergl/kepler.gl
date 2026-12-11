@@ -372,9 +372,35 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
           }(Redux, KeplerGl, savedStyleType));
 
           const middleWares = (function createMiddlewares(keplerGl) {
-            return keplerGl.enhanceReduxMiddleware([
-              // Add other middlewares here
-            ]);
+            // The mount-time style load can share the request started by addDataToMap.
+            // Give the basemap time to recover even when preparing the saved map took a while.
+            let styleToRetry = savedStyleType || keplerGl.DEFAULT_BASE_MAP_STYLE;
+            let retryScheduled = false;
+            const retryInitialBasemap = ({dispatch, getState}) => next => action => {
+              const result = next(action);
+              if (!styleToRetry) return result;
+
+              const mapStyle = getState().keplerGl.map?.mapStyle;
+              if (mapStyle?.styleType !== styleToRetry || mapStyle.mapStyles[styleToRetry]?.style) {
+                styleToRetry = null;
+              } else if (
+                !retryScheduled &&
+                action.type === keplerGl.ActionTypes.LOAD_MAP_STYLE_ERR &&
+                keplerGl.unwrap(action).payload.ids.includes(styleToRetry)
+              ) {
+                retryScheduled = true;
+                window.setTimeout(() => {
+                  // A different selection or a successful load clears styleToRetry above.
+                  const id = styleToRetry;
+                  styleToRetry = null;
+                  if (id && !getState().keplerGl.map.mapStyle.isLoading[id]) {
+                    dispatch(keplerGl.mapStyleChange(id));
+                  }
+                }, 500);
+              }
+              return result;
+            };
+            return keplerGl.enhanceReduxMiddleware([retryInitialBasemap]);
           }(KeplerGl));
 
           const enhancers = (function craeteEnhancers(redux, middles) {
@@ -590,6 +616,38 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
             : KeplerGl.KeplerGl;
 
           var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken, branding, BrandLogo) {
+            // Deck can draw at the canvas's intrinsic 300 x 150 size before its first resize.
+            // Wait for each map's CSS dimensions so the browser never stretches that frame.
+            const sizedDecks = new WeakSet();
+            const deckGlProps = {
+              layerFilter: function({layer}) {
+                const deck = layer.context.deck;
+                if (!deck || sizedDecks.has(deck)) return true;
+                const canvas = deck.getCanvas();
+                if (canvas?.clientWidth === undefined) return true;
+                const {clientWidth, clientHeight} = canvas;
+                if (!clientWidth || !clientHeight) return false;
+                const fitsCanvas = (width, height) => {
+                  // Client dimensions round fractional CSS pixels, e.g. in a split view.
+                  const matches = (w, h) => w > 0 && h > 0 &&
+                    Math.abs(width - w) <= 1 && Math.abs(height - h) <= 1;
+                  if (matches(clientWidth, clientHeight)) return true;
+                  // ResizeObserver reports the content box in inline/block order.
+                  const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
+                  const w = clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                  const h = clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+                  return matches(w, h) || (/^(vertical|sideways)-/.test(style.writingMode) && matches(h, w));
+                };
+                if (!fitsCanvas(deck.width, deck.height)) return false;
+                // Older Deck can report a ready viewport before its intrinsic buffer resizes.
+                if (canvas.width === 300 && canvas.height === 150) {
+                  const size = deck.device?.canvasContext?.getCSSSize?.();
+                  if (size && !fitsCanvas(...size)) return false;
+                }
+                sizedDecks.add(deck);
+                return true;
+              }
+            };
             return function App(dimensions) {
               // Remove the loading overlay after the first render is painted.
               // useEffect fires post-commit, so this is safe under React 19's
@@ -609,6 +667,8 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 react.createElement(KeplerGlComponent, {
                   mapboxApiAccessToken: mapboxToken,
                   id: "map",
+                  mint: false,
+                  deckGlProps,
                   width: dimensions.width,
                   height: dimensions.height,
                   appName: branding.appName,
@@ -617,6 +677,34 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
               )
             }
           }(React, KeplerGl, MAPBOX_TOKEN, branding, BrandLogo));
+
+          /**
+           * Customize map.
+           * In the following section you can use the store object to dispatch Kepler.gl actions
+           * to add new data and customize behavior
+           */
+          (function customize(keplerGl, store) {
+            const datasets = ${toScriptJSONOrUndefined(options.datasets)};
+            const config = ${toScriptJSONOrUndefined(options.config)};
+            const info = ${toScriptJSON(optionalMapInfo(options.info) ?? null)};
+
+            const loadedData = keplerGl.KeplerGlSchema.load(
+              datasets,
+              config
+            );
+
+            // Register before loading data so the first render sees the saved camera.
+            // The component reuses this entry with mint: false.
+            store.dispatch(keplerGl.registerEntry({id: "map", mapboxApiAccessToken: MAPBOX_TOKEN}));
+            store.dispatch(
+              keplerGl.addDataToMap({
+                datasets: loadedData.datasets,
+                config: loadedData.config,
+                info,
+                options: {centerMap: false}
+              })
+            );
+          }(KeplerGl, store));
 
           /** Render at the size of the laid-out viewport, including on first mount. **/
           (function mountMap() {
@@ -636,40 +724,6 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
             renderMap();
             new ResizeObserver(renderMap).observe(container);
           }());
-
-          /**
-           * Customize map.
-           * In the following section you can use the store object to dispatch Kepler.gl actions
-           * to add new data and customize behavior
-           */
-          (function customize(keplerGl, store) {
-            const datasets = ${toScriptJSONOrUndefined(options.datasets)};
-            const config = ${toScriptJSONOrUndefined(options.config)};
-            const info = ${toScriptJSON(optionalMapInfo(options.info) ?? null)};
-
-            const loadedData = keplerGl.KeplerGlSchema.load(
-              datasets,
-              config
-            );
-
-            // The 500 ms delay is a historical workaround for a race where
-            // keplerGl re-initialises and overwrites config applied synchronously.
-            // The pre-seeded styleType above removes the basemap flash on first
-            // render; this dispatch still applies the full saved config (layers,
-            // viewport, layer groups, etc.) once the component has settled.
-            window.setTimeout(() => {
-              store.dispatch(
-                keplerGl.addDataToMap({
-                  datasets: loadedData.datasets,
-                  config: loadedData.config,
-                  info,
-                  options: {
-                    centerMap: false,
-                  },
-                })
-              );
-            }, 500);
-          }(KeplerGl, store))
         </script>
       </body>
     </html>
