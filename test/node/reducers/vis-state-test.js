@@ -8082,7 +8082,7 @@ test('#visStateReducer -> POLYGON: setPolygonFilterLayer: H3', t => {
   t.end();
 });
 
-test('#visStateReducer -> POLYGON: rectangle targets visible supported cell layers', t => {
+testPolygonDomainModes('rectangle targets visible supported cell layers', (t, enabled) => {
   const dataId = 'cells';
   const a5Inside = u64ToHex(lonLatToCell([-122.42, 37.77], 12));
   const a5Outside = u64ToHex(lonLatToCell([-74, 40.71], 12));
@@ -8169,7 +8169,14 @@ test('#visStateReducer -> POLYGON: rectangle targets visible supported cell laye
     state,
     VisStateActions.layerConfigChange(s2, {columns: {token: {value: 'alternate', fieldIdx: 3}}})
   );
-  t.deepEqual(state.datasets[dataId].filteredIndexByLayer.s2, [3], 'rebinding refreshes membership');
+  t.deepEqual(
+    state.datasets[dataId].filteredIndexByLayer.s2,
+    enabled ? [3] : [2],
+    'rebinding follows the shared polygon refresh setting'
+  );
+  state = reducer(state, VisStateActions.setFilter(0, 'enabled', false));
+  state = reducer(state, VisStateActions.setFilter(0, 'enabled', true));
+  t.deepEqual(state.datasets[dataId].filteredIndexByLayer.s2, [3], 'reapplying uses the new column');
 
   state = reducer(state, VisStateActions.removeFilter(0));
   for (const layer of state.layers.filter(layer => layer.type !== 'trip' && layer.config.isVisible)) {

@@ -716,14 +716,6 @@ function updatelayerVisibilty(state: VisState, newLayer: Layer, isVisible?: bool
   return newState;
 }
 
-const layersThatRefreshPolygonMembership = [
-  LAYER_TYPES.s2,
-  LAYER_TYPES.a5,
-  LAYER_TYPES.geohash,
-  LAYER_TYPES['3D'],
-  LAYER_TYPES.flowField
-];
-
 /**
  * Update layer base config: dataId, label, column, isVisible
  * @memberof visStateUpdaters
@@ -755,11 +747,8 @@ export function layerConfigChangeUpdater(
   let newLayer = oldLayer.updateLayerConfig(action.newConfig);
   let newState = state;
   const {dataId} = newLayer.config;
-  const updatePolygonDomains = getApplicationConfig().enablePolygonFilteredLayerDomains;
-  const refreshPolygonMembership =
-    updatePolygonDomains || layersThatRefreshPolygonMembership.some(type => type === newLayer.type);
   const polygon =
-    refreshPolygonMembership &&
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
     dataId &&
     (props.includes('columns') || props.includes('columnMode')) &&
     state.filters.find(
@@ -786,9 +775,7 @@ export function layerConfigChangeUpdater(
     const layers = state.layers.map((layer, i) => (i === idx ? newLayer : layer));
     const datasets = applyFiltersToDatasets([dataId], state.datasets, state.filters, layers);
     newState = updateFilterPlotsAfterFiltering({...state, layers, datasets}, [dataId]);
-    if (updatePolygonDomains) {
-      newLayer = newLayer.updateLayerDomain(datasets, polygon);
-    }
+    newLayer = newLayer.updateLayerDomain(datasets, polygon);
   }
 
   let layerData;
