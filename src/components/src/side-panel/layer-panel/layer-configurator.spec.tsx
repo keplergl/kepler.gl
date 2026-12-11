@@ -479,18 +479,50 @@ test.each([{enable3d: true}, {elevationOffset: 10}])(
   }
 );
 
-test('GeoJSON lines keep width editable alongside points with hover and outlines off', async () => {
-  await renderGeojsonConfigurator([lineGeometry, {type: 'Point', coordinates: [1, 1]}], {
-    allowHover: false,
-    stroked: false
-  });
-  const group = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
-  expect(within(group).getByRole('checkbox')).not.toBeChecked();
-  await userEvent
-    .setup()
-    .click(screen.getByRole('button', {name: /enter custom value for stroke width/i}));
-  expect(screen.getByRole('spinbutton', {name: /stroke width/i})).toBeEnabled();
-});
+const pointGeometry: Geometry = {type: 'Point', coordinates: [1, 1]};
+const mixedCollection: Geometry = {
+  type: 'GeometryCollection',
+  geometries: [pointGeometry, lineGeometry, polygonGeometry]
+};
+
+test.each<[string, Geometry[], number]>([
+  ['points and lines', [pointGeometry, lineGeometry], 0],
+  ['a mixed collection', [mixedCollection], 0],
+  ['an elevated mixed collection', [mixedCollection], 25]
+])(
+  'GeoJSON line color and width stay editable in %s with outlines off',
+  async (_, geometries, offset) => {
+    const update = await renderGeojsonConfigurator(geometries, {
+      allowHover: false,
+      stroked: false,
+      elevationOffset: offset
+    });
+    const group = screen.getByText('Stroke Color').closest('.layer-config-group') as HTMLElement;
+    const outlines = within(group).getByRole('checkbox', {name: 'Outline'});
+    expect(outlines).not.toBeChecked();
+    const user = userEvent.setup();
+    if (offset) {
+      expect(outlines).toBeDisabled();
+    } else {
+      await user.click(within(group).getByText('Outline'));
+      expect(outlines).toBeChecked();
+      await user.click(within(group).getByText('Outline'));
+      expect(outlines).not.toBeChecked();
+    }
+
+    await user.click(group.querySelector('.color-selector__selector') as HTMLElement);
+    await user.click(within(group).getByText('Color Picker'));
+    fireEvent.change(within(group).getByLabelText(/hex/i), {target: {value: '123456'}});
+    expect(update).toHaveBeenLastCalledWith({strokeColor: [18, 52, 86]});
+
+    await user.click(screen.getByRole('button', {name: /enter custom value for stroke width/i}));
+    const width = screen.getByRole('spinbutton', {name: /stroke width/i});
+    fireEvent.change(width, {target: {value: '3'}});
+    fireEvent.blur(width);
+    expect(update).toHaveBeenLastCalledWith({thickness: 3});
+    expect(outlines).not.toBeChecked();
+  }
+);
 
 test('GeoJSON line-only stroke color is editable with a saved stroked setting of false', async () => {
   const updateLayerVisConfig = await renderGeojsonConfigurator([lineGeometry], {stroked: false});

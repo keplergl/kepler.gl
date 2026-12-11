@@ -1846,7 +1846,7 @@ export default function LayerConfiguratorFactory(
         meta: {featureTypes = {}},
         config: {visConfig}
       } = layer;
-      const lineOnly = featureTypes.line && !featureTypes.point && !featureTypes.polygon;
+      const hasOutlinesAndLines = featureTypes.line && (featureTypes.point || featureTypes.polygon);
       const pointOutlinesOff = Boolean(
         featureTypes.point && !featureTypes.line && !featureTypes.polygon && !visConfig.stroked
       );
@@ -1854,6 +1854,9 @@ export default function LayerConfiguratorFactory(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
 
+      const polygonStrokeDisabled = Boolean(
+        featureTypes.polygon && !featureTypes.line && elevationOffsetActive
+      );
       const hoverOutlineOnly = pointOutlinesOff && visConfig.allowHover && !layer.isExtruded();
       const pointWidthDisabled = pointOutlinesOff && !hoverOutlineOnly;
 
@@ -1881,11 +1884,19 @@ export default function LayerConfiguratorFactory(
 
           {/* stroke color */}
           <LayerConfigGroup
-            {...(lineOnly ? {} : layer.visConfigSettings.stroked)}
+            {...(featureTypes.line ? {} : layer.visConfigSettings.stroked)}
             {...visConfiguratorProps}
             label="layer.strokeColor"
-            disabled={Boolean(featureTypes.polygon && elevationOffsetActive)}
+            disabled={polygonStrokeDisabled}
           >
+            {hasOutlinesAndLines ? (
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.stroked}
+                label="layer.outline"
+                disabled={elevationOffsetActive}
+              />
+            ) : null}
             <ChannelByValueSelector
               channel={layer.visualChannels.strokeColor}
               {...layerChannelConfigProps}
@@ -1905,10 +1916,10 @@ export default function LayerConfiguratorFactory(
           {/* Stroke Width */}
           <LayerConfigGroup
             {...visConfiguratorProps}
-            {...(featureTypes.polygon ? layer.visConfigSettings.stroked : {})}
+            {...(featureTypes.polygon && !featureTypes.line ? layer.visConfigSettings.stroked : {})}
             label={hoverOutlineOnly ? 'layer.hoverOutlineWidth' : 'layer.strokeWidth'}
             collapsible
-            disabled={pointWidthDisabled || Boolean(featureTypes.polygon && elevationOffsetActive)}
+            disabled={pointWidthDisabled || polygonStrokeDisabled}
           >
             <div inert={pointWidthDisabled}>
               <VisConfigSlider

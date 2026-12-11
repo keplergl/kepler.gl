@@ -408,9 +408,8 @@ export default class GeoJsonLayer extends Layer {
   }
 
   private hasActiveStroke(config: LayerBaseConfig): boolean {
-    const types = this.meta.featureTypes;
-    // Line strings render independently of the outline switch.
-    return Boolean(config.visConfig.stroked || (types?.line && !types.point && !types.polygon));
+    // Line strings render independently of point and polygon outlines.
+    return Boolean(config.visConfig.stroked || this.meta.featureTypes?.line);
   }
 
   get animatableProps(): readonly LayerAnimatableProp[] {
