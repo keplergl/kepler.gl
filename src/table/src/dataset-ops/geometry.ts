@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {cellToParent, h3GetResolution, h3IsValid, latLngToCell} from '@kepler.gl/common-utils';
+import {
+  cellToParent,
+  h3GetResolution,
+  h3IsValid,
+  isCompleteWkb,
+  latLngToCell
+} from '@kepler.gl/common-utils';
 import {booleanWithin} from '@turf/boolean-within';
 import {parseSync} from '@loaders.gl/core';
 import {WKBLoader, WKTLoader} from '@loaders.gl/wkt';
@@ -118,6 +124,14 @@ export function parseGeometry(raw: unknown, allowBareCollection = false): Featur
     return parseGeometry(parseWkbGeometry(buffer), allowBareCollection);
   }
   if (typeof raw === 'string') {
+    // Embedded GeoParquet geometry is saved as hex WKB in map JSON.
+    if (isCompleteWkb(raw)) {
+      const bytes = new Uint8Array(raw.length / 2);
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = parseInt(raw.slice(i * 2, i * 2 + 2), 16);
+      }
+      return parseGeometry(parseWkbGeometry(bytes.buffer), allowBareCollection);
+    }
     try {
       return parseGeometry(
         WKT_PREFIX_RE.test(raw) ? parseSync(raw, WKTLoader) : JSON.parse(raw),
