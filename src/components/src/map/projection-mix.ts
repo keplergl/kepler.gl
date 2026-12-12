@@ -486,6 +486,13 @@ export function projectionTileset(getMix: () => ProjectionMix | null): typeof Ti
   };
 }
 
+export function projectLayers(layers: LayersList, mix: ProjectionMix | null): Layer[] {
+  return (layers as Layer[])
+    .flat(Infinity)
+    .filter(Boolean)
+    .map(layer => projectLayer(layer, mix));
+}
+
 export function projectLayer(
   layer: Layer,
   mix: ProjectionMix | null,
@@ -495,7 +502,6 @@ export function projectLayer(
   // glTF mesh programs are created once when the asset loads. Keep the hook
   // installed so a switch only changes uniforms and preserves the live model.
   if (!mix && !(layer instanceof ScenegraphLayer)) return layer;
-  const extension = new ProjectionExtension({mix, basemap, strip});
   if (
     mix &&
     (layer instanceof EnhancedGridLayer ||
@@ -504,30 +510,14 @@ export function projectLayer(
   ) {
     // Changing extensions on a deck aggregation layer destroys its aggregator.
     // Only its cell and label programs need the projection.
-    const cells = layer instanceof DeckGLClusterLayer ? 'cluster' : 'cells';
-    const {_subLayerProps, renderCountLabels} = layer.props as CompositeLayerProps & {
-      renderCountLabels?: (data: unknown[]) => LayersList;
-    };
-    const overrides = _subLayerProps?.[cells];
-    return layer.clone({
-      _subLayerProps: {
-        ..._subLayerProps,
-        [cells]: {
-          ...overrides,
-          extensions: [...(overrides?.extensions ?? []), extension]
-        }
-      },
-      ...(renderCountLabels && {
-        renderCountLabels: (data: unknown[]) => {
-          const labels = renderCountLabels(data) ?? [];
-          return (labels as Layer[])
-            .flat(Infinity)
-            .filter(Boolean)
-            .map(label => projectLayer(label, mix));
-        }
-      })
-    });
+    const aggregate: Layer<
+      CompositeLayerProps & {
+        _projectGlobeSubLayers?: (layers: Layer | LayersList | null) => Layer[];
+      }
+    > = layer;
+    return aggregate.clone({_projectGlobeSubLayers: layers => projectLayers([layers], mix)});
   }
+  const extension = new ProjectionExtension({mix, basemap, strip});
   return layer.clone({extensions: [...layer.props.extensions, extension]});
 }
 

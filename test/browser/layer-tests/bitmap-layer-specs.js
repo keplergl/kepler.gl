@@ -4,6 +4,7 @@
 import test from 'tape-catch';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {DatasetType} from '@kepler.gl/constants';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {validateLayerWithData} from '@kepler.gl/reducers';
 import {visStateSchema, CURRENT_VERSION} from '@kepler.gl/schemas';
 import {LayerManager, WebMercatorViewport, _GlobeViewport as GlobeViewport} from '@deck.gl/core';
@@ -1231,6 +1232,46 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
     t.deepEqual(layer.config.visConfig, originalBounds, 'projection changes preserve saved bounds');
   }
   manager.finalize();
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> disabled transitions preserve native flat and globe bitmaps', t => {
+  const {enableGlobeViewTransition} = getApplicationConfig();
+  initApplicationConfig({enableGlobeViewTransition: false});
+  try {
+    for (const rotation of [0, 20]) {
+      const layer = createBitmapLayer({
+        visConfig: {rotation, boundsWest: -60, boundsSouth: -40, boundsEast: 60, boundsNorth: 40}
+      });
+      const flat = new WebMercatorViewport({width: 800, height: 600});
+      const globe = new GlobeViewport({width: 800, height: 600, resolution: 5});
+      const manager = new LayerManager(device, {viewport: flat});
+      const counts = [];
+      try {
+        for (const view of [flat, globe, flat]) {
+          const [bitmap] = layer.renderLayer({
+            data: layer.formatLayerData(MOCK_DATASETS),
+            mapState: {globe: {enabled: view === globe}},
+            visible: true,
+            layerCallbacks: {}
+          });
+          t.equal(
+            bitmap.id,
+            `${layer.id}${rotation ? '-warped' : ''}${view === globe ? '-globe' : ''}`
+          );
+          manager.activateViewport(view);
+          manager.setLayers([bitmap]);
+          counts.push(bitmap.state.mesh.vertexCount);
+        }
+        t.ok(counts[1] > counts[0], 'the globe has its own tessellated mesh');
+        t.equal(counts[2], counts[0], 'the flat mesh is restored');
+      } finally {
+        manager.finalize();
+      }
+    }
+  } finally {
+    initApplicationConfig({enableGlobeViewTransition});
+  }
   t.end();
 });
 

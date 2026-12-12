@@ -274,7 +274,8 @@ export default class ClusterLayer extends CompositeLayer {
   }
 
   renderLayers() {
-    const {radiusScale} = this.props as Record<string, any>;
+    const {id, radiusScale, visible, opacity, pickable, autoHighlight, highlightColor} = this
+      .props as Record<string, any>;
     const {cpuAggregator} = this.state as unknown as ClusterLayerState;
     const updateTriggers = this._getSublayerUpdateTriggers();
     const accessors = this._getSubLayerAccessors();
@@ -285,13 +286,18 @@ export default class ClusterLayer extends CompositeLayer {
     const clusters = cpuAggregator.state.layerData.data;
     // return props to the sublayer constructor
     const scatterplot = new ScatterplotLayer({
-      ...this.getSubLayerProps({
-        id: 'cluster',
-        updateTriggers,
-        parameters: {depthMask: false}
-      }),
+      id: `${id}-cluster`,
       data: clusters,
       radiusScale: metersPerPixel * radiusScale,
+      visible,
+      opacity,
+      pickable,
+      autoHighlight,
+      highlightColor,
+      updateTriggers,
+      parameters: {
+        depthMask: false
+      },
       ...accessors
     });
 
@@ -300,12 +306,13 @@ export default class ClusterLayer extends CompositeLayer {
         renderCountLabels?: (data: {position: [number, number]; count: number}[]) => LayersList;
       }
     ).renderCountLabels;
-    if (typeof renderCountLabels !== 'function') {
-      return scatterplot;
-    }
-    const labelData = clusterCountLabels(clusters);
-    const labels = renderCountLabels(labelData) ?? [];
-    return labels.length ? [scatterplot, ...labels] : scatterplot;
+    const labels =
+      typeof renderCountLabels === 'function'
+        ? renderCountLabels(clusterCountLabels(clusters))
+        : null;
+    const layers = labels?.length ? [scatterplot, ...labels] : scatterplot;
+    const {_projectGlobeSubLayers} = this.props as Record<string, any>;
+    return _projectGlobeSubLayers ? _projectGlobeSubLayers(layers) : layers;
   }
 }
 

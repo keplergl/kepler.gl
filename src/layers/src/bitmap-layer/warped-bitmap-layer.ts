@@ -3,6 +3,7 @@
 
 import type {UpdateParameters} from '@deck.gl/core';
 import {BitmapLayer} from '@deck.gl/layers';
+import {getApplicationConfig} from '@kepler.gl/utils';
 import type {BitmapTransform} from './bitmap-warp';
 
 // Keep the image texture when switching views. Deck's bitmap mesh and texture
@@ -16,6 +17,7 @@ export class ViewportBitmapLayer<Props extends object = object> extends BitmapLa
     return (
       super.shouldUpdateState(params) ||
       (params.changeFlags.viewportChanged &&
+        getApplicationConfig().enableGlobeViewTransition &&
         this.state.meshResolution !==
           (this.internalState?.viewport ?? params.context.viewport).resolution)
     );
@@ -23,6 +25,7 @@ export class ViewportBitmapLayer<Props extends object = object> extends BitmapLa
 
   updateState(params: UpdateParameters<this>) {
     super.updateState(params);
+    if (!getApplicationConfig().enableGlobeViewTransition) return;
     const resolution = this.context.viewport.resolution;
     // Deck already refreshes both when the bounds change.
     if (

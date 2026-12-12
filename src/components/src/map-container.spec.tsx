@@ -10,6 +10,7 @@ import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
 import {ScenegraphLayer} from '@deck.gl/mesh-layers';
+import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
 import {EDITOR_MODES, GLOBE_MIN_ZOOM, GLOBE_MAX_ZOOM, MapViewMode} from '@kepler.gl/constants';
@@ -652,7 +653,10 @@ describe('globe view transitions', () => {
     ({globe, pitch}) => {
       initApplicationConfig({enableGlobeViewTransition: false});
       const onDeckRender = jest.fn(props => props);
-      const generateDeckGLLayers = jest.fn((_props: {mapState: typeof INITIAL_MAP_STATE}) => []);
+      const model = new ScenegraphLayer({id: 'model'});
+      const generateDeckGLLayers = jest.fn((_props: {mapState: typeof INITIAL_MAP_STATE}) => [
+        model
+      ]);
       const map = setup(
         {deckRenderCallbacks: {onDeckRender}, generateDeckGLLayers},
         {startOnGlobe: !globe}
@@ -666,6 +670,13 @@ describe('globe view transitions', () => {
       expect(firstFrame.views).toBeInstanceOf(globe ? KeplerGlobeView : MapView);
       expect(firstFrame.layers.some(layer => layer.id === 'globe-background')).toBe(globe);
       expect(generateDeckGLLayers.mock.calls[0][0].mapState.globe?.enabled).toBe(globe);
+      expect(firstFrame.layers.find(layer => layer.id === model.id)).toBe(model);
+      if (globe) {
+        const tiles = firstFrame.layers.find(layer => layer.id.startsWith('globe-basemap-mvt'));
+        const halo = firstFrame.layers.find(layer => layer.id === 'atmosphere-sky');
+        expect(tiles.props.TilesetClass).toBe(Tileset2D);
+        expect(halo.props.transitions?.opacity).toBeUndefined();
+      }
     }
   );
 

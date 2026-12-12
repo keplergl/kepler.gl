@@ -21,7 +21,7 @@ import MapScaleFactory from './map/map-scale';
 import {
   ProjectionMix,
   projectGlobeLayers,
-  projectLayer,
+  projectLayers,
   projectionTileset
 } from './map/projection-mix';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
@@ -1723,19 +1723,20 @@ export default function MapContainerFactory(
               mapState: internalMapState
             })
           : [];
-      const projectedDataLayers = (deckGlLayers as unknown as DeckLayer[])
-        .flat(Infinity)
-        .filter(Boolean)
-        .map(layer => projectLayer(layer, projection?.surface ?? null));
-      const finalDeckGlLayers = isGlobeMode
-        ? [
-            ...projectGlobeLayers(globeBaseLayers, projection, this._projectionTileset),
-            ...projectedDataLayers,
-            ...cameraPathLayers,
-            ...brushLayers,
-            ...projectGlobeLayers(globeTopLayers, projection, this._projectionTileset)
-          ]
-        : [...projectedDataLayers, ...cameraPathLayers, ...brushLayers];
+      const transitionsEnabled = getApplicationConfig().enableGlobeViewTransition;
+      const globeLayers = (layers: DeckLayer[]) =>
+        transitionsEnabled
+          ? projectGlobeLayers(layers, projection, this._projectionTileset)
+          : layers;
+      const finalDeckGlLayers = [
+        ...globeLayers(globeBaseLayers),
+        ...(transitionsEnabled
+          ? projectLayers(deckGlLayers as unknown as DeckLayer[], projection?.surface ?? null)
+          : deckGlLayers),
+        ...cameraPathLayers,
+        ...brushLayers,
+        ...globeLayers(globeTopLayers)
+      ];
 
       const views = deckGlProps?.views
         ? deckGlProps?.views()

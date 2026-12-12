@@ -2,7 +2,12 @@
 // Copyright contributors to the kepler.gl project
 
 import type {LayerAnimatableProp} from '@kepler.gl/types';
-import {IconLayer, PathLayer, ScatterplotLayer} from '@deck.gl/layers';
+import {
+  BitmapLayer as DeckBitmapLayer,
+  IconLayer,
+  PathLayer,
+  ScatterplotLayer
+} from '@deck.gl/layers';
 import {lruMemoize} from 'reselect';
 import {EditableGeoJsonLayer, ModifyMode} from '@deck.gl-community/editable-layers';
 import {WebMercatorViewport} from '@deck.gl/core';
@@ -20,6 +25,7 @@ import {
   BitmapDatasetMetadata
 } from '@kepler.gl/constants';
 import {KeplerTable as KeplerDataset, Datasets as KeplerDatasets} from '@kepler.gl/table';
+import {getApplicationConfig} from '@kepler.gl/utils';
 import WarpedBitmapLayer, {ViewportBitmapLayer} from './warped-bitmap-layer';
 import {BitmapTransform, Bounds, Point, refineWarp, validGrid, WarpGrid} from './bitmap-warp';
 import {VisConfigNumber, VisConfigBoolean, VisConfigObject} from '@kepler.gl/types';
@@ -634,8 +640,13 @@ export default class BitmapOverlayLayer extends Layer {
 
     const transform = this.getTransform(bitmapBounds);
     const warped = transform && (transform.deformed || visConfig.rotation);
+    const transitionEnabled = getApplicationConfig().enableGlobeViewTransition;
+    const globe = !transitionEnabled && opts.mapState?.globe?.enabled;
+    const BitmapLayer: typeof DeckBitmapLayer<object> = transitionEnabled
+      ? ViewportBitmapLayer
+      : DeckBitmapLayer;
     const bitmapProps = {
-      id: warped ? `${this.id}-warped` : this.id,
+      id: `${this.id}${warped ? '-warped' : ''}${globe ? '-globe' : ''}`,
       image: imageUrl,
       bounds: bitmapBounds,
       modelMatrix,
@@ -656,7 +667,7 @@ export default class BitmapOverlayLayer extends Layer {
     const layers: any[] = [
       warped && transform
         ? new WarpedBitmapLayer({...bitmapProps, bounds: transform.bounds, transform})
-        : new ViewportBitmapLayer({...bitmapProps, _imageCoordinateSystem: 'cartesian'})
+        : new BitmapLayer({...bitmapProps, _imageCoordinateSystem: 'cartesian'})
     ];
 
     // Visualize alignment control points

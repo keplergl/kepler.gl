@@ -4,7 +4,7 @@
 import test from 'tape';
 import sinon from 'sinon';
 import Supercluster from 'supercluster';
-import {LayerManager, WebMercatorViewport, _GlobeViewport} from '@deck.gl/core';
+import {LayerExtension, LayerManager, WebMercatorViewport, _GlobeViewport} from '@deck.gl/core';
 import {ScatterplotLayer} from '@deck.gl/layers';
 import {device} from '@deck.gl/test-utils';
 import {
@@ -767,10 +767,15 @@ test('#Aggregation layers -> bins and their counts follow the same projection', 
   const globe = {...flat, globe: {...flat.globe, enabled: true}};
   const mix = new ProjectionMix(flat, globe, 0, false);
   const view = new _GlobeViewport(mix.globeCamera);
+  const customExtension = new LayerExtension();
   for (const LayerClass of [EnhancedGridLayer, EnhancedHexagonLayer, DeckGLClusterLayer]) {
     const manager = new LayerManager(device, {viewport: view});
     const source = new LayerClass({
       id: 'test-bins',
+      wrapLongitude: true,
+      ...(LayerClass === DeckGLClusterLayer
+        ? {extensions: [customExtension]}
+        : {_subLayerProps: {cells: {extensions: [customExtension]}}}),
       colorRange: [
         [0, 0, 0],
         [255, 255, 255]
@@ -795,6 +800,13 @@ test('#Aggregation layers -> bins and their counts follow the same projection', 
         manager.setLayers([root]);
         manager.updateLayers();
         const [cells, counts] = root.getSubLayers();
+        t.notOk(
+          cells.props.extensions.includes(customExtension),
+          'preserves native cell extensions'
+        );
+        if (LayerClass === DeckGLClusterLayer) {
+          t.equal(cells.props.wrapLongitude, false, 'preserves native cluster circle wrapping');
+        }
         t.equal(
           root.state.aggregator ?? root.state.cpuAggregator,
           aggregator,

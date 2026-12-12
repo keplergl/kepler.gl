@@ -220,9 +220,6 @@ export function enrichedRenderLayers(layer: any, ParentClass: any): any {
     }
   }
   const rendered = (ParentClass.prototype as any).renderLayers.call(layer);
-  // deck.gl clears cell extensions because the parent extensions process input rows.
-  // Apply only the overrides requested for drawing the finished cells.
-  const extensions = props._subLayerProps?.cells?.extensions;
-  const cells = rendered && extensions ? rendered.clone({extensions}) : rendered;
-  return appendAggregationCountLabels(layer, ParentClass.layerName, cells);
+  const layers = appendAggregationCountLabels(layer, ParentClass.layerName, rendered);
+  return props._projectGlobeSubLayers ? props._projectGlobeSubLayers(layers) : layers;
 }
