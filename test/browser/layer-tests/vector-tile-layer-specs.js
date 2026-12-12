@@ -309,7 +309,18 @@ test('#VectorTileLayer -> syncing an untouched integer filter follows both datas
     if (edited) state = setFilterUpdater(state, {idx: 0, prop: 'value', value: [0, 1]});
     state = setFilterUpdater(state, {idx: 0, prop: 'dataId', value: 'trails', valueIndex: 1});
     state = setFilterUpdater(state, {idx: 0, prop: 'name', value: 'grade', valueIndex: 1});
+    t.deepEqual(state.filters[0].domain, [0, 1], 'both sources are waiting for bounds');
     state = updateTileFilterRangesUpdater(state, {dataId: 'roads', ranges: {grade: [15, 32]}});
+    t.deepEqual(
+      state.filters[0].domain,
+      edited ? [0, 32] : [15, 32],
+      'the first tile and any explicit selection determine the slider bounds'
+    );
+    t.deepEqual(
+      state.filters[0].value,
+      edited ? [0, 1] : [15, 32],
+      'an empty synced source does not widen the untouched selection'
+    );
     state = updateTileFilterRangesUpdater(state, {dataId: 'trails', ranges: {grade: [40, 50]}});
     t.deepEqual(
       state.filters[0].value,
@@ -317,6 +328,21 @@ test('#VectorTileLayer -> syncing an untouched integer filter follows both datas
       edited ? 'preserves an explicit selection equal to the placeholder' : 'includes both sources'
     );
   }
+  t.end();
+});
+
+test('#VectorTileLayer -> observed zero-to-one bounds count toward a synced range', t => {
+  let state = integerTileFilterState(integerTileTable('roads'), integerTileTable('trails'));
+  state = setFilterUpdater(state, {
+    idx: 0,
+    prop: ['dataId', 'name'],
+    value: ['trails', 'grade'],
+    valueIndex: 1
+  });
+  state = updateTileFilterRangesUpdater(state, {dataId: 'trails', ranges: {grade: [-32, -15]}});
+  t.deepEqual(state.filters[0].domain, [-32, -15], 'an empty primary source adds no upper bound');
+  state = updateTileFilterRangesUpdater(state, {dataId: 'roads', ranges: {grade: [0, 1]}});
+  t.deepEqual(state.filters[0].value, [-32, 1], 'observed bounds expand the selection');
   t.end();
 });
 
