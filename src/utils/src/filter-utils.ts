@@ -1879,6 +1879,25 @@ export function validateFiltersUpdateDatasets<
           ]);
         }
 
+        // Keep saved endpoints when an empty sample supplied the slider's fallback range.
+        const saved = filterToValidate.value;
+        if (
+          validatedFilter.type === FILTER_TYPES.range &&
+          domain &&
+          Array.isArray(saved) &&
+          saved.length === 2 &&
+          saved.every(Number.isFinite) &&
+          saved[0] <= saved[1] &&
+          datasetIds.some(
+            (id, i) =>
+              datasets[id]?.type === DatasetType.VECTOR_TILE &&
+              datasets[id].fields[validatedFilter.fieldIdx[i]]?.metadata?.emptyTileSample
+          )
+        ) {
+          domain = [Math.min(domain[0], saved[0]), Math.max(domain[1], saved[1])];
+          validatedFilter.domain = domain;
+        }
+
         // Tile metadata only lists suggestions, not every value present in remote tiles.
         // Preserve explicit string selections without scanning or downloading tile data.
         if (

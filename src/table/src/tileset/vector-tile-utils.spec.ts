@@ -303,6 +303,46 @@ test.each([
   }
 );
 
+test.each([
+  [{}, [-4, 0]],
+  [{min: -20}, [-20, 0]],
+  [{max: 15}, [-4, 15]]
+])('parseMetadata fills missing integer bounds from finite values (%j)', (bounds, domain) => {
+  const metadata = parseMetadata({
+    layers: [
+      {
+        name: 'roads',
+        fields: [{name: 'grade', type: 'int32', values: [null, '50', -4, Infinity, 0], ...bounds}]
+      }
+    ]
+  } as any);
+
+  expect(metadata?.fields[0].filterProps).toMatchObject({
+    domain,
+    value: domain,
+    type: FILTER_TYPES.range,
+    gpu: true
+  });
+});
+
+test('parseMetadata merges integer filter bounds and selection across source layers', () => {
+  const metadata = parseMetadata({
+    tilejson: {
+      layers: [
+        {name: 'roads', fields: [{name: 'grade', type: 'int32', min: 0, max: 10}]},
+        {name: 'trails', fields: [{name: 'grade', type: 'int32', min: -5, max: 200}]}
+      ]
+    }
+  } as any);
+
+  expect(metadata?.fields).toHaveLength(1);
+  expect(metadata?.fields[0].filterProps).toMatchObject({
+    domain: [-5, 200],
+    value: [-5, 200],
+    step: 1
+  });
+});
+
 test('parseMetadata, PMTiles with numeric type aliases (float64, int32, uint64, bool)', () => {
   const result = parseMetadata(PMTILES_METADATA_NUMERIC_TYPES, {
     tileUrl: 'https://example.com/numeric_types.pmtiles'
@@ -553,3 +593,64 @@ test('getFieldsFromTile samples an open local archive when its metadata has no f
   await getFieldsFromTile({tileSource: {getTileData}, metadata});
   expect(metadata.fields).toMatchObject([{name: 'kind', type: ALL_FIELD_TYPES.string}]);
 });
+
+test('getFieldsFromTile samples the declared center when geographic bounds are absent', async () => {
+  const metadata = parseMetadata({
+    minZoom: 5,
+    center: [30, 20, 8],
+    layers: [{name: 'roads', fields: [{name: 'grade', type: 'int'}]}]
+  } as any);
+  const getTileData = jest.fn().mockResolvedValue([{properties: {grade: 42}}]);
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(getTileData).toHaveBeenCalledWith({index: {x: 18, y: 14, z: 5}});
+  expect(metadata?.fields[0].filterProps?.domain).toEqual([42, 42]);
+});
+
+test('getFieldsFromTile fills missing integer bounds from one import-time sample', async () => {
+  const metadata = parseMetadata({
+    minZoom: 0,
+    layers: [
+      {
+        name: 'roads',
+        fields: [
+          {name: 'grade', type: 'int32'},
+          {name: 'count|2020-01-01', type: 'int32', min: 0},
+          {name: 'count|2021-01-01', type: 'int32', min: 0},
+          {name: 'known', type: 'int32', min: 1, max: 9}
+        ]
+      }
+    ]
+  } as any);
+  const getTileData = jest.fn().mockResolvedValue({
+    features: [
+      {properties: {grade: -3, 'count|2020-01-01': 4}},
+      {properties: {grade: 12, 'count|2021-01-01': 7}},
+      {properties: {grade: '100', known: 99}}
+    ]
+  });
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(metadata?.fields.map(field => [field.name, field.filterProps?.domain])).toEqual([
+    ['grade', [-3, 12]],
+    ['known', [1, 9]],
+    ['count', [0, 7]]
+  ]);
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(getTileData).toHaveBeenCalledTimes(1);
+});
+
+test.each([['int', false], ['int', true], ['float64', false], ['float64', true]] as const)(
+  'a complete %s source and an unbounded integer source share one sampled range (reverse %s)',
+  async (type, reverse) => {
+    const layers = [
+      {name: 'roads', fields: [{name: 'grade', type, min: -5, max: 10}]},
+      {name: 'trails', fields: [{name: 'grade', type: 'int'}]}
+    ];
+    const metadata = parseMetadata({
+      minZoom: 0,
+      layers: reverse ? layers.reverse() : layers
+    } as any);
+    const getTileData = jest.fn().mockResolvedValue([{properties: {grade: 42}}]);
+    await getFieldsFromTile({metadata, tileSource: {getTileData}});
+    expect(metadata?.fields[0].filterProps).toMatchObject({domain: [-5, 42], value: [-5, 42]});
+  }
+);
