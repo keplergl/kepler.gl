@@ -116,7 +116,7 @@ export default function EffectAnimationPreviewProvider({
   const {
     tracks: effectTracks,
     duration: effectDuration,
-    timingKey: effectTimingKey
+    trackKey: effectTrackKey
   } = useMemo(() => {
     const tracks = getEffectAnimationTracks(effects);
     return {
@@ -126,10 +126,18 @@ export default function EffectAnimationPreviewProvider({
           track.parameters.reduce((end, parameter) => Math.max(end, parameter.endTimeMs), latest),
         0
       ),
-      timingKey: JSON.stringify(
+      trackKey: JSON.stringify(
         tracks.map(({effect, parameters}) => [
           effect.id,
-          parameters.map(block => [block.name, block.id, block.startTimeMs, block.endTimeMs])
+          parameters.map(({name, id, startTimeMs, endTimeMs, start, end, easing}) => [
+            name,
+            id,
+            startTimeMs,
+            endTimeMs,
+            start,
+            end,
+            easing
+          ])
         ])
       )
     };
@@ -283,7 +291,7 @@ export default function EffectAnimationPreviewProvider({
     globe,
     layerTimingKey,
     annotationTimingKey,
-    effectTimingKey
+    effectTrackKey
   });
   useLayoutEffect(() => {
     const previous = configuration.current;
@@ -295,7 +303,7 @@ export default function EffectAnimationPreviewProvider({
       globe,
       layerTimingKey,
       annotationTimingKey,
-      effectTimingKey
+      effectTrackKey
     };
     const changed =
       previous.effects !== effects ||
@@ -305,7 +313,7 @@ export default function EffectAnimationPreviewProvider({
       previous.globe !== globe ||
       previous.layerTimingKey !== layerTimingKey ||
       previous.annotationTimingKey !== annotationTimingKey ||
-      previous.effectTimingKey !== effectTimingKey;
+      previous.effectTrackKey !== effectTrackKey;
     if (!changed) return;
     const previousStops = normalizeCameraTour(previous.cameraTour)?.stops;
     const nextStops = normalizeCameraTour(cameraTour)?.stops;
@@ -330,7 +338,7 @@ export default function EffectAnimationPreviewProvider({
       cameraTimingEdit ||
       previous.layerTimingKey !== layerTimingKey ||
       previous.annotationTimingKey !== annotationTimingKey ||
-      previous.effectTimingKey !== effectTimingKey;
+      previous.effectTrackKey !== effectTrackKey;
     const staticEffectEdit =
       previous.effects !== effects &&
       !session.current?.tracks.length &&
@@ -348,7 +356,7 @@ export default function EffectAnimationPreviewProvider({
       previous.globe === globe
     ) {
       // Static effects do not affect the clock; refresh their copies without losing playback.
-      // Timing edits keep the inspected frame paused while dragging bounds.
+      // Redraw the inspected frame with the edited track and keep it paused.
       const time = Math.min(elapsedRef.current, duration);
       const resume = staticEffectEdit && !cameraTimingEdit && runningRef.current;
       pause();
@@ -365,7 +373,7 @@ export default function EffectAnimationPreviewProvider({
     globe,
     layerTimingKey,
     annotationTimingKey,
-    effectTimingKey,
+    effectTrackKey,
     hasAnimation,
     duration,
     pause,
