@@ -32,7 +32,6 @@ import {
 } from '@kepler.gl/constants';
 import {
   getTileUrl,
-  getTileFilterRangeUpdates,
   KeplerTable as KeplerDataset,
   Datasets as KeplerDatasets,
   GpuFilter,
@@ -138,7 +137,6 @@ type VectorTileLayerRenderOptions = Merge<
     data: any;
     animationConfig: AnimationConfig;
     gpuFilter: GpuFilter;
-    dataset?: KeplerDataset;
     layerCallbacks: BindedLayerCallbacks;
     objectHovered: {
       index: number;
@@ -399,9 +397,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       ...filters: Filter[]
     ) => {
       const categoryPredicates = filters.flatMap(filter => {
-        if (filter.type !== FILTER_TYPES.multiSelect && filter.type !== FILTER_TYPES.select) {
-          return [];
-        }
         const field = fields[getDatasetFieldIndexForFilter(dataId, filter)];
         if (!field) return [];
         const valueAccessor = this.accessVSFieldValue(field, indexKey);
@@ -822,6 +817,20 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const filters = (dataset.filterRecord?.cpu || []).filter(
       filter => filter.type === FILTER_TYPES.multiSelect || filter.type === FILTER_TYPES.select
     );
+    // A float32 range can round adjacent integers to the same value. Reuse the
+    // tile predicate for those ranges so the rounded neighbor stays hidden.
+    for (const filter of dataset.filterRecord?.gpu || []) {
+      if (
+        filter.type === FILTER_TYPES.range &&
+        filter.domain &&
+        dataset.fields[getDatasetFieldIndexForFilter(dataId, filter)]?.type === 'integer' &&
+        (filter.domain[1] - filter.domain[0] > 2 ** 24 ||
+          !Number.isInteger(filter.domain[0]) ||
+          !filter.value.every(Number.isInteger))
+      ) {
+        filters.push(filter);
+      }
+    }
     const categoryIndexKey = filters.some(
       filter =>
         filter.enabled !== false &&
@@ -896,9 +905,8 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const getFilterCategory = data.getFilterCategory || NO_CATEGORY_FILTER;
     // Keep the categorical channel enabled even when no categorical filter is active,
     // so filters can be added to already initialized tile sublayers.
-    // Merged tile ranges can span more integers than a single float32 can distinguish.
     defaultLayerProps.extensions = defaultLayerProps.extensions.map(
-      extension => new DataFilterExtension({...extension.opts, categorySize: 1, fp64: true})
+      extension => new DataFilterExtension({...extension.opts, categorySize: 1})
     );
     const eleZoomFactor = this.getElevationZoomFactor(mapState);
 
@@ -948,23 +956,11 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
         isGlobeMode: Boolean((mapState as any)?.globe?.enabled)
       });
 
-      const fields = opts.dataset?.fields;
       const layers = [
         new CustomMVTLayer({
           ...defaultLayerProps,
           ...data,
           onViewportLoad: this.onViewportLoad,
-          ...(fields && layerCallbacks.onTileFilterRanges
-            ? {
-                onTileLoad: (tile: VectorTile) => {
-                  const content = tile.content;
-                  const features = Array.isArray(content) ? content : content?.features;
-                  if (!features?.length) return;
-                  const ranges = getTileFilterRangeUpdates(fields, features);
-                  if (Object.keys(ranges).length) layerCallbacks.onTileFilterRanges?.(ranges);
-                }
-              }
-            : {}),
           data: isBlob(data.tileSource.data) ? data.tileSource.data : data.tilesetDataUrl,
           getTileData: data.tileSource?.getTileData,
           tileSource: data.tileSource,

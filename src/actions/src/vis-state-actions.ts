@@ -2539,11 +2539,6 @@ export function setFilterAnimationTimeConfig(
   };
 }
 
-/** @internal Numeric extents observed in decoded vector tiles. */
-export function updateTileFilterRanges(dataId: string, ranges: Record<string, [number, number]>) {
-  return {type: ActionTypes.UPDATE_TILE_FILTER_RANGES, dataId, ranges};
-}
-
 export type LayerFilteredItemsChangeAction = {
   event: {
     id: string;

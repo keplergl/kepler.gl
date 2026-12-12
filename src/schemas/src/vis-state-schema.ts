@@ -1035,7 +1035,6 @@ export class AnnotationsSchema extends Schema {
 
 export const filterPropsV1 = {
   ...filterPropsV0,
-  followsTileDomain: null,
   propertyTransitions: new LayerPropertyTransitionsSchema({key: 'propertyTransitions'}),
   plotType: new PlotTypeSchema({
     version: VERSIONS.v1

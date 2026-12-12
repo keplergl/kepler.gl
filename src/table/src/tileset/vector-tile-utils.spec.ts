@@ -10,7 +10,6 @@ import {
   getTileUrl,
   getMetaUrl,
   getFieldsFromTile,
-  getTileFilterRangeUpdates,
   parseVectorMetadata as parseMetadata
 } from './vector-tile-utils';
 import {
@@ -326,39 +325,6 @@ test.each([
   });
 });
 
-test('sparse tiles merge observed dates and report only fields with new extrema', () => {
-  const field = {
-    name: 'grade',
-    displayName: 'grade',
-    type: 'integer',
-    format: '',
-    fieldIdx: 0,
-    valueAccessor: () => null,
-    metadata: {tileFilterBounds: {min: 10, max: 20}}
-  };
-  const fields = [
-    field,
-    {
-      ...field,
-      name: 'count',
-      indexBy: {
-        type: 'date',
-        format: 'YYYY',
-        mappedValue: {2020: 'count|2020', 2021: 'count|2021'},
-        timeDomain: {domain: [2020, 2021] as [number, number], timeSteps: [2020, 2021]}
-      }
-    }
-  ];
-  expect(
-    getTileFilterRangeUpdates(fields, [
-      {properties: {grade: 14, 'count|2021': 42}},
-      {properties: {grade: 18, 'count|2020': -1, 'count|other': 100}},
-      {properties: {'count|2021': null}},
-      {properties: null}
-    ])
-  ).toEqual({count: [-1, 42]});
-});
-
 test('parseMetadata merges integer filter bounds and selection across source layers', () => {
   const metadata = parseMetadata({
     tilejson: {
@@ -627,3 +593,52 @@ test('getFieldsFromTile samples an open local archive when its metadata has no f
   await getFieldsFromTile({tileSource: {getTileData}, metadata});
   expect(metadata.fields).toMatchObject([{name: 'kind', type: ALL_FIELD_TYPES.string}]);
 });
+
+test('getFieldsFromTile fills missing integer bounds from one import-time sample', async () => {
+  const metadata = parseMetadata({
+    minZoom: 0,
+    layers: [
+      {
+        name: 'roads',
+        fields: [
+          {name: 'grade', type: 'int32'},
+          {name: 'count|2020-01-01', type: 'int32', min: 0},
+          {name: 'count|2021-01-01', type: 'int32', min: 0},
+          {name: 'known', type: 'int32', min: 1, max: 9}
+        ]
+      }
+    ]
+  } as any);
+  const getTileData = jest.fn().mockResolvedValue({
+    features: [
+      {properties: {grade: -3, 'count|2020-01-01': 4}},
+      {properties: {grade: 12, 'count|2021-01-01': 7}},
+      {properties: {grade: '100', known: 99}}
+    ]
+  });
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(metadata?.fields.map(field => [field.name, field.filterProps?.domain])).toEqual([
+    ['grade', [-3, 12]],
+    ['known', [1, 9]],
+    ['count', [0, 7]]
+  ]);
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(getTileData).toHaveBeenCalledTimes(1);
+});
+
+test.each([false, true])(
+  'a complete source and an unbounded source share one sampled range (%s)',
+  async reverse => {
+    const layers = [
+      {name: 'roads', fields: [{name: 'grade', type: 'int', min: -5, max: 10}]},
+      {name: 'trails', fields: [{name: 'grade', type: 'int'}]}
+    ];
+    const metadata = parseMetadata({
+      minZoom: 0,
+      layers: reverse ? layers.reverse() : layers
+    } as any);
+    const getTileData = jest.fn().mockResolvedValue([{properties: {grade: 42}}]);
+    await getFieldsFromTile({metadata, tileSource: {getTileData}});
+    expect(metadata?.fields[0].filterProps).toMatchObject({domain: [-5, 42], value: [-5, 42]});
+  }
+);

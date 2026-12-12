@@ -501,7 +501,6 @@ export type LayerCallbacks = {
   onLayerError?: (idx: number, error: Error) => void;
   onLayerHover?: (idx: number, value: any) => void;
   onSetLayerDomain?: (idx: number, value: any) => void;
-  onTileFilterRanges?: (idx: number, ranges: Record<string, [number, number]>) => void;
   onLayerVisConfigChange?: (idx: number, value: Partial<LayerVisConfig>) => void;
   onFilteredItemsChange?: (
     idx: number,
@@ -526,7 +525,6 @@ export type BindedLayerCallbacks = {
   onLayerError?: (error: Error) => void;
   onLayerHover?: (value: any) => void;
   onSetLayerDomain?: (value: any) => void;
-  onTileFilterRanges?: (ranges: Record<string, [number, number]>) => void;
   onLayerVisConfigChange?: (value: Partial<LayerVisConfig>) => void;
   onFilteredItemsChange?: (event: {id: string; count: number}) => void;
   onWMSFeatureInfo?: (props: {

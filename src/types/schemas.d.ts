@@ -24,7 +24,6 @@ export type SavedFilter = {
   endName?: Filter['endName'];
   type: Filter['type'];
   value: Filter['value'];
-  followsTileDomain?: boolean;
   // deprecated
   enlarged?: Filter['enlarged'];
   view?: Filter['view'];

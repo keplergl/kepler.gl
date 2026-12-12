@@ -188,7 +188,7 @@ function createDomainAccumulator({
 export type GpuFilter = {
   filterRange: number[][];
   filterValueUpdateTriggers: {
-    [id: string]: {name: string; domain0: number; exactMin?: number; exactMax?: number} | null;
+    [id: string]: {name: string; domain0: number} | null;
   };
   filterValueAccessor: (
     dc: DataContainerInterface
@@ -792,7 +792,7 @@ class KeplerTable<F extends Field = Field> {
     const filterRecord = getFilterRecord(dataId, filters, opt || {});
 
     this.filterRecord = filterRecord;
-    this.gpuFilter = getGpuFilterProps(filters, dataId, fields, this.gpuFilter, this.type);
+    this.gpuFilter = getGpuFilterProps(filters, dataId, fields, this.gpuFilter);
 
     this.changedFilters = diffFilters(filterRecord, oldFilterRecord);
 

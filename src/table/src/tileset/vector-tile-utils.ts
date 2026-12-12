@@ -39,8 +39,6 @@ export function isTileDataset(dataset: KeplerDataset | {type: string}): boolean 
   return Boolean(dataset?.type === DatasetType.VECTOR_TILE);
 }
 
-type TileFilterBounds = {min?: number; max?: number};
-
 type VectorTileField = {
   analyzerType: string;
   name: string;
@@ -48,7 +46,9 @@ type VectorTileField = {
   format: string;
   type: string;
   filterProps?: FilterProps;
+  indexBy?: KeplerField['indexBy'];
   metadata?: KeplerField['metadata'];
+  needsTileSample?: boolean;
 };
 
 export type VectorTileMetadata = {
@@ -518,11 +518,7 @@ export function getFilterProps(
   switch (fieldType) {
     case ALL_FIELD_TYPES.real:
     case ALL_FIELD_TYPES.integer: {
-      const bounds = getNumericBounds(attribute);
-      // TileJSON can declare an integer field before any values have loaded.
-      // Use the empty-table range until the first tile supplies the missing bounds.
-      const min = bounds.min ?? (fieldType === ALL_FIELD_TYPES.integer ? bounds.max ?? 0 : NaN);
-      const max = bounds.max ?? (fieldType === ALL_FIELD_TYPES.integer ? bounds.min ?? 1 : NaN);
+      const [min, max] = getAttributeDomain(fieldType, attribute);
       const diff = max - min;
       const step = getNumericStepSize(diff) || 0.1;
       const domain = [
@@ -577,15 +573,11 @@ function attributeToField(attribute: TippecanoeLayerAttribute = {values: []}): V
   // min: 0.24375
   // type: "number"
   const fieldTypes = attributeTypeToFieldType(attribute.type);
-  const inferBounds =
-    fieldTypes.type === ALL_FIELD_TYPES.integer &&
-    (!Number.isFinite(attribute.min) || !Number.isFinite(attribute.max));
   return {
     name: attribute.attribute as string,
     id: attribute.attribute as string,
     format: '',
     filterProps: getFilterProps(fieldTypes.type, attribute),
-    ...(inferBounds ? {metadata: {tileFilterBounds: getNumericBounds(attribute)}} : {}),
     ...fieldTypes
   };
 }
@@ -594,84 +586,28 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function getNumericBounds(attribute: TippecanoeLayerAttribute): TileFilterBounds {
-  const min = finiteNumber(attribute.min);
-  const max = finiteNumber(attribute.max);
-  if (min !== undefined && max !== undefined) return {min, max};
-
-  const [sampleMin, sampleMax] = extent<string | number, number>(
-    attribute.values || [],
-    finiteNumber
-  );
-  return {min: min ?? sampleMin, max: max ?? sampleMax};
-}
-
-// Only fields with incomplete source statistics need to inspect decoded features.
-export function getTileFilterBounds(field: KeplerField): TileFilterBounds | undefined {
-  if (field.type !== ALL_FIELD_TYPES.integer) return undefined;
-  if (field.metadata?.tileFilterBounds) return field.metadata.tileFilterBounds;
-  const domain = field.filterProps?.domain;
-  if (Array.isArray(domain) && domain.length === 2 && domain.every(Number.isFinite)) {
-    return undefined;
-  }
-  return {min: finiteNumber(domain?.[0]), max: finiteNumber(domain?.[1])};
-}
-
-export function getTileFilterRangeUpdates(
-  fields: KeplerField[],
-  features: {properties: Record<string, unknown> | null}[]
-) {
-  const propertiesToScan = new Map<string, [number, number]>();
-  const tracked = fields.flatMap(field => {
-    const bounds = getTileFilterBounds(field);
-    if (!bounds) return [];
-    const names = field.indexBy ? Object.values(field.indexBy.mappedValue) : [field.name];
-    const extents = names.map(name => {
-      let range = propertiesToScan.get(name);
-      if (!range) {
-        range = [Infinity, -Infinity];
-        propertiesToScan.set(name, range);
-      }
-      return range;
-    });
-    return [{field, bounds, extents}];
-  });
-  if (!propertiesToScan.size) return {};
-
-  // Indexed time series can have hundreds of dates and just one value per feature.
-  const scanPresentKeys = tracked.some(({field}) => field.indexBy);
-  for (const {properties} of features) {
-    if (!properties) continue;
-    const names = scanPresentKeys ? Object.keys(properties) : propertiesToScan.keys();
-    for (const name of names) {
-      const range = propertiesToScan.get(name);
-      const value = finiteNumber(properties[name]);
-      if (range && value !== undefined) {
-        range[0] = Math.min(range[0], value);
-        range[1] = Math.max(range[1], value);
-      }
+function getAttributeDomain(type: string | null, attribute: TippecanoeLayerAttribute): number[] {
+  switch (type) {
+    case ALL_FIELD_TYPES.real:
+    case ALL_FIELD_TYPES.integer: {
+      const min = finiteNumber(attribute.min);
+      const max = finiteNumber(attribute.max);
+      if (min !== undefined && max !== undefined) return [min, max];
+      const [sampleMin, sampleMax] = extent(attribute.values || [], finiteNumber);
+      return [min ?? sampleMin ?? NaN, max ?? sampleMax ?? NaN];
     }
-  }
 
-  const ranges: [string, [number, number]][] = [];
-  for (const {field, bounds, extents} of tracked) {
-    let low = Infinity;
-    let high = -Infinity;
-    for (const [minValue, maxValue] of extents) {
-      low = Math.min(low, minValue);
-      high = Math.max(high, maxValue);
-    }
-    if (low <= high && (low < (bounds.min ?? Infinity) || high > (bounds.max ?? -Infinity))) {
-      ranges.push([field.name, [low, high]]);
-    }
+    case ALL_FIELD_TYPES.boolean:
+      return [0, 1];
+    default:
+      return [0, 1];
   }
-  return Object.fromEntries(ranges);
 }
 
 /**
  * @param field This function mutates the field parameter
  */
-function mergeAttributeDomain(field: KeplerField, attribute: TippecanoeLayerAttribute): void {
+function mergeAttributeDomain(field: VectorTileField, attribute: TippecanoeLayerAttribute): void {
   switch (field.type) {
     case ALL_FIELD_TYPES.string: {
       const filterProps = field.filterProps as StringFieldFilterProps | undefined;
@@ -686,33 +622,25 @@ function mergeAttributeDomain(field: KeplerField, attribute: TippecanoeLayerAttr
     case ALL_FIELD_TYPES.real:
     case ALL_FIELD_TYPES.integer: {
       const type = attributeTypeToFieldType(attribute.type).type;
-      if (type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real) {
-        const incoming = getNumericBounds(attribute);
-        const domain = field.filterProps?.domain as number[];
-        // Styling has historically used the first source layer's declared range.
-        // Preserve it before expanding the filter to cover subsequent layers.
-        if (
-          !field.metadata?.tileVisualDomain &&
-          !field.metadata?.tileFilterBounds &&
-          domain.every(Number.isFinite)
-        ) {
-          field.metadata = {...field.metadata, tileVisualDomain: domain};
-        }
-        const previous = field.metadata?.tileFilterBounds ?? {min: domain[0], max: domain[1]};
-        const bounds = {
-          min: min([previous.min, incoming.min]),
-          max: max([previous.max, incoming.max])
-        };
-        if (
-          field.type === ALL_FIELD_TYPES.integer &&
-          (field.metadata?.tileFilterBounds ||
-            !Number.isFinite(attribute.min) ||
-            !Number.isFinite(attribute.max))
-        ) {
-          field.metadata = {...field.metadata, tileFilterBounds: bounds};
-        }
-        field.filterProps = getFilterProps(field.type, {...bounds, values: []});
+      if (type !== ALL_FIELD_TYPES.integer && type !== ALL_FIELD_TYPES.real) return;
+      const domain = field.filterProps?.domain as number[];
+      const [sourceMin, sourceMax] = getAttributeDomain(type, attribute);
+      // A complete source must not mask an unreported range on another source.
+      if (
+        field.type === ALL_FIELD_TYPES.integer &&
+        ![...domain, sourceMin, sourceMax].every(Number.isFinite)
+      ) {
+        field.needsTileSample = true;
       }
+      // Style scales use the first source layer's domain, even when the filter spans several.
+      if (!field.metadata?.tileVisualDomain && domain.every(Number.isFinite)) {
+        field.metadata = {...field.metadata, tileVisualDomain: domain};
+      }
+      field.filterProps = getFilterProps(field.type, {
+        min: min([sourceMin, domain[0]]),
+        max: max([sourceMax, domain[1]]),
+        values: []
+      });
       return;
     }
     default:
@@ -805,7 +733,7 @@ type GetFieldsFromTileProps = {metadata: VectorTileMetadata | null} & (
 
 /**
  * Extracts fields from a tile and updates the metadata object with found fields.
- * Note: this function is for tilesets that don't include fields in metadata (most likely saved with older spec.).
+ * The same sample supplies integer bounds when they are missing from TileJSON.
  * @param params.remoteTileFormat The format of the remote tile (MVT or PMTiles).
  * @param params.tilesetUrl The URL of the tileset.
  * @param params.metadataUrl The URL of the metadata.
@@ -813,17 +741,23 @@ type GetFieldsFromTileProps = {metadata: VectorTileMetadata | null} & (
  */
 export const getFieldsFromTile = async (props: GetFieldsFromTileProps) => {
   const {metadata} = props;
+  if (!metadata) return;
+  const needsBounds = (field: VectorTileField) =>
+    field.type === ALL_FIELD_TYPES.integer &&
+    (field.needsTileSample || !field.filterProps?.domain?.every(Number.isFinite));
+  if (metadata.fields.length && !metadata.fields.some(needsBounds)) return;
+  let features: Feature[] = [];
   try {
     if (
-      metadata &&
-      metadata.fields?.length === 0 &&
-      notNullOrUndefined(metadata.minZoom) &&
-      metadata.bounds?.length === 4 &&
+      (!metadata.minZoom || metadata.bounds?.length === 4) &&
       (!metadata.pmtilesType || metadata.pmtilesType === PMTilesType.MVT)
     ) {
-      const lon = (metadata.bounds[0] + metadata.bounds[2]) / 2;
-      const lat = (metadata.bounds[1] + metadata.bounds[3]) / 2;
-      const tileIndices = lonLatToTileIndex(lon, lat, metadata.minZoom);
+      const [west, south, east, north] = metadata.bounds || [0, 0, 0, 0];
+      const tileIndices = lonLatToTileIndex(
+        (west + east) / 2,
+        (south + north) / 2,
+        metadata.minZoom ?? 0
+      );
 
       let tileSource;
       if ('tileSource' in props) {
@@ -839,18 +773,48 @@ export const getFieldsFromTile = async (props: GetFieldsFromTileProps) => {
             : PMTilesSource.createDataSource(tilesetUrl, {});
       }
       const tile = await tileSource.getTileData({index: tileIndices} as any);
-      const updatedFields = tileToFields(tile).map(f => {
-        return {
+      features = Array.isArray(tile) ? tile : tile?.features || [];
+      if (!metadata.fields.length) {
+        metadata.fields = tileToFields({features}).map(f => ({
           ...f,
           analyzerType: f.analyzerType || ALL_FIELD_TYPES.string,
           id: f.id || f.name
-        };
-      });
-
-      metadata.fields = updatedFields;
+        }));
+      }
     }
   } catch (err) {
     // field extraction from tile is best-effort
+  }
+
+  // An indexed field can have hundreds of dates but only one property on a feature.
+  const ranges = new Map<string, [number, number]>();
+  const incomplete = metadata.fields.filter(needsBounds).map(field => {
+    const sample: [number, number] = [Infinity, -Infinity];
+    for (const key of field.indexBy ? Object.values(field.indexBy.mappedValue) : [field.name]) {
+      ranges.set(key, sample);
+    }
+    return {field, sample};
+  });
+  if (!incomplete.length) return;
+  for (const {properties} of features) {
+    for (const [key, value] of Object.entries(properties || {})) {
+      const range = ranges.get(key);
+      if (range && typeof value === 'number' && Number.isFinite(value)) {
+        range[0] = Math.min(range[0], value);
+        range[1] = Math.max(range[1], value);
+      }
+    }
+  }
+  for (const {field, sample} of incomplete) {
+    const domain = field.filterProps?.domain;
+    const lower = min([domain?.[0], sample[0]], finiteNumber);
+    const upper = max([domain?.[1], sample[1]], finiteNumber);
+    delete field.needsTileSample;
+    field.filterProps = getFilterProps(field.type, {
+      min: lower ?? upper ?? 0,
+      max: upper ?? lower ?? 1,
+      values: []
+    });
   }
 };
 
@@ -877,16 +841,6 @@ const tileToFields = (tile: {features: Feature[]}): KeplerField[] => {
         (f.type === 'integer' || f.type === 'float') &&
         typeof tile.features[0].properties[f.name] === 'string';
 
-      if (f.type === ALL_FIELD_TYPES.integer && !forceString) {
-        const [min, max] = extent(tile.features, feature =>
-          finiteNumber(feature.properties?.[f.name])
-        );
-        return {
-          ...f,
-          metadata: {tileFilterBounds: {min, max}},
-          filterProps: getFilterProps(f.type, {min, max, values: []})
-        };
-      }
       return {
         ...f,
         analyzerType: forceString ? ANALYZER_DATA_TYPES.STRING : f.analyzerType,

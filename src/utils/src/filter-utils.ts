@@ -1614,27 +1614,15 @@ export function mergeFilterDomain(
   datasets: Record<string, KeplerTableModel<any, any>>
 ): (Filter & {step?: number}) | null {
   let domainSteps: (Filter & {step?: number}) | null = null;
-  let placeholderProps: Partial<Filter> | undefined;
   if (!filter?.dataId?.length) {
     return filter;
   }
-  for (const [idx, filterDataId] of filter.dataId.entries()) {
+  filter.dataId.forEach((filterDataId, idx) => {
     const dataset = datasets[filterDataId];
     const fieldName = filter.name[idx];
     if (fieldName) {
       const filterProps = dataset.getColumnFilterProps(fieldName);
-      const tileBounds =
-        filterProps?.fieldType === ALL_FIELD_TYPES.integer &&
-        'type' in dataset &&
-        dataset.type === DatasetType.VECTOR_TILE
-          ? dataset.getColumnField(fieldName)?.metadata?.tileFilterBounds
-          : undefined;
-      // Keep the empty-tile range only as a fallback. An observed [0, 1] is a real range.
-      if (tileBounds && !Number.isFinite(tileBounds.min) && !Number.isFinite(tileBounds.max)) {
-        placeholderProps = filterProps;
-      } else {
-        domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), filterProps);
-      }
+      domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), filterProps);
     }
     const endName = toArray((filter as TimeRangeFilter).endName)[idx];
     if (endName) {
@@ -1650,10 +1638,7 @@ export function mergeFilterDomain(
         domainSteps = mergeFilterDomainStep(domainSteps ?? ({} as Filter), endProps);
       }
     }
-  }
-  if (!domainSteps?.domain && placeholderProps) {
-    return mergeFilterDomainStep({} as Filter, placeholderProps);
-  }
+  });
   return domainSteps;
 }
 
@@ -1874,27 +1859,6 @@ export function validateFiltersUpdateDatasets<
           ]);
         }
 
-        // A saved integer selection may extend beyond the tiles loaded so far.
-        if (
-          validatedFilter.type === FILTER_TYPES.range &&
-          !filterToValidate.followsTileDomain &&
-          domain &&
-          datasetIds.some(
-            (id, i) =>
-              datasets[id]?.type === DatasetType.VECTOR_TILE &&
-              datasets[id].fields[validatedFilter.fieldIdx[i]]?.metadata?.tileFilterBounds
-          ) &&
-          Array.isArray(filterToValidate.value) &&
-          filterToValidate.value.length === 2 &&
-          filterToValidate.value.every(Number.isFinite)
-        ) {
-          domain = [
-            Math.min(domain[0], filterToValidate.value[0]),
-            Math.max(domain[1], filterToValidate.value[1])
-          ];
-          validatedFilter.domain = domain;
-        }
-
         // Tile metadata only lists suggestions, not every value present in remote tiles.
         // Preserve explicit string selections without scanning or downloading tile data.
         if (
@@ -1909,10 +1873,10 @@ export function validateFiltersUpdateDatasets<
           validatedFilter.domain = domain;
         }
 
-        validatedFilter.value =
-          validatedFilter.type === FILTER_TYPES.range && filterToValidate.followsTileDomain
-            ? domain
-            : adjustValueToFilterDomain(filterToValidate.value, {...validatedFilter, domain});
+        validatedFilter.value = adjustValueToFilterDomain(filterToValidate.value, {
+          ...validatedFilter,
+          domain
+        });
 
         validated.push(updateFilterPlot(datasets, validatedFilter, undefined, layers));
         updatedDatasets = {
