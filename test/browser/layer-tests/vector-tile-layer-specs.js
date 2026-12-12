@@ -168,6 +168,29 @@ function integerTileFilterState(...tables) {
   return setFilterUpdater(state, {idx: 0, prop: 'name', value: 'grade'});
 }
 
+test('#VectorTileLayer -> merging numeric filter ranges preserves the height scale', t => {
+  for (const type of ['float64', 'int32']) {
+    const table = integerTileTable('population', [
+      {type, min: 1, max: 11985},
+      {type, min: 1, max: 4781},
+      {type, min: 1, max: 32389}
+    ]);
+    const layer = new VectorTileLayer({id: 'population-layer', dataId: table.id});
+    layer.config.heightField = table.fields[0];
+    t.deepEqual(
+      layer.calculateLayerDomain(table, layer.visualChannels.height),
+      [1, 11985],
+      `${type}: height uses the first source layer's range`
+    );
+    t.deepEqual(
+      table.getColumnFilterProps('grade').domain,
+      [1, 32389],
+      `${type}: the filter covers every source layer`
+    );
+  }
+  t.end();
+});
+
 test('#VectorTileLayer -> integer filters learn missing bounds from loaded tiles', t => {
   const id = 'roads';
   const layer = new VectorTileLayer({id, dataId: id});

@@ -689,6 +689,15 @@ function mergeAttributeDomain(field: KeplerField, attribute: TippecanoeLayerAttr
       if (type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real) {
         const incoming = getNumericBounds(attribute);
         const domain = field.filterProps?.domain as number[];
+        // Styling has historically used the first source layer's declared range.
+        // Preserve it before expanding the filter to cover subsequent layers.
+        if (
+          !field.metadata?.tileVisualDomain &&
+          !field.metadata?.tileFilterBounds &&
+          domain.every(Number.isFinite)
+        ) {
+          field.metadata = {...field.metadata, tileVisualDomain: domain};
+        }
         const previous = field.metadata?.tileFilterBounds ?? {min: domain[0], max: domain[1]};
         const bounds = {
           min: min([previous.min, incoming.min]),

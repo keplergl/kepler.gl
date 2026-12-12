@@ -717,11 +717,10 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     }
     if (isDomainStops(field?.filterProps?.domainStops)) {
       return field.filterProps.domainStops;
-    } else if (Array.isArray(field?.filterProps?.domain)) {
-      return field.filterProps.domain;
     }
 
-    return defaultDomain;
+    const domain = field.metadata?.tileVisualDomain ?? field.filterProps?.domain;
+    return Array.isArray(domain) ? domain : defaultDomain;
   }
 
   getScaleOptions(channelKey: string): string[] {
