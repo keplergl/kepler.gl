@@ -436,7 +436,11 @@ export function createGeoArrowPointVector(
 
   const childField = new arrow.Field('xyz', new arrow.Float(precision), false, metadata);
   const fixedSizeList = new arrow.FixedSizeList(numCoords, childField);
-  const floatBuilder = new arrow.FloatBuilder({type: new arrow.Float(precision)});
+  // Preserve missing coordinate components when constructing points from numeric columns.
+  const floatBuilder = new arrow.FloatBuilder({
+    type: new arrow.Float(precision),
+    nullValues: [null, undefined]
+  });
   const fixedSizeListBuilder = new arrow.FixedSizeListBuilder({type: fixedSizeList});
   fixedSizeListBuilder.addChild(floatBuilder);
 

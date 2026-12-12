@@ -4106,7 +4106,10 @@ function getMissingRefreshBindings(
   for (const layer of state.layers) {
     if (layer.config.dataId !== dataId) continue;
     Object.values(layer.config.columns).forEach(column => check(column.value));
-    if (layer.type === 'point') check(layer.config.visConfig.fillOpacityField);
+    if (layer.type === 'point') {
+      check(layer.config.visConfig.fillOpacityField);
+      if (layer.config.visConfig.drawOrderEnabled) check(layer.config.visConfig.drawOrderField);
+    }
     Object.values(layer.visualChannels).forEach(({field}) => check(layer.config[field]?.name));
     layer.config.textLabel?.forEach(label => check(label.field?.name));
   }
@@ -5058,7 +5061,7 @@ function reconcileLayerWithNewSchema(
   }
 
   if (layer.type === LAYER_TYPES.point) {
-    for (const key of ['pulseTimeField', 'fillOpacityField']) {
+    for (const key of ['pulseTimeField', 'fillOpacityField', 'drawOrderField']) {
       const field = layer.config.visConfig[key];
       if (field && Object.prototype.hasOwnProperty.call(renames, field)) {
         configPatch.visConfig ??= {...layer.config.visConfig};

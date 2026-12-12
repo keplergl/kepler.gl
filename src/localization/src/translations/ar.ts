@@ -268,6 +268,8 @@ export default {
     boundsNorth: 'الشمال',
     pointSize: 'حجم النقطة',
     point: {
+      drawOrder: 'ترتيب الرسم',
+      drawOrderField: 'القيم الأعلى في المقدمة',
       visual: 'المظهر المرئي',
       glow: 'التوهج',
       glowExtent: 'المدى',

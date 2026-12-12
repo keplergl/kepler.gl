@@ -758,7 +758,7 @@ export default function LayerConfiguratorFactory(
         id,
         label: <FormattedMessage id={`layerVisConfigs.point.${id}`} />
       }));
-      const opacityFields =
+      const numericPointFields =
         layer.type === LAYER_TYPES.point
           ? (visConfiguratorProps.fields || []).filter(
               ({type}) => type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real
@@ -793,7 +793,7 @@ export default function LayerConfiguratorFactory(
               <LayerColorSelector {...layerConfiguratorProps} />
             )}
 
-            {opacityFields.length ? (
+            {numericPointFields.length ? (
               <LayerConfigGroup
                 label="layerVisConfigs.opacity"
                 collapsible
@@ -810,7 +810,7 @@ export default function LayerConfiguratorFactory(
                       <FormattedMessage id="layerVisConfigs.point.fillOpacityField" />
                     </PanelLabel>
                     <FieldSelector
-                      fields={opacityFields}
+                      fields={numericPointFields}
                       value={layer.config.visConfig.fillOpacityField || 'placeholder.selectField'}
                       onSelect={field => {
                         const name = (field as Field | null)?.name;
@@ -935,6 +935,31 @@ export default function LayerConfiguratorFactory(
               <VisConfigSwitch {...layer.visConfigSettings.billboard} {...visConfiguratorProps} />
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
+
+          {numericPointFields.length > 0 ? (
+            <LayerConfigGroup
+              {...layer.visConfigSettings.drawOrderEnabled}
+              {...visConfiguratorProps}
+            >
+              {layer.config.visConfig.drawOrderEnabled ? (
+                <SidePanelSection>
+                  <PanelLabel>
+                    <FormattedMessage id="layerVisConfigs.point.drawOrderField" />
+                  </PanelLabel>
+                  <FieldSelector
+                    fields={numericPointFields}
+                    value={layer.config.visConfig.drawOrderField || 'placeholder.selectField'}
+                    onSelect={field =>
+                      visConfiguratorProps.onChange({
+                        drawOrderField: (field as Field | null)?.name || ''
+                      })
+                    }
+                    erasable
+                  />
+                </SidePanelSection>
+              ) : null}
+            </LayerConfigGroup>
+          ) : null}
 
           {/* text label */}
           <TextLabelPanel
