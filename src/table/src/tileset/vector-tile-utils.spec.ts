@@ -594,6 +594,18 @@ test('getFieldsFromTile samples an open local archive when its metadata has no f
   expect(metadata.fields).toMatchObject([{name: 'kind', type: ALL_FIELD_TYPES.string}]);
 });
 
+test('getFieldsFromTile samples the declared center when geographic bounds are absent', async () => {
+  const metadata = parseMetadata({
+    minZoom: 5,
+    center: [30, 20, 8],
+    layers: [{name: 'roads', fields: [{name: 'grade', type: 'int'}]}]
+  } as any);
+  const getTileData = jest.fn().mockResolvedValue([{properties: {grade: 42}}]);
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(getTileData).toHaveBeenCalledWith({index: {x: 18, y: 14, z: 5}});
+  expect(metadata?.fields[0].filterProps?.domain).toEqual([42, 42]);
+});
+
 test('getFieldsFromTile fills missing integer bounds from one import-time sample', async () => {
   const metadata = parseMetadata({
     minZoom: 0,
@@ -626,11 +638,11 @@ test('getFieldsFromTile fills missing integer bounds from one import-time sample
   expect(getTileData).toHaveBeenCalledTimes(1);
 });
 
-test.each([false, true])(
-  'a complete source and an unbounded source share one sampled range (%s)',
-  async reverse => {
+test.each([['int', false], ['int', true], ['float64', false], ['float64', true]] as const)(
+  'a complete %s source and an unbounded integer source share one sampled range (reverse %s)',
+  async (type, reverse) => {
     const layers = [
-      {name: 'roads', fields: [{name: 'grade', type: 'int', min: -5, max: 10}]},
+      {name: 'roads', fields: [{name: 'grade', type, min: -5, max: 10}]},
       {name: 'trails', fields: [{name: 'grade', type: 'int'}]}
     ];
     const metadata = parseMetadata({

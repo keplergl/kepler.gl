@@ -627,7 +627,7 @@ function mergeAttributeDomain(field: VectorTileField, attribute: TippecanoeLayer
       const [sourceMin, sourceMax] = getAttributeDomain(type, attribute);
       // A complete source must not mask an unreported range on another source.
       if (
-        field.type === ALL_FIELD_TYPES.integer &&
+        (field.type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.integer) &&
         ![...domain, sourceMin, sourceMax].every(Number.isFinite)
       ) {
         field.needsTileSample = true;
@@ -743,21 +743,17 @@ export const getFieldsFromTile = async (props: GetFieldsFromTileProps) => {
   const {metadata} = props;
   if (!metadata) return;
   const needsBounds = (field: VectorTileField) =>
-    field.type === ALL_FIELD_TYPES.integer &&
-    (field.needsTileSample || !field.filterProps?.domain?.every(Number.isFinite));
+    field.needsTileSample ||
+    (field.type === ALL_FIELD_TYPES.integer && !field.filterProps?.domain?.every(Number.isFinite));
   if (metadata.fields.length && !metadata.fields.some(needsBounds)) return;
   let features: Feature[] = [];
   try {
-    if (
-      (!metadata.minZoom || metadata.bounds?.length === 4) &&
-      (!metadata.pmtilesType || metadata.pmtilesType === PMTilesType.MVT)
-    ) {
-      const [west, south, east, north] = metadata.bounds || [0, 0, 0, 0];
-      const tileIndices = lonLatToTileIndex(
-        (west + east) / 2,
-        (south + north) / 2,
-        metadata.minZoom ?? 0
-      );
+    const {bounds, center, minZoom, pmtilesType} = metadata;
+    if ((!minZoom || bounds || center) && (!pmtilesType || pmtilesType === PMTilesType.MVT)) {
+      const [lon, lat] = bounds
+        ? [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2]
+        : center ?? [0, 0];
+      const tileIndices = lonLatToTileIndex(lon, lat, minZoom ?? 0);
 
       let tileSource;
       if ('tileSource' in props) {
@@ -810,6 +806,7 @@ export const getFieldsFromTile = async (props: GetFieldsFromTileProps) => {
     const lower = min([domain?.[0], sample[0]], finiteNumber);
     const upper = max([domain?.[1], sample[1]], finiteNumber);
     delete field.needsTileSample;
+    if (!Number.isFinite(sample[0])) field.metadata = {...field.metadata, emptyTileSample: true};
     field.filterProps = getFilterProps(field.type, {
       min: lower ?? upper ?? 0,
       max: upper ?? lower ?? 1,

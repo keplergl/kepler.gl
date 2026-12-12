@@ -817,16 +817,18 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const filters = (dataset.filterRecord?.cpu || []).filter(
       filter => filter.type === FILTER_TYPES.multiSelect || filter.type === FILTER_TYPES.select
     );
-    // A float32 range can round adjacent integers to the same value. Reuse the
-    // tile predicate for those ranges so the rounded neighbor stays hidden.
+    // Large spans and shifting the origin of real values can collapse neighbors in float32.
     for (const filter of dataset.filterRecord?.gpu || []) {
+      const field = dataset.fields[getDatasetFieldIndexForFilter(dataId, filter)];
+      const visualDomain = field?.metadata?.tileVisualDomain;
       if (
         filter.type === FILTER_TYPES.range &&
         filter.domain &&
-        dataset.fields[getDatasetFieldIndexForFilter(dataId, filter)]?.type === 'integer' &&
-        (filter.domain[1] - filter.domain[0] > 2 ** 24 ||
-          !Number.isInteger(filter.domain[0]) ||
-          !filter.value.every(Number.isInteger))
+        ((field?.type === 'real' && visualDomain && !isEqual(visualDomain, filter.domain)) ||
+          (field?.type === 'integer' &&
+            (filter.domain[1] - filter.domain[0] > 2 ** 24 ||
+              !Number.isInteger(filter.domain[0]) ||
+              !filter.value.every(Number.isInteger))))
       ) {
         filters.push(filter);
       }

@@ -28,8 +28,13 @@ import {drainTasksForTesting} from '@kepler.gl/tasks';
 import {preparedDataset, dataId} from 'test/helpers/layer-utils';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {MISSING_VALUE_COLOR, NO_VALUE_COLOR, RemoteTileFormat} from '@kepler.gl/constants';
-import {KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
-import {getDefaultFilter, getFilterProps, getLayerBlendingParameters} from '@kepler.gl/utils';
+import {getFieldsFromTile, KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
+import {
+  getDefaultFilter,
+  getFilterProps,
+  getLayerBlendingParameters,
+  validateFiltersUpdateDatasets
+} from '@kepler.gl/utils';
 
 const {VectorTileLayer} = KeplerGlLayers;
 
@@ -184,15 +189,39 @@ test('#VectorTileLayer -> merging numeric filter ranges preserves the height sca
   t.end();
 });
 
-async function checkIntegerTileMatches(t, minGrade, type) {
+test('#VectorTileLayer -> restoring a saved range distinguishes an empty sample from observed bounds', async t => {
+  for (const [sample, expected] of [
+    [async () => [], [15, 32]],
+    [async () => Promise.reject(new Error('unavailable tile')), [15, 32]],
+    [async () => [{properties: {grade: 0}}, {properties: {grade: 1}}], [0, 1]]
+  ]) {
+    const metadata = parseVectorMetadata({
+      minZoom: 0,
+      layers: [{name: 'roads', fields: [{name: 'grade', type: 'int'}]}]
+    });
+    await getFieldsFromTile({metadata, tileSource: {getTileData: sample}});
+    const table = new KeplerTable({info: {id: 'roads', type: 'vector-tile'}, color: [0, 0, 0]});
+    table.updateSchema({fields: metadata.fields, rows: []});
+    const saved = {id: 's', dataId: ['roads'], name: ['grade'], type: 'range', value: [15, 32]};
+    const {validated} = validateFiltersUpdateDatasets(
+      {...INITIAL_VIS_STATE, datasets: {roads: table}},
+      [saved]
+    );
+    t.deepEqual(validated[0].value, expected);
+    t.ok(validated[0].domain[1] >= expected[1], 'slider includes the restored selection');
+  }
+  t.end();
+});
+
+async function checkIntegerTileMatches(t, minGrade, type, secondType = type, spacing = 1) {
   const table = integerTileTable('tiles', [
     {type, min: minGrade, max: minGrade + 10},
-    {type, min: 0, max: 10}
+    {type: secondType, min: 0, max: 10}
   ]);
   const initial = integerTileFilterState(table);
   t.deepEqual(initial.filters[0].domain, [0, minGrade + 10], 'the slider includes both sources');
   const layer = new VectorTileLayer({id: 'tiles', dataId: table.id});
-  const grades = [minGrade, minGrade + 1, minGrade + 8];
+  const grades = [minGrade, minGrade + spacing, minGrade + 8];
   const features = grades.map((grade, index) => ({
     type: 'Feature',
     geometry: {type: 'Point', coordinates: [index, 0]},
@@ -204,7 +233,7 @@ async function checkIntegerTileMatches(t, minGrade, type) {
   try {
     for (const [low, high] of [
       [grades[0], grades[0]],
-      [grades[0] + 0.5, grades[1]],
+      [grades[0] + spacing / 2, grades[1]],
       [grades[1], grades[1]],
       [grades[1], grades[2]]
     ]) {
@@ -262,6 +291,9 @@ test('#VectorTileLayer -> fractional selections at the float32 integer boundary 
 
 test('#VectorTileLayer -> an exact integer filter distinguishes adjacent values across source layers', async t => {
   await checkIntegerTileMatches(t, 100000000, 'int32');
+  await checkIntegerTileMatches(t, 100000000, 'float64', 'int32');
+  await checkIntegerTileMatches(t, 100000000, 'float64');
+  await checkIntegerTileMatches(t, 100, 'float64', 'float64', 0.000001);
   t.end();
 });
 
