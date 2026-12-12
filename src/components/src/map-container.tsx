@@ -343,8 +343,10 @@ export default function MapContainerFactory(
     }
 
     state = {
-      projectionMapState: this.props.mapState,
-      projection: null as ProjectionMix | null,
+      // Keep the last mapState prop so a globe mode change can be detected before rendering.
+      lastMapState: this.props.mapState,
+      // Holds both cameras and the animation progress during a switch. Null between switches.
+      globeTransition: null as ProjectionMix | null,
       // true for built-in kepler.gl styles (dark-matter, positron, …) and when the
       // basemap uses Mapbox-hosted tiles (mapbox:// sources).
       // For user-added custom styles (OpenFreeMap, CARTO self-hosted, …) MapLibre is
@@ -390,13 +392,13 @@ export default function MapContainerFactory(
     }
 
     componentDidUpdate(prevProps, prevState) {
-      if (prevState.projection !== this.state.projection) {
+      if (prevState.globeTransition !== this.state.globeTransition) {
         this._stopProjection?.();
-        this._stopProjection = this.state.projection?.animate(
+        this._stopProjection = this.state.globeTransition?.animate(
           this._deck,
           this._ref.current,
           () => this.forceUpdate(),
-          () => this.setState({projection: null})
+          () => this.setState({globeTransition: null})
         );
       }
       if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
@@ -422,12 +424,13 @@ export default function MapContainerFactory(
     _map: GetMapRef | null = null;
     _ref = createRef<HTMLDivElement>();
     get _renderGlobe() {
-      const globe = this.props.mapState.globe ?? this.state.projection?.globe;
-      return this.state.projection && globe && !globe.enabled ? {...globe, enabled: true} : globe;
+      const {globeTransition} = this.state;
+      const globe = this.props.mapState.globe ?? globeTransition?.globe;
+      return globeTransition && globe && !globe.enabled ? {...globe, enabled: true} : globe;
     }
 
     _stopProjection?: () => void;
-    _projectionTileset = projectionTileset(() => this.state.projection?.surface ?? null);
+    _projectionTileset = projectionTileset(() => this.state.globeTransition?.surface ?? null);
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
     _basemapIdleListener: (() => void) | null = null;
@@ -1431,8 +1434,8 @@ export default function MapContainerFactory(
 
       const {hoverInfo, editor} = visState;
       const {primaryMap, children} = options;
-      const projection = this.state.projection;
-      const isInteractive = options.isInteractive && !projection;
+      const {globeTransition} = this.state;
+      const isInteractive = options.isInteractive && !globeTransition;
 
       // disable double click zoom when editor is in any draw mode
       const {mapDraw} = mapControls;
@@ -1446,7 +1449,7 @@ export default function MapContainerFactory(
         (editor.mode === EDITOR_MODES.DRAW_POINT || editor.mode === EDITOR_MODES.DRAW_LINESTRING);
 
       const internalViewState =
-        projection?.globeCamera ?? this.context?.getInternalViewState(index);
+        globeTransition?.globeCamera ?? this.context?.getInternalViewState(index);
       const internalMapState = {
         ...mapState,
         ...internalViewState,
@@ -1625,12 +1628,12 @@ export default function MapContainerFactory(
       const transitionsEnabled = canTransitionView(this.props);
       const globeLayers = (layers: DeckLayer[]) =>
         transitionsEnabled
-          ? projectGlobeLayers(layers, projection, this._projectionTileset)
+          ? projectGlobeLayers(layers, globeTransition, this._projectionTileset)
           : layers;
       const finalDeckGlLayers = [
         ...globeLayers(globeBaseLayers),
         ...(transitionsEnabled
-          ? projectLayers(deckGlLayers as unknown as DeckLayer[], projection?.surface ?? null)
+          ? projectLayers(deckGlLayers as unknown as DeckLayer[], globeTransition?.surface ?? null)
           : deckGlLayers),
         ...cameraPathLayers,
         ...brushLayers,
@@ -1643,7 +1646,7 @@ export default function MapContainerFactory(
         ? new KeplerGlobeView({
             // Deck keys the native basemap subtree by view ID. Keep the flat
             // view's key while its canvas is visible on either handoff.
-            id: projection ? MapView.displayName : undefined,
+            id: globeTransition ? MapView.displayName : undefined,
             resolution: 5,
             // The visible background around the globe is painted by the map
             // container's CSS background (see styleSelector), NOT by a per-view
@@ -1763,7 +1766,7 @@ export default function MapContainerFactory(
                 : null
             }
             onClick={(data, event) => {
-              if (projection) return;
+              if (globeTransition) return;
               // @ts-ignore
               normalizeEvent(event.srcEvent, viewport);
 
@@ -1817,7 +1820,7 @@ export default function MapContainerFactory(
           >
             {/* The shorthand map child is cloned by deck.gl with its own camera and style.
                 Keep the native basemap at the flat camera until its handoff is complete. */}
-            {projection && primaryMap ? () => children : children}
+            {globeTransition && primaryMap ? () => children : children}
           </DeckGL>
           {isInteractive &&
             this._canEditCameraTourPath() &&
@@ -2015,12 +2018,12 @@ export default function MapContainerFactory(
       const effectiveMaxPitch = useMapboxAdapter
         ? Math.min(configMaxPitch, MAPBOX_MAX_PITCH)
         : configMaxPitch;
-      const projection = this.state.projection;
+      const {globeTransition} = this.state;
       const mapProps: Record<string, any> = {
         ...internalViewState,
         // The native map enforces zoom limits independently of viewState. Keep
         // its flat limits while the globe camera moves to its own zoom range.
-        ...projection?.flatZoomBounds,
+        ...globeTransition?.flatZoomBounds,
         maxPitch: effectiveMaxPitch,
         preserveDrawingBuffer: this.props.isExport ?? false,
         mapboxAccessToken: currentStyle?.accessToken || mapboxApiAccessToken,
@@ -2042,8 +2045,8 @@ export default function MapContainerFactory(
       const hasGeocoderLayer = Boolean(layers.find(l => l.id === GEOCODER_LAYER_ID));
       const isSplit = Boolean(mapState.isSplit);
 
-      const flatMapStyle = projection
-        ? {opacity: `var(--kepler-flat-opacity, ${projection.nativeOpacity})`}
+      const flatMapStyle = globeTransition
+        ? {opacity: `var(--kepler-flat-opacity, ${globeTransition.nativeOpacity})`}
         : undefined;
       const deck = this._renderDeckOverlay(layersForDeck, {
         primaryMap: true,
@@ -2053,19 +2056,19 @@ export default function MapContainerFactory(
             key={`bottom-${baseMapLibraryName}`}
             {...mapProps}
             mapStyle={
-              mapState.globe?.enabled && !projection
+              mapState.globe?.enabled && !globeTransition
                 ? EMPTY_MAPBOX_STYLE
                 : mapStyle.bottomMapStyle ?? EMPTY_MAPBOX_STYLE
             }
             {...bottomMapContainerProps}
-            {...(projection && {
+            {...(globeTransition && {
               style: {
                 position: 'absolute',
                 zIndex: -1,
                 ...bottomMapContainerProps?.style,
                 ...flatMapStyle
               },
-              viewState: projection.flat
+              viewState: globeTransition.flat
             })}
             ref={this._setMapRef}
           />
@@ -2198,10 +2201,10 @@ export default function MapContainerFactory(
             setSelectedAnnotation={visStateActions.setSelectedAnnotation}
           />
           {this.props.children}
-          {mapStyle.topMapStyle && (!mapState.globe?.enabled || projection) ? (
+          {mapStyle.topMapStyle && (!mapState.globe?.enabled || globeTransition) ? (
             <ResolvedMapComponent
               key={`top-${baseMapLibraryName}`}
-              viewState={projection?.flat ?? internalViewState}
+              viewState={globeTransition?.flat ?? internalViewState}
               maxPitch={effectiveMaxPitch}
               mapStyle={mapStyle.topMapStyle}
               style={MAP_STYLE.top}
@@ -2231,7 +2234,7 @@ export default function MapContainerFactory(
                 {primaryMap: false, isInteractive: false}
               )
             : null}
-          {!projection && this._renderMapPopover()}
+          {!globeTransition && this._renderMapPopover()}
           {!isExport && primary !== isSplit ? (
             <LoadingIndicator
               isVisible={Boolean(isLoadingIndicatorVisible || this.anyActiveLayerLoading)}

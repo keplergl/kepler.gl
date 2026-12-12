@@ -83,13 +83,13 @@ export function canTransitionView({
 
 export function getProjectionState(
   props: ProjectionProps,
-  state: {projectionMapState: MapState; projection: ProjectionMix | null}
+  state: {lastMapState: MapState; globeTransition: ProjectionMix | null}
 ) {
-  const before = state.projectionMapState;
+  const before = state.lastMapState;
   const after = props.mapState;
-  let {projection} = state;
+  let {globeTransition} = state;
   const switched = Boolean(before?.globe?.enabled) !== Boolean(after?.globe?.enabled);
-  if (switched || projection) {
+  if (switched || globeTransition) {
     if (
       !canTransitionView(props) ||
       !(before?.width > 1 && before.height > 1) ||
@@ -105,18 +105,18 @@ export function getProjectionState(
       !window.WebGL2RenderingContext ||
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     ) {
-      projection = null;
+      globeTransition = null;
     } else if (switched) {
       // Reversing the halo fade only retargets opacity. The globe is still round.
-      projection =
-        after.globe?.enabled && projection?.fadingAtmosphere
+      globeTransition =
+        after.globe?.enabled && globeTransition?.fadingAtmosphere
           ? null
           : new ProjectionMix(
               before,
               after,
               props.index ?? 0,
               getApplicationConfig().enableMapRepeat,
-              projection ?? undefined
+              globeTransition ?? undefined
             );
     } else if (
       before.zoom !== after.zoom ||
@@ -125,12 +125,12 @@ export function getProjectionState(
       before.pitch !== after.pitch ||
       before.bearing !== after.bearing
     ) {
-      projection = null;
+      globeTransition = null;
     }
   }
-  return before === after && projection === state.projection
+  return before === after && globeTransition === state.globeTransition
     ? null
-    : {projectionMapState: after, projection};
+    : {lastMapState: after, globeTransition};
 }
 
 export class ProjectionMix {

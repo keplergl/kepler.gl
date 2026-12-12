@@ -174,7 +174,7 @@ describe('globe view transitions', () => {
       },
       unmount: view.unmount,
       props: () => props,
-      projection: () => ref.current.state.projection
+      projection: () => ref.current.state.globeTransition
     };
   }
 
