@@ -20,6 +20,8 @@ import MapControlFactory from './map/map-control';
 import MapScaleFactory from './map/map-scale';
 import {
   ProjectionMix,
+  getProjectionState,
+  canTransitionView,
   projectGlobeLayers,
   projectLayers,
   projectionTileset
@@ -178,11 +180,6 @@ interface StyledMapContainerProps {
   $mixBlendMode?: string;
   $mapLibCssClass: string;
 }
-
-const MapSurface = styled.div`
-  position: absolute;
-  inset: 0;
-`;
 
 const StyledMap = styled(StyledMapContainer)<StyledMapContainerProps>(
   ({$mixBlendMode = 'normal', $mapLibCssClass}) => `
@@ -363,45 +360,7 @@ export default function MapContainerFactory(
     };
 
     static getDerivedStateFromProps(props, state) {
-      const before = state.projectionMapState;
-      const after = props.mapState;
-      if (before === after) return null;
-      let projection = state.projection;
-      if (Boolean(before?.globe?.enabled) !== Boolean(after?.globe?.enabled)) {
-        const repeat = Boolean(getApplicationConfig().enableMapRepeat);
-        const supported =
-          before?.width > 1 &&
-          before.height > 1 &&
-          after.width === before.width &&
-          after.height === before.height &&
-          !props.isExport &&
-          !props.deckGlProps?.views &&
-          !props.mapControls?.cameraTourPath?.show &&
-          !props.mapControls?.mapDraw?.active &&
-          !(props.visState?.editor?.visible && props.visState.editor.features?.length) &&
-          !props.transparentBackground &&
-          !props.visState?.annotations?.some(a => a.isVisible) &&
-          getApplicationConfig().enableGlobeViewTransition &&
-          typeof window !== 'undefined' &&
-          window.WebGL2RenderingContext &&
-          !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        // Reversing the halo fade only retargets opacity. The globe is still round.
-        projection =
-          supported && !(after.globe?.enabled && projection?.fadingAtmosphere)
-            ? new ProjectionMix(before, after, props.index ?? 0, repeat, projection ?? undefined)
-            : null;
-      } else if (
-        before?.width !== after?.width ||
-        before?.height !== after?.height ||
-        before?.zoom !== after?.zoom ||
-        before?.longitude !== after?.longitude ||
-        before?.latitude !== after?.latitude ||
-        before?.pitch !== after?.pitch ||
-        before?.bearing !== after?.bearing
-      ) {
-        projection = null;
-      }
-      return {projectionMapState: after, projection};
+      return getProjectionState(props, state);
     }
 
     // Right-button press origin, used to ignore rotate/pitch drags.
@@ -417,7 +376,7 @@ export default function MapContainerFactory(
 
     componentWillUnmount() {
       this.unmounted = true;
-      if (this._projectionFrame) cancelAnimationFrame(this._projectionFrame);
+      this._stopProjection?.();
       if (this._map) {
         this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
         this._map.off(MAPBOXGL_RENDER, this._onMapRender);
@@ -431,7 +390,15 @@ export default function MapContainerFactory(
     }
 
     componentDidUpdate(prevProps, prevState) {
-      if (prevState.projection !== this.state.projection) this._animateProjection();
+      if (prevState.projection !== this.state.projection) {
+        this._stopProjection?.();
+        this._stopProjection = this.state.projection?.animate(
+          this._deck,
+          this._ref.current,
+          () => this.forceUpdate(),
+          () => this.setState({projection: null})
+        );
+      }
       if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
         this._resolveAnnotationTerrain();
       }
@@ -454,82 +421,13 @@ export default function MapContainerFactory(
     _deck: any = null;
     _map: GetMapRef | null = null;
     _ref = createRef<HTMLDivElement>();
-    _projectionSurface = createRef<HTMLDivElement>();
-    _projectionFrame = 0;
-    _projectionTileset = projectionTileset(() => this.state.projection?.surface ?? null);
-    _animateProjection() {
-      if (this._projectionFrame) cancelAnimationFrame(this._projectionFrame);
-      this._projectionFrame = 0;
-      const mix = this.state.projection;
-      const surface = this._projectionSurface.current;
-      if (!mix) {
-        surface?.style.removeProperty('--kepler-flat-opacity');
-        return;
-      }
-      if (
-        !this._deck?.isInitialized ||
-        this._deck.device?.type === 'webgpu' ||
-        this._deck.getViewports().length !== 1
-      ) {
-        this.setState({projection: null});
-        return;
-      }
-      let firstFrame: number | undefined;
-      let start: number | undefined;
-      const tick = (now: number) => {
-        if (this.state.projection !== mix) return;
-        firstFrame ??= now;
-        if (mix.fadingAtmosphere) {
-          // Wait for deck's opacity interpolation, including the first frame
-          // when the layer manager may still hold the previous globe layers.
-          const elapsed = now - firstFrame;
-          const fading = this._deck.layerManager
-            ?.getLayers({layerIds: ['atmosphere']})
-            .some(
-              layer =>
-                layer.props.zoomFade > 0 &&
-                (layer.hasUniformTransition() ||
-                  (layer.props.opacity > 0 && elapsed < layer.props.transitions?.opacity))
-            );
-          if (fading) {
-            this._projectionFrame = requestAnimationFrame(tick);
-            return;
-          }
-          mix.fadingAtmosphere = false;
-          this.forceUpdate();
-        }
-        // Give newly mounted tiles a bounded warm-up while the flat map is
-        // still visible. A slow or unavailable tile server cannot block a switch.
-        if (
-          start === undefined &&
-          mix.start === 0 &&
-          this._deck.layerManager
-            ?.getLayers()
-            .some(
-              layer =>
-                (layer.id.startsWith('globe-basemap-mvt-layer-') ||
-                  layer.id.startsWith('globe-satellite-tiles-')) &&
-                layer.props.TilesetClass &&
-                !layer.isLoaded
-            )
-        ) {
-          if (now - firstFrame > 2500) {
-            this.setState({projection: null});
-            return;
-          }
-          this._projectionFrame = requestAnimationFrame(tick);
-          return;
-        }
-        start ??= now;
-        const done = mix.advance(now - start);
-        surface?.style.setProperty('--kepler-flat-opacity', String(mix.nativeOpacity));
-        if (mix.flatStart && mix.nativeOpacity > 0 && !done) this.forceUpdate();
-        this._deck.redraw('projection transition');
-        if (done) this.setState({projection: null});
-        else this._projectionFrame = requestAnimationFrame(tick);
-      };
-      this._projectionFrame = requestAnimationFrame(tick);
+    get _renderGlobe() {
+      const globe = this.props.mapState.globe ?? this.state.projection?.globe;
+      return this.state.projection && globe && !globe.enabled ? {...globe, enabled: true} : globe;
     }
+
+    _stopProjection?: () => void;
+    _projectionTileset = projectionTileset(() => this.state.projection?.surface ?? null);
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
     _basemapIdleListener: (() => void) | null = null;
@@ -675,6 +573,7 @@ export default function MapContainerFactory(
       this.globeStarsSelector,
       this.transparentBackgroundSelector,
       (backgroundColor, isGlobeMode, globeBackgroundColor, globeStars, transparentBackground) => ({
+        ...MAP_STYLE.container,
         ...(!transparentBackground && !isGlobeMode && backgroundColor
           ? {backgroundColor: rgbToHex(backgroundColor)}
           : {}),
@@ -1552,7 +1451,7 @@ export default function MapContainerFactory(
         ...mapState,
         ...internalViewState,
         // The live camera can still carry the previous mode on the first render after a switch.
-        globe: projection && mapState.globe ? {...mapState.globe, enabled: true} : mapState.globe
+        globe: this._renderGlobe
       };
       const viewport = getViewportFromMapState(internalMapState);
 
@@ -1675,12 +1574,12 @@ export default function MapContainerFactory(
 
       // In globe mode, prepend globe base layers and append top layers
       const globeBaseLayers =
-        isGlobeMode && mapState.globe
+        isGlobeMode && internalMapState.globe
           ? this.props.transparentBackground
             ? [getGlobeDepthDiskLayer({fillColor: [0, 0, 0, 0] as any})]
             : getGlobeBaseLayers({
                 mapboxApiAccessToken: mapboxApiAccessToken || '',
-                globe: mapState.globe,
+                globe: internalMapState.globe,
                 mapStyleType: mapStyle?.styleType,
                 basemapProvider: globeBasemapProvider,
                 // Use the live (internal) latitude so the tile LOD compensation
@@ -1691,10 +1590,10 @@ export default function MapContainerFactory(
               })
           : [];
       const globeTopLayers =
-        isGlobeMode && mapState.globe
+        isGlobeMode && internalMapState.globe
           ? this.props.transparentBackground
             ? []
-            : getGlobeTopLayers({globe: mapState.globe, zoom: internalMapState.zoom})
+            : getGlobeTopLayers({globe: internalMapState.globe, zoom: internalMapState.zoom})
           : [];
       const cameraPathLayers =
         !this.props.isExport &&
@@ -1723,7 +1622,7 @@ export default function MapContainerFactory(
               mapState: internalMapState
             })
           : [];
-      const transitionsEnabled = getApplicationConfig().enableGlobeViewTransition;
+      const transitionsEnabled = canTransitionView(this.props);
       const globeLayers = (layers: DeckLayer[]) =>
         transitionsEnabled
           ? projectGlobeLayers(layers, projection, this._projectionTileset)
@@ -1898,7 +1797,7 @@ export default function MapContainerFactory(
             onError={this._onDeckError}
             ref={comp => {
               // @ts-ignore
-              if (comp && comp.deck && !this._deck) {
+              if (comp && comp.deck && (!this._deck || (primaryMap && !this._deck.isInitialized))) {
                 // @ts-ignore
                 this._deck = comp.deck;
               }
@@ -2159,17 +2058,15 @@ export default function MapContainerFactory(
                 : mapStyle.bottomMapStyle ?? EMPTY_MAPBOX_STYLE
             }
             {...bottomMapContainerProps}
-            {...(projection
-              ? {
-                  style: {
-                    position: 'absolute',
-                    zIndex: -1,
-                    ...bottomMapContainerProps?.style,
-                    ...flatMapStyle
-                  },
-                  viewState: projection.flat
-                }
-              : {})}
+            {...(projection && {
+              style: {
+                position: 'absolute',
+                zIndex: -1,
+                ...bottomMapContainerProps?.style,
+                ...flatMapStyle
+              },
+              viewState: projection.flat
+            })}
             ref={this._setMapRef}
           />
         )
@@ -2179,23 +2076,6 @@ export default function MapContainerFactory(
         // in this case we don't want to render the map
         return null;
       }
-      this._renderMapboxOverlays();
-      const surfaceProps =
-        projection && mapState.globe
-          ? {...this.props, mapState: {...mapState, globe: {...mapState.globe, enabled: true}}}
-          : this.props;
-      let surfaceStyle = this.styleSelector(surfaceProps);
-      if (
-        !this.props.transparentBackground &&
-        surfaceProps.mapState.globe?.enabled &&
-        surfaceProps.mapState.globe.config.stars
-      ) {
-        surfaceStyle = {
-          ...surfaceStyle,
-          ...getStarsBackgroundStyle(internalViewState || mapState, mapState.width, mapState.height)
-        };
-      }
-
       // In split (dual) view mode, only render the map control buttons on the
       // right-side map (primary === true, i.e. index === 1). Otherwise the same
       // buttons are duplicated on both maps and any opened menu appears mirrored.
@@ -2263,93 +2143,95 @@ export default function MapContainerFactory(
           )}
           {isSplitSelector(this.props) && <Droppable containerId={containerId} />}
 
-          <MapSurface ref={this._projectionSurface} style={surfaceStyle}>
-            {deck}
-            <Editor
-              index={index || 0}
-              datasets={datasets}
-              editor={editor}
+          {deck}
+          {this._renderMapboxOverlays()}
+          <Editor
+            index={index || 0}
+            datasets={datasets}
+            editor={editor}
+            filters={this.polygonFiltersSelector(this.props)}
+            layers={layers}
+            onDeleteFeature={visStateActions.deleteFeature}
+            onSetFeatureProperties={visStateActions.setEditorFeatureProperties}
+            onSelect={visStateActions.setSelectedFeature}
+            onTogglePolygonFilter={visStateActions.setPolygonFilterLayer}
+            onExtractData={layer => visStateActions.extractDataFromFeature({layerId: layer.id})}
+            onSetEditorMode={visStateActions.setEditorMode}
+            style={{
+              pointerEvents: 'all',
+              position: 'absolute',
+              display: editor.visible ? 'block' : 'none'
+            }}
+          />
+          {editor.visible ? (
+            <FilterFeatureBadges
               filters={this.polygonFiltersSelector(this.props)}
-              layers={layers}
-              onDeleteFeature={visStateActions.deleteFeature}
-              onSetFeatureProperties={visStateActions.setEditorFeatureProperties}
-              onSelect={visStateActions.setSelectedFeature}
-              onTogglePolygonFilter={visStateActions.setPolygonFilterLayer}
-              onExtractData={layer => visStateActions.extractDataFromFeature({layerId: layer.id})}
-              onSetEditorMode={visStateActions.setEditorMode}
-              style={{
-                pointerEvents: 'all',
-                position: 'absolute',
-                display: editor.visible ? 'block' : 'none'
-              }}
-            />
-            {editor.visible ? (
-              <FilterFeatureBadges
-                filters={this.polygonFiltersSelector(this.props)}
-                viewport={this._getAnnotationViewport(mapState, internalViewState)}
-                isGlobeEnabled={Boolean(mapState.globe?.enabled)}
-                onSelect={visStateActions.setSelectedFeature}
-              />
-            ) : null}
-            <AnnotationOverlay
-              annotations={visState.annotations}
-              readoutValues={getAnnotationReadoutValues(
-                visState.annotations,
-                visState,
-                this.props.animationTimeMs
-              )}
-              animationTimeMs={this.props.animationTimeMs}
-              getAnnotationOpacity={annotationId =>
-                getLayerZoomOpacityFactor(
-                  getZoomOpacityAnnotationTargetId(annotationId),
-                  annotationZoom,
-                  interactionConfig
-                )
-              }
-              selectedAnnotationId={visState.selectedAnnotationId}
-              isEditingAnnotationText={visState.isEditingAnnotationText}
-              isAnnotationMode={Boolean(mapControls?.annotation?.active) && !this.props.readOnly}
-              mapIndex={index || 0}
               viewport={this._getAnnotationViewport(mapState, internalViewState)}
               isGlobeEnabled={Boolean(mapState.globe?.enabled)}
-              pickWorldPosition={this._pickWorldPosition}
-              pickElevation={this._pickAnnotationElevation}
-              updateAnnotation={visStateActions.updateAnnotation}
-              setSelectedAnnotation={visStateActions.setSelectedAnnotation}
+              onSelect={visStateActions.setSelectedFeature}
             />
-            {this.props.children}
-            {mapStyle.topMapStyle && (!mapState.globe?.enabled || projection) ? (
-              <ResolvedMapComponent
-                key={`top-${baseMapLibraryName}`}
-                viewState={projection?.flat ?? internalViewState}
-                maxPitch={effectiveMaxPitch}
-                mapStyle={mapStyle.topMapStyle}
-                style={{...MAP_STYLE.top, ...flatMapStyle}}
-                mapboxAccessToken={mapProps.mapboxAccessToken}
-                transformRequest={mapProps.transformRequest}
-                {...(mapProps.RTLTextPlugin !== undefined
-                  ? {RTLTextPlugin: mapProps.RTLTextPlugin}
-                  : {})}
-                {...(useMapboxAdapter
-                  ? {
-                      mapLib:
-                        getApplicationConfig().baseMapLibraryConfig[
-                          MAP_LIB_OPTIONS.MAPBOX
-                        ].getMapLib()
-                    }
-                  : {})}
-                {...topMapContainerProps}
-              />
-            ) : null}
+          ) : null}
+          <AnnotationOverlay
+            annotations={visState.annotations}
+            readoutValues={getAnnotationReadoutValues(
+              visState.annotations,
+              visState,
+              this.props.animationTimeMs
+            )}
+            animationTimeMs={this.props.animationTimeMs}
+            getAnnotationOpacity={annotationId =>
+              getLayerZoomOpacityFactor(
+                getZoomOpacityAnnotationTargetId(annotationId),
+                annotationZoom,
+                interactionConfig
+              )
+            }
+            selectedAnnotationId={visState.selectedAnnotationId}
+            isEditingAnnotationText={visState.isEditingAnnotationText}
+            isAnnotationMode={Boolean(mapControls?.annotation?.active) && !this.props.readOnly}
+            mapIndex={index || 0}
+            viewport={this._getAnnotationViewport(mapState, internalViewState)}
+            isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+            pickWorldPosition={this._pickWorldPosition}
+            pickElevation={this._pickAnnotationElevation}
+            updateAnnotation={visStateActions.updateAnnotation}
+            setSelectedAnnotation={visStateActions.setSelectedAnnotation}
+          />
+          {this.props.children}
+          {mapStyle.topMapStyle && (!mapState.globe?.enabled || projection) ? (
+            <ResolvedMapComponent
+              key={`top-${baseMapLibraryName}`}
+              viewState={projection?.flat ?? internalViewState}
+              maxPitch={effectiveMaxPitch}
+              mapStyle={mapStyle.topMapStyle}
+              style={MAP_STYLE.top}
+              mapboxAccessToken={mapProps.mapboxAccessToken}
+              transformRequest={mapProps.transformRequest}
+              {...(mapProps.RTLTextPlugin !== undefined
+                ? {RTLTextPlugin: mapProps.RTLTextPlugin}
+                : {})}
+              {...(useMapboxAdapter
+                ? {
+                    mapLib:
+                      getApplicationConfig().baseMapLibraryConfig[
+                        MAP_LIB_OPTIONS.MAPBOX
+                      ].getMapLib()
+                  }
+                : {})}
+              {...topMapContainerProps}
+              {...(flatMapStyle && {
+                style: {...MAP_STYLE.top, ...topMapContainerProps?.style, ...flatMapStyle}
+              })}
+            />
+          ) : null}
 
-            {hasGeocoderLayer
-              ? this._renderDeckOverlay(
-                  {[GEOCODER_LAYER_ID]: hasGeocoderLayer},
-                  {primaryMap: false, isInteractive: false}
-                )
-              : null}
-            {!projection && this._renderMapPopover()}
-          </MapSurface>
+          {hasGeocoderLayer
+            ? this._renderDeckOverlay(
+                {[GEOCODER_LAYER_ID]: hasGeocoderLayer},
+                {primaryMap: false, isInteractive: false}
+              )
+            : null}
+          {!projection && this._renderMapPopover()}
           {!isExport && primary !== isSplit ? (
             <LoadingIndicator
               isVisible={Boolean(isLoadingIndicatorVisible || this.anyActiveLayerLoading)}
@@ -2375,7 +2257,7 @@ export default function MapContainerFactory(
               datasetAttributions={datasetAttributions}
               baseMapLibraryConfig={baseMapLibraryConfig}
               globeAttributions={getGlobeBasemapAttributions({
-                globe: surfaceProps.mapState.globe,
+                globe: this._renderGlobe,
                 mapboxApiAccessToken,
                 mapStyleType: mapStyle?.styleType,
                 basemapProvider: resolveGlobeBasemapProvider(
@@ -2423,10 +2305,23 @@ export default function MapContainerFactory(
       const baseMapLibraryConfig = applicationConfig.baseMapLibraryConfig[baseMapLibraryName];
       const {enableMapContextMenu} = applicationConfig;
 
+      const {mapState} = this.props;
+      const globe = this._renderGlobe;
+      let containerStyle = this.styleSelector(
+        globe === mapState.globe ? this.props : {...this.props, mapState: {...mapState, globe}}
+      );
+      if (!this.props.transparentBackground && globe?.enabled && globe.config.stars) {
+        const camera = this.context?.getInternalViewState(this.props.index) || this.props.mapState;
+        containerStyle = {
+          ...containerStyle,
+          ...getStarsBackgroundStyle(camera, this.props.mapState.width, this.props.mapState.height)
+        };
+      }
+
       return (
         <StyledMap
           ref={this._ref}
-          style={MAP_STYLE.container}
+          style={containerStyle}
           onPointerDownCapture={enableMapContextMenu ? this._onMapPointerDownCapture : undefined}
           onContextMenu={enableMapContextMenu ? this._onMapContextMenu : undefined}
           $mixBlendMode={visState.overlayBlending}

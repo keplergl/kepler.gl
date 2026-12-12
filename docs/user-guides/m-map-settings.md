@@ -70,8 +70,9 @@ initApplicationConfig({enableGlobeView: false});
 Switching between Globe and either Top or 3D animates the projection with any
 data layer type, including GeoJSON, arcs, and bitmap imagery. Custom deck.gl
 layers can participate as well. Visible annotations, active drawing tools,
-custom deck views, and exports use the immediate switch, as do
-browsers with a reduced-motion preference. To disable the animation,
+custom deck views, and exports use the immediate switch. The same applies when
+the app supplies a basemap `viewState` or `style.opacity` through
+`topMapContainerProps` or `bottomMapContainerProps`, or the browser requests reduced motion. To disable the animation,
 set `initApplicationConfig({enableGlobeViewTransition: false})`.
 
 ### Camera and zoom constraints

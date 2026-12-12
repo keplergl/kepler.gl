@@ -96,7 +96,10 @@ describe('globe view transitions', () => {
     jest.useRealTimers();
   });
 
-  function setup(extra = {}, {flatBearing = 0, flatZoom = 2, startOnGlobe = false} = {}) {
+  function setup(
+    extra = {},
+    {flatBearing = 0, flatZoom = 2, startOnGlobe = false, renderContent = false} = {}
+  ) {
     (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
     const renderDeck = MapContainer.prototype._renderDeckOverlay;
     let props: any;
@@ -104,9 +107,10 @@ describe('globe view transitions', () => {
       .spyOn(MapContainer.prototype, '_renderDeckOverlay')
       .mockImplementation(function (this: any, ...args) {
         const overlay = renderDeck.apply(this, args);
+        if (!overlay) return null;
         props = (React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>)
           .props;
-        return null;
+        return renderContent ? <div /> : null;
       });
     const ref = createRef<any>();
     const points = new ScatterplotLayer({id: 'landmark', data: [[-177, 32]], getPosition: d => d});
@@ -141,7 +145,8 @@ describe('globe view transitions', () => {
         </MapViewStateContextProvider>
       );
     };
-    const view = render(pane(startOnGlobe), {
+    let current = pane(startOnGlobe);
+    const view = render(current, {
       wrapper: ({children}) => (
         <ThemeProvider theme={theme}>
           <IntlProvider locale="en" messages={messages.en}>
@@ -154,7 +159,19 @@ describe('globe view transitions', () => {
     ref.current._deck = deck;
     return {
       deck,
-      switchTo: (g, p = 0) => view.rerender(pane(g, p)),
+      container: view.container,
+      switchTo: (g, p = 0) => {
+        current = pane(g, p);
+        view.rerender(current);
+      },
+      setProps: overrides => {
+        current = React.cloneElement(
+          current,
+          {},
+          React.cloneElement(current.props.children, overrides)
+        );
+        view.rerender(current);
+      },
       unmount: view.unmount,
       props: () => props,
       projection: () => ref.current.state.projection
@@ -718,6 +735,81 @@ describe('globe view transitions', () => {
     act(() => jest.advanceTimersByTime(2000));
     expect(map.projection()).toBeNull();
     expect(map.props().layers.some(l => l.id === 'globe-background')).toBe(true);
+  });
+
+  test.each([true, false])('keeps a host overlay on the map root with transitions %s', enabled => {
+    initApplicationConfig({enableGlobeViewTransition: enabled, enableMapScale: false});
+    const HostMap = () => null;
+    const map = setup(
+      {
+        theme,
+        MapComponent: HostMap,
+        bottomMapContainerProps: {style: {backgroundColor: 'navy'}},
+        children: <span data-testid="host-overlay" />
+      },
+      {renderContent: true}
+    );
+    const root = map.container.firstElementChild as HTMLElement;
+    const child = screen.getByTestId('host-overlay');
+    expect(child.parentElement).toBe(root);
+    for (const globe of [true, false]) {
+      map.switchTo(globe);
+      expect(screen.getByTestId('host-overlay')).toBe(child);
+      expect(child.parentElement).toBe(root);
+      const basemap = enabled ? map.props().children() : map.props().children;
+      expect(basemap.type).toBe(HostMap);
+      expect(basemap.props.viewState).toBe(map.projection()?.flat);
+      expect(basemap.props.style.backgroundColor).toBe('navy');
+      act(() => jest.advanceTimersByTime(430));
+      expect(Boolean(root.style.getPropertyValue('--kepler-flat-opacity'))).toBe(enabled);
+      act(() => jest.advanceTimersByTime(1200));
+      expect(root.style.getPropertyValue('--kepler-flat-opacity')).toBe('');
+    }
+    map.switchTo(true);
+    map.setProps({deckRenderCallbacks: {onDeckRender: () => null}});
+    expect(map.container.firstElementChild).toBeNull();
+    // A real DeckGL unmount finalizes the device before the next frame.
+    map.deck.isInitialized = false;
+    map.deck.redraw.mockClear();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.projection()).toBeNull();
+    expect(map.deck.redraw).not.toHaveBeenCalled();
+
+    map.setProps({deckRenderCallbacks: undefined});
+    const remounted = {...map.deck, isInitialized: true, redraw: jest.fn()};
+    map.props().ref({deck: remounted});
+    map.switchTo(false);
+    act(() => jest.advanceTimersByTime(1000));
+    expect(remounted.redraw.mock.calls.length > 0).toBe(enabled);
+  });
+
+  test.each([
+    ['bottomMapContainerProps', {viewState: {longitude: 12, latitude: 35, zoom: 3}}],
+    ['topMapContainerProps', {style: {opacity: 0.4}}]
+  ] as const)('keeps host-controlled %s on the immediate path', (prop, override) => {
+    const map = setup({[prop]: override});
+    map.switchTo(true);
+    expect(map.projection()).toBeNull();
+    expect(map.props().views).toBeInstanceOf(KeplerGlobeView);
+    map.switchTo(false, 45);
+    expect(map.projection()).toBeNull();
+    expect(map.props().views).toBeInstanceOf(MapView);
+  });
+
+  test('hands control back when the app supplies a view during the bend', () => {
+    const model = new ScenegraphLayer({id: 'host-model'});
+    const map = setup({generateDeckGLLayers: () => [model]});
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(200));
+    expect(map.projection()).not.toBeNull();
+    const hostViews = [new MapView({id: 'host-map'})];
+    map.setProps({deckGlProps: {views: () => hostViews}});
+    expect(map.projection()).toBeNull();
+    expect(map.props().views).toBe(hostViews);
+    expect(map.props().layers.find(layer => layer.id === model.id)).toBe(model);
+    map.deck.redraw.mockClear();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.deck.redraw).not.toHaveBeenCalled();
   });
 
   test('stops drawing when the pane unmounts during a transition', () => {

@@ -12,7 +12,9 @@ import {
   EnhancedGridLayer,
   EnhancedHexagonLayer
 } from '@kepler.gl/deckgl-layers';
-import type {MapState} from '@kepler.gl/types';
+import type {MapControls, MapState} from '@kepler.gl/types';
+import type {VisState} from '@kepler.gl/schemas';
+import {getApplicationConfig} from '@kepler.gl/utils';
 
 type Camera = Pick<
   MapState,
@@ -51,11 +53,92 @@ const FADE_SPAN = HANDOFF / 3;
 type BasemapPart = 'ground' | 'overlay';
 const RADIUS = 256;
 
+type BasemapProps = {viewState?: unknown; style?: {opacity?: unknown}};
+type ProjectionProps = {
+  mapState: MapState;
+  mapControls: MapControls;
+  visState: Pick<VisState, 'editor' | 'annotations'>;
+  index?: number;
+  isExport?: boolean;
+  transparentBackground?: boolean;
+  deckGlProps?: {views?: unknown};
+  bottomMapContainerProps?: BasemapProps;
+  topMapContainerProps?: BasemapProps;
+};
+
+// The bend drives the deck view and the native basemaps' cameras and opacity.
+export function canTransitionView({
+  deckGlProps,
+  bottomMapContainerProps,
+  topMapContainerProps
+}: ProjectionProps) {
+  return (
+    getApplicationConfig().enableGlobeViewTransition &&
+    !deckGlProps?.views &&
+    ![bottomMapContainerProps, topMapContainerProps].some(
+      map => map?.viewState != null || map?.style?.opacity != null
+    )
+  );
+}
+
+export function getProjectionState(
+  props: ProjectionProps,
+  state: {projectionMapState: MapState; projection: ProjectionMix | null}
+) {
+  const before = state.projectionMapState;
+  const after = props.mapState;
+  let {projection} = state;
+  const switched = Boolean(before?.globe?.enabled) !== Boolean(after?.globe?.enabled);
+  if (switched || projection) {
+    if (
+      !canTransitionView(props) ||
+      !(before?.width > 1 && before.height > 1) ||
+      after.width !== before.width ||
+      after.height !== before.height ||
+      props.isExport ||
+      props.transparentBackground ||
+      props.mapControls?.cameraTourPath?.show ||
+      props.mapControls?.mapDraw?.active ||
+      (props.visState?.editor?.visible && props.visState.editor.features?.length) ||
+      props.visState?.annotations?.some(annotation => annotation.isVisible) ||
+      typeof window === 'undefined' ||
+      !window.WebGL2RenderingContext ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      projection = null;
+    } else if (switched) {
+      // Reversing the halo fade only retargets opacity. The globe is still round.
+      projection =
+        after.globe?.enabled && projection?.fadingAtmosphere
+          ? null
+          : new ProjectionMix(
+              before,
+              after,
+              props.index ?? 0,
+              getApplicationConfig().enableMapRepeat,
+              projection ?? undefined
+            );
+    } else if (
+      before.zoom !== after.zoom ||
+      before.longitude !== after.longitude ||
+      before.latitude !== after.latitude ||
+      before.pitch !== after.pitch ||
+      before.bearing !== after.bearing
+    ) {
+      projection = null;
+    }
+  }
+  return before === after && projection === state.projection
+    ? null
+    : {projectionMapState: after, projection};
+}
+
 export class ProjectionMix {
   flat: WebMercatorViewport;
   readonly flatZoomBounds: Pick<Camera, 'minZoom' | 'maxZoom'>;
   readonly flatTarget: WebMercatorViewport;
   readonly flatStart?: WebMercatorViewport;
+  readonly globe: MapState['globe'];
   readonly globeCamera: Camera;
   readonly target: number;
   readonly start: number;
@@ -106,7 +189,9 @@ export class ProjectionMix {
   ) {
     const entering = Boolean(after.globe?.enabled);
     this.fadingAtmosphere = !entering && !previous && Boolean(before.globe?.config.atmosphere);
-    this.globeCamera = camera(entering ? after : before, index);
+    const globeState = entering ? after : before;
+    this.globe = globeState.globe;
+    this.globeCamera = camera(globeState, index);
     const flatCamera = camera(entering ? before : after, index);
     this.flatZoomBounds = {minZoom: flatCamera.minZoom, maxZoom: flatCamera.maxZoom};
     this.flatTarget = new WebMercatorViewport({
@@ -118,6 +203,77 @@ export class ProjectionMix {
     if (previous && !entering && !this.flat.equals(this.flatTarget)) this.flatStart = this.flat;
     this.target = Number(entering);
     this.start = this.fraction = previous?.fraction ?? 1 - this.target;
+  }
+
+  animate(deck: any, root: HTMLElement | null, refresh: () => void, finish: () => void) {
+    if (
+      !deck?.isInitialized ||
+      deck.device?.type === 'webgpu' ||
+      deck.getViewports().length !== 1
+    ) {
+      finish();
+      return;
+    }
+    let firstFrame: number | undefined;
+    let start: number | undefined;
+    let running = true;
+    const tick = (now: number) => {
+      if (!running) return;
+      // A host render callback can remove DeckGL while the container stays mounted.
+      if (!deck.isInitialized) {
+        finish();
+        return;
+      }
+      firstFrame ??= now;
+      if (this.fadingAtmosphere) {
+        const elapsed = now - firstFrame;
+        const fading = deck.layerManager
+          ?.getLayers({layerIds: ['atmosphere']})
+          .some(
+            layer =>
+              layer.props.zoomFade > 0 &&
+              (layer.hasUniformTransition() ||
+                (layer.props.opacity > 0 && elapsed < layer.props.transitions?.opacity))
+          );
+        if (fading) {
+          frame = requestAnimationFrame(tick);
+          return;
+        }
+        this.fadingAtmosphere = false;
+        refresh();
+      }
+      // Keep the native flat map visible while the first globe tiles load.
+      if (
+        start === undefined &&
+        this.start === 0 &&
+        deck.layerManager
+          ?.getLayers()
+          .some(
+            layer =>
+              (layer.id.startsWith('globe-basemap-mvt-layer-') ||
+                layer.id.startsWith('globe-satellite-tiles-')) &&
+              layer.props.TilesetClass &&
+              !layer.isLoaded
+          )
+      ) {
+        if (now - firstFrame > 2500) finish();
+        else frame = requestAnimationFrame(tick);
+        return;
+      }
+      start ??= now;
+      const done = this.advance(now - start);
+      root?.style.setProperty('--kepler-flat-opacity', String(this.nativeOpacity));
+      if (this.flatStart && this.nativeOpacity > 0 && !done) refresh();
+      deck.redraw('projection transition');
+      if (done) finish();
+      else if (running) frame = requestAnimationFrame(tick);
+    };
+    let frame = requestAnimationFrame(tick);
+    return () => {
+      running = false;
+      cancelAnimationFrame(frame);
+      root?.style.removeProperty('--kepler-flat-opacity');
+    };
   }
 
   advance(elapsed: number) {
