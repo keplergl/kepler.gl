@@ -3,7 +3,7 @@
 
 import {Layer, LayerExtension, Viewport, WebMercatorViewport} from '@deck.gl/core';
 import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
-import {PathLayer} from '@deck.gl/layers';
+import {BitmapLayer, PathLayer} from '@deck.gl/layers';
 import {Matrix4, Quaternion} from '@math.gl/core';
 import type {MapState} from '@kepler.gl/types';
 
@@ -246,7 +246,13 @@ out float projectionMixOpacity;
       float mercY = clamp(asinh(sphere.z / max(length(sphere.xy), 1e-8)), -PI, PI);
       float x = (longitude + PI) * (256. / PI);
       x -= 512. * floor((x - projectionMix.referenceX) / 512. + 0.5);
-      float dl = x * (PI / 256.) - PI - projectionMix.origin.x;
+      float flatX = x;
+#ifdef KEPLER_BITMAP_LONGITUDE
+      // The two edges of a worldwide image coincide on the sphere. Use the
+      // original mesh longitude to keep them distinct on the flat map.
+      flatX = (geometry.worldPosition.x + 180.) * (512. / 360.);
+#endif
+      float dl = flatX * (PI / 256.) - PI - projectionMix.origin.x;
       float dm = mercY - projectionMix.origin.z;
       float lat0 = projectionMix.origin.y;
       float cos0 = projectionMix.origin.w;
@@ -328,8 +334,12 @@ class ProjectionExtension extends LayerExtension<{
 }> {
   static extensionName = 'ProjectionExtension';
 
-  getShaders() {
-    return {modules: [projectionModule]};
+  getShaders(this: Layer, extension: ProjectionExtension) {
+    return {
+      modules: [projectionModule],
+      defines:
+        !extension.opts.basemap && this instanceof BitmapLayer ? {KEPLER_BITMAP_LONGITUDE: 1} : {}
+    };
   }
 
   draw(this: Layer, _params: unknown, extension: ProjectionExtension) {

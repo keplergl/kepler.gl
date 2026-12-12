@@ -1179,7 +1179,9 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
   layer.updateLayerVisConfig({alignMode: true});
   layer.onAlignImageClick([1, 0.5]);
   const originalBounds = {...layer.config.visConfig};
-  let previousBitmap;
+  const manager = new LayerManager(device);
+  manager.setProps({onError: error => t.error(error, 'bitmap changes projection')});
+  let previousState;
   for (const globe of [false, true, false]) {
     const viewport = new (globe ? GlobeViewport : WebMercatorViewport)({
       width: 800,
@@ -1196,26 +1198,19 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
       layerCallbacks: {}
     });
     const bitmap = renderedLayers[0];
-    if (previousBitmap) {
-      // deck transfers state by id; viewport changes alone do not update BitmapLayer.
-      bitmap.internalState = {
-        changeFlags: {
-          dataChanged: false,
-          propsChanged: false,
-          updateTriggersChanged: false,
-          viewportChanged: true,
-          stateChanged: false,
-          extensionsChanged: false
-        }
-      };
-      bitmap._diffProps(bitmap.props, previousBitmap.props);
-      t.ok(
-        bitmap.id !== previousBitmap.id ||
-          bitmap.shouldUpdateState({changeFlags: bitmap.internalState.changeFlags}),
-        'projection switch creates a new bitmap or invalidates its cached mesh and uniforms'
-      );
+    manager.setLayers([bitmap]);
+    manager.activateViewport(viewport);
+    bitmap.activateViewport(viewport);
+    if (previousState) {
+      t.equal(bitmap.internalState, previousState, 'keeps the layer that owns the image texture');
     }
-    previousBitmap = bitmap;
+    previousState = bitmap.internalState;
+    t.equal(
+      bitmap.state.coordinateConversion,
+      globe ? 1 : 0,
+      'uses the current texture coordinates'
+    );
+    t.equal(bitmap.state.mesh.vertexCount > 6, globe, 'tessellates only the globe mesh');
     const pending = renderedLayers.find(l => l.id === `${layer.id}-align-pending`);
     const position = pending.props.getPosition(pending.props.data[0]);
     t.ok(
@@ -1235,6 +1230,7 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
     }
     t.deepEqual(layer.config.visConfig, originalBounds, 'projection changes preserve saved bounds');
   }
+  manager.finalize();
   t.end();
 });
 

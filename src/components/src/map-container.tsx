@@ -88,6 +88,7 @@ import {
   rgbToHex,
   computeDeckEffects,
   getApplicationConfig,
+  getAnimatedVisibility,
   getCameraSnapshot,
   GetMapRef,
   getLayerBlendingParameters,
@@ -368,6 +369,7 @@ export default function MapContainerFactory(
       if (before === after) return null;
       let projection = state.projection;
       if (Boolean(before?.globe?.enabled) !== Boolean(after?.globe?.enabled)) {
+        const repeat = Boolean(getApplicationConfig().enableMapRepeat);
         const supported =
           before?.width > 1 &&
           before.height > 1 &&
@@ -382,7 +384,14 @@ export default function MapContainerFactory(
           !(props.visState?.editor?.visible && props.visState.editor.features?.length) &&
           !props.transparentBackground &&
           !props.visState?.annotations?.some(a => a.isVisible) &&
-          !props.visState?.layers?.some(l => l.config?.isVisible && l.type !== 'point') &&
+          !props.visState?.layers?.some(
+            l =>
+              l.type !== 'point' &&
+              // A single bitmap mesh can unfold into one flat world.
+              (l.type !== 'bitmap' || repeat) &&
+              l.config &&
+              getAnimatedVisibility(l.config, props.animationTimeMs)
+          ) &&
           getApplicationConfig().enableGlobeViewTransition &&
           typeof window !== 'undefined' &&
           window.WebGL2RenderingContext &&
@@ -390,13 +399,7 @@ export default function MapContainerFactory(
         // Reversing the halo fade only retargets opacity. The globe is still round.
         projection =
           supported && !(after.globe?.enabled && projection?.fadingAtmosphere)
-            ? new ProjectionMix(
-                before,
-                after,
-                props.index ?? 0,
-                Boolean(getApplicationConfig().enableMapRepeat),
-                projection ?? undefined
-              )
+            ? new ProjectionMix(before, after, props.index ?? 0, repeat, projection ?? undefined)
             : null;
       } else if (
         before?.width !== after?.width ||

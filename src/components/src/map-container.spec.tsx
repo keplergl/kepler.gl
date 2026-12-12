@@ -198,6 +198,58 @@ describe('globe view transitions', () => {
     expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
   });
 
+  test.each([0, 50])(
+    'projects a world bitmap between a flat view pitched at %s and the globe',
+    pitch => {
+      const bounds = [-180, -85.05112878, 180, 85.05112878];
+      const source = new Image();
+      source.src = 'black-marble.jpg';
+      const image = new BitmapOverlayLayer({id: 'black-marble', dataId: 'earth_at_night'});
+      image.updateLayerVisConfig({
+        boundsWest: bounds[0],
+        boundsSouth: bounds[1],
+        boundsEast: bounds[2],
+        boundsNorth: bounds[3]
+      });
+      const map = setup({
+        visState: {
+          ...StateWFiles.visState,
+          layers: [image],
+          layerData: [{imageUrl: source, bounds}],
+          layerOrder: [image.id]
+        },
+        generateDeckGLLayers: computeDeckLayers
+      });
+      map.switchTo(false, pitch);
+      const bitmap = () =>
+        map
+          .props()
+          .layers.flat(Infinity)
+          .find(l => l.id === image.id);
+      expect(bitmap().props.image).toBe(source);
+      for (const globe of [true, false]) {
+        map.switchTo(globe, pitch);
+        act(() => jest.advanceTimersByTime(430));
+        const mix = map.projection();
+        expect(mix.fraction).toBeGreaterThan(0);
+        expect(mix.fraction).toBeLessThan(1);
+        expect(bitmap().props.extensions.some(extension => extension.opts.mix === mix)).toBe(true);
+        expect(bitmap().props.bounds).toEqual(bounds);
+        act(() => jest.advanceTimersByTime(1200));
+        expect(map.projection()).toBeNull();
+        expect(bitmap().props.image).toBe(source);
+      }
+    }
+  );
+
+  test('keeps the native switch for a bitmap in a repeating flat map', () => {
+    initApplicationConfig({enableMapRepeat: true});
+    const bitmap = new BitmapOverlayLayer({id: 'image', dataId: 'world'});
+    const map = setup({visState: {...INITIAL_VIS_STATE, layers: [bitmap]}});
+    map.switchTo(true);
+    expect(map.projection()).toBeNull();
+  });
+
   test.each([1.25, GLOBE_MAX_ZOOM + 1])(
     'keeps the painted flat map at zoom %s while the globe tiles load',
     flatZoom => {
@@ -541,6 +593,7 @@ describe('globe view transitions', () => {
     'export',
     'uninitialized',
     'unsupported layer',
+    'animated visible unsupported layer',
     'custom views'
   ])('switches immediately for %s', reason => {
     if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
@@ -548,12 +601,21 @@ describe('globe view transitions', () => {
     const map = setup({
       isExport: reason === 'export',
       ...(reason === 'custom views' ? {deckGlProps: {views: () => [new MapView()]}} : {}),
-      ...(reason === 'unsupported layer'
+      ...(reason.includes('unsupported layer')
         ? {
+            animationTimeMs: 2000,
             visState: {
               ...INITIAL_VIS_STATE,
               layers: [
-                {id: 'arc', type: 'arc', config: {isVisible: true}, shouldRenderLayer: () => true}
+                {
+                  id: 'arc',
+                  type: 'arc',
+                  config:
+                    reason === 'unsupported layer'
+                      ? {isVisible: true}
+                      : {isVisible: false, propertyTransitions: visibilitySwitch(0, 1)},
+                  shouldRenderLayer: () => true
+                }
               ]
             }
           }
