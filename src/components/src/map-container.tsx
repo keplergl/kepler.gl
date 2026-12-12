@@ -6,7 +6,7 @@ import React, {Component, createRef} from 'react';
 import styled, {withTheme} from 'styled-components';
 import {Map as MapboxLegacyMap, MapRef} from 'react-map-gl/mapbox-legacy';
 import {Map as MaplibreMap} from '@vis.gl/react-maplibre';
-import {PickingInfo, MapView} from '@deck.gl/core';
+import {PickingInfo, MapView, type Layer as DeckLayer} from '@deck.gl/core';
 import DeckGL from '@deck.gl/react';
 import {createSelector, Selector} from 'reselect';
 import {useDroppable} from '@dnd-kit/core';
@@ -18,6 +18,14 @@ import {VisStateActions, MapStateActions, UIStateActions} from '@kepler.gl/actio
 import MapPopoverFactory from './map/map-popover';
 import MapControlFactory from './map/map-control';
 import MapScaleFactory from './map/map-scale';
+import {
+  ProjectionMix,
+  getProjectionState,
+  canTransitionView,
+  projectGlobeLayers,
+  projectLayers,
+  projectionTileset
+} from './map/projection-mix';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
@@ -335,6 +343,10 @@ export default function MapContainerFactory(
     }
 
     state = {
+      // Keep the last mapState prop so a globe mode change can be detected before rendering.
+      lastMapState: this.props.mapState,
+      // Holds both cameras and the animation progress during a switch. Null between switches.
+      globeTransition: null as ProjectionMix | null,
       // true for built-in kepler.gl styles (dark-matter, positron, …) and when the
       // basemap uses Mapbox-hosted tiles (mapbox:// sources).
       // For user-added custom styles (OpenFreeMap, CARTO self-hosted, …) MapLibre is
@@ -349,6 +361,10 @@ export default function MapContainerFactory(
       brushMousePosition: null as [number, number] | null
     };
 
+    static getDerivedStateFromProps(props, state) {
+      return getProjectionState(props, state);
+    }
+
     // Right-button press origin, used to ignore rotate/pitch drags.
     _rightPress: {x: number; y: number} | null = null;
 
@@ -362,6 +378,7 @@ export default function MapContainerFactory(
 
     componentWillUnmount() {
       this.unmounted = true;
+      this._stopProjection?.();
       if (this._map) {
         this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
         this._map.off(MAPBOXGL_RENDER, this._onMapRender);
@@ -374,7 +391,16 @@ export default function MapContainerFactory(
       unobserveDimensions(this._ref.current);
     }
 
-    componentDidUpdate(prevProps) {
+    componentDidUpdate(prevProps, prevState) {
+      if (prevState.globeTransition !== this.state.globeTransition) {
+        this._stopProjection?.();
+        this._stopProjection = this.state.globeTransition?.animate(
+          this._deck,
+          this._ref.current,
+          () => this.forceUpdate(),
+          () => this.setState({globeTransition: null})
+        );
+      }
       if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
         this._resolveAnnotationTerrain();
       }
@@ -397,6 +423,14 @@ export default function MapContainerFactory(
     _deck: any = null;
     _map: GetMapRef | null = null;
     _ref = createRef<HTMLDivElement>();
+    get _renderGlobe() {
+      const {globeTransition} = this.state;
+      const globe = this.props.mapState.globe ?? globeTransition?.globe;
+      return globeTransition && globe && !globe.enabled ? {...globe, enabled: true} : globe;
+    }
+
+    _stopProjection?: () => void;
+    _projectionTileset = projectionTileset(() => this.state.globeTransition?.surface ?? null);
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
     _basemapIdleListener: (() => void) | null = null;
@@ -1399,7 +1433,9 @@ export default function MapContainerFactory(
       } = this.props;
 
       const {hoverInfo, editor} = visState;
-      const {primaryMap, isInteractive, children} = options;
+      const {primaryMap, children} = options;
+      const {globeTransition} = this.state;
+      const isInteractive = options.isInteractive && !globeTransition;
 
       // disable double click zoom when editor is in any draw mode
       const {mapDraw} = mapControls;
@@ -1412,8 +1448,14 @@ export default function MapContainerFactory(
         getApplicationConfig().enableDrawOnMapSketches &&
         (editor.mode === EDITOR_MODES.DRAW_POINT || editor.mode === EDITOR_MODES.DRAW_LINESTRING);
 
-      const internalViewState = this.context?.getInternalViewState(index);
-      const internalMapState = {...mapState, ...internalViewState};
+      const internalViewState =
+        globeTransition?.globeCamera ?? this.context?.getInternalViewState(index);
+      const internalMapState = {
+        ...mapState,
+        ...internalViewState,
+        // The live camera can still carry the previous mode on the first render after a switch.
+        globe: this._renderGlobe
+      };
       const viewport = getViewportFromMapState(internalMapState);
 
       const editorFeatureSelectedIndex = this.selectedPolygonIndexSelector(this.props);
@@ -1459,7 +1501,7 @@ export default function MapContainerFactory(
         ? computeDeckEffects({visState, mapState, isExport: this.props.isExport})
         : [];
 
-      const isGlobeMode = mapState.globe?.enabled;
+      const isGlobeMode = internalMapState.globe?.enabled;
 
       // In globe mode with a non-default blend mode, forward pre-computed layer
       // rendering parameters into mapState so individual layers can merge them into
@@ -1535,12 +1577,12 @@ export default function MapContainerFactory(
 
       // In globe mode, prepend globe base layers and append top layers
       const globeBaseLayers =
-        isGlobeMode && mapState.globe
+        isGlobeMode && internalMapState.globe
           ? this.props.transparentBackground
             ? [getGlobeDepthDiskLayer({fillColor: [0, 0, 0, 0] as any})]
             : getGlobeBaseLayers({
                 mapboxApiAccessToken: mapboxApiAccessToken || '',
-                globe: mapState.globe,
+                globe: internalMapState.globe,
                 mapStyleType: mapStyle?.styleType,
                 basemapProvider: globeBasemapProvider,
                 // Use the live (internal) latitude so the tile LOD compensation
@@ -1551,10 +1593,10 @@ export default function MapContainerFactory(
               })
           : [];
       const globeTopLayers =
-        isGlobeMode && mapState.globe
+        isGlobeMode && internalMapState.globe
           ? this.props.transparentBackground
             ? []
-            : getGlobeTopLayers({globe: mapState.globe, zoom: internalMapState.zoom})
+            : getGlobeTopLayers({globe: internalMapState.globe, zoom: internalMapState.zoom})
           : [];
       const cameraPathLayers =
         !this.props.isExport &&
@@ -1583,20 +1625,28 @@ export default function MapContainerFactory(
               mapState: internalMapState
             })
           : [];
-      const finalDeckGlLayers = isGlobeMode
-        ? [
-            ...globeBaseLayers,
-            ...deckGlLayers,
-            ...cameraPathLayers,
-            ...brushLayers,
-            ...globeTopLayers
-          ]
-        : [...deckGlLayers, ...cameraPathLayers, ...brushLayers];
+      const transitionsEnabled = canTransitionView(this.props);
+      const globeLayers = (layers: DeckLayer[]) =>
+        transitionsEnabled
+          ? projectGlobeLayers(layers, globeTransition, this._projectionTileset)
+          : layers;
+      const finalDeckGlLayers = [
+        ...globeLayers(globeBaseLayers),
+        ...(transitionsEnabled
+          ? projectLayers(deckGlLayers as unknown as DeckLayer[], globeTransition?.surface ?? null)
+          : deckGlLayers),
+        ...cameraPathLayers,
+        ...brushLayers,
+        ...globeLayers(globeTopLayers)
+      ];
 
       const views = deckGlProps?.views
         ? deckGlProps?.views()
         : isGlobeMode
         ? new KeplerGlobeView({
+            // Deck keys the native basemap subtree by view ID. Keep the flat
+            // view's key while its canvas is visible on either handoff.
+            id: globeTransition ? MapView.displayName : undefined,
             resolution: 5,
             // The visible background around the globe is painted by the map
             // container's CSS background (see styleSelector), NOT by a per-view
@@ -1716,6 +1766,7 @@ export default function MapContainerFactory(
                 : null
             }
             onClick={(data, event) => {
+              if (globeTransition) return;
               // @ts-ignore
               normalizeEvent(event.srcEvent, viewport);
 
@@ -1749,7 +1800,7 @@ export default function MapContainerFactory(
             onError={this._onDeckError}
             ref={comp => {
               // @ts-ignore
-              if (comp && comp.deck && !this._deck) {
+              if (comp && comp.deck && (!this._deck || (primaryMap && !this._deck.isInitialized))) {
                 // @ts-ignore
                 this._deck = comp.deck;
               }
@@ -1767,7 +1818,9 @@ export default function MapContainerFactory(
               }
             }}
           >
-            {children}
+            {/* The shorthand map child is cloned by deck.gl with its own camera and style.
+                Keep the native basemap at the flat camera until its handoff is complete. */}
+            {globeTransition && primaryMap ? () => children : children}
           </DeckGL>
           {isInteractive &&
             this._canEditCameraTourPath() &&
@@ -1965,8 +2018,12 @@ export default function MapContainerFactory(
       const effectiveMaxPitch = useMapboxAdapter
         ? Math.min(configMaxPitch, MAPBOX_MAX_PITCH)
         : configMaxPitch;
+      const {globeTransition} = this.state;
       const mapProps: Record<string, any> = {
         ...internalViewState,
+        // The native map enforces zoom limits independently of viewState. Keep
+        // its flat limits while the globe camera moves to its own zoom range.
+        ...globeTransition?.flatZoomBounds,
         maxPitch: effectiveMaxPitch,
         preserveDrawingBuffer: this.props.isExport ?? false,
         mapboxAccessToken: currentStyle?.accessToken || mapboxApiAccessToken,
@@ -1988,6 +2045,9 @@ export default function MapContainerFactory(
       const hasGeocoderLayer = Boolean(layers.find(l => l.id === GEOCODER_LAYER_ID));
       const isSplit = Boolean(mapState.isSplit);
 
+      const flatMapStyle = globeTransition
+        ? {opacity: `var(--kepler-flat-opacity, ${globeTransition.nativeOpacity})`}
+        : undefined;
       const deck = this._renderDeckOverlay(layersForDeck, {
         primaryMap: true,
         isInteractive: true,
@@ -1996,11 +2056,20 @@ export default function MapContainerFactory(
             key={`bottom-${baseMapLibraryName}`}
             {...mapProps}
             mapStyle={
-              mapState.globe?.enabled
+              mapState.globe?.enabled && !globeTransition
                 ? EMPTY_MAPBOX_STYLE
                 : mapStyle.bottomMapStyle ?? EMPTY_MAPBOX_STYLE
             }
             {...bottomMapContainerProps}
+            {...(globeTransition && {
+              style: {
+                position: 'absolute',
+                zIndex: -1,
+                ...bottomMapContainerProps?.style,
+                ...flatMapStyle
+              },
+              viewState: globeTransition.flat
+            })}
             ref={this._setMapRef}
           />
         )
@@ -2132,10 +2201,10 @@ export default function MapContainerFactory(
             setSelectedAnnotation={visStateActions.setSelectedAnnotation}
           />
           {this.props.children}
-          {mapStyle.topMapStyle && !mapState.globe?.enabled ? (
+          {mapStyle.topMapStyle && (!mapState.globe?.enabled || globeTransition) ? (
             <ResolvedMapComponent
               key={`top-${baseMapLibraryName}`}
-              viewState={internalViewState}
+              viewState={globeTransition?.flat ?? internalViewState}
               maxPitch={effectiveMaxPitch}
               mapStyle={mapStyle.topMapStyle}
               style={MAP_STYLE.top}
@@ -2153,6 +2222,9 @@ export default function MapContainerFactory(
                   }
                 : {})}
               {...topMapContainerProps}
+              {...(flatMapStyle && {
+                style: {...MAP_STYLE.top, ...topMapContainerProps?.style, ...flatMapStyle}
+              })}
             />
           ) : null}
 
@@ -2162,7 +2234,7 @@ export default function MapContainerFactory(
                 {primaryMap: false, isInteractive: false}
               )
             : null}
-          {this._renderMapPopover()}
+          {!globeTransition && this._renderMapPopover()}
           {!isExport && primary !== isSplit ? (
             <LoadingIndicator
               isVisible={Boolean(isLoadingIndicatorVisible || this.anyActiveLayerLoading)}
@@ -2188,7 +2260,7 @@ export default function MapContainerFactory(
               datasetAttributions={datasetAttributions}
               baseMapLibraryConfig={baseMapLibraryConfig}
               globeAttributions={getGlobeBasemapAttributions({
-                globe: mapState.globe,
+                globe: this._renderGlobe,
                 mapboxApiAccessToken,
                 mapStyleType: mapStyle?.styleType,
                 basemapProvider: resolveGlobeBasemapProvider(
@@ -2236,12 +2308,12 @@ export default function MapContainerFactory(
       const baseMapLibraryConfig = applicationConfig.baseMapLibraryConfig[baseMapLibraryName];
       const {enableMapContextMenu} = applicationConfig;
 
-      let containerStyle = this.styleSelector(this.props);
-      if (
-        !this.props.transparentBackground &&
-        this.props.mapState.globe?.enabled &&
-        this.props.mapState.globe.config.stars
-      ) {
+      const {mapState} = this.props;
+      const globe = this._renderGlobe;
+      let containerStyle = this.styleSelector(
+        globe === mapState.globe ? this.props : {...this.props, mapState: {...mapState, globe}}
+      );
+      if (!this.props.transparentBackground && globe?.enabled && globe.config.stars) {
         const camera = this.context?.getInternalViewState(this.props.index) || this.props.mapState;
         containerStyle = {
           ...containerStyle,

@@ -220,5 +220,6 @@ export function enrichedRenderLayers(layer: any, ParentClass: any): any {
     }
   }
   const rendered = (ParentClass.prototype as any).renderLayers.call(layer);
-  return appendAggregationCountLabels(layer, ParentClass.layerName, rendered);
+  const layers = appendAggregationCountLabels(layer, ParentClass.layerName, rendered);
+  return props._projectGlobeSubLayers ? props._projectGlobeSubLayers(layers) : layers;
 }
