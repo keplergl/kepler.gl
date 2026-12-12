@@ -97,7 +97,7 @@ export class AtmosphereLayerRealistic extends SimpleMeshLayer<any, AtmosphereLay
   static layerName = 'AtmosphereLayerRealistic';
 
   draw({uniforms}: {uniforms: object}): void {
-    const {config, zoomFade} = this.props;
+    const {config, zoomFade, opacity} = this.props;
     const model = this.state.model;
     if (model) {
       (model as any).props.uniforms = {
@@ -105,7 +105,7 @@ export class AtmosphereLayerRealistic extends SimpleMeshLayer<any, AtmosphereLay
         ...ATMOSPHERE_UNIFORMS,
         fTerminatorOpacityFactor: config.terminator ? config.terminatorOpacity : 0,
         v3SunPos: config.azimuth ? angleToSunPos(toRadians(config.azimuthAngle)) : v3SunPosNow,
-        fAtmosphereZoomFade: zoomFade
+        fAtmosphereZoomFade: zoomFade * opacity
       };
     }
     super.draw({uniforms});
@@ -226,14 +226,14 @@ export class AtmosphereSkyLayerRealistic extends SimpleMeshLayer<any, Atmosphere
   static layerName = 'AtmosphereSkyLayerRealistic';
 
   draw({uniforms}: {uniforms: object}): void {
-    const {config, zoomFade} = this.props;
+    const {config, zoomFade, opacity} = this.props;
     const model = this.state.model;
     if (model) {
       (model as any).props.uniforms = {
         ...(model as any).props.uniforms,
         ...ATMOSPHERE_UNIFORMS,
         v3SunPos: config.azimuth ? angleToSunPos(toRadians(config.azimuthAngle)) : v3SunPosNow,
-        fAtmosphereZoomFade: zoomFade
+        fAtmosphereZoomFade: zoomFade * opacity
       };
     }
     super.draw({uniforms});
@@ -414,14 +414,14 @@ export class AtmosphereHugeHaloLayer extends SimpleMeshLayer<any, AtmosphereLaye
   static layerName = 'AtmosphereHugeHaloLayer';
 
   draw({uniforms}: {uniforms: object}): void {
-    const {config, zoomFade} = this.props;
+    const {config, zoomFade, opacity} = this.props;
     const model = this.state.model;
     if (model) {
       (model as any).props.uniforms = {
         ...(model as any).props.uniforms,
         ...HUGE_HALO_UNIFORMS,
         fHaloOpacity: resolveHugeHaloOpacity(config),
-        fAtmosphereZoomFade: zoomFade
+        fAtmosphereZoomFade: zoomFade * opacity
       };
     }
     super.draw({uniforms});

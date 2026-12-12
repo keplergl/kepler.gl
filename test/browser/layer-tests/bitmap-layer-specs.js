@@ -4,6 +4,7 @@
 import test from 'tape-catch';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {DatasetType} from '@kepler.gl/constants';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {validateLayerWithData} from '@kepler.gl/reducers';
 import {visStateSchema, CURRENT_VERSION} from '@kepler.gl/schemas';
 import {LayerManager, WebMercatorViewport, _GlobeViewport as GlobeViewport} from '@deck.gl/core';
@@ -1179,7 +1180,9 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
   layer.updateLayerVisConfig({alignMode: true});
   layer.onAlignImageClick([1, 0.5]);
   const originalBounds = {...layer.config.visConfig};
-  let previousBitmap;
+  const manager = new LayerManager(device);
+  manager.setProps({onError: error => t.error(error, 'bitmap changes projection')});
+  let previousState;
   for (const globe of [false, true, false]) {
     const viewport = new (globe ? GlobeViewport : WebMercatorViewport)({
       width: 800,
@@ -1196,26 +1199,19 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
       layerCallbacks: {}
     });
     const bitmap = renderedLayers[0];
-    if (previousBitmap) {
-      // deck transfers state by id; viewport changes alone do not update BitmapLayer.
-      bitmap.internalState = {
-        changeFlags: {
-          dataChanged: false,
-          propsChanged: false,
-          updateTriggersChanged: false,
-          viewportChanged: true,
-          stateChanged: false,
-          extensionsChanged: false
-        }
-      };
-      bitmap._diffProps(bitmap.props, previousBitmap.props);
-      t.ok(
-        bitmap.id !== previousBitmap.id ||
-          bitmap.shouldUpdateState({changeFlags: bitmap.internalState.changeFlags}),
-        'projection switch creates a new bitmap or invalidates its cached mesh and uniforms'
-      );
+    manager.setLayers([bitmap]);
+    manager.activateViewport(viewport);
+    bitmap.activateViewport(viewport);
+    if (previousState) {
+      t.equal(bitmap.internalState, previousState, 'keeps the layer that owns the image texture');
     }
-    previousBitmap = bitmap;
+    previousState = bitmap.internalState;
+    t.equal(
+      bitmap.state.coordinateConversion,
+      globe ? 1 : 0,
+      'uses the current texture coordinates'
+    );
+    t.equal(bitmap.state.mesh.vertexCount > 6, globe, 'tessellates only the globe mesh');
     const pending = renderedLayers.find(l => l.id === `${layer.id}-align-pending`);
     const position = pending.props.getPosition(pending.props.data[0]);
     t.ok(
@@ -1234,6 +1230,47 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
       );
     }
     t.deepEqual(layer.config.visConfig, originalBounds, 'projection changes preserve saved bounds');
+  }
+  manager.finalize();
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> disabled transitions preserve native flat and globe bitmaps', t => {
+  const {enableGlobeViewTransition} = getApplicationConfig();
+  initApplicationConfig({enableGlobeViewTransition: false});
+  try {
+    for (const rotation of [0, 20]) {
+      const layer = createBitmapLayer({
+        visConfig: {rotation, boundsWest: -60, boundsSouth: -40, boundsEast: 60, boundsNorth: 40}
+      });
+      const flat = new WebMercatorViewport({width: 800, height: 600});
+      const globe = new GlobeViewport({width: 800, height: 600, resolution: 5});
+      const manager = new LayerManager(device, {viewport: flat});
+      const counts = [];
+      try {
+        for (const view of [flat, globe, flat]) {
+          const [bitmap] = layer.renderLayer({
+            data: layer.formatLayerData(MOCK_DATASETS),
+            mapState: {globe: {enabled: view === globe}},
+            visible: true,
+            layerCallbacks: {}
+          });
+          t.equal(
+            bitmap.id,
+            `${layer.id}${rotation ? '-warped' : ''}${view === globe ? '-globe' : ''}`
+          );
+          manager.activateViewport(view);
+          manager.setLayers([bitmap]);
+          counts.push(bitmap.state.mesh.vertexCount);
+        }
+        t.ok(counts[1] > counts[0], 'the globe has its own tessellated mesh');
+        t.equal(counts[2], counts[0], 'the flat mesh is restored');
+      } finally {
+        manager.finalize();
+      }
+    }
+  } finally {
+    initApplicationConfig({enableGlobeViewTransition});
   }
   t.end();
 });
