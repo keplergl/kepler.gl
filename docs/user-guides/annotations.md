@@ -20,11 +20,13 @@ Click the **Annotations** button in the map controls. Its tooltip reads **Show a
 
 Keep the panel open to edit annotations. Closing it hides editing handles while leaving visible annotations on the map.
 
+In **Dual Map** and **Swipe Compare**, choose **Left** or **Right** under **Add to pane**. The default is **Left**. In Dual Map, **Add** places the annotation at the selected map’s center. In Swipe Compare, it places the annotation in the visible part of the selected pane. If the divider covers that pane completely, move the divider to enable **Add**. To move an existing annotation, expand its settings and change **Map pane**.
+
 Each annotation's settings start with five type icons: **Text**, **Point**, **Arrow**, **Circle**, and **Ruler**. Click an icon to switch the annotation's type. The active type is highlighted; hover over an icon to see its name.
 
 ## Create a ruler
 
-1. Click **Add** in the Annotations panel. A point annotation appears at the map center.
+1. Click **Add** in the Annotations panel to create a point annotation.
 2. In the annotation's settings, click the **Ruler** icon, the last of the five type icons. If the settings are collapsed, click its entry in the panel to expand them.
 3. Drag the circular handle at either end of the line to set the measured span. Each handle moves its own endpoint.
 4. Drag the **Line Width** slider to choose a width from 1 to 10 pixels, and use **Color** to style the ruler. You can also focus the slider and use the arrow keys to adjust the width, or **Home** and **End** to select the minimum and maximum.
