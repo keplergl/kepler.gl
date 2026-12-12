@@ -502,7 +502,24 @@ test('#ScenegraphLayer -> geojson point altitude', t => {
   t.end();
 });
 
-test('#ScenegraphLayer -> reducer numeric filters without GPU extensions', t => {
+test('#ScenegraphLayer -> reducer filters without GPU extensions', t => {
+  const polygon = {
+    type: 'Feature',
+    id: 'model-placement-filter',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [31, 1.5],
+          [31.5, 1.5],
+          [31.5, 2.5],
+          [31, 2.5],
+          [31, 1.5]
+        ]
+      ]
+    }
+  };
   for (const columnMode of ['points', 'geojson']) {
     const table = new KeplerTable({info: {id: 'models'}, color: [1, 2, 3]});
     const rows = [0, 10, 20, 10].map((value, index) => [
@@ -587,6 +604,17 @@ test('#ScenegraphLayer -> reducer numeric filters without GPU extensions', t => 
       }
     };
     check('no filter skips invalid positions', [0, 1, 2]);
+    apply(VisStateActions.setPolygonFilterLayer(state.layers[0], polygon));
+    check('polygon keeps the model placed on the boundary', [1]);
+    apply(VisStateActions.addFilter('models'));
+    apply(VisStateActions.setFilter(1, 'name', 'value'));
+    apply(VisStateActions.setFilter(1, 'value', [0, 0]));
+    check('polygon intersects the numeric range', []);
+    apply(VisStateActions.removeFilter(1));
+    apply(VisStateActions.setFilter(0, 'inverted', true));
+    check('inverting the polygon keeps valid models outside', [0, 2]);
+    apply(VisStateActions.removeFilter(0));
+    check('clearing the polygon restores valid models', [0, 1, 2]);
     apply(VisStateActions.addFilter('models'));
     apply(VisStateActions.setFilter(0, 'name', 'value'));
     apply(VisStateActions.setFilter(0, 'value', [5, 15]));

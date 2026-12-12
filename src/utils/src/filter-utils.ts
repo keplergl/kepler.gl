@@ -666,6 +666,26 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
       return data => {
         return layer.isInPolygon(data, data.index, filter.value);
       };
+    case LAYER_TYPES.s2:
+    case LAYER_TYPES.a5:
+    case LAYER_TYPES.geohash:
+      return layer.hasAllColumns?.() === false
+        ? () => false
+        : data => layer.isInPolygon(dataContainer, data.index, filter.value);
+    case LAYER_TYPES['3D']:
+      if (layer.hasAllColumns?.() === false) {
+        return () => false;
+      }
+      return data => {
+        const position =
+          layer.config.columnMode === 'geojson' ? layer.centroids[data.index] : getPosition(data);
+        return (
+          hasFiniteLngLat(position) &&
+          position.every(Number.isFinite) &&
+          isInPolygon(position, filter.value)
+        );
+      };
+    case LAYER_TYPES.flowField:
     case LAYER_TYPES.heatmap:
     case LAYER_TYPES.contour:
       if (layer.centroids?.length) {

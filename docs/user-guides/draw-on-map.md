@@ -53,6 +53,8 @@ Polygons, rectangles, and circles can filter other layers so that only features 
 
 For a Flow layer, both the origin and destination must fall inside the shape or on its boundary. In H3 mode, the filter uses the cell centers.
 
+H3, S2, A5, and Geohash layers use cell centers. 3D Models use the location where each model is placed. Flow Field selects source observations before building its grid.
+
 Filtered shapes use a dashed outline. A filter icon appears on the shape; click it to select the filter.
 
 Points and lines cannot be used as filters.

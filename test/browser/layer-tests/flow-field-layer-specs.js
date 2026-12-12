@@ -1202,7 +1202,24 @@ test('#FlowFieldLayer -> formatLayerData from geojson centroids', t => {
   t.end();
 });
 
-test('#FlowFieldLayer -> reducer numeric filters reach every grid mode', t => {
+test('#FlowFieldLayer -> reducer numeric and polygon filters reach every grid mode', t => {
+  const polygon = {
+    type: 'Feature',
+    id: 'flow-observations-filter',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-122, 36],
+          [-121, 36],
+          [-121, 38],
+          [-122, 38],
+          [-122, 36]
+        ]
+      ]
+    }
+  };
   const features = Array.from({length: 12}, (_, index) => {
     const group = Math.floor(index / 4);
     const latitude = 37 + (index % 2) * 0.5;
@@ -1281,6 +1298,14 @@ test('#FlowFieldLayer -> reducer numeric filters reach every grid mode', t => {
         'no filter',
         Array.from({length: 12}, (_, index) => index)
       );
+      apply(VisStateActions.setPolygonFilterLayer(state.layers[0], polygon));
+      check('polygon selects observations before building the grid', [0, 1, 2, 3]);
+      apply(VisStateActions.addFilter(dataId));
+      apply(VisStateActions.setFilter(1, 'name', 'value'));
+      apply(VisStateActions.setFilter(1, 'value', [110, 120]));
+      check('polygon intersects the numeric filter', []);
+      apply(VisStateActions.removeFilter(1));
+      apply(VisStateActions.removeFilter(0));
       apply(VisStateActions.addFilter(dataId));
       apply(VisStateActions.setFilter(0, 'name', 'value'));
       apply(VisStateActions.setFilter(0, 'value', [100, 100]));

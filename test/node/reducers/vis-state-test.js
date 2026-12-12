@@ -5,6 +5,7 @@
 import test from 'tape-catch';
 import sinon from 'sinon';
 import {latLngToCell} from 'h3-js';
+import {lonLatToCell, u64ToHex} from 'a5-js';
 import * as arrow from 'apache-arrow';
 import {console as Console} from 'global/window';
 
@@ -8078,6 +8079,78 @@ test('#visStateReducer -> POLYGON: setPolygonFilterLayer: H3', t => {
     [1, 3, 5, 8],
     'should filter layer data'
   );
+  t.end();
+});
+
+testPolygonDomainModes('S2, A5 and Geohash polygon filters use cell centers', (t, enabled) => {
+  const dataId = 'cells';
+  const a5Inside = u64ToHex(lonLatToCell([-122.42, 37.77], 12));
+  const a5Outside = u64ToHex(lonLatToCell([-74, 40.71], 12));
+  const table = new KeplerTable({info: {id: dataId}, color: [0, 0, 0]});
+  table.importData({
+    data: {
+      fields: ['s2', 'a5', 'geohash', 'alternate'].map(name => ({name, type: 'string'})),
+      rows: [
+        [null, null, null, null],
+        ['invalid!', 'invalid!', 'invalid!', 'invalid!'],
+        ['80858004', a5Inside, '9q8yyk', '89c25a3'],
+        ['89c25a3', a5Outside, 'dr5reg', '80858004']
+      ]
+    }
+  });
+  let state = {...INITIAL_VIS_STATE, datasets: {[dataId]: table}};
+  const types = ['s2', 'a5', 'geohash'];
+  for (const type of types) {
+    state = reducer(
+      state,
+      VisStateActions.addLayer({id: type, type, config: {dataId, columns: {token: type}}})
+    );
+  }
+  const polygon = {
+    type: 'Feature',
+    id: 'san-francisco',
+    properties: {isClosed: true},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-123, 37],
+          [-122, 37],
+          [-122, 38],
+          [-123, 38],
+          [-123, 37]
+        ]
+      ]
+    }
+  };
+  state = reducer(state, VisStateActions.setFeatures([polygon]));
+
+  for (const type of types) {
+    t.ok(EDITOR_AVAILABLE_LAYERS.includes(type), `${type} is selectable in the polygon layer picker`);
+    const layer = state.layers.find(candidate => candidate.id === type);
+    state = reducer(
+      state,
+      VisStateActions.setPolygonFilterLayer(layer, state.filters[0]?.value ?? polygon)
+    );
+    t.deepEqual(layerDataIndexes(state, layer), [2], `${type} selects the cell centered inside`);
+  }
+  state = reducer(state, VisStateActions.applyCPUFilter(dataId));
+  t.deepEqual(state.datasets[dataId].filteredIdxCPU, [2], 'filtered export uses the selected cells');
+
+  const s2 = state.layers.find(layer => layer.id === 's2');
+  state = reducer(
+    state,
+    VisStateActions.layerConfigChange(s2, {columns: {token: {value: 'alternate', fieldIdx: 3}}})
+  );
+  t.deepEqual(
+    state.datasets[dataId].filteredIndexByLayer.s2,
+    enabled ? [3] : [2],
+    'rebinding follows the shared polygon refresh setting'
+  );
+  state = reducer(state, VisStateActions.setFilter(0, 'enabled', false));
+  state = reducer(state, VisStateActions.setFilter(0, 'enabled', true));
+  t.deepEqual(state.datasets[dataId].filteredIndexByLayer.s2, [3], 'reapplying uses the new column');
+
   t.end();
 });
 
