@@ -274,8 +274,7 @@ export default class ClusterLayer extends CompositeLayer {
   }
 
   renderLayers() {
-    const {id, radiusScale, visible, opacity, pickable, autoHighlight, highlightColor} = this
-      .props as Record<string, any>;
+    const {radiusScale} = this.props as Record<string, any>;
     const {cpuAggregator} = this.state as unknown as ClusterLayerState;
     const updateTriggers = this._getSublayerUpdateTriggers();
     const accessors = this._getSubLayerAccessors();
@@ -286,18 +285,13 @@ export default class ClusterLayer extends CompositeLayer {
     const clusters = cpuAggregator.state.layerData.data;
     // return props to the sublayer constructor
     const scatterplot = new ScatterplotLayer({
-      id: `${id}-cluster`,
+      ...this.getSubLayerProps({
+        id: 'cluster',
+        updateTriggers,
+        parameters: {depthMask: false}
+      }),
       data: clusters,
       radiusScale: metersPerPixel * radiusScale,
-      visible,
-      opacity,
-      pickable,
-      autoHighlight,
-      highlightColor,
-      updateTriggers,
-      parameters: {
-        depthMask: false
-      },
       ...accessors
     });
 

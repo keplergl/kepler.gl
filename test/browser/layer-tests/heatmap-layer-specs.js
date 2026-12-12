@@ -38,6 +38,7 @@ import KeplerHeatmapLayer from '../../../src/layers/src/heatmap-layer/deck-heatm
 import {createHeatmapSurfaceMesh} from '../../../src/layers/src/heatmap-layer/density-surface-mesh';
 import CustomDeckLightingEffect from '../../../src/effects/src/custom-deck-lighting-effect';
 import {device} from '@deck.gl/test-utils';
+import {projectLayer, ProjectionMix} from '../../../src/components/src/map/projection-mix';
 import {HeatmapLayer as DeckGLHeatmapLayer} from '@deck.gl/aggregation-layers';
 import {convertGeometryToWKB} from '@loaders.gl/gis';
 
@@ -2152,5 +2153,67 @@ test('#HeatmapLayer -> reuse color ramps until palette changes', t => {
   const empty = render().props.colorRange;
   t.deepEqual(empty, [], 'empty palettes remain empty');
   t.equal(render().props.colorRange, empty, 'empty palettes are cached too');
+  t.end();
+});
+
+test('#HeatmapLayer -> an unlit globe heatmap bends the display mesh and reuses density while moving', t => {
+  const state = {
+    ...INITIAL_MAP_STATE,
+    longitude: -122,
+    latitude: 37,
+    zoom: 6,
+    width: 800,
+    height: 600
+  };
+  const mix = new ProjectionMix(
+    state,
+    {...state, globe: {...state.globe, enabled: true}},
+    0,
+    false
+  );
+  const viewport = new _GlobeView().makeViewport({
+    width: 800,
+    height: 600,
+    viewState: mix.globeCamera
+  });
+  const manager = new LayerManager(device, {viewport});
+  const layer = projectLayer(
+    new KeplerHeatmapLayer({
+      id: 'unlit',
+      globeMode: true,
+      densityBounds: [-123, 36, -121, 38],
+      data: [[-122, 37]],
+      getPosition: d => d,
+      surface: false,
+      surfaceLighting: false,
+      weightsTextureSize: 128,
+      debounceTimeout: 0
+    }),
+    mix
+  );
+  try {
+    testRenderDeckLayer(t, 'unlit heatmap', [layer], {layerManager: manager});
+    const display = layer.getSubLayers()[0];
+    const model = display.state.model;
+    const weights = display.props.weightsTexture;
+    const extension = display.props.extensions.find(e => e.opts?.mix === mix);
+    t.ok(
+      model.vs.includes('projectionMix_project(gl_Position'),
+      'unlit vertices use the mixed surface'
+    );
+    t.ok(model.fs.includes('projectionMix_color(fragColor)'), 'unlit pixels obey its horizon');
+    for (const time of [200, 550]) {
+      mix.advance(time);
+      extension.draw.call(display, {}, extension);
+      t.equal(
+        model.shaderInputs.getUniformValues().projectionMix.curvature,
+        mix.cameraUniforms(viewport).curvature,
+        'the draw uses the current curvature'
+      );
+      t.equal(display.props.weightsTexture, weights, 'the display still samples the same density');
+    }
+  } finally {
+    manager.finalize();
+  }
   t.end();
 });

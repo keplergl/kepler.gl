@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {Layer, LayerExtension, Viewport, WebMercatorViewport} from '@deck.gl/core';
+import {Layer, LayerExtension, project, Viewport, WebMercatorViewport} from '@deck.gl/core';
+import type {CompositeLayerProps, LayersList} from '@deck.gl/core';
 import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
 import {BitmapLayer, PathLayer} from '@deck.gl/layers';
+import {ScenegraphLayer} from '@deck.gl/mesh-layers';
 import {Matrix4, Quaternion} from '@math.gl/core';
+import {
+  DeckGLClusterLayer,
+  EnhancedGridLayer,
+  EnhancedHexagonLayer
+} from '@kepler.gl/deckgl-layers';
 import type {MapState} from '@kepler.gl/types';
 
 type Camera = Pick<
@@ -207,10 +214,12 @@ function surfaceUniforms(cameras: ReturnType<typeof tangentCameras>, curvature: 
 
 const projectionModule = {
   name: 'projectionMix',
+  dependencies: [project],
   vs: `
 #define KEPLER_PROJECTION_MIX
 uniform projectionMixUniforms {
   mat4 surfaceMatrix;
+  float activeMix;
   float curvature;
   float referenceX;
   float fraction;
@@ -223,10 +232,101 @@ uniform projectionMixUniforms {
 } projectionMix;
 out float projectionMixHorizon;
 out float projectionMixOpacity;
+#ifdef KEPLER_RIGID_MODEL
+vec3 projectionMix_modelOffset;
+#endif
+void projectionMix_project(inout vec4 position, vec3 sphere, vec3 worldPosition) {
+  projectionMixHorizon = 1.;
+  projectionMixOpacity = 1.;
+  if (projectionMix.activeMix < 0.5) {
+    // The collision texture and its anchor lookups share the stationary globe.
+    if (projectionMix.activeMix < 0.) projectionMixHorizon = dot(sphere, project.cameraPosition - sphere);
+    return;
+  }
+#ifdef KEPLER_RIGID_MODEL
+  // Project one geographic anchor for the whole model, including its altitude.
+  sphere = project_position(worldPosition);
+  vec3 east = vec3(1., 0., 0.);
+#endif
+  float radius = max(length(sphere), 0.001);
+  float longitude = atan(sphere.x, -sphere.y);
+  float latitude = atan(sphere.z, length(sphere.xy));
+  float mercY = clamp(asinh(sphere.z / max(length(sphere.xy), 1e-8)), -PI, PI);
+  float x = (longitude + PI) * (256. / PI);
+  x -= 512. * floor((x - projectionMix.referenceX) / 512. + 0.5);
+  float flatX = x;
+#ifdef KEPLER_BITMAP_LONGITUDE
+  // The two edges of a worldwide image coincide on the sphere. Use the
+  // original mesh longitude to keep them distinct on the flat map.
+  flatX = (worldPosition.x + 180.) * (512. / 360.);
+#endif
+  float dl = flatX * (PI / 256.) - PI - projectionMix.origin.x;
+  float dm = mercY - projectionMix.origin.z;
+  float lat0 = projectionMix.origin.y;
+  float cos0 = projectionMix.origin.w;
+  float k = projectionMix.curvature;
+  float elevation = radius - 256.;
+  vec3 normal = vec3(0., 0., 1.);
+  vec3 surface = vec3(256. * cos0 * vec2(dl, dm), 0.);
+  if (k > 0.0001) {
+    // Radius 256/k gives a plane at zero curvature and the native globe at
+    // one. Close the longitude seam on the far side of the same sphere.
+    float a = mod(dl + PI, 2. * PI) - PI;
+    float longitudeArc = k * a + (1. - k) * PI * sign(a) * pow(abs(a) / PI, 1. / k);
+    // Difference of inverse-Mercator latitudes, evaluated without
+    // subtracting nearly equal angles when the surface is almost flat.
+    float halfMerc = 0.5 * k * dm;
+    float db = 2. * atan(sinh(halfMerc) / cosh(projectionMix.origin.z + halfMerc));
+    float maxLat = ${Math.atan(Math.sinh(Math.PI))};
+    db += k * (latitude - clamp(latitude, -maxLat, maxLat));
+    // The flat map stops at +/-85.05 degrees. Close both polar caps
+    // on the evolving sphere so its edge stays continuous at high latitude.
+    float pole = latitude < lat0 ? -PI * 0.5 : PI * 0.5;
+    float gap = latitude < lat0 ? projectionMix.poleGap.x : projectionMix.poleGap.y;
+    float toPole = abs(latitude - lat0) / max(abs(pole - lat0), 1e-6);
+    db += gap * pow(min(toPole, 1.), 1. / k);
+    float bentLat = lat0 + db;
+    float halfLon = sin(longitudeArc * 0.5), halfLat = sin(db * 0.5);
+    float chord = 2. * cos(bentLat) * halfLon * halfLon;
+    vec3 displacement = vec3(
+      cos(bentLat) * sin(longitudeArc),
+      sin(db) + sin(lat0) * chord,
+      -2. * halfLat * halfLat - cos0 * chord
+    );
+#ifdef KEPLER_RIGID_MODEL
+    float sinArc = sin(longitudeArc);
+    east = vec3(cos(longitudeArc), sin(lat0) * sinArc, -cos0 * sinArc);
+#endif
+    normal += displacement;
+    surface = (256. / k) * displacement;
+  }
+  float heightScale = mix(cos0 / max(cos(latitude), 0.085), 1., k);
+#ifdef KEPLER_RIGID_MODEL
+  // Deck's globe model axes point west, south and up. Transport that rigid
+  // frame to the bent surface, scaling all three axes equally.
+  mat3 modelFrame = mat3(-east, -cross(normal, east), normal);
+  surface += modelFrame * projectionMix_modelOffset * heightScale;
+#endif
+  position = projectionMix.surfaceMatrix * vec4(surface + normal * elevation * heightScale, 1.);
+  // A surface point is visible until its normal turns away from the eye.
+  projectionMixHorizon = dot(normal, projectionMix.eye - surface);
+  bool extraWorld = projectionMix.repeatWorld < 0.5 && (x < 0. || x > 512.);
+  float fade = smoothstep(0., ${HANDOFF / 2}, projectionMix.fraction);
+  projectionMixOpacity = projectionMix.tileOpacity * min(projectionMix.basemapOpacity, extraWorld ? fade : 1.);
+}
 `,
-  fs: 'in float projectionMixHorizon;\nin float projectionMixOpacity;',
+  fs: `
+#define KEPLER_PROJECTION_MIX
+in float projectionMixHorizon;
+in float projectionMixOpacity;
+void projectionMix_color(inout vec4 color) {
+  if (projectionMixHorizon < 0. || projectionMixOpacity <= 0.) discard;
+  color.a *= projectionMixOpacity;
+}
+`,
   uniformTypes: {
     surfaceMatrix: 'mat4x4<f32>',
+    activeMix: 'f32',
     curvature: 'f32',
     referenceX: 'f32',
     fraction: 'f32',
@@ -238,68 +338,17 @@ out float projectionMixOpacity;
     tileOpacity: 'f32'
   },
   inject: {
-    'vs:DECKGL_FILTER_GL_POSITION': `
-      vec3 sphere = geometry.position.xyz;
-      float radius = max(length(sphere), 0.001);
-      float longitude = atan(sphere.x, -sphere.y);
-      float latitude = atan(sphere.z, length(sphere.xy));
-      float mercY = clamp(asinh(sphere.z / max(length(sphere.xy), 1e-8)), -PI, PI);
-      float x = (longitude + PI) * (256. / PI);
-      x -= 512. * floor((x - projectionMix.referenceX) / 512. + 0.5);
-      float flatX = x;
-#ifdef KEPLER_BITMAP_LONGITUDE
-      // The two edges of a worldwide image coincide on the sphere. Use the
-      // original mesh longitude to keep them distinct on the flat map.
-      flatX = (geometry.worldPosition.x + 180.) * (512. / 360.);
+    'vs:DECKGL_FILTER_SIZE': `
+#ifdef KEPLER_RIGID_MODEL
+      projectionMix_modelOffset = size;
 #endif
-      float dl = flatX * (PI / 256.) - PI - projectionMix.origin.x;
-      float dm = mercY - projectionMix.origin.z;
-      float lat0 = projectionMix.origin.y;
-      float cos0 = projectionMix.origin.w;
-      float k = projectionMix.curvature;
-      float elevation = radius - 256.;
-      vec3 normal = vec3(0., 0., 1.);
-      vec3 surface = vec3(256. * cos0 * vec2(dl, dm), 0.);
-      if (k > 0.0001) {
-        // Radius 256/k gives a plane at zero curvature and the native globe at
-        // one. Close the longitude seam on the far side of the same sphere.
-        float a = mod(dl + PI, 2. * PI) - PI;
-        float longitudeArc = k * a + (1. - k) * PI * sign(a) * pow(abs(a) / PI, 1. / k);
-        // Difference of inverse-Mercator latitudes, evaluated without
-        // subtracting nearly equal angles when the surface is almost flat.
-        float halfMerc = 0.5 * k * dm;
-        float db = 2. * atan(sinh(halfMerc) / cosh(projectionMix.origin.z + halfMerc));
-        float maxLat = ${Math.atan(Math.sinh(Math.PI))};
-        db += k * (latitude - clamp(latitude, -maxLat, maxLat));
-        // The flat map stops at +/-85.05 degrees. Close both polar caps
-        // on the evolving sphere so its edge stays continuous at high latitude.
-        float pole = latitude < lat0 ? -PI * 0.5 : PI * 0.5;
-        float gap = latitude < lat0 ? projectionMix.poleGap.x : projectionMix.poleGap.y;
-        float toPole = abs(latitude - lat0) / max(abs(pole - lat0), 1e-6);
-        db += gap * pow(min(toPole, 1.), 1. / k);
-        float bentLat = lat0 + db;
-        float halfLon = sin(longitudeArc * 0.5), halfLat = sin(db * 0.5);
-        float chord = 2. * cos(bentLat) * halfLon * halfLon;
-        vec3 displacement = vec3(
-          cos(bentLat) * sin(longitudeArc),
-          sin(db) + sin(lat0) * chord,
-          -2. * halfLat * halfLat - cos0 * chord
-        );
-        normal += displacement;
-        surface = (256. / k) * displacement;
-      }
-      float heightScale = mix(cos0 / max(cos(latitude), 0.085), 1., k);
-      position = projectionMix.surfaceMatrix * vec4(surface + normal * elevation * heightScale, 1.);
-      // A surface point is visible until its normal turns away from the eye.
-      projectionMixHorizon = dot(normal, projectionMix.eye - surface);
-      bool extraWorld = projectionMix.repeatWorld < 0.5 && (x < 0. || x > 512.);
-      float fade = smoothstep(0., ${HANDOFF / 2}, projectionMix.fraction);
-      projectionMixOpacity = projectionMix.tileOpacity * min(projectionMix.basemapOpacity, extraWorld ? fade : 1.);
     `,
-    'fs:DECKGL_FILTER_COLOR': `
-      if (projectionMixHorizon < 0. || projectionMixOpacity <= 0.) discard;
-      color.a *= projectionMixOpacity;
-    `
+    'vs:DECKGL_FILTER_GL_POSITION': {
+      // Apply collision priority and visibility to the final projected vertex.
+      order: -1,
+      injection: 'projectionMix_project(position, geometry.position.xyz, geometry.worldPosition);'
+    },
+    'fs:DECKGL_FILTER_COLOR': 'projectionMix_color(color);'
   }
 };
 
@@ -328,22 +377,38 @@ function referenceX(flat: WebMercatorViewport, longitude?: number) {
 }
 
 class ProjectionExtension extends LayerExtension<{
-  mix: ProjectionMix;
+  mix: ProjectionMix | null;
   basemap?: BasemapPart;
   strip?: number;
 }> {
   static extensionName = 'ProjectionExtension';
 
   getShaders(this: Layer, extension: ProjectionExtension) {
+    // A heatmap aggregates weights offscreen in Mercator. Its display mesh
+    // inherits the extension and projects the finished texture.
+    if (this.isComposite || this.context.device?.type === 'webgpu') return null;
     return {
       modules: [projectionModule],
-      defines:
-        !extension.opts.basemap && this instanceof BitmapLayer ? {KEPLER_BITMAP_LONGITUDE: 1} : {}
+      defines: {
+        ...(!extension.opts.basemap && this instanceof BitmapLayer && {KEPLER_BITMAP_LONGITUDE: 1}),
+        ...(this instanceof ScenegraphLayer &&
+          ['default', 'lnglat'].includes(this.props.coordinateSystem) && {KEPLER_RIGID_MODEL: 1})
+      }
     };
   }
 
-  draw(this: Layer, _params: unknown, extension: ProjectionExtension) {
+  draw(
+    this: Layer,
+    params: {shaderModuleProps?: {collision?: {drawToCollisionMap?: boolean}}},
+    extension: ProjectionExtension
+  ) {
+    if (this.context.device?.type === 'webgpu') return;
     const {mix, basemap, strip} = extension.opts;
+    const collisionPass = params.shaderModuleProps?.collision?.drawToCollisionMap;
+    if (!mix || collisionPass) {
+      this.setShaderModuleProps({projectionMix: {activeMix: mix && collisionPass ? -1 : 0}});
+      return;
+    }
     const frame = mix.cameraUniforms(this.context.viewport);
     const tile = basemap && strip === undefined ? getBasemapTile(this) : undefined;
     const stroke = Boolean(basemap) && this instanceof PathLayer;
@@ -355,6 +420,7 @@ class ProjectionExtension extends LayerExtension<{
     this.setShaderModuleProps({
       projectionMix: {
         ...frame,
+        activeMix: 1,
         tileOpacity: tileVisible ? strokeOpacity : 0,
         referenceX: referenceX(mix.flat, tile ? (tile.bbox.west + tile.bbox.east) / 2 : strip),
         fraction: mix.fraction,
@@ -422,13 +488,47 @@ export function projectionTileset(getMix: () => ProjectionMix | null): typeof Ti
 
 export function projectLayer(
   layer: Layer,
-  mix: ProjectionMix,
+  mix: ProjectionMix | null,
   basemap?: BasemapPart,
   strip?: number
 ) {
-  return layer.clone({
-    extensions: [...layer.props.extensions, new ProjectionExtension({mix, basemap, strip})]
-  });
+  // glTF mesh programs are created once when the asset loads. Keep the hook
+  // installed so a switch only changes uniforms and preserves the live model.
+  if (!mix && !(layer instanceof ScenegraphLayer)) return layer;
+  const extension = new ProjectionExtension({mix, basemap, strip});
+  if (
+    mix &&
+    (layer instanceof EnhancedGridLayer ||
+      layer instanceof EnhancedHexagonLayer ||
+      layer instanceof DeckGLClusterLayer)
+  ) {
+    // Changing extensions on a deck aggregation layer destroys its aggregator.
+    // Only its cell and label programs need the projection.
+    const cells = layer instanceof DeckGLClusterLayer ? 'cluster' : 'cells';
+    const {_subLayerProps, renderCountLabels} = layer.props as CompositeLayerProps & {
+      renderCountLabels?: (data: unknown[]) => LayersList;
+    };
+    const overrides = _subLayerProps?.[cells];
+    return layer.clone({
+      _subLayerProps: {
+        ..._subLayerProps,
+        [cells]: {
+          ...overrides,
+          extensions: [...(overrides?.extensions ?? []), extension]
+        }
+      },
+      ...(renderCountLabels && {
+        renderCountLabels: (data: unknown[]) => {
+          const labels = renderCountLabels(data) ?? [];
+          return (labels as Layer[])
+            .flat(Infinity)
+            .filter(Boolean)
+            .map(label => projectLayer(label, mix));
+        }
+      })
+    });
+  }
+  return layer.clone({extensions: [...layer.props.extensions, extension]});
 }
 
 const ATMOSPHERE_FADE = {opacity: 180};

@@ -31,6 +31,7 @@
     "@deck.gl-community/editable-layers": "9.4.1",
     "@deck.gl/core": "^9.4.1",
     "@deck.gl/geo-layers": "^9.4.1",
+    "@deck.gl/mesh-layers": "^9.4.1",
     "@deck.gl/react": "^9.4.1",
     "@deck.gl/widgets": "^9.4.1",
     "@dnd-kit/core": "^6.1.0",

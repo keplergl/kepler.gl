@@ -1722,21 +1722,19 @@ export default function MapContainerFactory(
               mapState: internalMapState
             })
           : [];
-      const surfaceProjection = projection?.surface;
+      const projectedDataLayers = (deckGlLayers as unknown as DeckLayer[])
+        .flat(Infinity)
+        .filter(Boolean)
+        .map(layer => projectLayer(layer, projection?.surface ?? null));
       const finalDeckGlLayers = isGlobeMode
         ? [
             ...projectGlobeLayers(globeBaseLayers, projection, this._projectionTileset),
-            ...(surfaceProjection
-              ? (deckGlLayers as unknown as DeckLayer[])
-                  .flat(Infinity)
-                  .filter(Boolean)
-                  .map(layer => projectLayer(layer, surfaceProjection))
-              : deckGlLayers),
+            ...projectedDataLayers,
             ...cameraPathLayers,
             ...brushLayers,
             ...projectGlobeLayers(globeTopLayers, projection, this._projectionTileset)
           ]
-        : [...deckGlLayers, ...cameraPathLayers, ...brushLayers];
+        : [...projectedDataLayers, ...cameraPathLayers, ...brushLayers];
 
       const views = deckGlProps?.views
         ? deckGlProps?.views()

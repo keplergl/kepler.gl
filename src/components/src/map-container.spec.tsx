@@ -9,6 +9,7 @@ import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
+import {ScenegraphLayer} from '@deck.gl/mesh-layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
 import {EDITOR_MODES, GLOBE_MIN_ZOOM, GLOBE_MAX_ZOOM, MapViewMode} from '@kepler.gl/constants';
@@ -241,6 +242,36 @@ describe('globe view transitions', () => {
       act(() => jest.advanceTimersByTime(1200));
       expect(map.projection()).toBeNull();
       expect(bitmap().props.image).toBe(source);
+    }
+  });
+
+  test('a loaded glTF uses one projection program on the native and moving surfaces', () => {
+    const model = new ScenegraphLayer({id: 'model', data: [[179, 32]], getPosition: d => d});
+    const map = setup({generateDeckGLLayers: () => [model]});
+    const viewport = new GlobeViewport({longitude: 179, latitude: 32, zoom: 2});
+    const draw = () => {
+      const layer = map.props().layers.find(l => l.id === model.id);
+      const [extension] = layer.props.extensions;
+      const setShaderModuleProps = jest.fn();
+      const context = {viewport, device: {type: 'webgl'}};
+      const renderer = Object.assign(Object.create(layer), {context, setShaderModuleProps});
+      const program = extension.getShaders.call(renderer, extension);
+      extension.draw.call(renderer, {}, extension);
+      return {program, uniforms: setShaderModuleProps.mock.lastCall[0].projectionMix};
+    };
+    const native = draw();
+    expect(native.program.defines.KEPLER_RIGID_MODEL).toBe(1);
+    expect(native.uniforms.activeMix).toBe(0);
+    for (const globe of [true, false]) {
+      map.switchTo(globe, 50);
+      act(() => jest.advanceTimersByTime(500));
+      const bent = draw();
+      expect(bent.program).toEqual(native.program);
+      expect(bent.uniforms.activeMix).toBe(1);
+      expect(bent.uniforms.curvature).toBeGreaterThan(0);
+      expect(bent.uniforms.curvature).toBeLessThan(1);
+      act(() => jest.advanceTimersByTime(1200));
+      expect(draw()).toEqual(native);
     }
   });
 

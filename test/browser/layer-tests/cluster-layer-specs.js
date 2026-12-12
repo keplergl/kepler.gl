@@ -4,9 +4,15 @@
 import test from 'tape';
 import sinon from 'sinon';
 import Supercluster from 'supercluster';
-import {LayerManager, WebMercatorViewport} from '@deck.gl/core';
+import {LayerManager, WebMercatorViewport, _GlobeViewport} from '@deck.gl/core';
+import {ScatterplotLayer} from '@deck.gl/layers';
 import {device} from '@deck.gl/test-utils';
-import {DeckGLClusterLayer} from '@kepler.gl/deckgl-layers';
+import {
+  DeckGLClusterLayer,
+  EnhancedGridLayer,
+  EnhancedHexagonLayer
+} from '@kepler.gl/deckgl-layers';
+import {projectLayer, ProjectionMix} from '../../../src/components/src/map/projection-mix';
 
 import {
   testCreateCases,
@@ -745,6 +751,91 @@ test('#ClusterLayer -> meter groups survive camera changes, filter updates and u
   } finally {
     load.restore();
     manager.finalize();
+  }
+  t.end();
+});
+
+test('#Aggregation layers -> bins and their counts follow the same projection', t => {
+  const flat = {
+    ...INITIAL_MAP_STATE,
+    longitude: -122,
+    latitude: 37,
+    zoom: 5,
+    width: 800,
+    height: 600
+  };
+  const globe = {...flat, globe: {...flat.globe, enabled: true}};
+  const mix = new ProjectionMix(flat, globe, 0, false);
+  const view = new _GlobeViewport(mix.globeCamera);
+  for (const LayerClass of [EnhancedGridLayer, EnhancedHexagonLayer, DeckGLClusterLayer]) {
+    const manager = new LayerManager(device, {viewport: view});
+    const source = new LayerClass({
+      id: 'test-bins',
+      colorRange: [
+        [0, 0, 0],
+        [255, 255, 255]
+      ],
+      data: [{position: [-122, 37]}, {position: [-122, 37]}],
+      getPosition: d => d.position,
+      zoom: flat.zoom,
+      width: flat.width,
+      height: flat.height,
+      renderCountLabels: data => [
+        new ScatterplotLayer({id: 'counts', data, getPosition: d => d.position})
+      ],
+      onError: error => {
+        throw error;
+      }
+    });
+    try {
+      manager.setLayers([source]);
+      const aggregator = source.state.aggregator ?? source.state.cpuAggregator;
+      for (const projection of [mix, null]) {
+        const root = projectLayer(source, projection);
+        manager.setLayers([root]);
+        manager.updateLayers();
+        const [cells, counts] = root.getSubLayers();
+        t.equal(
+          root.state.aggregator ?? root.state.cpuAggregator,
+          aggregator,
+          'retains the aggregator'
+        );
+        t.deepEqual(
+          counts.props.data.map(d => d.count),
+          [2],
+          'retains both source rows in one bin'
+        );
+        if (projection) {
+          const extension = counts.props.extensions.find(e => e.opts?.mix === projection);
+          const uniforms = sinon.stub();
+          const renderLabel = {context: {viewport: view, device}, setShaderModuleProps: uniforms};
+          extension.draw.call(
+            renderLabel,
+            {shaderModuleProps: {collision: {drawToCollisionMap: true}}},
+            extension
+          );
+          t.ok(
+            uniforms.lastCall.args[0].projectionMix.activeMix < 0,
+            'count overlap uses the native globe anchors'
+          );
+          extension.draw.call(renderLabel, {}, extension);
+          t.equal(
+            uniforms.lastCall.args[0].projectionMix.activeMix,
+            1,
+            'visible counts use the moving surface'
+          );
+        }
+        for (const sublayer of [cells, counts]) {
+          t.equal(
+            sublayer.props.extensions.some(e => e.opts?.mix === mix),
+            Boolean(projection),
+            `${sublayer.id} follows the active projection`
+          );
+        }
+      }
+    } finally {
+      manager.finalize();
+    }
   }
   t.end();
 });
