@@ -66,6 +66,8 @@ test('demo runtime config respects Zarr availability and explicit overrides', as
     initApplicationConfig({enableZarrLayer: false});
     globalThis.fetch = async () => ({ok: false});
     await loadAndApplyRuntimeConfig();
+    t.equal(getApplicationConfig().database, originalConfig.database, 'Node keeps its database');
+    t.equal(getApplicationConfig().table, originalConfig.table, 'Node keeps its table class');
     if (getApplicationConfig().enableZarrLayer === false) {
       t.skip('Zarr layer is disabled (enableZarrLayer=false); enabled-default check skipped');
     } else {

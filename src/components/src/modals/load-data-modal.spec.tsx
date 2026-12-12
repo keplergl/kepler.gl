@@ -116,7 +116,8 @@ function renderAddDataDialog(
 }
 
 test('short and full labels share the same import actions', () => {
-  const {getByRole, getByText} = renderAddDataDialog(DemoLoadDataModal);
+  const {container, getByRole, getByText} = renderAddDataDialog(DemoLoadDataModal);
+  expect(container.querySelector('.file-uploader')).toBeInTheDocument();
   for (const [full, short] of [
     ['Load Map using URL', 'Map'],
     ['Load from Storage', 'From Storage'],
@@ -131,6 +132,8 @@ test('short and full labels share the same import actions', () => {
   expect(getByText('No storage provider available')).toBeInTheDocument();
   fireEvent.click(getByText('Samples'));
   expect(getByText('Example map')).toBeInTheDocument();
+  fireEvent.click(getByText('Add data', {exact: true}));
+  expect(container.querySelector('.file-uploader')).toBeInTheDocument();
 });
 
 test('the translated tab row allows wrapping and keeps Samples selectable', () => {

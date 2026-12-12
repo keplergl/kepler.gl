@@ -218,7 +218,11 @@ export interface LoadingMethod {
   id: string;
   label: string;
   elementType: React.ComponentType<any>;
-  tabElementType?: React.ComponentType<{onClick: React.MouseEventHandler; intl: IntlShape}>;
+  tabElementType?: React.ComponentType<{
+    onClick: React.MouseEventHandler;
+    intl: IntlShape;
+    className?: string;
+  }>;
 }
 
 export type LoadDataOptions = {
@@ -376,7 +380,7 @@ export function LoadDataModalFactory(
     replaceDatasetId,
     replaceDatasetLabel,
     ...restProps
-  }) => {
+  }: LoadDataModalProps) => {
     const intl = useIntl();
     const isReplace = Boolean(replaceDatasetId);
     const canPasteData =
@@ -429,6 +433,12 @@ export function LoadDataModalFactory(
       setTilesetDraft(null);
       toggleMethod(method);
     }, []);
+    const loadDataMethod = availableMethods.find(method => method.id === LOADING_METHODS.upload);
+    const enableLoadDataModal = useCallback(() => {
+      if (loadDataMethod) {
+        selectMethod(loadDataMethod);
+      }
+    }, [loadDataMethod, selectMethod]);
     const isUpload = currentMethod?.id === LOADING_METHODS.upload;
     const isTileset = currentMethod?.id === LOADING_METHODS.tileset;
     const showAddBar = isUpload || isTileset;
@@ -489,6 +499,7 @@ export function LoadDataModalFactory(
       fileLoading,
       fileLoadingProgress,
       isCloudMapLoading,
+      enableLoadDataModal,
       ...(isUpload
         ? {
             stagedToAdd,

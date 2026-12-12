@@ -3,11 +3,12 @@
 
 import esbuild from 'esbuild';
 import {replace} from 'esbuild-plugin-replace';
+import copy from 'esbuild-plugin-copy';
 import {dotenvRun} from '@dotenv-run/esbuild';
 
 import process from 'node:process';
 import fs from 'node:fs';
-import {execSync, spawn} from 'node:child_process';
+import {execFileSync, execSync, spawn} from 'node:child_process';
 import {join} from 'node:path';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -48,7 +49,10 @@ const KEPLER_SRC_ALIASES = Object.fromEntries(
     'charts',
     'components',
     'constants',
+    'deckgl-arrow-layers',
+    'deckgl-layers',
     'duckdb',
+    'effects',
     'layers',
     'localization',
     'mcp',
@@ -57,6 +61,8 @@ const KEPLER_SRC_ALIASES = Object.fromEntries(
     'schemas',
     'styles',
     'table',
+    'tasks',
+    'tasks-core',
     'utils'
   ].map(pkg => [`@kepler.gl/${pkg}`, join(SRC_DIR, pkg, 'src', 'index.ts')])
 );
@@ -66,6 +72,7 @@ const getKeplerAliases = () => ({
   // duckdb ships a components subpath (SqlPanel); esbuild picks the longest
   // matching alias key, so this wins for `@kepler.gl/duckdb/components`.
   '@kepler.gl/duckdb/components': join(SRC_DIR, 'duckdb', 'src', 'components', 'index.tsx'),
+  '@kepler.gl/duckdb/table': join(SRC_DIR, 'duckdb', 'src', 'table', 'index.ts'),
   // Chart factories live on a package subpath so the main components barrel
   // does not load `@kepler.gl/charts`. The `@kepler.gl/components` alias is a
   // file (index.ts), so this longer key is required.
@@ -171,11 +178,10 @@ const NODE_ENV = JSON.stringify(process.env.NODE_ENV || 'production');
 const config = {
   platform: 'browser',
   format: 'iife',
-  // Dependencies aliased to TypeScript source also need the root compiler
-  // settings. Erase type-only fields such as ColumnGeometry.attributes so
-  // they do not overwrite values initialized by the superclass.
+  // Use the demo's module resolution for DuckDB subpaths. Apply class-field
+  // semantics to aliased dependencies as well so H3 geometry keeps its attributes.
   tsconfigRaw: {
-    extends: join(__dirname, '../../tsconfig.json'),
+    extends: join(__dirname, 'tsconfig.json'),
     compilerOptions: {useDefineForClassFields: false}
   },
   logLevel: 'info',
@@ -270,7 +276,15 @@ const config = {
           }
         );
       }
-    }
+    },
+    // copy files to dist
+    copy({
+      resolveFrom: 'cwd',
+      assets: {
+        from: ['./src/static/_redirects'],
+        to: ['./dist/']
+      }
+    })
   ]
 };
 
@@ -364,6 +378,13 @@ function openURL(url) {
 }
 
 (async () => {
+  // The demo bundles processors from source. A clean Netlify checkout needs
+  // the Excel worker before esbuild can resolve its package import.
+  execFileSync(process.execPath, ['build-excel.mjs', '--worker-only'], {
+    cwd: join(SRC_DIR, 'processors'),
+    stdio: 'inherit'
+  });
+
   // Keep the HTML entry point in source control outside the generated output.
   // Both builds and dev sessions must work after dist has been removed.
   fs.mkdirSync('dist', {recursive: true});
@@ -408,10 +429,9 @@ function openURL(url) {
     // missing and the @sqlrooms UI — including the Radix dropdown/dialog
     // popups portaled to <body> — shipped unstyled.
     console.log('⚡ Building Tailwind CSS...');
-    execSync(
-      './node_modules/.bin/tailwindcss -i src/styles.css -o dist/tailwind.css --minify',
-      {stdio: 'inherit'}
-    );
+    execSync('./node_modules/.bin/tailwindcss -i src/styles.css -o dist/tailwind.css --minify', {
+      stdio: 'inherit'
+    });
 
     await esbuild
       .build({
@@ -476,10 +496,7 @@ function openURL(url) {
     await esbuild
       .context({
         ...config,
-        plugins: [
-          ...config.plugins,
-          ...(useDeckOverride ? [] : [dedupeWebglPlugin])
-        ],
+        plugins: [...config.plugins, ...(useDeckOverride ? [] : [dedupeWebglPlugin])],
         minify: false,
         sourcemap: true,
         alias: {
