@@ -9,7 +9,7 @@ import {isBlob} from 'es-toolkit';
 
 import {Layer as DeckLayer} from '@deck.gl/core';
 import {_Tile2DHeader as Tile2DHeader} from '@deck.gl/geo-layers';
-import {GeoJsonLayer, PathLayer} from '@deck.gl/layers';
+import {GeoJsonLayer, type GeoJsonLayerProps, PathLayer} from '@deck.gl/layers';
 import {ClipExtension, DataFilterExtension} from '@deck.gl/extensions';
 import {MVTSource, MVTTileSource} from '@loaders.gl/mvt';
 import {PMTilesSource, PMTilesTileSource} from '@loaders.gl/pmtiles';
@@ -946,11 +946,29 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           : (hoveredObject as any).id;
       }
 
+      const pointRadiusProps = {
+        getPointRadius: data.getPointRadius,
+        pointRadiusUnits: visConfig.radiusUnits ? 'pixels' : 'meters',
+        pointRadiusScale: radiusField ? visConfig.radius : 1,
+        pointRadiusMinPixels: 1
+      } satisfies Partial<GeoJsonLayerProps>;
+      const pointRadiusTriggers = {
+        getPointRadius: {
+          radius: visConfig.radius,
+          radiusField: this.config.radiusField,
+          radiusScale: this.config.radiusScale,
+          radiusDomain: this.config.radiusDomain,
+          radiusRange: visConfig.radiusRange,
+          currentTime: isIndexedField(radiusField) ? animationConfig.currentTime : null
+        }
+      };
+
       // Build per-tile clipped overlay to draw only the outer stroke of highlighted feature per tile
       const perTileOverlays = this._getPerTileOverlays(hoveredObject, {
         defaultLayerProps,
         visConfig,
         uniqueIdProperty,
+        pointRadiusProps: {...pointRadiusProps, updateTriggers: pointRadiusTriggers},
         getFilterCategory,
         // In globe mode use the lng/lat-based GlobeClipExtension for the hover
         // outline (see mvt-layer.ts: the stock common-space clip slices diagonally
@@ -981,15 +999,13 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           uniqueIdProperty,
           highlightedFeatureId,
           renderSubLayers: this.renderSubLayers,
-          pointRadiusUnits: visConfig.radiusUnits ? 'pixels' : 'meters',
-          pointRadiusScale: radiusField ? visConfig.radius : 1,
-
-          pointRadiusMinPixels: 1,
+          ...pointRadiusProps,
           autoHighlight: true,
           highlightColor: DEFAULT_HIGHLIGHT_FILL_COLOR,
           pickable: true,
           transitions,
           updateTriggers: {
+            ...pointRadiusTriggers,
             getFilterCategory,
             getFilterValue: {
               ...gpuFilter.filterValueUpdateTriggers,
@@ -1036,14 +1052,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
               sizeScale: this.config.sizeScale,
               sizeDomain: this.config.sizeDomain,
               currentTime: isIndexedField(sizeField) ? animationConfig.currentTime : null
-            },
-            getPointRadius: {
-              radius: visConfig.radius,
-              radiusField: this.config.radiusField,
-              radiusScale: this.config.radiusScale,
-              radiusDomain: this.config.radiusDomain,
-              radiusRange: visConfig.radiusRange,
-              currentTime: isIndexedField(radiusField) ? animationConfig.currentTime : null
             }
           },
           _subLayerProps: this.subLayerPropsSelector(visConfig, mapState),
@@ -1058,6 +1066,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
                 // @ts-expect-error props not typed?
                 ...objectHovered.sourceLayer?.props,
                 ...(this.getDefaultHoverLayerProps() as any),
+                ...pointRadiusProps,
                 visible: defaultLayerProps.visible,
                 wrapLongitude: false,
                 data: [hoveredObject],
@@ -1098,6 +1107,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       defaultLayerProps: any;
       visConfig: any;
       uniqueIdProperty?: string;
+      pointRadiusProps?: Partial<GeoJsonLayerProps>;
       isGlobeMode?: boolean;
       getFilterCategory: (feature: Feature) => number;
     }
@@ -1149,6 +1159,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
             : undefined;
           return new GeoJsonLayer({
             ...(this.getDefaultHoverLayerProps() as any),
+            ...options.pointRadiusProps,
             id: `${options.defaultLayerProps.id}-hover-outline-${tileId}`,
             visible: options.defaultLayerProps.visible,
             wrapLongitude: false,

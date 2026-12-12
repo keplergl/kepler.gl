@@ -527,6 +527,43 @@ test('#VectorTileLayer -> indexed categories refresh cached tiles and hover on t
   t.end();
 });
 
+test('#VectorTileLayer -> point highlights match the displayed marker radius', t => {
+  const {layer, table, features, render} = categoricalFilterFixture();
+  const feature = features[0];
+  const tile = {id: 'points', content: [feature]};
+  const pick = {picked: true, index: 0, object: feature, tile, layer: {props: {id: layer.id}}};
+  layer.tileDataset.getTiles = () => [tile];
+  layer.config.visConfig.radius = 3;
+  layer.config.radiusScale = 'linear';
+  layer.config.radiusDomain = [0, 10];
+  layer.config.visConfig.radiusRange = [0, 20];
+
+  for (const identified of [false, true]) {
+    if (identified) feature.properties.id = 'selected';
+    for (const pixels of [true, false]) {
+      layer.config.visConfig.radiusUnits = pixels;
+      for (const field of [null, table.fields[2]]) {
+        layer.config.radiusField = field;
+        const [base, highlight] = render([], pick);
+        for (const {props} of [base, highlight]) {
+          const radius =
+            typeof props.getPointRadius === 'function'
+              ? props.getPointRadius(feature)
+              : props.getPointRadius;
+          t.equal(
+            radius * props.pointRadiusScale,
+            field ? 60 : 3,
+            'uses the configured radius and scale'
+          );
+          t.equal(props.pointRadiusUnits, pixels ? 'pixels' : 'meters', 'uses the selected units');
+          t.equal(props.pointRadiusMinPixels, 1, 'keeps the one-pixel minimum');
+        }
+      }
+    }
+  }
+  t.end();
+});
+
 test('#VectorTileLayer -> categorical filters suppress stale hover outlines', t => {
   const {layer, features, filter, render} = categoricalFilterFixture();
   const tile = {
@@ -705,20 +742,24 @@ test('#VectorTileLayer -> radius range updates cached point attributes', t => {
   const points = [0, 10].map((value, index) => ({
     type: 'Feature',
     geometry: {type: 'Point', coordinates: [index, 0]},
-    properties: {trip_distance: value}
+    properties: {id: index + 1, trip_distance: value}
   }));
+  const tile = {id: 'points', index: {z: 2}, content: points};
+  const pick = {picked: true, index: 1, object: points[1], tile, layer: {props: {id: layer.id}}};
+  layer.tileDataset.getTiles = () => [tile];
   const manager = new LayerManager(device, {
     viewport: new WebMercatorViewport({width: 64, height: 64, longitude: 0, latitude: 0, zoom: 2})
   });
   const render = () => {
     const data = layer.formatLayerData(datasets, undefined, {});
-    const [tileLayer] = layer.renderLayer({
+    const [tileLayer, outline] = layer.renderLayer({
       data,
       gpuFilter: preparedDataset.gpuFilter,
       mapState: INITIAL_MAP_STATE,
       animationConfig: {},
       layerCallbacks: {},
-      visible: true
+      visible: true,
+      objectHovered: pick
     });
     // Use the production tile sublayer path with an already decoded tile; no network or WebGL draw.
     manager.setLayers([
@@ -726,16 +767,17 @@ test('#VectorTileLayer -> radius range updates cached point attributes', t => {
         ...tileLayer.props,
         id: 'radius-tile',
         data: points,
-        tile: {index: {z: 2}},
+        tile,
         extensions: []
-      })
+      }),
+      outline
     ]);
     return tileLayer;
   };
-  const attributes = () =>
+  const attributes = (id = 'radius-tile') =>
     manager
       .getLayers()
-      .find(deckLayer => deckLayer.id.endsWith('-points-circle'))
+      .find(deckLayer => deckLayer.id === `${id}-points-circle`)
       .getAttributeManager()
       .getAttributes();
   const radii = () => {
@@ -749,6 +791,9 @@ test('#VectorTileLayer -> radius range updates cached point attributes', t => {
   try {
     render();
     t.deepEqual(radii(), [2, 10], 'initial tile point radii follow the configured range');
+    const outlineRadius = () =>
+      attributes(`${layer.id}-hover-outline-${tile.id}`).instanceRadius.value[0];
+    t.equal(outlineRadius(), 10, 'the hovered point uses its field radius');
     const originalColors = Array.from(attributes().instanceFillColors.value);
     layer.updateLayerVisConfig({radiusRange: [20, 100]});
     const changed = render();
@@ -758,6 +803,7 @@ test('#VectorTileLayer -> radius range updates cached point attributes', t => {
       'the radius accessor uses the new range'
     );
     t.deepEqual(radii(), [20, 100], 'cached point attributes refresh to the new range');
+    t.equal(outlineRadius(), 100, 'the cached outline resizes while the same point is hovered');
     t.deepEqual(
       Array.from(attributes().instanceFillColors.value),
       originalColors,

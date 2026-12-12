@@ -276,7 +276,10 @@ export function getEditorLayer({
       : {},
     shadowEnabled: false,
     _subLayerProps: {
-      geojson: {shadowEnabled: false},
+      geojson: {
+        shadowEnabled: false,
+        pointRadiusUnits: mapState?.globe?.enabled ? 'meters' : 'pixels'
+      },
       guides: {shadowEnabled: false},
       tooltips: {
         shadowEnabled: false,

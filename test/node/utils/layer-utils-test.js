@@ -518,7 +518,7 @@ test('layerUtils -> point labels follow the rendered radius cap at high zoom', t
     {position: [0, 0], radius: 1},
     {position: [0, 0], radius: 50}
   ];
-  const render = (zoom, getRadius) =>
+  const render = (zoom, getRadius, latitude = 0) =>
     renderDeckGlLayer(
       {
         layer,
@@ -529,7 +529,7 @@ test('layerUtils -> point labels follow the rendered radius cap at high zoom', t
           getRadius
         },
         datasets: {survey: {gpuFilter: {filterRange: [], filterValueUpdateTriggers: {}}}},
-        mapState: {...INITIAL_MAP_STATE, latitude: 0, longitude: 0, zoom},
+        mapState: {...INITIAL_MAP_STATE, latitude, longitude: 0, zoom},
         interactionConfig: INITIAL_VIS_STATE.interactionConfig
       },
       {}
@@ -555,6 +555,12 @@ test('layerUtils -> point labels follow the rendered radius cap at high zoom', t
     sizedLabel.props.getPixelOffset(rows[1]),
     [cap + 20, 0],
     'a large field radius is capped'
+  );
+  const [, northernLabel] = render(22, getRadius, 60);
+  t.deepEqual(
+    rows.map(northernLabel.props.getPixelOffset),
+    rows.map(sizedLabel.props.getPixelOffset),
+    'flat-map label offsets match across latitudes both below and at the cap'
   );
   const [, lowZoomLabel] = render(14, getRadius);
   t.ok(
@@ -610,7 +616,7 @@ test('layerUtils -> point and line frame properties leave saved settings and dec
   for (const LayerClass of [PointLayer, LineLayer, PrivatePointLayer]) {
     const layer = new LayerClass({id: 'animated', dataId: 'survey'});
     layer.updateLayerVisConfig({
-      radius: 10,
+      radius: 1,
       thickness: 2,
       outline: true,
       filled: true,
@@ -670,12 +676,12 @@ test('layerUtils -> point and line frame properties leave saved settings and dec
       t.equal(animated.props.lineWidthScale, 5, 'point stroke interpolates');
       t.equal(
         animated.props.radiusScale,
-        original.props.radiusScale * 1.5,
+        original.props.radiusScale * 15,
         'point radius interpolates without rebuilding data'
       );
       t.equal(
         render(5000).props.radiusScale,
-        original.props.radiusScale * 2.5,
+        original.props.radiusScale * 25,
         'point radius holds its final value'
       );
       const hovered = renderDeckGlLayer(
