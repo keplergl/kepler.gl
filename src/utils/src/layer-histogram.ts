@@ -3,7 +3,12 @@
 
 import {NO_VALUE_COLOR, SCALE_TYPES} from '@kepler.gl/constants';
 import type {Bins, ColorRange, Field, KeplerLayer, VisualChannels} from '@kepler.gl/types';
-import {getCategoricalColorMap, getLayerColorScale, getLegendOfScale} from './data-scale-utils';
+import {
+  getCategoricalColorMap,
+  getIndexedColorScale,
+  getLayerColorScale,
+  getLegendOfScale
+} from './data-scale-utils';
 import {rgbToHex} from './color-utils';
 
 // These layers map one row to one feature's primary color. Trajectories,
@@ -137,8 +142,7 @@ export function getLayerHistogram(
     }
   }
 
-  const classifier = scale.copy();
-  classifier.scaleType = scaleType;
+  const classifier = getIndexedColorScale(scale, scaleType);
   let classes: LegendItem[];
   if (scaleType === SCALE_TYPES.customOrdinal) {
     const colorMap = range?.colorMap || getCategoricalColorMap(range?.colors || [], domain);
@@ -171,8 +175,6 @@ export function getLayerHistogram(
   } else {
     const scaleDomain = scale.domain();
     const scaleRange = scale.range();
-    const count = ordinal ? scaleDomain.length : scaleRange.length;
-    classifier.range(Array.from({length: count}, (_, index) => index));
     classes = getLegendOfScale({
       scale: classifier,
       scaleType,

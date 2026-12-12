@@ -233,7 +233,12 @@ const TEST_CASES = [
         tooltip: {enabled: false, fieldsToShow: {}, compareMode: false, compareType: 'absolute'},
         brush: {enabled: false, size: 0.5},
         coordinate: {enabled: false},
-        legend: {enabled: true, hideInvisibleLayers: true}
+        legend: {
+          enabled: true,
+          hideInvisibleLayers: true,
+          highlightRanges: true,
+          fadeOtherLayers: true
+        }
       }
     ],
     expected: {
@@ -245,7 +250,12 @@ const TEST_CASES = [
       },
       brush: {enabled: false, size: 0.5},
       coordinate: {enabled: false},
-      legend: {enabled: true, hideInvisibleLayers: true}
+      legend: {
+        enabled: true,
+        hideInvisibleLayers: true,
+        highlightRanges: true,
+        fadeOtherLayers: true
+      }
     }
   },
   {

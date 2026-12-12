@@ -524,6 +524,23 @@ test('#visStateSchema -> brush visibility round trips and preserves legacy maps'
   t.end();
 });
 
+test('#visStateSchema -> v1 -> legend range preferences round trip', t => {
+  const state = cloneDeep(StateWFilesFiltersLayerColor);
+  state.visState.interactionConfig.legend.config = {
+    hideInvisibleLayers: false,
+    highlightRanges: true,
+    fadeOtherLayers: true
+  };
+  const saved = SchemaManager.getConfigToSave(state);
+  const loaded = SchemaManager.parseSavedConfig(saved);
+  const reopened = mergeInteractions(INITIAL_VIS_STATE, loaded.visState.interactionConfig);
+  t.deepEqual(
+    reopened.interactionConfig.legend.config,
+    state.visState.interactionConfig.legend.config
+  );
+  t.end();
+});
+
 test('#visStateSchema -> v1 -> save load interaction', t => {
   const initialState = cloneDeep(StateWFilesFiltersLayerColor);
   const savedState = SchemaManager.getConfigToSave(initialState);
@@ -599,7 +616,9 @@ test('#visStateSchema -> v1 -> save load interaction', t => {
     },
     legend: {
       enabled: false,
-      hideInvisibleLayers: false
+      hideInvisibleLayers: false,
+      highlightRanges: false,
+      fadeOtherLayers: false
     },
     annotation: {
       enabled: false
@@ -687,7 +706,9 @@ test('#visStateSchema -> v1 -> save load interaction -> tooltip format', t => {
     },
     legend: {
       enabled: false,
-      hideInvisibleLayers: false
+      hideInvisibleLayers: false,
+      highlightRanges: false,
+      fadeOtherLayers: false
     },
     annotation: {
       enabled: false

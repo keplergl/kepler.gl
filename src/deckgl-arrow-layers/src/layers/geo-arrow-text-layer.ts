@@ -271,6 +271,7 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
       const layer = new TextLayer({
         ...this.getSubLayerProps(props),
         // preserve binded accessors, as they are overwriten back by pass-through accessors from extensions
+        getLegendClass: props.getLegendClass,
         getFiltered: props.getFiltered,
         getFilterValue: props.getFilterValue
       });

@@ -278,7 +278,7 @@ class Layer implements KeplerLayer {
   _oldDataUpdateTriggers: any;
 
   private ageStyleCache?: AgeStyleAccessorCache;
-  private ageStyleRowAccessor: (datum: any) => any = datum => datum;
+  protected visualChannelRowAccessor: (datum: any) => any = datum => datum;
 
   get supportsAgeStyle(): boolean {
     return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
@@ -1330,7 +1330,7 @@ class Layer implements KeplerLayer {
       }
     });
 
-    this.ageStyleRowAccessor = dataAccessor(dataContainer);
+    this.visualChannelRowAccessor = dataAccessor(dataContainer);
     return attributeAccessors;
   }
 
@@ -1675,7 +1675,7 @@ class Layer implements KeplerLayer {
       this.ageStyleCache = undefined;
       return opts;
     }
-    const rowAccessor = this.ageStyleRowAccessor;
+    const rowAccessor = this.visualChannelRowAccessor;
     const getTimestamp = datum => field.valueAccessor(rowAccessor(datum));
     const cache = this.ageStyleCache ?? (this.ageStyleCache = new AgeStyleAccessorCache());
     cache.update([style, field, time, dataset.dataContainer, dataset.dataRevision, rowAccessor]);

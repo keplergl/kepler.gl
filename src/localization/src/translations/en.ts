@@ -1251,6 +1251,8 @@ ${'```'}
     legendHint: 'Choose which layers appear in the map legend. Layers stay on the map.',
     legendEmpty: 'Add a layer to choose what appears in the legend.',
     legendHiddenByGroup: 'Hidden because a group is excluded from the legend',
+    legendHighlightRanges: 'Highlight selected range',
+    legendFadeOtherLayers: 'Also fade other layers',
     legendHideInvisible: 'Hide hidden layers in legend',
     legendAllLayers: 'All Layers',
     fadeOnZoom: 'Fade on zoom',

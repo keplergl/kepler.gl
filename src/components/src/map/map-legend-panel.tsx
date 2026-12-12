@@ -38,6 +38,7 @@ import useLegendPosition from '../hooks/use-legend-position';
 import MapControlPanelFactory, {MapControlPanelDragContext} from './map-control-panel';
 import MapControlTooltipFactory from './map-control-tooltip';
 import MapLegendFactory from './map-legend';
+import {LegendHighlightContext, useLegendHighlight} from './legend-highlight';
 import {snapToFloatingWidgets} from './floating-widget-snapping';
 import {restrictToWindowEdges} from '@dnd-kit/modifiers';
 
@@ -392,6 +393,7 @@ export type MapLegendPanelProps = {
   onLayerVisConfigChange?: (oldLayer: Layer, newVisConfig: Partial<LayerVisConfig>) => void;
   onToggleLayerVisibility?: (layer: Layer) => void;
   hideInvisibleLayers?: boolean;
+  legendHighlight?: ReturnType<typeof useLegendHighlight>;
   onToggleSplitMapViewport?: ActionHandler<typeof toggleSplitMapViewport>;
   isViewportUnsyncAllowed?: boolean;
   onClickControlBtn?: (e?: MouseEvent) => void;
@@ -431,6 +433,7 @@ const MapLegendPanelComponent = ({
   onLayerVisConfigChange,
   onToggleLayerVisibility,
   hideInvisibleLayers,
+  legendHighlight,
   onToggleSplitMapViewport,
   onClickControlBtn,
   activeSidePanel,
@@ -486,19 +489,21 @@ const MapLegendPanelComponent = ({
       isViewportUnsyncAllowed={isViewportUnsyncAllowed}
       className={className}
     >
-      <MapLegend
-        layers={layers}
-        layerOrder={layerOrder}
-        mapState={mapState}
-        disableEdit={disableEdit}
-        isExport={isExport}
-        onLayerVisConfigChange={onLayerVisConfigChange}
-        onToggleLayerVisibility={onToggleLayerVisibility}
-        hideInvisibleLayers={hideInvisibleLayers}
-        isSplit={isSplit}
-        splitMaps={splitMaps}
-        onMapToggleLayer={onToggleLayerForMap}
-      />
+      <LegendHighlightContext.Provider value={legendHighlight}>
+        <MapLegend
+          layers={layers}
+          layerOrder={layerOrder}
+          mapState={mapState}
+          disableEdit={disableEdit}
+          isExport={isExport}
+          onLayerVisConfigChange={onLayerVisConfigChange}
+          onToggleLayerVisibility={onToggleLayerVisibility}
+          hideInvisibleLayers={hideInvisibleLayers}
+          isSplit={isSplit}
+          splitMaps={splitMaps}
+          onMapToggleLayer={onToggleLayerForMap}
+        />
+      </LegendHighlightContext.Provider>
     </MapControlPanel>
   ) : null;
 

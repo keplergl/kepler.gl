@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {highlightLegendFeatures} from '../layer-legend-highlight';
 import type {LayerAnimatableProp} from '@kepler.gl/types';
 
 import * as arrow from 'apache-arrow';
@@ -1269,7 +1270,7 @@ export default class PointLayer extends Layer {
       ];
     };
 
-    return [
+    const rendered = [
       ...withGlow(
         new ScatterplotLayerClass({
           ...defaultLayerProps,
@@ -1396,6 +1397,17 @@ export default class PointLayer extends Layer {
           : opts
       )
     ];
+    return highlightLegendFeatures(
+      rendered,
+      opts.legendHighlight,
+      opts.dataset,
+      this.visualChannelRowAccessor,
+      Boolean(
+        opts.legendHighlight ||
+          (opts.interactionConfig?.legend?.enabled &&
+            opts.interactionConfig.legend.config?.highlightRanges)
+      )
+    );
   }
 
   hasHoveredObject(objectInfo: {index: number; orderedPointPosition?: number[]}) {

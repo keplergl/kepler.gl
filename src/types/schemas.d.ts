@@ -64,6 +64,8 @@ export type SavedInteractionConfig = {
   legend?: {
     enabled: boolean;
     hideInvisibleLayers?: boolean;
+    highlightRanges?: boolean;
+    fadeOtherLayers?: boolean;
   };
   zoomOpacity?: InteractionConfig['zoomOpacity']['config'] & {
     enabled: boolean;

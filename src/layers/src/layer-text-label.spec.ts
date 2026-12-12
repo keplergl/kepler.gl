@@ -5,7 +5,7 @@ import {Int32, Int64, Table, vectorFromArray} from 'apache-arrow';
 import {DataFilterExtension} from '@deck.gl/extensions';
 import KeplerTable from '@kepler.gl/table';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
-import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import {
   EnhancedMultiIconLayer,
   EnhancedTextBackgroundLayer,
@@ -230,6 +230,37 @@ function renderedTextLabel(layer: PointLayer, data, getPosition = undefined) {
 describe.each([false, true])('text label data refresh (Arrow: %s)', useArrow => {
   const readLabel = (rendered, index = 0) =>
     useArrow ? rendered.props.getText.get(index) : rendered.props.getText({index});
+
+  test('legend focus dims point fills and hides labels of nonmatching rows', () => {
+    const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
+      labelSnapshot(['A', 'B'], useArrow)
+    );
+    const layer = makeLabelLayer(dataset);
+    layer.updateLayerConfig({color: [20, 40, 60]});
+    const data = layer.formatLayerData({[dataset.id]: dataset}, null);
+    const [points, labels] = layer.renderLayer({
+      data,
+      dataset,
+      gpuFilter: dataset.gpuFilter,
+      layerCallbacks: {},
+      idx: 0,
+      visible: true,
+      interactionConfig: {brush: {enabled: false, config: {size: 1}}},
+      mapState: {latitude: 0, longitude: 0, zoom: 8, width: 800, height: 600},
+      legendHighlight: {layerId: layer.id, classIndex: 1, getRowClass: ({index}) => index}
+    });
+    for (const pass of [points, labels]) {
+      const classes = [0, 1].map(index =>
+        useArrow && pass === labels
+          ? pass.props.getFiltered({index}) - 2
+          : pass.props.getLegendClass({index})
+      );
+      expect(classes).toEqual([0, pass.props.legendSelectedClass]);
+    }
+    expect(points.props.legendUnmatchedOpacity).toBe(LEGEND_FADE_FACTOR);
+    expect(labels.props.legendUnmatchedOpacity).toBe(0);
+    expect(points.props.getFillColor).toEqual([20, 40, 60]);
+  });
 
   test('updates same-container and same-row-count replacement labels and glyphs', async () => {
     const table = new KeplerTable({color: [0, 0, 0]}).updateSchema(labelSnapshot(['A'], useArrow));

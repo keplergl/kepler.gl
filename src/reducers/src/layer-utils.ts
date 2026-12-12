@@ -4,12 +4,13 @@
 import Console from 'global/console';
 import type {Feature as GeoJsonFeature} from 'geojson';
 
-import {GEOCODER_LAYER_ID, LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
+import {GEOCODER_LAYER_ID, LEGEND_FADE_FACTOR, LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
 import {Layer as DeckLayer} from '@deck.gl/core';
 type DeckLayerProps = any;
 import {
   Field,
   LayerVisConfig,
+  LegendRangeHighlight,
   VisualChannel,
   TooltipField,
   CompareType,
@@ -418,7 +419,9 @@ function renderLayerWithAnimation(
   } finally {
     if (renderConfig !== authoredConfig) layer.config = authoredConfig;
   }
+  const dimOtherLayer = renderOptions.fadeForLegend ? LEGEND_FADE_FACTOR : 1;
   const factor =
+    dimOtherLayer *
     getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig) *
     getLayerAnimationOpacityFactor(layer, animationTimeMs);
   return applyZoomOpacityToDeckLayer(rendered, factor);
@@ -439,7 +442,8 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
     animationTimeMs,
     filters,
     mapLayers,
-    experimentalContext
+    experimentalContext,
+    legendHighlight
   } = props;
   const dataset = datasets[layer.config.dataId];
   const {gpuFilter} = dataset || {};
@@ -463,7 +467,13 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
         objectHovered,
         visible,
         dataset,
-        experimentalContext
+        experimentalContext,
+        legendHighlight: legendHighlight?.layerId === layer.id ? legendHighlight : undefined,
+        fadeForLegend: Boolean(
+          legendHighlight &&
+            legendHighlight.layerId !== layer.id &&
+            interactionConfig.legend?.config?.fadeOtherLayers
+        )
       },
       animationTimeMs
     );
@@ -556,6 +566,7 @@ export function getCustomDeckLayers(deckGlProps?: any): [CustomDeckLayer[], Cust
 }
 
 export type ComputeDeckLayersProps = {
+  legendHighlight?: LegendRangeHighlight;
   mapIndex?: number;
   mapboxApiAccessToken?: string;
   mapboxApiUrl?: string;
@@ -613,6 +624,7 @@ function computeDeckLayersFromLayerOrder(
     hasShadowEffect: boolean;
     isAnnotationMode?: boolean;
     pick3DSurfaces: boolean;
+    legendHighlight?: LegendRangeHighlight;
   },
   layerCallbacks?: any
 ): any[] {
@@ -679,6 +691,7 @@ function computeDeckLayersFromLayerOrder(
           animationTimeMs,
           filters,
           mapLayers,
+          legendHighlight: renderProps.legendHighlight,
           experimentalContext: {
             hasShadowEffect,
             isAnnotationMode,
@@ -763,7 +776,8 @@ export function computeDeckLayers(
                 mapLayers,
                 hasShadowEffect,
                 isAnnotationMode,
-                pick3DSurfaces
+                pick3DSurfaces,
+                legendHighlight: options?.legendHighlight
               },
               layerCallbacks
             )
@@ -797,6 +811,7 @@ export function computeDeckLayers(
             animationTimeMs,
             filters,
             mapLayers,
+            legendHighlight: options?.legendHighlight,
             experimentalContext: {
               hasShadowEffect,
               isAnnotationMode,

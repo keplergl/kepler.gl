@@ -362,7 +362,9 @@ export const defaultInteractionConfig: InteractionConfig = {
     label: 'interactions.legend',
     enabled: false,
     config: {
-      hideInvisibleLayers: false
+      hideInvisibleLayers: false,
+      highlightRanges: false,
+      fadeOtherLayers: false
     }
   },
   geocoder: {

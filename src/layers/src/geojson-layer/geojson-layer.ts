@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {highlightLegendFeatures} from '../layer-legend-highlight';
 import type {LayerAnimatableProp} from '@kepler.gl/types';
 
 import * as arrow from 'apache-arrow';
@@ -1178,7 +1179,7 @@ export default class GeoJsonLayer extends Layer {
             getElevationOffset: wrapElevationOffsetAccessor(props.getElevationOffset),
             getElevation: offsetActive && !visConfig.enable3d ? 0 : props.getElevation,
             updateTriggers: {
-              ...updateTriggers,
+              // Let GeoJsonLayer forward the final fill and stroke color triggers.
               getElevationOffset: updateTriggers.getElevationOffset,
               getElevation: updateTriggers.getElevation
             }
@@ -1196,7 +1197,7 @@ export default class GeoJsonLayer extends Layer {
       });
     });
 
-    return [
+    const rendered = [
       ...deckLayers,
       // hover layer
       ...(hoverOverlayData
@@ -1247,5 +1248,16 @@ export default class GeoJsonLayer extends Layer {
           )
         : [])
     ];
+    return highlightLegendFeatures(
+      rendered,
+      opts.legendHighlight,
+      opts.dataset,
+      this.visualChannelRowAccessor,
+      Boolean(
+        opts.legendHighlight ||
+          (opts.interactionConfig?.legend?.enabled &&
+            opts.interactionConfig.legend.config?.highlightRanges)
+      )
+    );
   }
 }
