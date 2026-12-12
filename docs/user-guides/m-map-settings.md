@@ -67,12 +67,10 @@ import {initApplicationConfig} from '@kepler.gl/utils';
 initApplicationConfig({enableGlobeView: false});
 ```
 
-Switching between Globe and either Top or 3D animates the projection on
-basemap-only maps and maps with point or bitmap layers, including full-world
-images such as Earth at Night.
-The imagery and points follow the basemap at their geographic coordinates.
-Maps with other visible data layers, visible annotations, custom deck views,
-or bitmaps on a repeating world map switch immediately, as do exports and
+Switching between Globe and either Top or 3D animates the projection with any
+data layer type, including GeoJSON, arcs, and bitmap imagery. Custom deck.gl
+layers can participate as well. Visible annotations, active drawing tools,
+custom deck views, and exports use the immediate switch, as do
 browsers with a reduced-motion preference. To disable the animation,
 set `initApplicationConfig({enableGlobeViewTransition: false})`.
 

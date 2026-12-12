@@ -88,7 +88,6 @@ import {
   rgbToHex,
   computeDeckEffects,
   getApplicationConfig,
-  getAnimatedVisibility,
   getCameraSnapshot,
   GetMapRef,
   getLayerBlendingParameters,
@@ -377,21 +376,11 @@ export default function MapContainerFactory(
           after.height === before.height &&
           !props.isExport &&
           !props.deckGlProps?.views &&
-          !props.deckGlProps?.layers &&
-          !props.deckGlProps?.topLayers &&
           !props.mapControls?.cameraTourPath?.show &&
           !props.mapControls?.mapDraw?.active &&
           !(props.visState?.editor?.visible && props.visState.editor.features?.length) &&
           !props.transparentBackground &&
           !props.visState?.annotations?.some(a => a.isVisible) &&
-          !props.visState?.layers?.some(
-            l =>
-              l.type !== 'point' &&
-              // A single bitmap mesh can unfold into one flat world.
-              (l.type !== 'bitmap' || repeat) &&
-              l.config &&
-              getAnimatedVisibility(l.config, props.animationTimeMs)
-          ) &&
           getApplicationConfig().enableGlobeViewTransition &&
           typeof window !== 'undefined' &&
           window.WebGL2RenderingContext &&

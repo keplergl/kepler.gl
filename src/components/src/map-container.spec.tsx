@@ -198,56 +198,80 @@ describe('globe view transitions', () => {
     expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
   });
 
-  test.each([0, 50])(
-    'projects a world bitmap between a flat view pitched at %s and the globe',
-    pitch => {
-      const bounds = [-180, -85.05112878, 180, 85.05112878];
-      const source = new Image();
-      source.src = 'black-marble.jpg';
-      const image = new BitmapOverlayLayer({id: 'black-marble', dataId: 'earth_at_night'});
-      image.updateLayerVisConfig({
-        boundsWest: bounds[0],
-        boundsSouth: bounds[1],
-        boundsEast: bounds[2],
-        boundsNorth: bounds[3]
-      });
-      const map = setup({
-        visState: {
-          ...StateWFiles.visState,
-          layers: [image],
-          layerData: [{imageUrl: source, bounds}],
-          layerOrder: [image.id]
-        },
-        generateDeckGLLayers: computeDeckLayers
-      });
-      map.switchTo(false, pitch);
-      const bitmap = () =>
-        map
-          .props()
-          .layers.flat(Infinity)
-          .find(l => l.id === image.id);
+  test.each([
+    [0, false],
+    [50, false],
+    [0, true]
+  ] as const)('projects a world bitmap at pitch %s with map repeat %s', (pitch, repeat) => {
+    initApplicationConfig({enableMapRepeat: repeat});
+    const bounds = [-180, -85.05112878, 180, 85.05112878];
+    const source = new Image();
+    source.src = 'black-marble.jpg';
+    const image = new BitmapOverlayLayer({id: 'black-marble', dataId: 'earth_at_night'});
+    image.updateLayerVisConfig({
+      boundsWest: bounds[0],
+      boundsSouth: bounds[1],
+      boundsEast: bounds[2],
+      boundsNorth: bounds[3]
+    });
+    const map = setup({
+      visState: {
+        ...StateWFiles.visState,
+        layers: [image],
+        layerData: [{imageUrl: source, bounds}],
+        layerOrder: [image.id]
+      },
+      generateDeckGLLayers: computeDeckLayers
+    });
+    map.switchTo(false, pitch);
+    const bitmap = () =>
+      map
+        .props()
+        .layers.flat(Infinity)
+        .find(l => l.id === image.id);
+    expect(bitmap().props.image).toBe(source);
+    for (const globe of [true, false]) {
+      map.switchTo(globe, pitch);
+      act(() => jest.advanceTimersByTime(430));
+      const mix = map.projection();
+      expect(mix.fraction).toBeGreaterThan(0);
+      expect(mix.fraction).toBeLessThan(1);
+      expect(bitmap().props.extensions.some(extension => extension.opts.mix === mix)).toBe(true);
+      expect(bitmap().props.bounds).toEqual(bounds);
+      act(() => jest.advanceTimersByTime(1200));
+      expect(map.projection()).toBeNull();
       expect(bitmap().props.image).toBe(source);
-      for (const globe of [true, false]) {
-        map.switchTo(globe, pitch);
-        act(() => jest.advanceTimersByTime(430));
-        const mix = map.projection();
-        expect(mix.fraction).toBeGreaterThan(0);
-        expect(mix.fraction).toBeLessThan(1);
-        expect(bitmap().props.extensions.some(extension => extension.opts.mix === mix)).toBe(true);
-        expect(bitmap().props.bounds).toEqual(bounds);
-        act(() => jest.advanceTimersByTime(1200));
-        expect(map.projection()).toBeNull();
-        expect(bitmap().props.image).toBe(source);
-      }
     }
-  );
+  });
 
-  test('keeps the native switch for a bitmap in a repeating flat map', () => {
-    initApplicationConfig({enableMapRepeat: true});
-    const bitmap = new BitmapOverlayLayer({id: 'image', dataId: 'world'});
-    const map = setup({visState: {...INITIAL_VIS_STATE, layers: [bitmap]}});
-    map.switchTo(true);
-    expect(map.projection()).toBeNull();
+  test('animates mixed data layers and custom overlays in both directions', () => {
+    const bottom = new PathLayer({id: 'custom-path', data: []});
+    const top = new ScatterplotLayer({id: 'custom-point', data: []});
+    const {visState} = StateWFiles;
+    const geojson = visState.layers.find(layer => layer.type === 'geojson');
+    const map = setup({
+      visState,
+      generateDeckGLLayers: computeDeckLayers,
+      deckGlProps: {layers: [bottom], topLayers: () => [top]}
+    });
+    const ids = [bottom.id, geojson.id, top.id];
+    for (const globe of [true, false]) {
+      map.switchTo(globe);
+      act(() => jest.advanceTimersByTime(430));
+      const mix = map.projection();
+      expect(mix.fraction).toBeGreaterThan(0);
+      expect(mix.fraction).toBeLessThan(1);
+      const overlays = map
+        .props()
+        .layers.flat(Infinity)
+        .filter(layer => ids.includes(layer.id));
+      expect(overlays.map(layer => layer.id)).toEqual(ids);
+      for (const layer of overlays) {
+        expect(layer.props.extensions.some(extension => extension.opts?.mix === mix)).toBe(true);
+      }
+      act(() => jest.advanceTimersByTime(1200));
+      expect(map.projection()).toBeNull();
+    }
   });
 
   test.each([1.25, GLOBE_MAX_ZOOM + 1])(
@@ -587,46 +611,23 @@ describe('globe view transitions', () => {
     }
   });
 
-  test.each([
-    'disabled',
-    'reduced motion',
-    'export',
-    'uninitialized',
-    'unsupported layer',
-    'animated visible unsupported layer',
-    'custom views'
-  ])('switches immediately for %s', reason => {
-    if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
-    if (reason === 'reduced motion') window.matchMedia = () => ({matches: true} as MediaQueryList);
-    const map = setup({
-      isExport: reason === 'export',
-      ...(reason === 'custom views' ? {deckGlProps: {views: () => [new MapView()]}} : {}),
-      ...(reason.includes('unsupported layer')
-        ? {
-            animationTimeMs: 2000,
-            visState: {
-              ...INITIAL_VIS_STATE,
-              layers: [
-                {
-                  id: 'arc',
-                  type: 'arc',
-                  config:
-                    reason === 'unsupported layer'
-                      ? {isVisible: true}
-                      : {isVisible: false, propertyTransitions: visibilitySwitch(0, 1)},
-                  shouldRenderLayer: () => true
-                }
-              ]
-            }
-          }
-        : {})
-    });
-    if (reason === 'uninitialized') map.deck.isInitialized = false;
-    map.switchTo(true);
-    expect(map.projection()).toBeNull();
-    act(() => jest.advanceTimersByTime(1000));
-    expect(map.deck.redraw).not.toHaveBeenCalled();
-  });
+  test.each(['disabled', 'reduced motion', 'export', 'uninitialized', 'custom views'])(
+    'switches immediately for %s',
+    reason => {
+      if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
+      if (reason === 'reduced motion')
+        window.matchMedia = () => ({matches: true} as MediaQueryList);
+      const map = setup({
+        isExport: reason === 'export',
+        ...(reason === 'custom views' ? {deckGlProps: {views: () => [new MapView()]}} : {})
+      });
+      if (reason === 'uninitialized') map.deck.isInitialized = false;
+      map.switchTo(true);
+      expect(map.projection()).toBeNull();
+      act(() => jest.advanceTimersByTime(1000));
+      expect(map.deck.redraw).not.toHaveBeenCalled();
+    }
+  );
 
   test('keeps the flat view while tiles load and completes a switch if the server stalls', () => {
     const map = setup();
