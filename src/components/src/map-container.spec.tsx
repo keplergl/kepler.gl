@@ -13,6 +13,7 @@ import {ScenegraphLayer} from '@deck.gl/mesh-layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
 import {EDITOR_MODES, GLOBE_MIN_ZOOM, GLOBE_MAX_ZOOM, MapViewMode} from '@kepler.gl/constants';
+import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
 import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers} from '@kepler.gl/layers';
 import MapContainerFactory from './map-container';
 import {getFlatExportLayers} from './modals/hubble-utils';
@@ -94,7 +95,7 @@ describe('globe view transitions', () => {
     jest.useRealTimers();
   });
 
-  function setup(extra = {}, flatBearing = 0, flatZoom = 2) {
+  function setup(extra = {}, {flatBearing = 0, flatZoom = 2, startOnGlobe = false} = {}) {
     (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
     const renderDeck = MapContainer.prototype._renderDeckOverlay;
     let props: any;
@@ -139,7 +140,7 @@ describe('globe view transitions', () => {
         </MapViewStateContextProvider>
       );
     };
-    const view = render(pane(false), {
+    const view = render(pane(startOnGlobe), {
       wrapper: ({children}) => (
         <ThemeProvider theme={theme}>
           <IntlProvider locale="en" messages={messages.en}>
@@ -308,7 +309,7 @@ describe('globe view transitions', () => {
   test.each([1.25, GLOBE_MAX_ZOOM + 1])(
     'keeps the painted flat map at zoom %s while the globe tiles load',
     flatZoom => {
-      const map = setup({}, 0, flatZoom);
+      const map = setup({}, {flatZoom});
       const globeZoom = Math.max(GLOBE_MIN_ZOOM, Math.min(GLOBE_MAX_ZOOM, flatZoom));
       const source = map.props().children.props;
       Object.assign(map.deck, {
@@ -510,7 +511,7 @@ describe('globe view transitions', () => {
   });
 
   test('keeps the map visible through a half turn from a south-up flat camera', () => {
-    const map = setup({}, 180);
+    const map = setup({}, {flatBearing: 180});
     map.switchTo(true);
     const mix = map.projection();
     const globe = new GlobeViewport(mix.globeCamera);
@@ -641,6 +642,32 @@ describe('globe view transitions', () => {
       act(() => jest.advanceTimersByTime(1000));
     }
   });
+
+  test.each([
+    {mode: 'Globe', globe: true, pitch: 0},
+    {mode: 'Top', globe: false, pitch: 0},
+    {mode: '3D', globe: false, pitch: 50}
+  ])(
+    'uses the selected $mode projection on the first render with transitions disabled',
+    ({globe, pitch}) => {
+      initApplicationConfig({enableGlobeViewTransition: false});
+      const onDeckRender = jest.fn(props => props);
+      const generateDeckGLLayers = jest.fn((_props: {mapState: typeof INITIAL_MAP_STATE}) => []);
+      const map = setup(
+        {deckRenderCallbacks: {onDeckRender}, generateDeckGLLayers},
+        {startOnGlobe: !globe}
+      );
+      onDeckRender.mockClear();
+      generateDeckGLLayers.mockClear();
+
+      map.switchTo(globe, pitch);
+
+      const firstFrame = onDeckRender.mock.calls[0][0];
+      expect(firstFrame.views).toBeInstanceOf(globe ? KeplerGlobeView : MapView);
+      expect(firstFrame.layers.some(layer => layer.id === 'globe-background')).toBe(globe);
+      expect(generateDeckGLLayers.mock.calls[0][0].mapState.globe?.enabled).toBe(globe);
+    }
+  );
 
   test.each(['disabled', 'reduced motion', 'export', 'uninitialized', 'custom views'])(
     'switches immediately for %s',

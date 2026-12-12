@@ -1551,7 +1551,8 @@ export default function MapContainerFactory(
       const internalMapState = {
         ...mapState,
         ...internalViewState,
-        ...(projection && mapState.globe ? {globe: {...mapState.globe, enabled: true}} : {})
+        // The live camera can still carry the previous mode on the first render after a switch.
+        globe: projection && mapState.globe ? {...mapState.globe, enabled: true} : mapState.globe
       };
       const viewport = getViewportFromMapState(internalMapState);
 
