@@ -1207,11 +1207,14 @@ export function getTimestampFieldDomain(
  * @returns {Number} rounded number
  */
 export function formatNumberByStep(val: number, step: number, bound: 'floor' | 'ceil'): number {
-  if (bound === 'floor') {
-    return Math.floor(val * (1 / step)) / (1 / step);
+  if (!Number.isFinite(val) || !(step > 0)) {
+    return val;
   }
-
-  return Math.ceil(val * (1 / step)) / (1 / step);
+  // Round in decimal: with binary floats, 0.07 * 100 is 7.000000000000001 and
+  // 1 / 0.00001 is 99999.99999999999, which moves a bound that is already on a step
+  return new Decimal(val)
+    .toNearest(step, bound === 'floor' ? Decimal.ROUND_FLOOR : Decimal.ROUND_CEIL)
+    .toNumber();
 }
 
 export function isInRange(val: any, domain: number[]): boolean {
