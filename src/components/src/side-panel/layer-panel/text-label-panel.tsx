@@ -11,7 +11,7 @@ import {useIntl} from 'react-intl';
 
 import {ContextMenuList} from '../../common/context-menu';
 import FieldSelectorFactory from '../../common/field-selector';
-import {Add, Overflow, Replace, Trash} from '../../common/icons';
+import {Add, Overflow, Replace, Trash, VertThreeDots} from '../../common/icons';
 import {ItemSelector} from '../../common/item-selector/item-selector';
 import Portaled from '../../common/portaled';
 import RangeSliderFactory from '../../common/range-slider';
@@ -20,8 +20,8 @@ import Switch from '../../common/switch';
 import ColorSelectorFactory from './color-selector';
 import LayerConfigGroupFactory from './layer-config-group';
 
-// Put the count and Add action on the existing group heading's row.
-const LabelGroup = styled.div`
+// Keep both actions on the group heading, outside the collapsible editor.
+const LabelGroup = styled.div<{$hasLabels: boolean}>`
   > .layer-config-group {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -29,6 +29,7 @@ const LabelGroup = styled.div`
     row-gap: 8px;
     > .layer-config-group__header {
       margin-bottom: 0;
+      cursor: ${props => (props.$hasLabels ? 'pointer' : 'default')};
     }
     > .layer-config-group__content {
       display: contents;
@@ -48,15 +49,24 @@ const LabelGroup = styled.div`
 const HeaderActions = styled.div`
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
   padding-left: 4px;
   color: ${props => props.theme.textColor};
   font-size: ${props => props.theme.layerConfigGroupLabelLabelFontSize};
   button {
-    margin-left: auto;
-    padding-right: 0;
-    color: ${props => props.theme.activeColor};
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    color: ${props => props.theme.textColor};
+    &:first-of-type {
+      margin-left: auto;
+      color: ${props => props.theme.activeColor};
+    }
+    &:last-child {
+      margin-right: -4px;
+    }
+    svg {
+      margin: 0;
+    }
   }
 `;
 
@@ -521,14 +531,21 @@ function TextLabelPanelFactory(
     textLabel,
     updateLayerTextLabel
   }: TextLabelPanelProps) {
+    const intl = useIntl();
     const uniqueId = useId();
     const panelId = id ?? uniqueId;
     const [selected, setSelected] = useState(0);
     const [adding, setAdding] = useState(false);
+    const [expanded, setExpanded] = useState(false);
     const [section, setSection] = useState(sections[0]);
     const addButton = useRef<HTMLButtonElement>(null);
     const options = labelOptions(textLabel, fields);
     const active = options.find(option => option.index === selected) ?? options[0];
+    const addTitle = intl.formatMessage({id: 'panel.text.addMoreLabel'});
+    const toggleTitle = intl.formatMessage({
+      id: expanded ? 'panel.text.hideSettings' : 'panel.text.showSettings'
+    });
+    const toggleSettings = () => setExpanded(open => !open);
     const angleFields = enableAngleField
       ? fields.filter(({type}) => type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real)
       : [];
@@ -544,6 +561,7 @@ function TextLabelPanelFactory(
       updateLayerTextLabel(index, 'field', field);
       setSelected(index);
       setSection(sections[0]);
+      setExpanded(true);
     };
 
     const removeLabel = () => {
@@ -552,30 +570,54 @@ function TextLabelPanelFactory(
       const next = options[position + 1];
       setSelected(next ? next.index - 1 : options[position - 1]?.index ?? 0);
       updateLayerTextLabel(active.index, 'field', null);
-      if (options.length === 1) addButton.current?.focus();
+      if (options.length === 1) {
+        setExpanded(false);
+        addButton.current?.focus();
+      }
     };
 
     return (
-      <LabelGroup>
+      <LabelGroup
+        $hasLabels={Boolean(active)}
+        onClick={event => {
+          if (active && (event.target as Element).closest('.layer-config-group__header')) {
+            toggleSettings();
+          }
+        }}
+      >
         <LayerConfigGroup label="panel.text.label">
           <HeaderActions>
-            {options.length > 1 && <span>({options.length})</span>}
+            {active && <span>({options.length})</span>}
             <Button
               ref={addButton}
               link
               small
               type="button"
               disabled={!fields.length}
+              title={addTitle}
+              aria-label={addTitle}
+              aria-haspopup="dialog"
               aria-expanded={adding}
               onClick={() => setAdding(!adding)}
             >
-              <Add height="12px" aria-hidden="true" />
-              <FormattedMessage id="panel.text.addMoreLabel" />
+              <Add height="14px" aria-hidden="true" />
             </Button>
+            {active && (
+              <Button
+                link
+                type="button"
+                title={toggleTitle}
+                aria-label={toggleTitle}
+                aria-expanded={expanded}
+                onClick={toggleSettings}
+              >
+                <VertThreeDots height="18px" aria-hidden="true" />
+              </Button>
+            )}
           </HeaderActions>
           {adding ? (
             <LabelFieldPicker fields={fields} onSelect={addLabel} onClose={finishAdding} />
-          ) : active ? (
+          ) : active && expanded ? (
             <div>
               <LabelPicker
                 options={options}

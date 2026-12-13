@@ -61,7 +61,6 @@ const LayerColumnConfig = appInjector.get(LayerColumnConfigFactory);
 const LayerConfigGroup = appInjector.get(LayerConfigGroupFactory);
 const ColumnSelector = appInjector.get(ColumnSelectorFactory);
 const FieldSelector = appInjector.get(FieldSelectorFactory);
-const TextLabelPanel = appInjector.get(TextLabelPanelFactory);
 
 // components
 const openModal = () => {};
@@ -169,17 +168,18 @@ test('Components -> LayerConfigurator.mount -> default prop 1', t => {
 
 test('Components -> LayerConfigurator localizes the aggregation count label', t => {
   const layer = new KeplerGlLayers.ClusterLayer({id: 'cluster', dataId: testCsvDataId});
-  const wrapper = mountWithTheme(
+  const view = renderWithTheme(
     <IntlWrapper locale="es">
       <LayerConfigurator {...defaultProps} layer={layer} />
     </IntlWrapper>
   );
-
+  const heading = within(view.container).getByText(messages.es['panel.text.label']);
+  fireEvent.click(heading);
   t.ok(
-    wrapper.find(TextLabelPanel).text().includes('Recuento de puntos'),
+    within(heading.closest('.layer-config-group')).getByText('Recuento de puntos'),
     'should render the localized Point Count field name'
   );
-
+  view.unmount();
   t.end();
 });
 
@@ -410,8 +410,19 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.equal(document.activeElement, addButton(), 'cancelling returns focus to Add');
     t.ok(text.getByRole('button', {name: 'Placement', pressed: true}), 'cancelling keeps the tab');
 
+    await user.click(text.getByRole('button', {name: 'Hide label settings'}));
+    await user.click(addButton());
+    await user.keyboard('{Escape}');
+    t.ok(
+      text.getByRole('button', {name: 'Show label settings', expanded: false}),
+      'cancelling Add keeps the settings collapsed'
+    );
     fireEvent.click(addButton());
     chooseField(fields[1]);
+    t.ok(
+      text.getByRole('button', {name: 'Hide label settings', expanded: true}),
+      'adding a label opens its settings from the collapsed heading'
+    );
     t.equal(selected(), `2. ${fieldName(fields[1])}`, 'a repeated field has a distinct name');
     editSize(32);
     fireEvent.click(addButton());
@@ -446,6 +457,7 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.notOk(text.queryByRole('button', {name: selected()}), 'one label has no switcher');
     remove();
     t.equal(inputs().length, 0, 'removing the last label closes its editor');
+    t.notOk(text.queryByRole('button', {name: /label settings/}), 'no empty settings toggle');
     t.notOk(
       layer.config.textLabel.some(label => label.field),
       'removing the last label leaves the panel empty'

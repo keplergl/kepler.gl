@@ -855,6 +855,10 @@ test('switches saved point labels by keyboard and lets the whole editor scroll w
   const group = screen.getByText(/^labels$/i).closest('.layer-config-group') as HTMLElement;
   const labels = within(group);
   const user = userEvent.setup();
+  const toggle = labels.getByRole('button', {name: 'Show label settings', expanded: false});
+  expect(labels.queryByLabelText('Size (px)')).not.toBeInTheDocument();
+  toggle.focus();
+  await user.keyboard('{Enter}');
   expect(labels.getByLabelText('Size (px)')).toHaveValue(10);
   const picker = labels.getByRole('button', {name: 'name'});
   picker.focus();
@@ -874,6 +878,15 @@ test('switches saved point labels by keyboard and lets the whole editor scroll w
   await user.keyboard('{Enter}{Escape}');
   expect(labels.getByRole('button', {name: 'category', expanded: false})).toHaveFocus();
   expect(size).toHaveValue(13);
+
+  await user.click(labels.getByRole('button', {name: 'Placement'}));
+  await user.click(toggle);
+  expect(labels.queryByRole('button', {name: 'category'})).not.toBeInTheDocument();
+  expect(labels.getByRole('button', {name: 'Add label'})).toBeEnabled();
+  await user.click(labels.getByText(/^labels$/i));
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(labels.getByRole('button', {name: 'category'})).toBeInTheDocument();
+  expect(labels.getByRole('button', {name: 'Placement', pressed: true})).toBeInTheDocument();
 });
 
 test.each([

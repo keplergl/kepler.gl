@@ -79,6 +79,8 @@ export default {
       textAnchor: 'Text anchor',
       alignment: 'Alignment',
       addMoreLabel: 'Add label',
+      showSettings: 'Show label settings',
+      hideSettings: 'Hide label settings',
       labelActions: 'Options for {field}',
       changeField: 'Change field',
       removeLabel: 'Remove label',
