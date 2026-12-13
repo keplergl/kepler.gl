@@ -91,6 +91,7 @@ export default {
     coverage: 'Cobertura',
     stroke: 'Traço',
     strokeWidth: 'Largura do Traçado',
+    hoverOutlineWidth: 'Largura do contorno ao passar o cursor',
     strokeColor: 'Cor do Traçado',
     basic: 'Básico',
     trailLength: 'Comprimento da trilha',

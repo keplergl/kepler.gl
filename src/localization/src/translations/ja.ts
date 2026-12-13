@@ -90,6 +90,7 @@ export default {
     coverage: 'カバー率',
     stroke: '線',
     strokeWidth: '線の太さ',
+    hoverOutlineWidth: 'ホバー時の輪郭の太さ',
     strokeColor: '線の色',
     basic: '基本設定',
     trailLength: '痕跡の長さ',

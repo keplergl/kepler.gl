@@ -229,6 +229,7 @@ const annotationFields = z.object({
     'Optional dynamic value below the annotation label; omitted means static text.'
   ),
   mapIndex: z.union([z.literal(0), z.literal(1)]).describe('Optional split map pane.'),
+  showOnBothMaps: z.boolean().describe('Share one annotation across both split map panes.'),
   isVisible: z.boolean(),
   fontSize: z
     .number()
@@ -340,6 +341,7 @@ function describeAnnotation(annotation: Annotation) {
     ...(readout ? {readout} : {}),
     isVisible,
     mapIndex,
+    ...(annotation.showOnBothMaps && {showOnBothMaps: true}),
     lineColor,
     lineWidth,
     textVerticalAlign,

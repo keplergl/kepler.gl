@@ -51,14 +51,18 @@ test('extract-dataset-utils -> isExtractableLayer', t => {
     isExtractableLayer({type: LAYER_TYPES.trip, config: {dataId: 'local'}}, datasets),
     'trip layers have no polygon clip and should not be extractable'
   );
-  t.notOk(
-    isExtractableLayer({type: LAYER_TYPES.geohash, config: {dataId: 'local'}}, datasets),
-    'geohash layers have no polygon clip and should not be extractable'
-  );
-  t.notOk(
-    isExtractableLayer({type: LAYER_TYPES.s2, config: {dataId: 'local'}}, datasets),
-    's2 layers have no polygon clip and should not be extractable'
-  );
+  for (const type of [
+    LAYER_TYPES.s2,
+    LAYER_TYPES.a5,
+    LAYER_TYPES.geohash,
+    LAYER_TYPES['3D'],
+    LAYER_TYPES.flowField
+  ]) {
+    t.ok(
+      isExtractableLayer({type, config: {dataId: 'local'}}, datasets),
+      `${type} can extract rows using its polygon filter`
+    );
+  }
   t.ok(
     isExtractableLayer(
       {

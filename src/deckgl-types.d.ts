@@ -111,6 +111,7 @@ declare module '@deck.gl/layers' {
 }
 
 declare module '@deck.gl/geo-layers' {
+  export {Tileset2D as _Tileset2D} from '@deck.gl/geo-layers/dist/tileset-2d/tileset-2d';
   export {default as H3HexagonLayer} from '@deck.gl/geo-layers/dist/h3-layers/h3-hexagon-layer';
   export {default as H3ClusterLayer} from '@deck.gl/geo-layers/dist/h3-layers/h3-cluster-layer';
   export {default as S2Layer} from '@deck.gl/geo-layers/dist/s2-layer/s2-layer';

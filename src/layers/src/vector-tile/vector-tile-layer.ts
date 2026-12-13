@@ -397,9 +397,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       ...filters: Filter[]
     ) => {
       const categoryPredicates = filters.flatMap(filter => {
-        if (filter.type !== FILTER_TYPES.multiSelect && filter.type !== FILTER_TYPES.select) {
-          return [];
-        }
         const field = fields[getDatasetFieldIndexForFilter(dataId, filter)];
         if (!field) return [];
         const valueAccessor = this.accessVSFieldValue(field, indexKey);
@@ -715,11 +712,10 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     }
     if (isDomainStops(field?.filterProps?.domainStops)) {
       return field.filterProps.domainStops;
-    } else if (Array.isArray(field?.filterProps?.domain)) {
-      return field.filterProps.domain;
     }
 
-    return defaultDomain;
+    const domain = field.metadata?.tileVisualDomain ?? field.filterProps?.domain;
+    return Array.isArray(domain) ? domain : defaultDomain;
   }
 
   getScaleOptions(channelKey: string): string[] {
@@ -821,6 +817,22 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const filters = (dataset.filterRecord?.cpu || []).filter(
       filter => filter.type === FILTER_TYPES.multiSelect || filter.type === FILTER_TYPES.select
     );
+    // Large spans and shifting the origin of real values can collapse neighbors in float32.
+    for (const filter of dataset.filterRecord?.gpu || []) {
+      const field = dataset.fields[getDatasetFieldIndexForFilter(dataId, filter)];
+      const visualDomain = field?.metadata?.tileVisualDomain;
+      if (
+        filter.type === FILTER_TYPES.range &&
+        filter.domain &&
+        ((field?.type === 'real' && visualDomain && !isEqual(visualDomain, filter.domain)) ||
+          (field?.type === 'integer' &&
+            (filter.domain[1] - filter.domain[0] > 2 ** 24 ||
+              !Number.isInteger(filter.domain[0]) ||
+              !filter.value.every(Number.isInteger))))
+      ) {
+        filters.push(filter);
+      }
+    }
     const categoryIndexKey = filters.some(
       filter =>
         filter.enabled !== false &&

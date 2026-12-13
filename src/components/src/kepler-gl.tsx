@@ -51,6 +51,7 @@ import {
   MISSING_MAPBOX_TOKEN
 } from '@kepler.gl/constants';
 
+import {LayerHistoryMapRoot, withLayerEditHistory} from './layer-history-shortcuts';
 import SidePanelFactory from './side-panel';
 import MapContainerFactory, {MapContainerProps} from './map-container';
 import MapsLayoutFactory from './maps-layout';
@@ -87,12 +88,12 @@ import {
   themeSpace,
   breakPointValues
 } from '@kepler.gl/styles';
-import {KeplerGlState} from '@kepler.gl/reducers';
+import {canApplyLayerEdit, KeplerGlState} from '@kepler.gl/reducers';
 import {Provider} from '@kepler.gl/cloud-providers';
 
 // Maybe we should think about exporting this or creating a variable
 // as part of the base.js theme
-const GlobalStyle = styled.div`
+const GlobalStyle = styled(LayerHistoryMapRoot)`
   font-family: ${props => props.theme.fontFamily};
   font-weight: ${props => props.theme.fontWeight};
   font-size: ${props => props.theme.fontSize};
@@ -741,6 +742,10 @@ function KeplerGlFactory(
                 <ThemeProvider theme={theme}>
                   <CloudListProvider providers={cloudProviders}>
                     <GlobalStyle
+                      editable={!readOnly && !uiState.readOnly && !uiState.currentModal}
+                      canUndo={canApplyLayerEdit(visState, 'undo')}
+                      canRedo={canApplyLayerEdit(visState, 'redo')}
+                      historyActions={this.props.visStateActions}
                       className="kepler-gl"
                       id={`kepler-gl__${id}`}
                       style={{
@@ -839,10 +844,11 @@ function KeplerGlFactory(
     }
   }
 
-  return keplerGlConnect(
+  const ConnectedMap = keplerGlConnect(
     mapStateToProps,
     makeMapDispatchToProps
-  )(withTheme(KeplerGL)) as ReturnType<typeof KeplerGlFactory>;
+  )(withTheme(KeplerGL));
+  return withLayerEditHistory(ConnectedMap as ReturnType<typeof KeplerGlFactory>);
 }
 
 export function mapStateToProps(state: KeplerGlState, props: KeplerGLProps) {

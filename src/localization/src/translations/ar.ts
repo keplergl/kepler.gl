@@ -118,6 +118,7 @@ export default {
     coverage: 'التغطية',
     stroke: 'الحد',
     strokeWidth: 'عرض الحد',
+    hoverOutlineWidth: 'عرض الحد عند التمرير',
     strokeColor: 'لون الحد',
     basic: 'أساسي',
     tooltipFields: 'حقول التلميح',
@@ -267,6 +268,8 @@ export default {
     boundsNorth: 'الشمال',
     pointSize: 'حجم النقطة',
     point: {
+      drawOrder: 'ترتيب الرسم',
+      drawOrderField: 'القيم الأعلى في المقدمة',
       visual: 'المظهر المرئي',
       glow: 'التوهج',
       glowExtent: 'المدى',

@@ -16,7 +16,11 @@ import {
   KEPLER_COLOR_PALETTES,
   LAYER_VIS_CONFIGS
 } from '@kepler.gl/constants';
-import {colorMaybeToRGB, DataContainerInterface} from '@kepler.gl/utils';
+import {
+  colorMaybeToRGB,
+  DataContainerInterface,
+  getLayerPropertyTransitions
+} from '@kepler.gl/utils';
 import Layer, {LayerBaseConfigPartial} from '../base-layer';
 import {getFilterDataFunc} from '../aggregation-layer';
 import {getCentroidFromGeometry, parseGeoJsonRawFeature} from '../geojson-layer/geojson-utils';
@@ -139,10 +143,17 @@ export default class ContourLayer extends Layer {
   }
 
   get animatableProps(): readonly LayerAnimatableProp[] {
+    const surfaceToggle = {name: 'enable3d', label: '3D surface', type: 'toggle'} as const;
+    const switches = getLayerPropertyTransitions(this.config, surfaceToggle.name, surfaceToggle);
+    // The first switch's start value is held until its cut; every cut then holds its end value.
+    const hasSurface =
+      this.config.visConfig.enable3d ||
+      (switches[0]?.startTimeMs > 0 && switches[0].startValue === 1) ||
+      switches.some(block => block.endValue === 1);
     const props: LayerAnimatableProp[] = [
       ...super.animatableProps,
       {name: 'filled', label: 'Fill', type: 'toggle'},
-      {name: 'enable3d', label: '3D surface', type: 'toggle'},
+      surfaceToggle,
       {name: 'color', label: 'Fill color', type: 'color'},
       {name: 'contourColor', label: 'Outline color', type: 'color'},
       {
@@ -171,7 +182,7 @@ export default class ContourLayer extends Layer {
         (prop.name !== 'contourColor' || this.config.visConfig.stroked) &&
         (prop.name !== 'fillOpacity' || this.config.visConfig.filled) &&
         (prop.name !== 'thickness' || this.config.visConfig.stroked) &&
-        (prop.name !== 'elevationScale' || this.config.visConfig.enable3d)
+        (prop.name !== 'elevationScale' || hasSurface)
     );
   }
 

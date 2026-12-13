@@ -1093,6 +1093,11 @@ void main(void) {
   if (triangle.surfaceLighting > 0.5) {
     DECKGL_FILTER_GL_POSITION(gl_Position, geometry);
   }
+#ifdef KEPLER_PROJECTION_MIX
+  else {
+    projectionMix_project(gl_Position, geometry.position.xyz, geometry.worldPosition);
+  }
+#endif
 }
 `;
 
@@ -1150,6 +1155,11 @@ void main(void) {
     geometry.uv = vTexCoords;
     DECKGL_FILTER_COLOR(fragColor, geometry);
   }
+#ifdef KEPLER_PROJECTION_MIX
+  else {
+    projectionMix_color(fragColor);
+  }
+#endif
 }
 `;
 

@@ -5,6 +5,7 @@ import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {getFieldsFromData, idToPolygonGeo, latLngToCell} from '@kepler.gl/common-utils';
 import {Binary, Int64, Table, TimestampMillisecond, Uint64, vectorFromArray} from 'apache-arrow';
 import {datasetToFeatureCollection, processArrowTable, processGeojson} from '@kepler.gl/processors';
+import {convertGeometryToWKB} from '@loaders.gl/gis';
 import {Response} from 'node-fetch';
 import {ProtoDataset} from '@kepler.gl/types';
 import {getFilterProps, timeToUnixMilli, validateInputData} from '@kepler.gl/utils';
@@ -22,6 +23,7 @@ import {
   joinDatasets,
   makeResultProtoDataset,
   spatialJoinDatasets,
+  suggestSpatialGeo,
   defaultSuitabilityWeights,
   isSuitabilityWeightField,
   suitabilityDataset
@@ -954,6 +956,56 @@ describe('dataset-ops engine', () => {
       expect(table.dataContainer.valueAt(0, table.getColumnFieldIdx(name))).toBe(10n);
     }
     expect(polygons.dataContainer.valueAt(1, 1)).toBe(20n);
+  });
+
+  test('Spatial Join matches GeoParquet polygons on either side and retains target geometry', () => {
+    const polygon = square(0, 0, 4, 4).geometry;
+    const bytes = new Uint8Array(
+      convertGeometryToWKB({type: 'Polygon', coordinates: polygon.coordinates})
+    );
+    const arrow = new Table({
+      geometry: vectorFromArray([null, new Uint8Array([1, 3]), bytes], new Binary()),
+      id: vectorFromArray(['missing', 'truncated', 'crop'])
+    });
+    arrow.schema.metadata.set(
+      'geo',
+      JSON.stringify({
+        version: '1.1.0',
+        primary_column: 'geometry',
+        columns: {geometry: {encoding: 'WKB', geometry_types: ['Polygon']}}
+      })
+    );
+    const data = processArrowTable({shape: 'arrow-table', data: arrow});
+    if (!data) throw new Error('GeoParquet schema did not import');
+    const crops = new KeplerTable({info: {id: 'crops'}, color: [0, 0, 0]}).updateSchema(data);
+    const geometry = suggestSpatialGeo(crops.fields);
+    expect(geometry).toEqual({kind: 'geojson', fieldName: 'geometry'});
+    if (!geometry) throw new Error('Missing GeoParquet geometry');
+    const points = makeTable({
+      id: 'points',
+      fields: [
+        {name: 'point', type: 'point'},
+        {name: 'id', type: 'string'}
+      ],
+      rows: [
+        [[1, 2], 'inside'],
+        [[5, 2], 'outside']
+      ]
+    });
+    const point = {kind: 'geojson' as const, fieldName: 'point'};
+    const targets = spatialJoinDatasets(crops, points, {
+      leftGeo: geometry,
+      rightGeo: point,
+      aggregations: {id: 'count'}
+    });
+    expect(targets.data.rows.map(row => row[2])).toEqual([0, 0, 1]);
+    expect(targets.data.rows[2][0]).toEqual(bytes);
+    const reverse = spatialJoinDatasets(points, importDerived(targets), {
+      leftGeo: point,
+      rightGeo: geometry,
+      aggregations: {id: 'count'}
+    });
+    expect(reverse.data.rows.map(row => row[2])).toEqual([1, 0]);
   });
 
   test.each([

@@ -3898,6 +3898,8 @@ __metadata:
   dependencies:
     "@deck.gl-community/editable-layers": "npm:9.4.1"
     "@deck.gl/core": "npm:^9.4.1"
+    "@deck.gl/geo-layers": "npm:^9.4.1"
+    "@deck.gl/mesh-layers": "npm:^9.4.1"
     "@deck.gl/react": "npm:^9.4.1"
     "@deck.gl/widgets": "npm:^9.4.1"
     "@dnd-kit/core": "npm:^6.1.0"
@@ -3932,6 +3934,7 @@ __metadata:
     "@loaders.gl/pmtiles": "npm:^4.4.5"
     "@loaders.gl/wms": "npm:4.4.5"
     "@mapbox/mapbox-sdk": "npm:^0.15.3"
+    "@math.gl/core": "npm:^4.1.0"
     "@math.gl/web-mercator": "npm:^4.1.0"
     "@tippyjs/react": "npm:^4.2.0"
     "@turf/distance": "npm:^7.2.0"

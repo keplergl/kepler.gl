@@ -118,6 +118,7 @@ export default {
     coverage: 'Coverage',
     stroke: 'Stroke',
     strokeWidth: 'Stroke Width',
+    hoverOutlineWidth: 'Hover Outline Width',
     strokeColor: 'Stroke Color',
     basic: 'Basic',
     tooltipFields: 'Tooltip fields',
@@ -268,6 +269,8 @@ export default {
     boundsNorth: 'North',
     pointSize: 'Point Size',
     point: {
+      drawOrder: 'Draw order',
+      drawOrderField: 'Higher values on top',
       visual: 'Visual',
       glow: 'Glow',
       glowExtent: 'Extent',
@@ -500,6 +503,8 @@ export default {
   annotationManager: {
     title: 'Annotations',
     addAnnotation: 'Add',
+    mapPane: 'Map pane',
+    pane: {both: 'Both', left: 'Left', right: 'Right'},
     type: 'Type',
     lineWidth: 'Line Width',
     color: 'Color',

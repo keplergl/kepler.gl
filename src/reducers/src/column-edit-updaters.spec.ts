@@ -879,27 +879,33 @@ describe('column edits', () => {
     expect(state.datasets.cities.metadata?.refreshError).toBeUndefined();
   });
 
-  test('refresh keeps a field used only for point fill opacity', () => {
-    let state = withCities();
-    state = reduceVisState(
-      state,
-      VisStateActions.layerVisConfigChange(state.layers[0], {fillOpacityField: 'pop'})
-    );
-    const layer = state.layers[0];
-    const fields = state.datasets.cities.fields;
-    const refresh = (data: Parameters<typeof VisStateActions.refreshDatasetSuccess>[1]['data']) =>
-      VisStateActions.refreshDatasetSuccess('cities', {notModified: false, data});
+  test.each(['fillOpacityField', 'drawOrderField'])(
+    'refresh keeps a field used only for %s',
+    key => {
+      let state = withCities();
+      state = reduceVisState(
+        state,
+        VisStateActions.layerVisConfigChange(state.layers[0], {
+          [key]: 'pop',
+          ...(key === 'drawOrderField' ? {drawOrderEnabled: true} : {})
+        })
+      );
+      const layer = state.layers[0];
+      const fields = state.datasets.cities.fields;
+      const refresh = (data: Parameters<typeof VisStateActions.refreshDatasetSuccess>[1]['data']) =>
+        VisStateActions.refreshDatasetSuccess('cities', {notModified: false, data});
 
-    state = reduceVisState(
-      state,
-      refresh({fields: fields.slice(0, 3), rows: [[39, -122, 'east']]})
-    );
-    expect(state.datasets.cities.metadata?.refreshError).toContain('pop');
-    expect(state.layers[0]).toBe(layer);
-    state = reduceVisState(state, refresh({fields, rows: [[39, -122, 'east', 12]]}));
-    expect(state.layers[0].config.visConfig.fillOpacityField).toBe('pop');
-    expect(state.datasets.cities.dataContainer.rowAsArray(0)[3]).toBe(12);
-  });
+      state = reduceVisState(
+        state,
+        refresh({fields: fields.slice(0, 3), rows: [[39, -122, 'east']]})
+      );
+      expect(state.datasets.cities.metadata?.refreshError).toContain('pop');
+      expect(state.layers[0]).toBe(layer);
+      state = reduceVisState(state, refresh({fields, rows: [[39, -122, 'east', 12]]}));
+      expect(state.layers[0].config.visConfig[key]).toBe('pop');
+      expect(state.datasets.cities.dataContainer.rowAsArray(0)[3]).toBe(12);
+    }
+  );
 
   test.each(['amount', 'group'])('refresh keeps the timeline plot binding to %s', missing => {
     const events = makeTable('events', {

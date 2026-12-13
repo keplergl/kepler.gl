@@ -4,7 +4,7 @@
 import {DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
 
 import test from 'tape';
-import {AnnotationsSchema} from '@kepler.gl/schemas';
+import {AnnotationsSchema, visStateSchemaV1} from '@kepler.gl/schemas';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {VERSIONS} from '@kepler.gl/schemas';
 
@@ -295,6 +295,24 @@ test('#AnnotationsSchema -> 3D anchorPoint round-trips', t => {
     'should load [lng, lat, altitude]'
   );
 
+  t.end();
+});
+
+test('#AnnotationsSchema -> Both round-trips once and falls back to Left in older maps', t => {
+  const shared = makeTextAnnotation({mapIndex: 0, showOnBothMaps: true});
+  const right = makePointAnnotation({mapIndex: 1});
+  const legacy = makeCircleAnnotation();
+  const {visState} = visStateSchemaV1.save({annotations: [shared, right, legacy]});
+  const wire = JSON.parse(JSON.stringify(visState));
+  t.deepEqual(visStateSchemaV1.load(wire).visState.annotations, [shared, right, legacy]);
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const old = oldSchema.load(wire.annotations).annotations;
+  t.deepEqual(
+    old.map(a => a.mapIndex ?? 0),
+    [0, 1, 0],
+    'old readers retain pane assignments'
+  );
+  t.notOk('showOnBothMaps' in old[0], 'old readers ignore the new field');
   t.end();
 });
 

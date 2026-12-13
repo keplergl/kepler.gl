@@ -834,6 +834,23 @@ test('adds and edits a contour elevation transition using its native range', () 
   fireEvent.click(screen.getByRole('menuitem', {name: 'Contours'}));
   expect(screen.queryByRole('menuitem', {name: 'Elevation multiplier'})).toBeNull();
   expect(source.config.propertyTransitions?.elevationScale).toHaveLength(1);
+  source.updateLayerConfig({
+    propertyTransitions: {
+      ...source.config.propertyTransitions,
+      enable3d: [
+        {
+          id: 'raise',
+          startTimeMs: 2000,
+          endTimeMs: 2000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear'
+        }
+      ]
+    }
+  });
+  rerender(<Editor {...props} />);
+  expect(screen.getByRole('menuitem', {name: 'Elevation multiplier'})).toBeInTheDocument();
 });
 
 test('choosing a native layer property creates its block and opens range-aware settings', () => {
@@ -964,9 +981,11 @@ test('layer color blocks use authored colors and edit both endpoints through the
     endValue: endColor,
     easing: 'linear'
   });
-  expect(screen.getByRole('button', {name: 'Color 1 · Points'})).toHaveTextContent(
-    `${rgbToHex(startColor)} → ${rgbToHex(endColor)}`
-  );
+  const block = screen.getByRole('button', {name: 'Color 1 · Points'});
+  expect(block).toHaveAccessibleDescription(`${rgbToHex(startColor)} → ${rgbToHex(endColor)}`);
+  const [startSwatch, endSwatch] = within(block).getAllByRole('img');
+  expect(startSwatch).toHaveStyle({backgroundColor: rgbToHex(startColor)});
+  expect(endSwatch).toHaveStyle({backgroundColor: rgbToHex(endColor)});
   expect(source.config.propertyTransitions!.radius).toEqual(radius);
   expect(source.config.color).toEqual([10, 20, 30]);
   expect(props.onAnnotationChange).not.toHaveBeenCalled();
