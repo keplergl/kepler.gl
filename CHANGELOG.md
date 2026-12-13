@@ -15,6 +15,27 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.38] - Dec 13 2026
+
+- 42a98ba98 feat(legend): highlight ranges and categories on row-based layers (#4716)
+- d7aba5ff6 test(filters): expect rounded bounds during numeric playback (#4722)
+- 2e275edc3 feat(annotations): select a pane for split-map annotations (#4714)
+- 7256c4554 fix(filters): keep numeric filter domain bounds that are already on a step (#4721)
+- f0ea6e3ae feat(globe): interpolate flat and globe projections (#4693)
+- 0661667b0 feat(layers): add optional point draw order (#4692)
+- 8493f4559 fix(filters): correct vector tile integer ranges (#4717)
+- 690a7448c fix(animation): preserve the playhead when editing effect blocks (#4712)
+- 1eaf109d6 feat(filters): expand polygon filtering across layers (#4711)
+- 8a6c25fd5 fix(spatial-join): support GeoParquet WKB geometry (#4710)
+- bed923de5 feat(layers): add undo and redo for layer edits (#4691)
+- 40cdf1c3e fix(geojson): match stroke controls to layer geometry (#4707)
+- 3a11118e5 fix(layers): scroll expanded labels with the side panel (#4709)
+- 0e5dfee14 fix(contour): retain elevation tracks for timed 3D surfaces (#4713)
+- 84b01cc37 feat(animation): show color swatches on timeline blocks (#4715)
+- 50b7ebe17 fix(export): restore the saved camera before the first HTML render (#4718)
+- d86cc8525 fix(layers): default polygon strokes off in progressive Arrow mode (#4719)
+- 50062fb37 fix(globe): restore the sunlit atmosphere rim (#4720)
+
 ## [3.3.0-alpha.37] - Dec 9 2026
 
 - 4d33c26d8 feat(animation): add data-time blocks for trips and time filters (#4697)
