@@ -141,8 +141,7 @@ describe('AnnotationManager placement', () => {
       isViewportSynced: false,
       splitMapViewports: [left, right]
     });
-    expect(screen.queryByRole('button', {name: 'Left'})).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', {name: 'Right'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', {name: 'Map pane'})).not.toBeInTheDocument();
     fireEvent.click(add);
     expect(store.getActions()).toEqual([
       VisStateActions.addAnnotation({anchorPoint: [left.longitude, left.latitude], mapIndex: 0})
@@ -282,30 +281,32 @@ describe('AnnotationManager placement', () => {
   }
 
   test.each([MapSplitMode.DUAL_MAP, MapSplitMode.SWIPE_COMPARE])(
-    'moves an existing annotation between panes using only its settings in %s',
-    mapSplitMode => {
+    'toggles an annotation from the default left pane to the right and back in %s',
+    async mapSplitMode => {
       const store = renderSplitRuler(mapSplitMode);
       const original = store.getState().visState.annotations[0];
-      const pane = within(screen.getByRole('group', {name: 'Map pane'}));
-      expect(pane.getByRole('button', {name: 'Left', pressed: true})).toBeInTheDocument();
-      fireEvent.click(pane.getByRole('button', {name: 'Right'}));
+      const toggle = screen.getByRole('checkbox', {name: 'Map pane'});
+      expect(toggle).not.toBeChecked();
+
+      fireEvent.click(screen.getByText('Map pane'));
+      expect(toggle).toBeChecked();
       expect(store.getState().visState.annotations).toEqual([{...original, mapIndex: 1}]);
-      expect(pane.getByRole('button', {name: 'Right', pressed: true})).toBeInTheDocument();
-      expect(screen.getAllByRole('button', {name: 'Right'})).toHaveLength(1);
-      fireEvent.click(pane.getByRole('button', {name: 'Left'}));
+
+      toggle.focus();
+      await userEvent.keyboard(' ');
+      expect(toggle).not.toBeChecked();
       expect(store.getState().visState.annotations).toEqual([{...original, mapIndex: 0}]);
     }
   );
 
   test('returns to single-map adding after the right pane was selected', () => {
     const store = renderSplitRuler(MapSplitMode.DUAL_MAP);
-    const panes = within(screen.getByRole('group', {name: 'Map pane'}));
-    fireEvent.click(panes.getByRole('button', {name: 'Right'}));
+    fireEvent.click(screen.getByRole('checkbox', {name: 'Map pane'}));
     act(() => {
       store.dispatch(MapStateActions.setMapSplitMode({mapSplitMode: MapSplitMode.SINGLE_MAP}));
     });
 
-    expect(screen.queryByRole('group', {name: 'Map pane'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', {name: 'Map pane'})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: 'Add'}));
     const annotations = store.getState().visState.annotations;
     expect(annotations).toHaveLength(2);

@@ -5,7 +5,7 @@
 // enzyme is incompatible with React 19; see test/helpers/rtl-utils.js.
 
 import React, {createRef} from 'react';
-import {renderWithTheme, IntlWrapper, act, within, fireEvent} from 'test/helpers/rtl-utils';
+import {renderWithTheme, IntlWrapper, act, fireEvent} from 'test/helpers/rtl-utils';
 
 import sinon from 'sinon';
 import test from 'tape';
@@ -75,19 +75,19 @@ test('Swipe Compare - Add and the annotation settings receive clicks with the di
     </Provider>
   );
   try {
-    const clickAtCenter = button => {
-      const {left, top, width, height} = button.getBoundingClientRect();
+    const clickAtCenter = (element, name) => {
+      const {left, top, width, height} = element.getBoundingClientRect();
       const target = document.elementFromPoint(left + width / 2, top + height / 2);
-      t.ok(button.contains(target), `the pointer reaches ${button.textContent}`);
+      t.ok(element.contains(target), `the pointer reaches ${name}`);
       if (target) fireEvent.click(target);
     };
-    clickAtCenter(view.getByRole('button', {name: 'Add'}));
+    clickAtCenter(view.getByRole('button', {name: 'Add'}), 'Add');
     const [annotation] = store.getState().visState.annotations;
     t.equal(annotation?.mapIndex, 0, 'Add creates a left-pane annotation');
-    const panes = within(view.getByRole('group', {name: 'Map pane'}));
-    clickAtCenter(panes.getByRole('button', {name: 'Right'}));
+    const track = view.getByRole('checkbox', {name: 'Map pane'}).closest('label');
+    clickAtCenter(track, 'the pane toggle');
     t.equal(store.getState().visState.annotations[0].mapIndex, 1, 'settings move it to the right');
-    clickAtCenter(panes.getByRole('button', {name: 'Left'}));
+    clickAtCenter(track, 'the pane toggle');
     t.equal(store.getState().visState.annotations[0].mapIndex, 0, 'settings move it to the left');
   } finally {
     view.unmount();
