@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {highlightLegendFeatures} from '../layer-legend-highlight';
+import {applyLegendDimming} from '../layer-legend-highlight';
 import type {LayerAnimatableProp} from '@kepler.gl/types';
 
 import * as arrow from 'apache-arrow';
@@ -607,6 +607,10 @@ export default class PointLayer extends Layer {
     )
       ? visConfig
       : rest;
+  }
+
+  get supportsLegendHighlight(): boolean {
+    return true;
   }
 
   get type(): 'point' {
@@ -1351,17 +1355,7 @@ export default class PointLayer extends Layer {
           : opts
       )
     ];
-    return highlightLegendFeatures(
-      rendered,
-      opts.legendHighlight,
-      opts.dataset,
-      this.visualChannelRowAccessor,
-      Boolean(
-        opts.legendHighlight ||
-          (opts.interactionConfig?.legend?.enabled &&
-            opts.interactionConfig.legend.config?.highlightRanges)
-      )
-    );
+    return applyLegendDimming(rendered, opts, this.visualChannelRowAccessor);
   }
 
   hasHoveredObject(objectInfo: {index: number}) {

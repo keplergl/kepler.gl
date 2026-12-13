@@ -124,7 +124,7 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
     const triggers = params.changeFlags.updateTriggersChanged;
     if (
       params.changeFlags.dataChanged ||
-      (triggers && Object.keys(triggers).some(key => key !== 'getLegendClass'))
+      (triggers && Object.keys(triggers).some(key => key !== 'getDimmingGroup'))
     ) {
       this.state.batchProps = [];
     }
@@ -195,12 +195,12 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
 
   private _renderBatch(props: ScatterplotLayerProps & ExtensionProps & GeoArrowExtraPickingProps) {
     const subLayerProps = this.getSubLayerProps(props);
-    // The legend class is a scalar accessor. Bind its source row independently
+    // The dimming group is a scalar accessor. Bind its source row independently
     // of the cached binary data, including offsets for batches and multipoints.
     assignAccessor({
       props: subLayerProps,
-      propName: 'getLegendClass',
-      propInput: (this.props as ExtensionProps).getLegendClass,
+      propName: 'getDimmingGroup',
+      propInput: (this.props as ExtensionProps).getDimmingGroup,
       chunkIdx: props.recordBatchIdx,
       batchOffset: props.tableOffsets[props.recordBatchIdx]
     });
@@ -223,7 +223,7 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
     // Exclude manually-set accessors
     const [accessors, otherProps] = extractAccessorsFromProps(this.props, [
       'getPosition',
-      'getLegendClass'
+      'getDimmingGroup'
     ]);
     const tableOffsets = computeChunkOffsets(table.data);
 
@@ -296,7 +296,7 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
     // Exclude manually-set accessors
     const [accessors, otherProps] = extractAccessorsFromProps(this.props, [
       'getPosition',
-      'getLegendClass'
+      'getDimmingGroup'
     ]);
     const tableOffsets = computeChunkOffsets(table.data);
 

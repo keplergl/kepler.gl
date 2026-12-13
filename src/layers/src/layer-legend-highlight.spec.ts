@@ -3,15 +3,23 @@
 
 import {Layer, LayerManager} from '@deck.gl/core';
 import {NullDevice} from '@luma.gl/test-utils';
-import {GeoJsonLayer, ScatterplotLayer} from '@deck.gl/layers';
+import {GeoJsonLayer, ScatterplotLayer, TextLayer} from '@deck.gl/layers';
 import {FilterArrowExtension} from '@kepler.gl/deckgl-layers';
-import {GeoArrowScatterplotLayer} from '@kepler.gl/deckgl-arrow-layers';
+import {GeoArrowScatterplotLayer, GeoArrowTextLayer} from '@kepler.gl/deckgl-arrow-layers';
 import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import type KeplerTable from '@kepler.gl/table';
 import * as arrow from 'apache-arrow';
-import {highlightLegendFeatures} from './layer-legend-highlight';
+import {applyLegendDimming} from './layer-legend-highlight';
 
 const dataset = {dataContainer: {}, dataRevision: 0} as KeplerTable;
+const interactionConfig = {
+  legend: {
+    id: 'legend' as const,
+    label: 'legend',
+    enabled: true,
+    config: {highlightRanges: true, hideInvisibleLayers: false}
+  }
+};
 const getRow = row => row;
 const getFeatureRow = feature => feature.properties;
 
@@ -54,24 +62,29 @@ test.each(['Point', 'GeoJSON'])(
         throw error;
       }
     });
-    const render = (selected?: number, revision = 0, enabled = true) => {
-      const [layer] = highlightLegendFeatures(
+    const render = (selected?: number, revision = 0, enabled = true, fadeForLegend = false) => {
+      const [layer] = applyLegendDimming(
         [source.clone({})],
-        selected === undefined
-          ? undefined
-          : {layerId: source.id, classIndex: selected, getRowClass: classify},
-        {...dataset, dataRevision: revision} as KeplerTable,
-        point ? getRow : getFeatureRow,
-        enabled
+        {
+          legendHighlight:
+            selected === undefined
+              ? undefined
+              : {layerId: source.id, classIndex: selected, getRowClass: classify},
+          dataset: {...dataset, dataRevision: revision} as KeplerTable,
+          interactionConfig: enabled ? interactionConfig : undefined,
+          fadeForLegend
+        },
+        point ? getRow : getFeatureRow
       );
       manager.setLayers([layer]);
       const primitives = manager.getLayers().filter(l => !l.isComposite);
       if (enabled) {
         for (const primitive of primitives) {
           for (const model of primitive.getModels()) {
-            expect(model.shaderInputs.getUniformValues().legendRange).toEqual({
-              selected: selected ?? -1,
-              unmatchedOpacity: LEGEND_FADE_FACTOR
+            expect(model.shaderInputs.getUniformValues().dimming).toEqual({
+              mode: selected !== undefined ? 2 : fadeForLegend ? 1 : 0,
+              selectedGroup: selected ?? -1,
+              factor: LEGEND_FADE_FACTOR
             });
           }
         }
@@ -84,11 +97,13 @@ test.each(['Point', 'GeoJSON'])(
       expect(getFillColor).toHaveBeenCalled();
       getFillColor.mockClear();
       getLineColor.mockClear();
+      render(undefined, 0, true, true);
+      expect(classify).not.toHaveBeenCalled();
       const primitives = render(0);
       expect(classify).toHaveBeenCalled();
       for (const layer of primitives) {
         const attributes = layer.getAttributeManager()!.getAttributes();
-        const classes = (point ? attributes.legendClass : attributes.filtered).value!;
+        const classes = (point ? attributes.dimmingGroup : attributes.filtered).value!;
         // The packed path keeps zero filtered and one visible but unclassified.
         expect(Array.from(classes)).toEqual(
           expect.arrayContaining(point ? [0, 1, 2, -1] : [2, 3, 0, 1])
@@ -96,6 +111,7 @@ test.each(['Point', 'GeoJSON'])(
       }
       classify.mockClear();
       render(1);
+      render(undefined, 0, true, true);
       render();
       render(0);
       expect(classify).not.toHaveBeenCalled();
@@ -104,7 +120,7 @@ test.each(['Point', 'GeoJSON'])(
       classify.mockImplementation(({index}) => 2 - index);
       const [refreshed] = render(1, 1);
       const attributes = refreshed.getAttributeManager()!.getAttributes();
-      expect(Array.from((point ? attributes.legendClass : attributes.filtered).value!)).toContain(
+      expect(Array.from((point ? attributes.dimmingGroup : attributes.filtered).value!)).toContain(
         point ? 2 : 4
       );
       expect(getFillColor).not.toHaveBeenCalled();
@@ -153,10 +169,9 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
     }
   });
   const draw = (classIndex: number, opacity = 1, classify = getRowClass) => {
-    const [layer] = highlightLegendFeatures(
+    const [layer] = applyLegendDimming(
       [source.clone({opacity})],
-      {layerId: source.id, classIndex, getRowClass: classify},
-      dataset,
+      {legendHighlight: {layerId: source.id, classIndex, getRowClass: classify}, dataset},
       getRow
     );
     manager.setLayers([layer]);
@@ -176,7 +191,7 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
           [2, 3]
         ];
     first.forEach((layer, i) => {
-      const attribute = layer.getAttributeManager()!.getAttributes().legendClass;
+      const attribute = layer.getAttributeManager()!.getAttributes().dimmingGroup;
       expect(Array.from(attribute.value!).slice(0, expected[i].length)).toEqual(expected[i]);
     });
     expect(getFillColor).toHaveBeenCalled();
@@ -193,6 +208,85 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
     expect(otherField).toHaveBeenCalled();
     expect(getFillColor).not.toHaveBeenCalled();
     expect(getRadius).not.toHaveBeenCalled();
+  } finally {
+    manager.finalize();
+    device.destroy();
+  }
+});
+
+test('GeoArrow labels reuse glyph data across dimming modes and refresh it for new text or positions', () => {
+  // Inspect the binary input of the real TextLayer before it needs a font atlas.
+  let glyphs: any;
+  class InspectText extends GeoArrowTextLayer {
+    static layerName = 'InspectText';
+    renderLayers() {
+      const [child] = super.renderLayers() as TextLayer[];
+      glyphs = child.props.data;
+      return [];
+    }
+  }
+  const xy = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()));
+  const positions = arrow.vectorFromArray(
+    [
+      [0, 0],
+      [1, 1]
+    ],
+    xy
+  );
+  const text = arrow.vectorFromArray(['A', 'BC'], new arrow.Utf8());
+  const table = new arrow.Table({geometry: positions, labels: text});
+  const source = new InspectText({
+    id: 'labels',
+    data: table,
+    getText: text,
+    getPosition: positions
+  });
+  const device = new NullDevice({});
+  const manager = new LayerManager(device, {});
+  manager.setProps({
+    onError: error => {
+      throw error;
+    }
+  });
+  const classify = ({index}) => index;
+  const draw = (group?: number, fadeForLegend = false, labels = text, coordinates = positions) => {
+    manager.setLayers(
+      applyLegendDimming(
+        [source.clone({getText: labels, getPosition: coordinates})],
+        {
+          dataset,
+          interactionConfig,
+          fadeForLegend,
+          legendHighlight:
+            group === undefined
+              ? undefined
+              : {layerId: 'points', classIndex: group, getRowClass: classify}
+        },
+        getRow
+      )
+    );
+    return glyphs;
+  };
+  try {
+    const initial = draw(0);
+    expect(Array.from(initial.attributes.getPosition.value)).toEqual([0, 0, 1, 1, 1, 1]);
+    expect(draw(1)).toBe(initial);
+    expect(draw(undefined, true)).toBe(initial);
+    expect(draw()).toBe(initial);
+    const nextText = arrow.vectorFromArray(['AB', 'C'], new arrow.Utf8());
+    expect(Array.from(draw(1, false, nextText).attributes.getPosition.value)).toEqual([
+      0, 0, 0, 0, 1, 1
+    ]);
+    const nextPositions = arrow.vectorFromArray(
+      [
+        [2, 3],
+        [4, 5]
+      ],
+      xy
+    );
+    expect(
+      Array.from(draw(1, false, nextText, nextPositions).attributes.getPosition.value)
+    ).toEqual([2, 3, 2, 3, 4, 5]);
   } finally {
     manager.finalize();
     device.destroy();

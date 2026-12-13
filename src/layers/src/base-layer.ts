@@ -280,6 +280,10 @@ class Layer implements KeplerLayer {
   private ageStyleCache?: AgeStyleAccessorCache;
   protected visualChannelRowAccessor: (datum: any) => any = datum => datum;
 
+  get supportsLegendHighlight(): boolean {
+    return false;
+  }
+
   get supportsAgeStyle(): boolean {
     return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
   }

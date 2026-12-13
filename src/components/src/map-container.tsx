@@ -83,6 +83,7 @@ import {
   computeDeckEffects,
   getApplicationConfig,
   getCameraSnapshot,
+  getLayerAnimationOpacityFactor,
   GetMapRef,
   getLayerBlendingParameters,
   patchDeckRendererForPostProcessing
@@ -1810,7 +1811,11 @@ export default function MapContainerFactory(
     _visibleLegendRange() {
       const active = this._legendHighlight()?.active;
       if (!active || !this.layersToRenderSelector(this.props)[active.layerId]) return undefined;
-      const {index, mapState, visState} = this.props;
+      const {index, mapState, visState, animationTimeMs} = this.props;
+      if (animationTimeMs != null) {
+        const layer = visState.layers.find(item => item.id === active.layerId);
+        if (!layer || getLayerAnimationOpacityFactor(layer, animationTimeMs) === 0) return undefined;
+      }
       const zoom = this.context?.getInternalViewState(index)?.zoom ?? mapState.zoom;
       return getLayerZoomOpacityFactor(active.layerId, zoom, visState.interactionConfig) > 0
         ? active

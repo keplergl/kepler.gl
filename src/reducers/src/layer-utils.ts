@@ -422,7 +422,9 @@ function renderLayerWithAnimation(
   } finally {
     if (renderConfig !== authoredConfig) layer.config = authoredConfig;
   }
-  const dimOtherLayer = renderOptions.fadeForLegend ? DECK_LEGEND_OPACITY_FACTOR : 1;
+  // Renderers with group dimming also implement whole-layer dimming in the shader.
+  const dimOtherLayer =
+    renderOptions.fadeForLegend && !layer.supportsLegendHighlight ? DECK_LEGEND_OPACITY_FACTOR : 1;
   const factor =
     dimOtherLayer *
     getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig) *

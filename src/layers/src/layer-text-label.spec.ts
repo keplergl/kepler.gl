@@ -253,12 +253,12 @@ describe.each([false, true])('text label data refresh (Arrow: %s)', useArrow => 
       const classes = [0, 1].map(index =>
         useArrow && pass === labels
           ? pass.props.getFiltered({index}) - 2
-          : pass.props.getLegendClass({index})
+          : pass.props.getDimmingGroup({index})
       );
-      expect(classes).toEqual([0, pass.props.legendSelectedClass]);
+      expect(classes).toEqual([0, pass.props.selectedDimmingGroup]);
     }
-    expect(points.props.legendUnmatchedOpacity).toBe(LEGEND_FADE_FACTOR);
-    expect(labels.props.legendUnmatchedOpacity).toBe(0);
+    expect(points.props.dimmingFactor).toBe(LEGEND_FADE_FACTOR);
+    expect(labels.props.dimmingFactor).toBe(0);
     expect(points.props.getFillColor).toEqual([20, 40, 60]);
   });
 

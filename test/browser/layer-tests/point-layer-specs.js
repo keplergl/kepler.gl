@@ -6,7 +6,7 @@ import {LayerManager, MapView, _GlobeView} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
 import {GeoJsonLayer, ScatterplotLayer} from '@deck.gl/layers';
 import {DataFilterExtension, PathStyleExtension} from '@deck.gl/extensions';
-import {highlightLegendFeatures} from '../../../src/layers/src/layer-legend-highlight';
+import {applyLegendDimming} from '../../../src/layers/src/layer-legend-highlight';
 import {spawnSync} from 'child_process';
 import {visStateSchemaV1} from '@kepler.gl/schemas';
 import PulseRippleExtension, {
@@ -2669,8 +2669,9 @@ test('Point shader variants and dashed GeoJSON legend highlighting compile and l
         data: [{position: [0, 0]}],
         extensions: extension ? [extension] : []
       });
-      manager.setLayers([layer]);
-      const model = layer.getModels()[0];
+      const [dimmed] = applyLegendDimming([layer], {fadeForLegend: true}, row => row);
+      manager.setLayers([dimmed]);
+      const model = dimmed.getModels()[0];
       sources.push({vs: model.vs, fs: model.fs});
     }
     const filters = [new DataFilterExtension({filterSize: 4}), new FilterArrowExtension()];
@@ -2695,10 +2696,12 @@ test('Point shader variants and dashed GeoJSON legend highlighting compile and l
       }
     });
     // The filtered dashed path already uses the WebGL2 minimum of 16 slots.
-    const [highlighted] = highlightLegendFeatures(
+    const [highlighted] = applyLegendDimming(
       [line],
-      {layerId: line.id, classIndex: 0, getRowClass: row => row.index},
-      {dataContainer: {}, dataRevision: 0},
+      {
+        legendHighlight: {layerId: line.id, classIndex: 0, getRowClass: row => row.index},
+        dataset: {dataContainer: {}, dataRevision: 0}
+      },
       d => d.properties
     );
     manager.setLayers([highlighted]);

@@ -488,7 +488,7 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
         !release ||
         !scale?.copy ||
         !colorField?.valueAccessor ||
-        (layer.type !== 'point' && layer.type !== 'geojson') ||
+        !layer.supportsLegendHighlight ||
         (!scale.invertExtent &&
           scaleType !== SCALE_TYPES.ordinal &&
           scaleType !== SCALE_TYPES.customOrdinal)
@@ -509,7 +509,7 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
         const value = colorField.valueAccessor(row);
         return value == null ? -1 : classify(value) ?? -1;
       };
-    }, [release, scale, scaleType, range?.colorMap, colorField, layer.type]);
+    }, [release, scale, scaleType, range?.colorMap, colorField, layer.supportsLegendHighlight]);
     useEffect(() => {
       return getRowClass ? () => release?.(getRowClass) : undefined;
     }, [release, getRowClass]);

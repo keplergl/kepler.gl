@@ -6,10 +6,10 @@ import {act, createEvent, fireEvent, render, screen} from '@testing-library/reac
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
-import {ScatterplotLayer} from '@deck.gl/layers';
+import {GeoJsonLayer, ScatterplotLayer} from '@deck.gl/layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
-import {EDITOR_MODES} from '@kepler.gl/constants';
+import {EDITOR_MODES, LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers} from '@kepler.gl/layers';
 import MapContainerFactory from './map-container';
 import {getFlatExportLayers} from './modals/hubble-utils';
@@ -139,6 +139,58 @@ test('a pin releases other layers when its layer fades out of the current pane a
     paneZooms[1] = zoom;
     expect(map._visibleLegendRange()).toBe(selectedLayerVisible ? active : undefined);
   }
+});
+
+test('dimming applies once per deck.gl layer and releases other layers when the pinned layer animates to zero', () => {
+  const point = StateWFiles.visState.layers.find(layer => layer.type === 'point')!;
+  const polygon = StateWFiles.visState.layers.find(layer => layer.type === 'geojson')!;
+  const animated = new KeplerGlLayers.PointLayer({id: point.id, dataId: point.config.dataId});
+  animated.updateLayerConfig({
+    ...point.config,
+    propertyTransitions: {
+      opacity: [
+        {id: 'fade', startTimeMs: 0, endTimeMs: 1000, startValue: 1, endValue: 0, easing: 'linear'}
+      ]
+    }
+  });
+  const visState = {
+    ...StateWFiles.visState,
+    layers: StateWFiles.visState.layers.map(layer => (layer === point ? animated : layer)),
+    interactionConfig: {
+      ...StateWFiles.visState.interactionConfig,
+      legend: {
+        ...StateWFiles.visState.interactionConfig.legend,
+        enabled: true,
+        config: {hideInvisibleLayers: false, highlightRanges: true, fadeOtherLayers: true}
+      }
+    }
+  };
+  const map = new MapContainer({
+    ...StateWFiles,
+    visState,
+    mapControls: {mapLegend: {show: true, active: true}}
+  });
+  const active = {layerId: point.id, classIndex: 0, getRowClass: () => 0};
+  map.context = {legendHighlight: {active}, getInternalViewState: () => ({zoom: 6})};
+  function render(time: number) {
+    map.props = {...map.props, animationTimeMs: time};
+    const layers = computeDeckLayers(map.props, {
+      layersForDeck: map.layersForDeckSelector(map.props),
+      legendHighlight: map._visibleLegendRange()
+    });
+    const pass = layers.find(layer => layer.id === polygon.id);
+    if (!(pass instanceof GeoJsonLayer)) throw new Error('Expected a GeoJSON draw layer');
+    return pass.props;
+  }
+  const dimmed = render(500);
+  expect(dimmed).toMatchObject({dimmingMode: 'all', dimmingFactor: LEGEND_FADE_FACTOR});
+  const released = render(1000);
+  expect(released).toHaveProperty('dimmingMode', 'off');
+  expect(released.opacity).toBe(dimmed.opacity);
+  expect(released._subLayerProps['polygons-stroke']?.opacity).toBe(
+    dimmed._subLayerProps['polygons-stroke']?.opacity
+  );
+  expect(render(0)).toHaveProperty('dimmingMode', 'all');
 });
 
 test('a saved-hidden bitmap is rendered at its show frame in the live map and video export', () => {
