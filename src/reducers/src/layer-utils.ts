@@ -323,7 +323,7 @@ export function getLayerHoverProp({
 }
 
 // Deck raises its opacity prop to 1 / 2.2 before blending. Match the linear
-// alpha multiplier used by the legend shader for individual features.
+// alpha multiplier applied to individual feature colors.
 const DECK_LEGEND_OPACITY_FACTOR = LEGEND_FADE_FACTOR ** 2.2;
 const ZOOM_OPACITY_PROP_KEYS = ['opacity', 'lineOpacity', 'strokeOpacity'];
 
@@ -419,13 +419,15 @@ function renderLayerWithAnimation(
     // Keep the real instance for private fields and caches. Deferred accessors
     // capture config/values during render, before authored settings are restored.
     if (renderConfig !== authoredConfig) layer.config = renderConfig;
-    rendered = layer.renderLayer({...renderOptions, data: frameData});
+    const opts = {...renderOptions, data: frameData};
+    rendered =
+      opts.legendHighlight && layer.supportsLegendHighlight
+        ? layer.renderLayerWithLegend(opts)
+        : layer.renderLayer(opts);
   } finally {
     if (renderConfig !== authoredConfig) layer.config = authoredConfig;
   }
-  // Renderers with group dimming also implement whole-layer dimming in the shader.
-  const dimOtherLayer =
-    renderOptions.fadeForLegend && !layer.supportsLegendHighlight ? DECK_LEGEND_OPACITY_FACTOR : 1;
+  const dimOtherLayer = renderOptions.fadeForLegend ? DECK_LEGEND_OPACITY_FACTOR : 1;
   const factor =
     dimOtherLayer *
     getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig) *

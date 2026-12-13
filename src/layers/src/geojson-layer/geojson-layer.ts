@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {applyLegendDimming} from '../layer-legend-highlight';
 import type {LayerAnimatableProp} from '@kepler.gl/types';
 
 import * as arrow from 'apache-arrow';
@@ -463,10 +462,6 @@ export default class GeoJsonLayer extends Layer {
         (prop.name !== 'strokeOpacity' || activeStroke) &&
         (prop.name !== 'elevationOffset' || !this.config.elevationOffsetField)
     );
-  }
-
-  get supportsLegendHighlight(): boolean {
-    return true;
   }
 
   get type() {
@@ -1201,7 +1196,7 @@ export default class GeoJsonLayer extends Layer {
       });
     });
 
-    const rendered = [
+    return [
       ...deckLayers,
       // hover layer
       ...(hoverOverlayData
@@ -1252,6 +1247,5 @@ export default class GeoJsonLayer extends Layer {
           )
         : [])
     ];
-    return applyLegendDimming(rendered, opts, this.visualChannelRowAccessor);
   }
 }

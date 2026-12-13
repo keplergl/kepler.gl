@@ -1,35 +1,69 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {Layer, LayerManager} from '@deck.gl/core';
+import {LayerManager} from '@deck.gl/core';
 import {NullDevice} from '@luma.gl/test-utils';
-import {GeoJsonLayer, ScatterplotLayer} from '@deck.gl/layers';
-import {FilterArrowExtension} from '@kepler.gl/deckgl-layers';
 import {GeoArrowScatterplotLayer} from '@kepler.gl/deckgl-arrow-layers';
-import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import type KeplerTable from '@kepler.gl/table';
 import * as arrow from 'apache-arrow';
 import {applyLegendDimming} from './layer-legend-highlight';
-import DimmingExtension from './dimming-extension';
+import H3 from './h3-hexagon-layer/h3-hexagon-layer';
+import S2 from './s2-geometry-layer/s2-geometry-layer';
+import A5 from './a5-layer/a5-layer';
+import Geohash from './geohash-layer/geohash-layer';
+import Icon from './icon-layer/icon-layer';
 
-const dataset = {dataContainer: {}, dataRevision: 0} as KeplerTable;
-const interactionConfig = {
-  legend: {
-    id: 'legend' as const,
-    label: 'legend',
-    enabled: true,
-    config: {highlightRanges: true, hideInvisibleLayers: false}
-  }
-};
+const dataset = {dataContainer: {numRows: () => 4}, dataRevision: 0} as KeplerTable;
 const getRow = row => row;
-const getFeatureRow = feature => feature.properties;
+
+test.each([H3, S2, A5, Geohash, Icon])(
+  '%p highlights the source row across color channels',
+  Host => {
+    const host = new Host({id: 'features', dataId: 'data'});
+    const rows = [{index: 3, id: '8928308280fffff'}, {index: 0}, {index: 2}];
+    const getFillColor = () => [10, 20, 30, 100];
+    const getLineColor = [40, 50, 60];
+    const getRowClass = jest.fn(({index}) => (index === 2 ? -1 : index));
+    const draw = (classIndex?: number, dataRevision = 0) =>
+      host.renderLayerWithLegend({
+        idx: 0,
+        visible: true,
+        dataset: {...dataset, dataRevision},
+        data: {data: rows, getFillColor, getLineColor, textLabels: []},
+        gpuFilter: {filterRange: [], filterValueUpdateTriggers: {}},
+        mapState: {zoom: 8},
+        interactionConfig: {brush: {enabled: false, config: {size: 1}}},
+        layerCallbacks: {},
+        objectHovered:
+          Host === H3 ? {picked: true, object: rows[0], layer: {props: {id: host.id}}} : null,
+        legendHighlight:
+          classIndex === undefined ? undefined : {layerId: host.id, classIndex, getRowClass}
+      });
+    expect(host.supportsLegendHighlight).toBe(true);
+    const [first, outline] = draw(3);
+    expect(rows.map(row => first.props.getFillColor(row)[3])).toEqual([100, 15, 15]);
+    if (Host !== Icon) expect(first.props.getLineColor(rows[1])).toEqual([40, 50, 60, 38]);
+    if (Host === H3) {
+      expect(outline.props.getLineColor(outline.props.data[0])).toEqual(host.config.highlightColor);
+    }
+    getRowClass.mockClear();
+    const [switched, fadedOutline] = draw(0);
+    expect(rows.map(row => switched.props.getFillColor(row)[3])).toEqual([15, 100, 15]);
+    if (Host === H3) {
+      expect(fadedOutline.props.getLineColor(fadedOutline.props.data[0])[3]).toBeLessThan(40);
+    }
+    expect(getRowClass).not.toHaveBeenCalled();
+    getRowClass.mockReturnValue(0);
+    expect(draw(0, 1)[0].props.getFillColor(rows[0])[3]).toBe(100);
+    expect(draw()[0].props.getFillColor).toBe(getFillColor);
+  }
+);
 
 let device: NullDevice;
 let manager: LayerManager;
 beforeEach(() => {
   device = new NullDevice({});
   manager = new LayerManager(device, {});
-  manager.context.renderPass = manager.context.device.beginRenderPass({});
   manager.setProps({
     onError: error => {
       throw error;
@@ -37,137 +71,9 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  manager.context.renderPass.end();
   manager.finalize();
   device.destroy();
 });
-
-function drawPrimitive(layer: Layer) {
-  layer._drawLayer({
-    renderPass: manager.context.renderPass,
-    shaderModuleProps: {},
-    uniforms: {},
-    parameters: {}
-  });
-}
-
-test('the extension fades a whole layer or either side of an inclusive numeric range', () => {
-  const extension = new DimmingExtension();
-  const layer = new ScatterplotLayer<
-    {position: number[]},
-    {dimming: unknown; getDimmingValue: number}
-  >({data: [{position: [0, 0]}], extensions: [extension]});
-  const draw = dimming => {
-    const current = layer.clone({dimming, getDimmingValue: 5});
-    manager.setLayers([current]);
-    drawPrimitive(current);
-    return current.getModels()[0].shaderInputs.getUniformValues().dimming;
-  };
-  expect(draw({factor: 0.3})).toMatchObject({factor: 0.3, mode: 0});
-  const range = [4, 7];
-  expect(draw({factor: 0, range})).toEqual({bounds: range, factor: 0, mode: 1});
-  expect(draw({factor: 0.3, range, outside: true})).toEqual({bounds: range, factor: 0.3, mode: 2});
-  for (const invalid of [null, {factor: NaN}, {factor: 0, range: ['4', '7']}]) {
-    expect(draw(invalid)).toMatchObject({factor: 1});
-  }
-});
-
-test.each(['Point', 'GeoJSON'])(
-  '%s switches and clears ranges without revisiting feature colors',
-  kind => {
-    const getFillColor = jest.fn((): [number, number, number, number] => [10, 20, 30, 100]);
-    const getLineColor = jest.fn((): [number, number, number, number] => [40, 50, 60, 200]);
-    const colors = {getFillColor, getLineColor};
-    const rows = [0, 1, 2, 3].map(index => ({index}));
-    const point = kind === 'Point';
-    const source: Layer = point
-      ? new ScatterplotLayer({id: 'points', data: rows, getPosition: [0, 0], ...colors})
-      : new GeoJsonLayer({
-          id: 'polygons',
-          extensions: [new FilterArrowExtension()],
-          ...{getFiltered: feature => Number(feature.properties.index !== 2)},
-          data: rows.map(properties => ({
-            type: 'Feature' as const,
-            properties,
-            geometry: {
-              type: 'Polygon' as const,
-              coordinates: [
-                [
-                  [0, 0],
-                  [0, 1],
-                  [1, 1],
-                  [0, 0]
-                ]
-              ]
-            }
-          })),
-          ...colors
-        });
-    const classify = jest.fn(({index}) => (index === 3 ? -1 : index));
-    const render = (selected?: number, revision = 0, enabled = true, fadeForLegend = false) => {
-      const [layer] = applyLegendDimming(
-        [source.clone({})],
-        {
-          legendHighlight:
-            selected === undefined
-              ? undefined
-              : {layerId: source.id, classIndex: selected, getRowClass: classify},
-          dataset: {...dataset, dataRevision: revision} as KeplerTable,
-          interactionConfig: enabled ? interactionConfig : undefined,
-          fadeForLegend
-        },
-        point ? getRow : getFeatureRow
-      );
-      manager.setLayers([layer]);
-      const primitives = manager.getLayers().filter(l => !l.isComposite);
-      if (enabled) {
-        for (const primitive of primitives) {
-          drawPrimitive(primitive);
-          for (const model of primitive.getModels()) {
-            expect(model.shaderInputs.getUniformValues().dimming).toEqual({
-              mode: selected !== undefined ? 2 : 0,
-              bounds: selected !== undefined ? [selected, selected] : [0, 0],
-              factor: selected !== undefined || fadeForLegend ? LEGEND_FADE_FACTOR : 1
-            });
-          }
-        }
-      }
-      return primitives;
-    };
-    render(undefined, 0, false);
-    render();
-    expect(getFillColor).toHaveBeenCalled();
-    getFillColor.mockClear();
-    getLineColor.mockClear();
-    render(undefined, 0, true, true);
-    expect(classify).not.toHaveBeenCalled();
-    const primitives = render(0);
-    expect(classify).toHaveBeenCalled();
-    for (const layer of primitives) {
-      const attributes = layer.getAttributeManager()!.getAttributes();
-      const classes = (point ? attributes.dimmingValue : attributes.filtered).value!;
-      // The packed path keeps zero filtered and one visible but unclassified.
-      expect(Array.from(classes)).toEqual(
-        expect.arrayContaining(point ? [0, 1, 2, -1] : [2, 3, 0, 1])
-      );
-    }
-    classify.mockClear();
-    render(1);
-    render(undefined, 0, true, true);
-    render();
-    render(0);
-    expect(classify).not.toHaveBeenCalled();
-    expect(getFillColor).not.toHaveBeenCalled();
-    expect(getLineColor).not.toHaveBeenCalled();
-    classify.mockImplementation(({index}) => 2 - index);
-    const [refreshed] = render(1, 1);
-    const attributes = refreshed.getAttributeManager()!.getAttributes();
-    expect(Array.from((point ? attributes.dimmingValue : attributes.filtered).value!)).toContain(
-      point ? 2 : 4
-    );
-    expect(getFillColor).not.toHaveBeenCalled();
-  }
-);
 
 test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint %s)', multi => {
   const point = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()));
@@ -199,10 +105,10 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
     'ARROW:extension:name',
     multi ? 'geoarrow.multipoint' : 'geoarrow.point'
   );
-  const draw = (classIndex: number, opacity = 1, classify = getRowClass) => {
+  const draw = (classIndex: number, opacity = 1) => {
     const [layer] = applyLegendDimming(
       [source.clone({opacity})],
-      {legendHighlight: {layerId: source.id, classIndex, getRowClass: classify}, dataset},
+      {legendHighlight: {layerId: source.id, classIndex, getRowClass}, dataset},
       getRow
     );
     manager.setLayers([layer]);
@@ -211,31 +117,40 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
   const first = draw(1);
   const data = first.map(layer => layer.props.data);
   expect(data).toHaveLength(2);
-  const expected = multi
-    ? [
-        [0, 0, 1],
-        [2, 2, 3]
-      ]
-    : [
-        [0, 1],
-        [2, 3]
-      ];
-  first.forEach((layer, i) => {
-    const attribute = layer.getAttributeManager()!.getAttributes().dimmingValue;
-    expect(Array.from(attribute.value!).slice(0, expected[i].length)).toEqual(expected[i]);
-  });
+  const alphas = layers =>
+    layers.map(layer => {
+      const colors = layer.getAttributeManager().getAttributes().instanceFillColors.value;
+      return Array.from({length: layer.props.data.length}, (_, i) => colors[4 * i + 3]);
+    });
+  expect(alphas(first)).toEqual(
+    multi
+      ? [
+          [38, 38, 255],
+          [38, 38, 38]
+        ]
+      : [
+          [38, 255],
+          [38, 38]
+        ]
+  );
   expect(getFillColor).toHaveBeenCalled();
   expect(getRadius).toHaveBeenCalled();
   getRowClass.mockClear();
   getFillColor.mockClear();
   getRadius.mockClear();
-  for (const layers of [draw(1, 0.5), draw(2)]) {
-    layers.forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
-  }
-  expect(getRowClass).not.toHaveBeenCalled();
-  const otherField = jest.fn(({index}) => 3 - index);
-  draw(0, 1, otherField).forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
-  expect(otherField).toHaveBeenCalled();
+  draw(1, 0.5).forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
   expect(getFillColor).not.toHaveBeenCalled();
   expect(getRadius).not.toHaveBeenCalled();
+  expect(alphas(draw(2))).toEqual(
+    multi
+      ? [
+          [38, 38, 38],
+          [255, 255, 38]
+        ]
+      : [
+          [38, 38],
+          [255, 38]
+        ]
+  );
+  expect(getRowClass).not.toHaveBeenCalled();
 });

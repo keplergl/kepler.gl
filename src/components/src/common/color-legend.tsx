@@ -474,11 +474,24 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
     const highlight = useContext(LegendHighlightContext);
     const release = highlight?.release;
     const getRowClass = useMemo(() => {
+      if (!release || !scale || !colorField?.valueAccessor || !layer.supportsLegendHighlight) {
+        return null;
+      }
+      if (scaleType === SCALE_TYPES.ordinal || scaleType === SCALE_TYPES.customOrdinal) {
+        const groups =
+          scaleType === SCALE_TYPES.customOrdinal && range?.colorMap
+            ? range.colorMap.map(([values]) => values)
+            : scale.domain();
+        const categories = new Map<unknown, number>();
+        groups.forEach((values, index) => {
+          for (const value of Array.isArray(values) ? values : [values]) {
+            if (value != null) categories.set(value, index);
+          }
+        });
+        return (row: {index: number}) => categories.get(colorField.valueAccessor(row)) ?? -1;
+      }
       if (
-        !release ||
-        !scale?.invertExtent ||
-        !colorField?.valueAccessor ||
-        !layer.supportsLegendHighlight ||
+        !scale.invertExtent ||
         (fieldType !== ALL_FIELD_TYPES.integer && fieldType !== ALL_FIELD_TYPES.real)
       ) {
         return null;
@@ -489,7 +502,15 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
         const value = colorField.valueAccessor(row);
         return typeof value === 'number' && Number.isFinite(value) ? indexed(value) : -1;
       };
-    }, [release, scale, fieldType, colorField, layer.supportsLegendHighlight]);
+    }, [
+      release,
+      scale,
+      scaleType,
+      range?.colorMap,
+      fieldType,
+      colorField,
+      layer.supportsLegendHighlight
+    ]);
     useEffect(() => {
       return getRowClass ? () => release?.(getRowClass) : undefined;
     }, [release, getRowClass]);

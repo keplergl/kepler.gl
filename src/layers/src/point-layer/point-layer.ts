@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {applyLegendDimming} from '../layer-legend-highlight';
 import type {LayerAnimatableProp} from '@kepler.gl/types';
 
 import * as arrow from 'apache-arrow';
@@ -626,10 +625,6 @@ export default class PointLayer extends Layer {
     return config.drawOrderField && !findNumericField(dataset.fields, config.drawOrderField)
       ? {...config, drawOrderField: ''}
       : config;
-  }
-
-  get supportsLegendHighlight(): boolean {
-    return true;
   }
 
   get type(): 'point' {
@@ -1274,7 +1269,7 @@ export default class PointLayer extends Layer {
       ];
     };
 
-    const rendered = [
+    return [
       ...withGlow(
         new ScatterplotLayerClass({
           ...defaultLayerProps,
@@ -1401,7 +1396,6 @@ export default class PointLayer extends Layer {
           : opts
       )
     ];
-    return applyLegendDimming(rendered, opts, this.visualChannelRowAccessor);
   }
 
   hasHoveredObject(objectInfo: {index: number; orderedPointPosition?: number[]}) {

@@ -23,6 +23,7 @@ import {
   getLayerDataTime,
   isLayerAgeStyle
 } from './layer-age-style';
+import {applyLegendDimming} from './layer-legend-highlight';
 import {diffUpdateTriggers} from './layer-update';
 import {textLabelDeckLayerId} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
@@ -288,10 +289,11 @@ class Layer implements KeplerLayer {
   _oldDataUpdateTriggers: any;
 
   private ageStyleCache?: AgeStyleAccessorCache;
-  protected visualChannelRowAccessor: (datum: any) => any = datum => datum;
+  private visualChannelRowAccessor: (datum: any) => any = datum => datum;
 
   get supportsLegendHighlight(): boolean {
-    return false;
+    // Both styles require source rows and per-feature color accessors.
+    return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
   }
 
   get supportsAgeStyle(): boolean {
@@ -733,6 +735,15 @@ class Layer implements KeplerLayer {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   renderLayer(...args: any[]): any[] {
     return [];
+  }
+
+  renderLayerWithLegend(opts) {
+    return applyLegendDimming(
+      this.renderLayer(opts),
+      opts,
+      this.visualChannelRowAccessor,
+      this.type === 'geojson' ? undefined : opts.objectHovered?.object
+    );
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars

@@ -31,7 +31,7 @@ import {createTargetArrowLayers} from '../arc-layer/target-arrow';
 import {default as KeplerTable} from '@kepler.gl/table';
 import {DataContainerInterface, maybeHexToGeo} from '@kepler.gl/utils';
 
-// Keep deck.gl from rebuilding the composite on uniform-only updates.
+// Keep GeoArrow batches stable while a legend selection is pinned.
 const lineSublayers = {'geo-arrow-arc-layer': {type: EnhancedLineLayer}};
 
 export type LineLayerVisConfigSettings = {
@@ -319,7 +319,8 @@ export default class LineLayer extends ArcLayer {
     return {props: [props]};
   }
 
-  protected override renderStrokeLayers(opts) {
+  renderLayer(opts) {
+    opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, objectHovered, interactionConfig, dataset, mapState} = opts;
     const globeMode = mapState?.globe?.enabled;
     const useSourceColorAtTarget = globeMode && !this.config.visConfig.targetArrowEnabled;

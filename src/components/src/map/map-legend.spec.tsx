@@ -222,7 +222,28 @@ test('previews the actual range, pins on click, restores the pin on leave and cl
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-test('string categories and label-only overrides stay passive', () => {
+test('ordinal categories match by value even when swatches share a color', () => {
+  const Legend = rangeLegend(['A', 'B', 'other', null], {
+    fieldType: 'string',
+    scaleType: 'ordinal',
+    domain: ['A', 'B'],
+    range: {colors: ['#123456', '#123456']}
+  });
+  renderLegend(<Legend />);
+  const a = screen.getByRole('button', {name: 'A'});
+  const b = screen.getByRole('button', {name: 'B'});
+  const matches = () => screen.getByRole('status').textContent;
+  fireEvent.click(a);
+  expect(matches()).toBe('A');
+  fireEvent.mouseEnter(b);
+  expect(matches()).toBe('B');
+  fireEvent.mouseLeave(b);
+  expect(matches()).toBe('A');
+  fireEvent.click(a);
+  expect(matches()).toBe('clear');
+});
+
+test('a renamed category group matches its members and label-only overrides stay passive', () => {
   const domain = ['a', 'b', 'c'];
   const range = {
     colors: ['#123456', '#abcdef'],
@@ -232,12 +253,14 @@ test('string categories and label-only overrides stay passive', () => {
     ],
     colorLegends: {'#123456': 'Group', '#ffffff': 'Note'}
   } as NonNullable<React.ComponentProps<typeof ColorLegend>['range']>;
-  const Legend = rangeLegend(domain, {fieldType: 'string', scaleType: 'customOrdinal', domain, range});
+  const Legend = rangeLegend(domain, {
+    fieldType: 'string',
+    scaleType: 'customOrdinal',
+    domain,
+    range
+  });
   renderLegend(<Legend />);
-  const group = screen.getByText('Group');
-  fireEvent.mouseEnter(group);
-  fireEvent.click(group);
-  expect(screen.getByRole('status')).toHaveTextContent('clear');
-  expect(screen.queryByRole('button', {name: 'Group'})).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: 'Group'}));
+  expect(screen.getByRole('status').textContent).toBe('a,c');
   expect(screen.queryByRole('button', {name: 'Note'})).toBeNull();
 });

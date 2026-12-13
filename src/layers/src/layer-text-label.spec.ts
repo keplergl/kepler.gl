@@ -7,7 +7,7 @@ import {LayerManager} from '@deck.gl/core';
 import {NullDevice} from '@luma.gl/test-utils';
 import KeplerTable from '@kepler.gl/table';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
-import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL} from '@kepler.gl/constants';
 import {
   EnhancedMultiIconLayer,
   EnhancedTextBackgroundLayer,
@@ -229,7 +229,7 @@ function renderedTextLabel(layer: PointLayer, data, getPosition = undefined) {
   )[0];
 }
 
-test('Point legend updates reuse Arrow glyph positions, even with a label background', () => {
+test('A pinned Point range reuses Arrow glyph positions, even with a label background', () => {
   const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
     labelSnapshot(['A', 'BC'], true)
   );
@@ -240,8 +240,8 @@ test('Point legend updates reuse Arrow glyph positions, even with a label backgr
   const manager = new LayerManager(device, {});
   const getRowClass = ({index}) => index;
   let positions: Float64Array;
-  const render = (classIndex?: number, fadeForLegend = false) => {
-    const [, labels] = host.renderLayer({
+  const render = (classIndex: number) => {
+    const [, labels] = host.renderLayerWithLegend({
       idx: 0,
       visible: true,
       data,
@@ -253,9 +253,7 @@ test('Point legend updates reuse Arrow glyph positions, even with a label backgr
         brush: {enabled: false, config: {size: 1}},
         legend: {enabled: true, config: {highlightRanges: true}}
       },
-      legendHighlight:
-        classIndex === undefined ? undefined : {layerId: host.id, classIndex, getRowClass},
-      fadeForLegend
+      legendHighlight: {layerId: host.id, classIndex, getRowClass}
     });
     // Inspect the real glyph data before TextLayer needs a font atlas.
     const renderLabels = labels.renderLayers.bind(labels);
@@ -269,9 +267,7 @@ test('Point legend updates reuse Arrow glyph positions, even with a label backgr
   try {
     const initial = render(0);
     expect(initial.length).toBeGreaterThan(0);
-    expect(render(1)).toBe(initial);
-    expect(render(undefined, true)).toBe(initial);
-    expect(render()).toBe(initial);
+    expect(render(0)).toBe(initial);
   } finally {
     manager.finalize();
     device.destroy();
@@ -289,7 +285,7 @@ describe.each([false, true])('text label data refresh (Arrow: %s)', useArrow => 
     const layer = makeLabelLayer(dataset);
     layer.updateLayerConfig({color: [20, 40, 60]});
     const data = layer.formatLayerData({[dataset.id]: dataset}, null);
-    const [points, labels] = layer.renderLayer({
+    const [points, labels] = layer.renderLayerWithLegend({
       data,
       dataset,
       gpuFilter: dataset.gpuFilter,
@@ -300,17 +296,11 @@ describe.each([false, true])('text label data refresh (Arrow: %s)', useArrow => 
       mapState: {latitude: 0, longitude: 0, zoom: 8, width: 800, height: 600},
       legendHighlight: {layerId: layer.id, classIndex: 1, getRowClass: ({index}) => index}
     });
-    for (const pass of [points, labels]) {
-      const classes = [0, 1].map(index =>
-        useArrow && pass === labels
-          ? pass.props.getFiltered({index}) - 2
-          : pass.props.getDimmingValue({index})
-      );
-      const dimming = pass.props.compositeDimming ?? pass.props.dimming;
-      expect(classes).toEqual([0, dimming.range[0]]);
-      expect(dimming.factor).toBe(pass === labels ? 0 : LEGEND_FADE_FACTOR);
-    }
-    expect(points.props.getFillColor).toEqual([20, 40, 60]);
+    expect(points.props.getFillColor({index: 0})).toEqual([20, 40, 60, 38]);
+    expect(points.props.getFillColor({index: 1})).toEqual([20, 40, 60]);
+    expect(labels.props.getSize({index: 0})).toBe(0);
+    expect(labels.props.getBackgroundColor({index: 0})[3]).toBe(0);
+    expect(labels.props.getSize({index: 1})).toBeGreaterThan(0);
   });
 
   test('updates same-container and same-row-count replacement labels and glyphs', async () => {
