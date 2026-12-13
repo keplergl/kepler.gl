@@ -366,6 +366,40 @@ const StyledSelect = styled(ItemSelector).attrs({size: 'small'})`
   }
 `;
 
+type MapPane = 'both' | 'left' | 'right';
+
+function MapPaneSelect({
+  value,
+  onChange,
+  intl
+}: {
+  value: MapPane;
+  onChange: (pane: MapPane) => void;
+  intl: IntlShape;
+}) {
+  const options = (['both', 'left', 'right'] as const).map(id => ({
+    id,
+    label: intl.formatMessage({id: `annotationManager.pane.${id}`})
+  }));
+  const label = intl.formatMessage({id: 'annotationManager.mapPane'});
+  return (
+    <StyledConfigRow role="group" aria-label={label}>
+      <StyledConfigLabel>{label}</StyledConfigLabel>
+      <StyledSelect
+        options={options}
+        selectedItems={options.find(option => option.id === value)}
+        displayOption="label"
+        getOptionValue="id"
+        multiSelect={false}
+        searchable={false}
+        onChange={pane => {
+          if (pane === 'both' || pane === 'left' || pane === 'right') onChange(pane);
+        }}
+      />
+    </StyledConfigRow>
+  );
+}
+
 const StyledCaptionInput = styled(Input)`
   width: 100px;
   height: ${props => props.theme.inputBoxHeightSmall};
@@ -1402,25 +1436,22 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                         })}
                       </StyledAnnotationTypeGroup>
                       {mapState.isSplit && (
-                        <StyledConfigRow
-                          title={intl.formatMessage({id: 'annotationManager.mapPaneHint'})}
-                        >
-                          <StyledConfigLabel
-                            as="label"
-                            htmlFor={`annotation-${annotation.id}-map-pane`}
-                          >
-                            <FormattedMessage id="annotationManager.mapPane" />
-                          </StyledConfigLabel>
-                          <StyledRulerSwitch
-                            id={`annotation-${annotation.id}-map-pane`}
-                            checked={annotation.mapIndex === 1}
-                            onChange={event =>
-                              visStateActions.updateAnnotation(annotation.id, {
-                                mapIndex: event.target.checked ? 1 : 0
-                              })
-                            }
-                          />
-                        </StyledConfigRow>
+                        <MapPaneSelect
+                          intl={intl}
+                          value={
+                            annotation.showOnBothMaps
+                              ? 'both'
+                              : annotation.mapIndex === 1
+                              ? 'right'
+                              : 'left'
+                          }
+                          onChange={pane =>
+                            visStateActions.updateAnnotation(annotation.id, {
+                              mapIndex: pane === 'right' ? 1 : 0,
+                              ...(pane === 'both' && {showOnBothMaps: true})
+                            })
+                          }
+                        />
                       )}
                       {annotation.kind === AnnotationKind.TEXT ? (
                         <CaptionSettings

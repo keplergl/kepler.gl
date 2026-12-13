@@ -5,7 +5,7 @@
 // enzyme is incompatible with React 19; see test/helpers/rtl-utils.js.
 
 import React, {createRef} from 'react';
-import {renderWithTheme, IntlWrapper, act, fireEvent} from 'test/helpers/rtl-utils';
+import {renderWithTheme, IntlWrapper, act, fireEvent, within} from 'test/helpers/rtl-utils';
 
 import sinon from 'sinon';
 import test from 'tape';
@@ -91,7 +91,7 @@ function clickAtCenter(t, element, name, overlappingControl) {
   if (target) fireEvent.click(target);
 }
 
-test('Swipe Compare - Add and the annotation settings receive clicks with the divider at 99%', t => {
+test('Swipe Compare - Add and all three pane choices receive clicks at a 99% divider', async t => {
   const AnnotationManager = AnnotationManagerFactory();
   const Controls = () => (
     <div style={{position: 'absolute', right: 12, top: 12}}>
@@ -103,11 +103,18 @@ test('Swipe Compare - Add and the annotation settings receive clicks with the di
     clickAtCenter(t, view.getByRole('button', {name: 'Add'}), 'Add');
     const [annotation] = store.getState().visState.annotations;
     t.equal(annotation?.mapIndex, 0, 'Add creates a left-pane annotation');
-    const track = view.getByRole('checkbox', {name: 'Map pane'}).closest('label');
-    clickAtCenter(t, track, 'the pane toggle');
-    t.equal(store.getState().visState.annotations[0].mapIndex, 1, 'settings move it to the right');
-    clickAtCenter(t, track, 'the pane toggle');
-    t.equal(store.getState().visState.annotations[0].mapIndex, 0, 'settings move it to the left');
+    const pane = within(view.getByRole('group', {name: 'Map pane'}));
+    for (const choice of ['Both', 'Right', 'Left']) {
+      clickAtCenter(t, pane.getByRole('button'), 'the pane selector');
+      await act(async () => {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      });
+      const menu = within(view.getByRole('dialog'));
+      clickAtCenter(t, menu.getByText(choice), choice);
+      t.ok(pane.queryByRole('button', {name: choice}), `settings show ${choice}`);
+    }
+  } catch (error) {
+    t.fail(error.message);
   } finally {
     view.unmount();
     t.end();

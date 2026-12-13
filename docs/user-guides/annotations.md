@@ -20,7 +20,7 @@ Click the **Annotations** button in the map controls. Its tooltip reads **Show a
 
 Keep the panel open to edit annotations. Closing it hides editing handles while leaving visible annotations on the map.
 
-In **Dual Map**, **Add** creates an annotation at the center of the left map. In **Swipe Compare**, it places the annotation on visible map surface in the left pane, or in the right pane if only that pane shows map surface. In the annotation’s settings, turn **Map pane** on to move it to the right map or off to move it to the left map. Its coordinates stay the same.
+In **Dual Map**, **Add** creates an annotation at the center of the left map. In **Swipe Compare**, it places the annotation on visible map surface in the left pane, or in the right pane if only that pane shows map surface. In the annotation’s settings, choose **Both**, **Left**, or **Right** from **Map pane**. **Both** shows the same annotation in each pane. Editing it in either pane updates both views. Older kepler.gl versions display shared annotations on the left.
 
 Each annotation's settings start with five type icons: **Text**, **Point**, **Arrow**, **Circle**, and **Ruler**. Click an icon to switch the annotation's type. The active type is highlighted; hover over an icon to see its name.
 

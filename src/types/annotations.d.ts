@@ -72,6 +72,8 @@ export type BaseAnnotation = {
   readout?: AnnotationReadout;
   editorState?: Record<string, any>;
   mapIndex?: number;
+  /** Show one annotation in both panes. Its mapIndex is 0 for older readers. */
+  showOnBothMaps?: boolean;
   lineColor: string;
   lineWidth: number;
   textWidth: number;

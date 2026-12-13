@@ -3261,7 +3261,8 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
     textVerticalAlign: config?.textVerticalAlign ?? ('bottom' as const),
     ...(textSide ? {textSide} : {}),
     ...(textVerticalPosition ? {textVerticalPosition} : {}),
-    mapIndex: config?.mapIndex
+    mapIndex: config?.showOnBothMaps ? 0 : config?.mapIndex,
+    ...(config?.showOnBothMaps && {showOnBothMaps: true})
   };
 
   const defaultAngle =
@@ -3378,12 +3379,14 @@ export const updateAnnotationUpdater = (
     return state;
   }
   const prev = state.annotations[idx];
-  let nextAnnotation: Annotation;
-
+  let nextAnnotation = {...prev, ...config} as Annotation;
+  if (config.showOnBothMaps === true) {
+    nextAnnotation.mapIndex = 0;
+  } else if (config.mapIndex !== undefined || config.showOnBothMaps === false) {
+    delete nextAnnotation.showOnBothMaps;
+  }
   if (config.kind && config.kind !== prev.kind) {
-    nextAnnotation = makeNewAnnotation({...prev, ...config} as AnnotationPropsPartial);
-  } else {
-    nextAnnotation = {...prev, ...config} as Annotation;
+    nextAnnotation = makeNewAnnotation(nextAnnotation);
   }
   if (Object.prototype.hasOwnProperty.call(config, 'propertyTransitions')) {
     const propertyTransitions = normalizeLayerPropertyTransitions(config.propertyTransitions);

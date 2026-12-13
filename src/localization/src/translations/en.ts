@@ -501,7 +501,7 @@ export default {
     title: 'Annotations',
     addAnnotation: 'Add',
     mapPane: 'Map pane',
-    mapPaneHint: 'Off for the left map, on for the right map.',
+    pane: {both: 'Both', left: 'Left', right: 'Right'},
     type: 'Type',
     lineWidth: 'Line Width',
     color: 'Color',
