@@ -1674,10 +1674,8 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     ])
   );
 
-  const expected5 = [
-    expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}
-  ];
+  const blue = {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}, alignment: 'bottom'};
+  const expected5 = [expectedTextLabel1, blue];
   t.deepEqual(nextState5.layers[0].config.textLabel, expected5, 'should add text label taro');
 
   // // add 1 more label
@@ -1690,8 +1688,8 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
   );
   const expected6 = [
     expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}},
-    {...DEFAULT_TEXT_LABEL, field: {name: 'cat', valueAccessor}}
+    blue,
+    {...DEFAULT_TEXT_LABEL, field: {name: 'cat', valueAccessor}, alignment: 'top'}
   ];
   t.deepEqual(nextState6.layers[0].config.textLabel, expected6, 'should add text label cat');
 
@@ -1700,10 +1698,7 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     nextState6,
     VisStateActions.layerTextLabelChange(nextState6.layers[0], 2, 'field', null)
   );
-  const expected7 = [
-    expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}
-  ];
+  const expected7 = [expectedTextLabel1, blue];
   t.deepEqual(nextState7.layers[0].config.textLabel, expected7, 'should remove text label cat');
 
   // remove label with all
@@ -1713,7 +1708,7 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
       {name: 'blue', valueAccessor}
     ])
   );
-  const expected8 = [{...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}];
+  const expected8 = [blue];
   t.deepEqual(nextState8.layers[0].config.textLabel, expected8, 'should remove text label blue');
 
   // enable GPU collision filtering for all labels
@@ -1727,6 +1722,52 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     'should enable collision filtering on all text labels'
   );
 
+  t.end();
+});
+
+test('#visStateReducer -> only newly assigned labels take free positions', t => {
+  const initial = StateWFiles.visState;
+  const layer = new LayerClasses.point({id: 'label-positions'});
+  const fields = Array.from({length: 9}, (_, i) => ({name: `field${i}`, valueAccessor: () => i}));
+  const saved = {
+    ...DEFAULT_TEXT_LABEL,
+    field: fields[0],
+    anchor: 'end',
+    alignment: 'bottom',
+    offset: [4, -3]
+  };
+  layer.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [saved, {...saved, field: fields[1]}, {...DEFAULT_TEXT_LABEL, size: 30}]
+  });
+  let state = {...initial, layers: [layer], layerData: [initial.layerData[0]]};
+  const change = (idx, prop, value) => {
+    state = reducer(state, VisStateActions.layerTextLabelChange(layer, idx, prop, value));
+    return layer.config.textLabel;
+  };
+  const position = ({anchor, alignment}) => `${anchor}/${alignment}`;
+
+  let labels = change(2, 'field', fields[0]);
+  t.equal(position(labels[2]), 'start/center', 'a repeated field takes a free position');
+  t.equal(labels[2].size, 30, 'assigning an empty slot keeps its style');
+  labels = change('all', 'fields', fields);
+  t.deepEqual(
+    labels.slice(0, 2).map(position),
+    ['end/bottom', 'end/bottom'],
+    'keeps saved overlaps'
+  );
+  t.deepEqual(labels[0].offset, [4, -3], 'keeps saved offsets');
+  t.equal(new Set(labels.map(position)).size, 9, 'a bulk add fills every remaining position');
+
+  labels = change(labels.length, 'field', fields[0]);
+  t.notEqual(position(labels.at(-1)), 'end/bottom', 'overflow avoids the most occupied position');
+  labels = change(0, 'field', fields[1]);
+  t.equal(position(labels[0]), 'end/bottom', 'changing an assigned field keeps its position');
+
+  const freed = position(labels[3]);
+  labels = change(3, 'field', null);
+  labels = change(labels.length, 'field', fields[0]);
+  t.equal(position(labels.at(-1)), freed, 'a new label reuses a vacated position');
   t.end();
 });
 

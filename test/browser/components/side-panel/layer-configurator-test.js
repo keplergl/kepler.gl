@@ -23,6 +23,7 @@ import {
   LayerColumnConfigFactory,
   LayerConfigGroupFactory,
   TextLabelPanelFactory,
+  RootContext,
   RangeSliderFactory,
   ColorSelectorFactory,
   FieldSelectorFactory,
@@ -291,8 +292,15 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       />
     </IntlWrapper>
   );
+  const root = React.createRef();
   const view = render(panel(), {
-    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+    wrapper: ({children}) => (
+      <ThemeProvider theme={theme}>
+        <RootContext.Provider value={root}>
+          <div ref={root}>{children}</div>
+        </RootContext.Provider>
+      </ThemeProvider>
+    )
   });
   const inputs = () => view.container.querySelectorAll('.kg-range-slider__input');
   try {
@@ -306,7 +314,7 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     const chooseField = field =>
       fireEvent.click(text.getByText(fieldName(field), {selector: 'label span'}));
     const apply = count => fireEvent.click(text.getByRole('button', {name: `Add (${count})`}));
-    const popup = () => within(document.querySelector('.portaled-content'));
+    const popup = () => within(text.getByRole('dialog'));
     const actions = () => text.getByRole('button', {name: /^Options for /});
     const selected = () => actions().getAttribute('aria-label').slice('Options for '.length);
     const select = (field, occurrence) => {

@@ -206,6 +206,7 @@ import {
   FilterAnimationConfig,
   Editor,
   Field,
+  LayerTextLabel,
   LayerVisConfig,
   RangeFilter,
   TimeRangeFilter,
@@ -931,9 +932,30 @@ export function layerSetIsValidUpdater(
   return state;
 }
 
-function addOrRemoveTextLabels(newFields, textLabel, defaultTextLabel = DEFAULT_TEXT_LABEL) {
-  let newTextLabel = textLabel.slice();
+// Prefer the layer's default (or the cleared slot's placement), then fill
+// that column before moving to the other side of the marker.
+function placeNewTextLabels(existing: LayerTextLabel[], fields: Field[], template: LayerTextLabel) {
+  const anchors = Array.from(new Set([template.anchor, 'start', 'end', 'middle']));
+  const alignments = Array.from(new Set([template.alignment, 'center', 'bottom', 'top']));
+  const positions = anchors.flatMap(anchor =>
+    alignments.map(alignment => ({
+      anchor,
+      alignment,
+      count: existing.filter(
+        label => label.field && label.anchor === anchor && label.alignment === alignment
+      ).length
+    }))
+  );
 
+  return fields.map(field => {
+    // Choose the first free position, or the least used once all nine are occupied.
+    const position = positions.reduce((best, next) => (next.count < best.count ? next : best));
+    position.count++;
+    return {...template, field, anchor: position.anchor, alignment: position.alignment};
+  });
+}
+
+function addOrRemoveTextLabels(newFields, textLabel, defaultTextLabel = DEFAULT_TEXT_LABEL) {
   const currentFields = textLabel.map(tl => tl.field && tl.field.name).filter(d => d);
 
   const addFields = newFields.filter(
@@ -943,29 +965,15 @@ function addOrRemoveTextLabels(newFields, textLabel, defaultTextLabel = DEFAULT_
       !currentFields.includes(field.name) &&
       newFields.findIndex(other => other && other.name === field.name) === index
   );
-  const deleteFields = currentFields.filter(f => !newFields.find(fd => fd.name === f));
-
-  // delete
-  newTextLabel = newTextLabel.filter(tl => tl.field && !deleteFields.includes(tl.field.name));
-  // Aggregation defaults already name Point Count. Using that object as the
-  // empty placeholder, then appending the field just picked, inserts the same
-  // label twice. deck.gl then rejects the duplicate collision layer ids.
-  newTextLabel = !newTextLabel.length ? [{...defaultTextLabel, field: null}] : newTextLabel;
-
-  // add
-  newTextLabel = [
-    ...newTextLabel.filter(tl => tl.field),
-    ...addFields.map(af => ({
-      ...defaultTextLabel,
-      field: af,
-      collisionEnabled: Boolean(
-        textLabel.find(tl => tl.collisionEnabled)?.collisionEnabled ??
-          defaultTextLabel.collisionEnabled
-      )
-    }))
-  ];
-
-  return newTextLabel;
+  const kept = textLabel.filter(tl => tl.field && newFields.some(f => f?.name === tl.field.name));
+  const added = placeNewTextLabels(kept, addFields, {
+    ...defaultTextLabel,
+    collisionEnabled: Boolean(
+      textLabel.find(tl => tl.collisionEnabled)?.collisionEnabled ??
+        defaultTextLabel.collisionEnabled
+    )
+  });
+  return [...kept, ...added];
 }
 
 function updateTextLabelPropAndValue(idx, prop, value, textLabel, allowMissingProp = false) {
@@ -981,6 +989,8 @@ function updateTextLabelPropAndValue(idx, prop, value, textLabel, allowMissingPr
   if (prop === 'field' && value === null && textLabel.length > 1) {
     // remove label when field value is set to null
     newTextLabel.splice(idx, 1);
+  } else if (prop === 'field' && value && !textLabel[idx].field) {
+    newTextLabel[idx] = placeNewTextLabels(textLabel, [value], textLabel[idx])[0];
   } else if (prop) {
     newTextLabel = textLabel.map((tl, i) => (i === idx ? {...tl, [prop]: value} : tl));
   }
