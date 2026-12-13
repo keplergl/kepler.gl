@@ -4,6 +4,10 @@
 import test from 'tape';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 
+import {LayerManager} from '@deck.gl/core';
+import {NullDevice} from '@luma.gl/test-utils';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import {VisStateActions, registerEntry} from '@kepler.gl/actions';
 import {processCsvData} from '@kepler.gl/processors';
 import keplerGlReducer, {
@@ -207,17 +211,41 @@ test('renderDeckGlLayer -> zoom opacity', t => {
       return [stroked];
     }
   };
-  const fadedStroke = renderDeckGlLayer(
-    {
-      datasets: {},
-      layer: strokedLayer,
-      layerIndex: 0,
-      data: {},
-      mapState: {zoom: 3},
-      interactionConfig
-    },
-    {}
+  const strokeProps = {
+    datasets: {},
+    layer: strokedLayer,
+    layerIndex: 0,
+    data: {},
+    mapState: {zoom: 3},
+    interactionConfig: {...interactionConfig, legend: {config: {fadeOtherLayers: true}}}
+  };
+  const fadedStroke = renderDeckGlLayer(strokeProps, {});
+  const selected = {...strokeProps, legendHighlight: {layerId: 'other'}};
+  const [dimmed] = renderDeckGlLayer(selected, {});
+  const {enableLegendHighlight} = getApplicationConfig();
+  t.teardown(() => initApplicationConfig({enableLegendHighlight}));
+  initApplicationConfig({enableLegendHighlight: false});
+  t.deepEqual(
+    renderDeckGlLayer(selected, {})[0].props,
+    fadedStroke[0].props,
+    'disabling legend highlighting preserves zoom opacity on fills and strokes'
   );
+  const device = new NullDevice({});
+  const manager = new LayerManager(device, {});
+  try {
+    const layerModule = manager.context.defaultShaderModules.find(module => module.name === 'layer');
+    const alpha = props => layerModule.getUniforms(props).opacity;
+    for (const [label, getProps] of [
+      ['fill', props => props],
+      ['stroke', props => props._subLayerProps['polygons-stroke']]
+    ]) {
+      const ratio = alpha(getProps(dimmed.props)) / alpha(getProps(fadedStroke[0].props));
+      t.ok(Math.abs(ratio - LEGEND_FADE_FACTOR) < 1e-6, `cross-layer ${label} matches feature fade`);
+    }
+  } finally {
+    manager.finalize();
+    device.destroy();
+  }
   t.equal(
     fadedStroke[0].props._subLayerProps['polygons-stroke'].opacity,
     0.3,
@@ -238,6 +266,7 @@ test('renderDeckGlLayer -> zoom opacity', t => {
     'Fill',
     'leaves non-opacity sublayer props'
   );
+  t.equal(stroked.props.opacity, 0.8, 'legend and zoom fading preserve the authored fill opacity');
   t.equal(
     stroked.props._subLayerProps['polygons-stroke'].opacity,
     0.6,

@@ -260,6 +260,9 @@ export type KeplerApplicationConfig = {
    */
   enableMapContextMenu?: boolean;
 
+  /** Allow legend range highlighting and fading other layers. Enabled by default. */
+  enableLegendHighlight?: boolean;
+
   /** Whether to show the map scale bar at the bottom-left of the map. Enabled by default. */
   enableMapScale?: boolean;
 
@@ -579,6 +582,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableMapNavigationControl: true,
 
   enableMapContextMenu: true,
+
+  enableLegendHighlight: true,
 
   enableMapScale: true,
 

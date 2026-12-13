@@ -8,12 +8,18 @@ import {IntlProvider} from 'react-intl';
 import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
-import {PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
+import {GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
 import {ScenegraphLayer} from '@deck.gl/mesh-layers';
 import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
-import {EDITOR_MODES, GLOBE_MIN_ZOOM, GLOBE_MAX_ZOOM, MapViewMode} from '@kepler.gl/constants';
+import {
+  EDITOR_MODES,
+  GLOBE_MIN_ZOOM,
+  GLOBE_MAX_ZOOM,
+  LEGEND_FADE_FACTOR,
+  MapViewMode
+} from '@kepler.gl/constants';
 import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
 import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers} from '@kepler.gl/layers';
 import MapContainerFactory from './map-container';
@@ -834,6 +840,110 @@ const visibilitySwitch = (startValue: number, endValue: number) => ({
       easing: 'linear' as const
     }
   ]
+});
+
+test('a pin applies only in a live pane with an open legend and a visible layer', () => {
+  const active = {layerId: 'points', classIndex: 0, getRowClass: () => 0};
+  const map = new MapContainer({
+    index: 1,
+    mapState: {zoom: 6},
+    mapControls: {mapLegend: {show: true, active: true}},
+    visState: {
+      interactionConfig: {
+        legend: {enabled: true, config: {highlightRanges: true, fadeOtherLayers: true}},
+        zoomOpacity: {
+          enabled: true,
+          config: {
+            controllers: [
+              {id: 'c1', layerIds: ['points'], stops: {appear: 2, full: 4, fade: 8, gone: 10}}
+            ]
+          }
+        }
+      }
+    }
+  });
+  const paneZooms = [6, 9];
+  map.context = {
+    legendHighlight: {active},
+    getInternalViewState: index => ({zoom: paneZooms[index]})
+  };
+  const visibleLayers = {points: true};
+  map.layersToRenderSelector = () => visibleLayers;
+  for (const [zoom, selectedLayerVisible] of [
+    [9, true],
+    [10, false],
+    [6, true]
+  ] as const) {
+    paneZooms[1] = zoom;
+    expect(map._visibleLegendRange()).toBe(selectedLayerVisible ? active : undefined);
+  }
+  visibleLayers.points = false;
+  expect(map._visibleLegendRange()).toBeUndefined();
+  visibleLayers.points = true;
+  map.props = {...map.props, isExport: true};
+  expect(map._visibleLegendRange()).toBeUndefined();
+  map.props = {
+    ...map.props,
+    isExport: false,
+    mapControls: {mapLegend: {show: true, active: false}}
+  };
+  expect(map._visibleLegendRange()).toBeUndefined();
+});
+
+test('dimming applies once per deck.gl layer and releases other layers when the pinned layer animates to zero', () => {
+  const point = StateWFiles.visState.layers.find(layer => layer.type === 'point')!;
+  const polygon = StateWFiles.visState.layers.find(layer => layer.type === 'geojson')!;
+  const animated = new KeplerGlLayers.PointLayer({id: point.id, dataId: point.config.dataId});
+  animated.updateLayerConfig({
+    ...point.config,
+    propertyTransitions: {
+      opacity: [
+        {id: 'fade', startTimeMs: 0, endTimeMs: 1000, startValue: 1, endValue: 0, easing: 'linear'}
+      ]
+    }
+  });
+  const visState = {
+    ...StateWFiles.visState,
+    layers: StateWFiles.visState.layers.map(layer => (layer === point ? animated : layer)),
+    interactionConfig: {
+      ...StateWFiles.visState.interactionConfig,
+      legend: {
+        ...StateWFiles.visState.interactionConfig.legend,
+        enabled: true,
+        config: {hideInvisibleLayers: false, highlightRanges: true, fadeOtherLayers: true}
+      }
+    }
+  };
+  const map = new MapContainer({
+    ...StateWFiles,
+    visState,
+    mapControls: {mapLegend: {show: true, active: true}}
+  });
+  const active = {layerId: point.id, classIndex: 0, getRowClass: () => 0};
+  map.context = {legendHighlight: {active}, getInternalViewState: () => ({zoom: 6})};
+  function render(time: number) {
+    map.props = {...map.props, animationTimeMs: time};
+    const layers = computeDeckLayers(map.props, {
+      layersForDeck: map.layersForDeckSelector(map.props),
+      legendHighlight: map._visibleLegendRange()
+    });
+    const pass = layers.find(layer => layer.id === polygon.id);
+    if (!(pass instanceof GeoJsonLayer)) throw new Error('Expected a GeoJSON draw layer');
+    return pass.props;
+  }
+  const dimmed = render(500);
+  const released = render(1000);
+  const factor = LEGEND_FADE_FACTOR ** 2.2;
+  expect(dimmed.opacity).toBeCloseTo(released.opacity * factor);
+  expect(dimmed._subLayerProps['polygons-stroke']?.opacity).toBeCloseTo(
+    released._subLayerProps['polygons-stroke']?.opacity * factor
+  );
+  expect(render(0).opacity).toBe(dimmed.opacity);
+
+  jest.replaceProperty(getApplicationConfig(), 'enableLegendHighlight', false);
+  expect(map._visibleLegendRange()).toBeUndefined();
+  const disabled = render(0);
+  expect(disabled.opacity).toBe(released.opacity);
 });
 
 test('a saved-hidden bitmap is rendered at its show frame in the live map and video export', () => {

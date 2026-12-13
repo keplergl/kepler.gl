@@ -19,8 +19,10 @@ type MapViewState = {
 import {pickViewportPropsFromMapState} from '@kepler.gl/reducers';
 
 import {MapState} from '@kepler.gl/types';
+import {useLegendHighlight} from './map/legend-highlight';
 
 export type MapViewStateContextType = {
+  legendHighlight?: ReturnType<typeof useLegendHighlight>;
   getInternalViewState: (index?: number) => MapViewState;
   setInternalViewState: (viewState?: MapViewState, index?: number) => void;
 };
@@ -82,8 +84,10 @@ export const MapViewStateContextProvider = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapState]);
 
+  const legendHighlight = useLegendHighlight();
   const value = useMemo<MapViewStateContextType>(
     () => ({
+      legendHighlight,
       getInternalViewState: (index = 0) => viewStates[index] ?? viewStates[0],
       setInternalViewState: (newViewState, index = 0) => {
         setViewStates(prevViewStates => {
@@ -96,7 +100,7 @@ export const MapViewStateContextProvider = ({
         });
       }
     }),
-    [viewStates, isSplit, isViewportSynced]
+    [viewStates, isSplit, isViewportSynced, legendHighlight]
   );
   return <MapViewStateContext.Provider value={value}>{children}</MapViewStateContext.Provider>;
 };

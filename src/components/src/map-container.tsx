@@ -91,6 +91,7 @@ import {
   computeDeckEffects,
   getApplicationConfig,
   getCameraSnapshot,
+  getLayerAnimationOpacityFactor,
   GetMapRef,
   getLayerBlendingParameters,
   patchDeckRendererForPostProcessing
@@ -128,6 +129,7 @@ import {
 
 import {DROPPABLE_MAP_CONTAINER_TYPE} from './common/dnd-layer-items';
 // Contexts
+import {LegendHighlightContext} from './map/legend-highlight';
 import {MapViewStateContext} from './map-view-state-context';
 
 import ErrorBoundary from './common/error-boundary';
@@ -1531,6 +1533,7 @@ export default function MapContainerFactory(
           mapboxApiAccessToken,
           mapboxApiUrl,
           layersForDeck,
+          legendHighlight: this._visibleLegendRange(),
           isAnnotationMode: Boolean(mapControls?.annotation?.active) && !this.props.readOnly,
           editorInfo: primaryMap
             ? {
@@ -1847,6 +1850,33 @@ export default function MapContainerFactory(
       );
     }
 
+    _legendHighlight() {
+      const {mapControls, visState, isExport} = this.props;
+      const legend = visState.interactionConfig?.legend;
+      return getApplicationConfig().enableLegendHighlight &&
+        !isExport &&
+        mapControls?.mapLegend?.active &&
+        mapControls.mapLegend.show &&
+        legend?.enabled &&
+        legend.config?.highlightRanges
+        ? this.context?.legendHighlight
+        : undefined;
+    }
+
+    _visibleLegendRange() {
+      const active = this._legendHighlight()?.active;
+      if (!active || !this.layersToRenderSelector(this.props)[active.layerId]) return undefined;
+      const {index, mapState, visState, animationTimeMs} = this.props;
+      if (animationTimeMs != null) {
+        const layer = visState.layers.find(item => item.id === active.layerId);
+        if (!layer || getLayerAnimationOpacityFactor(layer, animationTimeMs) === 0) return undefined;
+      }
+      const zoom = this.context?.getInternalViewState(index)?.zoom ?? mapState.zoom;
+      return getLayerZoomOpacityFactor(active.layerId, zoom, visState.interactionConfig) > 0
+        ? active
+        : undefined;
+    }
+
     _updateMapboxLayers() {
       const mapboxLayers = this.mapboxLayersSelector(this.props);
       if (!Object.keys(mapboxLayers).length && !Object.keys(this.previousLayers).length) {
@@ -2084,7 +2114,7 @@ export default function MapContainerFactory(
       // buttons are duplicated on both maps and any opened menu appears mirrored.
       const showMapControl = !isSplit || Boolean(primary);
       return (
-        <>
+        <LegendHighlightContext.Provider value={this._legendHighlight()}>
           {showMapControl && (
             <MapControl
               mapState={mapState}
@@ -2289,7 +2319,7 @@ export default function MapContainerFactory(
               <MapScale mapState={mapState} mapIndex={index ?? 0} />
             </StyledMapScaleContainer>
           ) : null}
-        </>
+        </LegendHighlightContext.Provider>
       );
     }
 

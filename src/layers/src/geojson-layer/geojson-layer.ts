@@ -1178,7 +1178,7 @@ export default class GeoJsonLayer extends Layer {
             getElevationOffset: wrapElevationOffsetAccessor(props.getElevationOffset),
             getElevation: offsetActive && !visConfig.enable3d ? 0 : props.getElevation,
             updateTriggers: {
-              ...updateTriggers,
+              // Let GeoJsonLayer forward the final fill and stroke color triggers.
               getElevationOffset: updateTriggers.getElevationOffset,
               getElevation: updateTriggers.getElevation
             }

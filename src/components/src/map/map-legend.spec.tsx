@@ -3,8 +3,15 @@
 
 import React from 'react';
 import {fireEvent, render, screen} from '@testing-library/react';
-import {Layer} from '@kepler.gl/layers';
-import {LayerOrder} from '@kepler.gl/types';
+import {Layer, LayerClasses} from '@kepler.gl/layers';
+import {Field, LayerOrder} from '@kepler.gl/types';
+import ColorLegendFactory, {
+  LegendRowFactory,
+  LegendColorDisplayFactory,
+  LegendRowEditorFactory,
+  ResetColorLabelFactory
+} from '../common/color-legend';
+import {LegendHighlightContext, useLegendHighlight} from './legend-highlight';
 import {theme} from '@kepler.gl/styles';
 import {ThemeProvider} from 'styled-components';
 import {IntlWrapper} from 'test/helpers/component-jest-utils';
@@ -125,4 +132,135 @@ test('standalone ungrouped eyes toggle the layer or the selected split map witho
     [0, layer.id],
     [1, layer.id]
   ]);
+});
+
+const ColorLegend = ColorLegendFactory(
+  LegendRowFactory(LegendColorDisplayFactory(), LegendRowEditorFactory(), ResetColorLabelFactory())
+);
+
+const points = new LayerClasses.point({id: 'points', dataId: 'points'});
+
+function rangeLegend(
+  values: unknown[],
+  props: Pick<
+    React.ComponentProps<typeof ColorLegend>,
+    'domain' | 'range' | 'scaleType' | 'fieldType'
+  >
+) {
+  const field = {valueAccessor: ({index}) => values[index]} as Field;
+  return function Legend({enabled = true}: {enabled?: boolean}) {
+    const highlight = useLegendHighlight();
+    const item = highlight.active;
+    return (
+      <LegendHighlightContext.Provider value={enabled ? highlight : undefined}>
+        <ColorLegend
+          {...props}
+          layer={points}
+          labelFormat={String}
+          colorField={field}
+          disableEdit
+        />
+        <output>
+          {item
+            ? values.filter((_, index) => item.getRowClass({index}) === item.classIndex).join(',')
+            : 'clear'}
+        </output>
+      </LegendHighlightContext.Provider>
+    );
+  };
+}
+
+test('previews the actual range, pins on click, restores the pin on leave and clears on a second click or Escape', () => {
+  const Legend = rangeLegend([4, 5, '4', null, NaN], {
+    scaleType: 'quantize',
+    fieldType: 'integer',
+    domain: [0, 10],
+    range: {colors: ['#ff0000', '#ff0000'], colorLegends: {'#ff0000': 'Low'}}
+  });
+  const view = renderLegend(<Legend enabled />);
+  const low = screen.getByRole('button', {name: 'Low'});
+  const high = screen.getByRole('button', {name: '5 to 10'});
+  const current = () => screen.getByRole('status').textContent;
+  const currentSwatch = () => screen.queryByRole('button', {current: true});
+  fireEvent.mouseEnter(low);
+  expect(current()).toBe('4');
+  expect(currentSwatch()).toBe(low);
+  fireEvent.click(low);
+  fireEvent.mouseLeave(low);
+  expect(low).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.mouseEnter(high);
+  expect(current()).toBe('5');
+  expect(currentSwatch()).toBe(high);
+  expect(low).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.mouseLeave(high);
+  expect(current()).toBe('4');
+  expect(currentSwatch()).toBe(low);
+  fireEvent.click(low);
+  expect(current()).toBe('clear');
+  expect(currentSwatch()).toBeNull();
+
+  // Leaving a hovered row and blurring a focused swatch are independent.
+  fireEvent.focus(high);
+  fireEvent.mouseEnter(low);
+  fireEvent.mouseLeave(low);
+  expect(current()).toBe('5');
+  expect(currentSwatch()).toBe(high);
+  fireEvent.mouseEnter(low);
+  fireEvent.blur(high);
+  expect(current()).toBe('4');
+  expect(currentSwatch()).toBe(low);
+  fireEvent.focus(high);
+  fireEvent.mouseLeave(low);
+  expect(current()).toBe('5');
+  fireEvent.click(high);
+  fireEvent.keyDown(document, {key: 'Escape'});
+  expect(current()).toBe('clear');
+  expect(currentSwatch()).toBeNull();
+  fireEvent.click(low);
+  view.rerender(<Legend enabled={false} />);
+  expect(current()).toBe('clear');
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('ordinal categories match by value even when swatches share a color', () => {
+  const Legend = rangeLegend(['A', 'B', 'other', null], {
+    fieldType: 'string',
+    scaleType: 'ordinal',
+    domain: ['A', 'B'],
+    range: {colors: ['#123456', '#123456']}
+  });
+  renderLegend(<Legend />);
+  const a = screen.getByRole('button', {name: 'A'});
+  const b = screen.getByRole('button', {name: 'B'});
+  const matches = () => screen.getByRole('status').textContent;
+  fireEvent.click(a);
+  expect(matches()).toBe('A');
+  fireEvent.mouseEnter(b);
+  expect(matches()).toBe('B');
+  fireEvent.mouseLeave(b);
+  expect(matches()).toBe('A');
+  fireEvent.click(a);
+  expect(matches()).toBe('clear');
+});
+
+test('a renamed category group matches its members and label-only overrides stay passive', () => {
+  const domain = ['a', 'b', 'c'];
+  const range = {
+    colors: ['#123456', '#abcdef'],
+    colorMap: [
+      [['a', 'c'], '#123456'],
+      ['b', '#abcdef']
+    ],
+    colorLegends: {'#123456': 'Group', '#ffffff': 'Note'}
+  } as NonNullable<React.ComponentProps<typeof ColorLegend>['range']>;
+  const Legend = rangeLegend(domain, {
+    fieldType: 'string',
+    scaleType: 'customOrdinal',
+    domain,
+    range
+  });
+  renderLegend(<Legend />);
+  fireEvent.click(screen.getByRole('button', {name: 'Group'}));
+  expect(screen.getByRole('status').textContent).toBe('a,c');
+  expect(screen.queryByRole('button', {name: 'Note'})).toBeNull();
 });

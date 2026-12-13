@@ -683,6 +683,11 @@ function combineInteractionConfigs(configs: SavedInteractionConfig[]): SavedInte
 
     if (key === 'legend') {
       combined[key].hideInvisibleLayers = toBeCombinedProps.some(p => p?.hideInvisibleLayers);
+      for (const setting of ['highlightRanges', 'fadeOtherLayers'] as const) {
+        if (toBeCombinedProps.some(p => p?.[setting] !== undefined)) {
+          combined[key][setting] = toBeCombinedProps.some(p => p?.[setting]);
+        }
+      }
     }
 
     if (key === 'zoomOpacity' && combined.zoomOpacity) {

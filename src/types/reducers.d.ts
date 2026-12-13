@@ -456,10 +456,19 @@ export type Coordinate = BaseInteraction & {
 export type AnnotationInteraction = BaseInteraction & {
   id: 'annotation';
 };
+/** A transient selection shared by the visible legend and the map renderers. */
+export type LegendRangeHighlight = {
+  layerId: string;
+  classIndex: number;
+  getRowClass: (row: {index: number}) => number;
+};
+
 export type LegendInfo = BaseInteraction & {
   id: 'legend';
   config: {
     hideInvisibleLayers: boolean;
+    highlightRanges?: boolean;
+    fadeOtherLayers?: boolean;
   };
 };
 /** Zoom stops for a fade envelope. Opacity is 0 outside [appear, gone]. */

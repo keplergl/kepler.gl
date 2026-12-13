@@ -23,6 +23,7 @@ import {
   getLayerDataTime,
   isLayerAgeStyle
 } from './layer-age-style';
+import {applyLegendDimming} from './layer-legend-highlight';
 import {diffUpdateTriggers} from './layer-update';
 import {textLabelDeckLayerId} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
@@ -278,7 +279,12 @@ class Layer implements KeplerLayer {
   _oldDataUpdateTriggers: any;
 
   private ageStyleCache?: AgeStyleAccessorCache;
-  private ageStyleRowAccessor: (datum: any) => any = datum => datum;
+  private visualChannelRowAccessor: (datum: any) => any = datum => datum;
+
+  get supportsLegendHighlight(): boolean {
+    // Both styles require source rows and per-feature color accessors.
+    return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
+  }
 
   get supportsAgeStyle(): boolean {
     return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
@@ -719,6 +725,15 @@ class Layer implements KeplerLayer {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   renderLayer(...args: any[]): any[] {
     return [];
+  }
+
+  renderLayerWithLegend(opts) {
+    return applyLegendDimming(
+      this.renderLayer(opts),
+      opts,
+      this.visualChannelRowAccessor,
+      this.type === 'geojson' ? undefined : opts.objectHovered?.object
+    );
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1330,7 +1345,7 @@ class Layer implements KeplerLayer {
       }
     });
 
-    this.ageStyleRowAccessor = dataAccessor(dataContainer);
+    this.visualChannelRowAccessor = dataAccessor(dataContainer);
     return attributeAccessors;
   }
 
@@ -1675,7 +1690,7 @@ class Layer implements KeplerLayer {
       this.ageStyleCache = undefined;
       return opts;
     }
-    const rowAccessor = this.ageStyleRowAccessor;
+    const rowAccessor = this.visualChannelRowAccessor;
     const getTimestamp = datum => field.valueAccessor(rowAccessor(datum));
     const cache = this.ageStyleCache ?? (this.ageStyleCache = new AgeStyleAccessorCache());
     cache.update([style, field, time, dataset.dataContainer, dataset.dataRevision, rowAccessor]);

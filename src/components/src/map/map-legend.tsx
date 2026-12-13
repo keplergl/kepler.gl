@@ -281,6 +281,7 @@ export function LayerColorLegendFactory(
                 <ColorLegend
                   layer={layer}
                   isExpanded={isExpanded}
+                  colorField={colorField}
                   scaleType={colorScale}
                   displayLabel
                   domain={colorDomain}
