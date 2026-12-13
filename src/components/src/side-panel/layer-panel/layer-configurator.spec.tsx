@@ -515,8 +515,13 @@ test.each<[string, Geometry[], number]>([
     fireEvent.change(within(group).getByLabelText(/hex/i), {target: {value: '123456'}});
     expect(update).toHaveBeenLastCalledWith({strokeColor: [18, 52, 86]});
 
-    await user.click(screen.getByRole('button', {name: /enter custom value for stroke width/i}));
-    const width = screen.getByRole('spinbutton', {name: /stroke width/i});
+    const widthControls = within(
+      screen.getByText('Stroke Width').closest('.layer-config-group') as HTMLElement
+    );
+    await user.click(
+      widthControls.getByRole('button', {name: /enter custom value for stroke width/i})
+    );
+    const width = widthControls.getByRole('spinbutton', {name: /stroke width/i});
     fireEvent.change(width, {target: {value: '3'}});
     fireEvent.blur(width);
     expect(update).toHaveBeenLastCalledWith({thickness: 3});
