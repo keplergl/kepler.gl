@@ -69,7 +69,7 @@ export default {
   },
   panel: {
     text: {
-      label: 'label',
+      label: 'Labels',
       labelWithId: 'Label {labelId}',
       fontSize: 'Font size',
       angleField: 'Rotation field (degrees)',
@@ -78,10 +78,14 @@ export default {
       backgroundColor: 'Background color',
       textAnchor: 'Text anchor',
       alignment: 'Alignment',
-      addMoreLabel: 'Add More Label',
+      addMoreLabel: 'Add labels',
+      addAgain: 'Add again',
+      search: 'Search fields',
+      noMatches: 'No matching fields',
+      font: 'Font',
       outlineWidth: 'Outline width',
       outlineColor: 'Outline color',
-      collisionEnabled: 'Hide overlapping labels'
+      collisionEnabled: 'Hide overlaps'
     }
   },
   sidebar: {

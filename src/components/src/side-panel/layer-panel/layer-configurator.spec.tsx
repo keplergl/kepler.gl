@@ -840,7 +840,7 @@ test('keeps the expanded fourth point label in the side panel scroll area', asyn
   });
   renderColumnConfigurator(layer, dataset);
 
-  const group = screen.getByText(/^label$/i).closest('.layer-config-group') as HTMLElement;
+  const group = screen.getByText(/^labels$/i).closest('.layer-config-group') as HTMLElement;
   const labels = within(group);
   const lastLabel = labels.getByRole('button', {name: /^category /});
   fireEvent.click(lastLabel);
