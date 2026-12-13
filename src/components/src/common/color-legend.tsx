@@ -4,7 +4,7 @@
 import React, {useCallback, useContext, useEffect, useMemo} from 'react';
 import styled, {css} from 'styled-components';
 
-import {SCALE_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, SCALE_TYPES} from '@kepler.gl/constants';
 import {Layer} from '@kepler.gl/layers';
 import {ColorRange, Field, HexColor, LegendRangeHighlight, MapState} from '@kepler.gl/types';
 import {
@@ -474,35 +474,22 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
     const highlight = useContext(LegendHighlightContext);
     const release = highlight?.release;
     const getRowClass = useMemo(() => {
-      const ordinal = scaleType === SCALE_TYPES.ordinal || scaleType === SCALE_TYPES.customOrdinal;
       if (
         !release ||
-        !scale?.copy ||
+        !scale?.invertExtent ||
         !colorField?.valueAccessor ||
         !layer.supportsLegendHighlight ||
-        (!scale.invertExtent && !ordinal)
+        (fieldType !== ALL_FIELD_TYPES.integer && fieldType !== ALL_FIELD_TYPES.real)
       ) {
         return null;
       }
-      let classify: (value: unknown) => number | undefined;
-      if (scaleType === SCALE_TYPES.customOrdinal && range?.colorMap) {
-        const members = new Map<unknown, number>();
-        range.colorMap.forEach(([values], index) => {
-          for (const value of Array.isArray(values) ? values : [values]) members.set(value, index);
-        });
-        classify = value => members.get(value);
-      } else {
-        // Use bin indices so repeated swatch colors still identify distinct ranges.
-        const bins = ordinal ? scale.domain() : scale.range();
-        const indexed = scale.copy().range(bins.map((_, index) => index));
-        indexed.unknown?.(undefined);
-        classify = indexed;
-      }
+      // Numeric bin indices preserve exact scale boundaries, including repeated swatch colors.
+      const indexed = scale.copy().range(scale.range().map((_, index) => index));
       return (row: {index: number}) => {
         const value = colorField.valueAccessor(row);
-        return value == null ? -1 : classify(value) ?? -1;
+        return typeof value === 'number' && Number.isFinite(value) ? indexed(value) : -1;
       };
-    }, [release, scale, scaleType, range?.colorMap, colorField, layer.supportsLegendHighlight]);
+    }, [release, scale, fieldType, colorField, layer.supportsLegendHighlight]);
     useEffect(() => {
       return getRowClass ? () => release?.(getRowClass) : undefined;
     }, [release, getRowClass]);

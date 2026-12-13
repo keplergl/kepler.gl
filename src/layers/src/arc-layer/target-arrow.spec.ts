@@ -7,11 +7,12 @@ import {worldToPixels} from '@math.gl/web-mercator';
 import {Field, FixedSizeList, Float64, Table, vectorFromArray} from 'apache-arrow';
 
 import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
-import {PROJECTED_PIXEL_SIZE_MULTIPLIER} from '@kepler.gl/constants';
+import {LEGEND_FADE_FACTOR, PROJECTED_PIXEL_SIZE_MULTIPLIER} from '@kepler.gl/constants';
 
 import {createTargetArrowLayer, targetArrowAngle} from './target-arrow';
 import ArcLayer from './arc-layer';
 import LineLayer from '../line-layer/line-layer';
+import DimmingExtension from '../dimming-extension';
 
 function mercatorViewport(overrides = {}) {
   const viewport = new MapView({farZMultiplier: 1.2}).makeViewport({
@@ -236,24 +237,27 @@ describe('createTargetArrowLayer', () => {
         layers.forEach((layer, i) => {
           const isHead = layer.id.includes('arrow-head');
           const expected = useArrow && !isHead ? groups.slice(i * 2, i * 2 + 2) : groups;
-          const attribute = layer.getAttributeManager()!.getAttributes().dimmingGroup;
+          const attribute = layer.getAttributeManager()!.getAttributes().dimmingValue;
           expect(Array.from(attribute.value!).slice(0, expected.length)).toEqual(expected);
         });
         expect(color).toHaveBeenCalled();
         color.mockClear();
         classify.mockClear();
         const data = layers.map(l => l.props.data);
-        for (const [selected, fade, mode] of [
-          [0, false, 2],
-          [null, true, 1],
-          [null, false, 0],
-          [1, false, 2]
+        for (const [selected, fade] of [
+          [0, false],
+          [null, true],
+          [null, false],
+          [1, false]
         ] as const) {
           render(selected, fade).forEach((layer, i) => {
             expect(layer.props.data).toBe(data[i]);
-            expect(layer.getModels()[0].shaderInputs.getUniformValues().dimming).toMatchObject({
-              mode,
-              selectedGroup: selected ?? -1
+            const extension = layer.props.extensions.find(e => e instanceof DimmingExtension)!;
+            extension.draw.call(layer, {}, extension);
+            expect(layer.getModels()[0].shaderInputs.getUniformValues().dimming).toEqual({
+              mode: selected === null ? 0 : 2,
+              bounds: selected === null ? [0, 0] : [selected, selected],
+              factor: selected !== null || fade ? LEGEND_FADE_FACTOR : 1
             });
           });
         }

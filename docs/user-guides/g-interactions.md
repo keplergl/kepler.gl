@@ -132,7 +132,7 @@ Bookmark editing and navigation support a single 2D or 3D Mercator map. In globe
 
 ## Legend highlighting
 
-In **Interactions → Legend**, turn on **Highlight selected range** to preview a Point, GeoJSON, Line, or Arc color range on hover. Click a range to pin it and click again to clear it. Turn on **Also fade other layers** to dim the other visible data layers.
+In **Interactions → Legend**, turn on **Highlight selected range** to preview a numeric color range on Point, GeoJSON, Line, or Arc layers. Hover over a range to keep it bright and fade the other ranges. Click to pin it and click again to clear it. String categories ignore these interactions. Turn on **Also fade other layers** to dim the other visible data layers.
 
 The application flag `enableLegendHighlight` defaults to `true`. To hide both switches and suppress highlighting even on saved maps, call `initApplicationConfig({enableLegendHighlight: false})` from `@kepler.gl/utils` before mounting the map.
 

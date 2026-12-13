@@ -1,46 +1,44 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {Layer, LayerExtension} from '@deck.gl/core';
+import {CompositeLayer, Layer, LayerExtension} from '@deck.gl/core';
 
-const modes = {off: 0, all: 1, exceptGroup: 2} as const;
-export type DimmingMode = keyof typeof modes;
-
-type DimmingProps = {
-  dimmingMode: DimmingMode;
-  selectedDimmingGroup: number;
-  dimmingFactor: number;
+export type Dimming = {
+  factor: number;
+  /** Inclusive numeric bounds. Omit to fade the whole layer. */
+  range?: [number, number];
+  outside?: boolean;
 };
 
 const dimming = {
   name: 'dimming',
   vs: `
     #ifdef DIMMING_PACKED_FILTER
-      #define DIMMING_GROUP (filtered - 2.0)
+      #define DIMMING_VALUE (filtered - 2.0)
     #else
-      in float dimmingGroup;
-      #define DIMMING_GROUP dimmingGroup
+      in float dimmingValue;
+      #define DIMMING_VALUE dimmingValue
     #endif
     layout(std140) uniform dimmingUniforms {
-      float mode;
-      float selectedGroup;
+      vec2 bounds;
+      int mode;
       float factor;
     } dimming;
-    bool dimming_applies(float group) {
-      return dimming.mode == 1.0 ||
-        (dimming.mode == 2.0 && group != dimming.selectedGroup);
+    bool dimming_applies(float value) {
+      bool inside = value >= dimming.bounds.x && value <= dimming.bounds.y;
+      return dimming.mode == 0 || (dimming.mode == 1 ? inside : !inside);
     }
   `,
-  uniformTypes: {mode: 'f32', selectedGroup: 'f32', factor: 'f32'} as const,
+  uniformTypes: {bounds: 'vec2<f32>', mode: 'i32', factor: 'f32'} as const,
   inject: {
     // Zero also hides label backgrounds and their collision geometry.
     'vs:#main-start': `
-      if (dimming.factor == 0.0 && dimming_applies(DIMMING_GROUP)) {
+      if (dimming.factor == 0.0 && dimming_applies(DIMMING_VALUE)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
       }
     `,
-    'vs:DECKGL_FILTER_COLOR': 'if (dimming_applies(DIMMING_GROUP)) color.a *= dimming.factor;'
+    'vs:DECKGL_FILTER_COLOR': 'if (dimming_applies(DIMMING_VALUE)) color.a *= dimming.factor;'
   }
 };
 
@@ -51,18 +49,26 @@ export default class DimmingExtension extends LayerExtension<{
 }> {
   static extensionName = 'DimmingExtension';
   static defaultProps = {
-    dimmingMode: 'off',
-    dimmingFactor: {type: 'number', value: 1, min: 0, max: 1},
-    selectedDimmingGroup: -1,
-    getDimmingGroup: {type: 'accessor', value: -1}
+    dimming: {type: 'object', value: null, optional: true, compare: 2},
+    // Composites can supply uniforms at draw time without regenerating children.
+    compositeDimming: {type: 'object', value: null, optional: true, ignore: true},
+    boundDimmingTrigger: {type: 'array', value: null, optional: true, compare: 1},
+    getDimmingValue: {type: 'accessor', value: -1}
   };
 
   initializeState(this: Layer) {
-    // Deck initializes extension attributes on mount. A constant costs no
-    // per-row buffer and allows the interaction to be enabled on a live layer.
+    // A constant costs no per-row buffer and allows enabling on a live layer.
     this.getAttributeManager()?.add({
-      dimmingGroup: {size: 1, stepMode: 'dynamic', accessor: 'getDimmingGroup'}
+      dimmingValue: {size: 1, stepMode: 'dynamic', accessor: 'getDimmingValue'}
     });
+  }
+
+  getSubLayerProps(this: CompositeLayer<{boundDimmingTrigger?: unknown[]}>, extension: this) {
+    // When a composite binds the accessor, invalidate just the child attribute.
+    if (this.props.boundDimmingTrigger) {
+      return {updateTriggers: {getDimmingValue: this.props.boundDimmingTrigger}};
+    }
+    return super.getSubLayerProps.call(this, extension);
   }
 
   getShaders(this: Layer, extension: DimmingExtension) {
@@ -74,14 +80,18 @@ export default class DimmingExtension extends LayerExtension<{
         };
   }
 
-  updateState(this: Layer<DimmingProps>, _, extension: DimmingExtension) {
+  draw(this: Layer<{dimming?: Dimming}>, _, extension: DimmingExtension) {
     if (extension.opts?.enabled === false) return;
-    const {dimmingMode, selectedDimmingGroup, dimmingFactor} = this.props;
+    // Reused sublayers can still reference the previous composite instance.
+    const root = this.root.getCurrentLayer() as Layer<{compositeDimming?: Dimming}>;
+    const {factor = 1, range, outside} = root.props.compositeDimming ?? this.props.dimming ?? {};
+    const validRange =
+      !range || (Number.isFinite(range[0]) && Number.isFinite(range[1]) && range[0] <= range[1]);
     this.setShaderModuleProps({
       dimming: {
-        mode: modes[dimmingMode],
-        selectedGroup: selectedDimmingGroup,
-        factor: dimmingFactor
+        mode: range ? (outside ? 2 : 1) : 0,
+        bounds: validRange && range ? range : [0, 0],
+        factor: validRange && Number.isFinite(factor) && factor >= 0 && factor <= 1 ? factor : 1
       }
     });
   }

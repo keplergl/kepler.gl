@@ -932,19 +932,19 @@ test('dimming applies once per deck.gl layer and releases other layers when the 
     return pass.props;
   }
   const dimmed = render(500);
-  expect(dimmed).toMatchObject({dimmingMode: 'all', dimmingFactor: LEGEND_FADE_FACTOR});
+  expect(dimmed).toHaveProperty('compositeDimming', {factor: LEGEND_FADE_FACTOR});
   const released = render(1000);
-  expect(released).toHaveProperty('dimmingMode', 'off');
+  expect(released).toHaveProperty('compositeDimming', null);
   expect(released.opacity).toBe(dimmed.opacity);
   expect(released._subLayerProps['polygons-stroke']?.opacity).toBe(
     dimmed._subLayerProps['polygons-stroke']?.opacity
   );
-  expect(render(0)).toHaveProperty('dimmingMode', 'all');
+  expect(render(0)).toHaveProperty('compositeDimming', {factor: LEGEND_FADE_FACTOR});
 
   jest.replaceProperty(getApplicationConfig(), 'enableLegendHighlight', false);
   expect(map._visibleLegendRange()).toBeUndefined();
   const disabled = render(0);
-  expect(disabled).not.toHaveProperty('dimmingMode');
+  expect(disabled).not.toHaveProperty('compositeDimming');
   expect(disabled.opacity).toBe(released.opacity);
 });
 

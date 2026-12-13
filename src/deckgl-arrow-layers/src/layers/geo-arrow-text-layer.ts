@@ -11,19 +11,16 @@ import {
   DefaultProps,
   GetPickingInfoParams,
   Layer,
-  LayersList,
-  UpdateParameters
+  LayersList
 } from '@deck.gl/core';
 import {TextLayer} from '@deck.gl/layers';
 import type {TextLayerProps} from '@deck.gl/layers';
 import * as arrow from 'apache-arrow';
 import * as ga from '@geoarrow/geoarrow-js';
 
-import {isArrowVector} from '@kepler.gl/utils';
 import {GEOARROW_EXTENSIONS} from '@kepler.gl/constants';
 
 import {
-  sameBatchInputs,
   assignAccessor,
   expandArrayToCoords,
   extractAccessorsFromProps,
@@ -153,28 +150,6 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
   static defaultProps = defaultProps;
   static layerName = 'GeoArrowTextLayer';
 
-  declare state: {
-    textBatches?: {inputs: Record<string, unknown>; data: TextLayerProps['data']}[];
-  };
-
-  updateState(params: UpdateParameters<this>): void {
-    super.updateState(params);
-    const triggers = params.changeFlags.updateTriggersChanged;
-    if (
-      params.changeFlags.dataChanged ||
-      (triggers &&
-        Object.keys(triggers).some(
-          key =>
-            key === 'all' ||
-            key === 'getPosition' ||
-            key === 'getText' ||
-            isArrowVector(this.props[key])
-        ))
-    ) {
-      this.state.textBatches = [];
-    }
-  }
-
   getPickingInfo(
     params: GetPickingInfoParams & {
       sourceLayer: {props: GeoArrowExtraPickingProps};
@@ -217,10 +192,6 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
       'getText'
     ]);
     const tableOffsets = computeChunkOffsets(table.data);
-    const entries = Object.entries(accessors);
-    const vectors = Object.fromEntries(entries.filter(([, value]) => isArrowVector(value)));
-    const batches = this.state?.textBatches ?? [];
-    if (this.state) this.state.textBatches = batches;
 
     const layers: TextLayer<any>[] = [];
     for (let recordBatchIdx = 0; recordBatchIdx < table.batches.length; recordBatchIdx++) {
@@ -231,14 +202,10 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
       const textData = this.props.getText.data[recordBatchIdx];
       const numLabels = textData.length;
       const textValues = textData.values;
-      // Arrow can pad offsets past the final label. Only these entries describe glyphs.
-      const characterOffsets = textData.valueOffsets.subarray(0, numLabels + 1);
+      const characterOffsets = textData.valueOffsets;
 
-      const batchOffset = tableOffsets[recordBatchIdx];
-      const inputs = {batch: table.batches[recordBatchIdx], geometryData, textData, ...vectors};
-      const previous = batches[recordBatchIdx];
-      const cachedData =
-        previous && sameBatchInputs(previous.inputs, inputs) ? previous.data : undefined;
+      // @ts-expect-error how to properly retrieve batch offset?
+      const batchOffset = geometryColumn._offsets[recordBatchIdx];
 
       const props: Record<string, any> = {
         // Note: because this is a composite layer and not doing the rendering
@@ -251,7 +218,7 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
         tableOffsets,
 
         id: `${this.props.id}-geoarrow-text-layer-${recordBatchIdx}`,
-        data: cachedData ?? {
+        data: {
           data: table.batches[recordBatchIdx],
           length: geometryData.length,
           startIndices: characterOffsets,
@@ -272,11 +239,25 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
               // size: 1,
             }
           }
+        },
+        // TODO privide more robust data comparators
+        dataComparator: (d1: {data: unknown}, d2: {data: unknown}) => {
+          return d1.data === d2.data;
+        },
+        // Keep any `_subLayerProps` the caller passed in (e.g. a globe-aware
+        // `characters` sublayer class) instead of replacing them wholesale.
+        _subLayerProps: {
+          ...(this.props._subLayerProps as Record<string, any> | undefined),
+          characters: {
+            ...(this.props._subLayerProps as Record<string, any> | undefined)?.characters,
+            dataComparator: (d1: {data: unknown}, d2: {data: unknown}) => {
+              return d1.data === d2.data;
+            }
+          }
         }
       };
 
-      for (const [propName, propInput] of entries) {
-        if (cachedData && isArrowVector(propInput)) continue;
+      for (const [propName, propInput] of Object.entries(accessors)) {
         assignAccessor({
           props,
           propName,
@@ -287,11 +268,9 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
         });
       }
 
-      if (!cachedData) batches[recordBatchIdx] = {inputs, data: props.data};
       const layer = new TextLayer({
         ...this.getSubLayerProps(props),
         // preserve binded accessors, as they are overwriten back by pass-through accessors from extensions
-        getDimmingGroup: props.getDimmingGroup,
         getFiltered: props.getFiltered,
         getFilterValue: props.getFilterValue
       });

@@ -1619,11 +1619,11 @@ describe('GeoJsonLayer numeric feature styles', () => {
     });
     expect(polygonProps.updateTriggers.getFillColor).toBe(highlighted.updateTriggers.getFillColor);
     expect(highlighted.getFiltered(data.data[0]) - 2).toBe(0);
-    expect(highlighted.getFiltered(data.data[1]) - 2).toBe(highlighted.selectedDimmingGroup);
+    expect(highlighted.getFiltered(data.data[1]) - 2).toBe(highlighted.compositeDimming.range[0]);
     expect(highlighted.getFillColor(data.data[0])).toEqual([30, 50, 70]);
     expect(highlighted.getLineColor(data.data[0])).toEqual([80, 100, 120]);
-    expect(draw(0).props.selectedDimmingGroup).toBe(0);
-    expect(draw().props.selectedDimmingGroup).toBe(-1);
+    expect(draw(0).props.compositeDimming.range).toEqual([0, 0]);
+    expect(draw().props.compositeDimming).toBeNull();
   });
 
   test('dashes line features only when enabled, without replacing data or existing extensions', async () => {

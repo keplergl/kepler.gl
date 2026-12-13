@@ -31,6 +31,9 @@ import {createTargetArrowLayers} from '../arc-layer/target-arrow';
 import {default as KeplerTable} from '@kepler.gl/table';
 import {DataContainerInterface, maybeHexToGeo} from '@kepler.gl/utils';
 
+// Keep deck.gl from rebuilding the composite on uniform-only updates.
+const lineSublayers = {'geo-arrow-arc-layer': {type: EnhancedLineLayer}};
+
 export type LineLayerVisConfigSettings = {
   opacity: VisConfigNumber;
   sourceOpacity?: VisConfigNumber;
@@ -451,11 +454,7 @@ export default class LineLayer extends ArcLayer {
           brushingExtension,
           ...(useArrowLayer ? [arrowCPUFilterExtension] : [])
         ],
-        _subLayerProps: {
-          'geo-arrow-arc-layer': {
-            type: EnhancedLineLayer
-          }
-        }
+        _subLayerProps: lineSublayers
       }),
       // hover layer
       ...(hoveredObject

@@ -171,7 +171,7 @@ function rangeLegend(
 }
 
 test('previews the actual range, pins on click, restores the pin on leave and clears on a second click or Escape', () => {
-  const Legend = rangeLegend([4, 5, null], {
+  const Legend = rangeLegend([4, 5, '4', null, NaN], {
     scaleType: 'quantize',
     fieldType: 'integer',
     domain: [0, 10],
@@ -222,7 +222,7 @@ test('previews the actual range, pins on click, restores the pin on leave and cl
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-test('a renamed category group matches all of its members and a label-only override stays passive', () => {
+test('string categories and label-only overrides stay passive', () => {
   const domain = ['a', 'b', 'c'];
   const range = {
     colors: ['#123456', '#abcdef'],
@@ -232,9 +232,12 @@ test('a renamed category group matches all of its members and a label-only overr
     ],
     colorLegends: {'#123456': 'Group', '#ffffff': 'Note'}
   } as NonNullable<React.ComponentProps<typeof ColorLegend>['range']>;
-  const Legend = rangeLegend(domain, {scaleType: 'customOrdinal', domain, range});
+  const Legend = rangeLegend(domain, {fieldType: 'string', scaleType: 'customOrdinal', domain, range});
   renderLegend(<Legend />);
-  fireEvent.click(screen.getByRole('button', {name: 'Group'}));
-  expect(screen.getByRole('status')).toHaveTextContent('a,c');
+  const group = screen.getByText('Group');
+  fireEvent.mouseEnter(group);
+  fireEvent.click(group);
+  expect(screen.getByRole('status')).toHaveTextContent('clear');
+  expect(screen.queryByRole('button', {name: 'Group'})).toBeNull();
   expect(screen.queryByRole('button', {name: 'Note'})).toBeNull();
 });

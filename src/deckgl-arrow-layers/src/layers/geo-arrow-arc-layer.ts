@@ -11,15 +11,13 @@ import {
   DefaultProps,
   GetPickingInfoParams,
   Layer,
-  LayersList,
-  UpdateParameters
+  LayersList
 } from '@deck.gl/core';
 import {ArcLayer} from '@deck.gl/layers';
 import type {ArcLayerProps} from '@deck.gl/layers';
 import * as arrow from 'apache-arrow';
 import * as ga from '@geoarrow/geoarrow-js';
-import {assignAccessor, extractAccessorsFromProps, sameBatchInputs} from '../utils/utils';
-import {isArrowVector} from '@kepler.gl/utils';
+import {assignAccessor, extractAccessorsFromProps} from '../utils/utils';
 import {child} from '@geoarrow/geoarrow-js';
 import {GeoArrowExtraPickingProps, computeChunkOffsets, getPickingInfo} from '../utils/picking';
 import {ColorAccessor, FloatAccessor, GeoArrowPickingInfo, ExtensionProps} from '../types';
@@ -117,21 +115,6 @@ export class GeoArrowArcLayer<ExtraProps extends object = object> extends Compos
   static defaultProps = defaultProps;
   static layerName = 'GeoArrowArcLayer';
 
-  declare state: {
-    batchCache?: {inputs: Record<string, unknown>; data: ArcLayerProps<any>['data'][]};
-  };
-
-  updateState(params: UpdateParameters<this>): void {
-    super.updateState(params);
-    const triggers = params.changeFlags.updateTriggersChanged;
-    if (
-      params.changeFlags.dataChanged ||
-      (triggers && Object.keys(triggers).some(key => key !== 'getDimmingGroup'))
-    ) {
-      this.state.batchCache = undefined;
-    }
-  }
-
   getPickingInfo(
     params: GetPickingInfoParams & {
       sourceLayer: {props: GeoArrowExtraPickingProps};
@@ -165,14 +148,6 @@ export class GeoArrowArcLayer<ExtraProps extends object = object> extends Compos
       'getSourcePosition',
       'getTargetPosition'
     ]);
-    // Dimming groups use a scalar accessor. Switching groups leaves the binary inputs intact.
-    const {getDimmingGroup: _getDimmingGroup, ...batchAccessors} = accessors;
-    const inputs = {table, sourcePosition, targetPosition, ...batchAccessors};
-    let cache = this.state?.batchCache;
-    if (!cache || !sameBatchInputs(cache.inputs, inputs)) {
-      cache = {inputs, data: []};
-      this.state = {...this.state, batchCache: cache};
-    }
     const tableOffsets = computeChunkOffsets(table.data);
 
     const layers: ArcLayer<any>[] = [];
@@ -182,8 +157,8 @@ export class GeoArrowArcLayer<ExtraProps extends object = object> extends Compos
       const targetData = targetPosition.data[recordBatchIdx];
       const targetValues = child.getPointChild(targetData).values;
 
-      const batchOffset = tableOffsets[recordBatchIdx];
-      const cachedData = cache.data[recordBatchIdx];
+      // @ts-expect-error how to properly retrieve batch offset?
+      const batchOffset = sourcePosition._offsets[recordBatchIdx];
 
       const props: ArcLayerProps<any> & ExtensionProps = {
         // Note: because this is a composite layer and not doing the rendering
@@ -196,7 +171,7 @@ export class GeoArrowArcLayer<ExtraProps extends object = object> extends Compos
         tableOffsets,
 
         id: `${this.props.id}-geoarrow-arc-${recordBatchIdx}`,
-        data: cachedData ?? {
+        data: {
           // @ts-expect-error passed through to enable use by function accessors
           data: table.batches[recordBatchIdx],
           length: sourceData.length,
@@ -214,7 +189,6 @@ export class GeoArrowArcLayer<ExtraProps extends object = object> extends Compos
       };
 
       for (const [propName, propInput] of Object.entries(accessors)) {
-        if (cachedData && isArrowVector(propInput)) continue;
         assignAccessor({
           props,
           propName,
@@ -224,12 +198,10 @@ export class GeoArrowArcLayer<ExtraProps extends object = object> extends Compos
         });
       }
 
-      cache.data[recordBatchIdx] = props.data;
       const SubLayerClass = this.getSubLayerClass('geo-arrow-arc-layer', ArcLayer);
       const layer = new SubLayerClass({
         ...this.getSubLayerProps(props),
         // preserve binded accessors, as they are overwriten back by pass-through accessors from extensions
-        getDimmingGroup: props.getDimmingGroup,
         getFiltered: props.getFiltered,
         getFilterValue: props.getFilterValue
       });

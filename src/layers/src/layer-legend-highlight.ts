@@ -5,11 +5,15 @@ import {Layer} from '@deck.gl/core';
 import {TextLayer} from '@deck.gl/layers';
 import {FilterArrowExtension} from '@kepler.gl/deckgl-layers';
 import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
-import {GeoArrowArcLayer, GeoArrowScatterplotLayer, GeoArrowTextLayer} from '@kepler.gl/deckgl-arrow-layers';
+import {
+  GeoArrowArcLayer,
+  GeoArrowScatterplotLayer,
+  GeoArrowTextLayer
+} from '@kepler.gl/deckgl-arrow-layers';
 import type {InteractionConfig, LegendRangeHighlight} from '@kepler.gl/types';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import type {KeplerTable} from '@kepler.gl/table';
-import DimmingExtension, {type DimmingMode} from './dimming-extension';
+import DimmingExtension, {type Dimming} from './dimming-extension';
 
 type FeatureRow = (feature: any) => {index: number};
 type RowClassifier = LegendRangeHighlight['getRowClass'];
@@ -42,36 +46,54 @@ export function applyLegendDimming<T extends Layer>(
 ): T[] {
   if (!getApplicationConfig().enableLegendHighlight) return rendered;
 
-  const mode: DimmingMode = highlight ? 'exceptGroup' : fadeForLegend ? 'all' : 'off';
   const legend = interactionConfig?.legend;
-  const enabled = mode !== 'off' || (legend?.enabled && legend.config?.highlightRanges);
+  const enabled = highlight || fadeForLegend || (legend?.enabled && legend.config?.highlightRanges);
   if (!enabled) memberships.delete(featureRow);
   let membership = memberships.get(featureRow);
-  if (highlight && membership?.classify !== highlight.getRowClass) {
-    const classify = highlight.getRowClass;
-    membership = {
-      classify,
-      featureClass: feature => {
-        const row = featureRow(feature);
-        return row ? classify(row) : -1;
-      }
-    };
-    memberships.set(featureRow, membership);
+  if (highlight) {
+    // Keep one feature accessor per formatted layer. Changing the color field
+    // invalidates only this attribute via the classifier's update trigger.
+    if (!membership) {
+      const entry = {
+        classify: highlight.getRowClass,
+        featureClass: (feature: any): number => {
+          const row = featureRow(feature);
+          return row ? entry.classify(row) : -1;
+        }
+      };
+      memberships.set(featureRow, entry);
+      membership = entry;
+    }
+    membership.classify = highlight.getRowClass;
   }
 
   return rendered.map(layer => {
     const props = layer.props as Record<string, any>;
     const isLabel = layer instanceof TextLayer || layer instanceof GeoArrowTextLayer;
     const classify = isLabel ? membership?.classify : membership?.featureClass;
-    const classTrigger = classify ? [classify, dataset.dataContainer, dataset.dataRevision] : [];
+    const classTrigger = membership
+      ? [membership.classify, dataset.dataContainer, dataset.dataRevision]
+      : [];
+    // These composites bind get* accessors to global rows, including multipoints.
+    const bindsAccessor =
+      layer instanceof GeoArrowScatterplotLayer || layer instanceof GeoArrowArcLayer;
     const useFilter =
-      enabled &&
-      !(layer instanceof GeoArrowScatterplotLayer) &&
-      !(layer instanceof GeoArrowArcLayer) &&
-      props.extensions.some(e => e instanceof FilterArrowExtension);
+      enabled && !bindsAccessor && props.extensions.some(e => e instanceof FilterArrowExtension);
     const extension = useFilter ? filterExtension : enabled ? enabledExtension : disabledExtension;
+    // Pass exact numeric bin IDs so GPU float precision cannot shift color-scale boundaries.
+    const dimming: Dimming | null = highlight
+      ? {
+          factor: isLabel ? 0 : LEGEND_FADE_FACTOR,
+          range: [highlight.classIndex, highlight.classIndex],
+          outside: true
+        }
+      : fadeForLegend
+      ? {factor: LEGEND_FADE_FACTOR}
+      : null;
     const updates: Record<string, unknown> = {};
-    const updateTriggers = {...props.updateTriggers, getDimmingGroup: classTrigger};
+    const updateTriggers = {...props.updateTriggers};
+    if (bindsAccessor) updates.boundDimmingTrigger = classTrigger;
+    else if (!useFilter) updateTriggers.getDimmingValue = classTrigger;
     if (useFilter && classify) {
       // Dashed paths can already occupy all 16 WebGL vertex attribute slots.
       // Preserve the filter shader's zero for hidden rows. Visible missing
@@ -94,10 +116,8 @@ export function applyLegendDimming<T extends Layer>(
         }
       }),
       ...updates,
-      getDimmingGroup: useFilter ? -1 : classify ?? -1,
-      dimmingMode: mode,
-      selectedDimmingGroup: highlight?.classIndex ?? -1,
-      dimmingFactor: isLabel && mode === 'exceptGroup' ? 0 : LEGEND_FADE_FACTOR,
+      getDimmingValue: useFilter ? -1 : classify ?? -1,
+      ...(layer.isComposite ? {compositeDimming: dimming} : {dimming}),
       updateTriggers
     }) as T;
   });

@@ -228,6 +228,16 @@ class KeplerCollisionFilterExtension extends CollisionFilterExtension {
   }
 }
 
+// Compare label settings by value so a legend-only update can reuse the glyphs.
+class KeplerArrowTextLayer extends GeoArrowTextLayer {
+  static layerName = 'KeplerArrowTextLayer';
+  static defaultProps = {
+    ...GeoArrowTextLayer.defaultProps,
+    getPixelOffset: {type: 'accessor' as const, value: [0, 0] as [number, number]},
+    _subLayerProps: {type: 'object' as const, value: {}, compare: 4}
+  };
+}
+
 const collisionFilterExtension = new KeplerCollisionFilterExtension();
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1797,7 +1807,7 @@ class Layer implements KeplerLayer {
     return {
       // brushing
       autoHighlight: !brush.enabled,
-      brushingRadius: brush.config.size * 1000,
+      brushingRadius: (brush.config.size ?? 0) * 1000,
       brushingTarget:
         brushingTarget === 'source_target'
           ? getEndpointBrushingTarget(brush.config.endpoint)
@@ -1905,7 +1915,7 @@ class Layer implements KeplerLayer {
         const TextLayerClass = collisionEnabled
           ? CollisionTextLayer
           : isArrow
-          ? GeoArrowTextLayer
+          ? KeplerArrowTextLayer
           : TextLayer;
         const getText = animationConfig ? f => d.getText(f, animationConfig) : d.getText;
         const background = userBackground || collisionEnabled;

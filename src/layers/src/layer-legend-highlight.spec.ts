@@ -3,13 +3,14 @@
 
 import {Layer, LayerManager} from '@deck.gl/core';
 import {NullDevice} from '@luma.gl/test-utils';
-import {GeoJsonLayer, ScatterplotLayer, TextLayer} from '@deck.gl/layers';
+import {GeoJsonLayer, ScatterplotLayer} from '@deck.gl/layers';
 import {FilterArrowExtension} from '@kepler.gl/deckgl-layers';
-import {GeoArrowScatterplotLayer, GeoArrowTextLayer} from '@kepler.gl/deckgl-arrow-layers';
+import {GeoArrowScatterplotLayer} from '@kepler.gl/deckgl-arrow-layers';
 import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import type KeplerTable from '@kepler.gl/table';
 import * as arrow from 'apache-arrow';
 import {applyLegendDimming} from './layer-legend-highlight';
+import DimmingExtension from './dimming-extension';
 
 const dataset = {dataContainer: {}, dataRevision: 0} as KeplerTable;
 const interactionConfig = {
@@ -28,6 +29,7 @@ let manager: LayerManager;
 beforeEach(() => {
   device = new NullDevice({});
   manager = new LayerManager(device, {});
+  manager.context.renderPass = manager.context.device.beginRenderPass({});
   manager.setProps({
     onError: error => {
       throw error;
@@ -35,8 +37,39 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  manager.context.renderPass.end();
   manager.finalize();
   device.destroy();
+});
+
+function drawPrimitive(layer: Layer) {
+  layer._drawLayer({
+    renderPass: manager.context.renderPass,
+    shaderModuleProps: {},
+    uniforms: {},
+    parameters: {}
+  });
+}
+
+test('the extension fades a whole layer or either side of an inclusive numeric range', () => {
+  const extension = new DimmingExtension();
+  const layer = new ScatterplotLayer<
+    {position: number[]},
+    {dimming: unknown; getDimmingValue: number}
+  >({data: [{position: [0, 0]}], extensions: [extension]});
+  const draw = dimming => {
+    const current = layer.clone({dimming, getDimmingValue: 5});
+    manager.setLayers([current]);
+    drawPrimitive(current);
+    return current.getModels()[0].shaderInputs.getUniformValues().dimming;
+  };
+  expect(draw({factor: 0.3})).toMatchObject({factor: 0.3, mode: 0});
+  const range = [4, 7];
+  expect(draw({factor: 0, range})).toEqual({bounds: range, factor: 0, mode: 1});
+  expect(draw({factor: 0.3, range, outside: true})).toEqual({bounds: range, factor: 0.3, mode: 2});
+  for (const invalid of [null, {factor: NaN}, {factor: 0, range: ['4', '7']}]) {
+    expect(draw(invalid)).toMatchObject({factor: 1});
+  }
 });
 
 test.each(['Point', 'GeoJSON'])(
@@ -89,11 +122,12 @@ test.each(['Point', 'GeoJSON'])(
       const primitives = manager.getLayers().filter(l => !l.isComposite);
       if (enabled) {
         for (const primitive of primitives) {
+          drawPrimitive(primitive);
           for (const model of primitive.getModels()) {
             expect(model.shaderInputs.getUniformValues().dimming).toEqual({
-              mode: selected !== undefined ? 2 : fadeForLegend ? 1 : 0,
-              selectedGroup: selected ?? -1,
-              factor: LEGEND_FADE_FACTOR
+              mode: selected !== undefined ? 2 : 0,
+              bounds: selected !== undefined ? [selected, selected] : [0, 0],
+              factor: selected !== undefined || fadeForLegend ? LEGEND_FADE_FACTOR : 1
             });
           }
         }
@@ -111,7 +145,7 @@ test.each(['Point', 'GeoJSON'])(
     expect(classify).toHaveBeenCalled();
     for (const layer of primitives) {
       const attributes = layer.getAttributeManager()!.getAttributes();
-      const classes = (point ? attributes.dimmingGroup : attributes.filtered).value!;
+      const classes = (point ? attributes.dimmingValue : attributes.filtered).value!;
       // The packed path keeps zero filtered and one visible but unclassified.
       expect(Array.from(classes)).toEqual(
         expect.arrayContaining(point ? [0, 1, 2, -1] : [2, 3, 0, 1])
@@ -128,7 +162,7 @@ test.each(['Point', 'GeoJSON'])(
     classify.mockImplementation(({index}) => 2 - index);
     const [refreshed] = render(1, 1);
     const attributes = refreshed.getAttributeManager()!.getAttributes();
-    expect(Array.from((point ? attributes.dimmingGroup : attributes.filtered).value!)).toContain(
+    expect(Array.from((point ? attributes.dimmingValue : attributes.filtered).value!)).toContain(
       point ? 2 : 4
     );
     expect(getFillColor).not.toHaveBeenCalled();
@@ -187,7 +221,7 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
         [2, 3]
       ];
   first.forEach((layer, i) => {
-    const attribute = layer.getAttributeManager()!.getAttributes().dimmingGroup;
+    const attribute = layer.getAttributeManager()!.getAttributes().dimmingValue;
     expect(Array.from(attribute.value!).slice(0, expected[i].length)).toEqual(expected[i]);
   });
   expect(getFillColor).toHaveBeenCalled();
@@ -204,86 +238,4 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
   expect(otherField).toHaveBeenCalled();
   expect(getFillColor).not.toHaveBeenCalled();
   expect(getRadius).not.toHaveBeenCalled();
-});
-
-test('GeoArrow labels reuse glyph data across dimming modes and refresh it for new text or positions', () => {
-  // Inspect the binary input of the real TextLayer before it needs a font atlas.
-  let glyphs: any;
-  class InspectText extends GeoArrowTextLayer {
-    static layerName = 'InspectText';
-    renderLayers() {
-      const [child] = super.renderLayers() as TextLayer[];
-      glyphs = child.props.data;
-      return [];
-    }
-  }
-  const xy = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()));
-  const positions = arrow.vectorFromArray(
-    [
-      [0, 0],
-      [1, 1]
-    ],
-    xy
-  );
-  const text = arrow.vectorFromArray(['A', 'BC'], new arrow.Utf8());
-  const table = new arrow.Table({geometry: positions, labels: text});
-  const source = new InspectText({
-    id: 'labels',
-    data: table,
-    getText: text,
-    getPosition: positions
-  });
-  const classify = ({index}) => index;
-  const sizes = arrow.vectorFromArray([10, 20], new arrow.Float32());
-  const draw = (
-    group?: number,
-    fadeForLegend = false,
-    labels = text,
-    coordinates = positions,
-    getSize = sizes
-  ) => {
-    manager.setLayers(
-      applyLegendDimming(
-        [source.clone({getText: labels, getPosition: coordinates, getSize})],
-        {
-          dataset,
-          interactionConfig,
-          fadeForLegend,
-          legendHighlight:
-            group === undefined
-              ? undefined
-              : {layerId: 'points', classIndex: group, getRowClass: classify}
-        },
-        getRow
-      )
-    );
-    return glyphs;
-  };
-  const initial = draw(0);
-  expect(Array.from(initial.attributes.getPosition.value)).toEqual([0, 0, 1, 1, 1, 1]);
-  expect(draw(1)).toBe(initial);
-  expect(draw(undefined, true)).toBe(initial);
-  expect(draw()).toBe(initial);
-  const resized = draw(
-    1,
-    false,
-    text,
-    positions,
-    arrow.vectorFromArray([5, 12], new arrow.Float32())
-  );
-  expect(Array.from(resized.attributes.getSize.value)).toEqual([5, 12, 12]);
-  const nextText = arrow.vectorFromArray(['AB', 'C'], new arrow.Utf8());
-  expect(Array.from(draw(1, false, nextText).attributes.getPosition.value)).toEqual([
-    0, 0, 0, 0, 1, 1
-  ]);
-  const nextPositions = arrow.vectorFromArray(
-    [
-      [2, 3],
-      [4, 5]
-    ],
-    xy
-  );
-  expect(Array.from(draw(1, false, nextText, nextPositions).attributes.getPosition.value)).toEqual([
-    2, 3, 2, 3, 4, 5
-  ]);
 });

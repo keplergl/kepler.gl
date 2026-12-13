@@ -22,7 +22,6 @@ import * as ga from '@geoarrow/geoarrow-js';
 import {GEOARROW_EXTENSIONS} from '@kepler.gl/constants';
 
 import {
-  sameBatchInputs,
   assignAccessor,
   convertStructToFixedSizeList,
   extractAccessorsFromProps,
@@ -122,11 +121,7 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
 
   updateState(params: UpdateParameters<this>): void {
     super.updateState(params);
-    const triggers = params.changeFlags.updateTriggersChanged;
-    if (
-      params.changeFlags.dataChanged ||
-      (triggers && Object.keys(triggers).some(key => key !== 'getDimmingGroup'))
-    ) {
+    if (params.changeFlags.dataChanged || params.changeFlags.updateTriggersChanged) {
       this.state.batchProps = [];
     }
   }
@@ -143,7 +138,13 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
       this.state = {...this.state, batchTable: this.props.data, batchProps: []};
     }
     const cached = this.state.batchProps[batchIndex];
-    if (cached && cached.geometry === geometry && sameBatchInputs(cached.accessors, accessors)) {
+    const keys = Object.keys(accessors);
+    if (
+      cached &&
+      cached.geometry === geometry &&
+      keys.length === Object.keys(cached.accessors).length &&
+      keys.every(key => accessors[key] === cached.accessors[key])
+    ) {
       return cached.props;
     }
     const props = create();
@@ -188,25 +189,6 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
     throw new Error('getPosition not GeoArrow point or multipoint');
   }
 
-  private _renderBatch(props: ScatterplotLayerProps & ExtensionProps & GeoArrowExtraPickingProps) {
-    const subLayerProps = this.getSubLayerProps(props);
-    // The dimming group is a scalar accessor. Bind its source row independently
-    // of the cached binary data, including offsets for batches and multipoints.
-    assignAccessor({
-      props: subLayerProps,
-      propName: 'getDimmingGroup',
-      propInput: (this.props as ExtensionProps).getDimmingGroup,
-      chunkIdx: props.recordBatchIdx,
-      batchOffset: props.tableOffsets[props.recordBatchIdx]
-    });
-    return new ScatterplotLayer({
-      ...subLayerProps,
-      getFiltered: props.getFiltered,
-      getFilterValue: props.getFilterValue,
-      ...(props.getPulseStartTime ? {getPulseStartTime: props.getPulseStartTime} : {})
-    });
-  }
-
   _renderLayersPoint(geometryColumn: ga.vector.PointVector): Layer<object> | LayersList | null {
     const {data: table} = this.props;
 
@@ -216,10 +198,7 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
     }
 
     // Exclude manually-set accessors
-    const [accessors, otherProps] = extractAccessorsFromProps(this.props, [
-      'getPosition',
-      'getDimmingGroup'
-    ]);
+    const [accessors, otherProps] = extractAccessorsFromProps(this.props, ['getPosition']);
     const tableOffsets = computeChunkOffsets(table.data);
 
     const layers: ScatterplotLayer<any>[] = [];
@@ -270,7 +249,14 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
         id: `${this.props.id}-geoarrow-scatterplot-${recordBatchIdx}`
       };
 
-      layers.push(this._renderBatch(props));
+      const layer = new ScatterplotLayer({
+        ...this.getSubLayerProps(props),
+        // preserve binded accessors, as they are overwriten back by pass-through accessors from extensions
+        getFiltered: props.getFiltered,
+        getFilterValue: props.getFilterValue,
+        ...(props.getPulseStartTime ? {getPulseStartTime: props.getPulseStartTime} : {})
+      });
+      layers.push(layer);
     }
 
     return layers;
@@ -289,10 +275,7 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
     }
 
     // Exclude manually-set accessors
-    const [accessors, otherProps] = extractAccessorsFromProps(this.props, [
-      'getPosition',
-      'getDimmingGroup'
-    ]);
+    const [accessors, otherProps] = extractAccessorsFromProps(this.props, ['getPosition']);
     const tableOffsets = computeChunkOffsets(table.data);
 
     const layers: ScatterplotLayer[] = [];
@@ -349,7 +332,14 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
         id: `${this.props.id}-geoarrow-scatterplot-${recordBatchIdx}`
       };
 
-      layers.push(this._renderBatch(props));
+      const layer = new ScatterplotLayer({
+        ...this.getSubLayerProps(props),
+        // preserve binded accessors, as they are overwriten back by pass-through accessors from extensions
+        getFiltered: props.getFiltered,
+        getFilterValue: props.getFilterValue,
+        ...(props.getPulseStartTime ? {getPulseStartTime: props.getPulseStartTime} : {})
+      });
+      layers.push(layer);
     }
 
     return layers;
