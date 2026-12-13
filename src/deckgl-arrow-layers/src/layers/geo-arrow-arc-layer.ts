@@ -18,7 +18,8 @@ import {ArcLayer} from '@deck.gl/layers';
 import type {ArcLayerProps} from '@deck.gl/layers';
 import * as arrow from 'apache-arrow';
 import * as ga from '@geoarrow/geoarrow-js';
-import {assignAccessor, extractAccessorsFromProps} from '../utils/utils';
+import {assignAccessor, extractAccessorsFromProps, sameBatchInputs} from '../utils/utils';
+import {isArrowVector} from '@kepler.gl/utils';
 import {child} from '@geoarrow/geoarrow-js';
 import {GeoArrowExtraPickingProps, computeChunkOffsets, getPickingInfo} from '../utils/picking';
 import {ColorAccessor, FloatAccessor, GeoArrowPickingInfo, ExtensionProps} from '../types';
@@ -110,51 +111,6 @@ const defaultProps: DefaultProps<GeoArrowArcLayerProps> = {
   ...ourDefaultProps
 };
 
-// Keep each child's binary data stable when only draw uniforms change. Endpoint
-// positions and vector or function accessors are inputs to the cached batches.
-function buildArcBatches({
-  table,
-  sourcePosition,
-  targetPosition,
-  accessors
-}: {
-  table: arrow.Table;
-  sourcePosition: ga.vector.PointVector;
-  targetPosition: ga.vector.PointVector;
-  accessors: Record<string, unknown>;
-}) {
-  const tableOffsets = computeChunkOffsets(table.data);
-  return table.batches.map((batch, recordBatchIdx) => {
-    const source = sourcePosition.data[recordBatchIdx];
-    const target = targetPosition.data[recordBatchIdx];
-    const props = {
-      recordBatchIdx,
-      tableOffsets,
-      data: {
-        data: batch,
-        length: source.length,
-        attributes: {
-          getSourcePosition: {
-            value: child.getPointChild(source).values,
-            size: source.type.listSize
-          },
-          getTargetPosition: {value: child.getPointChild(target).values, size: target.type.listSize}
-        }
-      }
-    };
-    for (const [propName, propInput] of Object.entries(accessors)) {
-      assignAccessor({
-        props,
-        propName,
-        propInput,
-        chunkIdx: recordBatchIdx,
-        batchOffset: tableOffsets[recordBatchIdx]
-      });
-    }
-    return props as typeof props & ExtensionProps;
-  });
-}
-
 export class GeoArrowArcLayer<ExtraProps extends object = object> extends CompositeLayer<
   GeoArrowArcLayerProps & ExtraProps
 > {
@@ -162,7 +118,7 @@ export class GeoArrowArcLayer<ExtraProps extends object = object> extends Compos
   static layerName = 'GeoArrowArcLayer';
 
   declare state: {
-    batchCache?: {inputs: Record<string, unknown>; batches: ReturnType<typeof buildArcBatches>};
+    batchCache?: {inputs: Record<string, unknown>; data: ArcLayerProps<any>['data'][]};
   };
 
   updateState(params: UpdateParameters<this>): void {
@@ -207,43 +163,79 @@ export class GeoArrowArcLayer<ExtraProps extends object = object> extends Compos
     // Exclude manually-set accessors
     const [accessors, otherProps] = extractAccessorsFromProps(this.props, [
       'getSourcePosition',
-      'getTargetPosition',
-      'getDimmingGroup'
+      'getTargetPosition'
     ]);
-    const inputs = {table, sourcePosition, targetPosition, ...accessors};
+    // Dimming groups use a scalar accessor. Switching groups leaves the binary inputs intact.
+    const {getDimmingGroup: _getDimmingGroup, ...batchAccessors} = accessors;
+    const inputs = {table, sourcePosition, targetPosition, ...batchAccessors};
     let cache = this.state?.batchCache;
-    if (
-      !cache ||
-      Object.keys(cache.inputs).length !== Object.keys(inputs).length ||
-      Object.entries(inputs).some(([key, value]) => value !== cache?.inputs[key])
-    ) {
-      cache = {
-        inputs,
-        batches: buildArcBatches({table, sourcePosition, targetPosition, accessors})
-      };
+    if (!cache || !sameBatchInputs(cache.inputs, inputs)) {
+      cache = {inputs, data: []};
       this.state = {...this.state, batchCache: cache};
     }
-    const SubLayerClass = this.getSubLayerClass('geo-arrow-arc-layer', ArcLayer);
-    return cache.batches.map(batch => {
-      const props = this.getSubLayerProps({
+    const tableOffsets = computeChunkOffsets(table.data);
+
+    const layers: ArcLayer<any>[] = [];
+    for (let recordBatchIdx = 0; recordBatchIdx < table.batches.length; recordBatchIdx++) {
+      const sourceData = sourcePosition.data[recordBatchIdx];
+      const sourceValues = child.getPointChild(sourceData).values;
+      const targetData = targetPosition.data[recordBatchIdx];
+      const targetValues = child.getPointChild(targetData).values;
+
+      const batchOffset = tableOffsets[recordBatchIdx];
+      const cachedData = cache.data[recordBatchIdx];
+
+      const props: ArcLayerProps<any> & ExtensionProps = {
+        // Note: because this is a composite layer and not doing the rendering
+        // itself, we still have to pass in our defaultProps
         ...ourDefaultProps,
         ...otherProps,
-        ...batch,
-        id: `${this.props.id}-geoarrow-arc-${batch.recordBatchIdx}`
+
+        // used for picking purposes
+        recordBatchIdx,
+        tableOffsets,
+
+        id: `${this.props.id}-geoarrow-arc-${recordBatchIdx}`,
+        data: cachedData ?? {
+          // @ts-expect-error passed through to enable use by function accessors
+          data: table.batches[recordBatchIdx],
+          length: sourceData.length,
+          attributes: {
+            getSourcePosition: {
+              value: sourceValues,
+              size: sourceData.type.listSize
+            },
+            getTargetPosition: {
+              value: targetValues,
+              size: targetData.type.listSize
+            }
+          }
+        }
+      };
+
+      for (const [propName, propInput] of Object.entries(accessors)) {
+        if (cachedData && isArrowVector(propInput)) continue;
+        assignAccessor({
+          props,
+          propName,
+          propInput,
+          chunkIdx: recordBatchIdx,
+          batchOffset
+        });
+      }
+
+      cache.data[recordBatchIdx] = props.data;
+      const SubLayerClass = this.getSubLayerClass('geo-arrow-arc-layer', ArcLayer);
+      const layer = new SubLayerClass({
+        ...this.getSubLayerProps(props),
+        // preserve binded accessors, as they are overwriten back by pass-through accessors from extensions
+        getDimmingGroup: props.getDimmingGroup,
+        getFiltered: props.getFiltered,
+        getFilterValue: props.getFilterValue
       });
-      // Extension pass-through accessors need the original table row index.
-      assignAccessor({
-        props,
-        propName: 'getDimmingGroup',
-        propInput: (this.props as ExtensionProps).getDimmingGroup,
-        chunkIdx: batch.recordBatchIdx,
-        batchOffset: batch.tableOffsets[batch.recordBatchIdx]
-      });
-      return new SubLayerClass({
-        ...props,
-        getFiltered: batch.getFiltered,
-        getFilterValue: batch.getFilterValue
-      });
-    });
+      layers.push(layer);
+    }
+
+    return layers;
   }
 }

@@ -842,26 +842,7 @@ const visibilitySwitch = (startValue: number, endValue: number) => ({
   ]
 });
 
-test('legend ranges affect only live panes where the selected layer is visible', () => {
-  const active = {layerId: 'points', classIndex: 0, getRowClass: () => 0};
-  const props = {
-    mapControls: {mapLegend: {show: true, active: true}},
-    visState: {interactionConfig: {legend: {enabled: true, config: {highlightRanges: true}}}}
-  };
-  const map = new MapContainer(props);
-  map.context = {legendHighlight: {active}, getInternalViewState: () => ({zoom: 6})};
-  map.layersToRenderSelector = jest.fn().mockReturnValue({points: true});
-  expect(map._visibleLegendRange()).toBe(active);
-  map.layersToRenderSelector.mockReturnValue({points: false});
-  expect(map._visibleLegendRange()).toBeUndefined();
-  map.layersToRenderSelector.mockReturnValue({points: true});
-  map.props = {...props, isExport: true};
-  expect(map._visibleLegendRange()).toBeUndefined();
-  map.props = {...props, mapControls: {mapLegend: {show: true, active: false}}};
-  expect(map._visibleLegendRange()).toBeUndefined();
-});
-
-test('a pin releases other layers when its layer fades out of the current pane and resumes on zooming back', () => {
+test('a pin applies only in a live pane with an open legend and a visible layer', () => {
   const active = {layerId: 'points', classIndex: 0, getRowClass: () => 0};
   const map = new MapContainer({
     index: 1,
@@ -886,7 +867,8 @@ test('a pin releases other layers when its layer fades out of the current pane a
     legendHighlight: {active},
     getInternalViewState: index => ({zoom: paneZooms[index]})
   };
-  map.layersToRenderSelector = () => ({points: true});
+  const visibleLayers = {points: true};
+  map.layersToRenderSelector = () => visibleLayers;
   for (const [zoom, selectedLayerVisible] of [
     [9, true],
     [10, false],
@@ -895,6 +877,17 @@ test('a pin releases other layers when its layer fades out of the current pane a
     paneZooms[1] = zoom;
     expect(map._visibleLegendRange()).toBe(selectedLayerVisible ? active : undefined);
   }
+  visibleLayers.points = false;
+  expect(map._visibleLegendRange()).toBeUndefined();
+  visibleLayers.points = true;
+  map.props = {...map.props, isExport: true};
+  expect(map._visibleLegendRange()).toBeUndefined();
+  map.props = {
+    ...map.props,
+    isExport: false,
+    mapControls: {mapLegend: {show: true, active: false}}
+  };
+  expect(map._visibleLegendRange()).toBeUndefined();
 });
 
 test('dimming applies once per deck.gl layer and releases other layers when the pinned layer animates to zero', () => {

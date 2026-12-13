@@ -23,6 +23,22 @@ const interactionConfig = {
 const getRow = row => row;
 const getFeatureRow = feature => feature.properties;
 
+let device: NullDevice;
+let manager: LayerManager;
+beforeEach(() => {
+  device = new NullDevice({});
+  manager = new LayerManager(device, {});
+  manager.setProps({
+    onError: error => {
+      throw error;
+    }
+  });
+});
+afterEach(() => {
+  manager.finalize();
+  device.destroy();
+});
+
 test.each(['Point', 'GeoJSON'])(
   '%s switches and clears ranges without revisiting feature colors',
   kind => {
@@ -55,13 +71,6 @@ test.each(['Point', 'GeoJSON'])(
           ...colors
         });
     const classify = jest.fn(({index}) => (index === 3 ? -1 : index));
-    const device = new NullDevice({});
-    const manager = new LayerManager(device, {});
-    manager.setProps({
-      onError: error => {
-        throw error;
-      }
-    });
     const render = (selected?: number, revision = 0, enabled = true, fadeForLegend = false) => {
       const [layer] = applyLegendDimming(
         [source.clone({})],
@@ -91,43 +100,38 @@ test.each(['Point', 'GeoJSON'])(
       }
       return primitives;
     };
-    try {
-      render(undefined, 0, false);
-      render();
-      expect(getFillColor).toHaveBeenCalled();
-      getFillColor.mockClear();
-      getLineColor.mockClear();
-      render(undefined, 0, true, true);
-      expect(classify).not.toHaveBeenCalled();
-      const primitives = render(0);
-      expect(classify).toHaveBeenCalled();
-      for (const layer of primitives) {
-        const attributes = layer.getAttributeManager()!.getAttributes();
-        const classes = (point ? attributes.dimmingGroup : attributes.filtered).value!;
-        // The packed path keeps zero filtered and one visible but unclassified.
-        expect(Array.from(classes)).toEqual(
-          expect.arrayContaining(point ? [0, 1, 2, -1] : [2, 3, 0, 1])
-        );
-      }
-      classify.mockClear();
-      render(1);
-      render(undefined, 0, true, true);
-      render();
-      render(0);
-      expect(classify).not.toHaveBeenCalled();
-      expect(getFillColor).not.toHaveBeenCalled();
-      expect(getLineColor).not.toHaveBeenCalled();
-      classify.mockImplementation(({index}) => 2 - index);
-      const [refreshed] = render(1, 1);
-      const attributes = refreshed.getAttributeManager()!.getAttributes();
-      expect(Array.from((point ? attributes.dimmingGroup : attributes.filtered).value!)).toContain(
-        point ? 2 : 4
+    render(undefined, 0, false);
+    render();
+    expect(getFillColor).toHaveBeenCalled();
+    getFillColor.mockClear();
+    getLineColor.mockClear();
+    render(undefined, 0, true, true);
+    expect(classify).not.toHaveBeenCalled();
+    const primitives = render(0);
+    expect(classify).toHaveBeenCalled();
+    for (const layer of primitives) {
+      const attributes = layer.getAttributeManager()!.getAttributes();
+      const classes = (point ? attributes.dimmingGroup : attributes.filtered).value!;
+      // The packed path keeps zero filtered and one visible but unclassified.
+      expect(Array.from(classes)).toEqual(
+        expect.arrayContaining(point ? [0, 1, 2, -1] : [2, 3, 0, 1])
       );
-      expect(getFillColor).not.toHaveBeenCalled();
-    } finally {
-      manager.finalize();
-      device.destroy();
     }
+    classify.mockClear();
+    render(1);
+    render(undefined, 0, true, true);
+    render();
+    render(0);
+    expect(classify).not.toHaveBeenCalled();
+    expect(getFillColor).not.toHaveBeenCalled();
+    expect(getLineColor).not.toHaveBeenCalled();
+    classify.mockImplementation(({index}) => 2 - index);
+    const [refreshed] = render(1, 1);
+    const attributes = refreshed.getAttributeManager()!.getAttributes();
+    expect(Array.from((point ? attributes.dimmingGroup : attributes.filtered).value!)).toContain(
+      point ? 2 : 4
+    );
+    expect(getFillColor).not.toHaveBeenCalled();
   }
 );
 
@@ -161,13 +165,6 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
     'ARROW:extension:name',
     multi ? 'geoarrow.multipoint' : 'geoarrow.point'
   );
-  const device = new NullDevice({});
-  const manager = new LayerManager(device, {});
-  manager.setProps({
-    onError: error => {
-      throw error;
-    }
-  });
   const draw = (classIndex: number, opacity = 1, classify = getRowClass) => {
     const [layer] = applyLegendDimming(
       [source.clone({opacity})],
@@ -177,41 +174,36 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
     manager.setLayers([layer]);
     return layer.getSubLayers();
   };
-  try {
-    const first = draw(1);
-    const data = first.map(layer => layer.props.data);
-    expect(data).toHaveLength(2);
-    const expected = multi
-      ? [
-          [0, 0, 1],
-          [2, 2, 3]
-        ]
-      : [
-          [0, 1],
-          [2, 3]
-        ];
-    first.forEach((layer, i) => {
-      const attribute = layer.getAttributeManager()!.getAttributes().dimmingGroup;
-      expect(Array.from(attribute.value!).slice(0, expected[i].length)).toEqual(expected[i]);
-    });
-    expect(getFillColor).toHaveBeenCalled();
-    expect(getRadius).toHaveBeenCalled();
-    getRowClass.mockClear();
-    getFillColor.mockClear();
-    getRadius.mockClear();
-    for (const layers of [draw(1, 0.5), draw(2)]) {
-      layers.forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
-    }
-    expect(getRowClass).not.toHaveBeenCalled();
-    const otherField = jest.fn(({index}) => 3 - index);
-    draw(0, 1, otherField).forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
-    expect(otherField).toHaveBeenCalled();
-    expect(getFillColor).not.toHaveBeenCalled();
-    expect(getRadius).not.toHaveBeenCalled();
-  } finally {
-    manager.finalize();
-    device.destroy();
+  const first = draw(1);
+  const data = first.map(layer => layer.props.data);
+  expect(data).toHaveLength(2);
+  const expected = multi
+    ? [
+        [0, 0, 1],
+        [2, 2, 3]
+      ]
+    : [
+        [0, 1],
+        [2, 3]
+      ];
+  first.forEach((layer, i) => {
+    const attribute = layer.getAttributeManager()!.getAttributes().dimmingGroup;
+    expect(Array.from(attribute.value!).slice(0, expected[i].length)).toEqual(expected[i]);
+  });
+  expect(getFillColor).toHaveBeenCalled();
+  expect(getRadius).toHaveBeenCalled();
+  getRowClass.mockClear();
+  getFillColor.mockClear();
+  getRadius.mockClear();
+  for (const layers of [draw(1, 0.5), draw(2)]) {
+    layers.forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
   }
+  expect(getRowClass).not.toHaveBeenCalled();
+  const otherField = jest.fn(({index}) => 3 - index);
+  draw(0, 1, otherField).forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
+  expect(otherField).toHaveBeenCalled();
+  expect(getFillColor).not.toHaveBeenCalled();
+  expect(getRadius).not.toHaveBeenCalled();
 });
 
 test('GeoArrow labels reuse glyph data across dimming modes and refresh it for new text or positions', () => {
@@ -241,18 +233,18 @@ test('GeoArrow labels reuse glyph data across dimming modes and refresh it for n
     getText: text,
     getPosition: positions
   });
-  const device = new NullDevice({});
-  const manager = new LayerManager(device, {});
-  manager.setProps({
-    onError: error => {
-      throw error;
-    }
-  });
   const classify = ({index}) => index;
-  const draw = (group?: number, fadeForLegend = false, labels = text, coordinates = positions) => {
+  const sizes = arrow.vectorFromArray([10, 20], new arrow.Float32());
+  const draw = (
+    group?: number,
+    fadeForLegend = false,
+    labels = text,
+    coordinates = positions,
+    getSize = sizes
+  ) => {
     manager.setLayers(
       applyLegendDimming(
-        [source.clone({getText: labels, getPosition: coordinates})],
+        [source.clone({getText: labels, getPosition: coordinates, getSize})],
         {
           dataset,
           interactionConfig,
@@ -267,28 +259,31 @@ test('GeoArrow labels reuse glyph data across dimming modes and refresh it for n
     );
     return glyphs;
   };
-  try {
-    const initial = draw(0);
-    expect(Array.from(initial.attributes.getPosition.value)).toEqual([0, 0, 1, 1, 1, 1]);
-    expect(draw(1)).toBe(initial);
-    expect(draw(undefined, true)).toBe(initial);
-    expect(draw()).toBe(initial);
-    const nextText = arrow.vectorFromArray(['AB', 'C'], new arrow.Utf8());
-    expect(Array.from(draw(1, false, nextText).attributes.getPosition.value)).toEqual([
-      0, 0, 0, 0, 1, 1
-    ]);
-    const nextPositions = arrow.vectorFromArray(
-      [
-        [2, 3],
-        [4, 5]
-      ],
-      xy
-    );
-    expect(
-      Array.from(draw(1, false, nextText, nextPositions).attributes.getPosition.value)
-    ).toEqual([2, 3, 2, 3, 4, 5]);
-  } finally {
-    manager.finalize();
-    device.destroy();
-  }
+  const initial = draw(0);
+  expect(Array.from(initial.attributes.getPosition.value)).toEqual([0, 0, 1, 1, 1, 1]);
+  expect(draw(1)).toBe(initial);
+  expect(draw(undefined, true)).toBe(initial);
+  expect(draw()).toBe(initial);
+  const resized = draw(
+    1,
+    false,
+    text,
+    positions,
+    arrow.vectorFromArray([5, 12], new arrow.Float32())
+  );
+  expect(Array.from(resized.attributes.getSize.value)).toEqual([5, 12, 12]);
+  const nextText = arrow.vectorFromArray(['AB', 'C'], new arrow.Utf8());
+  expect(Array.from(draw(1, false, nextText).attributes.getPosition.value)).toEqual([
+    0, 0, 0, 0, 1, 1
+  ]);
+  const nextPositions = arrow.vectorFromArray(
+    [
+      [2, 3],
+      [4, 5]
+    ],
+    xy
+  );
+  expect(Array.from(draw(1, false, nextText, nextPositions).attributes.getPosition.value)).toEqual([
+    2, 3, 2, 3, 4, 5
+  ]);
 });

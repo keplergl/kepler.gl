@@ -241,7 +241,6 @@ export {
   colorBreaksToColorMap,
   getLayerColorScale,
   getLegendOfScale,
-  getIndexedColorScale,
   getJenksDomain,
   getLinearDomain,
   getLogDomain,

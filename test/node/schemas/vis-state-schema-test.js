@@ -524,23 +524,6 @@ test('#visStateSchema -> brush visibility round trips and preserves legacy maps'
   t.end();
 });
 
-test('#visStateSchema -> v1 -> legend range preferences round trip', t => {
-  const state = cloneDeep(StateWFilesFiltersLayerColor);
-  state.visState.interactionConfig.legend.config = {
-    hideInvisibleLayers: false,
-    highlightRanges: true,
-    fadeOtherLayers: true
-  };
-  const saved = SchemaManager.getConfigToSave(state);
-  const loaded = SchemaManager.parseSavedConfig(saved);
-  const reopened = mergeInteractions(INITIAL_VIS_STATE, loaded.visState.interactionConfig);
-  t.deepEqual(
-    reopened.interactionConfig.legend.config,
-    state.visState.interactionConfig.legend.config
-  );
-  t.end();
-});
-
 test('#visStateSchema -> v1 -> save load interaction', t => {
   const initialState = cloneDeep(StateWFilesFiltersLayerColor);
   const savedState = SchemaManager.getConfigToSave(initialState);
@@ -1448,19 +1431,15 @@ test('#visStateSchema -> v1 -> numeric property tracks round trip independently'
   t.end();
 });
 
-test('#visStateSchema -> v1 -> save load hideInvisibleLayers', t => {
-  const initialState = cloneDeep(StateWFilesFiltersLayerColor);
-  initialState.visState.interactionConfig.legend.config.hideInvisibleLayers = true;
-
-  const savedState = SchemaManager.getConfigToSave(initialState);
-  t.equal(
-    savedState.config.visState.interactionConfig.legend.hideInvisibleLayers,
-    true,
-    'should persist hideInvisibleLayers'
-  );
-
-  const loaded = SchemaManager.parseSavedConfig(savedState).visState.interactionConfig;
-  t.equal(loaded.legend.hideInvisibleLayers, true, 'should load hideInvisibleLayers');
+test('#visStateSchema -> v1 -> save load legend preferences', t => {
+  const state = cloneDeep(StateWFilesFiltersLayerColor);
+  const config = {hideInvisibleLayers: true, highlightRanges: true, fadeOtherLayers: true};
+  state.visState.interactionConfig.legend.config = config;
+  const saved = SchemaManager.getConfigToSave(state);
+  t.deepEqual(saved.config.visState.interactionConfig.legend, {enabled: false, ...config});
+  const loaded = SchemaManager.parseSavedConfig(saved);
+  const reopened = mergeInteractions(INITIAL_VIS_STATE, loaded.visState.interactionConfig);
+  t.deepEqual(reopened.interactionConfig.legend.config, config);
   t.end();
 });
 

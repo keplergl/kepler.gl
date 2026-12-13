@@ -6,9 +6,8 @@ import styled, {css} from 'styled-components';
 
 import {SCALE_TYPES} from '@kepler.gl/constants';
 import {Layer} from '@kepler.gl/layers';
-import {ColorRange, Field, HexColor, MapState} from '@kepler.gl/types';
+import {ColorRange, Field, HexColor, LegendRangeHighlight, MapState} from '@kepler.gl/types';
 import {
-  getIndexedColorScale,
   getLayerColorScale,
   getLegendOfScale,
   getVisualChannelScaleByZoom,
@@ -19,7 +18,7 @@ import {
 
 import {Reset} from './icons';
 import {Button, InlineInput} from './styled-components';
-import {LegendHighlightContext} from '../map/legend-highlight';
+import {isSameRange, LegendHighlightContext} from '../map/legend-highlight';
 
 const ROW_H = 15;
 const GAP = 2;
@@ -209,18 +208,8 @@ const SwatchButton = styled(Button)`
   }
 `;
 
-type SwatchInteraction = {
-  active: boolean;
-  pinned: boolean;
-  preview: () => void;
-  leave: () => void;
-  focus: () => void;
-  blur: () => void;
-  toggle: () => void;
-};
-
 export type LegendRowProps = {
-  interaction?: SwatchInteraction;
+  selection?: LegendRangeHighlight;
   label: string;
   customLabel?: string;
   displayLabel?: boolean;
@@ -239,7 +228,7 @@ export function LegendRowFactory(
   const LegendRow: React.FC<LegendRowProps> = ({
     label = '',
     displayLabel,
-    interaction,
+    selection,
     color,
     onUpdateLabel,
     onResetLabel
@@ -249,29 +238,30 @@ export function LegendRowFactory(
       [color, onUpdateLabel]
     );
     const onReset = useCallback(() => onResetLabel && onResetLabel(color), [color, onResetLabel]);
+    const highlight = useContext(LegendHighlightContext);
+    const toggle = selection && highlight ? () => highlight.togglePin(selection) : undefined;
     const value = displayLabel ? String(label ?? '') : '';
     return (
       <StyledLegendRow
-        onMouseEnter={interaction?.preview}
-        onMouseLeave={interaction?.leave}
+        onMouseEnter={selection && (() => highlight?.setHovered(selection))}
+        onMouseLeave={selection && (() => highlight?.setHovered(null))}
         onClick={
-          interaction
+          toggle
             ? event => {
-                if (!(event.target as Element).closest('button, input, [role="button"]'))
-                  interaction.toggle();
+                if (!(event.target as Element).closest('button, input, [role="button"]')) toggle();
               }
             : undefined
         }
       >
-        {interaction ? (
+        {selection && highlight ? (
           <SwatchButton
             type="button"
             aria-label={String(label)}
-            aria-pressed={interaction.pinned}
-            aria-current={interaction.active || undefined}
-            onFocus={interaction.focus}
-            onBlur={interaction.blur}
-            onClick={interaction.toggle}
+            aria-pressed={isSameRange(highlight.pinned, selection)}
+            aria-current={isSameRange(highlight.active, selection) || undefined}
+            onFocus={() => highlight.focus(selection)}
+            onBlur={() => highlight.focus(null)}
+            onClick={toggle}
           >
             <LegendColorDisplay color={color} />
           </SwatchButton>
@@ -484,14 +474,13 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
     const highlight = useContext(LegendHighlightContext);
     const release = highlight?.release;
     const getRowClass = useMemo(() => {
+      const ordinal = scaleType === SCALE_TYPES.ordinal || scaleType === SCALE_TYPES.customOrdinal;
       if (
         !release ||
         !scale?.copy ||
         !colorField?.valueAccessor ||
         !layer.supportsLegendHighlight ||
-        (!scale.invertExtent &&
-          scaleType !== SCALE_TYPES.ordinal &&
-          scaleType !== SCALE_TYPES.customOrdinal)
+        (!scale.invertExtent && !ordinal)
       ) {
         return null;
       }
@@ -503,7 +492,11 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
         });
         classify = value => members.get(value);
       } else {
-        classify = getIndexedColorScale(scale, scaleType);
+        // Use bin indices so repeated swatch colors still identify distinct ranges.
+        const bins = ordinal ? scale.domain() : scale.range();
+        const indexed = scale.copy().range(bins.map((_, index) => index));
+        indexed.unknown?.(undefined);
+        classify = indexed;
       }
       return (row: {index: number}) => {
         const value = colorField.valueAccessor(row);
@@ -576,27 +569,11 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
                 ? endpointLabels.max
                 : ''
               : undefined;
-          const item =
-            highlight && getRowClass && i < count
-              ? {layerId: layer.id, getRowClass, classIndex: i}
-              : null;
           return (
             <LegendRow
-              interaction={
-                item && highlight
-                  ? {
-                      active:
-                        highlight.active?.getRowClass === getRowClass &&
-                        highlight.active?.classIndex === i,
-                      pinned:
-                        highlight.pinned?.getRowClass === getRowClass &&
-                        highlight.pinned?.classIndex === i,
-                      preview: () => highlight.setHovered(item),
-                      leave: () => highlight.setHovered(null),
-                      focus: () => highlight.focus(item),
-                      blur: () => highlight.focus(null),
-                      toggle: () => highlight.togglePin(item)
-                    }
+              selection={
+                getRowClass && i < count
+                  ? {layerId: layer.id, getRowClass, classIndex: i}
                   : undefined
               }
               key={`${legend.data}-${i}`}

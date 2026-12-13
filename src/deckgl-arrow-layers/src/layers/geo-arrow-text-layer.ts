@@ -23,6 +23,7 @@ import {isArrowVector} from '@kepler.gl/utils';
 import {GEOARROW_EXTENSIONS} from '@kepler.gl/constants';
 
 import {
+  sameBatchInputs,
   assignAccessor,
   expandArrayToCoords,
   extractAccessorsFromProps,
@@ -146,25 +147,15 @@ const defaultProps: DefaultProps<GeoArrowTextLayerProps> = {
   ...ourDefaultProps
 };
 
-type TextBatch = {
-  geometry: arrow.Data;
-  text: arrow.Data;
-  vectorAccessors: Record<string, arrow.Vector>;
-  data: {
-    data: arrow.RecordBatch;
-    length: number;
-    startIndices: Int32Array;
-    attributes: Record<string, unknown>;
-  };
-};
-
 export class GeoArrowTextLayer<ExtraProps extends object = object> extends CompositeLayer<
   GeoArrowTextLayerProps & ExtraProps
 > {
   static defaultProps = defaultProps;
   static layerName = 'GeoArrowTextLayer';
 
-  declare state: {textBatches?: TextBatch[]};
+  declare state: {
+    textBatches?: {inputs: Record<string, unknown>; data: TextLayerProps['data']}[];
+  };
 
   updateState(params: UpdateParameters<this>): void {
     super.updateState(params);
@@ -225,69 +216,29 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
       'getPosition',
       'getText'
     ]);
-    const entries = Object.entries(accessors);
-    const vectors = entries.filter((entry): entry is [string, arrow.Vector] =>
-      isArrowVector(entry[1])
-    );
-    const scalarAccessors = entries.filter(([, value]) => !isArrowVector(value));
     const tableOffsets = computeChunkOffsets(table.data);
+    const entries = Object.entries(accessors);
+    const vectors = Object.fromEntries(entries.filter(([, value]) => isArrowVector(value)));
     const batches = this.state?.textBatches ?? [];
     if (this.state) this.state.textBatches = batches;
 
     const layers: TextLayer<any>[] = [];
     for (let recordBatchIdx = 0; recordBatchIdx < table.batches.length; recordBatchIdx++) {
       const geometryData = geometryColumn.data[recordBatchIdx];
+      const flatCoordsData = ga.child.getPointChild(geometryData);
+      const flatCoordinateArray = flatCoordsData.values;
+
       const textData = this.props.getText.data[recordBatchIdx];
-      const characterOffsets = textData.valueOffsets;
+      const numLabels = textData.length;
+      const textValues = textData.values;
+      // Arrow can pad offsets past the final label. Only these entries describe glyphs.
+      const characterOffsets = textData.valueOffsets.subarray(0, numLabels + 1);
+
       const batchOffset = tableOffsets[recordBatchIdx];
-      const recordBatch = table.batches[recordBatchIdx];
-      let batch = batches[recordBatchIdx];
-      // Binary positions and vector attributes are expanded once per glyph.
-      // Uniforms and scalar accessors can then change without rebuilding them.
-      if (
-        !batch ||
-        batch.data.data !== recordBatch ||
-        batch.geometry !== geometryData ||
-        batch.text !== textData ||
-        Object.keys(batch.vectorAccessors).length !== vectors.length ||
-        vectors.some(([key, value]) => batch.vectorAccessors[key] !== value)
-      ) {
-        const size = geometryData.type.listSize;
-        const data = {
-          data: recordBatch,
-          length: geometryData.length,
-          startIndices: characterOffsets,
-          attributes: {
-            getPosition: {
-              value: expandArrayToCoords(
-                ga.child.getPointChild(geometryData).values,
-                size,
-                characterOffsets,
-                textData.length
-              ),
-              size
-            },
-            getText: {value: textData.values}
-          }
-        };
-        for (const [propName, propInput] of vectors) {
-          assignAccessor({
-            props: {data},
-            propName,
-            propInput,
-            chunkIdx: recordBatchIdx,
-            geomCoordOffsets: characterOffsets,
-            batchOffset
-          });
-        }
-        batch = {
-          geometry: geometryData,
-          text: textData,
-          vectorAccessors: Object.fromEntries(vectors),
-          data
-        };
-        batches[recordBatchIdx] = batch;
-      }
+      const inputs = {batch: table.batches[recordBatchIdx], geometryData, textData, ...vectors};
+      const previous = batches[recordBatchIdx];
+      const cachedData =
+        previous && sameBatchInputs(previous.inputs, inputs) ? previous.data : undefined;
 
       const props: Record<string, any> = {
         // Note: because this is a composite layer and not doing the rendering
@@ -300,10 +251,32 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
         tableOffsets,
 
         id: `${this.props.id}-geoarrow-text-layer-${recordBatchIdx}`,
-        data: batch.data
+        data: cachedData ?? {
+          data: table.batches[recordBatchIdx],
+          length: geometryData.length,
+          startIndices: characterOffsets,
+          attributes: {
+            // Positions need to be expanded to be one per character!
+            getPosition: {
+              value: expandArrayToCoords(
+                flatCoordinateArray,
+                geometryData.type.listSize,
+                characterOffsets,
+                numLabels
+              ),
+              size: geometryData.type.listSize
+            },
+            // TODO: support non-ascii characters
+            getText: {
+              value: textValues
+              // size: 1,
+            }
+          }
+        }
       };
 
-      for (const [propName, propInput] of scalarAccessors) {
+      for (const [propName, propInput] of entries) {
+        if (cachedData && isArrowVector(propInput)) continue;
         assignAccessor({
           props,
           propName,
@@ -314,6 +287,7 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
         });
       }
 
+      if (!cachedData) batches[recordBatchIdx] = {inputs, data: props.data};
       const layer = new TextLayer({
         ...this.getSubLayerProps(props),
         // preserve binded accessors, as they are overwriten back by pass-through accessors from extensions

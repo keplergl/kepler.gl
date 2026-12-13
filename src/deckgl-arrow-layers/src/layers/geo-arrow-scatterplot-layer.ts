@@ -22,6 +22,7 @@ import * as ga from '@geoarrow/geoarrow-js';
 import {GEOARROW_EXTENSIONS} from '@kepler.gl/constants';
 
 import {
+  sameBatchInputs,
   assignAccessor,
   convertStructToFixedSizeList,
   extractAccessorsFromProps,
@@ -142,13 +143,7 @@ export class GeoArrowScatterplotLayer<ExtraProps extends object = object> extend
       this.state = {...this.state, batchTable: this.props.data, batchProps: []};
     }
     const cached = this.state.batchProps[batchIndex];
-    const keys = Object.keys(accessors);
-    if (
-      cached &&
-      cached.geometry === geometry &&
-      keys.length === Object.keys(cached.accessors).length &&
-      keys.every(key => accessors[key] === cached.accessors[key])
-    ) {
+    if (cached && cached.geometry === geometry && sameBatchInputs(cached.accessors, accessors)) {
       return cached.props;
     }
     const props = create();

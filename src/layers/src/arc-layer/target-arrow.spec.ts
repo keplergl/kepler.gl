@@ -147,36 +147,37 @@ describe('targetArrowAngle', () => {
 });
 
 describe('createTargetArrowLayer', () => {
-  test.each(
-    [ArcLayer, LineLayer].flatMap(LayerClass =>
-      [false, true].flatMap(globe =>
-        [false, true].map(useArrow => ({
-          name: LayerClass.name,
-          LayerClass,
-          globe,
-          useArrow
-        }))
-      )
+  const strokeCases = [ArcLayer, LineLayer].flatMap(LayerClass =>
+    [false, true].flatMap(globe =>
+      [false, true].map(useArrow => ({
+        name: `${LayerClass.name} ${globe ? 'globe' : '2D'} ${useArrow ? 'GeoArrow' : 'rows'}`,
+        LayerClass,
+        globe,
+        useArrow
+      }))
     )
-  )(
-    '$name dims strokes and arrowheads by source row (globe=$globe, Arrow=$useArrow)',
+  );
+
+  test.each(strokeCases)(
+    '$name dims strokes and arrowheads by source row',
     ({LayerClass, globe, useArrow}) => {
       const host = new LayerClass({id: 'links'});
       host.config.visConfig.targetArrowEnabled = true;
+      const groups = [1, -1, 0, 1];
+      const rows = groups.map((_, index) => ({
+        index,
+        sourcePosition: [index % 2, 0],
+        targetPosition: [index % 2, 1]
+      }));
       const point = new FixedSizeList(2, new Field('xy', new Float64()));
+      const batchRows = rows.slice(0, 2);
       const batch = new Table({
         source: vectorFromArray(
-          [
-            [0, 0],
-            [1, 0]
-          ],
+          batchRows.map(row => row.sourcePosition),
           point
         ),
         target: vectorFromArray(
-          [
-            [0, 1],
-            [1, 1]
-          ],
+          batchRows.map(row => row.targetPosition),
           point
         )
       });
@@ -185,12 +186,6 @@ describe('createTargetArrowLayer', () => {
         host.geoArrowVector0 = table.getChild('source')!;
         host.geoArrowVector1 = table.getChild('target')!;
       }
-      const groups = [1, -1, 0, 1];
-      const rows = groups.map((_, index) => ({
-        index,
-        sourcePosition: [index % 2, 0],
-        targetPosition: [index % 2, 1]
-      }));
       const classify = jest.fn(({index}) => groups[index]);
       const color = jest.fn(() => [120, 40, 60, 255]);
       const opts = {
@@ -372,18 +367,8 @@ describe('createTargetArrowLayer', () => {
     expect(authoredConfig.visConfig.targetArrowEnabled).toBe(false);
   });
 
-  test.each(
-    [ArcLayer, LineLayer].flatMap(LayerClass =>
-      [false, true].flatMap(globe =>
-        [false, true].map(useArrow => ({
-          name: `${LayerClass.name} ${globe ? 'globe' : '2D'} ${useArrow ? 'GeoArrow' : 'rows'}`,
-          LayerClass,
-          globe,
-          useArrow
-        }))
-      )
-    )
-  )('$name applies endpoint alpha and matches the arrowhead', ({LayerClass, globe, useArrow}) => {
+  test.each(strokeCases)('$name matches endpoint and arrowhead alpha', variant => {
+    const {LayerClass, globe, useArrow} = variant;
     const layer = new LayerClass({id: 'endpoint-opacity'});
     const inputSourceAccessor = LayerClass === LineLayer ? 'getColor' : 'getSourceColor';
     const renderedSourceAccessor = globe ? 'getSourceColor' : inputSourceAccessor;

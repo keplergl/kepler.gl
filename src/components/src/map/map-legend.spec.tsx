@@ -138,56 +138,62 @@ const ColorLegend = ColorLegendFactory(
   LegendRowFactory(LegendColorDisplayFactory(), LegendRowEditorFactory(), ResetColorLabelFactory())
 );
 
-test('previews the actual range, pins on click, restores the pin on leave and clears on a second click or Escape', () => {
-  const points = new LayerClasses.point({id: 'points', dataId: 'points'});
-  const domain = [0, 10];
-  const range = {colors: ['#ff0000', '#ff0000'], colorLegends: {'#ff0000': 'Low'}};
-  const values = [4, 5, null];
+const points = new LayerClasses.point({id: 'points', dataId: 'points'});
+
+function rangeLegend(
+  values: unknown[],
+  props: Pick<
+    React.ComponentProps<typeof ColorLegend>,
+    'domain' | 'range' | 'scaleType' | 'fieldType'
+  >
+) {
   const field = {valueAccessor: ({index}) => values[index]} as Field;
-  function Legend({enabled}: {enabled: boolean}) {
+  return function Legend({enabled = true}: {enabled?: boolean}) {
     const highlight = useLegendHighlight();
-    const active = highlight.active;
+    const item = highlight.active;
     return (
-      <>
+      <LegendHighlightContext.Provider value={enabled ? highlight : undefined}>
+        <ColorLegend
+          {...props}
+          layer={points}
+          labelFormat={String}
+          colorField={field}
+          disableEdit
+        />
         <output>
-          {active
-            ? values
-                .map((_, index) => (active.getRowClass({index}) === active.classIndex ? 'Y' : 'N'))
-                .join('')
+          {item
+            ? values.filter((_, index) => item.getRowClass({index}) === item.classIndex).join(',')
             : 'clear'}
         </output>
-        <LegendHighlightContext.Provider value={enabled ? highlight : undefined}>
-          <ColorLegend
-            layer={points}
-            scaleType="quantize"
-            fieldType="integer"
-            labelFormat={String}
-            domain={domain}
-            range={range}
-            colorField={field}
-            disableEdit
-          />
-        </LegendHighlightContext.Provider>
-      </>
+      </LegendHighlightContext.Provider>
     );
-  }
+  };
+}
+
+test('previews the actual range, pins on click, restores the pin on leave and clears on a second click or Escape', () => {
+  const Legend = rangeLegend([4, 5, null], {
+    scaleType: 'quantize',
+    fieldType: 'integer',
+    domain: [0, 10],
+    range: {colors: ['#ff0000', '#ff0000'], colorLegends: {'#ff0000': 'Low'}}
+  });
   const view = renderLegend(<Legend enabled />);
   const low = screen.getByRole('button', {name: 'Low'});
   const high = screen.getByRole('button', {name: '5 to 10'});
   const current = () => screen.getByRole('status').textContent;
   const currentSwatch = () => screen.queryByRole('button', {current: true});
   fireEvent.mouseEnter(low);
-  expect(current()).toBe('YNN');
+  expect(current()).toBe('4');
   expect(currentSwatch()).toBe(low);
   fireEvent.click(low);
   fireEvent.mouseLeave(low);
   expect(low).toHaveAttribute('aria-pressed', 'true');
   fireEvent.mouseEnter(high);
-  expect(current()).toBe('NYN');
+  expect(current()).toBe('5');
   expect(currentSwatch()).toBe(high);
   expect(low).toHaveAttribute('aria-pressed', 'true');
   fireEvent.mouseLeave(high);
-  expect(current()).toBe('YNN');
+  expect(current()).toBe('4');
   expect(currentSwatch()).toBe(low);
   fireEvent.click(low);
   expect(current()).toBe('clear');
@@ -197,15 +203,15 @@ test('previews the actual range, pins on click, restores the pin on leave and cl
   fireEvent.focus(high);
   fireEvent.mouseEnter(low);
   fireEvent.mouseLeave(low);
-  expect(current()).toBe('NYN');
+  expect(current()).toBe('5');
   expect(currentSwatch()).toBe(high);
   fireEvent.mouseEnter(low);
   fireEvent.blur(high);
-  expect(current()).toBe('YNN');
+  expect(current()).toBe('4');
   expect(currentSwatch()).toBe(low);
   fireEvent.focus(high);
   fireEvent.mouseLeave(low);
-  expect(current()).toBe('NYN');
+  expect(current()).toBe('5');
   fireEvent.click(high);
   fireEvent.keyDown(document, {key: 'Escape'});
   expect(current()).toBe('clear');
@@ -217,7 +223,6 @@ test('previews the actual range, pins on click, restores the pin on leave and cl
 });
 
 test('a renamed category group matches all of its members and a label-only override stays passive', () => {
-  const points = new LayerClasses.point({id: 'points', dataId: 'points'});
   const domain = ['a', 'b', 'c'];
   const range = {
     colors: ['#123456', '#abcdef'],
@@ -227,28 +232,7 @@ test('a renamed category group matches all of its members and a label-only overr
     ],
     colorLegends: {'#123456': 'Group', '#ffffff': 'Note'}
   } as NonNullable<React.ComponentProps<typeof ColorLegend>['range']>;
-  const field = {valueAccessor: ({index}) => domain[index]} as Field;
-  function Legend() {
-    const highlight = useLegendHighlight();
-    const item = highlight.active;
-    return (
-      <LegendHighlightContext.Provider value={highlight}>
-        <ColorLegend
-          layer={points}
-          scaleType="customOrdinal"
-          domain={domain}
-          range={range}
-          colorField={field}
-          disableEdit
-        />
-        <output>
-          {item
-            ? domain.filter((_, index) => item.getRowClass({index}) === item.classIndex).join(',')
-            : ''}
-        </output>
-      </LegendHighlightContext.Provider>
-    );
-  }
+  const Legend = rangeLegend(domain, {scaleType: 'customOrdinal', domain, range});
   renderLegend(<Legend />);
   fireEvent.click(screen.getByRole('button', {name: 'Group'}));
   expect(screen.getByRole('status')).toHaveTextContent('a,c');

@@ -6,6 +6,10 @@ import type {LegendRangeHighlight} from '@kepler.gl/types';
 
 type Selection = LegendRangeHighlight | null;
 
+export function isSameRange(previous: Selection, item: LegendRangeHighlight) {
+  return previous?.getRowClass === item.getRowClass && previous.classIndex === item.classIndex;
+}
+
 export function useLegendHighlight() {
   const [hovered, setHovered] = useState<Selection>(null);
   const [focused, setFocused] = useState<Selection>(null);
@@ -19,11 +23,7 @@ export function useLegendHighlight() {
   const togglePin = useCallback((item: LegendRangeHighlight) => {
     setHovered(null);
     setFocused(null);
-    setPinned(previous =>
-      previous?.getRowClass === item.getRowClass && previous.classIndex === item.classIndex
-        ? null
-        : item
-    );
+    setPinned(previous => (isSameRange(previous, item) ? null : item));
   }, []);
   const release = useCallback((getRowClass: LegendRangeHighlight['getRowClass']) => {
     const clearSource = (item: Selection) => (item?.getRowClass === getRowClass ? null : item);

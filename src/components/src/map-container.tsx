@@ -129,6 +129,7 @@ import {
 
 import {DROPPABLE_MAP_CONTAINER_TYPE} from './common/dnd-layer-items';
 // Contexts
+import {LegendHighlightContext} from './map/legend-highlight';
 import {MapViewStateContext} from './map-view-state-context';
 
 import ErrorBoundary from './common/error-boundary';
@@ -2112,7 +2113,7 @@ export default function MapContainerFactory(
       // buttons are duplicated on both maps and any opened menu appears mirrored.
       const showMapControl = !isSplit || Boolean(primary);
       return (
-        <>
+        <LegendHighlightContext.Provider value={this._legendHighlight()}>
           {showMapControl && (
             <MapControl
               mapState={mapState}
@@ -2160,7 +2161,6 @@ export default function MapContainerFactory(
               onConvertEditorFeaturesToLayer={visStateActions.convertEditorFeaturesToLayer}
               onLayerVisConfigChange={visStateActions.layerVisConfigChange}
               onToggleLayerVisibility={this._handleToggleLayerVisibility}
-              legendHighlight={this._legendHighlight()}
               hideInvisibleLayers={Boolean(interactionConfig.legend?.config?.hideInvisibleLayers)}
               mapHeight={mapState.height}
               setMapControlSettings={uiStateActions.setMapControlSettings}
@@ -2318,7 +2318,7 @@ export default function MapContainerFactory(
               <MapScale mapState={mapState} mapIndex={index ?? 0} />
             </StyledMapScaleContainer>
           ) : null}
-        </>
+        </LegendHighlightContext.Provider>
       );
     }
 

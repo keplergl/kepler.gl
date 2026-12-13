@@ -47,6 +47,14 @@ export function isColumnReference(input: any): input is string {
 
 export {convertStructToFixedSizeList} from '@kepler.gl/utils';
 
+/** Binary attributes are reusable while every named input retains its identity. */
+export function sameBatchInputs(previous: Record<string, unknown>, next: Record<string, unknown>) {
+  const keys = Object.keys(next);
+  return (
+    keys.length === Object.keys(previous).length && keys.every(key => next[key] === previous[key])
+  );
+}
+
 type AssignAccessorProps = {
   /** The object on which to assign the resolved accesor */
   props: Record<string, any>;
