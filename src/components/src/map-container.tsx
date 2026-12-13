@@ -1818,19 +1818,7 @@ export default function MapContainerFactory(
     }
 
     _updateMapboxLayers() {
-      let mapboxLayers: NonNullable<Parameters<typeof updateMapboxLayers>[1]> = this.mapboxLayersSelector(
-        this.props
-      );
-      // Native style overlays have no common opacity property across layer types.
-      if (
-        Object.keys(mapboxLayers).length &&
-        this.props.visState.interactionConfig.legend?.config?.fadeOtherLayers &&
-        this._visibleLegendRange()
-      ) {
-        mapboxLayers = Object.fromEntries(
-          Object.entries(mapboxLayers).map(([id, overlay]) => [id, {...overlay, isVisible: false}])
-        );
-      }
+      const mapboxLayers = this.mapboxLayersSelector(this.props);
       if (!Object.keys(mapboxLayers).length && !Object.keys(this.previousLayers).length) {
         return;
       }

@@ -131,11 +131,6 @@ test('a pin releases other layers when its layer fades out of the current pane a
     getInternalViewState: index => ({zoom: paneZooms[index]})
   };
   map.layersToRenderSelector = () => ({points: true});
-  const overlays = {roads: {id: 'roads', config: {}, isVisible: true}};
-  map.mapboxLayersSelector = () => overlays;
-  map.previousLayers = overlays;
-  map._map = {setLayoutProperty: jest.fn()};
-
   for (const [zoom, selectedLayerVisible] of [
     [9, true],
     [10, false],
@@ -143,12 +138,6 @@ test('a pin releases other layers when its layer fades out of the current pane a
   ] as const) {
     paneZooms[1] = zoom;
     expect(map._visibleLegendRange()).toBe(selectedLayerVisible ? active : undefined);
-    map._updateMapboxLayers();
-    expect(map._map.setLayoutProperty).toHaveBeenLastCalledWith(
-      'roads',
-      'visibility',
-      selectedLayerVisible ? 'none' : 'visible'
-    );
   }
 });
 

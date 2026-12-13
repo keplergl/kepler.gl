@@ -74,9 +74,9 @@ export function generateMapboxLayers(
 }
 
 type newLayersType = {
-  [key: string]: Pick<Layer, 'id' | 'config'> & Partial<{data: any; sourceId: any; isVisible: boolean}>;
+  [key: string]: Layer & Partial<{data: any; sourceId: any; isVisible: boolean}>;
 };
-type oldLayersType = newLayersType;
+type oldLayersType = {[key: string]: Layer & {data?: any}};
 /**
  * Update mapbox layers on the given map
  * @param map
@@ -110,8 +110,6 @@ export function updateMapboxLayers(
     // compare with previous configs
     if (oldConfig !== config) {
       updateLayerConfig(map, layerId, config, isVisible);
-    } else if (oldLayers?.[layerId]?.isVisible !== isVisible) {
-      map.setLayoutProperty(layerId, 'visibility', isVisible ? 'visible' : 'none');
     }
   });
 }
