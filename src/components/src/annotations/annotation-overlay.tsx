@@ -98,7 +98,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
       annotations
         .filter(
           ann =>
-            (ann.mapIndex ?? 0) === mapIndex &&
+            (ann.showOnBothMaps === true || (ann.mapIndex ?? 0) === mapIndex) &&
             getAnimatedVisibility(ann, animationTimeMs) &&
             // Hide annotations on the far side of the globe (occluded by the planet)
             (!isGlobeEnabled || isAnnotationVisibleOnGlobe(ann, viewport))

@@ -988,6 +988,7 @@ const annotationPropsV1 = {
   label: null,
   editorState: null,
   mapIndex: null,
+  showOnBothMaps: null,
   lineColor: null,
   lineWidth: null,
   textWidth: null,

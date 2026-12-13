@@ -503,6 +503,8 @@ export default {
   annotationManager: {
     title: 'Annotations',
     addAnnotation: 'Add',
+    mapPane: 'Map pane',
+    pane: {both: 'Both', left: 'Left', right: 'Right'},
     type: 'Type',
     lineWidth: 'Line Width',
     color: 'Color',

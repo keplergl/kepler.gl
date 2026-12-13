@@ -24,6 +24,7 @@ import {
 } from '@kepler.gl/types';
 import {
   AnnotationKind,
+  MapSplitMode,
   AnnotationTextSide,
   AnnotationTextVerticalPosition,
   ANNOTATION_KINDS,
@@ -69,6 +70,7 @@ import {
 } from '../side-panel/layer-panel/layer-config-group';
 import {
   getCameraSnapshot,
+  getViewportFromMapState,
   hexToRgb,
   rgbToHex,
   DEFAULT_RULER_STYLE,
@@ -76,7 +78,12 @@ import {
   DEFAULT_MAP_HEIGHT_ELEVATION
 } from '@kepler.gl/utils';
 import {FormattedMessage} from '@kepler.gl/localization';
-import {angleForTextPlacement, getTextPlacement} from './annotation-utils';
+import {
+  angleForTextPlacement,
+  getSwipeAnnotationAnchor,
+  getTextPlacement,
+  MapViewport
+} from './annotation-utils';
 import {MapViewStateContext} from '../map-view-state-context';
 
 const InfoHelper = InfoHelperFactory();
@@ -158,7 +165,7 @@ const StyledPanelTitle = styled.div`
   letter-spacing: 1.25px;
 `;
 
-const StyledAddButton = styled.div`
+const StyledAddButton = styled.button`
   display: flex;
   align-items: center;
   height: ${props => props.theme.inputBoxHeight};
@@ -172,6 +179,10 @@ const StyledAddButton = styled.div`
   font-weight: 500;
   letter-spacing: 0.3px;
   border: none;
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
   &:hover {
     background-color: ${props => props.theme.secondaryBtnBgdHover};
   }
@@ -354,6 +365,40 @@ const StyledSelect = styled(ItemSelector).attrs({size: 'small'})`
     box-sizing: border-box;
   }
 `;
+
+type MapPane = 'both' | 'left' | 'right';
+
+function MapPaneSelect({
+  value,
+  onChange,
+  intl
+}: {
+  value: MapPane;
+  onChange: (pane: MapPane) => void;
+  intl: IntlShape;
+}) {
+  const options = (['both', 'left', 'right'] as const).map(id => ({
+    id,
+    label: intl.formatMessage({id: `annotationManager.pane.${id}`})
+  }));
+  const label = intl.formatMessage({id: 'annotationManager.mapPane'});
+  return (
+    <StyledConfigRow role="group" aria-label={label}>
+      <StyledConfigLabel>{label}</StyledConfigLabel>
+      <StyledSelect
+        options={options}
+        selectedItems={options.find(option => option.id === value)}
+        displayOption="label"
+        getOptionValue="id"
+        multiSelect={false}
+        searchable={false}
+        onChange={pane => {
+          if (pane === 'both' || pane === 'left' || pane === 'right') onChange(pane);
+        }}
+      />
+    </StyledConfigRow>
+  );
+}
 
 const StyledCaptionInput = styled(Input)`
   width: 100px;
@@ -1111,15 +1156,31 @@ export default function AnnotationManagerFactory(): React.FC<any> {
   }) => {
     const {annotations, selectedAnnotationId} = visState;
     const {getInternalViewState} = useContext(MapViewStateContext);
+    const addPlacement = React.useMemo((): Pick<Annotation, 'anchorPoint' | 'mapIndex'> | null => {
+      const camera =
+        getCameraSnapshot(getInternalViewState(0)) ??
+        (mapState.isSplit && !mapState.isViewportSynced
+          ? {...mapState, ...mapState.splitMapViewports?.[0]}
+          : mapState);
+      if (mapState.isSplit && mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE) {
+        if (!(mapState.width > 0 && mapState.height > 0)) return null;
+        const viewport = getViewportFromMapState({...mapState, ...camera}) as MapViewport;
+        const percentage = mapState.swipeComparePercentage ?? 50;
+        for (const mapIndex of [0, 1]) {
+          const anchorPoint = getSwipeAnnotationAnchor(viewport, mapIndex, percentage);
+          if (anchorPoint) return {anchorPoint, mapIndex};
+        }
+        return null;
+      }
+      return {
+        anchorPoint: [camera.longitude, camera.latitude],
+        ...(mapState.isSplit && {mapIndex: 0})
+      };
+    }, [mapState, getInternalViewState]);
 
-    const handleAddAnnotation = useCallback(() => {
-      // Annotations default to map 0. Its live camera can be ahead of Redux
-      // while the debounced viewport update is still pending.
-      const camera = getCameraSnapshot(getInternalViewState(0)) ?? mapState;
-      visStateActions.addAnnotation({
-        anchorPoint: [camera.longitude, camera.latitude]
-      });
-    }, [visStateActions, getInternalViewState, mapState]);
+    const handleAddAnnotation = () => {
+      if (addPlacement) visStateActions.addAnnotation(addPlacement);
+    };
 
     const handleSelectAnnotation = useCallback(
       (id: string) => {
@@ -1233,7 +1294,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
               <StyledPanelTitle>
                 {intl.formatMessage({id: 'annotationManager.title', defaultMessage: 'Annotations'})}
               </StyledPanelTitle>
-              <StyledAddButton onClick={handleAddAnnotation}>
+              <StyledAddButton type="button" disabled={!addPlacement} onClick={handleAddAnnotation}>
                 <StyledAddIcon />
                 {intl.formatMessage({id: 'annotationManager.addAnnotation', defaultMessage: 'Add'})}
               </StyledAddButton>
@@ -1374,6 +1435,24 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                           );
                         })}
                       </StyledAnnotationTypeGroup>
+                      {mapState.isSplit && (
+                        <MapPaneSelect
+                          intl={intl}
+                          value={
+                            annotation.showOnBothMaps
+                              ? 'both'
+                              : annotation.mapIndex === 1
+                              ? 'right'
+                              : 'left'
+                          }
+                          onChange={pane =>
+                            visStateActions.updateAnnotation(annotation.id, {
+                              mapIndex: pane === 'right' ? 1 : 0,
+                              ...(pane === 'both' && {showOnBothMaps: true})
+                            })
+                          }
+                        />
+                      )}
                       {annotation.kind === AnnotationKind.TEXT ? (
                         <CaptionSettings
                           annotation={annotation}
