@@ -2659,14 +2659,14 @@ test('#visStateReducer -> UPDATE_VIS_DATA -> mergeFilters', t => {
   ];
 
   const expectedFilterProps = {
-    domain: [12.249990000000002, 12.290000000000001],
+    domain: [12.25, 12.29],
     step: 0.00001,
     fieldType: 'real',
     view: FILTER_VIEW_TYPES.side,
     type: mockFilter.type,
     gpu: true,
     typeOptions: ['range'],
-    value: [12.249990000000002, 12.290000000000001]
+    value: [12.25, 12.29]
   };
 
   const expectedFilter = {
@@ -2745,7 +2745,7 @@ test('#visStateReducer -> UPDATE_VIS_DATA -> mergeFilters', t => {
         filterValueUpdateTriggers: {
           gpuFilter_0: {
             name: mockFilter.name,
-            domain0: 12.249990000000002
+            domain0: 12.25
           },
           gpuFilter_1: null,
           gpuFilter_2: null,

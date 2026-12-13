@@ -32,7 +32,8 @@ import {
   disableGpuIfInverted,
   getPlotBaseIndexByDataId,
   areFilterFieldTypesCompatible,
-  mergeFilterDomainStep
+  mergeFilterDomainStep,
+  formatNumberByStep
 } from '@kepler.gl/utils';
 
 import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
@@ -1584,6 +1585,59 @@ test('filterUtils -> numeric filters keep the only row at the full domain', t =>
       'constant domain is expanded for the slider'
     );
   });
+  t.end();
+});
+
+test('filterUtils -> formatNumberByStep keeps bounds that are already on a step', t => {
+  [
+    [1, 0],
+    [0.01, 2],
+    [0.001, 3],
+    [0.0001, 4],
+    [0.00001, 5]
+  ].forEach(([step, decimals]) => {
+    const moved = [];
+    for (let k = -2000; k <= 2000; k++) {
+      const value = Number((k * step).toFixed(decimals));
+      ['floor', 'ceil'].forEach(bound => {
+        if (formatNumberByStep(value, step, bound) !== value) {
+          moved.push(`${bound}(${value})`);
+        }
+      });
+    }
+    t.deepEqual(moved.slice(0, 5), [], `values on a ${step} step are not moved`);
+  });
+
+  t.equal(formatNumberByStep(0.071, 0.01, 'ceil'), 0.08, 'ceil moves up to the next step');
+  t.equal(formatNumberByStep(0.079, 0.01, 'floor'), 0.07, 'floor moves down to the step');
+  t.equal(formatNumberByStep(-0.071, 0.01, 'floor'), -0.08, 'floor of a negative value');
+  t.equal(formatNumberByStep(-0.079, 0.01, 'ceil'), -0.07, 'ceil of a negative value');
+  t.equal(formatNumberByStep(37.774215, 0.00001, 'floor'), 37.77421, 'floor with a small step');
+  t.equal(formatNumberByStep(37.774215, 0.00001, 'ceil'), 37.77422, 'ceil with a small step');
+  t.equal(formatNumberByStep(250.5, 1, 'floor'), 250, 'floor with step 1');
+  t.equal(formatNumberByStep(250.5, 1, 'ceil'), 251, 'ceil with step 1');
+  t.end();
+});
+
+test('filterUtils -> numeric domain of coordinates keeps the data extent', t => {
+  const dataContainer = createDataContainer([[37.77421], [37.80312], [37.79]]);
+  const result = getNumericFieldDomain(dataContainer, d => dataContainer.valueAt(d.index, 0));
+  t.equal(result.step, 0.00001, 'step for a 0.03 wide range');
+  t.deepEqual(result.domain, [37.77421, 37.80312], 'domain matches the data extent');
+
+  const lng = createDataContainer([[-122.45123], [-122.40087]]);
+  t.deepEqual(
+    getNumericFieldDomain(lng, d => lng.valueAt(d.index, 0)).domain,
+    [-122.45123, -122.40087],
+    'negative domain matches the data extent'
+  );
+
+  const values = createDataContainer([[0.07], [5.29]]);
+  t.deepEqual(
+    getNumericFieldDomain(values, d => values.valueAt(d.index, 0)).domain,
+    [0.07, 5.29],
+    'domain with step 0.01 matches the data extent'
+  );
   t.end();
 });
 
