@@ -4,7 +4,12 @@
 import {spawnSync} from 'node:child_process';
 import {KeplerTable, getGpuFilterProps, assignGpuChannels} from '@kepler.gl/table';
 import {EDITOR_AVAILABLE_LAYERS, FILTER_TYPES, KEPLER_COLOR_PALETTES} from '@kepler.gl/constants';
-import {colorMaybeToRGB, generatePolygonFilter, getDefaultFilter} from '@kepler.gl/utils';
+import {
+  colorMaybeToRGB,
+  generatePolygonFilter,
+  getDefaultFilter,
+  getLayerAnimationDuration
+} from '@kepler.gl/utils';
 import {
   PickingInfo,
   AmbientLight,
@@ -720,6 +725,24 @@ test('animating a sidebar-hidden group restores child visibility and split-map m
   expect(visible(null)).toEqual(original);
 });
 
+test.each([
+  {startTimeMs: 2000, endTimeMs: 2000, startValue: 1, endValue: 0, available: true},
+  {startTimeMs: 0, endTimeMs: 0, startValue: 1, endValue: 0, available: false},
+  {startTimeMs: 1000, endTimeMs: 2000, startValue: 0, endValue: 1, available: false}
+])(
+  'exposes elevation only when the surface switch has a 3D frame: %j',
+  ({available, ...timing}) => {
+    const layer = new ContourLayer({id: 'survey'});
+    layer.updateLayerVisConfig({enable3d: false});
+    layer.updateLayerConfig({
+      propertyTransitions: {
+        enable3d: [{id: 'switch', ...timing, easing: 'linear'}]
+      }
+    });
+    expect(layer.animatableProps.some(prop => prop.name === 'elevationScale')).toBe(available);
+  }
+);
+
 test('saved Fill and 3D surface cuts switch only the rendered passes at their times', async () => {
   const {layer, dataset, datasets} = await setup();
   layer.updateLayerVisConfig({filled: true, stroked: true, enable3d: false});
@@ -733,6 +756,16 @@ test('saved Fill and 3D surface cuts switch only the rendered passes at their ti
   });
   const propertyTransitions = {
     enable3d: [cut('raise', 1000, 0, 1)],
+    elevationScale: [
+      {
+        id: 'height',
+        startTimeMs: 1000,
+        endTimeMs: 7000,
+        startValue: 1,
+        endValue: 7,
+        easing: 'linear' as const
+      }
+    ],
     filled: [cut('hide', 2000, 1, 0), cut('show', 3000, 0, 1)]
   };
   layer.updateLayerConfig({propertyTransitions});
@@ -758,12 +791,18 @@ test('saved Fill and 3D surface cuts switch only the rendered passes at their ti
         animationConfig: StateWFiles.visState.animationConfig
       },
       {onLayerError}
-    ).map(pass => pass.id);
-  expect(render(999)).toEqual([`${loaded.id}-fill`, `${loaded.id}-outline`]);
-  expect(render(1000)).toContain(`${loaded.id}-surface-fill`);
-  expect(render(2000)).toEqual([`${loaded.id}-outline`]);
-  expect(render(3000)).toContain(`${loaded.id}-surface-fill`);
-  expect(render(null)).toEqual([`${loaded.id}-fill`, `${loaded.id}-outline`]);
+    );
+  const passIds = (time: number | null) => render(time).map(pass => pass.id);
+  expect(getLayerAnimationDuration([loaded])).toBe(7000);
+  const scaleAt = (time: number) =>
+    render(time).find(pass => pass.id === `${loaded.id}-surface-fill`)?.props.modelMatrix[10];
+  expect(scaleAt(4000)).toBe(4);
+  expect(scaleAt(7000)).toBe(7);
+  expect(passIds(999)).toEqual([`${loaded.id}-fill`, `${loaded.id}-outline`]);
+  expect(passIds(1000)).toContain(`${loaded.id}-surface-fill`);
+  expect(passIds(2000)).toEqual([`${loaded.id}-outline`]);
+  expect(passIds(3000)).toContain(`${loaded.id}-surface-fill`);
+  expect(passIds(null)).toEqual([`${loaded.id}-fill`, `${loaded.id}-outline`]);
   expect(loaded.config).toBe(authored);
   expect(onLayerError).not.toHaveBeenCalled();
 });

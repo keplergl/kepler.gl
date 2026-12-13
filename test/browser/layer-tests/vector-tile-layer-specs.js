@@ -18,6 +18,7 @@ import {
   INITIAL_MAP_STATE,
   INITIAL_VIS_STATE,
   setLayerAnimationTimeUpdater,
+  setFilterUpdater,
   updateVisDataUpdater,
   createNewDatasetSuccessUpdater,
   findDefaultLayer,
@@ -27,8 +28,13 @@ import {drainTasksForTesting} from '@kepler.gl/tasks';
 import {preparedDataset, dataId} from 'test/helpers/layer-utils';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {MISSING_VALUE_COLOR, NO_VALUE_COLOR, RemoteTileFormat} from '@kepler.gl/constants';
-import {KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
-import {getFilterProps, getLayerBlendingParameters} from '@kepler.gl/utils';
+import {getFieldsFromTile, KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
+import {
+  getDefaultFilter,
+  getFilterProps,
+  getLayerBlendingParameters,
+  validateFiltersUpdateDatasets
+} from '@kepler.gl/utils';
 
 const {VectorTileLayer} = KeplerGlLayers;
 
@@ -138,6 +144,163 @@ function categoricalFilterFixture() {
   };
   return {layer, table, features, filter, render};
 }
+
+function integerTileTable(id, ranges = [{}]) {
+  const table = new KeplerTable({info: {id, type: 'vector-tile'}, color: [0, 0, 0]});
+  const {fields} = parseVectorMetadata({
+    layers: ranges.map((bounds, index) => ({
+      name: `source-${index}`,
+      fields: [{name: 'grade', type: 'int32', ...bounds}]
+    }))
+  });
+  table.updateSchema({fields, rows: []});
+  return table;
+}
+
+function integerTileFilterState(...tables) {
+  const state = {
+    ...INITIAL_VIS_STATE,
+    datasets: Object.fromEntries(tables.map(table => [table.id, table])),
+    filters: [getDefaultFilter({dataId: tables[0].id})]
+  };
+  return setFilterUpdater(state, {idx: 0, prop: 'name', value: 'grade'});
+}
+
+test('#VectorTileLayer -> merging numeric filter ranges preserves the height scale', t => {
+  for (const type of ['float64', 'int32']) {
+    const table = integerTileTable('population', [
+      {type, min: 1, max: 11985},
+      {type, min: 1, max: 4781},
+      {type, min: 1, max: 32389}
+    ]);
+    const layer = new VectorTileLayer({id: 'population-layer', dataId: table.id});
+    layer.config.heightField = table.fields[0];
+    t.deepEqual(
+      layer.calculateLayerDomain(table, layer.visualChannels.height),
+      [1, 11985],
+      `${type}: height uses the first source layer's range`
+    );
+    t.deepEqual(
+      table.getColumnFilterProps('grade').domain,
+      [1, 32389],
+      `${type}: the filter covers every source layer`
+    );
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> restoring a saved range distinguishes an empty sample from observed bounds', async t => {
+  for (const [sample, expected] of [
+    [async () => [], [15, 32]],
+    [async () => Promise.reject(new Error('unavailable tile')), [15, 32]],
+    [async () => [{properties: {grade: 0}}, {properties: {grade: 1}}], [0, 1]]
+  ]) {
+    const metadata = parseVectorMetadata({
+      minZoom: 0,
+      layers: [{name: 'roads', fields: [{name: 'grade', type: 'int'}]}]
+    });
+    await getFieldsFromTile({metadata, tileSource: {getTileData: sample}});
+    const table = new KeplerTable({info: {id: 'roads', type: 'vector-tile'}, color: [0, 0, 0]});
+    table.updateSchema({fields: metadata.fields, rows: []});
+    const saved = {id: 's', dataId: ['roads'], name: ['grade'], type: 'range', value: [15, 32]};
+    const {validated} = validateFiltersUpdateDatasets(
+      {...INITIAL_VIS_STATE, datasets: {roads: table}},
+      [saved]
+    );
+    t.deepEqual(validated[0].value, expected);
+    t.ok(validated[0].domain[1] >= expected[1], 'slider includes the restored selection');
+  }
+  t.end();
+});
+
+async function checkIntegerTileMatches(t, minGrade, type, secondType = type, spacing = 1) {
+  const table = integerTileTable('tiles', [
+    {type, min: minGrade, max: minGrade + 10},
+    {type: secondType, min: 0, max: 10}
+  ]);
+  const initial = integerTileFilterState(table);
+  t.deepEqual(initial.filters[0].domain, [0, minGrade + 10], 'the slider includes both sources');
+  const layer = new VectorTileLayer({id: 'tiles', dataId: table.id});
+  const grades = [minGrade, minGrade + spacing, minGrade + 8];
+  const features = grades.map((grade, index) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [index, 0]},
+    properties: {grade}
+  }));
+  const manager = new LayerManager(device, {
+    viewport: new WebMercatorViewport({width: 64, height: 64, zoom: 2})
+  });
+  try {
+    for (const [low, high] of [
+      [grades[0], grades[0]],
+      [grades[0] + spacing / 2, grades[1]],
+      [grades[1], grades[1]],
+      [grades[1], grades[2]]
+    ]) {
+      const state = setFilterUpdater(initial, {idx: 0, prop: 'value', value: [low, high]});
+      const dataset = state.datasets[table.id];
+      const data = layer.formatLayerData(state.datasets, undefined, {});
+      const [mvt] = layer.renderLayer({
+        dataset,
+        data: {...data, tileSource: {}},
+        gpuFilter: dataset.gpuFilter,
+        mapState: INITIAL_MAP_STATE,
+        animationConfig: {},
+        layerCallbacks: {},
+        visible: true
+      });
+      manager.setLayers([
+        layer.renderSubLayers({
+          ...mvt.props,
+          id: 'integer-tile',
+          data: features,
+          tile: {index: {z: 2}}
+        })
+      ]);
+      const points = manager.getLayers().find(l => l.id.endsWith('-points-circle'));
+      const {filterValues: attribute, filterCategoryValues} = points
+        .getAttributeManager()
+        .getAttributes();
+      const accepted = points.state.categoryMap[0][1];
+      const [min, max] = points.props.filterRange[0].map(Math.fround);
+      // Compare the uploaded attribute against the shader's float32 bounds.
+      const stride = attribute.getBufferLayout().byteStride;
+      const bytes = await attribute.getBuffer().readAsync(0, grades.length * stride);
+      const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+      const matches = grades.filter((_, index) => {
+        const value = floats[(index * stride) / Float32Array.BYTES_PER_ELEMENT];
+        const category = filterCategoryValues.value[filterCategoryValues.isConstant ? 0 : index];
+        return category === accepted && value >= min && value <= max;
+      });
+      t.deepEqual(
+        matches,
+        grades.filter(grade => grade >= low && grade <= high),
+        `rendered features match the selected range [${low}, ${high}]`
+      );
+      t.notOk(attribute.getValue().filterValues64Low, 'one float32 filter attribute suffices');
+    }
+  } finally {
+    manager.finalize();
+  }
+}
+
+test('#VectorTileLayer -> fractional selections at the float32 integer boundary stay exact', async t => {
+  await checkIntegerTileMatches(t, 2 ** 24 - 10, 'int32');
+  t.end();
+});
+
+test('#VectorTileLayer -> an exact integer filter distinguishes adjacent values across source layers', async t => {
+  await checkIntegerTileMatches(t, 100000000, 'int32');
+  await checkIntegerTileMatches(t, 100000000, 'float64', 'int32');
+  await checkIntegerTileMatches(t, 100000000, 'float64');
+  await checkIntegerTileMatches(t, 100, 'float64', 'float64', 0.000001);
+  t.end();
+});
+
+test('#VectorTileLayer -> uploaded int64 predicates distinguish adjacent safe integers on cached tiles', async t => {
+  await checkIntegerTileMatches(t, 2 ** 52 + 2 ** 27, 'int64');
+  t.end();
+});
 
 test('#VectorTileLayer -> preserves a zero stroke width', t => {
   const {layer, render} = categoricalFilterFixture();

@@ -758,7 +758,7 @@ export default function LayerConfiguratorFactory(
         id,
         label: <FormattedMessage id={`layerVisConfigs.point.${id}`} />
       }));
-      const opacityFields =
+      const numericPointFields =
         layer.type === LAYER_TYPES.point
           ? (visConfiguratorProps.fields || []).filter(
               ({type}) => type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real
@@ -793,7 +793,7 @@ export default function LayerConfiguratorFactory(
               <LayerColorSelector {...layerConfiguratorProps} />
             )}
 
-            {opacityFields.length ? (
+            {numericPointFields.length ? (
               <LayerConfigGroup
                 label="layerVisConfigs.opacity"
                 collapsible
@@ -810,7 +810,7 @@ export default function LayerConfiguratorFactory(
                       <FormattedMessage id="layerVisConfigs.point.fillOpacityField" />
                     </PanelLabel>
                     <FieldSelector
-                      fields={opacityFields}
+                      fields={numericPointFields}
                       value={layer.config.visConfig.fillOpacityField || 'placeholder.selectField'}
                       onSelect={field => {
                         const name = (field as Field | null)?.name;
@@ -935,6 +935,31 @@ export default function LayerConfiguratorFactory(
               <VisConfigSwitch {...layer.visConfigSettings.billboard} {...visConfiguratorProps} />
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
+
+          {numericPointFields.length > 0 ? (
+            <LayerConfigGroup
+              {...layer.visConfigSettings.drawOrderEnabled}
+              {...visConfiguratorProps}
+            >
+              {layer.config.visConfig.drawOrderEnabled ? (
+                <SidePanelSection>
+                  <PanelLabel>
+                    <FormattedMessage id="layerVisConfigs.point.drawOrderField" />
+                  </PanelLabel>
+                  <FieldSelector
+                    fields={numericPointFields}
+                    value={layer.config.visConfig.drawOrderField || 'placeholder.selectField'}
+                    onSelect={field =>
+                      visConfiguratorProps.onChange({
+                        drawOrderField: (field as Field | null)?.name || ''
+                      })
+                    }
+                    erasable
+                  />
+                </SidePanelSection>
+              ) : null}
+            </LayerConfigGroup>
+          ) : null}
 
           {/* text label */}
           <TextLabelPanel
@@ -1846,9 +1871,19 @@ export default function LayerConfiguratorFactory(
         meta: {featureTypes = {}},
         config: {visConfig}
       } = layer;
+      const hasOutlinesAndLines = featureTypes.line && (featureTypes.point || featureTypes.polygon);
+      const pointOutlinesOff = Boolean(
+        featureTypes.point && !featureTypes.line && !featureTypes.polygon && !visConfig.stroked
+      );
       const elevationOffsetActive = Boolean(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
+
+      const polygonStrokeDisabled = Boolean(
+        featureTypes.polygon && !featureTypes.line && elevationOffsetActive
+      );
+      const hoverOutlineOnly = pointOutlinesOff && visConfig.allowHover && !layer.isExtruded();
+      const pointWidthDisabled = pointOutlinesOff && !hoverOutlineOnly;
 
       return (
         <StyledLayerVisualConfigurator>
@@ -1874,11 +1909,19 @@ export default function LayerConfiguratorFactory(
 
           {/* stroke color */}
           <LayerConfigGroup
-            {...layer.visConfigSettings.stroked}
+            {...(featureTypes.line ? {} : layer.visConfigSettings.stroked)}
             {...visConfiguratorProps}
             label="layer.strokeColor"
-            disabled={Boolean(featureTypes.polygon && elevationOffsetActive)}
+            disabled={polygonStrokeDisabled}
           >
+            {hasOutlinesAndLines ? (
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.stroked}
+                label="layer.outline"
+                disabled={elevationOffsetActive}
+              />
+            ) : null}
             <ChannelByValueSelector
               channel={layer.visualChannels.strokeColor}
               {...layerChannelConfigProps}
@@ -1898,30 +1941,27 @@ export default function LayerConfiguratorFactory(
           {/* Stroke Width */}
           <LayerConfigGroup
             {...visConfiguratorProps}
-            {...(featureTypes.polygon ? layer.visConfigSettings.stroked : {})}
-            label="layer.strokeWidth"
+            {...(featureTypes.polygon && !featureTypes.line ? layer.visConfigSettings.stroked : {})}
+            label={hoverOutlineOnly ? 'layer.hoverOutlineWidth' : 'layer.strokeWidth'}
             collapsible
-            disabled={Boolean(featureTypes.polygon && elevationOffsetActive)}
+            disabled={pointWidthDisabled || polygonStrokeDisabled}
           >
-            {layer.config.sizeField ? (
+            <div inert={pointWidthDisabled}>
               <VisConfigSlider
-                {...layer.visConfigSettings.sizeRange}
+                {...(layer.config.sizeField
+                  ? layer.visConfigSettings.sizeRange
+                  : layer.visConfigSettings.thickness)}
                 {...visConfiguratorProps}
-                label={false}
+                label={hoverOutlineOnly ? 'layer.hoverOutlineWidth' : false}
+                hideLabel
               />
-            ) : (
-              <VisConfigSlider
-                {...layer.visConfigSettings.thickness}
-                {...visConfiguratorProps}
-                label={false}
-              />
-            )}
-            <ConfigGroupCollapsibleContent>
-              <ChannelByValueSelector
-                channel={layer.visualChannels.size}
-                {...layerChannelConfigProps}
-              />
-            </ConfigGroupCollapsibleContent>
+              <ConfigGroupCollapsibleContent>
+                <ChannelByValueSelector
+                  channel={layer.visualChannels.size}
+                  {...layerChannelConfigProps}
+                />
+              </ConfigGroupCollapsibleContent>
+            </div>
           </LayerConfigGroup>
 
           {featureTypes.line ? (

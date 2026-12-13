@@ -237,6 +237,7 @@ test('clips geographic annotations and viewport captions to the same map panes',
     annotations: [
       annotation,
       {...annotation, id: 'right', mapIndex: 1},
+      {...annotation, id: 'both', showOnBothMaps: true},
       {...annotation, id: 'caption-left', viewport: {anchor: 'top-left', margin: [24, 24]}},
       {
         ...annotation,
@@ -252,7 +253,17 @@ test('clips geographic annotations and viewport captions to the same map panes',
       .map(element => element.style.clipPath)
       .filter(Boolean);
     expect(clips).toEqual(['inset(0 75% 0 0)', 'inset(0 0 0 25%)']);
-    expect(node.querySelectorAll('[data-annotation-part="text"]')).toHaveLength(4);
+    expect(node.querySelectorAll('[data-annotation-part="text"]')).toHaveLength(6);
+    const shared = node.querySelectorAll(
+      '[data-annotation-id="both"][data-annotation-part="text"]'
+    );
+    expect(shared).toHaveLength(2);
+    expect(
+      Array.from(
+        shared,
+        part => (part as HTMLElement).closest<HTMLElement>('[style*="clip-path"]')?.style.clipPath
+      )
+    ).toEqual(clips);
     for (const [id, clip] of [
       ['caption-left', 'inset(0 75% 0 0)'],
       ['caption-right', 'inset(0 0 0 25%)']

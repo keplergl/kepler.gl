@@ -91,6 +91,7 @@ export default {
     coverage: 'Покрытие',
     stroke: 'Обводка',
     strokeWidth: 'Ширина обводки',
+    hoverOutlineWidth: 'Ширина обводки при наведении',
     strokeColor: 'Цвет обводки',
     basic: 'Базовый',
     trailLength: 'Длина следа',

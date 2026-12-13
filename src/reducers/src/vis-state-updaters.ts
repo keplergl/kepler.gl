@@ -3263,7 +3263,8 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
     textVerticalAlign: config?.textVerticalAlign ?? ('bottom' as const),
     ...(textSide ? {textSide} : {}),
     ...(textVerticalPosition ? {textVerticalPosition} : {}),
-    mapIndex: config?.mapIndex
+    mapIndex: config?.showOnBothMaps ? 0 : config?.mapIndex,
+    ...(config?.showOnBothMaps && {showOnBothMaps: true})
   };
 
   const defaultAngle =
@@ -3380,12 +3381,14 @@ export const updateAnnotationUpdater = (
     return state;
   }
   const prev = state.annotations[idx];
-  let nextAnnotation: Annotation;
-
+  let nextAnnotation = {...prev, ...config} as Annotation;
+  if (config.showOnBothMaps === true) {
+    nextAnnotation.mapIndex = 0;
+  } else if (config.mapIndex !== undefined || config.showOnBothMaps === false) {
+    delete nextAnnotation.showOnBothMaps;
+  }
   if (config.kind && config.kind !== prev.kind) {
-    nextAnnotation = makeNewAnnotation({...prev, ...config} as AnnotationPropsPartial);
-  } else {
-    nextAnnotation = {...prev, ...config} as Annotation;
+    nextAnnotation = makeNewAnnotation(nextAnnotation);
   }
   if (Object.prototype.hasOwnProperty.call(config, 'propertyTransitions')) {
     const propertyTransitions = normalizeLayerPropertyTransitions(config.propertyTransitions);
@@ -4108,7 +4111,10 @@ function getMissingRefreshBindings(
   for (const layer of state.layers) {
     if (layer.config.dataId !== dataId) continue;
     Object.values(layer.config.columns).forEach(column => check(column.value));
-    if (layer.type === 'point') check(layer.config.visConfig.fillOpacityField);
+    if (layer.type === 'point') {
+      check(layer.config.visConfig.fillOpacityField);
+      if (layer.config.visConfig.drawOrderEnabled) check(layer.config.visConfig.drawOrderField);
+    }
     Object.values(layer.visualChannels).forEach(({field}) => check(layer.config[field]?.name));
     layer.config.textLabel?.forEach(label => check(label.field?.name));
   }
@@ -5060,7 +5066,7 @@ function reconcileLayerWithNewSchema(
   }
 
   if (layer.type === LAYER_TYPES.point) {
-    for (const key of ['pulseTimeField', 'fillOpacityField']) {
+    for (const key of ['pulseTimeField', 'fillOpacityField', 'drawOrderField']) {
       const field = layer.config.visConfig[key];
       if (field && Object.prototype.hasOwnProperty.call(renames, field)) {
         configPatch.visConfig ??= {...layer.config.visConfig};

@@ -3,7 +3,7 @@
 
 import GeoJsonLayer, {GeoJsonLayerConfig, getTextLabelPosition} from './geojson-layer';
 import {ALL_FIELD_TYPES, LAYER_VIS_CONFIGS} from '@kepler.gl/constants';
-import {getPolygonFilterFunctor, valueToPosition} from '@kepler.gl/utils';
+import {getApplicationConfig, getPolygonFilterFunctor, valueToPosition} from '@kepler.gl/utils';
 import {KeplerTable, copyTableAndUpdate} from '@kepler.gl/table';
 import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
@@ -402,6 +402,36 @@ describe('GeoJsonLayer default color field', () => {
 
     expect(layer.config.columnMode).toBe('table');
     expect(layer.config.strokeColorField?.name).toBe('score');
+  });
+});
+
+describe('GeoJsonLayer stroke legend and animation', () => {
+  test.each([
+    {name: 'line only', geometries: [line(0)], activeWithoutOutlines: true},
+    {name: 'point only', geometries: [point(0)], activeWithoutOutlines: false},
+    {name: 'polygon only', geometries: [polygon(0)], activeWithoutOutlines: false},
+    {name: 'points and lines', geometries: [point(0), line(1)], activeWithoutOutlines: true},
+    {name: 'lines and polygons', geometries: [line(0), polygon(1)], activeWithoutOutlines: true},
+    {
+      name: 'mixed collection',
+      geometries: [{type: 'GeometryCollection', geometries: [point(0), line(1), polygon(2)]}],
+      activeWithoutOutlines: true
+    }
+  ])('$name with saved outlines on and off', async ({geometries, activeWithoutOutlines}) => {
+    const {layer} = await initializeGeoJsonLayer(
+      geometries.map(geometry => ({geometry, properties: {}}))
+    );
+    for (const stroked of [false, true]) {
+      layer.updateLayerVisConfig({stroked});
+      const active = stroked || activeWithoutOutlines;
+      const legend = layer.getLegendVisualChannels();
+      expect(legend.strokeColor.condition?.(layer.config)).toBe(active);
+      expect(legend.size.condition?.(layer.config)).toBe(active);
+      const properties = layer.animatableProps.map(property => property.name);
+      for (const property of ['strokeColor', 'thickness', 'strokeOpacity']) {
+        expect(properties.includes(property)).toBe(active);
+      }
+    }
   });
 });
 
@@ -818,7 +848,7 @@ describe('GeoJsonLayer source revisions', () => {
       })
     );
   const arrowTable = (column: arrow.Vector, encoding: string) =>
-    new KeplerTable({info: {id: 'refresh'}, color: [1, 2, 3]}).updateSchema({
+    new KeplerTable({info: {id: 'refresh', format: 'arrow'}, color: [1, 2, 3]}).updateSchema({
       fields: [
         {
           name: 'geometry',
@@ -852,6 +882,20 @@ describe('GeoJsonLayer source revisions', () => {
       expect(layer.dataToFeature).toBe(data.data);
     }
   );
+
+  test.each([true, false])('defaults Arrow polygon strokes in progressive mode %s', enabled => {
+    const config = getApplicationConfig();
+    const setting = jest.replaceProperty(config, 'useArrowProgressiveLoading', enabled);
+    try {
+      const wkb = convertGeometryToWKB({type: 'Polygon', coordinates: polygon(0).coordinates});
+      const column = arrow.vectorFromArray([new Uint8Array(wkb)], new arrow.Binary());
+      const dataset = arrowTable(column, GEOARROW_EXTENSIONS.WKB);
+      expect(layerFor(dataset).config.visConfig.stroked).toBe(!enabled);
+      expect(layerFor(rowTable(polygon(0))).config.visConfig.stroked).toBe(true);
+    } finally {
+      setting.restore();
+    }
+  });
 
   test('retains parsed Arrow chunks only for real appends, and rebuilds after compaction', async () => {
     const first = pointVector([[1, 2]]);

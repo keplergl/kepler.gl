@@ -88,6 +88,21 @@ test('lists annotations for zoom fades and creates saved text and ruler via the 
   ).toMatchObject({success: true});
 });
 
+test('preserves a shared annotation through a kind change and accepts a single-pane assignment', async () => {
+  const {context, dispatch} = setup();
+  await execute(getAddAnnotationCommand(context), {...text, showOnBothMaps: true});
+  dispatch(updateAnnotation(text.id, {kind: AnnotationKind.POINT}));
+  const list = getListAnnotationsCommand(context);
+  expect((await execute(list)).data.annotations).toMatchObject([
+    {id: text.id, kind: 'point', showOnBothMaps: true, mapIndex: 0}
+  ]);
+
+  await execute(getUpdateAnnotationCommand(context), {id: text.id, mapIndex: 1});
+  const [updated] = (await execute(list)).data.annotations;
+  expect(updated.mapIndex).toBe(1);
+  expect(updated).not.toHaveProperty('showOnBothMaps');
+});
+
 test.each([
   {...text, anchorPoint: [37, 122]},
   {...text, anchorPoint: [0, 0, Infinity]},

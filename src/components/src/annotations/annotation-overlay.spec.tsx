@@ -251,6 +251,49 @@ describe('AnnotationOverlay opacity animation', () => {
   });
 });
 
+test('editing a shared annotation in either pane updates the same label in both views', async () => {
+  function SplitMap() {
+    const [annotation, setAnnotation] = React.useState<Annotation>({
+      ...makeLegacyAnnotation(AnnotationKind.TEXT),
+      showOnBothMaps: true,
+      mapIndex: 0
+    });
+    return (
+      <>
+        {[0, 1].map(mapIndex => (
+          <AnnotationOverlay
+            key={mapIndex}
+            mapIndex={mapIndex}
+            viewport={viewport}
+            annotations={[annotation]}
+            selectedAnnotationId={annotation.id}
+            isEditingAnnotationText
+            isAnnotationMode
+            setSelectedAnnotation={jest.fn()}
+            updateAnnotation={(_id, changes) =>
+              setAnnotation(previous => ({...previous, ...changes} as Annotation))
+            }
+          />
+        ))}
+      </>
+    );
+  }
+  const {container} = renderWithTheme(<SplitMap />);
+  const labels: NodeListOf<HTMLElement> = container.querySelectorAll('.editor-input');
+  expect(labels).toHaveLength(2);
+  for (const [index, label] of Array.from(labels).entries()) {
+    const text = `Edited in pane ${index}`;
+    await act(async () => {
+      getNearestEditorFromDOMNode(label)!.update(() => {
+        $getRoot()
+          .clear()
+          .append($createParagraphNode().append($createTextNode(text)));
+      });
+    });
+    expect(Array.from(labels, element => element.textContent)).toEqual([text, text]);
+  }
+});
+
 test('preserves annotation text undo after fading out and back in on zoom', async () => {
   let changeOpacity!: React.Dispatch<React.SetStateAction<number>>;
   function Preview() {

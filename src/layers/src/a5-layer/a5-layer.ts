@@ -5,7 +5,7 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {A5Layer as DeckA5Layer} from '@deck.gl/geo-layers';
 import {GeoJsonLayer} from '@deck.gl/layers';
 import {cellToBoundary, hexToU64} from 'a5-js';
-import type {Feature} from 'geojson';
+import type {Feature, MultiPolygon, Polygon} from 'geojson';
 import {
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
@@ -34,7 +34,7 @@ import {
 } from '@kepler.gl/types';
 import A5LayerIcon from './a5-layer-icon';
 import {a5TokenToPolygonGeo, getA5Center, normalizeA5Token, validA5Token} from './a5-utils';
-import {DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
+import {DataContainerInterface, createDataContainer, isInPolygon} from '@kepler.gl/utils';
 import {applyDefaultColorField} from '../layer-color-utils';
 
 export type A5GeometryLayerVisConfigSettings = {
@@ -314,6 +314,11 @@ export default class A5GeometryLayer extends Layer {
         columns
       }))
     };
+  }
+
+  isInPolygon(data: DataContainerInterface, index: number, polygon: Feature<Polygon | MultiPolygon>) {
+    const center = getA5Center(data.valueAt(index, this.config.columns.token.fieldIdx));
+    return Boolean(center && isInPolygon(center, polygon));
   }
 
   calculateDataAttribute({filteredIndex}: KeplerTable, getA5Token) {
