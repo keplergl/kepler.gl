@@ -1152,29 +1152,30 @@ export default function AnnotationManagerFactory(): React.FC<any> {
   }) => {
     const {annotations, selectedAnnotationId} = visState;
     const {getInternalViewState} = useContext(MapViewStateContext);
-    const [addMapIndex, setAddMapIndex] = React.useState(0);
-
-    const mapIndex = mapState.isSplit ? addMapIndex : 0;
-    const addAnchor = React.useMemo((): [number, number] | null => {
+    const addPlacement = React.useMemo((): Pick<Annotation, 'anchorPoint' | 'mapIndex'> | null => {
       const camera =
-        getCameraSnapshot(getInternalViewState(mapIndex)) ??
+        getCameraSnapshot(getInternalViewState(0)) ??
         (mapState.isSplit && !mapState.isViewportSynced
-          ? {...mapState, ...mapState.splitMapViewports?.[mapIndex]}
+          ? {...mapState, ...mapState.splitMapViewports?.[0]}
           : mapState);
       if (mapState.isSplit && mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE) {
         if (!(mapState.width > 0 && mapState.height > 0)) return null;
         const viewport = getViewportFromMapState({...mapState, ...camera}) as MapViewport;
-        return getSwipeAnnotationAnchor(viewport, mapIndex, mapState.swipeComparePercentage ?? 50);
+        const percentage = mapState.swipeComparePercentage ?? 50;
+        for (const mapIndex of [0, 1]) {
+          const anchorPoint = getSwipeAnnotationAnchor(viewport, mapIndex, percentage);
+          if (anchorPoint) return {anchorPoint, mapIndex};
+        }
+        return null;
       }
-      return [camera.longitude, camera.latitude];
-    }, [mapState, getInternalViewState, mapIndex]);
+      return {
+        anchorPoint: [camera.longitude, camera.latitude],
+        ...(mapState.isSplit && {mapIndex: 0})
+      };
+    }, [mapState, getInternalViewState]);
 
     const handleAddAnnotation = () => {
-      if (!addAnchor) return;
-      visStateActions.addAnnotation({
-        anchorPoint: addAnchor,
-        ...(mapState.isSplit && {mapIndex})
-      });
+      if (addPlacement) visStateActions.addAnnotation(addPlacement);
     };
 
     const handleSelectAnnotation = useCallback(
@@ -1289,18 +1290,11 @@ export default function AnnotationManagerFactory(): React.FC<any> {
               <StyledPanelTitle>
                 {intl.formatMessage({id: 'annotationManager.title', defaultMessage: 'Annotations'})}
               </StyledPanelTitle>
-              <StyledAddButton type="button" disabled={!addAnchor} onClick={handleAddAnnotation}>
+              <StyledAddButton type="button" disabled={!addPlacement} onClick={handleAddAnnotation}>
                 <StyledAddIcon />
                 {intl.formatMessage({id: 'annotationManager.addAnnotation', defaultMessage: 'Add'})}
               </StyledAddButton>
             </StyledPanelHeaderRow>
-            {mapState.isSplit && (
-              <PaneSelector
-                label={intl.formatMessage({id: 'annotationManager.addToPane'})}
-                mapIndex={addMapIndex}
-                onChange={setAddMapIndex}
-              />
-            )}
           </StyledAnnotationPanelHeader>
           <StyledAnnotationPanelContent>
             {annotations.map(annotation => {

@@ -22,6 +22,8 @@ import {
 import {gl, InteractionTestRunner} from '@deck.gl/test-utils';
 
 import {Provider} from 'react-redux';
+import {createStore} from 'redux';
+import {keplerGlReducerCore} from '@kepler.gl/reducers';
 import configureStore from 'redux-mock-store';
 import {MapSplitMode, NO_MAP_ID} from '@kepler.gl/constants';
 
@@ -35,7 +37,7 @@ const initialProps = mapFieldsSelector(mockKeplerProps);
 const initialState = {mapState: {latitude: 0, longitude: 0}};
 const mockStore = configureStore();
 
-test('Swipe Compare - the pane selector and Add receive clicks with the divider at 99%', t => {
+test('Swipe Compare - Add and the annotation settings receive clicks with the divider at 99%', t => {
   const MapsLayout = MapsLayoutFactory();
   const AnnotationManager = AnnotationManagerFactory();
   const Controls = () => (
@@ -53,7 +55,7 @@ test('Swipe Compare - the pane selector and Add receive clicks with the divider 
     mapSplitMode: MapSplitMode.SWIPE_COMPARE,
     swipeComparePercentage: 99
   };
-  const store = mockStore({visState: {...initialProps.visState, annotations: []}, mapState});
+  const store = createStore(keplerGlReducerCore, {mapState});
   const view = renderWithTheme(
     <Provider store={store}>
       <IntlWrapper>
@@ -73,20 +75,20 @@ test('Swipe Compare - the pane selector and Add receive clicks with the divider 
     </Provider>
   );
   try {
-    const panes = within(view.getByRole('group', {name: 'Add to pane'}));
-    const hit = button => {
+    const clickAtCenter = button => {
       const {left, top, width, height} = button.getBoundingClientRect();
-      return document.elementFromPoint(left + width / 2, top + height / 2);
-    };
-    const right = panes.getByRole('button', {name: 'Right'});
-    const left = panes.getByRole('button', {name: 'Left'});
-    const add = view.getByRole('button', {name: 'Add'});
-    for (const button of [right, left, add]) {
-      const target = hit(button);
+      const target = document.elementFromPoint(left + width / 2, top + height / 2);
       t.ok(button.contains(target), `the pointer reaches ${button.textContent}`);
       if (target) fireEvent.click(target);
-    }
-    t.equal(store.getActions().at(-1)?.config?.mapIndex, 0, 'Add creates a left-pane annotation');
+    };
+    clickAtCenter(view.getByRole('button', {name: 'Add'}));
+    const [annotation] = store.getState().visState.annotations;
+    t.equal(annotation?.mapIndex, 0, 'Add creates a left-pane annotation');
+    const panes = within(view.getByRole('group', {name: 'Map pane'}));
+    clickAtCenter(panes.getByRole('button', {name: 'Right'}));
+    t.equal(store.getState().visState.annotations[0].mapIndex, 1, 'settings move it to the right');
+    clickAtCenter(panes.getByRole('button', {name: 'Left'}));
+    t.equal(store.getState().visState.annotations[0].mapIndex, 0, 'settings move it to the left');
   } finally {
     view.unmount();
     t.end();

@@ -20,7 +20,7 @@ Click the **Annotations** button in the map controls. Its tooltip reads **Show a
 
 Keep the panel open to edit annotations. Closing it hides editing handles while leaving visible annotations on the map.
 
-In **Dual Map** and **Swipe Compare**, choose **Left** or **Right** under **Add to pane**. The default is **Left**. In Dual Map, **Add** places the annotation at the selected map’s center. In Swipe Compare, it places the annotation in the visible part of the selected pane. If the divider covers that pane completely, move the divider to enable **Add**. To move an existing annotation, expand its settings and change **Map pane**.
+In **Dual Map**, **Add** creates an annotation at the center of the left map. In **Swipe Compare**, it places the annotation on visible map surface in the left pane, or in the right pane if only that pane shows map surface. To move an annotation between panes, open its settings and choose **Left** or **Right** under **Map pane**. Its coordinates stay the same.
 
 Each annotation's settings start with five type icons: **Text**, **Point**, **Arrow**, **Circle**, and **Ruler**. Click an icon to switch the annotation's type. The active type is highlighted; hover over an icon to see its name.
 
