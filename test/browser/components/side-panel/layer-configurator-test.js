@@ -310,11 +310,10 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
 
     const text = within(view.container);
     const fieldName = field => field.displayName || field.name;
-    const addButton = () => text.getByRole('button', {name: 'Add labels'});
-    const chooseField = field =>
-      fireEvent.click(text.getByText(fieldName(field), {selector: 'label span'}));
-    const apply = count => fireEvent.click(text.getByRole('button', {name: `Add (${count})`}));
+    const addButton = () => text.getByRole('button', {name: 'Add label'});
     const popup = () => within(text.getByRole('dialog'));
+    const chooseField = field => fireEvent.click(popup().getByText(fieldName(field)));
+    const search = value => fireEvent.change(popup().getByRole('textbox'), {target: {value}});
     const actions = () => text.getByRole('button', {name: /^Options for /});
     const selected = () => actions().getAttribute('aria-label').slice('Options for '.length);
     const select = (field, occurrence) => {
@@ -335,22 +334,26 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.equal(inputs().length, 0, 'the empty label offers a field picker without style controls');
     const previousLabels = layer.config.textLabel;
     fireEvent.click(addButton());
+    t.notOk(popup().queryByRole('checkbox'), 'Add offers a single field selection');
     chooseField(fields[0]);
-    fireEvent.change(text.getByRole('textbox', {name: 'Search fields'}), {
-      target: {value: fieldName(fields[1])}
-    });
+    t.notOk(text.queryByRole('dialog'), 'choosing one field closes the picker immediately');
+    t.equal(selected(), fieldName(fields[0]), 'the first label opens without confirmation');
+    fireEvent.click(addButton());
+    search(fieldName(fields[1]));
     chooseField(fields[1]);
-    t.equal(layer.config.textLabel, previousLabels, 'staged choices do not edit the layer');
-    apply(2);
     t.deepEqual(
       layer.config.textLabel.map(label => label.field.name),
       fields.slice(0, 2).map(field => field.name),
-      'the bulk picker adds both fields in one visit'
+      'each visit adds a single label'
     );
-    t.equal(selected(), fieldName(fields[0]), 'the first newly added label opens');
+    t.notEqual(
+      layer.config.textLabel[0].alignment,
+      layer.config.textLabel[1].alignment,
+      'the new label takes a free position'
+    );
+    t.equal(selected(), fieldName(fields[1]), 'the newly added label opens');
     t.equal(text.getAllByLabelText('Size (px)').length, 1, 'only one label editor is mounted');
-    t.notOk(text.queryByText(fieldName(fields[1])), 'inactive fields only appear in the picker');
-    select(fields[1]);
+    t.notOk(text.queryByText(fieldName(fields[0])), 'inactive fields only appear in the picker');
     editSize(24);
     t.equal(state.layers[0], layer, 'the reducer retains the same layer instance');
     t.notEqual(layer.config.textLabel, previousLabels, 'the reducer replaces the label array');
@@ -399,29 +402,31 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.equal(selected(), fieldName(fields[0]), 'updated field metadata reaches the picker');
 
     const beforeAdd = layer.config.textLabel;
-    fireEvent.click(addButton());
-    chooseField(fields[1]);
-    fireEvent.keyDown(document.activeElement, {key: 'Escape'});
+    const user = userEvent.setup();
+    await user.click(addButton());
+    search(fieldName(fields[1]));
+    await user.keyboard('{Escape}');
     t.equal(layer.config.textLabel, beforeAdd, 'dismissing the picker leaves the config untouched');
     t.equal(document.activeElement, addButton(), 'cancelling returns focus to Add');
+    t.ok(text.getByRole('button', {name: 'Placement', pressed: true}), 'cancelling keeps the tab');
+
     fireEvent.click(addButton());
-    t.equal(inputs().length, 0, 'choosing fields hides the previous editor');
     chooseField(fields[1]);
+    t.equal(selected(), `2. ${fieldName(fields[1])}`, 'a repeated field has a distinct name');
+    editSize(32);
+    fireEvent.click(addButton());
     chooseField(fields[2]);
-    apply(2);
     t.deepEqual(
       layer.config.textLabel.map(label => label.field.name),
       [fields[0].name, fields[1].name, fields[1].name, fields[2].name],
-      'one selection can mix existing and new fields'
+      'an existing field can be added again'
     );
-    editSize(32);
     t.deepEqual(
       layer.config.textLabel.map(label => label.size),
       [18, 24, 32, 18],
       'duplicate fields have independent styles'
     );
 
-    t.equal(selected(), `2. ${fieldName(fields[1])}`, 'a repeated field has a distinct name');
     select(fields[1], 1);
     t.equal(inputs()[0].value, '24', 'the first instance is selectable independently');
     remove();
@@ -429,7 +434,8 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.equal(inputs()[0].value, '32', 'removing one instance preserves the other instance');
 
     action('Change field');
-    fireEvent.click(popup().getByText(fieldName(fields[0])));
+    search(fields[0].name);
+    await user.keyboard('{Enter}');
     t.equal(selected(), `2. ${fieldName(fields[0])}`, 'change field targets the active instance');
     t.equal(inputs()[0].value, '32', 'changing a field preserves its style');
     select(fields[2]);
@@ -446,16 +452,11 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     );
 
     update('all', 'fields', []);
-    const user = userEvent.setup();
     addButton().focus();
     await user.keyboard('{Enter}');
-    t.equal(
-      document.activeElement,
-      text.getByRole('textbox', {name: 'Search fields'}),
-      'Add focuses the field search'
-    );
-    await user.tab();
-    await user.keyboard(' {Enter}');
+    t.equal(document.activeElement, popup().getByRole('textbox'), 'Add focuses the field search');
+    search(fieldName(fields[0]));
+    await user.keyboard('{Enter}');
     t.equal(
       layer.config.textLabel[0].field.name,
       fields[0].name,
@@ -473,7 +474,6 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     remove();
     fireEvent.click(addButton());
     chooseField(fields[0]);
-    apply(1);
     t.equal(inputs()[0].value, '30', 'reassigning the last cleared label preserves its style');
 
     locale = 'es';

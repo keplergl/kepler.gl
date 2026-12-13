@@ -15,13 +15,7 @@ import {Add, Overflow, Replace, Trash} from '../../common/icons';
 import {ItemSelector} from '../../common/item-selector/item-selector';
 import Portaled from '../../common/portaled';
 import RangeSliderFactory from '../../common/range-slider';
-import {
-  Button,
-  ButtonGroup,
-  Input,
-  PanelLabel,
-  SidePanelSection
-} from '../../common/styled-components';
+import {Button, ButtonGroup, PanelLabel, SidePanelSection} from '../../common/styled-components';
 import Switch from '../../common/switch';
 import ColorSelectorFactory from './color-selector';
 import LayerConfigGroupFactory from './layer-config-group';
@@ -51,14 +45,11 @@ const LabelGroup = styled.div`
   }
 `;
 
-const Toolbar = styled.div`
+const HeaderActions = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-`;
-
-const HeaderActions = styled(Toolbar)`
   padding-left: 4px;
   color: ${props => props.theme.textColor};
   font-size: ${props => props.theme.layerConfigGroupLabelLabelFontSize};
@@ -86,31 +77,6 @@ const SwitchWrapper = styled.div`
   }
 `;
 
-const FieldChoices = styled.div`
-  max-height: 180px;
-  overflow-y: auto;
-  margin: 6px 0 10px;
-  ${props => props.theme.dropdownScrollBar}
-  .kg-checkbox {
-    margin-left: 0;
-    padding: 5px 8px;
-    &:hover,
-    &:focus-within {
-      background: ${props => props.theme.inputBgdHover};
-    }
-  }
-  .kg-checkbox__label {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    color: ${props => props.theme.textColor};
-    padding-left: 26px;
-  }
-`;
-
 const LabelRow = styled.div`
   display: flex;
   align-items: center;
@@ -118,7 +84,7 @@ const LabelRow = styled.div`
   border-radius: ${props => props.theme.panelBorderRadius};
   color: ${props => props.theme.textColorHl};
 
-  .item-selector {
+  > :first-child {
     flex: 1;
     min-width: 0;
   }
@@ -272,21 +238,10 @@ function LabelPicker({
   return (
     <LabelRow>
       {menu === 'field' ? (
-        <ItemSelector
-          key="fields"
-          intl={intl}
-          multiSelect={false}
-          showDropdownOnMount
-          dismissOnTab
-          placeholder="panel.text.changeField"
-          options={fields}
-          displayOption={fieldTitle}
-          getOptionValue={field => field}
-          searchOptions={searchFields}
-          onChange={field => {
-            if (field) onChangeField(field as Field);
-          }}
-          onBlur={() => {
+        <LabelFieldPicker
+          fields={fields}
+          onSelect={onChangeField}
+          onClose={() => {
             setMenu(null);
             actions.current?.focus();
           }}
@@ -350,91 +305,48 @@ function LabelPicker({
   );
 }
 
-function AddLabels({
-  id,
+function LabelFieldPicker({
   fields,
-  textLabel,
-  onAdd,
-  onCancel
-}: Pick<TextLabelPanelProps, 'id' | 'fields' | 'textLabel'> & {
-  onAdd: (fields: Field[]) => void;
-  onCancel: () => void;
+  onSelect,
+  onClose
+}: {
+  fields: Field[];
+  onSelect: (field: Field) => void;
+  onClose: () => void;
 }) {
   const intl = useIntl();
-  const [search, setSearch] = useState('');
-  const [names, setNames] = useState<string[]>([]);
-  const results = searchFields(search, fields);
-  const byName = new Map(fields.map(field => [field.name, field]));
-  const picked = names
-    .map(name => byName.get(name))
-    .filter((field): field is Field => Boolean(field));
-  const existing = new Set(textLabel.map(label => label.field?.name));
-  const toggle = (name: string) =>
-    setNames(names.includes(name) ? names.filter(n => n !== name) : [...names, name]);
-
   return (
     <div
-      onKeyDown={event => {
-        if (event.key === 'Escape') {
+      onKeyDownCapture={event => {
+        // Kepler's typeahead requires an arrow key to highlight a match before Enter.
+        // Accept a single result directly when the choice is unambiguous.
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+        const query = (event.target as HTMLInputElement).value;
+        if (typeof query !== 'string') return;
+        const matches = searchFields(query, fields);
+        if (matches.length === 1) {
+          event.preventDefault();
           event.stopPropagation();
-          onCancel();
+          onSelect(matches[0]);
+          onClose();
         }
       }}
     >
-      <Input
-        autoFocus
-        aria-label={intl.formatMessage({id: 'panel.text.search'})}
-        placeholder={intl.formatMessage({id: 'panel.text.search'})}
-        value={search}
-        onChange={event => setSearch(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && results.length === 1) {
-            event.preventDefault();
-            toggle(results[0].name);
-          }
+      <ItemSelector
+        intl={intl}
+        multiSelect={false}
+        showDropdownOnMount
+        dismissOnTab
+        placeholder="placeholder.selectField"
+        options={fields}
+        displayOption={fieldTitle}
+        getOptionValue={field => field}
+        searchOptions={searchFields}
+        onChange={field => {
+          if (field) onSelect(field as Field);
         }}
+        onBlur={onClose}
       />
-      <FieldChoices
-        onKeyDown={event => {
-          if (event.key === 'Enter' && picked.length) {
-            event.preventDefault();
-            onAdd(picked);
-          }
-        }}
-      >
-        {!results.length && (
-          <PanelLabel>
-            <FormattedMessage id="panel.text.noMatches" />
-          </PanelLabel>
-        )}
-        {results.map(field => (
-          <Switch
-            type="checkbox"
-            key={field.name}
-            id={`${id}-label-choice-${field.fieldIdx}`}
-            checked={names.includes(field.name)}
-            onChange={() => toggle(field.name)}
-            label={
-              <>
-                <FieldName title={fieldTitle(field)}>{fieldTitle(field)}</FieldName>
-                {existing.has(field.name) && (
-                  <small>
-                    <FormattedMessage id="panel.text.addAgain" />
-                  </small>
-                )}
-              </>
-            }
-          />
-        ))}
-      </FieldChoices>
-      <Toolbar>
-        <Button type="button" small link onClick={onCancel}>
-          <FormattedMessage id="modal.button.defaultCancel" />
-        </Button>
-        <Button type="button" small disabled={!picked.length} onClick={() => onAdd(picked)}>
-          <FormattedMessage id="chartPanel.add" /> ({picked.length})
-        </Button>
-      </Toolbar>
     </div>
   );
 }
@@ -625,25 +537,13 @@ function TextLabelPanelFactory(
       addButton.current?.focus();
     };
 
-    const addLabels = (picked: Field[]) => {
-      const currentFields = textLabel.flatMap(label => (label.field ? [label.field] : []));
-      const currentNames = new Set(currentFields.map(field => field.name));
-      if (picked.length > 1 && picked.every(field => !currentNames.has(field.name))) {
-        // Bulk selection keeps existing labels in order and appends the new fields.
-        updateLayerTextLabel('all', 'fields', [...currentFields, ...picked]);
-        setSelected(currentFields.length);
-      } else {
-        // A bulk update deduplicates field names. Use individual slots for repeated fields,
-        // and reuse a cleared slot so reassigning its field preserves its style.
-        const empty = textLabel.findIndex(label => !label.field);
-        const first = empty < 0 ? textLabel.length : empty;
-        updateLayerTextLabel(first, 'field', picked[0]);
-        const next = Math.max(first + 1, textLabel.length);
-        picked.slice(1).forEach((field, i) => updateLayerTextLabel(next + i, 'field', field));
-        setSelected(first);
-      }
+    const addLabel = (field: Field) => {
+      // Reuse a cleared slot so the label keeps its styling.
+      const empty = textLabel.findIndex(label => !label.field);
+      const index = empty < 0 ? textLabel.length : empty;
+      updateLayerTextLabel(index, 'field', field);
+      setSelected(index);
       setSection(sections[0]);
-      finishAdding();
     };
 
     const removeLabel = () => {
@@ -674,13 +574,7 @@ function TextLabelPanelFactory(
             </Button>
           </HeaderActions>
           {adding ? (
-            <AddLabels
-              id={panelId}
-              fields={fields}
-              textLabel={textLabel}
-              onAdd={addLabels}
-              onCancel={finishAdding}
-            />
+            <LabelFieldPicker fields={fields} onSelect={addLabel} onClose={finishAdding} />
           ) : active ? (
             <div>
               <LabelPicker
