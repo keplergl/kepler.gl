@@ -2948,7 +2948,7 @@ test('#PointLayer -> Glow and Pulse / Ripple rendering and saved settings', t =>
   t.end();
 });
 
-test('Point shader variants and dashed GeoJSON legend highlighting compile and link in WebGL2', t => {
+test('Point, dashed GeoJSON, Line and Arc legend shaders compile and link in WebGL2', t => {
   const viewport = new MapView().makeViewport({
     width: 1,
     height: 1,
@@ -3001,6 +3001,37 @@ test('Point shader variants and dashed GeoJSON legend highlighting compile and l
     manager.setLayers([highlighted]);
     const [model] = highlighted.getSubLayers()[0].getModels();
     sources.push({vs: model.vs, fs: model.fs});
+
+    // Exercise the complete filtered stroke and arrowhead programs against the
+    // WebGL2 attribute limit, including the flat Line's endpoint color gradient.
+    const point = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()));
+    const table = new arrow.Table({
+      source: arrow.vectorFromArray([[0, 0]], point),
+      target: arrow.vectorFromArray([[1, 1]], point)
+    });
+    for (const LayerClass of [KeplerGlLayers.ArcLayer, KeplerGlLayers.LineLayer]) {
+      const host = new LayerClass({id: 'highlight-links'});
+      host.geoArrowVector0 = table.getChild('source');
+      host.geoArrowVector1 = table.getChild('target');
+      host.config.visConfig.targetArrowEnabled = true;
+      manager.setLayers(
+        host.renderLayer({
+          idx: 0,
+          visible: true,
+          data: {getWidth: 2, getFilterValue: () => [0, 0, 0, 0], getFiltered: () => 1},
+          dataset: {dataContainer: {getTable: () => table}},
+          gpuFilter: {filterRange: [], filterValueUpdateTriggers: {}},
+          mapState: {...INITIAL_MAP_STATE, width: 100, height: 100},
+          interactionConfig: {brush: {enabled: true, config: {size: 1}}},
+          layerCallbacks: {},
+          legendHighlight: {layerId: host.id, classIndex: 0, getRowClass: () => 0}
+        })
+      );
+      for (const primitive of manager.getLayers().filter(layer => !layer.isComposite)) {
+        const [strokeModel] = primitive.getModels();
+        sources.push({vs: strokeModel.vs, fs: strokeModel.fs});
+      }
+    }
   } finally {
     manager.finalize();
   }
@@ -3050,7 +3081,7 @@ test('Point shader variants and dashed GeoJSON legend highlighting compile and l
     {input: JSON.stringify(sources), encoding: 'utf8', timeout: 30000}
   );
   t.equal(result.status, 0, result.stderr || 'shader compiler exits successfully');
-  t.equal(result.stdout?.trim(), '4', 'all four shader variants compile and link');
+  t.equal(result.stdout?.trim(), '8', 'all eight shader variants compile and link');
   t.end();
 });
 

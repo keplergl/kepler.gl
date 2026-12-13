@@ -47,6 +47,7 @@ import {
   Field,
   AnimationConfig
 } from '@kepler.gl/types';
+import {applyLegendDimming} from '../layer-legend-highlight';
 import {createTargetArrowLayers, targetArrowVisConfigs} from './target-arrow';
 import {KeplerTable} from '@kepler.gl/table';
 
@@ -322,6 +323,10 @@ export default class ArcLayer extends Layer {
         (prop.type !== 'color' || !this.config.colorField) &&
         (prop.name !== 'targetArrowSize' || this.config.visConfig.targetArrowEnabled)
     );
+  }
+
+  get supportsLegendHighlight(): boolean {
+    return true;
   }
 
   get type() {
@@ -629,7 +634,11 @@ export default class ArcLayer extends Layer {
   }
 
   renderLayer(opts) {
-    opts = this.getAgeStyledLayerProps(opts);
+    const rendered = this.renderStrokeLayers(this.getAgeStyledLayerProps(opts));
+    return applyLegendDimming(rendered, opts, this.visualChannelRowAccessor);
+  }
+
+  protected renderStrokeLayers(opts) {
     const {data, gpuFilter, objectHovered, interactionConfig, dataset, mapState} = opts;
     const {sourceOpacity, targetOpacity, getSourceColor, getTargetColor} =
       this.getEndpointOpacityProps(data.getSourceColor, data.getTargetColor);

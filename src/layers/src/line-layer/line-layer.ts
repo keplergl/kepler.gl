@@ -316,8 +316,7 @@ export default class LineLayer extends ArcLayer {
     return {props: [props]};
   }
 
-  renderLayer(opts) {
-    opts = this.getAgeStyledLayerProps(opts);
+  protected override renderStrokeLayers(opts) {
     const {data, gpuFilter, objectHovered, interactionConfig, dataset, mapState} = opts;
     const globeMode = mapState?.globe?.enabled;
     const useSourceColorAtTarget = globeMode && !this.config.visConfig.targetArrowEnabled;

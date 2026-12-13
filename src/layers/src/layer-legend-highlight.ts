@@ -5,7 +5,7 @@ import {Layer} from '@deck.gl/core';
 import {TextLayer} from '@deck.gl/layers';
 import {FilterArrowExtension} from '@kepler.gl/deckgl-layers';
 import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
-import {GeoArrowScatterplotLayer, GeoArrowTextLayer} from '@kepler.gl/deckgl-arrow-layers';
+import {GeoArrowArcLayer, GeoArrowScatterplotLayer, GeoArrowTextLayer} from '@kepler.gl/deckgl-arrow-layers';
 import type {InteractionConfig, LegendRangeHighlight} from '@kepler.gl/types';
 import type {KeplerTable} from '@kepler.gl/table';
 import DimmingExtension, {type DimmingMode} from './dimming-extension';
@@ -64,6 +64,7 @@ export function applyLegendDimming<T extends Layer>(
     const useFilter =
       enabled &&
       !(layer instanceof GeoArrowScatterplotLayer) &&
+      !(layer instanceof GeoArrowArcLayer) &&
       props.extensions.some(e => e instanceof FilterArrowExtension);
     const extension = useFilter ? filterExtension : enabled ? enabledExtension : disabledExtension;
     const updates: Record<string, unknown> = {};

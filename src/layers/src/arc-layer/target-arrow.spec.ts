@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {AttributeManager, Layer, MapView} from '@deck.gl/core';
+import {AttributeManager, Layer, LayerManager, MapView} from '@deck.gl/core';
+import {NullDevice} from '@luma.gl/test-utils';
 import {worldToPixels} from '@math.gl/web-mercator';
 import {Field, FixedSizeList, Float64, Table, vectorFromArray} from 'apache-arrow';
 
@@ -146,6 +147,130 @@ describe('targetArrowAngle', () => {
 });
 
 describe('createTargetArrowLayer', () => {
+  test.each(
+    [ArcLayer, LineLayer].flatMap(LayerClass =>
+      [false, true].flatMap(globe =>
+        [false, true].map(useArrow => ({
+          name: LayerClass.name,
+          LayerClass,
+          globe,
+          useArrow
+        }))
+      )
+    )
+  )(
+    '$name dims strokes and arrowheads by source row (globe=$globe, Arrow=$useArrow)',
+    ({LayerClass, globe, useArrow}) => {
+      const host = new LayerClass({id: 'links'});
+      host.config.visConfig.targetArrowEnabled = true;
+      const point = new FixedSizeList(2, new Field('xy', new Float64()));
+      const batch = new Table({
+        source: vectorFromArray(
+          [
+            [0, 0],
+            [1, 0]
+          ],
+          point
+        ),
+        target: vectorFromArray(
+          [
+            [0, 1],
+            [1, 1]
+          ],
+          point
+        )
+      });
+      const table = batch.concat(batch);
+      if (useArrow) {
+        host.geoArrowVector0 = table.getChild('source')!;
+        host.geoArrowVector1 = table.getChild('target')!;
+      }
+      const groups = [1, -1, 0, 1];
+      const rows = groups.map((_, index) => ({
+        index,
+        sourcePosition: [index % 2, 0],
+        targetPosition: [index % 2, 1]
+      }));
+      const classify = jest.fn(({index}) => groups[index]);
+      const color = jest.fn(() => [120, 40, 60, 255]);
+      const opts = {
+        idx: 0,
+        visible: true,
+        data: {
+          data: rows,
+          getColor: color,
+          getSourceColor: color,
+          getTargetColor: color,
+          getFiltered: () => 1,
+          getFilterValue: () => [0, 0, 0, 0],
+          getWidth: 2
+        },
+        dataset: {dataContainer: {getTable: () => table}},
+        mapState: {...mapState, globe: {enabled: globe}},
+        gpuFilter: {filterRange: [], filterValueUpdateTriggers: {}},
+        interactionConfig: {
+          brush: {enabled: false, config: {}},
+          legend: {enabled: true, config: {highlightRanges: true}}
+        },
+        layerCallbacks: {}
+      };
+      const device = new NullDevice({});
+      const manager = new LayerManager(device, {viewport: mercatorViewport()});
+      manager.setProps({
+        onError: error => {
+          throw error;
+        }
+      });
+      function render(selected: number | null, fadeForLegend = false) {
+        manager.setLayers(
+          host.renderLayer({
+            ...opts,
+            fadeForLegend,
+            legendHighlight:
+              selected === null
+                ? undefined
+                : {layerId: host.id, classIndex: selected, getRowClass: classify}
+          })
+        );
+        return manager.getLayers().filter(l => !l.isComposite);
+      }
+      try {
+        expect(host.supportsLegendHighlight).toBe(true);
+        const layers = render(1);
+        expect(layers).toHaveLength(useArrow ? 3 : 2);
+        layers.forEach((layer, i) => {
+          const isHead = layer.id.includes('arrow-head');
+          const expected = useArrow && !isHead ? groups.slice(i * 2, i * 2 + 2) : groups;
+          const attribute = layer.getAttributeManager()!.getAttributes().dimmingGroup;
+          expect(Array.from(attribute.value!).slice(0, expected.length)).toEqual(expected);
+        });
+        expect(color).toHaveBeenCalled();
+        color.mockClear();
+        classify.mockClear();
+        const data = layers.map(l => l.props.data);
+        for (const [selected, fade, mode] of [
+          [0, false, 2],
+          [null, true, 1],
+          [null, false, 0],
+          [1, false, 2]
+        ] as const) {
+          render(selected, fade).forEach((layer, i) => {
+            expect(layer.props.data).toBe(data[i]);
+            expect(layer.getModels()[0].shaderInputs.getUniformValues().dimming).toMatchObject({
+              mode,
+              selectedGroup: selected ?? -1
+            });
+          });
+        }
+        expect(classify).not.toHaveBeenCalled();
+        expect(color).not.toHaveBeenCalled();
+      } finally {
+        manager.finalize();
+        device.destroy();
+      }
+    }
+  );
+
   test.each([
     {name: 'Arc', LayerClass: ArcLayer, useArrow: false},
     {name: 'Line', LayerClass: LineLayer, useArrow: false},
