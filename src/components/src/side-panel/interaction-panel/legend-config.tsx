@@ -10,6 +10,7 @@ import {UIStateActions, VisStateActions} from '@kepler.gl/actions';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Layer} from '@kepler.gl/layers';
 import {buildLayerOrderHierarchy, getAncestorLayerGroups} from '@kepler.gl/reducers';
+import {getApplicationConfig} from '@kepler.gl/utils';
 import {
   InteractionConfig,
   LayerOrder,
@@ -351,25 +352,29 @@ function LegendConfigFactory(
                 onChange={() => toggleLegendOption('hideInvisibleLayers')}
               />
             </LegendOptionRow>
-            <LegendOptionRow>
-              <RightAlignedSwitch
-                checked={Boolean(legendInteraction.config.highlightRanges)}
-                id="legend-highlight-ranges"
-                label={<FormattedMessage id="interactions.legendHighlightRanges" />}
-                secondary
-                onChange={() => toggleLegendOption('highlightRanges')}
-              />
-            </LegendOptionRow>
-            <LegendOptionRow>
-              <RightAlignedSwitch
-                checked={Boolean(legendInteraction.config.fadeOtherLayers)}
-                disabled={!legendInteraction.config.highlightRanges}
-                id="legend-fade-other-layers"
-                label={<FormattedMessage id="interactions.legendFadeOtherLayers" />}
-                secondary
-                onChange={() => toggleLegendOption('fadeOtherLayers')}
-              />
-            </LegendOptionRow>
+            {getApplicationConfig().enableLegendHighlight && (
+              <>
+                <LegendOptionRow>
+                  <RightAlignedSwitch
+                    checked={Boolean(legendInteraction.config.highlightRanges)}
+                    id="legend-highlight-ranges"
+                    label={<FormattedMessage id="interactions.legendHighlightRanges" />}
+                    secondary
+                    onChange={() => toggleLegendOption('highlightRanges')}
+                  />
+                </LegendOptionRow>
+                <LegendOptionRow>
+                  <RightAlignedSwitch
+                    checked={Boolean(legendInteraction.config.fadeOtherLayers)}
+                    disabled={!legendInteraction.config.highlightRanges}
+                    id="legend-fade-other-layers"
+                    label={<FormattedMessage id="interactions.legendFadeOtherLayers" />}
+                    secondary
+                    onChange={() => toggleLegendOption('fadeOtherLayers')}
+                  />
+                </LegendOptionRow>
+              </>
+            )}
             <PanelLabel className="interaction-legend__all-layers">
               <FormattedMessage id="interactions.legendAllLayers" />
             </PanelLabel>

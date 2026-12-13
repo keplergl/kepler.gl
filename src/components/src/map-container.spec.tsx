@@ -940,6 +940,12 @@ test('dimming applies once per deck.gl layer and releases other layers when the 
     dimmed._subLayerProps['polygons-stroke']?.opacity
   );
   expect(render(0)).toHaveProperty('dimmingMode', 'all');
+
+  jest.replaceProperty(getApplicationConfig(), 'enableLegendHighlight', false);
+  expect(map._visibleLegendRange()).toBeUndefined();
+  const disabled = render(0);
+  expect(disabled).not.toHaveProperty('dimmingMode');
+  expect(disabled.opacity).toBe(released.opacity);
 });
 
 test('a saved-hidden bitmap is rendered at its show frame in the live map and video export', () => {

@@ -420,6 +420,9 @@ test('Components -> InteractionManager legend switch syncs map control', t => {
 });
 
 test('Components -> InteractionManager legend settings expand independently', t => {
+  const {enableLegendHighlight} = getApplicationConfig();
+  t.teardown(() => initApplicationConfig({enableLegendHighlight}));
+  initApplicationConfig({enableLegendHighlight: false});
   const wrapper = mountWithTheme(
     <IntlWrapper>
       <InteractionManager
@@ -456,6 +459,12 @@ test('Components -> InteractionManager legend settings expand independently', t 
   );
 
   expandLegend(wrapper);
+  t.ok(
+    wrapper.find('input#legend-hide-invisible').exists(),
+    'ordinary legend settings are available'
+  );
+  t.notOk(wrapper.find('input#legend-highlight-ranges').exists(), 'hides range highlighting');
+  t.notOk(wrapper.find('input#legend-fade-other-layers').exists(), 'hides cross-layer fading');
 
   t.ok(
     wrapper.find('.interaction-legend__content').hostNodes().length >= 1,

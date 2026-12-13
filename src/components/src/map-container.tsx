@@ -1853,7 +1853,8 @@ export default function MapContainerFactory(
     _legendHighlight() {
       const {mapControls, visState, isExport} = this.props;
       const legend = visState.interactionConfig?.legend;
-      return !isExport &&
+      return getApplicationConfig().enableLegendHighlight &&
+        !isExport &&
         mapControls?.mapLegend?.active &&
         mapControls.mapLegend.show &&
         legend?.enabled &&

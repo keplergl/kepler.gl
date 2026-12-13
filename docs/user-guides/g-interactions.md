@@ -6,6 +6,7 @@
   - [Brushing](#brushing)
   - [Display Coordinates](#display-coordinates)
   - [Bookmarks](#bookmarks)
+  - [Legend highlighting](#legend-highlighting)
   - [Fade on Zoom](#fade-on-zoom)
 <!-- /TOC -->
 
@@ -128,6 +129,12 @@ Saved map configurations retain bookmark names, order, and camera views when loa
 Bookmark editing and navigation support a single 2D or 3D Mercator map. In globe or split-map mode, the floating panel is hidden and bookmark editing is unavailable. Return to a single Mercator map to use the saved views again.
 
 [Back to table of contents](README.md)
+
+## Legend highlighting
+
+In **Interactions → Legend**, turn on **Highlight selected range** to preview a Point, GeoJSON, Line, or Arc color range on hover. Click a range to pin it and click again to clear it. Turn on **Also fade other layers** to dim the other visible data layers.
+
+The application flag `enableLegendHighlight` defaults to `true`. To hide both switches and suppress highlighting even on saved maps, call `initApplicationConfig({enableLegendHighlight: false})` from `@kepler.gl/utils` before mounting the map.
 
 ## Fade on Zoom
 

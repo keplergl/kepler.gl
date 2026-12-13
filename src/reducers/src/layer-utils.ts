@@ -40,6 +40,7 @@ import KeplerTable from '@kepler.gl/table';
 import {VisState} from '@kepler.gl/schemas';
 import {
   isFunction,
+  getApplicationConfig,
   getMapLayersFromSplitMaps,
   DataRow,
   isPlainObject,
@@ -447,9 +448,12 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
     animationTimeMs,
     filters,
     mapLayers,
-    experimentalContext,
-    legendHighlight
+    experimentalContext
   } = props;
+  const legendHighlight =
+    props.legendHighlight && getApplicationConfig().enableLegendHighlight
+      ? props.legendHighlight
+      : undefined;
   const dataset = datasets[layer.config.dataId];
   const {gpuFilter} = dataset || {};
   const objectHovered = clicked || hoverInfo;

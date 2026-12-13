@@ -7,6 +7,7 @@ import {FilterArrowExtension} from '@kepler.gl/deckgl-layers';
 import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import {GeoArrowArcLayer, GeoArrowScatterplotLayer, GeoArrowTextLayer} from '@kepler.gl/deckgl-arrow-layers';
 import type {InteractionConfig, LegendRangeHighlight} from '@kepler.gl/types';
+import {getApplicationConfig} from '@kepler.gl/utils';
 import type {KeplerTable} from '@kepler.gl/table';
 import DimmingExtension, {type DimmingMode} from './dimming-extension';
 
@@ -39,6 +40,8 @@ export function applyLegendDimming<T extends Layer>(
   },
   featureRow: FeatureRow
 ): T[] {
+  if (!getApplicationConfig().enableLegendHighlight) return rendered;
+
   const mode: DimmingMode = highlight ? 'exceptGroup' : fadeForLegend ? 'all' : 'off';
   const legend = interactionConfig?.legend;
   const enabled = mode !== 'off' || (legend?.enabled && legend.config?.highlightRanges);

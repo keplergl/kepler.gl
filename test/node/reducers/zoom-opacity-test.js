@@ -6,6 +6,7 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 
 import {LayerManager} from '@deck.gl/core';
 import {NullDevice} from '@luma.gl/test-utils';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import {VisStateActions, registerEntry} from '@kepler.gl/actions';
 import {processCsvData} from '@kepler.gl/processors';
@@ -219,7 +220,16 @@ test('renderDeckGlLayer -> zoom opacity', t => {
     interactionConfig: {...interactionConfig, legend: {config: {fadeOtherLayers: true}}}
   };
   const fadedStroke = renderDeckGlLayer(strokeProps, {});
-  const [dimmed] = renderDeckGlLayer({...strokeProps, legendHighlight: {layerId: 'other'}}, {});
+  const selected = {...strokeProps, legendHighlight: {layerId: 'other'}};
+  const [dimmed] = renderDeckGlLayer(selected, {});
+  const {enableLegendHighlight} = getApplicationConfig();
+  t.teardown(() => initApplicationConfig({enableLegendHighlight}));
+  initApplicationConfig({enableLegendHighlight: false});
+  t.deepEqual(
+    renderDeckGlLayer(selected, {})[0].props,
+    fadedStroke[0].props,
+    'disabling legend highlighting preserves zoom opacity on fills and strokes'
+  );
   const device = new NullDevice({});
   const manager = new LayerManager(device, {});
   try {
