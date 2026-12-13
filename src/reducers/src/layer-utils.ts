@@ -321,6 +321,9 @@ export function getLayerHoverProp({
   return null;
 }
 
+// Deck raises its opacity prop to 1 / 2.2 before blending. Match the linear
+// alpha multiplier used by the legend shader for individual features.
+const DECK_LEGEND_OPACITY_FACTOR = LEGEND_FADE_FACTOR ** 2.2;
 const ZOOM_OPACITY_PROP_KEYS = ['opacity', 'lineOpacity', 'strokeOpacity'];
 
 /** Stroke and outline props replace the parent opacity, so they need the same factor. */
@@ -419,7 +422,7 @@ function renderLayerWithAnimation(
   } finally {
     if (renderConfig !== authoredConfig) layer.config = authoredConfig;
   }
-  const dimOtherLayer = renderOptions.fadeForLegend ? LEGEND_FADE_FACTOR : 1;
+  const dimOtherLayer = renderOptions.fadeForLegend ? DECK_LEGEND_OPACITY_FACTOR : 1;
   const factor =
     dimOtherLayer *
     getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig) *

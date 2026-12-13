@@ -93,7 +93,7 @@ test('legend ranges affect only live panes where the selected layer is visible',
     visState: {interactionConfig: {legend: {enabled: true, config: {highlightRanges: true}}}}
   };
   const map = new MapContainer(props);
-  map.context = {legendHighlight: {active}};
+  map.context = {legendHighlight: {active}, getInternalViewState: () => ({zoom: 6})};
   map.layersToRenderSelector = jest.fn().mockReturnValue({points: true});
   expect(map._visibleLegendRange()).toBe(active);
   map.layersToRenderSelector.mockReturnValue({points: false});
@@ -103,6 +103,53 @@ test('legend ranges affect only live panes where the selected layer is visible',
   expect(map._visibleLegendRange()).toBeUndefined();
   map.props = {...props, mapControls: {mapLegend: {show: true, active: false}}};
   expect(map._visibleLegendRange()).toBeUndefined();
+});
+
+test('a pin releases other layers when its layer fades out of the current pane and resumes on zooming back', () => {
+  const active = {layerId: 'points', classIndex: 0, getRowClass: () => 0};
+  const map = new MapContainer({
+    index: 1,
+    mapState: {zoom: 6},
+    mapControls: {mapLegend: {show: true, active: true}},
+    visState: {
+      interactionConfig: {
+        legend: {enabled: true, config: {highlightRanges: true, fadeOtherLayers: true}},
+        zoomOpacity: {
+          enabled: true,
+          config: {
+            controllers: [
+              {id: 'c1', layerIds: ['points'], stops: {appear: 2, full: 4, fade: 8, gone: 10}}
+            ]
+          }
+        }
+      }
+    }
+  });
+  const paneZooms = [6, 9];
+  map.context = {
+    legendHighlight: {active},
+    getInternalViewState: index => ({zoom: paneZooms[index]})
+  };
+  map.layersToRenderSelector = () => ({points: true});
+  const overlays = {roads: {id: 'roads', config: {}, isVisible: true}};
+  map.mapboxLayersSelector = () => overlays;
+  map.previousLayers = overlays;
+  map._map = {setLayoutProperty: jest.fn()};
+
+  for (const [zoom, selectedLayerVisible] of [
+    [9, true],
+    [10, false],
+    [6, true]
+  ] as const) {
+    paneZooms[1] = zoom;
+    expect(map._visibleLegendRange()).toBe(selectedLayerVisible ? active : undefined);
+    map._updateMapboxLayers();
+    expect(map._map.setLayoutProperty).toHaveBeenLastCalledWith(
+      'roads',
+      'visibility',
+      selectedLayerVisible ? 'none' : 'visible'
+    );
+  }
 });
 
 test('a saved-hidden bitmap is rendered at its show frame in the live map and video export', () => {

@@ -1809,7 +1809,12 @@ export default function MapContainerFactory(
 
     _visibleLegendRange() {
       const active = this._legendHighlight()?.active;
-      return active && this.layersToRenderSelector(this.props)[active.layerId] ? active : undefined;
+      if (!active || !this.layersToRenderSelector(this.props)[active.layerId]) return undefined;
+      const {index, mapState, visState} = this.props;
+      const zoom = this.context?.getInternalViewState(index)?.zoom ?? mapState.zoom;
+      return getLayerZoomOpacityFactor(active.layerId, zoom, visState.interactionConfig) > 0
+        ? active
+        : undefined;
     }
 
     _updateMapboxLayers() {
