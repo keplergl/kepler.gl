@@ -3,7 +3,6 @@
 
 // libraries
 import React, {Component, createRef} from 'react';
-import {createPortal} from 'react-dom';
 import styled, {withTheme} from 'styled-components';
 import {Map as MapboxLegacyMap, MapRef} from 'react-map-gl/mapbox-legacy';
 import {Map as MaplibreMap} from '@vis.gl/react-maplibre';
@@ -18,7 +17,7 @@ import {VisStateActions, MapStateActions, UIStateActions} from '@kepler.gl/actio
 // components
 import MapPopoverFactory from './map/map-popover';
 import MapControlFactory from './map/map-control';
-import {SwipeControlsContext} from './maps-layout';
+import {SwipeMapOverlay} from './maps-layout';
 import MapScaleFactory from './map/map-scale';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
@@ -315,13 +314,6 @@ export default function MapContainerFactory(
   Editor: ReturnType<typeof EditorFactory>,
   MapScale: ReturnType<typeof MapScaleFactory>
 ): React.ComponentType<MapContainerProps> {
-  function MapControlInLayout(props: React.ComponentProps<typeof MapControl>) {
-    const layer = React.useContext(SwipeControlsContext);
-    const controls = <MapControl {...props} />;
-    if (layer === undefined || props.isExport) return controls;
-    return layer && createPortal(controls, layer);
-  }
-
   class MapContainer extends Component<MapContainerProps> {
     displayName = 'MapContainer';
 
@@ -2026,63 +2018,65 @@ export default function MapContainerFactory(
       return (
         <>
           {showMapControl && (
-            <MapControlInLayout
-              mapState={mapState}
-              cameraBookmarks={visState.cameraBookmarks}
-              cameraTour={visState.cameraTour}
-              effects={this.props.animationSourceEffects ?? visState.effects}
-              annotations={visState.annotations}
-              onEditCamera={this._editCameraTour}
-              onCameraBookmarksChange={this.props.visStateActions.setCameraBookmarks}
-              mapStateActions={mapStateActions}
-              datasets={datasets}
-              availableLocales={LOCALE_CODES_ARRAY}
-              dragRotate={mapState.dragRotate}
-              isSplit={isSplit}
-              primary={Boolean(primary)}
-              isExport={isExport}
-              layers={layers}
-              dataTimeSource={this.props.animationSourceVisState ?? visState}
-              layerOrder={layerOrder}
-              layersToRender={layersToRender}
-              mapIndex={index || 0}
-              mapControls={mapControls}
-              readOnly={this.props.readOnly}
-              scale={mapState.scale || 1}
-              logoComponent={this.props.logoComponent}
-              top={
-                interactionConfig.geocoder && interactionConfig.geocoder.enabled
-                  ? theme.mapControlTop
-                  : 0
-              }
-              editor={editor}
-              locale={locale}
-              themeName={uiTheme}
-              onTogglePerspective={mapStateActions.togglePerspective}
-              onSetMapViewMode={mapStateActions.setMapViewMode}
-              mapViewMode={mapState.mapViewMode}
-              onToggleSplitMap={mapStateActions.toggleSplitMap}
-              onMapToggleLayer={this._handleMapToggleLayer}
-              onToggleMapControl={this._toggleMapControl}
-              onToggleSplitMapViewport={mapStateActions.toggleSplitMapViewport}
-              onSetEditorMode={visStateActions.setEditorMode}
-              onSetLocale={uiStateActions.setLocale}
-              onSetTheme={uiStateActions.setTheme}
-              onToggleEditorVisibility={visStateActions.toggleEditorVisibility}
-              onConvertEditorFeaturesToLayer={visStateActions.convertEditorFeaturesToLayer}
-              onLayerVisConfigChange={visStateActions.layerVisConfigChange}
-              onToggleLayerVisibility={this._handleToggleLayerVisibility}
-              hideInvisibleLayers={Boolean(interactionConfig.legend?.config?.hideInvisibleLayers)}
-              mapHeight={mapState.height}
-              setMapControlSettings={uiStateActions.setMapControlSettings}
-              setMapControlVisibility={uiStateActions.setMapControlVisibility}
-              activeSidePanel={activeSidePanel}
-              splitMaps={this.props.visState.splitMaps}
-              onToggleLayerForMap={visStateActions.toggleLayerForMap}
-              charts={this.props.visState.charts}
-              visStateActions={visStateActions}
-              mapInfo={visState.mapInfo}
-            />
+            <SwipeMapOverlay isExport={isExport}>
+              <MapControl
+                mapState={mapState}
+                cameraBookmarks={visState.cameraBookmarks}
+                cameraTour={visState.cameraTour}
+                effects={this.props.animationSourceEffects ?? visState.effects}
+                annotations={visState.annotations}
+                onEditCamera={this._editCameraTour}
+                onCameraBookmarksChange={this.props.visStateActions.setCameraBookmarks}
+                mapStateActions={mapStateActions}
+                datasets={datasets}
+                availableLocales={LOCALE_CODES_ARRAY}
+                dragRotate={mapState.dragRotate}
+                isSplit={isSplit}
+                primary={Boolean(primary)}
+                isExport={isExport}
+                layers={layers}
+                dataTimeSource={this.props.animationSourceVisState ?? visState}
+                layerOrder={layerOrder}
+                layersToRender={layersToRender}
+                mapIndex={index || 0}
+                mapControls={mapControls}
+                readOnly={this.props.readOnly}
+                scale={mapState.scale || 1}
+                logoComponent={this.props.logoComponent}
+                top={
+                  interactionConfig.geocoder && interactionConfig.geocoder.enabled
+                    ? theme.mapControlTop
+                    : 0
+                }
+                editor={editor}
+                locale={locale}
+                themeName={uiTheme}
+                onTogglePerspective={mapStateActions.togglePerspective}
+                onSetMapViewMode={mapStateActions.setMapViewMode}
+                mapViewMode={mapState.mapViewMode}
+                onToggleSplitMap={mapStateActions.toggleSplitMap}
+                onMapToggleLayer={this._handleMapToggleLayer}
+                onToggleMapControl={this._toggleMapControl}
+                onToggleSplitMapViewport={mapStateActions.toggleSplitMapViewport}
+                onSetEditorMode={visStateActions.setEditorMode}
+                onSetLocale={uiStateActions.setLocale}
+                onSetTheme={uiStateActions.setTheme}
+                onToggleEditorVisibility={visStateActions.toggleEditorVisibility}
+                onConvertEditorFeaturesToLayer={visStateActions.convertEditorFeaturesToLayer}
+                onLayerVisConfigChange={visStateActions.layerVisConfigChange}
+                onToggleLayerVisibility={this._handleToggleLayerVisibility}
+                hideInvisibleLayers={Boolean(interactionConfig.legend?.config?.hideInvisibleLayers)}
+                mapHeight={mapState.height}
+                setMapControlSettings={uiStateActions.setMapControlSettings}
+                setMapControlVisibility={uiStateActions.setMapControlVisibility}
+                activeSidePanel={activeSidePanel}
+                splitMaps={this.props.visState.splitMaps}
+                onToggleLayerForMap={visStateActions.toggleLayerForMap}
+                charts={this.props.visState.charts}
+                visStateActions={visStateActions}
+                mapInfo={visState.mapInfo}
+              />
+            </SwipeMapOverlay>
           )}
           {isSplitSelector(this.props) && <Droppable containerId={containerId} />}
 
@@ -2276,15 +2270,17 @@ export default function MapContainerFactory(
             Boolean(visState.interactionConfig.tooltip?.enabled),
             visState.hoverInfo?.layer?.id
           ) ? (
-            <MapCoordinateMenu
-              x={this.state.coordinateMenu.x}
-              y={this.state.coordinateMenu.y}
-              text={this.state.coordinateMenu.text}
-              {...this._annotationMenuItems()}
-              onAddAnnotation={this._onAddAnnotation}
-              onToggleAnnotations={this._onToggleAnnotations}
-              onClose={this._closeCoordinateMenu}
-            />
+            <SwipeMapOverlay>
+              <MapCoordinateMenu
+                x={this.state.coordinateMenu.x}
+                y={this.state.coordinateMenu.y}
+                text={this.state.coordinateMenu.text}
+                {...this._annotationMenuItems()}
+                onAddAnnotation={this._onAddAnnotation}
+                onToggleAnnotations={this._onToggleAnnotations}
+                onClose={this._closeCoordinateMenu}
+              />
+            </SwipeMapOverlay>
           ) : null}
         </StyledMap>
       );

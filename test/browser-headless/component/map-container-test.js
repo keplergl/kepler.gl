@@ -14,10 +14,12 @@ import {
   AnnotationManagerFactory,
   MapContainerFactory,
   MapControlFactory,
+  MapLegendPanelFactory,
   MapsLayoutFactory,
   MapPopoverFactory,
   mapFieldsSelector,
-  MapViewStateContextProvider
+  MapViewStateContextProvider,
+  RootContext
 } from '@kepler.gl/components';
 import {gl, InteractionTestRunner} from '@deck.gl/test-utils';
 
@@ -37,14 +39,9 @@ const initialProps = mapFieldsSelector(mockKeplerProps);
 const initialState = {mapState: {latitude: 0, longitude: 0}};
 const mockStore = configureStore();
 
-test('Swipe Compare - Add and the annotation settings receive clicks with the divider at 99%', t => {
+function renderSwipeControls(Controls, percentage) {
+  const root = createRef();
   const MapsLayout = MapsLayoutFactory();
-  const AnnotationManager = AnnotationManagerFactory();
-  const Controls = () => (
-    <div style={{position: 'absolute', right: 12, top: 12}}>
-      <AnnotationManager />
-    </div>
-  );
   const Empty = () => null;
   const MapWithControls = MapContainerFactory(Empty, Controls, Empty, Empty);
   const mapState = {
@@ -53,43 +50,123 @@ test('Swipe Compare - Add and the annotation settings receive clicks with the di
     height: 400,
     isSplit: true,
     mapSplitMode: MapSplitMode.SWIPE_COMPARE,
-    swipeComparePercentage: 99
+    swipeComparePercentage: percentage
   };
   const store = createStore(keplerGlReducerCore, {mapState});
   const view = renderWithTheme(
     <Provider store={store}>
       <IntlWrapper>
-        <div style={{position: 'fixed', inset: 0, width: 600, height: 400, zIndex: 10000}}>
-          <MapsLayout mapState={mapState}>
-            <div style={{height: '100%'}} />
-            <MapWithControls
-              {...initialProps}
-              mapState={mapState}
-              index={1}
-              primary
-              MapComponent={Empty}
-            />
-          </MapsLayout>
-        </div>
+        <RootContext.Provider value={root}>
+          <div
+            ref={root}
+            className="kepler-gl"
+            style={{position: 'fixed', inset: 0, width: 600, height: 400, zIndex: 10000}}
+          >
+            <MapsLayout mapState={mapState}>
+              <div style={{height: '100%'}} />
+              <MapWithControls
+                {...initialProps}
+                mapState={mapState}
+                index={1}
+                primary
+                MapComponent={Empty}
+              />
+            </MapsLayout>
+          </div>
+        </RootContext.Provider>
       </IntlWrapper>
     </Provider>
   );
+  return {view, store};
+}
+
+function clickAtCenter(t, element, name, overlappingControl) {
+  const {left, top, width, height} = element.getBoundingClientRect();
+  const hits = document.elementsFromPoint(left + width / 2, top + height / 2);
+  if (overlappingControl) {
+    t.ok(hits.includes(overlappingControl), `${name} overlaps the toolbar control`);
+  }
+  const target = hits[0];
+  t.ok(element.contains(target), `the pointer reaches ${name}`);
+  if (target) fireEvent.click(target);
+}
+
+test('Swipe Compare - Add and the annotation settings receive clicks with the divider at 99%', t => {
+  const AnnotationManager = AnnotationManagerFactory();
+  const Controls = () => (
+    <div style={{position: 'absolute', right: 12, top: 12}}>
+      <AnnotationManager />
+    </div>
+  );
+  const {view, store} = renderSwipeControls(Controls, 99);
   try {
-    const clickAtCenter = (element, name) => {
-      const {left, top, width, height} = element.getBoundingClientRect();
-      const target = document.elementFromPoint(left + width / 2, top + height / 2);
-      t.ok(element.contains(target), `the pointer reaches ${name}`);
-      if (target) fireEvent.click(target);
-    };
-    clickAtCenter(view.getByRole('button', {name: 'Add'}), 'Add');
+    clickAtCenter(t, view.getByRole('button', {name: 'Add'}), 'Add');
     const [annotation] = store.getState().visState.annotations;
     t.equal(annotation?.mapIndex, 0, 'Add creates a left-pane annotation');
     const track = view.getByRole('checkbox', {name: 'Map pane'}).closest('label');
-    clickAtCenter(track, 'the pane toggle');
+    clickAtCenter(t, track, 'the pane toggle');
     t.equal(store.getState().visState.annotations[0].mapIndex, 1, 'settings move it to the right');
-    clickAtCenter(track, 'the pane toggle');
+    clickAtCenter(t, track, 'the pane toggle');
     t.equal(store.getState().visState.annotations[0].mapIndex, 0, 'settings move it to the left');
   } finally {
+    view.unmount();
+    t.end();
+  }
+});
+
+test('Swipe Compare - the floating legend and Copy coordinates receive overlapping toolbar clicks', async t => {
+  const MapLegendPanel = appInjector.get(MapLegendPanelFactory);
+  const toolbarClick = sinon.spy();
+  const Controls = props => {
+    const [legendOpen, setLegendOpen] = React.useState(true);
+    return (
+      <>
+        <button
+          type="button"
+          style={{position: 'absolute', right: 12, top: 12, width: 210, height: 140, zIndex: 10}}
+          onClick={toolbarClick}
+        >
+          Toolbar control
+        </button>
+        <MapLegendPanel
+          {...props}
+          layers={[]}
+          mapControls={{
+            mapLegend: {
+              show: true,
+              active: legendOpen,
+              settings: {position: {anchorX: 'right', anchorY: 'top', x: 12, y: 12}}
+            }
+          }}
+          onToggleMapControl={() => setLegendOpen(open => !open)}
+        />
+      </>
+    );
+  };
+  const {view} = renderSwipeControls(Controls, 50);
+  const execCommand = sinon.stub(document, 'execCommand');
+  execCommand.withArgs('copy').returns(true);
+  try {
+    const toolbar = view.getByRole('button', {name: 'Toolbar control'});
+    const close = view.container.querySelector('.draggable-legend .close-map-control-item');
+    clickAtCenter(t, close, 'the floating legend close button', toolbar);
+    t.notOk(view.container.querySelector('.draggable-legend'), 'the legend closes');
+
+    const bounds = toolbar.getBoundingClientRect();
+    const clientX = bounds.left - 8;
+    const clientY = bounds.top + bounds.height / 2;
+    fireEvent.contextMenu(document.elementFromPoint(clientX, clientY), {clientX, clientY});
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const menuItem = view.getByRole('menuitem', {name: 'Copy coordinates'});
+    clickAtCenter(t, menuItem, 'Copy coordinates', toolbar);
+    t.deepEqual(execCommand.args, [['copy']], 'the map copies the coordinates');
+    t.equal(toolbarClick.callCount, 0, 'the underlying toolbar received neither click');
+  } catch (error) {
+    t.fail(error.message);
+  } finally {
+    execCommand.restore();
     view.unmount();
     t.end();
   }
