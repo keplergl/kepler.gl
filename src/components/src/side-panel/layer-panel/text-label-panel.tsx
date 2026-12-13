@@ -3,36 +3,70 @@
 
 import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, LAYER_TEXT_CONFIGS} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
-import {Field, LayerTextLabel} from '@kepler.gl/types';
-import React, {memo, useRef, useState} from 'react';
-import {flushSync} from 'react-dom';
+import {Field, LayerTextLabel, RGBAColor} from '@kepler.gl/types';
+import {rgbToHex} from '@kepler.gl/utils';
+import React, {memo, useId, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {useIntl} from 'react-intl';
 
+import {ContextMenuList} from '../../common/context-menu';
 import FieldSelectorFactory from '../../common/field-selector';
-import {Add, Delete, Settings} from '../../common/icons';
-import ItemSelector from '../../common/item-selector/item-selector';
+import {Add, Overflow, Replace, Trash} from '../../common/icons';
+import {ItemSelector} from '../../common/item-selector/item-selector';
+import Portaled from '../../common/portaled';
 import RangeSliderFactory from '../../common/range-slider';
 import {
   Button,
   ButtonGroup,
   Input,
   PanelLabel,
-  SBFlexboxItem,
-  SidePanelSection,
-  SpaceBetweenFlexbox
+  SidePanelSection
 } from '../../common/styled-components';
 import Switch from '../../common/switch';
-import ColorSelectorFactory, {ColorBlock} from './color-selector';
+import ColorSelectorFactory from './color-selector';
 import LayerConfigGroupFactory from './layer-config-group';
+
+// Put the count and Add action on the existing group heading's row.
+const LabelGroup = styled.div`
+  > .layer-config-group {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    row-gap: 8px;
+    > .layer-config-group__header {
+      margin-bottom: 0;
+    }
+    > .layer-config-group__content {
+      display: contents;
+      > :not(:first-child) {
+        grid-column: 1 / -1;
+        min-width: 0;
+      }
+    }
+  }
+  button:focus-visible,
+  .item-selector:focus-visible {
+    outline: 2px solid ${props => props.theme.activeColor};
+    outline-offset: -2px;
+  }
+`;
 
 const Toolbar = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 8px;
+`;
+
+const HeaderActions = styled(Toolbar)`
+  padding-left: 4px;
+  color: ${props => props.theme.textColor};
+  font-size: ${props => props.theme.layerConfigGroupLabelLabelFontSize};
+  button {
+    margin-left: auto;
+    padding-right: 0;
+    color: ${props => props.theme.activeColor};
+  }
 `;
 
 const SwitchWrapper = styled.div`
@@ -43,6 +77,8 @@ const SwitchWrapper = styled.div`
 
   label {
     margin-bottom: 0;
+    color: ${props => props.theme.textColor};
+    text-transform: none;
     cursor: pointer;
   }
   .kg-checkbox:focus-within {
@@ -75,35 +111,40 @@ const FieldChoices = styled.div`
   }
 `;
 
-const LabelRow = styled.div<{$active: boolean}>`
+const LabelRow = styled.div`
   display: flex;
-  margin-bottom: 4px;
-  background: ${props => (props.$active ? props.theme.inputBgdHover : props.theme.inputBgd)};
-  border-left: 3px solid ${props => (props.$active ? props.theme.activeColor : 'transparent')};
+  align-items: center;
+  background-color: ${props => props.theme.inputBgd};
+  border-radius: ${props => props.theme.panelBorderRadius};
+  color: ${props => props.theme.textColorHl};
 
-  button {
-    min-width: 0;
-    height: 32px;
-    padding: 0 8px;
-    color: ${props => (props.$active ? props.theme.textColorHl : props.theme.textColor)};
-  }
-  button:first-child {
+  .item-selector {
     flex: 1;
-    text-align: left;
-    gap: 8px;
+    min-width: 0;
   }
-  button:hover,
-  button:focus-visible {
-    background: ${props => props.theme.inputBgdHover};
+  .item-selector__dropdown .list__item__anchor,
+  > span {
+    font-weight: 500;
+    font-size: ${props => props.theme.selectFontSize};
     color: ${props => props.theme.textColorHl};
   }
-  button:focus-visible {
-    outline: 2px solid ${props => props.theme.activeColor};
-    outline-offset: -2px;
+  > span {
+    padding: 0 12px;
   }
-  button svg {
-    margin: 0;
-    flex: none;
+  button {
+    width: 34px;
+    height: ${props => props.theme.inputBoxHeight};
+    border-left: 1px solid ${props => props.theme.panelBorderColor};
+    color: ${props => props.theme.textColor};
+    padding: 0;
+    &:hover {
+      background: ${props => props.theme.inputBgdHover};
+      color: ${props => props.theme.textColorHl};
+    }
+    svg {
+      margin: 0;
+      transform: rotate(90deg);
+    }
   }
 `;
 
@@ -115,15 +156,8 @@ const FieldName = styled.span`
   white-space: nowrap;
 `;
 
-const Swatch = styled(ColorBlock)`
-  flex: none;
-  width: 12px;
-  height: 12px;
-  box-shadow: 0 0 0 1px ${props => props.theme.panelBorderColor};
-`;
-
 const SectionButtons = styled(ButtonGroup)`
-  margin: 10px 0;
+  margin: 6px 0 12px;
   flex-wrap: wrap;
   button {
     flex: 1;
@@ -138,18 +172,42 @@ const SectionButtons = styled(ButtonGroup)`
   }
 `;
 
-const FontControls = styled(SidePanelSection)`
+const SettingRow = styled(SidePanelSection)<{$wide?: boolean}>`
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: end;
+  grid-template-columns: ${props => (props.$wide ? '35%' : '24%')} minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
   position: relative;
 
+  > label {
+    margin-bottom: 0;
+    overflow-wrap: anywhere;
+    text-transform: none;
+    color: ${props => props.theme.textColor};
+  }
+  .kg-range-slider__input {
+    margin-right: -6px;
+    text-align: center;
+  }
+  .color-selector__selector {
+    justify-content: flex-start;
+    gap: 8px;
+    .color-selector__selector__label {
+      color: ${props => props.theme.textColor};
+    }
+  }
   .color-selector__dropdown {
     position: absolute;
     left: 0;
     right: 0;
   }
+`;
+
+const OverlapSetting = styled(SwitchWrapper)`
+  border-top: 1px solid ${props => props.theme.panelBorderColor};
+  padding-top: 10px;
+  margin-top: 12px;
 `;
 
 type TextLabelPanelProps = {
@@ -162,6 +220,135 @@ type TextLabelPanelProps = {
 
 const sections = ['panel.text.font', 'effectManager.effects', 'annotationManager.textPlacement'];
 const fieldTitle = (field: Field) => field.displayName || field.name;
+
+function searchFields(search: string, fields: Field[]) {
+  const query = search.trim().toLowerCase();
+  return fields.filter(
+    field =>
+      fieldTitle(field).toLowerCase().includes(query) || field.name.toLowerCase().includes(query)
+  );
+}
+
+// Use the array index for edits. The same field can be styled more than once,
+// and a saved config may contain empty slots between assigned fields.
+function labelOptions(textLabel: LayerTextLabel[], fields: Field[]) {
+  const counts = new Map<string, number>();
+  const labels = textLabel.flatMap(({field}, index) => {
+    if (!field) return [];
+    const name = fieldTitle(fields.find(f => f.name === field.name) ?? field);
+    const occurrence = (counts.get(name) ?? 0) + 1;
+    counts.set(name, occurrence);
+    return [{index, name, occurrence}];
+  });
+  return labels.map(({index, name, occurrence}) => ({
+    index,
+    // Keep repeated fields distinguishable when a long title is truncated.
+    title: counts.get(name) === 1 ? name : `${occurrence}. ${name}`
+  }));
+}
+
+type LabelOption = ReturnType<typeof labelOptions>[number];
+
+function LabelPicker({
+  options,
+  active,
+  fields,
+  onSelect,
+  onChangeField,
+  onRemove
+}: {
+  options: LabelOption[];
+  active: LabelOption;
+  fields: Field[];
+  onSelect: (index: number) => void;
+  onChangeField: (field: Field) => void;
+  onRemove: () => void;
+}) {
+  const intl = useIntl();
+  const [menu, setMenu] = useState<'actions' | 'field' | null>(null);
+  const actions = useRef<HTMLButtonElement>(null);
+  const actionsLabel = intl.formatMessage({id: 'panel.text.labelActions'}, {field: active.title});
+
+  return (
+    <LabelRow>
+      {menu === 'field' ? (
+        <ItemSelector
+          key="fields"
+          intl={intl}
+          multiSelect={false}
+          showDropdownOnMount
+          dismissOnTab
+          placeholder="panel.text.changeField"
+          options={fields}
+          displayOption={fieldTitle}
+          getOptionValue={field => field}
+          searchOptions={searchFields}
+          onChange={field => {
+            if (field) onChangeField(field as Field);
+          }}
+          onBlur={() => {
+            setMenu(null);
+            actions.current?.focus();
+          }}
+        />
+      ) : options.length > 1 ? (
+        <ItemSelector
+          intl={intl}
+          multiSelect={false}
+          showArrow
+          dismissOnTab
+          searchable={options.length > 5}
+          options={options}
+          selectedItems={active}
+          displayOption="title"
+          getOptionValue="index"
+          filterOption="title"
+          onChange={index => {
+            if (typeof index === 'number') onSelect(index);
+          }}
+        />
+      ) : (
+        <FieldName title={active.title}>{active.title}</FieldName>
+      )}
+      <Button
+        ref={actions}
+        type="button"
+        link
+        aria-expanded={menu === 'actions'}
+        aria-label={actionsLabel}
+        title={actionsLabel}
+        onClick={() => setMenu('actions')}
+      >
+        <Overflow height="18px" aria-hidden="true" />
+      </Button>
+      <Portaled isOpened={menu === 'actions'} onClose={() => setMenu(null)}>
+        <ContextMenuList
+          items={[
+            {
+              className: 'text-label__change-field',
+              labelId: 'panel.text.changeField',
+              Icon: Replace,
+              iconHeight: '16px',
+              disabled: !fields.length,
+              onClick: () => setMenu('field')
+            },
+            {
+              className: 'text-label__remove',
+              labelId: 'panel.text.removeLabel',
+              Icon: Trash,
+              iconHeight: '16px',
+              destructive: true,
+              onClick: () => {
+                setMenu(null);
+                onRemove();
+              }
+            }
+          ]}
+        />
+      </Portaled>
+    </LabelRow>
+  );
+}
 
 function AddLabels({
   id,
@@ -176,11 +363,7 @@ function AddLabels({
   const intl = useIntl();
   const [search, setSearch] = useState('');
   const [names, setNames] = useState<string[]>([]);
-  const query = search.trim().toLowerCase();
-  const results = fields.filter(
-    field =>
-      fieldTitle(field).toLowerCase().includes(query) || field.name.toLowerCase().includes(query)
-  );
+  const results = searchFields(search, fields);
   const byName = new Map(fields.map(field => [field.name, field]));
   const picked = names
     .map(name => byName.get(name))
@@ -273,101 +456,102 @@ function TextLabelPanelFactory(
     label,
     section,
     id,
-    fields,
     angleFields,
     onChange
   }: {
     label: LayerTextLabel;
     section: string;
     id: string;
-    fields: Field[];
     angleFields: Field[];
     onChange: (prop: keyof LayerTextLabel, value: unknown) => void;
   }) {
+    const intl = useIntl();
+    const color = (prop: 'color' | 'outlineColor' | 'backgroundColor') => {
+      const selectedColor = label[prop] ?? ([0, 0, 0, 255] as RGBAColor);
+      return (
+        <ColorSelector
+          useOpacity={prop !== 'color'}
+          colorSets={[
+            {selectedColor, label: rgbToHex(selectedColor), setColor: v => onChange(prop, v)}
+          ]}
+        />
+      );
+    };
+
     if (section === 'effectManager.effects') {
       return (
         <>
-          <SidePanelSection>
-            <PanelLabel>
+          <SettingRow $wide>
+            <PanelLabel htmlFor={`${id}-outline-value1`}>
               <FormattedMessage id="panel.text.outlineWidth" />
             </PanelLabel>
             <RangeSlider
               {...LAYER_TEXT_CONFIGS.outlineWidth}
+              inputIdPrefix={`${id}-outline`}
               value1={label.outlineWidth}
               onChange={v => onChange('outlineWidth', v[1])}
             />
-          </SidePanelSection>
-          {label.outlineWidth > 0 ? (
-            <SidePanelSection>
+          </SettingRow>
+          {label.outlineWidth > 0 && (
+            <SettingRow $wide>
               <PanelLabel>
                 <FormattedMessage id="panel.text.outlineColor" />
               </PanelLabel>
-              <ColorSelector
-                useOpacity
-                colorSets={[
-                  {
-                    selectedColor: label.outlineColor,
-                    setColor: v => onChange('outlineColor', v)
-                  }
-                ]}
-              />
-            </SidePanelSection>
-          ) : null}
+              {color('outlineColor')}
+            </SettingRow>
+          )}
           <SwitchWrapper>
-            <PanelLabel htmlFor={id}>
-              <FormattedMessage id="panel.text.backgroundColor" />
+            <PanelLabel htmlFor={`${id}-background`}>
+              <FormattedMessage id="mapLayers.background" />
             </PanelLabel>
             <Switch
               checked={label.background}
-              id={id}
+              id={`${id}-background`}
               onChange={() => onChange('background', !label.background)}
             />
           </SwitchWrapper>
-          {label.background ? (
-            <SidePanelSection>
-              <ColorSelector
-                useOpacity
-                colorSets={[
-                  {
-                    selectedColor: label.backgroundColor ?? [0, 0, 0, 255],
-                    setColor: v => onChange('backgroundColor', v)
-                  }
-                ]}
-              />
-            </SidePanelSection>
-          ) : null}
+          {label.background && (
+            <SettingRow $wide>
+              <PanelLabel>
+                <FormattedMessage id="layer.fillColor" />
+              </PanelLabel>
+              {color('backgroundColor')}
+            </SettingRow>
+          )}
         </>
       );
     }
     if (section === 'annotationManager.textPlacement') {
       return (
         <>
-          <SidePanelSection>
-            <SpaceBetweenFlexbox>
-              <SBFlexboxItem>
-                <PanelLabel>
-                  <FormattedMessage id="panel.text.textAnchor" />
-                </PanelLabel>
-                <ItemSelector
-                  {...LAYER_TEXT_CONFIGS.textAnchor}
-                  selectedItems={label.anchor}
-                  onChange={v => onChange('anchor', v)}
-                />
-              </SBFlexboxItem>
-              <SBFlexboxItem>
-                <PanelLabel>
-                  <FormattedMessage id="panel.text.alignment" />
-                </PanelLabel>
-                <ItemSelector
-                  {...LAYER_TEXT_CONFIGS.textAlignment}
-                  selectedItems={label.alignment}
-                  onChange={v => onChange('alignment', v)}
-                />
-              </SBFlexboxItem>
-            </SpaceBetweenFlexbox>
-          </SidePanelSection>
-          {angleFields.length ? (
-            <SidePanelSection>
+          <SettingRow $wide>
+            <PanelLabel>
+              <FormattedMessage id="panel.text.textAnchor" />
+            </PanelLabel>
+            <ItemSelector
+              intl={intl}
+              {...LAYER_TEXT_CONFIGS.textAnchor}
+              showArrow
+              dismissOnTab
+              selectedItems={label.anchor}
+              onChange={v => onChange('anchor', v)}
+            />
+          </SettingRow>
+          <SettingRow $wide>
+            <PanelLabel>
+              <FormattedMessage id="panel.text.alignment" />
+            </PanelLabel>
+            <ItemSelector
+              intl={intl}
+              {...LAYER_TEXT_CONFIGS.textAlignment}
+              showArrow
+              dismissOnTab
+              selectedItems={label.alignment}
+              onChange={v => onChange('alignment', v)}
+            />
+          </SettingRow>
+          {angleFields.length > 0 && (
+            <SettingRow $wide>
               <PanelLabel>
                 <FormattedMessage id="panel.text.angleField" />
               </PanelLabel>
@@ -376,57 +560,44 @@ function TextLabelPanelFactory(
                 value={label.angleField}
                 onSelect={field => onChange('angleField', (field as Field | null)?.name ?? null)}
                 erasable
+                showToken={false}
               />
-            </SidePanelSection>
-          ) : null}
+            </SettingRow>
+          )}
         </>
       );
     }
 
     return (
       <>
-        <FontControls>
-          <div>
-            <PanelLabel>
-              <FormattedMessage id="chartPanel.field" />
-            </PanelLabel>
-            <FieldSelector
-              fields={fields}
-              value={label.field?.name}
-              onSelect={field => onChange('field', field)}
-              showToken={false}
-              erasable={false}
-            />
-          </div>
-          <div>
-            <PanelLabel>
-              <FormattedMessage id="panel.text.fontColor" />
-            </PanelLabel>
-            <ColorSelector
-              colorSets={[{selectedColor: label.color, setColor: v => onChange('color', v)}]}
-            />
-          </div>
-        </FontControls>
-        <SidePanelSection>
+        <SettingRow>
           <PanelLabel>
+            <FormattedMessage id="panel.text.fontColor" />
+          </PanelLabel>
+          {color('color')}
+        </SettingRow>
+        <SettingRow>
+          <PanelLabel htmlFor={`${id}-size-value1`}>
             <FormattedMessage id="panel.text.fontSize" />
           </PanelLabel>
           <RangeSlider
             {...LAYER_TEXT_CONFIGS.fontSize}
+            inputIdPrefix={`${id}-size`}
             value1={label.size}
             onChange={v => onChange('size', v[1])}
           />
-        </SidePanelSection>
-        <SidePanelSection>
-          <PanelLabel>
+        </SettingRow>
+        <SettingRow>
+          <PanelLabel htmlFor={`${id}-weight-value1`}>
             <FormattedMessage id="panel.text.fontWeight" />
           </PanelLabel>
           <RangeSlider
             {...LAYER_TEXT_CONFIGS.fontWeight}
+            inputIdPrefix={`${id}-weight`}
             value1={label.weight ?? DEFAULT_TEXT_LABEL.weight}
             onChange={v => onChange('weight', v[1])}
           />
-        </SidePanelSection>
+        </SettingRow>
       </>
     );
   }
@@ -438,22 +609,24 @@ function TextLabelPanelFactory(
     textLabel,
     updateLayerTextLabel
   }: TextLabelPanelProps) {
-    const intl = useIntl();
-    const [selected, setSelected] = useState<number | null>(null);
+    const uniqueId = useId();
+    const panelId = id ?? uniqueId;
+    const [selected, setSelected] = useState(0);
     const [adding, setAdding] = useState(false);
     const [section, setSection] = useState(sections[0]);
     const addButton = useRef<HTMLButtonElement>(null);
-    const currentFields = textLabel.flatMap(label => (label.field ? [label.field] : []));
+    const options = labelOptions(textLabel, fields);
+    const active = options.find(option => option.index === selected) ?? options[0];
     const angleFields = enableAngleField
       ? fields.filter(({type}) => type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real)
       : [];
     const finishAdding = () => {
-      // Restore keyboard focus once the toolbar has replaced the field checklist.
-      flushSync(() => setAdding(false));
+      setAdding(false);
       addButton.current?.focus();
     };
 
     const addLabels = (picked: Field[]) => {
+      const currentFields = textLabel.flatMap(label => (label.field ? [label.field] : []));
       const currentNames = new Set(currentFields.map(field => field.name));
       if (picked.length > 1 && picked.every(field => !currentNames.has(field.name))) {
         // Bulk selection keeps existing labels in order and appends the new fields.
@@ -473,124 +646,89 @@ function TextLabelPanelFactory(
       finishAdding();
     };
 
-    const removeLabel = (index: number) => {
-      if (selected === index) setSelected(null);
-      else if (selected !== null && index < selected) setSelected(selected - 1);
-      updateLayerTextLabel(index, 'field', null);
-      addButton.current?.focus();
+    const removeLabel = () => {
+      // Clearing a field splices its slot unless it was the last label.
+      const position = options.indexOf(active);
+      const next = options[position + 1];
+      setSelected(next ? next.index - 1 : options[position - 1]?.index ?? 0);
+      updateLayerTextLabel(active.index, 'field', null);
+      if (options.length === 1) addButton.current?.focus();
     };
 
     return (
-      <LayerConfigGroup label="panel.text.label">
-        {adding ? (
-          <AddLabels
-            id={id}
-            fields={fields}
-            textLabel={textLabel}
-            onAdd={addLabels}
-            onCancel={finishAdding}
-          />
-        ) : (
-          <>
-            <Toolbar>
-              <Button
-                ref={addButton}
-                secondary
-                small
-                type="button"
-                disabled={!fields.length}
-                onClick={() => setAdding(true)}
-              >
-                <Add height="12px" />
-                <FormattedMessage id="panel.text.addMoreLabel" />
-              </Button>
-              {currentFields.length > 0 && (
-                <SwitchWrapper>
-                  <PanelLabel htmlFor={`${id}-textCollisionEnabled`}>
-                    <FormattedMessage id="panel.text.collisionEnabled" />
-                  </PanelLabel>
-                  <Switch
-                    id={`${id}-textCollisionEnabled`}
-                    checked={Boolean(textLabel[0].collisionEnabled)}
-                    onChange={() =>
-                      updateLayerTextLabel(
-                        'all',
-                        'collisionEnabled',
-                        !textLabel[0].collisionEnabled
-                      )
-                    }
-                  />
-                </SwitchWrapper>
-              )}
-            </Toolbar>
-            {textLabel.map((label, index) => {
-              if (!label.field) return null;
-              const name = fieldTitle(
-                fields.find(field => field.name === label.field?.name) ?? label.field
-              );
-              const remove = intl.formatMessage(
-                {id: 'layerVisConfigs.donut.remove'},
-                {field: name}
-              );
-              const active = selected === index;
-              return (
-                <LabelRow key={`${index}-${label.field.name}`} $active={active}>
+      <LabelGroup>
+        <LayerConfigGroup label="panel.text.label">
+          <HeaderActions>
+            {options.length > 1 && <span>({options.length})</span>}
+            <Button
+              ref={addButton}
+              link
+              small
+              type="button"
+              disabled={!fields.length}
+              aria-expanded={adding}
+              onClick={() => setAdding(!adding)}
+            >
+              <Add height="12px" aria-hidden="true" />
+              <FormattedMessage id="panel.text.addMoreLabel" />
+            </Button>
+          </HeaderActions>
+          {adding ? (
+            <AddLabels
+              id={panelId}
+              fields={fields}
+              textLabel={textLabel}
+              onAdd={addLabels}
+              onCancel={finishAdding}
+            />
+          ) : active ? (
+            <div>
+              <LabelPicker
+                options={options}
+                active={active}
+                fields={fields}
+                onSelect={setSelected}
+                onChangeField={field => updateLayerTextLabel(active.index, 'field', field)}
+                onRemove={removeLabel}
+              />
+              <SectionButtons>
+                {sections.map(title => (
                   <Button
-                    type="button"
+                    key={title}
                     link
-                    small
-                    aria-expanded={active}
-                    aria-controls={active ? `${id}-label-settings` : undefined}
-                    onClick={() => setSelected(active ? null : index)}
-                  >
-                    <Swatch as="span" aria-hidden="true" backgroundcolor={label.color} />
-                    <FieldName title={name}>{name}</FieldName>
-                    {label.size} px
-                    <Settings height="14px" aria-hidden="true" />
-                  </Button>
-                  <Button
                     type="button"
                     small
-                    link
-                    title={remove}
-                    aria-label={remove}
-                    onClick={() => removeLabel(index)}
+                    aria-pressed={section === title}
+                    onClick={() => setSection(title)}
                   >
-                    <Delete height="16px" aria-hidden="true" />
+                    <FormattedMessage id={title} />
                   </Button>
-                </LabelRow>
-              );
-            })}
-            {selected !== null && textLabel[selected]?.field && (
-              <div id={`${id}-label-settings`}>
-                <SectionButtons>
-                  {sections.map(title => (
-                    <Button
-                      key={title}
-                      link
-                      type="button"
-                      small
-                      aria-pressed={section === title}
-                      onClick={() => setSection(title)}
-                    >
-                      <FormattedMessage id={title} />
-                    </Button>
-                  ))}
-                </SectionButtons>
-                <LabelEditor
-                  key={`${selected}-${textLabel[selected].field.name}-${section}`}
-                  section={section}
-                  id={`${id}-textBackgroundEnabled-${selected}`}
-                  label={textLabel[selected]}
-                  fields={fields}
-                  angleFields={angleFields}
-                  onChange={(prop, value) => updateLayerTextLabel(selected, prop, value)}
+                ))}
+              </SectionButtons>
+              <LabelEditor
+                key={`${active.index}-${active.title}-${section}`}
+                section={section}
+                id={`${panelId}-label-${active.index}`}
+                label={textLabel[active.index]}
+                angleFields={angleFields}
+                onChange={(prop, value) => updateLayerTextLabel(active.index, prop, value)}
+              />
+              <OverlapSetting>
+                <PanelLabel htmlFor={`${panelId}-textCollisionEnabled`}>
+                  <FormattedMessage id="panel.text.collisionEnabled" />
+                </PanelLabel>
+                <Switch
+                  id={`${panelId}-textCollisionEnabled`}
+                  checked={Boolean(textLabel[0].collisionEnabled)}
+                  onChange={() =>
+                    updateLayerTextLabel('all', 'collisionEnabled', !textLabel[0].collisionEnabled)
+                  }
                 />
-              </div>
-            )}
-          </>
-        )}
-      </LayerConfigGroup>
+              </OverlapSetting>
+            </div>
+          ) : null}
+        </LayerConfigGroup>
+      </LabelGroup>
     );
   });
   return TextLabelPanel;

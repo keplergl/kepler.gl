@@ -824,7 +824,7 @@ function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
   return {view, updateLayerConfig};
 }
 
-test('keeps the expanded fourth point label in the side panel scroll area', async () => {
+test('switches saved point labels by keyboard and lets the whole editor scroll with the sidebar', async () => {
   const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
   const fields = ['name', 'city', 'region', 'category'].map((name, fieldIdx) => ({
     name,
@@ -836,23 +836,39 @@ test('keeps the expanded fourth point label in the side panel scroll area', asyn
   await dataset.importData({data: {fields, rows: [['Pier', 'San Francisco', 'Bay Area', 'Stop']]}});
   const layer = new KeplerGlLayers.PointLayer({dataId: dataset.id});
   layer.updateLayerConfig({
-    textLabel: dataset.fields.map(field => ({...layer.config.textLabel[0], field}))
+    textLabel: [
+      {...layer.config.textLabel[0], field: null},
+      ...dataset.fields.map((field, index) => ({
+        ...layer.config.textLabel[0],
+        field,
+        size: 10 + index
+      }))
+    ]
   });
   renderColumnConfigurator(layer, dataset);
 
   const group = screen.getByText(/^labels$/i).closest('.layer-config-group') as HTMLElement;
   const labels = within(group);
-  const lastLabel = labels.getByRole('button', {name: /^category /});
-  fireEvent.click(lastLabel);
-  const size = labels.getByText('Font size');
+  const user = userEvent.setup();
+  expect(labels.getByLabelText('Size (px)')).toHaveValue(10);
+  const picker = labels.getByRole('button', {name: 'name'});
+  picker.focus();
+  await user.keyboard('{Enter}');
+  // The Kepler typeahead reads the browser's keyCode for navigation.
+  fireEvent.keyDown(document.activeElement!, {key: 'ArrowUp', keyCode: 38});
+  fireEvent.keyDown(document.activeElement!, {key: 'Enter', keyCode: 13});
+  expect(labels.getByRole('button', {name: 'category'})).toHaveFocus();
+  const size = labels.getByLabelText('Size (px)');
+  expect(size).toHaveValue(13);
   // No container between the editor and the layer group should clip or scroll the controls.
   for (let el = size.parentElement; el && group.contains(el); el = el.parentElement) {
     const {maxHeight, overflow, overflowY} = getComputedStyle(el);
     expect(maxHeight || 'none').toBe('none');
     expect(overflowY || overflow || 'visible').toBe('visible');
   }
-  fireEvent.click(lastLabel);
-  expect(size).not.toBeInTheDocument();
+  await user.keyboard('{Enter}{Escape}');
+  expect(labels.getByRole('button', {name: 'category', expanded: false})).toHaveFocus();
+  expect(size).toHaveValue(13);
 });
 
 test.each([

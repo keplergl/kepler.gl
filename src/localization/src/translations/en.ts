@@ -71,21 +71,24 @@ export default {
     text: {
       label: 'Labels',
       labelWithId: 'Label {labelId}',
-      fontSize: 'Font size',
+      fontSize: 'Size (px)',
       angleField: 'Rotation field (degrees)',
-      fontWeight: 'Font weight',
-      fontColor: 'Font color',
+      fontWeight: 'Weight',
+      fontColor: 'Color',
       backgroundColor: 'Background color',
       textAnchor: 'Text anchor',
       alignment: 'Alignment',
       addMoreLabel: 'Add labels',
+      labelActions: 'Options for {field}',
+      changeField: 'Change field',
+      removeLabel: 'Remove label',
       addAgain: 'Add again',
       search: 'Search fields',
       noMatches: 'No matching fields',
       font: 'Font',
       outlineWidth: 'Outline width',
       outlineColor: 'Outline color',
-      collisionEnabled: 'Hide overlaps'
+      collisionEnabled: 'Hide overlapping labels'
     }
   },
   sidebar: {

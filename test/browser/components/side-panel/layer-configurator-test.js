@@ -306,9 +306,18 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     const chooseField = field =>
       fireEvent.click(text.getByText(fieldName(field), {selector: 'label span'}));
     const apply = count => fireEvent.click(text.getByRole('button', {name: `Add (${count})`}));
-    const remove = field =>
-      fireEvent.click(text.getAllByRole('button', {name: `Remove ${fieldName(field)}`})[0]);
-    const row = (field, size) => text.getByRole('button', {name: `${fieldName(field)} ${size} px`});
+    const popup = () => within(document.querySelector('.portaled-content'));
+    const actions = () => text.getByRole('button', {name: /^Options for /});
+    const selected = () => actions().getAttribute('aria-label').slice('Options for '.length);
+    const select = (field, occurrence) => {
+      fireEvent.click(text.getByText(selected()));
+      fireEvent.click(popup().getByText((occurrence ? `${occurrence}. ` : '') + fieldName(field)));
+    };
+    const action = name => {
+      fireEvent.click(actions());
+      fireEvent.click(popup().getByRole('button', {name}));
+    };
+    const remove = () => action('Remove label');
     const editSize = value => {
       const [input] = inputs();
       fireEvent.change(input, {target: {value: String(value)}});
@@ -330,42 +339,32 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       fields.slice(0, 2).map(field => field.name),
       'the bulk picker adds both fields in one visit'
     );
-    t.equal(
-      row(fields[0], 18).getAttribute('aria-expanded'),
-      'true',
-      'the first newly added label opens'
-    );
-    t.equal(text.getAllByText('Font size').length, 1, 'only one label editor is mounted');
-    fireEvent.click(row(fields[1], 18));
+    t.equal(selected(), fieldName(fields[0]), 'the first newly added label opens');
+    t.equal(text.getAllByLabelText('Size (px)').length, 1, 'only one label editor is mounted');
+    t.notOk(text.queryByText(fieldName(fields[1])), 'inactive fields only appear in the picker');
+    select(fields[1]);
     editSize(24);
     t.equal(state.layers[0], layer, 'the reducer retains the same layer instance');
     t.notEqual(layer.config.textLabel, previousLabels, 'the reducer replaces the label array');
     t.equal(layer.config.textLabel[1].size, 24, 'editing updates the active label');
-    fireEvent.click(row(fields[0], 18));
+    select(fields[0]);
     t.equal(inputs()[0].value, '18', 'switching back shows the first label’s own size');
-    t.equal(
-      row(fields[1], 24).getAttribute('aria-expanded'),
-      'false',
-      'opening one row closes the other'
-    );
+    t.equal(selected(), fieldName(fields[0]), 'switching replaces the active header');
 
     fireEvent.click(text.getByRole('button', {name: 'Effects'}));
     t.notOk(text.queryByText('Outline color'), 'outline color stays hidden at zero width');
-    const width = text
-      .getByText('Outline width')
-      .closest('.side-panel-section')
-      .querySelector('input');
+    const width = text.getByLabelText('Outline width');
     fireEvent.change(width, {target: {value: '0.5'}});
     fireEvent.blur(width);
     t.ok(text.getByText('Outline color'), 'a visible outline exposes its color picker');
-    fireEvent.click(row(fields[1], 24));
+    select(fields[1]);
     t.ok(
       text.getByRole('button', {name: 'Effects', pressed: true}),
       'switching labels keeps the same section open'
     );
     t.notOk(text.queryByText('Outline color'), 'the second label has no outline');
-    fireEvent.click(row(fields[0], 18));
-    const bg = text.getByLabelText('Background color');
+    select(fields[0]);
+    const bg = text.getByLabelText('Background');
     fireEvent.click(bg);
     t.equal(
       layer.config.textLabel[0].background,
@@ -379,7 +378,7 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       'point layers offer rotation with numeric fields'
     );
 
-    fireEvent.click(text.getByLabelText('Hide overlaps'));
+    fireEvent.click(text.getByLabelText('Hide overlapping labels'));
     t.ok(
       layer.config.textLabel.every(label => label.collisionEnabled),
       'collision filtering applies to both labels'
@@ -389,7 +388,7 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       idx === 0 ? {...field, displayName: 'Renamed label field'} : field
     );
     view.rerender(panel());
-    t.ok(row(fields[0], 18), 'updated field metadata reaches the row');
+    t.equal(selected(), fieldName(fields[0]), 'updated field metadata reaches the picker');
 
     const beforeAdd = layer.config.textLabel;
     fireEvent.click(addButton());
@@ -414,13 +413,25 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       'duplicate fields have independent styles'
     );
 
-    remove(fields[0]);
-    t.equal(inputs()[0].value, '32', 'removing an earlier field keeps the same instance active');
-    remove(fields[1]);
-    t.equal(inputs()[0].value, '32', 'removing one instance keeps the other instance active');
-    remove(fields[1]);
-    t.equal(inputs().length, 0, 'removing the active label closes its editor');
-    remove(fields[2]);
+    t.equal(selected(), `2. ${fieldName(fields[1])}`, 'a repeated field has a distinct name');
+    select(fields[1], 1);
+    t.equal(inputs()[0].value, '24', 'the first instance is selectable independently');
+    remove();
+    t.equal(selected(), fieldName(fields[1]), 'removal selects the neighbor and clears numbering');
+    t.equal(inputs()[0].value, '32', 'removing one instance preserves the other instance');
+
+    action('Change field');
+    fireEvent.click(popup().getByText(fieldName(fields[0])));
+    t.equal(selected(), `2. ${fieldName(fields[0])}`, 'change field targets the active instance');
+    t.equal(inputs()[0].value, '32', 'changing a field preserves its style');
+    select(fields[2]);
+    remove();
+    t.equal(inputs()[0].value, '32', 'removing the final row selects the previous label');
+    remove();
+    t.equal(selected(), fieldName(fields[0]), 'a single label opens without a picker');
+    t.notOk(text.queryByRole('button', {name: selected()}), 'one label has no switcher');
+    remove();
+    t.equal(inputs().length, 0, 'removing the last label closes its editor');
     t.notOk(
       layer.config.textLabel.some(label => label.field),
       'removing the last label leaves the panel empty'
@@ -451,7 +462,7 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     fireEvent.blur(inputs()[0]);
     t.ok(onChange.calledWith(0, 'size', 30), 'controls use a replacement callback');
 
-    remove(fields[0]);
+    remove();
     fireEvent.click(addButton());
     chooseField(fields[0]);
     apply(1);
