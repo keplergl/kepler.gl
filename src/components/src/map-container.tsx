@@ -3,6 +3,7 @@
 
 // libraries
 import React, {Component, createRef} from 'react';
+import {createPortal} from 'react-dom';
 import styled, {withTheme} from 'styled-components';
 import {Map as MapboxLegacyMap, MapRef} from 'react-map-gl/mapbox-legacy';
 import {Map as MaplibreMap} from '@vis.gl/react-maplibre';
@@ -17,6 +18,7 @@ import {VisStateActions, MapStateActions, UIStateActions} from '@kepler.gl/actio
 // components
 import MapPopoverFactory from './map/map-popover';
 import MapControlFactory from './map/map-control';
+import {SwipeControlsContext} from './maps-layout';
 import MapScaleFactory from './map/map-scale';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
@@ -313,6 +315,13 @@ export default function MapContainerFactory(
   Editor: ReturnType<typeof EditorFactory>,
   MapScale: ReturnType<typeof MapScaleFactory>
 ): React.ComponentType<MapContainerProps> {
+  function MapControlInLayout(props: React.ComponentProps<typeof MapControl>) {
+    const layer = React.useContext(SwipeControlsContext);
+    const controls = <MapControl {...props} />;
+    if (layer === undefined || props.isExport) return controls;
+    return layer && createPortal(controls, layer);
+  }
+
   class MapContainer extends Component<MapContainerProps> {
     displayName = 'MapContainer';
 
@@ -2017,7 +2026,7 @@ export default function MapContainerFactory(
       return (
         <>
           {showMapControl && (
-            <MapControl
+            <MapControlInLayout
               mapState={mapState}
               cameraBookmarks={visState.cameraBookmarks}
               cameraTour={visState.cameraTour}

@@ -5,14 +5,16 @@
 // enzyme is incompatible with React 19; see test/helpers/rtl-utils.js.
 
 import React, {createRef} from 'react';
-import {renderWithTheme, IntlWrapper, act} from 'test/helpers/rtl-utils';
+import {renderWithTheme, IntlWrapper, act, within, fireEvent} from 'test/helpers/rtl-utils';
 
 import sinon from 'sinon';
 import test from 'tape';
 import {
   appInjector,
+  AnnotationManagerFactory,
   MapContainerFactory,
   MapControlFactory,
+  MapsLayoutFactory,
   MapPopoverFactory,
   mapFieldsSelector,
   MapViewStateContextProvider
@@ -21,7 +23,7 @@ import {gl, InteractionTestRunner} from '@deck.gl/test-utils';
 
 import {Provider} from 'react-redux';
 import configureStore from 'redux-mock-store';
-import {NO_MAP_ID} from '@kepler.gl/constants';
+import {MapSplitMode, NO_MAP_ID} from '@kepler.gl/constants';
 
 import {mockKeplerProps, expectedLayerHoverProp} from '../../helpers/mock-state';
 
@@ -32,6 +34,64 @@ const initialProps = mapFieldsSelector(mockKeplerProps);
 
 const initialState = {mapState: {latitude: 0, longitude: 0}};
 const mockStore = configureStore();
+
+test('Swipe Compare - the pane selector and Add receive clicks with the divider at 99%', t => {
+  const MapsLayout = MapsLayoutFactory();
+  const AnnotationManager = AnnotationManagerFactory();
+  const Controls = () => (
+    <div style={{position: 'absolute', right: 12, top: 12}}>
+      <AnnotationManager />
+    </div>
+  );
+  const Empty = () => null;
+  const MapWithControls = MapContainerFactory(Empty, Controls, Empty, Empty);
+  const mapState = {
+    ...initialProps.mapState,
+    width: 600,
+    height: 400,
+    isSplit: true,
+    mapSplitMode: MapSplitMode.SWIPE_COMPARE,
+    swipeComparePercentage: 99
+  };
+  const store = mockStore({visState: {...initialProps.visState, annotations: []}, mapState});
+  const view = renderWithTheme(
+    <Provider store={store}>
+      <IntlWrapper>
+        <div style={{position: 'fixed', inset: 0, width: 600, height: 400, zIndex: 10000}}>
+          <MapsLayout mapState={mapState}>
+            <div style={{height: '100%'}} />
+            <MapWithControls
+              {...initialProps}
+              mapState={mapState}
+              index={1}
+              primary
+              MapComponent={Empty}
+            />
+          </MapsLayout>
+        </div>
+      </IntlWrapper>
+    </Provider>
+  );
+  try {
+    const panes = within(view.getByRole('group', {name: 'Add to pane'}));
+    const hit = button => {
+      const {left, top, width, height} = button.getBoundingClientRect();
+      return document.elementFromPoint(left + width / 2, top + height / 2);
+    };
+    const right = panes.getByRole('button', {name: 'Right'});
+    const left = panes.getByRole('button', {name: 'Left'});
+    const add = view.getByRole('button', {name: 'Add'});
+    for (const button of [right, left, add]) {
+      const target = hit(button);
+      t.ok(button.contains(target), `the pointer reaches ${button.textContent}`);
+      if (target) fireEvent.click(target);
+    }
+    t.equal(store.getActions().at(-1)?.config?.mapIndex, 0, 'Add creates a left-pane annotation');
+  } finally {
+    view.unmount();
+    t.end();
+  }
+});
 
 test('MapContainerFactory - display all options', t => {
   const onMapStyleLoaded = sinon.spy();

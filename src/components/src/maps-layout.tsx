@@ -30,6 +30,24 @@ const MapWrapper = styled.div<MapWrapperProps>`
   z-index: 0;
 `;
 
+// Keep the shared toolbar above both map surfaces and the divider. Blank space
+// in this layer must still pass pointer events through to the map and splitter.
+const SwipeControlsLayer = styled.div`
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+
+  :where(&) > * {
+    pointer-events: auto;
+  }
+`;
+
+// Outside Swipe Compare, controls render where their map mounted them.
+export const SwipeControlsContext = React.createContext<HTMLDivElement | null | undefined>(
+  undefined
+);
+
 const SwipeInputBlock = styled.div`
   position: absolute;
   top: 0;
@@ -60,6 +78,7 @@ export default function MapsLayoutFactory(): React.ComponentType<MapsLayoutProps
     onSetSwipeComparePercentage
   }) => {
     const containerElementRef = useRef<HTMLDivElement>(null);
+    const [controlsLayer, setControlsLayer] = useState<HTMLDivElement | null>(null);
     const [containerMounted, setContainerMounted] = useState(false);
     const childrenArray = React.Children.toArray(children);
     const isSwipe =
@@ -111,7 +130,11 @@ export default function MapsLayoutFactory(): React.ComponentType<MapsLayoutProps
 
     const maps = isSwipe ? (
       <>
-        <MapWrapper key={1}>{childrenArray[1]}</MapWrapper>
+        <MapWrapper key={1}>
+          <SwipeControlsContext.Provider value={controlsLayer}>
+            {childrenArray[1]}
+          </SwipeControlsContext.Provider>
+        </MapWrapper>
         <MapWrapper key={0} style={splitMapStyle}>
           {childrenArray[0]}
         </MapWrapper>
@@ -127,6 +150,7 @@ export default function MapsLayoutFactory(): React.ComponentType<MapsLayoutProps
             />
           </>
         )}
+        <SwipeControlsLayer ref={setControlsLayer} />
       </>
     ) : (
       childrenArray
