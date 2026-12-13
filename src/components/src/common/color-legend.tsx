@@ -194,17 +194,28 @@ const SwatchButton = styled(Button)`
   border: 0;
   border-radius: 0;
   background: transparent;
-  &[aria-pressed='true'],
-  &:focus-visible {
-    outline: 2px solid ${props => props.theme.textColorHl};
-    outline-offset: -1px;
+  &:hover,
+  &:focus,
+  &:active {
+    background: transparent;
+  }
+  &[aria-current='true'] .legend-row-color {
+    box-shadow: inset 0 0 0 2px ${props => props.theme.textColorHl},
+      inset 0 0 0 3px ${props => props.theme.panelBackground};
+  }
+  &:focus-visible .legend-row-color {
+    outline: 1px dashed ${props => props.theme.textColorHl};
+    outline-offset: 1px;
   }
 `;
 
 type SwatchInteraction = {
+  active: boolean;
   pinned: boolean;
   preview: () => void;
   leave: () => void;
+  focus: () => void;
+  blur: () => void;
   toggle: () => void;
 };
 
@@ -257,8 +268,9 @@ export function LegendRowFactory(
             type="button"
             aria-label={String(label)}
             aria-pressed={interaction.pinned}
-            onFocus={interaction.preview}
-            onBlur={interaction.leave}
+            aria-current={interaction.active || undefined}
+            onFocus={interaction.focus}
+            onBlur={interaction.blur}
             onClick={interaction.toggle}
           >
             <LegendColorDisplay color={color} />
@@ -573,11 +585,16 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
               interaction={
                 item && highlight
                   ? {
+                      active:
+                        highlight.active?.getRowClass === getRowClass &&
+                        highlight.active?.classIndex === i,
                       pinned:
                         highlight.pinned?.getRowClass === getRowClass &&
                         highlight.pinned?.classIndex === i,
-                      preview: () => highlight.setPreview(item),
-                      leave: () => highlight.setPreview(null),
+                      preview: () => highlight.setHovered(item),
+                      leave: () => highlight.setHovered(null),
+                      focus: () => highlight.focus(item),
+                      blur: () => highlight.focus(null),
                       toggle: () => highlight.togglePin(item)
                     }
                   : undefined

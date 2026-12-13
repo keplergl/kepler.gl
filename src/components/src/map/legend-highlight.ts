@@ -7,11 +7,18 @@ import type {LegendRangeHighlight} from '@kepler.gl/types';
 type Selection = LegendRangeHighlight | null;
 
 export function useLegendHighlight() {
-  const [preview, setPreview] = useState<Selection>(null);
+  const [hovered, setHovered] = useState<Selection>(null);
+  const [focused, setFocused] = useState<Selection>(null);
   const [pinned, setPinned] = useState<Selection>(null);
-  const active = preview ?? pinned;
+  const active = hovered ?? focused ?? pinned;
+  const focus = useCallback((item: Selection) => {
+    // Tabbing can move focus while the pointer stays over a different swatch.
+    if (item) setHovered(null);
+    setFocused(item);
+  }, []);
   const togglePin = useCallback((item: LegendRangeHighlight) => {
-    setPreview(null);
+    setHovered(null);
+    setFocused(null);
     setPinned(previous =>
       previous?.getRowClass === item.getRowClass && previous.classIndex === item.classIndex
         ? null
@@ -20,7 +27,8 @@ export function useLegendHighlight() {
   }, []);
   const release = useCallback((getRowClass: LegendRangeHighlight['getRowClass']) => {
     const clearSource = (item: Selection) => (item?.getRowClass === getRowClass ? null : item);
-    setPreview(clearSource);
+    setHovered(clearSource);
+    setFocused(clearSource);
     setPinned(clearSource);
   }, []);
   const hasSelection = Boolean(active);
@@ -28,7 +36,8 @@ export function useLegendHighlight() {
     if (!hasSelection) return;
     const clearOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setPreview(null);
+        setHovered(null);
+        setFocused(null);
         setPinned(null);
       }
     };
@@ -36,8 +45,8 @@ export function useLegendHighlight() {
     return () => document.removeEventListener('keydown', clearOnEscape);
   }, [hasSelection]);
   return useMemo(
-    () => ({active, pinned, setPreview, togglePin, release}),
-    [active, pinned, togglePin, release]
+    () => ({active, pinned, setHovered, focus, togglePin, release}),
+    [active, pinned, focus, togglePin, release]
   );
 }
 
