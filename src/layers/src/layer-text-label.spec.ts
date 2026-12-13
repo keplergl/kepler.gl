@@ -240,20 +240,17 @@ test('A pinned Point range reuses Arrow glyph positions, even with a label backg
   const manager = new LayerManager(device, {});
   const getRowClass = ({index}) => index;
   let positions: Float64Array;
-  const render = (classIndex: number) => {
+  const render = (getRadius?: (row: {index: number}) => number) => {
     const [, labels] = host.renderLayerWithLegend({
       idx: 0,
       visible: true,
-      data,
+      data: getRadius ? {...data, getRadius} : data,
       dataset,
       gpuFilter: dataset.gpuFilter,
       layerCallbacks: {},
       mapState: {latitude: 0, longitude: 0, zoom: 8},
-      interactionConfig: {
-        brush: {enabled: false, config: {size: 1}},
-        legend: {enabled: true, config: {highlightRanges: true}}
-      },
-      legendHighlight: {layerId: host.id, classIndex, getRowClass}
+      interactionConfig: {brush: {enabled: false, config: {size: 1}}},
+      legendHighlight: {layerId: host.id, classIndex: 0, getRowClass}
     });
     // Inspect the real glyph data before TextLayer needs a font atlas.
     const renderLabels = labels.renderLayers.bind(labels);
@@ -262,12 +259,20 @@ test('A pinned Point range reuses Arrow glyph positions, even with a label backg
       return [];
     };
     manager.setLayers([labels]);
-    return positions;
+    return {positions, offset: labels.props.getPixelOffset};
   };
   try {
-    const initial = render(0);
-    expect(initial.length).toBeGreaterThan(0);
-    expect(render(0)).toBe(initial);
+    host.config.textLabel[0].anchor = 'start';
+    const initial = render();
+    expect(initial.positions.length).toBeGreaterThan(0);
+    expect(render().positions).toBe(initial.positions);
+    host.config.textLabel[0].anchor = 'end';
+    expect(render().offset[0]).toBe(-initial.offset[0]);
+
+    const radius = ({index}) => index + 1;
+    const sized = render(radius);
+    expect(render(radius).positions).toBe(sized.positions);
+    expect(render(() => 2).offset({index: 0})).not.toEqual(sized.offset({index: 0}));
   } finally {
     manager.finalize();
     device.destroy();

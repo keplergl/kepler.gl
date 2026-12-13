@@ -31,9 +31,6 @@ import {createTargetArrowLayers} from '../arc-layer/target-arrow';
 import {default as KeplerTable} from '@kepler.gl/table';
 import {DataContainerInterface, maybeHexToGeo} from '@kepler.gl/utils';
 
-// Keep GeoArrow batches stable while a legend selection is pinned.
-const lineSublayers = {'geo-arrow-arc-layer': {type: EnhancedLineLayer}};
-
 export type LineLayerVisConfigSettings = {
   opacity: VisConfigNumber;
   sourceOpacity?: VisConfigNumber;
@@ -455,7 +452,11 @@ export default class LineLayer extends ArcLayer {
           brushingExtension,
           ...(useArrowLayer ? [arrowCPUFilterExtension] : [])
         ],
-        _subLayerProps: lineSublayers
+        _subLayerProps: {
+          'geo-arrow-arc-layer': {
+            type: EnhancedLineLayer
+          }
+        }
       }),
       // hover layer
       ...(hoveredObject

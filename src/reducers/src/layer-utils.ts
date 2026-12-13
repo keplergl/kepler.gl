@@ -382,9 +382,11 @@ function applyZoomOpacityToDeckLayer(deckLayer: any, factor: number): any {
 function renderLayerWithAnimation(
   layer: Layer,
   renderOptions: Parameters<Layer['renderLayer']>[0],
-  animationTimeMs?: number | null
+  animationTimeMs?: number | null,
+  legendHighlight?: LegendRangeHighlight
 ) {
   const {data, mapState, interactionConfig} = renderOptions;
+  const selected = legendHighlight?.layerId === layer.id;
   const animatedConfig = getLayerAnimatedConfig(layer, animationTimeMs);
   if (animatedConfig.isVisible === false) return [];
   const authoredConfig = layer.config;
@@ -421,15 +423,15 @@ function renderLayerWithAnimation(
     if (renderConfig !== authoredConfig) layer.config = renderConfig;
     const opts = {...renderOptions, data: frameData};
     rendered =
-      opts.legendHighlight && layer.supportsLegendHighlight
-        ? layer.renderLayerWithLegend(opts)
+      selected && layer.supportsLegendHighlight
+        ? layer.renderLayerWithLegend({...opts, legendHighlight})
         : layer.renderLayer(opts);
   } finally {
     if (renderConfig !== authoredConfig) layer.config = authoredConfig;
   }
-  const dimOtherLayer = renderOptions.fadeForLegend ? DECK_LEGEND_OPACITY_FACTOR : 1;
+  const fade = legendHighlight && !selected && interactionConfig.legend?.config?.fadeOtherLayers;
   const factor =
-    dimOtherLayer *
+    (fade ? DECK_LEGEND_OPACITY_FACTOR : 1) *
     getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig) *
     getLayerAnimationOpacityFactor(layer, animationTimeMs);
   return applyZoomOpacityToDeckLayer(rendered, factor);
@@ -478,15 +480,10 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
         objectHovered,
         visible,
         dataset,
-        experimentalContext,
-        legendHighlight: legendHighlight?.layerId === layer.id ? legendHighlight : undefined,
-        fadeForLegend: Boolean(
-          legendHighlight &&
-            legendHighlight.layerId !== layer.id &&
-            interactionConfig.legend?.config?.fadeOtherLayers
-        )
+        experimentalContext
       },
-      animationTimeMs
+      animationTimeMs,
+      legendHighlight
     );
   } catch (error) {
     // A synchronous renderer failure must not escape into React and unmount

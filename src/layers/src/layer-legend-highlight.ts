@@ -3,14 +3,21 @@
 
 import type {Layer} from '@deck.gl/core';
 import {GeoJsonLayer, TextLayer} from '@deck.gl/layers';
+import isEqual from 'es-toolkit/compat/isEqual';
 import {weakMapMemoize} from 'reselect';
 import {GeoArrowTextLayer} from '@kepler.gl/deckgl-arrow-layers';
 import {LEGEND_FADE_FACTOR} from '@kepler.gl/constants';
 import type {LegendRangeHighlight} from '@kepler.gl/types';
 import type {KeplerTable} from '@kepler.gl/table';
+import {isArrowTable} from '@kepler.gl/utils';
 
 type Row = {index: number};
 type RowClassifier = LegendRangeHighlight['getRowClass'];
+type RenderOptions = {
+  legendHighlight?: LegendRangeHighlight;
+  dataset: KeplerTable;
+  data?: {getRadius?: unknown};
+};
 const labelRow = (row: Row) => row;
 const colorKeys = ['getFillColor', 'getLineColor', 'getColor', 'getSourceColor', 'getTargetColor'];
 
@@ -34,14 +41,15 @@ function createAccessors(classify: RowClassifier, dataset: KeplerTable) {
         return [value[0], value[1], value[2], alpha];
       }
   );
-  return {dataContainer, dataRevision, classes, wrap};
+  const layouts = new Map<string, {sublayers: unknown; offset: unknown; offsetKey: unknown}>();
+  return {dataContainer, dataRevision, classes, wrap, layouts};
 }
 
 const accessors = new WeakMap<RowClassifier, ReturnType<typeof createAccessors>>();
 
 export function applyLegendDimming<T extends Layer>(
   rendered: T[],
-  {legendHighlight, dataset}: {legendHighlight?: LegendRangeHighlight; dataset: KeplerTable},
+  {legendHighlight, dataset, data}: RenderOptions,
   featureRow: (feature: any) => Row,
   hoveredCell?: Row
 ): T[] {
@@ -57,7 +65,7 @@ export function applyLegendDimming<T extends Layer>(
     cache = createAccessors(getRowClass, dataset);
     accessors.set(getRowClass, cache);
   }
-  const {wrap} = cache;
+  const {wrap, layouts} = cache;
   return rendered.map(layer => {
     const props = layer.props as Record<string, any>;
     const label = layer instanceof TextLayer || layer instanceof GeoArrowTextLayer;
@@ -68,6 +76,21 @@ export function applyLegendDimming<T extends Layer>(
       ? () => hoveredCell
       : featureRow;
     const updates: Record<string, unknown> = {};
+    // GeoArrow compares these options by identity. Keep equivalent layouts
+    // stable so a pinned range reuses Line batches and text glyph positions.
+    const sublayers = props._subLayerProps;
+    if (sublayers && isArrowTable(props.data)) {
+      const offset = props.getPixelOffset;
+      const offsetKey =
+        typeof offset === 'function'
+          ? [data?.getRadius, props.updateTriggers.getPixelOffset]
+          : offset;
+      const prev = layouts.get(layer.id);
+      if (prev && isEqual(prev.sublayers, sublayers) && isEqual(prev.offsetKey, offsetKey)) {
+        updates._subLayerProps = prev.sublayers;
+        if (label) updates.getPixelOffset = prev.offset;
+      } else layouts.set(layer.id, {sublayers, offset, offsetKey});
+    }
     const updateTriggers = {...props.updateTriggers};
     for (const key of label ? ['getSize', 'getBackgroundColor'] : colorKeys) {
       if (props[key] == null) continue;

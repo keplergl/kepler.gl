@@ -59,42 +59,13 @@ test.each([H3, S2, A5, Geohash, Icon])(
   }
 );
 
-let device: NullDevice;
-let manager: LayerManager;
-beforeEach(() => {
-  device = new NullDevice({});
-  manager = new LayerManager(device, {});
-  manager.setProps({
-    onError: error => {
-      throw error;
-    }
-  });
-});
-afterEach(() => {
-  manager.finalize();
-  device.destroy();
-});
-
 test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint %s)', multi => {
   const point = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()));
+  const a = [0, 0];
+  const b = [2, 2];
   const geometry = multi
-    ? arrow.vectorFromArray(
-        [
-          [
-            [0, 0],
-            [1, 1]
-          ],
-          [[2, 2]]
-        ],
-        new arrow.List(new arrow.Field('points', point))
-      )
-    : arrow.vectorFromArray(
-        [
-          [0, 0],
-          [2, 2]
-        ],
-        point
-      );
+    ? arrow.vectorFromArray([[a, [1, 1]], [b]], new arrow.List(new arrow.Field('points', point)))
+    : arrow.vectorFromArray([a, b], point);
   const batch = new arrow.Table({geometry});
   const table = batch.concat(batch);
   const getFillColor = jest.fn((): [number, number, number] => [10, 20, 30]);
@@ -105,6 +76,13 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
     'ARROW:extension:name',
     multi ? 'geoarrow.multipoint' : 'geoarrow.point'
   );
+  const device = new NullDevice({});
+  const manager = new LayerManager(device, {});
+  manager.setProps({
+    onError: error => {
+      throw error;
+    }
+  });
   const draw = (classIndex: number, opacity = 1) => {
     const [layer] = applyLegendDimming(
       [source.clone({opacity})],
@@ -114,43 +92,29 @@ test.each([false, true])('a pinned GeoArrow range reuses all batches (multipoint
     manager.setLayers([layer]);
     return layer.getSubLayers();
   };
-  const first = draw(1);
-  const data = first.map(layer => layer.props.data);
-  expect(data).toHaveLength(2);
-  const alphas = layers =>
-    layers.map(layer => {
-      const colors = layer.getAttributeManager().getAttributes().instanceFillColors.value;
-      return Array.from({length: layer.props.data.length}, (_, i) => colors[4 * i + 3]);
-    });
-  expect(alphas(first)).toEqual(
-    multi
-      ? [
-          [38, 38, 255],
-          [38, 38, 38]
-        ]
-      : [
-          [38, 255],
-          [38, 38]
-        ]
-  );
-  expect(getFillColor).toHaveBeenCalled();
-  expect(getRadius).toHaveBeenCalled();
-  getRowClass.mockClear();
-  getFillColor.mockClear();
-  getRadius.mockClear();
-  draw(1, 0.5).forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
-  expect(getFillColor).not.toHaveBeenCalled();
-  expect(getRadius).not.toHaveBeenCalled();
-  expect(alphas(draw(2))).toEqual(
-    multi
-      ? [
-          [38, 38, 38],
-          [255, 255, 38]
-        ]
-      : [
-          [38, 38],
-          [255, 38]
-        ]
-  );
-  expect(getRowClass).not.toHaveBeenCalled();
+  try {
+    const first = draw(1);
+    const data = first.map(layer => layer.props.data);
+    expect(data).toHaveLength(2);
+    const alphas = layers =>
+      layers.map(layer => {
+        const colors = layer.getAttributeManager().getAttributes().instanceFillColors.value;
+        return Array.from({length: layer.props.data.length}, (_, i) => colors[4 * i + 3]);
+      });
+    const faded = multi ? [38, 38, 38] : [38, 38];
+    expect(alphas(first)).toEqual([multi ? [38, 38, 255] : [38, 255], faded]);
+    expect(getFillColor).toHaveBeenCalled();
+    expect(getRadius).toHaveBeenCalled();
+    getRowClass.mockClear();
+    getFillColor.mockClear();
+    getRadius.mockClear();
+    draw(1, 0.5).forEach((layer, i) => expect(layer.props.data).toBe(data[i]));
+    expect(getFillColor).not.toHaveBeenCalled();
+    expect(getRadius).not.toHaveBeenCalled();
+    expect(alphas(draw(2))).toEqual([faded, multi ? [255, 255, 38] : [255, 38]]);
+    expect(getRowClass).not.toHaveBeenCalled();
+  } finally {
+    manager.finalize();
+    device.destroy();
+  }
 });
