@@ -281,14 +281,6 @@ export default abstract class AbstractTileLayer<
     const next = this.config;
     if (visConfig.dynamicColor && !next.visConfig.dynamicColor) {
       this.setDynamicColorDomain.cancel();
-      // Inferred fields can lack filterProps even after the tileset has loaded.
-      if (
-        next.colorField &&
-        next.colorScale === SCALE_TYPES.quantile &&
-        !isDomainQuantiles(next.colorField.filterProps?.domainQuantiles)
-      ) {
-        super.updateLayerConfig({colorScale: SCALE_TYPES.quantize});
-      }
       const {datasetId, datasets} = this.meta;
       this.updateLayerVisualChannel(datasets?.[datasetId || ''], 'color');
     } else if (

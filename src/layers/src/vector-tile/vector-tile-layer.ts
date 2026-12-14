@@ -721,12 +721,13 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const channel = this.visualChannels[channelKey];
     const field = this.config[channel.field];
     if (
+      field &&
       !(
-        isDomainQuantiles(field?.filterProps?.domainQuantiles) ||
+        isDomainQuantiles(field.filterProps?.domainQuantiles) ||
         (channelKey === 'color' && this.config.visConfig.dynamicColor) ||
         // Preserve saved Quantile only while the field is waiting to bind to the table.
-        (!field?.filterProps &&
-          (field?.fieldIdx ?? -1) < 0 &&
+        (!field.filterProps &&
+          (field.fieldIdx ?? -1) < 0 &&
           this.config[channel.scale] === SCALE_TYPES.quantile)
       )
     ) {

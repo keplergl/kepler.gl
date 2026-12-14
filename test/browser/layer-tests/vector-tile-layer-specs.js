@@ -65,8 +65,8 @@ test('#VectorTileLayer -> quantile options follow the selected channel', t => {
       );
       t.equal(
         layer.getScaleOptions('strokeColor').includes('quantile'),
-        stroke === quantileField,
-        'stroke quantiles depend only on stroke metadata'
+        stroke === null || stroke === quantileField,
+        'stroke keeps its default without a field and uses metadata when a field is selected'
       );
     }
   }
@@ -87,6 +87,18 @@ test('#VectorTileLayer -> quantile options follow the selected channel', t => {
     );
     layer.config[`${channel}Scale`] = 'quantize';
   }
+  layer.updateLayerVisConfig({dynamicColor: true});
+  layer.updateLayerConfig({colorScale: 'quantile'});
+  layer.updateLayerVisConfig({dynamicColor: false});
+  t.equal(layer.config.colorScale, 'quantile', 'disabling Dynamic preserves Quantile while loading');
+  layer.updateLayerConfig({colorField: quantileField});
+  layer.updateLayerVisualChannel(undefined, 'color');
+  t.deepEqual(
+    layer.config.colorDomain,
+    quantileField.filterProps.domainQuantiles,
+    'uses loaded quantiles'
+  );
+
   layer.config.colorField = field;
   layer.config.strokeColorField = field;
   layer.config.visConfig.dynamicColor = true;
@@ -267,6 +279,11 @@ test('#VectorTileLayer -> switching stroke fields drops unsupported Quantile and
   const {getLineColor} = render().props;
   t.deepEqual(getLineColor(feature('30.5')), [0, 0, 0], 'lower stroke uses the first color');
   t.deepEqual(getLineColor(feature('90.5')), [255, 255, 255], 'upper stroke uses the last color');
+
+  setColorChannel({strokeColorField: null}, 'strokeColor');
+  t.equal(layer.config.strokeColorScale, 'quantile', 'clearing restores the stroke default');
+  setColorChannel({strokeColorField: score}, 'strokeColor');
+  t.deepEqual(layer.config.strokeColorDomain, domainQuantiles, 'uses quantiles after reselection');
   t.end();
 });
 
