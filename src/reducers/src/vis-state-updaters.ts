@@ -1238,8 +1238,19 @@ export function layerTypeChangeUpdater(
         ? state.layerClasses[newType].findDefaultLayerProps(state.datasets[newLayer.config.dataId])
         : null;
 
+    const configToCopy = {...oldLayer.config};
+    if (
+      AGGREGATION_COUNT_LAYER_TYPES.has(newType) &&
+      !AGGREGATION_COUNT_LAYER_TYPES.has(oldLayer.type)
+    ) {
+      // Aggregate bins can display Point Count. Dataset label fields and styles belong to the source.
+      const hadLabels = oldLayer.config.textLabel.some(label => label.field);
+      configToCopy.textLabel = newLayer.config.textLabel.map(label =>
+        hadLabels ? label : {...label, field: null}
+      );
+    }
     newLayer.assignConfigToLayer(
-      oldLayer.config,
+      configToCopy,
       oldLayer.visConfigSettings,
       state.datasets,
       defaultLayerProps

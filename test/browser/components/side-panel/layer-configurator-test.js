@@ -209,10 +209,13 @@ test('Components -> LayerConfigurator localizes the aggregation count label', t 
   t.end();
 });
 
-test('Components -> adding Point Count after converting an unlabeled point layer', t => {
+test('Components -> adding Point Count after converting a point layer with a cleared styled label', t => {
   const initial = StateWFiles.visState;
   const point = new LayerClasses.point({dataId: testCsvDataId});
-  point.updateLayerConfig({...initial.layers[0].config, textLabel: [{...DEFAULT_TEXT_LABEL}]});
+  point.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [{...DEFAULT_TEXT_LABEL, field: null, size: 32}]
+  });
   let state = visStateReducer(
     {...initial, layers: [point], layerData: [initial.layerData[0]]},
     VisStateActions.layerTypeChange(point, 'cluster')
@@ -252,6 +255,7 @@ test('Components -> adding Point Count after converting an unlabeled point layer
     t.equal(labels.length, 1, 'creates one count label');
     const [count] = labels;
     t.equal(count.field.name, 'pointCount', 'assigns the synthetic count field');
+    t.equal(count.size, DEFAULT_TEXT_LABEL.size, 'discards the cleared point label size');
     t.deepEqual([count.anchor, count.alignment], ['middle', 'center'], 'centers the count');
     t.equal(count.collisionEnabled, true, 'filters overlapping counts');
     t.equal(count.outlineWidth, 1, 'uses the count outline');

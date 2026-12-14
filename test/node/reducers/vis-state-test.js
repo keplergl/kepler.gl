@@ -1809,6 +1809,39 @@ test('#visStateReducer -> Point labels can select and clear rotation after a typ
   t.end();
 });
 
+test('#visStateReducer -> converting dataset labels to aggregate counts resets their fields and styling', t => {
+  const initial = StateWFiles.visState;
+  const point = new LayerClasses.point({dataId: testCsvDataId});
+  const [first, second] = initial.datasets[testCsvDataId].fields;
+  point.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [
+      {...DEFAULT_TEXT_LABEL, field: first, size: 32, anchor: 'end'},
+      {...DEFAULT_TEXT_LABEL, field: second, background: true}
+    ]
+  });
+  const state = {...initial, layers: [point], layerData: [initial.layerData[0]]};
+
+  for (const type of ['cluster', 'grid', 'hexagon']) {
+    const converted = reducer(state, VisStateActions.layerTypeChange(point, type));
+    const [layer] = converted.layers;
+    const [expected] = new LayerClasses[type]({dataId: testCsvDataId}).config.textLabel;
+    const [count] = layer.config.textLabel;
+    t.deepEqual(
+      layer.config.textLabel.map(label => [label.field?.name, label.field?.fieldIdx]),
+      [['pointCount', -1]],
+      `${type} replaces all dataset labels with one synthetic count`
+    );
+    t.deepEqual(
+      {...count, field: null},
+      {...expected, field: null},
+      `${type} uses its count style`
+    );
+  }
+
+  t.end();
+});
+
 test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE -> cluster point count is added once', t => {
   const initialState = StateWFiles.visState;
   const pointLayer = initialState.layers.find(l => l.type === 'point');
