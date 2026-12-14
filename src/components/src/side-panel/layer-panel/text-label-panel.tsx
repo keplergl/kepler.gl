@@ -476,7 +476,7 @@ function TextLabelPanelFactory(
   }: TextLabelPanelProps) {
     const intl = useIntl();
     const uniqueId = useId();
-    const panelId = id ?? uniqueId;
+    const panelId = id ? `${id}-${uniqueId}` : uniqueId;
     const [selected, setSelected] = useState(0);
     const [adding, setAdding] = useState(false);
     const [expanded, setExpanded] = useState(false);

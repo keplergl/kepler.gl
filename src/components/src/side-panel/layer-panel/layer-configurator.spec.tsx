@@ -810,6 +810,7 @@ test('Point draw order selects a numeric field independently and survives a save
 
 function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
   const updateLayerConfig = jest.fn();
+  const updateLayerTextLabel = jest.fn();
   const view = renderWithTheme(
     <IntlWrapper>
       <LayerConfigurator
@@ -822,12 +823,40 @@ function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
         updateLayerVisConfig={jest.fn()}
         updateLayerVisualChannelConfig={jest.fn()}
         updateLayerColorUI={jest.fn()}
-        updateLayerTextLabel={jest.fn()}
+        updateLayerTextLabel={updateLayerTextLabel}
       />
     </IntlWrapper>
   );
-  return {view, updateLayerConfig};
+  return {view, updateLayerConfig, updateLayerTextLabel};
 }
+
+test('label captions update only their own map when both maps use the same saved layer ID', async () => {
+  const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+  const fields = [{name: 'city', displayName: 'City', type: 'string', format: '', fieldIdx: 0}];
+  await dataset.importData({data: {fields, rows: [['Oakland']]}});
+
+  function openMapEditor() {
+    const layer = new KeplerGlLayers.PointLayer({id: 'saved-points', dataId: dataset.id});
+    layer.updateLayerConfig({
+      textLabel: [{...layer.config.textLabel[0], field: dataset.fields[0]}]
+    });
+    const {view, updateLayerTextLabel} = renderColumnConfigurator(layer, dataset);
+    const labels = within(view.container);
+    fireEvent.click(labels.getByRole('button', {name: 'Show label settings'}));
+    fireEvent.click(labels.getByRole('button', {name: 'Effects'}));
+    return {labels, updateLayerTextLabel};
+  }
+
+  const first = openMapEditor();
+  const second = openMapEditor();
+  fireEvent.click(second.labels.getByText('Hide overlapping labels'));
+  fireEvent.click(second.labels.getByText('Background'));
+  expect(second.updateLayerTextLabel.mock.calls).toEqual([
+    ['all', 'collisionEnabled', true],
+    [0, 'background', true]
+  ]);
+  expect(first.updateLayerTextLabel).not.toHaveBeenCalled();
+});
 
 test('switches saved point labels by keyboard and lets the whole editor scroll with the sidebar', async () => {
   const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
