@@ -9,6 +9,7 @@ import {hexToRgb} from '@kepler.gl/utils';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Themes} from '@kepler.gl/constants';
 import {ColorRange, HexColor, RGBColor} from '@kepler.gl/types';
+import {Button} from '../../common/styled-components';
 
 import CustomPicker from './custom-picker';
 import PresetColorPalette from './color-palette-preset';
@@ -30,6 +31,7 @@ const StyledColorPickerTop = styled.div`
   .color-palette-tab {
     padding: 8px 0;
     margin: 0 8px;
+    border-radius: 0;
     color: ${({theme}) => theme.subtextColor};
     border-bottom: 2px;
     border-bottom-style: solid;
@@ -48,13 +50,16 @@ const StyledColorPickerTop = styled.div`
 const ColorPickerTop = ({setMode, mode}) => (
   <StyledColorPickerTop>
     {Object.keys(MODE).map(modeId => (
-      <div
+      <Button
+        link
+        type="button"
+        aria-pressed={mode === modeId}
         onClick={() => setMode(modeId)}
         key={modeId}
         className={classnames('color-palette-tab', {active: mode === modeId})}
       >
         <FormattedMessage id={`color.${modeId}`} />
-      </div>
+      </Button>
     ))}
   </StyledColorPickerTop>
 );

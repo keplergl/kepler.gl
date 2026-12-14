@@ -16,6 +16,7 @@ import {Button, ButtonGroup, PanelLabel, SidePanelSection} from '../../common/st
 import Switch from '../../common/switch';
 import ColorSelectorFactory from './color-selector';
 import LayerConfigGroupFactory from './layer-config-group';
+import LabelPlacementPicker from './label-placement-picker';
 
 // Keep both actions on the group heading, outside the collapsible editor.
 const LabelGroup = styled.div<{$hasLabels: boolean}>`
@@ -173,11 +174,6 @@ const SettingRow = styled(SidePanelSection)<{$wide?: boolean}>`
     margin-right: -6px;
     text-align: center;
   }
-  .color-selector__dropdown {
-    position: absolute;
-    left: 0;
-    right: 0;
-  }
 `;
 
 const ColorControl = styled.div`
@@ -192,6 +188,7 @@ const OverlapSetting = styled(SwitchWrapper)`
 
 type TextLabelPanelProps = {
   id?: string;
+  aboveAlignment?: 'top' | 'bottom';
   fields: Field[];
   enableAngleField?: boolean;
   textLabel: LayerTextLabel[];
@@ -335,15 +332,16 @@ function TextLabelPanelFactory(
     section,
     id,
     angleFields,
+    aboveAlignment,
     onChange
   }: {
     label: LayerTextLabel;
     section: string;
     id: string;
     angleFields: Field[];
+    aboveAlignment: 'top' | 'bottom';
     onChange: (prop: keyof LayerTextLabel, value: unknown) => void;
   }) {
-    const intl = useIntl();
     const colorRow = (
       prop: 'color' | 'outlineColor' | 'backgroundColor',
       labelId: string,
@@ -407,29 +405,18 @@ function TextLabelPanelFactory(
       return (
         <>
           <SettingRow $wide>
-            <PanelLabel>
-              <FormattedMessage id="panel.text.textAnchor" />
+            <PanelLabel id={`${id}-position`}>
+              <FormattedMessage id="panel.text.position.label" />
             </PanelLabel>
-            <ItemSelector
-              intl={intl}
-              {...LAYER_TEXT_CONFIGS.textAnchor}
-              showArrow
-              dismissOnTab
-              selectedItems={label.anchor}
-              onChange={v => onChange('anchor', v)}
-            />
-          </SettingRow>
-          <SettingRow $wide>
-            <PanelLabel>
-              <FormattedMessage id="panel.text.alignment" />
-            </PanelLabel>
-            <ItemSelector
-              intl={intl}
-              {...LAYER_TEXT_CONFIGS.textAlignment}
-              showArrow
-              dismissOnTab
-              selectedItems={label.alignment}
-              onChange={v => onChange('alignment', v)}
+            <LabelPlacementPicker
+              labelledBy={`${id}-position`}
+              anchor={label.anchor}
+              alignment={label.alignment}
+              aboveAlignment={aboveAlignment}
+              onChange={(anchor, alignment) => {
+                if (anchor !== label.anchor) onChange('anchor', anchor);
+                if (alignment !== label.alignment) onChange('alignment', alignment);
+              }}
             />
           </SettingRow>
           {angleFields.length > 0 && (
@@ -481,6 +468,7 @@ function TextLabelPanelFactory(
 
   const TextLabelPanel = memo(function TextLabelPanel({
     id,
+    aboveAlignment = 'top',
     fields,
     enableAngleField,
     textLabel,
@@ -600,6 +588,7 @@ function TextLabelPanelFactory(
                 id={`${panelId}-label-${active.index}`}
                 label={textLabel[active.index]}
                 angleFields={angleFields}
+                aboveAlignment={aboveAlignment}
                 onChange={(prop, value) => updateLayerTextLabel(active.index, prop, value)}
               />
               <OverlapSetting>

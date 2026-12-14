@@ -168,9 +168,13 @@ test('Components -> LayerConfigurator.mount -> default prop 1', t => {
 
 test('Components -> LayerConfigurator localizes the aggregation count label', t => {
   const layer = new KeplerGlLayers.ClusterLayer({id: 'cluster', dataId: testCsvDataId});
+  const changed = sinon.spy();
+  layer.updateLayerConfig({
+    textLabel: [{...layer.config.textLabel[0], anchor: 'end', alignment: 'bottom'}]
+  });
   const view = renderWithTheme(
     <IntlWrapper locale="es">
-      <LayerConfigurator {...defaultProps} layer={layer} />
+      <LayerConfigurator {...defaultProps} layer={layer} updateLayerTextLabel={changed} />
     </IntlWrapper>
   );
   const heading = within(view.container).getByText(messages.es['panel.text.label']);
@@ -178,6 +182,23 @@ test('Components -> LayerConfigurator localizes the aggregation count label', t 
   t.ok(
     within(heading.closest('.layer-config-group')).getByText('Recuento de puntos'),
     'should render the localized Point Count field name'
+  );
+  const labels = within(heading.closest('.layer-config-group'));
+  fireEvent.click(
+    labels.getByRole('button', {name: messages.es['annotationManager.textPlacement']})
+  );
+  t.ok(
+    labels.getByRole('radio', {name: messages.es['panel.text.position.aboveLeft'], checked: true}),
+    'saved aggregate baseline places the count above left'
+  );
+  fireEvent.click(labels.getByRole('radio', {name: messages.es['panel.text.position.belowRight']}));
+  t.deepEqual(
+    changed.args,
+    [
+      [0, 'anchor', 'start'],
+      [0, 'alignment', 'top']
+    ],
+    'aggregate placement sets the correct anchor and text baseline'
   );
   view.unmount();
   t.end();
@@ -309,6 +330,8 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.ok(rendered.notCalled, 'unchanged camera-driven parent renders skip label controls');
 
     const text = within(view.container);
+    const user = userEvent.setup();
+    const palette = () => text.queryByRole('dialog', {name: 'Color Picker'});
     const fieldName = field => field.displayName || field.name;
     const addButton = () => text.getByRole('button', {name: 'Add label'});
     const popup = () => within(text.getByRole('dialog'));
@@ -352,15 +375,32 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.equal(text.getAllByLabelText('Size (px)').length, 1, 'only one label editor is mounted');
     t.notOk(text.queryByText(fieldName(fields[0])), 'inactive fields only appear in the picker');
     const originalColor = layer.config.textLabel[0].color;
-    fireEvent.click(view.container.querySelector('.color-selector__selector__block'));
-    const preset = view.container.querySelector('.single-color-palette__block');
-    fireEvent.click(preset);
+    const colorTrigger = within(text.getByRole('group', {name: 'Color'})).getByRole('button');
+    colorTrigger.focus();
+    await user.keyboard('{Enter}');
+    t.ok(
+      palette() && !colorTrigger.closest('.layer-config-group').contains(palette()),
+      'the color palette opens outside the clipping sidebar'
+    );
+    const currentPreset = palette().querySelector('.single-color-palette__block[tabindex="0"]');
+    currentPreset.focus();
+    await user.keyboard('{ArrowDown}');
+    const preset = document.activeElement;
+    t.notEqual(preset, currentPreset, 'arrow keys move between presets');
+    await user.keyboard('{Enter}');
     t.equal(
       `rgb(${layer.config.textLabel[1].color.join(', ')})`,
       preset.style.backgroundColor,
       'choosing a swatch applies the preset color to the active label'
     );
     t.deepEqual(layer.config.textLabel[0].color, originalColor, 'the other label keeps its color');
+    await user.keyboard('{Escape}');
+    t.notOk(palette(), 'Escape closes the color picker');
+    t.equal(
+      document.activeElement,
+      colorTrigger,
+      'closing the palette returns focus to its swatch'
+    );
     editSize(24);
     t.equal(state.layers[0], layer, 'the reducer retains the same layer instance');
     t.notEqual(layer.config.textLabel, previousLabels, 'the reducer replaces the label array');
@@ -387,17 +427,11 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     fireEvent.blur(width);
     t.equal(outline(), outlineRow, 'enabling the outline keeps its color row in place');
     fireEvent.click(swatch(outlineRow));
-    t.ok(
-      outlineRow.querySelector('.single-color-palette'),
-      'positive outline width enables the picker'
-    );
+    t.ok(palette(), 'positive outline width enables the picker');
     fireEvent.change(width, {target: {value: '0'}});
     fireEvent.blur(width);
     t.ok(swatch(outlineRow).closest('[inert]'), 'returning to zero disables the outline picker');
-    t.notOk(
-      outlineRow.querySelector('.single-color-palette'),
-      'disabling the outline closes its palette'
-    );
+    t.notOk(palette(), 'disabling the outline closes its palette');
     fireEvent.change(width, {target: {value: '0.5'}});
     fireEvent.blur(width);
     select(fields[1]);
@@ -417,7 +451,11 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       'the background switch edits the active label'
     );
     fireEvent.click(swatch(backgroundRow));
-    const backgroundPreset = backgroundRow.querySelector('.single-color-palette__block');
+    t.ok(
+      within(palette()).getByText('Opacity'),
+      'the effect palette shows the translated opacity caption'
+    );
+    const backgroundPreset = palette().querySelector('.single-color-palette__block');
     fireEvent.click(backgroundPreset);
     const savedBackground = layer.config.textLabel[0].backgroundColor;
     t.equal(
@@ -431,32 +469,57 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       swatch(backgroundRow).closest('[inert]'),
       'turning off the background disables its picker'
     );
-    t.notOk(
-      backgroundRow.querySelector('.single-color-palette'),
-      'disabling the background closes its palette'
-    );
+    t.notOk(palette(), 'disabling the background closes its palette');
     fireEvent.click(bg);
     t.notOk(
       swatch(backgroundRow).closest('[inert]'),
       'turning the background back on enables its picker'
     );
-    t.notOk(
-      backgroundRow.querySelector('.single-color-palette'),
-      'enabling the background leaves its palette closed'
-    );
+    t.notOk(palette(), 'enabling the background leaves its palette closed');
     t.deepEqual(
       layer.config.textLabel[0].backgroundColor,
       savedBackground,
       'toggling preserves the chosen background color and opacity'
     );
     fireEvent.click(text.getByRole('button', {name: 'Placement'}));
-    t.ok(text.getByText('Text anchor'), 'placement reveals the anchor setting');
+    const positions = within(text.getByRole('radiogroup', {name: 'Position'}));
+    t.ok(
+      positions.getByRole('radio', {name: 'Right', checked: true}),
+      'shows the saved point placement'
+    );
+    const otherPlacement = layer.config.textLabel[1];
+    for (const [name, anchor, alignment] of [
+      ['Above left', 'end', 'top'],
+      ['Above', 'middle', 'top'],
+      ['Above right', 'start', 'top'],
+      ['Left', 'end', 'center'],
+      ['Center', 'middle', 'center'],
+      ['Right', 'start', 'center'],
+      ['Below left', 'end', 'bottom'],
+      ['Below', 'middle', 'bottom'],
+      ['Below right', 'start', 'bottom']
+    ]) {
+      fireEvent.click(positions.getByRole('radio', {name}));
+      const label = layer.config.textLabel[0];
+      t.deepEqual(
+        [label.anchor, label.alignment],
+        [anchor, alignment],
+        `places the point label at ${name}`
+      );
+    }
+    positions.getByRole('radio', {name: 'Below right', checked: true}).focus();
+    await user.keyboard('{ArrowUp}');
+    t.equal(
+      document.activeElement,
+      positions.getByRole('radio', {name: 'Right', checked: true}),
+      'keyboard placement moves focus and the label together'
+    );
+    t.equal(layer.config.textLabel[1], otherPlacement, 'placement updates only the active label');
     t.ok(
       text.getByText('Rotation field (degrees)'),
       'point layers offer rotation with numeric fields'
     );
 
-    const user = userEvent.setup();
     const overlap = text.getByRole('checkbox', {name: 'Hide overlapping labels'});
     await user.click(text.getByText('Hide overlapping labels'));
     t.ok(

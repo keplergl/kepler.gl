@@ -613,6 +613,8 @@ export default function LayerConfiguratorFactory(
     return (
       <TextLabelPanel
         {...props}
+        // Count labels use the text baseline directly, without the point-radius offset.
+        aboveAlignment="bottom"
         fields={[createPointCountLabelField(intl.formatMessage({id: 'property.pointCount'}))]}
       />
     );

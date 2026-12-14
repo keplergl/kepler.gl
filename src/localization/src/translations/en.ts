@@ -78,6 +78,18 @@ export default {
       backgroundColor: 'Background color',
       textAnchor: 'Text anchor',
       alignment: 'Alignment',
+      position: {
+        label: 'Position',
+        aboveLeft: 'Above left',
+        above: 'Above',
+        aboveRight: 'Above right',
+        left: 'Left',
+        center: 'Center',
+        right: 'Right',
+        belowLeft: 'Below left',
+        below: 'Below',
+        belowRight: 'Below right'
+      },
       addMoreLabel: 'Add label',
       showSettings: 'Show label settings',
       hideSettings: 'Hide label settings',
