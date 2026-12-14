@@ -30,6 +30,7 @@ import {
   AGGREGATION_COUNT_LAYER_TYPES,
   Layer,
   createPointCountLabelField,
+  isPointCountLabel,
   migrateLegacyScenegraphVisConfig,
   POINT_COUNT_FIELD_NAME
 } from '@kepler.gl/layers';
@@ -61,6 +62,7 @@ import {
   ParsedEffect,
   LayerColumns,
   LayerColumn,
+  LayerTextLabel,
   ParsedFilter,
   NestedPartial,
   SavedAnimationConfig,
@@ -1220,7 +1222,7 @@ export function validateSavedTextLabel(
   );
 
   // validate field
-  return savedTextLabels.map(textLabel => {
+  const labels = savedTextLabels.map(textLabel => {
     let field = null;
     if (textLabel.field) {
       // Cluster, hexbin, and grid persist a synthetic point-count field that
@@ -1237,7 +1239,7 @@ export function validateSavedTextLabel(
       throw new Error(`Layer has invalid text label field: ${JSON.stringify(textLabel.field)}`);
     }
 
-    return Object.keys(layerTextLabel).reduce(
+    return Object.keys(layerTextLabel).reduce<Partial<LayerTextLabel>>(
       (accu, key) => ({
         ...accu,
         // Keep explicit false / 0. `||` would replace a saved collisionEnabled
@@ -1251,6 +1253,15 @@ export function validateSavedTextLabel(
         : {}
     );
   });
+
+  // Older conversions copied dataset labels and their empty slots into aggregate layers.
+  if (
+    countLabelLayer &&
+    savedTextLabels.some(({field}) => field && field.name !== POINT_COUNT_FIELD_NAME)
+  ) {
+    return labels.filter(isPointCountLabel);
+  }
+  return labels;
 }
 
 /**

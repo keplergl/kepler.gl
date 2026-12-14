@@ -14,7 +14,7 @@ import {KeplerTable} from '@kepler.gl/table';
 import {Int64, Uint64, Table, vectorFromArray} from 'apache-arrow';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import {VisStateActions} from '@kepler.gl/actions';
-import {visStateReducer} from '@kepler.gl/reducers';
+import {mergeLayers, serializeLayer, visStateReducer} from '@kepler.gl/reducers';
 import {DEFAULT_TEXT_LABEL} from '@kepler.gl/constants';
 
 import {
@@ -267,6 +267,41 @@ test('Components -> adding Point Count after converting a point layer with a cle
   t.deepEqual([count.anchor, count.alignment], ['middle', 'center'], 'centers the count');
   t.equal(count.collisionEnabled, true, 'filters overlapping counts');
   t.equal(count.outlineWidth, 1, 'uses the count outline');
+  t.end();
+});
+
+test('Components -> reopening an older aggregate map and adding Point Count', t => {
+  const initial = StateWFiles.visState;
+  const field = initial.datasets[testCsvDataId].fields[0];
+  for (const type of ['cluster', 'grid', 'hexagon']) {
+    const layer = new LayerClasses[type]({
+      dataId: testCsvDataId,
+      columns: initial.layers[0].config.columns
+    });
+    // Older conversions copied the Point layer's dataset labels and empty slots.
+    layer.updateLayerConfig({
+      textLabel: [
+        {...DEFAULT_TEXT_LABEL, field},
+        {...DEFAULT_TEXT_LABEL, size: 31}
+      ]
+    });
+    const saved = serializeLayer(layer, initial.schema);
+    const reopened = mergeLayers(
+      {...initial, layers: [], layerOrder: [], layerData: []},
+      [saved],
+      true
+    );
+    t.notOk(
+      reopened.layers[0].config.textLabel.some(label => label.field),
+      `${type} reopens unlabeled`
+    );
+    const labels = addLabelInConfigurator(reopened, 'Point Count');
+    t.deepEqual(
+      labels.map(label => [label.field?.name, label.field?.fieldIdx, label.collisionEnabled]),
+      [['pointCount', -1, true]],
+      `${type} adds one synthetic count with collision filtering enabled`
+    );
+  }
   t.end();
 });
 
