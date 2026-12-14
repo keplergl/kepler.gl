@@ -90,7 +90,7 @@ GeoJSON layers can display either paths, polygons or points. For example, a path
 
 ![H3 layer - contour](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/c-h3-layer.png 'H3 layer')
 
-H3 layers visualize spatial data using [H3 Hexagonal Hierarchical Spatial Index](https://eng.uber.com/h3/).
+H3 layers visualize spatial data using [H3 Hexagonal Hierarchical Spatial Index](https://www.uber.com/blog/h3/).
 
 To use H3 layer, you need a `hex_id` in your dataset, which can be generated using [h3-js](https://github.com/uber/h3-js) from latitude, longitude and resolution.
 

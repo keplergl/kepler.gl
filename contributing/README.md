@@ -98,8 +98,8 @@ $ git checkout -b my-fix-branch master
 [git-bug]: https://github.com/keplergl/kepler.gl/issues/new?template=bug_report.md
 [stack]: https://stackoverflow.com/questions/tagged/kepler.gl
 [api-docs]: https://github.com/keplergl/kepler.gl/tree/master/docs
-[website]: https://keplergl.github.io/kepler.gl
-[user-guide]: https://github.com/keplergl/kepler.gl/blob/master/docs/a-introduction.md
+[website]: https://kepler.gl
+[user-guide]: https://github.com/keplergl/kepler.gl/blob/master/docs/user-guides/README.md
 [roadmap]: https://github.com/keplergl/kepler.gl/wiki/Roadmap
 [developers]: DEVELOPERS.md
 [developers.commits]: ./#commits
