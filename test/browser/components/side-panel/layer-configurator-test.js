@@ -42,7 +42,12 @@ import {
 import {LayerClasses} from '@kepler.gl/layers';
 import {messages} from '@kepler.gl/localization';
 
-import {StateWFiles, StateWTripGeojson, testCsvDataId} from 'test/helpers/mock-state';
+import {
+  StateWFiles,
+  StateWTripGeojson,
+  testCsvDataId,
+  testGeoJsonDataId
+} from 'test/helpers/mock-state';
 import {
   IntlWrapper,
   mountWithTheme,
@@ -202,6 +207,51 @@ test('Components -> LayerConfigurator localizes the aggregation count label', t 
   );
   view.unmount();
   t.end();
+});
+
+test('Components -> GeoJSON label placement uses the selected side of the centroid', t => {
+  const {datasets} = StateWFiles.visState;
+  const dataset = datasets[testGeoJsonDataId];
+  const [props] = LayerClasses.geojson.findDefaultLayerProps(dataset).props;
+  const layer = new LayerClasses.geojson({...props, dataId: dataset.id});
+  layer.setInitialLayerConfig(dataset);
+  const field = dataset.fields.find(f => f.name === 'ZIP_CODE');
+  layer.updateLayerConfig({
+    textLabel: [{...DEFAULT_TEXT_LABEL, field, anchor: 'middle', alignment: 'top'}]
+  });
+  const changed = sinon.spy();
+  const view = renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator {...defaultProps} layer={layer} updateLayerTextLabel={changed} />
+    </IntlWrapper>
+  );
+  try {
+    const labels = within(view.container);
+    fireEvent.click(labels.getByRole('button', {name: 'Show label settings'}));
+    fireEvent.click(labels.getByRole('button', {name: 'Placement'}));
+    t.ok(labels.getByRole('radio', {name: 'Below', checked: true}), 'reads the saved baseline');
+    t.ok(changed.notCalled, 'opening the picker preserves the saved placement');
+    fireEvent.click(labels.getByRole('radio', {name: 'Above'}));
+    t.deepEqual(
+      changed.args,
+      [[0, 'alignment', 'bottom']],
+      'Above puts the bottom edge at the centroid'
+    );
+    const [index, property, value] = changed.firstCall.args;
+    layer.updateLayerConfig({textLabel: [{...layer.config.textLabel[index], [property]: value}]});
+    const [, label] = layer.renderLayer({
+      data: layer.formatLayerData(datasets, {}),
+      gpuFilter: dataset.gpuFilter,
+      visible: true,
+      interactionConfig: {tooltip: {enabled: false}},
+      mapState: StateWFiles.mapState
+    });
+    t.equal(label.props.getAlignmentBaseline, 'bottom', 'draws the text above its coordinate');
+    t.deepEqual(label.props.getPixelOffset, [0, 0], 'keeps the text baseline at the centroid');
+  } finally {
+    view.unmount();
+    t.end();
+  }
 });
 
 test('Components -> LayerConfigurator switches cluster radius units and preserves both values', t => {

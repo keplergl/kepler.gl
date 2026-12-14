@@ -2074,6 +2074,7 @@ export default function LayerConfiguratorFactory(
           {/* text label */}
           <TextLabelPanel
             id={layer.id}
+            aboveAlignment="bottom"
             fields={visConfiguratorProps.fields}
             updateLayerTextLabel={this.props.updateLayerTextLabel}
             textLabel={layer.config.textLabel}

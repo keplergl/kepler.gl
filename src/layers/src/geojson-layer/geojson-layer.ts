@@ -42,7 +42,7 @@ import {
   isLayerHoveredFromArrow,
   getHoveredObjectFromArrow
 } from '../layer-utils';
-import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
+import {formatTextLabelData} from '../layer-text-label';
 import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import GeojsonLayerIcon from './geojson-layer-icon';
 import {
@@ -1125,7 +1125,6 @@ export default class GeoJsonLayer extends Layer {
 
     const {data, ...props} = dataProps;
 
-    const getPixelOffset = getTextOffsetByRadius(radiusScale, dataProps.getRadius, mapState);
     const sharedProps = {
       getFilterValue: dataProps.getFilterValue,
       extensions: [...defaultLayerProps.extensions, new FilterArrowExtension()],
@@ -1229,7 +1228,8 @@ export default class GeoJsonLayer extends Layer {
                   props.getElevationOffset
                 ),
               sharedProps,
-              getPixelOffset,
+              // Place the text baseline at the feature centroid.
+              getPixelOffset: () => [0, 0],
               updateTriggers: {
                 ...updateTriggers,
                 getPosition: updateTriggers.getElevationOffset
