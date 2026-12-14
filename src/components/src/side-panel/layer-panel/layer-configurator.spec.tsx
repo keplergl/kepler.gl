@@ -810,6 +810,7 @@ test('Point draw order selects a numeric field independently and survives a save
 
 function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
   const updateLayerConfig = jest.fn();
+  const updateLayerTextLabel = jest.fn();
   const view = renderWithTheme(
     <IntlWrapper>
       <LayerConfigurator
@@ -822,14 +823,42 @@ function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
         updateLayerVisConfig={jest.fn()}
         updateLayerVisualChannelConfig={jest.fn()}
         updateLayerColorUI={jest.fn()}
-        updateLayerTextLabel={jest.fn()}
+        updateLayerTextLabel={updateLayerTextLabel}
       />
     </IntlWrapper>
   );
-  return {view, updateLayerConfig};
+  return {view, updateLayerConfig, updateLayerTextLabel};
 }
 
-test('expands all four point label editors into the side panel scroll area', async () => {
+test('label captions update only their own map when both maps use the same saved layer ID', async () => {
+  const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+  const fields = [{name: 'city', displayName: 'City', type: 'string', format: '', fieldIdx: 0}];
+  await dataset.importData({data: {fields, rows: [['Oakland']]}});
+
+  function openMapEditor() {
+    const layer = new KeplerGlLayers.PointLayer({id: 'saved-points', dataId: dataset.id});
+    layer.updateLayerConfig({
+      textLabel: [{...layer.config.textLabel[0], field: dataset.fields[0]}]
+    });
+    const {view, updateLayerTextLabel} = renderColumnConfigurator(layer, dataset);
+    const labels = within(view.container);
+    fireEvent.click(labels.getByRole('button', {name: 'Show label settings'}));
+    fireEvent.click(labels.getByRole('button', {name: 'Effects'}));
+    return {labels, updateLayerTextLabel};
+  }
+
+  const first = openMapEditor();
+  const second = openMapEditor();
+  fireEvent.click(second.labels.getByText('Hide overlapping labels'));
+  fireEvent.click(second.labels.getByText('Background'));
+  expect(second.updateLayerTextLabel.mock.calls).toEqual([
+    ['all', 'collisionEnabled', true],
+    [0, 'background', true]
+  ]);
+  expect(first.updateLayerTextLabel).not.toHaveBeenCalled();
+});
+
+test('switches saved point labels by keyboard and lets the whole editor scroll with the sidebar', async () => {
   const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
   const fields = ['name', 'city', 'region', 'category'].map((name, fieldIdx) => ({
     name,
@@ -841,16 +870,65 @@ test('expands all four point label editors into the side panel scroll area', asy
   await dataset.importData({data: {fields, rows: [['Pier', 'San Francisco', 'Bay Area', 'Stop']]}});
   const layer = new KeplerGlLayers.PointLayer({dataId: dataset.id});
   layer.updateLayerConfig({
-    textLabel: dataset.fields.map(field => ({...layer.config.textLabel[0], field}))
+    textLabel: [
+      {...layer.config.textLabel[0], field: null},
+      ...dataset.fields.map((field, index) => ({
+        ...layer.config.textLabel[0],
+        field,
+        size: 10 + index
+      }))
+    ]
   });
   renderColumnConfigurator(layer, dataset);
 
-  const header = screen.getByText(/^label$/i);
-  const controls = screen.getByText('Label 4').closest('.layer-config-group__content__collapsible');
-  fireEvent.click(header);
-  expect(controls).toHaveStyle({maxHeight: 'none', overflow: 'visible'});
-  fireEvent.click(header);
-  expect(controls).toHaveStyle({maxHeight: '0', overflow: 'hidden'});
+  const group = screen.getByText(/^labels$/i).closest('.layer-config-group') as HTMLElement;
+  const labels = within(group);
+  const user = userEvent.setup();
+  const toggle = labels.getByRole('button', {name: 'Show label settings', expanded: false});
+  expect(labels.queryByLabelText('Font size')).not.toBeInTheDocument();
+  toggle.focus();
+  await user.keyboard('{Enter}');
+  expect(labels.getByLabelText('Font size')).toHaveValue(10);
+  const picker = labels.getByRole('button', {name: 'name'});
+  picker.focus();
+  await user.keyboard('{Enter}');
+  // The Kepler typeahead reads the browser's keyCode for navigation.
+  fireEvent.keyDown(document.activeElement!, {key: 'ArrowUp', keyCode: 38});
+  fireEvent.keyDown(document.activeElement!, {key: 'Enter', keyCode: 13});
+  expect(labels.getByRole('button', {name: 'category'})).toHaveFocus();
+  const size = labels.getByLabelText('Font size');
+  expect(size).toHaveValue(13);
+  // No container between the editor and the layer group should clip or scroll the controls.
+  for (let el = size.parentElement; el && group.contains(el); el = el.parentElement) {
+    const {maxHeight, overflow, overflowY} = getComputedStyle(el);
+    expect(maxHeight || 'none').toBe('none');
+    expect(overflowY || overflow || 'visible').toBe('visible');
+  }
+  await user.keyboard('{Enter}{Escape}');
+  expect(labels.getByRole('button', {name: 'category', expanded: false})).toHaveFocus();
+  expect(size).toHaveValue(13);
+
+  await user.tab();
+  const edit = labels.getByRole('button', {name: 'Change field for category'});
+  expect(edit).toHaveFocus();
+  await user.keyboard('{Enter}{Escape}');
+  expect(edit).toHaveFocus();
+  expect(size).toHaveValue(13);
+  await user.tab();
+  expect(labels.getByRole('button', {name: 'Remove label for category'})).toHaveFocus();
+  await user.tab({shift: true});
+  expect(edit).toHaveFocus();
+  await user.tab({shift: true});
+  expect(labels.getByRole('button', {name: 'category'})).toHaveFocus();
+
+  await user.click(labels.getByRole('button', {name: 'Placement'}));
+  await user.click(toggle);
+  expect(labels.queryByRole('button', {name: 'category'})).not.toBeInTheDocument();
+  expect(labels.getByRole('button', {name: 'Add label'})).toBeEnabled();
+  await user.click(labels.getByText(/^labels$/i));
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(labels.getByRole('button', {name: 'category'})).toBeInTheDocument();
+  expect(labels.getByRole('button', {name: 'Placement', pressed: true})).toBeInTheDocument();
 });
 
 test.each([

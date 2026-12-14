@@ -52,7 +52,7 @@ export default {
   },
   panel: {
     text: {
-      label: 'etiqueta',
+      label: 'Etiquetes',
       labelWithId: 'Etiqueta {labelId}',
       fontSize: 'Mida de la font',
       fontWeight: 'Pes de la font',
@@ -60,7 +60,24 @@ export default {
       backgroundColor: 'Color de fons',
       textAnchor: 'Àncora del text',
       alignment: 'Alineació',
-      addMoreLabel: 'Afegeix més etiquetes',
+      position: {
+        label: 'Posició',
+        aboveLeft: 'A dalt a l’esquerra',
+        above: 'A dalt',
+        aboveRight: 'A dalt a la dreta',
+        left: 'A l’esquerra',
+        center: 'Al centre',
+        right: 'A la dreta',
+        belowLeft: 'A baix a l’esquerra',
+        below: 'A baix',
+        belowRight: 'A baix a la dreta'
+      },
+      addMoreLabel: 'Afegeix una etiqueta',
+      showSettings: 'Mostra la configuració de les etiquetes',
+      hideSettings: 'Amaga la configuració de les etiquetes',
+      removeLabel: 'Elimina l’etiqueta del camp {field}',
+      changeField: 'Canvia el camp {field}',
+      font: 'Tipus de lletra',
       outlineWidth: 'Amplada del contorn',
       outlineColor: 'Color del contorn',
       collisionEnabled: 'Amaga les etiquetes superposades'

@@ -11,9 +11,11 @@ const aggregationTextLabelDefaults = () =>
   new KeplerGlLayers.HexagonLayer({id: 'hexagon'}).config.textLabel;
 
 describe('validateSavedTextLabel point count', () => {
-  test('restores the synthetic field and keeps collision disabled', () => {
+  test('preserves the saved count style when dropping a legacy dataset label', () => {
     const defaults = aggregationTextLabelDefaults();
+    const datasetField = {name: 'city', type: 'string'};
     const saved = [
+      {...DEFAULT_TEXT_LABEL, field: datasetField},
       {
         ...defaults[0],
         field: {name: 'pointCount', type: 'integer'},
@@ -22,11 +24,13 @@ describe('validateSavedTextLabel point count', () => {
       }
     ];
 
-    const [label] = validateSavedTextLabel([], defaults, saved, {
+    const labels = validateSavedTextLabel([datasetField], defaults, saved, {
       layerType: 'hexagon',
       throwOnError: true
     });
 
+    expect(labels).toHaveLength(1);
+    const [label] = labels;
     expect(label.field).toMatchObject({name: 'pointCount', fieldIdx: -1});
     expect(label.collisionEnabled).toBe(false);
     expect(label.anchor).toBe('start');

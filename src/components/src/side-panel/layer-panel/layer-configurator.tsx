@@ -613,6 +613,8 @@ export default function LayerConfiguratorFactory(
     return (
       <TextLabelPanel
         {...props}
+        // Count labels use the text baseline directly, without the point-radius offset.
+        aboveAlignment="bottom"
         fields={[createPointCountLabelField(intl.formatMessage({id: 'property.pointCount'}))]}
       />
     );
@@ -2072,6 +2074,7 @@ export default function LayerConfiguratorFactory(
           {/* text label */}
           <TextLabelPanel
             id={layer.id}
+            aboveAlignment="bottom"
             fields={visConfiguratorProps.fields}
             updateLayerTextLabel={this.props.updateLayerTextLabel}
             textLabel={layer.config.textLabel}
