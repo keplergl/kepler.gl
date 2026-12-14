@@ -92,42 +92,47 @@ const LabelRow = styled.div`
   align-items: center;
   background-color: ${props => props.theme.inputBgd};
   border-radius: ${props => props.theme.panelBorderRadius};
-  color: ${props => props.theme.textColorHl};
 
   > :first-child {
     flex: 1;
     min-width: 0;
   }
-  .item-selector__dropdown .list__item__anchor,
-  > span {
-    font-weight: 500;
-    font-size: ${props => props.theme.selectFontSize};
-    color: ${props => props.theme.textColorHl};
+  &:hover {
+    background: ${props => props.theme.inputBgdHover};
   }
-  > span {
-    padding: 0 12px;
+  .item-selector__dropdown {
+    &,
+    &:hover,
+    &:active {
+      background: transparent;
+      border: 0;
+      box-shadow: none;
+    }
   }
   > button {
-    width: 34px;
+    flex: 0 0 28px;
     height: ${props => props.theme.inputBoxHeight};
-    border-left: 1px solid ${props => props.theme.panelBorderColor};
+    border: 0;
     color: ${props => props.theme.textColor};
     padding: 0;
     &:hover {
-      background: ${props => props.theme.inputBgdHover};
       color: ${props => props.theme.errorColor};
     }
     svg {
       margin: 0;
     }
   }
+  @media (hover: hover) and (pointer: fine) {
+    &:not(:hover):not(:has(:focus-visible)) > button {
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
 `;
 
 const FieldName = styled.span`
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  ${props => props.theme.dropdownListAnchor};
+  padding: 0 12px;
   white-space: nowrap;
 `;
 
