@@ -128,12 +128,13 @@ test('#VectorTileLayer -> quantile options follow the selected channel', t => {
 });
 
 function dynamicColorFixture(
-  field = {name: 'value', type: 'real', filterProps: {domain: [0, 1000]}}
+  field = {name: 'value', type: 'real', filterProps: {domain: [0, 1000]}},
+  ...otherFields
 ) {
   const id = 'vector-dynamic-color';
   const layer = new VectorTileLayer({id, dataId: id, isVisible: true});
   const table = new KeplerTable({info: {id, type: 'vector-tile'}, color: [0, 0, 0]});
-  table.updateSchema({fields: [field], rows: []});
+  table.updateSchema({fields: [field, ...otherFields], rows: []});
   const colorRange = {...layer.config.visConfig.colorRange, colors: ['#000000', '#ffffff']};
   layer.updateLayerVisConfig({colorRange});
   layer.updateLayerConfig({colorField: table.fields[0]});
@@ -176,8 +177,8 @@ function dynamicColorFixture(
   const toggle = dynamicColor => {
     state = layerVisConfigChangeUpdater(state, {oldLayer: layer, newVisConfig: {dynamicColor}});
   };
-  const setColorChannel = newConfig => {
-    state = layerVisualChannelChangeUpdater(state, {oldLayer: layer, channel: 'color', newConfig});
+  const setColorChannel = (newConfig, channel = 'color') => {
+    state = layerVisualChannelChangeUpdater(state, {oldLayer: layer, channel, newConfig});
   };
   const setTime = value => {
     state = setLayerAnimationTimeUpdater(state, {value});
@@ -234,7 +235,38 @@ test('#VectorTileLayer -> inferred decimals use viewport quantiles until Dynamic
 
   toggle(false);
   t.equal(layer.config.colorScale, 'quantize', 'an inferred field has no static quantiles');
-  t.deepEqual(legendBreaks(), [0, 0.5, 0.5, 1], 'the legend uses the default static domain');
+  t.deepEqual(legendBreaks(), [10.5, 50.5, 50.5, 90.5], 'the legend uses the import sample extent');
+  t.end();
+});
+
+test('#VectorTileLayer -> switching stroke fields drops unsupported Quantile and uses sampled bounds', async t => {
+  const metadata = {fields: [], minZoom: 0};
+  await getFieldsFromTile({
+    metadata,
+    tileSource: {
+      getTileData: async () => ['10.5', '30.5', '90.5'].map(value => ({properties: {value}}))
+    }
+  });
+  const [value] = metadata.fields;
+  const domainQuantiles = {z: [0], quantiles: [[0, 20, 40, 60, 80]]};
+  const score = {name: 'score', type: 'real', filterProps: {domainQuantiles}};
+  const {layer, feature, render, setColorChannel, toggle} = dynamicColorFixture(value, score);
+  toggle(true);
+  layer.updateLayerVisConfig({
+    stroked: true,
+    strokeColorRange: {...layer.config.visConfig.strokeColorRange, colors: ['#000000', '#ffffff']}
+  });
+  setColorChannel({strokeColorField: score, strokeColorScale: 'quantile'}, 'strokeColor');
+  t.deepEqual(layer.config.strokeColorDomain, domainQuantiles, 'first field uses static quantiles');
+
+  setColorChannel({strokeColorField: value}, 'strokeColor');
+  t.equal(layer.config.strokeColorScale, 'quantize', 'field picker falls back to Quantize');
+  t.notOk(layer.getScaleOptions('strokeColor').includes('quantile'), 'stroke omits Quantile');
+  t.ok(layer.getScaleOptions('color').includes('quantile'), 'dynamic fill still offers Quantile');
+  t.deepEqual(layer.config.strokeColorDomain, [10.5, 90.5], 'stroke uses the inferred extent');
+  const {getLineColor} = render().props;
+  t.deepEqual(getLineColor(feature('30.5')), [0, 0, 0], 'lower stroke uses the first color');
+  t.deepEqual(getLineColor(feature('90.5')), [255, 255, 255], 'upper stroke uses the last color');
   t.end();
 });
 
