@@ -5,6 +5,7 @@ import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, LAYER_TEXT_CONFIGS} from '@kepler.g
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Field, LayerTextLabel, RGBAColor} from '@kepler.gl/types';
 import isEqual from 'es-toolkit/compat/isEqual';
+import fuzzy from 'fuzzy';
 import React, {memo, useId, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {useIntl} from 'react-intl';
@@ -207,11 +208,11 @@ const sections = ['panel.text.font', 'effectManager.effects', 'annotationManager
 const fieldTitle = (field: Field) => field.displayName || field.name;
 
 function searchFields(search: string, fields: Field[]) {
-  const query = search.trim().toLowerCase();
-  return fields.filter(
-    field =>
-      fieldTitle(field).toLowerCase().includes(query) || field.name.toLowerCase().includes(query)
-  );
+  const query = search.trim();
+  if (!query) return fields;
+  const byTitle = fuzzy.filter(query, fields, {extract: fieldTitle});
+  const byName = fuzzy.filter(query, fields, {extract: field => field.name});
+  return Array.from(new Set([...byTitle, ...byName].map(match => match.original)));
 }
 
 // Use the array index for edits. The same field can be styled more than once,

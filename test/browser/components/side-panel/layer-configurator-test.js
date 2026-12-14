@@ -193,10 +193,10 @@ test('Components -> LayerConfigurator localizes the aggregation count label', t 
     labels.getByRole('button', {name: messages.es['annotationManager.textPlacement']})
   );
   t.ok(
-    labels.getByRole('radio', {name: messages.es['panel.text.position.aboveLeft'], checked: true}),
+    labels.getByRole('radio', {name: 'Arriba a la izquierda', checked: true}),
     'saved aggregate baseline places the count above left'
   );
-  fireEvent.click(labels.getByRole('radio', {name: messages.es['panel.text.position.belowRight']}));
+  fireEvent.click(labels.getByRole('radio', {name: 'Abajo a la derecha'}));
   t.deepEqual(
     changed.args,
     [
@@ -209,28 +209,18 @@ test('Components -> LayerConfigurator localizes the aggregation count label', t 
   t.end();
 });
 
-test('Components -> adding Point Count after converting a point layer with a cleared styled label', t => {
-  const initial = StateWFiles.visState;
-  const point = new LayerClasses.point({dataId: testCsvDataId});
-  point.updateLayerConfig({
-    ...initial.layers[0].config,
-    textLabel: [{...DEFAULT_TEXT_LABEL, field: null, size: 32}]
-  });
-  let state = visStateReducer(
-    {...initial, layers: [point], layerData: [initial.layerData[0]]},
-    VisStateActions.layerTypeChange(point, 'cluster')
-  );
-  const [cluster] = state.layers;
+function addLabelInConfigurator(state, fieldTitle) {
+  const [layer] = state.layers;
   const mapRoot = React.createRef();
   const view = renderWithTheme(
     <IntlWrapper>
       <LayerConfigurator
         {...defaultProps}
-        layer={cluster}
+        layer={layer}
         updateLayerTextLabel={(idx, prop, value) => {
           state = visStateReducer(
             state,
-            VisStateActions.layerTextLabelChange(cluster, idx, prop, value)
+            VisStateActions.layerTextLabelChange(layer, idx, prop, value)
           );
         }}
       />
@@ -244,25 +234,75 @@ test('Components -> adding Point Count after converting a point layer with a cle
     }
   );
   try {
-    t.notOk(
-      cluster.config.textLabel.some(label => label.field),
-      'conversion leaves the layer unlabeled'
-    );
     const editor = within(view.container);
     fireEvent.click(editor.getByRole('button', {name: 'Add label'}));
-    fireEvent.click(within(editor.getByRole('dialog')).getByText('Point Count'));
-    const labels = state.layers[0].config.textLabel;
-    t.equal(labels.length, 1, 'creates one count label');
-    const [count] = labels;
-    t.equal(count.field.name, 'pointCount', 'assigns the synthetic count field');
-    t.equal(count.size, DEFAULT_TEXT_LABEL.size, 'discards the cleared point label size');
-    t.deepEqual([count.anchor, count.alignment], ['middle', 'center'], 'centers the count');
-    t.equal(count.collisionEnabled, true, 'filters overlapping counts');
-    t.equal(count.outlineWidth, 1, 'uses the count outline');
+    fireEvent.click(within(editor.getByRole('dialog')).getByText(fieldTitle));
+    return state.layers[0].config.textLabel;
   } finally {
     view.unmount();
-    t.end();
   }
+}
+
+test('Components -> adding Point Count after converting a point layer with a cleared styled label', t => {
+  const initial = StateWFiles.visState;
+  const point = new LayerClasses.point({dataId: testCsvDataId});
+  point.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [{...DEFAULT_TEXT_LABEL, field: null, size: 32}]
+  });
+  const state = visStateReducer(
+    {...initial, layers: [point], layerData: [initial.layerData[0]]},
+    VisStateActions.layerTypeChange(point, 'cluster')
+  );
+  const [cluster] = state.layers;
+  t.notOk(
+    cluster.config.textLabel.some(label => label.field),
+    'conversion leaves the layer unlabeled'
+  );
+  const labels = addLabelInConfigurator(state, 'Point Count');
+  t.equal(labels.length, 1, 'creates one count label');
+  const [count] = labels;
+  t.equal(count.field.name, 'pointCount', 'assigns the synthetic count field');
+  t.equal(count.size, DEFAULT_TEXT_LABEL.size, 'discards the cleared point label size');
+  t.deepEqual([count.anchor, count.alignment], ['middle', 'center'], 'centers the count');
+  t.equal(count.collisionEnabled, true, 'filters overlapping counts');
+  t.equal(count.outlineWidth, 1, 'uses the count outline');
+  t.end();
+});
+
+test('Components -> first label added after switching back to Point uses point styling', t => {
+  const initial = StateWFiles.visState;
+  const field = initial.datasets[testCsvDataId].fields[0];
+  for (const type of ['cluster', 'grid', 'hexagon']) {
+    for (const status of ['active', 'cleared', 'never enabled']) {
+      const point = new LayerClasses.point({dataId: testCsvDataId});
+      const [pointDefault] = point.config.textLabel;
+      point.updateLayerConfig({
+        ...initial.layers[0].config,
+        textLabel: [{...pointDefault, field: status === 'never enabled' ? null : field}]
+      });
+      let state = visStateReducer(
+        {...initial, layers: [point], layerData: [initial.layerData[0]]},
+        VisStateActions.layerTypeChange(point, type)
+      );
+      if (status === 'cleared') {
+        state = visStateReducer(
+          state,
+          VisStateActions.layerTextLabelChange(state.layers[0], 0, 'field', null)
+        );
+      }
+      const back = visStateReducer(
+        state,
+        VisStateActions.layerTypeChange(state.layers[0], 'point')
+      );
+      t.deepEqual(
+        addLabelInConfigurator(back, field.displayName || field.name),
+        [{...pointDefault, field}],
+        `first Point label uses its own defaults after ${type} with Point Count ${status}`
+      );
+    }
+  }
+  t.end();
 });
 
 test('Components -> GeoJSON label placement uses the selected side of the centroid', t => {
@@ -477,7 +517,7 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       'the new label takes a free position'
     );
     t.equal(selected(), fieldName(fields[1]), 'the newly added label opens');
-    t.equal(text.getAllByLabelText('Size (px)').length, 1, 'only one label editor is mounted');
+    t.equal(text.getAllByLabelText('Font size').length, 1, 'only one label editor is mounted');
     t.notOk(text.queryByText(fieldName(fields[0])), 'inactive fields only appear in the picker');
     const originalColor = layer.config.textLabel[0].color;
     const colorRow = text.getByRole('group', {name: 'Color'});
@@ -706,7 +746,8 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     addButton().focus();
     await user.keyboard('{Enter}');
     t.equal(document.activeElement, popup().getByRole('textbox'), 'Add focuses the field search');
-    search(fieldName(fields[0]));
+    search('rnlf');
+    t.ok(popup().getByText('Renamed label field'), 'fuzzy search finds the renamed field');
     await user.keyboard('{Enter}');
     t.equal(
       layer.config.textLabel[0].field.name,

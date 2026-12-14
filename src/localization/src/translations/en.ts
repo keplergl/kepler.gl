@@ -71,7 +71,7 @@ export default {
     text: {
       label: 'Labels',
       labelWithId: 'Label {labelId}',
-      fontSize: 'Size (px)',
+      fontSize: 'Font size',
       angleField: 'Rotation field (degrees)',
       fontWeight: 'Weight',
       fontColor: 'Color',

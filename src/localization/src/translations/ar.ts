@@ -69,7 +69,7 @@ export default {
   },
   panel: {
     text: {
-      label: 'التسمية',
+      label: 'التسميات',
       labelWithId: 'التسمية {labelId}',
       fontSize: 'حجم الخط',
       angleField: 'حقل الدوران (بالدرجات)',
@@ -78,7 +78,24 @@ export default {
       backgroundColor: 'لون الخلفية',
       textAnchor: 'نقطة تثبيت النص',
       alignment: 'المحاذاة',
-      addMoreLabel: 'إضافة تسمية أخرى',
+      position: {
+        label: 'الموضع',
+        aboveLeft: 'أعلى اليسار',
+        above: 'أعلى',
+        aboveRight: 'أعلى اليمين',
+        left: 'اليسار',
+        center: 'الوسط',
+        right: 'اليمين',
+        belowLeft: 'أسفل اليسار',
+        below: 'أسفل',
+        belowRight: 'أسفل اليمين'
+      },
+      addMoreLabel: 'إضافة تسمية',
+      showSettings: 'إظهار إعدادات التسميات',
+      hideSettings: 'إخفاء إعدادات التسميات',
+      removeLabel: 'إزالة تسمية الحقل {field}',
+      changeField: 'تغيير الحقل {field}',
+      font: 'الخط',
       outlineWidth: 'عرض الحد الخارجي',
       outlineColor: 'لون الحد الخارجي',
       collisionEnabled: 'إخفاء التسميات المتداخلة'

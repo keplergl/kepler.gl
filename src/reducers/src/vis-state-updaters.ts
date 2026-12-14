@@ -1239,10 +1239,8 @@ export function layerTypeChangeUpdater(
         : null;
 
     const configToCopy = {...oldLayer.config};
-    if (
-      AGGREGATION_COUNT_LAYER_TYPES.has(newType) &&
-      !AGGREGATION_COUNT_LAYER_TYPES.has(oldLayer.type)
-    ) {
+    const fromCountLayer = AGGREGATION_COUNT_LAYER_TYPES.has(oldLayer.type);
+    if (AGGREGATION_COUNT_LAYER_TYPES.has(newType) && !fromCountLayer) {
       // Aggregate bins can display Point Count. Dataset label fields and styles belong to the source.
       const hadLabels = oldLayer.config.textLabel.some(label => label.field);
       configToCopy.textLabel = newLayer.config.textLabel.map(label =>
@@ -1289,7 +1287,10 @@ export function layerTypeChangeUpdater(
     }
 
     if (!AGGREGATION_COUNT_LAYER_TYPES.has(newType)) {
-      const textLabel = newLayer.config.textLabel.filter(label => !isPointCountLabel(label));
+      // An empty count slot still carries the aggregate's styling.
+      const textLabel = newLayer.config.textLabel.filter(label =>
+        label.field ? !isPointCountLabel(label) : !fromCountLayer
+      );
       if (textLabel.length !== newLayer.config.textLabel.length) {
         newLayer.updateLayerConfig({
           textLabel: textLabel.length ? textLabel : [{...DEFAULT_TEXT_LABEL}]

@@ -885,10 +885,10 @@ test('switches saved point labels by keyboard and lets the whole editor scroll w
   const labels = within(group);
   const user = userEvent.setup();
   const toggle = labels.getByRole('button', {name: 'Show label settings', expanded: false});
-  expect(labels.queryByLabelText('Size (px)')).not.toBeInTheDocument();
+  expect(labels.queryByLabelText('Font size')).not.toBeInTheDocument();
   toggle.focus();
   await user.keyboard('{Enter}');
-  expect(labels.getByLabelText('Size (px)')).toHaveValue(10);
+  expect(labels.getByLabelText('Font size')).toHaveValue(10);
   const picker = labels.getByRole('button', {name: 'name'});
   picker.focus();
   await user.keyboard('{Enter}');
@@ -896,7 +896,7 @@ test('switches saved point labels by keyboard and lets the whole editor scroll w
   fireEvent.keyDown(document.activeElement!, {key: 'ArrowUp', keyCode: 38});
   fireEvent.keyDown(document.activeElement!, {key: 'Enter', keyCode: 13});
   expect(labels.getByRole('button', {name: 'category'})).toHaveFocus();
-  const size = labels.getByLabelText('Size (px)');
+  const size = labels.getByLabelText('Font size');
   expect(size).toHaveValue(13);
   // No container between the editor and the layer group should clip or scroll the controls.
   for (let el = size.parentElement; el && group.contains(el); el = el.parentElement) {
