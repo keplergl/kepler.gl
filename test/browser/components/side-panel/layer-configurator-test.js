@@ -314,17 +314,14 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     const popup = () => within(text.getByRole('dialog'));
     const chooseField = field => fireEvent.click(popup().getByText(fieldName(field)));
     const search = value => fireEvent.change(popup().getByRole('textbox'), {target: {value}});
-    const actions = () => text.getByRole('button', {name: /^Options for /});
-    const selected = () => actions().getAttribute('aria-label').slice('Options for '.length);
+    const removeButton = () => text.getByRole('button', {name: /^Remove label for /});
+    const selected = () =>
+      removeButton().getAttribute('aria-label').slice('Remove label for '.length);
     const select = (field, occurrence) => {
       fireEvent.click(text.getByText(selected()));
       fireEvent.click(popup().getByText((occurrence ? `${occurrence}. ` : '') + fieldName(field)));
     };
-    const action = name => {
-      fireEvent.click(actions());
-      fireEvent.click(popup().getByRole('button', {name}));
-    };
-    const remove = () => action('Remove label');
+    const remove = () => fireEvent.click(removeButton());
     const editSize = value => {
       const [input] = inputs();
       fireEvent.change(input, {target: {value: String(value)}});
@@ -458,21 +455,23 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     select(fields[1], 1);
     t.equal(inputs()[0].value, '24', 'the first instance is selectable independently');
     remove();
+    t.deepEqual(
+      layer.config.textLabel.map(label => label.field.name),
+      [fields[0].name, fields[1].name, fields[2].name],
+      'one click removes only the selected occurrence'
+    );
     t.equal(selected(), fieldName(fields[1]), 'removal selects the neighbor and clears numbering');
     t.equal(inputs()[0].value, '32', 'removing one instance preserves the other instance');
 
-    action('Change field');
-    search(fields[0].name);
-    await user.keyboard('{Enter}');
-    t.equal(selected(), `2. ${fieldName(fields[0])}`, 'change field targets the active instance');
-    t.equal(inputs()[0].value, '32', 'changing a field preserves its style');
     select(fields[2]);
     remove();
     t.equal(inputs()[0].value, '32', 'removing the final row selects the previous label');
     remove();
     t.equal(selected(), fieldName(fields[0]), 'a single label opens without a picker');
     t.notOk(text.queryByRole('button', {name: selected()}), 'one label has no switcher');
-    remove();
+    removeButton().focus();
+    await user.keyboard('{Enter}');
+    t.equal(document.activeElement, addButton(), 'removing the last label returns focus to Add');
     t.equal(inputs().length, 0, 'removing the last label closes its editor');
     t.notOk(text.queryByRole('button', {name: /label settings/}), 'no empty settings toggle');
     t.notOk(

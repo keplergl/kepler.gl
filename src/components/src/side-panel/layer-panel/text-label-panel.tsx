@@ -8,11 +8,9 @@ import React, {memo, useId, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {useIntl} from 'react-intl';
 
-import {ContextMenuList} from '../../common/context-menu';
 import FieldSelectorFactory from '../../common/field-selector';
-import {Add, Overflow, Replace, Trash, VertThreeDots} from '../../common/icons';
+import {Add, Trash, VertThreeDots} from '../../common/icons';
 import {ItemSelector} from '../../common/item-selector/item-selector';
-import Portaled from '../../common/portaled';
 import RangeSliderFactory from '../../common/range-slider';
 import {Button, ButtonGroup, PanelLabel, SidePanelSection} from '../../common/styled-components';
 import Switch from '../../common/switch';
@@ -109,7 +107,7 @@ const LabelRow = styled.div`
   > span {
     padding: 0 12px;
   }
-  button {
+  > button {
     width: 34px;
     height: ${props => props.theme.inputBoxHeight};
     border-left: 1px solid ${props => props.theme.panelBorderColor};
@@ -117,11 +115,10 @@ const LabelRow = styled.div`
     padding: 0;
     &:hover {
       background: ${props => props.theme.inputBgdHover};
-      color: ${props => props.theme.textColorHl};
+      color: ${props => props.theme.errorColor};
     }
     svg {
       margin: 0;
-      transform: rotate(90deg);
     }
   }
 `;
@@ -226,35 +223,20 @@ type LabelOption = ReturnType<typeof labelOptions>[number];
 function LabelPicker({
   options,
   active,
-  fields,
   onSelect,
-  onChangeField,
   onRemove
 }: {
   options: LabelOption[];
   active: LabelOption;
-  fields: Field[];
   onSelect: (index: number) => void;
-  onChangeField: (field: Field) => void;
   onRemove: () => void;
 }) {
   const intl = useIntl();
-  const [menu, setMenu] = useState<'actions' | 'field' | null>(null);
-  const actions = useRef<HTMLButtonElement>(null);
-  const actionsLabel = intl.formatMessage({id: 'panel.text.labelActions'}, {field: active.title});
+  const removeTitle = intl.formatMessage({id: 'panel.text.removeLabel'}, {field: active.title});
 
   return (
     <LabelRow>
-      {menu === 'field' ? (
-        <LabelFieldPicker
-          fields={fields}
-          onSelect={onChangeField}
-          onClose={() => {
-            setMenu(null);
-            actions.current?.focus();
-          }}
-        />
-      ) : options.length > 1 ? (
+      {options.length > 1 ? (
         <ItemSelector
           intl={intl}
           multiSelect={false}
@@ -273,42 +255,9 @@ function LabelPicker({
       ) : (
         <FieldName title={active.title}>{active.title}</FieldName>
       )}
-      <Button
-        ref={actions}
-        type="button"
-        link
-        aria-expanded={menu === 'actions'}
-        aria-label={actionsLabel}
-        title={actionsLabel}
-        onClick={() => setMenu('actions')}
-      >
-        <Overflow height="18px" aria-hidden="true" />
+      <Button type="button" link aria-label={removeTitle} title={removeTitle} onClick={onRemove}>
+        <Trash height="16px" aria-hidden="true" />
       </Button>
-      <Portaled isOpened={menu === 'actions'} onClose={() => setMenu(null)}>
-        <ContextMenuList
-          items={[
-            {
-              className: 'text-label__change-field',
-              labelId: 'panel.text.changeField',
-              Icon: Replace,
-              iconHeight: '16px',
-              disabled: !fields.length,
-              onClick: () => setMenu('field')
-            },
-            {
-              className: 'text-label__remove',
-              labelId: 'panel.text.removeLabel',
-              Icon: Trash,
-              iconHeight: '16px',
-              destructive: true,
-              onClick: () => {
-                setMenu(null);
-                onRemove();
-              }
-            }
-          ]}
-        />
-      </Portaled>
     </LabelRow>
   );
 }
@@ -618,9 +567,7 @@ function TextLabelPanelFactory(
               <LabelPicker
                 options={options}
                 active={active}
-                fields={fields}
                 onSelect={setSelected}
-                onChangeField={field => updateLayerTextLabel(active.index, 'field', field)}
                 onRemove={removeLabel}
               />
               <SectionButtons>
