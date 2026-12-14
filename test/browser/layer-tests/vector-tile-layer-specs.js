@@ -127,16 +127,17 @@ test('#VectorTileLayer -> quantile options follow the selected channel', t => {
   t.end();
 });
 
-function dynamicColorFixture() {
+function dynamicColorFixture(
+  field = {name: 'value', type: 'real', filterProps: {domain: [0, 1000]}}
+) {
   const id = 'vector-dynamic-color';
   const layer = new VectorTileLayer({id, dataId: id, isVisible: true});
   const table = new KeplerTable({info: {id, type: 'vector-tile'}, color: [0, 0, 0]});
-  table.updateSchema({fields: [{name: 'value', type: 'real'}], rows: []});
-  const [field] = table.fields;
-  field.filterProps = {domain: [0, 1000]};
+  table.updateSchema({fields: [field], rows: []});
   const colorRange = {...layer.config.visConfig.colorRange, colors: ['#000000', '#ffffff']};
   layer.updateLayerVisConfig({colorRange});
-  layer.updateLayerConfig({colorField: field, colorDomain: field.filterProps.domain});
+  layer.updateLayerConfig({colorField: table.fields[0]});
+  layer.updateLayerVisualChannel(table, 'color');
 
   const datasets = {[id]: table};
   let state = {
@@ -213,6 +214,29 @@ function dynamicColorFixture() {
     legendBreaks
   };
 }
+
+test('#VectorTileLayer -> inferred decimals use viewport quantiles until Dynamic Color is disabled', async t => {
+  const values = ['10.5', '30.5', '90.5'];
+  const metadata = {fields: [], minZoom: 0};
+  await getFieldsFromTile({
+    metadata,
+    tileSource: {getTileData: async () => values.map(value => ({properties: {value}}))}
+  });
+  const {layer, tile, feature, render, toggle, setColorChannel, legendBreaks} = dynamicColorFixture(
+    metadata.fields[0]
+  );
+  render().props.onViewportLoad([tile('viewport', values)]);
+  toggle(true);
+  setColorChannel({colorScale: 'quantile'});
+  t.deepEqual(legendBreaks(), [10.5, 30.5, 30.5, 90.5], 'decimal strings produce numeric breaks');
+  t.deepEqual(render().props.getFillColor(feature('10.5')), [0, 0, 0], 'lower class uses black');
+  t.deepEqual(render().props.getFillColor(feature('30.5')), [255, 255, 255], 'break uses white');
+
+  toggle(false);
+  t.equal(layer.config.colorScale, 'quantize', 'an inferred field has no static quantiles');
+  t.deepEqual(legendBreaks(), [0, 0.5, 0.5, 1], 'the legend uses the default static domain');
+  t.end();
+});
 
 test('#VectorTileLayer -> disabling Dynamic Color drops pending viewport updates', t => {
   const {layer, feature, tile, render, toggle, setColorChannel, legendBreaks} =

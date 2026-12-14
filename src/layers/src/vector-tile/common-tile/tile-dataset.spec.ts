@@ -132,6 +132,13 @@ describe('TileDataset quantile samples', () => {
     expect(source).toEqual([10, null, 2, -3, NaN, Infinity, 2]);
   });
 
+  test('uses finite numeric strings in quantile samples and extents', () => {
+    const values = ['10.5', '', '  ', null, '2.5', 'invalid', 'Infinity', 4];
+    const {dataset} = createDataset([tile('a', values)]);
+    expect(dataset.getQuantileSample(valueField)).toEqual([2.5, 4, 10.5]);
+    expect(dataset.getExtent(valueField)).toEqual([2.5, 10.5]);
+  });
+
   test('reduces repeated leading zero values without removing the zero endpoint', () => {
     const {dataset} = createDataset([tile('a', [0, null, 0, 4, 0, 2])]);
     expect(dataset.getQuantileSample(valueField)).toEqual([0, 2, 4]);

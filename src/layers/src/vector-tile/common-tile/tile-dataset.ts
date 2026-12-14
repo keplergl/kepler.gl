@@ -108,8 +108,8 @@ export default class TileDataset<
     let i = 0;
     for (const row of set) {
       if (++i === sampleStep) {
-        const val = accessor(field, row);
-        if (typeof val === 'number' && Number.isFinite(val)) sample.push(val);
+        const val = getNumericValue(accessor(field, row));
+        if (val !== undefined) sample.push(val);
         i = 0;
       }
     }
@@ -151,6 +151,12 @@ export default class TileDataset<
   }
 }
 
+// Inferred numeric fields may still contain strings in decoded tile features.
+function getNumericValue(value: Datum): number | undefined {
+  const numeric = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof numeric === 'number' && Number.isFinite(numeric) ? numeric : undefined;
+}
+
 /**
  * Get the min/max domain of a field in a given tile
  */
@@ -162,8 +168,8 @@ function getTileExtent<I extends Iterable<any>>(
   let min = Infinity;
   let max = -Infinity;
   for (const row of iterable) {
-    const val = accessor(field, row);
-    if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+    const val = getNumericValue(accessor(field, row));
+    if (val === undefined) continue;
     if (val < min) min = val;
     if (val > max) max = val;
   }
