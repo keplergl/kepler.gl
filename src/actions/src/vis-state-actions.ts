@@ -1886,7 +1886,7 @@ export type OnMouseMoveUpdaterAction = {
 /**
  * Trigger map mouse moveevent, payload would be
  * React-map-gl MapLayerMouseEvent
- * https://visgl.github.io/react-map-gl/docs/api-reference/types#maplayermouseevent
+ * https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
  *
  * @memberof visStateActions
  * @param evt - MapLayerMouseEvent

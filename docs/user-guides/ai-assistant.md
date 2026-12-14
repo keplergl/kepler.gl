@@ -99,7 +99,7 @@ The current supported actions are:
 - Spatial Analysis:
   - Spatial join two datasets (e.g. count points and polygons).
 
-> Note: to see our plan to add more actions to the AI assistant, please check out this [Kepler.gl RFC](https://github.com/keplergl/kepler.gl/discussions/2843) and the [integration of GeoDa with Kepler.gl](https://github.com/GeoDaCenter/openassistant/wiki/Integration-Kepler.gl---GeoDaLib)
+> See the [planned AI assistant features](https://github.com/keplergl/kepler.gl/discussions/2843#discussioncomment-14192480) and the [GeoDa integration plan](https://github.com/GeoDaCenter/openassistant/wiki/Integration-Kepler.gl---GeoDaLib).
 
 Users can simply describe what they want to accomplish in plain text, and the AI Assistant will invoke the appropriate function with the correct parameters that your application can execute. The LLM will identify if the question can be answered by using one or multiple function tools, and the LLM will ask the user to confirm the parameters of each function call.
 
