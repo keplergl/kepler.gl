@@ -32,7 +32,7 @@ import {
   mergeInteractions,
   validateLayerWithData
 } from '@kepler.gl/reducers';
-import {VisStateActions} from '@kepler.gl/actions';
+import {receiveMapConfig, VisStateActions} from '@kepler.gl/actions';
 import {AnnotationKind, FILTER_VIEW_TYPES, SHADOW_MAP_RESOLUTIONS} from '@kepler.gl/constants';
 import {createEffect} from '@kepler.gl/effects';
 import {KeplerGlLayers} from '@kepler.gl/layers';
@@ -187,6 +187,54 @@ test('#visStateSchema -> annotation opacity transitions round trip without chang
       'load rejects invalid or overlapping transitions'
     );
   }
+  t.end();
+});
+
+test('#visStateSchema -> authored credits survive saving, merging and replacing a map', t => {
+  const initial = cloneDeep(StateWFilesFiltersLayerColor);
+  const legacy = SchemaManager.getConfigToSave(initial);
+  const credit = {title: 'City archives', url: 'https://city.example/archives'};
+  const state = keplerGlReducer(initial, VisStateActions.setAdditionalAttributions([credit]));
+  const saved = SchemaManager.getConfigToSave(state);
+  t.deepEqual(
+    saved.config.visState.additionalAttributions,
+    [credit],
+    'config-only export carries the credit'
+  );
+  t.deepEqual(
+    SchemaManager.save(state).config.config.visState.additionalAttributions,
+    [credit],
+    'full export carries it too'
+  );
+  saved.config.visState.additionalAttributions.push(null, {title: '  '}, credit, {
+    title: ' Survey ',
+    url: 'data:text/plain,link'
+  });
+  const parsed = SchemaManager.parseSavedConfig(saved);
+  const expected = [credit, {title: 'Survey', url: null}];
+  t.deepEqual(
+    keplerGlReducer(initial, receiveMapConfig(parsed)).visState.additionalAttributions,
+    expected,
+    'restores valid credits and retains the label for invalid links'
+  );
+  const prior = {title: 'Existing', url: null};
+  const existing = keplerGlReducer(
+    initial,
+    VisStateActions.setAdditionalAttributions([prior, credit])
+  );
+  t.deepEqual(
+    keplerGlReducer(existing, receiveMapConfig(parsed, {keepExistingConfig: true})).visState
+      .additionalAttributions,
+    [prior, ...expected],
+    'merging adds distinct credits in order'
+  );
+  t.notOk('additionalAttributions' in legacy.config.visState, 'unused credits are omitted');
+  t.deepEqual(
+    keplerGlReducer(state, receiveMapConfig(SchemaManager.parseSavedConfig(legacy))).visState
+      .additionalAttributions,
+    [],
+    'replacing with an older map clears its predecessor’s credits'
+  );
   t.end();
 });
 

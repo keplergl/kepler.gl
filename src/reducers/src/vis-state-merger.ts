@@ -7,6 +7,7 @@ import flattenDeep from 'es-toolkit/compat/flattenDeep';
 import deepmerge from 'deepmerge';
 import {
   arrayInsert,
+  normalizeAdditionalAttributions,
   normalizeCameraBookmarks,
   normalizeAnnotationViewport,
   normalizeAnnotationReadout,
@@ -1622,6 +1623,16 @@ function getValueWithHighestOccurrence<T>(arr: T[]): T | null {
 }
 
 export const VIS_STATE_MERGERS: VisStateMergers<any> = [
+  {
+    prop: 'additionalAttributions',
+    merge: (state, credits) => ({
+      ...state,
+      additionalAttributions: normalizeAdditionalAttributions([
+        ...(state.additionalAttributions || []),
+        ...normalizeAdditionalAttributions(credits)
+      ])
+    })
+  },
   {
     prop: 'cameraTour',
     merge: (state, tour) =>

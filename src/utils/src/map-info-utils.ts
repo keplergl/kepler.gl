@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {validateUrl} from '@kepler.gl/common-utils';
+import type {DatasetAttribution} from '@kepler.gl/types';
 import {MAP_INFO_CHARACTER} from '@kepler.gl/constants';
 
 /** Keep a name or description only when it has visible text. Blank stays unset. */
@@ -24,6 +26,26 @@ export function optionalMapInfo(
     ...(title !== undefined ? {title} : {}),
     ...(description !== undefined ? {description} : {})
   };
+}
+
+export function isAttributionUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url) && validateUrl(url);
+}
+
+/** Keep authored credits as plain text, with an optional web link. */
+export function normalizeAdditionalAttributions(value: unknown): DatasetAttribution[] {
+  const credits: DatasetAttribution[] = [];
+  if (!Array.isArray(value)) return credits;
+  for (const entry of value) {
+    const title = typeof entry?.title === 'string' ? entry.title.trim() : '';
+    if (!title) continue;
+    const link = typeof entry.url === 'string' ? entry.url.trim() : '';
+    const url = isAttributionUrl(link) ? link : null;
+    if (!credits.some(credit => credit.title === title && credit.url === url)) {
+      credits.push({title, url});
+    }
+  }
+  return credits;
 }
 
 export function isValidMapInfo(mapInfo) {

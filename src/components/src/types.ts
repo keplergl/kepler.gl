@@ -6,6 +6,7 @@ import {MapStyle} from '@kepler.gl/reducers';
 import {Layer, LayerClassesType} from '@kepler.gl/layers';
 import {
   Annotation,
+  DatasetAttribution,
   CameraBookmark,
   CameraTour,
   Filter,
@@ -41,6 +42,7 @@ export type SidePanelProps = {
   overlayBlending?: string;
   layers: Layer[];
   annotations?: Annotation[];
+  additionalAttributions?: DatasetAttribution[];
   cameraBookmarks?: CameraBookmark[];
   cameraTour?: CameraTour | null;
   layerClasses: LayerClassesType;

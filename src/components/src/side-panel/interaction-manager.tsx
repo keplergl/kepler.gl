@@ -6,6 +6,7 @@ import {useIntl} from 'react-intl';
 
 import {
   Annotation,
+  DatasetAttribution,
   CameraBookmark,
   CameraTour,
   InteractionConfig,
@@ -15,6 +16,7 @@ import {
 } from '@kepler.gl/types';
 import {MapStateActions, UIStateActions, VisStateActions} from '@kepler.gl/actions';
 import {getApplicationConfig} from '@kepler.gl/utils';
+import AdditionalAttributions from './interaction-panel/additional-attributions';
 import CameraBookmarks from './interaction-panel/camera-bookmarks';
 import CameraTourConfig, {CameraTourConfigProps} from './interaction-panel/camera-tour-config';
 import {Datasets} from '@kepler.gl/table';
@@ -57,6 +59,7 @@ type InteractionManagerProps = {
   mapInfoShow?: boolean;
   mapInfoActive?: boolean;
   mapState?: MapState;
+  additionalAttributions?: DatasetAttribution[];
   cameraBookmarks?: CameraBookmark[];
   cameraBookmarksEnabled?: boolean;
   cameraTour?: CameraTour | null;
@@ -101,6 +104,7 @@ function InteractionManagerFactory(
     mapInfoShow,
     mapInfoActive,
     mapState,
+    additionalAttributions,
     cameraBookmarks,
     cameraBookmarksEnabled,
     cameraTour,
@@ -113,17 +117,25 @@ function InteractionManagerFactory(
   }) => {
     const {interactionConfigChange: onConfigChange, setColumnDisplayFormat} = visStateActions;
     const intl = useIntl();
-    const {enableCameraBookmarks, enableCameraTour} = getApplicationConfig();
+    const {enableAdditionalAttributions, enableCameraBookmarks, enableCameraTour} =
+      getApplicationConfig();
     const mapInfoPanel = (
-      <MapInfoConfig
-        key="mapInfo"
-        mapInfo={mapInfo}
-        mapInfoShow={mapInfoShow}
-        mapInfoActive={mapInfoActive}
-        visStateActions={visStateActions}
-        uiStateActions={uiStateActions}
-        actionIcons={actionIcons}
-      />
+      <>
+        <MapInfoConfig
+          mapInfo={mapInfo}
+          mapInfoShow={mapInfoShow}
+          mapInfoActive={mapInfoActive}
+          visStateActions={visStateActions}
+          uiStateActions={uiStateActions}
+          actionIcons={actionIcons}
+        />
+        {enableAdditionalAttributions && (
+          <AdditionalAttributions
+            credits={additionalAttributions}
+            onChange={visStateActions.setAdditionalAttributions}
+          />
+        )}
+      </>
     );
 
     return (

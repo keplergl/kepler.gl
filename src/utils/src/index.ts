@@ -154,7 +154,13 @@ export {
 export {getFormatValue, getDefaultTimeFormat} from './format';
 export {getLayerBlendingParameters, patchDeckRendererForPostProcessing} from './gl-utils';
 export {flattenMessages, mergeMessages} from './locale-utils';
-export {isValidMapInfo, optionalMapInfo, optionalMapText} from './map-info-utils';
+export {
+  isAttributionUrl,
+  isValidMapInfo,
+  normalizeAdditionalAttributions,
+  optionalMapInfo,
+  optionalMapText
+} from './map-info-utils';
 export {
   editBottomMapStyle,
   editTopMapStyle,

@@ -6,7 +6,7 @@ import test from 'tape';
 import sinon from 'sinon';
 import {mount} from 'enzyme';
 import {ThemeProvider} from 'styled-components';
-import {render, within} from '@testing-library/react';
+import {fireEvent, render, within} from '@testing-library/react';
 
 import {InteractionManagerFactory, appInjector} from '@kepler.gl/components';
 import {defaultInteractionConfig, getZoomOpacityAnnotationTargetId} from '@kepler.gl/reducers';
@@ -23,12 +23,14 @@ global.ResizeObserver = class ResizeObserver {
 
 const panelMetadata = {id: 'interaction', label: 'sidebar.panels.interaction'};
 
-test('Components -> InteractionManager camera panels follow application config independently', t => {
-  const {enableCameraBookmarks, enableCameraTour} = getApplicationConfig();
-  const originalFlags = {enableCameraBookmarks, enableCameraTour};
+test('Components -> InteractionManager panels follow application config independently', t => {
+  const {enableAdditionalAttributions, enableCameraBookmarks, enableCameraTour} =
+    getApplicationConfig();
+  const originalFlags = {enableAdditionalAttributions, enableCameraBookmarks, enableCameraTour};
   try {
     for (const flags of [
       {},
+      {enableAdditionalAttributions: false},
       {enableCameraBookmarks: false},
       {enableCameraTour: false},
       {enableCameraBookmarks: false, enableCameraTour: false},
@@ -55,6 +57,11 @@ test('Components -> InteractionManager camera panels follow application config i
       try {
         const panel = within(rendered.container);
         t.equal(
+          Boolean(panel.queryByRole('button', {name: 'Additional attribution'})),
+          flags.enableAdditionalAttributions !== false,
+          `attribution editor visibility for ${JSON.stringify(flags)}`
+        );
+        t.equal(
           Boolean(panel.queryByRole('button', {name: 'Bookmarks'})),
           flags.enableCameraBookmarks !== false,
           `bookmark panel visibility for ${JSON.stringify(flags)}`
@@ -71,6 +78,52 @@ test('Components -> InteractionManager camera panels follow application config i
     }
   } finally {
     initApplicationConfig(originalFlags);
+  }
+  t.end();
+});
+
+test('Components -> InteractionManager authors credits independently of the map info card', t => {
+  function Editor() {
+    const [credits, setCredits] = React.useState([]);
+    return (
+      <InteractionManager
+        interactionConfig={{}}
+        datasets={{}}
+        panelMetadata={panelMetadata}
+        mapInfoShow={false}
+        additionalAttributions={credits}
+        visStateActions={{setAdditionalAttributions: setCredits}}
+      />
+    );
+  }
+  const rendered = render(
+    <ThemeProvider theme={theme}>
+      <IntlWrapper>
+        <Editor />
+      </IntlWrapper>
+    </ThemeProvider>
+  );
+  try {
+    const panel = within(rendered.container);
+    const button = name => panel.getByRole('button', {name});
+    fireEvent.click(button('Additional attribution'));
+    t.ok(button('Add credit').disabled, 'requires a label');
+    fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County survey'}});
+    fireEvent.change(panel.getByLabelText('URL (optional)'), {target: {value: 'invalid'}});
+    t.ok(button('Add credit').disabled, 'rejects an invalid URL');
+    fireEvent.change(panel.getByLabelText('URL (optional)'), {target: {value: ''}});
+    fireEvent.click(button('Add credit'));
+    fireEvent.click(button('Edit County survey'));
+    fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County records'}});
+    fireEvent.change(panel.getByLabelText('URL (optional)'), {
+      target: {value: 'https://county.example/'}
+    });
+    fireEvent.click(button('Save'));
+    t.ok(panel.getByText('https://county.example/'), 'saves the edited credit with its link');
+    fireEvent.click(button('Remove County records'));
+    t.notOk(panel.queryByText('County records'), 'removes the credit');
+  } finally {
+    rendered.unmount();
   }
   t.end();
 });

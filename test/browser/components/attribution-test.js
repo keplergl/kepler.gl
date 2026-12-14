@@ -4,7 +4,51 @@
 import React from 'react';
 import test from 'tape';
 import {mountWithTheme} from 'test/helpers/component-utils';
-import {renderBasemapAttribution, dedupeBasemapAttributions} from '@kepler.gl/components';
+import {
+  mapFieldsSelector,
+  renderBasemapAttribution,
+  dedupeBasemapAttributions
+} from '@kepler.gl/components';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+
+test('map footer includes manual credits before and after source metadata resolves', t => {
+  const manual = {title: 'County survey', url: 'https://county.example/'};
+  const duplicate = {title: 'City archives', url: null};
+  const fields = (additionalAttributions, datasets = {}) =>
+    mapFieldsSelector({
+      visState: {datasets, layers: [], additionalAttributions},
+      uiState: {},
+      mapState: {}
+    }).datasetAttributions;
+  t.deepEqual(
+    fields([manual, duplicate]),
+    [manual, duplicate],
+    'works without detected attribution'
+  );
+  const datasets = {data: {metadata: {attributions: ['City archives', 'Records office']}}};
+  t.deepEqual(
+    fields([manual, duplicate], datasets),
+    [duplicate, {title: 'Records office', url: null}, manual],
+    'keeps manual and detected credits and shows an exact match once'
+  );
+  t.deepEqual(
+    fields([], datasets),
+    [duplicate, {title: 'Records office', url: null}],
+    'clearing manual credits preserves detected sources'
+  );
+  const {enableAdditionalAttributions} = getApplicationConfig();
+  try {
+    initApplicationConfig({enableAdditionalAttributions: false});
+    t.deepEqual(
+      fields([manual], datasets),
+      [duplicate, {title: 'Records office', url: null}, manual],
+      'saved credits still reach the footer when the editor is disabled'
+    );
+  } finally {
+    initApplicationConfig({enableAdditionalAttributions});
+  }
+  t.end();
+});
 
 // Helper: mount the parsed nodes and return the enzyme wrapper.
 function mountAttribution(html) {
