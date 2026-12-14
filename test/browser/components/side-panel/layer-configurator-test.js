@@ -370,24 +370,84 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.equal(selected(), fieldName(fields[0]), 'switching replaces the active header');
 
     fireEvent.click(text.getByRole('button', {name: 'Effects'}));
-    t.notOk(text.queryByText('Outline color'), 'outline color stays hidden at zero width');
+    const outline = () => text.getByRole('group', {name: 'Outline color'});
+    const background = () => text.getByRole('group', {name: 'Background color'});
+    const swatch = row => row.querySelector('.color-selector__selector__block');
+    const outlineRow = outline();
+    t.ok(
+      swatch(outlineRow).closest('[inert]'),
+      'outline swatch is visible and inactive at zero width'
+    );
+    t.ok(
+      swatch(background()).closest('[inert]'),
+      'background swatch is visible and inactive when off'
+    );
     const width = text.getByLabelText('Outline width');
     fireEvent.change(width, {target: {value: '0.5'}});
     fireEvent.blur(width);
-    t.ok(text.getByText('Outline color'), 'a visible outline exposes its color picker');
+    t.equal(outline(), outlineRow, 'enabling the outline keeps its color row in place');
+    fireEvent.click(swatch(outlineRow));
+    t.ok(
+      outlineRow.querySelector('.single-color-palette'),
+      'positive outline width enables the picker'
+    );
+    fireEvent.change(width, {target: {value: '0'}});
+    fireEvent.blur(width);
+    t.ok(swatch(outlineRow).closest('[inert]'), 'returning to zero disables the outline picker');
+    t.notOk(
+      outlineRow.querySelector('.single-color-palette'),
+      'disabling the outline closes its palette'
+    );
+    fireEvent.change(width, {target: {value: '0.5'}});
+    fireEvent.blur(width);
     select(fields[1]);
     t.ok(
       text.getByRole('button', {name: 'Effects', pressed: true}),
       'switching labels keeps the same section open'
     );
-    t.notOk(text.queryByText('Outline color'), 'the second label has no outline');
+    t.ok(swatch(outline()).closest('[inert]'), 'the second label has an inactive outline swatch');
     select(fields[0]);
+    t.notOk(swatch(outline()).closest('[inert]'), 'the first label keeps its outline enabled');
     const bg = text.getByLabelText('Background');
+    const backgroundRow = background();
     fireEvent.click(bg);
     t.equal(
       layer.config.textLabel[0].background,
       true,
       'the background switch edits the active label'
+    );
+    fireEvent.click(swatch(backgroundRow));
+    const backgroundPreset = backgroundRow.querySelector('.single-color-palette__block');
+    fireEvent.click(backgroundPreset);
+    const savedBackground = layer.config.textLabel[0].backgroundColor;
+    t.equal(
+      `rgb(${savedBackground.slice(0, 3).join(', ')})`,
+      backgroundPreset.style.backgroundColor,
+      'the enabled background picker applies the selected color'
+    );
+    fireEvent.click(bg);
+    t.equal(background(), backgroundRow, 'disabling the background keeps its color row in place');
+    t.ok(
+      swatch(backgroundRow).closest('[inert]'),
+      'turning off the background disables its picker'
+    );
+    t.notOk(
+      backgroundRow.querySelector('.single-color-palette'),
+      'disabling the background closes its palette'
+    );
+    fireEvent.click(bg);
+    t.notOk(
+      swatch(backgroundRow).closest('[inert]'),
+      'turning the background back on enables its picker'
+    );
+    t.notOk(
+      backgroundRow.querySelector('.single-color-palette'),
+      'enabling the background leaves its palette closed'
+    );
+    t.deepEqual(
+      layer.config.textLabel[0].backgroundColor,
+      savedBackground,
+      'toggling preserves the chosen background color and opacity'
     );
     fireEvent.click(text.getByRole('button', {name: 'Placement'}));
     t.ok(text.getByText('Text anchor'), 'placement reveals the anchor setting');

@@ -155,6 +155,9 @@ const SettingRow = styled(SidePanelSection)<{$wide?: boolean}>`
   margin-bottom: 10px;
   position: relative;
 
+  ${SwitchWrapper} + & {
+    margin-top: 10px;
+  }
   > label {
     margin-bottom: 0;
     overflow-wrap: anywhere;
@@ -165,14 +168,15 @@ const SettingRow = styled(SidePanelSection)<{$wide?: boolean}>`
     margin-right: -6px;
     text-align: center;
   }
-  .color-selector {
-    justify-self: end;
-  }
   .color-selector__dropdown {
     position: absolute;
     left: 0;
     right: 0;
   }
+`;
+
+const ColorControl = styled.div`
+  justify-self: end;
 `;
 
 const OverlapSetting = styled(SwitchWrapper)`
@@ -335,13 +339,33 @@ function TextLabelPanelFactory(
     onChange: (prop: keyof LayerTextLabel, value: unknown) => void;
   }) {
     const intl = useIntl();
-    const color = (prop: 'color' | 'outlineColor' | 'backgroundColor') => {
+    const colorRow = (
+      prop: 'color' | 'outlineColor' | 'backgroundColor',
+      labelId: string,
+      disabled = false
+    ) => {
       const selectedColor = label[prop] ?? ([0, 0, 0, 255] as RGBAColor);
+      const captionId = `${id}-${prop}-label`;
       return (
-        <ColorSelector
-          useOpacity={prop !== 'color'}
-          colorSets={[{selectedColor, setColor: v => onChange(prop, v)}]}
-        />
+        <SettingRow
+          $wide={prop !== 'color'}
+          role="group"
+          aria-labelledby={captionId}
+          aria-disabled={disabled}
+        >
+          <PanelLabel id={captionId}>
+            <FormattedMessage id={labelId} />
+          </PanelLabel>
+          <ColorControl inert={disabled}>
+            {/* Close the palette when the effect is turned off. */}
+            <ColorSelector
+              key={disabled ? 'disabled' : 'enabled'}
+              disabled={disabled}
+              useOpacity={prop !== 'color'}
+              colorSets={[{selectedColor, setColor: v => onChange(prop, v)}]}
+            />
+          </ColorControl>
+        </SettingRow>
       );
     };
 
@@ -359,14 +383,7 @@ function TextLabelPanelFactory(
               onChange={v => onChange('outlineWidth', v[1])}
             />
           </SettingRow>
-          {label.outlineWidth > 0 && (
-            <SettingRow $wide>
-              <PanelLabel>
-                <FormattedMessage id="panel.text.outlineColor" />
-              </PanelLabel>
-              {color('outlineColor')}
-            </SettingRow>
-          )}
+          {colorRow('outlineColor', 'panel.text.outlineColor', !(label.outlineWidth > 0))}
           <SwitchWrapper>
             <PanelLabel htmlFor={`${id}-background`}>
               <FormattedMessage id="mapLayers.background" />
@@ -377,14 +394,7 @@ function TextLabelPanelFactory(
               onChange={() => onChange('background', !label.background)}
             />
           </SwitchWrapper>
-          {label.background && (
-            <SettingRow $wide>
-              <PanelLabel>
-                <FormattedMessage id="layer.fillColor" />
-              </PanelLabel>
-              {color('backgroundColor')}
-            </SettingRow>
-          )}
+          {colorRow('backgroundColor', 'panel.text.backgroundColor', !label.background)}
         </>
       );
     }
@@ -437,12 +447,7 @@ function TextLabelPanelFactory(
 
     return (
       <>
-        <SettingRow>
-          <PanelLabel>
-            <FormattedMessage id="panel.text.fontColor" />
-          </PanelLabel>
-          {color('color')}
-        </SettingRow>
+        {colorRow('color', 'panel.text.fontColor')}
         <SettingRow>
           <PanelLabel htmlFor={`${id}-size-value1`}>
             <FormattedMessage id="panel.text.fontSize" />
