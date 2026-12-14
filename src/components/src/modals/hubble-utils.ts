@@ -9,7 +9,8 @@ import {
   FILTER_VIEW_TYPES,
   FILTER_TYPES,
   GLOBE_MIN_ZOOM,
-  GLOBE_MAX_ZOOM
+  GLOBE_MAX_ZOOM,
+  MapSplitMode
 } from '@kepler.gl/constants';
 import {getLayerBlendingParameters, getBaseMapLibrary} from '@kepler.gl/utils';
 import {getGlobeBaseLayers, getGlobeTopLayers, KeplerGlobeView} from '@kepler.gl/deckgl-layers';
@@ -17,7 +18,7 @@ import {computeDeckLayers} from '@kepler.gl/reducers';
 import {isMapboxURL, transformMapboxUrl} from 'maplibregl-mapbox-request-transformer';
 import {point} from '@turf/helpers';
 import {transformTranslate} from '@turf/transform-translate';
-import {InteractionConfig, LayerCallbacks, TimeRangeFilter} from '@kepler.gl/types';
+import {InteractionConfig, LayerCallbacks, MapState, TimeRangeFilter} from '@kepler.gl/types';
 
 import {projectDataTimeFrame} from '../animation/data-time-frame';
 
@@ -26,6 +27,10 @@ type KeplerState = {
   mapState: any;
   mapStyle: any;
 };
+
+export function isDualViewMode(mapState: Pick<MapState, 'isSplit' | 'mapSplitMode'>): boolean {
+  return mapState.isSplit && mapState.mapSplitMode === MapSplitMode.DUAL_MAP;
+}
 
 type MapboxLayerRef = {
   id: string;

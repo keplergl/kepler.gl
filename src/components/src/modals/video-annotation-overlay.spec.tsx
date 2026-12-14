@@ -416,6 +416,30 @@ test('renders live annotations at preview scale and updates camera, swipe and vi
   expect(domtoimage.toPng).not.toHaveBeenCalled();
 });
 
+test('projects Dual View annotations with the camera of their own pane', () => {
+  const {frame} = setup({
+    annotations: [
+      annotation,
+      {...annotation, id: 'right', label: 'Right pane', mapIndex: 1},
+      {...annotation, id: 'shared', label: 'Both panes', showOnBothMaps: true}
+    ]
+  });
+  const view = render(
+    <VideoAnnotationOverlay
+      frame={{...frame, rightMapState: {...frame.mapState, longitude: 30}}}
+    />
+  );
+  expect(view.getByText(annotation.label)).toBeInTheDocument();
+  expect(view.getByText('Right pane')).toBeInTheDocument();
+  expect(view.getAllByText('Both panes')).toHaveLength(2);
+  expect(getViewportFromMapState).toHaveBeenCalledWith(
+    expect.objectContaining({longitude: frame.mapState.longitude, width: frame.width})
+  );
+  expect(getViewportFromMapState).toHaveBeenCalledWith(
+    expect.objectContaining({longitude: 30, width: frame.width})
+  );
+});
+
 test('mounts regular preview annotations only inside its own map and removes them on close', () => {
   const {frame} = setup();
   const otherMap = document.createElement('div');

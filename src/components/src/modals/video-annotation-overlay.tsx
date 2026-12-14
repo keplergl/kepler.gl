@@ -39,6 +39,34 @@ export function VideoAnnotationOverlay({
   frame: VideoAnnotationFrame;
   outputWidth?: number;
 }) {
+  if (!frame.rightMapState) return <VideoAnnotationPane frame={frame} outputWidth={outputWidth} />;
+
+  const width = frame.width / 2;
+  const leftWidth = Math.ceil(outputWidth / 2);
+  return (
+    <>
+      <VideoAnnotationPane frame={{...frame, width}} outputWidth={leftWidth} />
+      <VideoAnnotationPane
+        frame={{...frame, width, mapState: frame.rightMapState}}
+        outputWidth={outputWidth - leftWidth}
+        left={leftWidth}
+        paneIndex={1}
+      />
+    </>
+  );
+}
+
+function VideoAnnotationPane({
+  frame,
+  outputWidth,
+  left = 0,
+  paneIndex = 0
+}: {
+  frame: VideoAnnotationFrame;
+  outputWidth: number;
+  left?: number;
+  paneIndex?: number;
+}) {
   if (
     !frame.annotations.some(annotation => getAnimatedVisibility(annotation, frame.animationTimeMs))
   )
@@ -77,7 +105,8 @@ export function VideoAnnotationOverlay({
       getAnimatedVisibility(annotation, frame.animationTimeMs) &&
       opacity(annotation.id) > 0 &&
       getLayerOpacityFactor(annotation, frame.animationTimeMs) > 0 &&
-      ((annotation.mapIndex ?? 0) === 0 ||
+      (annotation.showOnBothMaps === true ||
+        (annotation.mapIndex ?? 0) === paneIndex ||
         (swipePercentage !== undefined && annotation.mapIndex === 1)) &&
       (!isGlobeEnabled || isAnnotationVisibleOnGlobe(annotation, viewport))
   );
@@ -90,7 +119,7 @@ export function VideoAnnotationOverlay({
       style={{
         position: 'absolute',
         top: 0,
-        left: 0,
+        left,
         pointerEvents: 'none',
         zIndex: 2,
         overflow: 'hidden',
@@ -102,7 +131,7 @@ export function VideoAnnotationOverlay({
         transformOrigin: 'top left'
       }}
     >
-      {(swipePercentage === undefined ? [0] : [0, 1]).map(mapIndex => (
+      {(swipePercentage === undefined ? [paneIndex] : [0, 1]).map(mapIndex => (
         <div
           key={mapIndex}
           style={{

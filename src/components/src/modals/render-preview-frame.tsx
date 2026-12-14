@@ -8,7 +8,8 @@ import {IntlProvider} from 'react-intl';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
 import {MapSplitMode} from '@kepler.gl/constants';
-import {calculateLayerData} from '@kepler.gl/reducers';
+import {calculateLayerData, mapStateUpdaters} from '@kepler.gl/reducers';
+import {updateMap} from '@kepler.gl/actions';
 import {copyTable} from '@kepler.gl/table';
 import type {TimeRangeFilter} from '@kepler.gl/types';
 import {
@@ -23,7 +24,7 @@ import {getAnimationExportDuration} from './camera-tour-export';
 import {projectDataTimeFrame} from '../animation/data-time-frame';
 import {getDataTimeTracks} from '../animation/data-time';
 import ExportVideoModalFactory from './export-video-modal';
-import {getAnimatableFilters} from './hubble-utils';
+import {getAnimatableFilters, isDualViewMode} from './hubble-utils';
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
 import {compositeVideoAnnotations} from './video-annotation-overlay';
 
@@ -123,11 +124,15 @@ export function preparePreviewFrame(mapData: PreviewMapData, options: PreviewFra
     }
     const camera =
       frame.visState.cameraTour && evaluateCameraTour(frame.visState.cameraTour, cameraTimeMs);
-    if (camera)
-      frame.mapState = {
-        ...frame.mapState,
-        ...cameraForMap(camera!, Boolean(frame.mapState.globe?.enabled))
-      };
+    if (camera) {
+      const viewState = cameraForMap(camera, Boolean(frame.mapState.globe?.enabled));
+      frame.mapState =
+        isDualViewMode(frame.mapState) &&
+        !frame.mapState.isViewportSynced &&
+        frame.mapState.splitMapViewports?.length > 1
+          ? mapStateUpdaters.updateMapUpdater(frame.mapState, updateMap(viewState))
+          : {...frame.mapState, ...viewState};
+    }
   }
   const changedFilters: TimeRangeFilter[] = [];
   if (dataTime !== undefined) {
@@ -216,6 +221,7 @@ export async function renderPreviewFrame(
   const isGlobe = Boolean(frame.mapState.globe?.enabled);
   const isSwipe =
     frame.mapState.isSplit && frame.mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE;
+  const isSplitCapture = isSwipe || isDualViewMode(frame.mapState);
   try {
     Object.defineProperty(window, 'devicePixelRatio', {
       configurable: true,
@@ -251,9 +257,9 @@ export async function renderPreviewFrame(
           const preview = panel.previewRef?.current;
           const deck = panel.state.adapter?.deck;
           let source: HTMLCanvasElement | null = null;
-          if (isSwipe) {
+          if (isSplitCapture) {
             if (!preview) return;
-            // Native swipe capture verifies both maps, layers and tile sets.
+            // The split renderer verifies both maps, layers and tile sets.
             preview.onAfterRender(() => {
               source = preview.getCompositeCanvas();
             });
@@ -284,7 +290,7 @@ export async function renderPreviewFrame(
           canvas.height = options.height;
           const context = canvas.getContext('2d');
           if (!context) throw new Error('Preview capture requires a 2D canvas.');
-          if (isGlobe && !isSwipe) {
+          if (isGlobe && !isSplitCapture) {
             const [r, g, b] = getGlobeClearColor(frame.mapState.globe?.config?.backgroundColor);
             context.fillStyle = `rgb(${r},${g},${b})`;
             context.fillRect(0, 0, canvas.width, canvas.height);
@@ -297,19 +303,20 @@ export async function renderPreviewFrame(
           const frameData = panel.props.mapData;
           void compositeVideoAnnotations(
             canvas,
-            {
-              annotations: frameData.visState.annotations || [],
-              readoutValues: getAnnotationReadoutValues(
-                frameData.visState.annotations || [],
-                frameData.visState,
-                options.cameraTimeMs
-              ),
-              interactionConfig: frameData.visState.interactionConfig,
-              mapState: {...frameData.mapState, ...panel.state.viewState},
-              ...panel._getContainer(),
-              animationTimeMs: options.cameraTimeMs,
-              ...(isSwipe ? {swipePercentage: preview._getCurrentSwipePercentage()} : {})
-            },
+            isSplitCapture
+              ? panel.getAnnotationFrame(options.cameraTimeMs)
+              : {
+                  annotations: frameData.visState.annotations || [],
+                  readoutValues: getAnnotationReadoutValues(
+                    frameData.visState.annotations || [],
+                    frameData.visState,
+                    options.cameraTimeMs
+                  ),
+                  interactionConfig: frameData.visState.interactionConfig,
+                  mapState: {...frameData.mapState, ...panel.state.viewState},
+                  ...panel._getContainer(),
+                  animationTimeMs: options.cameraTimeMs
+                },
             capture.signal
           )
             .then(() => {

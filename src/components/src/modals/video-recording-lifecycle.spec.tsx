@@ -27,6 +27,7 @@ const mockPreview = {
   areLayersLoaded: jest.fn(),
   getCanvas: jest.fn(),
   getCompositeCanvas: jest.fn(),
+  onAfterRender: jest.fn(),
   _compositeFrame: jest.fn()
 };
 jest.mock('downloadjs', () => ({__esModule: true, default: jest.fn()}));
@@ -161,7 +162,7 @@ afterEach(() => {
 });
 
 function mount(
-  kind: 'globe' | 'swipe',
+  kind: 'globe' | 'swipe' | 'dual',
   durationMs = 1000 / 30,
   effects: Effect[] = [],
   annotations: Annotation[] = [],
@@ -195,6 +196,7 @@ function mount(
     onSettingsChange: jest.fn(),
     initialState: {durationMs, resolution: '640x360'},
     disableBaseMap: true,
+    isDualView: kind === 'dual',
     swipeStartPct: 0,
     swipeEndPct: 100,
     swipeEasing: 'linear' as const
@@ -221,6 +223,23 @@ function start() {
   });
   return mockEncoders[mockEncoders.length - 1];
 }
+
+test('waits for both Dual View panes before encoding their composite', async () => {
+  let bothPanesReady = false;
+  mockPreview.onAfterRender.mockImplementation(capture => {
+    if (bothPanesReady) capture();
+  });
+  mount('dual', 1);
+  const encoder = start();
+  await flushFrames(3);
+  expect(encoder.addFrame).not.toHaveBeenCalled();
+
+  bothPanesReady = true;
+  await flushFrames(4);
+  expect(context.drawImage).toHaveBeenCalledWith(source, 0, 0, 640, 360);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(1);
+  expect(encoder.addFrame).toHaveBeenCalledWith(expect.objectContaining({width: 640, height: 360}));
+});
 
 describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind => {
   const framesPerCapture = kind === 'globe' ? 2 : 3;
