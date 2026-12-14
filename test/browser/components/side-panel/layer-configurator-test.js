@@ -218,6 +218,7 @@ test('Components -> adding Point Count after converting an unlabeled point layer
     VisStateActions.layerTypeChange(point, 'cluster')
   );
   const [cluster] = state.layers;
+  const mapRoot = React.createRef();
   const view = renderWithTheme(
     <IntlWrapper>
       <LayerConfigurator
@@ -230,15 +231,23 @@ test('Components -> adding Point Count after converting an unlabeled point layer
           );
         }}
       />
-    </IntlWrapper>
+    </IntlWrapper>,
+    {
+      wrapper: ({children}) => (
+        <RootContext.Provider value={mapRoot}>
+          <div ref={mapRoot}>{children}</div>
+        </RootContext.Provider>
+      )
+    }
   );
   try {
     t.notOk(
       cluster.config.textLabel.some(label => label.field),
       'conversion leaves the layer unlabeled'
     );
-    fireEvent.click(within(view.container).getByRole('button', {name: 'Add label'}));
-    fireEvent.click(within(view.getByRole('dialog')).getByText('Point Count'));
+    const editor = within(view.container);
+    fireEvent.click(editor.getByRole('button', {name: 'Add label'}));
+    fireEvent.click(within(editor.getByRole('dialog')).getByText('Point Count'));
     const labels = state.layers[0].config.textLabel;
     t.equal(labels.length, 1, 'creates one count label');
     const [count] = labels;
