@@ -169,7 +169,7 @@ const SettingRow = styled(SidePanelSection)<{$wide?: boolean}>`
     text-align: center;
   }
   .color-selector {
-    justify-self: start;
+    justify-self: end;
   }
   .color-selector__dropdown {
     position: absolute;
