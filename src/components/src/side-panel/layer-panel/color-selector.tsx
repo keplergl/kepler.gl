@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useContext, useId, useState, MouseEvent} from 'react';
+import React, {useCallback, useState, MouseEvent} from 'react';
 import {FormattedMessage} from 'react-intl';
 import styled from 'styled-components';
-import {
-  autoUpdate,
-  flip,
-  FloatingFocusManager,
-  FloatingPortal,
-  offset,
-  shift,
-  size,
-  useDismiss,
-  useFloating,
-  useInteractions
-} from '@floating-ui/react';
+import {useDismiss, useFloating, useInteractions} from '@floating-ui/react';
 
 import {ColorRange} from '@kepler.gl/types';
 import {ColorUI, NestedPartial, RGBAColor, RGBColor} from '@kepler.gl/types';
 import {rgbToHex} from '@kepler.gl/utils';
 
 import RangeSliderFactory from '../../common/range-slider';
-import {RootContext} from '../../context';
 import {PanelLabel, shouldForwardProp, StyledPanelDropdown} from '../../common/styled-components';
 import ColorPalette from './color-palette';
 import ColorRangeSelectorFactory from './color-range-selector';
@@ -63,18 +51,6 @@ const OPACITY_SLIDER_PROPS = {
   label: 'Opacity',
   showInput: true
 };
-
-const popoverMiddleware = [
-  offset(4),
-  flip({padding: 8}),
-  shift({padding: 8}),
-  size({
-    padding: 8,
-    apply({availableHeight, elements}) {
-      elements.floating.style.maxHeight = `${Math.max(0, availableHeight)}px`;
-    }
-  })
-];
 
 export const ColorBlock = styled.div.withConfig({
   shouldForwardProp
@@ -134,11 +110,6 @@ function ColorSelectorFactory(
     useOpacity,
     setColorUI
   }: ColorSelectorProps) => {
-    const root = useContext(RootContext);
-    const nameId = useId();
-    const dialogId = useId();
-    // Standalone swatches own their popup. Layer color ranges manage an inline editor via colorUI.
-    const standalone = !colorUI && !setColorUI && colorSets.length === 1 && !colorSets[0].isRange;
     const [showDropdown, setShowDropdown] = useState(colorUI ? colorUI.showDropdown : false);
     const showSketcher = colorUI ? colorUI.showSketcher : false;
     const editingLookup = colorUI ? colorUI.showDropdown : showDropdown;
@@ -166,12 +137,9 @@ function ColorSelectorFactory(
       closePanelDropdown();
     }, [showSketcher, closePanelDropdown]);
 
-    const {refs, context, floatingStyles} = useFloating({
-      open: Boolean(editingColorSet),
-      placement: 'bottom-end',
-      strategy: 'fixed',
-      middleware: standalone ? popoverMiddleware : undefined,
-      whileElementsMounted: standalone ? autoUpdate : undefined,
+    // floating-ui boilerplate to establish close on outside click
+    const {refs, context} = useFloating({
+      open: true,
       onOpenChange: v => {
         if (!v) {
           handleClickOutside();
@@ -235,106 +203,66 @@ function ColorSelectorFactory(
       [editingLookup, setColorUI, setShowDropdown]
     );
 
-    const dropdown =
-      editingColorSet && !disabled ? (
-        <StyledPanelDropdown
-          className="color-selector__dropdown"
-          {...(standalone
-            ? getFloatingProps({
-                id: dialogId,
-                role: 'dialog',
-                'aria-labelledby': nameId,
-                ref: refs.setFloating,
-                style: {...floatingStyles, width: 'min(232px, calc(100vw - 16px))'}
-              })
-            : {})}
-        >
-          {editingColorSet.isRange && colorUI && setColorUI ? (
-            <ColorRangeSelector
-              selectedColorRange={editingColorSet.selectedColor as ColorRange}
-              onSelectColorRange={onSelectColor}
-              setColorPaletteUI={setColorUI}
-              colorPaletteUI={colorUI as ColorUI}
-            />
-          ) : (
-            <SingleColorPalette
-              selectedColor={rgbToHex(editingColorSet.selectedColor as RGBColor)}
-              onSelectColor={onSelectColor}
-            />
-          )}
-          {useOpacity ? (
-            <OpacitySliderWrapper>
-              <PanelLabel htmlFor={`${dialogId}-opacity-value1`}>
-                <FormattedMessage id="layerVisConfigs.opacity" />
-              </PanelLabel>
-              <RangeSlider
-                {...OPACITY_SLIDER_PROPS}
-                inputIdPrefix={`${dialogId}-opacity`}
-                value1={editingColorSet.selectedColor[3] / 255}
-                onChange={onSelectOpacity}
-              />
-            </OpacitySliderWrapper>
-          ) : null}
-        </StyledPanelDropdown>
-      ) : null;
-
     return (
       <StyledColorSelectorWrapper
         className="color-selector"
-        ref={standalone ? undefined : refs.setFloating}
-        {...(standalone ? {} : getFloatingProps())}
+        ref={refs.setFloating}
+        {...getFloatingProps()}
       >
         <InputBoxContainer>
           {colorSets.map((cSet, i) => (
             <div className="color-select__input-group" key={i}>
               <ColorSelectorInput
-                as={standalone ? 'button' : 'div'}
-                type={standalone ? 'button' : undefined}
-                ref={standalone ? refs.setReference : undefined}
-                aria-haspopup={standalone ? 'dialog' : undefined}
-                aria-expanded={standalone ? Boolean(editingColorSet) : undefined}
-                aria-controls={standalone && editingColorSet ? dialogId : undefined}
-                aria-labelledby={standalone ? nameId : undefined}
                 className="color-selector__selector"
                 active={editingLookup === i}
                 disabled={disabled}
                 inputTheme={inputTheme}
-                onClick={disabled ? undefined : e => onToggleDropdown(e, i)}
+                onClick={e => onToggleDropdown(e, i)}
               >
                 {cSet.isRange ? (
                   <ColorPalette colors={(cSet.selectedColor as ColorRange).colors} />
                 ) : (
                   <ColorBlock
-                    as="span"
                     className="color-selector__selector__block"
                     backgroundcolor={cSet.selectedColor as RGBColor}
                   />
                 )}
                 {cSet.label ? (
-                  <span
-                    id={standalone ? nameId : undefined}
-                    className="color-selector__selector__label"
-                  >
-                    {cSet.label}
-                  </span>
-                ) : standalone ? (
-                  <span hidden id={nameId}>
-                    <FormattedMessage id="color.picker" />
-                  </span>
+                  <div className="color-selector__selector__label">{cSet.label}</div>
                 ) : null}
               </ColorSelectorInput>
             </div>
           ))}
         </InputBoxContainer>
-        {standalone && dropdown ? (
-          <FloatingPortal root={root?.current}>
-            <FloatingFocusManager context={context} modal={false}>
-              {dropdown}
-            </FloatingFocusManager>
-          </FloatingPortal>
-        ) : (
-          dropdown
-        )}
+        {editingColorSet ? (
+          <StyledPanelDropdown className="color-selector__dropdown">
+            {editingColorSet.isRange && colorUI && setColorUI ? (
+              <ColorRangeSelector
+                selectedColorRange={editingColorSet.selectedColor as ColorRange}
+                onSelectColorRange={onSelectColor}
+                setColorPaletteUI={setColorUI}
+                colorPaletteUI={colorUI as ColorUI}
+              />
+            ) : (
+              <SingleColorPalette
+                selectedColor={rgbToHex(editingColorSet.selectedColor as RGBColor)}
+                onSelectColor={onSelectColor}
+              />
+            )}
+            {useOpacity ? (
+              <OpacitySliderWrapper>
+                <PanelLabel>
+                  <FormattedMessage id="color.opacity" />
+                </PanelLabel>
+                <RangeSlider
+                  {...OPACITY_SLIDER_PROPS}
+                  value1={editingColorSet.selectedColor[3] / 255}
+                  onChange={onSelectOpacity}
+                />
+              </OpacitySliderWrapper>
+            ) : null}
+          </StyledPanelDropdown>
+        ) : null}
       </StyledColorSelectorWrapper>
     );
   };

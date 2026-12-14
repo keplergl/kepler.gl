@@ -182,6 +182,10 @@ const SettingRow = styled(SidePanelSection)<{$wide?: boolean}>`
 
 const ColorControl = styled.div`
   justify-self: end;
+  .color-selector__dropdown {
+    position: absolute;
+    inset-inline: 0;
+  }
 `;
 
 const OverlapSetting = styled(SwitchWrapper)`
