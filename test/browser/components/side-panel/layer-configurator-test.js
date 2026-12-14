@@ -354,6 +354,16 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.equal(selected(), fieldName(fields[1]), 'the newly added label opens');
     t.equal(text.getAllByLabelText('Size (px)').length, 1, 'only one label editor is mounted');
     t.notOk(text.queryByText(fieldName(fields[0])), 'inactive fields only appear in the picker');
+    const originalColor = layer.config.textLabel[0].color;
+    fireEvent.click(view.container.querySelector('.color-selector__selector__block'));
+    const preset = view.container.querySelector('.single-color-palette__block');
+    fireEvent.click(preset);
+    t.equal(
+      `rgb(${layer.config.textLabel[1].color.join(', ')})`,
+      preset.style.backgroundColor,
+      'choosing a swatch applies the preset color to the active label'
+    );
+    t.deepEqual(layer.config.textLabel[0].color, originalColor, 'the other label keeps its color');
     editSize(24);
     t.equal(state.layers[0], layer, 'the reducer retains the same layer instance');
     t.notEqual(layer.config.textLabel, previousLabels, 'the reducer replaces the label array');
@@ -389,10 +399,18 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
       'point layers offer rotation with numeric fields'
     );
 
-    fireEvent.click(text.getByLabelText('Hide overlapping labels'));
+    const user = userEvent.setup();
+    const overlap = text.getByRole('checkbox', {name: 'Hide overlapping labels'});
+    await user.click(text.getByText('Hide overlapping labels'));
     t.ok(
       layer.config.textLabel.every(label => label.collisionEnabled),
       'collision filtering applies to both labels'
+    );
+    t.equal(document.activeElement, overlap, 'clicking the caption focuses the overlap switch');
+    await user.keyboard(' ');
+    t.ok(
+      layer.config.textLabel.every(label => !label.collisionEnabled),
+      'Space turns collision filtering back off for all labels'
     );
 
     fields = fields.map((field, idx) =>
@@ -402,7 +420,6 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     t.equal(selected(), fieldName(fields[0]), 'updated field metadata reaches the picker');
 
     const beforeAdd = layer.config.textLabel;
-    const user = userEvent.setup();
     await user.click(addButton());
     search(fieldName(fields[1]));
     await user.keyboard('{Escape}');

@@ -4,7 +4,6 @@
 import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, LAYER_TEXT_CONFIGS} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Field, LayerTextLabel, RGBAColor} from '@kepler.gl/types';
-import {rgbToHex} from '@kepler.gl/utils';
 import React, {memo, useId, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {useIntl} from 'react-intl';
@@ -59,7 +58,9 @@ const HeaderActions = styled.div`
     color: ${props => props.theme.textColor};
     &:first-of-type {
       margin-left: auto;
-      color: ${props => props.theme.activeColor};
+    }
+    &:hover {
+      color: ${props => props.theme.textColorHl};
     }
     &:last-child {
       margin-right: -4px;
@@ -76,14 +77,15 @@ const SwitchWrapper = styled.div`
   justify-content: space-between;
   gap: 8px;
 
-  label {
+  > label {
     margin-bottom: 0;
     color: ${props => props.theme.textColor};
     text-transform: none;
     cursor: pointer;
   }
-  .kg-checkbox:focus-within {
+  .kg-checkbox__label:has(input:focus-visible)::before {
     outline: 2px solid ${props => props.theme.activeColor};
+    outline-offset: 2px;
   }
 `;
 
@@ -166,12 +168,8 @@ const SettingRow = styled(SidePanelSection)<{$wide?: boolean}>`
     margin-right: -6px;
     text-align: center;
   }
-  .color-selector__selector {
-    justify-content: flex-start;
-    gap: 8px;
-    .color-selector__selector__label {
-      color: ${props => props.theme.textColor};
-    }
+  .color-selector {
+    justify-self: start;
   }
   .color-selector__dropdown {
     position: absolute;
@@ -393,9 +391,7 @@ function TextLabelPanelFactory(
       return (
         <ColorSelector
           useOpacity={prop !== 'color'}
-          colorSets={[
-            {selectedColor, label: rgbToHex(selectedColor), setColor: v => onChange(prop, v)}
-          ]}
+          colorSets={[{selectedColor, setColor: v => onChange(prop, v)}]}
         />
       );
     };
