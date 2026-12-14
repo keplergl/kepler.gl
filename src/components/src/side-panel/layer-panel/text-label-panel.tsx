@@ -4,12 +4,13 @@
 import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, LAYER_TEXT_CONFIGS} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Field, LayerTextLabel, RGBAColor} from '@kepler.gl/types';
+import isEqual from 'es-toolkit/compat/isEqual';
 import React, {memo, useId, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {useIntl} from 'react-intl';
 
 import FieldSelectorFactory from '../../common/field-selector';
-import {Add, Trash, VertThreeDots} from '../../common/icons';
+import {Add, Edit, Trash, VertThreeDots} from '../../common/icons';
 import {ItemSelector} from '../../common/item-selector/item-selector';
 import RangeSliderFactory from '../../common/range-slider';
 import {Button, ButtonGroup, PanelLabel, SidePanelSection} from '../../common/styled-components';
@@ -117,6 +118,9 @@ const LabelRow = styled.div`
     color: ${props => props.theme.textColor};
     padding: 0;
     &:hover {
+      color: ${props => props.theme.textColorHl};
+    }
+    &:last-child:hover {
       color: ${props => props.theme.errorColor};
     }
     svg {
@@ -229,20 +233,36 @@ type LabelOption = ReturnType<typeof labelOptions>[number];
 function LabelPicker({
   options,
   active,
+  replacementFields,
+  onReplace,
   onSelect,
   onRemove
 }: {
   options: LabelOption[];
   active: LabelOption;
+  replacementFields: Field[];
+  onReplace: (field: Field) => void;
   onSelect: (index: number) => void;
   onRemove: () => void;
 }) {
   const intl = useIntl();
+  const [replacing, setReplacing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const editTitle = intl.formatMessage({id: 'panel.text.changeField'}, {field: active.title});
   const removeTitle = intl.formatMessage({id: 'panel.text.removeLabel'}, {field: active.title});
 
   return (
     <LabelRow>
-      {options.length > 1 ? (
+      {replacing ? (
+        <LabelFieldPicker
+          fields={replacementFields}
+          onSelect={onReplace}
+          onClose={() => {
+            setReplacing(false);
+            editButton.current?.focus();
+          }}
+        />
+      ) : options.length > 1 ? (
         <ItemSelector
           intl={intl}
           multiSelect={false}
@@ -260,6 +280,20 @@ function LabelPicker({
         />
       ) : (
         <FieldName title={active.title}>{active.title}</FieldName>
+      )}
+      {replacementFields.length > 0 && (
+        <Button
+          ref={editButton}
+          type="button"
+          link
+          title={editTitle}
+          aria-label={editTitle}
+          aria-haspopup="dialog"
+          aria-expanded={replacing}
+          onClick={() => setReplacing(true)}
+        >
+          <Edit height="16px" aria-hidden="true" />
+        </Button>
       )}
       <Button type="button" link aria-label={removeTitle} title={removeTitle} onClick={onRemove}>
         <Trash height="16px" aria-hidden="true" />
@@ -501,7 +535,13 @@ function TextLabelPanelFactory(
       // Reuse a cleared slot so the label keeps its styling.
       const empty = textLabel.findIndex(label => !label.field);
       const index = empty < 0 ? textLabel.length : empty;
-      updateLayerTextLabel(index, 'field', field);
+      // A converted layer or older map can have a generic, unstyled placeholder.
+      // Use the layer's first-label defaults there, and preserve customized slots.
+      if (!textLabel.length || isEqual(textLabel, [DEFAULT_TEXT_LABEL])) {
+        updateLayerTextLabel('all', 'fields', [field]);
+      } else {
+        updateLayerTextLabel(index, 'field', field);
+      }
       setSelected(index);
       setSection(sections[0]);
       setExpanded(true);
@@ -565,6 +605,10 @@ function TextLabelPanelFactory(
               <LabelPicker
                 options={options}
                 active={active}
+                replacementFields={fields.filter(
+                  field => field.name !== textLabel[active.index].field?.name
+                )}
+                onReplace={field => updateLayerTextLabel(active.index, 'field', field)}
                 onSelect={setSelected}
                 onRemove={removeLabel}
               />

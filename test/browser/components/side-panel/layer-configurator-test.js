@@ -209,6 +209,49 @@ test('Components -> LayerConfigurator localizes the aggregation count label', t 
   t.end();
 });
 
+test('Components -> adding Point Count after converting an unlabeled point layer', t => {
+  const initial = StateWFiles.visState;
+  const point = new LayerClasses.point({dataId: testCsvDataId});
+  point.updateLayerConfig({...initial.layers[0].config, textLabel: [{...DEFAULT_TEXT_LABEL}]});
+  let state = visStateReducer(
+    {...initial, layers: [point], layerData: [initial.layerData[0]]},
+    VisStateActions.layerTypeChange(point, 'cluster')
+  );
+  const [cluster] = state.layers;
+  const view = renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator
+        {...defaultProps}
+        layer={cluster}
+        updateLayerTextLabel={(idx, prop, value) => {
+          state = visStateReducer(
+            state,
+            VisStateActions.layerTextLabelChange(cluster, idx, prop, value)
+          );
+        }}
+      />
+    </IntlWrapper>
+  );
+  try {
+    t.notOk(
+      cluster.config.textLabel.some(label => label.field),
+      'conversion leaves the layer unlabeled'
+    );
+    fireEvent.click(within(view.container).getByRole('button', {name: 'Add label'}));
+    fireEvent.click(within(view.getByRole('dialog')).getByText('Point Count'));
+    const labels = state.layers[0].config.textLabel;
+    t.equal(labels.length, 1, 'creates one count label');
+    const [count] = labels;
+    t.equal(count.field.name, 'pointCount', 'assigns the synthetic count field');
+    t.deepEqual([count.anchor, count.alignment], ['middle', 'center'], 'centers the count');
+    t.equal(count.collisionEnabled, true, 'filters overlapping counts');
+    t.equal(count.outlineWidth, 1, 'uses the count outline');
+  } finally {
+    view.unmount();
+    t.end();
+  }
+});
+
 test('Components -> GeoJSON label placement uses the selected side of the centroid', t => {
   const {datasets} = StateWFiles.visState;
   const dataset = datasets[testGeoJsonDataId];
@@ -635,6 +678,16 @@ test('Components -> TextLabelPanel -> edits one label at a time and follows fiel
     );
     t.equal(selected(), fieldName(fields[1]), 'removal selects the neighbor and clears numbering');
     t.equal(inputs()[0].value, '32', 'removing one instance preserves the other instance');
+
+    const beforeReplace = layer.config.textLabel;
+    fireEvent.click(text.getByRole('button', {name: `Change field for ${selected()}`}));
+    chooseField(fields[3]);
+    t.deepEqual(
+      layer.config.textLabel,
+      [beforeReplace[0], {...beforeReplace[1], field: fields[3]}, beforeReplace[2]],
+      'replacing the field keeps the label’s position, styling, and neighbors'
+    );
+    t.equal(selected(), fieldName(fields[3]), 'the replaced label stays selected');
 
     select(fields[2]);
     remove();

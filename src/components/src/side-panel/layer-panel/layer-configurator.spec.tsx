@@ -909,9 +909,17 @@ test('switches saved point labels by keyboard and lets the whole editor scroll w
   expect(size).toHaveValue(13);
 
   await user.tab();
+  const edit = labels.getByRole('button', {name: 'Change field for category'});
+  expect(edit).toHaveFocus();
+  await user.keyboard('{Enter}{Escape}');
+  expect(edit).toHaveFocus();
+  expect(size).toHaveValue(13);
+  await user.tab();
   expect(labels.getByRole('button', {name: 'Remove label for category'})).toHaveFocus();
   await user.tab({shift: true});
-  expect(picker).toHaveFocus();
+  expect(edit).toHaveFocus();
+  await user.tab({shift: true});
+  expect(labels.getByRole('button', {name: 'category'})).toHaveFocus();
 
   await user.click(labels.getByRole('button', {name: 'Placement'}));
   await user.click(toggle);

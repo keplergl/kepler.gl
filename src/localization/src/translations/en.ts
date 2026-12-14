@@ -94,6 +94,7 @@ export default {
       showSettings: 'Show label settings',
       hideSettings: 'Hide label settings',
       removeLabel: 'Remove label for {field}',
+      changeField: 'Change field for {field}',
       font: 'Font',
       outlineWidth: 'Outline width',
       outlineColor: 'Outline color',
