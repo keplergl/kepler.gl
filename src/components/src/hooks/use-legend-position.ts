@@ -136,9 +136,10 @@ export default function useLegendPosition({
     ? Math.max(0, mapHeight - MARGIN.top - MARGIN.bottom - frameHeight)
     : undefined;
   const oppositeMargin = pos.anchorY === 'top' ? MARGIN.bottom : MARGIN.top;
-  const anchorOffset = mapHeight
-    ? Math.min(pos.y, Math.max(0, mapHeight - oppositeMargin - panelHeight))
-    : pos.y;
+  const anchorOffset =
+    mapHeight && panelHeight > 0
+      ? Math.min(pos.y, Math.max(0, mapHeight - oppositeMargin - panelHeight))
+      : pos.y;
   const positionStyles = useMemo(
     () => ({[pos.anchorX]: pos.x, [pos.anchorY]: anchorOffset}),
     [pos, anchorOffset]
@@ -211,9 +212,11 @@ export default function useLegendPosition({
         nextHeight = direction * (snappedEdge - fixedEdge) - frameHeightRef.current;
       }
       const nextSettings: Partial<MapLegendControlSettings> = {contentHeight: nextHeight};
-      // Keep the opposite edge fixed when CSS anchoring would otherwise move it.
-      const nextOffset = startOffsetRef.current + (startHeightRef.current - nextHeight);
-      if (edge === pos.anchorY && startHeightRef.current > 0 && nextOffset !== pos.y) {
+      // Shrinking can release the viewport clamp on a stationary anchor.
+      const movesAnchor = edge === pos.anchorY;
+      const heightDelta = startHeightRef.current - nextHeight;
+      const nextOffset = startOffsetRef.current + (movesAnchor ? heightDelta : 0);
+      if (startHeightRef.current > 0 && nextOffset !== pos.y && (movesAnchor || heightDelta > 0)) {
         nextSettings.position = {...pos, y: nextOffset};
       }
       onChangeSettings(nextSettings);
