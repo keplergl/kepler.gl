@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DatasetType} from '@kepler.gl/constants';
+import {DatasetType, LAYER_TYPES} from '@kepler.gl/constants';
+import type {SavedLayer} from '@kepler.gl/types';
 import {exportToJsonString, getMapJSON} from '@kepler.gl/utils';
 import type {VisState} from './types';
 
@@ -62,9 +63,15 @@ const URL_CREDENTIAL_FIELDS = new Set([
   'xgoogcredential',
   'xgoogsignature'
 ]);
+const INDEXED_LAYER_TYPES = new Set<string>([LAYER_TYPES.a5, LAYER_TYPES.geohash, LAYER_TYPES.s2]);
 const normalizeCredentialName = (name: string) => name.replace(/[-_]/g, '').toLowerCase();
 
-function omitCredentials(value: unknown, removed: () => void, fieldName = ''): unknown {
+function omitCredentials(
+  value: unknown,
+  removed: () => void,
+  fieldName = '',
+  indexColumnBindings?: ReadonlySet<object>
+): unknown {
   const isUrlField = /(?:url|urls|uri|uris)$/i.test(fieldName) || fieldName === 'source';
   if (
     typeof value === 'string' &&
@@ -113,15 +120,21 @@ function omitCredentials(value: unknown, removed: () => void, fieldName = ''): u
     const query = parameters.length ? `?${parameters.join('&')}` : '';
     return `${safePath}${query}${hashIndex < 0 ? '' : value.slice(hashIndex)}`;
   }
-  if (Array.isArray(value)) return value.map(item => omitCredentials(item, removed, fieldName));
+  if (Array.isArray(value)) {
+    return value.map(item => omitCredentials(item, removed, fieldName, indexColumnBindings));
+  }
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(
     Object.entries(value).flatMap(([name, child]) => {
+      // For these exact schema objects, "token" is a field name, not a credential.
+      if (name === 'token' && typeof child === 'string' && indexColumnBindings?.has(value)) {
+        return [[name, child]];
+      }
       if (CREDENTIAL_FIELDS.has(normalizeCredentialName(name))) {
         removed();
         return [];
       }
-      return [[name, omitCredentials(child, removed, name)]];
+      return [[name, omitCredentials(child, removed, name, indexColumnBindings)]];
     })
   );
 }
@@ -176,9 +189,16 @@ export function serializeProject(
     const markRemoved = () => {
       removed = true;
     };
+    const indexColumnBindings = new Set<object>();
+    const savedLayers: SavedLayer[] | undefined = map.config?.config?.visState?.layers;
+    for (const layer of savedLayers ?? []) {
+      if (INDEXED_LAYER_TYPES.has(layer.type) && layer.config.columns) {
+        indexColumnBindings.add(layer.config.columns);
+      }
+    }
     map = {
       ...map,
-      config: omitCredentials(map.config, markRemoved),
+      config: omitCredentials(map.config, markRemoved, '', indexColumnBindings),
       datasets: map.datasets.map(dataset => ({
         ...dataset,
         data: {
