@@ -7,6 +7,7 @@ import sinon from 'sinon';
 import {mount} from 'enzyme';
 import {ThemeProvider} from 'styled-components';
 import {fireEvent, render, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import {InteractionManagerFactory, appInjector} from '@kepler.gl/components';
 import {defaultInteractionConfig, getZoomOpacityAnnotationTargetId} from '@kepler.gl/reducers';
@@ -82,7 +83,7 @@ test('Components -> InteractionManager panels follow application config independ
   t.end();
 });
 
-test('Components -> InteractionManager authors credits at the end of the panel', t => {
+test('Components -> InteractionManager authors credits at the end of the panel', async t => {
   function Editor() {
     const [credits, setCredits] = React.useState([]);
     return (
@@ -127,17 +128,28 @@ test('Components -> InteractionManager authors credits at the end of the panel',
     fireEvent.click(attribution);
     t.ok(button('Add credit').disabled, 'requires a label');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County survey'}});
-    fireEvent.change(panel.getByLabelText('URL (optional)'), {target: {value: 'invalid'}});
-    t.ok(button('Add credit').disabled, 'rejects an invalid URL');
-    fireEvent.change(panel.getByLabelText('URL (optional)'), {target: {value: ''}});
-    fireEvent.click(button('Add credit'));
+    const urlInput = () => panel.getByLabelText('URL (optional)');
+    fireEvent.change(urlInput(), {target: {value: 'not a URL'}});
+    t.ok(button('Add credit').disabled, 'rejects a malformed URL');
+    fireEvent.change(urlInput(), {target: {value: 'ftp://county.example/'}});
+    t.ok(button('Add credit').disabled, 'rejects a non-web scheme');
+    fireEvent.change(urlInput(), {target: {value: 'county.example:8443/records'}});
+    const user = userEvent.setup();
+    urlInput().focus();
+    await user.keyboard('{Enter}');
+    t.ok(
+      panel.getByText('https://county.example:8443/records'),
+      'Enter saves a bare host and port with HTTPS'
+    );
     fireEvent.click(button('Edit County survey'));
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County records'}});
-    fireEvent.change(panel.getByLabelText('URL (optional)'), {
-      target: {value: 'https://county.example/'}
-    });
-    fireEvent.click(button('Save'));
-    t.ok(panel.getByText('https://county.example/'), 'saves the edited credit with its link');
+    fireEvent.change(urlInput(), {target: {value: 'http://county.example/'}});
+    urlInput().focus();
+    await user.keyboard('{Enter}');
+    t.ok(panel.getByText('http://county.example/'), 'Enter preserves an explicit HTTP URL');
+    fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'City archives'}});
+    fireEvent.click(button('Add credit'));
+    t.ok(panel.getByText('City archives'), 'a credit can still be saved without a URL');
     fireEvent.click(button('Remove County records'));
     t.notOk(panel.queryByText('County records'), 'removes the credit');
   } finally {

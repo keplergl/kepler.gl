@@ -61,14 +61,17 @@ function CreditForm({
   const [label, setLabel] = useState(credit?.title || '');
   const [link, setLink] = useState(credit?.url || '');
   const title = label.trim();
-  const url = link.trim() || null;
+  const enteredUrl = link.trim();
+  // A bare hostname can include a numeric port.
+  const hasScheme = /^[a-z][a-z\d+.-]*:(?!\d+(?:[/?#]|$))/i.test(enteredUrl);
+  const url = enteredUrl && !hasScheme ? `https://${enteredUrl.replace(/^\/\//, '')}` : enteredUrl;
   const invalidUrl = Boolean(url && !isAttributionUrl(url));
   return (
     <Form
       onSubmit={event => {
         event.preventDefault();
         if (!title || invalidUrl) return;
-        onSave({title, url});
+        onSave({title, url: url || null});
         setLabel('');
         setLink('');
       }}
@@ -87,7 +90,7 @@ function CreditForm({
       </PanelLabel>
       <Input
         id={id + '-url'}
-        type="url"
+        inputMode="url"
         value={link}
         aria-invalid={invalidUrl}
         aria-describedby={invalidUrl ? id + '-hint' : undefined}

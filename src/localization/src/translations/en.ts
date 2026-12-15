@@ -1248,7 +1248,7 @@ ${'```'}
     additionalAttributions: 'Additional attribution',
     attributionLabel: 'Credit label',
     attributionUrl: 'URL (optional)',
-    attributionUrlHint: 'Enter an http:// or https:// URL.',
+    attributionUrlHint: 'Enter a valid web address.',
     addAttribution: 'Add credit',
     editAttribution: 'Edit {title}',
     removeAttribution: 'Remove {title}',
