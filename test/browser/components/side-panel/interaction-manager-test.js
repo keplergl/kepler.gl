@@ -107,15 +107,22 @@ test('Components -> InteractionManager authors credits at the end of the panel',
     const panel = within(rendered.container);
     const button = name => panel.getByRole('button', {name});
     const attribution = button('Additional attribution');
+    const mapInfo = panel.getByText('Map info');
+    const lastSection = rendered.container.firstElementChild.lastElementChild;
     t.ok(
       panel.getByText('Brush').compareDocumentPosition(attribution) &
         window.Node.DOCUMENT_POSITION_FOLLOWING,
       'Brush is above the attribution editor'
     );
     t.ok(
-      button('Camera animation').compareDocumentPosition(attribution) &
+      button('Camera animation').compareDocumentPosition(mapInfo) &
         window.Node.DOCUMENT_POSITION_FOLLOWING,
-      'the attribution editor follows Camera animation'
+      'Map info follows Camera animation'
+    );
+    t.ok(lastSection.contains(attribution), 'Additional attribution is the last section');
+    t.ok(
+      lastSection.previousElementSibling.contains(mapInfo),
+      'Map info is directly above Additional attribution'
     );
     fireEvent.click(attribution);
     t.ok(button('Add credit').disabled, 'requires a label');

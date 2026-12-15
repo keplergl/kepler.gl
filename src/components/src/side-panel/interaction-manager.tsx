@@ -119,17 +119,6 @@ function InteractionManagerFactory(
     const intl = useIntl();
     const {enableAdditionalAttributions, enableCameraBookmarks, enableCameraTour} =
       getApplicationConfig();
-    const mapInfoPanel = (
-      <MapInfoConfig
-        key="mapInfo"
-        mapInfo={mapInfo}
-        mapInfoShow={mapInfoShow}
-        mapInfoActive={mapInfoActive}
-        visStateActions={visStateActions}
-        uiStateActions={uiStateActions}
-        actionIcons={actionIcons}
-      />
-    );
 
     return (
       <div className="interaction-manager">
@@ -168,7 +157,7 @@ function InteractionManagerFactory(
               />
             ) : null;
           }
-          const panel = (
+          return (
             <InteractionPanel
               key={key}
               datasets={datasets}
@@ -179,17 +168,7 @@ function InteractionManagerFactory(
               interactionConfigIcons={interactionConfigIcons}
             />
           );
-          if (key !== 'geocoder') {
-            return panel;
-          }
-          return (
-            <React.Fragment key="geocoder-and-map-info">
-              {panel}
-              {mapInfoPanel}
-            </React.Fragment>
-          );
         })}
-        {interactionConfig.geocoder ? null : mapInfoPanel}
         {enableCameraBookmarks && (
           <CameraBookmarks
             bookmarks={cameraBookmarks}
@@ -214,6 +193,14 @@ function InteractionManagerFactory(
             visStateActions={visStateActions}
           />
         )}
+        <MapInfoConfig
+          mapInfo={mapInfo}
+          mapInfoShow={mapInfoShow}
+          mapInfoActive={mapInfoActive}
+          visStateActions={visStateActions}
+          uiStateActions={uiStateActions}
+          actionIcons={actionIcons}
+        />
         {enableAdditionalAttributions && (
           <AdditionalAttributions
             credits={additionalAttributions}
