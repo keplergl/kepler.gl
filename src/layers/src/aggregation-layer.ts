@@ -848,8 +848,8 @@ export default class AggregationLayer extends Layer {
       // updateTriggers
       updateTriggers,
 
-      // callbacks
-      onSetColorDomain: layerCallbacks.onSetLayerDomain
+      // Keep deck.gl's default callback when there is no legend to update.
+      ...(layerCallbacks.onSetLayerDomain && {onSetColorDomain: layerCallbacks.onSetLayerDomain})
     };
   }
 }
