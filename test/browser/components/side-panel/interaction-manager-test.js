@@ -82,12 +82,12 @@ test('Components -> InteractionManager panels follow application config independ
   t.end();
 });
 
-test('Components -> InteractionManager authors credits independently of the map info card', t => {
+test('Components -> InteractionManager authors credits at the end of the panel', t => {
   function Editor() {
     const [credits, setCredits] = React.useState([]);
     return (
       <InteractionManager
-        interactionConfig={{}}
+        interactionConfig={defaultInteractionConfig}
         datasets={{}}
         panelMetadata={panelMetadata}
         mapInfoShow={false}
@@ -106,7 +106,18 @@ test('Components -> InteractionManager authors credits independently of the map 
   try {
     const panel = within(rendered.container);
     const button = name => panel.getByRole('button', {name});
-    fireEvent.click(button('Additional attribution'));
+    const attribution = button('Additional attribution');
+    t.ok(
+      panel.getByText('Brush').compareDocumentPosition(attribution) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING,
+      'Brush is above the attribution editor'
+    );
+    t.ok(
+      button('Camera animation').compareDocumentPosition(attribution) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING,
+      'the attribution editor follows Camera animation'
+    );
+    fireEvent.click(attribution);
     t.ok(button('Add credit').disabled, 'requires a label');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County survey'}});
     fireEvent.change(panel.getByLabelText('URL (optional)'), {target: {value: 'invalid'}});

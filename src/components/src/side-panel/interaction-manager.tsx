@@ -120,22 +120,15 @@ function InteractionManagerFactory(
     const {enableAdditionalAttributions, enableCameraBookmarks, enableCameraTour} =
       getApplicationConfig();
     const mapInfoPanel = (
-      <>
-        <MapInfoConfig
-          mapInfo={mapInfo}
-          mapInfoShow={mapInfoShow}
-          mapInfoActive={mapInfoActive}
-          visStateActions={visStateActions}
-          uiStateActions={uiStateActions}
-          actionIcons={actionIcons}
-        />
-        {enableAdditionalAttributions && (
-          <AdditionalAttributions
-            credits={additionalAttributions}
-            onChange={visStateActions.setAdditionalAttributions}
-          />
-        )}
-      </>
+      <MapInfoConfig
+        key="mapInfo"
+        mapInfo={mapInfo}
+        mapInfoShow={mapInfoShow}
+        mapInfoActive={mapInfoActive}
+        visStateActions={visStateActions}
+        uiStateActions={uiStateActions}
+        actionIcons={actionIcons}
+      />
     );
 
     return (
@@ -219,6 +212,12 @@ function InteractionManagerFactory(
             mapState={mapState}
             mapStateActions={mapStateActions}
             visStateActions={visStateActions}
+          />
+        )}
+        {enableAdditionalAttributions && (
+          <AdditionalAttributions
+            credits={additionalAttributions}
+            onChange={visStateActions.setAdditionalAttributions}
           />
         )}
       </div>

@@ -55,8 +55,9 @@ test('map footer includes manual credits before and after source metadata resolv
   t.end();
 });
 
-test('source credits expand from the map footer by tap or keyboard', async t => {
+test('the footer shows manual and detected credits inline', async t => {
   const manual = {title: 'County survey records '.repeat(12).trim(), url: null};
+  const linkedManual = {title: 'County licence', url: 'https://county.example/'};
   const detected = {title: 'City archives', url: 'https://city.example/'};
   const {baseMapLibraryConfig} = getApplicationConfig();
   const view = render(
@@ -66,38 +67,29 @@ test('source credits expand from the map footer by tap or keyboard', async t => 
           baseMapLibraryConfig={baseMapLibraryConfig.maplibre}
           showBaseMapLibLogo={false}
           basemapAttributions={['Basemap provider']}
-          datasetAttributions={[detected, manual]}
+          datasetAttributions={[detected, manual, linkedManual]}
         />
       </IntlWrapper>
     </ThemeProvider>
   );
   const footer = within(view.container);
-  const user = userEvent.setup();
 
   try {
-    const toggle = footer.getByRole('button', {name: 'Source credits', expanded: false});
-    toggle.focus();
-    t.equal(document.activeElement, toggle, 'the disclosure accepts keyboard focus');
-    await user.keyboard('{Enter}');
     const list = footer.getByRole('region', {name: 'Source credits'});
-    t.equal(toggle.getAttribute('aria-expanded'), 'true', 'Enter expands the disclosure');
-    t.equal(toggle.getAttribute('aria-controls'), list.id, 'controls the full credit list');
-    t.ok(
-      within(list).getByText(manual.title, {exact: false}),
-      'includes the long label-only credit'
-    );
-    const link = within(list).getByRole('link', {name: detected.title});
-    t.equal(link.getAttribute('href'), detected.url, 'retains the detected source link');
-    await user.tab();
-    t.equal(document.activeElement, list, 'the expanded list is keyboard reachable for scrolling');
-    await user.tab();
-    t.equal(document.activeElement, link, 'the source link is reachable in the expanded list');
-    t.ok(footer.getByText('Basemap provider'), 'basemap attribution remains visible');
+    const credits = within(list);
+    t.notOk(footer.queryByRole('button'), 'reading credits requires no toggle');
+    t.ok(credits.getByText(manual.title, {exact: false}), 'shows the full label-only manual credit');
+    t.ok(footer.getByText('Basemap provider'), 'basemap attribution remains in the footer');
 
-    await user.pointer([{keys: '[TouchA>]', target: toggle}, {keys: '[/TouchA]'}]);
-    t.equal(toggle.getAttribute('aria-expanded'), 'false', 'tap collapses the disclosure');
-    await user.pointer([{keys: '[TouchA>]', target: toggle}, {keys: '[/TouchA]'}]);
-    t.equal(toggle.getAttribute('aria-expanded'), 'true', 'tap opens the disclosure');
+    const detectedLink = credits.getByRole('link', {name: detected.title});
+    const manualLink = credits.getByRole('link', {name: linkedManual.title});
+    t.equal(manualLink.getAttribute('href'), linkedManual.url, 'links to the manual credit source');
+    list.focus();
+    const user = userEvent.setup();
+    await user.tab();
+    t.equal(document.activeElement, detectedLink, 'the detected source link is keyboard reachable');
+    await user.tab();
+    t.equal(document.activeElement, manualLink, 'the manual credit link is keyboard reachable');
   } finally {
     view.unmount();
     t.end();
