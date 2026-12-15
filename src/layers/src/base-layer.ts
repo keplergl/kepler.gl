@@ -25,7 +25,7 @@ import {
 } from './layer-age-style';
 import {applyLegendDimming} from './layer-legend-highlight';
 import {diffUpdateTriggers} from './layer-update';
-import {textLabelDeckLayerId} from './layer-text-label';
+import {getMultilinePointOffset, textLabelDeckLayerId} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
 import {getEndpointBrushingTarget} from './brushing';
 import {getSatisfiedColumnMode, FindDefaultLayerPropsReturnValue} from './layer-utils';
@@ -1919,6 +1919,11 @@ class Layer implements KeplerLayer {
           ? GeoArrowTextLayer
           : TextLayer;
         const getText = animationConfig ? f => d.getText(f, animationConfig) : d.getText;
+        const pixelOffset = getPixelOffset(textLabel[i]);
+        const multilinePoint =
+          this.type === 'point' &&
+          textLabel[i].alignment !== 'center' &&
+          d.characterSet?.includes('\n');
         const background = userBackground || collisionEnabled;
         const angle = data.textLabelAngles?.[i];
         // Distinct id when collision is on so deck.gl does not rematch the
@@ -1966,7 +1971,9 @@ class Layer implements KeplerLayer {
             getPosition,
             getFiltered,
             characterSet: d.characterSet,
-            getPixelOffset: getPixelOffset(textLabel[i]),
+            getPixelOffset: multilinePoint
+              ? getMultilinePointOffset(textLabel[i], pixelOffset, getText)
+              : pixelOffset,
             getSize: PROJECTED_PIXEL_SIZE_MULTIPLIER,
             sizeScale: textLabel[i].size,
             fontWeight: textLabel[i].weight ?? DEFAULT_TEXT_LABEL.weight,
@@ -2009,6 +2016,7 @@ class Layer implements KeplerLayer {
               getPixelOffset: {
                 ...updateTriggers.getRadius,
                 ...updateTriggers.getPointRadius,
+                ...(multilinePoint ? {getText} : {}),
                 latitude: mapState.latitude,
                 zoom: mapState.zoom,
                 globe: isGlobeMode,

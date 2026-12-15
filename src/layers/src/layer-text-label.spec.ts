@@ -229,6 +229,78 @@ function renderedTextLabel(layer: PointLayer, data, getPosition = undefined) {
   )[0];
 }
 
+test.each([
+  {alignment: 'top', single: [-38, -26], multiline: [-170, -26]},
+  {alignment: 'center', single: [-6, 6], multiline: [-72, 72]},
+  {alignment: 'bottom', single: [26, 38], multiline: [26, 170]}
+])('places point labels at $alignment', ({alignment, single, multiline}) => {
+  const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
+    labelSnapshot(['A', 'ABCDEFGHIJKL'.split('').join('\n')], false)
+  );
+  const layer = makeLabelLayer(dataset);
+  layer.updateLayerVisConfig({radius: 0});
+  Object.assign(layer.config.textLabel[0], {
+    alignment,
+    anchor: 'middle',
+    size: 18,
+    background: true
+  });
+  const [, labels] = layer.renderLayer({
+    data: layer.formatLayerData({[dataset.id]: dataset}, null),
+    dataset,
+    gpuFilter: dataset.gpuFilter,
+    layerCallbacks: {},
+    idx: 0,
+    visible: true,
+    interactionConfig: {brush: {enabled: false, config: {size: 1}}},
+    mapState: {latitude: 37, longitude: -122, zoom: 8}
+  });
+
+  // Fixed glyph metrics let deck.gl lay out the text without a canvas.
+  labels.state = {
+    getText: labels.props.getText,
+    fontAtlasManager: {
+      props: {fontSize: 64},
+      atlas: {baselineOffset: 0},
+      mapping: Object.fromEntries(
+        labels.props.characterSet.map(char => [char, {advance: 32, anchorX: 16, height: 64}])
+      )
+    }
+  };
+  const [background] = labels.renderLayers();
+  const {getBoundingRect, getPixelOffset, getSize, sizeScale, fontSize} = background.props;
+  const bounds = datum => {
+    const [, top, , height] = getBoundingRect(datum);
+    const [, y] = typeof getPixelOffset === 'function' ? getPixelOffset(datum) : getPixelOffset;
+    const scale = (getSize * sizeScale) / fontSize;
+    return [y + top * scale, y + (top + height) * scale];
+  };
+  expect(bounds({index: 0})).toEqual(single);
+  expect(bounds({index: 1})).toEqual(multiline);
+});
+
+test('multiline Arrow labels keep per-point offsets and skip empty lines', () => {
+  const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
+    labelSnapshot(['A', 'B\n\nC\n'], true)
+  );
+  const layer = makeLabelLayer(dataset);
+  layer.config.textLabel[0].alignment = 'top';
+  const data = layer.formatLayerData({[dataset.id]: dataset}, null);
+  const [labels] = layer.renderTextLabelLayer(
+    {
+      getPixelOffset:
+        () =>
+        ({index}) =>
+          [20 + index, -38 - index],
+      updateTriggers: {},
+      sharedProps: {}
+    },
+    {data, mapState: {}, visible: true}
+  );
+  expect(labels.props.getPixelOffset({index: 0})).toEqual([20, -38]);
+  expect(labels.props.getPixelOffset({index: 1})).toEqual([21, -51]);
+});
+
 test('A pinned Point range reuses Arrow glyph positions, even with a label background', () => {
   const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
     labelSnapshot(['A', 'BC'], true)

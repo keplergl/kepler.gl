@@ -10,7 +10,13 @@ import {
   getFormatter
 } from '@kepler.gl/utils';
 import {notNullorUndefined, toArray} from '@kepler.gl/common-utils';
-import {ALL_FIELD_TYPES, TOOLTIP_FORMATS, TOOLTIP_KEY} from '@kepler.gl/constants';
+import type {LayerTextLabel} from '@kepler.gl/types';
+import {
+  ALL_FIELD_TYPES,
+  PROJECTED_PIXEL_SIZE_MULTIPLIER,
+  TOOLTIP_FORMATS,
+  TOOLTIP_KEY
+} from '@kepler.gl/constants';
 import uniq from 'es-toolkit/compat/uniq';
 import {max} from 'd3-array';
 
@@ -44,6 +50,24 @@ export function getTextOffsetByRadius(radiusScale, getRadius, mapState, radiusMa
     return typeof getRadius === 'function'
       ? d => offsetByRadius(getRadius(d))
       : offsetByRadius(getRadius);
+  };
+}
+
+export function getMultilinePointOffset(
+  {alignment, size}: LayerTextLabel,
+  pixelOffset: number[] | ((datum: {index: number}) => number[]),
+  getText: ((datum: {index: number}) => string) | arrow.Vector
+) {
+  const lineHeight = size * PROJECTED_PIXEL_SIZE_MULTIPLIER;
+  const direction = alignment === 'top' ? -1 : 1;
+  return (datum: {index: number}) => {
+    const offset = typeof pixelOffset === 'function' ? pixelOffset(datum) : pixelOffset;
+    const text = typeof getText === 'function' ? getText(datum) : getText.get(datum.index);
+    if (!text?.includes('\n')) return offset;
+
+    // deck.gl skips empty lines. The radius offset already accounts for the first line.
+    const lines = text.match(/[^\n]+/g)?.length || 1;
+    return [offset[0], offset[1] + direction * (lines - 1) * lineHeight];
   };
 }
 
