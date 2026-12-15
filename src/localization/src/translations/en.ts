@@ -1248,7 +1248,7 @@ ${'```'}
     additionalAttributions: 'Additional attribution',
     attributionLabel: 'Credit label',
     attributionDetails: 'URL or extra info (optional)',
-    addAttribution: 'Add credit',
+    addAttribution: 'Add attribution',
     editAttribution: 'Edit {title}',
     removeAttribution: 'Remove {title}',
     mapInfoHint: 'Name and description are shown in a card on the right side of the map.',

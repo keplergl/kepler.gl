@@ -129,7 +129,7 @@ test('Components -> InteractionManager authors credits at the end of the panel',
     attribution.focus();
     await user.keyboard('{Enter}');
     t.equal(attribution.getAttribute('aria-expanded'), 'true', 'keyboard opens the editor');
-    t.ok(button('Add credit').disabled, 'requires a label');
+    t.ok(button('Add attribution').disabled, 'requires a label');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County survey'}});
     const detailsInput = () => panel.getByLabelText('URL or extra info (optional)');
     fireEvent.change(detailsInput(), {target: {value: 'county.example:8443/records'}});
@@ -147,7 +147,7 @@ test('Components -> InteractionManager authors credits at the end of the panel',
     await user.keyboard('{Enter}');
     t.ok(panel.getByText('http://county.example/'), 'Enter preserves an explicit HTTP URL');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'City archives'}});
-    fireEvent.click(button('Add credit'));
+    fireEvent.click(button('Add attribution'));
     t.ok(panel.getByText('City archives'), 'a label-only credit can still be saved');
     const note = 'Data collected by county volunteers.';
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'Volunteers'}});
