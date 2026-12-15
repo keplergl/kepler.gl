@@ -11,6 +11,7 @@ import {breakPointValues} from '@kepler.gl/styles';
 import type {GlobeAttribution} from '@kepler.gl/deckgl-layers';
 
 import {EndHorizontalFlexbox, StyledAttribution} from '../common/styled-components';
+import TippyTooltip from '../common/tippy-tooltip';
 
 type MapLibLogoProps = {
   baseMapLibraryConfig: BaseMapLibraryConfig;
@@ -50,6 +51,17 @@ const StyledDatasetAttributionsContainer = styled.div<{$isPalm: boolean}>`
   line-height: ${props => (props.$isPalm ? '1em' : '1.4em')};
 `;
 
+const AttributionTooltipTrigger = styled.span`
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+`;
+
+const AttributionTooltipText = styled.span`
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+`;
+
 export const DatasetAttributions = ({
   datasetAttributions,
   isPalm
@@ -69,13 +81,21 @@ export const DatasetAttributions = ({
       aria-label={intl?.formatMessage(message) ?? message.defaultMessage}
       tabIndex={0}
     >
-      {datasetAttributions.map(({title, url}, index) => (
+      {datasetAttributions.map(({title, url, info}, index) => (
         <React.Fragment key={`${title}_${index}`}>
           {index > 0 ? ', ' : null}
           {url ? (
             <a href={url} target="_blank" rel="noopener noreferrer">
               {title}
             </a>
+          ) : info ? (
+            <TippyTooltip
+              placement="top"
+              trigger="mouseenter focus click"
+              render={() => <AttributionTooltipText role="tooltip">{info}</AttributionTooltipText>}
+            >
+              <AttributionTooltipTrigger tabIndex={0}>{title}</AttributionTooltipTrigger>
+            </TippyTooltip>
           ) : (
             title
           )}

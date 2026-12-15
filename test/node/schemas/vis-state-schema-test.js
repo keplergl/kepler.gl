@@ -194,24 +194,26 @@ test('#visStateSchema -> authored credits survive saving, merging and replacing 
   const initial = cloneDeep(StateWFilesFiltersLayerColor);
   const legacy = SchemaManager.getConfigToSave(initial);
   const credit = {title: 'City archives', url: 'https://city.example/archives'};
-  const state = keplerGlReducer(initial, VisStateActions.setAdditionalAttributions([credit]));
+  const tooltipCredit = {title: 'Volunteers', url: null, info: 'Digitized by local volunteers.'};
+  const credits = [credit, tooltipCredit];
+  const state = keplerGlReducer(initial, VisStateActions.setAdditionalAttributions(credits));
   const saved = SchemaManager.getConfigToSave(state);
   t.deepEqual(
     saved.config.visState.additionalAttributions,
-    [credit],
-    'config-only export carries the credit'
+    credits,
+    'config-only export carries the link and tooltip details'
   );
   t.deepEqual(
     SchemaManager.save(state).config.config.visState.additionalAttributions,
-    [credit],
-    'full export carries it too'
+    credits,
+    'full export carries both credits'
   );
   saved.config.visState.additionalAttributions.push(null, {title: '  '}, credit, {
     title: ' Survey ',
     url: 'data:text/plain,link'
   });
   const parsed = SchemaManager.parseSavedConfig(saved);
-  const expected = [credit, {title: 'Survey', url: null}];
+  const expected = [...credits, {title: 'Survey', url: null}];
   t.deepEqual(
     keplerGlReducer(initial, receiveMapConfig(parsed)).visState.additionalAttributions,
     expected,

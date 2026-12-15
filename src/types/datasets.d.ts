@@ -12,6 +12,8 @@ export type DomainStops = {
 export type DatasetAttribution = {
   title: string;
   url: string | null;
+  /** Plain-text credit details shown in a tooltip. */
+  info?: string;
 };
 
 export type AttributionWithStyle = DatasetAttribution & {

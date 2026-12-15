@@ -36,6 +36,12 @@ test('map footer includes manual credits before and after source metadata resolv
     [duplicate, {title: 'Records office', url: null}, manual],
     'keeps manual and detected credits and shows an exact match once'
   );
+  const withInfo = {...duplicate, info: 'Digitized by the county archives.'};
+  t.deepEqual(
+    fields([withInfo], datasets),
+    [withInfo, {title: 'Records office', url: null}],
+    'adds tooltip details to a matching detected credit'
+  );
   t.deepEqual(
     fields([], datasets),
     [duplicate, {title: 'Records office', url: null}],
@@ -56,7 +62,11 @@ test('map footer includes manual credits before and after source metadata resolv
 });
 
 test('the footer shows manual and detected credits inline', async t => {
+  const originalMouseEvent = global.MouseEvent;
+  global.MouseEvent = window.MouseEvent;
   const manual = {title: 'County survey records '.repeat(12).trim(), url: null};
+  const note = 'Data collected by county volunteers.';
+  const explained = {title: 'Volunteer survey', url: null, info: note};
   const linkedManual = {title: 'County licence', url: 'https://county.example/'};
   const detected = {title: 'City archives', url: 'https://city.example/'};
   const {baseMapLibraryConfig} = getApplicationConfig();
@@ -67,7 +77,7 @@ test('the footer shows manual and detected credits inline', async t => {
           baseMapLibraryConfig={baseMapLibraryConfig.maplibre}
           showBaseMapLibLogo={false}
           basemapAttributions={['Basemap provider']}
-          datasetAttributions={[detected, manual, linkedManual]}
+          datasetAttributions={[detected, manual, linkedManual, explained]}
         />
       </IntlWrapper>
     </ThemeProvider>
@@ -90,8 +100,16 @@ test('the footer shows manual and detected credits inline', async t => {
     t.equal(document.activeElement, detectedLink, 'the detected source link is keyboard reachable');
     await user.tab();
     t.equal(document.activeElement, manualLink, 'the manual credit link is keyboard reachable');
+    const explainedCredit = credits.getByText(explained.title);
+    t.notOk(credits.queryByRole('link', {name: explained.title}), 'the detailed credit is text');
+    t.notOk(within(document.body).queryByRole('tooltip'), 'the details start hidden');
+    await user.tab();
+    t.equal(document.activeElement, explainedCredit, 'the tooltip label is keyboard reachable');
+    const tooltip = await within(document.body).findByRole('tooltip');
+    t.equal(tooltip.textContent, note, 'focusing the label reveals the credit details');
   } finally {
     view.unmount();
+    global.MouseEvent = originalMouseEvent;
     t.end();
   }
 });

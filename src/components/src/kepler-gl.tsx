@@ -449,12 +449,16 @@ export const attributionSelector = createSelector(
     });
 
     for (const credit of normalizeAdditionalAttributions(additionalAttributions)) {
-      if (
-        !uniqueTextAttributions.some(
-          a => a.title === credit.title && (a.url || null) === credit.url
-        )
-      ) {
+      const index = uniqueTextAttributions.findIndex(
+        a =>
+          a.title === credit.title &&
+          (a.url || null) === credit.url &&
+          (!a.info || !credit.info || a.info === credit.info)
+      );
+      if (index === -1) {
         uniqueTextAttributions.push(credit);
+      } else if (credit.info) {
+        uniqueTextAttributions[index] = credit;
       }
     }
 

@@ -29,10 +29,10 @@ export function optionalMapInfo(
 }
 
 export function isAttributionUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url) && validateUrl(url);
+  return /^https?:\/\//i.test(url) && !/\s/.test(url) && validateUrl(url);
 }
 
-/** Keep authored credits as plain text, with an optional web link. */
+/** Keep authored credits with an optional web link or plain-text details. */
 export function normalizeAdditionalAttributions(value: unknown): DatasetAttribution[] {
   const credits: DatasetAttribution[] = [];
   if (!Array.isArray(value)) return credits;
@@ -41,8 +41,13 @@ export function normalizeAdditionalAttributions(value: unknown): DatasetAttribut
     if (!title) continue;
     const link = typeof entry.url === 'string' ? entry.url.trim() : '';
     const url = isAttributionUrl(link) ? link : null;
-    if (!credits.some(credit => credit.title === title && credit.url === url)) {
-      credits.push({title, url});
+    const info = !url && typeof entry.info === 'string' ? entry.info.trim() : '';
+    if (
+      !credits.some(
+        credit => credit.title === title && credit.url === url && (credit.info || '') === info
+      )
+    ) {
+      credits.push(info ? {title, url, info} : {title, url});
     }
   }
   return credits;

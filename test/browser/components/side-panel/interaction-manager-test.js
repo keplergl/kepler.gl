@@ -131,13 +131,9 @@ test('Components -> InteractionManager authors credits at the end of the panel',
     t.equal(attribution.getAttribute('aria-expanded'), 'true', 'keyboard opens the editor');
     t.ok(button('Add credit').disabled, 'requires a label');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County survey'}});
-    const urlInput = () => panel.getByLabelText('URL (optional)');
-    fireEvent.change(urlInput(), {target: {value: 'not a URL'}});
-    t.ok(button('Add credit').disabled, 'rejects a malformed URL');
-    fireEvent.change(urlInput(), {target: {value: 'ftp://county.example/'}});
-    t.ok(button('Add credit').disabled, 'rejects a non-web scheme');
-    fireEvent.change(urlInput(), {target: {value: 'county.example:8443/records'}});
-    urlInput().focus();
+    const detailsInput = () => panel.getByLabelText('URL or extra info (optional)');
+    fireEvent.change(detailsInput(), {target: {value: 'county.example:8443/records'}});
+    detailsInput().focus();
     await user.keyboard('{Enter}');
     t.ok(
       panel.getByText('https://county.example:8443/records'),
@@ -146,13 +142,22 @@ test('Components -> InteractionManager authors credits at the end of the panel',
     button('Edit County survey').focus();
     await user.keyboard('{Enter}');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County records'}});
-    fireEvent.change(urlInput(), {target: {value: 'http://county.example/'}});
-    urlInput().focus();
+    fireEvent.change(detailsInput(), {target: {value: 'http://county.example/'}});
+    detailsInput().focus();
     await user.keyboard('{Enter}');
     t.ok(panel.getByText('http://county.example/'), 'Enter preserves an explicit HTTP URL');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'City archives'}});
     fireEvent.click(button('Add credit'));
-    t.ok(panel.getByText('City archives'), 'a credit can still be saved without a URL');
+    t.ok(panel.getByText('City archives'), 'a label-only credit can still be saved');
+    const note = 'Data collected by county volunteers.';
+    fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'Volunteers'}});
+    fireEvent.change(detailsInput(), {target: {value: note}});
+    detailsInput().focus();
+    await user.keyboard('{Enter}');
+    t.ok(panel.getByText(note), 'Enter saves plain-text credit details');
+    fireEvent.click(button('Edit Volunteers'));
+    t.equal(detailsInput().value, note, 'plain-text details can be edited');
+    fireEvent.click(button('Cancel'));
     fireEvent.click(button('Remove County records'));
     t.notOk(panel.queryByText('County records'), 'removes the credit');
   } finally {

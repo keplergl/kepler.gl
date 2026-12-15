@@ -93,18 +93,28 @@ const CreditInput = styled(Input)`
   }
 `;
 
-const FormError = styled.span`
-  display: block;
-  margin-top: 4px;
-  color: ${props => props.theme.errorColor};
-  font-size: 11px;
-`;
-
 const FormActions = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 `;
+
+function getCreditUrl(value: string): string | null {
+  if (!value || /\s/.test(value)) return null;
+
+  // A numeric port can follow a bare hostname.
+  const hasScheme = /^[a-z][a-z\d+.-]*:(?!\d+(?:[/?#]|$))/i.test(value);
+  if (hasScheme) return isAttributionUrl(value) ? value : null;
+
+  const candidate = `https://${value.replace(/^\/\//, '')}`;
+  try {
+    const {hostname, username, password} = new URL(candidate);
+    const isHost = hostname.includes('.') || hostname === 'localhost' || hostname.startsWith('[');
+    return isHost && !username && !password ? candidate : null;
+  } catch {
+    return null;
+  }
+}
 
 function CreditForm({
   credit,
@@ -117,21 +127,18 @@ function CreditForm({
 }) {
   const id = useId();
   const [label, setLabel] = useState(credit?.title || '');
-  const [link, setLink] = useState(credit?.url || '');
+  const [details, setDetails] = useState(credit?.url || credit?.info || '');
   const title = label.trim();
-  const enteredUrl = link.trim();
-  // A bare hostname can include a numeric port.
-  const hasScheme = /^[a-z][a-z\d+.-]*:(?!\d+(?:[/?#]|$))/i.test(enteredUrl);
-  const url = enteredUrl && !hasScheme ? `https://${enteredUrl.replace(/^\/\//, '')}` : enteredUrl;
-  const invalidUrl = Boolean(url && !isAttributionUrl(url));
   return (
     <Form
       onSubmit={event => {
         event.preventDefault();
-        if (!title || invalidUrl) return;
-        onSave({title, url: url || null});
+        if (!title) return;
+        const value = details.trim();
+        const url = getCreditUrl(value);
+        onSave(!url && value ? {title, url, info: value} : {title, url});
         setLabel('');
-        setLink('');
+        setDetails('');
       }}
     >
       <div>
@@ -146,25 +153,17 @@ function CreditForm({
         />
       </div>
       <div>
-        <PanelLabel htmlFor={id + '-url'}>
-          <FormattedMessage id="interactions.attributionUrl" />
+        <PanelLabel htmlFor={id + '-details'}>
+          <FormattedMessage id="interactions.attributionDetails" />
         </PanelLabel>
         <CreditInput
-          id={id + '-url'}
-          inputMode="url"
-          value={link}
-          aria-invalid={invalidUrl}
-          aria-describedby={invalidUrl ? id + '-hint' : undefined}
-          onChange={event => setLink(event.target.value)}
+          id={id + '-details'}
+          value={details}
+          onChange={event => setDetails(event.target.value)}
         />
-        {invalidUrl && (
-          <FormError id={id + '-hint'}>
-            <FormattedMessage id="interactions.attributionUrlHint" />
-          </FormError>
-        )}
       </div>
       <FormActions>
-        <Button small secondary={!credit} type="submit" disabled={!title || invalidUrl}>
+        <Button small secondary={!credit} type="submit" disabled={!title}>
           {credit ? null : <Add height="12px" aria-hidden="true" />}
           <FormattedMessage id={credit ? 'modal.button.save' : 'interactions.addAttribution'} />
         </Button>
@@ -178,7 +177,7 @@ function CreditForm({
   );
 }
 
-const creditKey = ({title, url}: DatasetAttribution) => JSON.stringify([title, url]);
+const creditKey = ({title, url, info}: DatasetAttribution) => JSON.stringify([title, url, info]);
 
 export default function AdditionalAttributions({
   credits = [],
@@ -219,7 +218,7 @@ export default function AdditionalAttributions({
                 <CreditRow as="li" key={creditKey(credit)} $active={credit === editing}>
                   <CreditDetails>
                     {credit.title}
-                    {credit.url && <small>{credit.url}</small>}
+                    {(credit.url || credit.info) && <small>{credit.url || credit.info}</small>}
                   </CreditDetails>
                   <CreditAction
                     flush
