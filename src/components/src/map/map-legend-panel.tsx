@@ -262,18 +262,12 @@ export const DraggableLegend = withTheme(
 
     const handleDragStart = useCallback(
       event => {
-        switch (event.active.id) {
-          case DRAG_RESIZE_ID:
-          case DRAG_RESIZE_TOP_ID:
-            startResize();
-            break;
-          default:
-            updatePosition();
+        if (event.active.id === DRAG_RESIZE_ID || event.active.id === DRAG_RESIZE_TOP_ID) {
+          startResize();
         }
       },
-      [updatePosition, startResize]
+      [startResize]
     );
-    const handleDragEnd = useCallback(updatePosition, [updatePosition]);
     const handleDragMove = useCallback(
       event => {
         switch (event.active.id) {
@@ -313,7 +307,7 @@ export const DraggableLegend = withTheme(
       <DndContext
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
-        onDragEnd={handleDragEnd}
+        onDragEnd={updatePosition}
         modifiers={[snapToWidgets, restrictToWindowEdges]}
       >
         <DraggableLegendContent
