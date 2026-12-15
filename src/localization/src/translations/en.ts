@@ -1476,6 +1476,9 @@ ${'```'}
       relative: 'Relative'
     }
   },
+  mapAttribution: {
+    sourceCredits: 'Source credits'
+  },
   mapPopover: {
     primary: 'Primary'
   },

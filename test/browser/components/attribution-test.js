@@ -3,8 +3,13 @@
 
 import React from 'react';
 import test from 'tape';
-import {mountWithTheme} from 'test/helpers/component-utils';
+import {render, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {ThemeProvider} from 'styled-components';
+import {theme} from '@kepler.gl/styles';
+import {IntlWrapper, mountWithTheme} from 'test/helpers/component-utils';
 import {
+  Attribution,
   mapFieldsSelector,
   renderBasemapAttribution,
   dedupeBasemapAttributions
@@ -48,6 +53,55 @@ test('map footer includes manual credits before and after source metadata resolv
     initApplicationConfig({enableAdditionalAttributions});
   }
   t.end();
+});
+
+test('source credits expand from the map footer by tap or keyboard', async t => {
+  const manual = {title: 'County survey records '.repeat(12).trim(), url: null};
+  const detected = {title: 'City archives', url: 'https://city.example/'};
+  const {baseMapLibraryConfig} = getApplicationConfig();
+  const view = render(
+    <ThemeProvider theme={theme}>
+      <IntlWrapper>
+        <Attribution
+          baseMapLibraryConfig={baseMapLibraryConfig.maplibre}
+          showBaseMapLibLogo={false}
+          basemapAttributions={['Basemap provider']}
+          datasetAttributions={[detected, manual]}
+        />
+      </IntlWrapper>
+    </ThemeProvider>
+  );
+  const footer = within(view.container);
+  const user = userEvent.setup();
+
+  try {
+    const toggle = footer.getByRole('button', {name: 'Source credits', expanded: false});
+    toggle.focus();
+    t.equal(document.activeElement, toggle, 'the disclosure accepts keyboard focus');
+    await user.keyboard('{Enter}');
+    const list = footer.getByRole('region', {name: 'Source credits'});
+    t.equal(toggle.getAttribute('aria-expanded'), 'true', 'Enter expands the disclosure');
+    t.equal(toggle.getAttribute('aria-controls'), list.id, 'controls the full credit list');
+    t.ok(
+      within(list).getByText(manual.title, {exact: false}),
+      'includes the long label-only credit'
+    );
+    const link = within(list).getByRole('link', {name: detected.title});
+    t.equal(link.getAttribute('href'), detected.url, 'retains the detected source link');
+    await user.tab();
+    t.equal(document.activeElement, list, 'the expanded list is keyboard reachable for scrolling');
+    await user.tab();
+    t.equal(document.activeElement, link, 'the source link is reachable in the expanded list');
+    t.ok(footer.getByText('Basemap provider'), 'basemap attribution remains visible');
+
+    await user.pointer([{keys: '[TouchA>]', target: toggle}, {keys: '[/TouchA]'}]);
+    t.equal(toggle.getAttribute('aria-expanded'), 'false', 'tap collapses the disclosure');
+    await user.pointer([{keys: '[TouchA>]', target: toggle}, {keys: '[/TouchA]'}]);
+    t.equal(toggle.getAttribute('aria-expanded'), 'true', 'tap opens the disclosure');
+  } finally {
+    view.unmount();
+    t.end();
+  }
 });
 
 // Helper: mount the parsed nodes and return the enzyme wrapper.

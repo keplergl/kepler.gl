@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useMemo} from 'react';
+import React, {useContext, useId, useMemo, useState} from 'react';
+import {IntlContext} from 'react-intl';
 import styled, {useTheme} from 'styled-components';
 
 import {AttributionWithStyle, DatasetAttribution} from '@kepler.gl/types';
@@ -9,7 +10,7 @@ import {BaseMapLibraryConfig, hasMobileWidth} from '@kepler.gl/utils';
 import {breakPointValues} from '@kepler.gl/styles';
 import type {GlobeAttribution} from '@kepler.gl/deckgl-layers';
 
-import {StyledAttribution, EndHorizontalFlexbox} from '../common/styled-components';
+import {Button, EndHorizontalFlexbox, StyledAttribution} from '../common/styled-components';
 
 type MapLibLogoProps = {
   baseMapLibraryConfig: BaseMapLibraryConfig;
@@ -29,22 +30,52 @@ export const MapLibLogo = ({baseMapLibraryConfig}: MapLibLogoProps) => (
   </div>
 );
 
-interface StyledDatasetAttributionsContainerProps {
-  isPalm: boolean;
-}
+const AttributionRow = styled(EndHorizontalFlexbox)`
+  flex-wrap: wrap;
+  justify-content: flex-end;
+`;
 
-const StyledDatasetAttributionsContainer = styled.div<StyledDatasetAttributionsContainerProps>`
-  max-width: ${props => (props.isPalm ? '200px' : '300px')};
+const DatasetAttributionGroup = styled(EndHorizontalFlexbox)`
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+`;
+
+const DatasetAttributionToggle = styled(Button)`
+  flex-shrink: 0;
+  font-size: 10px;
+  min-height: 24px;
+  padding: 2px 6px;
+
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.activeColor};
+  }
+`;
+
+const StyledDatasetAttributionsContainer = styled.div<{$isPalm: boolean}>`
+  max-width: ${props => (props.$isPalm ? '200px' : '300px')};
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
   color: ${props => props.theme.labelColor};
   margin-right: 2px;
   margin-bottom: 1px;
-  line-height: ${props => (props.isPalm ? '1em' : '1.4em')};
+  font-size: 10px;
+  line-height: ${props => (props.$isPalm ? '1em' : '1.4em')};
 
-  &:hover {
-    white-space: inherit;
+  @media (hover: hover) {
+    &:hover {
+      white-space: inherit;
+    }
+  }
+
+  &[role='region'] {
+    max-height: min(40vh, 240px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    padding: 4px;
+    background-color: ${props => props.theme.panelBackground};
   }
 `;
 
@@ -54,25 +85,57 @@ export const DatasetAttributions = ({
 }: {
   datasetAttributions: DatasetAttribution[];
   isPalm: boolean;
-}) => (
-  <>
-    {datasetAttributions?.length ? (
-      <StyledDatasetAttributionsContainer isPalm={isPalm}>
-        {datasetAttributions.map((ds, idx) => (
-          <a
-            {...(ds.url ? {href: ds.url} : null)}
-            target="_blank"
-            rel="noopener noreferrer"
-            key={`${ds.title}_${idx}`}
-          >
-            {ds.title}
-            {idx !== datasetAttributions.length - 1 ? ', ' : null}
-          </a>
+}) => {
+  const intl = useContext(IntlContext);
+  const buttonId = useId();
+  const listId = useId();
+  const [expanded, setExpanded] = useState(false);
+
+  if (!datasetAttributions?.length) return null;
+
+  const message = {id: 'mapAttribution.sourceCredits', defaultMessage: 'Source credits'};
+
+  return (
+    <DatasetAttributionGroup>
+      <DatasetAttributionToggle
+        id={buttonId}
+        type="button"
+        small
+        secondary
+        aria-expanded={expanded}
+        aria-controls={listId}
+        onClick={() => setExpanded(value => !value)}
+      >
+        {intl?.formatMessage(message) ?? message.defaultMessage}
+      </DatasetAttributionToggle>
+      <StyledDatasetAttributionsContainer
+        id={listId}
+        $isPalm={isPalm}
+        role={expanded ? 'region' : undefined}
+        aria-labelledby={expanded ? buttonId : undefined}
+        tabIndex={expanded ? 0 : undefined}
+      >
+        {datasetAttributions.map(({title, url}, index) => (
+          <React.Fragment key={`${title}_${index}`}>
+            {index > 0 ? ', ' : null}
+            {url ? (
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                tabIndex={expanded ? undefined : -1}
+              >
+                {title}
+              </a>
+            ) : (
+              title
+            )}
+          </React.Fragment>
         ))}
       </StyledDatasetAttributionsContainer>
-    ) : null}
-  </>
-);
+    </DatasetAttributionGroup>
+  );
+};
 
 type AttributionProps = {
   showBaseMapLibLogo: boolean;
@@ -357,7 +420,7 @@ export const Attribution: React.FC<AttributionProps> = ({
           mapLibAttributionCssClass={baseMapLibraryConfig.mapLibAttributionCssClass}
           showLogo={globeAttributions.length > 0}
         >
-          <EndHorizontalFlexbox>
+          <AttributionRow>
             <DatasetAttributions datasetAttributions={datasetAttributions} isPalm={isPalm} />
             <div className="attrition-link">
               {datasetAttributions?.length ? <span className="pipe-separator">|</span> : null}
@@ -374,7 +437,7 @@ export const Attribution: React.FC<AttributionProps> = ({
                 <MapLibLogo baseMapLibraryConfig={baseMapLibraryConfig} />
               ) : null}
             </div>
-          </EndHorizontalFlexbox>
+          </AttributionRow>
         </StyledAttribution>
       );
     }
@@ -385,7 +448,7 @@ export const Attribution: React.FC<AttributionProps> = ({
         mapLibAttributionCssClass={baseMapLibraryConfig.mapLibAttributionCssClass}
         showLogo={true}
       >
-        <EndHorizontalFlexbox>
+        <AttributionRow>
           <DatasetAttributions datasetAttributions={datasetAttributions} isPalm={isPalm} />
           <div className="attrition-link">
             {datasetAttributions?.length ? <span className="pipe-separator">|</span> : null}
@@ -398,7 +461,7 @@ export const Attribution: React.FC<AttributionProps> = ({
             <span className="pipe-separator">|</span>
             {!isPalm ? <MapLibLogo baseMapLibraryConfig={baseMapLibraryConfig} /> : null}
           </div>
-        </EndHorizontalFlexbox>
+        </AttributionRow>
       </StyledAttribution>
     );
   }, [

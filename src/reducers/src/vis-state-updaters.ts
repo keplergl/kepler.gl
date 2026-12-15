@@ -3668,7 +3668,12 @@ export const receiveMapConfigUpdater = (
 
   // reset config if keepExistingConfig is falsy
   let mergedState = !keepExistingConfig
-    ? {...resetMapConfigUpdater(state), cameraBookmarks: [], cameraTour: null}
+    ? {
+        ...resetMapConfigUpdater(state),
+        additionalAttributions: [],
+        cameraBookmarks: [],
+        cameraTour: null
+      }
     : state;
   for (const merger of state.mergers) {
     if (isValidMerger(merger) && hasPropsToMerge(config.visState, merger.prop)) {

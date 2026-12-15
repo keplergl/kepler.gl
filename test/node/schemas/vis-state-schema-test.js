@@ -26,13 +26,13 @@ import {
   testCsvDataId,
   testGeoJsonDataId
 } from 'test/helpers/mock-state';
-import {
+import keplerGlRootReducer, {
   INITIAL_VIS_STATE,
   keplerGlReducerCore as keplerGlReducer,
   mergeInteractions,
   validateLayerWithData
 } from '@kepler.gl/reducers';
-import {receiveMapConfig, VisStateActions} from '@kepler.gl/actions';
+import {receiveMapConfig, registerEntry, VisStateActions} from '@kepler.gl/actions';
 import {AnnotationKind, FILTER_VIEW_TYPES, SHADOW_MAP_RESOLUTIONS} from '@kepler.gl/constants';
 import {createEffect} from '@kepler.gl/effects';
 import {KeplerGlLayers} from '@kepler.gl/layers';
@@ -234,6 +234,38 @@ test('#visStateSchema -> authored credits survive saving, merging and replacing 
       .additionalAttributions,
     [],
     'replacing with an older map clears its predecessor’s credits'
+  );
+  t.end();
+});
+
+test('#visStateSchema -> a replacement map clears credits from the host initial state', t => {
+  const seeded = {title: 'Starting map', url: null};
+  const saved = {title: 'Imported map', url: 'https://county.example/'};
+  const reducer = keplerGlRootReducer.initialState({
+    visState: {additionalAttributions: [seeded]}
+  });
+  const state = reducer(undefined, registerEntry({id: 'map'}));
+  const applyConfig = (visState, keepExistingConfig) => {
+    const config = SchemaManager.parseSavedConfig({version: CURRENT_VERSION, config: {visState}});
+    return reducer(state, receiveMapConfig(config, {keepExistingConfig})).map.visState
+      .additionalAttributions;
+  };
+
+  t.deepEqual(applyConfig({}, false), [], 'a legacy config clears the starting map credit');
+  t.deepEqual(
+    applyConfig({additionalAttributions: []}, false),
+    [],
+    'an explicitly empty list clears the starting map credit'
+  );
+  t.deepEqual(
+    applyConfig({additionalAttributions: [saved]}, false),
+    [saved],
+    'the replacement map displays only its saved credit'
+  );
+  t.deepEqual(
+    applyConfig({additionalAttributions: [saved]}, true),
+    [seeded, saved],
+    'merging still preserves the starting map credit'
   );
   t.end();
 });
