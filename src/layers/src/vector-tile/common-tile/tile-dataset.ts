@@ -18,8 +18,7 @@ type RowValueAccessorFactory<T> = (
   indexKey?: number | null
 ) => RowValueAccessor<T>;
 
-type TileAccessors<T, I extends Iterable<any> = T extends Iterable<any> ? T : never> = {
-  getTileId: (tile: T) => string;
+type TileAccessors<T, I extends Iterable<any> & object> = {
   getIterable: (tile: T) => I;
   getRowCount: RowCountAccessor<I>;
   getRowValue: RowValueAccessorFactory<I>;
@@ -30,21 +29,24 @@ type TileAccessors<T, I extends Iterable<any> = T extends Iterable<any> ? T : ne
  */
 type TileFieldStats = {
   extent?: [number, number];
-  sample?: Datum[];
   uniqueValues?: Set<Datum>;
 };
 
 /**
  * Stateful class offering dataset-style functions for the set of tiles.
  */
-export default class TileDataset<T, I extends Iterable<any> = T extends Iterable<any> ? T : never> {
+export default class TileDataset<
+  T,
+  I extends Iterable<any> & object = T extends Iterable<any> & object ? T : never
+> {
   private accessors: TileAccessors<T, I>;
   private tiles: readonly T[];
   private tileSet: IterableTileSet<I>;
-  private tileIds: Set<string> = new Set();
+  private tileRows: readonly I[] = [];
 
-  /** Cache for per-tile field stats: tileId -> fieldId -> stats */
-  private tileStats: Map<string, Map<string, TileFieldStats>> = new Map();
+  // Tile headers and coordinates can outlive a reload. Cache by decoded rows so
+  // replacement content gets fresh statistics and evicted content can be collected.
+  private tileStats = new WeakMap<I, Map<string, TileFieldStats>>();
 
   constructor(accessors: TileAccessors<T, I>, tiles?: readonly T[]) {
     this.accessors = accessors;
@@ -56,24 +58,13 @@ export default class TileDataset<T, I extends Iterable<any> = T extends Iterable
   }
 
   /**
-   * Invalidate the cached data
-   */
-  invalidateCache(): void {
-    // TODO: implement later
-  }
-
-  /**
    * Update the set of tiles in the viewport
    */
   updateTiles(tiles: readonly T[]): void {
-    const {getTileId, getIterable, getRowCount} = this.accessors;
-    const tileIds = new Set<string>(tiles.map(getTileId));
-    if (!areEqualSets(tileIds, this.tileIds)) {
-      this.invalidateCache();
-    }
+    const {getIterable, getRowCount} = this.accessors;
     this.tiles = tiles;
-    this.tileIds = tileIds;
-    this.tileSet = new IterableTileSet(tiles.map(getIterable), getRowCount);
+    this.tileRows = tiles.map(getIterable);
+    this.tileSet = new IterableTileSet(this.tileRows, getRowCount);
   }
 
   /**
@@ -86,20 +77,17 @@ export default class TileDataset<T, I extends Iterable<any> = T extends Iterable
   /**
    * Get the min/max domain of a field
    */
-  getExtent(field: KeplerField): [number, number] {
-    const {getRowValue, getIterable} = this.accessors;
-    const accessor = getRowValue(field);
+  getExtent(field: KeplerField, indexKey?: number | null): [number, number] {
+    const accessor = this.accessors.getRowValue(field, indexKey);
     let min = Infinity;
     let max = -Infinity;
 
-    for (const tile of this.tiles) {
-      // Check the cache
-      let extent = this.getTileStat(tile, field, 'extent');
-      if (!extent) {
-        // Cache miss, calculate and cache
-        extent = getTileExtent(getIterable(tile), field, accessor);
-        this.setTileStat(tile, field, 'extent', extent);
+    for (const rows of this.tileRows) {
+      const stats = this.getTileFieldStats(rows, field, indexKey);
+      if (!('extent' in stats)) {
+        stats.extent = getTileExtent(rows, field, accessor);
       }
+      const {extent} = stats;
       if (extent) {
         if (extent[0] < min) min = extent[0];
         if (extent[1] > max) max = extent[1];
@@ -111,17 +99,17 @@ export default class TileDataset<T, I extends Iterable<any> = T extends Iterable
   /**
    * Get a sample of field values to use in estimating quantiles
    */
-  getQuantileSample(field: KeplerField, minRowCount = 1000): number[] {
+  getQuantileSample(field: KeplerField, minRowCount = 1000, indexKey?: number | null): number[] {
     // TODO: There should be reasonable per-tile caching possible here
     const set = this.tileSet;
-    const accessor = this.accessors.getRowValue(field);
+    const accessor = this.accessors.getRowValue(field, indexKey);
     const sample: number[] = [];
     const sampleStep = Math.max(Math.floor(set.rowCount / minRowCount), 1);
     let i = 0;
     for (const row of set) {
       if (++i === sampleStep) {
-        const val = accessor(field, row) as number | null;
-        if (val !== null) sample.push(val);
+        const val = getNumericValue(accessor(field, row));
+        if (val !== undefined) sample.push(val);
         i = 0;
       }
     }
@@ -133,47 +121,40 @@ export default class TileDataset<T, I extends Iterable<any> = T extends Iterable
   /**
    * Get a set of unique values for a field
    */
-  getUniqueValues(field: KeplerField): Datum[] {
-    const {getRowValue, getIterable} = this.accessors;
-    const accessor = getRowValue(field);
+  getUniqueValues(field: KeplerField, indexKey?: number | null): Datum[] {
+    const accessor = this.accessors.getRowValue(field, indexKey);
     const uniques = new Set<Datum>();
 
-    for (const tile of this.tiles) {
-      // Check the cache
-      let tileUniques = this.getTileStat(tile, field, 'uniqueValues');
-      if (!tileUniques) {
-        // Cache miss, calculate and cache
-        tileUniques = getTileUniqueValues(getIterable(tile), field, accessor);
-        this.setTileStat(tile, field, 'uniqueValues', tileUniques);
-      }
-      for (const val of tileUniques ?? []) {
+    for (const rows of this.tileRows) {
+      const stats = this.getTileFieldStats(rows, field, indexKey);
+      stats.uniqueValues ??= getTileUniqueValues(rows, field, accessor);
+      for (const val of stats.uniqueValues) {
         uniques.add(val);
       }
     }
     return [...uniques];
   }
 
-  private getTileStat<K extends keyof TileFieldStats>(
-    tile: T,
-    field: KeplerField,
-    stat: K
-  ): TileFieldStats[K] {
-    return this.tileStats.get(this.accessors.getTileId(tile))?.get(field.name)?.[stat];
+  private getTileFieldStats(rows: I, field: KeplerField, indexKey?: number | null): TileFieldStats {
+    let fields = this.tileStats.get(rows);
+    if (!fields) {
+      fields = new Map();
+      this.tileStats.set(rows, fields);
+    }
+    const fieldKey = `${field.name}\0${indexKey ?? ''}`;
+    let stats = fields.get(fieldKey);
+    if (!stats) {
+      stats = {};
+      fields.set(fieldKey, stats);
+    }
+    return stats;
   }
+}
 
-  private setTileStat<K extends keyof TileFieldStats>(
-    tile: T,
-    field: KeplerField,
-    stat: K,
-    value: TileFieldStats[K]
-  ): void {
-    const tileId = this.accessors.getTileId(tile);
-    const tileStats = this.tileStats.get(tileId) ?? new Map();
-    const tileFieldStats = tileStats.get(field.name) ?? {};
-    tileFieldStats[stat] = value;
-    tileStats.set(field.name, tileFieldStats);
-    this.tileStats.set(tileId, tileStats);
-  }
+// Inferred numeric fields may still contain strings in decoded tile features.
+function getNumericValue(value: Datum): number | undefined {
+  const numeric = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof numeric === 'number' && Number.isFinite(numeric) ? numeric : undefined;
 }
 
 /**
@@ -187,8 +168,8 @@ function getTileExtent<I extends Iterable<any>>(
   let min = Infinity;
   let max = -Infinity;
   for (const row of iterable) {
-    const val = accessor(field, row) as number | null;
-    if (val === null) continue;
+    const val = getNumericValue(accessor(field, row));
+    if (val === undefined) continue;
     if (val < min) min = val;
     if (val > max) max = val;
   }
@@ -210,14 +191,4 @@ function getTileUniqueValues<I extends Iterable<any>>(
     uniques.add(accessor(field, row));
   }
   return uniques;
-}
-
-function areEqualSets(a: Set<string>, b: Set<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const val of a) {
-    if (!b.has(val)) {
-      return false;
-    }
-  }
-  return true;
 }

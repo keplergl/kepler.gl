@@ -508,7 +508,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
   initTileDataset(): TileDataset<VectorTile, Feature[]> {
     return new TileDataset({
-      getTileId: (tile: VectorTile): string => tile.id,
       getIterable: (tile: VectorTile): Feature[] => {
         if (tile.content) {
           return tile.content.shape === 'geojson-table' ? tile.content.features : tile.content;
@@ -681,7 +680,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
   calculateLayerDomain(
     dataset: KeplerDataset,
     visualChannel: VisualChannel
-  ): DomainStops | number[] {
+  ): DomainStops | VisualChannelDomain {
     const defaultDomain = [0, 1];
 
     const field = this.config[visualChannel.field];
@@ -691,20 +690,15 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       return defaultDomain;
     }
 
-    // When dynamicColor is enabled, the domain is managed asynchronously by
-    // setDynamicColorDomain(). Preserve the current domain to avoid overwriting
-    // the async result with metadata-based [min, max] values.
-    if (this.config.visConfig.dynamicColor && visualChannel.key === 'color') {
-      if (scale === SCALE_TYPES.quantile) {
-        const current = this.config.colorDomain;
-        return Array.isArray(current) && current.length > 2 ? (current as number[]) : defaultDomain;
-      }
-      if (scale === SCALE_TYPES.quantize) {
-        const current = this.config.colorDomain;
-        return Array.isArray(current) && current.length === 2
-          ? (current as number[])
-          : defaultDomain;
-      }
+    if (
+      this.config.visConfig.dynamicColor &&
+      visualChannel.key === 'color' &&
+      Array.isArray(this.config.colorDomain) &&
+      (scale === SCALE_TYPES.quantile ||
+        scale === SCALE_TYPES.quantize ||
+        scale === SCALE_TYPES.ordinal)
+    ) {
+      return this.config.colorDomain;
     }
 
     if (scale === SCALE_TYPES.quantile && isDomainQuantiles(field?.filterProps?.domainQuantiles)) {
@@ -727,13 +721,14 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const channel = this.visualChannels[channelKey];
     const field = this.config[channel.field];
     if (
+      field &&
       !(
-        isDomainQuantiles(field?.filterProps?.domainQuantiles) ||
-        this.config.visConfig.dynamicColor ||
-        // If we've set the scale to quantile, we need to include it - there's a loading
-        // period in which the visConfig isn't set yet, but if we don't return the right
-        // scale type we lose it
-        this.config[channel.scale] === SCALE_TYPES.quantile
+        isDomainQuantiles(field.filterProps?.domainQuantiles) ||
+        (channelKey === 'color' && this.config.visConfig.dynamicColor) ||
+        // Preserve saved Quantile only while the field is waiting to bind to the table.
+        (!field.filterProps &&
+          (field.fieldIdx ?? -1) < 0 &&
+          this.config[channel.scale] === SCALE_TYPES.quantile)
       )
     ) {
       options = options.filter(scale => scale !== SCALE_TYPES.quantile);
@@ -881,6 +876,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       ...props,
       data,
       getFillColor: props.getFillColorByZoom ? props.getFillColor(zoom) : props.getFillColor,
+      getLineColor: props.getLineColorByZoom ? props.getLineColor(zoom) : props.getLineColor,
       getElevation: props.getElevationByZoom ? props.getElevation(zoom) : props.getElevation,
       // radius for points
       pointRadiusScale: props.pointRadiusScale,
@@ -990,6 +986,8 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           pickable: true,
           transitions,
           updateTriggers: {
+            // A new archive can keep the same URL and tile coordinates.
+            getTileData: [data.tileSource],
             getFilterCategory,
             getFilterValue: {
               ...gpuFilter.filterValueUpdateTriggers,

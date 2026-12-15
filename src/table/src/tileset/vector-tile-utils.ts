@@ -832,8 +832,20 @@ const tileToFields = (tile: {features: Feature[]}): KeplerField[] => {
     });
 
     const fields = getFieldsFromData(output, header);
-    // extra transformation of strings to numbers for tiles isn't implemented, so use string, not computed types
     return fields.map(f => {
+      if (f.type === ALL_FIELD_TYPES.real) {
+        // Use the import sample for static styling even when real values are encoded as strings.
+        const domain = extent(tile.features, feature => {
+          const value = feature.properties[f.name];
+          return finiteNumber(
+            typeof value === 'string' && value.trim() !== '' ? Number(value) : value
+          );
+        });
+        if (domain[0] !== undefined) {
+          return {...f, metadata: {...f.metadata, tileVisualDomain: domain}};
+        }
+      }
+
       const forceString =
         (f.type === 'integer' || f.type === 'float') &&
         typeof tile.features[0].properties[f.name] === 'string';

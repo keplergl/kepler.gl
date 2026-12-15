@@ -158,7 +158,6 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
   protected initTileDataset() {
     // Provide dummy accessors for raster/WMS
     return new TileDataset<WMSTile, any[]>({
-      getTileId: tile => tile?.id || 'wms',
       getIterable: _tile => [],
       getRowCount: () => 0,
       getRowValue: () => () => null
