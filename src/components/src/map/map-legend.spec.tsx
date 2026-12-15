@@ -2,9 +2,11 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {UIStateActions} from '@kepler.gl/actions';
+import {INITIAL_MAP_STATE} from '@kepler.gl/reducers';
 import {Layer, LayerClasses} from '@kepler.gl/layers';
-import {Field, LayerOrder} from '@kepler.gl/types';
+import {Field, LayerOrder, MapLegendControlSettings} from '@kepler.gl/types';
 import ColorLegendFactory, {
   LegendRowFactory,
   LegendColorDisplayFactory,
@@ -16,6 +18,8 @@ import {theme} from '@kepler.gl/styles';
 import {ThemeProvider} from 'styled-components';
 import {IntlWrapper} from 'test/helpers/component-jest-utils';
 
+import MapControlPanelFactory from './map-control-panel';
+import {DraggableLegend} from './map-legend-panel';
 import MapLegendFactory, {LayerLegendHeaderFactory} from './map-legend';
 
 const LayerLegendHeader = LayerLegendHeaderFactory();
@@ -263,4 +267,118 @@ test('a renamed category group matches its members and label-only overrides stay
   fireEvent.click(screen.getByRole('button', {name: 'Group'}));
   expect(screen.getByRole('status').textContent).toBe('a,c');
   expect(screen.queryByRole('button', {name: 'Note'})).toBeNull();
+});
+
+const MapControlPanel = MapControlPanelFactory();
+
+describe('floating legend bounds', () => {
+  const frameHeight = 58;
+  const fullContentHeight = 480;
+  const smallMapHeight = 285;
+  const layers = Array.from(
+    {length: 20},
+    (_, i) =>
+      new LayerClasses.point({
+        id: String(i),
+        dataId: 'points',
+        label: 'Layer ' + (i + 1),
+        isVisible: true,
+        columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+      })
+  );
+
+  // JSDOM has no layout. Supply the natural sizes and apply the component's CSS height cap.
+  beforeEach(() => {
+    jest
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.matches('.map-control__panel-content')) {
+          return Math.min(fullContentHeight, parseFloat(getComputedStyle(this).maxHeight));
+        }
+        return this.matches('.draggable-legend')
+          ? frameHeight +
+              this.querySelector<HTMLElement>('.map-control__panel-content')!.offsetHeight
+          : 0;
+      });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  function setup(anchorY: 'top' | 'bottom', y: number) {
+    function Legend({height}: {height: number}) {
+      const [settings, setSettings] = React.useState<MapLegendControlSettings>({
+        position: {anchorX: 'right', anchorY, x: 10, y},
+        contentHeight: -1
+      });
+      return (
+        <div className="kepler-gl">
+          <DraggableLegend
+            isSidePanelShown={false}
+            mapControls={{mapLegend: {show: true, active: true, settings}}}
+            mapState={{...INITIAL_MAP_STATE, width: 800, height}}
+            setMapControlSettings={(id, patch) => {
+              setSettings(previous => ({...previous, ...patch}));
+              return UIStateActions.setMapControlSettings(id, patch);
+            }}
+          >
+            <MapControlPanel header="header.layerLegend">
+              <MapLegend layers={layers} layerOrder={layers.map(item => item.id)} />
+            </MapControlPanel>
+          </DraggableLegend>
+        </div>
+      );
+    }
+
+    const {rerender} = renderLegend(<Legend height={800} />);
+    const header = screen.getByRole('button', {name: 'Move legend'});
+    const panel = header.closest<HTMLElement>('.draggable-legend')!;
+    const content = screen
+      .getByText('Layer 20')
+      .closest<HTMLElement>('.map-control__panel-content')!;
+    expect(content.offsetHeight).toBe(fullContentHeight);
+    rerender(<Legend height={smallMapHeight} />);
+    const top = () =>
+      panel.style.top
+        ? parseFloat(panel.style.top)
+        : smallMapHeight - parseFloat(panel.style.bottom) - panel.offsetHeight;
+    return {header, panel, content, top};
+  }
+
+  test.each([
+    {anchorY: 'bottom', y: 30},
+    {anchorY: 'top', y: 215}
+  ] as const)('keeps a $anchorY-anchored legend within the resized map', ({anchorY, y}) => {
+    const {panel, content, top} = setup(anchorY, y);
+    expect(top()).toBeGreaterThanOrEqual(0);
+    expect(top() + panel.offsetHeight).toBeLessThanOrEqual(smallMapHeight);
+    expect(content).toHaveStyle({overflowY: 'auto'});
+    expect(content.offsetHeight).toBeGreaterThan(0);
+    expect(content.offsetHeight).toBeLessThan(fullContentHeight);
+  });
+
+  test('picking up and dropping a capped legend preserves its size and header position', async () => {
+    const {header, panel, top} = setup('top', 215);
+    const bounds = {
+      ...panel.getBoundingClientRect(),
+      right: 800,
+      width: 800,
+      bottom: smallMapHeight,
+      height: smallMapHeight
+    };
+    panel.closest<HTMLElement>('.kepler-gl')!.getBoundingClientRect = () => bounds;
+    panel.getBoundingClientRect = () => ({
+      ...bounds,
+      top: top(),
+      y: top(),
+      bottom: top() + panel.offsetHeight,
+      height: panel.offsetHeight
+    });
+    const before = {top: top(), height: panel.offsetHeight};
+    header.focus();
+    fireEvent.keyDown(header, {code: 'Space'});
+    await waitFor(() => expect(header).toHaveAttribute('aria-pressed', 'true'));
+    expect(panel.getBoundingClientRect()).toMatchObject(before);
+    fireEvent.keyDown(document, {code: 'Space'});
+    await waitFor(() => expect(header).not.toHaveAttribute('aria-pressed', 'true'));
+    expect(panel.getBoundingClientRect()).toMatchObject(before);
+  });
 });
