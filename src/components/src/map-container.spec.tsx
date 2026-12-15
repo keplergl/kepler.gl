@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {EventEmitter} from 'events';
+import {Map as MapLibreMap, Style} from 'maplibre-gl';
 import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
@@ -2851,62 +2852,123 @@ function mountBasemapContainer(getMapboxRef = jest.fn()) {
   return ref.current;
 }
 
-test.each([
-  ['removes an obsolete overlay', undefined],
-  ['preserves a replacement basemap layer with the same ID', {id: 'labels', type: 'symbol'}]
-])('map reuse keeps the inline-source overlay and %s', (_, replacement) => {
-  const container = mountBasemapContainer();
-  const layers = new Map();
-  const map = Object.assign(new EventEmitter(), {
-    getStyle: () => ({sources: {}}),
-    getLayer: id => layers.get(id),
-    addLayer: ({id}) => layers.set(id, {id}),
-    removeLayer: id => layers.delete(id),
-    setLayoutProperty: jest.fn()
-  });
+describe('native overlays on a reused basemap', () => {
+  let map;
   const ref = {getMap: () => map};
-  const source = {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}};
-  const stations = {id: 'stations', config: {id: 'stations', type: 'circle', source}};
-  const labels = {id: 'labels', config: {id: 'labels', type: 'circle', source: 'stations'}};
-  container.mapboxLayersSelector = jest.fn().mockReturnValue({stations, labels});
-  act(() => container._setMapRef(ref));
-  const original = map.getLayer('stations');
-  expect(original).toBeDefined();
-  expect(map.getLayer('labels')).toBeDefined();
-
-  act(() => container._setMapRef(null));
-  if (replacement) layers.set('labels', replacement);
-  container.mapboxLayersSelector.mockReturnValue({stations});
-  act(() => container._setMapRef(ref));
-  expect(map.getLayer('stations')).toBe(original);
-  expect(map.getLayer('labels')).toBe(replacement);
-});
-
-test('getMapboxRef can register a named source before a reused map restores its overlay', () => {
-  const sources = new Set<string>();
-  const layers = new Map<string, {id: string; source: string}>();
-  const map = Object.assign(new EventEmitter(), {
-    getStyle: () => ({sources: {}}),
-    getLayer: id => layers.get(id),
-    addSource: id => sources.add(id),
-    addLayer: config => {
-      if (sources.has(config.source)) layers.set(config.id, config);
-    },
-    setLayoutProperty: jest.fn()
+  const feed = {type: 'geojson', data: {type: 'FeatureCollection', features: []}};
+  const overlay = (id, source) => ({id, isVisible: true, config: {id, type: 'circle', source}});
+  const {Worker, ImageData} = globalThis;
+  beforeAll(() => {
+    // Use MapLibre's style engine without starting tile workers in JSDOM.
+    Object.assign(globalThis, {
+      Worker: class extends EventTarget {
+        postMessage() {}
+        terminate() {}
+      },
+      ImageData: class {}
+    });
   });
-  const ref = {getMap: () => map};
-  const getMapboxRef = jest.fn();
-  const container = mountBasemapContainer(getMapboxRef);
-  act(() => {
-    container._setMapRef(ref);
-    container._setMapRef(null);
+  afterAll(() => Object.assign(globalThis, {Worker, ImageData}));
+  beforeEach(() => {
+    map = Object.create(MapLibreMap.prototype);
+    Object.assign(map, {_getMapId: () => 1, _update: () => map, setTerrain: jest.fn()});
+    map.style = new Style(map);
+    map.style.setEventedParent(map, {style: map.style});
+    map.style.loadEmpty();
+    map.on('error', event => {
+      throw event.error;
+    });
+  });
+  afterEach(() => map.style._remove());
+
+  function attach(overlays, getMapboxRef = jest.fn()) {
+    const container = mountBasemapContainer(getMapboxRef);
+    container.mapboxLayersSelector = () => overlays;
+    act(() => container._setMapRef(ref));
+    return container;
+  }
+
+  test.each([false, true])(
+    'keeps an inline overlay and respects layer replacement: %s',
+    replace => {
+      const stations = overlay('stations', feed);
+      const container = attach({stations, labels: overlay('labels', 'stations')});
+      const original = map.getLayer('stations');
+      expect(original).toBeDefined();
+      expect(map.getLayer('labels')).toBeDefined();
+      act(() => container._setMapRef(null));
+      if (replace) {
+        map.removeLayer('labels');
+        map.addLayer({id: 'labels', type: 'background'});
+      }
+      const replacement = replace ? map.getLayer('labels') : undefined;
+      attach({stations});
+      expect(map.getLayer('stations')).toBe(original);
+      expect(map.getLayer('labels')).toBe(replacement);
+    }
+  );
+
+  test('restores the incoming draw order without recreating retained layers', () => {
+    map.addSource('feed', feed);
+    const markers = overlay('markers', 'feed');
+    const polygons = {
+      ...markers,
+      id: 'polygons',
+      config: {...markers.config, id: 'polygons', type: 'fill'}
+    };
+    const container = attach({polygons, markers});
+    const original = map.getLayer('markers');
+    map.addLayer({id: 'basemap-labels', type: 'background'});
+    expect(map.getLayersOrder()).toEqual(['polygons', 'markers', 'basemap-labels']);
+    act(() => container._setMapRef(null));
+    attach({markers, polygons});
+    expect(map.getLayersOrder()).toEqual(['markers', 'polygons', 'basemap-labels']);
+    expect(map.getLayer('markers')).toBe(original);
   });
 
-  getMapboxRef.mockImplementation(ref => ref?.getMap().addSource('feed'));
-  const config = {id: 'stops', type: 'circle', source: 'feed'};
-  container.mapboxLayersSelector = () => ({stops: {id: 'stops', config}});
-  act(() => container._setMapRef(ref));
-  expect(map.getLayer('stops')?.source).toBe('feed');
+  test('an unrelated update does not claim a layer replaced by a style diff', () => {
+    map.addSource('feed', feed);
+    const stops = overlay('stops', 'feed');
+    const container = attach({stops});
+    map.setStyle(
+      {version: 8, sources: {}, layers: [{id: 'stops', type: 'background'}]},
+      {diff: true}
+    );
+    const replacement = map.getLayer('stops');
+    expect(replacement.type).toBe('background');
+    container.mapboxLayersSelector = () => ({stops, other: overlay('other', feed)});
+    container._updateMapboxLayers();
+    act(() => container._setMapRef(null));
+    attach({});
+    expect(map.getLayer('stops')).toBe(replacement);
+    expect(map.getLayer('other')).toBeUndefined();
+  });
+
+  test('clearing the ref cancels an outstanding overlay retry', () => {
+    const container = attach({stops: overlay('stops', 'feed')});
+    expect(map.listens('idle')).toBeTruthy();
+    act(() => container._setMapRef(null));
+    expect(map.listens('idle')).toBeFalsy();
+  });
+
+  test.each(['ref', 'idle'])('restores an overlay whose host source is registered on %s', when => {
+    const container = attach({});
+    act(() => container._setMapRef(null));
+    map.style.imageManager.setLoaded(when !== 'idle');
+    const register = jest.fn(ref => {
+      if (!ref) return;
+      const addSource = () => ref.getMap().addSource('feed', feed);
+      if (when === 'idle') ref.getMap().once('idle', addSource);
+      else addSource();
+    });
+    attach({stops: overlay('stops', 'feed')}, register);
+    if (when === 'idle') {
+      expect(map.getLayer('stops')).toBeUndefined();
+      map.style.imageManager.setLoaded(true);
+      act(() => map.fire('idle'));
+    }
+    expect(map.getLayer('stops')?.source).toBe('feed');
+  });
 });
 
 test('clearing the ref releases listeners and reuse resumes late TileJSON attribution', () => {

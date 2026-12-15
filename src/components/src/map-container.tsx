@@ -946,6 +946,7 @@ export default function MapContainerFactory(
       this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
       this._map.off(MAPBOXGL_RENDER, this._onMapRender);
       this._map.off('idle', this._resolveAnnotationTerrain);
+      this._map.off('idle', this._updateMapboxLayers);
       this._removeBasemapAttributionListeners();
 
       this.previousLayers = {};
@@ -972,10 +973,6 @@ export default function MapContainerFactory(
 
       const stylesheet = getBasemapStyle(map);
       if (stylesheet) {
-        this.previousLayers = {};
-        for (const [layer, overlay] of overlaysByMap.get(map) ?? []) {
-          if (map.getLayer(overlay.id) === layer) this.previousLayers[overlay.id] = overlay;
-        }
         this._updateMapboxLayers();
         if (this.props.mapStyle?.styleType !== NO_MAP_ID) {
           this._updateAttribution({style: {stylesheet}});
@@ -1881,21 +1878,56 @@ export default function MapContainerFactory(
         : undefined;
     }
 
-    _updateMapboxLayers() {
+    _updateMapboxLayers = () => {
       const map = this._map;
       if (!map) return;
-      const overlays: Record<string, Layer> = this.mapboxLayersSelector(this.props);
+      const overlays: NonNullable<Parameters<typeof updateMapboxLayers>[1]> =
+        this.mapboxLayersSelector(this.props);
       if (overlays === this.previousLayers) return;
 
-      updateMapboxLayers(map, overlays, this.previousLayers);
+      const owned = overlaysByMap.get(map);
+      for (const [layer, {id}] of owned ?? []) {
+        if (!overlays[id] && map.getLayer(id) === layer) map.removeLayer(id);
+      }
+
       const installed = new Map<ReturnType<GetMapRef['getLayer']>, Layer>();
-      for (const overlay of Object.values(overlays)) {
-        const layer = map.getLayer(overlay.id);
-        if (layer) installed.set(layer, overlay);
+      const pending = new Set<string>();
+      for (const [id, overlay] of Object.entries(overlays)) {
+        const before = map.getLayer(id);
+        const retained = owned?.get(before);
+        const source = overlay.config && 'source' in overlay.config && overlay.config.source;
+        const suppliesSource = overlay.data && overlay.sourceId === source;
+        if (typeof source === 'string' && !suppliesSource && !map.getSource(source)) {
+          pending.add(id);
+          if (retained) installed.set(before, retained);
+          continue;
+        }
+
+        const previous = retained ?? this.previousLayers[id];
+        updateMapboxLayers(map, {[id]: overlay}, previous && {[id]: previous});
+        const layer = map.getLayer(id);
+        if (layer && (retained || layer !== before)) installed.set(layer, overlay);
+      }
+
+      // Restore relative order in place so layers above the overlays stay above them.
+      if (owned?.size && installed.size > 1) {
+        const ids = Array.from(installed.values(), overlay => overlay.id);
+        const managedIds = new Set(ids);
+        const order = map.getStyle().layers.filter(layer => managedIds.has(layer.id));
+        if (ids.some((id, i) => order[i]?.id !== id)) {
+          for (let i = ids.length - 2; i >= 0; i--) map.moveLayer(ids[i], ids[i + 1]);
+        }
       }
       overlaysByMap.set(map, installed);
       this.previousLayers = overlays;
-    }
+      map.off('idle', this._updateMapboxLayers);
+      if (pending.size) {
+        this.previousLayers = Object.fromEntries(
+          Object.entries(overlays).filter(([id]) => !pending.has(id))
+        );
+        map.once('idle', this._updateMapboxLayers);
+      }
+    };
 
     _renderMapboxOverlays() {
       if (this._map && this._map.isStyleLoaded()) {
