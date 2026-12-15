@@ -7,7 +7,7 @@ import styled from 'styled-components';
 import {FormattedMessage} from '@kepler.gl/localization';
 
 import {Table} from '@kepler.gl/layers';
-import {InlineInput, Tooltip} from '../../common/styled-components';
+import {Button, InlineInput, Tooltip} from '../../common/styled-components';
 import {WarningSign} from '../../common/icons';
 import {getLocalPMTilesFileStatus, type LocalPMTilesMetadata} from '../../common/local-pmtiles';
 import DatasetTagFactory from './dataset-tag';
@@ -74,12 +74,15 @@ const DatasetAction = styled.div`
   position: relative;
 `;
 
-const DataTagAction = styled.div<{$alwaysVisible?: boolean}>`
+const DataTagAction = styled(Button)`
   margin-left: 8px;
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-  opacity: ${props => (props.$alwaysVisible ? 1 : 0)};
+  padding: 0;
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.activeColor};
+  }
 `;
 
 const StyledDatasetWarning = styled.div`
@@ -119,26 +122,29 @@ export type DatasetTitleProps = {
   replaceDataset?: ActionHandler<typeof openReplaceDatasetModal>;
 };
 
-const ShowDataTable = ({id, showDatasetTable}: ShowDataTableProps) => (
-  <DataTagAction
-    $alwaysVisible
-    className="dataset-action show-data-table"
-    data-tip
-    data-for={`data-table-${id}`}
-  >
-    <Table
-      height="16px"
+const ShowDataTable = ({id, label, showDatasetTable}: ShowDataTableProps & {label: string}) => (
+  <>
+    <DataTagAction
+      type="button"
+      link
+      className="dataset-action show-data-table"
+      data-tip
+      data-for={`data-table-${id}`}
+      aria-label={label}
+      aria-haspopup="dialog"
       onClick={e => {
         e.stopPropagation();
         showDatasetTable?.(id);
       }}
-    />
+    >
+      <Table height="16px" aria-hidden="true" />
+    </DataTagAction>
     <Tooltip id={`data-table-${id}`} effect="solid">
       <span>
         <FormattedMessage id={'datasetTitle.showDataTable'} />
       </span>
     </Tooltip>
-  </DataTagAction>
+  </>
 );
 
 const DatasetWarningIcon = ({
@@ -312,7 +318,13 @@ export default function DatasetTitleFactory(
           </Portaled>
           <DatasetAction>
             {showDatasetTable && !dataset.disableDataOperation ? (
-              <ShowDataTable id={datasetId} showDatasetTable={showDatasetTable} />
+              <ShowDataTable
+                id={datasetId}
+                label={`${intl.formatMessage({id: 'datasetTitle.showDataTable'})} (${
+                  dataset.label ?? datasetId
+                })`}
+                showDatasetTable={showDatasetTable}
+              />
             ) : null}
             <DatasetOpsMenu
               datasetId={datasetId}

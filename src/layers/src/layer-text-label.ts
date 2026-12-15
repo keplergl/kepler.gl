@@ -54,21 +54,31 @@ export function getTextOffsetByRadius(radiusScale, getRadius, mapState, radiusMa
 }
 
 export function getMultilinePointOffset(
-  {alignment, size}: LayerTextLabel,
+  {alignment, anchor, size}: LayerTextLabel,
   pixelOffset: number[] | ((datum: {index: number}) => number[]),
   extraLines: ReadonlyMap<number, number>,
   getAngle?: (datum: {index: number}) => number
 ) {
   const lineHeight = size * PROJECTED_PIXEL_SIZE_MULTIPLIER;
-  const direction = alignment === 'top' ? -1 : 1;
+  const yDirection = alignment === 'center' ? 0 : alignment === 'top' ? -1 : 1;
+  const xDirection = anchor === 'middle' ? 0 : anchor === 'start' ? 1 : -1;
   return (datum: {index: number}) => {
     const offset = typeof pixelOffset === 'function' ? pixelOffset(datum) : pixelOffset;
     const lines = extraLines.get(datum.index);
     if (!lines) return offset;
 
-    // Only compensate for lines that extend toward the point after deck.gl rotates the text.
-    const towardPoint = getAngle ? Math.max(0, Math.cos((getAngle(datum) * Math.PI) / 180)) : 1;
-    return [offset[0], offset[1] + direction * lines * lineHeight * towardPoint];
+    const radians = getAngle ? (getAngle(datum) * Math.PI) / 180 : 0;
+    const height = lines * lineHeight;
+    // A centered baseline grows half in each direction. A top or bottom baseline
+    // grows from one edge. Move only the portion that rotates toward the point.
+    const sideways = Math.sin(radians) * height;
+    const towardX = yDirection
+      ? Math.max(0, xDirection * yDirection * sideways)
+      : Math.abs(sideways) / 2;
+    return [
+      offset[0] + xDirection * towardX,
+      offset[1] + yDirection * Math.max(0, Math.cos(radians)) * height
+    ];
   };
 }
 

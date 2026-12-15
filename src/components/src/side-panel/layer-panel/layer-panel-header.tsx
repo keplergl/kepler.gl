@@ -369,6 +369,7 @@ export function LayerPanelHeaderActionSectionFactory(
           })}
           id={layerId}
           tooltip={'tooltip.layerSettings'}
+          expanded={isConfigActive}
           onClick={onToggleEnableConfig}
           IconComponent={
             isConfigActive

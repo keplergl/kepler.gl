@@ -1920,9 +1920,11 @@ class Layer implements KeplerLayer {
           : TextLayer;
         const getText = animationConfig ? f => d.getText(f, animationConfig) : d.getText;
         const pixelOffset = getPixelOffset(textLabel[i]);
-        const extraLines = textLabel[i].alignment !== 'center' && d.extraLines;
         const background = userBackground || collisionEnabled;
         const angle = data.textLabelAngles?.[i];
+        const extraLines =
+          (textLabel[i].alignment !== 'center' || (angle && textLabel[i].anchor !== 'middle')) &&
+          d.extraLines;
         // Distinct id when collision is on so deck.gl does not rematch the
         // previous TextLayer. Matching would keep a stale collisionPriorities
         // attribute after the extension is removed, and skip initializeState
