@@ -7,6 +7,7 @@ import {LAYER_VIS_CONFIGS, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {migrateLegacyScenegraphVisConfig} from '@kepler.gl/layers';
 import {
   colorRangeBackwardCompatibility,
+  normalizeAdditionalAttributions,
   normalizeCameraBookmarks,
   normalizeCameraTour,
   normalizeLayerPropertyTransitions,
@@ -18,6 +19,7 @@ import Schema from './schema';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {
   AddDataToMapOptions,
+  DatasetAttribution,
   CameraBookmark,
   CameraTour,
   AnimationConfig,
@@ -64,6 +66,7 @@ export type modifiedType = {
 
 export interface VisState {
   cameraTour: CameraTour | null;
+  additionalAttributions: DatasetAttribution[];
   cameraBookmarks: CameraBookmark[];
   mapInfo: MapInfo;
   layers: Layer[];
@@ -1088,6 +1091,19 @@ export const propertiesV0 = {
   overlayBlending: null
 };
 
+class AdditionalAttributionsSchema extends Schema {
+  key = 'additionalAttributions';
+
+  save(value: unknown) {
+    const credits = normalizeAdditionalAttributions(value);
+    return credits.length ? {[this.key]: credits} : {};
+  }
+
+  load(value: unknown) {
+    return {[this.key]: normalizeAdditionalAttributions(value)};
+  }
+}
+
 class CameraBookmarksSchema extends Schema {
   key = 'cameraBookmarks';
 
@@ -1116,6 +1132,7 @@ class CameraTourSchema extends Schema {
 
 export const propertiesV1 = {
   cameraTour: new CameraTourSchema(),
+  additionalAttributions: new AdditionalAttributionsSchema(),
   cameraBookmarks: new CameraBookmarksSchema(),
   filters: new FilterSchemaV0({
     version: VERSIONS.v1,

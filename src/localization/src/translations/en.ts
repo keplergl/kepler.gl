@@ -1262,6 +1262,12 @@ ${'```'}
     coordinateCopied: 'Copied',
     geocoder: 'Geocoder',
     mapInfo: 'Map info',
+    additionalAttributions: 'Additional attribution',
+    attributionLabel: 'Credit label',
+    attributionDetails: 'URL or extra info (optional)',
+    addAttribution: 'Add attribution',
+    editAttribution: 'Edit {title}',
+    removeAttribution: 'Remove {title}',
     mapInfoHint: 'Name and description are shown in a card on the right side of the map.',
     mapInfoName: 'Name',
     mapInfoDescription: 'Description',
@@ -1485,6 +1491,9 @@ ${'```'}
       absolute: 'Absolute',
       relative: 'Relative'
     }
+  },
+  mapAttribution: {
+    sourceCredits: 'Source credits'
   },
   mapPopover: {
     primary: 'Primary'

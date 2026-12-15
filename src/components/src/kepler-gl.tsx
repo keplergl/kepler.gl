@@ -77,6 +77,7 @@ import {
   observeDimensions,
   unobserveDimensions,
   hasPortableWidth,
+  normalizeAdditionalAttributions,
   getApplicationConfig,
   getConfiguredThemes
 } from '@kepler.gl/utils';
@@ -241,6 +242,7 @@ export const sidePanelSelector = (props: KeplerGLProps, availableProviders, filt
   filters: props.visState.filters,
   layers: props.visState.layers,
   annotations: props.visState.annotations,
+  additionalAttributions: props.visState.additionalAttributions,
   cameraBookmarks: props.visState.cameraBookmarks,
   cameraTour: props.visState.cameraTour,
   layerOrder: props.visState.layerOrder,
@@ -417,10 +419,15 @@ export const layerAttributionSelector = createSelector(
 );
 
 export const attributionSelector = createSelector(
-  [datasetAttributionSelector, layerAttributionSelector],
+  [
+    datasetAttributionSelector,
+    layerAttributionSelector,
+    (state: KeplerGLProps) => state.visState.additionalAttributions
+  ],
   (
     datasetAttributions: DatasetAttribution[],
-    layerAttributions: AttributionWithStyle[]
+    layerAttributions: AttributionWithStyle[],
+    additionalAttributions: DatasetAttribution[] = []
   ): {
     sources: DatasetAttribution[];
     logos: AttributionWithStyle[];
@@ -440,6 +447,20 @@ export const attributionSelector = createSelector(
         logos.push(layerAttribution);
       }
     });
+
+    for (const credit of normalizeAdditionalAttributions(additionalAttributions)) {
+      const index = uniqueTextAttributions.findIndex(
+        a =>
+          a.title === credit.title &&
+          (a.url || null) === credit.url &&
+          (!a.info || !credit.info || a.info === credit.info)
+      );
+      if (index === -1) {
+        uniqueTextAttributions.push(credit);
+      } else if (credit.info) {
+        uniqueTextAttributions[index] = credit;
+      }
+    }
 
     return {sources: uniqueTextAttributions, logos};
   }

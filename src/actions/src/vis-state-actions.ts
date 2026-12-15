@@ -32,6 +32,7 @@ import {
   LayerOrderGroup,
   ProtoDataset,
   ChartConfig,
+  DatasetAttribution,
   CameraBookmark,
   CameraTour
 } from '@kepler.gl/types';
@@ -855,6 +856,11 @@ export function removeChart(
     id
   };
 }
+
+/** Replace the credits authored for this map. */
+export const setAdditionalAttributions = createAction<DatasetAttribution[]>(
+  ActionTypes.SET_ADDITIONAL_ATTRIBUTIONS
+);
 
 /** Replace the ordered collection of saved camera bookmarks. */
 export const setCameraBookmarks = createAction<CameraBookmark[]>(ActionTypes.SET_CAMERA_BOOKMARKS);

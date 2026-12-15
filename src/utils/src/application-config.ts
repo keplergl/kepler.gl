@@ -328,6 +328,9 @@ export type KeplerApplicationConfig = {
    */
   enableMapInfo?: boolean;
 
+  /** Whether to show the Additional attribution editor in Interactions. Enabled by default. */
+  enableAdditionalAttributions?: boolean;
+
   /** Whether to show the Bookmarks panel in Interactions. Enabled by default. */
   enableCameraBookmarks?: boolean;
 
@@ -610,6 +613,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableChartsPanel: true,
 
   enableMapInfo: true,
+
+  enableAdditionalAttributions: true,
 
   enableCameraBookmarks: true,
 

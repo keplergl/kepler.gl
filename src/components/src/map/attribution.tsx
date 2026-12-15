@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useMemo} from 'react';
+import React, {useContext, useMemo} from 'react';
+import {IntlContext} from 'react-intl';
 import styled, {useTheme} from 'styled-components';
 
 import {AttributionWithStyle, DatasetAttribution} from '@kepler.gl/types';
@@ -9,7 +10,8 @@ import {BaseMapLibraryConfig, hasMobileWidth} from '@kepler.gl/utils';
 import {breakPointValues} from '@kepler.gl/styles';
 import type {GlobeAttribution} from '@kepler.gl/deckgl-layers';
 
-import {StyledAttribution, EndHorizontalFlexbox} from '../common/styled-components';
+import {EndHorizontalFlexbox, StyledAttribution} from '../common/styled-components';
+import TippyTooltip from '../common/tippy-tooltip';
 
 type MapLibLogoProps = {
   baseMapLibraryConfig: BaseMapLibraryConfig;
@@ -29,23 +31,35 @@ export const MapLibLogo = ({baseMapLibraryConfig}: MapLibLogoProps) => (
   </div>
 );
 
-interface StyledDatasetAttributionsContainerProps {
-  isPalm: boolean;
-}
+const AttributionRow = styled(EndHorizontalFlexbox)`
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+`;
 
-const StyledDatasetAttributionsContainer = styled.div<StyledDatasetAttributionsContainerProps>`
-  max-width: ${props => (props.isPalm ? '200px' : '300px')};
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
+const StyledDatasetAttributionsContainer = styled.div<{$isPalm: boolean}>`
+  min-width: 0;
+  max-width: ${props => (props.$isPalm ? '200px' : '300px')};
+  max-height: min(40vh, 240px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
   color: ${props => props.theme.labelColor};
   margin-right: 2px;
   margin-bottom: 1px;
-  line-height: ${props => (props.isPalm ? '1em' : '1.4em')};
+  font-size: 10px;
+  line-height: ${props => (props.$isPalm ? '1em' : '1.4em')};
+`;
 
-  &:hover {
-    white-space: inherit;
-  }
+const AttributionTooltipTrigger = styled.span`
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+`;
+
+const AttributionTooltipText = styled.span`
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 `;
 
 export const DatasetAttributions = ({
@@ -54,25 +68,42 @@ export const DatasetAttributions = ({
 }: {
   datasetAttributions: DatasetAttribution[];
   isPalm: boolean;
-}) => (
-  <>
-    {datasetAttributions?.length ? (
-      <StyledDatasetAttributionsContainer isPalm={isPalm}>
-        {datasetAttributions.map((ds, idx) => (
-          <a
-            {...(ds.url ? {href: ds.url} : null)}
-            target="_blank"
-            rel="noopener noreferrer"
-            key={`${ds.title}_${idx}`}
-          >
-            {ds.title}
-            {idx !== datasetAttributions.length - 1 ? ', ' : null}
-          </a>
-        ))}
-      </StyledDatasetAttributionsContainer>
-    ) : null}
-  </>
-);
+}) => {
+  const intl = useContext(IntlContext);
+  if (!datasetAttributions?.length) return null;
+
+  const message = {id: 'mapAttribution.sourceCredits', defaultMessage: 'Source credits'};
+
+  return (
+    <StyledDatasetAttributionsContainer
+      $isPalm={isPalm}
+      role="region"
+      aria-label={intl?.formatMessage(message) ?? message.defaultMessage}
+      tabIndex={0}
+    >
+      {datasetAttributions.map(({title, url, info}, index) => (
+        <React.Fragment key={`${title}_${index}`}>
+          {index > 0 ? ', ' : null}
+          {url ? (
+            <a href={url} target="_blank" rel="noopener noreferrer">
+              {title}
+            </a>
+          ) : info ? (
+            <TippyTooltip
+              placement="top"
+              trigger="mouseenter focus click"
+              render={() => <AttributionTooltipText role="tooltip">{info}</AttributionTooltipText>}
+            >
+              <AttributionTooltipTrigger tabIndex={0}>{title}</AttributionTooltipTrigger>
+            </TippyTooltip>
+          ) : (
+            title
+          )}
+        </React.Fragment>
+      ))}
+    </StyledDatasetAttributionsContainer>
+  );
+};
 
 type AttributionProps = {
   showBaseMapLibLogo: boolean;
@@ -357,7 +388,7 @@ export const Attribution: React.FC<AttributionProps> = ({
           mapLibAttributionCssClass={baseMapLibraryConfig.mapLibAttributionCssClass}
           showLogo={globeAttributions.length > 0}
         >
-          <EndHorizontalFlexbox>
+          <AttributionRow>
             <DatasetAttributions datasetAttributions={datasetAttributions} isPalm={isPalm} />
             <div className="attrition-link">
               {datasetAttributions?.length ? <span className="pipe-separator">|</span> : null}
@@ -374,7 +405,7 @@ export const Attribution: React.FC<AttributionProps> = ({
                 <MapLibLogo baseMapLibraryConfig={baseMapLibraryConfig} />
               ) : null}
             </div>
-          </EndHorizontalFlexbox>
+          </AttributionRow>
         </StyledAttribution>
       );
     }
@@ -385,7 +416,7 @@ export const Attribution: React.FC<AttributionProps> = ({
         mapLibAttributionCssClass={baseMapLibraryConfig.mapLibAttributionCssClass}
         showLogo={true}
       >
-        <EndHorizontalFlexbox>
+        <AttributionRow>
           <DatasetAttributions datasetAttributions={datasetAttributions} isPalm={isPalm} />
           <div className="attrition-link">
             {datasetAttributions?.length ? <span className="pipe-separator">|</span> : null}
@@ -398,7 +429,7 @@ export const Attribution: React.FC<AttributionProps> = ({
             <span className="pipe-separator">|</span>
             {!isPalm ? <MapLibLogo baseMapLibraryConfig={baseMapLibraryConfig} /> : null}
           </div>
-        </EndHorizontalFlexbox>
+        </AttributionRow>
       </StyledAttribution>
     );
   }, [

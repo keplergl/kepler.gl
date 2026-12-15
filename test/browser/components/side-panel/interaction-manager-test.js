@@ -6,7 +6,8 @@ import test from 'tape';
 import sinon from 'sinon';
 import {mount} from 'enzyme';
 import {ThemeProvider} from 'styled-components';
-import {render, within} from '@testing-library/react';
+import {fireEvent, render, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import {InteractionManagerFactory, appInjector} from '@kepler.gl/components';
 import {defaultInteractionConfig, getZoomOpacityAnnotationTargetId} from '@kepler.gl/reducers';
@@ -23,12 +24,14 @@ global.ResizeObserver = class ResizeObserver {
 
 const panelMetadata = {id: 'interaction', label: 'sidebar.panels.interaction'};
 
-test('Components -> InteractionManager camera panels follow application config independently', t => {
-  const {enableCameraBookmarks, enableCameraTour} = getApplicationConfig();
-  const originalFlags = {enableCameraBookmarks, enableCameraTour};
+test('Components -> InteractionManager panels follow application config independently', t => {
+  const {enableAdditionalAttributions, enableCameraBookmarks, enableCameraTour} =
+    getApplicationConfig();
+  const originalFlags = {enableAdditionalAttributions, enableCameraBookmarks, enableCameraTour};
   try {
     for (const flags of [
       {},
+      {enableAdditionalAttributions: false},
       {enableCameraBookmarks: false},
       {enableCameraTour: false},
       {enableCameraBookmarks: false, enableCameraTour: false},
@@ -55,6 +58,11 @@ test('Components -> InteractionManager camera panels follow application config i
       try {
         const panel = within(rendered.container);
         t.equal(
+          Boolean(panel.queryByRole('button', {name: 'Additional attribution'})),
+          flags.enableAdditionalAttributions !== false,
+          `attribution editor visibility for ${JSON.stringify(flags)}`
+        );
+        t.equal(
           Boolean(panel.queryByRole('button', {name: 'Bookmarks'})),
           flags.enableCameraBookmarks !== false,
           `bookmark panel visibility for ${JSON.stringify(flags)}`
@@ -71,6 +79,89 @@ test('Components -> InteractionManager camera panels follow application config i
     }
   } finally {
     initApplicationConfig(originalFlags);
+  }
+  t.end();
+});
+
+test('Components -> InteractionManager authors credits at the end of the panel', async t => {
+  function Editor() {
+    const [credits, setCredits] = React.useState([]);
+    return (
+      <InteractionManager
+        interactionConfig={defaultInteractionConfig}
+        datasets={{}}
+        panelMetadata={panelMetadata}
+        mapInfoShow={false}
+        additionalAttributions={credits}
+        visStateActions={{setAdditionalAttributions: setCredits}}
+      />
+    );
+  }
+  const rendered = render(
+    <ThemeProvider theme={theme}>
+      <IntlWrapper>
+        <Editor />
+      </IntlWrapper>
+    </ThemeProvider>
+  );
+  try {
+    const panel = within(rendered.container);
+    const button = name => panel.getByRole('button', {name});
+    const attribution = button('Additional attribution');
+    const mapInfo = panel.getByText('Map info');
+    const lastSection = rendered.container.firstElementChild.lastElementChild;
+    t.ok(
+      panel.getByText('Brush').compareDocumentPosition(attribution) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING,
+      'Brush is above the attribution editor'
+    );
+    t.ok(
+      button('Camera animation').compareDocumentPosition(mapInfo) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING,
+      'Map info follows Camera animation'
+    );
+    t.ok(lastSection.contains(attribution), 'Additional attribution is the last section');
+    t.ok(
+      lastSection.previousElementSibling.contains(mapInfo),
+      'Map info is directly above Additional attribution'
+    );
+    const user = userEvent.setup();
+    attribution.focus();
+    await user.keyboard('{Enter}');
+    t.equal(attribution.getAttribute('aria-expanded'), 'true', 'keyboard opens the editor');
+    t.ok(button('Add attribution').disabled, 'requires a label');
+    fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County survey'}});
+    const detailsInput = () => panel.getByLabelText('URL or extra info (optional)');
+    fireEvent.change(detailsInput(), {target: {value: 'county.example:8443/records'}});
+    detailsInput().focus();
+    await user.keyboard('{Enter}');
+    t.ok(
+      panel.getByText('https://county.example:8443/records'),
+      'Enter saves a bare host and port with HTTPS'
+    );
+    button('Edit County survey').focus();
+    await user.keyboard('{Enter}');
+    fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County records'}});
+    fireEvent.change(detailsInput(), {target: {value: 'http://county.example/'}});
+    detailsInput().focus();
+    await user.keyboard('{Enter}');
+    t.ok(panel.getByText('http://county.example/'), 'Enter preserves an explicit HTTP URL');
+    fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'City archives'}});
+    fireEvent.click(button('Add attribution'));
+    t.ok(panel.getByText('City archives'), 'a label-only credit can still be saved');
+    const note = 'Data collected by county volunteers.';
+    fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'Volunteers'}});
+    fireEvent.change(detailsInput(), {target: {value: note}});
+    detailsInput().focus();
+    await user.keyboard('{Enter}');
+    t.ok(panel.getByText(note), 'Enter saves plain-text credit details');
+    fireEvent.click(button('Edit Volunteers'));
+    t.equal(detailsInput().value, note, 'plain-text details can be edited');
+    fireEvent.click(button('Cancel'));
+    fireEvent.click(button('Remove County records'));
+    t.notOk(panel.queryByText('County records'), 'removes the credit');
+  } finally {
+    rendered.unmount();
   }
   t.end();
 });

@@ -26,13 +26,13 @@ import {
   testCsvDataId,
   testGeoJsonDataId
 } from 'test/helpers/mock-state';
-import {
+import keplerGlRootReducer, {
   INITIAL_VIS_STATE,
   keplerGlReducerCore as keplerGlReducer,
   mergeInteractions,
   validateLayerWithData
 } from '@kepler.gl/reducers';
-import {VisStateActions} from '@kepler.gl/actions';
+import {receiveMapConfig, registerEntry, VisStateActions} from '@kepler.gl/actions';
 import {AnnotationKind, FILTER_VIEW_TYPES, SHADOW_MAP_RESOLUTIONS} from '@kepler.gl/constants';
 import {createEffect} from '@kepler.gl/effects';
 import {KeplerGlLayers} from '@kepler.gl/layers';
@@ -187,6 +187,88 @@ test('#visStateSchema -> annotation opacity transitions round trip without chang
       'load rejects invalid or overlapping transitions'
     );
   }
+  t.end();
+});
+
+test('#visStateSchema -> authored credits survive saving, merging and replacing a map', t => {
+  const initial = cloneDeep(StateWFilesFiltersLayerColor);
+  const legacy = SchemaManager.getConfigToSave(initial);
+  const credit = {title: 'City archives', url: 'https://city.example/archives'};
+  const tooltipCredit = {title: 'Volunteers', url: null, info: 'Digitized by local volunteers.'};
+  const credits = [credit, tooltipCredit];
+  const state = keplerGlReducer(initial, VisStateActions.setAdditionalAttributions(credits));
+  const saved = SchemaManager.getConfigToSave(state);
+  t.deepEqual(
+    saved.config.visState.additionalAttributions,
+    credits,
+    'config-only export carries the link and tooltip details'
+  );
+  t.deepEqual(
+    SchemaManager.save(state).config.config.visState.additionalAttributions,
+    credits,
+    'full export carries both credits'
+  );
+  saved.config.visState.additionalAttributions.push(null, {title: '  '}, credit, {
+    title: ' Survey ',
+    url: 'data:text/plain,link'
+  });
+  const parsed = SchemaManager.parseSavedConfig(saved);
+  const expected = [...credits, {title: 'Survey', url: null}];
+  t.deepEqual(
+    keplerGlReducer(initial, receiveMapConfig(parsed)).visState.additionalAttributions,
+    expected,
+    'restores valid credits and retains the label for invalid links'
+  );
+  const prior = {title: 'Existing', url: null};
+  const existing = keplerGlReducer(
+    initial,
+    VisStateActions.setAdditionalAttributions([prior, credit])
+  );
+  t.deepEqual(
+    keplerGlReducer(existing, receiveMapConfig(parsed, {keepExistingConfig: true})).visState
+      .additionalAttributions,
+    [prior, ...expected],
+    'merging adds distinct credits in order'
+  );
+  t.notOk('additionalAttributions' in legacy.config.visState, 'unused credits are omitted');
+  t.deepEqual(
+    keplerGlReducer(state, receiveMapConfig(SchemaManager.parseSavedConfig(legacy))).visState
+      .additionalAttributions,
+    [],
+    'replacing with an older map clears its predecessor’s credits'
+  );
+  t.end();
+});
+
+test('#visStateSchema -> a replacement map clears credits from the host initial state', t => {
+  const seeded = {title: 'Starting map', url: null};
+  const saved = {title: 'Imported map', url: 'https://county.example/'};
+  const reducer = keplerGlRootReducer.initialState({
+    visState: {additionalAttributions: [seeded]}
+  });
+  const state = reducer(undefined, registerEntry({id: 'map'}));
+  const applyConfig = (visState, keepExistingConfig) => {
+    const config = SchemaManager.parseSavedConfig({version: CURRENT_VERSION, config: {visState}});
+    return reducer(state, receiveMapConfig(config, {keepExistingConfig})).map.visState
+      .additionalAttributions;
+  };
+
+  t.deepEqual(applyConfig({}, false), [], 'a legacy config clears the starting map credit');
+  t.deepEqual(
+    applyConfig({additionalAttributions: []}, false),
+    [],
+    'an explicitly empty list clears the starting map credit'
+  );
+  t.deepEqual(
+    applyConfig({additionalAttributions: [saved]}, false),
+    [saved],
+    'the replacement map displays only its saved credit'
+  );
+  t.deepEqual(
+    applyConfig({additionalAttributions: [saved]}, true),
+    [seeded, saved],
+    'merging still preserves the starting map credit'
+  );
   t.end();
 });
 

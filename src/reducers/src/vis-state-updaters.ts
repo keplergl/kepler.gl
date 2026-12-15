@@ -60,6 +60,7 @@ import {
 // Utils
 import {
   FILTER_UPDATER_PROPS,
+  normalizeAdditionalAttributions,
   normalizeCameraBookmarks,
   normalizeAnnotationCaption,
   normalizeAnnotationLabelBackground,
@@ -465,6 +466,8 @@ export const INITIAL_VIS_STATE: VisState = {
   // charts (enabled by default; gated by enableChartsPanel)
   charts: [],
   chartsToBeMerged: [],
+
+  additionalAttributions: [],
 
   // camera bookmarks
   cameraBookmarks: [],
@@ -3650,6 +3653,11 @@ export const resetMapConfigUpdater = (state: VisState): VisState => ({
   initialState: state.initialState
 });
 
+export const setAdditionalAttributionsUpdater = (
+  state: VisState,
+  action: ReturnType<typeof VisStateActions.setAdditionalAttributions>
+): VisState => ({...state, additionalAttributions: normalizeAdditionalAttributions(action.payload)});
+
 export const setCameraBookmarksUpdater = (
   state: VisState,
   action: ReturnType<typeof VisStateActions.setCameraBookmarks>
@@ -3682,7 +3690,12 @@ export const receiveMapConfigUpdater = (
 
   // reset config if keepExistingConfig is falsy
   let mergedState = !keepExistingConfig
-    ? {...resetMapConfigUpdater(state), cameraBookmarks: [], cameraTour: null}
+    ? {
+        ...resetMapConfigUpdater(state),
+        additionalAttributions: [],
+        cameraBookmarks: [],
+        cameraTour: null
+      }
     : state;
   for (const merger of state.mergers) {
     if (isValidMerger(merger) && hasPropsToMerge(config.visState, merger.prop)) {
@@ -7813,8 +7826,12 @@ export function replaceDatasetDepsInState<T extends VisState>(
 
       let replacedState = accuState;
       savedProps.forEach((propValue, i) => {
-        // Camera snapshots never reference datasets, even when a dataset ID is "id".
-        if (propValue == null || props[i] === 'cameraBookmarks') {
+        // Map-wide credits and camera snapshots never reference datasets.
+        if (
+          propValue == null ||
+          props[i] === 'cameraBookmarks' ||
+          props[i] === 'additionalAttributions'
+        ) {
           return;
         }
         const mergerOptions = {
