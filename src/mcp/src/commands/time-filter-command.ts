@@ -87,7 +87,7 @@ export function getAddTimeFilterCommand(ctx: KeplerContext): RoomCommand {
     id: addTimeFilterCommandId,
     name: 'Add time filter',
     group: 'Map',
-    description: `Add a time-range filter to animate a NON-trip layer over a TIMESTAMP/DATE column. The time controller appears at the bottom of the map.
+    description: `Add a time-range filter to animate a NON-trip layer over a TIMESTAMP column. The time controller appears at the bottom of the map.
 
 DO NOT call this for a trip layer — trips have built-in time animation.
 
@@ -100,7 +100,7 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
       dateTimeColumn: z
         .string()
         .describe(
-          'A TIMESTAMP or DATE column in the dataset. Do NOT pass an integer/string epoch column — build a real TIMESTAMP column first.'
+          'A TIMESTAMP column in the dataset. Convert date-only fields or epoch values to a TIMESTAMP first.'
         ),
       interval: z
         .enum(['1-second', '1-minute', '1-hour', '1-day', '1-week', '1-month', '3-month', '1-year'])
@@ -151,9 +151,9 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
               .join(', ')}`
           );
         }
-        if (filterField.type !== 'timestamp' && filterField.type !== 'date') {
+        if (filterField.type !== 'timestamp') {
           throw new Error(
-            `Column ${dateTimeColumn} is of type "${filterField.type}", not timestamp/date. Build a real TIMESTAMP column first (Kepler.gl cannot animate on integer/string epochs).`
+            `Column ${dateTimeColumn} is of type "${filterField.type}", not a timestamp. Convert it to a TIMESTAMP column first.`
           );
         }
 
@@ -286,7 +286,7 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
           error: error instanceof Error ? error.message : 'Unknown error',
           data: {
             instruction:
-              'Check that the dataset exists, the column is a TIMESTAMP/DATE, and a layer for the dataset is already on the map. Do not retry more than once.'
+              'Check that the dataset exists, the column is a TIMESTAMP, and a layer for the dataset is already on the map. Do not retry more than once.'
           }
         };
       }

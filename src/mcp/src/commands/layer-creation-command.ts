@@ -801,7 +801,7 @@ For geojson datasets:
             dateTimeHint: hasTemporalFields
               ? `DateTime columns detected: ${temporalFields.join(
                   ', '
-                )}. You can call addTimeFilter with one of these columns to enable time-range animation on the map.`
+                )}. Use a TIMESTAMP column with map.add-time-filter for time-range animation; convert date-only columns to TIMESTAMP first.`
               : undefined
           }
         };

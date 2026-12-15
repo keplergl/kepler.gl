@@ -43,7 +43,7 @@ not this one.
 | `map.reorder-layers`     | Set `layerIds` to every current layer ID exactly once, topmost first; keep each group contiguous. |
 | `map.remove-layer`       | Remove `layerId` with native cleanup, keeping its dataset and other layers. |
 | `map.remove-dataset`     | Remove `dataId` and its layers with native cleanup; `dryRun:true` previews `affectedLayerIds`. |
-| `map.add-time-filter`    | Animate a NON-trip layer over a TIMESTAMP/DATE column.         |
+| `map.add-time-filter`    | Animate a NON-trip layer over a TIMESTAMP column.              |
 | `map.time-filter`        | Create, inspect and update shared timestamp/start-end filters. |
 | `map.data-playback`      | Inspect, play, pause, seek or reset a native data clock.        |
 | `map.toggle-time-filter` | Show/hide the enlarged time controller at the bottom of the map. |
@@ -250,7 +250,7 @@ H3 layer:
 ```
 
 `map.add-layer` returns `dateTimeColumns` when the dataset has TIMESTAMP/DATE
-fields — see "Time animation" below for the follow-up.
+fields. Only TIMESTAMP fields can animate; convert date-only fields first.
 
 ### Layer Range Options
 
@@ -326,7 +326,7 @@ separate from the Contour layer.
 ### 2. Time animation (NON-trip layers)
 
 When the user asks how something changed/evolved/trended over time and the
-source dataset has a TIMESTAMP/DATE column, build a SINGLE layer and animate
+source dataset has a TIMESTAMP column, build a SINGLE layer and animate
 it with `map.add-time-filter` — do NOT create a separate static layer per
 time step. A stack of snapshot layers does not convey motion and clutters the
 map; the animated layer is the deliverable.
