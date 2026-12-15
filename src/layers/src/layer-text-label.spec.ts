@@ -326,6 +326,7 @@ test('multiline Arrow labels keep per-point offsets and skip empty lines', () =>
     },
     {data, mapState: {}, visible: true}
   );
+  expect(() => labels.validateProps()).not.toThrow();
   expect(labels.props.getPixelOffset({index: 0})).toEqual([20, -38]);
   expect(labels.props.getPixelOffset({index: 1})).toEqual([21, -51]);
 });

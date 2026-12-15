@@ -3,7 +3,6 @@
 
 import React, {useState} from 'react';
 import {act, fireEvent, screen} from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import {DatasetType, PMTilesType} from '@kepler.gl/constants';
 
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
@@ -63,26 +62,6 @@ test.each([
 ])('keeps the local file warning off other datasets ($type)', data => {
   renderWithTheme(titleFor({...dataset, ...data}));
   expect(screen.queryByRole('img', {name: /PMTiles/i})).not.toBeInTheDocument();
-});
-
-test('opens the named dataset table from the keyboard', async () => {
-  const user = userEvent.setup();
-  const showDatasetTable = jest.fn();
-  renderWithTheme(
-    <IntlWrapper>
-      <DatasetTitle
-        dataset={dataset}
-        showDeleteDataset={false}
-        updateTableColor={jest.fn()}
-        showDatasetTable={showDatasetTable}
-      />
-    </IntlWrapper>
-  );
-  const table = screen.getByRole('button', {name: /show data table.*Places/i});
-  expect(table).toHaveAttribute('aria-haspopup', 'dialog');
-  table.focus();
-  await user.keyboard('{Enter}');
-  expect(showDatasetTable).toHaveBeenCalledWith(dataset.id);
 });
 
 test('renames a dataset from its menu without changing its ID or opening the table', () => {

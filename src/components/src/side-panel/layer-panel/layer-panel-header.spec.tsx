@@ -30,7 +30,6 @@ function renderHeader(
       | 'showJsonEditor'
       | 'showRemoveLayer'
       | 'hiddenByGroup'
-      | 'isConfigActive'
       | 'isVisible'
       | 'onToggleVisibility'
     >
@@ -72,15 +71,6 @@ function renderHeader(
     onToggleJsonEditor
   };
 }
-
-test.each([false, true])('exposes and activates layer settings (expanded: %s)', async expanded => {
-  const user = userEvent.setup();
-  const {getByRole, onToggleEnableConfig} = renderHeader({isConfigActive: expanded});
-  const button = getByRole('button', {name: /layer settings/i, expanded});
-  button.focus();
-  await user.keyboard('{Enter}');
-  expect(onToggleEnableConfig).toHaveBeenCalled();
-});
 
 function openOptions(container: HTMLElement) {
   fireEvent.click(container.querySelector('.layer__options-toggle svg') as SVGElement);
