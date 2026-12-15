@@ -230,17 +230,25 @@ function renderedTextLabel(layer: PointLayer, data, getPosition = undefined) {
 }
 
 test.each([
-  {alignment: 'top', single: [-38, -26], multiline: [-170, -26]},
-  {alignment: 'center', single: [-6, 6], multiline: [-72, 72]},
-  {alignment: 'bottom', single: [26, 38], multiline: [26, 170]}
-])('places point labels at $alignment', ({alignment, single, multiline}) => {
-  const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
-    labelSnapshot(['A', 'ABCDEFGHIJKL'.split('').join('\n')], false)
-  );
+  {alignment: 'top', angle: 0, single: [-38, -26], multiline: [-170, -26]},
+  {alignment: 'center', angle: 0, single: [-6, 6], multiline: [-72, 72]},
+  {alignment: 'bottom', angle: 0, single: [26, 38], multiline: [26, 170]},
+  {alignment: 'top', angle: 60, single: [-41, -29], multiline: [-107, -29]},
+  {alignment: 'top', angle: 90, single: [-41, -35], multiline: [-41, -35]},
+  {alignment: 'bottom', angle: -90, single: [35, 41], multiline: [35, 41]},
+  {alignment: 'top', angle: 180, single: [-50, -38], multiline: [-182, -38]}
+])('places point labels at $alignment (angle $angle)', ({alignment, angle, single, multiline}) => {
+  const snapshot = labelSnapshot(['A', 'ABCDEFGHIJKL'.split('').join('\n')], false);
+  if (angle) {
+    snapshot.fields.push({name: 'heading', type: ALL_FIELD_TYPES.real});
+    snapshot.rows.forEach(row => row.push(angle));
+  }
+  const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(snapshot);
   const layer = makeLabelLayer(dataset);
   layer.updateLayerVisConfig({radius: 0});
   Object.assign(layer.config.textLabel[0], {
     alignment,
+    angleField: angle ? 'heading' : null,
     anchor: 'middle',
     size: 18,
     background: true
@@ -268,12 +276,19 @@ test.each([
     }
   };
   const [background] = labels.renderLayers();
-  const {getBoundingRect, getPixelOffset, getSize, sizeScale, fontSize} = background.props;
+  const {getBoundingRect, getPixelOffset, getAngle, getSize, sizeScale, fontSize} =
+    background.props;
   const bounds = datum => {
-    const [, top, , height] = getBoundingRect(datum);
+    const [left, top, width, height] = getBoundingRect(datum);
     const [, y] = typeof getPixelOffset === 'function' ? getPixelOffset(datum) : getPixelOffset;
     const scale = (getSize * sizeScale) / fontSize;
-    return [y + top * scale, y + (top + height) * scale];
+    const radians = ((typeof getAngle === 'function' ? getAngle(datum) : getAngle) * Math.PI) / 180;
+    // deck.gl rotates the rectangle about its anchor, then applies the screen-space offset.
+    const corners = [left, left + width].flatMap(x =>
+      [top, top + height].map(v => y + scale * (v * Math.cos(radians) - x * Math.sin(radians)))
+    );
+    const extent = [Math.min(...corners), Math.max(...corners)];
+    return angle ? extent.map(Math.round) : extent;
   };
   expect(bounds({index: 0})).toEqual(single);
   expect(bounds({index: 1})).toEqual(multiline);
@@ -300,6 +315,37 @@ test('multiline Arrow labels keep per-point offsets and skip empty lines', () =>
   expect(labels.props.getPixelOffset({index: 0})).toEqual([20, -38]);
   expect(labels.props.getPixelOffset({index: 1})).toEqual([21, -51]);
 });
+
+test.each([false, true])(
+  'reuses point label measurements on pan and zoom (Arrow: %s)',
+  useArrow => {
+    const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
+      labelSnapshot(['A', 'B', 'C\nD'], useArrow)
+    );
+    dataset.filteredIndex = [1, 2];
+    const layer = makeLabelLayer(dataset);
+    layer.config.textLabel[0].alignment = 'top';
+    const data = layer.formatLayerData({[dataset.id]: dataset}, null);
+    const render = (latitude, zoom) =>
+      layer.renderTextLabelLayer(
+        {getPixelOffset: () => [0, -38], updateTriggers: {}, sharedProps: {}},
+        {data, mapState: {latitude, zoom}, visible: true}
+      )[0].props;
+    const initial = render(37, 8);
+    const read = useArrow
+      ? jest.spyOn(initial.getText, 'get')
+      : jest.spyOn(dataset.fields[2], 'valueAccessor');
+    try {
+      const moved = render(40, 10);
+      expect(moved.updateTriggers.getPixelOffset).toEqual(initial.updateTriggers.getPixelOffset);
+      expect(moved.getPixelOffset({index: 1})).toEqual([0, -38]);
+      expect(moved.getPixelOffset({index: 2})).toEqual([0, -50]);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  }
+);
 
 test('A pinned Point range reuses Arrow glyph positions, even with a label background', () => {
   const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(

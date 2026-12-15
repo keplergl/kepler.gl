@@ -56,18 +56,19 @@ export function getTextOffsetByRadius(radiusScale, getRadius, mapState, radiusMa
 export function getMultilinePointOffset(
   {alignment, size}: LayerTextLabel,
   pixelOffset: number[] | ((datum: {index: number}) => number[]),
-  getText: ((datum: {index: number}) => string) | arrow.Vector
+  extraLines: ReadonlyMap<number, number>,
+  getAngle?: (datum: {index: number}) => number
 ) {
   const lineHeight = size * PROJECTED_PIXEL_SIZE_MULTIPLIER;
   const direction = alignment === 'top' ? -1 : 1;
   return (datum: {index: number}) => {
     const offset = typeof pixelOffset === 'function' ? pixelOffset(datum) : pixelOffset;
-    const text = typeof getText === 'function' ? getText(datum) : getText.get(datum.index);
-    if (!text?.includes('\n')) return offset;
+    const lines = extraLines.get(datum.index);
+    if (!lines) return offset;
 
-    // deck.gl skips empty lines. The radius offset already accounts for the first line.
-    const lines = text.match(/[^\n]+/g)?.length || 1;
-    return [offset[0], offset[1] + direction * (lines - 1) * lineHeight];
+    // Only compensate for lines that extend toward the point after deck.gl rotates the text.
+    const towardPoint = getAngle ? Math.max(0, Math.cos((getAngle(datum) * Math.PI) / 180)) : 1;
+    return [offset[0], offset[1] + direction * lines * lineHeight * towardPoint];
   };
 }
 
@@ -125,6 +126,7 @@ export const formatTextLabelData = ({
   data,
   dataContainer,
   filteredIndex,
+  collectLineCounts = false,
   textLabelAccessor: customTextLabelAccessor
 }: {
   textLabel: any;
@@ -133,6 +135,7 @@ export const formatTextLabelData = ({
   data: any;
   dataContainer: DataContainerInterface;
   filteredIndex?: Uint8ClampedArray | null;
+  collectLineCounts?: boolean;
   textLabelAccessor?: (tl: any) => (dc: DataContainerInterface) => (d: any) => string;
 }) => {
   return textLabel.map((tl, i) => {
@@ -147,6 +150,7 @@ export const formatTextLabelData = ({
     const accessor = customTextLabelAccessor || textLabelAccessor;
     const getTextAccessor: (d: {index: number}) => string = accessor(tl)(dataContainer);
     let characterSet;
+    let extraLines: Map<number, number> | undefined;
     let getText: typeof getTextAccessor | arrow.Vector = getTextAccessor;
 
     let rebuildArrowTextVector = true;
@@ -159,8 +163,21 @@ export const formatTextLabelData = ({
     ) {
       characterSet = oldLayerData.textLabels[i].characterSet;
       getText = oldLayerData.textLabels[i].getText;
+      extraLines = oldLayerData.textLabels[i].extraLines;
       rebuildArrowTextVector = false;
     } else {
+      // Measure during the existing glyph scan. Keys are dataset row indices, even after filtering.
+      const readLabel = collectLineCounts
+        ? (datum: {index: number}) => {
+            const text = getTextAccessor(datum);
+            if (text.includes('\n')) {
+              // deck.gl skips empty lines. The radius offset accounts for the first line.
+              const lines = text.match(/[^\n]+/g)?.length ?? 0;
+              if (lines > 1) (extraLines ??= new Map()).set(datum.index, lines - 1);
+            }
+            return text;
+          }
+        : getTextAccessor;
       if (isArrowTable(data)) {
         // we don't filter out arrow tables,
         // so we use filteredIndex array instead
@@ -168,17 +185,17 @@ export const formatTextLabelData = ({
         if (tl.field) {
           if (filteredIndex) {
             filteredIndex.forEach((value, index) => {
-              if (value > 0) allLabels.push(getTextAccessor({index}));
+              if (value > 0) allLabels.push(readLabel({index}));
             });
           } else {
             for (let index = 0; index < dataContainer.numRows(); ++index) {
-              allLabels.push(getTextAccessor({index}));
+              allLabels.push(readLabel({index}));
             }
           }
         }
         characterSet = uniq(allLabels.join(''));
       } else {
-        const allLabels = tl.field ? data.map(getTextAccessor) : [];
+        const allLabels = tl.field ? data.map(readLabel) : [];
         characterSet = uniq(allLabels.join(''));
       }
     }
@@ -201,7 +218,8 @@ export const formatTextLabelData = ({
 
     return {
       characterSet,
-      getText
+      getText,
+      ...(extraLines ? {extraLines} : {})
     };
   });
 };

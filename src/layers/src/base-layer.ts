@@ -1920,10 +1920,7 @@ class Layer implements KeplerLayer {
           : TextLayer;
         const getText = animationConfig ? f => d.getText(f, animationConfig) : d.getText;
         const pixelOffset = getPixelOffset(textLabel[i]);
-        const multilinePoint =
-          this.type === 'point' &&
-          textLabel[i].alignment !== 'center' &&
-          d.characterSet?.includes('\n');
+        const extraLines = textLabel[i].alignment !== 'center' && d.extraLines;
         const background = userBackground || collisionEnabled;
         const angle = data.textLabelAngles?.[i];
         // Distinct id when collision is on so deck.gl does not rematch the
@@ -1971,8 +1968,8 @@ class Layer implements KeplerLayer {
             getPosition,
             getFiltered,
             characterSet: d.characterSet,
-            getPixelOffset: multilinePoint
-              ? getMultilinePointOffset(textLabel[i], pixelOffset, getText)
+            getPixelOffset: extraLines
+              ? getMultilinePointOffset(textLabel[i], pixelOffset, extraLines, angle?.getAngle)
               : pixelOffset,
             getSize: PROJECTED_PIXEL_SIZE_MULTIPLIER,
             sizeScale: textLabel[i].size,
@@ -2016,12 +2013,16 @@ class Layer implements KeplerLayer {
               getPixelOffset: {
                 ...updateTriggers.getRadius,
                 ...updateTriggers.getPointRadius,
-                ...(multilinePoint ? {getText} : {}),
-                latitude: mapState.latitude,
-                zoom: mapState.zoom,
-                globe: isGlobeMode,
-                zoomOffset: mapState.zoomOffset,
-                scale: mapState.scale,
+                ...(extraLines ? {extraLines, angleField: textLabel[i].angleField} : {}),
+                ...(extraLines && Array.isArray(pixelOffset)
+                  ? {x: pixelOffset[0], y: pixelOffset[1]}
+                  : {
+                      latitude: mapState.latitude,
+                      zoom: mapState.zoom,
+                      globe: isGlobeMode,
+                      zoomOffset: mapState.zoomOffset,
+                      scale: mapState.scale
+                    }),
                 radius: this.config.visConfig.radius,
                 fixedRadius: this.meta.fixedRadius ?? this.config.visConfig.fixedRadius,
                 size: textLabel[i].size,
