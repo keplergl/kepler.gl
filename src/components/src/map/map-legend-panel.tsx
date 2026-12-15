@@ -32,7 +32,7 @@ import {getApplicationConfig, hasPortableWidth} from '@kepler.gl/utils';
 import {MapLegendControlSettings} from '@kepler.gl/types';
 
 import {Legend, HorizontalResizeHandle} from '../common/icons';
-import {MapControlButton} from '../common/styled-components';
+import {MAP_CONTROL_BUTTON_SIZE, MapControlButton} from '../common/styled-components';
 import {RootContext} from '../context';
 import useLegendPosition from '../hooks/use-legend-position';
 import MapControlPanelFactory, {MapControlPanelDragContext} from './map-control-panel';
@@ -44,6 +44,8 @@ import {restrictToWindowEdges} from '@dnd-kit/modifiers';
 const DRAG_RESIZE_ID = 'map-legend-resize';
 const DRAG_RESIZE_TOP_ID = 'map-legend-resize-top';
 const DRAG_MOVE_ID = 'map-legend-move';
+const LEGEND_BORDER_WIDTH = 1;
+const MAP_TOOLBAR_GAP = 8;
 
 const StyledDraggableLegendContent = styled.div<{
   $contentHeight?: number;
@@ -52,7 +54,7 @@ const StyledDraggableLegendContent = styled.div<{
   position: absolute;
   outline: none;
   transition: border-color 0.2s ease-in-out;
-  border: 1px solid transparent;
+  border: ${LEGEND_BORDER_WIDTH}px solid transparent;
   .legend-input-block {
     display: none;
   }
@@ -227,6 +229,7 @@ type DraggableLegendProps = PropsWithChildren<{
   mapState?: MapState;
   controlId?: string;
   label?: string;
+  keepClearOfToolbar?: boolean;
 }>;
 
 export const DraggableLegend = withTheme(
@@ -238,6 +241,7 @@ export const DraggableLegend = withTheme(
     mapState,
     controlId = 'mapLegend',
     label = 'legend',
+    keepClearOfToolbar = false,
     theme
   }: DraggableLegendProps & {theme: any}) => {
     const settings = (mapControls?.[controlId] as MapControlMapLegend)?.settings;
@@ -257,6 +261,20 @@ export const DraggableLegend = withTheme(
         mapHeight: mapState?.height,
         mapWidth: mapState?.width
       });
+
+    const displayPosition = {...positionStyles};
+    if (keepClearOfToolbar) {
+      // Leave the button rail clear while preserving the saved anchor on resize.
+      const toolbarInset = theme.mapControl.padding + MAP_CONTROL_BUTTON_SIZE + MAP_TOOLBAR_GAP;
+      if (typeof displayPosition.right === 'number') {
+        displayPosition.right = Math.max(displayPosition.right, toolbarInset);
+      } else if (typeof displayPosition.left === 'number') {
+        const panelWidth = theme.mapControl.width + 2 * LEGEND_BORDER_WIDTH;
+        displayPosition.left = `min(${displayPosition.left}px, max(0px, calc(100% - ${
+          toolbarInset + panelWidth
+        }px)))`;
+      }
+    }
 
     const handleDragStart = useCallback(
       event => {
@@ -317,7 +335,7 @@ export const DraggableLegend = withTheme(
         <DraggableLegendContent
           ref={legendContentRef}
           label={label}
-          positionStyles={positionStyles}
+          positionStyles={displayPosition}
           contentHeight={contentHeight}
           maxContentHeight={maxContentHeight}
         >
@@ -514,6 +532,7 @@ const MapLegendPanelComponent = ({
         ) : (
           createPortal(
             <DraggableLegend
+              keepClearOfToolbar
               isSidePanelShown={isSidePanelShown}
               mapControls={mapControls}
               setMapControlSettings={setMapControlSettings}

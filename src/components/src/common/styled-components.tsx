@@ -763,6 +763,8 @@ export const BottomWidgetInner = styled.div`
   `}
 `;
 
+export const MAP_CONTROL_BUTTON_SIZE = 32;
+
 interface MapControlButtonProps {
   active?: boolean;
 }
@@ -775,8 +777,8 @@ export const MapControlButton = styled(Button)
     className: classnames('map-control-button', props.className)
   }))<MapControlButtonProps>`
   box-shadow: 0 6px 12px 0 rgba(0, 0, 0, 0.16);
-  height: 32px;
-  width: 32px;
+  height: ${MAP_CONTROL_BUTTON_SIZE}px;
+  width: ${MAP_CONTROL_BUTTON_SIZE}px;
   padding: 0;
   border-radius: ${props => props.theme.floatingBtnRadius};
   background-color: ${props =>
