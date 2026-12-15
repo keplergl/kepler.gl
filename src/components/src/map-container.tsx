@@ -197,8 +197,8 @@ const StyledMap = styled(StyledMapContainer)<StyledMapContainerProps>(
 const MAPBOXGL_STYLE_UPDATE = 'style.load';
 const MAPBOXGL_RENDER = 'render';
 
-// A recycled native map keeps its overlays when the React ref clears.
-const detachedMapLayers = new WeakMap<GetMapRef, ReturnType<typeof generateMapboxLayers>>();
+// A recycled map may have a new style with layers that reuse the old overlay IDs.
+const overlaysByMap = new WeakMap<GetMapRef, Map<ReturnType<GetMapRef['getLayer']>, Layer>>();
 
 function getBasemapStyle(map: GetMapRef | null) {
   try {
@@ -490,9 +490,7 @@ export default function MapContainerFactory(
       }
     };
 
-    previousLayers = {
-      // [layers.id]: mapboxLayerConfig
-    };
+    previousLayers: Record<string, Layer> = {};
 
     _handleResize = dimensions => {
       const {primary, index} = this.props;
@@ -950,7 +948,6 @@ export default function MapContainerFactory(
       this._map.off('idle', this._resolveAnnotationTerrain);
       this._removeBasemapAttributionListeners();
 
-      detachedMapLayers.set(this._map, this.previousLayers);
       this.previousLayers = {};
       this._map = null;
     }
@@ -960,30 +957,29 @@ export default function MapContainerFactory(
       if (mapRef && !map) return;
 
       if (this._map && this._map !== map) this._detachBasemap();
-      if (!this._map && map) {
+      const attaching = map && !this._map;
+      if (attaching) {
         this._map = map;
-        this._map.on(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
-        this._map.on(MAPBOXGL_RENDER, this._onMapRender);
-        this._map.on('idle', this._resolveAnnotationTerrain);
+        map.on(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
+        map.on(MAPBOXGL_RENDER, this._onMapRender);
+        map.on('idle', this._resolveAnnotationTerrain);
         this._resolveAnnotationTerrain();
-
-        const stylesheet = getBasemapStyle(map);
-        if (stylesheet) {
-          const previous = Object.entries(detachedMapLayers.get(map) ?? {});
-          this.previousLayers = Object.fromEntries(previous.filter(([id]) => map.getLayer(id)));
-          this._updateMapboxLayers();
-          if (this.props.mapStyle?.styleType !== NO_MAP_ID) {
-            this._updateAttribution({style: {stylesheet}});
-          }
-        }
-        detachedMapLayers.delete(map);
       }
 
-      if (this.props.getMapboxRef) {
-        // The parent component can gain access to our MapboxGlMap by
-        // providing this callback. Note that 'mapbox' will be null when the
-        // ref is unset (e.g. when a split map is closed).
-        this.props.getMapboxRef(mapRef, this.props.index);
+      // The host can register sources used by native overlays in this callback.
+      this.props.getMapboxRef?.(mapRef, this.props.index);
+      if (!attaching || this._map !== map) return;
+
+      const stylesheet = getBasemapStyle(map);
+      if (stylesheet) {
+        this.previousLayers = {};
+        for (const [layer, overlay] of overlaysByMap.get(map) ?? []) {
+          if (map.getLayer(overlay.id) === layer) this.previousLayers[overlay.id] = overlay;
+        }
+        this._updateMapboxLayers();
+        if (this.props.mapStyle?.styleType !== NO_MAP_ID) {
+          this._updateAttribution({style: {stylesheet}});
+        }
       }
     };
 
@@ -1886,14 +1882,19 @@ export default function MapContainerFactory(
     }
 
     _updateMapboxLayers() {
-      const mapboxLayers = this.mapboxLayersSelector(this.props);
-      if (!Object.keys(mapboxLayers).length && !Object.keys(this.previousLayers).length) {
-        return;
+      const map = this._map;
+      if (!map) return;
+      const overlays: Record<string, Layer> = this.mapboxLayersSelector(this.props);
+      if (overlays === this.previousLayers) return;
+
+      updateMapboxLayers(map, overlays, this.previousLayers);
+      const installed = new Map<ReturnType<GetMapRef['getLayer']>, Layer>();
+      for (const overlay of Object.values(overlays)) {
+        const layer = map.getLayer(overlay.id);
+        if (layer) installed.set(layer, overlay);
       }
-
-      updateMapboxLayers(this._map, mapboxLayers, this.previousLayers);
-
-      this.previousLayers = mapboxLayers;
+      overlaysByMap.set(map, installed);
+      this.previousLayers = overlays;
     }
 
     _renderMapboxOverlays() {

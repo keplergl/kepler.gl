@@ -2851,7 +2851,10 @@ function mountBasemapContainer(getMapboxRef = jest.fn()) {
   return ref.current;
 }
 
-test('map reuse preserves an inline-source overlay and removes an obsolete overlay', () => {
+test.each([
+  ['removes an obsolete overlay', undefined],
+  ['preserves a replacement basemap layer with the same ID', {id: 'labels', type: 'symbol'}]
+])('map reuse keeps the inline-source overlay and %s', (_, replacement) => {
   const container = mountBasemapContainer();
   const layers = new Map();
   const map = Object.assign(new EventEmitter(), {
@@ -2872,10 +2875,38 @@ test('map reuse preserves an inline-source overlay and removes an obsolete overl
   expect(map.getLayer('labels')).toBeDefined();
 
   act(() => container._setMapRef(null));
+  if (replacement) layers.set('labels', replacement);
   container.mapboxLayersSelector.mockReturnValue({stations});
   act(() => container._setMapRef(ref));
   expect(map.getLayer('stations')).toBe(original);
-  expect(map.getLayer('labels')).toBeUndefined();
+  expect(map.getLayer('labels')).toBe(replacement);
+});
+
+test('getMapboxRef can register a named source before a reused map restores its overlay', () => {
+  const sources = new Set<string>();
+  const layers = new Map<string, {id: string; source: string}>();
+  const map = Object.assign(new EventEmitter(), {
+    getStyle: () => ({sources: {}}),
+    getLayer: id => layers.get(id),
+    addSource: id => sources.add(id),
+    addLayer: config => {
+      if (sources.has(config.source)) layers.set(config.id, config);
+    },
+    setLayoutProperty: jest.fn()
+  });
+  const ref = {getMap: () => map};
+  const getMapboxRef = jest.fn();
+  const container = mountBasemapContainer(getMapboxRef);
+  act(() => {
+    container._setMapRef(ref);
+    container._setMapRef(null);
+  });
+
+  getMapboxRef.mockImplementation(ref => ref?.getMap().addSource('feed'));
+  const config = {id: 'stops', type: 'circle', source: 'feed'};
+  container.mapboxLayersSelector = () => ({stops: {id: 'stops', config}});
+  act(() => container._setMapRef(ref));
+  expect(map.getLayer('stops')?.source).toBe('feed');
 });
 
 test('clearing the ref releases listeners and reuse resumes late TileJSON attribution', () => {
