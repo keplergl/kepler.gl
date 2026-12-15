@@ -2,7 +2,6 @@
 // Copyright contributors to the kepler.gl project
 
 import {EventEmitter} from 'events';
-import {Map as MapLibreMap, Style} from 'maplibre-gl';
 import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
@@ -2838,46 +2837,12 @@ test('the final idle event resolves tiles inside the retry interval and unregist
   expect(map.off).toHaveBeenCalledWith('idle', idle);
 });
 
-test('detaches basemap listeners when its ref clears before a replacement arrives', () => {
-  const getMapboxRef = jest.fn();
-  const container = new MapContainer({getMapboxRef, index: 0, visState: {annotations: []}});
-  const original = {on: jest.fn(), off: jest.fn()};
-  const replacement = {on: jest.fn(), off: jest.fn()};
-  const replacementRef = {getMap: () => replacement};
-  container._setMapRef({getMap: () => original});
-  container._collectBasemapAttributions();
-  container.previousLayers = {oldOverlay: {}};
-
-  container._setMapRef(null);
-
-  expect(getMapboxRef).toHaveBeenLastCalledWith(null, 0);
-  expect(original.off.mock.calls).toHaveLength(original.on.mock.calls.length);
-  for (const [event, listener] of original.on.mock.calls) {
-    expect(original.off).toHaveBeenCalledWith(event, listener);
-  }
-  expect(container._map).toBeNull();
-  expect(container.previousLayers).toEqual({});
-
-  container._setMapRef(replacementRef);
-  container._setMapRef(replacementRef);
-
-  expect(getMapboxRef).toHaveBeenLastCalledWith(replacementRef, 0);
-  expect(replacement.on.mock.calls.map(([event]) => event)).toEqual([
-    'style.load',
-    'render',
-    'idle'
-  ]);
-  container.componentWillUnmount();
-  for (const [event, listener] of replacement.on.mock.calls) {
-    expect(replacement.off).toHaveBeenCalledWith(event, listener);
-  }
-});
-
-function mountBasemapContainer() {
+function mountBasemapContainer(getMapboxRef = jest.fn()) {
   const ref = createRef<any>();
   render(
     <MapContainer
       ref={ref}
+      getMapboxRef={getMapboxRef}
       mapStyle={INITIAL_MAP_STYLE}
       mapState={INITIAL_MAP_STATE}
       visState={INITIAL_VIS_STATE}
@@ -2886,35 +2851,36 @@ function mountBasemapContainer() {
   return ref.current;
 }
 
-test('a reused map reflects overlays removed while its ref was detached', () => {
+test('map reuse preserves an inline-source overlay and removes an obsolete overlay', () => {
   const container = mountBasemapContainer();
-  const layers = new Set(['basemap-road']);
+  const layers = new Map();
   const map = Object.assign(new EventEmitter(), {
-    getStyle: () => ({sources: {}, layers: [...layers].map(id => ({id}))}),
-    isStyleLoaded: () => true,
-    getLayer: (id: string) => layers.has(id),
-    addLayer: ({id}) => layers.add(id),
-    removeLayer: (id: string) => layers.delete(id),
+    getStyle: () => ({sources: {}}),
+    getLayer: id => layers.get(id),
+    addLayer: ({id}) => layers.set(id, {id}),
+    removeLayer: id => layers.delete(id),
     setLayoutProperty: jest.fn()
   });
-  const mapRef = {getMap: () => map};
-  const retained = {id: 'retained', config: {id: 'retained'}, isVisible: true};
-  const removed = {id: 'removed', config: {id: 'removed'}, isVisible: true};
-  container.mapboxLayersSelector = jest.fn().mockReturnValue({retained, removed});
-
-  act(() => container._setMapRef(mapRef));
-  container._renderMapboxOverlays();
-  expect(layers).toEqual(new Set(['basemap-road', 'retained', 'removed']));
+  const ref = {getMap: () => map};
+  const source = {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}};
+  const stations = {id: 'stations', config: {id: 'stations', type: 'circle', source}};
+  const labels = {id: 'labels', config: {id: 'labels', type: 'circle', source: 'stations'}};
+  container.mapboxLayersSelector = jest.fn().mockReturnValue({stations, labels});
+  act(() => container._setMapRef(ref));
+  const original = map.getLayer('stations');
+  expect(original).toBeDefined();
+  expect(map.getLayer('labels')).toBeDefined();
 
   act(() => container._setMapRef(null));
-  container.mapboxLayersSelector.mockReturnValue({retained});
-  act(() => container._setMapRef(mapRef));
-  container._renderMapboxOverlays();
-  expect(layers).toEqual(new Set(['basemap-road', 'retained']));
+  container.mapboxLayersSelector.mockReturnValue({stations});
+  act(() => container._setMapRef(ref));
+  expect(map.getLayer('stations')).toBe(original);
+  expect(map.getLayer('labels')).toBeUndefined();
 });
 
-test('a reused map collects late TileJSON attribution without another style.load', () => {
-  const container = mountBasemapContainer();
+test('clearing the ref releases listeners and reuse resumes late TileJSON attribution', () => {
+  const getMapboxRef = jest.fn();
+  const container = mountBasemapContainer(getMapboxRef);
   const stylesheet = {sources: {tiles: {type: 'vector'}}};
   const source = {attribution: ''};
   const map = Object.assign(new EventEmitter(), {
@@ -2928,8 +2894,16 @@ test('a reused map collects late TileJSON attribution without another style.load
     container._setMapRef(mapRef);
     map.emit('style.load', {style: {stylesheet}});
     container._setMapRef(null);
+  });
+  expect(map.eventNames()).toEqual([]);
+  expect(getMapboxRef).toHaveBeenLastCalledWith(null, 0);
+  expect(container._map).toBeNull();
+
+  act(() => {
+    container._setMapRef(mapRef);
     container._setMapRef(mapRef);
   });
+  expect(map.listenerCount('render')).toBe(1);
   expect(container.state.basemapAttributions).toEqual([]);
 
   source.attribution = 'Tile provider';
@@ -2937,58 +2911,4 @@ test('a reused map collects late TileJSON attribution without another style.load
     map.emit('sourcedata', {sourceDataType: 'metadata'});
   });
   expect(container.state.basemapAttributions).toEqual(['Tile provider']);
-});
-
-describe('reattaching an inline-source overlay', () => {
-  const {Worker, ImageData} = globalThis;
-  beforeAll(() => {
-    // Exercise MapLibre's style and source lifecycle without starting tile workers in JSDOM.
-    Object.assign(globalThis, {
-      Worker: class extends EventTarget {
-        postMessage() {}
-        terminate() {}
-      },
-      ImageData: class {}
-    });
-  });
-  afterAll(() => {
-    Object.assign(globalThis, {Worker, ImageData});
-  });
-
-  test.each([false, true])('restores the overlay when its source is shared: %s', shared => {
-    const container = mountBasemapContainer();
-    const map = Object.create(MapLibreMap.prototype);
-    Object.assign(map, {_getMapId: () => 1, _update: () => map, setTerrain: jest.fn()});
-    map.style = new Style(map);
-    map.style.loadEmpty();
-    const mapRef = {getMap: () => map};
-    const source = {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}};
-    let config = {id: 'stations', type: 'circle', source};
-    container.mapboxLayersSelector = () => ({stations: {id: 'stations', config, isVisible: true}});
-
-    try {
-      act(() => container._setMapRef(mapRef));
-      const originalSource = map.getSource('stations');
-      expect(originalSource).toBeDefined();
-      if (shared) map.addLayer({id: 'labels', type: 'circle', source: 'stations'});
-
-      act(() => container._setMapRef(null));
-      expect(map.getLayer('stations')).toBeUndefined();
-      if (shared) {
-        expect(map.getSource('stations')).toBe(originalSource);
-        config = {...config, source: {...source, data: {type: 'Point', coordinates: [1, 2]}}};
-      }
-      act(() => container._setMapRef(mapRef));
-
-      expect(map.getLayer('stations').source).toBe('stations');
-      expect(map.getStyle().sources.stations.data).toEqual(config.source.data);
-      if (shared) {
-        expect(map.getSource('stations')).toBe(originalSource);
-        expect(map.getLayer('labels').source).toBe('stations');
-      }
-    } finally {
-      act(() => container._setMapRef(null));
-      map.style._remove();
-    }
-  });
 });

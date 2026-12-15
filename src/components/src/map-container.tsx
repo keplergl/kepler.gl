@@ -197,6 +197,9 @@ const StyledMap = styled(StyledMapContainer)<StyledMapContainerProps>(
 const MAPBOXGL_STYLE_UPDATE = 'style.load';
 const MAPBOXGL_RENDER = 'render';
 
+// A recycled native map keeps its overlays when the React ref clears.
+const detachedMapLayers = new WeakMap<GetMapRef, ReturnType<typeof generateMapboxLayers>>();
+
 function getBasemapStyle(map: GetMapRef | null) {
   try {
     return map?.getStyle?.();
@@ -947,36 +950,33 @@ export default function MapContainerFactory(
       this._map.off('idle', this._resolveAnnotationTerrain);
       this._removeBasemapAttributionListeners();
 
-      // A recycled map keeps its native layers when the React ref clears.
-      if (Object.keys(this.previousLayers).length && getBasemapStyle(this._map)) {
-        updateMapboxLayers(this._map, {}, this.previousLayers);
-      }
-      this._map = null;
+      detachedMapLayers.set(this._map, this.previousLayers);
       this.previousLayers = {};
+      this._map = null;
     }
 
     _setMapRef = mapRef => {
-      const map = mapRef?.getMap() ?? null;
+      const map: GetMapRef | null = mapRef?.getMap() ?? null;
       if (mapRef && !map) return;
 
-      if (this._map !== map) {
-        this._detachBasemap();
-        if (map) {
-          this._map = map;
-          map.on(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
-          map.on(MAPBOXGL_RENDER, this._onMapRender);
-          map.on('idle', this._resolveAnnotationTerrain);
-          this._resolveAnnotationTerrain();
+      if (this._map && this._map !== map) this._detachBasemap();
+      if (!this._map && map) {
+        this._map = map;
+        this._map.on(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
+        this._map.on(MAPBOXGL_RENDER, this._onMapRender);
+        this._map.on('idle', this._resolveAnnotationTerrain);
+        this._resolveAnnotationTerrain();
 
-          // A reused style can still be loading sources without firing style.load again.
-          const stylesheet = getBasemapStyle(map);
-          if (stylesheet) {
-            this._updateMapboxLayers();
-            if (this.props.mapStyle?.styleType !== NO_MAP_ID) {
-              this._updateAttribution({style: {stylesheet}});
-            }
+        const stylesheet = getBasemapStyle(map);
+        if (stylesheet) {
+          const previous = Object.entries(detachedMapLayers.get(map) ?? {});
+          this.previousLayers = Object.fromEntries(previous.filter(([id]) => map.getLayer(id)));
+          this._updateMapboxLayers();
+          if (this.props.mapStyle?.styleType !== NO_MAP_ID) {
+            this._updateAttribution({style: {stylesheet}});
           }
         }
+        detachedMapLayers.delete(map);
       }
 
       if (this.props.getMapboxRef) {

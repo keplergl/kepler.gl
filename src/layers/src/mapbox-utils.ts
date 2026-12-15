@@ -114,39 +114,12 @@ export function updateMapboxLayers(
   });
 }
 
-// The engine names inline sources after their layer. Keep the source identity
-// when another native layer still uses it, including across map-container instances.
-const sharedInlineSources = new WeakMap<object, Record<string, unknown>>();
-
 function checkAndRemoveOldLayers(map, oldLayers: oldLayersType, newLayers: newLayersType) {
-  const inlineSources = new Map<string, Record<string, unknown>>();
-  for (const [id, overlay] of Object.entries(oldLayers)) {
-    if (newLayers[id] || !map.getLayer(id)) continue;
-
-    map.removeLayer(id);
-    const config = overlay.config;
-    if (config && 'source' in config && isPlainObject(config.source)) {
-      inlineSources.set(id, config.source);
+  Object.keys(oldLayers).forEach(layerId => {
+    if (!newLayers[layerId]) {
+      map.removeLayer(layerId);
     }
-  }
-
-  if (!inlineSources.size) return;
-  // Remove all outgoing layers before checking which sources are still in use.
-  const style = map.getStyle();
-  const inUse = new Set(style.layers.map(layer => layer.source));
-  inUse.add(style.terrain?.source);
-  for (const {config} of Object.values(newLayers)) {
-    if (config && 'source' in config) inUse.add(config.source);
-  }
-  for (const [id, spec] of inlineSources) {
-    const source = map.getSource(id);
-    if (!source) continue;
-    if (inUse.has(id)) {
-      sharedInlineSources.set(source, spec);
-    } else {
-      map.removeSource(id);
-    }
-  }
+  });
 }
 
 function updateLayerConfig(map, layerId, config, isVisible) {
@@ -158,21 +131,7 @@ function updateLayerConfig(map, layerId, config, isVisible) {
     map.removeLayer(layerId);
   }
 
-  const source = isPlainObject(config?.source) ? map.getSource(layerId) : undefined;
-  const sharedSpec = source && sharedInlineSources.get(source);
-  if (sharedSpec) {
-    if (
-      source.type === 'geojson' &&
-      config.source.type === 'geojson' &&
-      sharedSpec.data !== config.source.data
-    ) {
-      source.setData(config.source.data);
-    }
-    sharedInlineSources.set(source, config.source);
-    map.addLayer({...config, source: layerId});
-  } else {
-    map.addLayer(config);
-  }
+  map.addLayer(config);
   map.setLayoutProperty(layerId, 'visibility', isVisible ? 'visible' : 'none');
 }
 
