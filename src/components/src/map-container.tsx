@@ -197,6 +197,15 @@ const StyledMap = styled(StyledMapContainer)<StyledMapContainerProps>(
 const MAPBOXGL_STYLE_UPDATE = 'style.load';
 const MAPBOXGL_RENDER = 'render';
 
+function getBasemapStyle(map: GetMapRef | null) {
+  try {
+    return map?.getStyle?.();
+  } catch {
+    // Mapbox GL can throw before its first stylesheet is available.
+    return undefined;
+  }
+}
+
 // Canonical OpenStreetMap attribution, injected into the collected list when a
 // style is detected to use OSM tiles but the resolved sources haven't yielded
 // an attribution string of their own (e.g. raw style declares OSM but the
@@ -823,19 +832,9 @@ export default function MapContainerFactory(
     _updateAttribution = (update?: any) => {
       this._removeBasemapAttributionListeners();
 
-      let styleObj = update?.style || null;
-      if (!styleObj && this._map) {
-        try {
-          const rawStyle = this._map.isStyleLoaded?.() ? this._map.getStyle?.() : null;
-          if (rawStyle) {
-            styleObj = {stylesheet: rawStyle};
-          }
-        } catch {
-          // map style not ready yet
-        }
-      }
-      const usesMapbox = styleObj ? isStyleUsingMapboxTiles(styleObj) : false;
-      const usesOsm = styleObj ? isStyleUsingOpenStreetMapTiles(styleObj) : false;
+      const styleObj = update?.style ?? {stylesheet: getBasemapStyle(this._map)};
+      const usesMapbox = isStyleUsingMapboxTiles(styleObj);
+      const usesOsm = isStyleUsingOpenStreetMapTiles(styleObj);
       const basemapAttributions = getBaseMapAttributions(this._map);
 
       // if OSM tiles are detected in the raw style but no source-level attribution
@@ -947,6 +946,14 @@ export default function MapContainerFactory(
       this._map.off(MAPBOXGL_RENDER, this._onMapRender);
       this._map.off('idle', this._resolveAnnotationTerrain);
       this._removeBasemapAttributionListeners();
+
+      // A recycled map keeps its native layers when the React ref clears.
+      const overlayIds = Object.keys(this.previousLayers);
+      if (overlayIds.length && getBasemapStyle(this._map)) {
+        for (const id of overlayIds) {
+          if (this._map.getLayer(id)) this._map.removeLayer(id);
+        }
+      }
       this._map = null;
       this.previousLayers = {};
     }
@@ -963,6 +970,15 @@ export default function MapContainerFactory(
           map.on(MAPBOXGL_RENDER, this._onMapRender);
           map.on('idle', this._resolveAnnotationTerrain);
           this._resolveAnnotationTerrain();
+
+          // A reused style can still be loading sources without firing style.load again.
+          const stylesheet = getBasemapStyle(map);
+          if (stylesheet) {
+            this._updateMapboxLayers();
+            if (this.props.mapStyle?.styleType !== NO_MAP_ID) {
+              this._updateAttribution({style: {stylesheet}});
+            }
+          }
         }
       }
 

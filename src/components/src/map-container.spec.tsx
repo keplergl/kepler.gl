@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {EventEmitter} from 'events';
 import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
@@ -2869,4 +2870,70 @@ test('detaches basemap listeners when its ref clears before a replacement arrive
   for (const [event, listener] of replacement.on.mock.calls) {
     expect(replacement.off).toHaveBeenCalledWith(event, listener);
   }
+});
+
+function mountBasemapContainer() {
+  const ref = createRef<any>();
+  render(
+    <MapContainer
+      ref={ref}
+      mapStyle={INITIAL_MAP_STYLE}
+      mapState={INITIAL_MAP_STATE}
+      visState={INITIAL_VIS_STATE}
+    />
+  );
+  return ref.current;
+}
+
+test('a reused map reflects overlays removed while its ref was detached', () => {
+  const container = mountBasemapContainer();
+  const layers = new Set(['basemap-road']);
+  const map = Object.assign(new EventEmitter(), {
+    getStyle: () => ({sources: {}, layers: [...layers].map(id => ({id}))}),
+    isStyleLoaded: () => true,
+    getLayer: (id: string) => layers.has(id),
+    addLayer: ({id}) => layers.add(id),
+    removeLayer: (id: string) => layers.delete(id),
+    setLayoutProperty: jest.fn()
+  });
+  const mapRef = {getMap: () => map};
+  const retained = {id: 'retained', config: {id: 'retained'}, isVisible: true};
+  const removed = {id: 'removed', config: {id: 'removed'}, isVisible: true};
+  container.mapboxLayersSelector = jest.fn().mockReturnValue({retained, removed});
+
+  act(() => container._setMapRef(mapRef));
+  container._renderMapboxOverlays();
+  expect(layers).toEqual(new Set(['basemap-road', 'retained', 'removed']));
+
+  act(() => container._setMapRef(null));
+  container.mapboxLayersSelector.mockReturnValue({retained});
+  act(() => container._setMapRef(mapRef));
+  container._renderMapboxOverlays();
+  expect(layers).toEqual(new Set(['basemap-road', 'retained']));
+});
+
+test('a reused map collects late TileJSON attribution without another style.load', () => {
+  const container = mountBasemapContainer();
+  const stylesheet = {sources: {tiles: {type: 'vector'}}};
+  const source = {attribution: ''};
+  const map = Object.assign(new EventEmitter(), {
+    getStyle: () => stylesheet,
+    // The style is installed, but the source is still loading its metadata.
+    isStyleLoaded: () => false,
+    getSource: () => source
+  });
+  const mapRef = {getMap: () => map};
+  act(() => {
+    container._setMapRef(mapRef);
+    map.emit('style.load', {style: {stylesheet}});
+    container._setMapRef(null);
+    container._setMapRef(mapRef);
+  });
+  expect(container.state.basemapAttributions).toEqual([]);
+
+  source.attribution = 'Tile provider';
+  act(() => {
+    map.emit('sourcedata', {sourceDataType: 'metadata'});
+  });
+  expect(container.state.basemapAttributions).toEqual(['Tile provider']);
 });
