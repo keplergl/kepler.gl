@@ -28,6 +28,7 @@ const mockPreview = {
   getCanvas: jest.fn(),
   getCompositeCanvas: jest.fn(),
   onAfterRender: jest.fn(),
+  redrawCaptureFrame: jest.fn(),
   _compositeFrame: jest.fn()
 };
 jest.mock('downloadjs', () => ({__esModule: true, default: jest.fn()}));
@@ -224,21 +225,32 @@ function start() {
   return mockEncoders[mockEncoders.length - 1];
 }
 
-test('waits for both Dual View panes before encoding their composite', async () => {
-  let bothPanesReady = false;
-  mockPreview.onAfterRender.mockImplementation(capture => {
-    if (bothPanesReady) capture();
+test('encodes each Dual View frame only after its own composite is ready', async () => {
+  const readyFrames = new Set<number>();
+  mockPreview.onAfterRender.mockImplementation((capture, frame) => {
+    if (readyFrames.has(frame)) capture();
   });
-  mount('dual', 1);
+  mount('dual');
   const encoder = start();
   await flushFrames(3);
   expect(encoder.addFrame).not.toHaveBeenCalled();
 
-  bothPanesReady = true;
+  const firstFrame = mockPreview.onAfterRender.mock.lastCall![1];
+  readyFrames.add(firstFrame);
   await flushFrames(4);
   expect(context.drawImage).toHaveBeenCalledWith(source, 0, 0, 640, 360);
   expect(encoder.addFrame).toHaveBeenCalledTimes(1);
   expect(encoder.addFrame).toHaveBeenCalledWith(expect.objectContaining({width: 640, height: 360}));
+
+  await flushFrames(4);
+  const secondFrame = mockPreview.onAfterRender.mock.lastCall![1];
+  expect(secondFrame).not.toBe(firstFrame);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(1);
+
+  readyFrames.add(secondFrame);
+  await flushFrames(4);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(2);
+  expect(mockPreview.redrawCaptureFrame).toHaveBeenCalledTimes(2);
 });
 
 describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind => {
@@ -436,7 +448,7 @@ describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind =>
       onError: jest.fn()
     };
     const {container} = mount(kind, 1000 / 30, [], [], request);
-    act(() => container.setState({resolution: '1920x1080'}));
+    act(() => container.setResolution('1920x1080'));
     act(() => container.onRenderVideo());
     const encoder = mockEncoders[mockEncoders.length - 1];
     const saved = deferred<Blob>();

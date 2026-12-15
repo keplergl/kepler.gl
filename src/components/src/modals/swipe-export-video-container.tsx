@@ -103,6 +103,7 @@ type SwipeExportVideoPanelContainerState = {
   previewing: boolean;
   saving: boolean;
   currentTimeMs: number;
+  captureFrame?: number;
   encodingError?: string;
   encodingNotice?: string;
   memo?: {viewState: MapViewState};
@@ -170,6 +171,7 @@ export class SwipeExportVideoPanelContainer extends Component<
   previewRef = createRef<SwipeExportVideoPreview>();
   animationFrameId: number | null = null;
   activeEncoder: any | null = null;
+  private captureFrameSequence = 0;
 
   constructor(props: SwipeExportVideoPanelContainerProps) {
     super(props);
@@ -496,6 +498,7 @@ export class SwipeExportVideoPanelContainer extends Component<
       encodingNotice: undefined,
       saving: false,
       currentTimeMs: 0,
+      captureFrame: undefined,
       memo: {viewState: {...this.state.viewState!}}
     });
 
@@ -517,11 +520,11 @@ export class SwipeExportVideoPanelContainer extends Component<
     const captureNextFrame = () => {
       if (!this.state.rendering || this.activeEncoder !== encoder) return;
 
+      const captureFrame = this.props.isDualView ? ++this.captureFrameSequence : undefined;
       adapter!.animationManager.timeline.setTime(timeMs);
       adapter!.animationManager.draw();
-      this.setState({currentTimeMs: timeMs});
 
-      // Allow 3 frames for state update → preview re-render → composite
+      // Give the preview time to draw before checking the capture canvas.
       const waitAndCapture = () => {
         requestAnimationFrame(() => {
           if (this.activeEncoder !== encoder) return;
@@ -532,11 +535,11 @@ export class SwipeExportVideoPanelContainer extends Component<
               const preview = this.previewRef.current;
               if (!preview) return;
 
-              if (this.props.isDualView) {
+              if (captureFrame !== undefined) {
                 let ready = false;
                 preview.onAfterRender(() => {
                   ready = true;
-                });
+                }, captureFrame);
                 if (!ready) {
                   if (++retryCount < MAX_PANE_READY_RETRIES) {
                     requestAnimationFrame(waitAndCapture);
@@ -605,6 +608,7 @@ export class SwipeExportVideoPanelContainer extends Component<
                           rendering: false,
                           saving: false,
                           currentTimeMs: 0,
+                          captureFrame: undefined,
                           viewState: {...this.state.memo!.viewState}
                         });
                         if (this.props.programmaticExport) {
@@ -628,7 +632,18 @@ export class SwipeExportVideoPanelContainer extends Component<
         });
       };
 
-      waitAndCapture();
+      if (captureFrame === undefined) {
+        this.setState({currentTimeMs: timeMs});
+        waitAndCapture();
+        return;
+      }
+
+      this.setState({currentTimeMs: timeMs, captureFrame}, () => {
+        if (this.activeEncoder !== encoder) return;
+        // Both panes now have the requested frame's camera and layer props.
+        this.previewRef.current?.redrawCaptureFrame();
+        waitAndCapture();
+      });
     };
 
     // Wait for maps to be ready before starting capture
@@ -653,6 +668,7 @@ export class SwipeExportVideoPanelContainer extends Component<
         rendering: false,
         previewing: false,
         currentTimeMs: 0,
+        captureFrame: undefined,
         viewState: this.state.memo?.viewState || this.state.viewState
       });
     }
@@ -728,6 +744,7 @@ export class SwipeExportVideoPanelContainer extends Component<
             swipeEndPct={swipeEndPct}
             swipeEasing={swipeEasing}
             currentTimeMs={currentTimeMs}
+            captureFrame={this.state.captureFrame}
             animationTimeMs={
               this.props.framePreview
                 ? this.props.framePreview.animationTimeMs
