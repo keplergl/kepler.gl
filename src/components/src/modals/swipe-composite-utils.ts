@@ -6,6 +6,8 @@ import {drawStarsBackground} from '@kepler.gl/deckgl-layers';
 
 export type SwipeEasing = 'linear' | 'ease-in-out';
 
+type StarCamera = Parameters<typeof drawStarsBackground>[3];
+
 const linear = (p: number): number => p;
 const EASING_MAP: Record<SwipeEasing, (p: number) => number> = {
   linear,
@@ -131,4 +133,33 @@ export function compositeSwipeFrame(
   if (showDivider) {
     drawSwipeDivider(ctx, splitX, h);
   }
+}
+
+export function compositeDualViewFrame(
+  leftCanvas: HTMLCanvasElement,
+  rightCanvas: HTMLCanvasElement,
+  outputCanvas: HTMLCanvasElement,
+  backgroundColor?: string,
+  starCameras?: [StarCamera, StarCamera]
+): void {
+  const ctx = outputCanvas.getContext('2d');
+  if (!ctx) return;
+
+  const {width, height} = outputCanvas;
+  const leftWidth = Math.ceil(width / 2);
+  const rightWidth = width - leftWidth;
+  ctx.clearRect(0, 0, width, height);
+  if (backgroundColor) {
+    ctx.fillStyle = backgroundColor;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (starCameras) {
+    drawStarsBackground(ctx, leftWidth, height, starCameras[0]);
+    ctx.save();
+    ctx.translate(leftWidth, 0);
+    drawStarsBackground(ctx, rightWidth, height, starCameras[1]);
+    ctx.restore();
+  }
+  ctx.drawImage(leftCanvas, 0, 0, leftWidth, height);
+  ctx.drawImage(rightCanvas, leftWidth, 0, rightWidth, height);
 }

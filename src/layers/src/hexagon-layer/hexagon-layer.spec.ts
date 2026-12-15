@@ -4,9 +4,14 @@
 import {Attribute, Layer, WebMercatorViewport} from '@deck.gl/core';
 import {KeplerTable} from '@kepler.gl/table';
 import {visStateSchemaV1} from '../../../schemas/src/vis-state-schema';
+import GridLayer from '../grid-layer/grid-layer';
 import HexagonLayer from './hexagon-layer';
 
-function renderCells(layer: HexagonLayer, latitudes: number[]) {
+function renderCells(
+  layer: GridLayer | HexagonLayer,
+  latitudes: number[],
+  layerCallbacks: {onSetLayerDomain?: (domain: unknown) => void} = {onSetLayerDomain: jest.fn()}
+) {
   const table = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]}).updateSchema({
     fields: [
       {name: 'lat', type: 'real'},
@@ -21,7 +26,7 @@ function renderCells(layer: HexagonLayer, latitudes: number[]) {
   const [deckLayer] = layer.renderLayer({
     data,
     gpuFilter: table.gpuFilter,
-    layerCallbacks: {onSetLayerDomain: jest.fn()},
+    layerCallbacks,
     mapState: {zoom: 4},
     idx: 0,
     visible: true
@@ -29,17 +34,21 @@ function renderCells(layer: HexagonLayer, latitudes: number[]) {
 
   // Drive the real deck.gl CPU aggregator, passing positions directly to
   // avoid creating a GPU context and attribute manager in Jest.
-  const deckHexagon = deckLayer as any;
-  jest.spyOn(deckHexagon, 'getCurrentLayer').mockReturnValue(deckHexagon);
-  jest.spyOn(deckHexagon, 'setState').mockImplementation(update => {
-    Object.assign(deckHexagon.state, update);
+  const deckLayerInstance = deckLayer as any;
+  jest.spyOn(deckLayerInstance, 'getCurrentLayer').mockReturnValue(deckLayerInstance);
+  jest.spyOn(deckLayerInstance, 'setState').mockImplementation(update => {
+    Object.assign(deckLayerInstance.state, update);
   });
   const viewport = new WebMercatorViewport({longitude: 0, latitude: 0, zoom: 4});
-  const radiusCommon = viewport.distanceScales.unitsPerMeter[0] * deckHexagon.props.radius;
-  const hexOriginCommon = [0, 0];
-  deckHexagon.state = {aggregatorViewport: viewport, radiusCommon, hexOriginCommon};
-  const aggregator = deckHexagon.createAggregator('cpu');
-  deckHexagon.state.aggregator = aggregator;
+  const unitsPerMeter = viewport.distanceScales.unitsPerMeter[0];
+  const cellSizeCommon = unitsPerMeter * deckLayerInstance.props.cellSize;
+  const binOptions =
+    layer instanceof GridLayer
+      ? {cellSizeCommon: [cellSizeCommon, cellSizeCommon], cellOriginCommon: [0, 0]}
+      : {radiusCommon: unitsPerMeter * deckLayerInstance.props.radius, hexOriginCommon: [0, 0]};
+  deckLayerInstance.state = {aggregatorViewport: viewport, ...binOptions};
+  const aggregator = deckLayerInstance.createAggregator('cpu');
+  deckLayerInstance.state.aggregator = aggregator;
   const positions = Float64Array.from(data.data.flatMap(point => [...data.getPosition(point), 0]));
   const counts = (indices: number[]) => indices.length;
   const weights = new Float32Array(latitudes.length);
@@ -51,19 +60,20 @@ function renderCells(layer: HexagonLayer, latitudes: number[]) {
       colorWeights: attribute(weights, 1),
       elevationWeights: attribute(weights, 1)
     },
-    binOptions: {radiusCommon, hexOriginCommon},
+    binOptions,
     pointCount: latitudes.length,
     operations: ['COUNT', 'COUNT'],
     customOperations: [
       counts,
-      indices => deckHexagon.props.getElevationValue(indices.map(i => data.data[i]))
+      indices => deckLayerInstance.props.getElevationValue(indices.map(i => data.data[i]))
     ],
-    onUpdate: args => deckHexagon._onAggregationUpdate(args)
+    onUpdate: args => deckLayerInstance._onAggregationUpdate(args)
   });
   aggregator.update();
-  const rendered = deckHexagon.renderLayers();
+  const rendered = deckLayerInstance.renderLayers();
   return (Array.isArray(rendered) ? rendered[0] : rendered) as Layer & {
     props: {
+      colorDomain: [number, number];
       elevationRange: [number, number];
       elevationDomain: [number, number];
       data: {attributes: {getElevationValue: {value: Float32Array}}};
@@ -79,6 +89,25 @@ function createLayer() {
   layer.config.visConfig.enable3d = true;
   return layer;
 }
+
+test.each([GridLayer, HexagonLayer])(
+  '%p renders aggregated cells without an export legend callback',
+  LayerType => {
+    const layer = new LayerType({
+      dataId: 'points',
+      columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+    });
+
+    layer.config.colorScale = 'quantize';
+    const latitudes = [0, 1, 1, 2, 2, 2];
+    const cells = renderCells(layer, latitudes, {});
+    expect(cells.props.colorDomain).toEqual([1, 3]);
+
+    const onSetLayerDomain = jest.fn();
+    renderCells(layer, latitudes, {onSetLayerDomain});
+    expect(onSetLayerDomain).toHaveBeenLastCalledWith(expect.objectContaining({domain: [1, 3]}));
+  }
+);
 
 test('starts linear point-count heights at zero only when opted in', () => {
   const layer = createLayer();

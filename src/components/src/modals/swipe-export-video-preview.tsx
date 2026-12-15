@@ -13,7 +13,12 @@ import styled from 'styled-components';
 import {DeckAdapter} from '@hubble.gl/core';
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
 import {VideoAnnotationOverlay} from './video-annotation-overlay';
-import {compositeSwipeFrame, getSwipePercentageAtTime, SwipeEasing} from './swipe-composite-utils';
+import {
+  compositeDualViewFrame,
+  compositeSwipeFrame,
+  getSwipePercentageAtTime,
+  SwipeEasing
+} from './swipe-composite-utils';
 import {
   EXPORT_DECK_DEVICE_PROPS,
   EXPORT_OVERLAY_DEVICE_PROPS,
@@ -69,6 +74,8 @@ export type SwipeExportVideoPreviewProps = {
   disableBaseMap: boolean;
   deckProps?: DeckProps;
   viewState: MapViewState;
+  rightViewState?: MapViewState;
+  isDualView?: boolean;
   adapter: DeckAdapter;
   mapboxLayerBeforeId?: string;
   rendering: boolean;
@@ -80,59 +87,75 @@ export type SwipeExportVideoPreviewProps = {
   swipeEndPct: number;
   swipeEasing: SwipeEasing;
   currentTimeMs: number;
+  /** Sequence number for the frame requested by the recording loop. */
+  captureFrame?: number;
   animationTimeMs?: number;
   backgroundColor?: string;
 };
 
-type SwipeExportVideoPreviewState = {
-  leftReady: boolean;
-  rightReady: boolean;
-};
-
 /**
- * A dual-canvas video export preview that renders left/right split map layers
- * and composites them with an animated swipe divider.
+ * A two-canvas video export preview for side-by-side and swipe layouts.
  */
-export class SwipeExportVideoPreview extends Component<
-  SwipeExportVideoPreviewProps,
-  SwipeExportVideoPreviewState
-> {
+export class SwipeExportVideoPreview extends Component<SwipeExportVideoPreviewProps> {
   leftMapRef: RefObject<MapRef | null> = React.createRef<MapRef | null>();
   rightMapRef: RefObject<MapRef | null> = React.createRef<MapRef | null>();
   leftDeckRef: RefObject<Deck | null> = React.createRef<Deck | null>();
   rightDeckRef: RefObject<Deck | null> = React.createRef<Deck | null>();
   compositeCanvasRef: RefObject<HTMLCanvasElement | null> =
     React.createRef<HTMLCanvasElement | null>();
+  private renderedPanes: Partial<Record<'left' | 'right', number>> = {};
 
   constructor(props: SwipeExportVideoPreviewProps) {
     super(props);
-
-    this.state = {
-      leftReady: false,
-      rightReady: false
-    };
 
     this._resizeVideo();
   }
 
   componentDidUpdate(prevProps: SwipeExportVideoPreviewProps) {
-    if (!isEqual(prevProps.resolution, this.props.resolution)) {
+    if (
+      !isEqual(prevProps.resolution, this.props.resolution) ||
+      (this.props.isDualView && prevProps.exportVideoWidth !== this.props.exportVideoWidth)
+    ) {
       this._resizeVideo();
     }
 
     if (
-      prevProps.currentTimeMs !== this.props.currentTimeMs ||
-      prevProps.swipeStartPct !== this.props.swipeStartPct ||
-      prevProps.swipeEndPct !== this.props.swipeEndPct ||
-      prevProps.swipeEasing !== this.props.swipeEasing
+      this.props.captureFrame === undefined &&
+      (prevProps.currentTimeMs !== this.props.currentTimeMs ||
+        prevProps.swipeStartPct !== this.props.swipeStartPct ||
+        prevProps.swipeEndPct !== this.props.swipeEndPct ||
+        prevProps.swipeEasing !== this.props.swipeEasing)
     ) {
       this._compositeFrame();
     }
   }
 
+  redrawCaptureFrame() {
+    // Request a draw even when a pane's camera and layers are stationary.
+    if (this.props.disableBaseMap) {
+      this.leftDeckRef.current?.redraw('Dual View capture frame');
+      this.rightDeckRef.current?.redraw('Dual View capture frame');
+    } else {
+      this.leftMapRef.current?.getMap().triggerRepaint();
+      this.rightMapRef.current?.getMap().triggerRepaint();
+    }
+  }
+
   _resizeVideo() {
-    const {exportVideoWidth, resolution} = this.props;
-    this._setDevicePixelRatio(resolution[0] / exportVideoWidth);
+    const {isDualView, disableBaseMap} = this.props;
+    const ratio = this._getPixelRatio();
+    if (isDualView) {
+      if (!disableBaseMap) {
+        this.leftMapRef.current?.getMap().setPixelRatio(ratio);
+        this.rightMapRef.current?.getMap().setPixelRatio(ratio);
+      }
+    } else {
+      this._setDevicePixelRatio(ratio);
+    }
+  }
+
+  _getPixelRatio() {
+    return this.props.resolution[0] / this.props.exportVideoWidth;
   }
 
   _setDevicePixelRatio(devicePixelRatio: number) {
@@ -185,15 +208,24 @@ export class SwipeExportVideoPreview extends Component<
 
     if (!leftCanvas || !rightCanvas || !outputCanvas) return;
 
-    const percentage = this._getCurrentSwipePercentage();
     const globe = this.props.mapData?.mapState?.globe;
     const showStars = Boolean(globe?.enabled && globe?.config?.stars);
+    if (this.props.isDualView) {
+      compositeDualViewFrame(
+        leftCanvas,
+        rightCanvas,
+        outputCanvas,
+        this.props.backgroundColor,
+        showStars ? [this._getViewState(0), this._getViewState(1)] : undefined
+      );
+      return;
+    }
 
     compositeSwipeFrame(
       leftCanvas,
       rightCanvas,
       outputCanvas,
-      percentage,
+      this._getCurrentSwipePercentage(),
       true,
       this.props.backgroundColor,
       showStars,
@@ -205,7 +237,13 @@ export class SwipeExportVideoPreview extends Component<
    * Called by the parent container's adapter after each render.
    * We need both maps to be loaded before compositing and capturing.
    */
-  onAfterRender = (proceedToNextFrame: () => void) => {
+  onAfterRender = (proceedToNextFrame: () => void, frame = this.props.captureFrame ?? 0) => {
+    if (
+      this.props.isDualView &&
+      (frame !== (this.props.captureFrame ?? 0) || !this.bothPanesRendered(frame))
+    ) {
+      return;
+    }
     const leftLoaded = this._areLayersLoaded('left');
     const rightLoaded = this._areLayersLoaded('right');
     const leftTilesReady =
@@ -239,8 +277,13 @@ export class SwipeExportVideoPreview extends Component<
     return this.compositeCanvasRef.current;
   }
 
+  _getViewState(mapIndex: number) {
+    return (mapIndex === 1 && this.props.rightViewState) || this.props.viewState;
+  }
+
   _createLayers(mapIndex: number, beforeId?: string) {
-    const {deckProps, mapData, viewState, disableBaseMap, mapProps, animationTimeMs} = this.props;
+    const {deckProps, mapData, disableBaseMap, mapProps, animationTimeMs} = this.props;
+    const viewState = this._getViewState(mapIndex);
 
     // Globe swipe: build a fresh set of globe layers per side. Each side is a
     // separate Deck, so it needs its OWN Layer instances (deck.gl Layer objects
@@ -276,64 +319,36 @@ export class SwipeExportVideoPreview extends Component<
     });
   }
 
-  _onLeftMapLoad = () => {
-    const map = this.leftMapRef.current?.getMap();
-    if (map) {
-      map.on('render', () => {
-        if (!this.state.leftReady) {
-          this.setState({leftReady: true});
-        }
-        this._tryComposite();
-      });
-    }
-  };
+  private bothPanesRendered(frame: number) {
+    return this.renderedPanes.left === frame && this.renderedPanes.right === frame;
+  }
 
-  _onRightMapLoad = () => {
-    const map = this.rightMapRef.current?.getMap();
-    if (map) {
-      map.on('render', () => {
-        if (!this.state.rightReady) {
-          this.setState({rightReady: true});
-        }
-        this._tryComposite();
-      });
-    }
-  };
-
-  _tryComposite() {
-    if (this.state.leftReady && this.state.rightReady) {
+  _onPaneRender(side: 'left' | 'right', frame = 0) {
+    const {isDualView, disableBaseMap} = this.props;
+    if (isDualView && frame !== (this.props.captureFrame ?? 0)) return;
+    this.renderedPanes[side] = frame;
+    if ((!isDualView && disableBaseMap) || this.bothPanesRendered(frame)) {
       this._compositeFrame();
     }
   }
 
-  // Globe (disableBaseMap) mode has no ReactMapGL and therefore no map 'render'
-  // event to drive compositing. Instead each bare <DeckGL> reports when it has
-  // drawn via onAfterRender; once both sides have rendered we composite. Without
-  // this the composite output canvas is never painted until the user presses
-  // play, so the preview shows a blank (white) frame on mount.
-  _onDeckRender = (side: 'left' | 'right') => {
-    const readyKey = side === 'left' ? 'leftReady' : 'rightReady';
-    if (!this.state[readyKey]) {
-      this.setState({[readyKey]: true} as any);
-    }
-    // Composite as soon as both decks exist and have drawn. We check the deck
-    // refs directly (not React state, which can be stale right after setState)
-    // and intentionally don't gate on layers being fully loaded here (that gate
-    // lives in the capture loop): for a live preview we want to show the globe
-    // as it streams in rather than a blank frame while tiles load.
-    if (this.leftDeckRef.current && this.rightDeckRef.current) {
-      this._compositeFrame();
-    }
-  };
-
   _renderMapCanvas(side: 'left' | 'right', mapIndex: number) {
-    const {viewState, adapter, deckProps, mapProps, disableBaseMap, mapboxLayerBeforeId} =
-      this.props;
-    const {width, height} = this._getContainer();
+    const {
+      isDualView,
+      captureFrame,
+      adapter,
+      deckProps,
+      mapProps,
+      disableBaseMap,
+      mapboxLayerBeforeId
+    } = this.props;
+    const viewState = this._getViewState(mapIndex);
+    const container = this._getContainer();
+    const width = isDualView ? container.width / 2 : container.width;
+    const {height} = container;
     const keplerLayers = this._createLayers(mapIndex, mapboxLayerBeforeId);
     const mapRef = side === 'left' ? this.leftMapRef : this.rightMapRef;
     const deckRef = side === 'left' ? this.leftDeckRef : this.rightDeckRef;
-    const onMapLoad = side === 'left' ? this._onLeftMapLoad : this._onRightMapLoad;
     const deck = deckRef.current;
     const extraProps = {
       ...deckProps,
@@ -357,14 +372,19 @@ export class SwipeExportVideoPreview extends Component<
             deviceProps={EXPORT_DECK_DEVICE_PROPS}
             {...adapterProps}
             viewState={viewState}
-            onViewStateChange={({viewState: vs}: any) => this.props.setViewState(vs)}
+            onViewStateChange={({viewState: vs}: any) => {
+              if (!isDualView || mapIndex === 0) this.props.setViewState(vs);
+            }}
             onAfterRender={(params: any) => {
+              if (isDualView) this._onPaneRender(side, captureFrame);
               if (typeof adapterOnAfterRender === 'function') {
                 adapterOnAfterRender(params);
               }
-              this._onDeckRender(side);
+              if (!isDualView) this._onPaneRender(side);
             }}
-            {...this._getContainer()}
+            width={width}
+            height={height}
+            {...(isDualView ? {useDevicePixels: this._getPixelRatio()} : {})}
           />
         </MapLayer>
       );
@@ -382,9 +402,17 @@ export class SwipeExportVideoPreview extends Component<
           transformRequest={transformRequest}
           preserveDrawingBuffer
           {...viewState}
+          {...(isDualView ? {pixelRatio: this._getPixelRatio()} : {})}
           mapStyle={mapStyleFromProps}
-          onLoad={onMapLoad}
-          onRender={mapProps?.onRender}
+          onLoad={
+            isDualView
+              ? undefined
+              : () => mapRef.current?.getMap().on('render', () => this._onPaneRender(side))
+          }
+          onRender={event => {
+            if (isDualView) this._onPaneRender(side, captureFrame);
+            mapProps?.onRender?.(event);
+          }}
           onError={mapProps?.onError}
         >
           <DeckGLOverlay
@@ -401,7 +429,7 @@ export class SwipeExportVideoPreview extends Component<
   }
 
   render() {
-    const {resolution} = this.props;
+    const {resolution, isDualView, mapData, viewState} = this.props;
     const {width, height} = this._getContainer();
 
     return (
@@ -427,11 +455,13 @@ export class SwipeExportVideoPreview extends Component<
               this.props.animationTimeMs
             ),
             interactionConfig: this.props.mapData.visState?.interactionConfig,
-            mapState: {...this.props.mapData.mapState, ...this.props.viewState},
+            mapState: {...mapData.mapState, ...viewState},
             animationTimeMs: this.props.animationTimeMs,
             width,
             height,
-            swipePercentage: this._getCurrentSwipePercentage()
+            ...(isDualView
+              ? {rightMapState: {...mapData.mapState, ...this._getViewState(1)}}
+              : {swipePercentage: this._getCurrentSwipePercentage()})
           }}
         />
       </PreviewContainer>

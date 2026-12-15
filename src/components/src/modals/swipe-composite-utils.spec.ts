@@ -6,7 +6,11 @@ jest.mock('@kepler.gl/deckgl-layers', () => ({
 }));
 
 import {drawStarsBackground} from '@kepler.gl/deckgl-layers';
-import {compositeSwipeFrame, getSwipePercentageAtTime} from './swipe-composite-utils';
+import {
+  compositeDualViewFrame,
+  compositeSwipeFrame,
+  getSwipePercentageAtTime
+} from './swipe-composite-utils';
 
 function mockCanvas(width: number, height: number, ctx: CanvasRenderingContext2D | null) {
   return {
@@ -19,6 +23,7 @@ function mockCanvas(width: number, height: number, ctx: CanvasRenderingContext2D
 function mockCompositeCtx() {
   return {
     clearRect: jest.fn(),
+    translate: jest.fn(),
     fillRect: jest.fn(),
     drawImage: jest.fn(),
     save: jest.fn(),
@@ -39,6 +44,23 @@ function mockCompositeCtx() {
     closePath: jest.fn()
   };
 }
+
+test('composites both whole panes into one frame, including an odd output width', () => {
+  const ctx = mockCompositeCtx() as unknown as CanvasRenderingContext2D;
+  const output = mockCanvas(101, 50, ctx);
+  const left = mockCanvas(51, 50, null);
+  const right = mockCanvas(50, 50, null);
+
+  compositeDualViewFrame(left, right, output, '#112233', [{longitude: 10}, {longitude: 20}]);
+
+  expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 101, 50);
+  expect(drawStarsBackground).toHaveBeenCalledWith(ctx, 51, 50, {longitude: 10});
+  expect(ctx.translate).toHaveBeenCalledWith(51, 0);
+  expect(drawStarsBackground).toHaveBeenCalledWith(ctx, 50, 50, {longitude: 20});
+  expect(ctx.drawImage).toHaveBeenNthCalledWith(1, left, 0, 0, 51, 50);
+  expect(ctx.drawImage).toHaveBeenNthCalledWith(2, right, 51, 0, 50, 50);
+  jest.clearAllMocks();
+});
 
 describe('compositeSwipeFrame', () => {
   afterEach(() => {

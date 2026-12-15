@@ -22,7 +22,7 @@ jest.mock('@deck.gl/react', () => {
     const record = React.useRef();
     if (!record.current) {
       const canvas = globalThis.document.createElement('canvas');
-      record.current = {deck: {getCanvas: () => canvas}, props};
+      record.current = {deck: {getCanvas: () => canvas, redraw: jest.fn()}, props};
       mockDecks.push(record.current);
     }
     record.current.props = props;
@@ -43,6 +43,7 @@ jest.mock('react-map-gl/maplibre', () => {
         const map = {
           getCanvas: () => canvas,
           areTilesLoaded: jest.fn(() => true),
+          triggerRepaint: jest.fn(),
           on: jest.fn((name, callback) => {
             handlers[name] = callback;
           })
@@ -80,7 +81,8 @@ jest.mock('./hubble-utils', () => ({
 }));
 jest.mock('./swipe-composite-utils', () => ({
   ...jest.requireActual('./swipe-composite-utils'),
-  compositeSwipeFrame: jest.fn()
+  compositeSwipeFrame: jest.fn(),
+  compositeDualViewFrame: jest.fn()
 }));
 jest.mock('@kepler.gl/deckgl-layers', () => ({getStarsBackgroundStyle: jest.fn(() => ({}))}));
 
@@ -125,6 +127,51 @@ afterEach(() => {
 });
 
 describe('swipe preview frame lifecycle', () => {
+  test.each([
+    ['Mercator', false],
+    ['Globe', true]
+  ])('waits for a delayed Dual View pane to draw the current %s frame', (_mode, disableBaseMap) => {
+    const input = props({
+      disableBaseMap,
+      isDualView: true,
+      rendering: true,
+      captureFrame: 1
+    });
+    const ref = React.createRef<SwipeExportVideoPreview>();
+    const {rerender} = render(<SwipeExportVideoPreview ref={ref} {...input} />);
+    const paneRender = (side: number) =>
+      disableBaseMap ? mockDecks[side].props.onAfterRender : mockMaps[side].props.onRender;
+    const oldRightRender = paneRender(1);
+    const capture = jest.fn();
+
+    act(() => {
+      paneRender(0)();
+      oldRightRender();
+    });
+    ref.current.onAfterRender(capture, 1);
+    expect(capture).toHaveBeenCalledTimes(1);
+    capture.mockClear();
+
+    rerender(<SwipeExportVideoPreview ref={ref} {...input} currentTimeMs={500} captureFrame={2} />);
+    ref.current.redrawCaptureFrame();
+    const redraws = disableBaseMap
+      ? mockDecks.map(({deck}) => deck.redraw)
+      : mockMaps.map(({map}) => map.triggerRepaint);
+    redraws.forEach(redraw => expect(redraw).toHaveBeenCalledTimes(1));
+
+    act(() => paneRender(0)());
+    ref.current.onAfterRender(capture, 2);
+    expect(capture).not.toHaveBeenCalled();
+
+    act(() => oldRightRender());
+    ref.current.onAfterRender(capture, 2);
+    expect(capture).not.toHaveBeenCalled();
+
+    act(() => paneRender(1)());
+    ref.current.onAfterRender(capture, 2);
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
   test.each([false, true])(
     'keeps effects on the left and layers on both sides (disableBaseMap: %s)',
     disableBaseMap => {

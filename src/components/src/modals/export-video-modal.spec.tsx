@@ -115,6 +115,7 @@ jest.mock('@kepler.gl/effects', () => ({
 
 jest.mock('./hubble-utils', () => ({
   RESOLUTIONS: jest.requireActual('./hubble-utils').RESOLUTIONS,
+  isDualViewMode: jest.requireActual('./hubble-utils').isDualViewMode,
   getStaticMapProps: jest.fn((_state, _onChange, _token) => ({
     latitude: 37.7,
     longitude: -122.4,
@@ -523,6 +524,85 @@ describe('ExportVideoModal', () => {
     } finally {
       mounted?.unmount();
       utils.scaleToVideoExport.mockImplementation(originalScale);
+    }
+  });
+
+  test.each([
+    ['Mercator', false, 'getFlatExportLayers'],
+    ['Globe', true, 'getGlobeExportLayers']
+  ])('renders both Dual View panes in %s export', async (_mode, globe, getLayers) => {
+    const {SwipeExportVideoPanelContainer: SplitPanel} = jest.requireMock(
+      './swipe-export-video-container'
+    );
+    const {SwipeExportVideoPreview} = jest.requireActual('./swipe-export-video-preview');
+    const utils = require('./hubble-utils');
+    const scale = utils.scaleToVideoExport.getMockImplementation();
+    utils.scaleToVideoExport.mockImplementation(actualHubbleUtils.scaleToVideoExport);
+    const left = {longitude: -122, latitude: 37, zoom: 7, width: 500, height: 600};
+    const right = {longitude: 151, latitude: -33, zoom: 10, width: 500, height: 600};
+    const mapState = {
+      ...right,
+      isSplit: true,
+      mapSplitMode: MapSplitMode.DUAL_MAP,
+      isViewportSynced: false,
+      splitMapViewports: [left, right],
+      globe: {enabled: globe}
+    };
+    try {
+      renderWithThemeLocal(<ExportVideoModal {...DEFAULT_PROPS} mapState={mapState} />);
+      await waitFor(() => expect(SplitPanel).toHaveBeenCalled());
+      expect(mockExportVideoPanelContainer).not.toHaveBeenCalled();
+      const panelProps = SplitPanel.mock.lastCall[0];
+      expect(panelProps).toMatchObject({isDualView: true, disableBaseMap: globe});
+      const panel = new ActualSwipeContainer(panelProps);
+      const {width, height} = panel._getContainer();
+      const zoomDelta = Math.log2(Math.min(width / 2 / left.width, height / left.height));
+      const leftCamera = {...left, zoom: left.zoom + zoomDelta, width: width / 2, height};
+      const rightCamera = {...right, zoom: right.zoom + zoomDelta, width: width / 2, height};
+      expect(panel.state.viewState).toMatchObject(leftCamera);
+      expect(panel.getRightViewState()).toMatchObject(rightCamera);
+      const capture = jest.fn();
+      const onRender = () => preview.onAfterRender(capture);
+      const preview = new SwipeExportVideoPreview({
+        ...panelProps,
+        resolution: [1280, 720],
+        mapProps: {...panelProps.mapProps, onRender},
+        deckProps: {onAfterRender: onRender},
+        adapter: {getProps: ({extraProps}) => extraProps},
+        viewState: panel.state.viewState,
+        rightViewState: panel.getRightViewState()
+      });
+      preview.leftDeckRef.current = preview.rightDeckRef.current = {props: {layers: []}};
+      const frames = [];
+      const pane = mapIndex => preview._renderMapCanvas(mapIndex === 0 ? 'left' : 'right', mapIndex);
+      for (const [index, camera] of [leftCamera, rightCamera].entries()) {
+        const rendered = pane(index);
+        expect(rendered.props.$width).toBe(width / 2);
+        const map = rendered.props.children;
+        expect(globe ? map.props.viewState : map.props).toMatchObject(camera);
+        expect(utils[getLayers].mock.lastCall[1]).toMatchObject({
+          mapIndex: index,
+          viewState: camera
+        });
+        frames.push(globe ? map.props.onAfterRender : map.props.onRender);
+      }
+      frames[0]();
+      expect(capture).not.toHaveBeenCalled();
+      frames[1]();
+      expect(capture).toHaveBeenCalledTimes(1);
+      panel.state.viewState = {...panel.state.viewState, zoom: 3, longitude: 10};
+      expect(panel.getAnnotationFrame(500).rightMapState).toMatchObject(rightCamera);
+      panel.props = {
+        ...panel.props,
+        mapData: {
+          ...panelProps.mapData,
+          mapState: {...panelProps.mapData.mapState, isZoomLocked: true}
+        }
+      };
+      expect(panel.getRightViewState()).toMatchObject({...rightCamera, zoom: 3});
+      expect(mapState.splitMapViewports).toEqual([left, right]);
+    } finally {
+      utils.scaleToVideoExport.mockImplementation(scale);
     }
   });
 
