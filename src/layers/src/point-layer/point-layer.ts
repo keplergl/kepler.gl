@@ -880,6 +880,7 @@ export default class PointLayer extends Layer {
       oldLayerData,
       data,
       dataContainer,
+      collectLineCounts: true,
       filteredIndex: this.filteredIndex
     });
 

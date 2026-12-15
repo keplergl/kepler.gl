@@ -25,7 +25,7 @@ import {
 } from './layer-age-style';
 import {applyLegendDimming} from './layer-legend-highlight';
 import {diffUpdateTriggers} from './layer-update';
-import {textLabelDeckLayerId} from './layer-text-label';
+import {getMultilinePointOffset, textLabelDeckLayerId} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
 import {getEndpointBrushingTarget} from './brushing';
 import {getSatisfiedColumnMode, FindDefaultLayerPropsReturnValue} from './layer-utils';
@@ -1919,8 +1919,12 @@ class Layer implements KeplerLayer {
           ? GeoArrowTextLayer
           : TextLayer;
         const getText = animationConfig ? f => d.getText(f, animationConfig) : d.getText;
+        const pixelOffset = getPixelOffset(textLabel[i]);
         const background = userBackground || collisionEnabled;
         const angle = data.textLabelAngles?.[i];
+        const extraLines =
+          (textLabel[i].alignment !== 'center' || (angle && textLabel[i].anchor !== 'middle')) &&
+          d.extraLines;
         // Distinct id when collision is on so deck.gl does not rematch the
         // previous TextLayer. Matching would keep a stale collisionPriorities
         // attribute after the extension is removed, and skip initializeState
@@ -1966,7 +1970,9 @@ class Layer implements KeplerLayer {
             getPosition,
             getFiltered,
             characterSet: d.characterSet,
-            getPixelOffset: getPixelOffset(textLabel[i]),
+            getPixelOffset: extraLines
+              ? getMultilinePointOffset(textLabel[i], pixelOffset, extraLines, angle?.getAngle)
+              : pixelOffset,
             getSize: PROJECTED_PIXEL_SIZE_MULTIPLIER,
             sizeScale: textLabel[i].size,
             fontWeight: textLabel[i].weight ?? DEFAULT_TEXT_LABEL.weight,
@@ -2009,11 +2015,16 @@ class Layer implements KeplerLayer {
               getPixelOffset: {
                 ...updateTriggers.getRadius,
                 ...updateTriggers.getPointRadius,
-                latitude: mapState.latitude,
-                zoom: mapState.zoom,
-                globe: isGlobeMode,
-                zoomOffset: mapState.zoomOffset,
-                scale: mapState.scale,
+                ...(extraLines ? {extraLines, angleField: textLabel[i].angleField} : {}),
+                ...(extraLines && Array.isArray(pixelOffset)
+                  ? {x: pixelOffset[0], y: pixelOffset[1]}
+                  : {
+                      latitude: mapState.latitude,
+                      zoom: mapState.zoom,
+                      globe: isGlobeMode,
+                      zoomOffset: mapState.zoomOffset,
+                      scale: mapState.scale
+                    }),
                 radius: this.config.visConfig.radius,
                 fixedRadius: this.meta.fixedRadius ?? this.config.visConfig.fixedRadius,
                 size: textLabel[i].size,
