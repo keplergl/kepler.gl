@@ -125,7 +125,10 @@ test('Components -> InteractionManager authors credits at the end of the panel',
       lastSection.previousElementSibling.contains(mapInfo),
       'Map info is directly above Additional attribution'
     );
-    fireEvent.click(attribution);
+    const user = userEvent.setup();
+    attribution.focus();
+    await user.keyboard('{Enter}');
+    t.equal(attribution.getAttribute('aria-expanded'), 'true', 'keyboard opens the editor');
     t.ok(button('Add credit').disabled, 'requires a label');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County survey'}});
     const urlInput = () => panel.getByLabelText('URL (optional)');
@@ -134,14 +137,14 @@ test('Components -> InteractionManager authors credits at the end of the panel',
     fireEvent.change(urlInput(), {target: {value: 'ftp://county.example/'}});
     t.ok(button('Add credit').disabled, 'rejects a non-web scheme');
     fireEvent.change(urlInput(), {target: {value: 'county.example:8443/records'}});
-    const user = userEvent.setup();
     urlInput().focus();
     await user.keyboard('{Enter}');
     t.ok(
       panel.getByText('https://county.example:8443/records'),
       'Enter saves a bare host and port with HTTPS'
     );
-    fireEvent.click(button('Edit County survey'));
+    button('Edit County survey').focus();
+    await user.keyboard('{Enter}');
     fireEvent.change(panel.getByLabelText('Credit label'), {target: {value: 'County records'}});
     fireEvent.change(urlInput(), {target: {value: 'http://county.example/'}});
     urlInput().focus();
