@@ -33,6 +33,7 @@ export const MapLibLogo = ({baseMapLibraryConfig}: MapLibLogoProps) => (
 const AttributionRow = styled(EndHorizontalFlexbox)`
   flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: baseline;
 `;
 
 const StyledDatasetAttributionsContainer = styled.div<{$isPalm: boolean}>`
