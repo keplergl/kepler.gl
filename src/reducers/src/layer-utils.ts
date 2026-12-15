@@ -273,15 +273,15 @@ export function getLayerHoverProp({
         return null;
       }
       const {dataContainer, fields} = datasets[dataId];
-      const datasetFields = interactionConfig.tooltip.config.fieldsToShow[dataId];
+      const datasetFields = interactionConfig.tooltip.config.fieldsToShow[dataId] ?? [];
       const fieldsToShow = tooltipFields
         ? tooltipFields.map(
-            name => datasetFields?.find(field => field.name === name) ?? {name, format: null}
+            name => datasetFields.find(field => field.name === name) ?? {name, format: null}
           )
         : datasetFields;
       let hoverFields = fields;
       if (layer.isAggregated) {
-        const requestedFields = new Set((fieldsToShow || []).map(field => field.name));
+        const requestedFields = new Set(fieldsToShow.map(field => field.name));
         // Compute the pinned cell's comparison fields, but keep its visible rows unchanged.
         if (
           comparisonLayer?.layer.isAggregated &&
