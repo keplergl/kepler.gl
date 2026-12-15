@@ -766,3 +766,97 @@ it('rejects date-only event pulse fields during layer creation', async () => {
   ).toMatchObject({success: false, error: expect.stringContaining('timestamp field')});
   expect(getDispatched()).toBeNull();
 });
+
+describe('map.add-layer (explicit columns and native defaults)', () => {
+  it('honors both point columns when other coordinate pairs can be detected', async () => {
+    const table = await makeTwoPairTable();
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'point',
+        latitudeColumn: 'dest_lat',
+        longitudeColumn: 'origin_lng'
+      })
+    ).toMatchObject({success: true});
+    expect(getDispatched().config.config.columns).toMatchObject({
+      lat: 'dest_lat',
+      lng: 'origin_lng'
+    });
+  });
+
+  it('honors the requested GeoJSON field rather than the reserved default', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    const feature = (x: number) => ({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [x, 0]},
+      properties: {}
+    });
+    await table.importData({
+      data: {
+        fields: ['_geojson', 'alternate'].map(name => ({name, type: ALL_FIELD_TYPES.geojson})),
+        rows: [[feature(0), feature(20)]]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'geojson',
+        geometryColumn: 'alternate'
+      })
+    ).toMatchObject({success: true});
+    expect(getDispatched().config.config.columns).toMatchObject({geojson: 'alternate'});
+  });
+
+  it('uses a native automatic numeric scale when no breaks are supplied', async () => {
+    const table = await makeTwoPairTable();
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'point',
+        colorBy: 'count'
+      })
+    ).toMatchObject({success: true});
+    expect(getDispatched().config.config).toMatchObject({
+      colorScale: 'quantize',
+      colorField: {name: 'count'}
+    });
+    expect(getDispatched().config.config.visConfig.colorRange.colorMap).toBeUndefined();
+  });
+
+  it('creates a native H3 layer for the h3 command alias', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: [{name: 'hex_id', type: ALL_FIELD_TYPES.h3}],
+        rows: [['8928308280fffff']]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'h3'
+      })
+    ).toMatchObject({success: true});
+    expect(getDispatched().config).toMatchObject({
+      type: 'hexagonId',
+      config: {columns: {hex_id: 'hex_id'}}
+    });
+  });
+
+  it('rejects an explicit misspelled flow weight without dispatching', async () => {
+    const table = await makeTwoPairTable();
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'flow',
+        countColumn: 'counts'
+      })
+    ).toMatchObject({success: false, error: expect.stringContaining('counts')});
+    expect(getDispatched()).toBeNull();
+  });
+});
