@@ -25,11 +25,13 @@ import {getDefaultFilter} from '@kepler.gl/utils';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {MVTLayer} from '../../../layers/src/vector-tile/mvt-layer';
+import LayerHoverInfoFactory from './layer-hover-info';
 import MapPopoverFactory, {getSelectedFeature} from './map-popover';
 
 type PopoverContentProps = React.ComponentProps<
   Parameters<typeof MapPopoverFactory>[0]['WrappedComponent']
 >;
+const LayerHoverInfo = LayerHoverInfoFactory();
 const MapPopover = MapPopoverFactory(injectIntl((_props: PopoverContentProps) => null));
 const {dataContainer} = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
 const ring = [
@@ -140,7 +142,7 @@ describe.each([
 async function pickedHover(
   type: keyof typeof LayerClasses,
   object: any,
-  {globe = false, fields = ['label']} = {}
+  {globe = false, fields = ['label'], withTooltipFields = true} = {}
 ) {
   const dataset = new KeplerTable({info: {id: 'picked'}, color: [0, 0, 0]});
   await dataset.importData({
@@ -197,7 +199,9 @@ async function pickedHover(
         enabled: true,
         config: {
           ...INITIAL_VIS_STATE.interactionConfig.tooltip.config,
-          fieldsToShow: {[dataset.id]: fields.map(name => ({name, format: null}))}
+          fieldsToShow: withTooltipFields
+            ? {[dataset.id]: fields.map(name => ({name, format: null}))}
+            : {}
         }
       }
     },
@@ -208,6 +212,30 @@ async function pickedHover(
   });
   return {hover, layer, deckLayer};
 }
+
+test.each([false, true])(
+  'renders a picked point when dataset tooltip fields are configured: %s',
+  async withTooltipFields => {
+    const {hover, layer} = await pickedHover('point', {index: 0}, {withTooltipFields});
+    if (!hover) throw new Error('Expected hover information');
+    layer.updateLayerConfig({label: 'Picked layer'});
+
+    render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <LayerHoverInfo {...hover} />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+
+    expect(screen.getByText('Picked layer')).toBeInTheDocument();
+    if (withTooltipFields) {
+      expect(screen.getByText('source row')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText('source row')).not.toBeInTheDocument();
+    }
+  }
+);
 
 const square = [
   [0, 0],
