@@ -948,11 +948,8 @@ export default function MapContainerFactory(
       this._removeBasemapAttributionListeners();
 
       // A recycled map keeps its native layers when the React ref clears.
-      const overlayIds = Object.keys(this.previousLayers);
-      if (overlayIds.length && getBasemapStyle(this._map)) {
-        for (const id of overlayIds) {
-          if (this._map.getLayer(id)) this._map.removeLayer(id);
-        }
+      if (Object.keys(this.previousLayers).length && getBasemapStyle(this._map)) {
+        updateMapboxLayers(this._map, {}, this.previousLayers);
       }
       this._map = null;
       this.previousLayers = {};

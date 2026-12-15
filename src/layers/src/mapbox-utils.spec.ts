@@ -160,6 +160,7 @@ describe('updateMapboxLayers', () => {
 
   test('removes only stale overlays and ignores entries with neither data nor config', () => {
     const map = makeMap();
+    map.getLayer.mockImplementation(id => (id === 'stale' ? {id} : undefined));
     const retained = makeOverlay();
     update(map, {density: retained, empty: {id: 'empty'}}, {
       density: retained,

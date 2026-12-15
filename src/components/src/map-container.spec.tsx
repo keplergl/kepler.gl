@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {EventEmitter} from 'events';
+import {Map as MapLibreMap, Style} from 'maplibre-gl';
 import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
@@ -2936,4 +2937,58 @@ test('a reused map collects late TileJSON attribution without another style.load
     map.emit('sourcedata', {sourceDataType: 'metadata'});
   });
   expect(container.state.basemapAttributions).toEqual(['Tile provider']);
+});
+
+describe('reattaching an inline-source overlay', () => {
+  const {Worker, ImageData} = globalThis;
+  beforeAll(() => {
+    // Exercise MapLibre's style and source lifecycle without starting tile workers in JSDOM.
+    Object.assign(globalThis, {
+      Worker: class extends EventTarget {
+        postMessage() {}
+        terminate() {}
+      },
+      ImageData: class {}
+    });
+  });
+  afterAll(() => {
+    Object.assign(globalThis, {Worker, ImageData});
+  });
+
+  test.each([false, true])('restores the overlay when its source is shared: %s', shared => {
+    const container = mountBasemapContainer();
+    const map = Object.create(MapLibreMap.prototype);
+    Object.assign(map, {_getMapId: () => 1, _update: () => map, setTerrain: jest.fn()});
+    map.style = new Style(map);
+    map.style.loadEmpty();
+    const mapRef = {getMap: () => map};
+    const source = {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}};
+    let config = {id: 'stations', type: 'circle', source};
+    container.mapboxLayersSelector = () => ({stations: {id: 'stations', config, isVisible: true}});
+
+    try {
+      act(() => container._setMapRef(mapRef));
+      const originalSource = map.getSource('stations');
+      expect(originalSource).toBeDefined();
+      if (shared) map.addLayer({id: 'labels', type: 'circle', source: 'stations'});
+
+      act(() => container._setMapRef(null));
+      expect(map.getLayer('stations')).toBeUndefined();
+      if (shared) {
+        expect(map.getSource('stations')).toBe(originalSource);
+        config = {...config, source: {...source, data: {type: 'Point', coordinates: [1, 2]}}};
+      }
+      act(() => container._setMapRef(mapRef));
+
+      expect(map.getLayer('stations').source).toBe('stations');
+      expect(map.getStyle().sources.stations.data).toEqual(config.source.data);
+      if (shared) {
+        expect(map.getSource('stations')).toBe(originalSource);
+        expect(map.getLayer('labels').source).toBe('stations');
+      }
+    } finally {
+      act(() => container._setMapRef(null));
+      map.style._remove();
+    }
+  });
 });
