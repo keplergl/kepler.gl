@@ -548,6 +548,8 @@ const transformation = {
   d: Math.pow(10, -1),
   c: Math.pow(10, -2),
   m: Math.pow(10, -3),
+  // d3-format writes micro as 'µ' (U+00B5), not the Greek letter 'μ' (U+03BC)
+  µ: Math.pow(10, -6),
   μ: Math.pow(10, -6),
   n: Math.pow(10, -9),
   p: Math.pow(10, -12),
