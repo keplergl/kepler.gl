@@ -381,12 +381,7 @@ export default function MapContainerFactory(
     componentWillUnmount() {
       this.unmounted = true;
       this._stopProjection?.();
-      if (this._map) {
-        this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
-        this._map.off(MAPBOXGL_RENDER, this._onMapRender);
-        this._map.off('idle', this._resolveAnnotationTerrain);
-        this._removeBasemapAttributionListeners();
-      }
+      this._detachBasemap();
       if (!this._ref.current) {
         return;
       }
@@ -945,30 +940,30 @@ export default function MapContainerFactory(
       this._map.on('idle', onIdle);
     };
 
-    _setMapRef = mapRef => {
-      // Handle change of the map library
-      if (this._map && mapRef) {
-        const map = mapRef.getMap();
-        if (map && this._map !== map) {
-          this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
-          this._map.off(MAPBOXGL_RENDER, this._onMapRender);
-          this._map.off('idle', this._resolveAnnotationTerrain);
-          this._removeBasemapAttributionListeners();
-          this._map = null;
-        }
-      }
+    _detachBasemap() {
+      if (!this._map) return;
 
-      if (!this._map && mapRef) {
-        this._map = mapRef.getMap();
-        // i noticed in certain context we don't access the actual map element
-        if (!this._map) {
-          return;
+      this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
+      this._map.off(MAPBOXGL_RENDER, this._onMapRender);
+      this._map.off('idle', this._resolveAnnotationTerrain);
+      this._removeBasemapAttributionListeners();
+      this._map = null;
+      this.previousLayers = {};
+    }
+
+    _setMapRef = mapRef => {
+      const map = mapRef?.getMap() ?? null;
+      if (mapRef && !map) return;
+
+      if (this._map !== map) {
+        this._detachBasemap();
+        if (map) {
+          this._map = map;
+          map.on(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
+          map.on(MAPBOXGL_RENDER, this._onMapRender);
+          map.on('idle', this._resolveAnnotationTerrain);
+          this._resolveAnnotationTerrain();
         }
-        // bind mapboxgl event listener
-        this._map.on(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
-        this._map.on(MAPBOXGL_RENDER, this._onMapRender);
-        this._map.on('idle', this._resolveAnnotationTerrain);
-        this._resolveAnnotationTerrain();
       }
 
       if (this.props.getMapboxRef) {

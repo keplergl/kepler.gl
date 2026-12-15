@@ -2835,3 +2835,38 @@ test('the final idle event resolves tiles inside the retry interval and unregist
   container.componentWillUnmount();
   expect(map.off).toHaveBeenCalledWith('idle', idle);
 });
+
+test('detaches basemap listeners when its ref clears before a replacement arrives', () => {
+  const getMapboxRef = jest.fn();
+  const container = new MapContainer({getMapboxRef, index: 0, visState: {annotations: []}});
+  const original = {on: jest.fn(), off: jest.fn()};
+  const replacement = {on: jest.fn(), off: jest.fn()};
+  const replacementRef = {getMap: () => replacement};
+  container._setMapRef({getMap: () => original});
+  container._collectBasemapAttributions();
+  container.previousLayers = {oldOverlay: {}};
+
+  container._setMapRef(null);
+
+  expect(getMapboxRef).toHaveBeenLastCalledWith(null, 0);
+  expect(original.off.mock.calls).toHaveLength(original.on.mock.calls.length);
+  for (const [event, listener] of original.on.mock.calls) {
+    expect(original.off).toHaveBeenCalledWith(event, listener);
+  }
+  expect(container._map).toBeNull();
+  expect(container.previousLayers).toEqual({});
+
+  container._setMapRef(replacementRef);
+  container._setMapRef(replacementRef);
+
+  expect(getMapboxRef).toHaveBeenLastCalledWith(replacementRef, 0);
+  expect(replacement.on.mock.calls.map(([event]) => event)).toEqual([
+    'style.load',
+    'render',
+    'idle'
+  ]);
+  container.componentWillUnmount();
+  for (const [event, listener] of replacement.on.mock.calls) {
+    expect(replacement.off).toHaveBeenCalledWith(event, listener);
+  }
+});
