@@ -14,7 +14,8 @@ import {
   defaultFormatter,
   formatNumber,
   roundToFour,
-  timeToUnixMilli
+  timeToUnixMilli,
+  reverseFormatNumber
 } from '@kepler.gl/utils';
 import {processLayerBounds} from '@kepler.gl/reducers';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
@@ -333,5 +334,19 @@ test('dataUtils -> validateBounds', t => {
     t.deepEqual(output, tc.output, tc.message);
   });
 
+  t.end();
+});
+
+test('dataUtils -> reverseFormatNumber', t => {
+  t.equal(reverseFormatNumber('1,234'), 1234, 'should remove thousands separators');
+  t.equal(reverseFormatNumber('1.5k'), 1500, 'should parse k');
+  t.equal(reverseFormatNumber('2.5M'), 2500000, 'should parse M');
+  t.equal(reverseFormatNumber('12m'), 0.012, 'should parse m');
+  t.equal(
+    reverseFormatNumber('12µ'),
+    12 * Math.pow(10, -6),
+    'should parse µ (micro sign) as written by d3-format'
+  );
+  t.equal(reverseFormatNumber('12μ'), 12 * Math.pow(10, -6), 'should parse μ (Greek mu)');
   t.end();
 });
