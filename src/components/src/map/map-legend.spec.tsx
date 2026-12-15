@@ -3,6 +3,7 @@
 
 import React from 'react';
 import {fireEvent, render, screen} from '@testing-library/react';
+import {INITIAL_MAP_STATE, INITIAL_UI_STATE} from '@kepler.gl/reducers';
 import {Layer, LayerClasses} from '@kepler.gl/layers';
 import {Field, LayerOrder} from '@kepler.gl/types';
 import ColorLegendFactory, {
@@ -16,6 +17,8 @@ import {theme} from '@kepler.gl/styles';
 import {ThemeProvider} from 'styled-components';
 import {IntlWrapper} from 'test/helpers/component-jest-utils';
 
+import MapControlPanelFactory from './map-control-panel';
+import {DraggableLegend} from './map-legend-panel';
 import MapLegendFactory, {LayerLegendHeaderFactory} from './map-legend';
 
 const LayerLegendHeader = LayerLegendHeaderFactory();
@@ -263,4 +266,88 @@ test('a renamed category group matches its members and label-only overrides stay
   fireEvent.click(screen.getByRole('button', {name: 'Group'}));
   expect(screen.getByRole('status').textContent).toBe('a,c');
   expect(screen.queryByRole('button', {name: 'Note'})).toBeNull();
+});
+
+const MapControlPanel = MapControlPanelFactory();
+
+test.each([
+  {anchorY: 'bottom', y: 30},
+  {anchorY: 'top', y: 215}
+] as const)('keeps a $anchorY-anchored legend within the resized map', ({anchorY, y}) => {
+  const frameHeight = 58;
+  const fullContentHeight = 480;
+  const smallMapHeight = 285;
+  const layers = Array.from(
+    {length: 20},
+    (_, i) =>
+      new LayerClasses.point({
+        id: String(i),
+        dataId: 'points',
+        label: 'Layer ' + (i + 1),
+        isVisible: true,
+        columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+      })
+  );
+  const mapControls = {
+    ...INITIAL_UI_STATE.mapControls,
+    mapLegend: {
+      show: true,
+      active: true,
+      settings: {position: {anchorX: 'right' as const, anchorY, x: 10, y}, contentHeight: -1}
+    }
+  };
+  const setMapControlSettings = jest.fn();
+  const legend = (height: number) => (
+    <DraggableLegend
+      isSidePanelShown={false}
+      mapControls={mapControls}
+      mapState={{...INITIAL_MAP_STATE, width: 800, height}}
+      setMapControlSettings={setMapControlSettings}
+    >
+      <MapControlPanel header="header.layerLegend">
+        <MapLegend layers={layers} layerOrder={layers.map(item => item.id)} />
+      </MapControlPanel>
+    </DraggableLegend>
+  );
+
+  // JSDOM does not lay out the panel. Model its natural size and use the
+  // production CSS to determine its rendered scroll area.
+  const offsets = jest
+    .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.matches('.map-control__panel-content')) {
+        const maxHeight = parseFloat(getComputedStyle(this).maxHeight);
+        return Math.min(fullContentHeight, Number.isNaN(maxHeight) ? Infinity : maxHeight);
+      }
+      if (this.matches('.draggable-legend')) {
+        return (
+          frameHeight + this.querySelector<HTMLElement>('.map-control__panel-content')!.offsetHeight
+        );
+      }
+      return 0;
+    });
+
+  try {
+    const {rerender} = renderLegend(legend(800));
+    const header = screen.getByRole('button', {name: 'Move legend'});
+    const panel = header.closest<HTMLElement>('.draggable-legend')!;
+    const content = screen
+      .getByText('Layer 20')
+      .closest<HTMLElement>('.map-control__panel-content')!;
+    expect(content.offsetHeight).toBe(fullContentHeight);
+
+    rerender(legend(smallMapHeight));
+
+    const top =
+      anchorY === 'top'
+        ? parseFloat(panel.style.top)
+        : smallMapHeight - parseFloat(panel.style.bottom) - panel.offsetHeight;
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + panel.offsetHeight).toBeLessThanOrEqual(smallMapHeight);
+    expect(content).toHaveStyle({overflowY: 'auto'});
+    expect(content.offsetHeight).toBeGreaterThan(0);
+    expect(content.offsetHeight).toBeLessThan(fullContentHeight);
+  } finally {
+    offsets.mockRestore();
+  }
 });

@@ -86,7 +86,9 @@ const StyledDraggableLegendContent = styled.div<{
   }
   .map-control__panel-content {
     max-height: ${props =>
-      props.$maxContentHeight ? `${props.$maxContentHeight}px` : 'calc(100vh - 100px)'};
+      props.$maxContentHeight === undefined
+        ? 'calc(100vh - 100px)'
+        : `${props.$maxContentHeight}px`};
     ${props => (props.$contentHeight ? `height: ${props.$contentHeight}px;` : '')};
   }
   border-radius: 4px;
