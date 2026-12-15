@@ -75,7 +75,7 @@ const actionHandler = {
 
   [ActionTypes.REMOVE_FILTER]: visStateUpdaters.removeFilterUpdater,
 
-  [ActionTypes.REMOVE_LAYER]: visStateUpdaters.removeLayerUpdater,
+  [ActionTypes.REMOVE_LAYER]: visStateUpdaters.removeLayerFromMapUpdater,
 
   [ActionTypes.REORDER_LAYER]: visStateUpdaters.reorderLayerUpdater,
 
