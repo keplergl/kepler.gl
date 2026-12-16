@@ -1108,7 +1108,7 @@ export default class PointLayer extends Layer {
     const {radiusScale, radiusUnits} = getSymbolRadiusProps(
       this.getRadiusScaleByZoom(mapState, fixedRadius),
       fixedRadius,
-      Boolean(mapState.globe?.enabled)
+      mapState
     );
     const {pulseEnabled, pulseMode, pulseSpeed, pulseExpansion, pulseTrigger, pulseDurationMs} =
       this.config.visConfig;

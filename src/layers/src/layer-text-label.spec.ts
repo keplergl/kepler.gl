@@ -670,9 +670,9 @@ describe('latitude-stable point and icon sizing', () => {
   );
 
   test('matches the equatorial size and keeps label offsets stable across latitudes', () => {
-    const equator = {zoom: 14, latitude: 0, longitude: 0};
+    const equator = {zoom: 14, latitude: 0, longitude: 0, globe: {enabled: false}};
     const north = {...equator, latitude: 60};
-    const {radiusScale, radiusUnits} = getSymbolRadiusProps(2, false, false);
+    const {radiusScale, radiusUnits} = getSymbolRadiusProps(2, false, equator);
     const label = {...DEFAULT_TEXT_LABEL, anchor: 'start'};
     const oldOffset = getTextOffsetByRadius(2, 20, equator)(label);
     const flatOffset = (mapState: typeof equator) =>
@@ -688,7 +688,7 @@ describe('latitude-stable point and icon sizing', () => {
     [true, false],
     [false, true]
   ])('preserves metric radius when fixed=%s or globe=%s', (fixed, globe) => {
-    expect(getSymbolRadiusProps(3, fixed, globe)).toEqual({
+    expect(getSymbolRadiusProps(3, fixed, {globe: {enabled: globe}})).toEqual({
       radiusScale: 3,
       radiusUnits: 'meters'
     });

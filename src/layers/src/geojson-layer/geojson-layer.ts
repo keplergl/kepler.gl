@@ -1093,7 +1093,7 @@ export default class GeoJsonLayer extends Layer {
     const {radiusScale, radiusUnits} = getSymbolRadiusProps(
       this.getRadiusScaleByZoom(mapState, useFixedRadius),
       useFixedRadius,
-      Boolean(mapState.globe?.enabled)
+      mapState
     );
     const zoomFactor = this.getZoomFactor(mapState);
     const eleZoomFactor = this.getElevationZoomFactor(mapState);

@@ -34,15 +34,16 @@ const wrappers = ({children}: React.PropsWithChildren) => (
 const renderLegend = (component: React.ReactElement) => render(component, {wrapper: wrappers});
 
 test.each([
-  ['point', 'size', false, false],
-  ['icon', 'size', false, false],
-  ['geojson', 'radius', false, false],
-  ['point', 'size', true, false],
-  ['icon', 'size', true, false],
-  ['point', 'size', false, true]
+  ['point', 'size', false, 'flat'],
+  ['icon', 'size', false, 'flat'],
+  ['geojson', 'radius', false, 'flat'],
+  ['point', 'size', true, 'flat'],
+  ['icon', 'size', true, 'flat'],
+  ['point', 'size', false, 'globe'],
+  ['point', 'size', false, 'host globe']
 ] as const)(
-  '%s radius legend at 0° and 60° (%s, fixed=%s, globe=%s)',
-  (type, key, fixed, globe) => {
+  '%s radius legend at 0° and 60° (%s, fixed=%s, view=%s)',
+  (type, key, fixed, viewMode) => {
     const layer: Layer = new LayerClasses[type]({dataId: 'observations'});
     const channel = layer.getLegendVisualChannels()[key];
     layer.updateLayerConfig({
@@ -55,7 +56,8 @@ test.each([
     const camera = {
       ...INITIAL_MAP_STATE,
       zoom: 14,
-      globe: {config: DEFAULT_GLOBE_CONFIG, enabled: globe}
+      ...(viewMode === 'host globe' && {useMercatorSymbolSizing: false}),
+      globe: {config: DEFAULT_GLOBE_CONFIG, enabled: viewMode === 'globe'}
     };
     const legend = (latitude: number) => (
       <LayerRadiusLegend
@@ -72,7 +74,7 @@ test.each([
       const largest = Math.max(...circles.map(circle => Number(circle.getAttribute('r'))));
       const viewport = new WebMercatorViewport({
         ...camera,
-        latitude: fixed || globe ? latitude : 0
+        latitude: fixed || viewMode !== 'flat' ? latitude : 0
       });
       // The legend leaves one pixel of the outer radius for the circle's stroke.
       expect(largest + 1).toBeCloseTo(100 / viewport.metersPerPixel, 5);

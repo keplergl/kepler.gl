@@ -17,6 +17,7 @@ import {
 } from '@kepler.gl/types';
 import {CHANNEL_SCALES, AggregationTypes} from '@kepler.gl/constants';
 import {VisualChannels} from '../base-layer';
+import {usesMercatorSymbolSizing} from '../symbol-radius';
 
 export type ClusterLayerVisConfigSettings = {
   opacity: VisConfigNumber;
@@ -120,7 +121,7 @@ export default class ClusterLayer extends AggregationLayer {
 
     const {_filterData: filterData, ...clusterData} = data;
     const hoveredObject = this.hasHoveredObject(objectHovered);
-    const radiusUnits = mapState.globe?.enabled ? 'meters' : 'pixels';
+    const radiusUnits = usesMercatorSymbolSizing(mapState) ? 'pixels' : 'meters';
 
     return [
       new DeckGLClusterLayer({

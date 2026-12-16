@@ -19,6 +19,7 @@ import {Viewport, Editor, Feature, FeatureSelectionContext} from '@kepler.gl/typ
 import {generateHashId} from '@kepler.gl/common-utils';
 import {getApplicationConfig} from '@kepler.gl/utils';
 
+import {usesMercatorSymbolSizing} from '../symbol-radius';
 import {EDIT_TYPES} from './constants';
 import {LINE_STYLE, FEATURE_STYLE, EDIT_HANDLE_STYLE, getFeatureDashArray} from './feature-styles';
 import {ModifyModeExtended} from './modify-mode-extended';
@@ -101,7 +102,11 @@ export type GetEditorLayerProps = {
     features: Feature[];
   };
   selectedFeatureIndexes: number[];
-  mapState?: {globe?: {enabled: boolean}; layerParameters?: Record<string, string | boolean>};
+  mapState?: {
+    globe?: {enabled: boolean};
+    layerParameters?: Record<string, string | boolean>;
+    useMercatorSymbolSizing?: boolean;
+  };
 };
 
 /**
@@ -278,7 +283,7 @@ export function getEditorLayer({
     _subLayerProps: {
       geojson: {
         shadowEnabled: false,
-        pointRadiusUnits: mapState?.globe?.enabled ? 'meters' : 'pixels'
+        pointRadiusUnits: usesMercatorSymbolSizing(mapState) ? 'pixels' : 'meters'
       },
       guides: {shadowEnabled: false},
       tooltips: {

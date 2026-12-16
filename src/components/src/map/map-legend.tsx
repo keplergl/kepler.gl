@@ -17,7 +17,8 @@ import {
   LayerBaseConfig,
   VisualChannel,
   VisualChannelDescription,
-  KeplerGlLayers
+  KeplerGlLayers,
+  usesMercatorSymbolSizing
 } from '@kepler.gl/layers';
 import {LayerVisConfig, LayerOrder, MapState, RGBColor} from '@kepler.gl/types';
 import {unitsPerMeter, zoomToScale} from '@math.gl/web-mercator';
@@ -338,7 +339,7 @@ function getLegendRadiusScale(layer: Layer, mapState: MapState) {
     layer instanceof KeplerGlLayers.IconLayer;
   // Flat-map symbols are calibrated at the equator. Meter radii use the camera latitude.
   const latitude =
-    isSymbolLayer && !fixedRadius && !mapState.globe?.enabled ? 0 : mapState.latitude;
+    isSymbolLayer && !fixedRadius && usesMercatorSymbolSizing(mapState) ? 0 : mapState.latitude;
   const scale = mapState.scale ?? zoomToScale(mapState.zoom);
   return layer.getRadiusScaleByZoom(mapState, fixedRadius) * unitsPerMeter(latitude) * scale;
 }

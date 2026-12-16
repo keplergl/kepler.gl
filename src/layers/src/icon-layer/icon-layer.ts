@@ -523,7 +523,7 @@ export default class IconLayer extends Layer {
     const {radiusScale, radiusUnits} = getSymbolRadiusProps(
       this.getRadiusScaleByZoom(mapState),
       this.config.visConfig.fixedRadius,
-      Boolean(mapState.globe?.enabled)
+      mapState
     );
 
     const layerProps = {
