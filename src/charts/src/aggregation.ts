@@ -96,6 +96,24 @@ class ModeCounter<T> {
   }
 }
 
+function categoricalMode(indexes: number[], dataset: ChartableDataset, field: string) {
+  // Preserve category spelling for display and numeric coercion for API callers.
+  const labelMode = new ModeCounter<string | undefined>(undefined);
+  const numericMode = new ModeCounter(0);
+  for (const idx of indexes) {
+    const value = dataset.getValue(field, idx);
+    const label = toKey(value);
+    if (label !== '') {
+      labelMode.add(label);
+    }
+    const number = toNumber(value);
+    if (number !== null) {
+      numericMode.add(number);
+    }
+  }
+  return {value: numericMode.value, formattedValue: labelMode.value};
+}
+
 function aggregateValues(values: number[], technique: ChartAggregation | null | undefined): number {
   if (!values.length) {
     return 0;
@@ -833,21 +851,8 @@ export function buildBigNumber({
     return value === undefined ? {value: 0, count, formattedValue: '—'} : {value, count};
   }
   if (aggregation === 'mode' && field.type === 'string') {
-    // Preserve category spelling for display and numeric coercion for API callers.
-    const labelMode = new ModeCounter('—');
-    const numericMode = new ModeCounter(0);
-    for (const idx of indexes) {
-      const value = dataset.getValue(field.name, idx);
-      const label = toKey(value);
-      if (label !== '') {
-        labelMode.add(label);
-      }
-      const number = toNumber(value);
-      if (number !== null) {
-        numericMode.add(number);
-      }
-    }
-    return {value: numericMode.value, count, formattedValue: labelMode.value};
+    const {value, formattedValue} = categoricalMode(indexes, dataset, field.name);
+    return {value, count, formattedValue: formattedValue ?? '—'};
   }
   return {value: aggregateIndexes(indexes, dataset, field.name, aggregation), count};
 }
@@ -1011,13 +1016,33 @@ export function buildPivotTable({
   const aggregation = (valueAxis?.aggregation as ChartAggregation) || 'count';
   const values: PivotTableResult['values'] = {};
   let missingValues: PivotTableResult['missingValues'];
+  let formattedValues: PivotTableResult['formattedValues'];
+  const modeField =
+    aggregation === 'mode' &&
+    dataset.fields.find(({name}) => name === valueField)?.type === 'string'
+      ? valueField
+      : undefined;
+  const needsRecords = valueField && (aggregation === 'maximum' || aggregation === 'median');
 
   rowKeys.forEach(row => {
     values[row] = {};
     const rowSet = rowSets.get(row);
     columnEntries.forEach(([col, colIdxs]) => {
       const intersected = rowSet ? colIdxs.filter(idx => rowSet.has(idx)) : [];
-      const value = aggregateMatrixCell(intersected, dataset, valueField, aggregation);
+      let value: number | undefined;
+      if (modeField) {
+        const mode = categoricalMode(intersected, dataset, modeField);
+        if (mode.formattedValue !== undefined) {
+          value = mode.value;
+          formattedValues ??= Object.create(null) as NonNullable<
+            PivotTableResult['formattedValues']
+          >;
+          formattedValues[row] ??= Object.create(null);
+          formattedValues[row][col] = mode.formattedValue;
+        }
+      } else if (!needsRecords || intersected.length) {
+        value = aggregateMatrixCell(intersected, dataset, valueField, aggregation);
+      }
       values[row][col] = value ?? 0;
       if (value === undefined) {
         missingValues ??= Object.create(null) as NonNullable<PivotTableResult['missingValues']>;
@@ -1027,7 +1052,13 @@ export function buildPivotTable({
     });
   });
 
-  return {rowKeys, columnKeys, values, ...(missingValues ? {missingValues} : {})};
+  return {
+    rowKeys,
+    columnKeys,
+    values,
+    ...(missingValues ? {missingValues} : {}),
+    ...(formattedValues ? {formattedValues} : {})
+  };
 }
 
 export function buildTimeSeries({
