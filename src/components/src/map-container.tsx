@@ -1071,7 +1071,19 @@ export default function MapContainerFactory(
       field: NonNullable<AnnotationElevation['field']>
     ) => {
       try {
-        const info = this._deck?.pickObject({x: xy[0], y: xy[1], radius: 0, unproject3D: true});
+        const {layers, datasets, animationConfig} = this.props.visState;
+        const sourceLayers = layers.filter(
+          layer => !layer.isAggregated && layer.config.dataId === field.dataId
+        );
+        if (!sourceLayers.length) return null;
+
+        const info = this._deck?.pickObject({
+          x: xy[0],
+          y: xy[1],
+          radius: 0,
+          unproject3D: true,
+          layerIds: sourceLayers.map(layer => layer.id)
+        });
         const coordinate = info?.coordinate;
         if (
           !Array.isArray(coordinate) ||
@@ -1079,11 +1091,7 @@ export default function MapContainerFactory(
           !coordinate.every(Number.isFinite)
         )
           return null;
-        const {layers, datasets, animationConfig} = this.props.visState;
-        const layer = layers.find(
-          item =>
-            !item.isAggregated && item.config.dataId === field.dataId && item.hasHoveredObject(info)
-        );
+        const layer = sourceLayers.find(item => item.hasHoveredObject(info));
         const table = Object.prototype.hasOwnProperty.call(datasets, field.dataId)
           ? datasets[field.dataId]
           : undefined;

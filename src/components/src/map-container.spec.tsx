@@ -2542,7 +2542,13 @@ test.each(['point', 'geojson', 'geoarrow'])(
       {},
       info
     );
-    expect(pickObject).toHaveBeenCalledWith({x: 10, y: 20, radius: 0, unproject3D: true});
+    expect(pickObject).toHaveBeenCalledWith({
+      x: 10,
+      y: 20,
+      radius: 0,
+      unproject3D: true,
+      layerIds: [layer.id]
+    });
     row[0] = 0;
     expect(container._pickAnnotationElevation([10, 20], field).value).toBe(0);
     for (const value of [null, '', NaN, Infinity]) {
@@ -2552,11 +2558,45 @@ test.each(['point', 'geojson', 'geoarrow'])(
     expect(
       container._pickAnnotationElevation([10, 20], {...field, name: 'missing'}).value
     ).toBeNull();
-    expect(
-      container._pickAnnotationElevation([10, 20], {...field, dataId: 'other'}).value
-    ).toBeNull();
+    pickObject.mockClear();
+    expect(container._pickAnnotationElevation([10, 20], {...field, dataId: 'other'})).toBeNull();
+    expect(pickObject).not.toHaveBeenCalled();
   }
 );
+
+test('elevation picking samples the selected dataset under an overlapping layer', () => {
+  const source = new KeplerGlLayers.PointLayer({id: 'source', dataId: 'measurements'});
+  const cover = new KeplerGlLayers.PointLayer({id: 'cover', dataId: 'other'});
+  const hit = (id: string, altitude: number) => ({
+    picked: true,
+    layer: {props: {id}},
+    coordinate: [1, 2, altitude],
+    index: 0,
+    object: {index: 0}
+  });
+  const sourceHit = hit('source', 20);
+  const coverHit = hit('cover', 100);
+  const container = new MapContainer({
+    visState: {
+      layers: [cover, source],
+      datasets: {
+        measurements: {
+          fields: [{name: 'height', type: 'real', fieldIdx: 0}],
+          dataContainer: createDataContainer([[10]])
+        }
+      },
+      animationConfig: {}
+    }
+  });
+  const pickObject = jest.fn(({layerIds}: {layerIds?: string[]}) =>
+    layerIds?.length === 1 && layerIds[0] === 'source' ? sourceHit : coverHit
+  );
+  container._deck = {pickObject};
+  expect(
+    container._pickAnnotationElevation([10, 20], {dataId: 'measurements', name: 'height'})
+  ).toEqual({coordinate: [1, 2, 20], value: 10});
+  expect(pickObject).toHaveBeenCalledTimes(1);
+});
 
 function terrainMapFixture(value: number, exaggeration = 3) {
   return {
