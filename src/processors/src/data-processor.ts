@@ -16,7 +16,7 @@ import {
   GEOARROW_METADATA_KEY,
   GUIDES_FILE_FORMAT_DOC
 } from '@kepler.gl/constants';
-import {ProcessorResult, Field} from '@kepler.gl/types';
+import {ProcessorResult, Field, ProtoDatasetField} from '@kepler.gl/types';
 import {
   arrowDataTypeToAnalyzerDataType,
   arrowDataTypeToFieldType,
@@ -204,15 +204,23 @@ export function processCsvData(rawData: unknown[][] | string, header?: string[])
   return processRowsWithHeader(rows, headerRow, true);
 }
 
+type ColumnType = Pick<ProtoDatasetField, 'type' | 'format' | 'analyzerType'>;
+
+const STRING_COLUMN: ColumnType = {
+  type: ALL_FIELD_TYPES.string,
+  analyzerType: AnalyzerDATA_TYPES.STRING,
+  format: ''
+};
+
 function processRowsWithHeader(
   rows: unknown[][],
   headerRow: string[],
   isCsv: boolean,
-  stringColumns?: boolean[]
+  columnTypes?: (ColumnType | undefined)[]
 ): ProcessorResult {
   // Sampling uses names as object keys, so make them unique before inferring types.
   headerRow = renameDuplicateFields(headerRow).fieldByIndex;
-  cleanUpFalsyCsvValue(rows, stringColumns);
+  cleanUpFalsyCsvValue(rows, columnTypes);
   // No need to run type detection on every data point
   // here we get a list of none null values to run analyze on
   const sample = getSampleForTypeAnalyze({fields: headerRow, rows});
@@ -235,8 +243,13 @@ function processRowsWithHeader(
       }
     }
   }
-  stringColumns?.forEach((isString, i) => {
-    if (isString) setStringField(fields[i]);
+  columnTypes?.forEach((column, i) => {
+    if (column) {
+      const field = fields[i];
+      field.type = column.type;
+      field.analyzerType = column.analyzerType ?? field.analyzerType;
+      field.format = column.format ?? field.format;
+    }
   });
   const parsedRows = parseRowsByFields(rows, fields);
 
@@ -269,7 +282,7 @@ export function parseRowsByFields(rows: any[][], fields: Field[]) {
  *
  * @param rows
  */
-function cleanUpFalsyCsvValue(rows: unknown[][], stringColumns?: boolean[]): void {
+function cleanUpFalsyCsvValue(rows: unknown[][], columnTypes?: (ColumnType | undefined)[]): void {
   const re = new RegExp(CSV_NULLS, 'g');
   for (let i = 0; i < rows.length; i++) {
     for (let j = 0; j < rows[i].length; j++) {
@@ -278,7 +291,7 @@ function cleanUpFalsyCsvValue(rows: unknown[][], stringColumns?: boolean[]): voi
       // here we parse empty data as null
       // TODO: create warning when deltect `CSV_NULLS` in the data
       if (
-        !stringColumns?.[j] &&
+        columnTypes?.[j]?.type !== ALL_FIELD_TYPES.string &&
         typeof rows[i][j] === 'string' &&
         (rows[i][j] as string).match(re)
       ) {
@@ -412,20 +425,25 @@ export function processGeojson(rawData: unknown): ProcessorResult {
 /** @internal Infer converted GIS fields unless the source explicitly declares text. */
 export function processConvertedGeojson(
   rawData: unknown,
-  stringFields?: string[]
+  stringFields?: string[],
+  existingFields?: ProtoDatasetField[]
 ): ProcessorResult {
-  const names = stringFields?.length ? new Set(stringFields) : undefined;
-  return processObjectRows(getGeojsonRows(rawData), (rows, keys) => {
-    // _geojson always holds the feature, even when a property has the same name.
-    const stringColumns = names && keys.map(key => key !== '_geojson' && names.has(key));
-    return processRowsWithHeader(rows, keys, false, stringColumns);
-  });
-}
-
-function setStringField(field: Field): void {
-  field.type = ALL_FIELD_TYPES.string;
-  field.analyzerType = AnalyzerDATA_TYPES.STRING;
-  field.format = '';
+  const types = new Map<string, ColumnType>(stringFields?.map(name => [name, STRING_COLUMN]));
+  // Older maps may have used a declared text column for numeric or time-based styling.
+  for (const field of existingFields ?? []) {
+    if (types.has(field.name) && hasOwnProperty(ALL_FIELD_TYPES, field.type)) {
+      types.set(field.name, field);
+    }
+  }
+  types.delete('_geojson'); // Reserved for the feature itself.
+  return processObjectRows(getGeojsonRows(rawData), (rows, keys) =>
+    processRowsWithHeader(
+      rows,
+      keys,
+      false,
+      types.size ? keys.map(key => types.get(key)) : undefined
+    )
+  );
 }
 
 function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorResult {
@@ -451,7 +469,7 @@ function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorR
   for (const [i, literalType] of columns) {
     const field = fields[i];
     if (literalType === 'wkb' && field.type === ALL_FIELD_TYPES.geojson) continue;
-    setStringField(field);
+    Object.assign(field, STRING_COLUMN);
   }
   return {fields, rows: parseRowsByFields(rows, fields)};
 }

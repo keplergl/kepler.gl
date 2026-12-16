@@ -36,6 +36,7 @@ import {
   AddDataToMapPayload,
   GeoArrowBinaryData,
   LoadedMap,
+  ProtoDatasetField,
   ProcessorResult
 } from '@kepler.gl/types';
 import {getFieldsFromTile, KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
@@ -771,10 +772,12 @@ export async function readFileInBatches({
 
 export async function processFileData({
   content,
-  fileCache
+  fileCache,
+  existingFields
 }: {
   content: ProcessFileDataContent;
   fileCache: FileCacheItem[];
+  existingFields?: ProtoDatasetField[];
 }): Promise<FileCacheItem[]> {
   const {fileName, data} = content;
   if (content.localPMTiles && data instanceof File) {
@@ -818,7 +821,7 @@ export async function processFileData({
       processor = () =>
         nativeJson
           ? processGeojson(geojsonData)
-          : processConvertedGeojson(geojsonData, stringFields);
+          : processConvertedGeojson(geojsonData, stringFields, existingFields);
     } else if (isRowObject(data)) {
       format = DATASET_FORMATS.row;
       processor = processTable;

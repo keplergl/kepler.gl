@@ -2,6 +2,10 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import {VisStateActions} from '@kepler.gl/actions';
+import {INITIAL_VIS_STATE, mergeFilters, mergeLayers, visStateReducer} from '@kepler.gl/reducers';
+import {drainTasksForTesting} from '@kepler.gl/tasks';
+import {createNewDataEntryMock} from 'test/helpers/table-utils';
 import {
   fetchRemoteFile,
   fetchRemoteFileAsKeplerFile,
@@ -9,8 +13,143 @@ import {
   getFileNameForRemoteUrl,
   getMimeTypeForFormat,
   isRemoteDatasetUrl,
-  loadExternallyHostedDataset
+  loadExternallyHostedDataset,
+  hydrateExternallyHostedDataset,
+  processKeplerglJSON,
+  remoteDatasetFromUrl
 } from '@kepler.gl/processors';
+
+test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload and refresh', async t => {
+  const {serialize} = await import('flatgeobuf/lib/mjs/geojson.js');
+  const sources = {
+    kml: codes => `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+      <Schema id="s"><SimpleField name="code" type="string"/><SimpleField name="district" type="string"/></Schema>
+      ${codes
+        .map(
+          code => `<Placemark><ExtendedData><SchemaData schemaUrl="#s">
+        <SimpleData name="district">009</SimpleData><SimpleData name="code">${code}</SimpleData>
+        </SchemaData></ExtendedData><Point><coordinates>1,2</coordinates></Point></Placemark>`
+        )
+        .join('')}
+    </Document></kml>`,
+    fgb: codes =>
+      serialize({
+        type: 'FeatureCollection',
+        features: codes.map(code => ({
+          type: 'Feature',
+          properties: {district: '009', code},
+          geometry: {type: 'Point', coordinates: [1, 2]}
+        }))
+      })
+  };
+  const originalFetch = global.fetch;
+  try {
+    for (const [format, encode] of Object.entries(sources)) {
+      const source = `https://example.com/stations.${format}`;
+      let codes = ['00120', '00121', '00122'];
+      global.fetch = async () => new Response(encode(codes));
+      const fresh = await hydrateExternallyHostedDataset(remoteDatasetFromUrl(source, format));
+      const code = fresh.data.fields.find(f => f.name === 'code');
+      t.equal(code.type, 'string', `${format} fresh import uses the source type`);
+      t.deepEqual(
+        fresh.data.rows.map(row => row[code.fieldIdx]),
+        codes,
+        'keeps the original codes'
+      );
+
+      // Pre-fix URL maps stored the inferred numeric field and a source URL, with no rows.
+      const id = 'stations';
+      const saved = processKeplerglJSON({
+        datasets: [
+          {
+            version: 'v1',
+            data: {
+              id,
+              type: 'externally-hosted',
+              label: 'Stations',
+              metadata: {source, format},
+              allData: [],
+              fields: [
+                {name: '_geojson', type: 'geojson', analyzerType: 'GEOMETRY', format: ''},
+                {name: 'code', type: 'integer', analyzerType: 'INT', format: ''}
+              ]
+            }
+          }
+        ],
+        config: {
+          version: 'v1',
+          config: {
+            visState: {
+              layers: [
+                {
+                  type: 'geojson',
+                  id: 'points',
+                  config: {dataId: id, columns: {geojson: '_geojson'}, visConfig: {filled: true}},
+                  visualChannels: {
+                    colorField: {name: 'code', type: 'integer'},
+                    colorScale: 'quantile'
+                  }
+                }
+              ],
+              filters: [
+                {
+                  id: 'selected',
+                  dataId: [id],
+                  name: ['code'],
+                  type: 'range',
+                  value: [120, 121],
+                  enabled: true
+                }
+              ]
+            }
+          }
+        }
+      });
+      const hydrated = await hydrateExternallyHostedDataset(saved.datasets[0]);
+      const datasets = await createNewDataEntryMock(hydrated);
+      let state = mergeLayers({...INITIAL_VIS_STATE, datasets}, saved.config.visState.layers, true);
+      state = mergeFilters(state, saved.config.visState.filters, true);
+
+      const checkState = (expectedCodes, selected) => {
+        const table = state.datasets[id];
+        t.equal(
+          table.fields.find(f => f.name === 'code').type,
+          'integer',
+          'keeps the existing type'
+        );
+        t.deepEqual(
+          table.allIndexes.map(i => table.getValue('code', i)),
+          expectedCodes,
+          'parses numeric cells'
+        );
+        t.deepEqual(
+          table.allIndexes.map(i => table.getValue('_geojson', i).properties.code),
+          expectedCodes,
+          'parses feature properties'
+        );
+        t.equal(table.getValue('district', 0), '009', 'preserves a new string column');
+        t.equal(state.layers[0].config.colorScale, 'quantile', 'keeps numeric coloring');
+        t.equal(state.filters[0].type, 'range', 'keeps the range filter');
+        table.filterTableCPU(state.filters, state.layers);
+        t.deepEqual(table.filteredIdxCPU, selected, 'selects rows within the saved range');
+      };
+      checkState([120, 121, 122], [0, 1]);
+
+      codes = ['00122', '00120', '00123'];
+      drainTasksForTesting();
+      state = visStateReducer(state, VisStateActions.refreshDataset(id));
+      const [task] = drainTasksForTesting();
+      const action = await new Promise((resolve, reject) =>
+        task.run((effect, succeed, fail) => effect(succeed, fail), resolve, reject)
+      );
+      state = visStateReducer(state, action);
+      checkState([122, 120, 123], [1]);
+    }
+  } finally {
+    global.fetch = originalFetch;
+  }
+  t.end();
+});
 
 test('#remote-file -> recognizes only the established CSV header', async t => {
   const originalFetch = global.fetch;

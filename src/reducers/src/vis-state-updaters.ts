@@ -4062,14 +4062,7 @@ async function refreshExternallyHostedTable({
   arg: metadata,
   onProgress
 }: {
-  arg: {
-    source: string;
-    format?: string;
-    size?: number;
-    etag?: string;
-    lastModified?: string;
-    csvHeader?: string[];
-  };
+  arg: Parameters<typeof loadExternallyHostedDataset>[0];
   onProgress: (progress: {loaded: number; total?: number; percent: number}) => void;
 }) {
   // Fetch only. Do not mutate the Redux table here: progress events copy it, and
@@ -4129,6 +4122,7 @@ export function refreshDatasetUpdater(
         source: nextDataset.metadata.source as string,
         format: getRemoteSourceFormat(nextDataset.metadata),
         csvHeader: nextDataset.fields.map(field => field.name),
+        existingFields: nextDataset.fields,
         size: typeof nextDataset.metadata.size === 'number' ? nextDataset.metadata.size : undefined,
         etag: typeof nextDataset.metadata.etag === 'string' ? nextDataset.metadata.etag : undefined,
         lastModified:
