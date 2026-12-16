@@ -242,3 +242,4 @@ export {
 
 export * from './layer-update';
 export * from './layer-utils';
+export {usesMercatorSymbolSizing} from './symbol-radius';

@@ -5,7 +5,6 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 
 import Window from 'global/window';
 import {BrushingExtension} from '@deck.gl/extensions';
-import {MAX_LATITUDE} from '@math.gl/web-mercator';
 
 import {SvgIconLayer} from '@kepler.gl/deckgl-layers';
 import IconLayerIcon from './icon-layer-icon';
@@ -15,6 +14,7 @@ import Layer, {LayerBaseConfig, LayerBaseConfigPartial} from '../base-layer';
 import {assignPointPairToLayerColumn, FindDefaultLayerPropsReturnValue} from '../layer-utils';
 import {isTest} from '@kepler.gl/utils';
 import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
+import {getSymbolRadiusProps} from '../symbol-radius';
 import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import {default as KeplerTable} from '@kepler.gl/table';
 import {getApplicationConfig, DataContainerInterface} from '@kepler.gl/utils';
@@ -520,39 +520,35 @@ export default class IconLayer extends Layer {
     // Store callback to trigger map redraw when icon geometry loads asynchronously
     this.onRedrawNeeded = layerCallbacks?.onRedrawNeeded;
 
-    const radiusScale = this.getRadiusScaleByZoom(mapState);
-    const scaleByIconLatitude = mapState.globe?.enabled && !this.config.visConfig.fixedRadius;
-    // Mercator enlarges a meter by sec(latitude). Match that scale for zoom-sized
-    // icons using the icon's latitude, which stays constant during globe rotation.
-    const getRadius = scaleByIconLatitude
-      ? (d: IconLayerData) => {
-          const latitude = Math.min(Math.abs(data.getPosition(d)[1]), MAX_LATITUDE);
-          const radius = typeof data.getRadius === 'function' ? data.getRadius(d) : data.getRadius;
-          return radius / Math.cos((latitude * Math.PI) / 180);
-        }
-      : data.getRadius;
+    const {radiusScale, radiusUnits} = getSymbolRadiusProps(
+      this.getRadiusScaleByZoom(mapState),
+      this.config.visConfig.fixedRadius,
+      mapState
+    );
 
     const layerProps = {
       radiusScale,
+      radiusUnits,
       billboard: this.config.visConfig.billboard,
       ...(this.config.visConfig.fixedRadius ? {} : {radiusMaxPixels: 500})
     };
 
-    const visualTriggers = this.getVisualChannelUpdateTriggers(opts);
     const updateTriggers = {
       getPosition: this.config.columns,
       getAngle: this.config.columns.angle,
       getFilterValue: gpuFilter.filterValueUpdateTriggers,
-      ...visualTriggers,
-      getRadius: {
-        ...visualTriggers.getRadius,
-        latitudeColumn: scaleByIconLatitude ? this.config.columns.lat : null
-      }
+      ...this.getVisualChannelUpdateTriggers(opts)
     };
 
     const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
     const brushingProps = this.getBrushingExtensionProps(interactionConfig);
-    const getPixelOffset = getTextOffsetByRadius(radiusScale, getRadius, mapState);
+    const getPixelOffset = getTextOffsetByRadius(
+      radiusScale,
+      data.getRadius,
+      mapState,
+      undefined,
+      radiusUnits
+    );
     const extensions = [...defaultLayerProps.extensions, brushingExtension];
 
     // shared Props between layer and label layer
@@ -601,7 +597,6 @@ export default class IconLayer extends Layer {
         ...brushingProps,
         ...layerProps,
         ...data,
-        getRadius,
         parameters,
         getIconGeometry,
 
@@ -621,7 +616,7 @@ export default class IconLayer extends Layer {
               data: [hoveredObject],
               parameters,
               getPosition: data.getPosition,
-              getRadius,
+              getRadius: data.getRadius,
               getAngle: data.getAngle,
               updateTriggers,
               getFillColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,

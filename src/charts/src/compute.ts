@@ -153,6 +153,14 @@ export function getHoverRowIndexes(
   return getIdRowIndex(dataset, idField).get(String(id)) || [hoverRowIndex];
 }
 
+// Keep a saved bar selection on the same bins until the user clears it.
+export function usesObjectBins(chart: ChartConfig): boolean {
+  if (chart.type !== ChartType.barChart && chart.type !== ChartType.horizontalBar) return false;
+  const axis = chart.type === ChartType.horizontalBar ? chart.yAxis : chart.xAxis;
+  const selection = chart.crossFilter?.enabled ? chart.crossFilter.value : undefined;
+  return axis?.field?.type === 'object' && (selection?.x == null || selection.objectBins === 1);
+}
+
 export function computeDatasetChart(
   chart: DatasetChartConfig,
   dataset: ChartableDataset | null
@@ -197,6 +205,7 @@ export function computeDatasetChart(
           dataset,
           applyFilters: chart.applyFilters,
           binAxis,
+          objectBins: usesObjectBins(chart),
           valueAxis: chart.type === ChartType.horizontalBar ? chart.xAxis : chart.yAxis,
           groupByAxis: chart.groupBy,
           numGroups: chart.numGroups,

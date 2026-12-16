@@ -8,6 +8,7 @@ import {
   _LayersPass as LayersPass,
   LayerManager,
   MapView,
+  UNIT,
   WebMercatorViewport
 } from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
@@ -56,6 +57,8 @@ import {
   renderDeckGlLayer
 } from '@kepler.gl/reducers';
 import {IntlWrapper} from '../../helpers/component-utils';
+
+const equatorialUnitsPerMeter = getDistanceScales({longitude: 0, latitude: 0}).unitsPerMeter[0];
 
 const {IconLayer} = KeplerGlLayers;
 const columns = {
@@ -474,7 +477,8 @@ test('#IconLayer -> renderLayer', t => {
         const expectedProps = {
           opacity: layer.config.visConfig.opacity,
           radiusMaxPixels: 500,
-          radiusScale: layer.getRadiusScaleByZoom(INITIAL_MAP_STATE),
+          radiusUnits: 'common',
+          radiusScale: layer.getRadiusScaleByZoom(INITIAL_MAP_STATE) * equatorialUnitsPerMeter,
           filterRange: preparedDataset.gpuFilter.filterRange,
           brushingEnabled: false
         };
@@ -597,10 +601,9 @@ test('#IconLayer -> renderLayer', t => {
           deckLayers[4].props;
         const {getPixelOffset: getPixelOffset1} = deckLayers[6].props;
 
-        const distanceScale = getDistanceScales(INITIAL_MAP_STATE);
         const radiusScale = layer.getRadiusScaleByZoom(INITIAL_MAP_STATE);
         const pixelRadius =
-          radiusScale * distanceScale.unitsPerMeter[0] * zoomToScale(INITIAL_MAP_STATE.zoom);
+          radiusScale * equatorialUnitsPerMeter * zoomToScale(INITIAL_MAP_STATE.zoom);
 
         const padding = 20;
 
@@ -865,8 +868,10 @@ test('#IconLayer -> projected radius survives projection switches and globe rota
       const mesh = composite.getSubLayers()[0];
       const radius = mesh.getAttributeManager().getAttributes().instanceRadius.value[0];
       const {scatterplot, globeMode} = mesh.state.model.shaderInputs.getUniformValues();
+      const pixelsPerUnit =
+        scatterplot.radiusUnits === UNIT.common ? viewport.scale : pixelsPerMeter;
       const pixels = Math.min(
-        radius * scatterplot.radiusScale * pixelsPerMeter,
+        radius * scatterplot.radiusScale * pixelsPerUnit,
         scatterplot.radiusMaxPixels
       );
       return pixels * Math.abs(globeMode.globeModeMod);

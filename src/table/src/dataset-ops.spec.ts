@@ -4,7 +4,12 @@
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {getFieldsFromData, idToPolygonGeo, latLngToCell} from '@kepler.gl/common-utils';
 import {Binary, Int64, Table, TimestampMillisecond, Uint64, vectorFromArray} from 'apache-arrow';
-import {datasetToFeatureCollection, processArrowTable, processGeojson} from '@kepler.gl/processors';
+import {
+  datasetToFeatureCollection,
+  processArrowTable,
+  processCsvData,
+  processGeojson
+} from '@kepler.gl/processors';
 import {convertGeometryToWKB} from '@loaders.gl/gis';
 import {Response} from 'node-fetch';
 import {ProtoDataset} from '@kepler.gl/types';
@@ -574,6 +579,41 @@ describe('dataset-ops engine', () => {
       });
     }
   );
+
+  describe('zoned ISO timestamp keys', () => {
+    const utc = '2024-01-01T00:00:00Z';
+    const offset = '2023-12-31T19:00:00-05:00';
+    const later = '2024-01-01T00:00:00.0001Z';
+
+    function csv(rows: string) {
+      const data = processCsvData(`time,amount\n${rows}`);
+      if (!data) throw new Error('CSV import failed');
+      return new KeplerTable({color: [0, 0, 0]}).updateSchema(data);
+    }
+
+    test('Group By averages equivalent offsets and preserves the first spelling', () => {
+      const table = csv(`${utc},10\n${offset},20\n${later},40`);
+      expect(
+        groupByDataset(table, {fieldName: 'time', aggregations: {amount: 'average'}}).data.rows
+      ).toEqual([
+        [utc, 15],
+        [later, 40]
+      ]);
+    });
+
+    test('inner Join matches the same instant across CSVs and keeps the original cells', () => {
+      const left = csv(`${utc},10\n${later},40`);
+      const right = csv(`${offset},20`);
+      const config = {leftField: 'time', rightField: 'time', type: 'INNER'} as const;
+      expect(joinDatasets(left, right, config).data.rows).toEqual([[utc, 10, offset, 20]]);
+      const text = makeTable({
+        id: 'text',
+        fields: [{name: 'time', type: 'string'}],
+        rows: [[utc], [offset]]
+      });
+      expect(joinDatasets(left, text, config).data.rows).toEqual([[utc, 10, utc]]);
+    });
+  });
 
   test('grouping imported GeoJSON uses the value of structured keys', () => {
     const source = makeProfileTable('source', [

@@ -64,7 +64,7 @@ const RadiusLegend: FC<Props> = ({scaleType, width, domain, range, fieldType}) =
       Console.warn(`Unsupported radius scale type: ${scaleType}`);
       return undefined;
     }
-    if (!Array.isArray(domain) || !domain.every(Number.isFinite)) {
+    if (!Array.isArray(domain) || domain.length !== 2 || !domain.every(Number.isFinite)) {
       return undefined;
     }
     return scaleSqrt().domain(domain).range(range);
@@ -74,6 +74,9 @@ const RadiusLegend: FC<Props> = ({scaleType, width, domain, range, fieldType}) =
     if (radiusScale === undefined) return [];
     const numTicksToFit = Math.min(10, ((range[1] - range[0]) * 2) / tickHeight);
     const ticks = radiusScale.ticks(numTicksToFit);
+    if (!ticks.length) {
+      return numTicksToFit > 0 ? [domain[1]] : [];
+    }
     // Add min and max values
     if (ticks[0] > domain[0]) {
       ticks.unshift(domain[0]);

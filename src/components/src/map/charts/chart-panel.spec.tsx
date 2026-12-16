@@ -20,6 +20,7 @@ import {
 } from '@kepler.gl/charts';
 import {VisStateActions} from '@kepler.gl/actions';
 import {LayerClasses} from '@kepler.gl/layers';
+import {processRowObject} from '@kepler.gl/processors';
 import {INITIAL_VIS_STATE, visStateReducer, visStateUpdaters} from '@kepler.gl/reducers';
 import {ChartsSchema, chartPropsV1, KeplerGlSchema, VisState} from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
@@ -627,6 +628,52 @@ describe('ChartManager reactivity', () => {
     dispatch({type: 'replace', visState: {...store.getState().visState, datasets: {}}});
     expect(getByText('Select a dataset to plot this chart.')).toBeInTheDocument();
   });
+});
+
+test('loads old object bar selections and groups by object content after clearing', () => {
+  const schema = new ChartsSchema({version: 'v1', properties: chartPropsV1});
+  const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema(
+    processRowObject([
+      {group: {district: 'north', zone: 1}},
+      {group: {district: 'south', zone: 2}},
+      {group: {zone: 1, district: 'north'}}
+    ])!
+  );
+  const field = dataset.fields[0];
+  const bar = createBarChart({
+    id: 'bars',
+    dataId: 'd1',
+    pinned: true,
+    xAxis: {field, aggregation: BinType.uniqueBin},
+    crossFilter: {
+      enabled: true,
+      filterId: 'old-selection',
+      fieldNames: {x: 'group'},
+      value: {x: '[object Object]'}
+    }
+  });
+  const unique = createBigNumberChart({
+    dataId: 'd1',
+    pinned: true,
+    axis: {field, aggregation: 'countUnique'}
+  });
+  const reload = charts => schema.load(JSON.parse(JSON.stringify(schema.save(charts))).charts).charts;
+  const {getByRole, store, dispatch} = renderManager({
+    ...INITIAL_VIS_STATE,
+    datasets: {d1: dataset},
+    charts: reload([bar, unique])
+  });
+  const oldBin = getByRole('button', {name: '[object Object]: 3'});
+  expect(oldBin).toHaveAttribute('aria-pressed', 'true');
+  expect(lastChartValue()).toBe(2);
+
+  fireEvent.click(oldBin);
+  const north = () => getByRole('button', {name: '{"district":"north","zone":1}: 2'});
+  expect(getByRole('button', {name: '{"district":"south","zone":2}: 1'})).toBeInTheDocument();
+  fireEvent.click(north());
+  const state = store.getState().visState;
+  dispatch({type: 'replace', visState: {...state, charts: reload(state.charts)}});
+  expect(north()).toHaveAttribute('aria-pressed', 'true');
 });
 
 describe('time chart bin selection', () => {

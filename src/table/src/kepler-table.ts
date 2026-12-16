@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import BigNumber from 'bignumber.js';
 import Console from 'global/console';
+import moment from 'moment';
 import {ascending, descending} from 'd3-array';
 
 import {
   TRIP_POINT_FIELDS,
   SORT_ORDER,
   ALL_FIELD_TYPES,
+  FILTER_TYPES,
   ALTITUDE_FIELDS,
   SCALE_TYPES
 } from '@kepler.gl/constants';
@@ -876,8 +879,12 @@ class KeplerTable<F extends Field = Field> {
       // make a copy for cpu filtering
       const copied = copyTable(this);
 
-      copied.filterRecord = this.filterRecordCPU;
-      copied.filteredIndex = this.filteredIdxCPU || [];
+      // A previous polygon result has already discarded rows from the dataset-wide index.
+      const hadPolygon = this.filterRecordCPU?.fixedDomain.some(
+        f => f.type === FILTER_TYPES.polygon
+      );
+      copied.filterRecord = hadPolygon ? undefined : this.filterRecordCPU;
+      copied.filteredIndex = (copied.filterRecord && this.filteredIdxCPU) || this.allIndexes;
 
       const filtered = copied.filterTable(filters, layers, opt);
 
@@ -1140,6 +1147,37 @@ export function findPointFieldPairs(fields: Field[]): FieldPair[] {
   return pairs.concat(camelCasePairs);
 }
 
+function timestampSortKeys(values: Iterable<unknown>, format: string) {
+  const unix = format === 'x' || format === 'X';
+  const keys: (BigNumber | null)[] = [];
+  for (const value of values) {
+    let key: BigNumber | undefined;
+    if (unix && (typeof value === 'string' || typeof value === 'number')) {
+      const number = new BigNumber(value);
+      if (number.isFinite()) key = number;
+    } else if (typeof value === 'string') {
+      // Moment reads the UTC second. Add the source fraction without rounding it to milliseconds.
+      const iso = moment.utc(value.replace(/([.,]\d{3})\d+/, '$1'), moment.ISO_8601, true);
+      if (iso.parsingFlags().iso) {
+        const fraction = /[.,](\d+)/.exec(value)?.[1] || '0';
+        key = new BigNumber(iso.unix()).plus(`0.${fraction}`);
+      }
+    } else if (value != null) {
+      return;
+    }
+    // A different date format anywhere in the column keeps the original text ordering.
+    if (
+      !key &&
+      typeof value === 'string' &&
+      (/\d/.test(value) || isNumber(timeToUnixMilli(value, format)))
+    ) {
+      return;
+    }
+    keys.push(key?.isFinite() ? key : null);
+  }
+  return keys.some(key => key !== null) ? keys : undefined;
+}
+
 /**
  *
  * @param dataset
@@ -1167,16 +1205,25 @@ export function sortDatasetByColumn(
     return dataset;
   }
 
+  const field = fields[fieldIndex];
+  const timestamps =
+    field.type === ALL_FIELD_TYPES.timestamp
+      ? timestampSortKeys(dataContainer.column(fieldIndex), field.format || '')
+      : undefined;
+  const valueAt = (index: number) =>
+    timestamps ? timestamps[index] : dataContainer.valueAt(index, fieldIndex);
   const sortFunction = sortBy === SORT_ORDER.ASCENDING ? ascending : descending;
   const sortOrder = allIndexes.slice().sort((a, b) => {
-    const value1 = dataContainer.valueAt(a, fieldIndex);
-    const value2 = dataContainer.valueAt(b, fieldIndex);
+    const value1 = valueAt(a);
+    const value2 = valueAt(b);
     if (!notNullorUndefined(value1) && notNullorUndefined(value2)) {
       return 1;
     } else if (notNullorUndefined(value1) && !notNullorUndefined(value2)) {
       return -1;
     }
-    return sortFunction(value1, value2);
+    return timestamps && value1 !== null && value2 !== null
+      ? sortFunction(value1.comparedTo(value2), 0)
+      : sortFunction(value1, value2);
   });
 
   dataset.sortColumn = {

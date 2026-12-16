@@ -8457,6 +8457,31 @@ test('#visStateReducer -> POLYGON: removing a layer reconciles filter targets', 
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: filtered rows expand after removing the last target', t => {
+  const data = processCsvData(
+    'id,start_point_lat,start_point_lng,end_point_lat,end_point_lng,weight\n' +
+      'a,10,10,10,30,1\nb,10,12,10,32,2\nc,10,14,10,34,3\nd,14,12,14,32,4'
+  );
+  let state = applyActions(reducer, INITIAL_VIS_STATE, [
+    {action: VisStateActions.updateVisData, payload: [[{info: {id: 'trips'}, data}]]},
+    {action: VisStateActions.addFilter, payload: ['trips']},
+    {action: VisStateActions.setFilter, payload: [0, 'name', 'weight']},
+    {action: VisStateActions.setFilter, payload: [0, 'value', [1, 3]]}
+  ]);
+  const start = pointLayerByLat(state, 'start_point_lat');
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(start, mockStartRegionPolygon));
+
+  const filteredIds = () => {
+    state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+    const table = state.datasets.trips;
+    return table.filteredIdxCPU.map(index => table.getValue('id', index));
+  };
+  t.deepEqual(filteredIds(), ['a', 'b'], 'both filters apply before layer removal');
+  state = reducer(state, VisStateActions.removeLayer(start.id));
+  t.deepEqual(filteredIds(), ['a', 'b', 'c'], 'the remaining range still excludes d');
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: deleting the last target saves polygons as sketches', t => {
   let state = loadDualLonLatPolygonState();
   const layer = pointLayerByLat(state, 'start_point_lat');

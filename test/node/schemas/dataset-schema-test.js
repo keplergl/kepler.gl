@@ -6,8 +6,14 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import SchemaManager, {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
 import {DatasetType, DATASET_FORMATS} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
-import {KeplerTable, joinDatasets} from '@kepler.gl/table';
-import {exportToJsonString, exportMapToHTML, validateInputData} from '@kepler.gl/utils';
+import {KeplerTable, joinDatasets, sortDatasetByColumn} from '@kepler.gl/table';
+import {
+  collectColumnValues,
+  computeColumnStats,
+  exportToJsonString,
+  exportMapToHTML,
+  validateInputData
+} from '@kepler.gl/utils';
 import {processArrowTable, processKeplerglJSON} from '@kepler.gl/processors';
 import {parseGeoJsonRawFeature} from '@kepler.gl/layers';
 import {formatCsv} from '@kepler.gl/reducers';
@@ -294,6 +300,87 @@ function reloadDataset(saved) {
   );
 }
 
+test('#DatasetSchema -> reopened timestamps sort within a millisecond', t => {
+  const table = reloadDataset({
+    id: 'events',
+    fields: [{name: 'time', type: 'timestamp'}],
+    allData: [
+      ['2024-01-01T00:00:00.000Z'],
+      ['2024-01-01T00:00:00.000900Z'],
+      ['2024-01-01T00:00:00.000100Z'],
+      ['2023-12-31T19:00:00.000100001-05:00'],
+      ['2023-12-31T19:00:00.0001-05:00']
+    ]
+  });
+  t.equal(table.getColumnField('time').type, 'timestamp', 'restores the timestamp field');
+  sortDatasetByColumn(table, 'time', 'ASCENDING');
+  t.deepEqual(table.sortOrder, [0, 2, 4, 3, 1], 'orders fractional seconds across UTC offsets');
+  sortDatasetByColumn(table, 'time', 'DESCENDING');
+  t.deepEqual(table.sortOrder, [1, 3, 2, 4, 0], 'retains the input order of equivalent instants');
+  t.end();
+});
+
+for (const [label, times] of [
+  [
+    'zone-free ISO timestamps with mixed precision',
+    [
+      '2024-01-01T00:00:00',
+      '2024-01-01T00:00:00.900',
+      '2024-01-01T00:00:00.100',
+      '1969-12-31T23:59:59.999999999',
+      '1969-12-31T23:59:59.999999998'
+    ]
+  ],
+  [
+    'slash-separated timestamps with mixed precision',
+    [
+      '2024/01/01 08:00',
+      '2024/01/01 08:00:45',
+      '2024/01/01 08:00:10',
+      '2024/01/01 07:59:59.900',
+      '2024/01/01 07:59:59.100'
+    ]
+  ],
+  [
+    'month/day/year timestamps in their original text order',
+    [
+      '03/15/2024 08:00',
+      '12/15/2023 08:00',
+      '05/15/2024 08:00',
+      '02/15/2024 08:00',
+      '01/15/2024 08:00'
+    ]
+  ],
+  [
+    'mixed ISO and slash-separated timestamps in their original text order',
+    [
+      '2024-01-01T00:15:00Z',
+      '2024-01-01T01:00:00Z',
+      '2024-01-01T00:30:00Z',
+      '2023-12-31T20:30:00-05:00',
+      '12/31/2023 19:30'
+    ]
+  ],
+  [
+    'fractional Unix seconds stored as strings',
+    ['1700000000', '1700000000.900', '1700000000.100', '-1.000000001', '-1.000000002']
+  ]
+]) {
+  test(`#DatasetSchema -> reopens and sorts ${label}`, t => {
+    const table = reloadDataset({
+      id: 'events',
+      fields: [{name: 'time', type: 'timestamp'}],
+      allData: times.map(time => [time])
+    });
+    t.equal(table.getColumnField('time').type, 'timestamp');
+    sortDatasetByColumn(table, 'time', 'ASCENDING');
+    t.deepEqual(table.sortOrder, [4, 3, 0, 2, 1], 'sorts ascending');
+    sortDatasetByColumn(table, 'time', 'DESCENDING');
+    t.deepEqual(table.sortOrder, [1, 2, 0, 3, 4], 'sorts descending');
+    t.end();
+  });
+}
+
 test('#DatasetSchema -> separated native GeoArrow points survive JSON save and reopen', t => {
   for (const withZ of [false, true]) {
     const pointType = new arrow.Struct([
@@ -382,6 +469,28 @@ test('#DatasetSchema -> Int64 values survive JSON, HTML and reload without preci
     originalRows,
     'saving does not mutate Arrow values'
   );
+  t.end();
+});
+
+test('#DatasetSchema -> reopened Int64 IDs support statistics and range filters', t => {
+  const ids = [9007199254740992n, 9007199254740993n, null];
+  const source = arrowDataset({id: arrow.vectorFromArray(ids, new arrow.Int64())});
+  const table = reloadDataset(datasetSchema.v1.save(source));
+
+  const values = collectColumnValues(table.dataContainer, 0);
+  t.equal(computeColumnStats(values, table.fields[0].type).percentNulls, 1 / 3);
+  t.equal(table.getValue('id', 1), '9007199254740993', 'ordinary field access keeps the exact ID');
+
+  const filter = {
+    ...table.getColumnFilterProps('id'),
+    id: 'id-range',
+    dataId: [table.id],
+    name: ['id'],
+    fieldIdx: [0]
+  };
+  t.deepEqual(filter.domain, source.getColumnFilterProps('id').domain, 'restores the numeric range');
+  table.filterTableCPU([filter], []);
+  t.deepEqual(table.filteredIdxCPU, [0, 1], 'the default range includes both IDs');
   t.end();
 });
 

@@ -555,6 +555,59 @@ test('KeplerTable -> ordinary row access leaves numbers and strings unchanged', 
   t.end();
 });
 
+test('KeplerTable -> sorts inferred timestamps chronologically in both directions', t => {
+  const data = processCsvData(
+    [
+      'id,time',
+      'A,2024-01-01T00:00:00Z',
+      'B,2023-12-31T19:30:00-05:00',
+      'C,2024-01-01T01:00:00Z',
+      'empty,',
+      'B2,2024-01-01T00:30:00Z'
+    ].join('\n')
+  );
+  const table = new KeplerTable({color: [0, 0, 0]}).updateSchema({
+    ...data,
+    rows: [...data.rows, ['invalid', 'invalid']]
+  });
+  t.equal(table.getColumnField('time').type, ALL_FIELD_TYPES.timestamp, 'CSV infers timestamp');
+
+  const sortedIds = mode => {
+    sortDatasetByColumn(table, 'time', mode);
+    return table.sortOrder.map(index => table.dataContainer.valueAt(index, 0));
+  };
+  t.deepEqual(sortedIds('ASCENDING'), ['A', 'B', 'B2', 'C', 'empty', 'invalid']);
+  t.deepEqual(sortedIds('DESCENDING'), ['C', 'B', 'B2', 'A', 'empty', 'invalid']);
+  t.end();
+});
+
+test('KeplerTable -> sorts Arrow time and timestamp columns in both directions', t => {
+  for (const [type, values] of [
+    [
+      new arrow.TimeNanosecond(),
+      [null, 10_000_000_001n, 9_999_999_999n, 10_000_000_000n, 10_000_000_000n]
+    ],
+    [new arrow.TimestampMicrosecond('UTC'), [null, 10.125, -0.125, 10, 10]]
+  ]) {
+    const source = new arrow.Table({time: arrow.vectorFromArray(values, type)});
+    const table = new KeplerTable({color: [0, 0, 0]}).updateSchema(
+      processArrowBatches(source.batches)
+    );
+    t.equal(
+      table.getColumnField('time').type,
+      ALL_FIELD_TYPES.timestamp,
+      `${type} is a timestamp field`
+    );
+    t.equal(table.dataContainer.valueAt(1, 0), values[1], `${type} retains its native value`);
+
+    sortDatasetByColumn(table, 'time', 'ASCENDING');
+    t.deepEqual(table.sortOrder, [2, 3, 4, 1, 0], `${type} ascending`);
+    sortDatasetByColumn(table, 'time', 'DESCENDING');
+    t.deepEqual(table.sortOrder, [1, 3, 4, 2, 0], `${type} descending`);
+  }
+  t.end();
+});
+
 test('KeplerTable -> derived BigInt access preserves exact raw sorting', t => {
   const rows = [[9007199254740993n], [9007199254740992n], [null]];
   const source = new KeplerTable({color: [0, 0, 0]}).updateSchema({

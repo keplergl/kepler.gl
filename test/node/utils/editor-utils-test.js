@@ -568,6 +568,28 @@ test('editorLayerUtils -> two-click shapes omit degenerate guides and recover', 
   t.end();
 });
 
+test('editorLayerUtils -> sketch point radius units follow the map projection', t => {
+  const point = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 60]}};
+  for (const [globe, units] of [
+    [false, 'pixels'],
+    [true, 'meters']
+  ]) {
+    const layer = getEditorLayer({
+      editorMenuActive: false,
+      editor: INITIAL_VIS_STATE.editor,
+      featureCollection: {type: 'FeatureCollection', features: [point]},
+      selectedFeatureIndexes: [],
+      mapState: {globe: {enabled: globe}}
+    });
+    t.equal(
+      layer.getSubLayerProps({id: 'geojson'}).pointRadiusUnits,
+      units,
+      `draws points in ${units}`
+    );
+  }
+  t.end();
+});
+
 test('editorLayerUtils -> filter polygons are styled differently from sketches', t => {
   const sketch = {
     id: 'sketch-1',
