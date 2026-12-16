@@ -139,7 +139,7 @@ The upgrade to `react-redux@^9.1.0` drops the legacy context API. Ensure you are
 
 ### `react-intl` v7
 
-`react-intl` is upgraded to v7. If your app provides custom format configurations or uses `intlShape`, consult the [react-intl 7.x migration guide](https://formatjs.github.io/docs/react-intl/upgrade-guide-7x/).
+`react-intl` is upgraded to v7. If your app provides custom format configurations or uses `intlShape`, consult the [react-intl 7.x migration guide](https://formatjs.github.io/docs/react-intl/upgrade-guide-7.x/).
 
 ### Upgrading custom components
 
