@@ -241,6 +241,7 @@ import {
   setFilterGpuMode,
   sortDatasetByColumn
 } from '@kepler.gl/table';
+import {getPickedLayer, rememberPickedLayer} from './tooltip-picking';
 import {remapChartsForDataset} from './column-edit-reconcile';
 import * as chartFilters from './chart-cross-filter';
 import {
@@ -3723,7 +3724,7 @@ export const layerHoverUpdater = (
   ...state,
   hoverInfo: {
     // deck.gl info is mutable
-    ...action.info,
+    ...rememberPickedLayer(state.layers, action.info),
     ...(Number.isFinite(action.mapIndex) ? {mapIndex: action.mapIndex} : {})
   }
 });
@@ -3801,7 +3802,7 @@ export const layerClickUpdater = (
         pinned: state.mousePos.pinned ? null : cloneDeep(state.mousePos)
       }
     : state.mousePos,
-  clicked: action.info && action.info.picked ? action.info : null
+  clicked: action.info?.picked ? rememberPickedLayer(state.layers, action.info) : null
 });
 
 /**
@@ -4303,11 +4304,11 @@ export function refreshDatasetSuccessUpdater(
   // Picks identify rows by index, which a full refresh can reorder. Without
   // stable feature IDs, release only picks that refer to the replaced data.
   const isRefreshedPick = (info: VisState['clicked'] | VisState['hoverInfo']) =>
-    info && state.layers[info.layer?.props?.idx]?.config.dataId === dataId;
+    getPickedLayer(state.layers, info)?.config.dataId === dataId;
   const nextPickingState = {
     ...state,
     clicked: isRefreshedPick(state.clicked) ? null : state.clicked,
-    hoverInfo: isRefreshedPick(state.hoverInfo) ? null : state.hoverInfo
+    hoverInfo: isRefreshedPick(state.hoverInfo) ? clearHoverPick(state.hoverInfo) : state.hoverInfo
   };
   if (!schemaUnchanged) {
     return rebindLayersAndFiltersAfterSchemaChange(nextPickingState, dataId, datasets);
@@ -6192,6 +6193,11 @@ export function updateFileLoadingProgressUpdater(state, {fileName, progress}) {
   return pick_('fileLoadingProgress')(pick_(fileName)(merge_(progress)))(state);
 }
 
+function clearHoverPick(hoverInfo: VisState['hoverInfo']): VisState['hoverInfo'] {
+  // The map popover still needs the pointer's map index and coordinate.
+  return {...hoverInfo, picked: false, object: null, index: -1, layer: null};
+}
+
 type BinInputs = {data?: unknown; _filterData?: unknown};
 
 function clearStaleBinPicks(
@@ -6210,10 +6216,7 @@ function clearStaleBinPicks(
   const {clicked, hoverInfo} = picks;
   return {
     clicked: layer.isLayerHovered(clicked) ? null : clicked,
-    // Keep the pointer's map and coordinate for the coordinate tooltip.
-    hoverInfo: layer.isLayerHovered(hoverInfo)
-      ? {...hoverInfo, picked: false, object: null, index: -1, layer: null}
-      : hoverInfo
+    hoverInfo: layer.isLayerHovered(hoverInfo) ? clearHoverPick(hoverInfo) : hoverInfo
   };
 }
 

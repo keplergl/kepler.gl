@@ -49,6 +49,7 @@ import {
   getLayerAnimatedConfig
 } from '@kepler.gl/utils';
 import {arrayMove, generateHashId} from '@kepler.gl/common-utils';
+import {getPickedLayer} from './tooltip-picking';
 import {getLayerZoomOpacityFactor} from './interaction-utils';
 
 import {ThreeDBuildingLayer} from '@kepler.gl/deckgl-layers';
@@ -256,7 +257,7 @@ export function getLayerHoverProp({
     const {object, layer: overlay} = hoverInfo;
 
     // deckgl layer to kepler-gl layer
-    const layer = layers[overlay.props.idx];
+    const layer = getPickedLayer(layers, hoverInfo);
 
     // NOTE: for binary format GeojsonLayer, deck will return object=null but hoverInfo.index >= 0
     if (
