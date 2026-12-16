@@ -581,6 +581,33 @@ test('KeplerTable -> sorts inferred timestamps chronologically in both direction
   t.end();
 });
 
+test('KeplerTable -> sorts Arrow time and timestamp columns in both directions', t => {
+  for (const [type, values] of [
+    [
+      new arrow.TimeNanosecond(),
+      [null, 10_000_000_001n, 9_999_999_999n, 10_000_000_000n, 10_000_000_000n]
+    ],
+    [new arrow.TimestampMicrosecond('UTC'), [null, 10.125, -0.125, 10, 10]]
+  ]) {
+    const source = new arrow.Table({time: arrow.vectorFromArray(values, type)});
+    const table = new KeplerTable({color: [0, 0, 0]}).updateSchema(
+      processArrowBatches(source.batches)
+    );
+    t.equal(
+      table.getColumnField('time').type,
+      ALL_FIELD_TYPES.timestamp,
+      `${type} is a timestamp field`
+    );
+    t.equal(table.dataContainer.valueAt(1, 0), values[1], `${type} retains its native value`);
+
+    sortDatasetByColumn(table, 'time', 'ASCENDING');
+    t.deepEqual(table.sortOrder, [2, 3, 4, 1, 0], `${type} ascending`);
+    sortDatasetByColumn(table, 'time', 'DESCENDING');
+    t.deepEqual(table.sortOrder, [1, 3, 4, 2, 0], `${type} descending`);
+  }
+  t.end();
+});
+
 test('KeplerTable -> derived BigInt access preserves exact raw sorting', t => {
   const rows = [[9007199254740993n], [9007199254740992n], [null]];
   const source = new KeplerTable({color: [0, 0, 0]}).updateSchema({
