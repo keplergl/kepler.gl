@@ -1676,10 +1676,6 @@ export default function LayerConfiguratorFactory(
         meta: {featureTypes = {}}
       } = layer;
 
-      const booleanFields = visConfiguratorProps.fields.filter(
-        f => f.type === ALL_FIELD_TYPES.boolean
-      );
-
       const handleAngleBasedOnChange = (changes, prop) => {
         layerChannelConfigProps.onChange(changes, prop);
         const angleName = prop.replace('adjust', '');
@@ -1749,23 +1745,6 @@ export default function LayerConfiguratorFactory(
                 {...layer.visConfigSettings.useShortestPath}
                 {...visConfiguratorProps}
               />
-              {booleanFields.length > 0 && (
-                <SidePanelSection>
-                  <PanelLabel>
-                    <FormattedMessage id="layerVisConfigs.shortestPathField" />
-                  </PanelLabel>
-                  <FieldSelector
-                    fields={booleanFields}
-                    value={layer.config.visConfig.shortestPathField || 'placeholder.selectField'}
-                    onSelect={field =>
-                      visConfiguratorProps.onChange({
-                        shortestPathField: (field as Field | null)?.name || ''
-                      })
-                    }
-                    erasable
-                  />
-                </SidePanelSection>
-              )}
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
 

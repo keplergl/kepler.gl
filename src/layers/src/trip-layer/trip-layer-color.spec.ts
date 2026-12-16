@@ -165,6 +165,7 @@ describe('TripLayer antimeridian crossings', () => {
         ['t1', 0, sign * -179, '2024-01-01 00:10:00', 'Lyft']
       ]);
       const layer = makeTripLayer(table);
+      layer.updateLayerVisConfig({useShortestPath: true});
       const data = layer.formatLayerData({[table.id]: table}, null);
       const domain = layer.config.animation.domain!;
       const animationConfig = {domain, currentTime: domain[0] + 450000};
@@ -217,42 +218,51 @@ describe('TripLayer antimeridian crossings', () => {
       times: [[0, 300000, 600000]]
     },
     {
-      name: 'explicitly unwrapped coordinates',
+      name: 'explicitly unwrapped coordinates with shortest path off',
+      useShortestPath: false,
       lng: [181, 0, -179],
       paths: [[181, 0, -179]],
       times: [[0, 300000, 600000]]
     }
-  ])('preserves the route and timing for $name', async ({lng, paths, times}) => {
-    const table = await makeTripTable(
-      lng.map((x, i) => [
-        't1',
-        0,
-        x,
-        new Date(Date.UTC(2024, 0, 1, 0, i * 5)).toISOString(),
-        'Uber'
-      ])
-    );
-    const layer = makeTripLayer(table);
-    const data = layer.formatLayerData({[table.id]: table}, null);
-    const domain = layer.config.animation.domain!;
-    const [trail] = layer.renderLayer({
-      data,
-      gpuFilter: table.gpuFilter,
-      mapState: {zoom: 0},
-      animationConfig: {domain, currentTime: domain[1]}
-    });
-    expect(trail.props.data.map(d => trail.props.getPath(d).map(p => p[0]))).toEqual(paths);
-    expect(trail.props.data.map(d => trail.props.getTimestamps(d))).toEqual(times);
-  });
+  ])(
+    'preserves the route and timing for $name',
+    async ({lng, paths, times, useShortestPath = true}) => {
+      const table = await makeTripTable(
+        lng.map((x, i) => [
+          't1',
+          0,
+          x,
+          new Date(Date.UTC(2024, 0, 1, 0, i * 5)).toISOString(),
+          'Uber'
+        ])
+      );
+      const layer = makeTripLayer(table);
+      layer.updateLayerVisConfig({useShortestPath});
+      const data = layer.formatLayerData({[table.id]: table}, null);
+      const domain = layer.config.animation.domain!;
+      const [trail] = layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 0},
+        animationConfig: {domain, currentTime: domain[1]}
+      });
+      expect(trail.props.data.map(d => trail.props.getPath(d).map(p => p[0]))).toEqual(paths);
+      expect(trail.props.data.map(d => trail.props.getTimestamps(d))).toEqual(times);
+    }
+  );
 });
 
 describe('TripLayer saved maps', () => {
   const start = 1564174363;
 
-  function savedRoute(longitudes: number[]) {
+  function savedRoute(longitudes: number[], useShortestPath?: boolean) {
     const map = JSON.parse(JSON.stringify(syncedFilterWithTripLayerMap));
     const feature = map.datasets[1].data.allData[0][0];
     feature.geometry.coordinates = longitudes.map((lng, i) => [lng, 0, 0, start + i * 60]);
+    if (useShortestPath !== undefined) {
+      const {config} = map.config.config.visState.layers.find(l => l.type === 'trip');
+      config.visConfig.useShortestPath = useShortestPath;
+    }
     return {map, feature};
   }
 
@@ -303,7 +313,7 @@ describe('TripLayer saved maps', () => {
   });
 
   test('preserves the direction of a decimal 180° leg after a crossing', () => {
-    const {map} = savedRoute([179, -179, -179.9, 0.1]);
+    const {map} = savedRoute([179, -179, -179.9, 0.1], true);
     const {layer, trail, animationConfig} = reopen(map, 150);
     const path = trail.getPath(trail.data[trail.data.length - 1]);
     expect(path[path.length - 2][0]).toBeCloseTo(-179.9);
@@ -311,70 +321,104 @@ describe('TripLayer saved maps', () => {
     expect(layer.getDeckRenderCallbackData(animationConfig).data[0].position[0]).toBeCloseTo(-89.9);
   });
 
-  test.each([true, false])(
-    'round-trips per-trip routing with layer default %p',
-    useShortestPath => {
-      const {map, feature} = savedRoute([100, -90]);
+  test.each([undefined, false, true])('reopens a trip with shortest path set to %p', setting => {
+    const {map} = savedRoute([100, -90], setting);
+    const saved = JSON.parse(
+      exportToJsonString(KeplerGlSchema.save(mockStateWithSyncedFilterAndTripLayer(map)))
+    );
+    for (const file of [map, saved]) {
+      const {layer, trail, animationConfig} = reopen(file, 30);
+      expect(layer.config.visConfig.useShortestPath).toBe(setting === true);
+      expect(trail.data.map(row => trail.getPath(row).map(p => p[0]))).toEqual(
+        setting
+          ? [
+              [100, 180],
+              [-180, -90]
+            ]
+          : [[100, -90]]
+      );
+      const [frame] = layer.getDeckRenderCallbackData(animationConfig).data;
+      expect(frame.position[0]).toBe(setting ? -175 : 5);
+      expect(Math.abs(frame.orientation.yaw)).toBe(setting ? 0 : 180);
+    }
+  });
+
+  test.each([undefined, true])(
+    'restores a filtered, unwrapped table trip with shortest path %p',
+    setting => {
+      const {map} = savedRoute([], setting);
       const dataset = map.datasets[1].data;
-      dataset.fields.push({name: 'wrap', type: 'boolean', analyzerType: 'BOOLEAN'});
-      dataset.allData = [true, false, null].map((value, i) => [feature, String(i), value]);
-      const config = map.config.config.visState.layers.find(l => l.type === 'trip').config;
-      Object.assign(config.visConfig, {useShortestPath, shortestPathField: 'wrap'});
-      const saved = JSON.parse(
-        exportToJsonString(KeplerGlSchema.save(mockStateWithSyncedFilterAndTripLayer(map)))
+      dataset.fields = [
+        {name: 'id', type: 'string', analyzerType: 'STRING'},
+        {name: 'lat', type: 'real', analyzerType: 'FLOAT'},
+        {name: 'lng', type: 'real', analyzerType: 'FLOAT'},
+        {name: 'time', type: 'timestamp', format: 'X', analyzerType: 'DATETIME'},
+        {name: 'section', type: 'string', analyzerType: 'STRING'}
+      ];
+      dataset.allData = [
+        ['A', 0, 181, start, 'approach'],
+        ['A', 0, 100, start + 60, 'retained'],
+        ['A', 0, -90, start + 120, 'retained']
+      ];
+      const visState = map.config.config.visState;
+      const {config} = visState.layers.find(l => l.type === 'trip');
+      Object.assign(config, {
+        columnMode: 'table',
+        columns: {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'time'}
+      });
+      visState.filters = [
+        {
+          dataId: [dataset.id],
+          id: 'section-filter',
+          name: ['section'],
+          type: 'multiSelect',
+          value: ['retained'],
+          gpu: false
+        }
+      ];
+      enableModel(map);
+      const {
+        trail,
+        layer,
+        dataset: table,
+        animationConfig,
+        models: [model]
+      } = reopen(map);
+      expect(table.filteredIndex).toEqual([1, 2]);
+      expect(trail.data.map(row => trail.getPath(row).map(p => p[0]))).toEqual(
+        setting
+          ? [
+              [100, 180],
+              [-180, -90]
+            ]
+          : [[100, -90]]
       );
-      const {layer, trail, animationConfig} = reopen(saved, 30);
-      const frames = layer.getDeckRenderCallbackData(animationConfig).data;
-      expect(frames.map(f => f.position[0])).toEqual([-175, 5, useShortestPath ? -175 : 5]);
-      expect(frames.map(f => Math.abs(f.orientation.yaw))).toEqual([
-        0,
-        180,
-        useShortestPath ? 0 : 180
-      ]);
-      const uncut = trail.data.filter(
-        d => trail.getPath(d)[0][0] === 100 && trail.getPath(d)[1][0] === -90
-      );
-      expect(uncut.map(d => d.properties.index)).toEqual(useShortestPath ? [1] : [1, 2]);
+      const midpoint = setting ? -175 : 5;
+      expect(model.props.getPosition(model.props.data[0])[0]).toBe(midpoint);
+      expect(layer.getDeckRenderCallbackData(animationConfig).data[0].position[0]).toBe(midpoint);
     }
   );
 
-  test('uses the first chronological source row for a table trip override after filtering', () => {
-    const {map} = savedRoute([]);
-    const dataset = map.datasets[1].data;
-    dataset.fields = [
-      {name: 'id', type: 'string', analyzerType: 'STRING'},
-      {name: 'lat', type: 'real', analyzerType: 'FLOAT'},
-      {name: 'lng', type: 'real', analyzerType: 'FLOAT'},
-      {name: 'time', type: 'timestamp', format: 'X', analyzerType: 'DATETIME'},
-      {name: 'wrap', type: 'boolean', analyzerType: 'BOOLEAN'}
-    ];
-    dataset.allData = [
-      ['A', 0, 100, start + 60, true],
-      ['A', 0, -90, start + 120, true],
-      ['A', 0, 99, start, false]
-    ];
-    const config = map.config.config.visState.layers.find(l => l.type === 'trip').config;
-    Object.assign(config, {
-      columnMode: 'table',
-      columns: {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'time'}
-    });
-    config.visConfig.shortestPathField = 'wrap';
-    const {layer, dataset: table, animationConfig} = reopen(map);
-    const filteredTable = Object.assign(Object.create(table), {filteredIndex: [0, 1]});
-    const data = layer.formatLayerData({[table.id]: filteredTable}, null);
-    const [trail] = layer.renderLayer({
-      data,
-      animationConfig,
-      gpuFilter: table.gpuFilter,
-      mapState: {zoom: 0}
-    });
-    expect(data.data[0].geometry.coordinates).toHaveLength(2);
-    expect(trail.props.data).toHaveLength(1);
-    expect(layer.getDeckRenderCallbackData(animationConfig).data[0].position[0]).toBe(5);
-  });
+  test.each([undefined, true])(
+    'keeps a starting dateline leg on its departing edge with shortest path %p',
+    setting => {
+      const {map, feature} = savedRoute([180, 180, 179, -179], setting);
+      feature.geometry.coordinates.forEach((point, i) => {
+        point[1] = i;
+      });
+      const {layer, trail, animationConfig} = reopen(map, 30);
+      expect(
+        trail
+          .getPath(trail.data[0])
+          .slice(0, 2)
+          .map(p => p[0])
+      ).toEqual([180, 180]);
+      expect(layer.getDeckRenderCallbackData(animationConfig).data[0].position[0]).toBe(180);
+    }
+  );
 
   test('preserves per-vertex colors on both sides of a crossing', () => {
-    const {map, feature} = savedRoute([178, 179, -179, -178]);
+    const {map, feature} = savedRoute([178, 179, -179, -178], true);
     const colors = [
       [255, 0, 0],
       [0, 255, 0],
@@ -390,7 +434,7 @@ describe('TripLayer saved maps', () => {
   });
 
   test('restores packed RGBA colors and per-vertex widths on a split trip', () => {
-    const {map, feature} = savedRoute([178, 179, -179, -178]);
+    const {map, feature} = savedRoute([178, 179, -179, -178], true);
     const colors = [
       [255, 0, 0, 200],
       [0, 255, 0, 160],
@@ -411,7 +455,7 @@ describe('TripLayer saved maps', () => {
   });
 
   test.each([1, -1])('keeps the moving model on the visible edge for a dateline leg (%i)', sign => {
-    const {map, feature} = savedRoute([sign * 179, sign * -180, sign * -180]);
+    const {map, feature} = savedRoute([sign * 179, sign * -180, sign * -180], true);
     feature.geometry.coordinates.forEach((p, i) => {
       p[1] = i;
     });
@@ -433,7 +477,7 @@ describe('TripLayer saved maps', () => {
   });
 
   test('wraps an explicitly unwrapped marker when another trip needs the positive dateline edge', () => {
-    const {map} = savedRoute([350, 351, 352]);
+    const {map} = savedRoute([350, 351, 352], true);
     const {feature} = savedRoute([179, -180, -180]);
     map.datasets[1].data.allData.push([feature, 'B']);
     enableModel(map);
@@ -449,7 +493,7 @@ describe('TripLayer saved maps', () => {
 
   test('places the marker at the final vertex when a cut rounds to that vertex index', () => {
     const endpoint = -179.99999999999997;
-    const {map} = savedRoute([1, 15, 30, 45, 60, endpoint]);
+    const {map} = savedRoute([1, 15, 30, 45, 60, endpoint], true);
     enableModel(map);
     const {
       models: [model]
@@ -470,7 +514,7 @@ describe('TripLayer saved maps', () => {
   });
 
   test.each([1, -1])('keeps trail and marker on the authored 180° leg (direction %i)', sign => {
-    const {map} = savedRoute([sign * 179, sign * -179, sign]);
+    const {map} = savedRoute([sign * 179, sign * -179, sign], true);
     const {trail, layer, animationConfig} = reopen(map);
     const last = trail.data[trail.data.length - 1];
     const end = trail
@@ -505,6 +549,7 @@ describe('TripLayer saved maps', () => {
     const {config} = visState.layers.find(l => l.type === 'trip');
     config.columnMode = 'table';
     config.columns = {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'timestamp'};
+    config.visConfig.useShortestPath = true;
     visState.filters = [
       {
         id: 'speed',

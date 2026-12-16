@@ -42,9 +42,7 @@ import {
   getAnimationDomainFromTimestamps,
   isTripGeoJsonField,
   parseTripGeoJsonTimestamp,
-  getTripCrossingTest,
   getTripLongitude,
-  getTripModelGroups,
   createTripTrailsSelector,
   getTripVertexAccessor,
   TRIP_SEGMENT,
@@ -60,7 +58,6 @@ import {
   VisConfigNumber,
   VisConfigInput,
   VisConfigBoolean,
-  VisConfigSelection,
   VisConfigRange,
   LayerColumn,
   LayerTextLabel,
@@ -80,7 +77,6 @@ export type TripLayerVisConfigSettings = {
   colorRange: VisConfigColorRange;
   trailLength: VisConfigNumber;
   useShortestPath: VisConfigBoolean;
-  shortestPathField: VisConfigSelection;
   sizeScale: VisConfigNumber;
   adjustRoll: VisConfigNumber;
   adjustPitch: VisConfigNumber;
@@ -103,7 +99,6 @@ export type TripLayerVisConfig = {
   billboard: boolean;
   fadeTrail: boolean;
   useShortestPath: boolean;
-  shortestPathField: string;
   sizeScale: number;
   adjustRoll: number;
   adjustPitch: number;
@@ -160,7 +155,6 @@ export const tripVisConfigs: {
   trailLength: 'trailLength';
   fadeTrail: 'fadeTrail';
   useShortestPath: VisConfigBoolean;
-  shortestPathField: VisConfigSelection;
   billboard: 'billboard';
   sizeRange: 'strokeWidthRange';
   sizeScale: VisConfigNumber;
@@ -198,19 +192,11 @@ export const tripVisConfigs: {
   fadeTrail: 'fadeTrail',
   useShortestPath: {
     type: 'boolean',
-    defaultValue: true,
+    defaultValue: false,
     label: 'layerVisConfigs.useShortestPath',
     description: 'layerVisConfigs.useShortestPathDescription',
     group: PROPERTY_GROUPS.stroke,
     property: 'useShortestPath'
-  },
-  shortestPathField: {
-    type: 'select',
-    defaultValue: '',
-    options: [],
-    label: 'layerVisConfigs.shortestPathField',
-    group: PROPERTY_GROUPS.stroke,
-    property: 'shortestPathField'
   },
   billboard: 'billboard',
   sizeRange: 'strokeWidthRange',
@@ -345,18 +331,6 @@ export default class TripLayer extends Layer {
   dataToFeature: GeojsonDataMaps;
   dataToTimeStamp: any[];
   private getTripTrails = createTripTrailsSelector();
-  private _fields: Field[] = [];
-  private get shouldCutTrip() {
-    const {useShortestPath, shortestPathField} = this.config.visConfig;
-    return getTripCrossingTest(
-      this._fields,
-      this.dataToFeature,
-      this.config.columnMode === COLUMN_MODE_TABLE,
-      useShortestPath,
-      shortestPathField
-    );
-  }
-
   private _filteredTimestamps = new WeakMap<Feature, number[]>();
   getFeature: (columns: TripLayerColumnsConfig) => (dataContainer: DataContainerInterface) => any;
   _layerInfoModal: Record<string, () => JSX.Element>;
@@ -762,7 +736,6 @@ export default class TripLayer extends Layer {
       return oldLayerData;
     }
     const {dataContainer, gpuFilter, fields} = datasets[dataId];
-    this._fields = fields;
     const {data, triggerChanged} = this.updateData(datasets, oldLayerData);
     const {textLabel} = this.config;
 
@@ -946,11 +919,11 @@ export default class TripLayer extends Layer {
 
     const billboardWidthFactor = visConfig.billboard ? PROJECTED_PIXEL_SIZE_MULTIPLIER : 1;
 
-    const shouldCutTrip = this.shouldCutTrip;
+    const {useShortestPath} = visConfig;
     const layerProps = {
       ...baseLayerProps,
       ...data,
-      data: this.getTripTrails(data.data, shouldCutTrip),
+      data: useShortestPath ? this.getTripTrails(data.data) : data.data,
       getPath: d => d[TRIP_SEGMENT]?.path ?? data.getPath(d),
       getTimestamps: d => {
         const times = data.getTimestamps(d[TRIP_SEGMENT]?.object ?? d) || [];
@@ -962,9 +935,11 @@ export default class TripLayer extends Layer {
           return times[i] - domain0 + fraction * (times[Math.ceil(vertex)] - times[i]);
         });
       },
-      getColor: getTripVertexAccessor(data.getColor, 4),
-      getWidth: getTripVertexAccessor(data.getWidth, 1),
-      getFilterValue: getTripVertexAccessor(data.getFilterValue),
+      ...(useShortestPath && {
+        getColor: getTripVertexAccessor(data.getColor, 4),
+        getWidth: getTripVertexAccessor(data.getWidth, 1),
+        getFilterValue: getTripVertexAccessor(data.getFilterValue)
+      }),
       widthScale: visConfig.thickness * zoomFactor * zoomFactorValue * billboardWidthFactor,
       capRounded: true,
       jointRounded: true,
@@ -994,15 +969,14 @@ export default class TripLayer extends Layer {
     const layers: any[] = [new DeckGLTripsLayer(layerProps)];
     const scenegraph = this._getScenegraph();
     if (scenegraph?.url) {
-      const groups = getTripModelGroups(data.data, shouldCutTrip);
-      const models = groups.map((group, i) => {
-        return new DeckScenegraphLayer({
+      layers.push(
+        new DeckScenegraphLayer({
           ...baseLayerProps,
           // gpu data filtering is not supported at the moment in scenegraphLayer https://github.com/visgl/deck.gl/issues/8099
           extensions: [],
-          id: `${layerProps.id}-scenegraph${i ? '-dateline' : ''}`,
+          id: `${layerProps.id}-scenegraph`,
           ...data,
-          ...group,
+          wrapLongitude: !useShortestPath,
           opacity: 1.0,
           fetch: fetchGltf,
           scenegraph: scenegraph.url,
@@ -1018,7 +992,7 @@ export default class TripLayer extends Layer {
           updateTriggers: {
             getTransformMatrix: {
               currentTime: animationConfig.currentTime,
-              shouldCutTrip,
+              useShortestPath,
               rollField,
               pitchField,
               yawField,
@@ -1046,14 +1020,13 @@ export default class TripLayer extends Layer {
             },
             getPosition: {
               ...this.config.columns,
-              shouldCutTrip,
+              useShortestPath,
               currentTime: animationConfig.currentTime
             },
             getFilterValue: gpuFilter.filterValueUpdateTriggers
           }
-        });
-      });
-      layers.push(...models);
+        })
+      );
     }
 
     const hasTextLabels = this.config.textLabel.some(tl => tl.field);
@@ -1067,7 +1040,7 @@ export default class TripLayer extends Layer {
             updateTriggers: {
               getPosition: {
                 columns: this.config.columns,
-                shouldCutTrip,
+                useShortestPath,
                 currentTime: animationConfig.currentTime
               },
               getText: {
@@ -1247,7 +1220,7 @@ export default class TripLayer extends Layer {
         const advancement =
           idx > 0 ? (timeDiff === 0 ? 1 : (currentTime - timestamps[idx - 1]) / timeDiff) : 0;
 
-        const useShortestPath = this.shouldCutTrip(feature);
+        const {useShortestPath} = this.config.visConfig;
         if (interpolateCoords) {
           coords = interpolateArray(prevCoords, coords)(advancement);
           if (useShortestPath) {

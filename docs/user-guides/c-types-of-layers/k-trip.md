@@ -82,9 +82,7 @@ B,40.64222,-74.33001,1565578243
 
 - Dateline crossings
 
-  Under **Trail Length**, **Use shortest path** defaults to on. A leg from 100°E to 90°W travels 170° east across the dateline. Turn it off to follow the input longitudes and travel 190° west through Greenwich.
-
-  For a layer with both kinds of trips, select a boolean **Shortest path field**. A value of `true` uses the shorter arc, `false` follows the input, and an empty value uses the layer default. Table trips read the first chronological row for each trip ID, even if filtering hides that row.
+  Trips follow the input longitudes by default. Turn on **Use shortest path** under **Trail Length** to take the shorter route between each pair of consecutive points. For example, a leg from 100°E to 90°W follows the input 190° west through Greenwich by default, or 170° east across the dateline with the switch on.
 
 - Animation speed
 

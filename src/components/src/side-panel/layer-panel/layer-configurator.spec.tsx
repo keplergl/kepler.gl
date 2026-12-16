@@ -831,14 +831,11 @@ function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
   return {view, updateLayerConfig, updateLayerTextLabel, updateLayerVisConfig};
 }
 
-test('trip routing controls set a layer default or a boolean field override', async () => {
+test('trip shortest-path routing is off until enabled in the layer panel', async () => {
   const dataset = new KeplerTable({info: {id: 'trips', label: 'Trips'}, color: [0, 0, 0]});
   await dataset.importData({
     data: {
-      fields: [
-        {name: 'route', type: 'geojson', analyzerType: 'GEOMETRY'},
-        {name: 'wrap', type: 'boolean', analyzerType: 'BOOLEAN'}
-      ],
+      fields: [{name: 'route', type: 'geojson', analyzerType: 'GEOMETRY'}],
       rows: [
         [
           {
@@ -847,8 +844,7 @@ test('trip routing controls set a layer default or a boolean field override', as
               [100, 0, 0, 0],
               [-90, 0, 0, 60]
             ]
-          },
-          true
+          }
         ]
       ]
     }
@@ -863,14 +859,9 @@ test('trip routing controls set a layer default or a boolean field override', as
   const toggle = screen.getByLabelText('Use shortest path');
   const group = toggle.closest<HTMLElement>('.layer-config-group')!;
   fireEvent.click(group.querySelector<HTMLElement>('.layer-config-group__action svg')!);
-  expect(toggle).toBeChecked();
+  expect(toggle).not.toBeChecked();
   fireEvent.click(toggle);
-  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({useShortestPath: false});
-  fireEvent.click(within(group).getByText('Select a field'));
-  const menu = within(document.querySelector<HTMLElement>('.list-selector')!);
-  expect(menu.queryByText('route')).toBeNull();
-  fireEvent.click(menu.getByText('wrap'));
-  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({shortestPathField: 'wrap'});
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({useShortestPath: true});
 });
 
 test('label captions update only their own map when both maps use the same saved layer ID', async () => {
