@@ -6,8 +6,8 @@ import {act, createEvent, fireEvent, render, screen} from '@testing-library/reac
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 import {Deck, LayerManager, MapView, WebMercatorViewport} from '@deck.gl/core';
-// @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
-import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
+// @ts-expect-error The repository's deck.gl type augmentation omits these exports.
+import {_GlobeViewport as GlobeViewport, OrthographicView} from '@deck.gl/core';
 import {GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
 import {ScenegraphLayer} from '@deck.gl/mesh-layers';
 import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
@@ -804,6 +804,28 @@ describe('globe view transitions', () => {
     map.switchTo(false, 45);
     expect(map.projection()).toBeNull();
     expect(map.props().views).toBeInstanceOf(MapView);
+  });
+
+  test.each([
+    ['Mercator', [new MapView()], 'common'],
+    ['orthographic', new OrthographicView(), 'meters'],
+    ['globe', new KeplerGlobeView(), 'meters'],
+    ['mixed', [new MapView(), new KeplerGlobeView()], 'meters']
+  ] as const)('sizes points for the host %s view', (_name, views, units) => {
+    const layer = new KeplerGlLayers.PointLayer({dataId: 'points'});
+    const map = setup({
+      deckGlProps: {views: () => views},
+      generateDeckGLLayers: ({mapState}) =>
+        layer.renderLayer({
+          data: {data: [], getRadius: 1, textLabels: []},
+          gpuFilter: {},
+          mapState,
+          interactionConfig: {brush: {config: {size: 0}}},
+          visible: true
+        })
+    });
+    expect(map.props().views).toBe(views);
+    expect(map.props().layers[0].props.radiusUnits).toBe(units);
   });
 
   test('hands control back when the app supplies a view during the bend', () => {

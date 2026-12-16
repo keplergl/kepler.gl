@@ -6,7 +6,14 @@ import React, {Component, createRef} from 'react';
 import styled, {withTheme} from 'styled-components';
 import {Map as MapboxLegacyMap, MapRef} from 'react-map-gl/mapbox-legacy';
 import {Map as MaplibreMap} from '@vis.gl/react-maplibre';
-import {PickingInfo, MapView, type Layer as DeckLayer, type FilterContext} from '@deck.gl/core';
+import {
+  PickingInfo,
+  MapView,
+  WebMercatorViewport,
+  type View,
+  type Layer as DeckLayer,
+  type FilterContext
+} from '@deck.gl/core';
 import DeckGL from '@deck.gl/react';
 import {createSelector, Selector} from 'reselect';
 import {useDroppable} from '@dnd-kit/core';
@@ -1492,14 +1499,19 @@ export default function MapContainerFactory(
 
     _renderDeckOverlay(
       layersForDeck,
-      options: {primaryMap: boolean; isInteractive?: boolean; children?: React.ReactNode} = {
+      options: {
+        primaryMap: boolean;
+        isInteractive?: boolean;
+        children?: React.ReactNode;
+        views?: View | View[];
+        mapState?: MapState;
+      } = {
         primaryMap: false
       }
     ) {
       const {
         mapStyle,
         visState,
-        mapState,
         visStateActions,
         mapboxApiAccessToken,
         mapboxApiUrl,
@@ -1513,7 +1525,7 @@ export default function MapContainerFactory(
       } = this.props;
 
       const {hoverInfo, editor} = visState;
-      const {primaryMap, children} = options;
+      const {primaryMap, children, mapState = this.props.mapState} = options;
       const {globeTransition} = this.state;
       const isInteractive = options.isInteractive && !globeTransition;
 
@@ -1721,8 +1733,8 @@ export default function MapContainerFactory(
         ...globeLayers(globeTopLayers)
       ];
 
-      const views = deckGlProps?.views
-        ? deckGlProps?.views()
+      const views = options.views
+        ? options.views
         : isGlobeMode
         ? new KeplerGlobeView({
             // Deck keys the native basemap subtree by view ID. Keep the flat
@@ -2127,6 +2139,23 @@ export default function MapContainerFactory(
       const useMapboxAdapter = ResolvedMapComponent === MapboxLegacyMap;
 
       const internalViewState = this.context?.getInternalViewState(index);
+      const views = this.props.deckGlProps?.views?.();
+      const camera = internalViewState ?? mapState;
+      // A single layer tree is shared by all views. Use Mercator units only when
+      // every host view projects them the same way as the built-in flat map.
+      const viewProps = {
+        views,
+        mapState: views
+          ? {
+              ...mapState,
+              useMercatorSymbolSizing: [views].flat(Infinity).every(
+                view =>
+                  view?.getViewportType?.(view.filterViewState?.(camera) ?? camera) ===
+                  WebMercatorViewport
+              )
+            }
+          : mapState
+      };
       const annotationZoom = internalViewState?.zoom ?? mapState.zoom;
       const configMaxPitch = mapState.maxPitch ?? getApplicationConfig().maxPitch;
       const effectiveMaxPitch = useMapboxAdapter
@@ -2163,6 +2192,7 @@ export default function MapContainerFactory(
         ? {opacity: `var(--kepler-flat-opacity, ${globeTransition.nativeOpacity})`}
         : undefined;
       const deck = this._renderDeckOverlay(layersForDeck, {
+        ...viewProps,
         primaryMap: true,
         isInteractive: true,
         children: (
@@ -2201,7 +2231,7 @@ export default function MapContainerFactory(
         <LegendHighlightContext.Provider value={this._legendHighlight()}>
           {showMapControl && (
             <MapControl
-              mapState={mapState}
+              mapState={viewProps.mapState}
               cameraBookmarks={visState.cameraBookmarks}
               cameraTour={visState.cameraTour}
               effects={this.props.animationSourceEffects ?? visState.effects}
@@ -2345,7 +2375,7 @@ export default function MapContainerFactory(
           {hasGeocoderLayer
             ? this._renderDeckOverlay(
                 {[GEOCODER_LAYER_ID]: hasGeocoderLayer},
-                {primaryMap: false, isInteractive: false}
+                {...viewProps, primaryMap: false, isInteractive: false}
               )
             : null}
           {!globeTransition && this._renderMapPopover()}

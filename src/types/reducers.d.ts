@@ -30,6 +30,8 @@ export type MapState = {
   maxBounds?: Bounds;
   initialState?: any;
   scale?: number;
+  /** Render-only override when the host supplies deck.gl views. */
+  useMercatorSymbolSizing?: boolean;
   /** Layer rendering parameters forwarded from visState for use during layer construction in globe mode. */
   layerParameters?: Record<string, string | boolean>;
 

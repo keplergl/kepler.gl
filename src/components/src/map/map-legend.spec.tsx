@@ -3,6 +3,8 @@
 
 import React from 'react';
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {WebMercatorViewport} from '@deck.gl/core';
+import {DEFAULT_GLOBE_CONFIG} from '@kepler.gl/constants';
 import {UIStateActions} from '@kepler.gl/actions';
 import {INITIAL_MAP_STATE} from '@kepler.gl/reducers';
 import {Layer, LayerClasses} from '@kepler.gl/layers';
@@ -20,7 +22,7 @@ import {IntlWrapper} from 'test/helpers/component-jest-utils';
 
 import MapControlPanelFactory from './map-control-panel';
 import {DraggableLegend} from './map-legend-panel';
-import MapLegendFactory, {LayerLegendHeaderFactory} from './map-legend';
+import MapLegendFactory, {LayerLegendHeaderFactory, LayerRadiusLegend} from './map-legend';
 
 const LayerLegendHeader = LayerLegendHeaderFactory();
 const MapLegend = MapLegendFactory(LayerLegendHeader, () => null);
@@ -30,6 +32,55 @@ const wrappers = ({children}: React.PropsWithChildren) => (
   </ThemeProvider>
 );
 const renderLegend = (component: React.ReactElement) => render(component, {wrapper: wrappers});
+
+test.each([
+  ['point', 'size', false, 'flat'],
+  ['icon', 'size', false, 'flat'],
+  ['geojson', 'radius', false, 'flat'],
+  ['point', 'size', true, 'flat'],
+  ['icon', 'size', true, 'flat'],
+  ['point', 'size', false, 'globe'],
+  ['point', 'size', false, 'host globe']
+] as const)(
+  '%s radius legend at 0° and 60° (%s, fixed=%s, view=%s)',
+  (type, key, fixed, viewMode) => {
+    const layer: Layer = new LayerClasses[type]({dataId: 'observations'});
+    const channel = layer.getLegendVisualChannels()[key];
+    layer.updateLayerConfig({
+      [channel.field]: {name: 'quantity', type: 'real'},
+      [channel.domain]: [0, 100],
+      [channel.scale]: 'sqrt'
+    });
+    layer.updateLayerVisConfig({[channel.range]: [0, 100], fixedRadius: fixed});
+
+    const camera = {
+      ...INITIAL_MAP_STATE,
+      zoom: 14,
+      ...(viewMode === 'host globe' && {useMercatorSymbolSizing: false}),
+      globe: {config: DEFAULT_GLOBE_CONFIG, enabled: viewMode === 'globe'}
+    };
+    const legend = (latitude: number) => (
+      <LayerRadiusLegend
+        layer={layer}
+        visualChannel={channel}
+        width={240}
+        mapState={{...camera, latitude}}
+      />
+    );
+    const view = renderLegend(legend(0));
+    for (const latitude of [0, 60]) {
+      view.rerender(legend(latitude));
+      const circles = Array.from(view.container.querySelectorAll('svg circle'));
+      const largest = Math.max(...circles.map(circle => Number(circle.getAttribute('r'))));
+      const viewport = new WebMercatorViewport({
+        ...camera,
+        latitude: fixed || viewMode !== 'flat' ? latitude : 0
+      });
+      // The legend leaves one pixel of the outer radius for the circle's stroke.
+      expect(largest + 1).toBeCloseTo(100 / viewport.metersPerPixel, 5);
+    }
+  }
+);
 
 const layer = {
   id: 'points',
