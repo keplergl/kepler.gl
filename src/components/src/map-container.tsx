@@ -178,6 +178,15 @@ const MAP_STYLE: {[key: string]: React.CSSProperties} = {
 
 const LOCALE_CODES_ARRAY = Object.keys(LOCALE_CODES);
 
+function hasFeatureInfoRows(data: unknown): boolean {
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    (('rasterFeatureData' in data && Array.isArray(data.rasterFeatureData)) ||
+      ('wmsFeatureData' in data && Array.isArray(data.wmsFeatureData)))
+  );
+}
+
 interface StyledMapContainerProps {
   $mixBlendMode?: string;
   $mapLibCssClass: string;
@@ -1247,12 +1256,12 @@ export default function MapContainerFactory(
           datasets,
           comparisonLayer: compareMode ? layerHoverProp : null
         });
-        // Row indexes are local to each dataset. Never read a pinned row
-        // using a different dataset's accessors.
+        // Row indexes are dataset-local. Raster and WMS feature info carries values by name.
         if (
           layerHoverProp &&
           layerPinnedProp &&
-          layerHoverProp.layer.config.dataId === layerPinnedProp.layer.config.dataId
+          (layerHoverProp.layer.config.dataId === layerPinnedProp.layer.config.dataId ||
+            (hasFeatureInfoRows(layerHoverProp.data) && hasFeatureInfoRows(layerPinnedProp.data)))
         ) {
           layerHoverProp.primaryData = layerPinnedProp.data;
           layerHoverProp.compareType = interactionConfig.tooltip.config.compareType;
