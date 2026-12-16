@@ -20,6 +20,7 @@ import LayerConfiguratorFactory from './layer-configurator';
 import LayerPanelHeaderFactory from './layer-panel-header';
 import LayerJsonEditorFactory from './layer-json-editor';
 import {isJsonEditorEnabled} from '../../common/json-editor-utils';
+import {SidebarLeftInsetContext} from '../side-bar';
 
 type LayerPanelProps = {
   className?: string;
@@ -78,6 +79,9 @@ function LayerPanelFactory(
   LayerJsonEditor: ReturnType<typeof LayerJsonEditorFactory>
 ): React.ComponentType<LayerPanelProps> {
   class LayerPanel extends Component<LayerPanelProps, {isJsonEditorActive: boolean}> {
+    static contextType = SidebarLeftInsetContext;
+    declare context: React.ContextType<typeof SidebarLeftInsetContext>;
+
     state = {isJsonEditorActive: false};
     updateLayerConfig = (newProp: Partial<LayerBaseConfig>) => {
       this.props.layerConfigChange(this.props.layer, newProp);
@@ -142,8 +146,18 @@ function LayerPanelFactory(
 
     _zoomToLayer: MouseEventHandler = e => {
       e?.stopPropagation();
-      const bounds = this.props.layer?.meta?.bounds;
-      bounds && this.props.zoomToLayer(bounds);
+      const {layer, mapState, zoomToLayer} = this.props;
+      const bounds = layer?.meta?.bounds;
+      if (!bounds) return;
+
+      if (mapState && !mapState.isSplit && !mapState.globe?.enabled && !mapState.pitch) {
+        const left = this.context?.() ?? 0;
+        if (left > 0 && left < mapState.width) {
+          zoomToLayer(bounds, {left});
+          return;
+        }
+      }
+      zoomToLayer(bounds);
     };
 
     _duplicateLayer: MouseEventHandler = e => {

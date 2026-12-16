@@ -32,6 +32,7 @@ import {
   LayerOrderGroup,
   ProtoDataset,
   ChartConfig,
+  DatasetAttribution,
   CameraBookmark,
   CameraTour
 } from '@kepler.gl/types';
@@ -39,6 +40,9 @@ import {createAction} from '@reduxjs/toolkit';
 
 // TODO - import LoaderObject type from @loaders.gl/core when supported
 // TODO - import LoadOptions type from @loaders.gl/core when supported
+
+export const undoLayerEdit = createAction(ActionTypes.UNDO_LAYER_EDIT);
+export const redoLayerEdit = createAction(ActionTypes.REDO_LAYER_EDIT);
 
 export type ApplyLayerConfigUpdaterAction = {
   oldLayerId: string;
@@ -852,6 +856,11 @@ export function removeChart(
     id
   };
 }
+
+/** Replace the credits authored for this map. */
+export const setAdditionalAttributions = createAction<DatasetAttribution[]>(
+  ActionTypes.SET_ADDITIONAL_ATTRIBUTIONS
+);
 
 /** Replace the ordered collection of saved camera bookmarks. */
 export const setCameraBookmarks = createAction<CameraBookmark[]>(ActionTypes.SET_CAMERA_BOOKMARKS);
@@ -1883,7 +1892,7 @@ export type OnMouseMoveUpdaterAction = {
 /**
  * Trigger map mouse moveevent, payload would be
  * React-map-gl MapLayerMouseEvent
- * https://visgl.github.io/react-map-gl/docs/api-reference/types#maplayermouseevent
+ * https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
  *
  * @memberof visStateActions
  * @param evt - MapLayerMouseEvent

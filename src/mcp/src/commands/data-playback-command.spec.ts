@@ -3,7 +3,7 @@
 
 import KeplerTable from '@kepler.gl/table';
 import {KeplerGlLayers} from '@kepler.gl/layers';
-import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {addFilter, addLayer, setFilter} from '@kepler.gl/actions';
 import {
   INITIAL_MAP_STATE,
@@ -168,6 +168,43 @@ describe('map.data-playback', () => {
     expect(ctx.getVisState().filters[0].value).toEqual([START - DAY / 2, START]);
   });
 
+  it('counts all rows of a trip added after a GPU time filter on another dataset', async () => {
+    const {ctx, dispatch, setState} = await makeContext();
+    const state = ctx.getVisState();
+    expect(state.filters[0]).toMatchObject({dataId: ['observations'], gpu: true});
+    const trip = new KeplerTable({info: {id: 'trips'}, color: [1, 2, 3]});
+    trip.updateSchema({
+      fields: [
+        {name: 'id', type: 'string'},
+        {name: 'lat', type: 'real'},
+        {name: 'lng', type: 'real'},
+        {name: 'timestamp', type: 'timestamp'}
+      ],
+      rows: [
+        ['b', 37.77, -122.44, START],
+        ['b', 37.77, -122.42, START + 60_000],
+        ['b', 37.77, -122.4, START + 120_000]
+      ]
+    });
+    setState({...state, datasets: {...state.datasets, trips: trip}});
+    dispatch(
+      addLayer({
+        id: 'trip-layer',
+        type: 'trip',
+        config: {
+          dataId: 'trips',
+          columnMode: 'table',
+          columns: {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'timestamp'}
+        }
+      })
+    );
+    const result = await execute(getDataPlaybackCommand(ctx), {
+      action: 'get',
+      target: {layerId: 'trip-layer'}
+    });
+    expect(result).toMatchObject({success: true, data: {visibleCounts: {trips: 3}}});
+  });
+
   it('controls the shared native trip clock and stops competing filter playback', async () => {
     const {ctx, target, setState} = await makeContext();
     setState({
@@ -202,6 +239,44 @@ describe('map.data-playback', () => {
     expect((await execute(command, {action: 'reset', target: layerTarget})).data.selectedTime).toBe(
       START
     );
+  });
+
+  it('keeps explicit Zarr axis playback separate from an automatic Zarr time axis', async () => {
+    const {ctx, dispatch, setState} = await makeContext();
+    const timeSteps = [START, START + DAY, START + 2 * DAY];
+    const time = {name: 'time', kind: 'time', size: timeSteps.length, values: timeSteps};
+    const raster = new KeplerTable({
+      info: {id: 'raster', label: 'Raster', type: DatasetType.ZARR},
+      color: [255, 0, 0],
+      disableDataOperation: true,
+      metadata: {
+        variables: [{path: 'climate', nonSpatialDims: [time], timeDimension: time}]
+      }
+    });
+    setState({...ctx.getVisState(), datasets: {...ctx.getVisState().datasets, raster}});
+    dispatch(addLayer({id: 'automatic', type: 'zarr', config: {dataId: raster.id}}));
+    dispatch(
+      addLayer({
+        id: 'explicit',
+        type: 'zarr',
+        config: {dataId: raster.id, visConfig: {zarrAxis: {kind: 'dimension', dimension: 'time'}}}
+      })
+    );
+
+    const command = getDataPlaybackCommand(ctx);
+    expect(await execute(command, {action: 'play', target: {layerId: 'automatic'}})).toMatchObject({
+      success: true,
+      data: {clock: 'layer', layerIds: ['automatic'], timeSteps, isAnimating: true}
+    });
+    dispatch.mockClear();
+    for (const action of ['get', 'pause']) {
+      expect(await execute(command, {action, target: {layerId: 'explicit'}})).toMatchObject({
+        success: false,
+        error: expect.stringMatching(/unsupported.*map\.set-layer-options/i)
+      });
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(ctx.getVisState().animationConfig.isAnimating).toBe(true);
   });
 
   it('resolves a layer linked to Time Filter Sync to its filter clock', async () => {

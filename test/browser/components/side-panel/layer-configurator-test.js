@@ -14,7 +14,7 @@ import {KeplerTable} from '@kepler.gl/table';
 import {Int64, Uint64, Table, vectorFromArray} from 'apache-arrow';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import {VisStateActions} from '@kepler.gl/actions';
-import {visStateReducer} from '@kepler.gl/reducers';
+import {mergeLayers, serializeLayer, visStateReducer} from '@kepler.gl/reducers';
 import {DEFAULT_TEXT_LABEL} from '@kepler.gl/constants';
 
 import {
@@ -23,6 +23,7 @@ import {
   LayerColumnConfigFactory,
   LayerConfigGroupFactory,
   TextLabelPanelFactory,
+  RootContext,
   RangeSliderFactory,
   ColorSelectorFactory,
   FieldSelectorFactory,
@@ -41,7 +42,12 @@ import {
 import {LayerClasses} from '@kepler.gl/layers';
 import {messages} from '@kepler.gl/localization';
 
-import {StateWFiles, StateWTripGeojson, testCsvDataId} from 'test/helpers/mock-state';
+import {
+  StateWFiles,
+  StateWTripGeojson,
+  testCsvDataId,
+  testGeoJsonDataId
+} from 'test/helpers/mock-state';
 import {
   IntlWrapper,
   mountWithTheme,
@@ -60,7 +66,6 @@ const LayerColumnConfig = appInjector.get(LayerColumnConfigFactory);
 const LayerConfigGroup = appInjector.get(LayerConfigGroupFactory);
 const ColumnSelector = appInjector.get(ColumnSelectorFactory);
 const FieldSelector = appInjector.get(FieldSelectorFactory);
-const TextLabelPanel = appInjector.get(TextLabelPanelFactory);
 
 // components
 const openModal = () => {};
@@ -168,18 +173,216 @@ test('Components -> LayerConfigurator.mount -> default prop 1', t => {
 
 test('Components -> LayerConfigurator localizes the aggregation count label', t => {
   const layer = new KeplerGlLayers.ClusterLayer({id: 'cluster', dataId: testCsvDataId});
-  const wrapper = mountWithTheme(
+  const changed = sinon.spy();
+  layer.updateLayerConfig({
+    textLabel: [{...layer.config.textLabel[0], anchor: 'end', alignment: 'bottom'}]
+  });
+  const view = renderWithTheme(
     <IntlWrapper locale="es">
-      <LayerConfigurator {...defaultProps} layer={layer} />
+      <LayerConfigurator {...defaultProps} layer={layer} updateLayerTextLabel={changed} />
     </IntlWrapper>
   );
-
+  const heading = within(view.container).getByText(messages.es['panel.text.label']);
+  fireEvent.click(heading);
   t.ok(
-    wrapper.find(TextLabelPanel).text().includes('Recuento de puntos'),
+    within(heading.closest('.layer-config-group')).getByText('Recuento de puntos'),
     'should render the localized Point Count field name'
   );
-
+  const labels = within(heading.closest('.layer-config-group'));
+  fireEvent.click(
+    labels.getByRole('button', {name: messages.es['annotationManager.textPlacement']})
+  );
+  t.ok(
+    labels.getByRole('radio', {name: 'Arriba a la izquierda', checked: true}),
+    'saved aggregate baseline places the count above left'
+  );
+  fireEvent.click(labels.getByRole('radio', {name: 'Abajo a la derecha'}));
+  t.deepEqual(
+    changed.args,
+    [
+      [0, 'anchor', 'start'],
+      [0, 'alignment', 'top']
+    ],
+    'aggregate placement sets the correct anchor and text baseline'
+  );
+  view.unmount();
   t.end();
+});
+
+function addLabelInConfigurator(state, fieldTitle) {
+  const [layer] = state.layers;
+  const mapRoot = React.createRef();
+  const view = renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator
+        {...defaultProps}
+        layer={layer}
+        updateLayerTextLabel={(idx, prop, value) => {
+          state = visStateReducer(
+            state,
+            VisStateActions.layerTextLabelChange(layer, idx, prop, value)
+          );
+        }}
+      />
+    </IntlWrapper>,
+    {
+      wrapper: ({children}) => (
+        <RootContext.Provider value={mapRoot}>
+          <div ref={mapRoot}>{children}</div>
+        </RootContext.Provider>
+      )
+    }
+  );
+  try {
+    const editor = within(view.container);
+    fireEvent.click(editor.getByRole('button', {name: 'Add label'}));
+    fireEvent.click(within(editor.getByRole('dialog')).getByText(fieldTitle));
+    return state.layers[0].config.textLabel;
+  } finally {
+    view.unmount();
+  }
+}
+
+test('Components -> adding Point Count after converting a point layer with a cleared styled label', t => {
+  const initial = StateWFiles.visState;
+  const point = new LayerClasses.point({dataId: testCsvDataId});
+  point.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [{...DEFAULT_TEXT_LABEL, field: null, size: 32}]
+  });
+  const state = visStateReducer(
+    {...initial, layers: [point], layerData: [initial.layerData[0]]},
+    VisStateActions.layerTypeChange(point, 'cluster')
+  );
+  const [cluster] = state.layers;
+  t.notOk(
+    cluster.config.textLabel.some(label => label.field),
+    'conversion leaves the layer unlabeled'
+  );
+  const labels = addLabelInConfigurator(state, 'Point Count');
+  t.equal(labels.length, 1, 'creates one count label');
+  const [count] = labels;
+  t.equal(count.field.name, 'pointCount', 'assigns the synthetic count field');
+  t.equal(count.size, DEFAULT_TEXT_LABEL.size, 'discards the cleared point label size');
+  t.deepEqual([count.anchor, count.alignment], ['middle', 'center'], 'centers the count');
+  t.equal(count.collisionEnabled, true, 'filters overlapping counts');
+  t.equal(count.outlineWidth, 1, 'uses the count outline');
+  t.end();
+});
+
+test('Components -> reopening an older aggregate map and adding Point Count', t => {
+  const initial = StateWFiles.visState;
+  const field = initial.datasets[testCsvDataId].fields[0];
+  for (const type of ['cluster', 'grid', 'hexagon']) {
+    const layer = new LayerClasses[type]({
+      dataId: testCsvDataId,
+      columns: initial.layers[0].config.columns
+    });
+    // Older conversions copied the Point layer's dataset labels and empty slots.
+    layer.updateLayerConfig({
+      textLabel: [
+        {...DEFAULT_TEXT_LABEL, field},
+        {...DEFAULT_TEXT_LABEL, size: 31}
+      ]
+    });
+    const saved = serializeLayer(layer, initial.schema);
+    const reopened = mergeLayers(
+      {...initial, layers: [], layerOrder: [], layerData: []},
+      [saved],
+      true
+    );
+    t.notOk(
+      reopened.layers[0].config.textLabel.some(label => label.field),
+      `${type} reopens unlabeled`
+    );
+    const labels = addLabelInConfigurator(reopened, 'Point Count');
+    t.deepEqual(
+      labels.map(label => [label.field?.name, label.field?.fieldIdx, label.collisionEnabled]),
+      [['pointCount', -1, true]],
+      `${type} adds one synthetic count with collision filtering enabled`
+    );
+  }
+  t.end();
+});
+
+test('Components -> first label added after switching back to Point uses point styling', t => {
+  const initial = StateWFiles.visState;
+  const field = initial.datasets[testCsvDataId].fields[0];
+  for (const type of ['cluster', 'grid', 'hexagon']) {
+    for (const status of ['active', 'cleared', 'never enabled']) {
+      const point = new LayerClasses.point({dataId: testCsvDataId});
+      const [pointDefault] = point.config.textLabel;
+      point.updateLayerConfig({
+        ...initial.layers[0].config,
+        textLabel: [{...pointDefault, field: status === 'never enabled' ? null : field}]
+      });
+      let state = visStateReducer(
+        {...initial, layers: [point], layerData: [initial.layerData[0]]},
+        VisStateActions.layerTypeChange(point, type)
+      );
+      if (status === 'cleared') {
+        state = visStateReducer(
+          state,
+          VisStateActions.layerTextLabelChange(state.layers[0], 0, 'field', null)
+        );
+      }
+      const back = visStateReducer(
+        state,
+        VisStateActions.layerTypeChange(state.layers[0], 'point')
+      );
+      t.deepEqual(
+        addLabelInConfigurator(back, field.displayName || field.name),
+        [{...pointDefault, field}],
+        `first Point label uses its own defaults after ${type} with Point Count ${status}`
+      );
+    }
+  }
+  t.end();
+});
+
+test('Components -> GeoJSON label placement uses the selected side of the centroid', t => {
+  const {datasets} = StateWFiles.visState;
+  const dataset = datasets[testGeoJsonDataId];
+  const [props] = LayerClasses.geojson.findDefaultLayerProps(dataset).props;
+  const layer = new LayerClasses.geojson({...props, dataId: dataset.id});
+  layer.setInitialLayerConfig(dataset);
+  const field = dataset.fields.find(f => f.name === 'ZIP_CODE');
+  layer.updateLayerConfig({
+    textLabel: [{...DEFAULT_TEXT_LABEL, field, anchor: 'middle', alignment: 'top'}]
+  });
+  const changed = sinon.spy();
+  const view = renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator {...defaultProps} layer={layer} updateLayerTextLabel={changed} />
+    </IntlWrapper>
+  );
+  try {
+    const labels = within(view.container);
+    fireEvent.click(labels.getByRole('button', {name: 'Show label settings'}));
+    fireEvent.click(labels.getByRole('button', {name: 'Placement'}));
+    t.ok(labels.getByRole('radio', {name: 'Below', checked: true}), 'reads the saved baseline');
+    t.ok(changed.notCalled, 'opening the picker preserves the saved placement');
+    fireEvent.click(labels.getByRole('radio', {name: 'Above'}));
+    t.deepEqual(
+      changed.args,
+      [[0, 'alignment', 'bottom']],
+      'Above puts the bottom edge at the centroid'
+    );
+    const [index, property, value] = changed.firstCall.args;
+    layer.updateLayerConfig({textLabel: [{...layer.config.textLabel[index], [property]: value}]});
+    const [, label] = layer.renderLayer({
+      data: layer.formatLayerData(datasets, {}),
+      gpuFilter: dataset.gpuFilter,
+      visible: true,
+      interactionConfig: {tooltip: {enabled: false}},
+      mapState: StateWFiles.mapState
+    });
+    t.equal(label.props.getAlignmentBaseline, 'bottom', 'draws the text above its coordinate');
+    t.deepEqual(label.props.getPixelOffset, [0, 0], 'keeps the text baseline at the centroid');
+  } finally {
+    view.unmount();
+    t.end();
+  }
 });
 
 test('Components -> LayerConfigurator switches cluster radius units and preserves both values', t => {
@@ -252,7 +455,7 @@ test('Components -> LayerConfigurator switches cluster radius units and preserve
   }
 });
 
-test('Components -> TextLabelPanel -> skips camera renders and follows label, field and locale updates', t => {
+test('Components -> TextLabelPanel -> edits one label at a time and follows field and locale updates', async t => {
   const rendered = sinon.spy();
   const Panel = TextLabelPanelFactory(
     appInjector.get(RangeSliderFactory),
@@ -284,14 +487,22 @@ test('Components -> TextLabelPanel -> skips camera renders and follows label, fi
     <IntlWrapper locale={locale}>
       <Panel
         id={layer.id}
+        enableAngleField
         fields={fields}
         textLabel={layer.config.textLabel}
         updateLayerTextLabel={onChange}
       />
     </IntlWrapper>
   );
+  const root = React.createRef();
   const view = render(panel(), {
-    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+    wrapper: ({children}) => (
+      <ThemeProvider theme={theme}>
+        <RootContext.Provider value={root}>
+          <div ref={root}>{children}</div>
+        </RootContext.Provider>
+      </ThemeProvider>
+    )
   });
   const inputs = () => view.container.querySelectorAll('.kg-range-slider__input');
   try {
@@ -299,53 +510,298 @@ test('Components -> TextLabelPanel -> skips camera renders and follows label, fi
     view.rerender(panel());
     t.ok(rendered.notCalled, 'unchanged camera-driven parent renders skip label controls');
 
+    const text = within(view.container);
+    const user = userEvent.setup();
+    const fieldName = field => field.displayName || field.name;
+    const addButton = () => text.getByRole('button', {name: 'Add label'});
+    const popup = () => within(text.getByRole('dialog'));
+    const chooseField = field => fireEvent.click(popup().getByText(fieldName(field)));
+    const search = value => fireEvent.change(popup().getByRole('textbox'), {target: {value}});
+    const removeButton = () => text.getByRole('button', {name: /^Remove label for /});
+    const selected = () =>
+      removeButton().getAttribute('aria-label').slice('Remove label for '.length);
+    const select = (field, occurrence) => {
+      fireEvent.click(text.getByText(selected()));
+      fireEvent.click(popup().getByText((occurrence ? `${occurrence}. ` : '') + fieldName(field)));
+    };
+    const remove = () => fireEvent.click(removeButton());
+    const editSize = value => {
+      const [input] = inputs();
+      fireEvent.change(input, {target: {value: String(value)}});
+      fireEvent.blur(input);
+    };
+
+    t.equal(inputs().length, 0, 'the empty label offers a field picker without style controls');
     const previousLabels = layer.config.textLabel;
-    fireEvent.change(inputs()[0], {target: {value: '24'}});
-    fireEvent.blur(inputs()[0]);
+    fireEvent.click(addButton());
+    t.notOk(popup().queryByRole('checkbox'), 'Add offers a single field selection');
+    chooseField(fields[0]);
+    t.notOk(text.queryByRole('dialog'), 'choosing one field closes the picker immediately');
+    t.equal(selected(), fieldName(fields[0]), 'the first label opens without confirmation');
+    fireEvent.click(addButton());
+    search(fieldName(fields[1]));
+    chooseField(fields[1]);
+    t.deepEqual(
+      layer.config.textLabel.map(label => label.field.name),
+      fields.slice(0, 2).map(field => field.name),
+      'each visit adds a single label'
+    );
+    t.notEqual(
+      layer.config.textLabel[0].alignment,
+      layer.config.textLabel[1].alignment,
+      'the new label takes a free position'
+    );
+    t.equal(selected(), fieldName(fields[1]), 'the newly added label opens');
+    t.equal(text.getAllByLabelText('Font size').length, 1, 'only one label editor is mounted');
+    t.notOk(text.queryByText(fieldName(fields[0])), 'inactive fields only appear in the picker');
+    const originalColor = layer.config.textLabel[0].color;
+    const colorRow = text.getByRole('group', {name: 'Color'});
+    const swatch = row => row.querySelector('.color-selector__selector__block');
+    const palette = row => row.querySelector('.single-color-palette');
+    fireEvent.click(swatch(colorRow));
+    const preset = palette(colorRow).querySelector('.single-color-palette__block');
+    fireEvent.click(preset);
+    t.equal(
+      `rgb(${layer.config.textLabel[1].color.join(', ')})`,
+      preset.style.backgroundColor,
+      'choosing a swatch applies the preset color to the active label'
+    );
+    t.deepEqual(layer.config.textLabel[0].color, originalColor, 'the other label keeps its color');
+    editSize(24);
     t.equal(state.layers[0], layer, 'the reducer retains the same layer instance');
     t.notEqual(layer.config.textLabel, previousLabels, 'the reducer replaces the label array');
-    t.equal(layer.config.textLabel[0].size, 24, 'editing updates the label configuration');
-    t.equal(inputs()[0].value, '24', 'the control displays the updated value');
+    t.equal(layer.config.textLabel[1].size, 24, 'editing updates the active label');
+    select(fields[0]);
+    t.equal(inputs()[0].value, '18', 'switching back shows the first label’s own size');
+    t.equal(selected(), fieldName(fields[0]), 'switching replaces the active header');
 
-    fireEvent.click(view.container.querySelector('#text-label-memo-textCollisionEnabled'));
+    fireEvent.click(text.getByRole('button', {name: 'Effects'}));
+    const outline = () => text.getByRole('group', {name: 'Outline color'});
+    const background = () => text.getByRole('group', {name: 'Background color'});
+    const outlineRow = outline();
+    t.ok(
+      swatch(outlineRow).closest('[inert]'),
+      'outline swatch is visible and inactive at zero width'
+    );
+    t.ok(
+      swatch(background()).closest('[inert]'),
+      'background swatch is visible and inactive when off'
+    );
+    const width = text.getByLabelText('Outline width');
+    fireEvent.change(width, {target: {value: '0.5'}});
+    fireEvent.blur(width);
+    t.equal(outline(), outlineRow, 'enabling the outline keeps its color row in place');
+    fireEvent.click(swatch(outlineRow));
+    t.ok(palette(outlineRow), 'positive outline width enables the picker');
+    fireEvent.change(width, {target: {value: '0'}});
+    fireEvent.blur(width);
+    t.ok(swatch(outlineRow).closest('[inert]'), 'returning to zero disables the outline picker');
+    t.notOk(palette(outlineRow), 'disabling the outline closes its palette');
+    fireEvent.change(width, {target: {value: '0.5'}});
+    fireEvent.blur(width);
+    select(fields[1]);
+    t.ok(
+      text.getByRole('button', {name: 'Effects', pressed: true}),
+      'switching labels keeps the same section open'
+    );
+    t.ok(swatch(outline()).closest('[inert]'), 'the second label has an inactive outline swatch');
+    select(fields[0]);
+    t.notOk(swatch(outline()).closest('[inert]'), 'the first label keeps its outline enabled');
+    const bg = text.getByLabelText('Background');
+    const backgroundRow = background();
+    fireEvent.click(bg);
     t.equal(
-      layer.config.textLabel[0].collisionEnabled,
+      layer.config.textLabel[0].background,
       true,
-      'collision changes remain responsive'
+      'the background switch edits the active label'
     );
+    fireEvent.click(swatch(backgroundRow));
+    const backgroundPreset = palette(backgroundRow).querySelector('.single-color-palette__block');
+    fireEvent.click(backgroundPreset);
+    const opacity = within(backgroundRow).getByRole('spinbutton');
+    fireEvent.change(opacity, {target: {value: '0.5'}});
+    fireEvent.blur(opacity);
+    const savedBackground = layer.config.textLabel[0].backgroundColor;
+    t.equal(savedBackground[3], 128, 'background opacity applies to the active label');
+    t.equal(
+      `rgb(${savedBackground.slice(0, 3).join(', ')})`,
+      backgroundPreset.style.backgroundColor,
+      'the enabled background picker applies the selected color'
+    );
+    fireEvent.click(bg);
+    t.equal(background(), backgroundRow, 'disabling the background keeps its color row in place');
     t.ok(
-      view.container.querySelector('#text-label-memo-textCollisionEnabled').checked,
-      'collision toggle reflects the update'
+      swatch(backgroundRow).closest('[inert]'),
+      'turning off the background disables its picker'
+    );
+    t.notOk(palette(backgroundRow), 'disabling the background closes its palette');
+    fireEvent.click(bg);
+    t.notOk(
+      swatch(backgroundRow).closest('[inert]'),
+      'turning the background back on enables its picker'
+    );
+    t.notOk(palette(backgroundRow), 'enabling the background leaves its palette closed');
+    t.deepEqual(
+      layer.config.textLabel[0].backgroundColor,
+      savedBackground,
+      'toggling preserves the chosen background color and opacity'
+    );
+    fireEvent.click(text.getByRole('button', {name: 'Placement'}));
+    const positions = within(text.getByRole('radiogroup', {name: 'Position'}));
+    t.ok(
+      positions.getByRole('radio', {name: 'Right', checked: true}),
+      'shows the saved point placement'
+    );
+    const otherPlacement = layer.config.textLabel[1];
+    for (const [name, anchor, alignment] of [
+      ['Above left', 'end', 'top'],
+      ['Above', 'middle', 'top'],
+      ['Above right', 'start', 'top'],
+      ['Left', 'end', 'center'],
+      ['Center', 'middle', 'center'],
+      ['Right', 'start', 'center'],
+      ['Below left', 'end', 'bottom'],
+      ['Below', 'middle', 'bottom'],
+      ['Below right', 'start', 'bottom']
+    ]) {
+      fireEvent.click(positions.getByRole('radio', {name}));
+      const label = layer.config.textLabel[0];
+      t.deepEqual(
+        [label.anchor, label.alignment],
+        [anchor, alignment],
+        `places the point label at ${name}`
+      );
+    }
+    positions.getByRole('radio', {name: 'Below right', checked: true}).focus();
+    await user.keyboard('{ArrowUp}');
+    t.equal(
+      document.activeElement,
+      positions.getByRole('radio', {name: 'Right', checked: true}),
+      'keyboard placement moves focus and the label together'
+    );
+    t.equal(layer.config.textLabel[1], otherPlacement, 'placement updates only the active label');
+    t.ok(
+      text.getByText('Rotation field (degrees)'),
+      'point layers offer rotation with numeric fields'
     );
 
-    update(0, 'field', fields[0]);
+    const overlap = text.getByRole('checkbox', {name: 'Hide overlapping labels'});
+    await user.click(text.getByText('Hide overlapping labels'));
     t.ok(
-      within(view.container).getAllByText(fields[0].displayName || fields[0].name).length,
-      'field selection is displayed'
+      layer.config.textLabel.every(label => label.collisionEnabled),
+      'collision filtering applies to both labels'
     );
+    t.equal(document.activeElement, overlap, 'clicking the caption focuses the overlap switch');
+    await user.keyboard(' ');
+    t.ok(
+      layer.config.textLabel.every(label => !label.collisionEnabled),
+      'Space turns collision filtering back off for all labels'
+    );
+
     fields = fields.map((field, idx) =>
       idx === 0 ? {...field, displayName: 'Renamed label field'} : field
     );
     view.rerender(panel());
+    t.equal(selected(), fieldName(fields[0]), 'updated field metadata reaches the picker');
+
+    const beforeAdd = layer.config.textLabel;
+    await user.click(addButton());
+    search(fieldName(fields[1]));
+    await user.keyboard('{Escape}');
+    t.equal(layer.config.textLabel, beforeAdd, 'dismissing the picker leaves the config untouched');
+    t.equal(document.activeElement, addButton(), 'cancelling returns focus to Add');
+    t.ok(text.getByRole('button', {name: 'Placement', pressed: true}), 'cancelling keeps the tab');
+
+    await user.click(text.getByRole('button', {name: 'Hide label settings'}));
+    await user.click(addButton());
+    await user.keyboard('{Escape}');
     t.ok(
-      within(view.container).getAllByText('Renamed label field').length,
-      'updated field metadata reaches selectors'
+      text.getByRole('button', {name: 'Show label settings', expanded: false}),
+      'cancelling Add keeps the settings collapsed'
+    );
+    fireEvent.click(addButton());
+    chooseField(fields[1]);
+    t.ok(
+      text.getByRole('button', {name: 'Hide label settings', expanded: true}),
+      'adding a label opens its settings from the collapsed heading'
+    );
+    t.equal(selected(), `2. ${fieldName(fields[1])}`, 'a repeated field has a distinct name');
+    editSize(32);
+    fireEvent.click(addButton());
+    chooseField(fields[2]);
+    t.deepEqual(
+      layer.config.textLabel.map(label => label.field.name),
+      [fields[0].name, fields[1].name, fields[1].name, fields[2].name],
+      'an existing field can be added again'
+    );
+    t.deepEqual(
+      layer.config.textLabel.map(label => label.size),
+      [18, 24, 32, 18],
+      'duplicate fields have independent styles'
     );
 
-    update(1, '', null);
-    t.equal(inputs().length, 6, 'adding a label renders its formatting controls');
-    update(1, 'field', null);
-    t.equal(inputs().length, 3, 'removing a label removes its controls');
+    select(fields[1], 1);
+    t.equal(inputs()[0].value, '24', 'the first instance is selectable independently');
+    remove();
+    t.deepEqual(
+      layer.config.textLabel.map(label => label.field.name),
+      [fields[0].name, fields[1].name, fields[2].name],
+      'one click removes only the selected occurrence'
+    );
+    t.equal(selected(), fieldName(fields[1]), 'removal selects the neighbor and clears numbering');
+    t.equal(inputs()[0].value, '32', 'removing one instance preserves the other instance');
+
+    const beforeReplace = layer.config.textLabel;
+    fireEvent.click(text.getByRole('button', {name: `Change field for ${selected()}`}));
+    chooseField(fields[3]);
+    t.deepEqual(
+      layer.config.textLabel,
+      [beforeReplace[0], {...beforeReplace[1], field: fields[3]}, beforeReplace[2]],
+      'replacing the field keeps the label’s position, styling, and neighbors'
+    );
+    t.equal(selected(), fieldName(fields[3]), 'the replaced label stays selected');
+
+    select(fields[2]);
+    remove();
+    t.equal(inputs()[0].value, '32', 'removing the final row selects the previous label');
+    remove();
+    t.equal(selected(), fieldName(fields[0]), 'a single label opens without a picker');
+    t.notOk(text.queryByRole('button', {name: selected()}), 'one label has no switcher');
+    removeButton().focus();
+    await user.keyboard('{Enter}');
+    t.equal(document.activeElement, addButton(), 'removing the last label returns focus to Add');
+    t.equal(inputs().length, 0, 'removing the last label closes its editor');
+    t.notOk(text.queryByRole('button', {name: /label settings/}), 'no empty settings toggle');
+    t.notOk(
+      layer.config.textLabel.some(label => label.field),
+      'removing the last label leaves the panel empty'
+    );
+
     update('all', 'fields', []);
-    t.equal(inputs().length, 0, 'clearing all fields supports an empty label array');
-    update(0, '', null);
-    t.equal(inputs().length, 3, 'a label can be added after clearing');
+    addButton().focus();
+    await user.keyboard('{Enter}');
+    t.equal(document.activeElement, popup().getByRole('textbox'), 'Add focuses the field search');
+    search('rnlf');
+    t.ok(popup().getByText('Renamed label field'), 'fuzzy search finds the renamed field');
+    await user.keyboard('{Enter}');
+    t.equal(
+      layer.config.textLabel[0].field.name,
+      fields[0].name,
+      'the first label can be added with the keyboard'
+    );
+    t.equal(document.activeElement, addButton(), 'focus returns to Add when the picker closes');
+    t.equal(inputs()[0].value, '18', 'the first field opens its editor');
 
     onChange = sinon.spy(update);
     view.rerender(panel());
     fireEvent.change(inputs()[0], {target: {value: '30'}});
     fireEvent.blur(inputs()[0]);
     t.ok(onChange.calledWith(0, 'size', 30), 'controls use a replacement callback');
+
+    remove();
+    fireEvent.click(addButton());
+    chooseField(fields[0]);
+    t.equal(inputs()[0].value, '30', 'reassigning the last cleared label preserves its style');
 
     locale = 'es';
     view.rerender(panel());
@@ -1035,7 +1491,7 @@ test('Components -> LayerConfigurator -> contour switches between plain color an
     );
     layer.updateLayerVisConfig({colorRange});
     view.update();
-    fireEvent.click(group.querySelector('#reversed-toggle'));
+    fireEvent.click(within(group).getByRole('checkbox', {name: 'Reversed'}));
     view.update();
     t.deepEqual(
       layer.config.visConfig.colorRange.colors,

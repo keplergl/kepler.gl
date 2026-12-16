@@ -26,6 +26,7 @@ import {
 
 jest.mock('@kepler.gl/utils', () => ({
   ...jest.requireActual('../../../utils/src/utils'),
+  hexToRgb: jest.requireActual('../../../utils/src/color-utils').hexToRgb,
   ...jest.requireActual('../../../utils/src/layer-visibility'),
   getMapLayersFromSplitMaps: jest.requireActual('../../../utils/src/map-utils')
     .getMapLayersFromSplitMaps,
@@ -1138,16 +1139,23 @@ describe('flat export zoom fading', () => {
     expect(JSON.stringify(layer.config)).toBe(saved);
   });
 
-  test('excludes split-hidden layers and creates separate visible instances', () => {
-    const {state} = setup();
+  test.each([
+    ['Mercator', getFlatExportLayers],
+    ['Globe', getGlobeExportLayers]
+  ])('honors each pane’s layer visibility in %s export', (_mode, getLayers) => {
+    const {source, state} = setup();
     state.visState.splitMaps = [{layers: {a: true}}, {layers: {a: false}}];
-    const [left] = getFlatExportLayers(state, {mapIndex: 0});
-    const right = getFlatExportLayers(state, {mapIndex: 1});
-    const [nextLeft] = getFlatExportLayers(state, {mapIndex: 0});
+    const visibleDataLayer = (mapIndex: number) =>
+      getLayers(state, {mapIndex})
+        .flat(Infinity)
+        .find(layer => layer?.id === source.id && layer.props.visible);
+    const left = visibleDataLayer(0);
+    const right = visibleDataLayer(1);
+    const nextLeft = visibleDataLayer(0);
 
-    expect(left.props.visible).toBe(true);
-    expect(right).toEqual([]);
-    expect(nextLeft.props.visible).toBe(true);
+    expect(left).toBeDefined();
+    expect(right).toBeUndefined();
+    expect(nextLeft).toBeDefined();
     expect(nextLeft).not.toBe(left);
     expect(state.visState.splitMaps).toEqual([{layers: {a: true}}, {layers: {a: false}}]);
   });

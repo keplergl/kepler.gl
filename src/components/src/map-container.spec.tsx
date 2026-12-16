@@ -2,19 +2,37 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {createRef, StrictMode, useContext, useState} from 'react';
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
-import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
-import {ScatterplotLayer} from '@deck.gl/layers';
+import {Deck, LayerManager, MapView, WebMercatorViewport} from '@deck.gl/core';
+// @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
+import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
+import {GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
+import {ScenegraphLayer} from '@deck.gl/mesh-layers';
+import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
-import {EDITOR_MODES} from '@kepler.gl/constants';
-import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers} from '@kepler.gl/layers';
+import {
+  AGGREGATION_TYPES,
+  EDITOR_MODES,
+  GLOBE_MIN_ZOOM,
+  GLOBE_MAX_ZOOM,
+  LEGEND_FADE_FACTOR,
+  MapViewMode
+} from '@kepler.gl/constants';
+import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
+import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers, type Layer} from '@kepler.gl/layers';
+import {processCsvData} from '@kepler.gl/processors';
+import {KeplerTable} from '@kepler.gl/table';
 import MapContainerFactory from './map-container';
+import LayerHoverInfoFactory from './map/layer-hover-info';
+import {getFlatExportLayers} from './modals/hubble-utils';
+import {StateWFiles} from 'test/helpers/mock-state';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
 import {
+  computeDeckLayers,
   INITIAL_MAP_STATE,
   INITIAL_MAP_STYLE,
   INITIAL_UI_STATE,
@@ -24,7 +42,7 @@ import {
   visStateUpdaters,
   wmsFeatureInfoUpdater
 } from '@kepler.gl/reducers';
-import {addAnnotation, updateMap} from '@kepler.gl/actions';
+import {addAnnotation, setMapViewMode, updateMap} from '@kepler.gl/actions';
 import {MapViewStateContext, MapViewStateContextProvider} from './map-view-state-context';
 import type {CameraTour} from '@kepler.gl/types';
 import {theme} from '@kepler.gl/styles';
@@ -69,6 +87,1071 @@ beforeEach(() => {
   jest.spyOn(MapContainer.prototype, '_renderMap').mockReturnValue(null);
 });
 afterEach(() => jest.restoreAllMocks());
+
+describe('globe view transitions', () => {
+  const originalConfig = {...getApplicationConfig()};
+  const originalMatchMedia = window.matchMedia;
+  const originalWebGL = window.WebGL2RenderingContext;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    Object.defineProperty(window, 'WebGL2RenderingContext', {configurable: true, value: Object});
+  });
+  afterEach(() => {
+    initApplicationConfig(originalConfig);
+    window.matchMedia = originalMatchMedia;
+    Object.defineProperty(window, 'WebGL2RenderingContext', {
+      configurable: true,
+      value: originalWebGL
+    });
+    jest.useRealTimers();
+  });
+
+  function setup(
+    extra = {},
+    {flatBearing = 0, flatZoom = 2, startOnGlobe = false, renderContent = false} = {}
+  ) {
+    (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
+    const renderDeck = MapContainer.prototype._renderDeckOverlay;
+    let props: any;
+    jest
+      .spyOn(MapContainer.prototype, '_renderDeckOverlay')
+      .mockImplementation(function (this: any, ...args) {
+        const overlay = renderDeck.apply(this, args);
+        if (!overlay) return null;
+        props = (React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>)
+          .props;
+        return renderContent ? <div /> : null;
+      });
+    const ref = createRef<any>();
+    const points = new ScatterplotLayer({id: 'landmark', data: [[-177, 32]], getPosition: d => d});
+    const pane = (globe: boolean, pitch = 0) => {
+      const flatState = {
+        ...INITIAL_MAP_STATE,
+        width: 640,
+        height: 480,
+        longitude: 179,
+        latitude: 32,
+        zoom: flatZoom,
+        pitch,
+        bearing: pitch ? 24 : flatBearing
+      };
+      const mapState = globe
+        ? mapStateUpdaters.setMapViewModeUpdater(flatState, setMapViewMode(MapViewMode.MODE_GLOBE))
+        : flatState;
+      return (
+        <MapViewStateContextProvider mapState={mapState}>
+          <MapContainer
+            ref={ref}
+            mapState={mapState}
+            mapStyle={INITIAL_MAP_STYLE}
+            mapControls={INITIAL_UI_STATE.mapControls}
+            mapStateActions={{}}
+            visStateActions={{}}
+            uiStateActions={{}}
+            visState={INITIAL_VIS_STATE}
+            generateDeckGLLayers={() => [points]}
+            {...extra}
+          />
+        </MapViewStateContextProvider>
+      );
+    };
+    let current = pane(startOnGlobe);
+    const view = render(current, {
+      wrapper: ({children}) => (
+        <ThemeProvider theme={theme}>
+          <IntlProvider locale="en" messages={messages.en}>
+            {children}
+          </IntlProvider>
+        </ThemeProvider>
+      )
+    });
+    const deck = {isInitialized: true, getViewports: () => [{}], redraw: jest.fn()};
+    ref.current._deck = deck;
+    return {
+      deck,
+      container: view.container,
+      switchTo: (g, p = 0) => {
+        current = pane(g, p);
+        view.rerender(current);
+      },
+      setProps: overrides => {
+        current = React.cloneElement(
+          current,
+          {},
+          React.cloneElement(current.props.children, overrides)
+        );
+        view.rerender(current);
+      },
+      unmount: view.unmount,
+      props: () => props,
+      projection: () => ref.current.state.globeTransition
+    };
+  }
+
+  test('moves the actual basemap and point with the same projection and reverses continuously into a pitched map', () => {
+    expect(getApplicationConfig().enableGlobeViewTransition).toBe(true);
+    const map = setup();
+    map.switchTo(true);
+    const layers = map.props().layers;
+    const points = layers.find(l => l.id === 'landmark');
+    const tile = layers.find(l => l.id.startsWith('globe-basemap-mvt'));
+    const mix = points.props.extensions[0].opts.mix;
+    expect(tile.props.extensions[0].opts.mix).toBe(mix);
+    expect(points.props.data).toEqual([[-177, 32]]);
+    expect(map.props().controller).toBe(false);
+    // deck.gl evaluates a render callback without replacing the flat camera
+    // and opacity on the native map. Its JSX shorthand overrides both.
+    const nativeMap = map.props().children();
+    expect(nativeMap.props.viewState).toBe(mix.flat);
+    expect(nativeMap.props.style.opacity).toContain('--kepler-flat-opacity');
+    act(() => jest.advanceTimersByTime(430));
+    const halfway = mix.fraction;
+    expect(halfway).toBeGreaterThan(0.4);
+    expect(halfway).toBeLessThan(0.6);
+    expect(map.deck.redraw).toHaveBeenCalled();
+    map.switchTo(false, 50);
+    expect(map.projection().fraction).toBe(halfway);
+    expect(map.projection().flat.pitch).toBe(0);
+    expect(map.projection().flat.bearing).toBe(0);
+    act(() => jest.advanceTimersByTime(180));
+    expect(map.projection().flat.pitch).toBeGreaterThan(0);
+    expect(map.projection().flat.pitch).toBeLessThan(50);
+    expect(map.projection().flatTarget.bearing).toBe(24);
+    act(() => jest.advanceTimersByTime(500));
+    expect(map.projection()).toBeNull();
+    expect(map.props().views).toBeInstanceOf(MapView);
+    expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.projection()).toBeNull();
+    expect(map.props().layers.some(l => l.id === 'globe-background')).toBe(true);
+    expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
+  });
+
+  test.each([
+    [0, false],
+    [50, false],
+    [0, true]
+  ] as const)('projects a world bitmap at pitch %s with map repeat %s', (pitch, repeat) => {
+    initApplicationConfig({enableMapRepeat: repeat});
+    const bounds = [-180, -85.05112878, 180, 85.05112878];
+    const source = new Image();
+    source.src = 'black-marble.jpg';
+    const image = new BitmapOverlayLayer({id: 'black-marble', dataId: 'earth_at_night'});
+    image.updateLayerVisConfig({
+      boundsWest: bounds[0],
+      boundsSouth: bounds[1],
+      boundsEast: bounds[2],
+      boundsNorth: bounds[3]
+    });
+    const map = setup({
+      visState: {
+        ...StateWFiles.visState,
+        layers: [image],
+        layerData: [{imageUrl: source, bounds}],
+        layerOrder: [image.id]
+      },
+      generateDeckGLLayers: computeDeckLayers
+    });
+    map.switchTo(false, pitch);
+    const bitmap = () =>
+      map
+        .props()
+        .layers.flat(Infinity)
+        .find(l => l.id === image.id);
+    expect(bitmap().props.image).toBe(source);
+    for (const globe of [true, false]) {
+      map.switchTo(globe, pitch);
+      act(() => jest.advanceTimersByTime(430));
+      const mix = map.projection();
+      expect(mix.fraction).toBeGreaterThan(0);
+      expect(mix.fraction).toBeLessThan(1);
+      expect(bitmap().props.extensions.some(extension => extension.opts.mix === mix)).toBe(true);
+      expect(bitmap().props.bounds).toEqual(bounds);
+      act(() => jest.advanceTimersByTime(1200));
+      expect(map.projection()).toBeNull();
+      expect(bitmap().props.image).toBe(source);
+    }
+  });
+
+  test('a loaded glTF uses one projection program on the native and moving surfaces', () => {
+    const model = new ScenegraphLayer({id: 'model', data: [[179, 32]], getPosition: d => d});
+    const map = setup({generateDeckGLLayers: () => [model]});
+    const viewport = new GlobeViewport({longitude: 179, latitude: 32, zoom: 2});
+    const draw = () => {
+      const layer = map.props().layers.find(l => l.id === model.id);
+      const [extension] = layer.props.extensions;
+      const setShaderModuleProps = jest.fn();
+      const context = {viewport, device: {type: 'webgl'}};
+      const renderer = Object.assign(Object.create(layer), {context, setShaderModuleProps});
+      const program = extension.getShaders.call(renderer, extension);
+      extension.draw.call(renderer, {}, extension);
+      return {program, uniforms: setShaderModuleProps.mock.lastCall[0].projectionMix};
+    };
+    const native = draw();
+    expect(native.program.defines.KEPLER_RIGID_MODEL).toBe(1);
+    expect(native.uniforms.activeMix).toBe(0);
+    for (const globe of [true, false]) {
+      map.switchTo(globe, 50);
+      act(() => jest.advanceTimersByTime(500));
+      const bent = draw();
+      expect(bent.program).toEqual(native.program);
+      expect(bent.uniforms.activeMix).toBe(1);
+      expect(bent.uniforms.curvature).toBeGreaterThan(0);
+      expect(bent.uniforms.curvature).toBeLessThan(1);
+      act(() => jest.advanceTimersByTime(1200));
+      expect(draw()).toEqual(native);
+    }
+  });
+
+  test('animates mixed data layers and custom overlays in both directions', () => {
+    const bottom = new PathLayer({id: 'custom-path', data: []});
+    const top = new ScatterplotLayer({id: 'custom-point', data: []});
+    const {visState} = StateWFiles;
+    const geojson = visState.layers.find(layer => layer.type === 'geojson');
+    const map = setup({
+      visState,
+      generateDeckGLLayers: computeDeckLayers,
+      deckGlProps: {layers: [bottom], topLayers: () => [top]}
+    });
+    const ids = [bottom.id, geojson.id, top.id];
+    for (const globe of [true, false]) {
+      map.switchTo(globe);
+      act(() => jest.advanceTimersByTime(430));
+      const mix = map.projection();
+      expect(mix.fraction).toBeGreaterThan(0);
+      expect(mix.fraction).toBeLessThan(1);
+      const overlays = map
+        .props()
+        .layers.flat(Infinity)
+        .filter(layer => ids.includes(layer.id));
+      expect(overlays.map(layer => layer.id)).toEqual(ids);
+      for (const layer of overlays) {
+        expect(layer.props.extensions.some(extension => extension.opts?.mix === mix)).toBe(true);
+      }
+      act(() => jest.advanceTimersByTime(1200));
+      expect(map.projection()).toBeNull();
+    }
+  });
+
+  test.each([1.25, GLOBE_MAX_ZOOM + 1])(
+    'keeps the painted flat map at zoom %s while the globe tiles load',
+    flatZoom => {
+      const map = setup({}, {flatZoom});
+      const globeZoom = Math.max(GLOBE_MIN_ZOOM, Math.min(GLOBE_MAX_ZOOM, flatZoom));
+      const source = map.props().children.props;
+      Object.assign(map.deck, {
+        layerManager: {
+          getLayers: () => [
+            {id: 'globe-basemap-mvt-layer-carto', props: {TilesetClass: Object}, isLoaded: false}
+          ]
+        }
+      });
+      map.switchTo(true);
+      act(() => jest.advanceTimersByTime(240));
+      const flat = map.props().children().props;
+      expect(map.projection().fraction).toBe(0);
+      expect(flat.viewState.zoom).toBe(flatZoom);
+      expect([flat.minZoom, flat.maxZoom]).toEqual([source.minZoom, source.maxZoom]);
+      expect(map.props().viewState.zoom).toBe(globeZoom);
+    }
+  );
+
+  test('starts the atmosphere fade after the globe settles and restores interaction immediately', () => {
+    const map = setup();
+    const atmosphere = () => map.props().layers.filter(l => l.id.startsWith('atmosphere'));
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(825));
+    const hidden = atmosphere();
+    expect(hidden.map(l => l.id).sort()).toEqual([
+      'atmosphere',
+      'atmosphere-huge-halo',
+      'atmosphere-sky'
+    ]);
+    for (const layer of hidden) {
+      expect(layer.props.visible).toBe(false);
+      expect(layer.props.opacity).toBe(0);
+    }
+    act(() => jest.advanceTimersByTime(75));
+    expect(map.projection()).toBeNull();
+    expect(map.props().controller).toBeTruthy();
+    const shown = atmosphere();
+    expect(shown.map(l => l.id)).toEqual(hidden.map(l => l.id));
+    for (const layer of shown) {
+      expect(layer.props.visible).toBe(true);
+      expect(layer.props.opacity).toBe(1);
+      expect(layer.props.transitions.opacity).toBeGreaterThan(0);
+      expect(layer.props.transitions.opacity).toBeLessThan(250);
+    }
+  });
+
+  test('fades the atmosphere on the stationary globe before flattening', () => {
+    const map = setup();
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(1000));
+    let interpolating = true;
+    const atmosphere = () => map.props().layers.filter(l => l.id.startsWith('atmosphere'));
+    Object.assign(map.deck, {
+      layerManager: {
+        getLayers: () =>
+          atmosphere().map(l => ({
+            props: l.props,
+            hasUniformTransition: () => interpolating
+          }))
+      }
+    });
+
+    map.switchTo(false);
+    for (const layer of atmosphere()) {
+      expect(layer.props.visible).toBe(true);
+      expect(layer.props.opacity).toBe(0);
+      expect(layer.props.transitions.opacity).toBeGreaterThan(0);
+      expect(layer.props.transitions.opacity).toBeLessThan(250);
+    }
+    act(() => jest.advanceTimersByTime(180));
+    expect(map.projection().fraction).toBe(1);
+    expect(map.props().layers.find(l => l.id === 'landmark').props.extensions).toHaveLength(0);
+    expect(map.props().layers.some(l => l.id === 'globe-background')).toBe(true);
+    interpolating = false;
+    act(() => jest.advanceTimersByTime(64));
+    expect(map.projection().fraction).toBeLessThan(1);
+    expect(atmosphere().every(l => !l.props.visible)).toBe(true);
+    act(() => jest.advanceTimersByTime(900));
+    expect(map.props().views).toBeInstanceOf(MapView);
+  });
+
+  test('reverses a departing halo while the surface is still a native globe', () => {
+    const map = setup();
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(1000));
+    Object.assign(map.deck, {
+      layerManager: {
+        getLayers: () => [{props: {zoomFade: 1}, hasUniformTransition: () => true}]
+      }
+    });
+    map.switchTo(false);
+    act(() => jest.advanceTimersByTime(80));
+    map.switchTo(true);
+    expect(map.projection()).toBeNull();
+    const halo = map.props().layers.find(l => l.id === 'atmosphere-sky');
+    expect(halo.props.visible).toBe(true);
+    expect(halo.props.opacity).toBe(1);
+    expect(halo.props.transitions.opacity).toBeGreaterThan(0);
+    expect(map.props().controller).toBeTruthy();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.projection()).toBeNull();
+  });
+
+  test('starts flattening immediately when zoom has hidden the atmosphere', () => {
+    const map = setup();
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(1000));
+    Object.assign(map.deck, {
+      layerManager: {
+        getLayers: () => [{props: {zoomFade: 0}, hasUniformTransition: () => true}]
+      }
+    });
+    map.switchTo(false);
+    act(() => jest.advanceTimersByTime(32));
+    expect(map.projection().fraction).toBeLessThan(1);
+  });
+
+  test('keeps the visible native basemap under the same deck view through the flat handoff', () => {
+    const map = setup();
+    const flatViewId = map.props().views.id;
+    map.switchTo(true);
+    expect(map.props().views.id).toBe(flatViewId);
+    act(() => jest.advanceTimersByTime(1000));
+
+    map.switchTo(false);
+    act(() => jest.advanceTimersByTime(800));
+    expect(map.projection().nativeOpacity).toBe(1);
+    // Deck keys the React subtree containing the native map by its view ID.
+    const visibleViewId = map.props().views.id;
+    const visibleBasemap = map.props().children();
+    act(() => jest.advanceTimersByTime(100));
+    expect(map.projection()).toBeNull();
+    expect(map.props().views.id).toBe(visibleViewId);
+    expect(map.props().children.key).toBe(visibleBasemap.key);
+    expect(map.props().children.type).toBe(visibleBasemap.type);
+  });
+
+  test('hands off basemaps on a stationary plane in both directions', () => {
+    const map = setup();
+    for (const entering of [true, false]) {
+      map.switchTo(entering, entering ? 0 : 50);
+      const mix = map.projection();
+      const globe = new GlobeViewport(mix.globeCamera);
+      // Sample the complete transition, including the frames where the old
+      // screen mask showed a second, flat map behind the globe.
+      const handoff: number[] = [];
+      const bending: number[] = [];
+      for (let elapsed = 0; elapsed <= 850; elapsed += 10) {
+        mix.advance(elapsed);
+        const {curvature} = mix.cameraUniforms(globe);
+        if (mix.nativeOpacity > 0 && mix.nativeOpacity < 1) handoff.push(curvature);
+        if (curvature > 0) bending.push(mix.nativeOpacity);
+      }
+      expect(handoff.length).toBeGreaterThan(1);
+      expect(handoff.every(k => k === 0)).toBe(true);
+      expect(bending.length).toBeGreaterThan(1);
+      expect(bending.every(opacity => opacity === 0)).toBe(true);
+      act(() => jest.advanceTimersByTime(1000));
+    }
+  });
+
+  test('maintains the ocean color over the ground and polar cap throughout both handoffs', () => {
+    const map = setup();
+    for (const entering of [true, false]) {
+      map.switchTo(entering);
+      act(() => jest.advanceTimersByTime(16));
+      const mix = map.projection();
+      const viewport = new GlobeViewport(mix.globeCamera);
+      const layers = map.props().layers;
+      const ground = layers.find(l => l.id === 'globe-background-0');
+      const water = layers.find(l => l.id.startsWith('globe-basemap-mvt'));
+      const cap = layers.find(l => l.id === 'globe-background-north-pole-0');
+      const opacity = layer => {
+        const extension = layer.props.extensions[0];
+        const setShaderModuleProps = jest.fn();
+        extension.draw.call(
+          {props: layer.props, context: {viewport}, setShaderModuleProps},
+          {},
+          extension
+        );
+        return setShaderModuleProps.mock.lastCall[0].projectionMix.basemapOpacity;
+      };
+      let partialWaterFrames = 0;
+      for (let ms = 0; ms <= 850; ms += 5) {
+        mix.advance(ms);
+        const waterAlpha = opacity(water);
+        expect(opacity(cap)).toBe(waterAlpha);
+        if (waterAlpha > 0 && waterAlpha < 1) partialWaterFrames++;
+        // Composite a dark ocean (80) over pale ground (220) and black sky.
+        // When both basemaps agree on ocean color it must stay constant.
+        const groundAlpha = opacity(ground);
+        const underneath = 220 * groundAlpha + 80 * mix.nativeOpacity * (1 - groundAlpha);
+        expect(80 * waterAlpha + underneath * (1 - waterAlpha)).toBeCloseTo(80, 8);
+      }
+      expect(partialWaterFrames).toBeGreaterThan(1);
+      act(() => jest.advanceTimersByTime(1000));
+    }
+  });
+
+  test('keeps the map visible through a half turn from a south-up flat camera', () => {
+    const map = setup({}, {flatBearing: 180});
+    map.switchTo(true);
+    const mix = map.projection();
+    const globe = new GlobeViewport(mix.globeCamera);
+    // Measure the projected area of a small tangent patch at the map center.
+    // A linear blend of opposite camera orientations collapses it mid-turn.
+    const areaAt = (elapsed: number) => {
+      mix.advance(elapsed);
+      const {surfaceMatrix} = mix.cameraUniforms(globe);
+      const [x, y] = surfaceMatrix.transformAsPoint([0, 0, 0]);
+      const [ex, ey] = surfaceMatrix.transformAsPoint([1, 0, 0]);
+      const [nx, ny] = surfaceMatrix.transformAsPoint([0, 1, 0]);
+      return (ex - x) * (ny - y) - (ey - y) * (nx - x);
+    };
+    const endpointArea = Math.min(areaAt(0), areaAt(850));
+    expect(endpointArea).toBeGreaterThan(0);
+    for (let elapsed = 0; elapsed <= 850; elapsed += 25) {
+      expect(areaAt(elapsed)).toBeGreaterThan(endpointArea * 0.95);
+    }
+  });
+
+  test('the geometric horizon moves in from outside the pane and reaches the native globe limb', () => {
+    const map = setup();
+    map.switchTo(true);
+    const mix = map.projection();
+    const globe = new GlobeViewport(mix.globeCamera);
+    const limbX = (elapsed: number) => {
+      mix.advance(elapsed);
+      const {surfaceMatrix, eye, curvature} = mix.cameraUniforms(globe);
+      // For this north-up camera the eye is directly above the tangent point.
+      const radius = 256 / curvature;
+      const cosine = radius / (radius + eye[2]);
+      const point = [radius * Math.sqrt(1 - cosine ** 2), 0, radius * (cosine - 1)];
+      const [x] = surfaceMatrix.transformAsPoint(point);
+      return ((1 + x) * globe.width) / 2;
+    };
+    const early = limbX(235),
+      middle = limbX(500),
+      end = limbX(850);
+    expect(early).toBeGreaterThan(globe.width);
+    expect(middle).toBeGreaterThan(end + 20);
+    expect(middle).toBeLessThan(early);
+    // The native sphere's angular radius is asin(radius / distance to eye).
+    const distance = Math.hypot(...globe.cameraPosition);
+    const nativeRadius =
+      (globe.height * globe.projectionMatrix[5] * 256) / (2 * Math.sqrt(distance ** 2 - 256 ** 2));
+    expect(end).toBeCloseTo(globe.width / 2 + nativeRadius, 5);
+  });
+
+  test('uses both cameras for tile coverage and keeps complete date-line tiles adjacent in Mercator', () => {
+    const map = setup();
+    map.switchTo(true);
+    const {flat, globeCamera} = map.projection();
+    const globe = new GlobeViewport(globeCamera);
+    const tiles = map.props().layers.find(l => l.id.startsWith('globe-basemap-mvt'));
+    const tileset = new tiles.props.TilesetClass({tileSize: 512});
+    const options = {viewport: flat, zRange: null, minZoom: 2, maxZoom: 2};
+    const globeOnly = tileset.getTileIndices({...options, viewport: globe});
+    const flatOnly = tileset.getTileIndices(options);
+    tileset.update(globe);
+    const combined = tileset.getTileIndices(options);
+    expect(combined).toEqual(expect.arrayContaining([...globeOnly, ...flatOnly]));
+    expect(new Set(combined.map(t => tileset.getTileId(t))).size).toBe(combined.length);
+    const uniforms = jest.fn();
+    const ext = tiles.props.extensions[0];
+    const reference = (west, east) => {
+      ext.draw.call(
+        {
+          props: {tile: {bbox: {west, east}}},
+          context: {viewport: globe},
+          setShaderModuleProps: uniforms
+        },
+        {},
+        ext
+      );
+      return uniforms.mock.lastCall[0].projectionMix.referenceX;
+    };
+    expect(reference(-180, -90) - reference(90, 180)).toBe(128);
+    tileset.finalize();
+  });
+
+  test('only draws globe boundary detail from the settled globe tiles as the surface bends', () => {
+    const map = setup();
+    for (const entering of [true, false]) {
+      map.switchTo(entering);
+      act(() => jest.advanceTimersByTime(16));
+      const mix = map.projection();
+      const globe = new GlobeViewport(mix.globeCamera);
+      const vector = map.props().layers.find(l => l.id.startsWith('globe-basemap-mvt'));
+      const extension = vector.props.extensions[0];
+      const tileset = new vector.props.TilesetClass({
+        tileSize: 512,
+        minZoom: 0,
+        zoomOffset: -3,
+        extent: [-180, -85, 180, 85],
+        getTileData: () => []
+      });
+      tileset.update(globe);
+      // The native globe needs just the root tile here. The bend also uses
+      // hemisphere tiles to carry the surface across the date line.
+      const native = tileset.selectedTiles.find(tile => tile.index.z === 0);
+      const coverage = tileset.selectedTiles.find(tile => tile.index.z === 1);
+      expect(native).toBeDefined();
+      expect(coverage).toBeDefined();
+      const opacity = (layer, tile) => {
+        const uniforms = jest.fn();
+        Object.assign(layer, {
+          parent: {props: {tile}},
+          context: {viewport: globe},
+          setShaderModuleProps: uniforms
+        });
+        extension.draw.call(layer, {}, extension);
+        return uniforms.mock.lastCall[0].projectionMix.tileOpacity;
+      };
+      const stroke = new PathLayer({id: 'boundaries', data: []});
+      const fill = new SolidPolygonLayer({id: 'water', data: []});
+      const values = [0, 425, 850].map(elapsed => {
+        mix.advance(elapsed);
+        expect(opacity(stroke, coverage)).toBe(0);
+        expect(opacity(fill, coverage)).toBe(1);
+        expect(opacity(fill, native)).toBe(0);
+        return opacity(stroke, native);
+      });
+      expect(values[0]).toBe(entering ? 0 : 1);
+      expect(values[1]).toBeGreaterThan(0);
+      expect(values[1]).toBeLessThan(1);
+      expect(values[2]).toBe(entering ? 1 : 0);
+      tileset.finalize();
+      act(() => jest.advanceTimersByTime(1000));
+    }
+  });
+
+  test.each([
+    {mode: 'Globe', globe: true, pitch: 0},
+    {mode: 'Top', globe: false, pitch: 0},
+    {mode: '3D', globe: false, pitch: 50}
+  ])(
+    'uses the selected $mode projection on the first render with transitions disabled',
+    ({globe, pitch}) => {
+      initApplicationConfig({enableGlobeViewTransition: false});
+      const onDeckRender = jest.fn(props => props);
+      const model = new ScenegraphLayer({id: 'model'});
+      const generateDeckGLLayers = jest.fn((_props: {mapState: typeof INITIAL_MAP_STATE}) => [
+        model
+      ]);
+      const map = setup(
+        {deckRenderCallbacks: {onDeckRender}, generateDeckGLLayers},
+        {startOnGlobe: !globe}
+      );
+      onDeckRender.mockClear();
+      generateDeckGLLayers.mockClear();
+
+      map.switchTo(globe, pitch);
+
+      const firstFrame = onDeckRender.mock.calls[0][0];
+      expect(firstFrame.views).toBeInstanceOf(globe ? KeplerGlobeView : MapView);
+      expect(firstFrame.layers.some(layer => layer.id === 'globe-background')).toBe(globe);
+      expect(generateDeckGLLayers.mock.calls[0][0].mapState.globe?.enabled).toBe(globe);
+      expect(firstFrame.layers.find(layer => layer.id === model.id)).toBe(model);
+      if (globe) {
+        const tiles = firstFrame.layers.find(layer => layer.id.startsWith('globe-basemap-mvt'));
+        const halo = firstFrame.layers.find(layer => layer.id === 'atmosphere-sky');
+        expect(tiles.props.TilesetClass).toBe(Tileset2D);
+        expect(halo.props.transitions?.opacity).toBeUndefined();
+      }
+    }
+  );
+
+  test.each(['disabled', 'reduced motion', 'export', 'uninitialized', 'custom views'])(
+    'switches immediately for %s',
+    reason => {
+      if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
+      if (reason === 'reduced motion')
+        window.matchMedia = () => ({matches: true} as MediaQueryList);
+      const map = setup({
+        isExport: reason === 'export',
+        ...(reason === 'custom views' ? {deckGlProps: {views: () => [new MapView()]}} : {})
+      });
+      if (reason === 'uninitialized') map.deck.isInitialized = false;
+      map.switchTo(true);
+      expect(map.projection()).toBeNull();
+      act(() => jest.advanceTimersByTime(1000));
+      expect(map.deck.redraw).not.toHaveBeenCalled();
+    }
+  );
+
+  test('keeps the flat view while tiles load and completes a switch if the server stalls', () => {
+    const map = setup();
+    Object.assign(map.deck, {
+      layerManager: {
+        getLayers: () => [
+          {
+            id: 'globe-basemap-mvt-layer-carto',
+            props: {TilesetClass: Object},
+            isLoaded: false
+          }
+        ]
+      }
+    });
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(800));
+    expect(map.projection().fraction).toBe(0);
+    expect(map.deck.redraw).not.toHaveBeenCalled();
+    act(() => jest.advanceTimersByTime(2000));
+    expect(map.projection()).toBeNull();
+    expect(map.props().layers.some(l => l.id === 'globe-background')).toBe(true);
+  });
+
+  test.each([true, false])('keeps a host overlay on the map root with transitions %s', enabled => {
+    initApplicationConfig({enableGlobeViewTransition: enabled, enableMapScale: false});
+    const HostMap = () => null;
+    const map = setup(
+      {
+        theme,
+        MapComponent: HostMap,
+        bottomMapContainerProps: {style: {backgroundColor: 'navy'}},
+        children: <span data-testid="host-overlay" />
+      },
+      {renderContent: true}
+    );
+    const root = map.container.firstElementChild as HTMLElement;
+    const child = screen.getByTestId('host-overlay');
+    expect(child.parentElement).toBe(root);
+    for (const globe of [true, false]) {
+      map.switchTo(globe);
+      expect(screen.getByTestId('host-overlay')).toBe(child);
+      expect(child.parentElement).toBe(root);
+      const basemap = enabled ? map.props().children() : map.props().children;
+      expect(basemap.type).toBe(HostMap);
+      expect(basemap.props.viewState).toBe(map.projection()?.flat);
+      expect(basemap.props.style.backgroundColor).toBe('navy');
+      act(() => jest.advanceTimersByTime(430));
+      expect(Boolean(root.style.getPropertyValue('--kepler-flat-opacity'))).toBe(enabled);
+      act(() => jest.advanceTimersByTime(1200));
+      expect(root.style.getPropertyValue('--kepler-flat-opacity')).toBe('');
+    }
+    map.switchTo(true);
+    map.setProps({deckRenderCallbacks: {onDeckRender: () => null}});
+    expect(map.container.firstElementChild).toBeNull();
+    // A real DeckGL unmount finalizes the device before the next frame.
+    map.deck.isInitialized = false;
+    map.deck.redraw.mockClear();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.projection()).toBeNull();
+    expect(map.deck.redraw).not.toHaveBeenCalled();
+
+    map.setProps({deckRenderCallbacks: undefined});
+    const remounted = {...map.deck, isInitialized: true, redraw: jest.fn()};
+    map.props().ref({deck: remounted});
+    map.switchTo(false);
+    act(() => jest.advanceTimersByTime(1000));
+    expect(remounted.redraw.mock.calls.length > 0).toBe(enabled);
+  });
+
+  test.each([
+    ['bottomMapContainerProps', {viewState: {longitude: 12, latitude: 35, zoom: 3}}],
+    ['topMapContainerProps', {style: {opacity: 0.4}}]
+  ] as const)('keeps host-controlled %s on the immediate path', (prop, override) => {
+    const map = setup({[prop]: override});
+    map.switchTo(true);
+    expect(map.projection()).toBeNull();
+    expect(map.props().views).toBeInstanceOf(KeplerGlobeView);
+    map.switchTo(false, 45);
+    expect(map.projection()).toBeNull();
+    expect(map.props().views).toBeInstanceOf(MapView);
+  });
+
+  test('hands control back when the app supplies a view during the bend', () => {
+    const model = new ScenegraphLayer({id: 'host-model'});
+    const map = setup({generateDeckGLLayers: () => [model]});
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(200));
+    expect(map.projection()).not.toBeNull();
+    const hostViews = [new MapView({id: 'host-map'})];
+    map.setProps({deckGlProps: {views: () => hostViews}});
+    expect(map.projection()).toBeNull();
+    expect(map.props().views).toBe(hostViews);
+    expect(map.props().layers.find(layer => layer.id === model.id)).toBe(model);
+    map.deck.redraw.mockClear();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.deck.redraw).not.toHaveBeenCalled();
+  });
+
+  test('stops drawing when the pane unmounts during a transition', () => {
+    const map = setup();
+    map.switchTo(true);
+    act(() => jest.advanceTimersByTime(200));
+    map.unmount();
+    map.deck.redraw.mockClear();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(map.deck.redraw).not.toHaveBeenCalled();
+  });
+});
+
+const visibilitySwitch = (startValue: number, endValue: number) => ({
+  isVisible: [
+    {
+      id: 'switch',
+      startTimeMs: 2000,
+      endTimeMs: 2000,
+      startValue,
+      endValue,
+      easing: 'linear' as const
+    }
+  ]
+});
+
+test('a pin applies only in a live pane with an open legend and a visible layer', () => {
+  const active = {layerId: 'points', classIndex: 0, getRowClass: () => 0};
+  const map = new MapContainer({
+    index: 1,
+    mapState: {zoom: 6},
+    mapControls: {mapLegend: {show: true, active: true}},
+    visState: {
+      interactionConfig: {
+        legend: {enabled: true, config: {highlightRanges: true, fadeOtherLayers: true}},
+        zoomOpacity: {
+          enabled: true,
+          config: {
+            controllers: [
+              {id: 'c1', layerIds: ['points'], stops: {appear: 2, full: 4, fade: 8, gone: 10}}
+            ]
+          }
+        }
+      }
+    }
+  });
+  const paneZooms = [6, 9];
+  map.context = {
+    legendHighlight: {active},
+    getInternalViewState: index => ({zoom: paneZooms[index]})
+  };
+  const visibleLayers = {points: true};
+  map.layersToRenderSelector = () => visibleLayers;
+  for (const [zoom, selectedLayerVisible] of [
+    [9, true],
+    [10, false],
+    [6, true]
+  ] as const) {
+    paneZooms[1] = zoom;
+    expect(map._visibleLegendRange()).toBe(selectedLayerVisible ? active : undefined);
+  }
+  visibleLayers.points = false;
+  expect(map._visibleLegendRange()).toBeUndefined();
+  visibleLayers.points = true;
+  map.props = {...map.props, isExport: true};
+  expect(map._visibleLegendRange()).toBeUndefined();
+  map.props = {
+    ...map.props,
+    isExport: false,
+    mapControls: {mapLegend: {show: true, active: false}}
+  };
+  expect(map._visibleLegendRange()).toBeUndefined();
+});
+
+test('dimming applies once per deck.gl layer and releases other layers when the pinned layer animates to zero', () => {
+  const point = StateWFiles.visState.layers.find(layer => layer.type === 'point')!;
+  const polygon = StateWFiles.visState.layers.find(layer => layer.type === 'geojson')!;
+  const animated = new KeplerGlLayers.PointLayer({id: point.id, dataId: point.config.dataId});
+  animated.updateLayerConfig({
+    ...point.config,
+    propertyTransitions: {
+      opacity: [
+        {id: 'fade', startTimeMs: 0, endTimeMs: 1000, startValue: 1, endValue: 0, easing: 'linear'}
+      ]
+    }
+  });
+  const visState = {
+    ...StateWFiles.visState,
+    layers: StateWFiles.visState.layers.map(layer => (layer === point ? animated : layer)),
+    interactionConfig: {
+      ...StateWFiles.visState.interactionConfig,
+      legend: {
+        ...StateWFiles.visState.interactionConfig.legend,
+        enabled: true,
+        config: {hideInvisibleLayers: false, highlightRanges: true, fadeOtherLayers: true}
+      }
+    }
+  };
+  const map = new MapContainer({
+    ...StateWFiles,
+    visState,
+    mapControls: {mapLegend: {show: true, active: true}}
+  });
+  const active = {layerId: point.id, classIndex: 0, getRowClass: () => 0};
+  map.context = {legendHighlight: {active}, getInternalViewState: () => ({zoom: 6})};
+  function render(time: number) {
+    map.props = {...map.props, animationTimeMs: time};
+    const layers = computeDeckLayers(map.props, {
+      layersForDeck: map.layersForDeckSelector(map.props),
+      legendHighlight: map._visibleLegendRange()
+    });
+    const pass = layers.find(layer => layer.id === polygon.id);
+    if (!(pass instanceof GeoJsonLayer)) throw new Error('Expected a GeoJSON draw layer');
+    return pass.props;
+  }
+  const dimmed = render(500);
+  const released = render(1000);
+  const factor = LEGEND_FADE_FACTOR ** 2.2;
+  expect(dimmed.opacity).toBeCloseTo(released.opacity * factor);
+  expect(dimmed._subLayerProps['polygons-stroke']?.opacity).toBeCloseTo(
+    released._subLayerProps['polygons-stroke']?.opacity * factor
+  );
+  expect(render(0).opacity).toBe(dimmed.opacity);
+
+  jest.replaceProperty(getApplicationConfig(), 'enableLegendHighlight', false);
+  expect(map._visibleLegendRange()).toBeUndefined();
+  const disabled = render(0);
+  expect(disabled.opacity).toBe(released.opacity);
+});
+
+test('a saved-hidden bitmap is rendered at its show frame in the live map and video export', () => {
+  const layer = new BitmapOverlayLayer({id: 'image', dataId: 'image-data'});
+  layer.updateLayerConfig({isVisible: false, propertyTransitions: visibilitySwitch(0, 1)});
+  layer.updateLayerVisConfig({boundsWest: -1, boundsSouth: -1, boundsEast: 1, boundsNorth: 1});
+  const state = {
+    ...StateWFiles,
+    visState: {
+      ...StateWFiles.visState,
+      layers: [layer],
+      layerOrder: [layer.id],
+      layerData: [{imageUrl: 'image.png', bounds: [-1, -1, 1, 1]}]
+    }
+  };
+  const map = new MapContainer(state);
+  const config = layer.config;
+  for (const [time, visible] of [
+    [1999, false],
+    [2000, true],
+    [undefined, false]
+  ] as const) {
+    const frame = {...state, animationTimeMs: time};
+    const live = computeDeckLayers(frame, {layersForDeck: map.layersForDeckSelector(frame)});
+    const exported = getFlatExportLayers(state, {mapIndex: 0, animationTimeMs: time});
+    expect(live.some(pass => pass.id === layer.id)).toBe(visible);
+    expect(exported.some(pass => pass.id === layer.id)).toBe(visible);
+    expect(layer.config).toBe(config);
+    expect(layer.config.isVisible).toBe(false);
+  }
+});
+
+test('a pinned point tooltip follows a nested ancestor visibility switch', () => {
+  const TooltipMap = MapContainerFactory(
+    (({frozen}) => (frozen ? <div>Pinned point</div> : null)) as any,
+    Empty as any,
+    Empty as any,
+    Empty as any
+  ) as any;
+  const index = StateWFiles.visState.layers.findIndex(layer => layer.type === 'point');
+  const point = StateWFiles.visState.layers[index];
+  const inner = {id: 'inner', isVisible: true, layerOrder: [point.id]};
+  const visState = {
+    ...StateWFiles.visState,
+    layerOrder: [
+      {
+        id: 'outer',
+        isVisible: true,
+        propertyTransitions: visibilitySwitch(1, 0),
+        layerOrder: [inner]
+      }
+    ],
+    hoverInfo: {mapIndex: 0, picked: false},
+    clicked: {picked: true, object: {index: 0}, coordinate: [0, 0], layer: {props: {idx: index}}},
+    mousePos: {mousePosition: [0, 0]}
+  };
+  const popover = (time: number | null) =>
+    new TooltipMap({
+      ...StateWFiles,
+      visState,
+      visStateActions: {},
+      index: 0,
+      animationTimeMs: time
+    })._renderMapPopover();
+  const view = render(popover(1999));
+  expect(screen.getByText('Pinned point')).toBeInTheDocument();
+  view.rerender(popover(2000));
+  expect(screen.queryByText('Pinned point')).toBeNull();
+  view.rerender(popover(null));
+  expect(screen.getByText('Pinned point')).toBeInTheDocument();
+});
+
+describe('tooltip comparison', () => {
+  const LayerHoverInfo = LayerHoverInfoFactory();
+  const TooltipMap = MapContainerFactory(
+    (({frozen, layerHoverProp}) => (frozen ? null : <LayerHoverInfo {...layerHoverProp} />)) as any,
+    Empty as any,
+    Empty as any,
+    Empty as any
+  ) as any;
+  const original = StateWFiles.visState;
+  const point = original.layers.find(layer => layer.type === 'point')!;
+  const dataId = point.config.dataId!;
+  const picked = (idx: number, object: object) => ({
+    picked: true,
+    index: idx,
+    mapIndex: 0,
+    object,
+    coordinate: [0, 0],
+    layer: {props: {idx}}
+  });
+
+  function popover(
+    layers: Layer[],
+    pinnedObject: object,
+    hoveredObject: object,
+    datasets = {...original.datasets, other: original.datasets[dataId]}
+  ) {
+    const map = new TooltipMap({
+      ...StateWFiles,
+      index: 0,
+      visStateActions: {},
+      visState: {
+        ...original,
+        layers,
+        layerOrder: layers.map(layer => layer.id),
+        datasets,
+        clicked: picked(0, pinnedObject),
+        hoverInfo: picked(1, hoveredObject),
+        mousePos: {mousePosition: [0, 0]},
+        interactionConfig: {
+          ...original.interactionConfig,
+          tooltip: {
+            ...original.interactionConfig.tooltip,
+            config: {
+              ...original.interactionConfig.tooltip.config,
+              compareMode: true,
+              fieldsToShow: {[dataId]: [{name: 'uid'}], other: [{name: 'uid'}]}
+            }
+          }
+        }
+      }
+    });
+    return (
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          {map._renderMapPopover()}
+        </IntlProvider>
+      </ThemeProvider>
+    );
+  }
+
+  test('only compares point rows from the same dataset', () => {
+    const hover = (hoveredDataId: string) =>
+      Object.assign(Object.create(point), {
+        id: 'hover-layer',
+        config: {...point.config, dataId: hoveredDataId}
+      });
+    const view = render(popover([point, hover('other')], {index: 0}, {index: 1}));
+    expect(screen.getByRole('row', {name: 'uid 2'})).toBeInTheDocument();
+    view.rerender(popover([point, hover(dataId)], {index: 0}, {index: 1}));
+    expect(screen.getByRole('row', {name: /^uid 2 \+1(?:\.0+)?$/})).toBeInTheDocument();
+  });
+
+  test.each(['GridLayer', 'HexagonLayer'] as const)(
+    'compares matching %s cell measures across datasets',
+    layerType => {
+      const makeTable = (id: string, csv: string) =>
+        new KeplerTable({info: {id}, color: [0, 0, 0]}).updateSchema(processCsvData(csv)!);
+      const before = makeTable(dataId, 'lat,lng,fare,height,uid\n37,-122,10,3,1');
+      const after = makeTable('other', 'lat,lng,uid,fare,height\n37,-122,2,20,7');
+      const layers = [before, after].map(table => {
+        const layer = new KeplerGlLayers[layerType]({id: table.id, dataId: table.id});
+        layer.updateLayerConfig({
+          columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}},
+          colorField: table.fields.find(field => field.name === 'fare'),
+          sizeField: table.fields.find(field => field.name === 'height')
+        });
+        layer.updateLayerVisConfig({
+          colorAggregation: AGGREGATION_TYPES.average,
+          sizeAggregation: AGGREGATION_TYPES.sum
+        });
+        return layer;
+      });
+      const compare = () =>
+        popover(
+          layers,
+          {points: [{index: 0}], colorValue: 10, elevationValue: 3},
+          {points: [{index: 0}], colorValue: 20, elevationValue: 7},
+          {[dataId]: before, other: after}
+        );
+
+      const view = render(compare());
+      expect(screen.getByRole('row', {name: /^average of fare 20 \+10(?:\.0+)?$/i})).toBeVisible();
+      expect(screen.getByRole('row', {name: /^sum of height 7 \+4(?:\.0+)?$/i})).toBeVisible();
+      expect(screen.getByRole('row', {name: /^average of uid 2 \+1(?:\.0+)?$/i})).toBeVisible();
+
+      layers[0].updateLayerVisConfig({colorAggregation: AGGREGATION_TYPES.sum});
+      view.rerender(compare());
+      expect(screen.getByRole('row', {name: /^average of fare 20$/i})).toBeVisible();
+      expect(screen.getByRole('row', {name: /^average of uid 2$/i})).toBeVisible();
+      expect(screen.getByRole('row', {name: /^sum of height 7 \+4(?:\.0+)?$/i})).toBeVisible();
+    }
+  );
+
+  test.each(['RasterTileLayer', 'WMSLayer'] as const)(
+    'compares named %s values across datasets',
+    layerType => {
+      const TileLayer = KeplerGlLayers[layerType];
+      const pinned = new TileLayer({id: 'pinned', dataId});
+      const hovered = new TileLayer({id: 'hovered', dataId: 'other'});
+      pinned.updateLayerVisConfig({allowHover: true});
+      hovered.updateLayerVisConfig({allowHover: true});
+      render(
+        popover(
+          [pinned, hovered],
+          {wmsFeatureInfo: [{name: 'b2', value: '90'}, {name: 'b1', value: '10'}]},
+          {wmsFeatureInfo: [{name: 'b1', value: '20'}]}
+        )
+      );
+      expect(screen.getByRole('row', {name: /^b1 20 \+10(?:\.0+)?$/})).toBeInTheDocument();
+    }
+  );
+});
 
 describe('annotation placement during map initialization', () => {
   beforeEach(() => {
@@ -343,14 +1426,26 @@ describe('map coordinate copying', () => {
       width: 400,
       height: 300
     } as DOMRect);
-    fireEvent.contextMenu(map, {clientX: 200, clientY: 150});
-    return view;
+    const event = createEvent.contextMenu(map, {clientX: 200, clientY: 150});
+    fireEvent(map, event);
+    return event;
   }
 
   test('offers copying with tooltip coordinates off by default', () => {
     expect(INITIAL_VIS_STATE.interactionConfig.coordinate.enabled).toBe(false);
-    setupCoordinateMenu(INITIAL_VIS_STATE.interactionConfig.coordinate.enabled, false);
+    const event = setupCoordinateMenu(
+      INITIAL_VIS_STATE.interactionConfig.coordinate.enabled,
+      false
+    );
     expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeTruthy();
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  test('leaves the context menu event available to the host when opted out', () => {
+    initApplicationConfig({enableMapContextMenu: false});
+    const event = setupCoordinateMenu(true, true);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(event.defaultPrevented).toBe(false);
   });
 
   test.each([
@@ -1566,6 +2661,7 @@ test.each(['point', 'geojson', 'geoarrow'])(
       visState: {layers: [layer], datasets: {detections: table}, animationConfig: {}}
     });
     const info = {
+      layer: {id: layer.id, props: {idx: 0}},
       coordinate: [-101.830429, 33.518337, 9000],
       index: 0,
       object: type === 'geoarrow' ? null : type === 'point' ? {index: 0} : {properties: {index: 0}}
@@ -1584,7 +2680,13 @@ test.each(['point', 'geojson', 'geoarrow'])(
       {},
       info
     );
-    expect(pickObject).toHaveBeenCalledWith({x: 10, y: 20, radius: 0, unproject3D: true});
+    expect(pickObject).toHaveBeenCalledWith({
+      x: 10,
+      y: 20,
+      radius: 0,
+      unproject3D: true,
+      layerIds: [layer.id]
+    });
     row[0] = 0;
     expect(container._pickAnnotationElevation([10, 20], field).value).toBe(0);
     for (const value of [null, '', NaN, Infinity]) {
@@ -1594,9 +2696,77 @@ test.each(['point', 'geojson', 'geoarrow'])(
     expect(
       container._pickAnnotationElevation([10, 20], {...field, name: 'missing'}).value
     ).toBeNull();
-    expect(
-      container._pickAnnotationElevation([10, 20], {...field, dataId: 'other'}).value
-    ).toBeNull();
+    pickObject.mockClear();
+    expect(container._pickAnnotationElevation([10, 20], {...field, dataId: 'other'})).toBeNull();
+    expect(pickObject).not.toHaveBeenCalled();
+  }
+);
+
+test.each(['cover', 'source-overlay'])(
+  'elevation picking samples the selected dataset under overlapping layer %s',
+  coverId => {
+    const source = new KeplerGlLayers.PointLayer({id: 'source', dataId: 'measurements'});
+    const cover = new KeplerGlLayers.PointLayer({id: coverId, dataId: 'other'});
+    const sourceDraw = new ScatterplotLayer<unknown, {idx: number}>({
+      id: source.id,
+      idx: 1,
+      data: []
+    });
+    const coverDraw = new ScatterplotLayer<unknown, {idx: number}>({
+      id: cover.id,
+      idx: 0,
+      data: []
+    });
+    const layerManager = {
+      layers: [sourceDraw, coverDraw],
+      getLayers: LayerManager.prototype.getLayers
+    };
+    const hostFilter = jest.fn(() => true);
+    const container = new MapContainer({
+      mapState: INITIAL_MAP_STATE,
+      mapControls: INITIAL_UI_STATE.mapControls,
+      mapStyle: INITIAL_MAP_STYLE,
+      visStateActions: {},
+      generateDeckGLLayers: () => layerManager.layers,
+      deckGlProps: {layerFilter: hostFilter},
+      visState: {
+        ...INITIAL_VIS_STATE,
+        layers: [cover, source],
+        datasets: {
+          measurements: {
+            fields: [{name: 'height', type: 'real', fieldIdx: 0}],
+            dataContainer: createDataContainer([[10]])
+          }
+        }
+      }
+    });
+    const overlay = container._renderDeckOverlay({}, {primaryMap: false});
+    const deck = React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>;
+    const {layerFilter} = deck.props;
+    // Use deck.gl's prefix matching and pick the topmost remaining draw at this pixel.
+    const pickObject = jest.fn((options: {layerIds?: string[]}) => {
+      const top = layerManager
+        .getLayers(options)
+        .filter(layer => layerFilter({layer, isPicking: true}))
+        .pop();
+      return (
+        top && {
+          picked: true,
+          layer: top,
+          coordinate: [1, 2, top === sourceDraw ? 20 : 100],
+          index: 0,
+          object: {index: 0}
+        }
+      );
+    });
+    container._deck = {pickObject};
+    const pick = () =>
+      container._pickAnnotationElevation([10, 20], {dataId: 'measurements', name: 'height'});
+    expect(pick()).toEqual({coordinate: [1, 2, 20], value: 10});
+    expect(pickObject).toHaveBeenCalledTimes(1);
+    expect(layerFilter({layer: coverDraw, isPicking: true})).toBe(true);
+    hostFilter.mockReturnValue(false);
+    expect(pick()).toBeNull();
   }
 );
 

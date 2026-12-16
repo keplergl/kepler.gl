@@ -5,6 +5,7 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {FeatureCollection, Feature} from 'geojson';
 import {createSelector, lruMemoize} from 'reselect';
 import isEqual from 'es-toolkit/compat/isEqual';
+import {isBlob} from 'es-toolkit';
 
 import {Layer as DeckLayer} from '@deck.gl/core';
 import {_Tile2DHeader as Tile2DHeader} from '@deck.gl/geo-layers';
@@ -337,7 +338,8 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       _dataRevision: number,
       remoteTileFormat: string | undefined,
       tilesetDataUrl: string | undefined,
-      tilesetMetadataUrl: string | null
+      tilesetMetadataUrl: string | null,
+      localPMTilesFile?: File
     ): LayerData['tileSource'] => {
       if (remoteTileFormat === RemoteTileFormat.MVT) {
         const transformFetch = async (input: RequestInfo | URL, init?: RequestInit | undefined) => {
@@ -362,8 +364,9 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           : null;
       }
       if (remoteTileFormat === RemoteTileFormat.PMTILES) {
-        if (!tilesetDataUrl) return null;
-        const source = PMTilesSource.createDataSource(tilesetDataUrl, {});
+        const archive = isBlob(localPMTilesFile) ? localPMTilesFile : tilesetDataUrl;
+        if (!archive) return null;
+        const source = PMTilesSource.createDataSource(archive, {});
         const invalidate = () => {
           // Failed metadata and archive-directory promises stay cached by PMTiles.
           // A late failure must not evict a replacement source.
@@ -394,9 +397,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       ...filters: Filter[]
     ) => {
       const categoryPredicates = filters.flatMap(filter => {
-        if (filter.type !== FILTER_TYPES.multiSelect && filter.type !== FILTER_TYPES.select) {
-          return [];
-        }
         const field = fields[getDatasetFieldIndexForFilter(dataId, filter)];
         if (!field) return [];
         const valueAccessor = this.accessVSFieldValue(field, indexKey);
@@ -508,7 +508,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
   initTileDataset(): TileDataset<VectorTile, Feature[]> {
     return new TileDataset({
-      getTileId: (tile: VectorTile): string => tile.id,
       getIterable: (tile: VectorTile): Feature[] => {
         if (tile.content) {
           return tile.content.shape === 'geojson-table' ? tile.content.features : tile.content;
@@ -681,7 +680,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
   calculateLayerDomain(
     dataset: KeplerDataset,
     visualChannel: VisualChannel
-  ): DomainStops | number[] {
+  ): DomainStops | VisualChannelDomain {
     const defaultDomain = [0, 1];
 
     const field = this.config[visualChannel.field];
@@ -691,20 +690,15 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       return defaultDomain;
     }
 
-    // When dynamicColor is enabled, the domain is managed asynchronously by
-    // setDynamicColorDomain(). Preserve the current domain to avoid overwriting
-    // the async result with metadata-based [min, max] values.
-    if (this.config.visConfig.dynamicColor && visualChannel.key === 'color') {
-      if (scale === SCALE_TYPES.quantile) {
-        const current = this.config.colorDomain;
-        return Array.isArray(current) && current.length > 2 ? (current as number[]) : defaultDomain;
-      }
-      if (scale === SCALE_TYPES.quantize) {
-        const current = this.config.colorDomain;
-        return Array.isArray(current) && current.length === 2
-          ? (current as number[])
-          : defaultDomain;
-      }
+    if (
+      this.config.visConfig.dynamicColor &&
+      visualChannel.key === 'color' &&
+      Array.isArray(this.config.colorDomain) &&
+      (scale === SCALE_TYPES.quantile ||
+        scale === SCALE_TYPES.quantize ||
+        scale === SCALE_TYPES.ordinal)
+    ) {
+      return this.config.colorDomain;
     }
 
     if (scale === SCALE_TYPES.quantile && isDomainQuantiles(field?.filterProps?.domainQuantiles)) {
@@ -712,11 +706,10 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     }
     if (isDomainStops(field?.filterProps?.domainStops)) {
       return field.filterProps.domainStops;
-    } else if (Array.isArray(field?.filterProps?.domain)) {
-      return field.filterProps.domain;
     }
 
-    return defaultDomain;
+    const domain = field.metadata?.tileVisualDomain ?? field.filterProps?.domain;
+    return Array.isArray(domain) ? domain : defaultDomain;
   }
 
   getScaleOptions(channelKey: string): string[] {
@@ -728,13 +721,14 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const channel = this.visualChannels[channelKey];
     const field = this.config[channel.field];
     if (
+      field &&
       !(
-        isDomainQuantiles(field?.filterProps?.domainQuantiles) ||
-        this.config.visConfig.dynamicColor ||
-        // If we've set the scale to quantile, we need to include it - there's a loading
-        // period in which the visConfig isn't set yet, but if we don't return the right
-        // scale type we lose it
-        this.config[channel.scale] === SCALE_TYPES.quantile
+        isDomainQuantiles(field.filterProps?.domainQuantiles) ||
+        (channelKey === 'color' && this.config.visConfig.dynamicColor) ||
+        // Preserve saved Quantile only while the field is waiting to bind to the table.
+        (!field.filterProps &&
+          (field.fieldIdx ?? -1) < 0 &&
+          this.config[channel.scale] === SCALE_TYPES.quantile)
       )
     ) {
       options = options.filter(scale => scale !== SCALE_TYPES.quantile);
@@ -807,14 +801,36 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       dataset.dataRevision,
       remoteTileFormat,
       tilesetDataUrl,
-      remoteTileFormat === RemoteTileFormat.MVT ? datasetMetadata?.tilesetMetadataUrl ?? null : null
+      remoteTileFormat === RemoteTileFormat.MVT
+        ? datasetMetadata?.tilesetMetadataUrl ?? null
+        : null,
+      dataset.metadata?.localPMTilesFile
     );
     this.currentTileSource = tileSource;
 
     const indexKey = this.config.animation.enabled ? animationConfig.currentTime : null;
     const filters = (dataset.filterRecord?.cpu || []).filter(
-      filter => filter.type === FILTER_TYPES.multiSelect || filter.type === FILTER_TYPES.select
+      filter =>
+        filter.type === FILTER_TYPES.multiSelect ||
+        filter.type === FILTER_TYPES.select ||
+        filter.type === FILTER_TYPES.range
     );
+    // Large spans and shifting the origin of real values can collapse neighbors in float32.
+    for (const filter of dataset.filterRecord?.gpu || []) {
+      const field = dataset.fields[getDatasetFieldIndexForFilter(dataId, filter)];
+      const visualDomain = field?.metadata?.tileVisualDomain;
+      if (
+        filter.type === FILTER_TYPES.range &&
+        filter.domain &&
+        ((field?.type === 'real' && visualDomain && !isEqual(visualDomain, filter.domain)) ||
+          (field?.type === 'integer' &&
+            (filter.domain[1] - filter.domain[0] > 2 ** 24 ||
+              !Number.isInteger(filter.domain[0]) ||
+              !filter.value.every(Number.isInteger))))
+      ) {
+        filters.push(filter);
+      }
+    }
     const categoryIndexKey = filters.some(
       filter =>
         filter.enabled !== false &&
@@ -863,6 +879,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       ...props,
       data,
       getFillColor: props.getFillColorByZoom ? props.getFillColor(zoom) : props.getFillColor,
+      getLineColor: props.getLineColorByZoom ? props.getLineColor(zoom) : props.getLineColor,
       getElevation: props.getElevationByZoom ? props.getElevation(zoom) : props.getElevation,
       // radius for points
       pointRadiusScale: props.pointRadiusScale,
@@ -963,7 +980,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           ...defaultLayerProps,
           ...data,
           onViewportLoad: this.onViewportLoad,
-          data: data.tilesetDataUrl,
+          data: isBlob(data.tileSource.data) ? data.tileSource.data : data.tilesetDataUrl,
           getTileData: data.tileSource?.getTileData,
           tileSource: data.tileSource,
           getFilterValue: this.getGpuFilterValueAccessor(opts),
@@ -988,6 +1005,8 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           transitions,
           updateTriggers: {
             ...pointRadiusTriggers,
+            // A new archive can keep the same URL and tile coordinates.
+            getTileData: [data.tileSource],
             getFilterCategory,
             getFilterValue: {
               ...gpuFilter.filterValueUpdateTriggers,

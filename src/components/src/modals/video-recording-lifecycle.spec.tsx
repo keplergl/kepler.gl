@@ -27,6 +27,8 @@ const mockPreview = {
   areLayersLoaded: jest.fn(),
   getCanvas: jest.fn(),
   getCompositeCanvas: jest.fn(),
+  onAfterRender: jest.fn(),
+  redrawCaptureFrame: jest.fn(),
   _compositeFrame: jest.fn()
 };
 jest.mock('downloadjs', () => ({__esModule: true, default: jest.fn()}));
@@ -161,7 +163,7 @@ afterEach(() => {
 });
 
 function mount(
-  kind: 'globe' | 'swipe',
+  kind: 'globe' | 'swipe' | 'dual',
   durationMs = 1000 / 30,
   effects: Effect[] = [],
   annotations: Annotation[] = [],
@@ -195,6 +197,7 @@ function mount(
     onSettingsChange: jest.fn(),
     initialState: {durationMs, resolution: '640x360'},
     disableBaseMap: true,
+    isDualView: kind === 'dual',
     swipeStartPct: 0,
     swipeEndPct: 100,
     swipeEasing: 'linear' as const
@@ -221,6 +224,34 @@ function start() {
   });
   return mockEncoders[mockEncoders.length - 1];
 }
+
+test('encodes each Dual View frame only after its own composite is ready', async () => {
+  const readyFrames = new Set<number>();
+  mockPreview.onAfterRender.mockImplementation((capture, frame) => {
+    if (readyFrames.has(frame)) capture();
+  });
+  mount('dual');
+  const encoder = start();
+  await flushFrames(3);
+  expect(encoder.addFrame).not.toHaveBeenCalled();
+
+  const firstFrame = mockPreview.onAfterRender.mock.lastCall![1];
+  readyFrames.add(firstFrame);
+  await flushFrames(4);
+  expect(context.drawImage).toHaveBeenCalledWith(source, 0, 0, 640, 360);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(1);
+  expect(encoder.addFrame).toHaveBeenCalledWith(expect.objectContaining({width: 640, height: 360}));
+
+  await flushFrames(4);
+  const secondFrame = mockPreview.onAfterRender.mock.lastCall![1];
+  expect(secondFrame).not.toBe(firstFrame);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(1);
+
+  readyFrames.add(secondFrame);
+  await flushFrames(4);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(2);
+  expect(mockPreview.redrawCaptureFrame).toHaveBeenCalledTimes(2);
+});
 
 describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind => {
   const framesPerCapture = kind === 'globe' ? 2 : 3;
@@ -417,7 +448,7 @@ describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind =>
       onError: jest.fn()
     };
     const {container} = mount(kind, 1000 / 30, [], [], request);
-    act(() => container.setState({resolution: '1920x1080'}));
+    act(() => container.setResolution('1920x1080'));
     act(() => container.onRenderVideo());
     const encoder = mockEncoders[mockEncoders.length - 1];
     const saved = deferred<Blob>();

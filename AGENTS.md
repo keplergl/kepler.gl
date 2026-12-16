@@ -15,9 +15,9 @@ For a localized change (a bug fix, a default, a guard, copy, types, or a single 
 1. Read the code you will edit and the nearest test.
 2. Make the change.
 3. If the change has observable behavior, add or update a test for that behavior and run that test while iterating.
-4. Choose final checks using the risk-based guidance in Testing below, then stop.
+4. Stop local testing once the requested suite, or the nearest relevant test if none was named, passes on the final change.
 
-Do not search the whole repo, read unrelated packages, re-run a check that already passed, or run `yarn agent:verify` after every edit.
+Keep searches and reads focused on the affected code. Re-run a passing check only if a later edit could change its result.
 
 After 4 attempts at the same failure, stop and ask what to do next. Count a repeated command, a repeated edit that does not change the result, or a repeated browser action. Do not keep retrying while waiting to discover a new approach.
 
@@ -63,13 +63,9 @@ Run checks from the task worktree's repo root. Before installing dependencies or
 
 ### Choosing checks
 
-- Targeted test: the default loop while iterating.
-- `yarn agent:check`: `tsc --noEmit` plus Jest (`--watchAll=false`). Use it when the edit can affect types or several suites.
-- `yarn agent:verify`: the blocking Node.js CI gates (`check-circular-deps`, `agent:check`, `test-fast`, `test:sqlrooms`). Run once at the end for broader or higher-risk changes, or when explicitly requested. A failure counts toward the 4-attempt limit.
-
-Choose checks by impact, not just diff size. For small, low-risk changes such as a label, color, documentation edit, or isolated fix with well-understood effects, use the smallest relevant check (for example, diff/format review or the affected test). Do not run time-consuming repo-wide suites by default for these changes. Run broader verification for shared logic, public APIs, saved configs, dependencies/build behavior, or changes with uncertain effects. A one-line change can still be high risk. State which checks were skipped and why; do not skip a relevant check solely to save time.
-
-CI runs the same Jest and Tape tests as `xvfb-run yarn cover`. There is no coverage threshold, so `agent:verify` skips coverage and is much faster.
+- When the user names a test or suite, use that as the local verification scope. For example, if asked to fix overlay reattachment and rerun the map-container suite, add the regression case there, run that suite, and stop local testing when it passes.
+- Otherwise, run the smallest check that covers the change. Use a focused test while iterating, a type check for type changes, or a diff review for documentation. If a change affects multiple components, select the tests that exercise their changed behavior.
+- Leave full Jest, Tape, SQLRooms, coverage, and aggregate runs (`yarn agent:check` and `yarn agent:verify`) to CI. Run them locally only when the user explicitly requests that scope. A request to push or open a PR keeps the same local test scope.
 
 Leave `yarn lint` and `yarn lint:check` out. CI lints with `eslint --fix` because check-only mode fails on existing Prettier issues, and `yarn lint` rewrites those issues into the working tree.
 
@@ -98,7 +94,7 @@ Name PRs using `type(scope): short description`. Use a lowercase type and scope,
 - `feat(globe): add atmosphere controls`
 - `perf(layer): avoid redundant attribute updates`
 
-When opening a PR, inspect the diff and use `gh label list --limit 200` to find the repository labels that describe the change. Apply each relevant label with `gh pr create --label`. For example, use `python` for Python integration changes, `docs` for documentation-only changes, `sqlrooms` for SQLRooms changes, `perf` for performance improvements, and `feature` for new functionality. A SQLRooms performance improvement can carry both `sqlrooms` and `perf`.
+When opening a PR, inspect the diff and use `gh label list --limit 200` to choose the label that best describes the change. Apply it with `gh pr create --label` (for example, `docs` for a documentation-only change). One label is usually enough. Add another only if it identifies a distinct, important aspect of the change. Skip the `javascript` label.
 
 When opening a PR, request review from Xun Li or Igor Dykhta using their verified GitHub usernames. If the PR author is one of them, request review from the other; do not request self-review.
 
@@ -106,7 +102,7 @@ Assign the opened PR to its GitHub author if that user is a repository maintaine
 
 After an authorized push, verify it succeeded and confirm the remote commit SHA, then report completion immediately. Do not wait for or poll GitHub checks (including DCO, GitBook, Netlify previews, redirect/header/page checks, and Node.js CI), or start background CI monitors, by default. Monitor checks only when the user explicitly requests it or the task specifically requires their terminal outcome.
 
-Required local tests, type checks, lint, and review must still be completed before publishing. Report pending checks as pending; never claim they passed.
+Before publishing, review the diff and complete the local checks selected under Choosing checks. Report broader suites as `NOT RUN` locally and deferred to CI.
 
 Keep PR descriptions short:
 

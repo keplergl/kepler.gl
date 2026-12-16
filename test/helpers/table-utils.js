@@ -8,8 +8,8 @@ import {createNewDataEntry} from '@kepler.gl/table';
  * @param {ProtoDataset} props
  * @returns {Datasets}
  */
-export const createNewDataEntryMock = async props => {
-  const newDataEntry = createNewDataEntry(props);
+export const createNewDataEntryMock = async (props, datasets = {}) => {
+  const newDataEntry = createNewDataEntry(props, datasets);
   let table = null;
   await newDataEntry.run(
     async (effectorPrime, success, error) => {

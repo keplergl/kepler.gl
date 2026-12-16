@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {getDataTimeTargets} from './data-time';
 import React from 'react';
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -11,7 +12,7 @@ import {createEffect} from '@kepler.gl/effects';
 import {SURFACE_FOG_TYPE} from '@kepler.gl/constants';
 import type {Layer} from '@kepler.gl/layers';
 import ContourLayer from '../../../layers/src/contour-layer/contour-layer';
-import {DEFAULT_LAYER_ANIMATABLE_PROPS, rgbToHex} from '@kepler.gl/utils';
+import {DEFAULT_LAYER_ANIMATABLE_PROPS, getLayerAnimatedConfig, rgbToHex} from '@kepler.gl/utils';
 import type {
   Annotation,
   CameraTour,
@@ -24,6 +25,9 @@ import AnimationEditorFactory, {
   AnimationEditorProps
 } from './animation-editor';
 import RangeSliderFactory from '../common/range-slider';
+import EffectAnimationPreviewProvider, {
+  EffectAnimationPreviewContext
+} from '../effects/effect-animation-preview';
 
 const Editor = AnimationEditorFactory(
   RangeSliderFactory(
@@ -830,6 +834,23 @@ test('adds and edits a contour elevation transition using its native range', () 
   fireEvent.click(screen.getByRole('menuitem', {name: 'Contours'}));
   expect(screen.queryByRole('menuitem', {name: 'Elevation multiplier'})).toBeNull();
   expect(source.config.propertyTransitions?.elevationScale).toHaveLength(1);
+  source.updateLayerConfig({
+    propertyTransitions: {
+      ...source.config.propertyTransitions,
+      enable3d: [
+        {
+          id: 'raise',
+          startTimeMs: 2000,
+          endTimeMs: 2000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear'
+        }
+      ]
+    }
+  });
+  rerender(<Editor {...props} />);
+  expect(screen.getByRole('menuitem', {name: 'Elevation multiplier'})).toBeInTheDocument();
 });
 
 test('choosing a native layer property creates its block and opens range-aware settings', () => {
@@ -960,9 +981,11 @@ test('layer color blocks use authored colors and edit both endpoints through the
     endValue: endColor,
     easing: 'linear'
   });
-  expect(screen.getByRole('button', {name: 'Color 1 · Points'})).toHaveTextContent(
-    `${rgbToHex(startColor)} → ${rgbToHex(endColor)}`
-  );
+  const block = screen.getByRole('button', {name: 'Color 1 · Points'});
+  expect(block).toHaveAccessibleDescription(`${rgbToHex(startColor)} → ${rgbToHex(endColor)}`);
+  const [startSwatch, endSwatch] = within(block).getAllByRole('img');
+  expect(startSwatch).toHaveStyle({backgroundColor: rgbToHex(startColor)});
+  expect(endSwatch).toHaveStyle({backgroundColor: rgbToHex(endColor)});
   expect(source.config.propertyTransitions!.radius).toEqual(radius);
   expect(source.config.color).toEqual([10, 20, 30]);
   expect(props.onAnnotationChange).not.toHaveBeenCalled();
@@ -1059,7 +1082,7 @@ test('effect selection is separate from choosing a parameter and preserves exist
   fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness Contrast'}));
   expect(props.updateEffectConfig).not.toHaveBeenCalled();
   expect(props.playback.pause).not.toHaveBeenCalled();
-  expect(screen.queryByRole('menuitem', {name: 'Brightness'})).toBeNull();
+  expect(screen.getByRole('menuitem', {name: 'Brightness'})).toBeEnabled();
   fireEvent.click(screen.getByRole('menuitem', {name: 'Contrast'}));
   expect(props.updateEffectConfig).toHaveBeenCalledWith(null, source.id, {
     animation: {
@@ -1070,8 +1093,8 @@ test('effect selection is separate from choosing a parameter and preserves exist
           startValue: 0,
           endValue: 0,
           easing: 'easeInOut',
-          startTimeMs: 0,
-          endTimeMs: 10000
+          startTimeMs: 5000,
+          endTimeMs: 7000
         }
       ]
     }
@@ -1084,10 +1107,12 @@ test('Add action preserves saved parameters on disabled effects', () => {
   source.setProps({isEnabled: false});
   const savedBrightness = source.animation!.brightness;
   const {props} = setup({effects: [source]});
-  expect(screen.queryByRole('group', {name: 'Brightness Contrast: Brightness'})).toBeNull();
+  expect(screen.getByRole('group', {name: 'Brightness Contrast: Brightness'})).toHaveTextContent(
+    'Disabled'
+  );
   fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
   fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness Contrast'}));
-  expect(screen.queryByRole('menuitem', {name: 'Brightness'})).toBeNull();
+  expect(screen.getByRole('menuitem', {name: 'Brightness'})).toBeEnabled();
   expect(props.updateEffectConfig).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('menuitem', {name: 'Contrast'}));
   expect(props.updateEffectConfig).toHaveBeenCalledWith(null, source.id, {
@@ -1099,8 +1124,8 @@ test('Add action preserves saved parameters on disabled effects', () => {
           startValue: 0,
           endValue: 0,
           easing: 'easeInOut',
-          startTimeMs: 0,
-          endTimeMs: 10000
+          startTimeMs: 5000,
+          endTimeMs: 7000
         }
       ]
     }
@@ -2084,4 +2109,231 @@ test('adds and edits an instantaneous Fill switch without changing the layer def
     filled: [{...edited, startTimeMs: 7600, endTimeMs: 7600}]
   });
   expect(source.config.visConfig.filled).toBe(true);
+});
+
+test('starts a camera route from the empty editor', () => {
+  const onAddCameraStop = jest.fn();
+  setup({tour: null, effects: [], onAddCameraStop});
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Add camera stop from current view'}));
+  expect(onAddCameraStop).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('menu')).toBeNull();
+});
+
+test('inserts another effect block into the gap at the playhead and preserves the next block', () => {
+  const source = effect({startTimeMs: 6500, endTimeMs: 12000});
+  const original = source.animation!.brightness[0];
+  const {props} = setup({effects: [source]});
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness Contrast'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness'}));
+  expect(props.updateEffectConfig).toHaveBeenCalledWith(null, source.id, {
+    animation: {
+      brightness: [
+        expect.objectContaining({
+          id: 'brightness-2',
+          startTimeMs: 5000,
+          endTimeMs: 6500,
+          startValue: original.startValue,
+          endValue: original.startValue
+        }),
+        original
+      ]
+    }
+  });
+});
+
+test('inserting before the first radius block preserves earlier frames', () => {
+  const original: LayerPropertyTransition = {
+    id: 'radius-1',
+    startTimeMs: 10000,
+    endTimeMs: 12000,
+    startValue: 5,
+    endValue: 8,
+    easing: 'linear'
+  };
+  const points = propertyLayer([radiusProperty], {radius: [original]});
+  const {props} = setup({layers: [points]});
+  expect(getLayerAnimatedConfig(points, 0).visConfig?.radius).toBe(5);
+
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Points'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Radius'}));
+  const [, changes] = (props.onLayerConfigChange as jest.Mock).mock.lastCall;
+  Object.assign(points.config, changes);
+  expect(points.config.propertyTransitions?.radius).toEqual([
+    expect.objectContaining({startTimeMs: 5000, endTimeMs: 7000}),
+    original
+  ]);
+  expect(getLayerAnimatedConfig(points, 0).visConfig?.radius).toBe(5);
+});
+
+test.each([0, 2000])(
+  'inserts at the editing cursor on a disabled effect with %i ms of playable tracks',
+  playableDuration => {
+    const source = effect({startTimeMs: 8000, endTimeMs: 10000});
+    source.setProps({isEnabled: false});
+    const effects = [source];
+    const layers = playableDuration
+      ? [layer([{...opacityTransitions()[0], startTimeMs: 0, endTimeMs: playableDuration}])]
+      : [];
+    const updateEffectConfig = jest.fn();
+    render(
+      <EffectAnimationPreviewProvider enabled effects={effects} layers={layers}>
+        <EffectAnimationPreviewContext.Consumer>
+          {playback =>
+            playback && (
+              <>
+                <output aria-label="Preview clock">
+                  {playback.elapsed} / {playback.duration}
+                </output>
+                <Editor
+                  effects={effects}
+                  layers={layers}
+                  playback={playback}
+                  updateEffectConfig={updateEffectConfig}
+                />
+              </>
+            )
+          }
+        </EffectAnimationPreviewContext.Consumer>
+      </EffectAnimationPreviewProvider>,
+      {wrapper: Wrapper}
+    );
+    const ruler = screen.getByRole('slider', {name: 'Animation playhead'});
+    expect(ruler).toHaveAttribute('aria-valuemax', '10000');
+    fireEvent.keyDown(ruler, {key: 'End'});
+    expect(ruler).toHaveAttribute('aria-valuenow', '10000');
+    fireEvent.click(ruler, {clientX: 200});
+    expect(screen.getByLabelText('Animation time')).toHaveTextContent('5 s / 10 s');
+    expect(screen.getByLabelText('Preview clock')).toHaveTextContent(
+      `${playableDuration} / ${playableDuration}`
+    );
+    fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness Contrast'}));
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Brightness'}));
+    expect(updateEffectConfig).toHaveBeenCalledWith(null, source.id, {
+      animation: {
+        brightness: [
+          expect.objectContaining({startTimeMs: 5000, endTimeMs: 7000}),
+          source.animation!.brightness[0]
+        ]
+      }
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Stop'}));
+    expect(ruler).toHaveAttribute('aria-valuenow', '0');
+  }
+);
+
+test('zoom centers the scrollable timeline on the playhead and Fit restores the full view', () => {
+  const {props, rerender} = setup();
+  rerender(<Editor {...props} playback={{...props.playback, elapsed: 15000}} />);
+  const viewport = screen.getByRole('region', {name: 'Timeline tracks'});
+  Object.defineProperty(viewport, 'clientWidth', {value: 548});
+  fireEvent.click(screen.getByRole('button', {name: 'Zoom in'}));
+  expect(viewport.scrollLeft).toBe(400);
+  expect(props.playback.seek).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: 'Fit'}));
+  expect(viewport.scrollLeft).toBe(0);
+});
+
+test('snaps an effect edge to a camera arrival only when snapping is selected', () => {
+  const {props} = setup();
+  const handle = screen.getByRole('slider', {name: 'End time for Brightness'});
+  const savedEnd = () =>
+    (props.updateEffectConfig as jest.Mock).mock.lastCall[2].animation.brightness[0].endTimeMs;
+  drag(handle, 140, 158);
+  expect(savedEnd()).toBe(7900);
+  fireEvent.click(screen.getByRole('button', {name: 'Snap'}));
+  drag(handle, 140, 158);
+  expect(savedEnd()).toBe(8000);
+});
+
+test.each(['layer', 'annotation'])(
+  'adds, edits and removes a %s visibility switch independently of opacity',
+  kind => {
+    const points = layer(opacityTransitions());
+    points.config.isVisible = false;
+    const harbor = annotation(opacityTransitions());
+    harbor.isVisible = false;
+    const target = kind === 'layer' ? 'Points' : 'Harbor';
+    const config = kind === 'layer' ? points.config : harbor;
+    const {props, rerender} = setup({layers: [points], annotations: [harbor]});
+    const write = kind === 'layer' ? props.onLayerConfigChange : props.onAnnotationChange;
+    (write as jest.Mock).mockImplementation((_id, next) => {
+      Object.assign(config, next);
+      rerender(<Editor {...props} />);
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+    fireEvent.click(screen.getByRole('menuitem', {name: target}));
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Visibility'}));
+    expect(screen.getByLabelText('On after switch')).toBeChecked();
+    fireEvent.change(screen.getByLabelText('Switch time (seconds)'), {target: {value: '8'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    expect(config.propertyTransitions?.isVisible).toEqual([
+      expect.objectContaining({startTimeMs: 8000, endTimeMs: 8000, startValue: 0, endValue: 1})
+    ]);
+    fireEvent.doubleClick(screen.getByRole('button', {name: `Visibility 1 · ${target}`}));
+    fireEvent.click(screen.getByRole('button', {name: 'Remove animation'}));
+    expect(config.propertyTransitions?.isVisible).toEqual([]);
+    expect(config.propertyTransitions?.opacity).toEqual(opacityTransitions());
+    expect(config.isVisible).toBe(false);
+  }
+);
+
+test('authors a group visibility switch without changing the saved group or child visibility', () => {
+  const group = {
+    id: 'g',
+    label: 'Overlays',
+    isVisible: true,
+    layerOrder: ['child'],
+    isIncludedInLegend: true
+  };
+  const onGroupChange = jest.fn();
+  setup({layerOrder: [group], onGroupChange});
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Overlays'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Visibility'}));
+  expect(onGroupChange).toHaveBeenCalledWith('g', {
+    propertyTransitions: {
+      isVisible: [
+        expect.objectContaining({startTimeMs: 5000, endTimeMs: 5000, startValue: 1, endValue: 0})
+      ]
+    }
+  });
+  expect(group.isVisible).toBe(true);
+});
+
+test('authors the shared trip clock at the playhead and edits its sub-minute endpoints', () => {
+  const source = {
+    layers: [{type: 'trip'}],
+    animationConfig: {domain: [0, 90000] as [number, number]}
+  };
+  const targets = getDataTimeTargets(source);
+  const write = jest.fn();
+  const {props, rerender} = setup({dataTimeTargets: targets, onDataTimeChange: write});
+  write.mockImplementation((_target, propertyTransitions) => {
+    rerender(
+      <Editor
+        {...props}
+        dataTimeTargets={getDataTimeTargets({
+          ...source,
+          animationConfig: {...source.animationConfig, propertyTransitions}
+        })}
+      />
+    );
+  });
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Shared trip time'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Data time'}));
+  expect(write.mock.lastCall[1].dataTime[0]).toMatchObject({
+    startTimeMs: 5000,
+    startValue: 0,
+    endValue: 90000
+  });
+  fireEvent.change(screen.getByRole('spinbutton', {name: 'End data seconds'}), {
+    target: {value: '15.125'}
+  });
+  fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+  expect(write.mock.lastCall[1].dataTime[0].endValue).toBe(75125);
 });

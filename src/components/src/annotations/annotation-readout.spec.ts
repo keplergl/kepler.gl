@@ -223,3 +223,26 @@ test('hidden captions skip CPU counts and use the latest timeline when shown aga
     filterCPU.mockRestore();
   }
 });
+
+test('an animated caption uses the presentation frame for visibility and the data clock for its content', () => {
+  const hidden = {
+    ...caption,
+    isVisible: false,
+    propertyTransitions: {
+      isVisible: [
+        {
+          id: 'show',
+          startTimeMs: 1000,
+          endTimeMs: 1000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear' as const
+        }
+      ]
+    }
+  };
+  const context = {animationConfig: {currentTime: 86400000}};
+  expect(getAnnotationReadoutValues([hidden], context, 999)).toEqual({});
+  expect(getAnnotationReadoutValues([hidden], context, 1000)).toEqual({caption: '1970-01-02'});
+  expect(getAnnotationReadoutValues([hidden], context)).toEqual({});
+});

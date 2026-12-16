@@ -95,6 +95,7 @@ export type KeplerAcceptedFileFormat =
   | 'arrow'
   | 'feather'
   | 'parquet'
+  | 'pmtiles'
   | 'shp'
   | 'shapefile'
   | 'zip'
@@ -244,8 +245,23 @@ export type KeplerApplicationConfig = {
    */
   enableDrawOnMapSketches?: boolean;
 
+  /**
+   * Calculate numeric layer scales from rows inside that layer's polygon filters.
+   * Disabled by default so polygon edits preserve the dataset's scale domains.
+   */
+  enablePolygonFilteredLayerDomains?: boolean;
+
   /** Whether to show the map navigation control (zoom buttons and compass). Enabled by default. */
   enableMapNavigationControl?: boolean;
+
+  /**
+   * Whether to enable the map context menu for coordinates and annotations. Enabled by default.
+   * Disable this when the host application handles the map's context menu event.
+   */
+  enableMapContextMenu?: boolean;
+
+  /** Allow legend range highlighting and fading other layers. Enabled by default. */
+  enableLegendHighlight?: boolean;
 
   /** Whether to show the map scale bar at the bottom-left of the map. Enabled by default. */
   enableMapScale?: boolean;
@@ -270,8 +286,14 @@ export type KeplerApplicationConfig = {
   /** Whether to show the option to switch to the globe view. Enabled by default. */
   enableGlobeView?: boolean;
 
+  /** Animate the map projection when entering or leaving globe view on supported browsers. Enabled by default. */
+  enableGlobeViewTransition?: boolean;
+
   /** Whether to enable the layer groups feature. Enabled by default. */
   enableLayerGroups?: boolean;
+
+  /** Whether to record layer edits and enable undo/redo keyboard shortcuts. Enabled by default. */
+  enableUndoRedo?: boolean;
 
   /**
    * Whether to show per-layer tooltip field controls. Enabled by default.
@@ -305,6 +327,9 @@ export type KeplerApplicationConfig = {
    * name and description card. Enabled by default.
    */
   enableMapInfo?: boolean;
+
+  /** Whether to show the Additional attribution editor in Interactions. Enabled by default. */
+  enableAdditionalAttributions?: boolean;
 
   /** Whether to show the Bookmarks panel in Interactions. Enabled by default. */
   enableCameraBookmarks?: boolean;
@@ -555,7 +580,13 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableDrawOnMapSketches: true,
 
+  enablePolygonFilteredLayerDomains: false,
+
   enableMapNavigationControl: true,
+
+  enableMapContextMenu: true,
+
+  enableLegendHighlight: true,
 
   enableMapScale: true,
 
@@ -565,7 +596,11 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableGlobeView: true,
 
+  enableGlobeViewTransition: true,
+
   enableLayerGroups: true,
+
+  enableUndoRedo: true,
 
   enableLayerTooltipFields: true,
 
@@ -578,6 +613,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableChartsPanel: true,
 
   enableMapInfo: true,
+
+  enableAdditionalAttributions: true,
 
   enableCameraBookmarks: true,
 

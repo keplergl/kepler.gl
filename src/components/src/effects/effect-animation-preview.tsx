@@ -11,7 +11,7 @@ import React, {
   useRef,
   useState
 } from 'react';
-import type {Annotation, CameraSnapshot, CameraTour, Effect} from '@kepler.gl/types';
+import type {Annotation, CameraSnapshot, CameraTour, Effect, LayerOrder} from '@kepler.gl/types';
 import type {Layer} from '@kepler.gl/layers';
 import type {MapStateActions} from '@kepler.gl/actions';
 import {SURFACE_FOG_TYPE} from '@kepler.gl/constants';
@@ -21,9 +21,11 @@ import {
   getCameraTourDuration,
   normalizeCameraTour,
   getLayerAnimationDuration,
+  getAnimationGroups,
   getLayerAnimationTracks,
-  getLayerPropertyTransitions
+  VISIBILITY_PROPERTY
 } from '@kepler.gl/utils';
+import {DataTimeSource, getDataTimeTracks} from '../animation/data-time';
 import {RootContext} from '../context';
 import {
   applyEffectAnimation,
@@ -63,7 +65,26 @@ export const EffectAnimationPreviewContext = createContext<{
 const EMPTY_LAYERS: readonly Layer[] = [];
 const EMPTY_ANNOTATIONS: readonly Annotation[] = [];
 
-/** One elapsed-time clock for camera, opacity and effects. Data playback is independent. */
+function collectTiming(
+  layers: readonly (Pick<Layer, 'id'> & Parameters<typeof getLayerAnimationTracks>[0])[]
+) {
+  const rows = layers
+    .map(layer => ({
+      id: layer.id,
+      visible: layer.config.isVisible,
+      tracks: getLayerAnimationTracks(layer)
+    }))
+    .filter(row => row.tracks.length);
+  return {
+    duration: getLayerAnimationDuration(layers),
+    hasAnimation: rows.some(
+      row => row.visible || row.tracks.some(({property}) => property === VISIBILITY_PROPERTY)
+    ),
+    timingKey: JSON.stringify(rows)
+  };
+}
+
+/** One elapsed-time clock for authored map and data-time tracks. */
 export default function EffectAnimationPreviewProvider({
   effects,
   enabled,
@@ -73,6 +94,9 @@ export default function EffectAnimationPreviewProvider({
   globe = false,
   layers = EMPTY_LAYERS,
   annotations = EMPTY_ANNOTATIONS,
+  layerOrder,
+  filters,
+  animationConfig,
   children
 }: {
   effects: Effect[];
@@ -83,13 +107,16 @@ export default function EffectAnimationPreviewProvider({
   globe?: boolean;
   layers?: readonly Layer[];
   annotations?: readonly Annotation[];
+  layerOrder?: LayerOrder;
+  filters?: DataTimeSource['filters'];
+  animationConfig?: DataTimeSource['animationConfig'];
   children: React.ReactNode;
 }) {
   const root = useContext(RootContext);
   const {
     tracks: effectTracks,
     duration: effectDuration,
-    timingKey: effectTimingKey
+    trackKey: effectTrackKey
   } = useMemo(() => {
     const tracks = getEffectAnimationTracks(effects);
     return {
@@ -99,10 +126,18 @@ export default function EffectAnimationPreviewProvider({
           track.parameters.reduce((end, parameter) => Math.max(end, parameter.endTimeMs), latest),
         0
       ),
-      timingKey: JSON.stringify(
+      trackKey: JSON.stringify(
         tracks.map(({effect, parameters}) => [
           effect.id,
-          parameters.map(block => [block.name, block.id, block.startTimeMs, block.endTimeMs])
+          parameters.map(({name, id, startTimeMs, endTimeMs, start, end, easing}) => [
+            name,
+            id,
+            startTimeMs,
+            endTimeMs,
+            start,
+            end,
+            easing
+          ])
         ])
       )
     };
@@ -117,45 +152,29 @@ export default function EffectAnimationPreviewProvider({
     hasAnimation: hasLayerTiming,
     timingKey: layerTimingKey
   } = useMemo(() => {
-    const tracks = layers
-      .map(layer => ({
-        id: layer.id,
-        visible: layer.config.isVisible,
-        tracks: getLayerAnimationTracks(layer)
+    const timeTracks = getDataTimeTracks({layers, filters, animationConfig});
+    return collectTiming([
+      ...timeTracks.map(({id, config, property}) => ({
+        id: 'dataTime:' + id,
+        config: {...config, isVisible: true},
+        animatableProps: [property]
+      })),
+      ...layers,
+      ...getAnimationGroups(layerOrder).map(config => ({
+        id: 'group:' + config.id,
+        config,
+        animatableProps: []
       }))
-      .filter(layer => layer.tracks.length);
-    return {
-      duration: getLayerAnimationDuration(layers),
-      hasAnimation: tracks.some(layer => layer.visible),
-      timingKey: JSON.stringify(tracks.map(layer => [layer.id, layer.visible, layer.tracks]))
-    };
-  }, [layers]);
+    ]);
+  }, [layers, layerOrder, filters, animationConfig]);
   const {
     duration: annotationDuration,
     hasAnimation: hasAnnotationTiming,
     timingKey: annotationTimingKey
-  } = useMemo(() => {
-    const tracks = annotations
-      .map(annotation => ({
-        id: annotation.id,
-        visible: annotation.isVisible,
-        transitions: getLayerPropertyTransitions(annotation, 'opacity')
-      }))
-      .filter(annotation => annotation.transitions.length);
-    return {
-      duration: tracks.reduce(
-        (latest, annotation) =>
-          annotation.visible
-            ? Math.max(latest, annotation.transitions[annotation.transitions.length - 1].endTimeMs)
-            : latest,
-        0
-      ),
-      hasAnimation: tracks.some(annotation => annotation.visible),
-      timingKey: JSON.stringify(
-        tracks.map(annotation => [annotation.id, annotation.visible, annotation.transitions])
-      )
-    };
-  }, [annotations]);
+  } = useMemo(
+    () => collectTiming(annotations.map(annotation => ({id: annotation.id, config: annotation}))),
+    [annotations]
+  );
   const hasAnimation = Boolean(
     effectTracks.length || cameraDuration || hasLayerTiming || hasAnnotationTiming
   );
@@ -272,7 +291,7 @@ export default function EffectAnimationPreviewProvider({
     globe,
     layerTimingKey,
     annotationTimingKey,
-    effectTimingKey
+    effectTrackKey
   });
   useLayoutEffect(() => {
     const previous = configuration.current;
@@ -284,7 +303,7 @@ export default function EffectAnimationPreviewProvider({
       globe,
       layerTimingKey,
       annotationTimingKey,
-      effectTimingKey
+      effectTrackKey
     };
     const changed =
       previous.effects !== effects ||
@@ -294,7 +313,7 @@ export default function EffectAnimationPreviewProvider({
       previous.globe !== globe ||
       previous.layerTimingKey !== layerTimingKey ||
       previous.annotationTimingKey !== annotationTimingKey ||
-      previous.effectTimingKey !== effectTimingKey;
+      previous.effectTrackKey !== effectTrackKey;
     if (!changed) return;
     const previousStops = normalizeCameraTour(previous.cameraTour)?.stops;
     const nextStops = normalizeCameraTour(cameraTour)?.stops;
@@ -319,7 +338,7 @@ export default function EffectAnimationPreviewProvider({
       cameraTimingEdit ||
       previous.layerTimingKey !== layerTimingKey ||
       previous.annotationTimingKey !== annotationTimingKey ||
-      previous.effectTimingKey !== effectTimingKey;
+      previous.effectTrackKey !== effectTrackKey;
     const staticEffectEdit =
       previous.effects !== effects &&
       !session.current?.tracks.length &&
@@ -337,7 +356,7 @@ export default function EffectAnimationPreviewProvider({
       previous.globe === globe
     ) {
       // Static effects do not affect the clock; refresh their copies without losing playback.
-      // Timing edits keep the inspected frame paused while dragging bounds.
+      // Redraw the inspected frame with the edited track and keep it paused.
       const time = Math.min(elapsedRef.current, duration);
       const resume = staticEffectEdit && !cameraTimingEdit && runningRef.current;
       pause();
@@ -354,7 +373,7 @@ export default function EffectAnimationPreviewProvider({
     globe,
     layerTimingKey,
     annotationTimingKey,
-    effectTimingKey,
+    effectTrackKey,
     hasAnimation,
     duration,
     pause,

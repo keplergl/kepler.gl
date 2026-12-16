@@ -4,6 +4,7 @@
 import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {S2Layer} from '@deck.gl/geo-layers';
 import type {Layer as DeckLayer} from '@deck.gl/core';
+import type {Feature, MultiPolygon, Polygon} from 'geojson';
 import {polygonFromRing} from '../selection-utils';
 import {
   HIGHLIGH_COLOR_3D,
@@ -33,7 +34,7 @@ import {
 } from '@kepler.gl/types';
 import S2LayerIcon from './s2-layer-icon';
 import {getS2Center, validS2Token, maybeStripQuotes} from './s2-utils';
-import {DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
+import {DataContainerInterface, createDataContainer, isInPolygon} from '@kepler.gl/utils';
 import {applyDefaultColorField} from '../layer-color-utils';
 
 export type S2GeometryLayerVisConfigSettings = {
@@ -298,6 +299,12 @@ export default class S2GeometryLayer extends Layer {
         columns
       }))
     };
+  }
+
+  isInPolygon(data: DataContainerInterface, index: number, polygon: Feature<Polygon | MultiPolygon>) {
+    const token = data.valueAt(index, this.config.columns.token.fieldIdx);
+    const center = validS2Token(token) ? getS2Center(token) : null;
+    return Boolean(center && center.every(Number.isFinite) && isInPolygon(center, polygon));
   }
 
   calculateDataAttribute({filteredIndex}: KeplerTable, getS2Token) {

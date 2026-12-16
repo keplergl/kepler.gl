@@ -14,9 +14,11 @@ import {
 
 import {LayerTextLabel, LayerPropertyTransition} from './layers';
 import {ChartConfig} from './charts';
+import {DatasetAttribution} from './datasets';
 import {CameraBookmark, CameraTour} from './camera';
 
 export type SavedFilter = {
+  propertyTransitions?: Filter['propertyTransitions'];
   dataId: Filter['dataId'];
   id: Filter['id'];
   name: Filter['name'];
@@ -63,6 +65,8 @@ export type SavedInteractionConfig = {
   legend?: {
     enabled: boolean;
     hideInvisibleLayers?: boolean;
+    highlightRanges?: boolean;
+    fadeOtherLayers?: boolean;
   };
   zoomOpacity?: InteractionConfig['zoomOpacity']['config'] & {
     enabled: boolean;
@@ -116,6 +120,7 @@ export type ParsedEffect = {
 export type SavedEffect = ParsedEffect;
 
 export type SavedAnimationConfig = {
+  propertyTransitions?: AnimationConfig['propertyTransitions'];
   currentTime: AnimationConfig['currentTime'];
   speed: AnimationConfig['speed'];
   timeFormat?: AnimationConfig['timeFormat'];
@@ -129,6 +134,7 @@ export type SavedEditor = {
 
 export type SavedVisState = {
   cameraTour?: CameraTour;
+  additionalAttributions?: DatasetAttribution[];
   cameraBookmarks?: CameraBookmark[];
   filters: SavedFilter[];
   layers: SavedLayer[];
@@ -148,6 +154,7 @@ export type SavedVisState = {
 // Min saved config can be passed to addDataToMap
 export type MinSavedVisStateV1 = {
   cameraTour?: CameraTour;
+  additionalAttributions?: DatasetAttribution[];
   cameraBookmarks?: CameraBookmark[];
   filters?: MinSavedFilter[];
   layers?: MinSavedLayer[];
@@ -163,6 +170,7 @@ export type MinSavedVisStateV1 = {
 
 export type ParsedVisState = {
   cameraTour?: CameraTour | null;
+  additionalAttributions?: DatasetAttribution[];
   cameraBookmarks?: CameraBookmark[];
   layers?: ParsedLayer[];
   effects?: ParsedEffect[];

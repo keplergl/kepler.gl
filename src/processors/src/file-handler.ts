@@ -21,11 +21,14 @@ import {
 } from '@kepler.gl/utils';
 import {generateHashId} from '@kepler.gl/common-utils';
 import {
+  ALL_FIELD_TYPES,
   DATASET_FORMATS,
   DatasetType,
   GEOARROW_EXTENSIONS,
   GEOARROW_METADATA_KEY,
-  REMOTE_FILE_EXTENSIONS
+  REMOTE_FILE_EXTENSIONS,
+  REMOTE_TILE,
+  RemoteTileFormat
 } from '@kepler.gl/constants';
 import {
   AddDataToMapOptions,
@@ -34,7 +37,7 @@ import {
   LoadedMap,
   ProcessorResult
 } from '@kepler.gl/types';
-import {KeplerTable} from '@kepler.gl/table';
+import {getFieldsFromTile, KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
 import type * as GeoJSON from 'geojson';
 
 import {
@@ -109,6 +112,7 @@ const EXCEL_LOADER_OPTIONS = {
 
 export type ProcessFileDataContent = {
   data: unknown;
+  localPMTiles?: boolean;
   fileName: string;
   mimeType?: string;
   length?: number;
@@ -636,6 +640,44 @@ export async function* readBatch(
   }
 }
 
+// Keep the archive as a range-readable tile source through Add Data confirmation.
+async function* readLocalPMTiles(file: File, fileName: string) {
+  yield {data: file, fileName, localPMTiles: true};
+}
+
+async function processLocalPMTiles(file: File, fileName: string): Promise<FileCacheItem> {
+  const {PMTilesSource} = await import('@loaders.gl/pmtiles');
+  const tileSource = PMTilesSource.createDataSource(file, {});
+  const rawMetadata = await tileSource.metadata;
+  const isVector = rawMetadata.tileMIMEType === 'application/vnd.mapbox-vector-tile';
+  if (!isVector && !rawMetadata.tileMIMEType.startsWith('image/')) {
+    throw new Error('Unsupported PMTiles tile type');
+  }
+  if (!isVector && !getApplicationConfig().enableRasterTileLayer) {
+    throw new Error('Raster tile layers are disabled');
+  }
+  const metadata = parseVectorMetadata(rawMetadata);
+  const type = isVector ? DatasetType.VECTOR_TILE : DatasetType.RASTER_TILE;
+  if (isVector) await getFieldsFromTile({tileSource, metadata});
+  return {
+    info: {
+      id: generateHashIdFromString(`${type}:${fileName}`),
+      label: fileName,
+      format: DATASET_FORMATS.row,
+      type
+    },
+    data: {fields: metadata?.fields || [], rows: []},
+    metadata: {
+      ...metadata,
+      size: file.size,
+      localPMTilesFile: file,
+      ...(isVector
+        ? {type: REMOTE_TILE, remoteTileFormat: RemoteTileFormat.PMTILES}
+        : {rasterTileServerUrls: getApplicationConfig().rasterServerUrls})
+    }
+  };
+}
+
 export async function readFileInBatches({
   file,
   loaders = [],
@@ -652,6 +694,15 @@ export async function readFileInBatches({
   fileName?: string;
 }): Promise<AsyncGenerator> {
   const displayFileName = fileName || file.name;
+  const sourceUrl = (file as File & {keplerSourceUrl?: string}).keplerSourceUrl;
+  if (
+    !sourceUrl &&
+    getDroppedFileExtension(file.name) === 'pmtiles' &&
+    isKeplerFileFormatAccepted('pmtiles') &&
+    !loaders.some(loader => loader.extensions?.includes('pmtiles'))
+  ) {
+    return readLocalPMTiles(file, displayFileName);
+  }
   // Local drops expand mixed zips in the load queue before this runs. A `.zip`
   // that still arrives here is a shapefile archive (remote URL, or a direct call).
   if (isZipFileName(file.name) && isKeplerFileFormatAccepted('shp')) {
@@ -698,7 +749,6 @@ export async function readFileInBatches({
 
   const batchIterator = await parseInBatches(file, loaders, loadOptions);
   const progressIterator = makeProgressIterator(batchIterator, {size: file.size});
-  const sourceUrl = (file as File & {keplerSourceUrl?: string}).keplerSourceUrl;
   const keplerFormat = (file as File & {keplerFormat?: string}).keplerFormat;
   const refreshIntervalMs = (file as File & {keplerRefreshIntervalMs?: number})
     .keplerRefreshIntervalMs;
@@ -725,6 +775,9 @@ export async function processFileData({
   fileCache: FileCacheItem[];
 }): Promise<FileCacheItem[]> {
   const {fileName, data} = content;
+  if (content.localPMTiles && data instanceof File) {
+    return [...fileCache, await processLocalPMTiles(data, fileName)];
+  }
   let format: string | undefined;
   let processor: ((data: any) => ProcessorResult | LoadedMap | null) | undefined;
   // Hash the source URL when present so two remote files that share a filename
@@ -906,7 +959,18 @@ export function filesToDataPayload(
             id: info?.id || generateHashId(4),
             ...(info || {})
           },
-          ...(file.metadata ? {metadata: file.metadata} : {})
+          ...(file.metadata ? {metadata: file.metadata} : {}),
+          ...(file.metadata?.localPMTilesFile instanceof Blob
+            ? {
+                supportedFilterTypes: [
+                  ALL_FIELD_TYPES.real,
+                  ALL_FIELD_TYPES.integer,
+                  ALL_FIELD_TYPES.boolean,
+                  ...(info.type === DatasetType.VECTOR_TILE ? [ALL_FIELD_TYPES.string] : [])
+                ],
+                disableDataOperation: true
+              }
+            : {})
         };
         accu.datasets.push(newDataset);
       }

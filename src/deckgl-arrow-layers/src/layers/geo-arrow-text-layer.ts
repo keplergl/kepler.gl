@@ -19,6 +19,7 @@ import * as arrow from 'apache-arrow';
 import * as ga from '@geoarrow/geoarrow-js';
 
 import {GEOARROW_EXTENSIONS} from '@kepler.gl/constants';
+import {isArrowVector} from '@kepler.gl/utils';
 
 import {
   assignAccessor,
@@ -27,7 +28,7 @@ import {
   getGeometryVector
 } from '../utils/utils';
 import {GeoArrowExtraPickingProps, computeChunkOffsets, getPickingInfo} from '../utils/picking';
-import {ColorAccessor, FloatAccessor, GeoArrowPickingInfo} from '../types';
+import {Accessor, ColorAccessor, FloatAccessor, GeoArrowPickingInfo} from '../types';
 import {assert} from '../utils/utils';
 import {validateAccessors} from '../utils/validate';
 
@@ -107,7 +108,9 @@ type _GeoArrowTextLayerProps = {
    * Label offset from the anchor position, [x, y] in pixels
    * @default [0, 0]
    */
-  getPixelOffset?: arrow.Vector<arrow.FixedSizeList<arrow.Int>> | [number, number];
+  getPixelOffset?:
+    | arrow.Vector<arrow.FixedSizeList<arrow.Int>>
+    | Accessor<arrow.RecordBatch, [number, number]>;
 
   /**
    * If `true`, validate the arrays provided (e.g. chunk lengths)
@@ -130,18 +133,26 @@ const {
 // Default props added by us
 const ourDefaultProps: Pick<
   GeoArrowTextLayerProps,
-  'getTextAnchor' | 'getAlignmentBaseline' | 'getPixelOffset' | '_validate'
+  'getTextAnchor' | 'getAlignmentBaseline' | '_validate'
 > = {
   getTextAnchor: 'middle',
   getAlignmentBaseline: 'center',
-  getPixelOffset: [0, 0],
   _validate: true
 };
 
 // @ts-expect-error Type 'Uint8Array' is not assignable to type 'RGBAColor'
 const defaultProps: DefaultProps<GeoArrowTextLayerProps> = {
   ..._defaultProps,
-  ...ourDefaultProps
+  ...ourDefaultProps,
+  getPixelOffset: {
+    type: 'array',
+    value: [0, 0],
+    validate: value =>
+      Array.isArray(value) ||
+      ArrayBuffer.isView(value) ||
+      typeof value === 'function' ||
+      isArrowVector(value)
+  }
 };
 
 export class GeoArrowTextLayer<ExtraProps extends object = object> extends CompositeLayer<

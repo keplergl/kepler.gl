@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {MouseEvent, useCallback, useMemo} from 'react';
+import React, {MouseEvent, useCallback, useId, useMemo} from 'react';
 import styled from 'styled-components';
 import {KEPLER_COLOR_PALETTES, PALETTE_TYPES, ColorPalette} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
@@ -229,6 +229,7 @@ export const PaletteConfig: React.FC<PaletteConfigProps> = ({
   disabled,
   reason
 }) => {
+  const switchId = useId();
   const updateSelect = useCallback(val => onChange({key: prop, value: val}), [onChange, prop]);
   const updateSwitch = useCallback(
     () => onChange({key: prop, value: !value}),
@@ -238,7 +239,7 @@ export const PaletteConfig: React.FC<PaletteConfigProps> = ({
   return (
     <StyledPaletteConfig className="color-palette__config" onClick={e => e.stopPropagation()}>
       <div className="color-palette__config__label">
-        <PanelLabel>
+        <PanelLabel htmlFor={type === 'switch' ? switchId : undefined}>
           <FormattedMessage id={`color.${label}`} />
         </PanelLabel>
       </div>
@@ -263,7 +264,7 @@ export const PaletteConfig: React.FC<PaletteConfigProps> = ({
         {type === 'switch' && (
           <Switch
             checked={Boolean(value)}
-            id={`${label}-toggle`}
+            id={switchId}
             onChange={updateSwitch}
             disabled={disabled}
             secondary

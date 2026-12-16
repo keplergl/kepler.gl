@@ -24,11 +24,13 @@ import {
   hexToRgb,
   DataContainerInterface,
   ArrowDataContainer,
-  createDataContainer
+  createDataContainer,
+  getApplicationConfig
 } from '@kepler.gl/utils';
 import {applyDefaultColorField} from '../layer-color-utils';
 import {default as KeplerTable} from '@kepler.gl/table';
 import PointLayerIcon from './point-layer-icon';
+import {getDrawOrder, getOrderedArrowPointChunks, PointGeoArrowLayer} from './point-draw-order';
 import PulseRippleExtension, {
   EventPulseRippleExtension,
   encodePulseTime,
@@ -41,6 +43,7 @@ import {
   LAYER_VIS_CONFIGS,
   DEFAULT_LAYER_COLOR,
   CHANNEL_SCALES,
+  FILTER_TYPES,
   DEFAULT_COLOR_UI,
   ALL_FIELD_TYPES
 } from '@kepler.gl/constants';
@@ -72,7 +75,8 @@ import {
   LayerColumn,
   Field,
   Filter,
-  AnimationConfig
+  AnimationConfig,
+  VisualChannelDomain
 } from '@kepler.gl/types';
 
 export type PointLayerVisConfigSettings = {
@@ -86,6 +90,8 @@ export type PointLayerVisConfigSettings = {
   strokeColorRange: VisConfigColorRange;
   radiusRange: VisConfigRange;
   filled: VisConfigBoolean;
+  drawOrderEnabled: VisConfigBoolean;
+  drawOrderField: VisConfigSelection;
   glowEnabled: VisConfigBoolean;
   glowExtent: VisConfigNumber;
   glowStrength: VisConfigNumber;
@@ -121,6 +127,8 @@ export type PointLayerVisConfig = {
   strokeColorRange: ColorRange;
   radiusRange: [number, number];
   filled: boolean;
+  drawOrderEnabled: boolean;
+  drawOrderField: string;
   glowEnabled: boolean;
   glowExtent: number;
   glowStrength: number;
@@ -256,6 +264,8 @@ export const pointVisConfigs: {
   strokeColorRange: 'strokeColorRange';
   radiusRange: 'radiusRange';
   filled: VisConfigBoolean;
+  drawOrderEnabled: VisConfigBoolean;
+  drawOrderField: VisConfigSelection;
   glowEnabled: VisConfigBoolean;
   glowExtent: VisConfigNumber;
   glowStrength: VisConfigNumber;
@@ -271,6 +281,21 @@ export const pointVisConfigs: {
   showNeighborOnHover: 'showNeighborOnHover';
   showHighlightColor: 'showHighlightColor';
 } = {
+  drawOrderEnabled: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.point.drawOrder',
+    property: 'drawOrderEnabled',
+    group: 'display'
+  },
+  drawOrderField: {
+    type: 'select',
+    defaultValue: '',
+    options: [],
+    label: 'layerVisConfigs.point.drawOrderField',
+    property: 'drawOrderField',
+    group: 'display'
+  },
   pulseTrigger: {
     type: 'select',
     defaultValue: 'continuous',
@@ -378,6 +403,16 @@ type PointRow = {index: number};
 type PointFillColor = number[] | ((row: PointRow) => number[]);
 type PointFillOpacityAccessor = (row: PointRow) => number[];
 
+function findNumericField(fields: Field[], name?: string) {
+  return name
+    ? fields.find(
+        field =>
+          field.name === name &&
+          (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
+      )
+    : undefined;
+}
+
 function isFillOpacityRange(value: unknown): value is [number, number] {
   return (
     Array.isArray(value) &&
@@ -387,6 +422,47 @@ function isFillOpacityRange(value: unknown): value is [number, number] {
     value[1] <= 1 &&
     value[0] <= value[1]
   );
+}
+
+function getFillOpacityDomainField(field: Field): Field {
+  // Invalid values do not contribute to the bounds.
+  return {
+    ...field,
+    valueAccessor: row => {
+      const value = field.valueAccessor(row);
+      const number = typeof value === 'bigint' ? Number(value) : value;
+      return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
+    }
+  };
+}
+
+function getFillOpacityDomainKey(dataset: KeplerTable, field: Field, layer: PointLayer) {
+  const {dataContainer, dataRevision, filteredIndexForDomain} = dataset;
+  const dependencies: unknown[] = [field, dataContainer, dataRevision, filteredIndexForDomain];
+  const polygonRows =
+    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    typeof dataset.getColumnLayerDomainForLayer === 'function' &&
+    dataset.filteredIndexByLayer?.[layer.id];
+  if (polygonRows) {
+    dependencies.push(layer.config.columns, layer.config.columnMode);
+    // Fixed-domain sliders can change the rendered rows without changing the opacity bounds.
+    const fixedFilters = dataset.filterRecord?.fixedDomain;
+    if (fixedFilters) {
+      for (const filter of fixedFilters) {
+        if (
+          filter.type === FILTER_TYPES.polygon &&
+          filter.enabled !== false &&
+          filter.layerId?.includes(layer.id)
+        ) {
+          dependencies.push(filter.value, filter.inverted);
+        }
+      }
+    } else {
+      // A custom table can supply layer membership without a Kepler filter record.
+      dependencies.push(polygonRows);
+    }
+  }
+  return {dependencies, usePolygonDomain: Boolean(polygonRows)};
 }
 
 export default class PointLayer extends Layer {
@@ -415,10 +491,7 @@ export default class PointLayer extends Layer {
     >
   >;
   private fillOpacityDomainCache?: {
-    field: Field;
-    dataContainer: DataContainerInterface;
-    dataRevision: number;
-    filteredIndex: number[];
+    dependencies: unknown[];
     domain: [number, number];
   };
   private pulseTimeCache?: {
@@ -549,13 +622,10 @@ export default class PointLayer extends Layer {
       fillOpacityRange: _range,
       ...rest
     } = visConfig;
-    return dataset.fields.some(
-      field =>
-        field.name === fillOpacityField &&
-        (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
-    )
-      ? visConfig
-      : rest;
+    const config = findNumericField(dataset.fields, fillOpacityField) ? visConfig : rest;
+    return config.drawOrderField && !findNumericField(dataset.fields, config.drawOrderField)
+      ? {...config, drawOrderField: ''}
+      : config;
   }
 
   get type(): 'point' {
@@ -701,7 +771,32 @@ export default class PointLayer extends Layer {
     };
   }
 
-  calculateDataAttribute({filteredIndex, dataContainer}: KeplerTable, getPosition) {
+  private getDrawOrderField(dataset: KeplerTable) {
+    const {drawOrderEnabled, drawOrderField} = this.config.visConfig;
+    return drawOrderEnabled === true ? findNumericField(dataset.fields, drawOrderField) : undefined;
+  }
+
+  getDataUpdateTriggers(dataset: KeplerTable) {
+    const triggers = super.getDataUpdateTriggers(dataset);
+    triggers.getData.drawOrderField = this.getDrawOrderField(dataset)?.fieldIdx;
+    return triggers;
+  }
+
+  private orderedArrowPointChunks?: ReturnType<typeof getOrderedArrowPointChunks>;
+
+  getFilteredItemCount() {
+    if (!this.orderedArrowPointChunks) return super.getFilteredItemCount();
+    const counts = Object.values(this.filteredItemCount);
+    return counts.length ? counts.reduce((total, count) => total + count, 0) : null;
+  }
+
+  calculateDataAttribute(dataset: KeplerTable, getPosition) {
+    const {filteredIndex, dataContainer} = dataset;
+    const field = this.getDrawOrderField(dataset);
+    const order = field
+      ? getDrawOrder(filteredIndex, dataContainer, field.fieldIdx)
+      : filteredIndex;
+    this.orderedArrowPointChunks = undefined;
     const {columnMode} = this.config;
 
     // 1) COLUMN_MODE_GEOARROW - when we have a geoarrow point column
@@ -724,6 +819,9 @@ export default class PointLayer extends Layer {
         this.geoArrowVector = createGeoArrowPointVector(dataContainer, getPosition);
       }
 
+      if (field && this.geoArrowVector) {
+        this.orderedArrowPointChunks = getOrderedArrowPointChunks(this.geoArrowVector, order);
+      }
       return dataContainer.getTable();
     }
 
@@ -733,8 +831,8 @@ export default class PointLayer extends Layer {
 
     const data: PointLayerData[] = [];
 
-    for (let i = 0; i < filteredIndex.length; i++) {
-      const index = filteredIndex[i];
+    for (let i = 0; i < order.length; i++) {
+      const index = order[i];
       let neighbors;
 
       if (this.config.columnMode === COLUMN_MODE_POINTS) {
@@ -783,6 +881,7 @@ export default class PointLayer extends Layer {
       oldLayerData,
       data,
       dataContainer,
+      collectLineCounts: true,
       filteredIndex: this.filteredIndex
     });
 
@@ -808,14 +907,7 @@ export default class PointLayer extends Layer {
       : null;
 
     const accessors = this.getAttributeAccessors({dataContainer});
-    const fillOpacityFieldName = this.config.visConfig.fillOpacityField;
-    const fillOpacityField = fillOpacityFieldName
-      ? fields.find(
-          field =>
-            field.name === fillOpacityFieldName &&
-            (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
-        )
-      : undefined;
+    const fillOpacityField = findNumericField(fields, this.config.visConfig.fillOpacityField);
     const fillOpacityDomain =
       fillOpacityField && this.config.visConfig.fillOpacityScale === 'linear'
         ? this.getFillOpacityDomain(datasets[this.config.dataId], fillOpacityField)
@@ -828,6 +920,7 @@ export default class PointLayer extends Layer {
 
     return {
       data,
+      ...(this.orderedArrowPointChunks ? {orderedPointChunks: this.orderedArrowPointChunks} : {}),
       getPosition,
       getFilterValue: gpuFilter.filterValueAccessor(dataContainer)(),
       getFiltered: isFilteredAccessor,
@@ -933,37 +1026,39 @@ export default class PointLayer extends Layer {
     }
   }
 
+  protected getAdditionalPolygonDomain(dataset: KeplerTable) {
+    const field = findNumericField(dataset.fields, this.config.visConfig.fillOpacityField);
+    if (!field || this.config.visConfig.fillOpacityScale !== 'linear') return undefined;
+
+    return {
+      field: getFillOpacityDomainField(field),
+      scaleType: 'linear',
+      apply: (domain: VisualChannelDomain) => {
+        this.fillOpacityDomainCache = {
+          dependencies: getFillOpacityDomainKey(dataset, field, this).dependencies,
+          domain: domain as [number, number]
+        };
+      }
+    };
+  }
+
   private getFillOpacityDomain(dataset: KeplerTable, field: Field): [number, number] {
-    const {dataContainer, dataRevision, filteredIndexForDomain} = dataset;
+    const {dependencies, usePolygonDomain} = getFillOpacityDomainKey(dataset, field, this);
     const cached = this.fillOpacityDomainCache;
     if (
-      cached?.field === field &&
-      cached.dataContainer === dataContainer &&
-      cached.dataRevision === dataRevision &&
-      cached.filteredIndex === filteredIndexForDomain
+      cached?.dependencies.length === dependencies.length &&
+      dependencies.every((value, i) => value === cached.dependencies[i])
     ) {
       return cached.domain;
     }
-    // Follow the same domain-filtering policy as Color by. Invalid values do not
-    // contribute bounds, and changing the output range does not rescan the data.
-    const domain = dataset.getColumnLayerDomain(
-      {
-        ...field,
-        valueAccessor: row => {
-          const value = field.valueAccessor(row);
-          const number = typeof value === 'bigint' ? Number(value) : value;
-          return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
-        }
-      },
-      'linear'
+
+    const domainField = getFillOpacityDomainField(field);
+    const domain = (
+      usePolygonDomain
+        ? dataset.getColumnLayerDomainForLayer(domainField, 'linear', this)
+        : dataset.getColumnLayerDomain(domainField, 'linear')
     ) as [number, number];
-    this.fillOpacityDomainCache = {
-      field,
-      dataContainer,
-      dataRevision,
-      filteredIndex: filteredIndexForDomain,
-      domain
-    };
+    this.fillOpacityDomainCache = {dependencies, domain};
     return domain;
   }
 
@@ -1138,12 +1233,12 @@ export default class PointLayer extends Layer {
       hoverData = hoveredObject ? [hoveredObject] : [];
     }
 
-    let ScatterplotLayerClass: typeof ScatterplotLayer | typeof GeoArrowScatterplotLayer =
+    let ScatterplotLayerClass: typeof ScatterplotLayer | typeof PointGeoArrowLayer =
       ScatterplotLayer;
     let deckLayerData = data.data;
     let getPosition = data.getPosition;
     if (useArrowLayer) {
-      ScatterplotLayerClass = GeoArrowScatterplotLayer;
+      ScatterplotLayerClass = PointGeoArrowLayer;
       deckLayerData = dataset.dataContainer.getTable();
       getPosition = this.geoArrowVector;
     }
@@ -1184,7 +1279,6 @@ export default class PointLayer extends Layer {
 
     return [
       ...withGlow(
-        // @ts-expect-error
         new ScatterplotLayerClass({
           ...defaultLayerProps,
           ...brushingProps,
@@ -1209,7 +1303,6 @@ export default class PointLayer extends Layer {
       ),
       ...(showEventOverlay
         ? [
-            // @ts-expect-error Scatterplot and GeoArrow have different data signatures.
             new ScatterplotLayerClass({
               ...defaultLayerProps,
               ...brushingProps,
@@ -1313,13 +1406,16 @@ export default class PointLayer extends Layer {
     ];
   }
 
-  hasHoveredObject(objectInfo: {index: number}) {
+  hasHoveredObject(objectInfo: {index: number; orderedPointPosition?: number[]}) {
     if (
       this.geoArrowVector &&
       isLayerHoveredFromArrow(objectInfo, this.id) &&
       objectInfo.index >= 0 &&
       this.dataContainer
     ) {
+      if (objectInfo.orderedPointPosition) {
+        return {index: objectInfo.index, position: objectInfo.orderedPointPosition};
+      }
       if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
         const coordinates = this.dataToFeature[objectInfo.index];
         if (!coordinates) return null;

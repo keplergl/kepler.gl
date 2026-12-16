@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import uniq from 'es-toolkit/compat/uniq';
+import {isBlob} from 'es-toolkit';
 import KeplerTable, {Datasets} from './kepler-table';
 import {ProtoDataset, RGBColor} from '@kepler.gl/types';
 import Task from '@kepler.gl/tasks-core';
@@ -88,22 +89,24 @@ export function createNewDataEntry(
     return null;
   }
 
-  // check if dataset already exists, and update it when loading data by batches incrementally
-  if (info && info.id && datasets[info.id]) {
-    // get keplerTable from datasets
-    const keplerTable = datasets[info.id];
-    // update the data in keplerTable
-    return UPDATE_TABLE_TASK({table: keplerTable, data: validatedData});
+  const previous = info?.id ? datasets[info.id] : undefined;
+  if (previous) {
+    if (!isBlob(opts.metadata?.localPMTilesFile)) {
+      return UPDATE_TABLE_TASK({table: previous, data: validatedData});
+    }
+    // A reselected archive needs a fresh source and schema under the saved layer's dataset ID.
+    info = {...info, label: previous.label};
   }
 
   info = info || {};
-  const color = info.color || getNewDatasetColor(datasets);
+  const color = info.color || previous?.color || getNewDatasetColor(datasets);
 
   return CREATE_TABLE_TASK({
     info,
     color,
     opts,
-    data: data.arrowTable ? {...validatedData, arrowTable: data.arrowTable} : validatedData
+    data: data.arrowTable ? {...validatedData, arrowTable: data.arrowTable} : validatedData,
+    ...(previous ? {previous} : {})
   });
 }
 
@@ -113,6 +116,7 @@ async function updateTable({table, data}) {
 }
 
 type CreateTableProps = {
+  previous?: KeplerTable;
   info: any;
   color: RGBColor;
   opts: {
@@ -149,6 +153,11 @@ async function createTable(datasetInfo: CreateTableProps) {
     throw error;
   }
 
+  if (datasetInfo.previous) {
+    table.dataRevision = datasetInfo.previous.dataRevision + 1;
+    table.pinnedColumns = datasetInfo.previous.pinnedColumns;
+    table.hiddenColumns = datasetInfo.previous.hiddenColumns;
+  }
   return table;
 }
 const UPDATE_TABLE_TASK = Task.fromPromise(updateTable, 'UPDATE_TABLE_TASK');

@@ -4,7 +4,13 @@
 import React from 'react';
 import {fireEvent, within} from '@testing-library/react';
 
-import {EXPORT_HTML_MAP_DOC, EXPORT_HTML_MAP_MODES, EXPORT_MAP_FORMATS} from '@kepler.gl/constants';
+import {
+  DatasetType,
+  EXPORT_HTML_MAP_DOC,
+  EXPORT_HTML_MAP_MODES,
+  EXPORT_MAP_FORMATS,
+  PMTilesType
+} from '@kepler.gl/constants';
 import {messages} from '@kepler.gl/localization';
 import {INITIAL_UI_STATE} from '@kepler.gl/reducers';
 import {exportMapToHTML, initApplicationConfig} from '@kepler.gl/utils';
@@ -69,6 +75,77 @@ describe('ExportMapModal', () => {
 
   afterEach(() => {
     initApplicationConfig({enableCustomExportBranding: false});
+  });
+
+  const remoteTiles = {
+    type: DatasetType.VECTOR_TILE,
+    metadata: {
+      size: 256,
+      pmtilesType: PMTilesType.MVT,
+      tilesetDataUrl: 'https://example.com/places.pmtiles'
+    }
+  };
+
+  test.each([
+    [EXPORT_MAP_FORMATS.JSON, undefined, false],
+    [EXPORT_MAP_FORMATS.HTML, EXPORT_HTML_MAP_MODES.READ, true],
+    [EXPORT_MAP_FORMATS.HTML, EXPORT_HTML_MAP_MODES.EDIT, false]
+  ])(
+    'explains how to reconnect local archives for %s export (%s)',
+    (format, mode, needsEditMode) => {
+      const {getByText} = renderModal({
+        options: {format, HTML: {mode}},
+        datasets: {
+          remoteTiles,
+          places: {
+            type: DatasetType.VECTOR_TILE,
+            metadata: {localPMTilesFile: new File(['tiles'], 'places.pmtiles')}
+          }
+        }
+      });
+      const notice = getByText(/Local PMTiles files/i).closest('[role="status"]');
+      expect(notice).toBeVisible();
+      expect(notice).toHaveTextContent(/Add Data → Upload.*original names/i);
+      if (needsEditMode) {
+        expect(notice).toHaveTextContent(/View and edit/i);
+      } else {
+        expect(notice).not.toHaveTextContent(/View and edit/i);
+      }
+    }
+  );
+
+  test('warns when exporting a reopened map whose local raster archive is still missing', () => {
+    const {getByText} = renderModal({
+      datasets: {
+        imagery: {
+          type: DatasetType.RASTER_TILE,
+          metadata: {pmtilesType: PMTilesType.RASTER, size: 256}
+        }
+      }
+    });
+    expect(getByText(/Local PMTiles files/i)).toBeVisible();
+  });
+
+  test('omits the archive reminder for regular datasets and remote tilesets', () => {
+    const {queryByText} = renderModal({
+      datasets: {
+        places: {metadata: {size: 256}},
+        url: {
+          type: DatasetType.EXTERNALLY_HOSTED,
+          metadata: {source: 'https://example.com/places.csv'}
+        },
+        remoteTiles,
+        imagery: {
+          type: DatasetType.RASTER_TILE,
+          metadata: {
+            size: 256,
+            pmtilesType: PMTilesType.RASTER,
+            metadataUrl: 'https://example.com/imagery.pmtiles'
+          }
+        }
+      }
+    });
+    expect(queryByText(/Local PMTiles files/i)).not.toBeInTheDocument();
   });
 
   test('keeps map details collapsed and puts the file extension note in a tooltip', () => {

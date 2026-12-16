@@ -52,7 +52,7 @@ export default {
   },
   panel: {
     text: {
-      label: 'Ярлык',
+      label: 'Подписи',
       labelWithId: 'Ярлык {labelId}',
       fontSize: 'Размер шрифта',
       fontWeight: 'Толщина шрифта',
@@ -60,7 +60,24 @@ export default {
       backgroundColor: 'Цвет фона',
       textAnchor: 'Анкор текста',
       alignment: 'Положение',
-      addMoreLabel: 'Добавить еще ярлык',
+      position: {
+        label: 'Положение',
+        aboveLeft: 'Сверху слева',
+        above: 'Сверху',
+        aboveRight: 'Сверху справа',
+        left: 'Слева',
+        center: 'По центру',
+        right: 'Справа',
+        belowLeft: 'Снизу слева',
+        below: 'Снизу',
+        belowRight: 'Снизу справа'
+      },
+      addMoreLabel: 'Добавить подпись',
+      showSettings: 'Показать настройки подписей',
+      hideSettings: 'Скрыть настройки подписей',
+      removeLabel: 'Удалить подпись поля {field}',
+      changeField: 'Изменить поле {field}',
+      font: 'Шрифт',
       outlineWidth: 'Ширина контура',
       outlineColor: 'Цвет контура',
       collisionEnabled: 'Скрывать пересекающиеся подписи'
@@ -91,6 +108,7 @@ export default {
     coverage: 'Покрытие',
     stroke: 'Обводка',
     strokeWidth: 'Ширина обводки',
+    hoverOutlineWidth: 'Ширина обводки при наведении',
     strokeColor: 'Цвет обводки',
     basic: 'Базовый',
     trailLength: 'Длина следа',

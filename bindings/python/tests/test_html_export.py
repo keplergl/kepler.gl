@@ -378,6 +378,18 @@ class TestSerializeDatasetsForHtml:
         assert "processGeojson" in js
         assert '"points"' in js
 
+    def test_geodataframe_arrow_period_properties(self):
+        import pyarrow as pa
+
+        months = pa.array(pd.Series([pd.Period("2024-01", freq="M"), pd.NaT]))
+        frame = gpd.GeoDataFrame(
+            {"month": months.to_pandas(types_mapper=pd.ArrowDtype).array},
+            index=[10, 20], geometry=[Point(0, 0), Point(1, 1)], crs=4326,
+        )
+        features = _dataset_to_geojson(frame)["features"]
+        assert [feature["properties"]["month"] for feature in features] == ["2024-01", None]
+        assert frame["month"].dtype == pd.ArrowDtype(months.type)
+
     def test_csv_string_produces_processCsvData_call(self):
         js, _ = _serialize_datasets_for_html({"csv": "a,b\n1,2"})
         assert "processCsvData" in js
@@ -462,6 +474,15 @@ class TestSerializeDatasetsForHtml:
             "coded": pa.DictionaryArray.from_arrays(
                 pa.array([], type=pa.int32()), pa.array([], type=pa.list_(pa.string(), 2)),
             ),
+            "count": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int8()), pa.array([], type=pa.int32()),
+            ),
+            "flag": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int8()), pa.array([], type=pa.bool_()),
+            ),
+            "when": pa.DictionaryArray.from_arrays(
+                pa.array([], type=pa.int8()), pa.array([], type=pa.timestamp("ms")),
+            ),
             "attrs": pa.array([], type=pa.map_(pa.string(), pa.string())),
         })
         js, _ = _serialize_datasets_for_html({"empty": table})
@@ -469,7 +490,9 @@ class TestSerializeDatasetsForHtml:
         assert data["rows"] == []
         assert [(f["name"], f["type"], f["analyzerType"]) for f in data["fields"]] == [
             ("lat", "real", "FLOAT"), ("lng", "real", "FLOAT"), ("tags", "array", "ARRAY"),
-            ("meta", "object", "OBJECT"), ("coded", "array", "ARRAY"), ("attrs", "object", "OBJECT"),
+            ("meta", "object", "OBJECT"), ("coded", "array", "ARRAY"),
+            ("count", "integer", "INT"), ("flag", "boolean", "BOOLEAN"),
+            ("when", "timestamp", "DATETIME"), ("attrs", "object", "OBJECT"),
         ]
 
     def test_empty_geodataframe_keeps_schema(self):
@@ -527,18 +550,24 @@ class TestSerializeDatasetsForHtml:
         ]
 
     def test_empty_geodataframe_matches_widget_extension_types(self):
+        import pyarrow as pa
+
+        period = pd.Series(dtype="period[M]")
         frame = gpd.GeoDataFrame(
             {
                 "amount": pd.Series(dtype=pd.CategoricalDtype([Decimal("1.25")])),
-                "period": pd.Series(dtype="period[M]"),
+                "period": period,
+                "arrow_period": pa.array(period).to_pandas(types_mapper=pd.ArrowDtype),
             },
             geometry=gpd.GeoSeries([], crs=4326),
         )
         js, _ = _serialize_datasets_for_html({"cities": frame})
         fields = _decode_json_after(js, "data: ")["fields"]
+        # Period labels match the widget. Arrow would otherwise store the ordinal.
         assert [(f["name"], f["type"], f["analyzerType"]) for f in fields] == [
             ("amount", "real", "FLOAT"),
-            ("period", "integer", "INT"),
+            ("period", "string", "STRING"),
+            ("arrow_period", "string", "STRING"),
             ("geometry", "geojson", "GEOMETRY"),
         ]
 
@@ -1476,11 +1505,12 @@ class TestSaveToHtml:
         assert restored["fields"] == [["lat", "real"], ["lng", "real"], ["label", "string"]]
         assert restored["rows"] == [[None, None, label] for label in labels]
 
-    def test_reinferred_float_radius_reaches_default_point_layer(self, export_layers_bundle):
+    @pytest.mark.parametrize("radius", [[None, None], [10.0, None]])
+    def test_reinferred_float_radius_reaches_default_point_layer(self, export_layers_bundle, radius):
         cell = "8928308280fffff"
         df = pd.DataFrame({
             "lat": [37.5, 37.6], "lng": [-122.5, -122.6],
-            "radius": pd.Series([None, None], dtype="float64"),
+            "radius": pd.Series(radius, dtype="float64"),
             "label": ["a", cell], "hex": [cell, cell],
         })
         restored = _load_exported_layers(export_map_html({"places": df}, {}), export_layers_bundle)
@@ -1488,6 +1518,7 @@ class TestSaveToHtml:
             ["lat", "real"], ["lng", "real"], ["radius", "real"], ["label", "string"], ["hex", "h3"],
         ]
         assert restored["pointSizeFields"] == ["radius"]
+        assert [row[2] for row in restored["rows"]] == radius
 
     def test_save_to_html_escapes_script_terminator(self, tmp_path):
         payload = _INJECTED_SCRIPT

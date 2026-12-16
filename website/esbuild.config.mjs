@@ -7,7 +7,7 @@ import process from 'node:process';
 import { dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import WebsitePackage from '../package.json' with {type: 'json'};
 
 const require = createRequire(import.meta.url);
@@ -219,6 +219,13 @@ function validateEnvVariable(variable, instruction) {
       validateEnvVariable(variable, instruction);
     });
   }
+
+  // The website bundles workspace sources directly, including the generated
+  // Excel worker. Netlify runs this command without bootstrapping the workspaces.
+  execFileSync(process.execPath, ['build-excel.mjs', '--worker-only'], {
+    cwd: join(SRC_DIR, 'processors'),
+    stdio: 'inherit'
+  });
 
   if (args.includes('--build')) {
     // Compile the SQLRooms/Tailwind stylesheet before bundling so

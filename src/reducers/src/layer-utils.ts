@@ -4,12 +4,13 @@
 import Console from 'global/console';
 import type {Feature as GeoJsonFeature} from 'geojson';
 
-import {GEOCODER_LAYER_ID, LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
+import {GEOCODER_LAYER_ID, LEGEND_FADE_FACTOR, LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
 import {Layer as DeckLayer} from '@deck.gl/core';
 type DeckLayerProps = any;
 import {
   Field,
   LayerVisConfig,
+  LegendRangeHighlight,
   VisualChannel,
   TooltipField,
   CompareType,
@@ -39,13 +40,16 @@ import KeplerTable from '@kepler.gl/table';
 import {VisState} from '@kepler.gl/schemas';
 import {
   isFunction,
+  getApplicationConfig,
   getMapLayersFromSplitMaps,
   DataRow,
   isPlainObject,
   getLayerAnimationOpacityFactor,
+  getAnimatedVisibility,
   getLayerAnimatedConfig
 } from '@kepler.gl/utils';
 import {arrayMove, generateHashId} from '@kepler.gl/common-utils';
+import {getPickedLayer} from './tooltip-picking';
 import {getLayerZoomOpacityFactor} from './interaction-utils';
 
 import {ThreeDBuildingLayer} from '@kepler.gl/deckgl-layers';
@@ -253,7 +257,7 @@ export function getLayerHoverProp({
     const {object, layer: overlay} = hoverInfo;
 
     // deckgl layer to kepler-gl layer
-    const layer = layers[overlay.props.idx];
+    const layer = getPickedLayer(layers, hoverInfo);
 
     // NOTE: for binary format GeojsonLayer, deck will return object=null but hoverInfo.index >= 0
     if (
@@ -270,15 +274,15 @@ export function getLayerHoverProp({
         return null;
       }
       const {dataContainer, fields} = datasets[dataId];
-      const datasetFields = interactionConfig.tooltip.config.fieldsToShow[dataId];
+      const datasetFields = interactionConfig.tooltip.config.fieldsToShow[dataId] ?? [];
       const fieldsToShow = tooltipFields
         ? tooltipFields.map(
-            name => datasetFields?.find(field => field.name === name) ?? {name, format: null}
+            name => datasetFields.find(field => field.name === name) ?? {name, format: null}
           )
         : datasetFields;
       let hoverFields = fields;
       if (layer.isAggregated) {
-        const requestedFields = new Set((fieldsToShow || []).map(field => field.name));
+        const requestedFields = new Set(fieldsToShow.map(field => field.name));
         // Compute the pinned cell's comparison fields, but keep its visible rows unchanged.
         if (
           comparisonLayer?.layer.isAggregated &&
@@ -319,6 +323,9 @@ export function getLayerHoverProp({
   return null;
 }
 
+// Deck raises its opacity prop to 1 / 2.2 before blending. Match the linear
+// alpha multiplier applied to individual feature colors.
+const DECK_LEGEND_OPACITY_FACTOR = LEGEND_FADE_FACTOR ** 2.2;
 const ZOOM_OPACITY_PROP_KEYS = ['opacity', 'lineOpacity', 'strokeOpacity'];
 
 /** Stroke and outline props replace the parent opacity, so they need the same factor. */
@@ -376,10 +383,13 @@ function applyZoomOpacityToDeckLayer(deckLayer: any, factor: number): any {
 function renderLayerWithAnimation(
   layer: Layer,
   renderOptions: Parameters<Layer['renderLayer']>[0],
-  animationTimeMs?: number | null
+  animationTimeMs?: number | null,
+  legendHighlight?: LegendRangeHighlight
 ) {
   const {data, mapState, interactionConfig} = renderOptions;
+  const selected = legendHighlight?.layerId === layer.id;
   const animatedConfig = getLayerAnimatedConfig(layer, animationTimeMs);
+  if (animatedConfig.isVisible === false) return [];
   const authoredConfig = layer.config;
   const renderConfig = Object.keys(animatedConfig).length
     ? {
@@ -389,7 +399,7 @@ function renderLayerWithAnimation(
       }
     : authoredConfig;
   let frameData = data;
-  if (isPlainObject(data) && renderConfig !== authoredConfig) {
+  if (isPlainObject(data) && (animatedConfig.color || animatedConfig.visConfig)) {
     // Fixed visual values are cached by formatLayerData. Refresh their accessors
     // against this frame, retaining field scales, geometry and feature styling.
     const accessors: Record<string, unknown> = {};
@@ -412,11 +422,17 @@ function renderLayerWithAnimation(
     // Keep the real instance for private fields and caches. Deferred accessors
     // capture config/values during render, before authored settings are restored.
     if (renderConfig !== authoredConfig) layer.config = renderConfig;
-    rendered = layer.renderLayer({...renderOptions, data: frameData});
+    const opts = {...renderOptions, data: frameData};
+    rendered =
+      selected && layer.supportsLegendHighlight
+        ? layer.renderLayerWithLegend({...opts, legendHighlight})
+        : layer.renderLayer(opts);
   } finally {
     if (renderConfig !== authoredConfig) layer.config = authoredConfig;
   }
+  const fade = legendHighlight && !selected && interactionConfig.legend?.config?.fadeOtherLayers;
   const factor =
+    (fade ? DECK_LEGEND_OPACITY_FACTOR : 1) *
     getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig) *
     getLayerAnimationOpacityFactor(layer, animationTimeMs);
   return applyZoomOpacityToDeckLayer(rendered, factor);
@@ -439,6 +455,10 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
     mapLayers,
     experimentalContext
   } = props;
+  const legendHighlight =
+    props.legendHighlight && getApplicationConfig().enableLegendHighlight
+      ? props.legendHighlight
+      : undefined;
   const dataset = datasets[layer.config.dataId];
   const {gpuFilter} = dataset || {};
   const objectHovered = clicked || hoverInfo;
@@ -463,7 +483,8 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
         dataset,
         experimentalContext
       },
-      animationTimeMs
+      animationTimeMs,
+      legendHighlight
     );
   } catch (error) {
     // A synchronous renderer failure must not escape into React and unmount
@@ -474,13 +495,25 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
   }
 }
 
-export function isLayerRenderable(layer: Layer, layerData) {
-  return layer.id !== GEOCODER_LAYER_ID && layer.shouldRenderLayer(layerData);
+export function isLayerRenderable(layer: Layer, layerData, animationTimeMs?: number | null) {
+  if (layer.id === GEOCODER_LAYER_ID) return false;
+  const config = layer.config;
+  if (config.isVisible || !getAnimatedVisibility(config, animationTimeMs)) {
+    return layer.shouldRenderLayer(layerData);
+  }
+  // Tile and bitmap layers also check visibility in their data readiness predicate.
+  // Evaluate it with the same transient config the renderer will see on a show frame.
+  try {
+    layer.config = {...config, isVisible: true};
+    return layer.shouldRenderLayer(layerData);
+  } finally {
+    layer.config = config;
+  }
 }
 
-export function isLayerVisible(layer, mapLayers) {
+export function isLayerVisible(layer, mapLayers, animationTimeMs?: number | null) {
   return (
-    layer.config.isVisible &&
+    getAnimatedVisibility(layer.config, animationTimeMs) &&
     // if layer.id is not in mapLayers, don't render it
     (!mapLayers || (mapLayers && mapLayers[layer.id]))
   );
@@ -491,17 +524,15 @@ export function isLayerVisible(layer, mapLayers) {
 // return {[id]: true \ false}
 export function prepareLayersForDeck(
   layers: Layer[],
-  layerData: VisState['layerData']
-): {
-  [key: string]: boolean;
-} {
-  return layers.reduce(
-    (accu, layer, idx) => ({
-      ...accu,
-      [layer.id]:
-        isLayerRenderable(layer, layerData[idx]) && layer.overlayType === OVERLAY_TYPE_CONST.deckgl
-    }),
-    {}
+  layerData: VisState['layerData'],
+  animationTimeMs?: number | null
+): LayersToRender {
+  return Object.fromEntries(
+    layers.map((layer, idx) => [
+      layer.id,
+      layer.overlayType === OVERLAY_TYPE_CONST.deckgl &&
+        isLayerRenderable(layer, layerData[idx], animationTimeMs)
+    ])
   );
 }
 
@@ -511,14 +542,18 @@ export function prepareLayersForDeck(
 export function prepareLayersToRender(
   layers: Layer[],
   layerData: VisState['layerData'],
-  mapLayers?: SplitMapLayers | undefined | null
+  mapLayers?: SplitMapLayers | undefined | null,
+  animationTimeMs?: number | null,
+  layerOrder?: LayerOrder
 ): LayersToRender {
-  return layers.reduce(
-    (accu, layer, idx) => ({
-      ...accu,
-      [layer.id]: isLayerRenderable(layer, layerData[idx]) && isLayerVisible(layer, mapLayers)
-    }),
-    {}
+  const hiddenByGroup = getLayersHiddenByGroup(layerOrder, animationTimeMs);
+  return Object.fromEntries(
+    layers.map((layer, idx) => [
+      layer.id,
+      !hiddenByGroup.has(layer.id) &&
+        isLayerVisible(layer, mapLayers, animationTimeMs) &&
+        isLayerRenderable(layer, layerData[idx], animationTimeMs)
+    ])
   );
 }
 
@@ -540,6 +575,7 @@ export function getCustomDeckLayers(deckGlProps?: any): [CustomDeckLayer[], Cust
 }
 
 export type ComputeDeckLayersProps = {
+  legendHighlight?: LegendRangeHighlight;
   mapIndex?: number;
   mapboxApiAccessToken?: string;
   mapboxApiUrl?: string;
@@ -597,6 +633,7 @@ function computeDeckLayersFromLayerOrder(
     hasShadowEffect: boolean;
     isAnnotationMode?: boolean;
     pick3DSurfaces: boolean;
+    legendHighlight?: LegendRangeHighlight;
   },
   layerCallbacks?: any
 ): any[] {
@@ -621,7 +658,7 @@ function computeDeckLayersFromLayerOrder(
     .reduce((overlays, element) => {
       if (isPlainObject(element)) {
         const layerGroup = element as LayerOrderGroup;
-        if (!layerGroup.isVisible) {
+        if (!getAnimatedVisibility(layerGroup, animationTimeMs)) {
           return overlays;
         }
         return overlays.concat(
@@ -663,6 +700,7 @@ function computeDeckLayersFromLayerOrder(
           animationTimeMs,
           filters,
           mapLayers,
+          legendHighlight: renderProps.legendHighlight,
           experimentalContext: {
             hasShadowEffect,
             isAnnotationMode,
@@ -716,7 +754,8 @@ export function computeDeckLayers(
   if (layerData && layerData.length) {
     const mapLayers = getMapLayersFromSplitMaps(splitMaps, mapIndex || 0);
 
-    const currentLayersForDeck = layersForDeck || prepareLayersForDeck(layers, layerData);
+    const currentLayersForDeck =
+      layersForDeck || prepareLayersForDeck(layers, layerData, animationTimeMs);
 
     dataLayers = layerOrder
       .slice()
@@ -724,7 +763,7 @@ export function computeDeckLayers(
       .reduce((overlays, element) => {
         if (isPlainObject(element)) {
           const layerGroup = element as LayerOrderGroup;
-          if (!layerGroup.isVisible) {
+          if (!getAnimatedVisibility(layerGroup, animationTimeMs)) {
             return overlays;
           }
           return overlays.concat(
@@ -746,7 +785,8 @@ export function computeDeckLayers(
                 mapLayers,
                 hasShadowEffect,
                 isAnnotationMode,
-                pick3DSurfaces
+                pick3DSurfaces,
+                legendHighlight: options?.legendHighlight
               },
               layerCallbacks
             )
@@ -780,6 +820,7 @@ export function computeDeckLayers(
             animationTimeMs,
             filters,
             mapLayers,
+            legendHighlight: options?.legendHighlight,
             experimentalContext: {
               hasShadowEffect,
               isAnnotationMode,
@@ -1035,6 +1076,23 @@ export function updateLayerGroupInLayerOrder(
     }
     return entry;
   });
+}
+
+export function getLayersHiddenByGroup(
+  order: LayerOrder = [],
+  animationTimeMs?: number | null,
+  hidden = new Set<string>()
+) {
+  for (const group of order) {
+    if (group && typeof group === 'object') {
+      if (getAnimatedVisibility(group, animationTimeMs)) {
+        getLayersHiddenByGroup(group.layerOrder, animationTimeMs, hidden);
+      } else {
+        getFlatLayerOrder(group.layerOrder).forEach(id => hidden.add(id));
+      }
+    }
+  }
+  return hidden;
 }
 
 export function getFlatLayerOrder(layerOrder: LayerOrder): FlatLayerOrder {

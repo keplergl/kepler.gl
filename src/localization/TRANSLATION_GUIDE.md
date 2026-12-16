@@ -14,6 +14,7 @@ Thank you for helping translate kepler.gl! This guide explains how to add a new 
 | `ja` | 日本語 (Japanese) | `src/translations/ja.ts` |
 | `cn` | 简体中文 (Simplified Chinese) | `src/translations/cn.ts` |
 | `ru` | Русский (Russian) | `src/translations/ru.ts` |
+| `ar` | العربية (Arabic) | `src/translations/ar.ts` |
 
 ## Adding a New Language
 

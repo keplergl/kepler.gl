@@ -67,14 +67,21 @@ function fileNameFromArchivePath(path: string): string {
  * Top-level members of a zip. Nested folders are ignored. Directory entries
  * are skipped.
  */
-async function listTopLevelZipFiles(zipFile: File): Promise<File[]> {
+async function listTopLevelZipFiles(
+  zipFile: File,
+  onSkipped?: (fileName: string) => void
+): Promise<File[]> {
   const {ZipLoader} = await import('@loaders.gl/zip');
   const zipData = await zipFile.arrayBuffer();
   const archive = (await parse(zipData, ZipLoader, {worker: false})) as Record<string, ArrayBuffer>;
   const files: File[] = [];
 
   for (const [path, buffer] of Object.entries(archive || {})) {
-    if (!path || path.endsWith('/') || path.includes('/')) {
+    if (!path || path.endsWith('/')) {
+      continue;
+    }
+    if (path.includes('/')) {
+      onSkipped?.(path);
       continue;
     }
     const name = fileNameFromArchivePath(path);
@@ -126,14 +133,15 @@ export type ZipArchiveExpansion =
  */
 export async function expandZipArchive(
   zipFile: File,
-  extraExtensions: string[] = []
+  extraExtensions: string[] = [],
+  onSkipped?: (fileName: string) => void
 ): Promise<ZipArchiveExpansion> {
   const extra = new Set(
     extraExtensions
       .map(extension => extension.replace(/^\./, '').trim().toLowerCase())
       .filter(extension => extension && extension !== 'zip')
   );
-  const entries = await listTopLevelZipFiles(zipFile);
+  const entries = await listTopLevelZipFiles(zipFile, onSkipped);
   const companions: File[] = [];
   const datasets: File[] = [];
 
@@ -145,6 +153,8 @@ export async function expandZipArchive(
     const ext = getDroppedFileExtension(file.name);
     if (isLoadableDatasetExtension(ext) || extra.has(ext)) {
       datasets.push(file);
+    } else {
+      onSkipped?.(file.name);
     }
   }
 

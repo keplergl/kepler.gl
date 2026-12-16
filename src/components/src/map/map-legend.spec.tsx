@@ -2,16 +2,26 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {WebMercatorViewport} from '@deck.gl/core';
 import {DEFAULT_GLOBE_CONFIG} from '@kepler.gl/constants';
-import {Layer, LayerClasses} from '@kepler.gl/layers';
+import {UIStateActions} from '@kepler.gl/actions';
 import {INITIAL_MAP_STATE} from '@kepler.gl/reducers';
-import {LayerOrder} from '@kepler.gl/types';
+import {Layer, LayerClasses} from '@kepler.gl/layers';
+import {Field, LayerOrder, MapLegendControlSettings} from '@kepler.gl/types';
+import ColorLegendFactory, {
+  LegendRowFactory,
+  LegendColorDisplayFactory,
+  LegendRowEditorFactory,
+  ResetColorLabelFactory
+} from '../common/color-legend';
+import {LegendHighlightContext, useLegendHighlight} from './legend-highlight';
 import {theme} from '@kepler.gl/styles';
 import {ThemeProvider} from 'styled-components';
 import {IntlWrapper} from 'test/helpers/component-jest-utils';
 
+import MapControlPanelFactory from './map-control-panel';
+import {DraggableLegend} from './map-legend-panel';
 import MapLegendFactory, {LayerLegendHeaderFactory, LayerRadiusLegend} from './map-legend';
 
 const LayerLegendHeader = LayerLegendHeaderFactory();
@@ -175,4 +185,249 @@ test('standalone ungrouped eyes toggle the layer or the selected split map witho
     [0, layer.id],
     [1, layer.id]
   ]);
+});
+
+const ColorLegend = ColorLegendFactory(
+  LegendRowFactory(LegendColorDisplayFactory(), LegendRowEditorFactory(), ResetColorLabelFactory())
+);
+
+const points = new LayerClasses.point({id: 'points', dataId: 'points'});
+
+function rangeLegend(
+  values: unknown[],
+  props: Pick<
+    React.ComponentProps<typeof ColorLegend>,
+    'domain' | 'range' | 'scaleType' | 'fieldType'
+  >
+) {
+  const field = {valueAccessor: ({index}) => values[index]} as Field;
+  return function Legend({enabled = true}: {enabled?: boolean}) {
+    const highlight = useLegendHighlight();
+    const item = highlight.active;
+    return (
+      <LegendHighlightContext.Provider value={enabled ? highlight : undefined}>
+        <ColorLegend
+          {...props}
+          layer={points}
+          labelFormat={String}
+          colorField={field}
+          disableEdit
+        />
+        <output>
+          {item
+            ? values.filter((_, index) => item.getRowClass({index}) === item.classIndex).join(',')
+            : 'clear'}
+        </output>
+      </LegendHighlightContext.Provider>
+    );
+  };
+}
+
+test('previews the actual range, pins on click, restores the pin on leave and clears on a second click or Escape', () => {
+  const Legend = rangeLegend([4, 5, '4', null, NaN], {
+    scaleType: 'quantize',
+    fieldType: 'integer',
+    domain: [0, 10],
+    range: {colors: ['#ff0000', '#ff0000'], colorLegends: {'#ff0000': 'Low'}}
+  });
+  const view = renderLegend(<Legend enabled />);
+  const low = screen.getByRole('button', {name: 'Low'});
+  const high = screen.getByRole('button', {name: '5 to 10'});
+  const current = () => screen.getByRole('status').textContent;
+  const currentSwatch = () => screen.queryByRole('button', {current: true});
+  fireEvent.mouseEnter(low);
+  expect(current()).toBe('4');
+  expect(currentSwatch()).toBe(low);
+  fireEvent.click(low);
+  fireEvent.mouseLeave(low);
+  expect(low).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.mouseEnter(high);
+  expect(current()).toBe('5');
+  expect(currentSwatch()).toBe(high);
+  expect(low).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.mouseLeave(high);
+  expect(current()).toBe('4');
+  expect(currentSwatch()).toBe(low);
+  fireEvent.click(low);
+  expect(current()).toBe('clear');
+  expect(currentSwatch()).toBeNull();
+
+  // Leaving a hovered row and blurring a focused swatch are independent.
+  fireEvent.focus(high);
+  fireEvent.mouseEnter(low);
+  fireEvent.mouseLeave(low);
+  expect(current()).toBe('5');
+  expect(currentSwatch()).toBe(high);
+  fireEvent.mouseEnter(low);
+  fireEvent.blur(high);
+  expect(current()).toBe('4');
+  expect(currentSwatch()).toBe(low);
+  fireEvent.focus(high);
+  fireEvent.mouseLeave(low);
+  expect(current()).toBe('5');
+  fireEvent.click(high);
+  fireEvent.keyDown(document, {key: 'Escape'});
+  expect(current()).toBe('clear');
+  expect(currentSwatch()).toBeNull();
+  fireEvent.click(low);
+  view.rerender(<Legend enabled={false} />);
+  expect(current()).toBe('clear');
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('ordinal categories match by value even when swatches share a color', () => {
+  const Legend = rangeLegend(['A', 'B', 'other', null], {
+    fieldType: 'string',
+    scaleType: 'ordinal',
+    domain: ['A', 'B'],
+    range: {colors: ['#123456', '#123456']}
+  });
+  renderLegend(<Legend />);
+  const a = screen.getByRole('button', {name: 'A'});
+  const b = screen.getByRole('button', {name: 'B'});
+  const matches = () => screen.getByRole('status').textContent;
+  fireEvent.click(a);
+  expect(matches()).toBe('A');
+  fireEvent.mouseEnter(b);
+  expect(matches()).toBe('B');
+  fireEvent.mouseLeave(b);
+  expect(matches()).toBe('A');
+  fireEvent.click(a);
+  expect(matches()).toBe('clear');
+});
+
+test('a renamed category group matches its members and label-only overrides stay passive', () => {
+  const domain = ['a', 'b', 'c'];
+  const range = {
+    colors: ['#123456', '#abcdef'],
+    colorMap: [
+      [['a', 'c'], '#123456'],
+      ['b', '#abcdef']
+    ],
+    colorLegends: {'#123456': 'Group', '#ffffff': 'Note'}
+  } as NonNullable<React.ComponentProps<typeof ColorLegend>['range']>;
+  const Legend = rangeLegend(domain, {
+    fieldType: 'string',
+    scaleType: 'customOrdinal',
+    domain,
+    range
+  });
+  renderLegend(<Legend />);
+  fireEvent.click(screen.getByRole('button', {name: 'Group'}));
+  expect(screen.getByRole('status').textContent).toBe('a,c');
+  expect(screen.queryByRole('button', {name: 'Note'})).toBeNull();
+});
+
+const MapControlPanel = MapControlPanelFactory();
+
+describe('floating legend bounds', () => {
+  const frameHeight = 58;
+  const fullContentHeight = 480;
+  const smallMapHeight = 285;
+  const layers = Array.from(
+    {length: 20},
+    (_, i) =>
+      new LayerClasses.point({
+        id: String(i),
+        dataId: 'points',
+        label: 'Layer ' + (i + 1),
+        isVisible: true,
+        columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+      })
+  );
+
+  // JSDOM has no layout. Supply the natural sizes and apply the component's CSS height cap.
+  beforeEach(() => {
+    jest
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.matches('.map-control__panel-content')) {
+          return Math.min(fullContentHeight, parseFloat(getComputedStyle(this).maxHeight));
+        }
+        return this.matches('.draggable-legend')
+          ? frameHeight +
+              this.querySelector<HTMLElement>('.map-control__panel-content')!.offsetHeight
+          : 0;
+      });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  function setup(anchorY: 'top' | 'bottom', y: number) {
+    function Legend({height}: {height: number}) {
+      const [settings, setSettings] = React.useState<MapLegendControlSettings>({
+        position: {anchorX: 'right', anchorY, x: 10, y},
+        contentHeight: -1
+      });
+      return (
+        <div className="kepler-gl">
+          <DraggableLegend
+            isSidePanelShown={false}
+            mapControls={{mapLegend: {show: true, active: true, settings}}}
+            mapState={{...INITIAL_MAP_STATE, width: 800, height}}
+            setMapControlSettings={(id, patch) => {
+              setSettings(previous => ({...previous, ...patch}));
+              return UIStateActions.setMapControlSettings(id, patch);
+            }}
+          >
+            <MapControlPanel header="header.layerLegend">
+              <MapLegend layers={layers} layerOrder={layers.map(item => item.id)} />
+            </MapControlPanel>
+          </DraggableLegend>
+        </div>
+      );
+    }
+
+    const {rerender} = renderLegend(<Legend height={800} />);
+    const header = screen.getByRole('button', {name: 'Move legend'});
+    const panel = header.closest<HTMLElement>('.draggable-legend')!;
+    const content = screen
+      .getByText('Layer 20')
+      .closest<HTMLElement>('.map-control__panel-content')!;
+    expect(content.offsetHeight).toBe(fullContentHeight);
+    rerender(<Legend height={smallMapHeight} />);
+    const top = () =>
+      panel.style.top
+        ? parseFloat(panel.style.top)
+        : smallMapHeight - parseFloat(panel.style.bottom) - panel.offsetHeight;
+    return {header, panel, content, top};
+  }
+
+  test.each([
+    {anchorY: 'bottom', y: 30},
+    {anchorY: 'top', y: 215}
+  ] as const)('keeps a $anchorY-anchored legend within the resized map', ({anchorY, y}) => {
+    const {panel, content, top} = setup(anchorY, y);
+    expect(top()).toBeGreaterThanOrEqual(0);
+    expect(top() + panel.offsetHeight).toBeLessThanOrEqual(smallMapHeight);
+    expect(content).toHaveStyle({overflowY: 'auto'});
+    expect(content.offsetHeight).toBeGreaterThan(0);
+    expect(content.offsetHeight).toBeLessThan(fullContentHeight);
+  });
+
+  test('picking up and dropping a capped legend preserves its size and header position', async () => {
+    const {header, panel, top} = setup('top', 215);
+    const bounds = {
+      ...panel.getBoundingClientRect(),
+      right: 800,
+      width: 800,
+      bottom: smallMapHeight,
+      height: smallMapHeight
+    };
+    panel.closest<HTMLElement>('.kepler-gl')!.getBoundingClientRect = () => bounds;
+    panel.getBoundingClientRect = () => ({
+      ...bounds,
+      top: top(),
+      y: top(),
+      bottom: top() + panel.offsetHeight,
+      height: panel.offsetHeight
+    });
+    const before = {top: top(), height: panel.offsetHeight};
+    header.focus();
+    fireEvent.keyDown(header, {code: 'Space'});
+    await waitFor(() => expect(header).toHaveAttribute('aria-pressed', 'true'));
+    expect(panel.getBoundingClientRect()).toMatchObject(before);
+    fireEvent.keyDown(document, {code: 'Space'});
+    await waitFor(() => expect(header).not.toHaveAttribute('aria-pressed', 'true'));
+    expect(panel.getBoundingClientRect()).toMatchObject(before);
+  });
 });

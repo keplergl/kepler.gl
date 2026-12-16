@@ -24,6 +24,42 @@ const testFiles = ['spec', 'test'].flatMap(kind =>
   ])
 );
 
+test('installing processors does not pull the registry Excel parser into consumer projects', () => {
+  const manifest = require('../../src/processors/package.json');
+  const {dependencies, optionalDependencies, peerDependencies} = manifest;
+  const installed = {...dependencies, ...optionalDependencies, ...peerDependencies};
+  expect(installed).not.toHaveProperty(['@loaders.gl/excel']);
+  expect(installed).not.toHaveProperty('xlsx');
+});
+
+test('both packaged Excel parsers decode Windows-1251 BIFF5 text', () => {
+  const processors = path.join(root, 'src/processors');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-excel-build-'));
+  try {
+    fs.symlinkSync(path.join(processors, 'src'), path.join(directory, 'src'), 'dir');
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), 'dir');
+    execFileSync(process.execPath, [path.join(processors, 'build-excel.mjs')], {cwd: directory});
+    const workbook = path.join(root, 'test/fixtures/cities-windows-1251.xls');
+    const rows = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import {readFileSync} from 'node:fs';
+         import cjs from './dist/cjs/parse-excel.js';
+         import {parseExcel} from './dist/esm/parse-excel.js';
+         const file = Uint8Array.from(readFileSync(process.argv[1])).buffer;
+         console.log(JSON.stringify({cjs: cjs.parseExcel(file).data, esm: parseExcel(file).data}));`,
+        workbook
+      ],
+      {cwd: directory, encoding: 'utf8'}
+    );
+    expect(JSON.parse(rows)).toEqual({cjs: [{City: 'Київ'}], esm: [{City: 'Київ'}]});
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 test('publishes MCP after its workspace dependencies', () => {
   const workspaceNames = require('../../package.json').workspaces.map(
     workspace => require(path.join(root, workspace, 'package.json')).name

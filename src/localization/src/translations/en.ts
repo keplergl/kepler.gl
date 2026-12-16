@@ -69,16 +69,33 @@ export default {
   },
   panel: {
     text: {
-      label: 'label',
+      label: 'Labels',
       labelWithId: 'Label {labelId}',
       fontSize: 'Font size',
       angleField: 'Rotation field (degrees)',
-      fontWeight: 'Font weight',
-      fontColor: 'Font color',
+      fontWeight: 'Weight',
+      fontColor: 'Color',
       backgroundColor: 'Background color',
       textAnchor: 'Text anchor',
       alignment: 'Alignment',
-      addMoreLabel: 'Add More Label',
+      position: {
+        label: 'Position',
+        aboveLeft: 'Above left',
+        above: 'Above',
+        aboveRight: 'Above right',
+        left: 'Left',
+        center: 'Center',
+        right: 'Right',
+        belowLeft: 'Below left',
+        below: 'Below',
+        belowRight: 'Below right'
+      },
+      addMoreLabel: 'Add label',
+      showSettings: 'Show label settings',
+      hideSettings: 'Hide label settings',
+      removeLabel: 'Remove label for {field}',
+      changeField: 'Change field for {field}',
+      font: 'Font',
       outlineWidth: 'Outline width',
       outlineColor: 'Outline color',
       collisionEnabled: 'Hide overlapping labels'
@@ -118,6 +135,7 @@ export default {
     coverage: 'Coverage',
     stroke: 'Stroke',
     strokeWidth: 'Stroke Width',
+    hoverOutlineWidth: 'Hover Outline Width',
     strokeColor: 'Stroke Color',
     basic: 'Basic',
     tooltipFields: 'Tooltip fields',
@@ -268,6 +286,8 @@ export default {
     boundsNorth: 'North',
     pointSize: 'Point Size',
     point: {
+      drawOrder: 'Draw order',
+      drawOrderField: 'Higher values on top',
       visual: 'Visual',
       glow: 'Glow',
       glowExtent: 'Extent',
@@ -500,6 +520,8 @@ export default {
   annotationManager: {
     title: 'Annotations',
     addAnnotation: 'Add',
+    mapPane: 'Map pane',
+    pane: {both: 'Both', left: 'Left', right: 'Right'},
     type: 'Type',
     lineWidth: 'Line Width',
     color: 'Color',
@@ -581,6 +603,8 @@ export default {
     renameDataset: 'Rename dataset',
     refreshDataset: 'Refresh dataset',
     refreshFailed: 'Refresh failed',
+    missingLocalPMTiles:
+      'Local PMTiles file is missing. Upload the original file with the same filename in Add Data → Upload to show this dataset.',
     refreshSettings: 'Refresh settings',
     refreshOff: 'Off',
     refresh10s: '10s',
@@ -1015,6 +1039,8 @@ export default {
       formatHelpLabel: 'About HTML and JSON formats',
       formatHtmlHelp: 'A standalone interactive map you can open in a browser.',
       formatJsonHelp: 'Map data and configuration you can reopen in kepler.gl.',
+      localPMTilesNotice:
+        'Local PMTiles files stay on your device. After opening the exported map, use Add Data → Upload to re-add the files with their original names.',
       mapDetailsTitle: 'Map details',
       nameTitle: 'Name',
       descriptionTitle: 'Description',
@@ -1033,6 +1059,7 @@ export default {
         'When unchecked, access tokens stored on layers are removed from the exported file.',
       html: {
         selection: 'Export your map into an interactive html file.',
+        localPMTilesEditMode: 'Choose “{mode}” before exporting to enable uploads in the HTML map.',
         tokenTitle: 'Mapbox access token',
         tokenSubtitle: 'Use your own Mapbox access token in the html (optional)',
         tokenPlaceholder: 'Paste your Mapbox access token',
@@ -1235,6 +1262,12 @@ ${'```'}
     coordinateCopied: 'Copied',
     geocoder: 'Geocoder',
     mapInfo: 'Map info',
+    additionalAttributions: 'Additional attribution',
+    attributionLabel: 'Credit label',
+    attributionDetails: 'URL or extra info (optional)',
+    addAttribution: 'Add attribution',
+    editAttribution: 'Edit {title}',
+    removeAttribution: 'Remove {title}',
     mapInfoHint: 'Name and description are shown in a card on the right side of the map.',
     mapInfoName: 'Name',
     mapInfoDescription: 'Description',
@@ -1243,6 +1276,8 @@ ${'```'}
     legendHint: 'Choose which layers appear in the map legend. Layers stay on the map.',
     legendEmpty: 'Add a layer to choose what appears in the legend.',
     legendHiddenByGroup: 'Hidden because a group is excluded from the legend',
+    legendHighlightRanges: 'Highlight selected range',
+    legendFadeOtherLayers: 'Also fade other layers',
     legendHideInvisible: 'Hide hidden layers in legend',
     legendAllLayers: 'All Layers',
     fadeOnZoom: 'Fade on zoom',
@@ -1374,6 +1409,12 @@ ${'```'}
   },
   color: {
     customPalette: 'Custom Palette',
+    hexColors: 'Hex colors',
+    hexColorsInvalid: 'Enter six-digit hex colors separated by commas or spaces.',
+    hexColorsCount: 'Enter between 2 and {max} colors.',
+    hexColorsMatch: 'Enter {count} colors to match the existing color bands.',
+    hexColorsLabelConflict:
+      'Keep bands with custom legend labels and use distinct colors for them.',
     steps: 'Steps',
     type: 'Type',
     colorBlindSafe: 'Colorblind Safe',
@@ -1450,6 +1491,9 @@ ${'```'}
       absolute: 'Absolute',
       relative: 'Relative'
     }
+  },
+  mapAttribution: {
+    sourceCredits: 'Source credits'
   },
   mapPopover: {
     primary: 'Primary'

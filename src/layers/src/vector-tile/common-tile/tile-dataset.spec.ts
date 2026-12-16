@@ -17,7 +17,6 @@ function createDataset(tiles?: Tile[]) {
   const read = jest.fn((field: Field, row: Row) => row[field.name]);
   const dataset = new TileDataset<Tile, Row[]>(
     {
-      getTileId: item => item.id,
       getIterable: item => item.rows,
       getRowCount: rows => rows.length,
       getRowValue: () => read
@@ -83,6 +82,18 @@ describe('TileDataset domains', () => {
     expect(dataset.getExtent(valueField)).toEqual([0, 0]);
   });
 
+  test('recomputes extent and categories when a tile header gets new rows', () => {
+    const header = tile('same-coordinates', [10, 20]);
+    const {dataset} = createDataset([header]);
+    expect(dataset.getExtent(valueField)).toEqual([10, 20]);
+    expect(dataset.getUniqueValues(valueField)).toEqual([10, 20]);
+
+    header.rows = [{value: 200}, {value: 300}];
+    dataset.updateTiles([header]);
+    expect(dataset.getExtent(valueField)).toEqual([200, 300]);
+    expect(dataset.getUniqueValues(valueField)).toEqual([200, 300]);
+  });
+
   test('merges category values without conflating null, zero or numeric-looking strings', () => {
     const {dataset} = createDataset([
       {id: 'a', rows: [{category: 'road'}, {category: 0}, {category: null}]},
@@ -114,11 +125,18 @@ describe('TileDataset domains', () => {
 });
 
 describe('TileDataset quantile samples', () => {
-  test('sorts small samples numerically, drops nulls and retains repeated nonzero values', () => {
-    const source = [10, null, 2, -3, 2];
+  test('sorts small samples numerically, drops invalid values and retains repeated nonzero values', () => {
+    const source = [10, null, 2, -3, NaN, Infinity, 2];
     const {dataset} = createDataset([tile('a', source)]);
     expect(dataset.getQuantileSample(valueField)).toEqual([-3, 2, 2, 10]);
-    expect(source).toEqual([10, null, 2, -3, 2]);
+    expect(source).toEqual([10, null, 2, -3, NaN, Infinity, 2]);
+  });
+
+  test('uses finite numeric strings in quantile samples and extents', () => {
+    const values = ['10.5', '', '  ', null, '2.5', 'invalid', 'Infinity', 4];
+    const {dataset} = createDataset([tile('a', values)]);
+    expect(dataset.getQuantileSample(valueField)).toEqual([2.5, 4, 10.5]);
+    expect(dataset.getExtent(valueField)).toEqual([2.5, 10.5]);
   });
 
   test('reduces repeated leading zero values without removing the zero endpoint', () => {

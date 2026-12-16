@@ -155,6 +155,33 @@ def test_add_data_notifies_after_inplace_dataframe_edit(monkeypatch):
     assert sent["data"]["data"] == [[40.0, -122.4]]
 
 
+def test_add_data_notifies_after_inplace_geojson_edit(monkeypatch):
+    """A GeoJSON dict is stored by identity, so an in-place edit must notify."""
+    geo = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [1, 2]},
+            "properties": {"name": "old"},
+        }],
+    }
+    widget = KeplerGl(data={"places": geo})
+    events = []
+    widget.observe(lambda change: events.append(change["name"]), names="data")
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+
+    geo["features"][0]["properties"]["name"] = "new"
+    widget.add_data(geo, name="places")
+
+    assert widget.data["places"]["features"][0]["properties"]["name"] == "new"
+    assert events == ["data"]
+    send.assert_called_once()
+    sent = send.call_args.kwargs["data"]["state"]["data"]["places"]
+    assert sent["format"] == "geojson"
+    assert sent["data"]["features"][0]["properties"]["name"] == "new"
+
+
 def test_add_data_notifies_after_inplace_geodataframe_edit(sample_gdf, monkeypatch):
     """A GeoDataFrame is stored by identity too, so an in-place edit must notify."""
     import base64
@@ -306,6 +333,46 @@ def test_all_missing_float64_column_stays_real(load_widget_datasets):
         ("place", "string", "STRING"),
     ]
     assert empty_decoded["rows"] == []
+
+
+def test_whole_number_float64_column_stays_real(load_widget_datasets):
+    """A nullable float64 column of whole numbers stays real on the default path.
+
+    JSON numbers have no dtype, so sampling ``10.0`` reports an integer. Every
+    populated ``FOCAL_DEPTH`` in the earthquake file is a whole number.
+    ``use_arrow=True`` already keeps that column real. An integer column beside
+    it stays an integer.
+    """
+    import numpy as np
+    import pandas as pd
+
+    rows = pd.DataFrame({
+        "focal_depth": pd.Series([10.0, np.nan, 0.0], dtype="float64"),
+        "year": [2150, 1906, 2024],
+        "place": ["a", None, "b"],
+    })
+    default = KeplerGl(data={"quakes": rows})
+    # Arrow Int64 cells are BigInts. Compare the float column without that field.
+    arrow = KeplerGl(data={"quakes": rows.drop(columns="year")}, use_arrow=True)
+    decoded, arrow_decoded = load_widget_datasets(
+        default.get_state("data")["data"]["quakes"],
+        arrow.get_state("data")["data"]["quakes"],
+    )
+
+    def kinds(table):
+        return [(field["name"], field["type"], field["analyzerType"]) for field in table["fields"]]
+
+    assert kinds(decoded) == [
+        ("focal_depth", "real", "FLOAT"),
+        ("year", "integer", "INT"),
+        ("place", "string", "STRING"),
+    ]
+    assert decoded["rows"] == [[10.0, 2150, "a"], [None, 1906, None], [0.0, 2024, "b"]]
+    assert kinds(arrow_decoded) == [
+        ("focal_depth", "real", "FLOAT"),
+        ("place", "string", "STRING"),
+    ]
+    assert arrow_decoded["rows"] == [[10.0, "a"], [None, None], [0.0, "b"]]
 
 
 def test_missing_float_survives_h3_validation(load_widget_datasets):
@@ -533,6 +600,141 @@ def test_arrow_decimal_keeps_scale_and_numeric_type(load_widget_datasets):
     ]
 
 
+def test_dictionary_encoded_values_keep_their_field_types(load_widget_datasets):
+    """Dictionary columns are classified from their values, not stored as text.
+
+    The column stores indices. Integer, float, boolean, date, and timestamp
+    values keep the same field type as an unencoded column, including repeated
+    indices and nulls. Whole-number floats and all-null columns keep the Arrow
+    type when H3 detection re-samples the table. An empty dictionary
+    table keeps its schema. Dictionary text stays text.
+    """
+    import datetime
+
+    import pyarrow as pa
+
+    def coded(values, value_type):
+        indices = pa.array([0, 1, 0, None], type=pa.int8())
+        return pa.DictionaryArray.from_arrays(indices, pa.array(values, type=value_type))
+
+    def empty(value_type):
+        return pa.DictionaryArray.from_arrays(
+            pa.array([], type=pa.int8()), pa.array([], type=value_type)
+        )
+
+    stamp = datetime.datetime(2024, 1, 2, 3, 4, 5)
+    later = datetime.datetime(2024, 6, 7, 8, 9, 10)
+    first_day = datetime.date(2024, 2, 1)
+    next_day = datetime.date(2024, 3, 4)
+    table = pa.table({
+        "count": pa.array([10, 20, 10, None], type=pa.int32()),
+        "count_coded": coded([10, 20], pa.int32()),
+        "score": pa.array([1.5, 2.5, 1.5, None], type=pa.float64()),
+        "score_coded": coded([1.5, 2.5], pa.float64()),
+        "flag": pa.array([True, False, True, None], type=pa.bool_()),
+        "flag_coded": coded([True, False], pa.bool_()),
+        "when": pa.array([stamp, later, stamp, None], type=pa.timestamp("ms")),
+        "when_coded": coded([stamp, later], pa.timestamp("ms")),
+        "day": pa.array([first_day, next_day, first_day, None], type=pa.date32()),
+        "day_coded": coded([first_day, next_day], pa.date32()),
+        "label_coded": coded(["a", "b"], pa.string()),
+        "identifier_coded": coded([1, 2**53 - 1], pa.int64()),
+    })
+    typed = pa.table({
+        "hex": ["8928308280fffff"] * 4,
+        "epoch": coded([0, 1000], pa.timestamp("ms")),
+        "missing_when": pa.array([None] * 4, type=pa.timestamp("ms")).dictionary_encode(),
+        "unsigned": coded([0, 2**53 - 1], pa.uint64()),
+        "whole": coded([10.0, 0.0], pa.float64()),
+        "missing_count": pa.array([None, None, None, None], type=pa.int32()).dictionary_encode(),
+        "missing_score": pa.array([None, None, None, None], type=pa.float64()).dictionary_encode(),
+        "missing_flag": pa.array([None, None, None, None], type=pa.bool_()).dictionary_encode(),
+    })
+    empty_table = pa.table({
+        "count": empty(pa.int32()),
+        "score": empty(pa.float64()),
+        "flag": empty(pa.bool_()),
+        "when": empty(pa.timestamp("ms")),
+        "label": empty(pa.string()),
+    })
+    widget = KeplerGl(data={"sample": table, "typed": typed, "empty": empty_table})
+    decoded, typed_decoded, empty_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["sample"],
+        widget.get_state("data")["data"]["typed"],
+        widget.get_state("data")["data"]["empty"],
+    )
+
+    def kinds(fields):
+        return [(field["name"], field["type"], field["analyzerType"]) for field in fields]
+
+    assert kinds(decoded["fields"]) == [
+        ("count", "integer", "INT"),
+        ("count_coded", "integer", "INT"),
+        ("score", "real", "FLOAT"),
+        ("score_coded", "real", "FLOAT"),
+        ("flag", "boolean", "BOOLEAN"),
+        ("flag_coded", "boolean", "BOOLEAN"),
+        ("when", "timestamp", "DATETIME"),
+        ("when_coded", "timestamp", "DATETIME"),
+        ("day", "timestamp", "DATETIME"),
+        ("day_coded", "timestamp", "DATETIME"),
+        ("label_coded", "string", "STRING"),
+        ("identifier_coded", "integer", "INT"),
+    ]
+    assert decoded["rows"] == [
+        [10, 10, 1.5, 1.5, True, True, 1704164645000, 1704164645000, 1706745600000, 1706745600000, "a", 1],
+        [20, 20, 2.5, 2.5, False, False, 1717747750000, 1717747750000, 1709510400000, 1709510400000, "b", 9007199254740991],
+        [10, 10, 1.5, 1.5, True, True, 1704164645000, 1704164645000, 1706745600000, 1706745600000, "a", 1],
+        [None, None, None, None, None, None, None, None, None, None, None, None],
+    ]
+    for name in ("when", "day"):
+        assert decoded["timestamps"][name] == decoded["timestamps"][f"{name}_coded"]
+    assert decoded["timestamps"]["day"] == [1706745600000, 1709510400000, 1706745600000, None]
+    assert kinds(typed_decoded["fields"]) == [
+        ("hex", "h3", "H3"),
+        ("epoch", "timestamp", "DATETIME"),
+        ("missing_when", "timestamp", "DATETIME"),
+        ("unsigned", "integer", "INT"),
+        ("whole", "real", "FLOAT"),
+        ("missing_count", "integer", "INT"),
+        ("missing_score", "real", "FLOAT"),
+        ("missing_flag", "boolean", "BOOLEAN"),
+    ]
+    assert typed_decoded["rows"] == [
+        ["8928308280fffff", 0, None, 0, 10.0, None, None, None],
+        ["8928308280fffff", 1000, None, 2**53 - 1, 0.0, None, None, None],
+        ["8928308280fffff", 0, None, 0, 10.0, None, None, None],
+        ["8928308280fffff", None, None, None, None, None, None, None],
+    ]
+    assert typed_decoded["timestamps"]["epoch"] == [0, 1000, 0, None]
+    assert kinds(empty_decoded["fields"]) == [
+        ("count", "integer", "INT"),
+        ("score", "real", "FLOAT"),
+        ("flag", "boolean", "BOOLEAN"),
+        ("when", "timestamp", "DATETIME"),
+        ("label", "string", "STRING"),
+    ]
+    assert empty_decoded["rows"] == []
+
+
+def test_nested_dictionary_values_survive_widget_ipc(load_widget_datasets):
+    import pyarrow as pa
+
+    def batch(values):
+        inner = pa.DictionaryArray.from_arrays(pa.array([1, None, 0]), pa.array(values, type=pa.int32()))
+        return pa.DictionaryArray.from_arrays(pa.array([2, 0, 1, 2, None], type=pa.int8()), inner)
+
+    column = pa.chunked_array([batch([42, 17]), batch([91, 63])])
+    table = pa.table({"count": column})
+    empty = pa.table({"count": pa.chunked_array([], type=column.type)})
+    state = KeplerGl(data={"sample": table, "empty": empty}).get_state("data")["data"]
+    decoded, empty_decoded = load_widget_datasets(state["sample"], state["empty"])
+
+    assert decoded["fields"][0]["type"] == empty_decoded["fields"][0]["type"] == "integer"
+    assert [row[0] for row in decoded["rows"]] == column.to_pylist()
+    assert empty_decoded["rows"] == []
+
+
 @pytest.mark.parametrize(("width", "precision"), [(32, 9), (64, 18), (128, 38), (256, 76)])
 def test_arrow_decimal_storage_widths(load_widget_datasets, width, precision):
     from decimal import Decimal
@@ -560,6 +762,21 @@ def test_arrow_decimal_rejects_overflow_and_underflow(load_widget_datasets, scal
     widget = KeplerGl(data={"table": pa.table({"amount": values})})
     with pytest.raises(RuntimeError, match="Column 'amount'.*outside the range"):
         load_widget_datasets(widget.get_state("data")["data"]["table"])
+
+
+def test_arrow_backed_pandas_dates_keep_widget_time_ranges(load_widget_datasets):
+    from datetime import date
+    import pandas as pd
+    import pyarrow as pa
+
+    frame = pd.DataFrame({
+        name: pd.Series([date(2024, 2, 1), None], dtype=pd.ArrowDtype(dtype))
+        for name, dtype in [("day32", pa.date32()), ("day64", pa.date64())]
+    })
+    payload = KeplerGl(data={"events": frame}).get_state("data")["data"]["events"]
+    table, = load_widget_datasets(payload)
+    assert [field["type"] for field in table["fields"]] == ["timestamp", "timestamp"]
+    assert table["timestamps"] == {"day32": [1706745600000, None], "day64": [1706745600000, None]}
 
 
 def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
@@ -689,6 +906,89 @@ def test_arrow_time_and_duration_keep_scaled_text(load_widget_datasets):
         ("at", "timestamp", "TIME", "HH:mm:ss.SSSS"),
         ("elapsed", "string", "STRING", ""),
     ]
+
+
+def test_default_widget_serializes_datetime_time(load_widget_datasets):
+    """The default widget path loads time-of-day columns as clocks.
+
+    ``datetime.time`` is not JSON, so Jupyter cannot sync the widget state.
+    Naive times use the same clock text and field type as ``use_arrow=True``,
+    including microseconds, nulls, and an all-null Arrow time column.
+    Regression for https://github.com/keplergl/kepler.gl/issues/4656.
+    """
+    import datetime
+
+    import pandas as pd
+    import pyarrow as pa
+    from jupyter_client.session import json_packer
+
+    frame = pd.DataFrame({
+        "lat": [37.8, None, 37.7, 0.0],
+        "time": [
+            datetime.time(12, 34, 56),
+            None,
+            datetime.time(12, 34, 56, 123000),
+            datetime.time(0, 0),
+        ],
+    })
+    widget = KeplerGl(data={"d": frame})
+    json_packer(widget.get_state()["data"])
+    arrow = KeplerGl(data={"d": frame}, use_arrow=True)
+    empty = pd.DataFrame({
+        "clock": pd.Series([None, None], dtype=pd.ArrowDtype(pa.time64("us"))),
+        "lat": [1.0, 2.0],
+    })
+    decoded, arrow_decoded, empty_decoded = load_widget_datasets(
+        widget.get_state("data")["data"]["d"],
+        arrow.get_state("data")["data"]["d"],
+        KeplerGl(data={"empty": empty}).get_state("data")["data"]["empty"],
+    )
+
+    def kinds(table):
+        return [
+            (field["name"], field["type"], field["analyzerType"], field["format"])
+            for field in table["fields"]
+        ]
+
+    expected = [
+        ("lat", "real", "FLOAT", ""),
+        ("time", "timestamp", "TIME", "HH:mm:ss.SSSS"),
+    ]
+    assert kinds(decoded) == expected
+    assert kinds(arrow_decoded) == expected
+    assert decoded["rows"] == [
+        [37.8, "12:34:56"],
+        [None, None],
+        [37.7, "12:34:56.123000"],
+        [0.0, "00:00:00"],
+    ]
+    assert decoded["rows"] == arrow_decoded["rows"]
+    noon, missing, fractional, midnight = decoded["timestamps"]["time"]
+    assert missing is None
+    assert fractional - noon == 123
+    assert midnight != noon
+    assert decoded["timestamps"] == arrow_decoded["timestamps"]
+    assert kinds(empty_decoded) == [
+        ("clock", "timestamp", "TIME", "HH:mm:ss.SSSS"),
+        ("lat", "real", "FLOAT", ""),
+    ]
+    assert empty_decoded["rows"] == [[None, 1.0], [None, 2.0]]
+    assert empty_decoded["timestamps"]["clock"] == [None, None]
+
+
+def test_mixed_and_zoned_widget_clocks_remain_text(load_widget_datasets):
+    import datetime
+
+    import pandas as pd
+
+    frame = pd.DataFrame({
+        "mixed": [datetime.time(12), "noon"],
+        "zoned": [datetime.time(12, tzinfo=datetime.timezone.utc), None],
+    })
+    widget = KeplerGl(data={"d": frame})
+    table, = load_widget_datasets(widget.get_state("data")["data"]["d"])
+    assert [field["type"] for field in table["fields"]] == ["string", "string"]
+    assert table["rows"] == [["12:00:00", "12:00:00+00:00"], ["noon", None]]
 
 
 def test_arrow_clock_accessor_keeps_milliseconds(load_widget_datasets):
@@ -948,6 +1248,97 @@ def test_widget_interval_category_state_is_json_serializable():
     state = KeplerGl(data={"data": df}).get_state()["data"]
     assert state["data"]["data"]["data"] == [[37.8, "(0, 10]"]]
     json_packer(state)
+
+
+def test_geodataframe_periods_reach_widget_as_labels(load_widget_datasets):
+    """GeoDataFrame periods stay readable after the widget loads the dataset.
+
+    The JavaScript loader was receiving monthly storage ordinals 648 and 649.
+    Regression for https://github.com/keplergl/kepler.gl/issues/4658.
+    """
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    gdf = gpd.GeoDataFrame(
+        {
+            "v": pd.Series([
+                pd.Period("2024-01", freq="M"),
+                pd.Period("2024-02", freq="M"),
+                pd.NaT,
+            ]),
+            "quarter": pd.Series([
+                pd.Period("2024Q1", freq="Q-DEC"),
+                pd.NaT,
+                pd.Period("2024Q2", freq="Q-DEC"),
+            ], dtype="category"),
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+        crs=4326,
+    )
+    decoded, = load_widget_datasets(KeplerGl(data={"gdf": gdf}).get_state("data")["data"]["gdf"])
+    assert [(field["name"], field["type"]) for field in decoded["fields"]] == [
+        ("v", "string"),
+        ("quarter", "string"),
+        ("geometry", "geojson"),
+    ]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["2024-01", "2024Q1"],
+        ["2024-02", None],
+        [None, "2024Q2"],
+    ]
+
+
+def test_geodataframe_arrow_backed_and_mixed_frequency_periods(load_widget_datasets):
+    import geopandas as gpd
+    import pandas as pd
+    import pyarrow as pa
+    from shapely.geometry import Point
+
+    quarter = pd.Period("1969Q4", freq="Q-MAR")
+    quarters = pa.array(pd.Series([quarter, pd.NaT, quarter]))
+    frame = gpd.GeoDataFrame(
+        {
+            "arrow_quarter": quarters.to_pandas(types_mapper=pd.ArrowDtype),
+            "mixed": [pd.Period("2024-01", freq="M"), quarter, None],
+        },
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+    )
+    payload = KeplerGl(data={"gdf": frame}).get_state("data")["data"]["gdf"]
+    decoded, = load_widget_datasets(payload)
+    assert [field["type"] for field in decoded["fields"][:2]] == ["string", "string"]
+    assert [row[:2] for row in decoded["rows"]] == [
+        ["1969Q4", "2024-01"], [None, "1969Q4"], ["1969Q4", None],
+    ]
+
+
+def test_geodataframe_interval_labels_reach_widget(load_widget_datasets):
+    """GeoDataFrame bins keep closure when the widget table loader reads them.
+
+    Regression for https://github.com/keplergl/kepler.gl/issues/4657.
+    """
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    gdf = gpd.GeoDataFrame(
+        {
+            "v": pd.cut([5, 15], bins=[0, 10, 20]),
+            "closed": pd.Series([pd.Interval(0, 10, closed="both"), float("nan")], dtype=object),
+        },
+        geometry=[Point(0, 0), Point(1, 1)],
+        crs=4326,
+    )
+    table, = load_widget_datasets(KeplerGl(data={"gdf": gdf}).get_state("data")["data"]["gdf"])
+    assert [(field["name"], field["type"]) for field in table["fields"]] == [
+        ("v", "string"),
+        ("closed", "string"),
+        ("geometry", "geojson"),
+    ]
+    assert table["rows"] == [
+        ["(0, 10]", "[0, 10]", '{"type":"Point","coordinates":[0,0]}'],
+        ["(10, 20]", None, '{"type":"Point","coordinates":[1,1]}'],
+    ]
 
 
 def test_interval_labels_reach_widget_as_string_fields(load_widget_datasets):

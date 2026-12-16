@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useId, useRef, useState} from 'react';
 import type {KeyboardEvent, PointerEvent as ReactPointerEvent} from 'react';
 import styled from 'styled-components';
 import {Button} from '../common/styled-components';
@@ -12,6 +12,7 @@ type Part = 'body' | 'start' | 'end';
 
 export type AnimationBlockProps = {
   label: string;
+  children?: React.ReactNode;
   ariaLabel?: string;
   startTimeMs: number;
   endTimeMs: number;
@@ -32,6 +33,7 @@ export type AnimationBlockProps = {
   minTimeMs?: number;
   maxTimeMs?: number;
   stepMs?: number;
+  getSnapTimes?: () => number[];
 };
 
 const Block = styled.div<{
@@ -173,6 +175,7 @@ const seconds = (time: number) => `${Math.round(time / 10) / 100} s`;
 /** One time interval. Pointer edits stay local until the gesture is committed. */
 export default function AnimationBlock({
   label,
+  children,
   ariaLabel = label,
   startTimeMs,
   endTimeMs,
@@ -190,8 +193,10 @@ export default function AnimationBlock({
   minimumDurationMs = 0,
   minTimeMs = 0,
   maxTimeMs = durationMs,
+  getSnapTimes,
   stepMs = 100
 }: AnimationBlockProps) {
+  const descriptionId = useId();
   const root = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<{
@@ -283,6 +288,7 @@ export default function AnimationBlock({
     const lower = minTimeMs;
     const upper = maxTimeMs;
     const increment = step;
+    const targets = getSnapTimes?.() ?? [];
     let next = original;
     let moved = false;
     try {
@@ -300,8 +306,24 @@ export default function AnimationBlock({
         moved = true;
         callbacks.current.onDragStart?.();
       }
-      const delta = Math.round(((pixels / width) * total) / increment) * increment;
-      next = shift(part, original, delta, lower, upper, minimumLength);
+      const delta = (pixels / width) * total;
+      let movement = Math.round(delta / increment) * increment;
+      let closest = (6 / width) * total;
+      const edges = part === 'body' ? original : [original[part === 'start' ? 0 : 1]];
+      for (const targetTime of targets) {
+        for (const edge of edges) {
+          const candidate = targetTime - edge;
+          const distance = Math.abs(candidate - delta);
+          if (distance > closest) continue;
+          const bounded = shift(part, original, candidate, lower, upper, minimumLength);
+          const movedEdge =
+            part === 'end' || (part === 'body' && edge === original[1]) ? bounded[1] : bounded[0];
+          if (movedEdge !== targetTime) continue;
+          closest = distance;
+          movement = candidate;
+        }
+      }
+      next = shift(part, original, movement, lower, upper, minimumLength);
       setDraft({range: next, durationMs: total, minTimeMs: lower, maxTimeMs: upper});
       callbacks.current.onPreview?.(next);
     };
@@ -402,6 +424,7 @@ export default function AnimationBlock({
         ref={body}
         type="button"
         aria-label={ariaLabel}
+        aria-describedby={children ? descriptionId : undefined}
         aria-pressed={selected}
         aria-haspopup={onOpen ? 'dialog' : undefined}
         $disabled={disabled || editMode === 'duration'}
@@ -410,8 +433,13 @@ export default function AnimationBlock({
         onClick={select}
         onKeyDown={event => keyDown('body', event)}
       >
-        {label}
+        {children ?? label}
       </Body>
+      {children && (
+        <span id={descriptionId} hidden>
+          {label}
+        </span>
+      )}
       {(editMode === 'point'
         ? []
         : editMode === 'duration'

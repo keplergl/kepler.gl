@@ -395,6 +395,28 @@ describe('Join panel incomplete and restored configuration', () => {
     }
   } as unknown as Datasets;
 
+  test.each([0, 1])('selecting GeoParquet dataset on side %i selects its WKB geometry', side => {
+    const sources = {
+      ...datasets,
+      crops: {
+        id: 'crops',
+        type: 'local',
+        fields: [
+          {
+            ...field('geometry', 'geoarrow'),
+            metadata: new Map([['ARROW:extension:name', 'geoarrow.wkb']])
+          }
+        ]
+      }
+    } as unknown as Datasets;
+    const {container, getAllByLabelText, getByRole, run} = setup(true, {}, sources);
+    fireEvent.change(getAllByLabelText('dataset')[side], {target: {value: 'crops'}});
+    const option = getByRole('option', {name: 'geojson:geometry'}) as HTMLOptionElement;
+    expect(option.selected).toBe(true);
+    fireEvent.click(runButton(container));
+    expect(run).toHaveBeenCalledWith('join');
+  });
+
   test('switching the spatial target to non-spatial data clears the old geometry and prevents execution', () => {
     const {getAllByLabelText, container, change, run} = setup(true, {}, nonSpatial);
     fireEvent.change(getAllByLabelText('dataset')[0], {target: {value: 'plain'}});

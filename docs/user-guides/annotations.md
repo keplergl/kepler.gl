@@ -20,11 +20,13 @@ Click the **Annotations** button in the map controls. Its tooltip reads **Show a
 
 Keep the panel open to edit annotations. Closing it hides editing handles while leaving visible annotations on the map.
 
+In **Dual Map**, **Add** creates an annotation at the center of the left map. In **Swipe Compare**, it places the annotation on visible map surface in the left pane, or in the right pane if only that pane shows map surface. In the annotation’s settings, choose **Both**, **Left**, or **Right** from **Map pane**. **Both** shows the same annotation in each pane. Editing it in either pane updates both views. Older kepler.gl versions display shared annotations on the left.
+
 Each annotation's settings start with five type icons: **Text**, **Point**, **Arrow**, **Circle**, and **Ruler**. Click an icon to switch the annotation's type. The active type is highlighted; hover over an icon to see its name.
 
 ## Create a ruler
 
-1. Click **Add** in the Annotations panel. A point annotation appears at the map center.
+1. Click **Add** in the Annotations panel to create a point annotation.
 2. In the annotation's settings, click the **Ruler** icon, the last of the five type icons. If the settings are collapsed, click its entry in the panel to expand them.
 3. Drag the circular handle at either end of the line to set the measured span. Each handle moves its own endpoint.
 4. Drag the **Line Width** slider to choose a width from 1 to 10 pixels, and use **Color** to style the ruler. You can also focus the slider and use the arrow keys to adjust the width, or **Home** and **End** to select the minimum and maximum.

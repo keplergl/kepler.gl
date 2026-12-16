@@ -16,6 +16,7 @@ import {MapStateActions, UIStateActions, VisStateActions} from '@kepler.gl/actio
 import {generateHashId} from '@kepler.gl/common-utils';
 import {getCameraSnapshot, normalizeCameraTour} from '@kepler.gl/utils';
 import {Button, Input, InlineInput, PanelContent, PanelLabel} from '../../common/styled-components';
+import {currentCamera, createCameraStop} from '../../animation/camera-stop';
 import {MapViewStateContext} from '../../map-view-state-context';
 import useCameraTourPlayback from './use-camera-tour-playback';
 import CameraTourPlaybackControls, {
@@ -499,11 +500,7 @@ export default function CameraTourConfig({
   const seconds = (time: number) =>
     `${intl.formatNumber(time / 1000, {maximumFractionDigits: 2})} s`;
   const {getInternalViewState} = useContext(MapViewStateContext);
-  const readCamera = () =>
-    getCameraSnapshot(getInternalViewState(0)) ||
-    getCameraSnapshot(
-      mapState?.isSplit && !mapState.isViewportSynced ? mapState.splitMapViewports?.[0] : mapState
-    );
+  const readCamera = () => currentCamera(getInternalViewState(0), mapState);
   // A stop copies the current orientation/zoom, centered on the annotation anchor.
   // Camera snapshots have no elevation field, so annotation altitude is not copied.
   const annotationCamera = (annotation: Annotation) => {
@@ -618,18 +615,8 @@ export default function CameraTourConfig({
   };
   const add = (camera: CameraSnapshot | null, name?: string) => {
     if (!camera) return;
-    const id = generateHashId(6);
-    const saved = commit([
-      ...stops,
-      {
-        id,
-        name: name || `${message('stop', 'Stop')} ${stops.length + 1}`,
-        camera,
-        holdDurationMs: 0,
-        travelDurationMs: 3000
-      }
-    ]);
-    if (saved) setSelectedId(id);
+    const stop = createCameraStop(camera, name || `${message('stop', 'Stop')} ${stops.length + 1}`);
+    if (commit([...stops, stop])) setSelectedId(stop.id);
   };
   const update = (id: string, changes: Partial<CameraTourStop>) =>
     commit(stops.map(stop => (stop.id === id ? {...stop, ...changes} : stop)));

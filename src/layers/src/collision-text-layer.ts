@@ -34,13 +34,13 @@ class CollisionTextBackgroundLayer extends EnhancedTextBackgroundLayer {
     vs = vs.replace(
       'void main(void) {',
       `void main(void) {
-  // collision.sort is true only while drawing the collision map. Expand toward
-  // the geographic origin (so pixelOffset still covers the sample point) and
-  // add extra padding so the 5x5 collision sample sits inside the hit box.
-  // Color/picking keep the configured background size.
+  // Padding is applied before rotation; pixel offsets are applied afterwards.
+  // Undo the screen-space displacement in label coordinates so the collision
+  // map covers the geographic anchor and its 5x5 sample at every angle.
   vec4 _padding = textBackground.padding;
   if (collision.sort) {
-    _padding += instancePixelOffsets.xyxy * vec4(1.0, 1.0, -1.0, -1.0) + vec4(16.0);
+    vec2 localOffset = rotate_by_angle(instancePixelOffsets, -instanceAngles);
+    _padding += vec4(localOffset, -localOffset) + vec4(16.0);
   }`
     );
     return {...shaders, vs};
@@ -67,6 +67,10 @@ export default class CollisionTextLayer<DataT = any> extends TextLayer<DataT> {
   }
 
   filterSubLayer({layer, renderPass}: FilterContext): boolean {
+    // Screen-space labels are overlays and do not cast map shadows.
+    if (renderPass === 'shadow') {
+      return false;
+    }
     // TextLayer names the hit-area sublayer `${parentId}-background`. Match the
     // suffix so a label field named "background" is not treated as that sublayer.
     const isBackground = layer.id.endsWith('-background');

@@ -2,10 +2,26 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import sinon from 'sinon';
 import checkExportViewport from '../../../bindings/python/tests/check-export-viewport.cjs';
 
-import {registerEntry} from '@kepler.gl/actions';
-import keplerGlReducer from '@kepler.gl/reducers';
+import * as redux from 'redux';
+import pick from 'es-toolkit/compat/pick';
+import {
+  ActionTypes,
+  addDataToMap,
+  forwardTo,
+  loadMapStyles,
+  mapStyleChange,
+  registerEntry,
+  unwrap
+} from '@kepler.gl/actions';
+import {KeplerGlSchema} from '@kepler.gl/schemas';
+import keplerGlReducer, {
+  enhanceReduxMiddleware,
+  INITIAL_MAP_STATE,
+  INITIAL_UI_STATE
+} from '@kepler.gl/reducers';
 import {
   getMapJSON,
   exportToJsonString,
@@ -18,7 +34,7 @@ import {
   exportMapToHTML
 } from '@kepler.gl/utils';
 import {resolveMapboxTokenForExport} from '../../../src/utils/src/export-utils';
-import {EXPORT_IMG_RATIOS, RESOLUTIONS} from '@kepler.gl/constants';
+import {EXPORT_IMG_RATIOS, NO_MAP_ID, RESOLUTIONS} from '@kepler.gl/constants';
 
 test('exportUtils -> ExportJson', t => {
   const state = keplerGlReducer(undefined, registerEntry({id: 'test'})).test;
@@ -63,6 +79,215 @@ test('exportUtils -> ExportHtml measures the viewport on mount', t => {
 
   t.doesNotThrow(() => checkExportViewport(html), 'map fills the host on mount and resize');
 
+  t.end();
+});
+
+test('exportUtils -> ExportHtml draws layers at the laid-out map size on startup', t => {
+  const html = exportMapToHTML({datasets: [], config: {version: 'v1', config: {}}, mode: 'READ'});
+  checkExportViewport(html, undefined, {
+    onMapMount({deckGlProps}) {
+      // Without a layer filter Deck draws the layers on every pass.
+      const draws = deck => deckGlProps?.layerFilter?.({layer: {context: {deck}}}) ?? true;
+      const canvas = {
+        clientWidth: 1280,
+        clientHeight: 800,
+        width: 2560,
+        height: 1600,
+        style: {paddingLeft: '0px', paddingRight: '0px', paddingTop: '0px', paddingBottom: '0px'},
+        ownerDocument: {defaultView: {getComputedStyle: element => element.style}}
+      };
+      const deck = {width: 300, height: 150, getCanvas: () => canvas};
+      t.notOk(draws(deck), 'skip the placeholder viewport stretched to the size of the map');
+      deck.width = canvas.clientWidth;
+      t.notOk(draws(deck), 'both dimensions must be ready');
+      deck.height = canvas.clientHeight;
+      t.ok(draws(deck), 'draw when the viewport matches the CSS size on a high-DPI display');
+
+      // Each pane of a split map owns its canvas and can become ready independently.
+      const pane = {...canvas, clientWidth: 641};
+      const splitDeck = {width: 300, height: 150, getCanvas: () => pane};
+      t.notOk(draws(splitDeck), 'a second map waits for its own canvas');
+      splitDeck.width = 640.5;
+      splitDeck.height = 800;
+      t.ok(draws(splitDeck), 'a fractional pane width can draw after layout');
+
+      // Four pixels of canvas padding on each side in the Melbourne export.
+      const padded = {
+        ...canvas,
+        clientWidth: 953,
+        clientHeight: 701,
+        width: 300,
+        height: 150,
+        style: {paddingLeft: '4px', paddingRight: '4px', paddingTop: '4px', paddingBottom: '4px'}
+      };
+      const current = {width: 308, height: 158, getCanvas: () => padded};
+      t.notOk(draws(current), 'padding does not let the stretched first frame draw');
+      const legacy = {
+        width: 953,
+        height: 701,
+        getCanvas: () => padded,
+        device: {canvasContext: {getCSSSize: () => [308, 158]}}
+      };
+      t.notOk(draws(legacy), 'a ready legacy viewport still waits for its intrinsic buffer');
+      padded.width = 945;
+      padded.height = 693;
+      current.width = 945;
+      current.height = 693;
+      t.ok(draws(current), 'the first content-sized viewport draws with padding');
+      t.ok(draws(legacy), 'the first client-sized legacy viewport draws after buffer resize');
+
+      // A vertical content box can legitimately have a 300 x 150 backing buffer.
+      const vertical = {
+        ...padded,
+        clientWidth: 158,
+        clientHeight: 308,
+        width: 300,
+        height: 150,
+        style: {...padded.style, writingMode: 'vertical-rl'}
+      };
+      t.ok(
+        draws({
+          width: 300,
+          height: 150,
+          getCanvas: () => vertical,
+          device: {canvasContext: {getCSSSize: () => [300, 150]}}
+        }),
+        'a settled intrinsic-sized canvas draws with logical dimensions'
+      );
+    }
+  });
+  t.end();
+});
+
+test('exportUtils -> ExportHtml restores the camera before the first map render', t => {
+  const london = {latitude: 51.51585, longitude: -0.1157, zoom: 13.447, pitch: 35, bearing: 0};
+  for (const savedCamera of [london, undefined]) {
+    const html = exportMapToHTML({
+      datasets: [],
+      config: {version: 'v1', config: savedCamera ? {mapState: savedCamera} : {}},
+      mode: 'READ'
+    });
+    checkExportViewport(html, undefined, {
+      redux,
+      keplerGl: {KeplerGlSchema, keplerGlReducer, INITIAL_UI_STATE, registerEntry, addDataToMap},
+      onMapMount({id, mint}, store) {
+        const cameraKeys = Object.keys(london);
+        const readCamera = () => pick(store.getState().keplerGl[id]?.mapState, cameraKeys);
+        const expected = pick(savedCamera || INITIAL_MAP_STATE, cameraKeys);
+        t.deepEqual(readCamera(), expected, 'first render uses the saved or default camera');
+        store.dispatch(registerEntry({id, mint}));
+        t.deepEqual(readCamera(), expected, 'mounting the component preserves the camera');
+      }
+    });
+  }
+  t.end();
+});
+
+test('exportUtils -> ExportHtml retries the initial basemap once after a 503', async t => {
+  const originalFetch = global.fetch;
+  t.teardown(() => {
+    global.fetch = originalFetch;
+  });
+  // Style edits are cached by ID, so give the mock its own saved basemap.
+  const basemap = {
+    id: 'export-retry-test',
+    url: 'https://example.test/export-retry.json',
+    custom: true
+  };
+  const style = {version: 8, sources: {}, layers: []};
+  const html = exportMapToHTML({
+    datasets: [],
+    config: {
+      version: 'v1',
+      config: {mapStyle: {styleType: basemap.id, mapStyles: {[basemap.id]: basemap}}}
+    },
+    mode: 'READ'
+  });
+
+  const flushTasks = () => new Promise(resolve => setImmediate(resolve));
+  for (const {availableAt, expected, switchStyle, installStyle, preparationMs = 0} of [
+    {availableAt: 200, expected: [503, 200]},
+    {availableAt: 850, preparationMs: 650, expected: [503, 200]},
+    {availableAt: Infinity, expected: [503, 503]},
+    {availableAt: 0, expected: [200]},
+    {availableAt: 200, expected: [503], switchStyle: true},
+    {availableAt: 200, expected: [503], installStyle: true}
+  ]) {
+    const clock = sinon.clock.create();
+    const requests = [];
+    global.fetch = async url => {
+      const status = clock.now < availableAt ? 503 : 200;
+      requests.push({url, status});
+      if (requests.length === 1) {
+        // The first response arrives partway through the outage.
+        await new Promise(resolve => clock.setTimeout(resolve, 100));
+      }
+      return new Response(status === 200 ? JSON.stringify(style) : 'Unavailable', {status});
+    };
+    let mapStore;
+    checkExportViewport(html, undefined, {
+      clock,
+      redux,
+      keplerGl: {
+        KeplerGlSchema: {
+          load(...args) {
+            clock.tick(preparationMs);
+            return KeplerGlSchema.load(...args);
+          }
+        },
+        keplerGlReducer,
+        INITIAL_UI_STATE,
+        registerEntry,
+        addDataToMap,
+        enhanceReduxMiddleware,
+        ActionTypes,
+        mapStyleChange,
+        unwrap
+      },
+      onMapMount({id, mint}, store) {
+        mapStore = store;
+        // The component loads its style list while the saved style request is in flight.
+        forwardTo(
+          id,
+          store.dispatch
+        )(loadMapStyles(store.getState().keplerGl[id].mapStyle.mapStyles));
+        store.dispatch(registerEntry({id, mint}));
+      }
+    });
+    await flushTasks();
+    clock.tick(100);
+    await flushTasks();
+    clock.tick(100);
+    if (switchStyle) {
+      mapStore.dispatch(mapStyleChange(NO_MAP_ID));
+    } else if (installStyle) {
+      mapStore.dispatch(loadMapStyles({[basemap.id]: {...basemap, style}}));
+    }
+    clock.tick(399);
+    await flushTasks();
+    t.equal(requests.length, 1, 'no retry before 500 ms have elapsed since the error');
+    clock.tick(1);
+    await flushTasks();
+    t.equal(requests.length, expected.length, 'eligible retries run 500 ms after the first error');
+    clock.tick(1000);
+    await flushTasks();
+    t.deepEqual(
+      requests,
+      expected.map(status => ({url: basemap.url, status})),
+      `saved basemap responses: ${expected.join(' → ')}`
+    );
+    const mapStyle = mapStore.getState().keplerGl.map.mapStyle;
+    t.equal(
+      mapStyle.styleType,
+      switchStyle ? NO_MAP_ID : basemap.id,
+      'the retry respects the current selection'
+    );
+    t.deepEqual(
+      mapStyle.mapStyles[basemap.id].style,
+      installStyle || expected.includes(200) ? style : undefined,
+      'only a successful response installs the basemap'
+    );
+  }
   t.end();
 });
 

@@ -10,14 +10,20 @@ import type {
   Effect,
   MapControls,
   MapLegendControlSettings,
-  MapState
+  MapState,
+  LayerOrder
 } from '@kepler.gl/types';
 import type {Layer} from '@kepler.gl/layers';
 import {UIStateActions, VisStateActions} from '@kepler.gl/actions';
-import {getApplicationConfig} from '@kepler.gl/utils';
+import {getApplicationConfig, normalizeCameraTour} from '@kepler.gl/utils';
+import {useIntl} from 'react-intl';
+import {MapViewStateContext} from '../map-view-state-context';
+import {currentCamera, createCameraStop} from '../animation/camera-stop';
 import {MapControlButton} from '../common/styled-components';
 import {Clock} from '../common/icons';
 import {RootContext} from '../context';
+import {getDataTimeTargets} from '../animation/data-time';
+import type {VisState} from '@kepler.gl/schemas';
 import AnimationEditorFactory from '../animation/animation-editor';
 import {EffectAnimationPreviewContext} from '../effects/effect-animation-preview';
 import MapControlPanelFactory from './map-control-panel';
@@ -52,6 +58,8 @@ export type AnimationControlProps = {
   cameraTour?: CameraTour | null;
   layers?: readonly Layer[];
   annotations?: readonly Annotation[];
+  layerOrder?: LayerOrder;
+  dataTimeSource?: Pick<VisState, 'layers' | 'animationConfig' | 'filters'>;
   mapControls?: MapControls;
   mapState?: MapState;
   activeSidePanel?: string | null;
@@ -81,6 +89,8 @@ export default function MapAnimationControlFactory(
     cameraTour,
     layers = [],
     annotations = [],
+    layerOrder,
+    dataTimeSource,
     mapControls,
     mapState,
     activeSidePanel,
@@ -95,6 +105,9 @@ export default function MapAnimationControlFactory(
   }: AnimationControlProps) => {
     const root = useContext(RootContext);
     const theme = useTheme();
+    const intl = useIntl();
+    const {getInternalViewState} = useContext(MapViewStateContext);
+    const readCamera = () => currentCamera(getInternalViewState(0), mapState);
     const playback = useContext(EffectAnimationPreviewContext);
     const [open, setOpen] = useState(false);
     const [settings, setSettings] = useState<MapLegendControlSettings>();
@@ -172,8 +185,27 @@ export default function MapAnimationControlFactory(
               effects={effects}
               tour={cameraTour}
               cameraEnabled={Boolean(mapControls?.cameraTour?.show)}
-              layers={layers}
+              layers={dataTimeSource?.layers ?? layers}
               annotations={annotations}
+              layerOrder={layerOrder}
+              dataTimeTargets={dataTimeSource && getDataTimeTargets(dataTimeSource)}
+              onDataTimeChange={
+                dataTimeSource &&
+                ((target, propertyTransitions) => {
+                  if (target.filter) {
+                    const idx = dataTimeSource.filters.findIndex(
+                      filter => filter.id === target.filter!.id
+                    );
+                    if (idx >= 0)
+                      visStateActions.setFilter(idx, 'propertyTransitions', propertyTransitions);
+                  } else
+                    visStateActions.setAnimationConfig({
+                      ...dataTimeSource.animationConfig,
+                      propertyTransitions
+                    });
+                })
+              }
+              onGroupChange={(id, options) => visStateActions.updateLayerGroup({id, options})}
               playback={playback}
               updateEffectConfig={(_event, effectId, next) =>
                 visStateActions.updateEffect(effectId, next)
@@ -181,6 +213,21 @@ export default function MapAnimationControlFactory(
               onLayerConfigChange={visStateActions.layerConfigChange}
               onAnnotationChange={visStateActions.updateAnnotation}
               onCameraTourChange={visStateActions.setCameraTour}
+              onAddCameraStop={
+                readCamera()
+                  ? () => {
+                      const camera = readCamera();
+                      if (!camera) return;
+                      const stops = cameraTour?.stops ?? [];
+                      const name = intl.formatMessage({id: 'camera.stop', defaultMessage: 'Stop'});
+                      const stop = createCameraStop(camera, `${name} ${stops.length + 1}`);
+                      const next = normalizeCameraTour({stops: [...stops, stop]});
+                      if (!next || next.stops.length !== stops.length + 1) return;
+                      playback.pause();
+                      visStateActions.setCameraTour(next);
+                    }
+                  : undefined
+              }
               onEditCamera={onEditCamera}
               onEditEffect={
                 onToggleMapControl

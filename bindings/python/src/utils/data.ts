@@ -88,14 +88,16 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   const fields = table.schema.fields.map((field, fieldIndex) => {
     const isGeometry = Boolean(geometryDecoders[fieldIndex]);
     const temporal = temporalColumns[fieldIndex];
+    const type = isGeometry ? ALL_FIELD_TYPES.geojson : arrowTypeToKeplerType(field.type);
+    // Arrow JS returns dates and timestamps as epoch milliseconds.
+    const timestampFormat = temporal?.kind === 'time' ? 'HH:mm:ss.SSSS' : 'X';
     return {
       name: field.name,
       id: field.name,
       displayName: field.name,
-      // Moment accepts both whole seconds and optional fractional seconds with this format.
-      format: temporal?.kind === 'time' ? 'HH:mm:ss.SSSS' : '',
+      format: type === ALL_FIELD_TYPES.timestamp ? timestampFormat : '',
       fieldIdx: fieldIndex,
-      type: isGeometry ? ALL_FIELD_TYPES.geojson : arrowTypeToKeplerType(field.type),
+      type,
       analyzerType: isGeometry ? 'GEOMETRY' : arrowTypeToAnalyzerType(field.type)
     };
   });
@@ -107,9 +109,18 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
     const temporal = temporalColumns[i];
     if (temporal) return (value: unknown) => formatTemporalValue(value, temporal, name);
     const scale = decimalScale(type);
-    return scale === undefined
-      ? undefined
-      : (words: Uint32Array) => decimalToNumber(words, scale, name);
+    if (scale !== undefined) {
+      return (words: Uint32Array) => decimalToNumber(words, scale, name);
+    }
+    const integerType = dictionaryValueType(type);
+    if (DataType.isInt(integerType) && integerType.bitWidth === 64) {
+      // Numeric scales need Numbers. Keep all BigInts if any value is outside the safe range.
+      for (const value of table.getChildAt(i) ?? []) {
+        if (value != null && !Number.isSafeInteger(Number(value))) return undefined;
+      }
+      return Number;
+    }
+    return undefined;
   });
 
   // Convert Arrow table to row-based format
@@ -131,7 +142,10 @@ function processGeoArrowData(base64Data: string): ProcessorResult | null {
   const result = {
     fields,
     rows,
-    ...(temporalColumns.some(Boolean) && {[widgetTypedColumns]: temporalColumns.map(Boolean)})
+    // Keep schema types when H3 detection samples the table. Text may itself contain H3 IDs.
+    [widgetTypedColumns]: fields.map(
+      (field, i) => field.type !== ALL_FIELD_TYPES.string || Boolean(temporalColumns[i])
+    )
   };
   return result;
 }
@@ -207,13 +221,8 @@ function getGeoArrowDecoder(encoding?: string): ((value: unknown) => string | nu
  * Arrow's `toString()` is `Decimal[precision e scale]`, not `Decimal`.
  */
 function decimalScale(arrowType: DataType): number | undefined {
-  if (DataType.isDecimal(arrowType)) {
-    return arrowType.scale;
-  }
-  if (DataType.isDictionary(arrowType) && DataType.isDecimal(arrowType.dictionary)) {
-    return arrowType.dictionary.scale;
-  }
-  return undefined;
+  const type = dictionaryValueType(arrowType);
+  return DataType.isDecimal(type) ? type.scale : undefined;
 }
 
 function decimalToNumber(words: Uint32Array, scale: number, column: string): number {
@@ -334,10 +343,13 @@ function formatTemporalValue(value: unknown, column: TemporalColumn, name: strin
 }
 
 /**
- * Dictionary columns store indices. Classify the encoded values, as decimals do.
+ * Dictionary columns store indices. Classify the encoded values, including a
+ * dictionary whose entries are themselves dictionary-encoded.
  */
 function dictionaryValueType(arrowType: DataType): DataType {
-  return DataType.isDictionary(arrowType) ? arrowType.dictionary : arrowType;
+  let type = arrowType;
+  while (DataType.isDictionary(type)) type = type.dictionary;
+  return type;
 }
 
 /** Materialize nested cells for consumers that expect JavaScript arrays and objects. */
@@ -392,12 +404,14 @@ function isArrowObjectType(arrowType: DataType): boolean {
  * Map Arrow data type to Kepler field type
  */
 function arrowTypeToKeplerType(arrowType: DataType): string {
-  const typeStr = arrowType.toString();
+  // `Dictionary<Int8, Int32>` does not start with `Int`. Use the value type.
+  const type = dictionaryValueType(arrowType);
+  const typeStr = type.toString();
 
-  if (decimalScale(arrowType) !== undefined) {
+  if (decimalScale(type) !== undefined) {
     return ALL_FIELD_TYPES.real;
   }
-  const temporal = temporalColumn(arrowType);
+  const temporal = temporalColumn(type);
   if (temporal?.kind === 'time') {
     return ALL_FIELD_TYPES.timestamp;
   }
@@ -421,10 +435,10 @@ function arrowTypeToKeplerType(arrowType: DataType): string {
   }
   // The table loader keeps a declared string type. Lists and structs must be
   // declared as array and object or they never match the JSON classification.
-  if (isArrowListType(arrowType)) {
+  if (isArrowListType(type)) {
     return ALL_FIELD_TYPES.array;
   }
-  if (isArrowObjectType(arrowType)) {
+  if (isArrowObjectType(type)) {
     return ALL_FIELD_TYPES.object;
   }
 
@@ -435,12 +449,13 @@ function arrowTypeToKeplerType(arrowType: DataType): string {
  * Map Arrow data type to type-analyzer type
  */
 function arrowTypeToAnalyzerType(arrowType: DataType): string {
-  const typeStr = arrowType.toString();
+  const type = dictionaryValueType(arrowType);
+  const typeStr = type.toString();
 
-  if (decimalScale(arrowType) !== undefined) {
+  if (decimalScale(type) !== undefined) {
     return 'FLOAT';
   }
-  const temporal = temporalColumn(arrowType);
+  const temporal = temporalColumn(type);
   if (temporal?.kind === 'time') {
     return 'TIME';
   }
@@ -459,10 +474,10 @@ function arrowTypeToAnalyzerType(arrowType: DataType): string {
   if (typeStr.startsWith('Timestamp') || typeStr.startsWith('Date')) {
     return 'DATETIME';
   }
-  if (isArrowListType(arrowType)) {
+  if (isArrowListType(type)) {
     return 'ARRAY';
   }
-  if (isArrowObjectType(arrowType)) {
+  if (isArrowObjectType(type)) {
     return 'OBJECT';
   }
 
@@ -477,13 +492,17 @@ function processJsonData(data: unknown): ProcessorResult | null {
       data: rows,
       intervalColumns,
       textColumnCandidates,
-      missingFloatColumns
+      floatColumns,
+      missingFloatColumns,
+      timeColumns
     } = data as {
       columns: string[];
       data: unknown[][];
       intervalColumns?: number[];
       textColumnCandidates?: [number, boolean][];
+      floatColumns?: number[];
       missingFloatColumns?: number[];
+      timeColumns?: number[];
     };
     debug('processJsonData parsed:', {columns, rowCount: rows?.length, firstRow: rows?.[0]});
     const textColumns = new Set(intervalColumns);
@@ -491,15 +510,26 @@ function processJsonData(data: unknown): ProcessorResult | null {
       // A complete digit-only WKB still needs the widget's geometry inference.
       if (hasText) textColumns.add(index);
     }
-    if (textColumns.size || missingFloatColumns?.length) {
+    // Pandas float columns stay real. JSON sampling would call whole numbers integers.
+    const declaredFloats = new Set([...(floatColumns ?? []), ...(missingFloatColumns ?? [])]);
+    // Clock text mixes whole seconds and microseconds. One sampled format rejects the other.
+    const declaredTimes = new Set(timeColumns ?? []);
+    if (textColumns.size || declaredFloats.size || declaredTimes.size) {
       const names = renameDuplicateFields(columns).fieldByIndex;
-      const missingFloats = new Set(missingFloatColumns);
       const fields = names.map((name, i) => {
         if (textColumns.has(i)) {
           return {name, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''};
         }
-        if (missingFloats.has(i)) {
+        if (declaredFloats.has(i)) {
           return {name, type: ALL_FIELD_TYPES.real, analyzerType: 'FLOAT', format: ''};
+        }
+        if (declaredTimes.has(i)) {
+          return {
+            name,
+            type: ALL_FIELD_TYPES.timestamp,
+            analyzerType: 'TIME',
+            format: 'HH:mm:ss.SSSS'
+          };
         }
         return {name};
       });

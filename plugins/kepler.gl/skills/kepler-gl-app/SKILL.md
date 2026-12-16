@@ -48,7 +48,7 @@ not this one.
 | `map.reorder-layers`     | Set `layerIds` to every current layer ID exactly once, topmost first; keep each group contiguous. |
 | `map.remove-layer`       | Remove `layerId` with native cleanup, keeping its dataset and other layers. |
 | `map.remove-dataset`     | Remove `dataId` and its layers with native cleanup; `dryRun:true` previews `affectedLayerIds`. |
-| `map.add-time-filter`    | Animate a NON-trip layer over a TIMESTAMP/DATE column.         |
+| `map.add-time-filter`    | Animate a NON-trip layer over a TIMESTAMP column.              |
 | `map.time-filter`        | Create, inspect and update shared timestamp/start-end filters. |
 | `map.data-playback`      | Inspect, play, pause, seek or reset a native data clock.        |
 | `map.toggle-time-filter` | Show/hide the enlarged time controller at the bottom of the map. |
@@ -255,7 +255,7 @@ H3 layer:
 ```
 
 `map.add-layer` returns `dateTimeColumns` when the dataset has TIMESTAMP/DATE
-fields — see "Time animation" below for the follow-up.
+fields. Only TIMESTAMP fields can animate; convert date-only fields first.
 
 ### Layer Range Options
 
@@ -331,7 +331,7 @@ separate from the Contour layer.
 ### 2. Time animation (NON-trip layers)
 
 When the user asks how something changed/evolved/trended over time and the
-source dataset has a TIMESTAMP/DATE column, build a SINGLE layer and animate
+source dataset has a TIMESTAMP column, build a SINGLE layer and animate
 it with `map.add-time-filter` — do NOT create a separate static layer per
 time step. A stack of snapshot layers does not convey motion and clutters the
 map; the animated layer is the deliverable.
@@ -339,8 +339,11 @@ map; the animated layer is the deliverable.
 - BEFORE creating any layer for a temporal request, DECLARE the expected
   layer count: a change-over-time request ⇒ exactly **1** layer. If you find
   yourself about to issue a 2nd `map.add-layer`, STOP — you have erred.
-- `map.add-layer` returns `dateTimeColumns` when timestamp/date fields are
-  detected. Pass the first one to `map.add-time-filter`.
+- `map.add-layer` lists both DATE and TIMESTAMP field names in `dateTimeColumns`.
+  Use the dataset's field types from `map.get-dataset-context` to choose the
+  TIMESTAMP field for the requested animation. If the relevant field is a DATE,
+  convert it to a TIMESTAMP column first. Pass the timestamp column's name to
+  `map.add-time-filter`.
 - If the column is an integer/string epoch, build a real TIMESTAMP column
   first (Kepler.gl cannot handle negative epochs) — NEVER pass an
   integer/string column directly.
@@ -403,8 +406,14 @@ moving the camera. Seek pauses and selects `time` in native domain units;
 timestamp domains use epoch milliseconds. Point windows select exactly that
 time; free windows retain their width; interval windows snap to native bins.
 Reset seeks the domain start. Repeating a seek produces the same native state
-and counts. Animated layers share one clock; a layer linked to a time filter
-uses that filter's clock, identified in the result.
+and counts. Layers on the shared timeline use one clock. A linked time filter
+controls that clock and is identified in the result.
+
+Zarr layers with an automatic time axis use the shared timeline. Explicit
+dimension and forecast axes have independent timelines that `map.data-playback`
+cannot control. Use the layer's timeline to play or pause. Use
+`map.get-layer-options` to read `zarr.frame` and `map.set-layer-options`
+to select a zero-based frame, for example `{"layerId":"raster","zarr":{"frame":1}}`.
 
 `play` additionally accepts a positive `speed` multiplier and pauses competing
 data clocks. Playback uses the existing native timeline behavior. Camera-tour
@@ -1046,9 +1055,9 @@ require a host export workflow.
 - If you loaded data, confirm the dataset was loaded and a layer was created.
 - If you read the map boundary, report the northwest and southeast
   coordinates.
-- If `map.add-layer` returned `dateTimeColumns` and the user asked about
-  change over time, you MUST follow up with `map.add-time-filter` on the first
-  returned column — do not leave the temporal hint unactioned.
+- For change over time on a non-trip layer, confirm that `map.add-time-filter`
+  succeeded on the selected TIMESTAMP field. If the source field was a DATE,
+  use its converted TIMESTAMP column.
 
 ## Cross-surface reference
 

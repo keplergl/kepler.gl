@@ -36,6 +36,7 @@ function Editor(props: AnimationEditorProps) {
       <output aria-label="Camera enabled">{String(props.cameraEnabled)}</output>
       <output aria-label="Authored effect">{props.effects[0]?.parameters.brightness}</output>
       <output aria-label="Authored annotation">{props.annotations?.[0]?.label}</output>
+      {props.onAddCameraStop && <button onClick={props.onAddCameraStop}>Capture view</button>}
       <button onClick={props.playback.run}>Start preview</button>
       <button
         onClick={() =>
@@ -467,4 +468,22 @@ test('opening and closing the toolbar panel does not interrupt the shared camera
   } finally {
     jest.restoreAllMocks();
   }
+});
+
+test.each([null, tour])('captures the primary map camera and appends a stop', cameraTour => {
+  const view = setup({cameraTour, mapState: {...INITIAL_MAP_STATE, ...camera}});
+  fireEvent.click(screen.getByRole('button', {name: 'Animation'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Capture view'}));
+  expect(view.setCameraTour).toHaveBeenCalledWith({
+    stops: [
+      ...(cameraTour?.stops ?? []),
+      expect.objectContaining({
+        name: cameraTour ? 'Stop 2' : 'Stop 1',
+        camera,
+        holdDurationMs: 0,
+        travelDurationMs: 3000
+      })
+    ]
+  });
+  expect(view.playback.pause).toHaveBeenCalled();
 });

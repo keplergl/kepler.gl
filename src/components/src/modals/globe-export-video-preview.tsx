@@ -163,7 +163,8 @@ export class GlobeExportVideoPreview extends Component<GlobeExportVideoPreviewPr
             annotations: this.props.mapData.visState?.annotations || [],
             readoutValues: getAnnotationReadoutValues(
               this.props.mapData.visState?.annotations || [],
-              this.props.mapData.visState
+              this.props.mapData.visState,
+              this.props.animationTimeMs
             ),
             interactionConfig: this.props.mapData.visState?.interactionConfig,
             mapState: {...this.props.mapData.mapState, ...this.props.viewState},

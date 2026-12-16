@@ -19,12 +19,13 @@ import {
   createPivotTableChart
 } from '@kepler.gl/charts';
 import {VisStateActions} from '@kepler.gl/actions';
+import {LayerClasses} from '@kepler.gl/layers';
 import {INITIAL_VIS_STATE, visStateReducer, visStateUpdaters} from '@kepler.gl/reducers';
-import {ChartsSchema, chartPropsV1, VisState} from '@kepler.gl/schemas';
+import {ChartsSchema, chartPropsV1, KeplerGlSchema, VisState} from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
-import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {generatePolygonFilter, getApplicationConfig, initApplicationConfig, nextDown} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
 import {ChartPanelContentFactory} from './chart-panel';
@@ -407,6 +408,41 @@ describe('ChartManager reactivity', () => {
     expect(computeChart).toHaveBeenCalledTimes(5);
   });
 
+  test('selecting the Other bar filters the categories it represents', () => {
+    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+      fields: [
+        {name: 'group', type: 'string'},
+        {name: 'value', type: 'integer'}
+      ] as any,
+      rows: [
+        ['A', 100],
+        ['B', 10],
+        ['C', 20],
+        ['C', 20],
+        ['C', 20]
+      ]
+    });
+    const {getByRole, store} = renderManager({
+      ...INITIAL_VIS_STATE,
+      datasets: {d1: dataset},
+      charts: [
+        createBarChart({
+          id: 'categories',
+          dataId: 'd1',
+          pinned: true,
+          numGroups: 1,
+          groupOthers: true,
+          xAxis: {field: {name: 'group', type: 'string'}, aggregation: BinType.uniqueBin},
+          yAxis: {field: {name: 'value', type: 'integer'}, aggregation: 'average'}
+        }),
+        createBigNumberChart({id: 'count', dataId: 'd1', pinned: true})
+      ]
+    });
+    fireEvent.click(getByRole('button', {name: 'Other: 17.5'}));
+    expect(store.getState().visState.filters[0].value).toEqual(['C', 'B']);
+    expect(lastChartValue()).toBe(4);
+  });
+
   test('updates CPU filters and layer-dependent filter inputs', () => {
     const {dispatch, store, getByText} = renderManager();
     dispatch(VisStateActions.createOrUpdateFilter('category', 'd1', 'group', ['A']));
@@ -437,6 +473,133 @@ describe('ChartManager reactivity', () => {
     expect(getByText('Updated rows')).toBeInTheDocument();
     dispatch(VisStateActions.removeChart('c1'));
     expect(queryByText('Updated rows')).toBeNull();
+  });
+
+  test.each([
+    {
+      boundary: '0.2',
+      values: [0, nextDown(0.2), 0.2, nextDown(1.8), 2],
+      bin: 0,
+      selected: [0, 1]
+    },
+    {
+      boundary: 'zero on a signed domain',
+      values: [-1, -0.1, 0, 1],
+      bin: 4,
+      selected: [1]
+    }
+  ])('selects the same map and chart rows below $boundary', ({values, bin, selected}) => {
+    const makeTable = () =>
+      new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+        fields: [{name: 'measurement', type: 'real'}] as any,
+        rows: values.map(value => [value])
+      });
+    const {container, store} = renderManager({
+      ...INITIAL_VIS_STATE,
+      datasets: {d1: makeTable()},
+      charts: [
+        createBarChart({
+          id: 'histogram',
+          dataId: 'd1',
+          pinned: true,
+          xAxis: {field: {name: 'measurement', type: 'real'}, aggregation: BinType.numericBin}
+        }),
+        createBigNumberChart({id: 'count', dataId: 'd1', pinned: true})
+      ]
+    });
+    const bars = () => container.querySelectorAll('.bar-chart [role="button"]');
+    const mapRows = (table = store.getState().visState.datasets.d1) => {
+      // Deck renders the CPU-filtered indexes and compares its numeric channels in Float32.
+      const {filterRange, filterValueAccessor} = table.gpuFilter;
+      const getValues = filterValueAccessor(table.dataContainer)();
+      return table.filteredIndex.filter(index =>
+        getValues({index}).every((value, channel) => {
+          const [min, max] = filterRange[channel];
+          const attribute = Math.fround(Number(value));
+          return attribute >= Math.fround(min) && attribute <= Math.fround(max);
+        })
+      );
+    };
+    fireEvent.click(bars()[bin]);
+    expect(lastChartValue()).toBe(selected.length);
+    expect(mapRows()).toEqual(selected);
+
+    const saved = KeplerGlSchema.getConfigToSave(store.getState());
+    const restored = visStateUpdaters.receiveMapConfigUpdater(
+      {...INITIAL_VIS_STATE, datasets: {d1: makeTable()}},
+      {payload: {config: KeplerGlSchema.parseSavedConfig(saved)!, options: {keepExistingConfig: true}}}
+    );
+    expect(mapRows(restored.datasets.d1)).toEqual(selected);
+
+    fireEvent.click(bars()[9]);
+    expect(lastChartValue()).toBe(1);
+    expect(mapRows()).toEqual([values.length - 1]);
+  });
+
+  test('keeps all 10 polygon-filtered bins available across two bar selections', () => {
+    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+      fields: ['value', 'lat', 'lng'].map(name => ({name, type: 'real'})),
+      rows: [
+        [0, 0, 0],
+        [5, 0, 0.5],
+        [10, 0, -0.5],
+        [0, 0, 5],
+        [100, 0, 5]
+      ]
+    });
+    const point = new LayerClasses.point({
+      id: 'points',
+      dataId: 'd1',
+      columns: {lat: {value: 'lat', fieldIdx: 1}, lng: {value: 'lng', fieldIdx: 2}}
+    });
+    const polygon = generatePolygonFilter([point], {
+      type: 'Feature',
+      id: 'selection',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+            [-1, -1]
+          ]
+        ]
+      }
+    });
+    dataset.filterTable([polygon], [point]);
+    const {container, store} = renderManager({
+      ...INITIAL_VIS_STATE,
+      datasets: {d1: dataset},
+      layers: [point],
+      filters: [polygon],
+      charts: [
+        createBarChart({
+          id: 'histogram',
+          dataId: 'd1',
+          pinned: true,
+          xAxis: {field: {name: 'value', type: 'real'}, aggregation: BinType.numericBin}
+        })
+      ]
+    });
+    const bars = () => Array.from(container.querySelectorAll('.bar-chart [role="button"]'));
+    const labels = () => bars().map(bar => bar.getAttribute('aria-label'));
+    const mapRows = () => store.getState().visState.datasets.d1.filteredIndexByLayer[point.id];
+    const originalBins = labels();
+    expect(originalBins).toHaveLength(10);
+    expect(mapRows()).toEqual([0, 1, 2]);
+
+    fireEvent.click(bars()[0]);
+    expect(labels()).toEqual(originalBins);
+    expect(bars()[0]).toHaveAttribute('aria-pressed', 'true');
+    expect(mapRows()).toEqual([0]);
+
+    fireEvent.click(bars()[5]);
+    expect(labels()).toEqual(originalBins);
+    expect(bars()[5]).toHaveAttribute('aria-pressed', 'true');
+    expect(mapRows()).toEqual([1]);
   });
 
   test('ignores unrelated parent renders and store changes with explicit visState', () => {

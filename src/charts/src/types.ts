@@ -42,6 +42,8 @@ export type ChartBin = {
    * is a `[min, max]` range; for categories it is `[key]`; for booleans `[true]`/`[false]`.
    */
   filterValue?: Array<string | number | boolean>;
+  /** Numeric histogram interior bins exclude their upper boundary. */
+  exclusiveUpper?: boolean;
   series?: ChartBin[];
 };
 
@@ -66,8 +68,10 @@ export type PivotTableResult = {
   rowKeys: string[];
   columnKeys: string[];
   values: Record<string, Record<string, number>>;
-  /** Sparse mask for undefined averages; values retains its numeric fallback. */
+  /** Sparse mask for undefined aggregates; values retains its numeric fallback. */
   missingValues?: Record<string, Record<string, true>>;
+  /** Sparse display labels for categorical aggregates. */
+  formattedValues?: Record<string, Record<string, string>>;
 };
 
 export function isLayerChartConfig(chart: ChartConfig): chart is LayerChartConfig {

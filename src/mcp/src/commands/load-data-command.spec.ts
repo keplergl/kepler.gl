@@ -256,41 +256,12 @@ describe('map.load-data', () => {
     expect(action).toBeTruthy();
     // the default dataset name is derived from the data URL's MIME type
     expect(action.payload.datasets[0].info.label).toBe('data.csv');
-  });
 
-  it('hashes a data URL down for the dataset source (no huge metadata)', async () => {
-    const {ctx} = makeCtx();
-
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      statusText: 'OK',
-      blob: async () => new Blob(['a,b\n1,2'], {type: 'text/csv'})
-    } as any);
-
-    const content = {data: [{a: 1, b: 2}], fileName: 'data.csv'};
-    let capturedFile: any;
-    (readFileInBatches as jest.Mock).mockImplementation(async ({file}: any) => {
-      capturedFile = file;
-      return {
-        next: jest
-          .fn()
-          .mockResolvedValueOnce({value: content, done: false})
-          .mockResolvedValueOnce({value: undefined, done: true})
-      };
-    });
-    (processFileData as jest.Mock).mockResolvedValue([
-      {info: {label: 'data.csv'}, rows: [{a: 1, b: 2}]}
-    ]);
-
-    const cmd = getLoadDataCommand(ctx as any);
-    const result = (await cmd.execute({} as any, {
-      url: 'data:text/csv;base64,YSxiCjEsMg=='
-    })) as CommandResult;
-
-    expect(result.success).toBe(true);
-    // the source is a short content hash, not the full (potentially large) data URL
-    expect(capturedFile.keplerSourceUrl).toMatch(/^data:[a-z0-9]+$/);
-    expect(capturedFile.keplerSourceUrl).not.toContain('base64');
+    // Keep the content-derived ID used by existing layers and saved configs.
+    expect(result.data?.datasetId).toBe('-s2gzlo');
+    expect(action.payload.datasets[0].info.id).toBe(result.data?.datasetId);
+    const {file} = (readFileInBatches as jest.Mock).mock.calls[0][0];
+    expect(file.keplerSourceUrl).toBeUndefined();
   });
 
   it('rejects an oversized data URL', async () => {

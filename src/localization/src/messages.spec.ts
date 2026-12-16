@@ -11,8 +11,9 @@ import ca from './translations/ca';
 import cn from './translations/cn';
 import ja from './translations/ja';
 import ru from './translations/ru';
+import ar from './translations/ar';
 
-const translations = {fi, pt, es, ca, cn, ja, ru};
+const translations = {fi, pt, es, ca, cn, ja, ru, ar};
 
 describe('bundled locale messages', () => {
   test('provides a message catalogue for every selectable locale', () => {

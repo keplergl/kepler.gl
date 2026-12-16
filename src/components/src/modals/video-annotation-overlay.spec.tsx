@@ -16,6 +16,8 @@ import {
 import type {VideoAnnotationFrame} from './video-annotation-encoder';
 
 jest.mock('@kepler.gl/utils', () => ({
+  getAnimatedVisibility: jest.requireActual('../../../utils/src/layer-visibility')
+    .getAnimatedVisibility,
   ...jest.requireActual('../../../utils/src/annotation-ruler'),
   ...jest.requireActual('../../../utils/src/annotation-elevation'),
   ...jest.requireActual('../../../utils/src/annotation-vertical-scale'),
@@ -235,6 +237,7 @@ test('clips geographic annotations and viewport captions to the same map panes',
     annotations: [
       annotation,
       {...annotation, id: 'right', mapIndex: 1},
+      {...annotation, id: 'both', showOnBothMaps: true},
       {...annotation, id: 'caption-left', viewport: {anchor: 'top-left', margin: [24, 24]}},
       {
         ...annotation,
@@ -250,7 +253,17 @@ test('clips geographic annotations and viewport captions to the same map panes',
       .map(element => element.style.clipPath)
       .filter(Boolean);
     expect(clips).toEqual(['inset(0 75% 0 0)', 'inset(0 0 0 25%)']);
-    expect(node.querySelectorAll('[data-annotation-part="text"]')).toHaveLength(4);
+    expect(node.querySelectorAll('[data-annotation-part="text"]')).toHaveLength(6);
+    const shared = node.querySelectorAll(
+      '[data-annotation-id="both"][data-annotation-part="text"]'
+    );
+    expect(shared).toHaveLength(2);
+    expect(
+      Array.from(
+        shared,
+        part => (part as HTMLElement).closest<HTMLElement>('[style*="clip-path"]')?.style.clipPath
+      )
+    ).toEqual(clips);
     for (const [id, clip] of [
       ['caption-left', 'inset(0 75% 0 0)'],
       ['caption-right', 'inset(0 0 0 25%)']
@@ -401,6 +414,30 @@ test('renders live annotations at preview scale and updates camera, swipe and vi
   );
   expect(view.container).toBeEmptyDOMElement();
   expect(domtoimage.toPng).not.toHaveBeenCalled();
+});
+
+test('projects Dual View annotations with the camera of their own pane', () => {
+  const {frame} = setup({
+    annotations: [
+      annotation,
+      {...annotation, id: 'right', label: 'Right pane', mapIndex: 1},
+      {...annotation, id: 'shared', label: 'Both panes', showOnBothMaps: true}
+    ]
+  });
+  const view = render(
+    <VideoAnnotationOverlay
+      frame={{...frame, rightMapState: {...frame.mapState, longitude: 30}}}
+    />
+  );
+  expect(view.getByText(annotation.label)).toBeInTheDocument();
+  expect(view.getByText('Right pane')).toBeInTheDocument();
+  expect(view.getAllByText('Both panes')).toHaveLength(2);
+  expect(getViewportFromMapState).toHaveBeenCalledWith(
+    expect.objectContaining({longitude: frame.mapState.longitude, width: frame.width})
+  );
+  expect(getViewportFromMapState).toHaveBeenCalledWith(
+    expect.objectContaining({longitude: 30, width: frame.width})
+  );
 });
 
 test('mounts regular preview annotations only inside its own map and removes them on close', () => {

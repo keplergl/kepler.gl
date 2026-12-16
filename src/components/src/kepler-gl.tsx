@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {Component, createRef, Dispatch, useContext} from 'react';
+import React, {Component, createRef, Dispatch, useContext, useMemo} from 'react';
 import Console from 'global/console';
 import {bindActionCreators} from 'redux';
 import styled, {withTheme, StyleSheetManager, ThemeProvider} from 'styled-components';
@@ -9,6 +9,7 @@ import {createSelector} from 'reselect';
 import {connect as keplerGlConnect} from './connect/keplergl-connect';
 import {IntlProvider} from 'react-intl';
 import {messages} from '@kepler.gl/localization';
+import {projectDataTimeFrame} from './animation/data-time-frame';
 import {RootContext, FeatureFlagsContextProvider, FeatureFlags} from './context';
 import {
   AttributionWithStyle,
@@ -50,6 +51,7 @@ import {
   MISSING_MAPBOX_TOKEN
 } from '@kepler.gl/constants';
 
+import {LayerHistoryMapRoot, withLayerEditHistory} from './layer-history-shortcuts';
 import SidePanelFactory from './side-panel';
 import MapContainerFactory, {MapContainerProps} from './map-container';
 import MapsLayoutFactory from './maps-layout';
@@ -75,6 +77,7 @@ import {
   observeDimensions,
   unobserveDimensions,
   hasPortableWidth,
+  normalizeAdditionalAttributions,
   getApplicationConfig,
   getConfiguredThemes
 } from '@kepler.gl/utils';
@@ -86,12 +89,12 @@ import {
   themeSpace,
   breakPointValues
 } from '@kepler.gl/styles';
-import {KeplerGlState} from '@kepler.gl/reducers';
+import {canApplyLayerEdit, KeplerGlState} from '@kepler.gl/reducers';
 import {Provider} from '@kepler.gl/cloud-providers';
 
 // Maybe we should think about exporting this or creating a variable
 // as part of the base.js theme
-const GlobalStyle = styled.div`
+const GlobalStyle = styled(LayerHistoryMapRoot)`
   font-family: ${props => props.theme.fontFamily};
   font-weight: ${props => props.theme.fontWeight};
   font-size: ${props => props.theme.fontSize};
@@ -239,6 +242,7 @@ export const sidePanelSelector = (props: KeplerGLProps, availableProviders, filt
   filters: props.visState.filters,
   layers: props.visState.layers,
   annotations: props.visState.annotations,
+  additionalAttributions: props.visState.additionalAttributions,
   cameraBookmarks: props.visState.cameraBookmarks,
   cameraTour: props.visState.cameraTour,
   layerOrder: props.visState.layerOrder,
@@ -415,10 +419,15 @@ export const layerAttributionSelector = createSelector(
 );
 
 export const attributionSelector = createSelector(
-  [datasetAttributionSelector, layerAttributionSelector],
+  [
+    datasetAttributionSelector,
+    layerAttributionSelector,
+    (state: KeplerGLProps) => state.visState.additionalAttributions
+  ],
   (
     datasetAttributions: DatasetAttribution[],
-    layerAttributions: AttributionWithStyle[]
+    layerAttributions: AttributionWithStyle[],
+    additionalAttributions: DatasetAttribution[] = []
   ): {
     sources: DatasetAttribution[];
     logos: AttributionWithStyle[];
@@ -438,6 +447,20 @@ export const attributionSelector = createSelector(
         logos.push(layerAttribution);
       }
     });
+
+    for (const credit of normalizeAdditionalAttributions(additionalAttributions)) {
+      const index = uniqueTextAttributions.findIndex(
+        a =>
+          a.title === credit.title &&
+          (a.url || null) === credit.url &&
+          (!a.info || !credit.info || a.info === credit.info)
+      );
+      if (index === -1) {
+        uniqueTextAttributions.push(credit);
+      } else if (credit.info) {
+        uniqueTextAttributions[index] = credit;
+      }
+    }
 
     return {sources: uniqueTextAttributions, logos};
   }
@@ -535,12 +558,17 @@ function KeplerGlFactory(
 ): React.ComponentType<KeplerGLBasicProps & {selector: (...args: any[]) => KeplerGlState}> {
   const PreviewMapContainer = (props: MapContainerProps) => {
     const preview = useContext(EffectAnimationPreviewContext);
+    const frame = useMemo(
+      () => projectDataTimeFrame(props.visState, preview?.animationTimeMs),
+      [props.visState, preview?.animationTimeMs]
+    );
     return (
       <MapContainer
         {...props}
+        animationSourceVisState={props.visState}
         animationSourceEffects={props.visState.effects}
         animationTimeMs={preview?.animationTimeMs}
-        visState={preview?.effects ? {...props.visState, effects: preview.effects} : props.visState}
+        visState={preview?.effects ? {...frame, effects: preview.effects} : frame}
       />
     );
   };
@@ -735,6 +763,10 @@ function KeplerGlFactory(
                 <ThemeProvider theme={theme}>
                   <CloudListProvider providers={cloudProviders}>
                     <GlobalStyle
+                      editable={!readOnly && !uiState.readOnly && !uiState.currentModal}
+                      canUndo={canApplyLayerEdit(visState, 'undo')}
+                      canRedo={canApplyLayerEdit(visState, 'redo')}
+                      historyActions={this.props.visStateActions}
                       className="kepler-gl"
                       id={`kepler-gl__${id}`}
                       style={{
@@ -759,6 +791,9 @@ function KeplerGlFactory(
                         updateMap={this.props.mapStateActions.updateMap}
                         globe={Boolean(this.props.mapState.globe?.enabled)}
                         layers={visState.layers}
+                        animationConfig={visState.animationConfig}
+                        filters={visState.filters}
+                        layerOrder={visState.layerOrder}
                         annotations={visState.annotations}
                       >
                         <CameraTourPlaybackProvider
@@ -830,10 +865,11 @@ function KeplerGlFactory(
     }
   }
 
-  return keplerGlConnect(
+  const ConnectedMap = keplerGlConnect(
     mapStateToProps,
     makeMapDispatchToProps
-  )(withTheme(KeplerGL)) as ReturnType<typeof KeplerGlFactory>;
+  )(withTheme(KeplerGL));
+  return withLayerEditHistory(ConnectedMap as ReturnType<typeof KeplerGlFactory>);
 }
 
 export function mapStateToProps(state: KeplerGlState, props: KeplerGLProps) {

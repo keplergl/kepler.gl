@@ -42,7 +42,7 @@ import {
   isLayerHoveredFromArrow,
   getHoveredObjectFromArrow
 } from '../layer-utils';
-import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
+import {formatTextLabelData} from '../layer-text-label';
 import {getSymbolRadiusProps} from '../symbol-radius';
 import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import GeojsonLayerIcon from './geojson-layer-icon';
@@ -66,7 +66,7 @@ import {
   LayerColumn
 } from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
-import {DataContainerInterface, ArrowDataContainer} from '@kepler.gl/utils';
+import {DataContainerInterface, ArrowDataContainer, getApplicationConfig} from '@kepler.gl/utils';
 import {FilterArrowExtension, OffsetSolidPolygonLayer} from '@kepler.gl/deckgl-layers';
 import GeojsonInfoModalFactory from './geojson-info-modal';
 
@@ -408,7 +408,13 @@ export default class GeoJsonLayer extends Layer {
     };
   }
 
+  private hasActiveStroke(config: LayerBaseConfig): boolean {
+    // Line strings render independently of point and polygon outlines.
+    return Boolean(config.visConfig.stroked || this.meta.featureTypes?.line);
+  }
+
   get animatableProps(): readonly LayerAnimatableProp[] {
+    const activeStroke = this.hasActiveStroke(this.config);
     const props: LayerAnimatableProp[] = [
       ...super.animatableProps,
       {name: 'color', label: 'Fill color', type: 'color'},
@@ -447,15 +453,14 @@ export default class GeoJsonLayer extends Layer {
     return props.filter(
       prop =>
         (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
-        (prop.name !== 'strokeColor' ||
-          (this.config.visConfig.stroked && !this.config.strokeColorField)) &&
+        (prop.name !== 'strokeColor' || (activeStroke && !this.config.strokeColorField)) &&
         (prop.name !== 'radius' ||
           (!this.config.radiusField &&
             !this.meta.fixedRadius &&
             (!this.meta.featureTypes || this.meta.featureTypes.point))) &&
-        (prop.name !== 'thickness' || this.config.visConfig.stroked) &&
+        (prop.name !== 'thickness' || activeStroke) &&
         (prop.name !== 'elevationScale' || this.isExtruded()) &&
-        (prop.name !== 'strokeOpacity' || this.config.visConfig.stroked) &&
+        (prop.name !== 'strokeOpacity' || activeStroke) &&
         (prop.name !== 'elevationOffset' || !this.config.elevationOffsetField)
     );
   }
@@ -530,7 +535,7 @@ export default class GeoJsonLayer extends Layer {
         key: 'strokeColor',
         channelScaleType: CHANNEL_SCALES.color,
         accessor: 'getLineColor',
-        condition: config => config.visConfig.stroked,
+        condition: config => this.hasActiveStroke(config),
         nullValue: visualChannels.color.nullValue,
         getAttributeValue: config => d =>
           d.properties.lineColor || config.visConfig.strokeColor || config.color,
@@ -541,7 +546,7 @@ export default class GeoJsonLayer extends Layer {
         ...visualChannels.size,
         property: 'stroke',
         accessor: 'getLineWidth',
-        condition: config => config.visConfig.stroked,
+        condition: config => this.hasActiveStroke(config),
         nullValue: 0,
         getAttributeValue: () => d => d.properties.lineWidth ?? defaultLineWidth
       },
@@ -939,7 +944,7 @@ export default class GeoJsonLayer extends Layer {
   }
 
   setInitialLayerConfig(dataset: KeplerTable) {
-    const {dataContainer} = dataset;
+    const {dataContainer, metadata} = dataset;
     if (!dataContainer.numRows()) {
       return this;
     }
@@ -965,10 +970,10 @@ export default class GeoJsonLayer extends Layer {
     const {featureTypes} = this.meta;
     // default settings is stroke: true, filled: false
     if (featureTypes && featureTypes.polygon) {
-      // set both fill and stroke to true
       return this.updateLayerVisConfig({
         filled: true,
         stroked:
+          !(metadata?.format === 'arrow' && getApplicationConfig().useArrowProgressiveLoading) &&
           dataContainer.numRows() < DEFAULT_POLYGON_STROKE_LIMIT &&
           getPolygonPositionCount(this.dataToFeature, DEFAULT_POLYGON_STROKE_POSITION_LIMIT) <
             DEFAULT_POLYGON_STROKE_POSITION_LIMIT,
@@ -1124,13 +1129,6 @@ export default class GeoJsonLayer extends Layer {
 
     const {data, ...props} = dataProps;
 
-    const getPixelOffset = getTextOffsetByRadius(
-      radiusScale,
-      dataProps.getRadius,
-      mapState,
-      undefined,
-      radiusUnits
-    );
     const sharedProps = {
       getFilterValue: dataProps.getFilterValue,
       extensions: [...defaultLayerProps.extensions, new FilterArrowExtension()],
@@ -1183,7 +1181,7 @@ export default class GeoJsonLayer extends Layer {
             getElevationOffset: wrapElevationOffsetAccessor(props.getElevationOffset),
             getElevation: offsetActive && !visConfig.enable3d ? 0 : props.getElevation,
             updateTriggers: {
-              ...updateTriggers,
+              // Let GeoJsonLayer forward the final fill and stroke color triggers.
               getElevationOffset: updateTriggers.getElevationOffset,
               getElevation: updateTriggers.getElevation
             }
@@ -1234,7 +1232,8 @@ export default class GeoJsonLayer extends Layer {
                   props.getElevationOffset
                 ),
               sharedProps,
-              getPixelOffset,
+              // Place the text baseline at the feature centroid.
+              getPixelOffset: () => [0, 0],
               updateTriggers: {
                 ...updateTriggers,
                 getPosition: updateTriggers.getElevationOffset

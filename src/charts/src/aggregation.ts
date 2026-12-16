@@ -96,6 +96,24 @@ class ModeCounter<T> {
   }
 }
 
+function categoricalMode(indexes: number[], dataset: ChartableDataset, field: string) {
+  // Preserve category spelling for display and numeric coercion for API callers.
+  const labelMode = new ModeCounter<string | undefined>(undefined);
+  const numericMode = new ModeCounter(0);
+  for (const idx of indexes) {
+    const value = dataset.getValue(field, idx);
+    const label = toKey(value);
+    if (label !== '') {
+      labelMode.add(label);
+    }
+    const number = toNumber(value);
+    if (number !== null) {
+      numericMode.add(number);
+    }
+  }
+  return {value: numericMode.value, formattedValue: labelMode.value};
+}
+
 function aggregateValues(values: number[], technique: ChartAggregation | null | undefined): number {
   if (!values.length) {
     return 0;
@@ -224,7 +242,13 @@ function sortBins(bins: ChartBin[], sort?: SortType): ChartBin[] {
   return next;
 }
 
-function truncateBins(bins: ChartBin[], numGroups: number, groupOthers: boolean): ChartBin[] {
+function truncateBins(
+  bins: ChartBin[],
+  numGroups: number,
+  groupOthers: boolean,
+  groups: Map<string, number[]>,
+  aggregateOther?: (indexes: number[]) => number
+): ChartBin[] {
   if (numGroups <= 0 || bins.length <= numGroups) {
     return bins;
   }
@@ -233,9 +257,17 @@ function truncateBins(bins: ChartBin[], numGroups: number, groupOthers: boolean)
     return head;
   }
   const rest = bins.slice(numGroups);
+  // Keep the synthetic bucket distinct from a retained category named "Other".
+  let key = OTHERS_KEY;
+  while (groups.has(key)) {
+    key += ' (grouped)';
+  }
   const other: ChartBin = {
-    key: OTHERS_KEY,
-    value: rest.reduce((sum, bin) => sum + bin.value, 0),
+    key,
+    value: aggregateOther
+      ? aggregateOther(rest.flatMap(bin => groups.get(String(bin.key)) ?? []))
+      : rest.reduce((sum, bin) => sum + bin.value, 0),
+    filterValue: rest.flatMap(bin => bin.filterValue ?? []),
     count: rest.reduce((sum, bin) => sum + bin.count, 0),
     color: colorAt(numGroups)
   };
@@ -311,7 +343,11 @@ function numericGroupMap(
   dataset: ChartableDataset,
   fieldName: string,
   numBins: number
-): {groups: Map<string, number[]>; filterValues: Map<string, Array<string | number | boolean>>} {
+): {
+  groups: Map<string, number[]>;
+  filterValues: Map<string, Array<string | number | boolean>>;
+  exclusiveUpperKeys?: Set<string>;
+} {
   const values = indexes
     .map(idx => ({idx, value: toNumber(dataset.getValue(fieldName, idx))}))
     .filter((d): d is {idx: number; value: number} => d.value !== null);
@@ -331,7 +367,8 @@ function numericGroupMap(
   const bins = hist(values);
   const groups = new Map<string, number[]>();
   const filterValues = new Map<string, Array<string | number | boolean>>();
-  bins.forEach(bin => {
+  const exclusiveUpperKeys = new Set<string>();
+  bins.forEach((bin, index) => {
     const x0 = bin.x0 ?? 0;
     const x1 = bin.x1 ?? x0;
     const key = numericBinKey(x0, x1);
@@ -340,8 +377,9 @@ function numericGroupMap(
       bin.map(d => d.idx)
     );
     filterValues.set(key, [x0, x1]);
+    if (index < bins.length - 1) exclusiveUpperKeys.add(key);
   });
-  return {groups, filterValues};
+  return {groups, filterValues, exclusiveUpperKeys};
 }
 
 function getTimeFloor(interval?: string) {
@@ -677,7 +715,11 @@ export function groupIndexes(
   dataset: ChartableDataset,
   axis: ChartAxis | undefined,
   numBins = DEFAULT_NUM_GROUPS
-): {groups: Map<string, number[]>; filterValues: Map<string, Array<string | number | boolean>>} {
+): {
+  groups: Map<string, number[]>;
+  filterValues: Map<string, Array<string | number | boolean>>;
+  exclusiveUpperKeys?: Set<string>;
+} {
   const fieldName = axis?.field?.name;
   if (!fieldName) {
     return {
@@ -754,7 +796,12 @@ export function buildGroupedBins({
   truncate?: boolean;
 }): ChartBin[] {
   const indexes = indexesOverride || getChartIndexes(dataset, applyFilters);
-  const {groups, filterValues} = groupIndexes(indexes, dataset, binAxis, numGroups);
+  const {groups, filterValues, exclusiveUpperKeys} = groupIndexes(
+    indexes,
+    dataset,
+    binAxis,
+    numGroups
+  );
   const valueField = datasetHasField(dataset, valueAxis?.field?.name)
     ? valueAxis?.field?.name
     : undefined;
@@ -763,11 +810,9 @@ export function buildGroupedBins({
     ? groupByAxis?.field?.name
     : undefined;
 
-  let bins: ChartBin[] = [];
-  let colorIndex = 0;
-  groups.forEach((groupIndexesList, key) => {
+  const aggregateBin = (binIndexes: number[]) => {
     const series = groupByField
-      ? Array.from(uniqueGroupMap(groupIndexesList, dataset, groupByField).entries()).map(
+      ? Array.from(uniqueGroupMap(binIndexes, dataset, groupByField).entries()).map(
           ([seriesKey, seriesIndexes], seriesIdx) => ({
             key: seriesKey,
             value: aggregateIndexes(seriesIndexes, dataset, valueField, aggregation),
@@ -776,18 +821,27 @@ export function buildGroupedBins({
           })
         )
       : undefined;
-    bins.push({
-      key,
+    return {
+      series,
       value: series
         ? series.reduce((sum, item) => sum + item.value, 0)
-        : aggregateIndexes(groupIndexesList, dataset, valueField, aggregation),
+        : aggregateIndexes(binIndexes, dataset, valueField, aggregation)
+    };
+  };
+
+  let bins: ChartBin[] = [];
+  let colorIndex = 0;
+  groups.forEach((groupIndexesList, key) => {
+    bins.push({
+      key,
+      ...aggregateBin(groupIndexesList),
       count: groupIndexesList.length,
       color:
         color ||
         (colors?.length ? colors[colorIndex % colors.length] : undefined) ||
         colorAt(colorIndex),
       filterValue: filterValues.get(key) || [key],
-      series
+      ...(exclusiveUpperKeys?.has(key) ? {exclusiveUpper: true} : {})
     });
     colorIndex += 1;
   });
@@ -797,7 +851,14 @@ export function buildGroupedBins({
     // Line charts pass numGroups=0 (no categorical top-N); still hard-cap points.
     return bins.length > MAX_CHART_POINTS ? bins.slice(0, MAX_CHART_POINTS) : bins;
   }
-  return truncateBins(bins, numGroups, groupOthers);
+  const additive = !valueField || aggregation === 'sum' || aggregation === 'count';
+  return truncateBins(
+    bins,
+    numGroups,
+    groupOthers,
+    groups,
+    additive ? undefined : binIndexes => aggregateBin(binIndexes).value
+  );
 }
 
 function averageIndexes(
@@ -833,21 +894,8 @@ export function buildBigNumber({
     return value === undefined ? {value: 0, count, formattedValue: '—'} : {value, count};
   }
   if (aggregation === 'mode' && field.type === 'string') {
-    // Preserve category spelling for display and numeric coercion for API callers.
-    const labelMode = new ModeCounter('—');
-    const numericMode = new ModeCounter(0);
-    for (const idx of indexes) {
-      const value = dataset.getValue(field.name, idx);
-      const label = toKey(value);
-      if (label !== '') {
-        labelMode.add(label);
-      }
-      const number = toNumber(value);
-      if (number !== null) {
-        numericMode.add(number);
-      }
-    }
-    return {value: numericMode.value, count, formattedValue: labelMode.value};
+    const {value, formattedValue} = categoricalMode(indexes, dataset, field.name);
+    return {value, count, formattedValue: formattedValue ?? '—'};
   }
   return {value: aggregateIndexes(indexes, dataset, field.name, aggregation), count};
 }
@@ -1011,13 +1059,33 @@ export function buildPivotTable({
   const aggregation = (valueAxis?.aggregation as ChartAggregation) || 'count';
   const values: PivotTableResult['values'] = {};
   let missingValues: PivotTableResult['missingValues'];
+  let formattedValues: PivotTableResult['formattedValues'];
+  const modeField =
+    aggregation === 'mode' &&
+    dataset.fields.find(({name}) => name === valueField)?.type === 'string'
+      ? valueField
+      : undefined;
+  const needsRecords = valueField && (aggregation === 'maximum' || aggregation === 'median');
 
   rowKeys.forEach(row => {
     values[row] = {};
     const rowSet = rowSets.get(row);
     columnEntries.forEach(([col, colIdxs]) => {
       const intersected = rowSet ? colIdxs.filter(idx => rowSet.has(idx)) : [];
-      const value = aggregateMatrixCell(intersected, dataset, valueField, aggregation);
+      let value: number | undefined;
+      if (modeField) {
+        const mode = categoricalMode(intersected, dataset, modeField);
+        if (mode.formattedValue !== undefined) {
+          value = mode.value;
+          formattedValues ??= Object.create(null) as NonNullable<
+            PivotTableResult['formattedValues']
+          >;
+          formattedValues[row] ??= Object.create(null);
+          formattedValues[row][col] = mode.formattedValue;
+        }
+      } else if (!needsRecords || intersected.length) {
+        value = aggregateMatrixCell(intersected, dataset, valueField, aggregation);
+      }
       values[row][col] = value ?? 0;
       if (value === undefined) {
         missingValues ??= Object.create(null) as NonNullable<PivotTableResult['missingValues']>;
@@ -1027,7 +1095,13 @@ export function buildPivotTable({
     });
   });
 
-  return {rowKeys, columnKeys, values, ...(missingValues ? {missingValues} : {})};
+  return {
+    rowKeys,
+    columnKeys,
+    values,
+    ...(missingValues ? {missingValues} : {}),
+    ...(formattedValues ? {formattedValues} : {})
+  };
 }
 
 export function buildTimeSeries({

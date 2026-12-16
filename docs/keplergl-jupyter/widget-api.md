@@ -97,6 +97,16 @@ map_1.add_data(data=geojson, name='geojson')
 
 ---
 
+## `.save_to_json()`
+
+Export the datasets and config as one Kepler JSON file that kepler.gl can import. The imported map keeps the datasets, the layers and filters bound to them, and the saved camera. See [Save and Export Map](save-and-export.md).
+
+```python
+map_1.save_to_json(file_name='first_map.json')
+```
+
+---
+
 ## `.data`
 
 Print the current data added to the map. Returns a `dict`.

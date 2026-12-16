@@ -17,7 +17,11 @@ import {device} from '@deck.gl/test-utils';
 import {
   INITIAL_MAP_STATE,
   INITIAL_VIS_STATE,
+  layerConfigChangeUpdater,
+  layerVisConfigChangeUpdater,
+  layerVisualChannelChangeUpdater,
   setLayerAnimationTimeUpdater,
+  setFilterUpdater,
   updateVisDataUpdater,
   createNewDatasetSuccessUpdater,
   findDefaultLayer,
@@ -27,8 +31,15 @@ import {drainTasksForTesting} from '@kepler.gl/tasks';
 import {preparedDataset, dataId} from 'test/helpers/layer-utils';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {MISSING_VALUE_COLOR, NO_VALUE_COLOR, RemoteTileFormat} from '@kepler.gl/constants';
-import {KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
-import {getFilterProps, getLayerBlendingParameters} from '@kepler.gl/utils';
+import {getFieldsFromTile, KeplerTable, parseVectorMetadata} from '@kepler.gl/table';
+import {
+  getDefaultFilter,
+  getFilterProps,
+  getLayerBlendingParameters,
+  getLayerColorScale,
+  getLegendOfScale,
+  validateFiltersUpdateDatasets
+} from '@kepler.gl/utils';
 
 const {VectorTileLayer} = KeplerGlLayers;
 
@@ -54,14 +65,15 @@ test('#VectorTileLayer -> quantile options follow the selected channel', t => {
       );
       t.equal(
         layer.getScaleOptions('strokeColor').includes('quantile'),
-        stroke === quantileField,
-        'stroke quantiles depend only on stroke metadata'
+        stroke === null || stroke === quantileField,
+        'stroke keeps its default without a field and uses metadata when a field is selected'
       );
     }
   }
 
-  layer.config.colorField = field;
-  layer.config.strokeColorField = field;
+  const loadingField = {name: 'value', type: 'real'};
+  layer.config.colorField = loadingField;
+  layer.config.strokeColorField = loadingField;
   for (const channel of ['color', 'strokeColor']) {
     const other = channel === 'color' ? 'strokeColor' : 'color';
     layer.config[`${channel}Scale`] = 'quantile';
@@ -75,16 +87,371 @@ test('#VectorTileLayer -> quantile options follow the selected channel', t => {
     );
     layer.config[`${channel}Scale`] = 'quantize';
   }
+  layer.updateLayerVisConfig({dynamicColor: true});
+  layer.updateLayerConfig({colorScale: 'quantile'});
+  layer.updateLayerVisConfig({dynamicColor: false});
+  t.equal(layer.config.colorScale, 'quantile', 'disabling Dynamic preserves Quantile while loading');
+  layer.updateLayerConfig({colorField: quantileField});
+  layer.updateLayerVisualChannel(undefined, 'color');
+  t.deepEqual(
+    layer.config.colorDomain,
+    quantileField.filterProps.domainQuantiles,
+    'uses loaded quantiles'
+  );
+
+  layer.config.colorField = field;
+  layer.config.strokeColorField = field;
   layer.config.visConfig.dynamicColor = true;
   for (const channel of ['color', 'strokeColor']) {
-    t.ok(
+    t.equal(
       layer.getScaleOptions(channel).includes('quantile'),
-      'dynamic color can calculate quantiles'
+      channel === 'color',
+      'Dynamic Color enables viewport quantiles for fill'
     );
     t.notOk(
       layer.getScaleOptions(channel).includes('jenks'),
       'Jenks remains unavailable for tiles'
     );
+  }
+
+  layer.config.strokeColorField = quantileField;
+  layer.updateLayerConfig({strokeColorScale: 'quantile'});
+  layer.updateLayerVisualChannel(undefined, 'strokeColor');
+  layer.updateLayerVisConfig({
+    strokeColorRange: {...layer.config.visConfig.strokeColorRange, colors: ['#000000', '#ffffff']}
+  });
+  const feature = {
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [0, 0]},
+    properties: {value: 8}
+  };
+  const accessorProps = layer.getAttributeAccessors({dataAccessor: () => datum => datum});
+  const sublayer = layer.renderSubLayers({
+    ...accessorProps,
+    tile: {index: {z: 0}},
+    data: [feature]
+  });
+  t.deepEqual(
+    sublayer.props.getLineColor(feature),
+    [255, 255, 255],
+    'stroke uses its metadata at tile zoom'
+  );
+  t.end();
+});
+
+function dynamicColorFixture(
+  field = {name: 'value', type: 'real', filterProps: {domain: [0, 1000]}},
+  ...otherFields
+) {
+  const id = 'vector-dynamic-color';
+  const layer = new VectorTileLayer({id, dataId: id, isVisible: true});
+  const table = new KeplerTable({info: {id, type: 'vector-tile'}, color: [0, 0, 0]});
+  table.updateSchema({fields: [field, ...otherFields], rows: []});
+  const colorRange = {...layer.config.visConfig.colorRange, colors: ['#000000', '#ffffff']};
+  layer.updateLayerVisConfig({colorRange});
+  layer.updateLayerConfig({colorField: table.fields[0]});
+  layer.updateLayerVisualChannel(table, 'color');
+
+  const datasets = {[id]: table};
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [layer],
+    layerData: [layer.formatLayerData(datasets, undefined, INITIAL_VIS_STATE.animationConfig)]
+  };
+  const feature = (value, properties = {}) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [0, 0]},
+    properties: {value, ...properties}
+  });
+  const tile = (id, values) => ({id, content: values.map(value => feature(value))});
+  let tileSource = {getTileData: async () => []};
+  const render = () =>
+    layer.renderLayer({
+      data: {
+        ...state.layerData[0],
+        tileSource,
+        tilesetDataUrl: 'https://example.com/{z}/{x}/{y}.pbf'
+      },
+      gpuFilter: table.gpuFilter,
+      mapState: INITIAL_MAP_STATE,
+      animationConfig: state.animationConfig,
+      layerCallbacks: {
+        onSetLayerDomain: ({domain}) => {
+          state = layerConfigChangeUpdater(state, {
+            oldLayer: layer,
+            newConfig: {colorDomain: domain}
+          });
+        }
+      },
+      visible: true
+    })[0];
+  const toggle = dynamicColor => {
+    state = layerVisConfigChangeUpdater(state, {oldLayer: layer, newVisConfig: {dynamicColor}});
+  };
+  const setColorChannel = (newConfig, channel = 'color') => {
+    state = layerVisualChannelChangeUpdater(state, {oldLayer: layer, channel, newConfig});
+  };
+  const setTime = value => {
+    state = setLayerAnimationTimeUpdater(state, {value});
+  };
+  const refreshDomain = () => {
+    layer.updateLayerDomain(datasets);
+    state.layerData = [layer.formatLayerData(datasets, state.layerData[0], state.animationConfig)];
+  };
+  const setSource = getTileData => {
+    tileSource = {getTileData};
+  };
+  const legendBreaks = () => {
+    const {colorScale, colorDomain, visConfig} = layer.config;
+    const scale = getLayerColorScale({
+      layer,
+      scaleType: colorScale,
+      domain: colorDomain,
+      range: visConfig.colorRange
+    });
+    return getLegendOfScale({scale, scaleType: colorScale, fieldType: 'real'}).flatMap(
+      entry => entry.range
+    );
+  };
+  return {
+    layer,
+    feature,
+    tile,
+    render,
+    toggle,
+    setColorChannel,
+    setTime,
+    refreshDomain,
+    setSource,
+    legendBreaks
+  };
+}
+
+test('#VectorTileLayer -> inferred decimals use viewport quantiles until Dynamic Color is disabled', async t => {
+  const values = ['10.5', '30.5', '90.5'];
+  const metadata = {fields: [], minZoom: 0};
+  await getFieldsFromTile({
+    metadata,
+    tileSource: {getTileData: async () => values.map(value => ({properties: {value}}))}
+  });
+  const {layer, tile, feature, render, toggle, setColorChannel, legendBreaks} = dynamicColorFixture(
+    metadata.fields[0]
+  );
+  render().props.onViewportLoad([tile('viewport', values)]);
+  toggle(true);
+  setColorChannel({colorScale: 'quantile'});
+  t.deepEqual(legendBreaks(), [10.5, 30.5, 30.5, 90.5], 'decimal strings produce numeric breaks');
+  t.deepEqual(render().props.getFillColor(feature('10.5')), [0, 0, 0], 'lower class uses black');
+  t.deepEqual(render().props.getFillColor(feature('30.5')), [255, 255, 255], 'break uses white');
+
+  toggle(false);
+  t.equal(layer.config.colorScale, 'quantize', 'an inferred field has no static quantiles');
+  t.deepEqual(legendBreaks(), [10.5, 50.5, 50.5, 90.5], 'the legend uses the import sample extent');
+  t.end();
+});
+
+test('#VectorTileLayer -> switching stroke fields drops unsupported Quantile and uses sampled bounds', async t => {
+  const metadata = {fields: [], minZoom: 0};
+  await getFieldsFromTile({
+    metadata,
+    tileSource: {
+      getTileData: async () => ['10.5', '30.5', '90.5'].map(value => ({properties: {value}}))
+    }
+  });
+  const [value] = metadata.fields;
+  const domainQuantiles = {z: [0], quantiles: [[0, 20, 40, 60, 80]]};
+  const score = {name: 'score', type: 'real', filterProps: {domainQuantiles}};
+  const {layer, feature, render, setColorChannel, toggle} = dynamicColorFixture(value, score);
+  toggle(true);
+  layer.updateLayerVisConfig({
+    stroked: true,
+    strokeColorRange: {...layer.config.visConfig.strokeColorRange, colors: ['#000000', '#ffffff']}
+  });
+  setColorChannel({strokeColorField: score, strokeColorScale: 'quantile'}, 'strokeColor');
+  t.deepEqual(layer.config.strokeColorDomain, domainQuantiles, 'first field uses static quantiles');
+
+  setColorChannel({strokeColorField: value}, 'strokeColor');
+  t.equal(layer.config.strokeColorScale, 'quantize', 'field picker falls back to Quantize');
+  t.notOk(layer.getScaleOptions('strokeColor').includes('quantile'), 'stroke omits Quantile');
+  t.ok(layer.getScaleOptions('color').includes('quantile'), 'dynamic fill still offers Quantile');
+  t.deepEqual(layer.config.strokeColorDomain, [10.5, 90.5], 'stroke uses the inferred extent');
+  const {getLineColor} = render().props;
+  t.deepEqual(getLineColor(feature('30.5')), [0, 0, 0], 'lower stroke uses the first color');
+  t.deepEqual(getLineColor(feature('90.5')), [255, 255, 255], 'upper stroke uses the last color');
+
+  setColorChannel({strokeColorField: null}, 'strokeColor');
+  t.equal(layer.config.strokeColorScale, 'quantile', 'clearing restores the stroke default');
+  setColorChannel({strokeColorField: score}, 'strokeColor');
+  t.deepEqual(layer.config.strokeColorDomain, domainQuantiles, 'uses quantiles after reselection');
+  t.end();
+});
+
+test('#VectorTileLayer -> disabling Dynamic Color drops pending viewport updates', t => {
+  const {layer, feature, tile, render, toggle, setColorChannel, legendBreaks} =
+    dynamicColorFixture();
+  const clock = sinon.useFakeTimers(Date.now(), 'Date', 'setTimeout', 'clearTimeout');
+  try {
+    toggle(true);
+    setColorChannel({colorScale: 'quantile'});
+    const {onViewportLoad} = render().props;
+    onViewportLoad([tile('first', [20, 30, 40])]);
+    onViewportLoad([tile('next', [100, 200, 300])]);
+    t.deepEqual(legendBreaks(), [20, 30, 30, 40], 'first viewport provides Quantile breaks');
+
+    toggle(false);
+    t.equal(layer.config.colorScale, 'quantize', 'metadata without quantiles uses Quantize');
+    t.deepEqual(legendBreaks(), [0, 500, 500, 1000], 'static breaks return on the toggle');
+    t.deepEqual(render().props.getFillColor(feature(125)), [0, 0, 0], 'fill uses the static scale');
+
+    clock.tick(500);
+    t.deepEqual(
+      legendBreaks(),
+      [0, 500, 500, 1000],
+      'queued viewport cannot overwrite static breaks'
+    );
+    t.deepEqual(render().props.getFillColor(feature(125)), [0, 0, 0], 'fill stays static');
+  } finally {
+    clock.restore();
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> Dynamic Color follows scale changes and keeps sparse Quantile breaks', t => {
+  const {feature, tile, render, toggle, setColorChannel, refreshDomain, legendBreaks} =
+    dynamicColorFixture();
+  const clock = sinon.useFakeTimers(Date.now(), 'Date', 'setTimeout', 'clearTimeout');
+  try {
+    toggle(true);
+    const {onViewportLoad} = render().props;
+    onViewportLoad([tile('viewport', [10, 20, 30, 100])]);
+    t.deepEqual(legendBreaks(), [10, 55, 55, 100], 'Quantize uses the viewport extent');
+    t.deepEqual(
+      render().props.getFillColor(feature(30)),
+      [0, 0, 0],
+      'fill uses the Quantize break'
+    );
+
+    setColorChannel({colorScale: 'quantile'});
+    t.deepEqual(legendBreaks(), [10, 25, 25, 100], 'Quantile immediately uses the viewport sample');
+    t.deepEqual(
+      render().props.getFillColor(feature(30)),
+      [255, 255, 255],
+      'fill uses the Quantile break'
+    );
+
+    onViewportLoad([tile('sparse', [100, 300])]);
+    refreshDomain();
+    t.deepEqual(legendBreaks(), [100, 200, 200, 300], 'domain refresh retains both sample values');
+    t.deepEqual(
+      render().props.getFillColor(feature(150)),
+      [0, 0, 0],
+      'fill keeps the sparse Quantile break'
+    );
+
+    setColorChannel({colorScale: 'quantize'});
+    t.deepEqual(legendBreaks(), [100, 200, 200, 300], 'switching back uses the current extent');
+    t.deepEqual(
+      render().props.getFillColor(feature(250)),
+      [255, 255, 255],
+      'fill follows the current extent'
+    );
+  } finally {
+    clock.restore();
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> Dynamic Quantize uses fresh rows at the same tile coordinates', async t => {
+  const {feature, render, toggle, setSource, legendBreaks} = dynamicColorFixture();
+  const manager = new LayerManager(device, {
+    viewport: new WebMercatorViewport({width: 64, height: 64, zoom: 0})
+  });
+  const clock = sinon.useFakeTimers(Date.now(), 'Date', 'setTimeout', 'clearTimeout');
+  const update = async () => {
+    const deck = render();
+    manager.setLayers([deck]);
+    clock.tick(0);
+    await Promise.all(deck.state.tileset.selectedTiles.map(tile => tile.data));
+    manager.updateLayers();
+    clock.tick(500);
+    return deck.state.tileset.selectedTiles.map(tile => tile.id);
+  };
+  try {
+    const initial = sinon.spy(async () => [feature(10), feature(30)]);
+    setSource(initial);
+    toggle(true);
+    const coordinates = await update();
+    t.deepEqual(legendBreaks(), [10, 20, 20, 30], 'first tile load provides the extent');
+    const requests = initial.callCount;
+    await update();
+    t.equal(initial.callCount, requests, 'a new fill domain does not request tiles again');
+
+    const replacement = sinon.spy(async () => [feature(100), feature(300)]);
+    setSource(replacement);
+    t.deepEqual(await update(), coordinates, 'the viewport keeps the same tile coordinates');
+    t.ok(replacement.called, 'same-URL source replacement reloads the selected tiles');
+    t.deepEqual(legendBreaks(), [100, 200, 200, 300], 'legend uses the replacement extent');
+    manager.setLayers([render()]);
+    const points = manager.getLayers().find(item => item.id.endsWith('-points-circle'));
+    const {instanceFillColors} = points.getAttributeManager().getAttributes();
+    t.deepEqual(
+      Array.from(instanceFillColors.value.slice(0, 3)),
+      [0, 0, 0],
+      'cached deck sublayers draw the replacement extent'
+    );
+  } finally {
+    toggle(false);
+    manager.finalize();
+    clock.restore();
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> Dynamic Color follows the time-indexed property used by fill', t => {
+  const {feature, render, toggle, setColorChannel, setTime, legendBreaks} = dynamicColorFixture();
+  const [start, end] = [1577836800000, 1609459200000];
+  const indexed = {
+    name: 'indexed',
+    type: 'real',
+    filterProps: {domain: [0, 1000]},
+    indexBy: {
+      type: 'timestamp',
+      mappedValue: {[start]: 'value', [end]: 'later'},
+      timeDomain: {domain: [start, end]}
+    }
+  };
+  const clock = sinon.useFakeTimers(Date.now(), 'Date', 'setTimeout', 'clearTimeout');
+  try {
+    setColorChannel({colorField: indexed});
+    toggle(true);
+    setTime(start);
+    render().props.onViewportLoad([
+      {
+        id: 'indexed-tile',
+        content: [feature(10, {later: 90}), feature(20, {later: 100}), feature(100, {later: 200})]
+      }
+    ]);
+    t.deepEqual(legendBreaks(), [10, 55, 55, 100], 'Quantize uses the first frame');
+    setTime(end);
+    t.deepEqual(legendBreaks(), [90, 145, 145, 200], 'Quantize follows the next frame');
+    t.deepEqual(
+      render().props.getFillColor(feature(200, {later: 100})),
+      [0, 0, 0],
+      'fill uses the same frame'
+    );
+
+    setColorChannel({colorScale: 'quantile'});
+    t.deepEqual(legendBreaks(), [90, 100, 100, 200], 'Quantile samples the current frame');
+    setTime(start);
+    t.deepEqual(legendBreaks(), [10, 20, 20, 100], 'Quantile follows the frame change');
+    t.deepEqual(
+      render().props.getFillColor(feature(15, {later: 150})),
+      [0, 0, 0],
+      'fill follows the frame change'
+    );
+  } finally {
+    clock.restore();
   }
   t.end();
 });
@@ -138,6 +505,163 @@ function categoricalFilterFixture() {
   };
   return {layer, table, features, filter, render};
 }
+
+function integerTileTable(id, ranges = [{}]) {
+  const table = new KeplerTable({info: {id, type: 'vector-tile'}, color: [0, 0, 0]});
+  const {fields} = parseVectorMetadata({
+    layers: ranges.map((bounds, index) => ({
+      name: `source-${index}`,
+      fields: [{name: 'grade', type: 'int32', ...bounds}]
+    }))
+  });
+  table.updateSchema({fields, rows: []});
+  return table;
+}
+
+function integerTileFilterState(...tables) {
+  const state = {
+    ...INITIAL_VIS_STATE,
+    datasets: Object.fromEntries(tables.map(table => [table.id, table])),
+    filters: [getDefaultFilter({dataId: tables[0].id})]
+  };
+  return setFilterUpdater(state, {idx: 0, prop: 'name', value: 'grade'});
+}
+
+test('#VectorTileLayer -> merging numeric filter ranges preserves the height scale', t => {
+  for (const type of ['float64', 'int32']) {
+    const table = integerTileTable('population', [
+      {type, min: 1, max: 11985},
+      {type, min: 1, max: 4781},
+      {type, min: 1, max: 32389}
+    ]);
+    const layer = new VectorTileLayer({id: 'population-layer', dataId: table.id});
+    layer.config.heightField = table.fields[0];
+    t.deepEqual(
+      layer.calculateLayerDomain(table, layer.visualChannels.height),
+      [1, 11985],
+      `${type}: height uses the first source layer's range`
+    );
+    t.deepEqual(
+      table.getColumnFilterProps('grade').domain,
+      [1, 32389],
+      `${type}: the filter covers every source layer`
+    );
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> restoring a saved range distinguishes an empty sample from observed bounds', async t => {
+  for (const [sample, expected] of [
+    [async () => [], [15, 32]],
+    [async () => Promise.reject(new Error('unavailable tile')), [15, 32]],
+    [async () => [{properties: {grade: 0}}, {properties: {grade: 1}}], [0, 1]]
+  ]) {
+    const metadata = parseVectorMetadata({
+      minZoom: 0,
+      layers: [{name: 'roads', fields: [{name: 'grade', type: 'int'}]}]
+    });
+    await getFieldsFromTile({metadata, tileSource: {getTileData: sample}});
+    const table = new KeplerTable({info: {id: 'roads', type: 'vector-tile'}, color: [0, 0, 0]});
+    table.updateSchema({fields: metadata.fields, rows: []});
+    const saved = {id: 's', dataId: ['roads'], name: ['grade'], type: 'range', value: [15, 32]};
+    const {validated} = validateFiltersUpdateDatasets(
+      {...INITIAL_VIS_STATE, datasets: {roads: table}},
+      [saved]
+    );
+    t.deepEqual(validated[0].value, expected);
+    t.ok(validated[0].domain[1] >= expected[1], 'slider includes the restored selection');
+  }
+  t.end();
+});
+
+async function checkIntegerTileMatches(t, minGrade, type, secondType = type, spacing = 1) {
+  const table = integerTileTable('tiles', [
+    {type, min: minGrade, max: minGrade + 10},
+    {type: secondType, min: 0, max: 10}
+  ]);
+  const initial = integerTileFilterState(table);
+  t.deepEqual(initial.filters[0].domain, [0, minGrade + 10], 'the slider includes both sources');
+  const layer = new VectorTileLayer({id: 'tiles', dataId: table.id});
+  const grades = [minGrade, minGrade + spacing, minGrade + 8];
+  const features = grades.map((grade, index) => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [index, 0]},
+    properties: {grade}
+  }));
+  const manager = new LayerManager(device, {
+    viewport: new WebMercatorViewport({width: 64, height: 64, zoom: 2})
+  });
+  try {
+    for (const [low, high] of [
+      [grades[0], grades[0]],
+      [grades[0] + spacing / 2, grades[1]],
+      [grades[1], grades[1]],
+      [grades[1], grades[2]]
+    ]) {
+      const state = setFilterUpdater(initial, {idx: 0, prop: 'value', value: [low, high]});
+      const dataset = state.datasets[table.id];
+      const data = layer.formatLayerData(state.datasets, undefined, {});
+      const [mvt] = layer.renderLayer({
+        dataset,
+        data: {...data, tileSource: {}},
+        gpuFilter: dataset.gpuFilter,
+        mapState: INITIAL_MAP_STATE,
+        animationConfig: {},
+        layerCallbacks: {},
+        visible: true
+      });
+      manager.setLayers([
+        layer.renderSubLayers({
+          ...mvt.props,
+          id: 'integer-tile',
+          data: features,
+          tile: {index: {z: 2}}
+        })
+      ]);
+      const points = manager.getLayers().find(l => l.id.endsWith('-points-circle'));
+      const {filterValues: attribute, filterCategoryValues} = points
+        .getAttributeManager()
+        .getAttributes();
+      const accepted = points.state.categoryMap[0][1];
+      const [min, max] = points.props.filterRange[0].map(Math.fround);
+      // Compare the uploaded attribute against the shader's float32 bounds.
+      const stride = attribute.getBufferLayout().byteStride;
+      const bytes = await attribute.getBuffer().readAsync(0, grades.length * stride);
+      const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+      const matches = grades.filter((_, index) => {
+        const value = floats[(index * stride) / Float32Array.BYTES_PER_ELEMENT];
+        const category = filterCategoryValues.value[filterCategoryValues.isConstant ? 0 : index];
+        return category === accepted && value >= min && value <= max;
+      });
+      t.deepEqual(
+        matches,
+        grades.filter(grade => grade >= low && grade <= high),
+        `rendered features match the selected range [${low}, ${high}]`
+      );
+      t.notOk(attribute.getValue().filterValues64Low, 'one float32 filter attribute suffices');
+    }
+  } finally {
+    manager.finalize();
+  }
+}
+
+test('#VectorTileLayer -> fractional selections at the float32 integer boundary stay exact', async t => {
+  await checkIntegerTileMatches(t, 2 ** 24 - 10, 'int32');
+  t.end();
+});
+
+test('#VectorTileLayer -> an exact integer filter distinguishes adjacent values across source layers', async t => {
+  await checkIntegerTileMatches(t, 100000000, 'int32');
+  await checkIntegerTileMatches(t, 100000000, 'float64', 'int32');
+  await checkIntegerTileMatches(t, 100000000, 'float64');
+  await checkIntegerTileMatches(t, 100, 'float64', 'float64', 0.000001);
+  t.end();
+});
+
+test('#VectorTileLayer -> uploaded int64 predicates distinguish adjacent safe integers on cached tiles', async t => {
+  await checkIntegerTileMatches(t, 2 ** 52 + 2 ** 27, 'int64');
+  t.end();
+});
 
 test('#VectorTileLayer -> preserves a zero stroke width', t => {
   const {layer, render} = categoricalFilterFixture();

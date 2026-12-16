@@ -105,6 +105,12 @@ describe('RangeBrush interaction', () => {
     expect(props.onBrush).toHaveBeenCalledTimes(calls);
   });
 
+  test('snaps both overlay endpoints when an edge matches the previous selection', () => {
+    const {container, props} = setup({value: [23, 63], step: 10});
+    drag(element(container, '.overlay'), 140, 126);
+    expect(props.onBrush).toHaveBeenLastCalledWith(60, 70);
+  });
+
   test.each([true, false])(
     'refreshes brush coverage and centers handles after a height change (ranged=%s)',
     isRanged => {
@@ -138,6 +144,35 @@ describe('RangeBrush interaction', () => {
       });
     }
   );
+
+  test.each([
+    {handle: 'e', start: 126, end: 153, expected: [23, 80]},
+    {handle: 'w', start: 46, end: 11, expected: [10, 63]},
+    {handle: 'e', start: 126, end: 48, expected: [23, 23]},
+    {handle: 'e', start: 126, end: 21, expected: [10, 23]}
+  ])(
+    'keeps the stationary endpoint exact while dragging handle $handle',
+    ({handle, start, end, expected}) => {
+      const {container, props} = setup({value: [23, 63], step: 10});
+      drag(element(container, `.handle--${handle}`), start, end);
+      expect(props.onBrush).toHaveBeenLastCalledWith(...expected);
+    }
+  );
+
+  test('clicking a handle after the range collapses preserves its exact value', () => {
+    const {container, props, update} = setup({value: [23, 63], step: 10});
+    const handle = element(container, '.handle--e');
+    drag(handle, 126, 48);
+    expect(props.onBrush).toHaveBeenLastCalledWith(23, 23);
+    update({value: [23, 23]});
+    jest.mocked(props.onBrush).mockClear();
+
+    fireEvent.mouseDown(handle, {clientX: 46, button: 0, view: window});
+    fireEvent.mouseUp(window, {clientX: 46, button: 0, view: window});
+
+    expect(props.onBrush).not.toHaveBeenCalled();
+    expect(selection(container)).toEqual([46, 0]);
+  });
 
   test('snaps to marks while keeping the exact lower domain boundary', () => {
     const {container, props} = setup({marks: [10, 25, 50, 100]});

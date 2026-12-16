@@ -274,6 +274,7 @@ export default class DonutLayer extends Layer {
     const props = this.getDefaultDeckLayerProps(opts);
     const categories = this.getCategories();
     const {radius, showTotal} = this.config.visConfig;
+    const totalVisible = showTotal && radius >= 12;
     const requestedSize = this.config.visConfig.clusterRadius;
     const groupingSize = Number.isFinite(requestedSize) && requestedSize > 0 ? requestedSize : 90;
     const points = this.aggregate(
@@ -321,7 +322,8 @@ export default class DonutLayer extends Layer {
       stroked: false,
       filled: true,
       getRadius: () => radius,
-      getFillColor: [255, 255, 255],
+      fillCenter: totalVisible,
+      getFillColor: [32, 36, 42],
       // A translucent white highlight brightens each segment without replacing its color.
       autoHighlight: true,
       highlightColor: [255, 255, 255, 48],
@@ -333,26 +335,21 @@ export default class DonutLayer extends Layer {
         getRadius: [radius]
       }
     });
-    const labels = showTotal
+    const labels = totalVisible
       ? [
           new TextLayer<DonutPoint, DataFilterExtensionProps<DonutPoint>>({
             ...shared,
             id: globeMode ? `${this.id}-totals-globe` : `${this.id}-totals`,
             pickable: false,
             billboard: true,
-            getText: point =>
-              radius < 12 ? '' : point.total === null ? '?' : totalFormatter.format(point.total),
+            getText: point => (point.total === null ? '?' : totalFormatter.format(point.total)),
             getSize: 11,
             getColor: [255, 255, 255],
             ...(globeMode
               ? {_subLayerProps: {characters: {type: EnhancedMultiIconLayer as any}}}
               : null),
             getTextAnchor: 'middle',
-            getAlignmentBaseline: 'center',
-            updateTriggers: {
-              ...shared.updateTriggers,
-              getText: [radius]
-            }
+            getAlignmentBaseline: 'center'
           })
         ]
       : [];

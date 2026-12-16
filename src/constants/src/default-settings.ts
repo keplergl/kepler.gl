@@ -1005,6 +1005,8 @@ export const NO_VALUE_COLOR: RGBAColor = [0, 0, 0, 0];
 /** Visible gray used when a color field has no value and missing features should stay on the map. */
 export const MISSING_VALUE_COLOR: RGBAColor = [128, 128, 128, 255];
 
+export const LEGEND_FADE_FACTOR = 0.15;
+
 export const DEFAULT_PICKING_RADIUS = 3;
 
 export const OVERLAY_BLENDINGS = {

@@ -119,7 +119,14 @@ function ColorScaleSelectorFactory(
       <DropdownList {...props} />
       <DropdownPropContext.Consumer>
         {(context: any) => (
-          <DropdownBottom>
+          <DropdownBottom
+            onKeyDown={event => {
+              // Keep Tab navigation within the editor from selecting a scale in the typeahead.
+              if (event.key === 'Tab') {
+                event.stopPropagation();
+              }
+            }}
+          >
             <ColorBreaksPanel {...context} />
           </DropdownBottom>
         )}

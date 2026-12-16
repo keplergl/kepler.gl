@@ -23,8 +23,9 @@ import {
   getLayerDataTime,
   isLayerAgeStyle
 } from './layer-age-style';
+import {applyLegendDimming} from './layer-legend-highlight';
 import {diffUpdateTriggers} from './layer-update';
-import {textLabelDeckLayerId} from './layer-text-label';
+import {getMultilinePointOffset, textLabelDeckLayerId} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
 import {getEndpointBrushingTarget} from './brushing';
 import {getSatisfiedColumnMode, FindDefaultLayerPropsReturnValue} from './layer-utils';
@@ -63,7 +64,13 @@ import {
   isArrowTable
 } from '@kepler.gl/utils';
 import {generateHashId, toArray, notNullorUndefined} from '@kepler.gl/common-utils';
-import {Datasets, GpuFilter, KeplerTable, copyTableAndUpdate} from '@kepler.gl/table';
+import {
+  Datasets,
+  GpuFilter,
+  KeplerTable,
+  LayerDomainRequest,
+  copyTableAndUpdate
+} from '@kepler.gl/table';
 import {
   AggregatedBin,
   ColorRange,
@@ -182,6 +189,10 @@ export const LAYER_ID_LENGTH = 6;
 
 const MAX_SAMPLE_SIZE = 5000;
 const defaultDomain: [number, number] = [0, 1];
+
+type PolygonDomainUpdate = LayerDomainRequest & {
+  apply: (domain: VisualChannelDomain) => void;
+};
 const dataFilterExtension = new DataFilterExtension({
   filterSize: MAX_GPU_FILTERS,
   countItems: getApplicationConfig().useOnFilteredItemsChange ?? false
@@ -268,7 +279,12 @@ class Layer implements KeplerLayer {
   _oldDataUpdateTriggers: any;
 
   private ageStyleCache?: AgeStyleAccessorCache;
-  private ageStyleRowAccessor: (datum: any) => any = datum => datum;
+  private visualChannelRowAccessor: (datum: any) => any = datum => datum;
+
+  get supportsLegendHighlight(): boolean {
+    // Both styles require source rows and per-feature color accessors.
+    return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
+  }
 
   get supportsAgeStyle(): boolean {
     return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
@@ -709,6 +725,15 @@ class Layer implements KeplerLayer {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   renderLayer(...args: any[]): any[] {
     return [];
+  }
+
+  renderLayerWithLegend(opts) {
+    return applyLegendDimming(
+      this.renderLayer(opts),
+      opts,
+      this.visualChannelRowAccessor,
+      this.type === 'geojson' ? undefined : opts.objectHovered?.object
+    );
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1320,7 +1345,7 @@ class Layer implements KeplerLayer {
       }
     });
 
-    this.ageStyleRowAccessor = dataAccessor(dataContainer);
+    this.visualChannelRowAccessor = dataAccessor(dataContainer);
     return attributeAccessors;
   }
 
@@ -1529,19 +1554,52 @@ class Layer implements KeplerLayer {
     if (!table) {
       return this;
     }
-    Object.values(this.visualChannels).forEach(channel => {
-      const {scale} = channel;
-      const scaleType = this.config[scale];
-      // ordinal domain is based on dataContainer, if only filter changed
-      // no need to update ordinal domain
-      if (!newFilter || scaleType !== SCALE_TYPES.ordinal) {
-        const {domain} = channel;
-        const updatedDomain = this.calculateLayerDomain(table, channel);
-        this.updateLayerConfig({[domain]: updatedDomain});
+    // Ordinal domains are based on the whole data container.
+    const channels = Object.values(this.visualChannels);
+    const shouldUpdate = (channel: VisualChannel) =>
+      !newFilter || this.config[channel.scale] !== SCALE_TYPES.ordinal;
+    if (
+      getApplicationConfig().enablePolygonFilteredLayerDomains &&
+      table.filteredIndexByLayer?.[this.id] &&
+      typeof table.getColumnLayerDomainForLayer === 'function' &&
+      typeof table.getColumnLayerDomainsForLayer === 'function' &&
+      this.calculateLayerDomain === Layer.prototype.calculateLayerDomain
+    ) {
+      this.updatePolygonLayerDomains(table, channels.filter(shouldUpdate));
+      return this;
+    }
+
+    channels.forEach(channel => {
+      if (shouldUpdate(channel)) {
+        this.updateLayerConfig({[channel.domain]: this.calculateLayerDomain(table, channel)});
       }
     });
-
     return this;
+  }
+
+  private updatePolygonLayerDomains(table: KeplerTable, channels: VisualChannel[]) {
+    const requests: PolygonDomainUpdate[] = [];
+    for (const channel of channels) {
+      const field = this.config[channel.field];
+      if (!field) {
+        this.updateLayerConfig({[channel.domain]: defaultDomain});
+        continue;
+      }
+      requests.push({
+        field,
+        scaleType: this.config[channel.scale],
+        range: this.config.visConfig[channel.range],
+        apply: domain => this.updateLayerConfig({[channel.domain]: domain})
+      });
+    }
+    const extra = this.getAdditionalPolygonDomain(table);
+    if (extra) requests.push(extra);
+    const domains = table.getColumnLayerDomainsForLayer(this, requests);
+    requests.forEach(({apply}, i) => apply(domains[i] ?? defaultDomain));
+  }
+
+  protected getAdditionalPolygonDomain(_table: KeplerTable): PolygonDomainUpdate | undefined {
+    return undefined;
   }
 
   getDataset(datasets) {
@@ -1632,7 +1690,7 @@ class Layer implements KeplerLayer {
       this.ageStyleCache = undefined;
       return opts;
     }
-    const rowAccessor = this.ageStyleRowAccessor;
+    const rowAccessor = this.visualChannelRowAccessor;
     const getTimestamp = datum => field.valueAccessor(rowAccessor(datum));
     const cache = this.ageStyleCache ?? (this.ageStyleCache = new AgeStyleAccessorCache());
     cache.update([style, field, time, dataset.dataContainer, dataset.dataRevision, rowAccessor]);
@@ -1710,7 +1768,12 @@ class Layer implements KeplerLayer {
     }
 
     const range = this.config.visConfig[visualChannel.range];
-    return dataset.getColumnLayerDomain(field, scaleType, range) || defaultDomain;
+    const domain =
+      getApplicationConfig().enablePolygonFilteredLayerDomains &&
+      typeof dataset.getColumnLayerDomainForLayer === 'function'
+        ? dataset.getColumnLayerDomainForLayer(field, scaleType, this, range)
+        : dataset.getColumnLayerDomain(field, scaleType, range);
+    return domain || defaultDomain;
   }
 
   hasHoveredObject(objectInfo) {
@@ -1775,6 +1838,8 @@ class Layer implements KeplerLayer {
     // layers / 3D view write depth, so coplanar 2D layers still stack by order.
     return {
       id: this.id,
+      // Render passes can override id. Keep their owner across deferred pick events.
+      keplerLayerId: this.id,
       idx,
       coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
       pickable: true,
@@ -1856,8 +1921,12 @@ class Layer implements KeplerLayer {
           ? GeoArrowTextLayer
           : TextLayer;
         const getText = animationConfig ? f => d.getText(f, animationConfig) : d.getText;
+        const pixelOffset = getPixelOffset(textLabel[i]);
         const background = userBackground || collisionEnabled;
         const angle = data.textLabelAngles?.[i];
+        const extraLines =
+          (textLabel[i].alignment !== 'center' || (angle && textLabel[i].anchor !== 'middle')) &&
+          d.extraLines;
         // Distinct id when collision is on so deck.gl does not rematch the
         // previous TextLayer. Matching would keep a stale collisionPriorities
         // attribute after the extension is removed, and skip initializeState
@@ -1903,7 +1972,9 @@ class Layer implements KeplerLayer {
             getPosition,
             getFiltered,
             characterSet: d.characterSet,
-            getPixelOffset: getPixelOffset(textLabel[i]),
+            getPixelOffset: extraLines
+              ? getMultilinePointOffset(textLabel[i], pixelOffset, extraLines, angle?.getAngle)
+              : pixelOffset,
             getSize: PROJECTED_PIXEL_SIZE_MULTIPLIER,
             sizeScale: textLabel[i].size,
             fontWeight: textLabel[i].weight ?? DEFAULT_TEXT_LABEL.weight,
@@ -1946,11 +2017,16 @@ class Layer implements KeplerLayer {
               getPixelOffset: {
                 ...updateTriggers.getRadius,
                 ...updateTriggers.getPointRadius,
-                latitude: mapState.latitude,
-                zoom: mapState.zoom,
-                globe: isGlobeMode,
-                zoomOffset: mapState.zoomOffset,
-                scale: mapState.scale,
+                ...(extraLines ? {extraLines, angleField: textLabel[i].angleField} : {}),
+                ...(extraLines && Array.isArray(pixelOffset)
+                  ? {x: pixelOffset[0], y: pixelOffset[1]}
+                  : {
+                      latitude: mapState.latitude,
+                      zoom: mapState.zoom,
+                      globe: isGlobeMode,
+                      zoomOffset: mapState.zoomOffset,
+                      scale: mapState.scale
+                    }),
                 radius: this.config.visConfig.radius,
                 fixedRadius: this.meta.fixedRadius ?? this.config.visConfig.fixedRadius,
                 size: textLabel[i].size,

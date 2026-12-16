@@ -78,6 +78,16 @@ Check the exported HTML's script URL: its JavaScript bundle must support the
 configured layers/controls. `save_to_html()` has no `kepler_gl_version`
 argument. Pass `center_map=False` to preserve a saved latitude, longitude, and zoom across releases.
 
+### `.save_to_image(file_name="keplergl_map.png", width=1280, height=720, legend=False, charts=False, transparent_background=False, timeout=90)`
+
+Writes a PNG from a notebook or a plain Python script. No widget has to be displayed. The image is a new render of the same data and config as `save_to_html()`, captured by kepler.gl's Export Image action in headless Chromium.
+
+Requires `pip install 'keplergl[image]'` and `python -m playwright install chromium`, plus network access to the kepler.gl CDN and basemap tiles. `width` and `height` are PNG pixels (each edge 1–8192, product ≤ 25,000,000), not the notebook widget height. `legend=True` draws the legend. `file_name=None` returns the PNG bytes without writing a file. `center_map` follows `save_to_html()`.
+
+```python
+map_1.save_to_image(file_name='cities.png', width=1600, height=900, legend=True)
+```
+
 ### `.config`
 
 Read or assign the map configuration dict with `map.config`, then save and reuse.

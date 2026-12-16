@@ -16,6 +16,7 @@ import {
   getProjectStatusCommand
 } from './project-commands';
 import {getLayerOptionsCommand} from './layer-options-command';
+import {getLoadDataCommand} from './load-data-command';
 import {getLayerLabelsCommand, getSetLayerLabelsCommand} from './layer-labels-command';
 import {getTooltipFieldsCommand, getSetTooltipFieldsCommand} from './tooltip-fields-command';
 import type {KeplerContext, RoomCommand, RoomCommandResult} from './types';
@@ -143,6 +144,22 @@ function serve(raw: unknown) {
       } as Response)
   );
 }
+
+// loaders.gl needs a streaming File, which jsdom does not provide.
+async function withNodeFileApi<T>(load: () => Promise<T>): Promise<T> {
+  const {Blob, File, Response} = global;
+  Object.assign(global, {
+    Blob: require('node:buffer').Blob,
+    File: require('node:buffer').File,
+    Response: require('node-fetch').Response
+  });
+  try {
+    return await load();
+  } finally {
+    Object.assign(global, {Blob, File, Response});
+  }
+}
+
 const originalFetch = global.fetch;
 beforeEach(() => serve(fixture()));
 afterEach(() => {
@@ -440,6 +457,40 @@ it('preserves the current project when a replacement CSV reference returns 404',
   });
 });
 
+it('reopens a reference-mode project containing a CSV loaded from a data URL', async () => {
+  const {ctx} = setup();
+  const csv = 'id,lat,lng\n1,37.77,-122.42\n2,37.78,-122.42\n';
+  const url = `data:text/csv;base64,${btoa(csv)}`;
+  global.fetch = jest.fn().mockImplementationOnce(async () => ({
+    ok: true,
+    blob: async () => new Blob([csv], {type: 'text/csv'})
+  }));
+  const loaded = await withNodeFileApi(() =>
+    execute(getLoadDataCommand(ctx), {url, datasetName: 'data-url-csv'})
+  );
+  expect(loaded).toMatchObject({success: true});
+  const saved = await execute(getSaveProjectCommand(ctx), {
+    dataMode: 'references',
+    includeCredentials: false
+  });
+  expect(saved).toMatchObject({success: true});
+  const project = JSON.parse(saved.data.artifact.text);
+  expect(project.datasets[0].data.allData).toEqual([
+    [1, 37.77, -122.42],
+    [2, 37.78, -122.42]
+  ]);
+  serve(project);
+
+  const other = setup();
+  expect(await execute(getOpenProjectCommand(other.ctx), {url: '/saved.json'})).toMatchObject({
+    success: true
+  });
+  const table = other.ctx.getVisState().datasets[loaded.data.datasetId];
+  expect(table.label).toBe('data-url-csv');
+  expect(table.dataContainer.numRows()).toBe(2);
+  expect(table.dataContainer.valueAt(1, 1)).toBe(37.78);
+});
+
 it('replaces the map with referenced data using one fetch per source', async () => {
   const {ctx} = setup();
   const open = getOpenProjectCommand(ctx);
@@ -460,19 +511,9 @@ it('replaces the map with referenced data using one fetch per source', async () 
       : fetchOther(url, options)
   );
 
-  // Node File implements stream() as expected by loaders.gl; jsdom File does not.
-  const {Blob: nodeBlob, File: nodeFile} = require('node:buffer');
-  const {Blob: testBlob, File: testFile, Response: testResponse} = global;
-  global.Blob = nodeBlob;
-  global.File = nodeFile;
-  global.Response = require('node-fetch').Response;
-  try {
-    expect(await execute(open, {url: '/replacement.json'})).toMatchObject({success: true});
-  } finally {
-    global.Blob = testBlob;
-    global.File = testFile;
-    global.Response = testResponse;
-  }
+  expect(await withNodeFileApi(() => execute(open, {url: '/replacement.json'}))).toMatchObject({
+    success: true
+  });
 
   const table = ctx.getVisState().datasets.second;
   expect(table).not.toBe(oldTable);

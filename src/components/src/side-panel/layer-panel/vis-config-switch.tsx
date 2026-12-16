@@ -55,6 +55,7 @@ function VisConfigSwitchFactory(InfoHelper: ReturnType<typeof InfoHelperFactory>
         <div className="vis-config-switch__switch">
           <Switch
             checked={config.visConfig[property]}
+            disabled={disabled}
             id={`${id}-${property}-switch`}
             onChange={() => onChange({[property]: !config.visConfig[property]})}
           />

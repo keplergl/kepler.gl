@@ -52,7 +52,7 @@ export default {
   },
   panel: {
     text: {
-      label: 'etiqueta',
+      label: 'Etiquetas',
       labelWithId: 'Etiqueta {labelId}',
       fontSize: 'Tamaño de fuente',
       fontWeight: 'Peso de fuente',
@@ -60,7 +60,24 @@ export default {
       backgroundColor: 'Color de fondo',
       textAnchor: 'Anclaje del texto',
       alignment: 'Alineación',
-      addMoreLabel: 'Añadir más etiquetas',
+      position: {
+        label: 'Posición',
+        aboveLeft: 'Arriba a la izquierda',
+        above: 'Arriba',
+        aboveRight: 'Arriba a la derecha',
+        left: 'A la izquierda',
+        center: 'Centro',
+        right: 'A la derecha',
+        belowLeft: 'Abajo a la izquierda',
+        below: 'Abajo',
+        belowRight: 'Abajo a la derecha'
+      },
+      addMoreLabel: 'Añadir etiqueta',
+      showSettings: 'Mostrar la configuración de las etiquetas',
+      hideSettings: 'Ocultar la configuración de las etiquetas',
+      removeLabel: 'Eliminar la etiqueta del campo {field}',
+      changeField: 'Cambiar el campo {field}',
+      font: 'Fuente',
       outlineWidth: 'Ancho del contorno',
       outlineColor: 'Color del contorno',
       collisionEnabled: 'Ocultar etiquetas superpuestas'
@@ -91,6 +108,7 @@ export default {
     coverage: 'Cobertura',
     stroke: 'Trazo',
     strokeWidth: 'Grosor de trazo',
+    hoverOutlineWidth: 'Grosor del contorno al pasar el cursor',
     strokeColor: 'Color de trazo',
     basic: 'Básico',
     trailLength: 'Longitud de pista',

@@ -5,6 +5,7 @@
 import test from 'tape-catch';
 import sinon from 'sinon';
 import {latLngToCell} from 'h3-js';
+import {lonLatToCell, u64ToHex} from 'a5-js';
 import * as arrow from 'apache-arrow';
 import {console as Console} from 'global/window';
 
@@ -1673,10 +1674,8 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     ])
   );
 
-  const expected5 = [
-    expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}
-  ];
+  const blue = {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}, alignment: 'bottom'};
+  const expected5 = [expectedTextLabel1, blue];
   t.deepEqual(nextState5.layers[0].config.textLabel, expected5, 'should add text label taro');
 
   // // add 1 more label
@@ -1689,8 +1688,8 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
   );
   const expected6 = [
     expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}},
-    {...DEFAULT_TEXT_LABEL, field: {name: 'cat', valueAccessor}}
+    blue,
+    {...DEFAULT_TEXT_LABEL, field: {name: 'cat', valueAccessor}, alignment: 'top'}
   ];
   t.deepEqual(nextState6.layers[0].config.textLabel, expected6, 'should add text label cat');
 
@@ -1699,10 +1698,7 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     nextState6,
     VisStateActions.layerTextLabelChange(nextState6.layers[0], 2, 'field', null)
   );
-  const expected7 = [
-    expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}
-  ];
+  const expected7 = [expectedTextLabel1, blue];
   t.deepEqual(nextState7.layers[0].config.textLabel, expected7, 'should remove text label cat');
 
   // remove label with all
@@ -1712,7 +1708,7 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
       {name: 'blue', valueAccessor}
     ])
   );
-  const expected8 = [{...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}];
+  const expected8 = [blue];
   t.deepEqual(nextState8.layers[0].config.textLabel, expected8, 'should remove text label blue');
 
   // enable GPU collision filtering for all labels
@@ -1726,6 +1722,52 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     'should enable collision filtering on all text labels'
   );
 
+  t.end();
+});
+
+test('#visStateReducer -> only newly assigned labels take free positions', t => {
+  const initial = StateWFiles.visState;
+  const layer = new LayerClasses.point({id: 'label-positions'});
+  const fields = Array.from({length: 9}, (_, i) => ({name: `field${i}`, valueAccessor: () => i}));
+  const saved = {
+    ...DEFAULT_TEXT_LABEL,
+    field: fields[0],
+    anchor: 'end',
+    alignment: 'bottom',
+    offset: [4, -3]
+  };
+  layer.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [saved, {...saved, field: fields[1]}, {...DEFAULT_TEXT_LABEL, size: 30}]
+  });
+  let state = {...initial, layers: [layer], layerData: [initial.layerData[0]]};
+  const change = (idx, prop, value) => {
+    state = reducer(state, VisStateActions.layerTextLabelChange(layer, idx, prop, value));
+    return layer.config.textLabel;
+  };
+  const position = ({anchor, alignment}) => `${anchor}/${alignment}`;
+
+  let labels = change(2, 'field', fields[0]);
+  t.equal(position(labels[2]), 'start/center', 'a repeated field takes a free position');
+  t.equal(labels[2].size, 30, 'assigning an empty slot keeps its style');
+  labels = change('all', 'fields', fields);
+  t.deepEqual(
+    labels.slice(0, 2).map(position),
+    ['end/bottom', 'end/bottom'],
+    'keeps saved overlaps'
+  );
+  t.deepEqual(labels[0].offset, [4, -3], 'keeps saved offsets');
+  t.equal(new Set(labels.map(position)).size, 9, 'a bulk add fills every remaining position');
+
+  labels = change(labels.length, 'field', fields[0]);
+  t.notEqual(position(labels.at(-1)), 'end/bottom', 'overflow avoids the most occupied position');
+  labels = change(0, 'field', fields[1]);
+  t.equal(position(labels[0]), 'end/bottom', 'changing an assigned field keeps its position');
+
+  const freed = position(labels[3]);
+  labels = change(3, 'field', null);
+  labels = change(labels.length, 'field', fields[0]);
+  t.equal(position(labels.at(-1)), freed, 'a new label reuses a vacated position');
   t.end();
 });
 
@@ -1764,6 +1806,39 @@ test('#visStateReducer -> Point labels can select and clear rotation after a typ
   );
   t.equal(cleared.layers[0].config.textLabel[0].angleField, null, 'clears rotation');
   t.equal(cleared.layers[0].config.textLabel[0].field?.name, heading.name, 'keeps the label');
+  t.end();
+});
+
+test('#visStateReducer -> converting dataset labels to aggregate counts resets their fields and styling', t => {
+  const initial = StateWFiles.visState;
+  const point = new LayerClasses.point({dataId: testCsvDataId});
+  const [first, second] = initial.datasets[testCsvDataId].fields;
+  point.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [
+      {...DEFAULT_TEXT_LABEL, field: first, size: 32, anchor: 'end'},
+      {...DEFAULT_TEXT_LABEL, field: second, background: true}
+    ]
+  });
+  const state = {...initial, layers: [point], layerData: [initial.layerData[0]]};
+
+  for (const type of ['cluster', 'grid', 'hexagon']) {
+    const converted = reducer(state, VisStateActions.layerTypeChange(point, type));
+    const [layer] = converted.layers;
+    const [expected] = new LayerClasses[type]({dataId: testCsvDataId}).config.textLabel;
+    const [count] = layer.config.textLabel;
+    t.deepEqual(
+      layer.config.textLabel.map(label => [label.field?.name, label.field?.fieldIdx]),
+      [['pointCount', -1]],
+      `${type} replaces all dataset labels with one synthetic count`
+    );
+    t.deepEqual(
+      {...count, field: null},
+      {...expected, field: null},
+      `${type} uses its count style`
+    );
+  }
+
   t.end();
 });
 
@@ -2658,14 +2733,14 @@ test('#visStateReducer -> UPDATE_VIS_DATA -> mergeFilters', t => {
   ];
 
   const expectedFilterProps = {
-    domain: [12.249990000000002, 12.290000000000001],
+    domain: [12.25, 12.29],
     step: 0.00001,
     fieldType: 'real',
     view: FILTER_VIEW_TYPES.side,
     type: mockFilter.type,
     gpu: true,
     typeOptions: ['range'],
-    value: [12.249990000000002, 12.290000000000001]
+    value: [12.25, 12.29]
   };
 
   const expectedFilter = {
@@ -2744,7 +2819,7 @@ test('#visStateReducer -> UPDATE_VIS_DATA -> mergeFilters', t => {
         filterValueUpdateTriggers: {
           gpuFilter_0: {
             name: mockFilter.name,
-            domain0: 12.249990000000002
+            domain0: 12.25
           },
           gpuFilter_1: null,
           gpuFilter_2: null,
@@ -7117,6 +7192,427 @@ test('#visStateReducer -> POLYGON: native GeoArrow MultiPoint membership', async
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: opts into layer domains and reuses polygon checks', async t => {
+  const previousFlag = getApplicationConfig().enablePolygonFilteredLayerDomains;
+  t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previousFlag}));
+  t.equal(previousFlag, false, 'polygon-relative domains default to off');
+  const data = processCsvData(
+    [
+      'lat,lng,value,time,alpha',
+      '40,-105,1,2020-01-01T00:00:00Z,1',
+      '40,-103,20,2020-01-02T00:00:00Z,2',
+      '40,-102,40,2020-01-03T00:00:00Z,4',
+      '40,-101,60,2020-01-04T00:00:00Z,6',
+      '40,-99,100,2020-01-05T00:00:00Z,10'
+    ].join('\n')
+  );
+  const dataset = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
+  await dataset.importData({data});
+  const datasets = {points: dataset};
+  const valueField = dataset.fields.find(field => field.name === 'value');
+  const readSiblingValue = sinon.spy(valueField.valueAccessor);
+  const layers = ['targeted', 'untargeted'].map(id => {
+    const layer = new PointLayer({id, dataId: 'points'});
+    layer.updateLayerConfig({
+      columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}},
+      sizeField: valueField,
+      sizeScale: 'linear',
+      colorField: id === 'targeted' ? valueField : {...valueField, valueAccessor: readSiblingValue},
+      colorScale: id === 'targeted' ? 'quantize' : 'quantile'
+    });
+    if (id === 'targeted') {
+      layer.updateLayerConfig({
+        strokeColorField: valueField,
+        strokeColorScale: 'quantile'
+      });
+      layer.updateLayerVisConfig({
+        fillOpacityField: 'value',
+        fillOpacityScale: 'linear',
+        fixedRadius: false,
+        outline: true
+      });
+    }
+    return layer.updateLayerDomain(datasets);
+  });
+
+  const geometry = east => ({
+    type: 'Polygon',
+    coordinates: [
+      [
+        [-104, 39],
+        [east, 39],
+        [east, 41],
+        [-104, 41],
+        [-104, 39]
+      ]
+    ]
+  });
+  const polygon = {id: 'color-domain', type: 'Feature', properties: {}, geometry: geometry(-100)};
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers,
+    layerData: layers.map(layer => layer.formatLayerData(datasets)),
+    layerOrder: layers.map(layer => layer.id)
+  };
+  const colorDomains = () => state.layers.map(layer => layer.config.colorDomain);
+  const opacityDomain = () => state.layerData[0].fillOpacityDomain;
+
+  const afterReload = saved => {
+    const loaded = SchemaManager.load(saved);
+    const reloaded = applyActions(reducer, INITIAL_VIS_STATE, [
+      {action: VisStateActions.updateVisData, payload: [loaded.datasets, {}, loaded.config]}
+    ]);
+    const index = reloaded.layers.findIndex(layer => layer.id === 'targeted');
+    return {
+      color: reloaded.layers[index].config.colorDomain,
+      opacity: reloaded.layerData[index].fillOpacityDomain,
+      visible: reloaded.datasets.points.filteredIndexByLayer.targeted
+    };
+  };
+  const trackPositionReads = action => {
+    const layer = state.layers[0];
+    const getPositionAccessor = layer.getPositionAccessor.bind(layer);
+    const rows = [];
+    const stub = sinon.stub(layer, 'getPositionAccessor').callsFake((...args) => {
+      const getPosition = getPositionAccessor(...args);
+      return row => {
+        rows.push(row.index);
+        return getPosition(row);
+      };
+    });
+    try {
+      return {result: action(), rows};
+    } finally {
+      stub.restore();
+    }
+  };
+
+  t.deepEqual(
+    colorDomains(),
+    [
+      [1, 100],
+      [1, 20, 40, 60, 100]
+    ],
+    'both legends start from all rows'
+  );
+  t.deepEqual(opacityDomain(), [1, 100], 'opacity starts from all rows');
+
+  const siblingFormat = sinon.spy(layers[1], 'formatLayerData');
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(layers[0], polygon));
+  t.ok(siblingFormat.called, 'stock polygon edits refresh other layers sharing the dataset');
+  siblingFormat.restore();
+  const saved = SchemaManager.save({visState: state});
+  const stock = {color: [1, 100], opacity: [1, 100], visible: [1, 2, 3]};
+  t.deepEqual(
+    {
+      color: colorDomains()[0],
+      opacity: opacityDomain(),
+      visible: state.datasets.points.filteredIndexByLayer.targeted
+    },
+    stock,
+    'stock domains stay fixed while the polygon hides rows'
+  );
+  t.deepEqual(
+    afterReload(saved),
+    stock,
+    'stock Kepler preserves the domains when reopening the map'
+  );
+
+  readSiblingValue.reset();
+  state = reducer(state, VisStateActions.setFilter(0, 'fixedDomain', false));
+  t.ok(readSiblingValue.called, 'stock polygon updates honor an explicit dynamic domain');
+
+  state = reducer(state, VisStateActions.addFilter('points'));
+  state = reducer(state, VisStateActions.setFilter(1, 'name', 'value'));
+  state = reducer(state, VisStateActions.setFilter(1, 'value', [20, 60]));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [20, 60],
+      [20, 40, 60]
+    ],
+    'numeric filter narrows both domains'
+  );
+  state = reducer(state, VisStateActions.setFilter(1, 'name', 'time'));
+  state = reducer(state, VisStateActions.removeFilter(0));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [1, 100],
+      [1, 20, 40, 60, 100]
+    ],
+    'removing a stock polygon restores both domains after switching to a time filter'
+  );
+  t.deepEqual(state.layers[0].config.sizeDomain, [1, 100], 'stock size domain is restored');
+  state = reducer(state, VisStateActions.removeFilter(0));
+  initApplicationConfig({enablePolygonFilteredLayerDomains: true});
+  t.deepEqual(
+    afterReload(saved),
+    {color: [20, 60], opacity: [20, 60], visible: [1, 2, 3]},
+    'a host can opt into the narrower domains for the same saved map'
+  );
+  readSiblingValue.reset();
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(layers[0], polygon));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [20, 60],
+      [1, 20, 40, 60, 100]
+    ],
+    'the polygon narrows only its layer domain'
+  );
+  t.deepEqual(opacityDomain(), [20, 60], 'point opacity follows the polygon');
+  t.equal(readSiblingValue.callCount, 0, 'applying the polygon does not rescan the sibling column');
+
+  const addValueFilter = () => {
+    state = reducer(state, VisStateActions.addFilter('points'));
+    state = reducer(state, VisStateActions.setFilter(1, 'name', 'value'));
+  };
+  addValueFilter();
+  state = reducer(state, VisStateActions.setFilter(1, 'value', [30, 100]));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [40, 60],
+      [40, 60, 100]
+    ],
+    'the targeted domain intersects the polygon and the dynamic GPU filter'
+  );
+  t.deepEqual(opacityDomain(), [40, 60], 'opacity also honors the dynamic GPU filter');
+
+  state = reducer(state, VisStateActions.setFilter(1, 'name', 'time'));
+  t.deepEqual(
+    state.layers[1].config.colorDomain,
+    [1, 20, 40, 60, 100],
+    'switching from a dynamic range to a fixed time filter refreshes the sibling immediately'
+  );
+  state = reducer(state, VisStateActions.removeFilter(0));
+  t.deepEqual(state.layers[1].config.sizeDomain, [1, 100], 'the sibling size domain stays current');
+  state = reducer(state, VisStateActions.removeFilter(0));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[0], polygon));
+  addValueFilter();
+  state = reducer(state, VisStateActions.setFilter(1, 'value', [80, 100]));
+  t.deepEqual(
+    state.datasets.points.getColumnLayerDomainForLayer(valueField, 'log', state.layers[0]),
+    [1e-5, 1],
+    'an empty polygon and range intersection keeps a positive log domain'
+  );
+
+  state = reducer(state, VisStateActions.removeFilter(1));
+  addValueFilter();
+  state = reducer(
+    state,
+    VisStateActions.setFilter(1, ['gpu', 'fixedDomain', 'value'], [false, true, [30, 100]])
+  );
+  const feature = {...state.filters[0].value, geometry: geometry(-101.5)};
+  readSiblingValue.reset();
+  state = reducer(state, VisStateActions.setFilter(0, 'value', feature));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [20, 40],
+      [1, 20, 40, 60, 100]
+    ],
+    'tightening the polygon updates its legend without factoring in fixed-domain CPU filters'
+  );
+  t.deepEqual(
+    state.datasets.points.filteredIndexByLayer.targeted,
+    [2],
+    'the CPU filter still hides rows'
+  );
+  t.deepEqual(opacityDomain(), [20, 40], 'tightening invalidates the opacity domain cache');
+  t.equal(
+    readSiblingValue.callCount,
+    0,
+    'tightening the polygon does not rescan the sibling column'
+  );
+
+  const {rows: domainRows} = trackPositionReads(() =>
+    state.layers[0].updateLayerDomain(state.datasets, state.filters[0])
+  );
+  t.deepEqual(domainRows, [0, 1], 'all scale domains share one polygon check per CPU-hidden row');
+  t.deepEqual(
+    state.layers[0].config.strokeColorDomain,
+    [20, 40],
+    'stroke quantiles use the same rows'
+  );
+  t.deepEqual(state.layers[0].config.sizeDomain, [20, 40], 'point sizes use the same rows');
+
+  state = reducer(state, VisStateActions.setFilter(1, ['gpu', 'value'], [true, [30, 50]]));
+  const {result: filtered, rows: exportRows} = trackPositionReads(() =>
+    state.datasets.points.filterTableCPU(state.filters, state.layers)
+  );
+  t.deepEqual(filtered.filteredIdxCPU, [2], 'export retains the row matching both filters');
+  t.deepEqual(exportRows, [2], 'export tests polygons only on rows surviving its other filters');
+
+  const alphaField = state.datasets.points.fields.find(field => field.name === 'alpha');
+  const readAlpha = sinon.spy(alphaField, 'valueAccessor');
+  try {
+    state = reducer(
+      state,
+      VisStateActions.layerVisConfigChange(state.layers[0], {fillOpacityField: 'alpha'})
+    );
+    t.ok(readAlpha.called, 'selecting a new opacity field reads its bounds');
+    readAlpha.reset();
+    for (const value of [
+      [20, 40],
+      [40, 60]
+    ]) {
+      state = reducer(state, VisStateActions.setFilter(1, 'value', value));
+      t.deepEqual(opacityDomain(), [2, 4], 'a fixed-domain slider preserves the opacity bounds');
+    }
+    t.equal(readAlpha.callCount, 0, 'fixed-domain slider edits do not reread the opacity field');
+  } finally {
+    readAlpha.restore();
+  }
+  state = reducer(
+    state,
+    VisStateActions.layerVisConfigChange(state.layers[0], {fillOpacityField: 'value'})
+  );
+
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[1], feature));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[0], feature));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [1, 100],
+      [20, 40]
+    ],
+    'deselecting a layer restores its full domain'
+  );
+  t.deepEqual(opacityDomain(), [1, 100], 'deselecting a layer restores its opacity domain');
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[0], feature));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(state.layers[1], feature));
+
+  state = reducer(
+    state,
+    VisStateActions.setFilter(0, 'value', {...feature, geometry: geometry(-103.5)})
+  );
+  t.deepEqual(
+    colorDomains(),
+    [
+      [0, 1],
+      [1, 20, 40, 60, 100]
+    ],
+    'an empty polygon uses the default domain'
+  );
+  t.deepEqual(opacityDomain(), [0, 1], 'opacity uses the default for an empty polygon');
+
+  readSiblingValue.reset();
+  state = reducer(state, VisStateActions.removeFilter(0));
+  t.deepEqual(
+    colorDomains(),
+    [
+      [1, 100],
+      [1, 20, 40, 60, 100]
+    ],
+    'removing the polygon restores both domains'
+  );
+  t.deepEqual(opacityDomain(), [1, 100], 'removing the polygon restores the opacity domain');
+  t.equal(readSiblingValue.callCount, 0, 'removing the polygon does not rescan the sibling column');
+  t.end();
+});
+
+function testPolygonDomainModes(name, run) {
+  for (const enabled of [false, true]) {
+    test(`#visStateReducer -> POLYGON: ${name} (polygon domains ${enabled ? 'on' : 'off'})`, t => {
+      const previous = getApplicationConfig().enablePolygonFilteredLayerDomains;
+      t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previous}));
+      initApplicationConfig({enablePolygonFilteredLayerDomains: enabled});
+      return run(t, enabled);
+    });
+  }
+}
+
+testPolygonDomainModes('coordinate changes and a fixed-domain time slider', async (t, enabled) => {
+  const datasets = await createNewDataEntryMock({
+    info: {id: 'points'},
+    data: processCsvData(
+      [
+        'lat,lng,alt_lng,value,time,geometry',
+        '10,14,10,1,2020-01-01T00:00:00Z,POINT (10 10)',
+        '10,10,14,20,2020-01-02T00:00:00Z,POINT (14 10)',
+        '10,12,16,40,2020-01-03T00:00:00Z,POINT (16 10)',
+        '10,16,12,100,2020-01-04T00:00:00Z,POINT (12 10)'
+      ].join('\n')
+    )
+  });
+  const field = datasets.points.fields.find(f => f.name === 'value');
+  const point = new PointLayer({id: 'points-layer', dataId: 'points'});
+  point.updateLayerConfig({
+    columns: {
+      lat: {value: 'lat', fieldIdx: 0},
+      lng: {value: 'lng', fieldIdx: 1},
+      geojson: {value: 'geometry', fieldIdx: 5}
+    },
+    colorField: field,
+    colorScale: 'quantize',
+    sizeField: field,
+    sizeScale: 'sqrt'
+  });
+  point.updateLayerVisConfig({fillOpacityField: 'value', fillOpacityScale: 'linear'});
+  point.updateLayerDomain(datasets);
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [point],
+    layerData: [point.formatLayerData(datasets)],
+    layerOrder: [point.id]
+  };
+  const check = (rows, polygonBounds, message) => {
+    const bounds = enabled ? polygonBounds : [1, 100];
+    const {colorDomain, sizeDomain} = state.layers[0].config;
+    const {data, fillOpacityDomain} = state.layerData[0];
+    t.deepEqual(
+      [
+        state.datasets.points.filteredIndexByLayer[point.id],
+        data.map(row => row.index),
+        colorDomain,
+        sizeDomain,
+        fillOpacityDomain
+      ],
+      [rows, rows, bounds, bounds, bounds],
+      message
+    );
+  };
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(point, mockStartRegionPolygon));
+  state = reducer(state, VisStateActions.addFilter('points'));
+  state = reducer(state, VisStateActions.setFilter(1, 'name', 'time'));
+  check([1, 2], [20, 40], 'initial coordinates');
+  const setLongitude = lng => {
+    const layer = state.layers[0];
+    state = reducer(
+      state,
+      VisStateActions.layerConfigChange(layer, {columns: {...layer.config.columns, lng}})
+    );
+  };
+  setLongitude({value: 'alt_lng', fieldIdx: 2});
+  check(enabled ? [0, 3] : [1, 2], [1, 100], 'membership immediately after rebinding longitude');
+  const [start, end] = state.filters[1].domain;
+  state = reducer(state, VisStateActions.setFilter(1, 'value', [start, end - 86400000]));
+  check([0, 3], [1, 100], 'fixed-domain time slider preserves the new polygon bounds');
+  setLongitude({value: null, fieldIdx: -1});
+  t.deepEqual(
+    state.datasets.points.filteredIndexByLayer[point.id],
+    enabled ? [] : [0, 3],
+    'membership immediately after clearing longitude'
+  );
+  setLongitude({value: 'lng', fieldIdx: 1});
+  check(enabled ? [1, 2] : [0, 3], [20, 40], 'restoring longitude');
+  state = reducer(
+    state,
+    VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'geojson'})
+  );
+  check([0, 3], [1, 100], 'switching to GeoJSON coordinates');
+  state = reducer(
+    state,
+    VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'points'})
+  );
+  check(enabled ? [1, 2] : [0, 3], [20, 40], 'switching back to longitude and latitude');
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: unselecting all layers returns sketch', t => {
   const initialState = CloneDeep(StateWFiles.visState);
   const layer = initialState.layers[0];
@@ -7660,6 +8156,78 @@ test('#visStateReducer -> POLYGON: setPolygonFilterLayer: H3', t => {
   t.end();
 });
 
+testPolygonDomainModes('S2, A5 and Geohash polygon filters use cell centers', (t, enabled) => {
+  const dataId = 'cells';
+  const a5Inside = u64ToHex(lonLatToCell([-122.42, 37.77], 12));
+  const a5Outside = u64ToHex(lonLatToCell([-74, 40.71], 12));
+  const table = new KeplerTable({info: {id: dataId}, color: [0, 0, 0]});
+  table.importData({
+    data: {
+      fields: ['s2', 'a5', 'geohash', 'alternate'].map(name => ({name, type: 'string'})),
+      rows: [
+        [null, null, null, null],
+        ['invalid!', 'invalid!', 'invalid!', 'invalid!'],
+        ['80858004', a5Inside, '9q8yyk', '89c25a3'],
+        ['89c25a3', a5Outside, 'dr5reg', '80858004']
+      ]
+    }
+  });
+  let state = {...INITIAL_VIS_STATE, datasets: {[dataId]: table}};
+  const types = ['s2', 'a5', 'geohash'];
+  for (const type of types) {
+    state = reducer(
+      state,
+      VisStateActions.addLayer({id: type, type, config: {dataId, columns: {token: type}}})
+    );
+  }
+  const polygon = {
+    type: 'Feature',
+    id: 'san-francisco',
+    properties: {isClosed: true},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-123, 37],
+          [-122, 37],
+          [-122, 38],
+          [-123, 38],
+          [-123, 37]
+        ]
+      ]
+    }
+  };
+  state = reducer(state, VisStateActions.setFeatures([polygon]));
+
+  for (const type of types) {
+    t.ok(EDITOR_AVAILABLE_LAYERS.includes(type), `${type} is selectable in the polygon layer picker`);
+    const layer = state.layers.find(candidate => candidate.id === type);
+    state = reducer(
+      state,
+      VisStateActions.setPolygonFilterLayer(layer, state.filters[0]?.value ?? polygon)
+    );
+    t.deepEqual(layerDataIndexes(state, layer), [2], `${type} selects the cell centered inside`);
+  }
+  state = reducer(state, VisStateActions.applyCPUFilter(dataId));
+  t.deepEqual(state.datasets[dataId].filteredIdxCPU, [2], 'filtered export uses the selected cells');
+
+  const s2 = state.layers.find(layer => layer.id === 's2');
+  state = reducer(
+    state,
+    VisStateActions.layerConfigChange(s2, {columns: {token: {value: 'alternate', fieldIdx: 3}}})
+  );
+  t.deepEqual(
+    state.datasets[dataId].filteredIndexByLayer.s2,
+    enabled ? [3] : [2],
+    'rebinding follows the shared polygon refresh setting'
+  );
+  state = reducer(state, VisStateActions.setFilter(0, 'enabled', false));
+  state = reducer(state, VisStateActions.setFilter(0, 'enabled', true));
+  t.deepEqual(state.datasets[dataId].filteredIndexByLayer.s2, [3], 'reapplying uses the new column');
+
+  t.end();
+});
+
 function loadDualLonLatPolygonState() {
   const datasets = [
     {
@@ -7792,6 +8360,20 @@ test('#visStateReducer -> POLYGON: incomplete Flow endpoints on an Arrow dataset
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: duplicate layer inherits the original targets', t => {
+  let state = loadDualLonLatPolygonState();
+  const original = pointLayerByLat(state, 'start_point_lat');
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(original, mockStartRegionPolygon));
+
+  state = reducer(state, VisStateActions.duplicateLayer(original.id));
+  const copy = state.layers[state.layers.length - 1];
+  t.deepEqual(state.filters[0].layerId, [original.id, copy.id]);
+  t.deepEqual(layerDataIndexes(state, original), [0, 1]);
+  t.deepEqual(layerDataIndexes(state, copy), [0, 1]);
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');
@@ -7840,6 +8422,61 @@ test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
     'filtered export should be the union of independently visible rows'
   );
 
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: removing a layer reconciles filter targets', t => {
+  let state = loadDualLonLatPolygonState();
+  const startLayer = pointLayerByLat(state, 'start_point_lat');
+  const endLayer = pointLayerByLat(state, 'end_point_lat');
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+
+  state = reducer(state, VisStateActions.removeLayer(endLayer.id));
+  t.deepEqual(state.filters[0].layerId, [startLayer.id], 'keeps the surviving filter target');
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(
+    state.datasets.trips.filteredIdxCPU,
+    [0, 1],
+    'only the surviving target filters rows'
+  );
+
+  // Keep a second layer on the same dataset, so the table remains usable.
+  state = reducer(
+    state,
+    VisStateActions.addLayer({
+      type: 'point',
+      id: 'unfiltered-points',
+      config: {dataId: 'trips', columns: {lat: 'end_point_lat', lng: 'end_point_lng'}}
+    })
+  );
+  state = reducer(state, VisStateActions.removeLayer(startLayer.id));
+  t.equal(state.filters.length, 0, 'does not leave a dangling saved filter');
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [0, 1, 2, 3], 'all rows are available again');
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: deleting the last target saves polygons as sketches', t => {
+  let state = loadDualLonLatPolygonState();
+  const layer = pointLayerByLat(state, 'start_point_lat');
+  const polygons = [mockStartRegionPolygon, mockEastOverlapPolygon];
+  state = reducer(state, VisStateActions.setFeatures(polygons));
+  for (const polygon of polygons) {
+    state = reducer(state, VisStateActions.setPolygonFilterLayer(layer, polygon));
+  }
+
+  state = reducer(state, VisStateActions.removeLayer(layer.id));
+  const saved = state.schema.getConfigToSave({visState: state}).config.visState;
+  t.deepEqual(saved.filters, [], 'removes both filters from the saved map');
+  t.equal(saved.editor.features.length, 2, 'saves one sketch per polygon');
+  for (const polygon of polygons) {
+    const sketch = saved.editor.features.find(feature => feature.id === polygon.id);
+    t.deepEqual(sketch?.geometry, polygon.geometry, 'preserves the drawn geometry');
+    t.notOk(sketch?.properties.filterId, 'clears the filter binding');
+  }
+  t.equal(state.editor.selectedFeature?.id, mockEastOverlapPolygon.id, 'keeps the selected sketch');
+  t.notOk(state.editor.selectedFeature?.properties.filterId, 'selection points to the sketch');
   t.end();
 });
 
@@ -7899,43 +8536,57 @@ test('#visStateReducer -> POLYGON: intersecting polygons AND on the same layer',
   t.end();
 });
 
-test('#visStateReducer -> POLYGON: inverted polygon AND another polygon on the same layer', t => {
+testPolygonDomainModes('inverting, toggling and removing overlapping polygons', (t, enabled) => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');
+  const field = state.datasets.trips.fields.find(f => f.name === 'start_point_lng');
+  state = reducer(
+    state,
+    VisStateActions.layerVisualChannelConfigChange(
+      startLayer,
+      {colorField: field, colorScale: 'quantize'},
+      'color'
+    )
+  );
+  state = reducer(
+    state,
+    VisStateActions.layerVisConfigChange(startLayer, {
+      fillOpacityField: field.name,
+      fillOpacityScale: 'linear'
+    })
+  );
+
+  const check = (rows, polygonBounds, message) => {
+    const i = state.layers.findIndex(layer => layer.id === startLayer.id);
+    const bounds = enabled ? polygonBounds : [10, 14];
+    t.deepEqual(
+      state.datasets.trips.filteredIndexByLayer[startLayer.id],
+      rows,
+      `${message}: membership`
+    );
+    t.deepEqual(layerDataIndexes(state, state.layers[i]), rows, `${message}: rendered rows`);
+    t.deepEqual(state.layers[i].config.colorDomain, bounds, `${message}: color`);
+    t.deepEqual(state.layerData[i].fillOpacityDomain, bounds, `${message}: opacity`);
+    const exported = reducer(state, VisStateActions.applyCPUFilter('trips'));
+    t.deepEqual(exported.datasets.trips.filteredIdxCPU, rows, `${message}: filtered export`);
+  };
 
   state = reducer(
     state,
     VisStateActions.setFeatures([mockStartRegionPolygon, mockEastOverlapPolygon])
   );
-  state = reducer(state, VisStateActions.setSelectedFeature(mockStartRegionPolygon));
   state = reducer(state, VisStateActions.setPolygonFilterLayer(startLayer, mockStartRegionPolygon));
+  check([0, 1], [10, 12], 'first polygon');
   state = reducer(state, VisStateActions.setFilter(0, 'inverted', true));
-
-  t.deepEqual(
-    state.datasets.trips.filteredIndexByLayer[startLayer.id],
-    [2, 3],
-    'inverted polygon should keep points outside its region'
-  );
-  t.deepEqual(
-    layerDataIndexes(state, startLayer),
-    [2, 3],
-    'layer data should use the inverted polygon complement'
-  );
-
-  state = reducer(state, VisStateActions.setSelectedFeature(mockEastOverlapPolygon));
+  check([2, 3], [12, 14], 'inverted first polygon');
   state = reducer(state, VisStateActions.setPolygonFilterLayer(startLayer, mockEastOverlapPolygon));
-
-  t.deepEqual(
-    state.datasets.trips.filteredIndexByLayer[startLayer.id],
-    [2],
-    'inverted polygon should be ANDed with another polygon on the same layer'
-  );
-  t.deepEqual(
-    layerDataIndexes(state, startLayer),
-    [2],
-    'layer data should match the combined polygon filters'
-  );
-
+  check([2], [14, 14], 'intersection with the second polygon');
+  state = reducer(state, VisStateActions.toggleFilterFeature(0));
+  check([1, 2], [12, 14], 'disabled first polygon');
+  state = reducer(state, VisStateActions.toggleFilterFeature(0));
+  check([2], [14, 14], 're-enabled first polygon');
+  state = reducer(state, VisStateActions.removeFilter(1));
+  check([2, 3], [12, 14], 'removed second polygon');
   t.end();
 });
 

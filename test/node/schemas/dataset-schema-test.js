@@ -818,3 +818,35 @@ test('#DatasetSchema -> Arrow time units save without BigInt conversion errors',
   }
   t.end();
 });
+
+test('#DatasetSchema -> numeric Arrow temporal fields retain their values through save and reopen', t => {
+  const precise = arrow.makeVector({
+    type: new arrow.TimestampMicrosecond(),
+    data: new BigInt64Array([1704067200123456n, 1704067200123789n])
+  });
+  const table = new arrow.Table({
+    time_of_day: arrow.vectorFromArray([43200, 46800], new arrow.TimeSecond()),
+    precise_time: precise
+  });
+  const data = processArrowTable({shape: 'arrow-table', data: table});
+  data.fields[0] = {...data.fields[0], type: 'integer', analyzerType: 'INT', format: ''};
+  data.fields[1] = {...data.fields[1], type: 'real', analyzerType: 'FLOAT', format: ''};
+  const dataset = new KeplerTable({color: [1, 2, 3]}).updateSchema(data);
+  const raw = dataset.dataContainer.flattenData();
+  t.deepEqual(raw, [
+    [43200, 1704067200123.456],
+    [46800, 1704067200123.789]
+  ]);
+  const saved = datasetSchema[VERSIONS.v1].save(dataset);
+  t.deepEqual(saved.allData, raw, 'embedded rows keep the numeric values');
+  const reopened = reloadDataset(saved);
+  t.deepEqual(reopened.dataContainer.flattenData(), raw, 'reopen retains the numerical resolution');
+  t.deepEqual(datasetSchema[VERSIONS.v1].save(reopened).allData, raw, 'resave is lossless');
+  t.deepEqual(
+    reopened.fields.map(field => field.type),
+    dataset.fields.map(field => field.type),
+    'saved fields retain their types'
+  );
+  t.deepEqual(dataset.dataContainer.flattenData(), raw, 'saving leaves the source untouched');
+  t.end();
+});

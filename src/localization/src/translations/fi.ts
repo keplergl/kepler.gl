@@ -51,7 +51,7 @@ export default {
   },
   panel: {
     text: {
-      label: 'Nimiö',
+      label: 'Nimiöt',
       labelWithId: 'Nimiö {labelId}',
       fontSize: 'Fontin koko',
       fontWeight: 'Fontin paino',
@@ -59,7 +59,24 @@ export default {
       backgroundColor: 'Taustaväri',
       textAnchor: 'Tekstin ankkuri',
       alignment: 'Sijoittelu',
-      addMoreLabel: 'Lisää uusia nimiöitä',
+      position: {
+        label: 'Sijainti',
+        aboveLeft: 'Ylävasemmalla',
+        above: 'Yläpuolella',
+        aboveRight: 'Yläoikealla',
+        left: 'Vasemmalla',
+        center: 'Keskellä',
+        right: 'Oikealla',
+        belowLeft: 'Alavasemmalla',
+        below: 'Alapuolella',
+        belowRight: 'Alaoikealla'
+      },
+      addMoreLabel: 'Lisää nimiö',
+      showSettings: 'Näytä nimiöiden asetukset',
+      hideSettings: 'Piilota nimiöiden asetukset',
+      removeLabel: 'Poista kentän {field} nimiö',
+      changeField: 'Vaihda kenttä {field}',
+      font: 'Fontti',
       outlineWidth: 'Ääriviivan leveys',
       outlineColor: 'Ääriviivan väri',
       collisionEnabled: 'Piilota päällekkäiset nimiöt'
@@ -90,6 +107,7 @@ export default {
     coverage: 'Kattavuus',
     stroke: 'Viiva',
     strokeWidth: 'Viivan paksuus',
+    hoverOutlineWidth: 'Ääriviivan paksuus osoitettaessa',
     strokeColor: 'Viivan väri',
     basic: 'Perus',
     trailLength: 'Jäljen pituus',

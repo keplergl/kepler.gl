@@ -14,7 +14,7 @@ import {
 } from '@dnd-kit/core';
 import {Annotation, RulerAnnotation} from '@kepler.gl/types';
 import {AnnotationKind} from '@kepler.gl/constants';
-import {getLayerOpacityFactor} from '@kepler.gl/utils';
+import {getLayerOpacityFactor, getAnimatedVisibility} from '@kepler.gl/utils';
 import {ActionHandler, updateAnnotation, setSelectedAnnotation} from '@kepler.gl/actions';
 import AnnotationNode, {RulerEndpointHandles} from './annotation-node';
 import AnnotationText from './annotation-text';
@@ -98,13 +98,13 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
       annotations
         .filter(
           ann =>
-            (ann.mapIndex ?? 0) === mapIndex &&
-            ann.isVisible &&
+            (ann.showOnBothMaps === true || (ann.mapIndex ?? 0) === mapIndex) &&
+            getAnimatedVisibility(ann, animationTimeMs) &&
             // Hide annotations on the far side of the globe (occluded by the planet)
             (!isGlobeEnabled || isAnnotationVisibleOnGlobe(ann, viewport))
         )
         .reverse(),
-    [annotations, mapIndex, isGlobeEnabled, viewport]
+    [annotations, mapIndex, isGlobeEnabled, viewport, animationTimeMs]
   );
 
   const draggedAnnotationRef = React.useRef<Annotation | null>(null);

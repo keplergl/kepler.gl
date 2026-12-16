@@ -7,6 +7,7 @@ import flattenDeep from 'es-toolkit/compat/flattenDeep';
 import deepmerge from 'deepmerge';
 import {
   arrayInsert,
+  normalizeAdditionalAttributions,
   normalizeCameraBookmarks,
   normalizeAnnotationViewport,
   normalizeAnnotationReadout,
@@ -30,6 +31,7 @@ import {
   AGGREGATION_COUNT_LAYER_TYPES,
   Layer,
   createPointCountLabelField,
+  isPointCountLabel,
   migrateLegacyScenegraphVisConfig,
   POINT_COUNT_FIELD_NAME
 } from '@kepler.gl/layers';
@@ -61,6 +63,7 @@ import {
   ParsedEffect,
   LayerColumns,
   LayerColumn,
+  LayerTextLabel,
   ParsedFilter,
   NestedPartial,
   SavedAnimationConfig,
@@ -71,6 +74,7 @@ import {
 } from '@kepler.gl/types';
 import {KeplerTable, Datasets, assignGpuChannels, resetFilterGpuMode} from '@kepler.gl/table';
 
+import {useCpuForBarRange} from './chart-cross-filter';
 import {getLayerOrderFromLayers} from './layer-utils';
 import {combineZoomOpacityControllers} from './interaction-utils';
 
@@ -95,7 +99,7 @@ export function mergeFilters<S extends VisState>(
   const {validated, failed, updatedDatasets} = validateFiltersUpdateDatasets(state, filtersToMerge);
   let updatedFilters = insertItemBasedOnPreservedOrder(
     state.filters,
-    validated,
+    validated.map(filter => useCpuForBarRange(filter, state.charts)),
     preserveFilterOrder
   );
 
@@ -683,6 +687,11 @@ function combineInteractionConfigs(configs: SavedInteractionConfig[]): SavedInte
 
     if (key === 'legend') {
       combined[key].hideInvisibleLayers = toBeCombinedProps.some(p => p?.hideInvisibleLayers);
+      for (const setting of ['highlightRanges', 'fadeOtherLayers'] as const) {
+        if (toBeCombinedProps.some(p => p?.[setting] !== undefined)) {
+          combined[key][setting] = toBeCombinedProps.some(p => p?.[setting]);
+        }
+      }
     }
 
     if (key === 'zoomOpacity' && combined.zoomOpacity) {
@@ -1094,7 +1103,7 @@ export function mergeAnimationConfig<S extends VisState>(
   state: S,
   animation: NonNullable<ParsedConfig['visState']>['animationConfig']
 ): S {
-  if (animation && animation.currentTime) {
+  if (animation && (animation.currentTime != null || animation.propertyTransitions)) {
     return {
       ...state,
       animationConfig: {
@@ -1109,8 +1118,12 @@ export function mergeAnimationConfig<S extends VisState>(
 }
 
 function combineAnimationConfigs(configs: SavedAnimationConfig[]): SavedAnimationConfig {
+  const propertyTransitions = configs.find(
+    config => config.propertyTransitions?.dataTime?.length
+  )?.propertyTransitions;
   // get the smallest values of currentTime and speed among all configs
   return {
+    ...(propertyTransitions && {propertyTransitions}),
     currentTime: aggregate(configs, AGGREGATION_TYPES.minimum, c => c.currentTime) ?? null,
     speed: aggregate(configs, AGGREGATION_TYPES.minimum, c => c.speed) ?? null,
     // and the most common time format and timezone among the configs that set one
@@ -1216,7 +1229,7 @@ export function validateSavedTextLabel(
   );
 
   // validate field
-  return savedTextLabels.map(textLabel => {
+  const labels = savedTextLabels.map(textLabel => {
     let field = null;
     if (textLabel.field) {
       // Cluster, hexbin, and grid persist a synthetic point-count field that
@@ -1233,7 +1246,7 @@ export function validateSavedTextLabel(
       throw new Error(`Layer has invalid text label field: ${JSON.stringify(textLabel.field)}`);
     }
 
-    return Object.keys(layerTextLabel).reduce(
+    return Object.keys(layerTextLabel).reduce<Partial<LayerTextLabel>>(
       (accu, key) => ({
         ...accu,
         // Keep explicit false / 0. `||` would replace a saved collisionEnabled
@@ -1247,6 +1260,15 @@ export function validateSavedTextLabel(
         : {}
     );
   });
+
+  // Older conversions copied dataset labels and their empty slots into aggregate layers.
+  if (
+    countLabelLayer &&
+    savedTextLabels.some(({field}) => field && field.name !== POINT_COUNT_FIELD_NAME)
+  ) {
+    return labels.filter(isPointCountLabel);
+  }
+  return labels;
 }
 
 /**
@@ -1614,6 +1636,16 @@ function getValueWithHighestOccurrence<T>(arr: T[]): T | null {
 
 export const VIS_STATE_MERGERS: VisStateMergers<any> = [
   {
+    prop: 'additionalAttributions',
+    merge: (state, credits) => ({
+      ...state,
+      additionalAttributions: normalizeAdditionalAttributions([
+        ...(state.additionalAttributions || []),
+        ...normalizeAdditionalAttributions(credits)
+      ])
+    })
+  },
+  {
     prop: 'cameraTour',
     merge: (state, tour) =>
       state.cameraTour ? state : {...state, cameraTour: normalizeCameraTour(tour)}
@@ -1638,6 +1670,13 @@ export const VIS_STATE_MERGERS: VisStateMergers<any> = [
     merge: mergeLayerOrder,
     prop: 'layerOrder'
   },
+  // Chart ownership determines how a restored numeric bar range is evaluated.
+  {
+    merge: mergeCharts,
+    prop: 'charts',
+    toMergeProp: 'chartsToBeMerged',
+    replaceParentDatasetIds: replaceChartDatasetIds
+  },
   {
     merge: mergeFilters,
     prop: 'filters',
@@ -1648,12 +1687,6 @@ export const VIS_STATE_MERGERS: VisStateMergers<any> = [
   {
     merge: mergeEffects,
     prop: 'effects'
-  },
-  {
-    merge: mergeCharts,
-    prop: 'charts',
-    toMergeProp: 'chartsToBeMerged',
-    replaceParentDatasetIds: replaceChartDatasetIds
   },
   {
     merge: mergeAnnotations,

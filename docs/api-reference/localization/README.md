@@ -13,6 +13,7 @@ Current supported languages are:
 | ja          | Japanese   |          |
 | cn          | Chinese    |          |
 | ru          | Русский    |          |
+| ar          | العربية    |          |
 
 ## Changing default language
 

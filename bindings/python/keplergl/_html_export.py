@@ -17,12 +17,14 @@ import pandas as pd
 import geopandas as gpd
 import pyarrow as pa
 
+from ._image_export import image_export_script
 from .serializers import (
-    _GEOJSON_TYPES, _arrow_table_format, _column_field_names, _field_extension_name, _is_geometry_col,
-    _literal_text_columns, _try_parse_geojson, serialize_dataframe,
+    _GEOJSON_TYPES, _arrow_table_format, _attribute_arrow_array, _column_field_names,
+    _decode_arrow_periods, _field_extension_name, _is_geometry_col, _literal_text_columns,
+    _try_parse_geojson, serialize_dataframe,
 )
 
-DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.33"
+DEFAULT_KEPLER_GL_CDN_VERSION = "3.3.0-alpha.35"
 
 REACT_VERSION = "19.1.0"
 REACT_DOM_VERSION = "19.1.0"
@@ -70,7 +72,7 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
     if isinstance(data, gpd.GeoDataFrame):
         if data.crs and data.crs.to_epsg() != 4326:
             data = data.to_crs(4326)
-        return json.loads(data.to_json(default=json_encoder))
+        return json.loads(_decode_arrow_periods(data).to_json(default=json_encoder))
     elif isinstance(data, dict):
         if data.get("type") in _GEOJSON_TYPES:
             return data
@@ -83,18 +85,21 @@ def _dataset_to_geojson(data, json_encoder=str) -> Optional[dict]:
 def _empty_arrow_field(field):
     """Match the widget's Arrow field types when there are no rows to infer from."""
     # Arrow JS reads extension types such as pandas periods as their IPC storage type.
+    # Dictionary columns store indices. Classify the encoded value type.
     dtype = getattr(field.type, "storage_type", field.type)
-    value_type = dtype.value_type if pa.types.is_dictionary(dtype) else dtype
+    while pa.types.is_dictionary(dtype):
+        dtype = getattr(dtype.value_type, "storage_type", dtype.value_type)
+    value_type = dtype
     extension = _field_extension_name(field)
     if extension and extension.startswith("geoarrow."):
         kind, analyzer = "geojson", "GEOMETRY"
-    elif pa.types.is_integer(dtype):
+    elif pa.types.is_integer(value_type):
         kind, analyzer = "integer", "INT"
-    elif pa.types.is_floating(dtype) or pa.types.is_decimal(value_type):
+    elif pa.types.is_floating(value_type) or pa.types.is_decimal(value_type):
         kind, analyzer = "real", "FLOAT"
-    elif pa.types.is_boolean(dtype):
+    elif pa.types.is_boolean(value_type):
         kind, analyzer = "boolean", "BOOLEAN"
-    elif pa.types.is_timestamp(dtype) or pa.types.is_date(dtype):
+    elif pa.types.is_timestamp(value_type) or pa.types.is_date(value_type):
         kind, analyzer = "timestamp", "DATETIME"
     elif (pa.types.is_list(value_type) or pa.types.is_large_list(value_type)
           or pa.types.is_fixed_size_list(value_type)):
@@ -111,6 +116,7 @@ def _empty_geodataframe_fields(frame):
     import geoarrow.pyarrow as ga
 
     names = _column_field_names(frame.columns)
+    frame = _decode_arrow_periods(frame)
     active = frame.columns.get_loc(frame.geometry.name)
     fields = []
     for index, (_, series) in enumerate(frame.items()):
@@ -122,7 +128,7 @@ def _empty_geodataframe_fields(frame):
             if isinstance(series.dtype, pd.SparseDtype):
                 series = series.sparse.to_dense()
             try:
-                dtype = pa.array(series).type
+                dtype = _attribute_arrow_array(series).type
             except (TypeError, ValueError, NotImplementedError, OverflowError):
                 # HTML can retain an empty column even for dtypes Arrow cannot encode.
                 dtype = pa.string()
@@ -373,7 +379,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
                 payload = _table_rows(table["columns"], table["data"])
                 text_columns = dict(table.get("textColumnCandidates", []))
                 interval_columns = table.get("intervalColumns", [])
-                float_columns = table.get("missingFloatColumns", [])
+                float_columns = table.get("floatColumns", [])
             else:
                 processor = "processCsvData"
                 payload = _dataset_to_csv(dataset)
@@ -399,7 +405,7 @@ def _serialize_datasets_for_html(data: dict, json_encoder=str) -> tuple[str, dic
         if processor:
             data_js = f"keplerGl.{processor}({data_js})"
         if float_columns:
-            # The processor disambiguates headers, but cannot infer a float from zero finite values.
+            # Validation can re-infer a float as integer or string from whole numbers or nulls.
             data_js = f"""(function(data) {{
     const declared = {{type: 'real', analyzerType: 'FLOAT', format: ''}};
     for (const column of {json.dumps(float_columns)}) {{
@@ -518,7 +524,9 @@ def _warn_export(message: str) -> None:
     warnings.warn(message, UserWarning, stacklevel=level)
 
 
-def _align_export_dataset_ids(data: dict, config: Optional[dict]) -> dict:
+def _align_export_dataset_ids(
+    data: dict, config: Optional[dict], *, export_name: str = "save_to_html"
+) -> dict:
     """Export one renamed frame under the config's dataset id.
 
     Layers and filters bind to ``dataId``. Adding a frame as ``Construction``
@@ -542,13 +550,13 @@ def _align_export_dataset_ids(data: dict, config: Optional[dict]) -> dict:
         _warn_export(
             f"dataset id {data_id!r} does not match config dataId {config_id!r}; "
             f"exporting it as {config_id!r} so the saved layers and filters apply. "
-            "save_to_html(file_name=...) reuses the widget data and config."
+            f"{export_name}(file_name=...) reuses the widget data and config."
         )
         return {config_id: data[data_id]}
     _warn_export(
         f"dataset ids {data_ids!r} do not match config dataIds {config_ids!r}. "
         "Layers and filters for the missing ids are not applied. "
-        "Pass data under those ids, or call save_to_html(file_name=...) "
+        f"Pass data under those ids, or call {export_name}(file_name=...) "
         "to reuse the widget data and config."
     )
     return data
@@ -581,6 +589,7 @@ def export_map_html(
     app_name: str = "kepler.gl",
     theme: str = "",
     height: Optional[int] = None,
+    image_export: Optional[dict] = None,
 ) -> str:
     """Generate a standalone HTML string that renders a kepler.gl map.
 
@@ -608,11 +617,21 @@ def export_map_html(
         height: Map height in CSS pixels. ``None`` (default) sizes the
             map to the browser viewport so a file opened directly fills
             the window. Pass a positive integer for a fixed height.
+        image_export: Options for ``save_to_image()``. When set, the page
+            does not scroll, and a bootstrap script runs kepler.gl's Export
+            Image action after the data loads.
     """
     data = _align_export_dataset_ids(data, config)
     dataset_js, geometry_columns = _serialize_datasets_for_html(data, json_encoder=json_encoder)
     height_css = _html_height(height)
     overflow_y = "hidden" if height is None else "auto"
+    image_script = ""
+    start_image_export = ""
+    if image_export is not None:
+        # A scrollbar would change the map size relative to the requested PNG.
+        overflow_y = "hidden"
+        image_script = image_export_script(image_export)
+        start_image_export = "\n          exportMapImage(keplerGl, store, datasets.length);"
     fixed_config = _fixup_geojson_columns(config, geometry_columns)
     config_json = _json_for_script(fixed_config, ensure_ascii=False) if fixed_config else "{}"
     mapbox_token_json = _json_for_script(mapbox_token)
@@ -825,10 +844,10 @@ def export_map_html(
             options: {{
               centerMap: {center_map_js}
             }}
-          }}));
+          }}));{start_image_export}
         }}, 500);
       }}(KeplerGl, store));
-    </script>
+{image_script}    </script>
   </body>
 </html>
 """

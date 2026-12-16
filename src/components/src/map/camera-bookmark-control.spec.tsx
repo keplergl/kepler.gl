@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, screen, within, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, within, waitFor} from '@testing-library/react';
 import copy from 'copy-to-clipboard';
 import {ThemeProvider} from 'styled-components';
 import {MapStateActions, UIStateActions, VisStateActions} from '@kepler.gl/actions';
@@ -479,6 +479,43 @@ test('uses the legend drag and resize surface with independent position settings
   expect(move.closest('.draggable-legend')?.querySelector('.legend-move-handle')).toBeNull();
   expect(screen.getAllByLabelText('Resize Bookmarks')).toHaveLength(2);
   expect(move.closest('.draggable-legend')).toHaveStyle({right: '80px', top: '40px'});
+});
+
+test('keeps a one-row bookmark panel at its saved offset when it fits after a map resize', () => {
+  const panelAtHeight = (height: number) => (
+    <CameraBookmarkControl
+      bookmarks={bookmarks}
+      mapState={{...INITIAL_MAP_STATE, width: 800, height}}
+      mapStateActions={MapStateActions}
+      mapControls={{
+        cameraBookmarks: {
+          show: true,
+          active: true,
+          settings: {
+            position: {anchorX: 'right', anchorY: 'top', x: 10, y: 185},
+            contentHeight: 48
+          }
+        }
+      }}
+      setMapControlSettings={jest.fn()}
+    />
+  );
+  const {rerender} = render(panelAtHeight(600), {
+    wrapper: ({children}) => (
+      <ThemeProvider theme={theme}>
+        <IntlWrapper>{children}</IntlWrapper>
+      </ThemeProvider>
+    )
+  });
+  const panel = screen.getByRole('button', {name: 'Move Bookmarks'}).closest('.draggable-legend')!;
+  const content = panel.querySelector<HTMLElement>('.map-control__panel-content')!;
+  Object.defineProperty(content, 'offsetHeight', {
+    value: parseFloat(getComputedStyle(content).minHeight)
+  });
+  Object.defineProperty(panel, 'offsetHeight', {value: 34 + content.offsetHeight});
+  expect(panel).toHaveStyle({top: '185px'});
+  rerender(panelAtHeight(300));
+  expect(panel).toHaveStyle({top: '185px'});
 });
 
 test.each([

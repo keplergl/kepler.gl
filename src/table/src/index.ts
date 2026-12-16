@@ -20,6 +20,7 @@ export type {
   Datasets,
   FilterProps,
   GpuFilter,
+  LayerDomainRequest,
   NumericFieldFilterProps,
   StringFieldFilterProps,
   TimeFieldFilterProps

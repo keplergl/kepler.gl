@@ -46,6 +46,7 @@ import {
 
 import {generateHashId, toArray, notNullorUndefined, getCentroid} from '@kepler.gl/common-utils';
 import {DataContainerInterface} from './data-container-interface';
+import {getApplicationConfig} from './application-config';
 import {set} from './utils';
 import {timeToUnixMilli, unique} from './data-utils';
 import {
@@ -560,7 +561,10 @@ function hasFiniteLngLat(pos: unknown): pos is number[] {
 }
 
 export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
-  if (layer.type === LAYER_TYPES.flow && layer.hasAllColumns?.() === false) {
+  if (
+    (layer.type === LAYER_TYPES.flow || getApplicationConfig().enablePolygonFilteredLayerDomains) &&
+    layer.hasAllColumns?.() === false
+  ) {
     return () => false;
   }
   const getPosition = layer.getPositionAccessor(dataContainer);
@@ -662,6 +666,26 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
       return data => {
         return layer.isInPolygon(data, data.index, filter.value);
       };
+    case LAYER_TYPES.s2:
+    case LAYER_TYPES.a5:
+    case LAYER_TYPES.geohash:
+      return layer.hasAllColumns?.() === false
+        ? () => false
+        : data => layer.isInPolygon(dataContainer, data.index, filter.value);
+    case LAYER_TYPES['3D']:
+      if (layer.hasAllColumns?.() === false) {
+        return () => false;
+      }
+      return data => {
+        const position =
+          layer.config.columnMode === 'geojson' ? layer.centroids[data.index] : getPosition(data);
+        return (
+          hasFiniteLngLat(position) &&
+          position.every(Number.isFinite) &&
+          isInPolygon(position, filter.value)
+        );
+      };
+    case LAYER_TYPES.flowField:
     case LAYER_TYPES.heatmap:
     case LAYER_TYPES.contour:
       if (layer.centroids?.length) {
@@ -704,27 +728,45 @@ export function computePolygonFilteredIndexByLayer(
 
   const result: Record<string, number[]> = {};
   for (const layer of layers.filter(candidate => candidate.config?.dataId === dataId)) {
-    const applicableFilters = polygonFilters.filter(
-      filter => filter.layerId && filter.layerId.includes(layer.id)
-    );
-
-    if (!applicableFilters.length) {
+    const matchesPolygon = matchLayerPolygons(layer, polygonFilters, dataContainer);
+    if (!matchesPolygon) {
       continue;
     }
-
-    const filterFunctors = applicableFilters.map(filter => {
-      const matches = getPolygonFilterFunctor(layer, filter, dataContainer);
-      return filter.inverted ? (data: {index: number}) => !matches(data) : matches;
-    });
     const filterContext = {index: -1};
 
     result[layer.id] = baseFilteredIndex.filter(index => {
       filterContext.index = index;
-      return filterFunctors.every(fn => fn(filterContext));
+      return matchesPolygon(filterContext);
     });
   }
 
   return result;
+}
+
+/** @internal Build the combined predicate from this dataset's polygon filters. */
+export function getLayerPolygonFilter(
+  layer: {id: string},
+  filters: Filter[],
+  dataContainer: DataContainerInterface
+): filterFunction | undefined {
+  const polygons = filters.filter(
+    filter => filter.type === FILTER_TYPES.polygon && filter.enabled !== false
+  );
+  return matchLayerPolygons(layer, polygons, dataContainer);
+}
+
+function matchLayerPolygons(
+  layer: {id: string},
+  polygons: Filter[],
+  dataContainer: DataContainerInterface
+): filterFunction | undefined {
+  const predicates = polygons
+    .filter(filter => filter.layerId && filter.layerId.includes(layer.id))
+    .map(filter => {
+      const matches = getPolygonFilterFunctor(layer, filter, dataContainer);
+      return filter.inverted ? (row: {index: number}) => !matches(row) : matches;
+    });
+  return predicates.length ? row => predicates.every(matches => matches(row)) : undefined;
 }
 
 /**
@@ -1165,11 +1207,14 @@ export function getTimestampFieldDomain(
  * @returns {Number} rounded number
  */
 export function formatNumberByStep(val: number, step: number, bound: 'floor' | 'ceil'): number {
-  if (bound === 'floor') {
-    return Math.floor(val * (1 / step)) / (1 / step);
+  if (!Number.isFinite(val) || !(step > 0)) {
+    return val;
   }
-
-  return Math.ceil(val * (1 / step)) / (1 / step);
+  // Round in decimal: with binary floats, 0.07 * 100 is 7.000000000000001 and
+  // 1 / 0.00001 is 99999.99999999999, which moves a bound that is already on a step
+  return new Decimal(val)
+    .toNearest(step, bound === 'floor' ? Decimal.ROUND_FLOOR : Decimal.ROUND_CEIL)
+    .toNumber();
 }
 
 export function isInRange(val: any, domain: number[]): boolean {
@@ -1835,6 +1880,25 @@ export function validateFiltersUpdateDatasets<
             ...animatableLayers.map(l => l.config.animation.domain || [0, 0]),
             validatedFilter.domain
           ]);
+        }
+
+        // Keep saved endpoints when an empty sample supplied the slider's fallback range.
+        const saved = filterToValidate.value;
+        if (
+          validatedFilter.type === FILTER_TYPES.range &&
+          domain &&
+          Array.isArray(saved) &&
+          saved.length === 2 &&
+          saved.every(Number.isFinite) &&
+          saved[0] <= saved[1] &&
+          datasetIds.some(
+            (id, i) =>
+              datasets[id]?.type === DatasetType.VECTOR_TILE &&
+              datasets[id].fields[validatedFilter.fieldIdx[i]]?.metadata?.emptyTileSample
+          )
+        ) {
+          domain = [Math.min(domain[0], saved[0]), Math.max(domain[1], saved[1])];
+          validatedFilter.domain = domain;
         }
 
         // Tile metadata only lists suggestions, not every value present in remote tiles.

@@ -5,6 +5,7 @@ import {
   AGGREGATION_TYPES,
   ALL_FIELD_TYPES,
   ANIMATION_WINDOW,
+  AnnotationKind,
   FILTER_TYPES,
   PLOT_TYPES,
   SORT_ORDER
@@ -236,9 +237,115 @@ function withCities(): VisState {
   return state;
 }
 
+function withPointLayers(...dataIds: string[]): VisState {
+  return dataIds.reduce(
+    (state, dataId) =>
+      reduceVisState(
+        state,
+        VisStateActions.addLayer({
+          id: `${dataId}-points`,
+          type: 'point',
+          config: {dataId, columns: {lat: 'lat', lng: 'lng'}}
+        })
+      ),
+    withTables(...dataIds.map(id => makeCities(id)))
+  );
+}
+
+function pickPoint(state: VisState, idx: number, id = state.layers[idx].id) {
+  return {
+    picked: true,
+    index: 0,
+    object: {index: 0},
+    coordinate: [-122.4, 37.7],
+    x: 0,
+    y: 0,
+    layer: {id, props: {id, idx}}
+  };
+}
+
+function refreshReorderedRows(state: VisState, dataId: string): VisState {
+  const {fields, dataContainer} = state.datasets[dataId];
+  const rows = [1, 0].map(index => dataContainer.rowAsArray(index));
+  return reduceVisState(
+    state,
+    VisStateActions.refreshDatasetSuccess(dataId, {notModified: false, data: {fields, rows}})
+  );
+}
+
 describe('column edits', () => {
   beforeEach(() => {
     drainTasksForTesting();
+  });
+
+  test('renaming a timestamp preserves the bound layer age styling', () => {
+    const cities = makeTable('cities', {
+      fields: [
+        {name: 'lat', type: 'real'},
+        {name: 'lng', type: 'real'},
+        {name: 'observed', type: 'timestamp', format: 'YYYY-MM-DDTHH:mm:ssZ'}
+      ],
+      rows: [[37, -122, '2024-01-01T00:00:00Z']]
+    });
+    const stops = [
+      {ageMs: 0, opacity: 1},
+      {ageMs: 1000, opacity: 0}
+    ];
+    let state = reduceVisState(
+      withTables(cities),
+      VisStateActions.addLayer({
+        id: 'aged',
+        type: 'point',
+        config: {
+          dataId: 'cities',
+          columns: {lat: 'lat', lng: 'lng'},
+          visConfig: {ageStyle: {timeField: 'observed', stops}}
+        }
+      })
+    );
+    expect(state.layers[0].config.visConfig.ageStyle).toEqual({timeField: 'observed', stops});
+    state = reduceVisState(state, VisStateActions.renameTableColumn('cities', 'observed', 'time'));
+    expect(state.layers[0].config.visConfig.ageStyle).toEqual({timeField: 'time', stops});
+  });
+
+  test('renaming a measurement column preserves an annotation capture and targets only its dataset', () => {
+    const data = {fields: [{name: 'height', type: 'real'}], rows: [[10]]};
+    let state = withTables(makeTable('cities', data), makeTable('other', data));
+    for (const dataId of ['other', 'cities']) {
+      state = reduceVisState(
+        state,
+        VisStateActions.addAnnotation({
+          kind: AnnotationKind.POINT,
+          anchorPoint: [1, 2, 3],
+          elevation: {
+            source: 'measurement',
+            field: {dataId, name: 'height'},
+            value: 10,
+            unit: 'm',
+            datum: 'MSL',
+            reference: null,
+            display: 'altitude',
+            outputUnit: 'm',
+            precision: 0,
+            guide: 'none',
+            marker: 'none'
+          }
+        })
+      );
+    }
+    const [measured, other] = state.annotations;
+    expect(measured).toMatchObject({
+      elevation: {value: 10, field: {dataId: 'cities', name: 'height'}}
+    });
+    state = reduceVisState(
+      state,
+      VisStateActions.renameTableColumn('cities', 'height', 'altitude')
+    );
+    expect(state.annotations[0]).toMatchObject({
+      anchorPoint: [1, 2, 3],
+      elevation: {value: 10, field: {dataId: 'cities', name: 'altitude'}}
+    });
+    expect(state.annotations[1]).toBe(other);
   });
 
   test('rename changes the field identity stored in layers, filters, and saved maps', () => {
@@ -879,27 +986,139 @@ describe('column edits', () => {
     expect(state.datasets.cities.metadata?.refreshError).toBeUndefined();
   });
 
-  test('refresh keeps a field used only for point fill opacity', () => {
+  test('refresh discards picks from the replaced dataset only when its rows change', () => {
     let state = withCities();
+    const picked = pickPoint(state, 0);
+    state = {...state, clicked: picked, hoverInfo: picked};
     state = reduceVisState(
       state,
-      VisStateActions.layerVisConfigChange(state.layers[0], {fillOpacityField: 'pop'})
+      VisStateActions.refreshDatasetSuccess('cities', {data: null, notModified: true})
     );
-    const layer = state.layers[0];
-    const fields = state.datasets.cities.fields;
-    const refresh = (data: Parameters<typeof VisStateActions.refreshDatasetSuccess>[1]['data']) =>
-      VisStateActions.refreshDatasetSuccess('cities', {notModified: false, data});
-
-    state = reduceVisState(
-      state,
-      refresh({fields: fields.slice(0, 3), rows: [[39, -122, 'east']]})
-    );
-    expect(state.datasets.cities.metadata?.refreshError).toContain('pop');
-    expect(state.layers[0]).toBe(layer);
-    state = reduceVisState(state, refresh({fields, rows: [[39, -122, 'east', 12]]}));
-    expect(state.layers[0].config.visConfig.fillOpacityField).toBe('pop');
-    expect(state.datasets.cities.dataContainer.rowAsArray(0)[3]).toBe(12);
+    expect(state.clicked).toBe(picked);
+    expect(state.hoverInfo).toBe(picked);
+    const expectedFirstRow = state.datasets.cities.dataContainer.rowAsArray(1);
+    state = refreshReorderedRows(state, 'cities');
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)).toEqual(expectedFirstRow);
+    expect(state.clicked).toBeNull();
+    expect(state.hoverInfo).toMatchObject({picked: false, object: null, layer: null, index: -1});
   });
+
+  test('refreshing the hovered dataset keeps the other pin on the active map', () => {
+    let state = withPointLayers('cities', 'stations');
+    const pinned = pickPoint(state, 0);
+    const hovered = pickPoint(state, 1);
+    state = reduceVisState(state, VisStateActions.onLayerClick(pinned));
+    state = reduceVisState(state, VisStateActions.onLayerHover(hovered, 1));
+
+    state = refreshReorderedRows(state, 'stations');
+
+    expect(state.clicked).toBe(pinned);
+    expect(state.hoverInfo).toMatchObject({
+      mapIndex: 1,
+      coordinate: hovered.coordinate,
+      picked: false,
+      object: null,
+      layer: null,
+      index: -1
+    });
+  });
+
+  test.each(['cities-points', 'custom-deck-pass'])(
+    'a pin from %s follows its layer after removal and closes only on its own refresh',
+    deckId => {
+      let state = withPointLayers('first', 'cities', 'stations');
+      const pinned = pickPoint(state, 1, deckId);
+      state = reduceVisState(state, VisStateActions.onLayerClick(pinned));
+      state = reduceVisState(state, VisStateActions.removeLayer('first-points'));
+
+      state = refreshReorderedRows(state, 'stations');
+      const tooltip = getLayerHoverProp({
+        ...state,
+        hoverInfo: state.clicked,
+        layersToRender: {'cities-points': true, 'stations-points': true}
+      });
+      expect(tooltip?.layer.config.dataId).toBe('cities');
+      expect(tooltip?.data).toEqual(state.datasets.cities.dataContainer.row(0));
+
+      state = refreshReorderedRows(state, 'cities');
+      expect(state.clicked).toBeNull();
+    }
+  );
+
+  test('a rain-fill contour pick belongs to rain even when a second layer is named rain-fill', () => {
+    let state = withTables(makeCities('observations'), makeCities('forecast'));
+    for (const [id, dataId] of [
+      ['rain', 'observations'],
+      ['rain-fill', 'forecast']
+    ]) {
+      state = reduceVisState(
+        state,
+        VisStateActions.addLayer({
+          id,
+          type: 'contour',
+          config: {dataId, columns: {lat: 'lat', lng: 'lng', value: 'pop'}}
+        })
+      );
+    }
+    const object = {properties: {below: false, threshold: 10, rank: 0}};
+    const [fill] = state.layers[0].renderLayer({
+      idx: 0,
+      visible: true,
+      data: {data: [object]},
+      mapState: {zoom: 10}
+    });
+    expect(fill.id).toBe('rain-fill');
+    const pick = {picked: true, index: 0, x: 0, y: 0, object, layer: fill};
+    state = reduceVisState(state, VisStateActions.onLayerClick(pick));
+    // Custom renderers can supply just the deck.gl ID and Kepler layer index.
+    const customFill = {id: fill.id, props: {idx: 0, id: fill.id}};
+    state = reduceVisState(state, VisStateActions.onLayerHover({...pick, layer: customFill}, 0));
+
+    state = refreshReorderedRows(state, 'forecast');
+    for (const hoverInfo of [state.clicked, state.hoverInfo]) {
+      const tooltip = getLayerHoverProp({
+        ...state,
+        hoverInfo,
+        layersToRender: {rain: true, 'rain-fill': true}
+      });
+      expect(tooltip?.layer.id).toBe('rain');
+    }
+    state = reduceVisState(state, VisStateActions.removeLayer('rain-fill'));
+    expect(state.clicked?.picked).toBe(true);
+    expect(state.hoverInfo?.picked).toBe(true);
+
+    state = refreshReorderedRows(state, 'observations');
+    expect(state.clicked).toBeNull();
+    expect(state.hoverInfo).toMatchObject({picked: false, mapIndex: 0});
+  });
+
+  test.each(['fillOpacityField', 'drawOrderField'])(
+    'refresh keeps a field used only for %s',
+    key => {
+      let state = withCities();
+      state = reduceVisState(
+        state,
+        VisStateActions.layerVisConfigChange(state.layers[0], {
+          [key]: 'pop',
+          ...(key === 'drawOrderField' ? {drawOrderEnabled: true} : {})
+        })
+      );
+      const layer = state.layers[0];
+      const fields = state.datasets.cities.fields;
+      const refresh = (data: Parameters<typeof VisStateActions.refreshDatasetSuccess>[1]['data']) =>
+        VisStateActions.refreshDatasetSuccess('cities', {notModified: false, data});
+
+      state = reduceVisState(
+        state,
+        refresh({fields: fields.slice(0, 3), rows: [[39, -122, 'east']]})
+      );
+      expect(state.datasets.cities.metadata?.refreshError).toContain('pop');
+      expect(state.layers[0]).toBe(layer);
+      state = reduceVisState(state, refresh({fields, rows: [[39, -122, 'east', 12]]}));
+      expect(state.layers[0].config.visConfig[key]).toBe('pop');
+      expect(state.datasets.cities.dataContainer.rowAsArray(0)[3]).toBe(12);
+    }
+  );
 
   test.each(['amount', 'group'])('refresh keeps the timeline plot binding to %s', missing => {
     const events = makeTable('events', {

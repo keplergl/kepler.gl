@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {useMemo, useRef, useCallback, useEffect} from 'react';
+import {useMemo, useRef, useCallback, useEffect, useLayoutEffect, useState} from 'react';
 
 import {MapLegendControlSettings} from '@kepler.gl/types';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -100,18 +100,50 @@ export default function useLegendPosition({
 }: Params): ReturnType {
   const pos = settings?.position ?? DEFAULT_POSITION;
   const contentHeight = settings?.contentHeight ?? -1;
-  const positionStyles = useMemo(() => ({[pos.anchorX]: pos.x, [pos.anchorY]: pos.y}), [pos]);
+  const [frameHeight, setFrameHeight] = useState(MAP_CONTROL_HEADER_FULL_HEIGHT);
+  const [panelHeight, setPanelHeight] = useState(0);
+  const startOffsetRef = useRef(0);
   const startHeightRef = useRef(0);
   const frameHeightRef = useRef(MAP_CONTROL_HEADER_FULL_HEIGHT);
   const minHeightRef = useRef(MIN_CONTENT_HEIGHT);
   const sidePanelWidth = theme.sidePanel?.width || 0;
 
-  // Calculate dynamic max content height based on map root dimensions
-  const maxContentHeight = useMemo(() => {
-    if (!mapHeight) return undefined;
-    // Available height minus margins and header
-    return mapHeight - MARGIN.top - MARGIN.bottom - MAP_CONTROL_HEADER_FULL_HEIGHT;
-  }, [mapHeight]);
+  useLayoutEffect(() => {
+    if (!mapHeight) return;
+
+    const panel = legendContentRef.current;
+    const content = panel?.querySelector<HTMLElement>('.map-control__panel-content');
+    if (!panel || !content) return;
+
+    const measure = () => {
+      const height = panel.offsetHeight;
+      if (height > 0) {
+        setPanelHeight(height);
+        setFrameHeight(height - content.offsetHeight);
+      }
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [mapHeight, legendContentRef]);
+
+  // Size against the viewport so switching anchors during a move preserves the panel's height.
+  const maxContentHeight = mapHeight
+    ? Math.max(0, mapHeight - MARGIN.top - MARGIN.bottom - frameHeight)
+    : undefined;
+  const oppositeMargin = pos.anchorY === 'top' ? MARGIN.bottom : MARGIN.top;
+  const anchorOffset =
+    mapHeight && panelHeight > 0
+      ? Math.min(pos.y, Math.max(0, mapHeight - oppositeMargin - panelHeight))
+      : pos.y;
+  const positionStyles = useMemo(
+    () => ({[pos.anchorX]: pos.x, [pos.anchorY]: anchorOffset}),
+    [pos, anchorOffset]
+  );
 
   const calcPosition = useCalcLegendPosition({
     legendContentRef,
@@ -127,6 +159,7 @@ export default function useLegendPosition({
     const legendContent = legendContentRef.current;
     const content = legendContent?.querySelector('.map-control__panel-content');
     if (legendContent && content instanceof HTMLElement) {
+      startOffsetRef.current = anchorOffset;
       startHeightRef.current = content.offsetHeight;
       // Include the rendered header and borders when aligning the outer edges.
       frameHeightRef.current = legendContent.getBoundingClientRect().height - content.offsetHeight;
@@ -136,7 +169,7 @@ export default function useLegendPosition({
         Number.isFinite(minHeight) && minHeight > 0 ? minHeight : MIN_CONTENT_HEIGHT;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [anchorOffset]);
   const resize = useCallback(
     (deltaY: number, edge: LegendResizeEdge = 'bottom') => {
       const root = legendContentRef.current?.closest('.kepler-gl');
@@ -152,10 +185,7 @@ export default function useLegendPosition({
         edge === 'top'
           ? legendRect.bottom - frameHeightRef.current - mapRootBounds.top - MARGIN.top
           : mapRootBounds.bottom - (legendRect.top + frameHeightRef.current + MARGIN.bottom);
-      // Use maxContentHeight if available, otherwise fall back to viewport-based calculation
-      const maxHeight = maxContentHeight
-        ? Math.min(maxContentHeight, remainingHeight)
-        : remainingHeight;
+      const maxHeight = Math.min(maxContentHeight ?? Infinity, remainingHeight);
       // Dragging the top handle up (negative deltaY) should grow the legend.
       const signedDelta = edge === 'top' ? -deltaY : deltaY;
       let nextHeight = Math.min(
@@ -182,21 +212,17 @@ export default function useLegendPosition({
         nextHeight = direction * (snappedEdge - fixedEdge) - frameHeightRef.current;
       }
       const nextSettings: Partial<MapLegendControlSettings> = {contentHeight: nextHeight};
-      // Keep the opposite edge fixed when CSS anchoring would otherwise move it.
-      const currentHeight = contentHeight > 0 ? contentHeight : startHeightRef.current;
-      const heightDelta = nextHeight - currentHeight;
-      if (currentHeight > 0 && heightDelta !== 0) {
-        const shouldShiftAnchor =
-          (edge === 'bottom' && pos.anchorY === 'bottom') ||
-          (edge === 'top' && pos.anchorY === 'top');
-        if (shouldShiftAnchor) {
-          nextSettings.position = {...pos, y: pos.y - heightDelta};
-        }
+      // Shrinking can release the viewport clamp on a stationary anchor.
+      const movesAnchor = edge === pos.anchorY;
+      const heightDelta = startHeightRef.current - nextHeight;
+      const nextOffset = startOffsetRef.current + (movesAnchor ? heightDelta : 0);
+      if (startHeightRef.current > 0 && nextOffset !== pos.y && (movesAnchor || heightDelta > 0)) {
+        nextSettings.position = {...pos, y: nextOffset};
       }
       onChangeSettings(nextSettings);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [contentHeight, pos, onChangeSettings, maxContentHeight]
+    [pos, onChangeSettings, maxContentHeight]
   );
 
   // Shift when side panel is shown/hidden
@@ -220,7 +246,7 @@ export default function useLegendPosition({
   // Clamp contentHeight when map resizes to ensure legend stays within available space
   useEffect(() => {
     if (!mapWidth || !mapHeight || !legendContentRef.current) return;
-    if (maxContentHeight && contentHeight > 0 && contentHeight > maxContentHeight) {
+    if (maxContentHeight && contentHeight > maxContentHeight) {
       onChangeSettings({contentHeight: maxContentHeight});
     }
   }, [mapWidth, mapHeight, contentHeight, onChangeSettings, maxContentHeight, legendContentRef]);

@@ -6,6 +6,7 @@ import {act} from '@testing-library/react';
 import {preparePreviewFrame, renderPreviewFrame} from './render-preview-frame';
 import {compositeVideoAnnotations} from './video-annotation-overlay';
 import {calculateLayerData} from '@kepler.gl/reducers';
+import {MapSplitMode} from '@kepler.gl/constants';
 
 let mockModalProps;
 jest.mock('./export-video-modal', () => ({
@@ -19,12 +20,17 @@ jest.mock('./video-annotation-overlay', () => ({
   compositeVideoAnnotations: jest.fn(async () => undefined)
 }));
 jest.mock('../annotations/annotation-readout', () => ({getAnnotationReadoutValues: () => ({})}));
-jest.mock('./hubble-utils', () => ({getAnimatableFilters: data => data.visState.filters}));
+jest.mock('./hubble-utils', () => ({
+  getAnimatableFilters: data => data.visState.filters,
+  isDualViewMode: jest.requireActual('./hubble-utils').isDualViewMode
+}));
 jest.mock('@kepler.gl/table', () => ({copyTable: table => ({...table})}));
 jest.mock('@kepler.gl/reducers', () => ({
   calculateLayerData: jest.fn(layer => ({layer, layerData: {owner: layer}}))
 }));
 jest.mock('@kepler.gl/utils', () => ({
+  getAnimatedVisibility: jest.requireActual('../../../utils/src/layer-visibility')
+    .getAnimatedVisibility,
   applyFiltersToDatasets: (_ids, datasets) => datasets,
   cameraForMap: camera => camera,
   getCameraTourDuration: tour => tour?.duration || 0,
@@ -240,6 +246,48 @@ test('waits for committed export buffers, layers and basemap and normalizes boun
   await expect(result).resolves.toEqual({...size, data: 'cHJldmlldw==', mimeType: 'image/png'});
   expect(Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')).toEqual(pixelRatio);
   expect(live.visState.animationConfig.currentTime).toBe(100);
+});
+
+test('captures the complete Dual View frame and both annotation cameras', async () => {
+  const live = fixture();
+  live.mapState = {...live.mapState, isSplit: true, mapSplitMode: MapSplitMode.DUAL_MAP};
+  let result;
+  await act(async () => {
+    result = renderPreviewFrame(live, size, renderOptions);
+  });
+  const {canvas, panel} = frame();
+  const annotationFrame = {
+    annotations: live.visState.annotations,
+    mapState: live.mapState,
+    rightMapState: {...live.mapState, longitude: 100}
+  };
+  panel.getAnnotationFrame = () => annotationFrame;
+  let bothPanesReady = false;
+  panel.previewRef = {
+    current: {
+      onAfterRender: capture => {
+        if (bothPanesReady) capture();
+      },
+      getCompositeCanvas: () => canvas
+    }
+  };
+  const {onReady, onRender} = mockModalProps.framePreview;
+  await act(async () => {
+    onReady(panel);
+    onRender(panel);
+  });
+  expect(draw).not.toHaveBeenCalled();
+  await act(async () => {
+    bothPanesReady = true;
+    onRender(panel);
+    await result;
+  });
+  expect(draw).toHaveBeenCalledWith(canvas, 0, 0, size.width, size.height);
+  expect(compositeVideoAnnotations).toHaveBeenCalledWith(
+    expect.objectContaining(size),
+    annotationFrame,
+    expect.any(AbortSignal)
+  );
 });
 
 test('preserves omitted camera/data clocks and cancels without leaving a mount or changed DPR', async () => {

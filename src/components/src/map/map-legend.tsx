@@ -23,7 +23,7 @@ import {LayerVisConfig, LayerOrder, MapState, RGBColor} from '@kepler.gl/types';
 import {unitsPerMeter, zoomToScale} from '@math.gl/web-mercator';
 import {ArrowDown, ArrowRight, EyeSeen, EyeUnseen} from '../common/icons';
 import PanelHeaderActionFactory from '../side-panel/panel-header-action';
-import {getFlatLayerOrder, isLayerShownInLegend} from '@kepler.gl/reducers';
+import {getFlatLayerOrder, getLayersHiddenByGroup, isLayerShownInLegend} from '@kepler.gl/reducers';
 
 type ContourLayer = InstanceType<typeof KeplerGlLayers.ContourLayer>;
 
@@ -281,6 +281,7 @@ export function LayerColorLegendFactory(
                 <ColorLegend
                   layer={layer}
                   isExpanded={isExpanded}
+                  colorField={colorField}
                   scaleType={colorScale}
                   displayLabel
                   domain={colorDomain}
@@ -758,19 +759,6 @@ export type MapLegendProps = {
   splitMaps?: {layers: {[key: string]: boolean}}[];
   actionIcons?: MapLegendIcons;
 };
-
-function getLayersHiddenByGroup(order: LayerOrder, hidden = new Set<string>()) {
-  for (const group of order) {
-    if (group && typeof group === 'object') {
-      if (group.isVisible) {
-        getLayersHiddenByGroup(group.layerOrder, hidden);
-      } else {
-        getFlatLayerOrder(group.layerOrder).forEach(id => hidden.add(id));
-      }
-    }
-  }
-  return hidden;
-}
 
 MapLegendFactory.deps = [LayerLegendHeaderFactory, LayerLegendContentFactory];
 

@@ -10,6 +10,8 @@ import {
   ColumnStatsType,
   computeColumnStats,
   getFilterFunction,
+  getApplicationConfig,
+  initApplicationConfig,
   preciseRound
 } from '@kepler.gl/utils';
 import {
@@ -243,6 +245,74 @@ test('KeplerTable -> getColumnFilterDomain -> time', async t => {
   testGetTimeFieldDomain(dataset, t);
   testGetFilterFunction(dataset, t);
 
+  t.end();
+});
+
+test('KeplerTable -> a custom table can define its own column domain helper', async t => {
+  class HostTable extends KeplerTable {
+    getColumnDomain(name) {
+      const field = this.fields.find(f => f.name === name);
+      return field && this.getColumnFilterProps(name).domain;
+    }
+  }
+
+  const table = new HostTable({info: {id: 'points'}});
+  await table.importData({data: {fields: [{name: 'value', type: 'integer'}], rows: [[1], [100]]}});
+  t.deepEqual(table.getColumnDomain('value'), [1, 100], 'host helper accepts a field name');
+  t.deepEqual(table.getColumnLayerDomain(table.fields[0], 'quantize'), [1, 100]);
+  t.end();
+});
+
+test('KeplerTable -> polygon domains preserve host category order and select numeric rows in both modes', async t => {
+  const previous = getApplicationConfig().enablePolygonFilteredLayerDomains;
+  t.teardown(() => initApplicationConfig({enablePolygonFilteredLayerDomains: previous}));
+  const order = ['low', 'medium', 'high'];
+  class OrderedTable extends KeplerTable {
+    getColumnLayerDomain(field, scale, range) {
+      return field.name === 'category' ? order : super.getColumnLayerDomain(field, scale, range);
+    }
+  }
+  const table = new OrderedTable({info: {id: 'points'}});
+  await table.importData({
+    data: processCsvData('category,value\nhigh,100\nlow,1\nmedium,20\nlow,')
+  });
+  const [category, value] = table.fields;
+  const layer = {id: 'target'};
+  table.filteredIndexByLayer = {target: [0, 2, 3]};
+  const requests = ['ordinal', 'customOrdinal', 'point'].map(scaleType => ({
+    field: category,
+    scaleType
+  }));
+  requests.push(
+    {field: value, scaleType: 'linear'},
+    {field: value, scaleType: 'quantile'},
+    {field: value, scaleType: 'jenks', range: {colors: ['#111111', '#ffffff']}}
+  );
+  const check = (enabled, bounds, quantiles, breaks, message) => {
+    initApplicationConfig({enablePolygonFilteredLayerDomains: enabled});
+    t.deepEqual(
+      table.getColumnLayerDomainsForLayer(layer, requests),
+      [order, order, order, bounds, quantiles, breaks],
+      `${message}, polygon domains ${enabled ? 'on' : 'off'}`
+    );
+  };
+  table.filterRecord = {cpu: [], gpu: [], fixedDomain: [], dynamicDomain: []};
+  check(false, [1, 100], [1, 20, 100], [100], 'polygon only');
+  check(true, [20, 100], [20, 100], [100], 'polygon only');
+
+  const dynamicFilter = {gpu: true};
+  table.filterRecord = {
+    ...table.filterRecord,
+    dynamicDomain: [dynamicFilter],
+    gpu: [dynamicFilter]
+  };
+  table.filteredIndexForDomain = [1, 2, 3];
+  check(false, [1, 20], [1, 20], [20], 'polygon and dynamic filter');
+  check(true, [20, 20], [20], [20], 'polygon and dynamic filter');
+
+  table.filteredIndexByLayer = {target: []};
+  check(false, [1, 20], [1, 20], [20], 'empty polygon');
+  check(true, [0, 1], [], [], 'empty polygon');
   t.end();
 });
 

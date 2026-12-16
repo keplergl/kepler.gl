@@ -223,6 +223,22 @@ test('renders fixed pixel radii and optional totals even with a legacy area sizi
   });
 });
 
+test('fills the center only when the total is visible', async () => {
+  const {layer, dataset, datasets} = await setup();
+  const data = layer.formatLayerData(datasets);
+
+  for (const [showTotal, radius, visible] of [
+    [true, 12, true],
+    [true, 11, false],
+    [false, 25, false]
+  ] as const) {
+    layer.updateLayerVisConfig({showTotal, radius});
+    const [ring, label] = render(layer, dataset, data);
+    expect(ring.props.fillCenter).toBe(visible);
+    expect(label?.props.getText(data.data[0])).toBe(visible ? '100' : undefined);
+  }
+});
+
 test.each([-1, NaN, Infinity])(
   'individual clusters ignore %s, render valid parts and include the omission count in hover',
   async invalidValue => {

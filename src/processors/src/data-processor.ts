@@ -324,7 +324,7 @@ export function parseCsvRowsByFieldType(
 /**
  * Process data where each row is an object, output can be passed to [`addDataToMap`](../actions/actions.md#adddatatomap)
  * NOTE: This function may mutate input.
- * @param rawData an array of row object, each object should have the same number of keys
+ * @param rawData an array of row object, missing keys are imported as null
  * @returns dataset containing `fields` and `rows`
  * @public
  * @example
@@ -344,7 +344,19 @@ export function parseCsvRowsByFieldType(
  * }));
  */
 export function processRowObject(rawData: unknown[]): ProcessorResult {
-  return processObjectRows(rawData, (rows, keys) => processRowsWithHeader(rows, keys, false));
+  if (!Array.isArray(rawData)) return null;
+  if (!rawData.length) return {fields: [], rows: []};
+
+  const records = rawData as Record<string, unknown>[];
+  const names = new Set<string>();
+  for (const record of records) {
+    for (const key of Object.keys(record)) names.add(key);
+  }
+  const header = Array.from(names);
+  const rows = records.map(record =>
+    header.map(key => (hasOwnProperty(record, key) ? record[key] ?? null : null))
+  );
+  return processRowsWithHeader(rows, header, false);
 }
 
 /**
@@ -391,7 +403,9 @@ export function processGeojson(rawData: unknown): ProcessorResult {
 
 /** @internal Converted GIS features use the original row inference. */
 export function processConvertedGeojson(rawData: unknown): ProcessorResult {
-  return processRowObject(getGeojsonRows(rawData));
+  return processObjectRows(getGeojsonRows(rawData), (rows, keys) =>
+    processRowsWithHeader(rows, keys, false)
+  );
 }
 
 function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorResult {

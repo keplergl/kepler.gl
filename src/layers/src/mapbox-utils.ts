@@ -4,7 +4,7 @@
 import Layer, {OVERLAY_TYPE_CONST} from './base-layer';
 import {Feature} from 'geojson';
 
-import {isPlainObject} from '@kepler.gl/utils';
+import {getAnimatedVisibility, isPlainObject} from '@kepler.gl/utils';
 import {LayerOrderGroup, LayerOrder} from '@kepler.gl/types';
 
 /**
@@ -19,7 +19,8 @@ export function generateMapboxLayers(
   layers: Layer[] = [],
   layerData: any[] = [],
   layerOrder: LayerOrder = [],
-  layersToRender: {[key: string]: boolean} = {}
+  layersToRender: {[key: string]: boolean} = {},
+  animationTimeMs?: number | null
 ): {[key: string]: Layer} {
   if (layerData.length > 0) {
     return layerOrder
@@ -28,12 +29,18 @@ export function generateMapboxLayers(
       .reduce((acc, element) => {
         if (isPlainObject(element)) {
           const layerGroup = element as LayerOrderGroup;
-          if (!layerGroup.isVisible) {
+          if (!getAnimatedVisibility(layerGroup, animationTimeMs)) {
             return acc;
           }
           return {
             ...acc,
-            ...generateMapboxLayers(layers, layerData, layerGroup.layerOrder, layersToRender)
+            ...generateMapboxLayers(
+              layers,
+              layerData,
+              layerGroup.layerOrder,
+              layersToRender,
+              animationTimeMs
+            )
           };
         }
 
@@ -54,7 +61,7 @@ export function generateMapboxLayers(
           [layer.id]: {
             id: layer.id,
             data: layerData[layerIndex].data,
-            isVisible: layer.config.isVisible,
+            isVisible: getAnimatedVisibility(layer.config, animationTimeMs),
             config: layerData[layerIndex].config,
             hidden: layer.config.hidden,
             sourceId: layerData[layerIndex].config.source

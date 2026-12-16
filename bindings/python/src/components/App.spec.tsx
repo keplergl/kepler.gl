@@ -49,8 +49,8 @@ function createModel(height = 400): WidgetModel {
       };
       return values[key as keyof typeof values];
     },
-    on() {},
-    off() {}
+    on: jest.fn(),
+    off: jest.fn()
   } as unknown as WidgetModel;
 }
 
@@ -71,9 +71,9 @@ describe('notebook widget map width', () => {
       constructor(callback: ResizeObserverCallback) {
         observerCallback = callback;
       }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
+      observe = jest.fn();
+      unobserve = jest.fn();
+      disconnect = jest.fn();
     } as typeof ResizeObserver;
   });
 

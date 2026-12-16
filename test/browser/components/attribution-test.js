@@ -3,8 +3,116 @@
 
 import React from 'react';
 import test from 'tape';
-import {mountWithTheme} from 'test/helpers/component-utils';
-import {renderBasemapAttribution, dedupeBasemapAttributions} from '@kepler.gl/components';
+import {render, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {ThemeProvider} from 'styled-components';
+import {theme} from '@kepler.gl/styles';
+import {IntlWrapper, mountWithTheme} from 'test/helpers/component-utils';
+import {
+  Attribution,
+  mapFieldsSelector,
+  renderBasemapAttribution,
+  dedupeBasemapAttributions
+} from '@kepler.gl/components';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+
+test('map footer includes manual credits before and after source metadata resolves', t => {
+  const manual = {title: 'County survey', url: 'https://county.example/'};
+  const duplicate = {title: 'City archives', url: null};
+  const fields = (additionalAttributions, datasets = {}) =>
+    mapFieldsSelector({
+      visState: {datasets, layers: [], additionalAttributions},
+      uiState: {},
+      mapState: {}
+    }).datasetAttributions;
+  t.deepEqual(
+    fields([manual, duplicate]),
+    [manual, duplicate],
+    'works without detected attribution'
+  );
+  const datasets = {data: {metadata: {attributions: ['City archives', 'Records office']}}};
+  t.deepEqual(
+    fields([manual, duplicate], datasets),
+    [duplicate, {title: 'Records office', url: null}, manual],
+    'keeps manual and detected credits and shows an exact match once'
+  );
+  const withInfo = {...duplicate, info: 'Digitized by the county archives.'};
+  t.deepEqual(
+    fields([withInfo], datasets),
+    [withInfo, {title: 'Records office', url: null}],
+    'adds tooltip details to a matching detected credit'
+  );
+  t.deepEqual(
+    fields([], datasets),
+    [duplicate, {title: 'Records office', url: null}],
+    'clearing manual credits preserves detected sources'
+  );
+  const {enableAdditionalAttributions} = getApplicationConfig();
+  try {
+    initApplicationConfig({enableAdditionalAttributions: false});
+    t.deepEqual(
+      fields([manual], datasets),
+      [duplicate, {title: 'Records office', url: null}, manual],
+      'saved credits still reach the footer when the editor is disabled'
+    );
+  } finally {
+    initApplicationConfig({enableAdditionalAttributions});
+  }
+  t.end();
+});
+
+test('the footer shows manual and detected credits inline', async t => {
+  const originalMouseEvent = global.MouseEvent;
+  global.MouseEvent = window.MouseEvent;
+  const manual = {title: 'County survey records '.repeat(12).trim(), url: null};
+  const note = 'Data collected by county volunteers.';
+  const explained = {title: 'Volunteer survey', url: null, info: note};
+  const linkedManual = {title: 'County licence', url: 'https://county.example/'};
+  const detected = {title: 'City archives', url: 'https://city.example/'};
+  const {baseMapLibraryConfig} = getApplicationConfig();
+  const view = render(
+    <ThemeProvider theme={theme}>
+      <IntlWrapper>
+        <Attribution
+          baseMapLibraryConfig={baseMapLibraryConfig.maplibre}
+          showBaseMapLibLogo={false}
+          basemapAttributions={['Basemap provider']}
+          datasetAttributions={[detected, manual, linkedManual, explained]}
+        />
+      </IntlWrapper>
+    </ThemeProvider>
+  );
+  const footer = within(view.container);
+
+  try {
+    const list = footer.getByRole('region', {name: 'Source credits'});
+    const credits = within(list);
+    t.notOk(footer.queryByRole('button'), 'reading credits requires no toggle');
+    t.ok(credits.getByText(manual.title, {exact: false}), 'shows the full label-only manual credit');
+    t.ok(footer.getByText('Basemap provider'), 'basemap attribution remains in the footer');
+
+    const detectedLink = credits.getByRole('link', {name: detected.title});
+    const manualLink = credits.getByRole('link', {name: linkedManual.title});
+    t.equal(manualLink.getAttribute('href'), linkedManual.url, 'links to the manual credit source');
+    list.focus();
+    const user = userEvent.setup();
+    await user.tab();
+    t.equal(document.activeElement, detectedLink, 'the detected source link is keyboard reachable');
+    await user.tab();
+    t.equal(document.activeElement, manualLink, 'the manual credit link is keyboard reachable');
+    const explainedCredit = credits.getByText(explained.title);
+    t.notOk(credits.queryByRole('link', {name: explained.title}), 'the detailed credit is text');
+    t.notOk(within(document.body).queryByRole('tooltip'), 'the details start hidden');
+    await user.tab();
+    t.equal(document.activeElement, explainedCredit, 'the tooltip label is keyboard reachable');
+    const tooltip = await within(document.body).findByRole('tooltip');
+    t.equal(tooltip.textContent, note, 'focusing the label reveals the credit details');
+  } finally {
+    view.unmount();
+    global.MouseEvent = originalMouseEvent;
+    t.end();
+  }
+});
 
 // Helper: mount the parsed nodes and return the enzyme wrapper.
 function mountAttribution(html) {
