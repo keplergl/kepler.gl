@@ -6,7 +6,7 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import SchemaManager, {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
 import {DatasetType, DATASET_FORMATS} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
-import {KeplerTable, joinDatasets} from '@kepler.gl/table';
+import {KeplerTable, joinDatasets, sortDatasetByColumn} from '@kepler.gl/table';
 import {
   collectColumnValues,
   computeColumnStats,
@@ -298,6 +298,87 @@ function reloadDataset(saved) {
   return new KeplerTable({color: [1, 2, 3]}).updateSchema(
     validateInputData(parsed.datasets[0].data)
   );
+}
+
+test('#DatasetSchema -> reopened timestamps sort within a millisecond', t => {
+  const table = reloadDataset({
+    id: 'events',
+    fields: [{name: 'time', type: 'timestamp'}],
+    allData: [
+      ['2024-01-01T00:00:00.000Z'],
+      ['2024-01-01T00:00:00.000900Z'],
+      ['2024-01-01T00:00:00.000100Z'],
+      ['2023-12-31T19:00:00.000100001-05:00'],
+      ['2023-12-31T19:00:00.0001-05:00']
+    ]
+  });
+  t.equal(table.getColumnField('time').type, 'timestamp', 'restores the timestamp field');
+  sortDatasetByColumn(table, 'time', 'ASCENDING');
+  t.deepEqual(table.sortOrder, [0, 2, 4, 3, 1], 'orders fractional seconds across UTC offsets');
+  sortDatasetByColumn(table, 'time', 'DESCENDING');
+  t.deepEqual(table.sortOrder, [1, 3, 2, 4, 0], 'retains the input order of equivalent instants');
+  t.end();
+});
+
+for (const [label, times] of [
+  [
+    'zone-free ISO timestamps with mixed precision',
+    [
+      '2024-01-01T00:00:00',
+      '2024-01-01T00:00:00.900',
+      '2024-01-01T00:00:00.100',
+      '1969-12-31T23:59:59.999999999',
+      '1969-12-31T23:59:59.999999998'
+    ]
+  ],
+  [
+    'slash-separated timestamps with mixed precision',
+    [
+      '2024/01/01 08:00',
+      '2024/01/01 08:00:45',
+      '2024/01/01 08:00:10',
+      '2024/01/01 07:59:59.900',
+      '2024/01/01 07:59:59.100'
+    ]
+  ],
+  [
+    'month/day/year timestamps in their original text order',
+    [
+      '03/15/2024 08:00',
+      '12/15/2023 08:00',
+      '05/15/2024 08:00',
+      '02/15/2024 08:00',
+      '01/15/2024 08:00'
+    ]
+  ],
+  [
+    'mixed ISO and slash-separated timestamps in their original text order',
+    [
+      '2024-01-01T00:15:00Z',
+      '2024-01-01T01:00:00Z',
+      '2024-01-01T00:30:00Z',
+      '2023-12-31T20:30:00-05:00',
+      '12/31/2023 19:30'
+    ]
+  ],
+  [
+    'fractional Unix seconds stored as strings',
+    ['1700000000', '1700000000.900', '1700000000.100', '-1.000000001', '-1.000000002']
+  ]
+]) {
+  test(`#DatasetSchema -> reopens and sorts ${label}`, t => {
+    const table = reloadDataset({
+      id: 'events',
+      fields: [{name: 'time', type: 'timestamp'}],
+      allData: times.map(time => [time])
+    });
+    t.equal(table.getColumnField('time').type, 'timestamp');
+    sortDatasetByColumn(table, 'time', 'ASCENDING');
+    t.deepEqual(table.sortOrder, [4, 3, 0, 2, 1], 'sorts ascending');
+    sortDatasetByColumn(table, 'time', 'DESCENDING');
+    t.deepEqual(table.sortOrder, [1, 2, 0, 3, 4], 'sorts descending');
+    t.end();
+  });
 }
 
 test('#DatasetSchema -> separated native GeoArrow points survive JSON save and reopen', t => {
