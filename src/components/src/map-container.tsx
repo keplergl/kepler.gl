@@ -135,6 +135,7 @@ import {MapViewStateContext} from './map-view-state-context';
 import ErrorBoundary from './common/error-boundary';
 import {LOCALE_CODES} from '@kepler.gl/localization';
 import {
+  type AggregationLayerHoverData,
   MapStyle,
   areAnyDeckLayersLoading,
   computeDeckLayers,
@@ -185,6 +186,48 @@ function hasFeatureInfoRows(data: unknown): boolean {
     (('rasterFeatureData' in data && Array.isArray(data.rasterFeatureData)) ||
       ('wmsFeatureData' in data && Array.isArray(data.wmsFeatureData)))
   );
+}
+
+function hasCellAggregates(pick: LayerHoverProp): pick is LayerHoverProp & {
+  data: AggregationLayerHoverData;
+} {
+  return (
+    pick.layer.isAggregated &&
+    typeof pick.data === 'object' &&
+    pick.data !== null &&
+    'aggregatedData' in pick.data
+  );
+}
+
+function getTooltipPrimaryData(hovered: LayerHoverProp, pinned: LayerHoverProp) {
+  const hoverConfig = hovered.layer.config;
+  const pinConfig = pinned.layer.config;
+  if (
+    hoverConfig.dataId === pinConfig.dataId ||
+    (hasFeatureInfoRows(hovered.data) && hasFeatureInfoRows(pinned.data))
+  ) {
+    return pinned.data;
+  }
+
+  // Row indexes are dataset-local. Cell picks carry values computed in their own dataset.
+  if (!hasCellAggregates(hovered) || !hasCellAggregates(pinned)) return null;
+
+  const primary: AggregationLayerHoverData = {points: pinned.data.points};
+  if (hoverConfig.visConfig.colorAggregation === pinConfig.visConfig.colorAggregation) {
+    // CellInfo matches additional tooltip fields by name. They use the color aggregation.
+    primary.aggregatedData = pinned.data.aggregatedData;
+    if (hoverConfig.colorField?.name === pinConfig.colorField?.name && 'colorValue' in pinned.data) {
+      primary.colorValue = pinned.data.colorValue;
+    }
+  }
+  if (
+    hoverConfig.sizeField?.name === pinConfig.sizeField?.name &&
+    hoverConfig.visConfig.sizeAggregation === pinConfig.visConfig.sizeAggregation &&
+    'elevationValue' in pinned.data
+  ) {
+    primary.elevationValue = pinned.data.elevationValue;
+  }
+  return primary;
 }
 
 interface StyledMapContainerProps {
@@ -1256,14 +1299,10 @@ export default function MapContainerFactory(
           datasets,
           comparisonLayer: compareMode ? layerHoverProp : null
         });
-        // Row indexes are dataset-local. Raster and WMS feature info carries values by name.
-        if (
-          layerHoverProp &&
-          layerPinnedProp &&
-          (layerHoverProp.layer.config.dataId === layerPinnedProp.layer.config.dataId ||
-            (hasFeatureInfoRows(layerHoverProp.data) && hasFeatureInfoRows(layerPinnedProp.data)))
-        ) {
-          layerHoverProp.primaryData = layerPinnedProp.data;
+        const primaryData =
+          layerHoverProp && layerPinnedProp && getTooltipPrimaryData(layerHoverProp, layerPinnedProp);
+        if (layerHoverProp && primaryData) {
+          layerHoverProp.primaryData = primaryData;
           layerHoverProp.compareType = interactionConfig.tooltip.config.compareType;
         }
       }
