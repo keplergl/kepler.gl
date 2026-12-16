@@ -3,7 +3,15 @@
 
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {getFieldsFromData, idToPolygonGeo, latLngToCell} from '@kepler.gl/common-utils';
-import {Binary, Int64, Table, TimestampMillisecond, Uint64, vectorFromArray} from 'apache-arrow';
+import {
+  Binary,
+  Int64,
+  Table,
+  TimestampMicrosecond,
+  TimestampMillisecond,
+  Uint64,
+  vectorFromArray
+} from 'apache-arrow';
 import {
   datasetToFeatureCollection,
   processArrowTable,
@@ -621,10 +629,10 @@ describe('dataset-ops engine', () => {
     const otherPrecise = '2024-01-01T00:00:00.000900Z';
     const malformed = 'ticket-2024-bad';
 
-    function timestampTable(times: string[]) {
+    function timestampTable(times: (string | number | Date)[], format = 'YYYY-M-DTH:m:s') {
       return new KeplerTable({color: [0, 0, 0]}).updateSchema({
         fields: [
-          {name: 'time', type: 'timestamp', format: 'YYYY-M-DTH:m:s'},
+          {name: 'time', type: 'timestamp', format},
           {name: 'amount', type: 'integer'}
         ],
         rows: times.map(time => [time, 1])
@@ -642,19 +650,107 @@ describe('dataset-ops engine', () => {
       ]);
     });
 
-    test('Join matches exact fractional instants and identical malformed timestamp text', () => {
-      const left = timestampTable([precise, otherPrecise, utc, malformed]);
-      const right = timestampTable([samePrecise, malformed, 'other-2024-label']);
-      const result = joinDatasets(left, right, {
+    function timeMatches(left: KeplerTable, right: KeplerTable) {
+      return joinDatasets(left, right, {
         leftField: 'time',
         rightField: 'time',
         leftColumns: ['time'],
         rightColumns: ['time'],
         type: 'INNER'
-      });
-      expect(result.data.rows).toEqual([
+      }).data.rows;
+    }
+
+    function timeCounts(table: KeplerTable) {
+      return groupByDataset(table, {fieldName: 'time', aggregations: {amount: 'count'}}).data.rows;
+    }
+
+    test('Join matches exact fractional instants and identical malformed timestamp text', () => {
+      const left = timestampTable([precise, otherPrecise, utc, malformed]);
+      const right = timestampTable([samePrecise, malformed, 'other-2024-label']);
+      expect(timeMatches(left, right)).toEqual([
         [precise, samePrecise],
         [malformed, malformed]
+      ]);
+    });
+
+    test.each([
+      ['01/02/2024 03:04:05', '1/02/2024 3:04:5', 'MM/DD/YYYY HH:mm:ss'],
+      ['2024-01-02T03:04:05', '2024-01-02T03:04:5', 'YYYY-MM-DDTHH:mm:ss']
+    ])(
+      'CSV timestamps accept mixed padding for %s and require complete input',
+      (padded, mixed, format) => {
+        const left = importTimes('left', [
+          [padded, '1'],
+          [mixed, '1']
+        ]);
+        const right = timestampTable([padded, padded + ' extra'], format);
+        expect(timeCounts(left)).toEqual([[padded, 2]]);
+        expect(timeMatches(left, right)).toEqual([
+          [padded, padded],
+          [mixed, padded]
+        ]);
+      }
+    );
+
+    test.each([
+      ['x', 1704067200],
+      ['X', 1704067200000]
+    ] as const)('numeric and textual epochs use the same %s unit', (format, epoch) => {
+      const left = timestampTable([epoch, String(epoch), epoch + 'bad'], format);
+      expect(timeCounts(left)).toEqual([
+        [epoch, 2],
+        [epoch + 'bad', 1]
+      ]);
+      expect(timeMatches(left, timestampTable([utc]))).toEqual([
+        [epoch, utc],
+        [String(epoch), utc]
+      ]);
+    });
+
+    test('nearby numeric epoch seconds stay distinct', () => {
+      const first = 1704067200.000005;
+      const second = 1704067200.0000052;
+      const left = timestampTable([first, second], 'x');
+      expect(timeCounts(left)).toEqual([
+        [first, 1],
+        [second, 1]
+      ]);
+      expect(timeMatches(left, timestampTable([second], 'x'))).toEqual([[second, second]]);
+    });
+
+    test('clock-only values never acquire the date on which an operation runs', () => {
+      const clock = '12:34:56';
+      const instant = new Date('2024-01-01T12:34:56Z');
+      jest.useFakeTimers();
+      try {
+        for (const day of ['2024-01-01', '2024-01-02']) {
+          jest.setSystemTime(new Date(day + 'T00:00:00Z'));
+          const left = timestampTable([clock, clock, instant], 'H:m:s');
+          expect(timeCounts(left)).toEqual([
+            [clock, 2],
+            [instant, 1]
+          ]);
+          expect(timeMatches(left, timestampTable([instant]))).toEqual([[instant, instant]]);
+        }
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test('Arrow and ISO timestamps match at fractional milliseconds on both sides of the epoch', () => {
+      const millis = [1704067200000.25, -0.25];
+      const strings = ['2024-01-01T00:00:00.000250Z', '1969-12-31T23:59:59.999750Z'];
+      const time = vectorFromArray(millis, new TimestampMicrosecond());
+      const data = processArrowTable({shape: 'arrow-table', data: new Table({time})});
+      if (!data) throw new Error('Arrow import failed');
+      const left = new KeplerTable({color: [0, 0, 0]}).updateSchema(data);
+      expect(timeMatches(left, timestampTable(strings))).toEqual([
+        [millis[0], strings[0]],
+        [millis[1], strings[1]]
+      ]);
+      expect(timeCounts(timestampTable([...millis, ...strings]))).toEqual([
+        [millis[0], 2],
+        [millis[1], 2]
       ]);
     });
 
