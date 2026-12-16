@@ -5,7 +5,7 @@ import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
-import {Deck, MapView, WebMercatorViewport} from '@deck.gl/core';
+import {Deck, LayerManager, MapView, WebMercatorViewport} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits this experimental export.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
@@ -2661,6 +2661,7 @@ test.each(['point', 'geojson', 'geoarrow'])(
       visState: {layers: [layer], datasets: {detections: table}, animationConfig: {}}
     });
     const info = {
+      layer: {id: layer.id, props: {idx: 0}},
       coordinate: [-101.830429, 33.518337, 9000],
       index: 0,
       object: type === 'geoarrow' ? null : type === 'point' ? {index: 0} : {properties: {index: 0}}
@@ -2679,7 +2680,13 @@ test.each(['point', 'geojson', 'geoarrow'])(
       {},
       info
     );
-    expect(pickObject).toHaveBeenCalledWith({x: 10, y: 20, radius: 0, unproject3D: true});
+    expect(pickObject).toHaveBeenCalledWith({
+      x: 10,
+      y: 20,
+      radius: 0,
+      unproject3D: true,
+      layerIds: [layer.id]
+    });
     row[0] = 0;
     expect(container._pickAnnotationElevation([10, 20], field).value).toBe(0);
     for (const value of [null, '', NaN, Infinity]) {
@@ -2689,9 +2696,77 @@ test.each(['point', 'geojson', 'geoarrow'])(
     expect(
       container._pickAnnotationElevation([10, 20], {...field, name: 'missing'}).value
     ).toBeNull();
-    expect(
-      container._pickAnnotationElevation([10, 20], {...field, dataId: 'other'}).value
-    ).toBeNull();
+    pickObject.mockClear();
+    expect(container._pickAnnotationElevation([10, 20], {...field, dataId: 'other'})).toBeNull();
+    expect(pickObject).not.toHaveBeenCalled();
+  }
+);
+
+test.each(['cover', 'source-overlay'])(
+  'elevation picking samples the selected dataset under overlapping layer %s',
+  coverId => {
+    const source = new KeplerGlLayers.PointLayer({id: 'source', dataId: 'measurements'});
+    const cover = new KeplerGlLayers.PointLayer({id: coverId, dataId: 'other'});
+    const sourceDraw = new ScatterplotLayer<unknown, {idx: number}>({
+      id: source.id,
+      idx: 1,
+      data: []
+    });
+    const coverDraw = new ScatterplotLayer<unknown, {idx: number}>({
+      id: cover.id,
+      idx: 0,
+      data: []
+    });
+    const layerManager = {
+      layers: [sourceDraw, coverDraw],
+      getLayers: LayerManager.prototype.getLayers
+    };
+    const hostFilter = jest.fn(() => true);
+    const container = new MapContainer({
+      mapState: INITIAL_MAP_STATE,
+      mapControls: INITIAL_UI_STATE.mapControls,
+      mapStyle: INITIAL_MAP_STYLE,
+      visStateActions: {},
+      generateDeckGLLayers: () => layerManager.layers,
+      deckGlProps: {layerFilter: hostFilter},
+      visState: {
+        ...INITIAL_VIS_STATE,
+        layers: [cover, source],
+        datasets: {
+          measurements: {
+            fields: [{name: 'height', type: 'real', fieldIdx: 0}],
+            dataContainer: createDataContainer([[10]])
+          }
+        }
+      }
+    });
+    const overlay = container._renderDeckOverlay({}, {primaryMap: false});
+    const deck = React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>;
+    const {layerFilter} = deck.props;
+    // Use deck.gl's prefix matching and pick the topmost remaining draw at this pixel.
+    const pickObject = jest.fn((options: {layerIds?: string[]}) => {
+      const top = layerManager
+        .getLayers(options)
+        .filter(layer => layerFilter({layer, isPicking: true}))
+        .pop();
+      return (
+        top && {
+          picked: true,
+          layer: top,
+          coordinate: [1, 2, top === sourceDraw ? 20 : 100],
+          index: 0,
+          object: {index: 0}
+        }
+      );
+    });
+    container._deck = {pickObject};
+    const pick = () =>
+      container._pickAnnotationElevation([10, 20], {dataId: 'measurements', name: 'height'});
+    expect(pick()).toEqual({coordinate: [1, 2, 20], value: 10});
+    expect(pickObject).toHaveBeenCalledTimes(1);
+    expect(layerFilter({layer: coverDraw, isPicking: true})).toBe(true);
+    hostFilter.mockReturnValue(false);
+    expect(pick()).toBeNull();
   }
 );
 

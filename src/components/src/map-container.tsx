@@ -6,7 +6,7 @@ import React, {Component, createRef} from 'react';
 import styled, {withTheme} from 'styled-components';
 import {Map as MapboxLegacyMap, MapRef} from 'react-map-gl/mapbox-legacy';
 import {Map as MaplibreMap} from '@vis.gl/react-maplibre';
-import {PickingInfo, MapView, type Layer as DeckLayer} from '@deck.gl/core';
+import {PickingInfo, MapView, type Layer as DeckLayer, type FilterContext} from '@deck.gl/core';
 import DeckGL from '@deck.gl/react';
 import {createSelector, Selector} from 'reselect';
 import {useDroppable} from '@dnd-kit/core';
@@ -1118,12 +1118,38 @@ export default function MapContainerFactory(
       }
     };
 
+    private _annotationPickOwner?: (layer: DeckLayer) => Layer | undefined;
+
+    private _filterAnnotationPick = ({isPicking, layer}: FilterContext) =>
+      !isPicking || !this._annotationPickOwner || Boolean(this._annotationPickOwner(layer));
+
     _pickAnnotationElevation = (
       xy: [number, number],
       field: NonNullable<AnnotationElevation['field']>
     ) => {
+      const previousOwner = this._annotationPickOwner;
       try {
-        const info = this._deck?.pickObject({x: xy[0], y: xy[1], radius: 0, unproject3D: true});
+        const {layers, datasets, animationConfig} = this.props.visState;
+        const sourceLayers = layers.filter(
+          layer => !layer.isAggregated && layer.config.dataId === field.dataId
+        );
+        if (!sourceLayers.length) return null;
+
+        // deck.gl matches layerIds by prefix. Its layerFilter receives the root draw layer,
+        // whose idx identifies the owning Kepler layer even for versioned or chunked draws.
+        this._annotationPickOwner = draw => {
+          const {idx} = draw.props as {idx?: number};
+          if (idx === undefined) return sourceLayers.find(layer => layer.id === draw.id);
+          const owner = layers[idx];
+          return sourceLayers.includes(owner) ? owner : undefined;
+        };
+        const info = this._deck?.pickObject({
+          x: xy[0],
+          y: xy[1],
+          radius: 0,
+          unproject3D: true,
+          layerIds: sourceLayers.map(layer => layer.id)
+        });
         const coordinate = info?.coordinate;
         if (
           !Array.isArray(coordinate) ||
@@ -1131,15 +1157,11 @@ export default function MapContainerFactory(
           !coordinate.every(Number.isFinite)
         )
           return null;
-        const {layers, datasets, animationConfig} = this.props.visState;
-        const layer = layers.find(
-          item =>
-            !item.isAggregated && item.config.dataId === field.dataId && item.hasHoveredObject(info)
-        );
+        const layer = info.layer && this._annotationPickOwner(info.layer);
         const table = Object.prototype.hasOwnProperty.call(datasets, field.dataId)
           ? datasets[field.dataId]
           : undefined;
-        if (!layer || !table) return {coordinate, value: null};
+        if (!layer?.hasHoveredObject(info) || !table) return {coordinate, value: null};
         const column = table.fields.find(item => item.name === field.name);
         if (!column || !['integer', 'real'].includes(column.type)) return {coordinate, value: null};
         const row = layer.getHoverData(
@@ -1156,6 +1178,8 @@ export default function MapContainerFactory(
         };
       } catch {
         return null;
+      } finally {
+        this._annotationPickOwner = previousOwner;
       }
     };
 
@@ -1782,6 +1806,12 @@ export default function MapContainerFactory(
               }
             }}
             {...allDeckGlProps}
+            layerFilter={
+              allDeckGlProps.layerFilter
+                ? context =>
+                    this._filterAnnotationPick(context) && allDeckGlProps.layerFilter(context)
+                : this._filterAnnotationPick
+            }
             controller={
               isInteractive
                 ? {
