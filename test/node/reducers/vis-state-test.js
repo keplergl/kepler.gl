@@ -8443,6 +8443,29 @@ test('#visStateReducer -> POLYGON: removing a layer reconciles filter targets', 
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: deleting the last target saves polygons as sketches', t => {
+  let state = loadDualLonLatPolygonState();
+  const layer = pointLayerByLat(state, 'start_point_lat');
+  const polygons = [mockStartRegionPolygon, mockEastOverlapPolygon];
+  state = reducer(state, VisStateActions.setFeatures(polygons));
+  for (const polygon of polygons) {
+    state = reducer(state, VisStateActions.setPolygonFilterLayer(layer, polygon));
+  }
+
+  state = reducer(state, VisStateActions.removeLayer(layer.id));
+  const saved = state.schema.getConfigToSave({visState: state}).config.visState;
+  t.deepEqual(saved.filters, [], 'removes both filters from the saved map');
+  t.equal(saved.editor.features.length, 2, 'saves one sketch per polygon');
+  for (const polygon of polygons) {
+    const sketch = saved.editor.features.find(feature => feature.id === polygon.id);
+    t.deepEqual(sketch?.geometry, polygon.geometry, 'preserves the drawn geometry');
+    t.notOk(sketch?.properties.filterId, 'clears the filter binding');
+  }
+  t.equal(state.editor.selectedFeature?.id, mockEastOverlapPolygon.id, 'keeps the selected sketch');
+  t.notOk(state.editor.selectedFeature?.properties.filterId, 'selection points to the sketch');
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: intersecting polygons AND on the same layer', t => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');

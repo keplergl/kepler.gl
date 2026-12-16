@@ -2456,6 +2456,28 @@ export const removeFilterUpdater = (
   {idx}: VisStateActions.RemoveFilterUpdaterAction
 ): VisState => refreshAfterFilterRemoval(chartFilters.removeFilterSelection(state, idx));
 
+function removePolygonFilterToSketch(
+  state: VisState,
+  idx: number,
+  feature: Feature,
+  selectSketch: boolean
+): VisState {
+  const nextState = removeFilterUpdater(state, {idx});
+  if (!feature?.geometry) {
+    return nextState;
+  }
+
+  const sketch = toSketchFeature(feature);
+  return {
+    ...nextState,
+    editor: {
+      ...nextState.editor,
+      features: [...nextState.editor.features, sketch],
+      selectedFeature: selectSketch ? sketch : nextState.editor.selectedFeature
+    }
+  };
+}
+
 function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.FilterRemoval<S>): S {
   const {state, removed, newFilters} = change;
   if (!removed.length) {
@@ -2598,9 +2620,16 @@ export function removeLayerFromMapUpdater(
         continue;
       }
       const layerIds = filter.layerId.filter(id => id !== layerId);
-      nextState = layerIds.length
-        ? setFilterUpdater(nextState, {idx, prop: FILTER_UPDATER_PROPS.layerId, value: layerIds})
-        : removeFilterUpdater(nextState, {idx});
+      if (layerIds.length) {
+        nextState = setFilterUpdater(nextState, {
+          idx,
+          prop: FILTER_UPDATER_PROPS.layerId,
+          value: layerIds
+        });
+      } else {
+        const isSelected = getFilterIdInFeature(nextState.editor.selectedFeature) === filter.id;
+        nextState = removePolygonFilterToSketch(nextState, idx, filter.value, isSelected);
+      }
     }
   }
   return removeLayerUpdater(nextState, action);
@@ -6632,16 +6661,7 @@ export function setPolygonFilterLayerUpdater(
 
     // Last layer removed: turn the filter polygon back into a sketch
     if (!newLayerId.length) {
-      const sketchFeature = toSketchFeature(feature);
-      const stateWithoutFilter = removeFilterUpdater(newState, {idx: filterIdx});
-      return {
-        ...stateWithoutFilter,
-        editor: {
-          ...stateWithoutFilter.editor,
-          features: [...stateWithoutFilter.editor.features, sketchFeature],
-          selectedFeature: sketchFeature
-        }
-      };
+      return removePolygonFilterToSketch(newState, filterIdx, feature, true);
     }
   } else {
     // if we haven't create the polygon filter, create it
