@@ -1195,6 +1195,7 @@ export function sortDatasetByColumn(
 
   // Parse timestamps once per row and let the existing null ordering handle invalid dates.
   const field = fields[fieldIndex];
+  const format = field.format || '';
   const fractions: string[] = [];
   const timestamps =
     field.type === ALL_FIELD_TYPES.timestamp
@@ -1208,7 +1209,18 @@ export function sortDatasetByColumn(
           // Zone-free ISO values are UTC. Use the precision in the cell, even if the
           // column format was inferred from a value without fractional seconds.
           const zoneFree = typeof raw === 'string' && ZONE_FREE_ISO_TIMESTAMP.test(raw);
-          const time = timeToUnixMilli(zoneFree ? `${raw}Z` : raw, field.format || '');
+          // Keep the configured slash-date order but read the clock precision from the cell.
+          const clock =
+            typeof raw === 'string' &&
+            format.includes('/') &&
+            /:\d{1,2}(:\d{1,2})?(\.\d+)?/.exec(raw);
+          const sortFormat = clock
+            ? format.replace(
+                /(:mm?)(?::ss?(?:\.S+)?)?/,
+                `$1${clock[1] ? ':ss' : ''}${clock[2] ? '.SSSS' : ''}`
+              )
+            : format;
+          const time = timeToUnixMilli(zoneFree ? `${raw}Z` : raw, sortFormat);
           if (!isNumber(time)) return null;
           // Keep digits after milliseconds through the last nonzero digit for exact ties.
           const digits = typeof raw === 'string' && /:\d{1,2}[.,]\d{3}(\d*[1-9])/.exec(raw)?.[1];
