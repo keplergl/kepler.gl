@@ -2945,6 +2945,18 @@ export const duplicateLayerUpdater = (
     nextState = reorderLayerUpdater(nextState, {order: newLayerOrder});
   }
 
+  // Polygon filters are scoped to layer ids, so a copy must explicitly inherit
+  // the original's targets. Reuse the normal filter updater to rebuild its data.
+  for (const [filterIdx, filter] of state.filters.entries()) {
+    if (filter.type === FILTER_TYPES.polygon && filter.layerId?.includes(original.id)) {
+      nextState = setFilterUpdater(nextState, {
+        idx: filterIdx,
+        prop: FILTER_UPDATER_PROPS.layerId,
+        value: [...filter.layerId, newLayer.id]
+      });
+    }
+  }
+
   return updateAnimationDomain(nextState);
 };
 

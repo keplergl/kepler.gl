@@ -8360,6 +8360,20 @@ test('#visStateReducer -> POLYGON: incomplete Flow endpoints on an Arrow dataset
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: duplicate layer inherits the original targets', t => {
+  let state = loadDualLonLatPolygonState();
+  const original = pointLayerByLat(state, 'start_point_lat');
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(original, mockStartRegionPolygon));
+
+  state = reducer(state, VisStateActions.duplicateLayer(original.id));
+  const copy = state.layers[state.layers.length - 1];
+  t.deepEqual(state.filters[0].layerId, [original.id, copy.id]);
+  t.deepEqual(layerDataIndexes(state, original), [0, 1]);
+  t.deepEqual(layerDataIndexes(state, copy), [0, 1]);
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');
