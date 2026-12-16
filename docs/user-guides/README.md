@@ -85,6 +85,10 @@ This guide will teach you how to perform data analysis in Kepler.gl by adding da
 
 #### [AI Assistant](./ai-assistant.md)
 
+#### [Kepler.gl MCP](./kepler-gl-mcp.md)
+
+Animate a map in Codex or Claude Code with three downloadable projects covering street trees, volcanic terrain and lighthouses.
+
 #### [Time playback](./h-playback.md)
 
 #### [Save and export](./k-save-and-export.md)
