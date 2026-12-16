@@ -1,80 +1,65 @@
-name: Publish kepler.gl Plugin
+name: Validate and package kepler.gl plugins
 
 on:
-  push:
+  pull_request:
     paths:
-      - 'plugins/kepler.gl/**'
+      - 'plugins/**'
+      - 'test/plugins/**'
       - '.claude-plugin/marketplace.json'
       - '.agents/plugins/marketplace.json'
       - 'src/mcp/skill/kepler/**'
       - 'scripts/validate-plugin-manifests.js'
+      - 'scripts/package-plugin.py'
+      - '.github/workflows/publish-plugin.yml'
+  push:
     tags:
       - 'plugin-v*'
+      - 'plugin-live-v*'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   validate-and-package:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version-file: '.nvmrc'
-
-      - name: Validate manifests and shared skill content
-        run: node scripts/validate-plugin-manifests.js
-
-      - name: Read plugin version
-        id: version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate plugin catalogs, skills and local bridge
         run: |
-          VERSION=$(node -p "require('./plugins/kepler.gl/plugin.json').version")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      # One package per client, each carrying only the manifest that client
-      # reads. Skills and assets are identical in all of them.
+          node scripts/validate-plugin-manifests.js
+          node --test test/plugins/bridge.test.cjs
+          python3 -m unittest discover -s test/plugins
       - name: Build client packages
         run: |
-          set -euo pipefail
-          build() {
-            name="$1"
-            keep="$2"
-            staging=$(mktemp -d)
-            cp -R plugins/kepler.gl "$staging/kepler-gl"
-            for manifest in .claude-plugin plugin.json .cursor-plugin; do
-              case " $keep " in
-                *" $manifest "*) ;;
-                *) rm -rf "$staging/kepler-gl/$manifest" ;;
-              esac
-            done
-            find "$staging/kepler-gl" -name '.DS_Store' -delete
-            (cd "$staging" && zip -qr "$GITHUB_WORKSPACE/$name.zip" kepler-gl)
-            rm -rf "$staging"
-          }
-          build kepler-gl-claude '.claude-plugin'
-          build kepler-gl-codex 'plugin.json'
-          build kepler-gl-cursor '.cursor-plugin'
-
-          staging=$(mktemp -d)
-          cp -R plugins/kepler.gl "$staging/kepler-gl"
-          (cd "$staging" && zip -qr "$GITHUB_WORKSPACE/kepler-gl-plugin-source.zip" kepler-gl)
-          rm -rf "$staging"
-
-      - name: Upload packages
-        uses: actions/upload-artifact@v4
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python3 scripts/package-plugin.py dist/plugins --tag "$GITHUB_REF_NAME"
+          else
+            python3 scripts/package-plugin.py dist/plugins
+          fi
+      - uses: actions/upload-artifact@v4
         with:
-          name: kepler-gl-v${{ steps.version.outputs.version }}
-          path: kepler-gl-*.zip
+          name: kepler-gl-plugins
+          path: dist/plugins/*.zip
+          if-no-files-found: error
 
-      - name: Attach packages to release
-        if: startsWith(github.ref, 'refs/tags/plugin-v')
-        uses: softprops/action-gh-release@v2
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: validate-and-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: |
-            kepler-gl-claude.zip
-            kepler-gl-codex.zip
-            kepler-gl-cursor.zip
-            kepler-gl-plugin-source.zip
+          name: kepler-gl-plugins
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: '*.zip'
+          fail_on_unmatched_files: true

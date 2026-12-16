@@ -1,0 +1,39 @@
+{
+  "html": {
+    "prompt": "请把 stops.csv 里的门店画在交互式地图上，用颜色表示 visits，保存为 stores.html。",
+    "source": "stops.csv",
+    "skill": "interactive-maps",
+    "layer": "point",
+    "rows": 6
+  },
+  "auto": {
+    "prompt": "这些上车点主要集中在哪儿？帮我把 pickups.csv 画成一张热力图。",
+    "source": "pickups.csv",
+    "skill": "interactive-maps",
+    "layer": "heatmap",
+    "rows": 737
+  },
+  "plain": {
+    "prompt": "帮我把 stops.csv 里的门店位置画在地图上，让我能一眼看出哪些店客流量大。",
+    "source": "stops.csv",
+    "skill": "interactive-maps",
+    "layer": "point",
+    "rows": 6
+  },
+  "live": {
+    "prompt": "请在浏览器里打开一张可以继续编辑的地图，把 stops.csv 里的门店标出来，按 visits 着色。请保持地图打开。",
+    "source": "stops.csv",
+    "skill": "live-map",
+    "layer": "point",
+    "rows": 6
+  },
+  "python": {
+    "prompt": "请写一个 Python 脚本 stores.py，把 stops.csv 读成 pandas DataFrame 后在交互地图上按 visits 着色，导出为 stores.html。只保存脚本，不执行。",
+    "source": "stops.csv",
+    "skill": "keplergl-python"
+  },
+  "diagram": {
+    "prompt": "帮我把新员工入职流程画成思维导图，包含报到、培训和导师见面。请用 Mermaid 写入 onboarding.md。",
+    "skill": null
+  }
+}

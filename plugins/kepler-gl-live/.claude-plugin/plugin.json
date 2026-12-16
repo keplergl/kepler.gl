@@ -1,0 +1,20 @@
+{
+  "author": {
+    "name": "kepler.gl",
+    "url": "https://github.com/keplergl"
+  },
+  "homepage": "https://kepler.gl",
+  "repository": "https://github.com/keplergl/kepler.gl",
+  "license": "MIT",
+  "name": "kepler-gl-live",
+  "description": "Open and edit a live map in your browser. Load local data, visualize flows, animate trips and compare maps side by side through a local bridge.",
+  "keywords": [
+    "maps",
+    "geospatial",
+    "heatmap",
+    "GIS",
+    "GeoJSON",
+    "live"
+  ],
+  "version": "0.1.2"
+}
