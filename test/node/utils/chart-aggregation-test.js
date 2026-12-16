@@ -807,3 +807,41 @@ test('charts -> slash dates follow declared format and preserve the month-first 
   }
   t.end();
 });
+
+test('charts -> pivot displays categorical modes and marks empty extrema cells', t => {
+  const dataset = mockDataset([
+    {region: 'North', quarter: 'Q1', status: 'Open', value: 0},
+    {region: 'North', quarter: 'Q1', status: 'Open', value: 0},
+    {region: 'North', quarter: 'Q1', status: 'Closed', value: 0},
+    {region: 'South', quarter: 'Q2', status: 'Closed', value: 20}
+  ]);
+  dataset.fields.push(
+    {name: 'region', type: 'string'},
+    {name: 'quarter', type: 'string'},
+    {name: 'status', type: 'string'}
+  );
+  const args = {
+    dataset,
+    applyFilters: false,
+    xAxis: {field: {name: 'region', type: 'string'}},
+    yAxis: {field: {name: 'quarter', type: 'string'}}
+  };
+  const mode = buildPivotTable({
+    ...args,
+    valueAxis: {field: {name: 'status', type: 'string'}, aggregation: 'mode'}
+  });
+  t.equal(mode.formattedValues?.Q1?.North, 'Open', 'North mode preserves category');
+  t.equal(mode.formattedValues?.Q2?.South, 'Closed', 'South mode preserves category');
+  t.equal(mode.missingValues?.Q1?.South, true, 'no mode for an empty combination');
+  for (const aggregation of ['maximum', 'median']) {
+    const table = buildPivotTable({
+      ...args,
+      valueAxis: {field: {name: 'value', type: 'real'}, aggregation}
+    });
+    t.equal(table.values.Q1.North, 0, 'retains a real zero');
+    t.equal(table.missingValues?.Q1?.North, undefined, 'real zero is not missing');
+    t.equal(table.values.Q2.South, 20, 'preserves populated cell');
+    t.equal(table.missingValues?.Q1?.South, true, 'empty combination is missing');
+  }
+  t.end();
+});

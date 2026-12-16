@@ -66,8 +66,10 @@ export type PivotTableResult = {
   rowKeys: string[];
   columnKeys: string[];
   values: Record<string, Record<string, number>>;
-  /** Sparse mask for undefined averages; values retains its numeric fallback. */
+  /** Sparse mask for undefined aggregates; values retains its numeric fallback. */
   missingValues?: Record<string, Record<string, true>>;
+  /** Sparse display labels for categorical aggregates. */
+  formattedValues?: Record<string, Record<string, string>>;
 };
 
 export function isLayerChartConfig(chart: ChartConfig): chart is LayerChartConfig {
