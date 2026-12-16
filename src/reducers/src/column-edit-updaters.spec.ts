@@ -921,7 +921,7 @@ describe('column edits', () => {
     state = {...state, clicked: picked, hoverInfo: picked};
     state = reduceVisState(
       state,
-      VisStateActions.refreshDatasetSuccess('cities', {notModified: true})
+      VisStateActions.refreshDatasetSuccess('cities', {data: null, notModified: true})
     );
     expect(state.clicked).toBe(picked);
     expect(state.hoverInfo).toBe(picked);
