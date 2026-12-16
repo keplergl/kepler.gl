@@ -207,11 +207,12 @@ export function processCsvData(rawData: unknown[][] | string, header?: string[])
 function processRowsWithHeader(
   rows: unknown[][],
   headerRow: string[],
-  isCsv: boolean
+  isCsv: boolean,
+  stringColumns?: boolean[]
 ): ProcessorResult {
   // Sampling uses names as object keys, so make them unique before inferring types.
   headerRow = renameDuplicateFields(headerRow).fieldByIndex;
-  cleanUpFalsyCsvValue(rows);
+  cleanUpFalsyCsvValue(rows, stringColumns);
   // No need to run type detection on every data point
   // here we get a list of none null values to run analyze on
   const sample = getSampleForTypeAnalyze({fields: headerRow, rows});
@@ -234,6 +235,9 @@ function processRowsWithHeader(
       }
     }
   }
+  stringColumns?.forEach((isString, i) => {
+    if (isString) setStringField(fields[i]);
+  });
   const parsedRows = parseRowsByFields(rows, fields);
 
   return {fields, rows: parsedRows};
@@ -265,7 +269,7 @@ export function parseRowsByFields(rows: any[][], fields: Field[]) {
  *
  * @param rows
  */
-function cleanUpFalsyCsvValue(rows: unknown[][]): void {
+function cleanUpFalsyCsvValue(rows: unknown[][], stringColumns?: boolean[]): void {
   const re = new RegExp(CSV_NULLS, 'g');
   for (let i = 0; i < rows.length; i++) {
     for (let j = 0; j < rows[i].length; j++) {
@@ -273,7 +277,11 @@ function cleanUpFalsyCsvValue(rows: unknown[][]): void {
       // which will be parsed as '' by d3.csv
       // here we parse empty data as null
       // TODO: create warning when deltect `CSV_NULLS` in the data
-      if (typeof rows[i][j] === 'string' && (rows[i][j] as string).match(re)) {
+      if (
+        !stringColumns?.[j] &&
+        typeof rows[i][j] === 'string' &&
+        (rows[i][j] as string).match(re)
+      ) {
         rows[i][j] = null;
       }
     }
@@ -401,11 +409,23 @@ export function processGeojson(rawData: unknown): ProcessorResult {
   return processObjectRows(getGeojsonRows(rawData), processNativeGeojsonRows);
 }
 
-/** @internal Converted GIS features use the original row inference. */
-export function processConvertedGeojson(rawData: unknown): ProcessorResult {
-  return processObjectRows(getGeojsonRows(rawData), (rows, keys) =>
-    processRowsWithHeader(rows, keys, false)
-  );
+/** @internal Infer converted GIS fields unless the source explicitly declares text. */
+export function processConvertedGeojson(
+  rawData: unknown,
+  stringFields?: string[]
+): ProcessorResult {
+  const names = stringFields?.length ? new Set(stringFields) : undefined;
+  return processObjectRows(getGeojsonRows(rawData), (rows, keys) => {
+    // _geojson always holds the feature, even when a property has the same name.
+    const stringColumns = names && keys.map(key => key !== '_geojson' && names.has(key));
+    return processRowsWithHeader(rows, keys, false, stringColumns);
+  });
+}
+
+function setStringField(field: Field): void {
+  field.type = ALL_FIELD_TYPES.string;
+  field.analyzerType = AnalyzerDATA_TYPES.STRING;
+  field.format = '';
 }
 
 function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorResult {
@@ -431,9 +451,7 @@ function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorR
   for (const [i, literalType] of columns) {
     const field = fields[i];
     if (literalType === 'wkb' && field.type === ALL_FIELD_TYPES.geojson) continue;
-    field.type = ALL_FIELD_TYPES.string;
-    field.analyzerType = AnalyzerDATA_TYPES.STRING;
-    field.format = '';
+    setStringField(field);
   }
   return {fields, rows: parseRowsByFields(rows, fields)};
 }

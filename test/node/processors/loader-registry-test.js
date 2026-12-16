@@ -577,17 +577,36 @@ test('#loader-registry -> kml files become GeoJSON datasets', async t => {
   t.end();
 });
 
-test('#loader-registry -> KML retains integer fields with zero-padded values', async t => {
+async function checkPostalCodes(t, dataset, codes) {
+  checkColumn(t, dataset.data, 'postal_code', 'string', codes, dataset.info.label);
+  const tables = await createNewDataEntryMock(dataset);
+  const saved = datasetSchema[VERSIONS.v1].save(tables[dataset.info.id]);
+  const geometry = saved.fields.findIndex(f => f.name === '_geojson');
+  const code = saved.fields.findIndex(f => f.name === 'postal_code');
+  t.deepEqual(
+    saved.allData.map(row => [row[code], row[geometry].properties.postal_code]),
+    codes.map(value => [value, value]),
+    'embedded data keeps the table and feature property values'
+  );
+}
+
+test('#loader-registry -> KML distinguishes string codes from padded integers', async t => {
+  const codes = ['00120', '120'];
   const placemarks = ['001', '012'].map(
-    value => `<Placemark>
+    (value, i) => `<Placemark>
     <ExtendedData><SchemaData schemaUrl="#stations">
       <SimpleData name="capacity">${value}</SimpleData>
+      <SimpleData name="postal_code">${codes[i]}</SimpleData>
     </SchemaData></ExtendedData>
     <Point><coordinates>2,3</coordinates></Point>
   </Placemark>`
   );
   const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
-    <Schema name="stations" id="stations"><SimpleField name="capacity" type="int"/></Schema>
+    <Schema id="unused"><SimpleField name="capacity" type="string"/></Schema>
+    <Schema name="stations" id="stations">
+      <SimpleField name="capacity" type="int"/>
+      <SimpleField name="postal_code" type="string"/>
+    </Schema>
     ${placemarks.join('')}
   </Document></kml>`;
   const [kmlLoader] = await getKeplerLoaders({name: 'stations.kml'});
@@ -597,14 +616,9 @@ test('#loader-registry -> KML retains integer fields with zero-padded values', a
     ['stations.geojson', {loaders: [{...kmlLoader, extensions: ['geojson']}]}]
   ]) {
     const batch = await readLastBatch(new File([kml], name), options);
-    const [{data}] = await processFileData({content: batch, fileCache: []});
-    const capacity = data.fields.find(field => field.name === 'capacity');
-    t.equal(capacity.type, 'integer', 'keeps capacity eligible for numeric range filters');
-    t.deepEqual(
-      data.rows.map(row => row[capacity.fieldIdx]),
-      [1, 12],
-      'parses the numeric values'
-    );
+    const [dataset] = await processFileData({content: batch, fileCache: []});
+    checkColumn(t, dataset.data, 'capacity', 'integer', [1, 12], 'KML');
+    await checkPostalCodes(t, dataset, codes);
   }
   t.end();
 });
@@ -760,24 +774,24 @@ test('#loader-registry -> Excel sheet selection across workbook formats', async 
 
 test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => {
   const {serialize} = await import('flatgeobuf/lib/mjs/geojson.js');
+  const codes = ['00120', '120', null];
+  const readings = ['NULL', '', null];
   const bytes = serialize({
     type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        properties: {name: '001', reading: 'NULL'},
-        geometry: {type: 'Point', coordinates: [-122.4, 37.8]}
-      }
-    ]
+    features: codes.map((code, i) => ({
+      type: 'Feature',
+      properties: {postal_code: code, reading: readings[i], count: i},
+      geometry: {type: 'Point', coordinates: [-122.4, 37.8]}
+    }))
   });
   const file = new File([bytes], 'places.fgb', {type: ''});
   const batch = await readLastBatch(file);
-  const processed = await processFileData({content: batch, fileCache: []});
+  const [dataset] = await processFileData({content: batch, fileCache: []});
 
-  t.equal(processed[0].info.format, 'geojson', 'FlatGeobuf should process as geojson');
-  t.equal(processed[0].data.rows.length, 1, 'should keep the FlatGeobuf feature');
-  checkColumn(t, processed[0].data, 'name', 'integer', [1], 'FlatGeobuf');
-  checkColumn(t, processed[0].data, 'reading', 'string', [null], 'FlatGeobuf');
+  t.equal(dataset.info.format, 'geojson', 'FlatGeobuf should process as geojson');
+  await checkPostalCodes(t, dataset, codes);
+  checkColumn(t, dataset.data, 'reading', 'string', readings, 'FlatGeobuf');
+  checkColumn(t, dataset.data, 'count', 'integer', [0, 1, 2], 'FlatGeobuf');
   t.end();
 });
 

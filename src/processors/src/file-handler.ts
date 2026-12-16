@@ -3,6 +3,7 @@
 
 import {parseInBatches} from '@loaders.gl/core';
 import {Loader} from '@loaders.gl/loader-utils';
+import type {Schema} from '@loaders.gl/schema';
 import {getBinaryGeometriesFromArrow, BinaryDataFromGeoArrow} from '@loaders.gl/gis';
 import * as arrow from 'apache-arrow';
 import {
@@ -119,7 +120,8 @@ export type ProcessFileDataContent = {
   progress?: {rowCount?: number; rowCountInBatch?: number; percent?: number};
   /**  metadata e.g. for arrow data, metadata could be the schema.fields */
   metadata?: Map<string, string>;
-  schema?: {metadata?: Record<string, string>};
+  schema?: Partial<Schema>;
+  stringFields?: string[];
   /** Remote URL this file was fetched from, if any. */
   sourceUrl?: string;
   /** User-selected or inferred remote file format (csv, geojson, parquet, …). */
@@ -810,8 +812,13 @@ export async function processFileData({
       format = DATASET_FORMATS.geojson;
       // JSONLoader emits a jsonpath key even for a single, unstreamed Feature.
       const nativeJson = 'jsonpath' in content || content.mimeType === 'application/x-ndjson';
-      const processFeatures = nativeJson ? processGeojson : processConvertedGeojson;
-      processor = () => processFeatures(geojsonData);
+      const stringFields =
+        content.stringFields ??
+        content.schema?.fields?.filter(f => f.type === 'utf8').map(f => f.name);
+      processor = () =>
+        nativeJson
+          ? processGeojson(geojsonData)
+          : processConvertedGeojson(geojsonData, stringFields);
     } else if (isRowObject(data)) {
       format = DATASET_FORMATS.row;
       processor = processTable;

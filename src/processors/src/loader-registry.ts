@@ -75,7 +75,7 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     id: 'kml',
     extensions: ['kml'],
     mimeTypes: ['application/vnd.google-earth.kml+xml'],
-    load: async () => (await import('@loaders.gl/kml')).KMLLoader
+    load: async () => (await import('./kepler-kml-loader')).KeplerKMLLoader
   },
   {
     id: 'gpx',
