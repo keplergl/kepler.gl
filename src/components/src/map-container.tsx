@@ -1247,7 +1247,13 @@ export default function MapContainerFactory(
           datasets,
           comparisonLayer: compareMode ? layerHoverProp : null
         });
-        if (layerHoverProp && layerPinnedProp) {
+        // Row indexes are local to each dataset. Never read a pinned row
+        // using a different dataset's accessors.
+        if (
+          layerHoverProp &&
+          layerPinnedProp &&
+          layerHoverProp.layer.config.dataId === layerPinnedProp.layer.config.dataId
+        ) {
           layerHoverProp.primaryData = layerPinnedProp.data;
           layerHoverProp.compareType = interactionConfig.tooltip.config.compareType;
         }

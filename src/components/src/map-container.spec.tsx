@@ -1016,6 +1016,58 @@ test('a pinned point tooltip follows a nested ancestor visibility switch', () =>
   expect(screen.getByText('Pinned point')).toBeInTheDocument();
 });
 
+test('tooltip comparison only uses a primary row from the same dataset', () => {
+  const TooltipMap = MapContainerFactory(
+    (({frozen, layerHoverProp}) =>
+      frozen ? null : <div>{layerHoverProp.primaryData ? 'Compared' : 'Not compared'}</div>) as any,
+    Empty as any,
+    Empty as any,
+    Empty as any
+  ) as any;
+  const original = StateWFiles.visState;
+  const point = original.layers.find(layer => layer.type === 'point')!;
+  const dataId = point.config.dataId!;
+  const picked = (idx: number) => ({
+    picked: true,
+    index: 0,
+    mapIndex: 0,
+    object: {index: 0},
+    coordinate: [0, 0],
+    layer: {props: {idx}}
+  });
+  const popover = (hoveredDataId: string) => {
+    const hoverLayer = Object.assign(Object.create(point), {
+      id: 'hover-layer',
+      config: {...point.config, dataId: hoveredDataId}
+    });
+    return new TooltipMap({
+      ...StateWFiles,
+      index: 0,
+      visStateActions: {},
+      visState: {
+        ...original,
+        layers: [point, hoverLayer],
+        layerOrder: [point.id, hoverLayer.id],
+        datasets: {...original.datasets, other: original.datasets[dataId]},
+        clicked: picked(0),
+        hoverInfo: picked(1),
+        mousePos: {mousePosition: [0, 0]},
+        interactionConfig: {
+          ...original.interactionConfig,
+          tooltip: {
+            ...original.interactionConfig.tooltip,
+            config: {...original.interactionConfig.tooltip.config, compareMode: true}
+          }
+        }
+      }
+    })._renderMapPopover();
+  };
+  const view = render(popover('other'));
+  expect(screen.getByText('Not compared')).toBeInTheDocument();
+  view.rerender(popover(dataId));
+  expect(screen.getByText('Compared')).toBeInTheDocument();
+});
+
 describe('annotation placement during map initialization', () => {
   beforeEach(() => {
     jest.useFakeTimers();
