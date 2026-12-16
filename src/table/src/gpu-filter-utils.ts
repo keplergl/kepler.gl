@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import moment from 'moment';
-import {MAX_GPU_FILTERS, FILTER_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, MAX_GPU_FILTERS, FILTER_TYPES} from '@kepler.gl/constants';
 import {Field, Filter, TimeRangeFilter} from '@kepler.gl/types';
 import {
   set,
@@ -386,7 +386,12 @@ export function getGpuFilterProps(
       // start <= windowEnd
       filterRange[i][0] = 0;
       filterRange[i][1] = filter.value[1] - filter.domain?.[0];
-    } else if (filter && filter.value[0] === filter.value[1] && Number.isFinite(filter.value[0])) {
+    } else if (
+      filter &&
+      filter.fieldType !== ALL_FIELD_TYPES.boolean &&
+      filter.value[0] === filter.value[1] &&
+      Number.isFinite(filter.value[0])
+    ) {
       const selected = filter.value[0];
       const origin = oldFilterTrigger?.domain0 ?? filter.domain?.[0] ?? selected;
       // Keep the uploaded attribute while playback can select the next value with just a uniform.
