@@ -21,7 +21,7 @@ const PLUGINS = new Map([
     'kepler-gl',
     {dir: PLUGIN_DIR, skills: ['interactive-maps', 'kepler-gl-app', 'keplergl-python']}
   ],
-  ['kepler-gl-live', {dir: LIVE_DIR, skills: ['live-map']}]
+  ['kepler-gl-live', {dir: LIVE_DIR, skills: ['animation-storytelling', 'live-map']}]
 ]);
 const MARKETPLACES = {
   claude: path.join(ROOT, '.claude-plugin', 'marketplace.json'),

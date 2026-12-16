@@ -6,6 +6,17 @@ The bridge listens on a random loopback port. Allow the browser's local network 
 
 Selected files are transferred to the running web app. The browser loads remote code and map resources. Review the data before authorizing import. This plugin provides no hosted storage or private offline environment.
 
+## Animation Storytelling
+
+Try “Turn this map into a 12-second video. Zoom into the neighborhood,
+fade between April and June, preview both seasons, then save bloom.webm.”
+
+The [animation-storytelling skill](skills/animation-storytelling/SKILL.md)
+uses the connected map’s native camera, property and data timelines. It
+checks preview frames before recording. Keep the tab active during export.
+Supported video sizes and formats depend on the browser. Save a local copy
+before closing the session. Ask separately for an editable project if needed.
+
 ## Install
 
 Add the keplergl/kepler.gl marketplace once and install Live.

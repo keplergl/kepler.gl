@@ -39,5 +39,20 @@
   "attached": {
     "prompt": "请在当前已经通过 WebMCP 连接的地图上，把“门店”点图层的半径改为 12，读回设置确认。只用已连接的页面，不要新开标签页。",
     "skill": "kepler-gl-app"
+  },
+  "bloom": {
+    "prompt": "在浏览器新地图中打开 bloom.json 这个地图工程，制作一段 3 秒的地图动画，表现纽约花期。从街区放大到东 84 街（-73.96088, 40.78006），用两个镜头停靠点。在第 1 到 2 秒间让 april 点图层的不透明度从 1 降到 0，june 从 0 升到 1。使用地图自带的时间线和视频导出，先预览两个不同时刻，再导出 640×480、30 fps 的视频，在当前目录保存为 story.webm。",
+    "source": "bloom.json",
+    "skill": "animation-storytelling"
+  },
+  "ridge": {
+    "prompt": "在浏览器新地图中打开 ridge.json 这个地图工程，制作一段 3 秒的地图动画，表现夏威夷海底地形。保持当前视角，用一个持续全片的固定镜头。把 H3 地形上已有的 water 水雾效果的高度从 5000 米降至 0，模拟退水。使用地图自带的时间线和视频导出，先预览两个不同时刻，再导出 640×480、30 fps 的视频，在当前目录保存为 story.webm。",
+    "source": "ridge.json",
+    "skill": "animation-storytelling"
+  },
+  "beacons": {
+    "prompt": "在浏览器新地图中打开 beacons.json 这个地图工程，制作一段 3 秒的地图动画，表现法国乌埃桑岛的五座灯塔。用一个贯穿全片的固定镜头（-5.091, 48.452，缩放 11.5）。让 creach、jument、nividic、stiff、kereon 五个图层的不透明度依次从 0 升到 1，每盏亮起后保持。使用地图自带的时间线和视频导出，先预览两个不同时刻，再导出 640×480、30 fps 的视频，在当前目录保存为 story.webm。",
+    "source": "beacons.json",
+    "skill": "animation-storytelling"
   }
 }

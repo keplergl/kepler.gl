@@ -49,6 +49,7 @@ class PluginPackages(unittest.TestCase):
                     self.assertEqual("bridge.cjs" in files, live)
                     self.assertFalse(any("__pycache__" in path for path in files))
                     if live:
+                        self.assertIn("skills/animation-storytelling/SKILL.md", files)
                         self.assertIn("skills/live-map/references/map-management.md", files)
                     else:
                         for resource in ["scripts/render.py", "scripts/map.html", "SKILL.md"]:

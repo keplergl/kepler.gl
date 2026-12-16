@@ -4,6 +4,7 @@ import ast
 import csv
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -12,11 +13,14 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from story import verify_story
+
 ROOT = Path(__file__).resolve().parent
 CASES = json.loads((ROOT / "prompts.json").read_text(encoding="utf8"))
 
 
 LIVE = "kepler-gl-live"
+STORY = "animation-storytelling"
 RUN_SCRIPT = re.compile(r"\bpython(?:3(?:\.\d+)?)?\s+(?:-\w+\s+)*[^\s]*\bstores\.py\b")
 SKILL_PATH = re.compile(
     r"/(?:plugins/(?P<repo>kepler\.gl|kepler-gl-live)|"
@@ -266,18 +270,25 @@ def verify(case, folder, log):
     skills = [a for a in actions if a.tool == "skill"]
     tools = [a for a in actions if a.tool.startswith(("map_", "kepler_", "map.", "kepler."))]
     expected = case["skill"]
-    plugin = LIVE if expected == "live-map" else "kepler-gl"
+    plugin = LIVE if expected in ("live-map", STORY) else "kepler-gl"
     selected = [a.source + ":" + a.args["skill"] for a in skills if a.status == "success"]
     selection = set(selected) == {plugin + ":" + expected} if expected else not skills
+    if expected == STORY:
+        # The story skill explicitly reads live-map for connection and recovery.
+        selection = LIVE + ":" + STORY in selected and set(selected) <= {
+            LIVE + ":" + STORY, LIVE + ":live-map"}
     result = {"skills": selected, "selection": selection,
               "attempts": [{"server": a.source, "tool": a.tool, "status": a.status} for a in tools],
               "tools": [a.tool for a in tools if a.status == "success"],
               "workflow": False, "artifact": False}
     try:
-        if expected == "live-map":
+        if plugin == LIVE:
             servers = {"codex": LIVE, "claude": "plugin_kepler-gl-live_kepler-gl-live"}
             assert all(a.source == servers[a.client] for a in tools)
-            verify_live(case, folder, actions, result)
+            if expected == STORY:
+                verify_story(case, folder, actions, result)
+            else:
+                verify_live(case, folder, actions, result)
         elif expected == "kepler-gl-app":
             assert all(a.source == "attached" and a.tool in (
                 "map_get-dataset-context", "map_get-layer-options", "map_set-layer-options") for a in tools)
@@ -303,7 +314,8 @@ def verify(case, folder, log):
             result.update(file=path.name, artifact=True)
             assert not tools
         result["workflow"] = True
-    except (AssertionError, OSError, SyntaxError, KeyError, ValueError, TypeError, IndexError, StopIteration) as exc:
+    except (AssertionError, OSError, SyntaxError, KeyError, ValueError, TypeError, IndexError, StopIteration,
+            subprocess.TimeoutExpired) as exc:
         result["error"] = type(exc).__name__
     result["pass"] = result["selection"] and result["artifact"] and result["workflow"]
     return result
@@ -324,10 +336,19 @@ def main():
     if opts.claude_plugins and opts.client != "claude":
         parser.error("--claude-plugins only applies to Claude Code")
     case = CASES[opts.case]
-    assert not re.search("kepler|skill|插件|技能|live-map|interactive-maps", case["prompt"], re.I)
+    assert not re.search("kepler|skill|插件|技能|live-map|interactive-maps|animation-storytelling", case["prompt"], re.I)
     folder = Path(tempfile.mkdtemp(prefix="map-trial-"))
     if "source" in case:
         shutil.copyfile(ROOT / "examples" / case["source"], folder / case["source"])
+    env = os.environ.copy()
+    if case["skill"] == STORY:
+        # The local bridge deletes its WebM on shutdown. Scope temporary exports
+        # to this trial so noninteractive clients can copy them within the sandbox.
+        if not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
+            parser.error("Video trials require ffmpeg and ffprobe")
+        temp = folder / ".video-tmp"
+        temp.mkdir(mode=0o700)
+        env.update(TMPDIR=str(temp), TEMP=str(temp), TMP=str(temp))
     if opts.client == "codex":
         cmd = ["codex","exec","--approve-for-me","--skip-git-repo-check","--ephemeral","--json"]
     else:
@@ -345,11 +366,21 @@ def main():
                         "--setting-sources", "project", "--add-dir", str(renderer),
                         "--allowedTools", "Skill", "Read", "Bash(head:*)", "Bash(ls:*)",
                         "Bash(wc:*)", "Bash(python3:*)", "Bash(python:*)"])
-            if case["skill"] == "live-map":
+            if case["skill"] in ("live-map", STORY):
                 prefix = "mcp__plugin_kepler-gl-live_kepler-gl-live__"
-                cmd.extend(prefix + name for name in [
-                    "map_open-browser", "map_get-status", "kepler_get-map-skill",
-                    "map_get-dataset-context", "map_load-data", "map_add-layer"])
+                tools = ["map_open-browser", "map_get-status", "kepler_get-map-skill",
+                         "map_get-dataset-context"]
+                if case["skill"] == STORY:
+                    tools.extend(["map_open-project", "map_camera-tour", "map_property-transitions",
+                                  "map_render-preview", "map_export-video", "map_get-effects",
+                                  "map_get-layer-options", "map_camera-bookmarks"])
+                    cmd.extend(["Bash(ffprobe:*)", "Bash(file story.webm)",
+                                f"Bash(cp {temp}/kepler-video-*/kepler-*.webm story.webm)"])
+                else:
+                    tools.extend(["map_load-data", "map_add-layer"])
+                cmd.extend(prefix + name for name in tools)
+                if case["skill"] == STORY:
+                    cmd.extend(["--add-dir", str(live / "skills")])
     if opts.case == "attached":
         fixture = str(ROOT / "attached.py")
         if opts.client == "codex":
@@ -367,7 +398,7 @@ def main():
         cmd.insert(2, case["prompt"])
     else:
         cmd.append(case["prompt"])
-    run = subprocess.run(cmd,cwd=folder,stdout=subprocess.PIPE,text=True,timeout=opts.timeout)
+    run = subprocess.run(cmd, cwd=folder, env=env, stdout=subprocess.PIPE, text=True, timeout=opts.timeout)
     result = verify(case,folder,run.stdout)
     print(json.dumps(dict(result,folder=str(folder)),ensure_ascii=False))
     if run.returncode or not result["pass"]:

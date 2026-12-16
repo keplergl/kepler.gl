@@ -10,6 +10,7 @@ Use the optional **kepler.gl Live** plugin to open an editable map in a browser.
 | Python scripts, DataFrames or custom layers | [keplergl-python](skills/keplergl-python/SKILL.md) | keplergl >= 0.4.0 |
 | Edit a connected WebMCP or manually configured map | [kepler-gl-app](skills/kepler-gl-app/SKILL.md) | Existing map connection |
 | Start a new editable map | live-map in kepler-gl-live | Node 24, npm 11 and a local browser |
+| Direct an animated map or export a video | animation-storytelling in kepler-gl-live | Live and a browser with video export support |
 
 HTML files contain the entire input dataset, including fields outside the tooltip.
 Remove sensitive fields before sharing. Viewing requires WebGL and internet access
@@ -159,7 +160,32 @@ The attached case uses an in-memory WebMCP tool fixture and requires an edit
 followed by a readback without any browser launch. Live checks the requested
 color field separately from what the final dataset context can confirm.
 The Python case checks script structure without running the generated script.
-See `test/plugins/prompts.json` for all seven unbranded prompts.
+See `test/plugins/prompts.json` for all unbranded prompts. The optional
+`bloom`, `ridge` and `beacons` cases use the same runner. Install FFmpeg
+(including ffprobe) and run one case at a time with the map tab active.
+
+```bash
+python3 test/plugins/trigger.py codex bloom
+python3 test/plugins/trigger.py claude ridge --claude-plugins plugins
+python3 test/plugins/trigger.py codex beacons
+```
+
+Each run opens a fresh map, imports a small embedded project, authors tracks,
+previews two times and saves a three-second WebM. For these cases the trusted
+Claude option also allows project import, timeline editing, previews, native
+export, file copying and video inspection. The verifier checks the negotiated
+session, track values, preview times, completed job and decoded video. The
+ordinary plugin unit tests need neither model credentials nor a video encoder.
+
+The fixtures are independent excerpts inspired by Igor Dykhta’s #30DayMapChallenge
+[New York](https://www.linkedin.com/feed/update/urn:li:activity:7529267302601486336/),
+[Hawai‘i](https://www.linkedin.com/feed/update/urn:li:activity:7529544197813526528/)
+and [Ouessant](https://www.linkedin.com/feed/update/urn:li:activity:7529726678344998912/)
+posts. They contain 48 locations from the [NYC 2015 Street Tree Census](https://data.cityofnewyork.us/d/uvpi-gqnh),
+120 H3 cells sampled from [NOAA ETOPO 2022](https://www.ncei.noaa.gov/products/etopo-global-relief-model),
+and five lighthouse locations (© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+ODbL). The short beacon trial lights the five layers in sequence. The layer
+opacity unit test checks repeated flashes and occultations over 24 seconds.
 
 ## Release
 

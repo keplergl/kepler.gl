@@ -7,7 +7,7 @@
   "repository": "https://github.com/keplergl/kepler.gl",
   "license": "MIT",
   "name": "kepler-gl-live",
-  "description": "Open and edit a live map in your browser. Load local data, visualize flows, animate trips and compare maps side by side through a local bridge.",
+  "description": "Open and edit a live map in your browser. Animate map stories, export videos, visualize flows and compare maps side by side through a local bridge.",
   "keywords": [
     "maps",
     "geospatial",
@@ -16,5 +16,5 @@
     "GeoJSON",
     "live"
   ],
-  "version": "0.1.2"
+  "version": "0.2.0"
 }

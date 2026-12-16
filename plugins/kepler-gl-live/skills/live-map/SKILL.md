@@ -1,6 +1,6 @@
 ---
 name: live-map
-description: Start an editable browser map on request (“在浏览器中打开可以继续编辑的地图”) or continue editing a session opened by this local Live bridge. For an existing native WebMCP tab or separate map server use kepler-gl-app. For general mapping, heatmaps and HTML files use interactive-maps.
+description: Start an editable browser map on request (“在浏览器中打开可以继续编辑的地图”) or continue editing a session opened by this local Live bridge. For an existing native WebMCP tab or separate map server use kepler-gl-app. For narrated sequences, camera tours and map video exports use animation-storytelling. For general mapping, heatmaps and HTML files use interactive-maps.
 ---
 
 # Edit a live map
