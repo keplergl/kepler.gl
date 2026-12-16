@@ -128,13 +128,17 @@ export function getSampleData(data, sampleSize = 500, getValue = d => d) {
 // CSV inference takes the format from one row. Other ISO timestamps in the
 // column can specify a different precision or zone.
 const ISO_DATE_TIME_FORMAT = /^YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?Z{0,2}$/;
-const ISO_ZONED_TIMESTAMP =
-  /^\d{4}-\d{2}-(\d{2})([T ])\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/;
+const ISO_TIMESTAMP =
+  /^\d{4}-\d{2}-(\d{2})([T ])\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/;
 
 /** @internal Whether the whole value can be read using the established field format. */
 export function matchesTimeFormat(value: string, format: string): boolean {
-  if (ISO_DATE_TIME_FORMAT.test(format) && ISO_ZONED_TIMESTAMP.test(value)) {
-    return Number.isFinite(timeToUnixMilli(value, format));
+  if (ISO_DATE_TIME_FORMAT.test(format) && ISO_TIMESTAMP.test(value)) {
+    return moment.utc(value, moment.ISO_8601, true).isValid();
+  }
+  // Older maps saved 12-hour clock strings with the analyzer's 24-hour format.
+  if ((format === 'H:m' || format === 'H:m:s') && /^(?:0?[1-9]|1[0-2]):.* [ap]m$/i.test(value)) {
+    format += ' A';
   }
   // Analyzer formats use M/D even for zero-padded dates. Allow those widths
   // while rejecting incomplete dates and trailing text.
@@ -149,8 +153,8 @@ export function matchesTimeFormat(value: string, format: string): boolean {
 export function timeToUnixMilli(value: string | number | Date, format: string): Millisecond | null {
   if (notNullorUndefined(value)) {
     if (typeof value === 'string') {
-      const timestamp = ISO_ZONED_TIMESTAMP.exec(value);
-      if (timestamp && ISO_DATE_TIME_FORMAT.test(format)) {
+      const timestamp = ISO_TIMESTAMP.exec(value);
+      if (timestamp?.[4] && ISO_DATE_TIME_FORMAT.test(format)) {
         const [, day, separator, fraction, zone] = timestamp;
         // Date.parse accepts this standard form but can roll invalid month-end
         // dates forward. Validate those and other ISO variants with Moment.

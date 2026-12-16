@@ -19,9 +19,9 @@ import {
   remoteDatasetFromUrl
 } from '@kepler.gl/processors';
 
-test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload and refresh', async t => {
+async function getGisEncoders() {
   const {serialize} = await import('flatgeobuf/lib/mjs/geojson.js');
-  const sources = {
+  return {
     kml: rows => `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
       <Schema id="s"><SimpleField name="code" type="string"/><SimpleField name="district" type="string"/></Schema>
       ${rows
@@ -44,6 +44,10 @@ test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload an
         }))
       })
   };
+}
+
+test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload and refresh', async t => {
+  const sources = await getGisEncoders();
   const originalFetch = global.fetch;
   try {
     for (const [format, encode] of Object.entries(sources)) {
@@ -179,7 +183,8 @@ test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload an
         ['code', '121.9'],
         ['code', '120A'],
         ['score', '5.2kg'],
-        ['score', 'NaN'],
+        ['score', 'Infinity'],
+        ['code', '42.00000000000000001'],
         ['flag', 'unknown'],
         ['observed', '2024-01-02T05:30:00junk'],
         ['day', '2023-02-29']
@@ -206,6 +211,106 @@ test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload an
       t.equal(recovered.metadata.refreshStatus, 'idle', 'a compatible retry succeeds');
       t.equal(recovered.metadata.etag, '"v4"', 'commits the recovered response validator');
       checkState([121, 123], [0]);
+    }
+  } finally {
+    global.fetch = originalFetch;
+  }
+  t.end();
+});
+
+test('#remote-file -> restores legacy GIS attributes while preserving declared text on fresh imports', async t => {
+  const sources = await getGisEncoders();
+  const originalFetch = global.fetch;
+  const feature = {
+    type: 'Feature',
+    properties: {},
+    geometry: {type: 'Point', coordinates: [-73, 40]}
+  };
+  const collection = JSON.stringify({type: 'FeatureCollection', features: [feature]});
+  const codes = ['null', 'NULL', 'Null', '/N', 'NaN', '42.0', '1.2e2'];
+  try {
+    for (const [format, encode] of Object.entries(sources)) {
+      const source = `https://example.com/legacy.${format}`;
+      const rows = codes.map((code, i) => ({
+        code,
+        census_id: 123 + i,
+        location: '-73.25,40.50',
+        attribute_geojson: collection,
+        at: i % 2 ? '2024-06-02T12:34:00' : '2024-06-02T12:34:00.123',
+        clock: i % 2 ? '11:30 AM' : '11:30 PM'
+      }));
+      global.fetch = async () => new Response(encode(rows));
+      const load = existingFields => loadExternallyHostedDataset({source, format, existingFields});
+      const column = (data, name) =>
+        data.rows.map(row => row[data.fields.find(f => f.name === name).fieldIdx]);
+      const fresh = (await load()).data;
+      t.deepEqual(column(fresh, 'code'), codes, `${format} retains declared text literally`);
+      t.deepEqual(
+        column(fresh, '_geojson').map(f => f.properties.code),
+        codes,
+        'feature properties retain the same strings'
+      );
+
+      const fields = [
+        {name: 'code', type: 'integer', analyzerType: 'INT'},
+        {name: 'census_id', type: 'string', analyzerType: 'STRING'},
+        {name: 'location', type: 'geojson', analyzerType: 'PAIR_GEOMETRY_FROM_STRING'},
+        {name: 'attribute_geojson', type: 'geojson', analyzerType: 'GEOMETRY'},
+        {name: 'clock', type: 'timestamp', format: 'H:m', analyzerType: 'TIME'}
+      ];
+      for (const timeFormat of ['YYYY-M-DTH:m:s', 'YYYY-M-DTHH:mm:ss.SSSS']) {
+        const savedFields = [
+          ...fields,
+          {name: 'at', type: 'timestamp', format: timeFormat, analyzerType: 'DATETIME'}
+        ];
+        const {data} = await load(savedFields);
+        t.deepEqual(
+          column(data, 'code'),
+          [null, null, null, null, null, 42, 120],
+          'restores nullable integers exactly'
+        );
+        t.deepEqual(
+          column(data, 'census_id'),
+          rows.map(r => (format === 'fgb' ? r.census_id : String(r.census_id))),
+          'retains native identifier values'
+        );
+        for (const {name, type} of savedFields) {
+          t.equal(
+            data.fields.find(f => f.name === name).type,
+            type,
+            `restores the saved type of ${name}`
+          );
+        }
+        for (const name of ['location', 'attribute_geojson', 'clock', 'at']) {
+          t.deepEqual(
+            column(data, name),
+            rows.map(r => r[name]),
+            `preserves ${name}`
+          );
+        }
+      }
+      for (const [name, value] of [
+        ['location', '-73.25,40.50junk'],
+        [
+          'attribute_geojson',
+          JSON.stringify({
+            type: 'FeatureCollection',
+            features: [feature, {type: 'Feature', geometry: {type: 'Point', coordinates: []}}]
+          })
+        ],
+        ['clock', '13:30 PM']
+      ]) {
+        global.fetch = async () => new Response(encode([{...rows[0], [name]: value}]));
+        try {
+          await load(fields);
+          t.fail(`${format} must reject malformed ${name}`);
+        } catch (error) {
+          t.ok(
+            error.message.includes(name) && error.message.includes(value),
+            `${format} reports the invalid field and value`
+          );
+        }
+      }
     }
   } finally {
     global.fetch = originalFetch;
