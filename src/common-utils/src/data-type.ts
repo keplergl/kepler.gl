@@ -53,8 +53,7 @@ function toTypeAnalyzerValue(value: unknown): unknown {
   return value;
 }
 
-/** @internal Validate geometry inferred from or parsed out of a GIS attribute. */
-export function isGeoJsonGeometry(value: unknown, depth = 0): boolean {
+function isGeoJsonGeometry(value: unknown, depth = 0): boolean {
   if (!value || typeof value !== 'object' || depth > 32) return false;
   const geometry = value as Record<string, unknown>;
   if (geometry.type === 'Feature') return isGeoJsonGeometry(geometry.geometry, depth + 1);

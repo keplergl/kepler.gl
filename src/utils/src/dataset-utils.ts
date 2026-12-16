@@ -30,7 +30,7 @@ import {TooltipFormat} from '@kepler.gl/constants';
 import {notNullorUndefined, h3IsValid} from '@kepler.gl/common-utils';
 
 import {isPlainObject} from './utils';
-import {getFormatter, matchesTimeFormat} from './data-utils';
+import {getFormatter} from './data-utils';
 import {getFormatValue} from './format';
 import {hexToRgb} from './color-utils';
 import type {DataContainerInterface} from './data-container-interface';
@@ -284,15 +284,8 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
       const sample = (
         cols ? findNonEmptyRowsAtFieldArrow(cols, i, 10) : findNonEmptyRowsAtField(rows, i, 10)
       ).map(r => ({ts: r[i]}));
-      const {format} = f;
       const analyzedType = Analyzer.computeColMeta(sample)[0];
-      return (
-        analyzedType?.category === 'TIME' &&
-        (analyzedType.format === format ||
-          (format &&
-            !['x', 'X'].includes(format) &&
-            sample.every(({ts}) => typeof ts === 'string' && matchesTimeFormat(ts, format))))
-      );
+      return analyzedType && analyzedType.category === 'TIME' && analyzedType.format === f.format;
     }
 
     // check existing string field is H3 type

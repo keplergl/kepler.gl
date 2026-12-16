@@ -115,8 +115,7 @@ function numericValue(value: unknown, integerOnly: boolean): number {
   return Number(trimmed);
 }
 
-/** @internal Called after checking that the numeric value is finite. */
-export function exactIntegerFromDecimal(value: string): bigint | null {
+function exactIntegerFromDecimal(value: string): bigint | null {
   const trimmed = value.trim().toLowerCase();
   if (!DECIMAL_NUMBER.test(trimmed)) {
     return null;

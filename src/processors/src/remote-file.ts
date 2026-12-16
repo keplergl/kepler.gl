@@ -514,7 +514,6 @@ export async function loadExternallyHostedDataset(metadata: {
   onProgress?: (progress: RemoteLoadProgress) => void;
   /** Established CSV columns, supplied only when refreshing an existing table. */
   csvHeader?: string[];
-  existingFields?: ProtoDataset['data']['fields'];
   signal?: AbortSignal;
 }): Promise<LoadExternallyHostedDatasetResult> {
   const {source, format, etag, lastModified, size, bypassCache, onProgress, signal} = metadata;
@@ -575,7 +574,6 @@ export async function loadExternallyHostedDataset(metadata: {
       fileName: content.fileName,
       sourceUrl: source
     },
-    existingFields: metadata.existingFields,
     fileCache: []
   });
   const data = processed[processed.length - 1]?.data;
@@ -625,7 +623,6 @@ export async function hydrateExternallyHostedDataset(
   const loaded = await loadExternallyHostedDataset({
     source: dataset.metadata?.source as string,
     format: getRemoteSourceFormat(dataset.metadata),
-    existingFields: dataset.data?.fields,
     size: typeof dataset.metadata?.size === 'number' ? dataset.metadata.size : undefined,
     bypassCache: getDatasetRefreshIntervalMs(dataset.metadata) > 0,
     ...options

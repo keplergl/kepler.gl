@@ -16,15 +16,14 @@ import {
   GEOARROW_METADATA_KEY,
   GUIDES_FILE_FORMAT_DOC
 } from '@kepler.gl/constants';
-import {ProcessorResult, Field, ProtoDatasetField} from '@kepler.gl/types';
+import {ProcessorResult, Field} from '@kepler.gl/types';
 import {
   arrowDataTypeToAnalyzerDataType,
   arrowDataTypeToFieldType,
   compactArrowTable,
   hasOwnProperty,
   isPlainObject,
-  optionalMapInfo,
-  matchesTimeFormat
+  optionalMapInfo
 } from '@kepler.gl/utils';
 import {
   analyzerTypeToFieldType,
@@ -33,14 +32,12 @@ import {
   getFieldsFromData,
   h3IsValid,
   isCompleteWkb,
-  isGeoJsonGeometry,
   notNullorUndefined,
   renameDuplicateFields,
   toArray
 } from '@kepler.gl/common-utils';
 import {KeplerGlSchema, ParsedDataset, SavedMap, LoadedMap} from '@kepler.gl/schemas';
 import {Feature} from '@deck.gl-community/editable-layers';
-import {exactIntegerFromDecimal, parseGeometry} from '@kepler.gl/table';
 import {processObjectRows} from './object-rows';
 
 // if any of these value occurs in csv, parse it to null;
@@ -207,23 +204,15 @@ export function processCsvData(rawData: unknown[][] | string, header?: string[])
   return processRowsWithHeader(rows, headerRow, true);
 }
 
-const STRING_COLUMN = {
-  type: ALL_FIELD_TYPES.string,
-  analyzerType: AnalyzerDATA_TYPES.STRING,
-  format: ''
-};
-
-type ColumnType = typeof STRING_COLUMN | ProtoDatasetField;
-
 function processRowsWithHeader(
   rows: unknown[][],
   headerRow: string[],
   isCsv: boolean,
-  columnTypes?: (ColumnType | undefined)[]
+  stringColumns?: boolean[]
 ): ProcessorResult {
   // Sampling uses names as object keys, so make them unique before inferring types.
   headerRow = renameDuplicateFields(headerRow).fieldByIndex;
-  cleanUpFalsyCsvValue(rows, columnTypes);
+  cleanUpFalsyCsvValue(rows, stringColumns);
   // No need to run type detection on every data point
   // here we get a list of none null values to run analyze on
   const sample = getSampleForTypeAnalyze({fields: headerRow, rows});
@@ -246,16 +235,8 @@ function processRowsWithHeader(
       }
     }
   }
-  columnTypes?.forEach((column, i) => {
-    if (column) {
-      const field = fields[i];
-      if ('name' in column) {
-        parseSavedGisColumn(rows, i, headerRow.indexOf('_geojson'), column, field.type);
-      }
-      field.type = column.type;
-      field.analyzerType = column.analyzerType ?? field.analyzerType;
-      field.format = column.format ?? field.format;
-    }
+  stringColumns?.forEach((isString, i) => {
+    if (isString) setStringField(fields[i]);
   });
   const parsedRows = parseRowsByFields(rows, fields);
 
@@ -288,7 +269,7 @@ export function parseRowsByFields(rows: any[][], fields: Field[]) {
  *
  * @param rows
  */
-function cleanUpFalsyCsvValue(rows: unknown[][], columnTypes?: (ColumnType | undefined)[]): void {
+function cleanUpFalsyCsvValue(rows: unknown[][], stringColumns?: boolean[]): void {
   const re = new RegExp(CSV_NULLS, 'g');
   for (let i = 0; i < rows.length; i++) {
     for (let j = 0; j < rows[i].length; j++) {
@@ -297,7 +278,7 @@ function cleanUpFalsyCsvValue(rows: unknown[][], columnTypes?: (ColumnType | und
       // here we parse empty data as null
       // TODO: create warning when deltect `CSV_NULLS` in the data
       if (
-        columnTypes?.[j]?.type !== ALL_FIELD_TYPES.string &&
+        !stringColumns?.[j] &&
         typeof rows[i][j] === 'string' &&
         (rows[i][j] as string).match(re)
       ) {
@@ -428,161 +409,23 @@ export function processGeojson(rawData: unknown): ProcessorResult {
   return processObjectRows(getGeojsonRows(rawData), processNativeGeojsonRows);
 }
 
-// Return undefined when a non-missing value cannot be represented by the saved field.
-function parseSavedGisValue(
-  value: unknown,
-  field: ProtoDatasetField,
-  inferredType: string
-): unknown {
-  if (value == null) return null;
-  if (field.type === ALL_FIELD_TYPES.string) {
-    // The analyzer labels some native numeric columns (e.g. census IDs) as strings.
-    if (
-      typeof value === 'string' ||
-      (inferredType === ALL_FIELD_TYPES.string &&
-        typeof value === 'number' &&
-        Number.isFinite(value))
-    )
-      return value;
-    return undefined;
-  }
-
-  const text = typeof value === 'string' ? value.trim() : value;
-  switch (field.type) {
-    case ALL_FIELD_TYPES.integer:
-    case ALL_FIELD_TYPES.real: {
-      const integer = field.type === ALL_FIELD_TYPES.integer;
-      if (typeof text !== 'number' && !(typeof text === 'string' && CSV_DECIMAL.test(text))) break;
-      const number = Number(text);
-      if (!integer) return Number.isFinite(number) ? number : undefined;
-      if (
-        Number.isSafeInteger(number) &&
-        (typeof text === 'number' ||
-          /^[+-]?\d+$/.test(text) ||
-          exactIntegerFromDecimal(text) === BigInt(number))
-      )
-        return number;
-      break;
-    }
-    case ALL_FIELD_TYPES.boolean:
-      if (typeof text === 'boolean') return text;
-      if (typeof text === 'number' || typeof text === 'string') {
-        if (/^(true|yes|1)$/i.test(String(text))) return true;
-        if (/^(false|no|0)$/i.test(String(text))) return false;
-      }
-      break;
-    case ALL_FIELD_TYPES.date:
-    case ALL_FIELD_TYPES.timestamp: {
-      if (field.format === 'x' || field.format === 'X') {
-        if (typeof text !== 'number' && !(typeof text === 'string' && CSV_DECIMAL.test(text))) {
-          break;
-        }
-        const epoch = Number(text);
-        if (Number.isFinite(new Date(field.format === 'x' ? epoch * 1000 : epoch).valueOf())) {
-          return epoch;
-        }
-      } else if (typeof text === 'string' && matchesTimeFormat(text, field.format || '')) {
-        return value;
-      }
-      break;
-    }
-    case ALL_FIELD_TYPES.object:
-    case ALL_FIELD_TYPES.array: {
-      const parsed = typeof text === 'string' ? tryParseJsonString(text) : text;
-      if (field.type === ALL_FIELD_TYPES.array ? Array.isArray(parsed) : isPlainObject(parsed)) {
-        return parsed;
-      }
-      break;
-    }
-    case ALL_FIELD_TYPES.h3:
-      if (typeof text === 'string' && h3IsValid(text)) return text;
-      break;
-    case ALL_FIELD_TYPES.geojson:
-    case ALL_FIELD_TYPES.point: {
-      // Pair-geometry attributes retain the coordinate text used by existing maps.
-      if (
-        field.analyzerType === AnalyzerDATA_TYPES.PAIR_GEOMETRY_FROM_STRING &&
-        typeof text === 'string'
-      ) {
-        const pair = text.split(',');
-        if (
-          pair.length === 2 &&
-          pair.every(coord => CSV_DECIMAL.test(coord.trim()) && Number.isFinite(Number(coord)))
-        )
-          return value;
-      }
-      const raw =
-        typeof text === 'string' && text.startsWith('{') ? tryParseJsonString(text) : value;
-      if (isPlainObject(raw) && raw.type === 'FeatureCollection') {
-        if (
-          field.type === ALL_FIELD_TYPES.geojson &&
-          Array.isArray(raw.features) &&
-          raw.features.every(
-            f =>
-              isPlainObject(f) &&
-              f.type === 'Feature' &&
-              (f.geometry === null || isGeoJsonGeometry(f.geometry))
-          )
-        )
-          return value;
-        break;
-      }
-      const geometry = parseGeometry(raw, true)?.geometry;
-      if (
-        isGeoJsonGeometry(geometry) &&
-        (field.type !== ALL_FIELD_TYPES.point || geometry?.type === 'Point')
-      ) {
-        return value;
-      }
-      break;
-    }
-  }
-  return undefined;
-}
-
-function parseSavedGisColumn(
-  rows: unknown[][],
-  index: number,
-  geoIndex: number,
-  field: ProtoDatasetField,
-  inferredType: string
-): void {
-  for (const row of rows) {
-    const value = row[index];
-    const parsed = parseSavedGisValue(value, field, inferredType);
-    if (parsed === undefined) {
-      const display = typeof value === 'object' ? JSON.stringify(value) : String(value);
-      throw new Error(
-        `Field "${field.name}" has value "${display}" incompatible with saved type ${field.type}.`
-      );
-    }
-    if (parsed !== value) {
-      row[index] = parsed;
-      const feature = row[geoIndex] as Feature;
-      if (feature?.properties) feature.properties[field.name] = parsed;
-    }
-  }
-}
-
-/** @internal Prefer saved GIS field types, then declared text, then inference. */
+/** @internal Infer converted GIS fields unless the source explicitly declares text. */
 export function processConvertedGeojson(
   rawData: unknown,
-  stringFields?: string[],
-  existingFields?: ProtoDatasetField[]
+  stringFields?: string[]
 ): ProcessorResult {
-  const types = new Map<string, ColumnType>(stringFields?.map(name => [name, STRING_COLUMN]));
-  for (const field of existingFields ?? []) {
-    if (hasOwnProperty(ALL_FIELD_TYPES, field.type)) types.set(field.name, field);
-  }
-  types.delete('_geojson'); // Reserved for the feature itself.
-  return processObjectRows(getGeojsonRows(rawData), (rows, keys) =>
-    processRowsWithHeader(
-      rows,
-      keys,
-      false,
-      types.size ? keys.map(key => types.get(key)) : undefined
-    )
-  );
+  const names = stringFields?.length ? new Set(stringFields) : undefined;
+  return processObjectRows(getGeojsonRows(rawData), (rows, keys) => {
+    // _geojson always holds the feature, even when a property has the same name.
+    const stringColumns = names && keys.map(key => key !== '_geojson' && names.has(key));
+    return processRowsWithHeader(rows, keys, false, stringColumns);
+  });
+}
+
+function setStringField(field: Field): void {
+  field.type = ALL_FIELD_TYPES.string;
+  field.analyzerType = AnalyzerDATA_TYPES.STRING;
+  field.format = '';
 }
 
 function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorResult {
@@ -608,7 +451,7 @@ function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorR
   for (const [i, literalType] of columns) {
     const field = fields[i];
     if (literalType === 'wkb' && field.type === ALL_FIELD_TYPES.geojson) continue;
-    Object.assign(field, STRING_COLUMN);
+    setStringField(field);
   }
   return {fields, rows: parseRowsByFields(rows, fields)};
 }

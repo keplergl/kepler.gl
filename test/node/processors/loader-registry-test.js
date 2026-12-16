@@ -590,6 +590,12 @@ async function checkPostalCodes(t, dataset, codes) {
   );
 }
 
+async function checkUrlPostalCodes(t, batch, values) {
+  const content = {...batch, sourceUrl: `https://example.test/${batch.fileName}`};
+  const [dataset] = await processFileData({content, fileCache: []});
+  checkColumn(t, dataset.data, 'postal_code', 'integer', values, 'URL import');
+}
+
 test('#loader-registry -> KML distinguishes string codes from padded integers', async t => {
   const codes = ['00120', '120'];
   const placemarks = ['001', '012'].map(
@@ -619,6 +625,7 @@ test('#loader-registry -> KML distinguishes string codes from padded integers', 
     const [dataset] = await processFileData({content: batch, fileCache: []});
     checkColumn(t, dataset.data, 'capacity', 'integer', [1, 12], 'KML');
     await checkPostalCodes(t, dataset, codes);
+    await checkUrlPostalCodes(t, batch, [120, 120]);
   }
   t.end();
 });
@@ -790,6 +797,7 @@ test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => 
 
   t.equal(dataset.info.format, 'geojson', 'FlatGeobuf should process as geojson');
   await checkPostalCodes(t, dataset, codes);
+  await checkUrlPostalCodes(t, batch, [120, 120, null]);
   checkColumn(t, dataset.data, 'reading', 'string', readings, 'FlatGeobuf');
   checkColumn(t, dataset.data, 'count', 'integer', [0, 1, 2], 'FlatGeobuf');
   t.end();
