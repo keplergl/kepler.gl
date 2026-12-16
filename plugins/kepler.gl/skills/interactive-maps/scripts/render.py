@@ -27,26 +27,37 @@ def prepare(recipe, source):
         raise ValueError("Coordinates must use distinct fields")
     if kind == "geojson":
         data = json.loads(source.read_text(encoding="utf-8-sig"))
-        if data.get("type") != "FeatureCollection" or not data.get("features"):
+        features = data.get("features") if isinstance(data, dict) else None
+        if not isinstance(features, list) or not features or data.get("type") != "FeatureCollection":
             raise ValueError("Expected a nonempty GeoJSON FeatureCollection")
-        features = data["features"]
-        if any(f.get("type") != "Feature" or not f.get("geometry") for f in features):
-            raise ValueError("Expected a geometry on every feature")
-        frame = [f.get("properties") or {} for f in features]
+        frame = []
+        for index, feature in enumerate(features, 1):
+            if not isinstance(feature, dict) or feature.get("type") != "Feature":
+                raise ValueError(f"feature {index}: expected a Feature")
+            props = feature.get("properties")
+            if props is not None and not isinstance(props, dict):
+                raise ValueError(f"feature {index}: invalid properties")
+            frame.append(props or {})
         columns = {"geojson": "_geojson"}
     else:
-        data = source.read_text(encoding="utf-8-sig")
-        reader = csv.DictReader(io.StringIO(data, newline=""))
-        names = reader.fieldnames or []
-        if not names or len(set(names)) != len(names) or not all(names):
-            raise ValueError("Expected a CSV with unique nonempty column names")
-        frame = list(reader)
+        with source.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream, strict=True)
+            names = reader.fieldnames or []
+            if not names or len(set(names)) != len(names) or not all(names):
+                raise ValueError("Expected a CSV with unique nonempty column names")
+            frame = list(reader)
         if not frame or any(None in row or None in row.values() for row in frame):
             raise ValueError("Empty CSV or inconsistent row widths")
         for role, field in columns.items():
             limit = 90 if role.startswith("lat") else 180
             if any(not -limit <= float(row.get(field, "nan")) <= limit for row in frame):
                 raise ValueError(f"Missing or invalid {role} field: {field}")
+        # DictReader skips blank records. Embed exactly the rows checked above.
+        output = io.StringIO(newline="")
+        writer = csv.DictWriter(output, fieldnames=names)
+        writer.writeheader()
+        writer.writerows(frame)
+        data = output.getvalue()
     visual = {}
     style = {"opacity": 0.83, **STYLES[kind]}
     if "colorBy" in recipe:
@@ -67,32 +78,48 @@ def prepare(recipe, source):
     return data, layer, len(frame), camera(points)
 
 
-def vertices(coords):
+def vertices(kind, coords):
     if not isinstance(coords, list) or not coords:
-        raise ValueError("Empty or invalid GeoJSON geometry")
-    if isinstance(coords[0], list):
-        for part in coords:
-            yield from vertices(part)
-    elif len(coords) >= 2 and all(type(n) in (int, float) for n in coords):
-        yield coords[0], coords[1]
-    else:
-        raise ValueError("Invalid GeoJSON position")
+        raise ValueError(f"empty or invalid {kind} coordinates")
+    if kind == "Point":
+        if len(coords) < 2 or not all(type(n) in (int, float) and math.isfinite(n) for n in coords):
+            raise ValueError("invalid GeoJSON position")
+        x, y = coords[:2]
+        if not (-180 <= x <= 180 and -90 <= y <= 90):
+            raise ValueError("expected WGS84 coordinates")
+        yield x, y
+        return
+    if kind == "LineString" and len(coords) < 2:
+        raise ValueError("a line requires at least two positions")
+    if kind == "Ring" and (len(coords) < 4 or coords[0] != coords[-1]):
+        raise ValueError("a ring must close and contain at least four positions")
+    child = {"MultiPoint": "Point", "LineString": "Point", "Ring": "Point",
+             "MultiLineString": "LineString", "Polygon": "Ring", "MultiPolygon": "Polygon"}[kind]
+    for part in coords:
+        yield from vertices(child, part)
 
 
 def geometry_points(geometry):
-    if geometry["type"] == "GeometryCollection":
-        for child in geometry["geometries"]:
+    kind = geometry.get("type") if isinstance(geometry, dict) else None
+    if kind == "GeometryCollection":
+        children = geometry.get("geometries")
+        if not isinstance(children, list) or not children:
+            raise ValueError("expected nonempty geometries")
+        for child in children:
             yield from geometry_points(child)
-    elif geometry["type"] in {"Point","LineString","Polygon","MultiPoint","MultiLineString","MultiPolygon"}:
-        yield from vertices(geometry["coordinates"])
+    elif kind in ("Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon"):
+        yield from vertices(kind, geometry.get("coordinates"))
     else:
-        raise ValueError("Unknown GeoJSON geometry")
+        raise ValueError("unknown GeoJSON geometry")
 
 
 def positions(data, frame, columns):
     if isinstance(data, dict):
-        for feature in data["features"]:
-            yield from geometry_points(feature["geometry"])
+        for index, feature in enumerate(data["features"], 1):
+            try:
+                yield from geometry_points(feature.get("geometry"))
+            except ValueError as error:
+                raise ValueError(f"feature {index}: {error}") from error
     else:
         for row in frame:
             for key in columns:
@@ -102,22 +129,32 @@ def positions(data, frame, columns):
 
 def camera(points):
     """Compute Web Mercator bounds, leaving space for the editor and arc curvature."""
-    left, bottom, right, top = 180, 90, -180, -90
+    longitudes = set()
+    bottom, top = 90, -90
     for x, y in points:
         if not (-180 <= x <= 180 and -90 <= y <= 90):
             raise ValueError("Expected WGS84 coordinates")
-        left, right = min(left, x), max(right, x)
+        longitudes.add(x)
         bottom, top = min(bottom, y), max(top, y)
-    if left > right:
+    if not longitudes:
         raise ValueError("No geographic coordinates")
+
+    # Fit the complement of the largest empty longitude gap, including the
+    # gap at the antimeridian. Prefer ordinary bounds when gaps tie.
+    xs = sorted(longitudes)
+    left, width = xs[0], xs[-1] - xs[0]
+    for a, b in zip(xs, xs[1:]):
+        if 360 - (b - a) < width:
+            left, width = b, 360 - (b - a)
+    center = left + width / 2
 
     def mercator(y):
         return math.asinh(math.tan(math.radians(max(-85, min(y, 85)))))
 
     low, high = mercator(bottom), mercator(top)
     return {"latitude": math.degrees(math.atan(math.sinh((low + high) / 2))),
-            "longitude": float(left) / 2 + float(right) / 2,
-            "zoom": 1}, max((float(right) - float(left)) / 360, 1e-8), max((high - low) / math.tau, 1e-8)
+            "longitude": center if center <= 180 else center - 360,
+            "zoom": 1}, max(width / 360, 1e-8), max((high - low) / math.tau, 1e-8)
 
 
 def render(recipe, source, output):
@@ -151,15 +188,21 @@ if __name__ == "__main__":
     parser.add_argument("recipe", help="JSON file or a layer preset")
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--lat", default="lat")
-    parser.add_argument("--lng", default="lng")
+    parser.add_argument("--lat")
+    parser.add_argument("--lng")
     parser.add_argument("--color-by")
     args = parser.parse_args()
     if args.recipe in {"point", "heatmap", "hexagon", "geojson"}:
-        columns = {} if args.recipe == "geojson" else {"lat": args.lat, "lng": args.lng}
+        columns = {} if args.recipe == "geojson" else {"lat": "lat", "lng": "lng"}
         recipe = {"version": 1, "layer": args.recipe, "columns": columns}
-        if args.color_by:
-            recipe["colorBy"] = args.color_by
     else:
         recipe = json.loads(Path(args.recipe).read_text(encoding="utf8"))
+    for role in ("lat", "lng"):
+        field = getattr(args, role)
+        if field is not None:
+            if recipe.get("layer") not in ("point", "heatmap", "hexagon"):
+                parser.error(f"--{role} requires point, heatmap or hexagon")
+            recipe["columns"][role] = field
+    if args.color_by is not None:
+        recipe["colorBy"] = args.color_by
     print(json.dumps(render(recipe, args.source, args.output)))

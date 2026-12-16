@@ -13,6 +13,14 @@ const opener = {
     "Open or reuse this session’s kepler.gl map in the local browser. Wait for connection and check toolsNegotiated. No URL or input required.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
+// Some hosts cache tools/list before the page is connected. Advertise the
+// page guide there, then defer to the negotiated catalog and upstream callTool.
+const guide = {
+  name: "kepler_get-map-skill",
+  commandId: "kepler.get-map-skill",
+  description: "Read the connected map's guide after negotiation and before editing.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+};
 const imports = new Set(["map_load-data", "map_open-project"]);
 
 function compatible(tool) {
@@ -44,31 +52,43 @@ async function openLocal(url) {
 function adapter(Base, open = openLocal, waitMs = 25000) {
   return class LocalBridge extends Base {
     getTools() {
-      return [...super.getTools().map(compatible), opener];
+      const tools = super.getTools().map(compatible);
+      if (!this.connected && !tools.some((tool) => tool.name === guide.name))
+        tools.push(guide);
+      return [...tools, opener];
     }
     async launch() {
       let status = this.getStatus();
-      if (!status.connected && Date.now() >= (this.nextOpen || 0)) {
+      if (!status.connected) {
         try {
           await open(status.launcherUrl);
-          this.nextOpen = Date.now() + 45000;
+          status = this.getStatus();
         } catch {
           return {
             ...status,
+            launchState: "failed",
             guidance:
               "Could not start the browser. Open launcherUrl locally and check map_get-status.",
           };
         }
       }
       const until = Date.now() + waitMs;
-      while (!status.toolsNegotiated && Date.now() < until) {
+      while (!(status.connected && status.toolsNegotiated) && Date.now() < until) {
         await sleep(400);
         status = this.getStatus();
       }
-      if (!status.toolsNegotiated)
-        status.guidance =
-          "Check the local network prompt in the map tab, then call map_get-status.";
-      return status;
+      if (status.connected && status.toolsNegotiated)
+        return {
+          ...status,
+          launchState: "ready",
+          nextStep: "Read kepler_get-map-skill, then inspect map_get-dataset-context before editing.",
+        };
+      return {
+        ...status,
+        launchState: "pending",
+        guidance:
+          "Check the local network prompt in the map tab, then call map_get-status.",
+      };
     }
     async callTool(name, input = {}) {
       if (name === opener.name) {
@@ -78,7 +98,14 @@ function adapter(Base, open = openLocal, waitMs = 25000) {
           this.opening = null;
         });
         const data = await this.opening;
-        return { success: true, commandId: opener.commandId, data };
+        const success = data.launchState === "ready";
+        // The MCP transport forwards only error text on failure.
+        return {
+          success,
+          commandId: opener.commandId,
+          data,
+          ...(success ? {} : { error: [data.launchState, data.guidance, data.launcherUrl].join(" ") }),
+        };
       }
       if (imports.has(name)) {
         const keys = ["filePath", "url"].filter((k) => Object.hasOwn(input, k));

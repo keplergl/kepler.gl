@@ -5,7 +5,7 @@ description: Create interactive geographic maps and downloadable HTML files from
 
 # Create a geographic map
 
-For locations, density or regional data, deliver an interactive kepler.gl HTML map by default. For an explicit live browser request, use live-map if installed, or use a native WebMCP browser to open https://kepler.gl/demo, read kepler.get-map-skill and verify with map.get-dataset-context.
+For locations, density or regional data, deliver an interactive kepler.gl HTML map by default. For a connected native WebMCP page use kepler-gl-app. For a new editable browser map, use live-map if installed, or use a native WebMCP browser to open https://kepler.gl/demo, read kepler.get-map-skill and verify with map.get-dataset-context.
 
 ## Common maps
 
@@ -18,7 +18,7 @@ python3 "$SCRIPT" hexagon locations.csv counts.html
 python3 "$SCRIPT" geojson districts.geojson rates.html --color-by rate
 ```
 
-Coordinates default to lat and lng. Use --lat latitude --lng longitude for other column names. Use --color-by only for a numeric point or GeoJSON field. For routes, pass a JSON file as the first argument containing `{"version":1,"layer":"arc","columns":{"lat0":"from_lat","lng0":"from_lng","lat1":"to_lat","lng1":"to_lng"}}`. Use a new output filename.
+Explicit flags override the corresponding recipe fields. Point, heatmap and hexagon presets default to lat and lng. Use --lat latitude --lng longitude for other column names. Use --color-by only for a numeric point or GeoJSON field. For routes, pass a JSON file as the first argument containing `{"version":1,"layer":"arc","columns":{"lat0":"from_lat","lng0":"from_lng","lat1":"to_lat","lng1":"to_lng"}}`. Use a new output filename.
 
 If asked where locations cluster, generate the map first, then summarize concentrations from the data. Report any transformations or excluded rows. HTML embeds the data and needs network access for libraries and basemaps. Keep private output local. If generation fails, fix the input or explain the failure before switching engines.
 

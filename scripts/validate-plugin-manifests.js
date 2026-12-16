@@ -134,6 +134,11 @@ function validatePlugin(name, {dir, skills}) {
   if (Object.keys(manifests).length === Object.keys(files).length) {
     const identity = {};
     for (const [label, json] of Object.entries(manifests)) {
+      if ([json, ...Object.values(json.extensions || {})].some(section =>
+        section && Object.hasOwn(section, 'mcpServers')
+      )) {
+        fail(name + ' ' + label + ': inline MCP configuration is prohibited');
+      }
       identity[label] = {
         name: json.name,
         version: json.version,
@@ -314,24 +319,41 @@ const appSkillYaml = path.join(PLUGIN_DIR, 'skills', 'kepler-gl-app', 'skill.yam
 if (isFile(appSkillYaml)) fail('Use SKILL.md frontmatter for plugin discovery');
 const portableMcp = readJson(path.join(LIVE_DIR, 'mcp.json'), 'Live portable MCP');
 const claudeMcp = readJson(path.join(LIVE_DIR, '.mcp.json'), 'Live Claude MCP');
-const server = portableMcp?.mcpServers?.['kepler-gl-live'];
-const claudeServer = claudeMcp?.mcpServers?.['kepler-gl-live'];
+const {isDeepStrictEqual} = require('node:util');
+function liveServer(root) {
+  const version = '3.3.0-alpha.38';
+  return {
+    command: 'npx',
+    args: [
+      '-y',
+      '--legacy-peer-deps',
+      '--ignore-scripts',
+      '--package=@kepler.gl/mcp@' + version,
+      '--package=@babel/runtime@7.28.4',
+      '--',
+      'node',
+      root + '/bridge.cjs',
+      version
+    ]
+  };
+}
+
+const portableRoot = '${PLUGIN_ROOT}';
+const expectedPortable = {
+  $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+  mcpServers: {
+    'kepler-gl-live': {...liveServer(portableRoot), cwd: portableRoot, type: 'stdio'}
+  }
+};
+const expectedClaude = {
+  mcpServers: {'kepler-gl-live': liveServer('${CLAUDE_PLUGIN_ROOT}')}
+};
 if (
-  portableMcp?.$schema !== 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json' ||
-  server?.type !== 'stdio' ||
-  server.cwd !== '${PLUGIN_ROOT}' ||
-  server.command !== 'npx' ||
-  claudeServer?.command !== server.command ||
-  !Array.isArray(server.args) ||
-  !server.args.includes('--ignore-scripts') ||
-  !server.args.includes('--package=@kepler.gl/mcp@' + server.args.at(-1)) ||
-  !/^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(server.args.at(-1)) ||
-  server.args.at(-2) !== '${PLUGIN_ROOT}/bridge.cjs' ||
-  JSON.stringify(server.args).replace('${PLUGIN_ROOT}', '${CLAUDE_PLUGIN_ROOT}') !==
-    JSON.stringify(claudeServer.args) ||
+  !isDeepStrictEqual(portableMcp, expectedPortable) ||
+  !isDeepStrictEqual(claudeMcp, expectedClaude) ||
   !isFile(path.join(LIVE_DIR, 'bridge.cjs'))
 ) {
-  fail('Live needs matching pinned stdio commands in both client formats');
+  fail('Live requires exactly one kepler-gl-live server with the pinned stdio command');
 }
 
 // --- 5. Shared blocks stay identical --------------------------------------

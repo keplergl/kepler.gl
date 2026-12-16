@@ -37,16 +37,19 @@ jobs:
           node --test test/plugins/bridge.test.cjs
           python3 -m unittest discover -s test/plugins
       - name: Build client packages
+        id: packages
         run: |
+          echo 'paths<<EOF' >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            python3 scripts/package-plugin.py dist/plugins --tag "$GITHUB_REF_NAME"
+            python3 scripts/package-plugin.py dist/plugins --tag "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           else
-            python3 scripts/package-plugin.py dist/plugins
+            python3 scripts/package-plugin.py dist/plugins >> "$GITHUB_OUTPUT"
           fi
+          echo EOF >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: kepler-gl-plugins
-          path: dist/plugins/*.zip
+          path: ${{ steps.packages.outputs.paths }}
           if-no-files-found: error
 
   release:
@@ -61,5 +64,6 @@ jobs:
           name: kepler-gl-plugins
       - uses: softprops/action-gh-release@v2
         with:
+          make_latest: 'false'
           files: '*.zip'
           fail_on_unmatched_files: true

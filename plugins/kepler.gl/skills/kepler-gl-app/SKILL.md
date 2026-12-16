@@ -1,6 +1,6 @@
 ---
 name: kepler-gl-app
-description: Edit a kepler.gl map already connected through native WebMCP or a manually configured map server. Use live-map to open a new browser session and interactive-maps for HTML files.
+description: Inspect and edit layers only on an already attached native WebMCP map or separately configured map server (“在已连接的 WebMCP 地图中调整图层”). Reuse that page and its available tools without opening a tab. Use live-map for sessions started by the Live bridge or requests to open a new editable browser map.
 ---
 
 # Kepler map management

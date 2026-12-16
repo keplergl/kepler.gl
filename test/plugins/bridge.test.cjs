@@ -29,7 +29,7 @@ test("schema and runtime preserve exactly one input", async () => {
   const bridge = new Bridge();
   for (const t of bridge
     .getTools()
-    .filter((t) => t.name !== "map_open-browser")) {
+    .filter((t) => ["map_load-data", "map_open-project"].includes(t.name))) {
     assert.equal(t.inputSchema.oneOf, undefined);
     assert.deepEqual(Object.keys(t.inputSchema.properties), [
       "filePath",
@@ -87,4 +87,64 @@ test("blocked or pending browser stays disconnected and exposes a local fallback
     "http://127.0.0.1:9999@evil.example/",
   ])
     await assert.rejects(openLocal(url));
+});
+
+test("already connected tabs are reused and a closed tab can immediately reopen", async () => {
+  let opens = 0;
+  const Bridge = adapter(Mock, async () => {
+    opens++;
+    bridge.ready = true;
+  }, 50);
+  const bridge = new Bridge();
+  bridge.ready = true;
+  const open = () => bridge.callTool("map_open-browser");
+  assert.equal((await open()).success, true);
+  assert.equal(opens, 0);
+  for (let i = 1; i <= 2; i++) {
+    bridge.ready = false;
+    const result = await open();
+    assert.equal(result.data.toolsNegotiated, true);
+    assert.equal(opens, i);
+  }
+});
+
+test("failed launch and pending authorization are distinct and recoverable", async () => {
+  let blocked = true;
+  const Bridge = adapter(Mock, async () => {
+    if (blocked) throw Error("cannot launch");
+  }, 0);
+  const bridge = new Bridge();
+  const open = () => bridge.callTool("map_open-browser");
+  const failed = await open();
+  assert.equal(failed.success, false);
+  assert.equal(failed.data.launchState, "failed");
+  assert.match(failed.error, /127\.0\.0\.1/);
+  blocked = false;
+  const pending = await open();
+  assert.equal(pending.success, false);
+  assert.equal(pending.data.launchState, "pending");
+  bridge.ready = true;
+  const ready = await open();
+  assert.equal(ready.success, true);
+  assert.equal(ready.data.launchState, "ready");
+});
+
+test("a frozen client sees the guide and connected pages own its schema", () => {
+  const pageGuide = { name: "kepler_get-map-skill", description: "Page guide" };
+  class Page extends Mock {
+    getTools() {
+      return this.hasGuide ? [pageGuide] : [];
+    }
+  }
+  const Bridge = adapter(Page);
+  const bridge = new Bridge();
+  const guides = () => bridge.getTools().filter((t) => t.name === pageGuide.name);
+  assert.equal(guides().length, 1);
+  assert.deepEqual(guides()[0].inputSchema.properties, {});
+  bridge.connected = true;
+  assert.deepEqual(guides(), []);
+  bridge.hasGuide = true;
+  assert.deepEqual(guides(), [pageGuide]);
+  bridge.connected = false;
+  assert.equal(guides().length, 1);
 });

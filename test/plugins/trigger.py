@@ -7,40 +7,104 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CASES = json.loads((ROOT / "prompts.json").read_text(encoding="utf8"))
 
 
+LIVE = "kepler-gl-live"
+RUN_SCRIPT = re.compile(r"\bpython(?:3(?:\.\d+)?)?\s+(?:-\w+\s+)*[^\s]*\bstores\.py\b")
+SKILL_PATH = re.compile(
+    r"/(?:plugins/(?P<repo>kepler\.gl|kepler-gl-live)|"
+    r"plugins/cache/kepler-gl/(?P<plugin>kepler-gl|kepler-gl-live)/[^/\s]+)"
+    r"/skills/(?P<skill>[^/\s]+)/(?P<file>SKILL\.md|references/map-management\.md)\b"
+)
+
+
+@dataclass(eq=False)
+class Action:
+    source: str
+    tool: str
+    args: dict
+    status: str = "pending"
+    content: object = None
+    client: str = "codex"
+
+    def payload(self):
+        assert self.status == "success"
+        text = self.content[0]["text"] if isinstance(self.content, list) else self.content
+        return json.loads(text)
+
+
 def events(log):
-    calls = {}
+    """Keep attempts even on cancellation. Never infer a provider from the tool suffix."""
+    actions, pending = [], {}
     for line in log.splitlines():
         event = json.loads(line)
-        if event["type"] == "item.completed":
+        if event["type"] in ("item.started", "item.completed"):
             item = event["item"]
-            if item.get("exit_code") == 0:
-                for name in re.findall(r"/skills/(interactive-maps|live-map|keplergl-python|kepler-gl-app)/SKILL.md", item.get("command", "")):
-                    if "name: " + name in item.get("aggregated_output", ""):
-                        yield "skill", name, None
-            if item.get("tool") and item["status"] == "completed" and not (item.get("result") or {}).get("isError"):
-                yield item["tool"], item["arguments"], item["result"]["content"]
+            if item.get("tool"):
+                key = item.get("id")
+                action = pending.pop(key, None)
+                if action is None:
+                    action = Action(item.get("server"), item["tool"], item.get("arguments", {}))
+                    actions.append(action)
+                if event["type"] == "item.started":
+                    pending[key] = action
+                else:
+                    result = item.get("result") or {}
+                    ok = (item.get("status") == "completed" and not result.get("isError")
+                          and not item.get("error") and item.get("server") == action.source)
+                    action.status = "success" if ok else "failed"
+                    action.content = result.get("content")
+            if event["type"] != "item.completed":
+                continue
+            command = item.get("command", "")
+            if RUN_SCRIPT.search(command):
+                actions.append(Action("shell", "run-script", {}))
+            for match in SKILL_PATH.finditer(command):
+                plugin = match["plugin"] or match["repo"].replace("kepler.gl", "kepler-gl")
+                guide = match["file"].startswith("references/")
+                marker = "# Kepler map management" if guide else "name: " + match["skill"]
+                ok = item.get("exit_code") == 0 and marker in item.get("aggregated_output", "")
+                actions.append(Action(plugin, "guide" if guide else "skill", {"skill": match["skill"]},
+                                      "success" if ok else "failed"))
         if event["type"] not in ("assistant", "user"):
             continue
-        for b in event["message"]["content"]:
-            if not isinstance(b, dict):
+        for block in event["message"]["content"]:
+            if not isinstance(block, dict):
                 continue
-            if b["type"] == "tool_use":
-                calls[b["id"]] = b
-            if b["type"] == "tool_result" and not b.get("is_error"):
-                call = calls.get(b["tool_use_id"])
-                if not call:
+            if block["type"] == "tool_use":
+                name, args = block["name"], block["input"]
+                if name == "Skill":
+                    source, _, skill = args["skill"].rpartition(":")
+                    action = Action(source, "skill", {"skill": skill})
+                elif name.startswith("mcp__"):
+                    source, _, tool = name[5:].rpartition("__")
+                    action = Action(source, tool, args)
+                elif name == "Bash" and RUN_SCRIPT.search(args.get("command", "")):
+                    action = Action("shell", "run-script", {})
+                elif name == "Read":
+                    match = SKILL_PATH.search(args.get("file_path", ""))
+                    if not match or match["file"] == "SKILL.md":
+                        continue
+                    action = Action(match["plugin"] or match["repo"], "guide", {"skill": match["skill"]})
+                else:
                     continue
-                if call["name"] == "Skill":
-                    yield "skill", call["input"]["skill"].split(":")[-1], None
-                elif call["name"].startswith("mcp__"):
-                    yield call["name"].split("__")[-1], call["input"], b["content"]
+                action.client = "claude"
+                pending[block["id"]] = action
+                actions.append(action)
+            if block["type"] == "tool_result":
+                action = pending.pop(block["tool_use_id"], None)
+                if action:
+                    action.status = "failed" if block.get("is_error") else "success"
+                    action.content = block.get("content")
+    return actions
+
 
 
 def verify_html(path, case):
@@ -54,61 +118,196 @@ def verify_html(path, case):
     config = decoder.raw_decode(html.rsplit("var config = ", 1)[1])[0]
     layer, = config["config"]["visState"]["layers"]
     assert layer["type"] == case["layer"]
+    assert layer["config"]["dataId"] == "places"
+    assert layer["config"]["columns"] == {"lat": "lat", "lng": "lng"}
     if case["layer"] == "point":
         assert layer["visualChannels"]["colorField"]["name"] == "visits"
 
 
+def verify_script(path):
+    """Follow the fixture's straight-line data flow without running generated code."""
+    tree = ast.parse(path.read_text(encoding="utf8"))
+    frame, unknown = object(), object()
+    env = {"__file__": path.name}
+    functions, exports = {}, []
+
+    def value(node):
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            return env.get(node.id, unknown)
+        if isinstance(node, ast.Dict):
+            return {value(k): value(v) for k, v in zip(node.keys, node.values)}
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [value(x) for x in node.elts]
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return str(Path(value(node.left)) / value(node.right))
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            return str(Path(value(node.value)).parent)
+        if not isinstance(node, ast.Call):
+            return unknown
+        name = ast.unparse(node.func)
+        args = [value(arg) for arg in node.args]
+        kw = {k.arg: value(k.value) for k in node.keywords}
+        first = args[0] if args else None
+        if name in ("str", "Path", "pathlib.Path"):
+            return first
+        if isinstance(node.func, ast.Attribute):
+            obj = value(node.func.value)
+            if node.func.attr == "resolve":
+                return obj
+            if node.func.attr == "with_name":
+                return str(Path(obj).with_name(first))
+            if obj is frame and node.func.attr in ("dropna", "reset_index", "copy", "astype"):
+                return frame
+            if node.func.attr == "save_to_html":
+                exports.append((obj, kw))
+        if name in ("pd.read_csv", "pandas.read_csv") and kw.get("filepath_or_buffer", first) == "stops.csv":
+            return frame
+        if name in ("KeplerGl", "keplergl.KeplerGl"):
+            return kw
+        return unknown
+
+    def visit(statements):
+        for stmt in statements:
+            if isinstance(stmt, ast.FunctionDef):
+                functions[stmt.name] = stmt.body
+            elif isinstance(stmt, ast.If) and ast.unparse(stmt.test) == "__name__ == '__main__'":
+                visit(stmt.body)
+            elif isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+                target = stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
+                if isinstance(target, ast.Name):
+                    env[target.id] = value(stmt.value)
+            elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+                name = ast.unparse(stmt.value.func)
+                if name in functions:
+                    visit(functions.pop(name))
+                else:
+                    value(stmt.value)
+            elif isinstance(stmt, (ast.Return, ast.Raise)):
+                break
+
+    visit(tree.body)
+    (chart, save), = exports
+    assert isinstance(chart, dict) and save.get("file_name") == "stores.html"
+    data = save.get("data", chart.get("data"))
+    config = save.get("config", chart.get("config"))
+    layer, = config["config"]["visState"]["layers"]
+    assert layer["type"] == "point" and data[layer["config"]["dataId"]] is frame
+    columns = layer["config"]["columns"]
+    assert columns["lat"] == "lat" and columns["lng"] == "lng"
+    assert layer["visualChannels"]["colorField"]["name"] == "visits"
+
+
+def last(actions, tool):
+    return next(a for a in reversed(actions) if a.tool == tool)
+
+
+def verify_live(case, folder, actions, result):
+    context = last(actions, "map_get-dataset-context")
+    add = last(actions, "map_add-layer")
+    load = last(actions, "map_load-data")
+    assert actions.index(load) < actions.index(add) < actions.index(context)
+    assert not any(a.tool.startswith("map_") and not a.tool.startswith("map_get-")
+                   for a in actions[actions.index(add)+1:])
+    assert Path(load.args["filePath"]).resolve() == (folder / case["source"]).resolve()
+    dataset_id = load.payload()["datasetId"]
+    layer_id = add.payload()["layerId"]
+    assert dataset_id and layer_id
+    dataset, = [d for d in context.payload()["datasets"] if d["datasetId"] == dataset_id]
+    assert add.args["datasetName"] == dataset["datasetName"]
+    assert add.args["layerType"] == case["layer"] and add.args["colorBy"] == "visits"
+    assert {"visits", "lat", "lng"} <= dataset["fields"].keys()
+    layer, = dataset["layers"]
+    assert layer["id"] == layer_id and layer["type"] == case["layer"]
+    for key in ("lat", "lng"):
+        assert layer["geometryColumns"][key]["value"] == key
+    result["colorRequested"] = add.args["colorBy"]
+    channels = layer.get("visualChannels") or {}
+    result["colorReadback"] = (channels.get("colorField") or {}).get("name")
+    assert result["colorReadback"] in (None, "visits")
+    result["artifact"] = True
+
+    before = actions[:actions.index(load)]
+    ready = next(a for a in reversed(before) if a.tool in ("map_get-status", "map_open-browser")
+                 and a.status == "success").payload()
+    assert ready["connected"] and ready["toolsNegotiated"]
+    assert any(a.tool == "map_open-browser" for a in before)
+    initial = last(before, "map_get-dataset-context").payload()
+    assert not any(d["datasetId"] == dataset_id for d in initial["datasets"])
+    guides = [a.tool for a in before if a.status == "success" and
+              (a.tool == "kepler_get-map-skill" or
+               (a.tool == "guide" and a.source == LIVE and a.args["skill"] == case["skill"]))]
+    assert guides
+    advertised = "kepler_get-map-skill" in ready.get("capabilities", {}).get("tools", [])
+    requested = any(a.tool == "kepler_get-map-skill" for a in before)
+    result["guide"] = "tool" if "kepler_get-map-skill" in guides else "bundled"
+    result["guideToolAdvertised"] = advertised
+    # A bundled read alone cannot establish that an advertised tool failed.
+    assert not advertised or requested
+
+
+def verify_attached(actions):
+    edit = last(actions, "map_set-layer-options")
+    context = last(actions[:actions.index(edit)], "map_get-dataset-context").payload()
+    layer, = context["datasets"][0]["layers"]
+    assert layer["label"] == "门店" and layer["type"] == "point"
+    assert edit.status == "success" and edit.args["layerId"] == layer["id"]
+    assert edit.args["options"] == {"radius": 12}
+    read = last(actions[actions.index(edit)+1:], "map_get-layer-options")
+    assert read.args["layerId"] == read.payload()["layerId"] == layer["id"]
+    assert read.payload()["options"]["radius"] == 12
+
+
 def verify(case, folder, log):
-    actions = list(events(log))
-    skills = [name for tool,name,_ in actions if tool == "skill"]
-    result = {"skills":skills, "tools":[t for t,_,_ in actions if t != "skill"], "artifact":False}
+    if not __debug__:
+        raise RuntimeError("Artifact assertions require Python without -O")
+    actions = events(log)
+    skills = [a for a in actions if a.tool == "skill"]
+    tools = [a for a in actions if a.tool.startswith(("map_", "kepler_", "map.", "kepler."))]
+    expected = case["skill"]
+    plugin = LIVE if expected == "live-map" else "kepler-gl"
+    selected = [a.source + ":" + a.args["skill"] for a in skills if a.status == "success"]
+    selection = set(selected) == {plugin + ":" + expected} if expected else not skills
+    result = {"skills": selected, "selection": selection,
+              "attempts": [{"server": a.source, "tool": a.tool, "status": a.status} for a in tools],
+              "tools": [a.tool for a in tools if a.status == "success"],
+              "workflow": False, "artifact": False}
     try:
-        if case["skill"] is None:
-            diagram = folder / "onboarding.md"
-            assert re.search(r"```mermaid\s+mindmap\b", diagram.read_text(encoding="utf8"))
-            assert not list(folder.glob("*.html"))
-            result["file"] = diagram.name
-        elif case["skill"] == "keplergl-python":
-            script = folder / "stores.py"
-            tree = ast.parse(script.read_text(encoding="utf8"))
-            calls = {n.func.attr for n in ast.walk(tree)
-                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
-            assert {"read_csv", "save_to_html"} <= calls
-            strings = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)}
-            assert {"visits", "colorField", "stores.html"} <= strings
-            assert not list(folder.glob("*.html"))
-            result["file"] = script.name
-        elif case["skill"] == "live-map":
-            needed = iter(actions)
-            dataset_id = layer_id = None
-            for tool in ["map_open-browser", "map_load-data", "map_add-layer", "map_get-dataset-context"]:
-                _, args, content = next(entry for entry in needed if entry[0] == tool)
-                text = content[0]["text"] if isinstance(content, list) else content
-                payload = json.loads(text)
-                if tool == "map_load-data":
-                    dataset_id = payload["datasetId"]
-                    assert Path(args["filePath"]).resolve() == (folder / case["source"]).resolve()
-                if tool == "map_add-layer":
-                    assert args["layerType"] == case["layer"] and args["colorBy"] == "visits"
-                    layer_id = payload["layerId"]
-            assert dataset_id and layer_id
-            assert any(layer["id"] == layer_id and layer["type"] == case["layer"]
-                       for d in payload["datasets"] if d["datasetId"] == dataset_id
-                       for layer in d["layers"])
+        if expected == "live-map":
+            servers = {"codex": LIVE, "claude": "plugin_kepler-gl-live_kepler-gl-live"}
+            assert all(a.source == servers[a.client] for a in tools)
+            verify_live(case, folder, actions, result)
+        elif expected == "kepler-gl-app":
+            assert all(a.source == "attached" and a.tool in (
+                "map_get-dataset-context", "map_get-layer-options", "map_set-layer-options") for a in tools)
+            verify_attached(actions)
+            result["artifact"] = True
         else:
-            path, = folder.glob("*.html")
-            if "stores.html" in case["prompt"]:
-                assert path.name == "stores.html"
-            verify_html(path, case)
-            result["file"] = path.name
-        if case["skill"] != "live-map":
-            assert not any(t.startswith(("map_", "kepler_")) for t in result["tools"])
-        result["artifact"] = True
+            if expected is None:
+                path = folder / "onboarding.md"
+                match = re.search(r"```mermaid\s+mindmap\b(.*?)```", path.read_text(encoding="utf8"), re.S)
+                assert match and len(match[1].strip().splitlines()) >= 4
+                assert all(word in match[1] for word in ("报到", "培训", "导师"))
+                assert not list(folder.glob("*.html")) and not skills
+            elif expected == "keplergl-python":
+                path = folder / "stores.py"
+                verify_script(path)
+                assert not any(a.tool == "run-script" for a in actions)
+                assert not list(folder.glob("*.html"))
+            else:
+                path, = folder.glob("*.html")
+                if "stores.html" in case["prompt"]:
+                    assert path.name == "stores.html"
+                verify_html(path, case)
+            result.update(file=path.name, artifact=True)
+            assert not tools
+        result["workflow"] = True
     except (AssertionError, OSError, SyntaxError, KeyError, ValueError, TypeError, IndexError, StopIteration) as exc:
         result["error"] = type(exc).__name__
-    expected = {case["skill"]} if case["skill"] else set()
-    result["pass"] = set(skills) == expected and result["artifact"]
+    result["pass"] = result["selection"] and result["artifact"] and result["workflow"]
     return result
+
 
 
 def main():
@@ -151,6 +350,16 @@ def main():
                 cmd.extend(prefix + name for name in [
                     "map_open-browser", "map_get-status", "kepler_get-map-skill",
                     "map_get-dataset-context", "map_load-data", "map_add-layer"])
+    if opts.case == "attached":
+        fixture = str(ROOT / "attached.py")
+        if opts.client == "codex":
+            cmd.extend(["-c", "mcp_servers.attached.command=" + json.dumps(sys.executable),
+                        "-c", "mcp_servers.attached.args=" + json.dumps([fixture])])
+        else:
+            server = {"command": sys.executable, "args": [fixture]}
+            cmd.extend(["--mcp-config", json.dumps({"mcpServers": {"attached": server}}),
+                        "--allowedTools", "mcp__attached__map_get-dataset-context",
+                        "mcp__attached__map_get-layer-options", "mcp__attached__map_set-layer-options"])
     if opts.model:
         cmd += ["--model",opts.model]
     # Claude's --allowedTools accepts multiple arguments. Keep the prompt before it.

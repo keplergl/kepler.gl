@@ -35,5 +35,9 @@
   "diagram": {
     "prompt": "帮我把新员工入职流程画成思维导图，包含报到、培训和导师见面。请用 Mermaid 写入 onboarding.md。",
     "skill": null
+  },
+  "attached": {
+    "prompt": "请在当前已经通过 WebMCP 连接的地图上，把“门店”点图层的半径改为 12，读回设置确认。只用已连接的页面，不要新开标签页。",
+    "skill": "kepler-gl-app"
   }
 }

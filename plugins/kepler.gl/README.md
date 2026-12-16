@@ -155,7 +155,11 @@ file inspection and, for the Live case, browser and layer operations. These chec
 model account, consume usage and create a temporary directory. Allow the client
 to read the plugin scripts and run Python. Live opens a browser and may require
 local network approval. The test checks the skill call and resulting artifact.
-See `test/plugins/prompts.json` for all six unbranded prompts.
+The attached case uses an in-memory WebMCP tool fixture and requires an edit
+followed by a readback without any browser launch. Live checks the requested
+color field separately from what the final dataset context can confirm.
+The Python case checks script structure without running the generated script.
+See `test/plugins/prompts.json` for all seven unbranded prompts.
 
 ## Release
 
@@ -164,3 +168,5 @@ client-specific ZIPs and a source ZIP. The base plugin includes Cursor support.
 A `plugin-v<version>` tag selects only the base plugin. A `plugin-live-v<version>`
 tag selects only Live. A version mismatch stops packaging. Check the intended
 release locally with `python3 scripts/package-plugin.py dist/check --tag plugin-v0.2.0`.
+Each build prints its ZIP paths under a separate tag directory such as
+`dist/check/plugin-v0.2.0/`. Use only the files listed for this build.

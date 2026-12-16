@@ -2,6 +2,7 @@
 # Copyright contributors to the kepler.gl project
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,7 @@ class PluginPackages(unittest.TestCase):
         cmd = [sys.executable, "scripts/package-plugin.py", tmp.name]
         subprocess.run(cmd + (["--tag", tag] if tag else []), cwd=ROOT, check=True,
                        capture_output=True)
-        return {p.name: p for p in Path(tmp.name).glob("*.zip")}
+        return {p.name: p for p in Path(tmp.name).rglob("*.zip")}
 
     def test_separate_release_tags_and_client_contents(self):
         builds = self.build()
@@ -59,3 +60,62 @@ class PluginPackages(unittest.TestCase):
     def test_wrong_version_does_not_build(self):
         with self.assertRaises(subprocess.CalledProcessError):
             self.build("plugin-live-v999.999.999")
+
+    def test_release_isolation(self):
+        workflow = (ROOT / ".github/workflows/publish-plugin.yml").read_text()
+        self.assertIn("path: ${{ steps.packages.outputs.paths }}", workflow)
+        self.assertNotIn("path: dist/plugins/*.zip", workflow)
+        release = workflow.split("uses: softprops/action-gh-release@", 1)[1]
+        self.assertRegex(release, r"""(?m)^\s+make_latest:\s*['"]?false['"]?\s*$""")
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            for name, prefix, count in [("kepler.gl", "plugin-v", 4),
+                                         ("kepler-gl-live", "plugin-live-v", 3)]:
+                version = json.loads((ROOT / "plugins" / name / "plugin.json").read_text())["version"]
+                tag = prefix + version
+                cmd = [sys.executable, "scripts/package-plugin.py", tmp, "--tag", tag]
+                files = subprocess.check_output(cmd, cwd=ROOT, text=True).splitlines()
+                self.assertEqual(len(files), count)
+                self.assertEqual({Path(f).parent for f in files}, {output / tag})
+                self.assertEqual(set(map(Path, files)), set((output / tag).glob("*.zip")))
+
+    def test_no_hidden_servers_or_command_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ["plugins", ".agents/plugins", ".claude-plugin", "src/mcp/skill/kepler"]:
+                shutil.copytree(ROOT / folder, root / folder)
+            validator = Path("scripts/validate-plugin-manifests.js")
+            (root / "scripts").mkdir()
+            shutil.copy(ROOT / validator, root / validator)
+
+            def validate():
+                return subprocess.run(["node", str(validator)], cwd=root, capture_output=True)
+
+            self.assertEqual(validate().returncode, 0)
+            for file, key, value in [
+                ("kepler.gl/.claude-plugin/plugin.json", "mcpServers", {"other": {"command": "node"}}),
+                ("kepler.gl/plugin.json", "mcpServers", "./custom.json"),
+                ("kepler-gl-live/mcp.json", "mcpServers", {"extra": {"command": "node"}}),
+                ("kepler-gl-live/.mcp.json", "mcpServers", {"extra": {"command": "node"}}),
+            ]:
+                path = root / "plugins" / file
+                original = path.read_text()
+                data = json.loads(original)
+                if key in data:
+                    data[key].update(value)
+                else:
+                    data[key] = value
+                path.write_text(json.dumps(data))
+                with self.subTest(file=file):
+                    self.assertNotEqual(validate().returncode, 0)
+                path.write_text(original)
+            for filename in ["mcp.json", ".mcp.json"]:
+                path = root / "plugins/kepler-gl-live" / filename
+                original = path.read_text()
+                for change in [{"env": {"EXTRA": "1"}}, {"command": "node"}, {"args": ["--version"]}]:
+                    data = json.loads(original)
+                    data["mcpServers"]["kepler-gl-live"].update(change)
+                    path.write_text(json.dumps(data))
+                    with self.subTest(filename=filename, change=change):
+                        self.assertNotEqual(validate().returncode, 0)
+                path.write_text(original)

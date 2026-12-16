@@ -21,20 +21,21 @@ CLIENT_FILES = {
 
 
 def package(output, tag=None):
-    output.mkdir(parents=True, exist_ok=True)
     archives = []
     for folder, prefix in TARGETS.items():
         root = ROOT / "plugins" / folder
         manifest = json.loads((root / "plugin.json").read_text())
         if tag and tag != prefix + manifest["version"]:
             continue
+        directory = output / (prefix + manifest["version"])
+        directory.mkdir(parents=True, exist_ok=True)
         shared = {"skills", "assets", "README.md", "LICENSE", "bridge.cjs"}
         clients = {**CLIENT_FILES, "source": set().union(*CLIENT_FILES.values())}
         for client, include in clients.items():
             if client == "cursor" and not (root / ".cursor-plugin").is_dir():
                 continue
             suffix = "plugin-source" if client == "source" else client
-            dest = output / f'{manifest["name"]}-{suffix}.zip'
+            dest = directory / f'{manifest["name"]}-{suffix}.zip'
             with ZipFile(dest, "w", compression=ZIP_DEFLATED) as archive:
                 for path in sorted(root.rglob("*")):
                     rel = path.relative_to(root)

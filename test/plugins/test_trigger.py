@@ -1,22 +1,24 @@
 import json
+import textwrap
 from pathlib import Path
 import tempfile
 import unittest
 
 from unittest.mock import patch
+from attached import LAYER, respond
 from trigger import CASES, main, verify
 from test_maps import EX, render
 
 
 class TriggerChecks(unittest.TestCase):
     def test_unbranded_cases(self):
-        self.assertEqual(set(CASES), {"plain", "auto", "html", "live", "python", "diagram"})
+        self.assertEqual(set(CASES), {"plain", "auto", "html", "live", "python", "diagram", "attached"})
         for case in CASES.values():
             self.assertNotRegex(case["prompt"].lower(), "kepler|skill|插件|技能|live-map|interactive-maps")
 
     def test_codex_requires_read_and_output(self):
         event = {"type":"item.completed","item":{
-            "command":"cat /plugin/skills/interactive-maps/SKILL.md",
+            "command":"cat /plugins/kepler.gl/skills/interactive-maps/SKILL.md",
             "exit_code":0,"aggregated_output":"name: interactive-maps"}}
         case = CASES["html"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -24,6 +26,8 @@ class TriggerChecks(unittest.TestCase):
             self.assertFalse(verify(case, folder, json.dumps(event))["pass"])
             render(json.loads((EX / "visits.json").read_text()), EX / "stops.csv", folder / "stores.html")
             self.assertTrue(verify(case, folder, json.dumps(event))["pass"])
+            bad = json.dumps(event).replace("/plugins/kepler.gl/", "/plugins/other/")
+            self.assertFalse(verify(case, folder, bad)["pass"])
             event["item"]["exit_code"] = 1
             self.assertFalse(verify(case, folder, json.dumps(event))["pass"])
 
@@ -39,30 +43,106 @@ class TriggerChecks(unittest.TestCase):
             render(json.loads((EX / "density.json").read_text()), EX / "pickups.csv", folder / "heat.html")
             self.assertTrue(verify(CASES["auto"], folder, log())["pass"])
             self.assertFalse(verify(CASES["plain"], folder, log())["pass"])
+            self.assertFalse(verify(CASES["auto"], folder, log().replace("kepler-gl:", "other:"))["pass"])
             result["is_error"] = True
             self.assertFalse(verify(CASES["auto"], folder, log())["pass"])
 
-    def test_live_rejects_a_different_existing_layer(self):
+    @staticmethod
+    def skill(plugin, name):
+        return json.dumps({"type": "item.completed", "item": {
+            "command": f"cat /plugins/{plugin}/skills/{name}/SKILL.md",
+            "exit_code": 0, "aggregated_output": "name: " + name}})
+
+    @staticmethod
+    def call(tool, args, data, server="kepler-gl-live"):
+        return json.dumps({"type": "item.completed", "item": {
+            "status": "completed", "server": server, "tool": tool, "arguments": args,
+            "result": {"content": [{"text": json.dumps(data)}]}}})
+
+    def test_live_requires_current_layer_and_trusted_server(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            lines = [json.dumps({"type": "item.completed", "item": {
-                "command": "cat /plugin/skills/live-map/SKILL.md",
-                "exit_code": 0, "aggregated_output": "name: live-map"}})]
-
-            def add(tool, args, output):
-                lines.append(json.dumps({"type": "item.completed", "item": {
-                    "status": "completed", "tool": tool, "arguments": args,
-                    "result": {"content": [{"text": json.dumps(output)}]}}}))
-
-            add("map_open-browser", {}, {})
-            add("map_load-data", {"filePath": str(folder / "stops.csv")}, {"datasetId": "stores"})
-            add("map_add-layer", {"layerType": "point", "colorBy": "visits"}, {"layerId": "new"})
+            case = CASES["live"]
+            empty = self.call("map_get-dataset-context", {}, {"datasets": []})
+            guide = self.call("kepler_get-map-skill", {}, {"guide": "Map management"})
+            lines = [
+                self.skill("kepler-gl-live", "live-map"),
+                self.call("map_open-browser", {}, {"connected": True, "toolsNegotiated": True}),
+                guide, empty,
+                self.call("map_load-data", {"filePath": str(folder / "stops.csv")}, {"datasetId": "stores"}),
+                self.call("map_add-layer", {"layerType": "point", "colorBy": "visits",
+                                            "datasetName": "shops"}, {"layerId": "new"}),
+            ]
             for dataset, layer, ok in [("other", "new", False), ("stores", "old", False),
                                        ("stores", "new", True)]:
-                add("map_get-dataset-context", {}, {"datasets": [
-                    {"datasetId": dataset, "layers": [{"type": "point", "id": layer}]}]})
-                self.assertEqual(verify(CASES["live"], folder, "\n".join(lines))["pass"], ok)
-                lines.pop()
+                state = {"datasetId": dataset, "datasetName": "shops",
+                         "fields": {"lat": "real", "lng": "real", "visits": "integer"},
+                         "layers": [{"type": "point", "id": layer, "geometryColumns": {
+                             "lat": {"value": "lat"}, "lng": {"value": "lng"}}}]}
+                final = self.call("map_get-dataset-context", {}, {"datasets": [state]})
+                log = "\n".join(lines + [final])
+                self.assertEqual(verify(case, folder, log)["pass"], ok)
+            result = verify(case, folder, log)
+            self.assertEqual(result["colorRequested"], "visits")
+            self.assertIsNone(result["colorReadback"])
+            fallback = json.dumps({"type": "item.completed", "item": {
+                "command": "cat /plugins/kepler-gl-live/skills/live-map/references/map-management.md",
+                "exit_code": 0, "aggregated_output": "# Kepler map management"}})
+            offline = log.replace(guide, fallback)
+            self.assertTrue(verify(case, folder, offline)["pass"])
+            exposed = offline.replace(lines[1], self.call("map_open-browser", {}, {
+                "connected": True, "toolsNegotiated": True, "capabilities": {"tools": ["kepler_get-map-skill"]}}))
+            missing = verify(case, folder, exposed)
+            self.assertTrue(missing["artifact"])
+            self.assertFalse(missing["workflow"])
+            self.assertFalse(missing["pass"])
+            for bad in [log + "\n" + empty, log + "\n" + self.call("map_remove-layer", {}, {}),
+                        log.replace('"server": "kepler-gl-live"', '"server": "other"'),
+                        log.replace(guide + "\n", ""), log.replace("true", "false"),
+                        log.replace('"shops"', '"other"', 1), log.replace("visits", "wrong", 1)]:
+                self.assertFalse(verify(case, folder, bad)["pass"])
+
+    def test_attached_edits_need_readback_and_no_new_tab(self):
+        state = {"radius": 5}
+        lines = [self.skill("kepler.gl", "kepler-gl-app")]
+        for name, args in [("map_get-dataset-context", {}),
+                           ("map_set-layer-options", {"layerId": LAYER, "options": {"radius": 12}}),
+                           ("map_get-layer-options", {"layerId": LAYER})]:
+            result = respond({"method": "tools/call", "params": {"name": name, "arguments": args}}, state)
+            lines.append(self.call(name, args, json.loads(result["content"][0]["text"]), "attached"))
+        case = CASES["attached"]
+        log = "\n".join(lines)
+        self.assertTrue(verify(case, EX, log)["pass"])
+        for bad in ["\n".join(lines[:-1]), log + "\n" + self.call("map_open-browser", {}, {}),
+                    log.replace("kepler-gl-app", "live-map"), log.replace("12", "8")]:
+            self.assertFalse(verify(case, EX, bad)["pass"])
+
+    def test_script_needs_reachable_data_and_export(self):
+        script = """import pandas as pd
+from keplergl import KeplerGl
+df = pd.read_csv("stops.csv")
+layer = {"type": "point", "config": {"dataId": "shops", "columns": {"lat": "lat", "lng": "lng"}},
+         "visualChannels": {"colorField": {"name": "visits"}}}
+config = {"config": {"visState": {"layers": [layer]}}}
+m = KeplerGl(data={"shops": df}, config=config)
+m.save_to_html(file_name="stores.html")
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            log = self.skill("kepler.gl", "keplergl-python")
+            path = folder / "stores.py"
+            path.write_text(script)
+            self.assertTrue(verify(CASES["python"], folder, log)["pass"])
+            run = json.dumps({"type": "item.completed", "item": {"command": "python3 stores.py"}})
+            self.assertFalse(verify(CASES["python"], folder, log + "\n" + run)["pass"])
+            for bad in ["if False:\n" + textwrap.indent(script, "    "),
+                        "def unused():\n" + textwrap.indent(script, "    "),
+                        script.replace("stops.csv", "other.csv"), script.replace("stores.html", "x.html"),
+                        script.replace("visits", "x") + 'unused = "visits"',
+                        script.replace('"shops": df', '"shops": other'),
+                        script.replace("m.save", "other.save")]:
+                path.write_text(bad)
+                self.assertFalse(verify(CASES["python"], folder, log)["pass"])
 
     def test_diagram_requires_output_and_no_map_activity(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,10 +150,23 @@ class TriggerChecks(unittest.TestCase):
             case = CASES["diagram"]
             self.assertFalse(verify(case, folder, "")["pass"])
             (folder / "onboarding.md").write_text("```mermaid\nmindmap\n  root((Team))\n```")
+            self.assertFalse(verify(case, folder, "")["pass"])
+            (folder / "onboarding.md").write_text(
+                "```mermaid\nmindmap\n  root((Team))\n    报到\n    培训\n    导师见面\n```")
             self.assertTrue(verify(case, folder, "")["pass"])
+            call = {"type": "assistant", "message": {"content": [{"type": "tool_use",
+                    "id": "1", "name": "mcp__other__map_open-browser", "input": {}}]}}
+            error = {"type": "user", "message": {"content": [{"type": "tool_result",
+                     "tool_use_id": "1", "is_error": True}]}}
+            for trace in [[call], [call, error]]:
+                self.assertFalse(verify(case, folder, "\n".join(map(json.dumps, trace)))["pass"])
             event = {"type": "item.completed", "item": {
                 "status": "completed", "tool": "map_open-browser", "arguments": {},
                 "result": {"content": []}}}
+            self.assertFalse(verify(case, folder, json.dumps(event))["pass"])
+            event["item"]["status"] = "failed"
+            self.assertFalse(verify(case, folder, json.dumps(event))["pass"])
+            event["type"] = "item.started"
             self.assertFalse(verify(case, folder, json.dumps(event))["pass"])
 
     def test_claude_checkout_keeps_fixture_working_directory(self):
