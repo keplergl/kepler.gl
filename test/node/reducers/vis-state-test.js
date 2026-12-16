@@ -8360,6 +8360,20 @@ test('#visStateReducer -> POLYGON: incomplete Flow endpoints on an Arrow dataset
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: duplicate layer inherits the original targets', t => {
+  let state = loadDualLonLatPolygonState();
+  const original = pointLayerByLat(state, 'start_point_lat');
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(original, mockStartRegionPolygon));
+
+  state = reducer(state, VisStateActions.duplicateLayer(original.id));
+  const copy = state.layers[state.layers.length - 1];
+  t.deepEqual(state.filters[0].layerId, [original.id, copy.id]);
+  t.deepEqual(layerDataIndexes(state, original), [0, 1]);
+  t.deepEqual(layerDataIndexes(state, copy), [0, 1]);
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');
@@ -8408,6 +8422,61 @@ test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
     'filtered export should be the union of independently visible rows'
   );
 
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: removing a layer reconciles filter targets', t => {
+  let state = loadDualLonLatPolygonState();
+  const startLayer = pointLayerByLat(state, 'start_point_lat');
+  const endLayer = pointLayerByLat(state, 'end_point_lat');
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+
+  state = reducer(state, VisStateActions.removeLayer(endLayer.id));
+  t.deepEqual(state.filters[0].layerId, [startLayer.id], 'keeps the surviving filter target');
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(
+    state.datasets.trips.filteredIdxCPU,
+    [0, 1],
+    'only the surviving target filters rows'
+  );
+
+  // Keep a second layer on the same dataset, so the table remains usable.
+  state = reducer(
+    state,
+    VisStateActions.addLayer({
+      type: 'point',
+      id: 'unfiltered-points',
+      config: {dataId: 'trips', columns: {lat: 'end_point_lat', lng: 'end_point_lng'}}
+    })
+  );
+  state = reducer(state, VisStateActions.removeLayer(startLayer.id));
+  t.equal(state.filters.length, 0, 'does not leave a dangling saved filter');
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [0, 1, 2, 3], 'all rows are available again');
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: deleting the last target saves polygons as sketches', t => {
+  let state = loadDualLonLatPolygonState();
+  const layer = pointLayerByLat(state, 'start_point_lat');
+  const polygons = [mockStartRegionPolygon, mockEastOverlapPolygon];
+  state = reducer(state, VisStateActions.setFeatures(polygons));
+  for (const polygon of polygons) {
+    state = reducer(state, VisStateActions.setPolygonFilterLayer(layer, polygon));
+  }
+
+  state = reducer(state, VisStateActions.removeLayer(layer.id));
+  const saved = state.schema.getConfigToSave({visState: state}).config.visState;
+  t.deepEqual(saved.filters, [], 'removes both filters from the saved map');
+  t.equal(saved.editor.features.length, 2, 'saves one sketch per polygon');
+  for (const polygon of polygons) {
+    const sketch = saved.editor.features.find(feature => feature.id === polygon.id);
+    t.deepEqual(sketch?.geometry, polygon.geometry, 'preserves the drawn geometry');
+    t.notOk(sketch?.properties.filterId, 'clears the filter binding');
+  }
+  t.equal(state.editor.selectedFeature?.id, mockEastOverlapPolygon.id, 'keeps the selected sketch');
+  t.notOk(state.editor.selectedFeature?.properties.filterId, 'selection points to the sketch');
   t.end();
 });
 

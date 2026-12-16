@@ -408,6 +408,41 @@ describe('ChartManager reactivity', () => {
     expect(computeChart).toHaveBeenCalledTimes(5);
   });
 
+  test('selecting the Other bar filters the categories it represents', () => {
+    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+      fields: [
+        {name: 'group', type: 'string'},
+        {name: 'value', type: 'integer'}
+      ] as any,
+      rows: [
+        ['A', 100],
+        ['B', 10],
+        ['C', 20],
+        ['C', 20],
+        ['C', 20]
+      ]
+    });
+    const {getByRole, store} = renderManager({
+      ...INITIAL_VIS_STATE,
+      datasets: {d1: dataset},
+      charts: [
+        createBarChart({
+          id: 'categories',
+          dataId: 'd1',
+          pinned: true,
+          numGroups: 1,
+          groupOthers: true,
+          xAxis: {field: {name: 'group', type: 'string'}, aggregation: BinType.uniqueBin},
+          yAxis: {field: {name: 'value', type: 'integer'}, aggregation: 'average'}
+        }),
+        createBigNumberChart({id: 'count', dataId: 'd1', pinned: true})
+      ]
+    });
+    fireEvent.click(getByRole('button', {name: 'Other: 17.5'}));
+    expect(store.getState().visState.filters[0].value).toEqual(['C', 'B']);
+    expect(lastChartValue()).toBe(4);
+  });
+
   test('updates CPU filters and layer-dependent filter inputs', () => {
     const {dispatch, store, getByText} = renderManager();
     dispatch(VisStateActions.createOrUpdateFilter('category', 'd1', 'group', ['A']));

@@ -1180,7 +1180,10 @@ export function PivotTableView({
                       —
                     </td>
                   ) : (
-                    <td key={col}>{formatNumber(table.values[row]?.[col] ?? 0)}</td>
+                    <td key={col}>
+                      {table.formattedValues?.[row]?.[col] ??
+                        formatNumber(table.values[row]?.[col] ?? 0)}
+                    </td>
                   )
                 )}
               </tr>

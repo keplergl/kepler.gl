@@ -679,6 +679,23 @@ test('#loader-registry -> excel files become row datasets', async t => {
   t.end();
 });
 
+test('#loader-registry -> Excel and JSON keep columns missing from the first row', async t => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([['id', 'population'], ['a'], ['b', 12345]]);
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Data');
+  for (const file of [
+    new File([XLSX.write(workbook, {type: 'array', bookType: 'xlsx'})], 'sparse.xlsx'),
+    new File(['[{"id":"a"},{"population":12345,"id":"b"}]'], 'sparse.json')
+  ]) {
+    const [{data}] = await processFileData({content: await readLastBatch(file), fileCache: []});
+    checkColumn(t, data, 'id', 'string', ['a', 'b'], file.name);
+    checkColumn(t, data, 'population', 'integer', [null, 12345], file.name);
+  }
+  t.end();
+});
+
 test('#loader-registry -> the default Excel worker reads a local workbook offline', async t => {
   const originalWorker = globalThis.Worker;
   let worker;

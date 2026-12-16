@@ -6,7 +6,7 @@ import {ActionTypes} from '@kepler.gl/actions';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 
-async function makeTimestampTable() {
+async function makeTimestampTable(type: string = ALL_FIELD_TYPES.timestamp) {
   const table = new KeplerTable({color: [255, 0, 0]} as any);
   await table.importData({
     data: {
@@ -18,7 +18,7 @@ async function makeTimestampTable() {
       fields: [
         {name: 'lat', type: ALL_FIELD_TYPES.real},
         {name: 'lng', type: ALL_FIELD_TYPES.real},
-        {name: 'ts', type: ALL_FIELD_TYPES.timestamp}
+        {name: 'ts', type}
       ]
     } as any
   });
@@ -161,7 +161,22 @@ describe('map.add-time-filter', () => {
     })) as CommandResult;
 
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/not timestamp\/date/);
+    expect(result.error).toMatch(/not a timestamp/);
+  });
+
+  it('rejects a date-only column without altering the map', async () => {
+    const table = await makeTimestampTable(ALL_FIELD_TYPES.date);
+    const {ctx, getDispatched} = makeCtx(table);
+
+    const result = (await getAddTimeFilterCommand(ctx as any).execute({} as any, {
+      datasetName: table.label,
+      dateTimeColumn: 'ts',
+      interval: '1-day'
+    })) as CommandResult;
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/of type "date", not a timestamp/);
+    expect(getDispatched()).toEqual([]);
   });
 
   it('fails fast when the dataset is unknown', async () => {
