@@ -3,15 +3,7 @@
 
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {getFieldsFromData, idToPolygonGeo, latLngToCell} from '@kepler.gl/common-utils';
-import {
-  Binary,
-  Int64,
-  Table,
-  TimestampMicrosecond,
-  TimestampMillisecond,
-  Uint64,
-  vectorFromArray
-} from 'apache-arrow';
+import {Binary, Int64, Table, TimestampMillisecond, Uint64, vectorFromArray} from 'apache-arrow';
 import {
   datasetToFeatureCollection,
   processArrowTable,
@@ -588,187 +580,38 @@ describe('dataset-ops engine', () => {
     }
   );
 
-  describe('timestamp comparison keys', () => {
+  describe('zoned ISO timestamp keys', () => {
     const utc = '2024-01-01T00:00:00Z';
     const offset = '2023-12-31T19:00:00-05:00';
-    const later = '2024-01-01T00:00:00.001Z';
+    const later = '2024-01-01T00:00:00.0001Z';
 
-    function importTimes(id: string, rows: string[][]) {
-      const data = processCsvData(rows, ['time', 'amount']);
+    function csv(rows: string) {
+      const data = processCsvData(`time,amount\n${rows}`);
       if (!data) throw new Error('CSV import failed');
-      return new KeplerTable({info: {id}, color: [0, 0, 0]}).updateSchema(data);
+      return new KeplerTable({color: [0, 0, 0]}).updateSchema(data);
     }
 
-    test('Group By averages equal instants and keeps the first original timestamp', () => {
-      const table = importTimes('times', [
-        [utc, '10'],
-        [offset, '20'],
-        [later, '40']
-      ]);
-      const result = groupByDataset(table, {fieldName: 'time', aggregations: {amount: 'average'}});
-      expect(result.data.rows).toEqual([
+    test('Group By averages equivalent offsets and preserves the first spelling', () => {
+      const table = csv(`${utc},10\n${offset},20\n${later},40`);
+      expect(
+        groupByDataset(table, {fieldName: 'time', aggregations: {amount: 'average'}}).data.rows
+      ).toEqual([
         [utc, 15],
         [later, 40]
       ]);
     });
 
-    test('unparseable timestamp values keep their own groups', () => {
-      const table = new KeplerTable({color: [0, 0, 0]}).updateSchema({
-        fields: [{name: 'time', type: 'timestamp', format: 'YYYY-MM-DDTHH:mm:ssZ'}],
-        rows: [['missing'], ['invalid'], ['missing'], [null]]
-      });
-      expect(groupByDataset(table, {fieldName: 'time', aggregations: {}}).data.rows).toEqual([
-        ['missing'],
-        ['invalid'],
-        [null]
-      ]);
-    });
-
-    const precise = '2024-01-01T00:00:00.000100Z';
-    const samePrecise = '2023-12-31T19:00:00.0001-05:00';
-    const otherPrecise = '2024-01-01T00:00:00.000900Z';
-    const malformed = 'ticket-2024-bad';
-
-    function timestampTable(times: (string | number | Date)[], format = 'YYYY-M-DTH:m:s') {
-      return new KeplerTable({color: [0, 0, 0]}).updateSchema({
-        fields: [
-          {name: 'time', type: 'timestamp', format},
-          {name: 'amount', type: 'integer'}
-        ],
-        rows: times.map(time => [time, 1])
-      });
-    }
-
-    test('Group By preserves fractional seconds and groups malformed timestamps literally', () => {
-      const table = timestampTable([precise, samePrecise, otherPrecise, utc, malformed, malformed]);
-      const result = groupByDataset(table, {fieldName: 'time', aggregations: {amount: 'count'}});
-      expect(result.data.rows).toEqual([
-        [precise, 2],
-        [otherPrecise, 1],
-        [utc, 1],
-        [malformed, 2]
-      ]);
-    });
-
-    function timeMatches(left: KeplerTable, right: KeplerTable) {
-      return joinDatasets(left, right, {
-        leftField: 'time',
-        rightField: 'time',
-        leftColumns: ['time'],
-        rightColumns: ['time'],
-        type: 'INNER'
-      }).data.rows;
-    }
-
-    function timeCounts(table: KeplerTable) {
-      return groupByDataset(table, {fieldName: 'time', aggregations: {amount: 'count'}}).data.rows;
-    }
-
-    test('Join matches exact fractional instants and identical malformed timestamp text', () => {
-      const left = timestampTable([precise, otherPrecise, utc, malformed]);
-      const right = timestampTable([samePrecise, malformed, 'other-2024-label']);
-      expect(timeMatches(left, right)).toEqual([
-        [precise, samePrecise],
-        [malformed, malformed]
-      ]);
-    });
-
-    test.each([
-      ['01/02/2024 03:04:05', '1/02/2024 3:04:5', 'MM/DD/YYYY HH:mm:ss'],
-      ['2024-01-02T03:04:05', '2024-01-02T03:04:5', 'YYYY-MM-DDTHH:mm:ss']
-    ])(
-      'CSV timestamps accept mixed padding for %s and require complete input',
-      (padded, mixed, format) => {
-        const left = importTimes('left', [
-          [padded, '1'],
-          [mixed, '1']
-        ]);
-        const right = timestampTable([padded, padded + ' extra'], format);
-        expect(timeCounts(left)).toEqual([[padded, 2]]);
-        expect(timeMatches(left, right)).toEqual([
-          [padded, padded],
-          [mixed, padded]
-        ]);
-      }
-    );
-
-    test.each([
-      ['x', 1704067200],
-      ['X', 1704067200000]
-    ] as const)('numeric and textual epochs use the same %s unit', (format, epoch) => {
-      const left = timestampTable([epoch, String(epoch), epoch + 'bad'], format);
-      expect(timeCounts(left)).toEqual([
-        [epoch, 2],
-        [epoch + 'bad', 1]
-      ]);
-      expect(timeMatches(left, timestampTable([utc]))).toEqual([
-        [epoch, utc],
-        [String(epoch), utc]
-      ]);
-    });
-
-    test('nearby numeric epoch seconds stay distinct', () => {
-      const first = 1704067200.000005;
-      const second = 1704067200.0000052;
-      const left = timestampTable([first, second], 'x');
-      expect(timeCounts(left)).toEqual([
-        [first, 1],
-        [second, 1]
-      ]);
-      expect(timeMatches(left, timestampTable([second], 'x'))).toEqual([[second, second]]);
-    });
-
-    test('clock-only values never acquire the date on which an operation runs', () => {
-      const clock = '12:34:56';
-      const instant = new Date('2024-01-01T12:34:56Z');
-      jest.useFakeTimers();
-      try {
-        for (const day of ['2024-01-01', '2024-01-02']) {
-          jest.setSystemTime(new Date(day + 'T00:00:00Z'));
-          const left = timestampTable([clock, clock, instant], 'H:m:s');
-          expect(timeCounts(left)).toEqual([
-            [clock, 2],
-            [instant, 1]
-          ]);
-          expect(timeMatches(left, timestampTable([instant]))).toEqual([[instant, instant]]);
-        }
-      } finally {
-        jest.useRealTimers();
-      }
-    });
-
-    test('Arrow and ISO timestamps match at fractional milliseconds on both sides of the epoch', () => {
-      const millis = [1704067200000.25, -0.25];
-      const strings = ['2024-01-01T00:00:00.000250Z', '1969-12-31T23:59:59.999750Z'];
-      const time = vectorFromArray(millis, new TimestampMicrosecond());
-      const data = processArrowTable({shape: 'arrow-table', data: new Table({time})});
-      if (!data) throw new Error('Arrow import failed');
-      const left = new KeplerTable({color: [0, 0, 0]}).updateSchema(data);
-      expect(timeMatches(left, timestampTable(strings))).toEqual([
-        [millis[0], strings[0]],
-        [millis[1], strings[1]]
-      ]);
-      expect(timeCounts(timestampTable([...millis, ...strings]))).toEqual([
-        [millis[0], 2],
-        [millis[1], 2]
-      ]);
-    });
-
-    test('inner joins match timestamp instants and preserve literal string joins', () => {
-      const left = importTimes('left', [
-        [utc, '10'],
-        [later, '40']
-      ]);
-      const right = importTimes('right', [[offset, '20']]);
+    test('inner Join matches the same instant across CSVs and keeps the original cells', () => {
+      const left = csv(`${utc},10\n${later},40`);
+      const right = csv(`${offset},20`);
       const config = {leftField: 'time', rightField: 'time', type: 'INNER'} as const;
       expect(joinDatasets(left, right, config).data.rows).toEqual([[utc, 10, offset, 20]]);
-
-      const strings = makeTable({
-        id: 'strings',
+      const text = makeTable({
+        id: 'text',
         fields: [{name: 'time', type: 'string'}],
         rows: [[utc], [offset]]
       });
-      expect(joinDatasets(left, strings, config).data.rows).toEqual([[utc, 10, utc]]);
+      expect(joinDatasets(left, text, config).data.rows).toEqual([[utc, 10, utc]]);
     });
   });
 

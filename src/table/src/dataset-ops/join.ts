@@ -7,18 +7,9 @@ import {Field, ProtoDataset} from '@kepler.gl/types';
 import {FIELD_DISPLAY_FORMAT, isArrowVector} from '@kepler.gl/utils';
 
 import {copyFieldAs, makeResultProtoDataset, uniqueColumnName} from './proto-dataset';
-import {DatasetMapKey, datasetMapKey} from './structured-key';
+import {getDatasetMapKey} from './structured-key';
 import {findFieldByName, rowCount, rowValue} from './table-helpers';
 import {DatasetOpsTable, JoinDatasetConfig} from './types';
-
-function joinKey(dataset: DatasetOpsTable, rowIndex: number, field: Field, otherField: Field) {
-  const value = rowValue(dataset, rowIndex, field);
-  if (value === null || value === undefined || value === '') {
-    return null;
-  }
-  // Keep the existing scalar comparison for joins between different field types.
-  return datasetMapKey(value, field.type === otherField.type ? field : undefined);
-}
 
 // Native coordinates need their encoding before they leave Arrow containers.
 // WKB/WKT are already readable by the row geometry parsers.
@@ -90,10 +81,12 @@ export function joinDatasets(
     )
   ];
 
-  const rightByKey = new Map<DatasetMapKey, number[]>();
+  const getKey = getDatasetMapKey(leftField, rightField);
+  const joinKey = (value: unknown) => (value == null || value === '' ? null : getKey(value));
+  const rightByKey = new Map<string | object, number[]>();
   const nRight = rowCount(right);
   for (let i = 0; i < nRight; i++) {
-    const key = joinKey(right, i, rightField, leftField);
+    const key = joinKey(rowValue(right, i, rightField));
     if (key === null) {
       continue;
     }
@@ -180,7 +173,7 @@ export function joinDatasets(
   };
 
   for (let i = 0; i < nLeft; i++) {
-    const key = joinKey(left, i, leftField, rightField);
+    const key = joinKey(rowValue(left, i, leftField));
     const matches = key === null ? undefined : rightByKey.get(key);
     if (!matches?.length) {
       if (config.type !== 'INNER') {
