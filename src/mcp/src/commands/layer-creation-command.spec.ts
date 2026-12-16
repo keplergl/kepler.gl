@@ -5,6 +5,8 @@ import {getAddLayerCommand} from './layer-creation-command';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
+import {processArrowTable} from '@kepler.gl/processors';
+import {Table, Utf8, vectorFromArray} from 'apache-arrow';
 import {getLayerOptionsCommand, getSetLayerOptionsCommand} from './layer-options-command';
 
 /**
@@ -768,6 +770,128 @@ it('rejects date-only event pulse fields during layer creation', async () => {
 });
 
 describe('map.add-layer (explicit columns and native defaults)', () => {
+  async function createLayer(table: KeplerTable, input: Record<string, unknown>) {
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {datasetName: table.id, ...input})
+    ).toMatchObject({success: true});
+    return visStateReducer({...INITIAL_VIS_STATE, datasets: {[table.id]: table}}, getDispatched());
+  }
+
+  it('keeps the matching altitude and radius for an explicitly selected point pair', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: ['lat', 'lng', 'dest_lat', 'dest_lng', 'dest_altitude', 'dest_radius'].map(
+          name => ({name, type: ALL_FIELD_TYPES.real})
+        ),
+        rows: [
+          [0, 1, 2, 3, 200, 4],
+          [1, 2, 3, 4, 300, 8]
+        ]
+      } as any
+    });
+    const state = await createLayer(table, {
+      layerType: 'point',
+      latitudeColumn: 'dest_lat',
+      longitudeColumn: 'dest_lng'
+    });
+    expect(state.layers[0].config).toMatchObject({
+      columns: {
+        lat: {value: 'dest_lat'},
+        lng: {value: 'dest_lng'},
+        altitude: {value: 'dest_altitude'}
+      },
+      sizeField: {name: 'dest_radius'}
+    });
+  });
+
+  it('applies native polygon styling to the selected geometry before caller options', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: [{name: '_geojson', type: ALL_FIELD_TYPES.geojson}],
+        rows: [
+          [
+            {
+              type: 'Polygon',
+              coordinates: [
+                [
+                  [0, 0],
+                  [1, 0],
+                  [0, 1],
+                  [0, 0]
+                ]
+              ]
+            }
+          ]
+        ]
+      } as any
+    });
+    const input = {layerType: 'geojson', geometryColumn: '_geojson'};
+    const state = await createLayer(table, input);
+    expect(state.layers[0].config.visConfig.filled).toBe(true);
+    const outlined = await createLayer(table, {...input, options: {filled: false}});
+    expect(outlined.layers[0].config.visConfig.filled).toBe(false);
+  });
+
+  it('renders explicit geometry stored as UTF-8 in Arrow', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    const geometry = {type: 'Point', coordinates: [1, 2]};
+    const data = processArrowTable({
+      shape: 'arrow-table',
+      data: new Table({_geojson: vectorFromArray([JSON.stringify(geometry)], new Utf8())})
+    });
+    if (!data) throw new Error('Invalid Arrow fixture');
+    await table.importData({data});
+    const state = await createLayer(table, {layerType: 'geojson', geometryColumn: '_geojson'});
+    expect(state.layerData[0].data).toMatchObject([{geometry}]);
+  });
+
+  it.each(['category', 'missing'])(
+    'rejects an unusable geometry column %s',
+    async geometryColumn => {
+      const table = new KeplerTable({color: [255, 0, 0]} as any);
+      await table.importData({
+        data: {
+          fields: [{name: 'category', type: ALL_FIELD_TYPES.string}],
+          rows: [['north']]
+        } as any
+      });
+      const {ctx, getDispatched} = makeCtx(table);
+      expect(
+        await getAddLayerCommand(ctx as any).execute({} as any, {
+          datasetName: table.id,
+          layerType: 'geojson',
+          geometryColumn
+        })
+      ).toMatchObject({success: false, error: expect.stringContaining(geometryColumn)});
+      expect(getDispatched()).toBeNull();
+    }
+  );
+
+  it('keeps integer categories distinct without an explicit color map', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: ['lat', 'lng', 'category'].map(name => ({name, type: ALL_FIELD_TYPES.integer})),
+        rows: [
+          [0, 0, 1],
+          [1, 1, 2],
+          [2, 2, 100]
+        ]
+      } as any
+    });
+    const state = await createLayer(table, {
+      layerType: 'point',
+      colorBy: 'category',
+      colorType: 'unique'
+    });
+    const {colorDomain} = state.layers[0].config;
+    expect(colorDomain).toHaveLength(3);
+    expect(colorDomain).toEqual(expect.arrayContaining([1, 2, 100]));
+  });
+
   it('honors both point columns when other coordinate pairs can be detected', async () => {
     const table = await makeTwoPairTable();
     const {ctx, getDispatched} = makeCtx(table);
