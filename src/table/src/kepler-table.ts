@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import BigNumber from 'bignumber.js';
 import Console from 'global/console';
+import moment from 'moment';
 import {ascending, descending} from 'd3-array';
 
 import {
@@ -1145,25 +1147,35 @@ export function findPointFieldPairs(fields: Field[]): FieldPair[] {
   return pairs.concat(camelCasePairs);
 }
 
-const ZONE_FREE_ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
-
-// Split before converting to Number so fractional epoch strings keep their original precision.
-function epochStringSortKey(value: string, format: string): [number | null, string?] {
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
-  if (!match) return [null];
-  const [, sign, whole, decimal = ''] = match;
-  const places = format === 'x' ? 3 : 0; // x is seconds, X is milliseconds.
-  const millis = Number(sign + whole + decimal.slice(0, places).padEnd(places, '0'));
-  if (!isNumber(millis)) return [null];
-  const tail = decimal.slice(places).replace(/0+$/, '');
-  if (!tail) return [millis];
-  if (sign === '-') {
-    // Express pre-epoch values relative to the preceding whole millisecond.
-    const unit = BigInt('1' + '0'.repeat(tail.length));
-    const remainder = (unit - BigInt(tail)).toString().padStart(tail.length, '0');
-    return [millis - 1, `0.${remainder}`];
+function timestampSortKeys(values: Iterable<unknown>, format: string) {
+  const unix = format === 'x' || format === 'X';
+  const keys: (BigNumber | null)[] = [];
+  for (const value of values) {
+    let key: BigNumber | undefined;
+    if (unix && (typeof value === 'string' || typeof value === 'number')) {
+      const number = new BigNumber(value);
+      if (number.isFinite()) key = number;
+    } else if (typeof value === 'string') {
+      // Moment reads the UTC second. Add the source fraction without rounding it to milliseconds.
+      const iso = moment.utc(value.replace(/([.,]\d{3})\d+/, '$1'), moment.ISO_8601, true);
+      if (iso.parsingFlags().iso) {
+        const fraction = /[.,](\d+)/.exec(value)?.[1] || '0';
+        key = new BigNumber(iso.unix()).plus(`0.${fraction}`);
+      }
+    } else if (value != null) {
+      return;
+    }
+    // A different date format anywhere in the column keeps the original text ordering.
+    if (
+      !key &&
+      typeof value === 'string' &&
+      (/\d/.test(value) || isNumber(timeToUnixMilli(value, format)))
+    ) {
+      return;
+    }
+    keys.push(key?.isFinite() ? key : null);
   }
-  return [millis, `0.${tail}`];
+  return keys.some(key => key !== null) ? keys : undefined;
 }
 
 /**
@@ -1193,43 +1205,11 @@ export function sortDatasetByColumn(
     return dataset;
   }
 
-  // Parse timestamps once per row and let the existing null ordering handle invalid dates.
   const field = fields[fieldIndex];
-  const format = field.format || '';
-  const fractions: string[] = [];
   const timestamps =
     field.type === ALL_FIELD_TYPES.timestamp
-      ? dataContainer.mapIndex(({index}) => {
-          const raw = dataContainer.valueAt(index, fieldIndex);
-          if (typeof raw === 'string' && (field.format === 'x' || field.format === 'X')) {
-            const [millis, fraction] = epochStringSortKey(raw, field.format);
-            if (fraction) fractions[index] = fraction;
-            return millis;
-          }
-          // Zone-free ISO values are UTC. Use the precision in the cell, even if the
-          // column format was inferred from a value without fractional seconds.
-          const zoneFree = typeof raw === 'string' && ZONE_FREE_ISO_TIMESTAMP.test(raw);
-          // Keep the configured slash-date order but read the clock precision from the cell.
-          const clock =
-            typeof raw === 'string' &&
-            format.includes('/') &&
-            /:\d{1,2}(:\d{1,2})?(\.\d+)?/.exec(raw);
-          const sortFormat = clock
-            ? format.replace(
-                /(:mm?)(?::ss?(?:\.S+)?)?/,
-                `$1${clock[1] ? ':ss' : ''}${clock[2] ? '.SSSS' : ''}`
-              )
-            : format;
-          const time = timeToUnixMilli(zoneFree ? `${raw}Z` : raw, sortFormat);
-          if (!isNumber(time)) return null;
-          // Keep digits after milliseconds through the last nonzero digit for exact ties.
-          const digits = typeof raw === 'string' && /:\d{1,2}[.,]\d{3}(\d*[1-9])/.exec(raw)?.[1];
-          if (digits) {
-            fractions[index] = `0.${digits}`;
-          }
-          return time;
-        })
-      : null;
+      ? timestampSortKeys(dataContainer.column(fieldIndex), field.format || '')
+      : undefined;
   const valueAt = (index: number) =>
     timestamps ? timestamps[index] : dataContainer.valueAt(index, fieldIndex);
   const sortFunction = sortBy === SORT_ORDER.ASCENDING ? ascending : descending;
@@ -1241,15 +1221,9 @@ export function sortDatasetByColumn(
     } else if (notNullorUndefined(value1) && !notNullorUndefined(value2)) {
       return -1;
     }
-    if ((fractions[a] || fractions[b]) && Math.floor(value1) === Math.floor(value2)) {
-      // Numeric timestamps can already contain a fractional millisecond.
-      const millisecond = Math.floor(value1);
-      return sortFunction(
-        fractions[a] ?? value1 - millisecond,
-        fractions[b] ?? value2 - millisecond
-      );
-    }
-    return sortFunction(value1, value2);
+    return timestamps && value1 !== null && value2 !== null
+      ? sortFunction(value1.comparedTo(value2), 0)
+      : sortFunction(value1, value2);
   });
 
   dataset.sortColumn = {

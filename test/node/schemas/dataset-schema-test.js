@@ -342,6 +342,26 @@ for (const [label, times] of [
     ]
   ],
   [
+    'month/day/year timestamps in their original text order',
+    [
+      '03/15/2024 08:00',
+      '12/15/2023 08:00',
+      '05/15/2024 08:00',
+      '02/15/2024 08:00',
+      '01/15/2024 08:00'
+    ]
+  ],
+  [
+    'mixed ISO and slash-separated timestamps in their original text order',
+    [
+      '2024-01-01T00:15:00Z',
+      '2024-01-01T01:00:00Z',
+      '2024-01-01T00:30:00Z',
+      '2023-12-31T20:30:00-05:00',
+      '12/31/2023 19:30'
+    ]
+  ],
+  [
     'fractional Unix seconds stored as strings',
     ['1700000000', '1700000000.900', '1700000000.100', '-1.000000001', '-1.000000002']
   ]
