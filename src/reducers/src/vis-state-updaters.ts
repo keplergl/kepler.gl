@@ -1766,6 +1766,7 @@ export function setFilterUpdater<S extends VisState>(
     datasetIdsToFilter = datasetIdsToFilter.concat(res.datasetIdsToFilter);
   }
 
+  newFilter = chartFilters.useCpuForBarRange(newFilter, newState.charts);
   const enlargedFilter = state.filters.find(f => f.view === FILTER_VIEW_TYPES.enlarged);
 
   if (enlargedFilter && enlargedFilter.id !== newFilter.id) {
@@ -5410,9 +5411,10 @@ export function updateDatasetUpdater(
   }
 
   // Reassign GPU channels now that the filter list is settled.
-  newFilters = newFilters.map(filter =>
-    filter.gpu ? assignGpuChannel(setFilterGpuMode(filter, newFilters), newFilters) : filter
-  );
+  newFilters = newFilters.map(filter => {
+    const next = chartFilters.useCpuForBarRange(filter, charts);
+    return next.gpu ? assignGpuChannel(setFilterGpuMode(next, newFilters), newFilters) : next;
+  });
 
   // 4. rebuild the table's filter state using only layers that will survive
   const survivingLayers = newLayers.filter(layer => !removedLayerIds.has(layer.id));

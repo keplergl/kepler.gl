@@ -20,11 +20,11 @@ import {
 } from '@kepler.gl/charts';
 import {VisStateActions} from '@kepler.gl/actions';
 import {INITIAL_VIS_STATE, visStateReducer, visStateUpdaters} from '@kepler.gl/reducers';
-import {ChartsSchema, chartPropsV1, VisState} from '@kepler.gl/schemas';
+import {ChartsSchema, chartPropsV1, KeplerGlSchema, VisState} from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
-import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {getApplicationConfig, initApplicationConfig, nextDown} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
 import {ChartPanelContentFactory} from './chart-panel';
@@ -439,14 +439,28 @@ describe('ChartManager reactivity', () => {
     expect(queryByText('Updated rows')).toBeNull();
   });
 
-  test('numeric bars exclude the next boundary and retain the final maximum', () => {
-    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
-      fields: [{name: 'measurement', type: 'real'}] as any,
-      rows: [[0], [0.2], [2]]
-    });
+  test.each([
+    {
+      boundary: '0.2',
+      values: [0, nextDown(0.2), 0.2, nextDown(1.8), 2],
+      bin: 0,
+      selected: [0, 1]
+    },
+    {
+      boundary: 'zero on a signed domain',
+      values: [-1, -0.1, 0, 1],
+      bin: 4,
+      selected: [1]
+    }
+  ])('selects the same map and chart rows below $boundary', ({values, bin, selected}) => {
+    const makeTable = () =>
+      new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+        fields: [{name: 'measurement', type: 'real'}] as any,
+        rows: values.map(value => [value])
+      });
     const {container, store} = renderManager({
       ...INITIAL_VIS_STATE,
-      datasets: {d1: dataset},
+      datasets: {d1: makeTable()},
       charts: [
         createBarChart({
           id: 'histogram',
@@ -458,12 +472,32 @@ describe('ChartManager reactivity', () => {
       ]
     });
     const bars = () => container.querySelectorAll('.bar-chart [role="button"]');
-    fireEvent.click(bars()[0]);
-    expect(lastChartValue()).toBe(1);
-    expect(store.getState().visState.filters[0].value[1]).toBeLessThan(0.2);
+    const mapRows = (table = store.getState().visState.datasets.d1) => {
+      // Deck renders the CPU-filtered indexes and compares its numeric channels in Float32.
+      const {filterRange, filterValueAccessor} = table.gpuFilter;
+      const getValues = filterValueAccessor(table.dataContainer)();
+      return table.filteredIndex.filter(index =>
+        getValues({index}).every((value, channel) => {
+          const [min, max] = filterRange[channel];
+          const attribute = Math.fround(Number(value));
+          return attribute >= Math.fround(min) && attribute <= Math.fround(max);
+        })
+      );
+    };
+    fireEvent.click(bars()[bin]);
+    expect(lastChartValue()).toBe(selected.length);
+    expect(mapRows()).toEqual(selected);
+
+    const saved = KeplerGlSchema.getConfigToSave(store.getState());
+    const restored = visStateUpdaters.receiveMapConfigUpdater(
+      {...INITIAL_VIS_STATE, datasets: {d1: makeTable()}},
+      {payload: {config: KeplerGlSchema.parseSavedConfig(saved)!, options: {keepExistingConfig: true}}}
+    );
+    expect(mapRows(restored.datasets.d1)).toEqual(selected);
+
     fireEvent.click(bars()[9]);
     expect(lastChartValue()).toBe(1);
-    expect(store.getState().visState.filters[0].value[1]).toBe(2);
+    expect(mapRows()).toEqual([values.length - 1]);
   });
 
   test('ignores unrelated parent renders and store changes with explicit visState', () => {

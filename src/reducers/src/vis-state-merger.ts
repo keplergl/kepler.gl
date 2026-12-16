@@ -74,6 +74,7 @@ import {
 } from '@kepler.gl/types';
 import {KeplerTable, Datasets, assignGpuChannels, resetFilterGpuMode} from '@kepler.gl/table';
 
+import {useCpuForBarRange} from './chart-cross-filter';
 import {getLayerOrderFromLayers} from './layer-utils';
 import {combineZoomOpacityControllers} from './interaction-utils';
 
@@ -98,7 +99,7 @@ export function mergeFilters<S extends VisState>(
   const {validated, failed, updatedDatasets} = validateFiltersUpdateDatasets(state, filtersToMerge);
   let updatedFilters = insertItemBasedOnPreservedOrder(
     state.filters,
-    validated,
+    validated.map(filter => useCpuForBarRange(filter, state.charts)),
     preserveFilterOrder
   );
 
@@ -1669,6 +1670,13 @@ export const VIS_STATE_MERGERS: VisStateMergers<any> = [
     merge: mergeLayerOrder,
     prop: 'layerOrder'
   },
+  // Chart ownership determines how a restored numeric bar range is evaluated.
+  {
+    merge: mergeCharts,
+    prop: 'charts',
+    toMergeProp: 'chartsToBeMerged',
+    replaceParentDatasetIds: replaceChartDatasetIds
+  },
   {
     merge: mergeFilters,
     prop: 'filters',
@@ -1679,12 +1687,6 @@ export const VIS_STATE_MERGERS: VisStateMergers<any> = [
   {
     merge: mergeEffects,
     prop: 'effects'
-  },
-  {
-    merge: mergeCharts,
-    prop: 'charts',
-    toMergeProp: 'chartsToBeMerged',
-    replaceParentDatasetIds: replaceChartDatasetIds
   },
   {
     merge: mergeAnnotations,

@@ -633,9 +633,7 @@ export function ChartPanelContentFactory(
           return;
         }
 
-        // Numeric/time bins pass [min, max]; categories pass [key]. Never pass the
-        // display label alone when a numeric filterValue is available.
-        visStateActions?.createOrUpdateFilter(filterId, chart.dataId, xField, filterValueX);
+        // Register the owner before creating the filter so numeric bars use the exact range test.
         visStateActions?.updateChart(chart.id, {
           crossFilter: {
             enabled: true,
@@ -644,6 +642,7 @@ export function ChartPanelContentFactory(
             value: {x: key}
           }
         });
+        visStateActions?.createOrUpdateFilter(filterId, chart.dataId, xField, filterValueX);
       },
       [visStateActions]
     );
