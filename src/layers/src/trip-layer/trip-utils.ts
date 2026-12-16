@@ -6,7 +6,47 @@ import {DataContainerInterface, getSampleContainerData, timeToUnixMilli} from '@
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {getTripTimestampFormat, normalizeTripTimestamp} from './trip-timestamp';
 import {Field} from '@kepler.gl/types';
-import type {Feature} from 'geojson';
+import type {Feature, LineString} from 'geojson';
+import {cutPolylineByMercatorBounds} from '@math.gl/polygon';
+import {weakMapMemoize} from 'reselect';
+
+const crossesAntimeridian = weakMapMemoize(
+  (points: number[][]) =>
+    points.some((p, i) => Math.abs(p?.[0] - points[i - 1]?.[0]) > 180) &&
+    // Preserve explicitly unwrapped routes.
+    points.every(p => Math.abs(p?.[0]) <= 180 && Math.abs(p?.[1]) <= 90)
+);
+
+export function tripLongitudeOffset(points: number[][], index: number) {
+  const delta = points[index]?.[0] - points[index - 1]?.[0];
+  return Math.abs(delta) > 180 && crossesAntimeridian(points) ? -Math.sign(delta) * 360 : 0;
+}
+
+function cutTripPath(points: number[][]) {
+  // Cut the source vertex index along with XYZ so new vertices can interpolate trip time.
+  const xyzi = points.flatMap(([x, y, z], i) => [x, y, z ?? 0, i]);
+  return cutPolylineByMercatorBounds(xyzi, {size: 4}).flatMap(part => {
+    const path = Array.from({length: part.length / 4}, (_, i) => part.slice(i * 4, i * 4 + 4));
+    if (path.length < 2) return [];
+    // Trips play in time order even when a return crossing closes a path at the seam.
+    const atStart = p => p[0] === path[0][0] && p[1] === path[0][1] && p[2] === path[0][2];
+    if (atStart(path[path.length - 1])) {
+      const pivot = path.findIndex(p => !atStart(p));
+      if (pivot > 0) return [path.slice(0, pivot + 1), path.slice(pivot)];
+    }
+    return [path];
+  });
+}
+
+export const getTripTrails = weakMapMemoize((features: Feature<LineString>[]) => {
+  if (!features.some(f => crossesAntimeridian(f.geometry.coordinates))) return features;
+  return features.flatMap((object, index) => {
+    const points = object.geometry.coordinates;
+    const paths = crossesAntimeridian(points) ? cutTripPath(points) : [null];
+    // deck.gl uses __source.index to pick and count the original trip across all its parts.
+    return paths.map(path => ({...object, __source: {object, index, path}}));
+  });
+});
 
 /**
  * Parse geojson from string

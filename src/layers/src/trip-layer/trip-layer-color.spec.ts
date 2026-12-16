@@ -150,6 +150,96 @@ describe('TripLayer TABLE mode color by field', () => {
   });
 });
 
+describe('TripLayer antimeridian crossings', () => {
+  test.each([1, -1])(
+    'keeps the trail and animation on the short crossing (direction %i)',
+    async sign => {
+      const table = await makeTripTable([
+        ['t1', 0, sign * 179, '2024-01-01 00:00:00', 'Uber'],
+        ['t1', 0, sign * -179, '2024-01-01 00:10:00', 'Lyft']
+      ]);
+      const layer = makeTripLayer(table);
+      const data = layer.formatLayerData({[table.id]: table}, null);
+      const domain = layer.config.animation.domain!;
+      const animationConfig = {domain, currentTime: domain[0] + 450000};
+      const [trail] = layer.renderLayer({
+        data,
+        animationConfig,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 0}
+      });
+      expect(trail.props.data.map(d => trail.props.getPath(d).map(p => p[0]))).toEqual([
+        [sign * 179, sign * 180],
+        [sign * -180, sign * -179]
+      ]);
+      expect(trail.props.data.map(d => trail.props.getTimestamps(d))).toEqual([
+        [0, 300000],
+        [300000, 600000]
+      ]);
+      const [frame] = layer.getDeckRenderCallbackData(animationConfig as any)!.data;
+      expect(frame.position[0]).toBeCloseTo(sign * -179.5);
+      expect(Math.abs(frame.orientation.yaw)).toBeCloseTo(sign === 1 ? 0 : 180);
+      for (const d of trail.props.data) {
+        expect(layer.getHoverData(d, table.dataContainer, table.fields, animationConfig)).toEqual(
+          table.dataContainer.rowAsArray(1)
+        );
+      }
+    }
+  );
+
+  test.each([
+    {
+      name: 'a return crossing',
+      lng: [179, -179, 179],
+      paths: [
+        [179, 180],
+        [-180, -179],
+        [-179, -180],
+        [180, 179]
+      ],
+      times: [
+        [0, 150000],
+        [150000, 300000],
+        [300000, 450000],
+        [450000, 600000]
+      ]
+    },
+    {
+      name: 'a route through Greenwich',
+      lng: [179, 0, -179],
+      paths: [[179, 0, -179]],
+      times: [[0, 300000, 600000]]
+    },
+    {
+      name: 'explicitly unwrapped coordinates',
+      lng: [181, 0, -179],
+      paths: [[181, 0, -179]],
+      times: [[0, 300000, 600000]]
+    }
+  ])('preserves the route and timing for $name', async ({lng, paths, times}) => {
+    const table = await makeTripTable(
+      lng.map((x, i) => [
+        't1',
+        0,
+        x,
+        new Date(Date.UTC(2024, 0, 1, 0, i * 5)).toISOString(),
+        'Uber'
+      ])
+    );
+    const layer = makeTripLayer(table);
+    const data = layer.formatLayerData({[table.id]: table}, null);
+    const domain = layer.config.animation.domain!;
+    const [trail] = layer.renderLayer({
+      data,
+      gpuFilter: table.gpuFilter,
+      mapState: {zoom: 0},
+      animationConfig: {domain, currentTime: domain[1]}
+    });
+    expect(trail.props.data.map(d => trail.props.getPath(d).map(p => p[0]))).toEqual(paths);
+    expect(trail.props.data.map(d => trail.props.getTimestamps(d))).toEqual(times);
+  });
+});
+
 // The discarded middle vertex bends east; the retained trail runs due north.
 async function makeFilteredModelTrip() {
   const table = new KeplerTable({color: [255, 0, 0]} as any);

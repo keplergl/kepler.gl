@@ -41,7 +41,9 @@ import {
 import {
   getAnimationDomainFromTimestamps,
   isTripGeoJsonField,
-  parseTripGeoJsonTimestamp
+  parseTripGeoJsonTimestamp,
+  getTripTrails,
+  tripLongitudeOffset
 } from './trip-utils';
 import TripInfoModalFactory from './trip-info-modal';
 import {bisectRight} from 'd3-array';
@@ -613,6 +615,7 @@ export default class TripLayer extends Layer {
   }
 
   getHoverData(object, dataContainer: DataContainerInterface, fields, animationConfig) {
+    object = object.__source?.object ?? object;
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
       // index for dataContainer is saved to feature.properties
       return dataContainer.row(object.properties.index);
@@ -903,7 +906,25 @@ export default class TripLayer extends Layer {
     const layerProps = {
       ...baseLayerProps,
       ...data,
-      getTimestamps: d => (data.getTimestamps(d) || []).map(ts => ts - domain0),
+      data: getTripTrails(data.data),
+      getPath: d => d.__source?.path ?? data.getPath(d),
+      getTimestamps: d => {
+        const times = data.getTimestamps(d.__source?.object ?? d) || [];
+        const path = d.__source?.path;
+        if (!path) return times.map(ts => ts - domain0);
+        return path.map(([, , , vertex]) => {
+          const i = Math.floor(vertex);
+          const fraction = vertex - i;
+          return times[i] - domain0 + fraction * (times[Math.ceil(vertex)] - times[i]);
+        });
+      },
+      getFilterValue: d => {
+        const values = data.getFilterValue(d.__source?.object ?? d);
+        const path = d.__source?.path;
+        return path && Array.isArray(values[0])
+          ? path.map(([, , , vertex]) => values[Math.floor(vertex)])
+          : values;
+      },
       widthScale: visConfig.thickness * zoomFactor * zoomFactorValue * billboardWidthFactor,
       capRounded: true,
       jointRounded: true,
@@ -1111,8 +1132,8 @@ export default class TripLayer extends Layer {
       prevYaw = 90 - (invertYaw ? -1 : 1) * prevDatum?.[fieldIdx];
       nextYaw = 90 - (invertYaw ? -1 : 1) * (datum?.[fieldIdx] ?? 0);
     } else if (coordinates && coordinates.length >= 2) {
-      prevYaw = idx > 1 ? getYawFromSpeedVector(coordinates[idx - 2], coordinates[idx - 1]) : 0;
-      nextYaw = getYawFromSpeedVector(coordinates[idx - 1], coordinates[idx]);
+      prevYaw = idx > 1 ? getYawFromSpeedVector(coordinates, idx - 1) : 0;
+      nextYaw = getYawFromSpeedVector(coordinates, idx);
     }
     if (
       idx > 1 ||
@@ -1179,7 +1200,10 @@ export default class TripLayer extends Layer {
           idx > 0 ? (timeDiff === 0 ? 1 : (currentTime - timestamps[idx - 1]) / timeDiff) : 0;
 
         if (interpolateCoords) {
+          const offset = tripLongitudeOffset(coordinates, idx);
+          if (offset) coords[0] += offset;
           coords = interpolateArray(prevCoords, coords)(advancement);
+          if (offset && Math.abs(coords[0]) > 180) coords[0] -= offset;
         }
 
         return {
@@ -1242,11 +1266,16 @@ function toQuaternion(roll: number, pitch: number, yaw: number): Quaternion {
     .rotateX(degreesToRadians(roll));
 }
 
-function getYawFromSpeedVector(prevPoint: number[], nextPoint: number[]) {
+function getYawFromSpeedVector(coordinates: number[][], index: number) {
+  const prevPoint = coordinates[index - 1];
+  const nextPoint = coordinates[index];
   if (!prevPoint || !nextPoint) return 0;
   try {
     const p1 = lngLatToWorld(prevPoint);
-    const p2 = lngLatToWorld(nextPoint);
+    const p2 = lngLatToWorld([
+      nextPoint[0] + tripLongitudeOffset(coordinates, index),
+      nextPoint[1]
+    ]);
     const dx = p2[0] - p1[0];
     const dy = p2[1] - p1[1];
     return radiansToDegrees(Math.atan2(dy, dx));
