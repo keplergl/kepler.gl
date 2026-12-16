@@ -229,9 +229,7 @@ function truncateBins(
   numGroups: number,
   groupOthers: boolean,
   groups: Map<string, number[]>,
-  dataset: ChartableDataset,
-  valueField: string | undefined,
-  aggregation: ChartAggregation
+  aggregateOther?: (indexes: number[]) => number
 ): ChartBin[] {
   if (numGroups <= 0 || bins.length <= numGroups) {
     return bins;
@@ -246,17 +244,11 @@ function truncateBins(
   while (groups.has(key)) {
     key += ' (grouped)';
   }
-  const additive = !valueField || aggregation === 'sum' || aggregation === 'count';
   const other: ChartBin = {
     key,
-    value: additive
-      ? rest.reduce((sum, bin) => sum + bin.value, 0)
-      : aggregateIndexes(
-          rest.flatMap(bin => groups.get(String(bin.key)) ?? []),
-          dataset,
-          valueField,
-          aggregation
-        ),
+    value: aggregateOther
+      ? aggregateOther(rest.flatMap(bin => groups.get(String(bin.key)) ?? []))
+      : rest.reduce((sum, bin) => sum + bin.value, 0),
     filterValue: rest.flatMap(bin => bin.filterValue ?? []),
     count: rest.reduce((sum, bin) => sum + bin.count, 0),
     color: colorAt(numGroups)
@@ -785,11 +777,9 @@ export function buildGroupedBins({
     ? groupByAxis?.field?.name
     : undefined;
 
-  let bins: ChartBin[] = [];
-  let colorIndex = 0;
-  groups.forEach((groupIndexesList, key) => {
+  const aggregateBin = (binIndexes: number[]) => {
     const series = groupByField
-      ? Array.from(uniqueGroupMap(groupIndexesList, dataset, groupByField).entries()).map(
+      ? Array.from(uniqueGroupMap(binIndexes, dataset, groupByField).entries()).map(
           ([seriesKey, seriesIndexes], seriesIdx) => ({
             key: seriesKey,
             value: aggregateIndexes(seriesIndexes, dataset, valueField, aggregation),
@@ -798,18 +788,26 @@ export function buildGroupedBins({
           })
         )
       : undefined;
-    bins.push({
-      key,
+    return {
+      series,
       value: series
         ? series.reduce((sum, item) => sum + item.value, 0)
-        : aggregateIndexes(groupIndexesList, dataset, valueField, aggregation),
+        : aggregateIndexes(binIndexes, dataset, valueField, aggregation)
+    };
+  };
+
+  let bins: ChartBin[] = [];
+  let colorIndex = 0;
+  groups.forEach((groupIndexesList, key) => {
+    bins.push({
+      key,
+      ...aggregateBin(groupIndexesList),
       count: groupIndexesList.length,
       color:
         color ||
         (colors?.length ? colors[colorIndex % colors.length] : undefined) ||
         colorAt(colorIndex),
-      filterValue: filterValues.get(key) || [key],
-      series
+      filterValue: filterValues.get(key) || [key]
     });
     colorIndex += 1;
   });
@@ -819,7 +817,14 @@ export function buildGroupedBins({
     // Line charts pass numGroups=0 (no categorical top-N); still hard-cap points.
     return bins.length > MAX_CHART_POINTS ? bins.slice(0, MAX_CHART_POINTS) : bins;
   }
-  return truncateBins(bins, numGroups, groupOthers, groups, dataset, valueField, aggregation);
+  const additive = !valueField || aggregation === 'sum' || aggregation === 'count';
+  return truncateBins(
+    bins,
+    numGroups,
+    groupOthers,
+    groups,
+    additive ? undefined : binIndexes => aggregateBin(binIndexes).value
+  );
 }
 
 function averageIndexes(

@@ -9,10 +9,14 @@ import {ChartRenderer} from './chart-views';
 import {computeDatasetChart} from './compute';
 import {ChartType} from './constants';
 
-function renderBars(rows: {category: string; value: number | null}[], groupOthers = false) {
+function renderBars(
+  rows: {category: string; series?: string; value: number | null}[],
+  {groupOthers = false, groupBySeries = false} = {}
+) {
   const indexes = rows.map((_, index) => index);
   const x = {name: 'category', type: 'string'};
   const y = {name: 'value', type: 'real'};
+  const series = {name: 'series', type: 'string'};
   const data = computeDatasetChart(
     {
       id: 'chart',
@@ -22,6 +26,7 @@ function renderBars(rows: {category: string; value: number | null}[], groupOther
       applyFilters: false,
       xAxis: {field: x, aggregation: 'uniqueBin'},
       yAxis: {field: y, aggregation: groupOthers ? 'average' : 'sum'},
+      ...(groupBySeries ? {groupBy: {field: series, aggregation: 'uniqueBin' as const}} : {}),
       ...(groupOthers ? {groupOthers, numGroups: 1} : {}),
       display: {},
       chartDisplay: {}
@@ -30,7 +35,7 @@ function renderBars(rows: {category: string; value: number | null}[], groupOther
       id: 'data',
       allIndexes: indexes,
       filteredIndex: indexes,
-      fields: [x, y],
+      fields: [x, y, series],
       getValue: (field, index) => rows[index][field]
     }
   );
@@ -116,10 +121,26 @@ test('aggregates and selects the underlying rows of Other separately from a lite
       {category: 'C', value: 20},
       {category: 'C', value: 20}
     ],
-    true
+    {groupOthers: true}
   );
   fireEvent.click(screen.getByRole('button', {name: 'Other (grouped): 17.5'}));
   expect(onSelect).toHaveBeenLastCalledWith('Other (grouped)', {filterValue: ['C', 'B']});
   fireEvent.click(screen.getByRole('button', {name: 'Other: 100'}));
   expect(onSelect).toHaveBeenLastCalledWith('Other', {filterValue: ['Other']});
+});
+
+test('combines omitted categories within each series before summing series averages', () => {
+  renderBars(
+    [
+      {category: 'A', series: 'X', value: 10},
+      {category: 'A', series: 'Y', value: 20},
+      {category: 'B', series: 'X', value: 8},
+      {category: 'B', series: 'Y', value: 20},
+      {category: 'C', series: 'X', value: 12}
+    ],
+    {groupOthers: true, groupBySeries: true}
+  );
+
+  expect(screen.getByRole('button', {name: 'A: 30'})).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Other: 30'})).toBeInTheDocument();
 });
