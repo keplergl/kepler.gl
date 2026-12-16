@@ -3,8 +3,14 @@
 
 import type {RoomCommand} from './types';
 import {z} from 'zod';
-import {DatasetType, GEOJSON_FIELDS} from '@kepler.gl/constants';
-import {LayerClasses} from '@kepler.gl/layers';
+import {
+  ALL_FIELD_TYPES,
+  CHANNEL_SCALES,
+  DatasetType,
+  FIELD_OPTS,
+  GEOJSON_FIELDS
+} from '@kepler.gl/constants';
+import {KeplerGlLayers, LayerClasses} from '@kepler.gl/layers';
 import type KeplerTable from '@kepler.gl/table';
 import type {Datasets} from '@kepler.gl/table';
 import {findDefaultLayer, findMapBounds} from '@kepler.gl/reducers';
@@ -92,11 +98,12 @@ export function guessDefaultLayer(
       lat1: pairs[1].pair.lat,
       lng1: pairs[1].pair.lng
     };
-    if (options?.countColumn && dataset.getColumnFieldIdx(options.countColumn) >= 0) {
-      columns.count = {
-        value: options.countColumn,
-        fieldIdx: dataset.getColumnFieldIdx(options.countColumn)
-      };
+    if (options?.countColumn !== undefined) {
+      const fieldIdx = dataset.getColumnFieldIdx(options.countColumn);
+      if (fieldIdx < 0) {
+        throw new Error(`Flow weight column "${options.countColumn}" not found.`);
+      }
+      columns.count = {value: options.countColumn, fieldIdx};
     }
     // LayerClasses' computed keys (keyMirror) aren't statically named, so
     // access flow like the trip branch accesses trip: through an `as any` cast.
@@ -108,12 +115,63 @@ export function guessDefaultLayer(
     return layer;
   }
   const defaultLayers = findDefaultLayer(dataset, LayerClasses as any);
-  const layer = defaultLayers.find(l => l.type === layerType);
+  const layer = defaultLayers.find(l => l.type === (layerType === 'h3' ? 'hexagonId' : layerType));
   // Return null (not a fallback to the first default layer) when the requested
   // type can't be created — silently substituting a different layer type (e.g.
   // requesting "h3" and getting a point layer) violates the command contract
   // and makes failures hard to diagnose. The caller errors clearly on null.
   return layer || null;
+}
+
+function buildPointLayer(dataset: KeplerTable, latitudeColumn?: string, longitudeColumn?: string) {
+  if (!latitudeColumn || !longitudeColumn) {
+    throw new Error('Provide both latitudeColumn and longitudeColumn.');
+  }
+  const lat = dataset.getColumnField(latitudeColumn);
+  const lng = dataset.getColumnField(longitudeColumn);
+  if (!lat || !lng) {
+    const missing = !lat ? latitudeColumn : longitudeColumn;
+    const available = dataset.fields.map(field => field.name).join(', ');
+    throw new Error(
+      `Column "${missing}" not found in dataset "${dataset.label}". Available columns: ${available}`
+    );
+  }
+
+  const {PointLayer} = KeplerGlLayers;
+  const match = PointLayer.findDefaultLayerProps(dataset).props.find(
+    ({columns}) => columns?.lat.value === latitudeColumn && columns?.lng.value === longitudeColumn
+  );
+  const layer = new PointLayer({
+    id: uniqueLayerId(),
+    dataId: dataset.id,
+    ...match,
+    columns: match?.columns ?? {
+      lat: {value: lat.name, fieldIdx: lat.fieldIdx},
+      lng: {value: lng.name, fieldIdx: lng.fieldIdx}
+    }
+  });
+  return layer.setInitialLayerConfig(dataset);
+}
+
+function buildGeojsonLayer(dataset: KeplerTable, geometryColumn: string) {
+  const field = dataset.getColumnField(geometryColumn);
+  if (!field) throw new Error(`Column "${geometryColumn}" not found.`);
+
+  const layer = new KeplerGlLayers.GeojsonLayer({
+    dataId: dataset.id,
+    columns: {geojson: {value: field.name, fieldIdx: field.fieldIdx}}
+  });
+  layer.setInitialLayerConfig(dataset);
+  // Arrow can expose encoded geometry as a plain field. Use the geometry types
+  // the native initializer found, so validation does not parse the cells again.
+  if (
+    field.type !== ALL_FIELD_TYPES.geojson &&
+    field.type !== ALL_FIELD_TYPES.geoarrow &&
+    !Object.values(layer.meta.featureTypes ?? {}).some(Boolean)
+  ) {
+    throw new Error(`Column "${geometryColumn}" does not contain supported geometry.`);
+  }
+  return layer;
 }
 
 const additionalLayerTypes = [
@@ -441,18 +499,19 @@ function applyColorConfig(
       }
     }
 
-    // colorType is optional; when omitted, default to a continuous (breaks)
-    // scale so numeric fields colored via colorBy aren't mis-colored as
-    // categorical. Only an explicit 'unique' selects the categorical scale.
-    const colorScale = colorType === 'unique' ? 'customOrdinal' : 'custom';
+    const automaticScales = FIELD_OPTS[colorField.type]?.scale[CHANNEL_SCALES.color] ?? [];
+    const categoricalScale = automaticScales.find(
+      scale => scale === 'ordinal' || scale === 'customOrdinal'
+    );
+    const colorScale = providedColorMap?.length
+      ? colorType === 'unique'
+        ? 'customOrdinal'
+        : 'custom'
+      : colorType === 'unique' && categoricalScale
+      ? categoricalScale
+      : automaticScales[0];
 
-    // Only force a custom palette when the caller provided an explicit
-    // colorMap. A synthetic single-entry colorMap ({value: null, color:
-    // '#333333'}) would route through kepler's custom colorMap scale path and
-    // render everything as the no-value/unknown color; without an explicit
-    // colorMap, bind the color field and let kepler.gl's default color range
-    // apply.
-    const colorRange = providedColorMap
+    const colorRange = providedColorMap?.length
       ? ({
           name: 'color.customPalette',
           type: 'custom',
@@ -467,9 +526,11 @@ function applyColorConfig(
         newLayer.config.visConfig['colorRange'] = {...colorRange};
       }
     } else {
-      newLayer.config['colorScale'] = colorScale;
+      if (colorScale) {
+        newLayer.config['colorScale'] = colorScale;
+        newLayer.config['strokeColorScale'] = colorScale;
+      }
       newLayer.config['colorField'] = colorField;
-      newLayer.config['strokeColorScale'] = colorScale;
       newLayer.config['strokeColorField'] = colorField;
       newLayer.config.visConfig['filled'] = true;
       if (colorRange) {
@@ -562,7 +623,10 @@ For geojson datasets:
         .describe('The name (label) or id of the dataset. Prefer the label when known.'),
       latitudeColumn: z.string().optional(),
       longitudeColumn: z.string().optional(),
-      geometryColumn: z.string().optional().describe('Geometry field for contour or voronoi.'),
+      geometryColumn: z
+        .string()
+        .optional()
+        .describe('Geometry field for GeoJSON, contour or Voronoi.'),
       columns: explicitColumns
         .optional()
         .describe(
@@ -663,6 +727,7 @@ For geojson datasets:
         layerName,
         latitudeColumn,
         longitudeColumn,
+        geometryColumn,
         layerType,
         simpleColor,
         colorBy,
@@ -718,7 +783,7 @@ For geojson datasets:
         // one of three modes), so it does not go through guessDefaultLayer —
         // that path only auto-detects the u/v case and would ignore explicit
         // column names.
-        let layer = additionalLayerTypes.includes(layerType as any)
+        const layer = additionalLayerTypes.includes(layerType as any)
           ? buildAdditionalLayer(dataset, layerType, args)
           : layerType === 'contour' || layerType === 'voronoi'
           ? buildSurfaceLayer(dataset, layerType, args)
@@ -726,34 +791,12 @@ For geojson datasets:
           ? buildZarrLayer(dataset, args.zarr)
           : layerType === 'flowField'
           ? buildFlowFieldLayer(dataset, {latitudeColumn, longitudeColumn}, flowField)
+          : layerType === 'point' && (latitudeColumn !== undefined || longitudeColumn !== undefined)
+          ? buildPointLayer(dataset, latitudeColumn, longitudeColumn)
+          : layerType === 'geojson' && geometryColumn !== undefined
+          ? buildGeojsonLayer(dataset, geometryColumn)
           : guessDefaultLayer(dataset, layerType, {countColumn});
 
-        if (!layer) {
-          if (layerType === 'point' && latitudeColumn && longitudeColumn) {
-            // Validate both columns exist before building the config —
-            // getColumnFieldIdx returns -1 for a missing column, and an
-            // invalid fieldIdx would dispatch a broken layer config (empty
-            // render / confusing runtime errors).
-            const latIdx = dataset.getColumnFieldIdx(latitudeColumn);
-            const lngIdx = dataset.getColumnFieldIdx(longitudeColumn);
-            if (latIdx < 0 || lngIdx < 0) {
-              const missing = latIdx < 0 ? latitudeColumn : longitudeColumn;
-              const available = dataset.fields?.map((f: any) => f.name).join(', ') ?? '';
-              throw new Error(
-                `Column "${missing}" not found in dataset "${datasetName}". Available columns: ${available}`
-              );
-            }
-            layer = new LayerClasses.point({
-              id: uniqueLayerId(),
-              dataId: datasetId,
-              label: layerName || `${datasetName}-${layerType}`,
-              columns: {
-                lat: {value: latitudeColumn, fieldIdx: latIdx},
-                lng: {value: longitudeColumn, fieldIdx: lngIdx}
-              }
-            });
-          }
-        }
         if (!layer) {
           throw new Error(
             `Could not create ${layerType} layer. Check that the dataset has the required columns.`
