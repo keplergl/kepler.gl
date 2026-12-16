@@ -260,13 +260,13 @@ describe('TripLayer saved maps', () => {
     const layer = visState.layers[idx];
     const dataset = visState.datasets[layer.config.dataId];
     const animationConfig = {...visState.animationConfig, currentTime: start * 1000 + 90000};
-    const [trail] = layer.renderLayer({
+    const [trail, model] = layer.renderLayer({
       data: visState.layerData[idx],
       gpuFilter: dataset.gpuFilter,
       mapState,
       animationConfig
     });
-    return {trail: trail.props, layer, dataset, animationConfig};
+    return {trail: trail.props, model, layer, dataset, animationConfig};
   }
 
   test('preserves per-vertex colors on both sides of a crossing', () => {
@@ -283,6 +283,51 @@ describe('TripLayer saved maps', () => {
       [colors[0], colors[1], colors[1]],
       [colors[1], colors[2], colors[3]]
     ]);
+  });
+
+  test('restores packed RGBA colors and per-vertex widths on a split trip', () => {
+    const {map, feature} = savedRoute([178, 179, -179, -178]);
+    const colors = [
+      [255, 0, 0, 200],
+      [0, 255, 0, 160],
+      [0, 0, 255, 120],
+      [255, 255, 0, 80]
+    ];
+    feature.properties.lineColor = colors.flat();
+    feature.properties.lineWidth = [1, 3, 7, 9];
+    const {trail} = reopen(map);
+    expect(trail.data.map(row => trail.getColor(row).flat())).toEqual([
+      [colors[0], colors[1], colors[1]].flat(),
+      [colors[1], colors[2], colors[3]].flat()
+    ]);
+    expect(trail.data.map(row => trail.getWidth(row))).toEqual([
+      [1, 3, 3],
+      [3, 7, 9]
+    ]);
+  });
+
+  test.each([1, -1])('keeps the moving model on the visible edge for a dateline leg (%i)', sign => {
+    const {map, feature} = savedRoute([sign * 179, sign * -180, sign * -180]);
+    feature.geometry.coordinates.forEach((p, i) => {
+      p[1] = i;
+    });
+    const {config} = map.config.config.visState.layers.find(l => l.type === 'trip');
+    Object.assign(config.visConfig, {
+      scenegraphEnabled: true,
+      scenegraph: 'custom',
+      scenegraphCustomModelUrl: 'https://example.test/model.glb'
+    });
+    const {trail, model} = reopen(map);
+    const edge = sign * 180;
+    expect(
+      trail
+        .getPath(trail.data[0])
+        .slice(-2)
+        .map(p => p[0])
+    ).toEqual([edge, edge]);
+    expect(model.props.getPosition(model.props.data[0])).toEqual([edge, 1.5, 0]);
+    // Mercator's shader would otherwise wrap +180 back to the opposite edge.
+    expect(model.props.wrapLongitude).toBe(false);
   });
 
   test('retains geometry, timing and hover data for a feature with authored __source metadata', () => {

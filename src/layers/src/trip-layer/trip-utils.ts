@@ -9,6 +9,7 @@ import {Field} from '@kepler.gl/types';
 import type {Feature, LineString} from 'geojson';
 import {cutPolylineByMercatorBounds} from '@math.gl/polygon';
 import {weakMapMemoize} from 'reselect';
+import {bisector} from 'd3-array';
 
 const crossesAntimeridian = weakMapMemoize(
   (points: number[][]) =>
@@ -22,7 +23,7 @@ export function tripLongitudeOffset(points: number[][], index: number) {
   return Math.abs(delta) > 180 && crossesAntimeridian(points) ? -Math.sign(delta) * 360 : 0;
 }
 
-function cutTripPath(points: number[][]) {
+const cutTripPath = weakMapMemoize((points: number[][]) => {
   // Cut the source vertex index along with XYZ so new vertices can interpolate trip time.
   // Unwrap before cutting so a 180° leg keeps its authored direction in every world copy.
   let offset = 0;
@@ -41,6 +42,21 @@ function cutTripPath(points: number[][]) {
     }
     return [path];
   });
+});
+
+const pathByStart = bisector((path: number[][]) => path[0][3]);
+const pointByVertex = bisector((point: number[]) => point[3]);
+
+// Interpolate longitude on the same side of the cut as the rendered trail.
+export function getTripLongitude(points: number[][], vertex: number, longitude: number) {
+  if (!crossesAntimeridian(points)) return longitude;
+  const paths = cutTripPath(points);
+  const path = paths[pathByStart.right(paths, vertex) - 1];
+  const end = pointByVertex.left(path, vertex, 1, path.length - 1);
+  const from = path[end - 1];
+  const to = path[end];
+  const fraction = (vertex - from[3]) / (to[3] - from[3]);
+  return from[0] + fraction * (to[0] - from[0]);
 }
 
 // A saved GeoJSON feature can have its own __source member.
@@ -59,17 +75,26 @@ export const getTripTrails = weakMapMemoize((features: Feature<LineString>[]) =>
   });
 });
 
-// Colors and GPU filters can each supply one value per vertex or one value for the whole trip.
-export function getTripVertexAccessor(accessor) {
+// Stroke attributes may be nested by vertex or packed with deck.gl's attribute size.
+export function getTripVertexAccessor(accessor, packedSize?: number) {
   if (typeof accessor !== 'function') return accessor;
   const getSourceValues = weakMapMemoize(accessor);
   return (d, info) => {
     const segment = d[TRIP_SEGMENT];
     if (!segment?.path) return accessor(segment?.object ?? d, info);
     const values = getSourceValues(segment.object);
-    return Array.isArray(values?.[0])
-      ? segment.path.map(([, , , vertex]) => values[Math.floor(vertex)])
-      : values;
+    if (Array.isArray(values?.[0])) {
+      return segment.path.map(([, , , vertex]) => values[Math.floor(vertex)]);
+    }
+    if (packedSize && values?.length > packedSize) {
+      const packed: number[] = [];
+      for (const [, , , vertex] of segment.path) {
+        const start = Math.floor(vertex) * packedSize;
+        for (let i = 0; i < packedSize; i++) packed.push(values[start + i]);
+      }
+      return packed;
+    }
+    return values;
   };
 }
 

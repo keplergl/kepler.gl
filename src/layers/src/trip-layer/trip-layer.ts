@@ -42,6 +42,7 @@ import {
   getAnimationDomainFromTimestamps,
   isTripGeoJsonField,
   parseTripGeoJsonTimestamp,
+  getTripLongitude,
   getTripTrails,
   getTripVertexAccessor,
   TRIP_SEGMENT,
@@ -920,7 +921,8 @@ export default class TripLayer extends Layer {
           return times[i] - domain0 + fraction * (times[Math.ceil(vertex)] - times[i]);
         });
       },
-      getColor: getTripVertexAccessor(data.getColor),
+      getColor: getTripVertexAccessor(data.getColor, 4),
+      getWidth: getTripVertexAccessor(data.getWidth, 1),
       getFilterValue: getTripVertexAccessor(data.getFilterValue),
       widthScale: visConfig.thickness * zoomFactor * zoomFactorValue * billboardWidthFactor,
       capRounded: true,
@@ -958,6 +960,7 @@ export default class TripLayer extends Layer {
           extensions: [],
           id: `${layerProps.id}-scenegraph`,
           ...data,
+          wrapLongitude: false,
           opacity: 1.0,
           fetch: fetchGltf,
           scenegraph: scenegraph.url,
@@ -1197,10 +1200,8 @@ export default class TripLayer extends Layer {
           idx > 0 ? (timeDiff === 0 ? 1 : (currentTime - timestamps[idx - 1]) / timeDiff) : 0;
 
         if (interpolateCoords) {
-          const offset = tripLongitudeOffset(coordinates, idx);
-          if (offset) coords[0] += offset;
           coords = interpolateArray(prevCoords, coords)(advancement);
-          if (offset && Math.abs(coords[0]) > 180) coords[0] -= offset;
+          coords[0] = getTripLongitude(coordinates, idx > 0 ? idx - 1 + advancement : 0, coords[0]);
         }
 
         return {
