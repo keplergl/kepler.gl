@@ -224,7 +224,15 @@ function sortBins(bins: ChartBin[], sort?: SortType): ChartBin[] {
   return next;
 }
 
-function truncateBins(bins: ChartBin[], numGroups: number, groupOthers: boolean): ChartBin[] {
+function truncateBins(
+  bins: ChartBin[],
+  numGroups: number,
+  groupOthers: boolean,
+  groups: Map<string, number[]>,
+  dataset: ChartableDataset,
+  valueField: string | undefined,
+  aggregation: ChartAggregation
+): ChartBin[] {
   if (numGroups <= 0 || bins.length <= numGroups) {
     return bins;
   }
@@ -233,9 +241,23 @@ function truncateBins(bins: ChartBin[], numGroups: number, groupOthers: boolean)
     return head;
   }
   const rest = bins.slice(numGroups);
+  // Keep the synthetic bucket distinct from a retained category named "Other".
+  let key = OTHERS_KEY;
+  while (groups.has(key)) {
+    key += ' (grouped)';
+  }
+  const additive = !valueField || aggregation === 'sum' || aggregation === 'count';
   const other: ChartBin = {
-    key: OTHERS_KEY,
-    value: rest.reduce((sum, bin) => sum + bin.value, 0),
+    key,
+    value: additive
+      ? rest.reduce((sum, bin) => sum + bin.value, 0)
+      : aggregateIndexes(
+          rest.flatMap(bin => groups.get(String(bin.key)) ?? []),
+          dataset,
+          valueField,
+          aggregation
+        ),
+    filterValue: rest.flatMap(bin => bin.filterValue ?? []),
     count: rest.reduce((sum, bin) => sum + bin.count, 0),
     color: colorAt(numGroups)
   };
@@ -797,7 +819,7 @@ export function buildGroupedBins({
     // Line charts pass numGroups=0 (no categorical top-N); still hard-cap points.
     return bins.length > MAX_CHART_POINTS ? bins.slice(0, MAX_CHART_POINTS) : bins;
   }
-  return truncateBins(bins, numGroups, groupOthers);
+  return truncateBins(bins, numGroups, groupOthers, groups, dataset, valueField, aggregation);
 }
 
 function averageIndexes(

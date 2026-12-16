@@ -9,7 +9,7 @@ import {ChartRenderer} from './chart-views';
 import {computeDatasetChart} from './compute';
 import {ChartType} from './constants';
 
-function renderBars(rows: {category: string; value: number}[]) {
+function renderBars(rows: {category: string; value: number | null}[], groupOthers = false) {
   const indexes = rows.map((_, index) => index);
   const x = {name: 'category', type: 'string'};
   const y = {name: 'value', type: 'real'};
@@ -21,7 +21,8 @@ function renderBars(rows: {category: string; value: number}[]) {
       dataId: 'data',
       applyFilters: false,
       xAxis: {field: x, aggregation: 'uniqueBin'},
-      yAxis: {field: y, aggregation: 'sum'},
+      yAxis: {field: y, aggregation: groupOthers ? 'average' : 'sum'},
+      ...(groupOthers ? {groupOthers, numGroups: 1} : {}),
       display: {},
       chartDisplay: {}
     },
@@ -103,4 +104,22 @@ test('keeps the existing vertical scale for positive-only fractional values', ()
 
   expect(geometry('A: 0.5')).toEqual([0, 50]);
   expect(geometry('B: 0.25')).toEqual([0, 25]);
+});
+
+test('aggregates and selects the underlying rows of Other separately from a literal category', () => {
+  const onSelect = renderBars(
+    [
+      {category: 'Other', value: 100},
+      {category: 'B', value: 10},
+      {category: 'B', value: null},
+      {category: 'C', value: 20},
+      {category: 'C', value: 20},
+      {category: 'C', value: 20}
+    ],
+    true
+  );
+  fireEvent.click(screen.getByRole('button', {name: 'Other (grouped): 17.5'}));
+  expect(onSelect).toHaveBeenLastCalledWith('Other (grouped)', {filterValue: ['C', 'B']});
+  fireEvent.click(screen.getByRole('button', {name: 'Other: 100'}));
+  expect(onSelect).toHaveBeenLastCalledWith('Other', {filterValue: ['Other']});
 });
