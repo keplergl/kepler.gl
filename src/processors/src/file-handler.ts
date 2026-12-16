@@ -28,6 +28,7 @@ import {
   GEOARROW_EXTENSIONS,
   GEOARROW_METADATA_KEY,
   REMOTE_FILE_EXTENSIONS,
+  REMOTE_FILE_MIME_TYPES,
   REMOTE_TILE,
   RemoteTileFormat
 } from '@kepler.gl/constants';
@@ -818,10 +819,15 @@ export async function processFileData({
       const stringFields =
         content.stringFields ??
         content.schema?.fields?.filter(f => f.type === 'utf8').map(f => f.name);
+      const savedFields =
+        content.mimeType === REMOTE_FILE_MIME_TYPES.kml ||
+        content.mimeType === REMOTE_FILE_MIME_TYPES.fgb
+          ? existingFields
+          : undefined;
       processor = () =>
         nativeJson
           ? processGeojson(geojsonData)
-          : processConvertedGeojson(geojsonData, stringFields, existingFields);
+          : processConvertedGeojson(geojsonData, stringFields, savedFields);
     } else if (isRowObject(data)) {
       format = DATASET_FORMATS.row;
       processor = processTable;

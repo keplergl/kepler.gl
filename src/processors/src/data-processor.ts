@@ -23,7 +23,8 @@ import {
   compactArrowTable,
   hasOwnProperty,
   isPlainObject,
-  optionalMapInfo
+  optionalMapInfo,
+  matchesTimeFormat
 } from '@kepler.gl/utils';
 import {
   analyzerTypeToFieldType,
@@ -32,12 +33,14 @@ import {
   getFieldsFromData,
   h3IsValid,
   isCompleteWkb,
+  isGeoJsonGeometry,
   notNullorUndefined,
   renameDuplicateFields,
   toArray
 } from '@kepler.gl/common-utils';
 import {KeplerGlSchema, ParsedDataset, SavedMap, LoadedMap} from '@kepler.gl/schemas';
 import {Feature} from '@deck.gl-community/editable-layers';
+import {parseGeometry} from '@kepler.gl/table';
 import {processObjectRows} from './object-rows';
 
 // if any of these value occurs in csv, parse it to null;
@@ -422,6 +425,71 @@ export function processGeojson(rawData: unknown): ProcessorResult {
   return processObjectRows(getGeojsonRows(rawData), processNativeGeojsonRows);
 }
 
+// Return undefined when a non-missing value cannot be represented by the saved field.
+function parseSavedGisValue(value: unknown, field: ProtoDatasetField): unknown {
+  if (value == null) return null;
+  if (field.type === ALL_FIELD_TYPES.string) return typeof value === 'string' ? value : undefined;
+  if (value === '') return null;
+
+  const text = typeof value === 'string' ? value.trim() : value;
+  switch (field.type) {
+    case ALL_FIELD_TYPES.integer:
+    case ALL_FIELD_TYPES.real: {
+      const integer = field.type === ALL_FIELD_TYPES.integer;
+      const pattern = integer ? /^[+-]?\d+$/ : CSV_DECIMAL;
+      if (typeof text !== 'number' && !(typeof text === 'string' && pattern.test(text))) break;
+      const number = Number(text);
+      if (integer ? Number.isSafeInteger(number) : Number.isFinite(number)) return number;
+      break;
+    }
+    case ALL_FIELD_TYPES.boolean:
+      if (typeof text === 'boolean') return text;
+      if (typeof text === 'number' || typeof text === 'string') {
+        if (/^(true|yes|1)$/i.test(String(text))) return true;
+        if (/^(false|no|0)$/i.test(String(text))) return false;
+      }
+      break;
+    case ALL_FIELD_TYPES.date:
+    case ALL_FIELD_TYPES.timestamp: {
+      if (field.format === 'x' || field.format === 'X') {
+        if (typeof text !== 'number' && !(typeof text === 'string' && CSV_DECIMAL.test(text))) {
+          break;
+        }
+        const epoch = Number(text);
+        if (Number.isFinite(new Date(field.format === 'x' ? epoch * 1000 : epoch).valueOf())) {
+          return epoch;
+        }
+      } else if (typeof text === 'string' && matchesTimeFormat(text, field.format || '')) {
+        return value;
+      }
+      break;
+    }
+    case ALL_FIELD_TYPES.object:
+    case ALL_FIELD_TYPES.array: {
+      const parsed = typeof text === 'string' ? tryParseJsonString(text) : text;
+      if (field.type === ALL_FIELD_TYPES.array ? Array.isArray(parsed) : isPlainObject(parsed)) {
+        return parsed;
+      }
+      break;
+    }
+    case ALL_FIELD_TYPES.h3:
+      if (typeof text === 'string' && h3IsValid(text)) return text;
+      break;
+    case ALL_FIELD_TYPES.geojson:
+    case ALL_FIELD_TYPES.point: {
+      const geometry = parseGeometry(value, true)?.geometry;
+      if (
+        isGeoJsonGeometry(geometry) &&
+        (field.type !== ALL_FIELD_TYPES.point || geometry?.type === 'Point')
+      ) {
+        return value;
+      }
+      break;
+    }
+  }
+  return undefined;
+}
+
 /** @internal Infer converted GIS fields unless the source explicitly declares text. */
 export function processConvertedGeojson(
   rawData: unknown,
@@ -429,14 +497,34 @@ export function processConvertedGeojson(
   existingFields?: ProtoDatasetField[]
 ): ProcessorResult {
   const types = new Map<string, ColumnType>(stringFields?.map(name => [name, STRING_COLUMN]));
-  // Older maps may have used a declared text column for numeric or time-based styling.
+  const data = getGeojsonRows(rawData);
+  // Validate every incoming value before the refresh can publish rows or response validators.
   for (const field of existingFields ?? []) {
-    if (types.has(field.name) && hasOwnProperty(ALL_FIELD_TYPES, field.type)) {
-      types.set(field.name, field);
+    if (
+      field.name === '_geojson' ||
+      !hasOwnProperty(ALL_FIELD_TYPES, field.type) ||
+      !data.length ||
+      !hasOwnProperty(data[0], field.name)
+    )
+      continue;
+    types.set(field.name, field);
+    for (const row of data) {
+      const value = row[field.name];
+      const parsed = parseSavedGisValue(value, field);
+      if (parsed === undefined) {
+        const display = typeof value === 'object' ? JSON.stringify(value) : String(value);
+        throw new Error(
+          `Field "${field.name}" has value "${display}" incompatible with saved type ${field.type}.`
+        );
+      }
+      if (parsed !== value) {
+        row[field.name] = parsed;
+        if (row._geojson.properties) row._geojson.properties[field.name] = parsed;
+      }
     }
   }
   types.delete('_geojson'); // Reserved for the feature itself.
-  return processObjectRows(getGeojsonRows(rawData), (rows, keys) =>
+  return processObjectRows(data, (rows, keys) =>
     processRowsWithHeader(
       rows,
       keys,

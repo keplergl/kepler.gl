@@ -131,6 +131,18 @@ const ISO_DATE_TIME_FORMAT = /^YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?
 const ISO_ZONED_TIMESTAMP =
   /^\d{4}-\d{2}-(\d{2})([T ])\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/;
 
+/** @internal Whether the whole value can be read using the established field format. */
+export function matchesTimeFormat(value: string, format: string): boolean {
+  if (ISO_DATE_TIME_FORMAT.test(format) && ISO_ZONED_TIMESTAMP.test(value)) {
+    return Number.isFinite(timeToUnixMilli(value, format));
+  }
+  // Analyzer formats use M/D even for zero-padded dates. Allow those widths
+  // while rejecting incomplete dates and trailing text.
+  const parsed = moment.utc(value, format || moment.ISO_8601);
+  const {charsLeftOver, unusedTokens} = parsed.parsingFlags();
+  return parsed.isValid() && charsLeftOver === 0 && unusedTokens.length === 0;
+}
+
 /**
  * Convert different time format to unix milliseconds
  */

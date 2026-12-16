@@ -22,22 +22,24 @@ import {
 test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload and refresh', async t => {
   const {serialize} = await import('flatgeobuf/lib/mjs/geojson.js');
   const sources = {
-    kml: codes => `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+    kml: rows => `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
       <Schema id="s"><SimpleField name="code" type="string"/><SimpleField name="district" type="string"/></Schema>
-      ${codes
+      ${rows
         .map(
-          code => `<Placemark><ExtendedData><SchemaData schemaUrl="#s">
-        <SimpleData name="district">009</SimpleData><SimpleData name="code">${code}</SimpleData>
+          properties => `<Placemark><ExtendedData><SchemaData schemaUrl="#s">
+          ${Object.entries(properties)
+            .map(([key, value]) => `<SimpleData name="${key}">${value}</SimpleData>`)
+            .join('')}
         </SchemaData></ExtendedData><Point><coordinates>1,2</coordinates></Point></Placemark>`
         )
         .join('')}
     </Document></kml>`,
-    fgb: codes =>
+    fgb: rows =>
       serialize({
         type: 'FeatureCollection',
-        features: codes.map(code => ({
+        features: rows.map(properties => ({
           type: 'Feature',
-          properties: {district: '009', code},
+          properties,
           geometry: {type: 'Point', coordinates: [1, 2]}
         }))
       })
@@ -46,8 +48,19 @@ test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload an
   try {
     for (const [format, encode] of Object.entries(sources)) {
       const source = `https://example.com/stations.${format}`;
-      let codes = ['00120', '00121', '00122'];
-      global.fetch = async () => new Response(encode(codes));
+      const codes = ['00120', '00121', '00122'];
+      const stations = codes =>
+        codes.map(code => ({
+          district: '009',
+          code,
+          score: '1.5',
+          flag: 'yes',
+          observed: '2024-01-02T05:30:00.125+05:30',
+          day: '2024-02-29'
+        }));
+      let rows = stations(codes);
+      let etag = '"v1"';
+      global.fetch = async () => new Response(encode(rows), {headers: {etag}});
       const fresh = await hydrateExternallyHostedDataset(remoteDatasetFromUrl(source, format));
       const code = fresh.data.fields.find(f => f.name === 'code');
       t.equal(code.type, 'string', `${format} fresh import uses the source type`);
@@ -71,7 +84,16 @@ test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload an
               allData: [],
               fields: [
                 {name: '_geojson', type: 'geojson', analyzerType: 'GEOMETRY', format: ''},
-                {name: 'code', type: 'integer', analyzerType: 'INT', format: ''}
+                {name: 'code', type: 'integer', analyzerType: 'INT', format: ''},
+                {name: 'score', type: 'real', analyzerType: 'FLOAT', format: ''},
+                {name: 'flag', type: 'boolean', analyzerType: 'BOOLEAN', format: ''},
+                {
+                  name: 'observed',
+                  type: 'timestamp',
+                  analyzerType: 'DATETIME',
+                  format: 'YYYY-M-DTH:m:s'
+                },
+                {name: 'day', type: 'date', analyzerType: 'DATE', format: 'YYYY-M-D'}
               ]
             }
           }
@@ -135,15 +157,55 @@ test('#remote-file -> KML and FlatGeobuf preserve saved field types on reload an
       };
       checkState([120, 121, 122], [0, 1]);
 
-      codes = ['00122', '00120', '00123'];
-      drainTasksForTesting();
-      state = visStateReducer(state, VisStateActions.refreshDataset(id));
-      const [task] = drainTasksForTesting();
-      const action = await new Promise((resolve, reject) =>
-        task.run((effect, succeed, fail) => effect(succeed, fail), resolve, reject)
-      );
-      state = visStateReducer(state, action);
+      const refresh = async (nextRows, nextEtag) => {
+        rows = nextRows;
+        etag = nextEtag;
+        drainTasksForTesting();
+        state = visStateReducer(state, VisStateActions.refreshDataset(id));
+        const [task] = drainTasksForTesting();
+        const action = await new Promise(resolve =>
+          task.run((effect, succeed, fail) => effect(succeed, fail), resolve, resolve)
+        );
+        state = visStateReducer(state, action);
+        return state.datasets[id];
+      };
+      const previous = await refresh(stations(['00122', '00120', '00123']), '"v2"');
       checkState([122, 120, 123], [1]);
+      t.equal(previous.getValue('score', 0), 1.5, 'parses compatible real numbers');
+      t.equal(previous.getValue('flag', 0), true, 'parses compatible booleans');
+      t.equal(previous.metadata.etag, '"v2"', 'commits the successful response validator');
+
+      for (const [field, value] of [
+        ['code', '121.9'],
+        ['code', '120A'],
+        ['score', '5.2kg'],
+        ['score', 'NaN'],
+        ['flag', 'unknown'],
+        ['observed', '2024-01-02T05:30:00junk'],
+        ['day', '2023-02-29']
+      ]) {
+        // The invalid cell follows the 50-row inference sample.
+        const incoming = stations(Array(51).fill('00999'));
+        incoming[50][field] = value;
+        const rejected = await refresh(incoming, '"v3"');
+        t.equal(rejected.metadata.refreshStatus, 'error', `${format} rejects ${field}=${value}`);
+        t.ok(rejected.metadata.refreshError?.includes(field), 'reports the field');
+        t.ok(rejected.metadata.refreshError?.includes(value), 'reports the original value');
+        t.equal(rejected.metadata.etag, '"v2"', 'retains the last successful ETag');
+        t.equal(
+          rejected.dataContainer,
+          previous.dataContainer,
+          'retains the previous data container'
+        );
+      }
+      checkState([122, 120, 123], [1]);
+      const retry = stations(['00121', '00123']);
+      delete retry[1].score;
+      const recovered = await refresh(retry, '"v4"');
+      t.equal(recovered.getValue('score', 1), null, 'a missing attribute stays nullable');
+      t.equal(recovered.metadata.refreshStatus, 'idle', 'a compatible retry succeeds');
+      t.equal(recovered.metadata.etag, '"v4"', 'commits the recovered response validator');
+      checkState([121, 123], [0]);
     }
   } finally {
     global.fetch = originalFetch;
