@@ -1167,10 +1167,21 @@ export function sortDatasetByColumn(
     return dataset;
   }
 
+  // Parse timestamps once per row and let the existing null ordering handle invalid dates.
+  const field = fields[fieldIndex];
+  const timestamps =
+    field.type === ALL_FIELD_TYPES.timestamp
+      ? dataContainer.mapIndex(row => {
+          const time = field.valueAccessor(row);
+          return isNumber(time) ? time : null;
+        })
+      : null;
+  const valueAt = (index: number) =>
+    timestamps ? timestamps[index] : dataContainer.valueAt(index, fieldIndex);
   const sortFunction = sortBy === SORT_ORDER.ASCENDING ? ascending : descending;
   const sortOrder = allIndexes.slice().sort((a, b) => {
-    const value1 = dataContainer.valueAt(a, fieldIndex);
-    const value2 = dataContainer.valueAt(b, fieldIndex);
+    const value1 = valueAt(a);
+    const value2 = valueAt(b);
     if (!notNullorUndefined(value1) && notNullorUndefined(value2)) {
       return 1;
     } else if (notNullorUndefined(value1) && !notNullorUndefined(value2)) {
