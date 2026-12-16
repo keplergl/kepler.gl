@@ -6,6 +6,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from samples import sample_text
+
 
 def check_tracks(story, tour, tracks):
     stops = tour["tour"]["stops"]
@@ -127,7 +129,7 @@ def verify_story(case, folder, actions, result):
     assert done["status"] == "succeeded" and done["jobId"] == job["jobId"]
     final = calls("map_get-dataset-context")[-1]
     assert actions.index(final) > actions.index(setup[latest]), "Missing final layer check"
-    source = json.loads((Path(__file__).parent / "examples" / case["source"]).read_text())
+    source = json.loads(sample_text(case["source"]))
     expected = {layer["id"]: layer["type"] for layer in source["config"]["config"]["visState"]["layers"]}
     actual = {layer["id"]: layer["type"] for ds in final.payload()["datasets"] for layer in ds["layers"]}
     assert set(actual) == set(project.payload()["layerIds"])

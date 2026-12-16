@@ -7,29 +7,46 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from samples import write_sample
+
 ROOT = Path(__file__).resolve().parents[2]
-EX = Path(__file__).resolve().parent / "examples"
 SCRIPTS = ROOT / "plugins/kepler.gl/skills/interactive-maps/scripts"
 sys.path.insert(0, str(SCRIPTS))
 from render import camera, render, prepare
 
+LAT_LNG = {"lat": "lat", "lng": "lng"}
 CASES = {
-    "visits": ("stops.csv", "point", 6),
-    "density": ("pickups.csv", "heatmap", 737),
-    "hexagons": ("pickups.csv", "hexagon", 737),
-    "districts": ("districts.geojson", "geojson", 6),
-    "routes": ("routes.csv", "arc", 6),
+    "visits": ("stops.csv", "point", 6, {"columns": LAT_LNG, "colorBy": "visits"}),
+    "density": ("pickups.csv", "heatmap", 737, {"columns": LAT_LNG}),
+    "hexagons": ("pickups.csv", "hexagon", 737, {"columns": LAT_LNG}),
+    "districts": ("districts.geojson", "geojson", 6, {"columns": {}, "colorBy": "rate"}),
+    "routes": ("routes.csv", "arc", 6, {
+        "columns": {"lat0": "from_lat", "lng0": "from_lng", "lat1": "to_lat", "lng1": "to_lng"}
+    }),
 }
 
 
+def recipe_for(name):
+    _, kind, _, options = CASES[name]
+    return {"version": 1, "layer": kind, **options}
+
+
 class Maps(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.inputs = Path(tmp.name)
+        for name in {source for source, *_ in CASES.values()}:
+            write_sample(cls.inputs, name)
+
     def test_exports(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (source, kind, rows) in CASES.items():
+            for name, (source, kind, rows, _) in CASES.items():
                 with self.subTest(name=name):
                     out = Path(tmp) / (name + ".html")
-                    recipe = json.loads((EX / (name + ".json")).read_text())
-                    result = render(recipe, EX / source, out)
+                    recipe = recipe_for(name)
+                    result = render(recipe, self.inputs / source, out)
                     self.assertEqual(result["rows"], rows)
                     html = out.read_text()
                     self.assertEqual(html.count("datasets.push("), 1)
@@ -42,20 +59,20 @@ class Maps(unittest.TestCase):
                     if "colorBy" in recipe:
                         self.assertEqual(layer["visualChannels"]["colorField"]["name"], recipe["colorBy"])
                     with self.assertRaises(FileExistsError):
-                        render(recipe, EX / source, out)
+                        render(recipe, self.inputs / source, out)
 
     def test_invalid_bindings(self):
-        valid = json.loads((EX / "visits.json").read_text())
+        valid = recipe_for("visits")
         for change in [{"version": 2}, {"layer": "arc"}, {"columns": {"lat":"lng","lng":"lat"}},
                        {"columns":{"lat":"lat","lng":"lat"}}, {"colorBy":"name"}, {"path":"other.csv"}]:
             with self.assertRaises(ValueError):
-                prepare({**valid, **change}, EX / "stops.csv")
+                prepare({**valid, **change}, self.inputs / "stops.csv")
 
     def test_untrusted_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             source, out = Path(tmp) / "data.csv", Path(tmp) / "map.html"
             source.write_text("lat,lng,visits,label\n30,-100,7,</ScRiPt><b>\n")
-            render(json.loads((EX / "visits.json").read_text()), source, out)
+            render(recipe_for("visits"), source, out)
             self.assertNotIn("</ScRiPt>", out.read_text())
 
     def test_presets_no_site_packages(self):
@@ -63,7 +80,7 @@ class Maps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for layer, source, rows in [("point","stops.csv",6),("heatmap","pickups.csv",737)]:
                 args = [sys.executable, "-I", "-S", str(SCRIPTS / "render.py"),
-                        layer, str(EX / source), str(Path(tmp)/(layer+".html"))]
+                        layer, str(self.inputs / source), str(Path(tmp)/(layer+".html"))]
                 if layer == "point":
                     args += ["--color-by","visits"]
                 result = json.loads(subprocess.check_output(args, cwd=tmp))
@@ -78,7 +95,7 @@ class Maps(unittest.TestCase):
                          "lat,lng,visits\n20,180,Infinity"]:
                 f.write_text(text)
                 with self.assertRaises(ValueError):
-                    prepare(json.loads((EX/"visits.json").read_text()), f)
+                    prepare(recipe_for("visits"), f)
 
     def test_explicit_recipe_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,15 +104,17 @@ class Maps(unittest.TestCase):
                                           "columns": {"lat": "old", "lng": "old2"}}))
             out = Path(tmp) / "point.html"
             cmd = [sys.executable, str(SCRIPTS / "render.py")]
-            subprocess.run(cmd + [str(source), str(EX / "stops.csv"), str(out),
+            subprocess.run(cmd + [str(source), str(self.inputs / "stops.csv"), str(out),
                                    "--lat", "lat", "--lng", "lng", "--color-by", "visits"],
                            capture_output=True, check=True)
             config = json.JSONDecoder().raw_decode(out.read_text().rsplit("var config = ", 1)[1])[0]
             layer, = config["config"]["visState"]["layers"]
             self.assertEqual(layer["config"]["columns"], {"lat": "lat", "lng": "lng"})
             self.assertEqual(layer["visualChannels"]["colorField"]["name"], "visits")
+            route = Path(tmp) / "routes.json"
+            route.write_text(json.dumps(recipe_for("routes")))
             for args in [["--lat", "a"], ["--color-by", "visits"]]:
-                bad = subprocess.run(cmd + [str(EX / "routes.json"), str(EX / "routes.csv"),
+                bad = subprocess.run(cmd + [str(route), str(self.inputs / "routes.csv"),
                                             str(Path(tmp) / "bad.html")] + args, capture_output=True)
                 self.assertNotEqual(bad.returncode, 0)
 
@@ -134,7 +153,7 @@ class Maps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "places.csv"
             source.write_text('lat,lng,visits,note\n1,2,3,"a,b"\n\n4,5,6,"c\n\nd"\n\n')
-            recipe = json.loads((EX / "visits.json").read_text())
+            recipe = recipe_for("visits")
             data, _, count, _ = prepare(recipe, source)
             rows = list(csv.reader(io.StringIO(data)))
             self.assertEqual(count, 2)

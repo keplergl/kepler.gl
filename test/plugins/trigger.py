@@ -13,6 +13,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from samples import sample_text, write_sample
 from story import verify_story
 
 ROOT = Path(__file__).resolve().parent
@@ -116,7 +117,7 @@ def verify_html(path, case):
     assert "keplerGl.addDataToMap" in html
     decoder = json.JSONDecoder()
     source = decoder.raw_decode(html.split("keplerGl.processCsvData(", 1)[1])[0]
-    expected = (ROOT / "examples" / case["source"]).read_text(encoding="utf8")
+    expected = sample_text(case["source"])
     rows = list(csv.reader(io.StringIO(source)))
     assert rows == list(csv.reader(io.StringIO(expected))) and len(rows)-1 == case["rows"]
     config = decoder.raw_decode(html.rsplit("var config = ", 1)[1])[0]
@@ -339,7 +340,7 @@ def main():
     assert not re.search("kepler|skill|插件|技能|live-map|interactive-maps|animation-storytelling", case["prompt"], re.I)
     folder = Path(tempfile.mkdtemp(prefix="map-trial-"))
     if "source" in case:
-        shutil.copyfile(ROOT / "examples" / case["source"], folder / case["source"])
+        write_sample(folder, case["source"])
     env = os.environ.copy()
     if case["skill"] == STORY:
         # The local bridge deletes its WebM on shutdown. Scope temporary exports

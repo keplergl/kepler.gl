@@ -8,7 +8,8 @@ from unittest.mock import patch
 from attached import LAYER, respond
 from story import check_frames, check_tracks
 from trigger import CASES, main, verify
-from test_maps import EX, render
+from samples import FIXTURES, write_sample
+from test_maps import recipe_for, render
 
 
 class TriggerChecks(unittest.TestCase):
@@ -26,11 +27,18 @@ class TriggerChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             self.assertFalse(verify(case, folder, json.dumps(event))["pass"])
-            render(json.loads((EX / "visits.json").read_text()), EX / "stops.csv", folder / "stores.html")
+            render(recipe_for("visits"), write_sample(folder, "stops.csv"), folder / "stores.html")
             self.assertTrue(verify(case, folder, json.dumps(event))["pass"])
             bad = json.dumps(event).replace("/plugins/kepler.gl/", "/plugins/other/")
             self.assertFalse(verify(case, folder, bad)["pass"])
             event["item"]["exit_code"] = 1
+            self.assertFalse(verify(case, folder, json.dumps(event))["pass"])
+
+            # The verifier must detect edits even if the trial also changed its input.
+            event["item"]["exit_code"] = 0
+            for path in [folder / "stops.csv", folder / "stores.html"]:
+                self.assertIn("Marina", path.read_text())
+                path.write_text(path.read_text().replace("Marina", "Changed"))
             self.assertFalse(verify(case, folder, json.dumps(event))["pass"])
 
     def test_claude_requires_tool_result_and_correct_layer(self):
@@ -42,7 +50,7 @@ class TriggerChecks(unittest.TestCase):
                              for role, block in [("assistant",call),("user",result)])
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            render(json.loads((EX / "density.json").read_text()), EX / "pickups.csv", folder / "heat.html")
+            render(recipe_for("density"), write_sample(folder, "pickups.csv"), folder / "heat.html")
             self.assertTrue(verify(CASES["auto"], folder, log())["pass"])
             self.assertFalse(verify(CASES["plain"], folder, log())["pass"])
             self.assertFalse(verify(CASES["auto"], folder, log().replace("kepler-gl:", "other:"))["pass"])
@@ -114,10 +122,10 @@ class TriggerChecks(unittest.TestCase):
             lines.append(self.call(name, args, json.loads(result["content"][0]["text"]), "attached"))
         case = CASES["attached"]
         log = "\n".join(lines)
-        self.assertTrue(verify(case, EX, log)["pass"])
+        self.assertTrue(verify(case, FIXTURES, log)["pass"])
         for bad in ["\n".join(lines[:-1]), log + "\n" + self.call("map_open-browser", {}, {}),
                     log.replace("kepler-gl-app", "live-map"), log.replace("12", "8")]:
-            self.assertFalse(verify(case, EX, bad)["pass"])
+            self.assertFalse(verify(case, FIXTURES, bad)["pass"])
 
     def test_script_needs_reachable_data_and_export(self):
         script = """import pandas as pd
@@ -265,7 +273,7 @@ m.save_to_html(file_name="stores.html")
             self.assertTrue(temp.is_dir())
             self.assertEqual(temp.parent, run.call_args.kwargs["cwd"])
             self.assertEqual({env[k] for k in ("TMP", "TEMP")}, {str(temp)})
-            self.assertTrue((Path(tmp) / "bloom.json").is_file())
+            self.assertEqual((Path(tmp) / "bloom.json").read_bytes(), (FIXTURES / "bloom.json").read_bytes())
 
     def test_claude_checkout_keeps_fixture_working_directory(self):
         plugins = Path(__file__).resolve().parents[2] / "plugins"
@@ -277,4 +285,4 @@ m.save_to_html(file_name="stores.html")
             with self.assertRaises(SystemExit):
                 main()
             self.assertEqual(run.call_args.kwargs["cwd"], Path(tmp))
-            self.assertTrue((Path(tmp) / "pickups.csv").is_file())
+            self.assertEqual(len((Path(tmp) / "pickups.csv").read_text().splitlines()), 738)
