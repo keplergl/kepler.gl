@@ -8,6 +8,7 @@ import {
   TRIP_POINT_FIELDS,
   SORT_ORDER,
   ALL_FIELD_TYPES,
+  FILTER_TYPES,
   ALTITUDE_FIELDS,
   SCALE_TYPES
 } from '@kepler.gl/constants';
@@ -876,8 +877,12 @@ class KeplerTable<F extends Field = Field> {
       // make a copy for cpu filtering
       const copied = copyTable(this);
 
-      copied.filterRecord = this.filterRecordCPU;
-      copied.filteredIndex = this.filteredIdxCPU || [];
+      // A previous polygon result has already discarded rows from the dataset-wide index.
+      const hadPolygon = this.filterRecordCPU?.fixedDomain.some(
+        f => f.type === FILTER_TYPES.polygon
+      );
+      copied.filterRecord = hadPolygon ? undefined : this.filterRecordCPU;
+      copied.filteredIndex = (copied.filterRecord && this.filteredIdxCPU) || this.allIndexes;
 
       const filtered = copied.filterTable(filters, layers, opt);
 
