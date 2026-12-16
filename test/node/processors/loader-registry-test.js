@@ -741,6 +741,28 @@ test('#loader-registry -> Excel sheet selection across workbook formats', async 
   t.end();
 });
 
+test('#loader-registry -> date-formatted Excel columns import as timestamps', async t => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['observed', 'plain', 'mixed'],
+    [45292, 45292.5, 45292.5],
+    [45293.5, 45293.5, 0.5]
+  ]);
+  sheet.A2.z = 'yyyy-mm-dd';
+  sheet.A3.z = 'yyyy-mm-dd hh:mm:ss';
+  sheet.C2.z = 'yyyy-mm-dd';
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Data');
+  const file = new File([XLSX.write(workbook, {type: 'array', bookType: 'xlsx'})], 'dates.xlsx');
+  const [{data}] = await processFileData({content: await readLastBatch(file), fileCache: []});
+  const timestamps = ['2024-01-01T00:00:00.000Z', '2024-01-02T12:00:00.000Z'];
+  checkColumn(t, data, 'observed', 'timestamp', timestamps, file.name);
+  checkColumn(t, data, 'plain', 'real', [45292.5, 45293.5], file.name);
+  checkColumn(t, data, 'mixed', 'real', [45292.5, 0.5], file.name);
+  t.end();
+});
+
 test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => {
   const {serialize} = await import('flatgeobuf/lib/mjs/geojson.js');
   const bytes = serialize({
