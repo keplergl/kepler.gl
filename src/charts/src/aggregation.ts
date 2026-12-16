@@ -13,6 +13,7 @@ import {
   variance as d3Variance
 } from 'd3-array';
 import {utcDay, utcHour, utcMonth, utcWeek, utcYear} from 'd3-time';
+import stableStringify from 'fast-json-stable-stringify';
 
 import {
   CHART_COLORS,
@@ -111,7 +112,10 @@ function categoricalMode(indexes: number[], dataset: ChartableDataset, field: st
       numericMode.add(number);
     }
   }
-  return {value: numericMode.value, formattedValue: labelMode.value};
+  return {
+    value: numericMode.value,
+    formattedValue: labelMode.value === undefined ? undefined : categoryLabel(labelMode.value)
+  };
 }
 
 function aggregateValues(values: number[], technique: ChartAggregation | null | undefined): number {
@@ -177,6 +181,13 @@ function toNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+// Keep structured keys distinct from scalar text containing the same JSON.
+const STRUCTURED_PREFIX = '\0';
+
+function categoryLabel(key: string): string {
+  return key.startsWith(STRUCTURED_PREFIX) ? key.slice(1) : key;
+}
+
 function toKey(value: unknown): string {
   if (value === null || value === undefined) {
     return '';
@@ -184,7 +195,18 @@ function toKey(value: unknown): string {
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? '' : value.toISOString();
   }
-  return String(value);
+  if (typeof value === 'object') {
+    const prototype = Object.getPrototypeOf(value);
+    if (Array.isArray(value) || prototype === Object.prototype || prototype === null) {
+      try {
+        return STRUCTURED_PREFIX + stableStringify(value);
+      } catch {
+        // Keep the existing scalar conversion for non-JSON data, such as cyclic objects.
+      }
+    }
+  }
+  const scalar = String(value);
+  return scalar.startsWith(STRUCTURED_PREFIX) ? STRUCTURED_PREFIX + scalar : scalar;
 }
 
 function aggregateIndexes(
@@ -324,6 +346,9 @@ function numericBinKey(x0: number, x1: number): string {
 /** Display label for a bin key; histogram identities decode to readable ranges. */
 export function displayBinKey(key: string): string {
   const original = String(key);
+  if (original.startsWith(STRUCTURED_PREFIX)) {
+    return categoryLabel(original);
+  }
   const isTimeBin = original.startsWith(TIME_BIN_KEY_PREFIX);
   const text = isTimeBin ? original.slice(TIME_BIN_KEY_PREFIX.length) : original;
   const sep = text.indexOf(NUMERIC_BIN_KEY_SEP);
@@ -693,7 +718,9 @@ function uniqueGroupFilterValues(
       // Kepler boolean filters are select filters with a scalar boolean value.
       filterValues.set(key, [key === 'true']);
     } else {
-      filterValues.set(key, [key]);
+      // Filters compare scalar values directly. Unescape literal text only.
+      const scalar = key.startsWith(STRUCTURED_PREFIX + STRUCTURED_PREFIX) ? key.slice(1) : key;
+      filterValues.set(key, [scalar]);
     }
   });
   return filterValues;
