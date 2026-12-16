@@ -117,6 +117,12 @@ Add a screenshot only when the task asked for browser work and a reviewer needs 
 
 Do not hide uncertainty. If product or architectural judgment is required, explicitly mark it for human review.
 
+### DCO sign-off
+
+- Every commit introduced by a PR needs a Developer Certificate of Origin (DCO) sign-off, including docs, tests, and follow-up commits. Create new commits with `git commit --signoff` (or `git commit -s`). Use the authorized contributor's Git identity and verify that Git is using it before committing. DCO is a `Signed-off-by: Name <email>` commit trailer, not a GPG/SSH signature or text in a PR description.
+- Before pushing a PR branch, inspect every commit in the PR range, not just HEAD: `git log --format='%h %an <%ae>%n%(trailers:key=Signed-off-by)' origin/master..HEAD` (substitute the actual base branch when it is not `master`; fetch it first). Verify each commit has a `Signed-off-by` trailer matching the author name and email. Recheck after amending, squashing, rebasing, or cherry-picking.
+- If a commit is missing a valid sign-off, stop before pushing. Correct your own unpublished commits and verify again. Never fabricate a sign-off or sign on behalf of another contributor. Do not rewrite published history without explicit authorization.
+
 ### Assessing whether a PR is safe to land
 
 When asked whether a PR is "safe to land" or "safe to merge", assess the changes for correctness, regressions, and newly introduced bugs. Review the diff, affected behavior, relevant tests, and edge cases.
