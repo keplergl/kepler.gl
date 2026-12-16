@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import * as DeckCore from '@deck.gl/core';
-import {clamp, degrees, radians, vec4} from '@math.gl/core';
+import {clamp, degrees, radians, vec3, vec4} from '@math.gl/core';
 import {GLOBE_MAX_LATITUDE} from '@kepler.gl/constants';
 import {GLOBE_COMMON_RADIUS} from './globe-depth-disk-layer';
 
@@ -74,30 +74,39 @@ function centerForZoomAnchor(
   equatorViewport: any,
   pos: [number, number],
   anchor: number[],
-  currentLatitude: number
+  current: {longitude: number; latitude: number}
 ) {
+  if (!isPixelOnGlobe(equatorViewport, pos)) return null;
+
   const [east, minusUp, north] = equatorViewport.projectPosition(equatorViewport.unproject(pos));
   const up = -minusUp;
   const anchorZ = GLOBE_COMMON_RADIUS * Math.sin(radians(anchor[1]));
 
-  // Rotating the camera target to latitude L puts the surface point at
-  // world Z = north * cos(L) + up * sin(L). Of the two possible latitudes,
-  // use the one nearest the current view to keep motion continuous near a pole.
+  // Solve anchorZ = north * cos(latitude) + up * sin(latitude).
+  const sinAngle = anchorZ / Math.hypot(north, up);
+  if (Math.abs(sinAngle) > 1 + Number.EPSILON) return null;
+  const angle = Math.asin(clamp(sinAngle, -1, 1));
   const tilt = Math.atan2(north, up);
-  const angle = Math.asin(clamp(anchorZ / Math.hypot(north, up), -1, 1));
-  const first = degrees(angle - tilt);
-  const second = degrees((angle < 0 ? -Math.PI : Math.PI) - angle - tilt);
-  const latitude = clamp(
-    Math.abs(first - currentLatitude) <= Math.abs(second - currentLatitude) ? first : second,
-    -GLOBE_MAX_LATITUDE,
-    GLOBE_MAX_LATITUDE
-  );
 
-  // The same rotation leaves east unchanged. Align the resulting meridian
-  // with the anchor's longitude, including when the anchor crosses the dateline.
-  const lat = radians(latitude);
-  const meridian = up * Math.cos(lat) - north * Math.sin(lat);
-  return {latitude, longitude: anchor[0] - degrees(Math.atan2(east, meridian))};
+  // The roots can lie on opposite meridians. The largest dot product gives
+  // the smallest angular displacement from the current center on the sphere.
+  const currentPosition = equatorViewport.projectPosition([current.longitude, current.latitude]);
+  let best: {longitude: number; latitude: number} | null = null;
+  let bestAlignment = -Infinity;
+  for (const root of [angle, (angle < 0 ? -Math.PI : Math.PI) - angle]) {
+    const lat = root - tilt;
+    const latitude = degrees(lat);
+    if (Math.abs(latitude) > GLOBE_MAX_LATITUDE + 1e-9) continue;
+    const meridian = up * Math.cos(lat) - north * Math.sin(lat);
+    const longitude = anchor[0] - degrees(Math.atan2(east, meridian));
+    const position = equatorViewport.projectPosition([longitude, latitude]);
+    const alignment = vec3.dot(currentPosition, position);
+    if (alignment > bestAlignment) {
+      bestAlignment = alignment;
+      best = {longitude, latitude};
+    }
+  }
+  return best;
 }
 
 /**
@@ -210,13 +219,9 @@ class ZoomToCursorGlobeController extends GlobeController {
           latitude: 0,
           zoom: equatorZoom
         });
-        // A shrinking globe can leave the cursor over space. At that scale
-        // no rotation could place a surface point there.
-        if (!isPixelOnGlobe(equatorViewport, pos)) {
-          return this._getUpdatedState({zoom});
-        }
+        const center = centerForZoomAnchor(equatorViewport, pos, anchor, props);
+        if (!center) return this._getUpdatedState({zoom});
 
-        const center = centerForZoomAnchor(equatorViewport, pos, anchor, props.latitude);
         return this._getUpdatedState({
           ...center,
           zoom: equatorZoom + (zoomAdjust(center.latitude) - zoomAdjust(0))

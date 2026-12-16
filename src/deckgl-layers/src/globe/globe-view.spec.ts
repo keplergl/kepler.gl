@@ -119,6 +119,30 @@ describe('globe navigation', () => {
     expect(state.getViewportProps().latitude).toBeCloseTo(props.latitude, 6);
   });
 
+  test.each([
+    [70, 88],
+    [GLOBE_MAX_LATITUDE, 87]
+  ])('zooms out from %s° toward %s° on the same meridian', (latitude, anchorLatitude) => {
+    const initial = createState({latitude, zoom: 2});
+    const anchor = [0, anchorLatitude];
+    const pos = makeViewport(initial.getViewportProps()).project(anchor);
+    const result = initial.zoom({pos, scale: 0.8});
+    const viewport = makeViewport(result.getViewportProps());
+    expect(viewport.longitude).toBeCloseTo(0, 6);
+    expect(viewport.project(anchor)[1]).toBeCloseTo(pos[1], 2);
+    expect(viewport.scale / visualScale(initial)).toBeCloseTo(0.8, 6);
+  });
+
+  test('keeps the center when a pinch midpoint on the globe cannot reach its anchor', () => {
+    const initial = createState({latitude: 60, zoom: 2});
+    const pinch = initial.zoomStart({pos: [400, 300]});
+    // This visible point is farther east of the center meridian than any point at 60°N can be.
+    const zoomed = makeViewport({...initial.getViewportProps(), zoom: 1});
+    const pos = zoomed.project([60, 30]);
+    const result = pinch.zoom({pos, scale: 0.5});
+    expect(result.getViewportProps()).toMatchObject({latitude: 60, longitude: 0, zoom: 1});
+  });
+
   test('keeps the initial pinch anchor under the moving midpoint at cumulative scales', () => {
     const initial = createState({longitude: 179, latitude: -45, zoom: 4});
     const startPos = [540, 230];
