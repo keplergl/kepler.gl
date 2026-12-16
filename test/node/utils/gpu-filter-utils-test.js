@@ -360,6 +360,52 @@ test('gpuFilterUtils -> getGpuFilterProps unchanged for single-channel filters',
   t.end();
 });
 
+test('gpuFilterUtils -> exact ranges distinguish adjacent values at GPU precision', t => {
+  for (const [type, values] of [
+    [FILTER_TYPES.range, [0, 1000000, 1000000.01]],
+    [
+      FILTER_TYPES.timeRange,
+      [Date.UTC(2024, 0, 1), Date.UTC(2025, 0, 1), Date.UTC(2025, 0, 1) + 1000]
+    ]
+  ]) {
+    const filter = {
+      type,
+      gpu: true,
+      gpuChannel: [0],
+      dataId: ['ds'],
+      name: ['value'],
+      fieldIdx: [0],
+      domain: [values[0], values[2]]
+    };
+    const fields = [{valueAccessor: d => values[d.index]}];
+    let previous;
+    for (const selected of values.slice(1)) {
+      const gpu = getGpuFilterProps(
+        [{...filter, value: [selected, selected]}],
+        'ds',
+        fields,
+        previous
+      );
+      const getValue = gpu.filterValueAccessor(null)();
+      const [min, max] = gpu.filterRange[0].map(Math.fround);
+      const visible = values.filter((_, index) => {
+        const value = Math.fround(getValue({index})[0]);
+        return value >= min && value <= max;
+      });
+      t.deepEqual(visible, [selected], `${type}: only the selected value passes the GPU range`);
+      if (previous) {
+        t.notEqual(
+          gpu.filterValueUpdateTriggers.gpuFilter_0,
+          previous.filterValueUpdateTriggers.gpuFilter_0,
+          'moving the exact selection refreshes cached attributes'
+        );
+      }
+      previous = gpu;
+    }
+  }
+  t.end();
+});
+
 test('gpuFilterUtils -> getGpuFilterProps interval overlap ranges', t => {
   const filters = [
     {

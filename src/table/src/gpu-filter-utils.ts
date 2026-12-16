@@ -234,8 +234,10 @@ function isEndGpuChannel(filter: Filter, dataId: string, channelIndex: number): 
   return datasetIdx > -1 && toArray(filter.gpuEndChannel)[datasetIdx] === channelIndex;
 }
 
+type GpuChannel = {filter: Filter | undefined; exactValue?: number};
+
 const getFilterValueAccessor =
-  (channels: (Filter | undefined)[], dataId: string, fields: any[]) =>
+  (channels: GpuChannel[], dataId: string, fields: any[]) =>
   (dc: DataContainerInterface) =>
   (
     getIndex = defaultGetIndex,
@@ -243,7 +245,7 @@ const getFilterValueAccessor =
   ) =>
   (d, objectInfo?: {index: number}) => {
     // for empty channel, value is 0 and min max would be [0, 0]
-    const channelValues = channels.map((filter, channelIndex) => {
+    const channelValues = channels.map(({filter, exactValue}, channelIndex) => {
       if (!filter) {
         return 0;
       }
@@ -278,6 +280,11 @@ const getFilterValueAccessor =
         return Number.MIN_SAFE_INTEGER;
       }
 
+      if (exactValue !== undefined) {
+        const matches = (v: number) => Number(v === exactValue);
+        return Array.isArray(value) ? value.map(matches) : matches(value);
+      }
+
       return Array.isArray(value)
         ? value.map(v => v - filter.domain?.[0])
         : value - filter.domain?.[0];
@@ -299,7 +306,9 @@ const getFilterValueAccessor =
   };
 
 function isFilterTriggerEqual(a, b) {
-  return a === b || (a?.name === b?.name && a?.domain0 === b?.domain0);
+  return (
+    a === b || (a?.name === b?.name && a?.domain0 === b?.domain0 && a?.exactValue === b?.exactValue)
+  );
 }
 
 function findFilterOnGpuChannel(
@@ -346,8 +355,7 @@ export function getGpuFilterProps(
   const filterRange = getEmptyFilterRange();
   const triggers: GpuFilter['filterValueUpdateTriggers'] = {};
 
-  // array of filter for each channel, undefined, if no filter is assigned to that channel
-  const channels: (Filter | undefined)[] = [];
+  const channels: GpuChannel[] = [];
 
   for (let i = 0; i < MAX_GPU_FILTERS; i++) {
     const filter = findFilterOnGpuChannel(filters, dataId, i);
@@ -358,6 +366,11 @@ export function getGpuFilterProps(
       filter && datasetIdx > -1 && isTimeIntervalFilter(filter, datasetIdx)
     );
 
+    const exactValue =
+      filter && !isIntervalStart && filter.value[0] === filter.value[1]
+        ? filter.value[0]
+        : undefined;
+
     if (endFilter) {
       filterRange[i][0] = endFilter.value[0] - endFilter.domain?.[0];
       filterRange[i][1] = endFilter.domain?.[1] - endFilter.domain?.[0];
@@ -365,6 +378,9 @@ export function getGpuFilterProps(
       // start <= windowEnd
       filterRange[i][0] = 0;
       filterRange[i][1] = filter.value[1] - filter.domain?.[0];
+    } else if (exactValue !== undefined) {
+      // Compare before float32 upload, where adjacent numbers or instants can coincide.
+      filterRange[i] = [1, 1];
     } else {
       filterRange[i][0] = filter ? filter.value[0] - filter.domain?.[0] : 0;
       filterRange[i][1] = filter ? filter.value[1] - filter.domain?.[0] : 0;
@@ -378,14 +394,15 @@ export function getGpuFilterProps(
     const trigger = assigned
       ? {
           name: triggerName || assigned.name[datasetIdx],
-          domain0: assigned.domain?.[0]
+          domain0: assigned.domain?.[0],
+          ...(exactValue !== undefined && {exactValue})
         }
       : null;
     // don't create a new object, cause deck.gl use shallow compare
     triggers[`gpuFilter_${i}`] = isFilterTriggerEqual(trigger, oldFilterTrigger)
       ? oldFilterTrigger
       : trigger;
-    channels.push(assigned);
+    channels.push({filter: assigned, exactValue});
   }
 
   const filterValueAccessor = getFilterValueAccessor(channels, dataId, fields);
