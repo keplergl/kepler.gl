@@ -407,33 +407,6 @@ describe('ChartManager reactivity', () => {
     expect(computeChart).toHaveBeenCalledTimes(5);
   });
 
-  test('numeric bars exclude the next boundary and retain the final maximum', () => {
-    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
-      fields: [{name: 'measurement', type: 'real'}] as any,
-      rows: [[0], [0.2], [2]]
-    });
-    const {container, store} = renderManager({
-      ...INITIAL_VIS_STATE,
-      datasets: {d1: dataset},
-      charts: [
-        createBarChart({
-          id: 'histogram',
-          dataId: 'd1',
-          pinned: true,
-          xAxis: {field: {name: 'measurement', type: 'real'}, aggregation: BinType.numericBin}
-        }),
-        createBigNumberChart({id: 'count', dataId: 'd1', pinned: true})
-      ]
-    });
-    const bars = () => container.querySelectorAll('.bar-chart [role="button"]');
-    fireEvent.click(bars()[0]);
-    expect(lastChartValue()).toBe(1);
-    expect(store.getState().visState.filters[0].value[1]).toBeLessThan(0.2);
-    fireEvent.click(bars()[9]);
-    expect(lastChartValue()).toBe(1);
-    expect(store.getState().visState.filters[0].value[1]).toBe(2);
-  });
-
   test('updates CPU filters and layer-dependent filter inputs', () => {
     const {dispatch, store, getByText} = renderManager();
     dispatch(VisStateActions.createOrUpdateFilter('category', 'd1', 'group', ['A']));
@@ -464,6 +437,33 @@ describe('ChartManager reactivity', () => {
     expect(getByText('Updated rows')).toBeInTheDocument();
     dispatch(VisStateActions.removeChart('c1'));
     expect(queryByText('Updated rows')).toBeNull();
+  });
+
+  test('numeric bars exclude the next boundary and retain the final maximum', () => {
+    const dataset = new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+      fields: [{name: 'measurement', type: 'real'}] as any,
+      rows: [[0], [0.2], [2]]
+    });
+    const {container, store} = renderManager({
+      ...INITIAL_VIS_STATE,
+      datasets: {d1: dataset},
+      charts: [
+        createBarChart({
+          id: 'histogram',
+          dataId: 'd1',
+          pinned: true,
+          xAxis: {field: {name: 'measurement', type: 'real'}, aggregation: BinType.numericBin}
+        }),
+        createBigNumberChart({id: 'count', dataId: 'd1', pinned: true})
+      ]
+    });
+    const bars = () => container.querySelectorAll('.bar-chart [role="button"]');
+    fireEvent.click(bars()[0]);
+    expect(lastChartValue()).toBe(1);
+    expect(store.getState().visState.filters[0].value[1]).toBeLessThan(0.2);
+    fireEvent.click(bars()[9]);
+    expect(lastChartValue()).toBe(1);
+    expect(store.getState().visState.filters[0].value[1]).toBe(2);
   });
 
   test('ignores unrelated parent renders and store changes with explicit visState', () => {
