@@ -44,7 +44,7 @@ import {
 import {VisState} from '@kepler.gl/schemas';
 import {Layer} from '@kepler.gl/layers';
 import {isPlainObject, computeSplitMapLayers} from '@kepler.gl/utils';
-import {findMapBounds} from './data-utils';
+import {fitLayerBounds} from './fit-layer-bounds';
 import {
   BASE_MAP_COLOR_MODES,
   OVERLAY_BLENDINGS,
@@ -205,12 +205,6 @@ export const addDataToMapUpdater = (
   const filterNewlyAddedLayers = (layers: Layer[]) =>
     layers.filter(nl => !oldLayers.find(ol => ol === nl));
 
-  // Returns undefined if not found, to make typescript happy
-  const findMapBoundsIfCentered = (layers: Layer[]) => {
-    const bounds = options.centerMap && findMapBounds(layers);
-    return bounds ? bounds : undefined;
-  };
-
   return compose_<KeplerGlState>([
     pick_('visState')(
       // this part can be async
@@ -233,7 +227,9 @@ export const addDataToMapUpdater = (
           payload_({
             config: parsedConfig,
             options,
-            bounds: findMapBoundsIfCentered(filterNewlyAddedLayers(visState.layers))
+            layerFit: options.centerMap
+              ? fitLayerBounds(filterNewlyAddedLayers(visState.layers), options.padding)
+              : null
           })
         )
       )

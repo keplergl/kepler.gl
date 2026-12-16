@@ -11,6 +11,7 @@ import {
   taskMiddleware
 } from '@kepler.gl/tasks';
 import test from 'tape';
+import {WebMercatorViewport, _GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {applyMiddleware, createStore} from 'redux';
 import {ZipWriter} from '@loaders.gl/zip';
 
@@ -23,6 +24,7 @@ import {
   refreshDataset,
   registerEntry,
   setColumnDisplayFormat,
+  setMapViewMode,
   stageLoadedFiles,
   updateDatasetProps,
   wrapTo
@@ -47,11 +49,17 @@ import keplerGlReducer, {
   setFilterUpdater,
   setLoadingProgressUpdater
 } from '@kepler.gl/reducers';
-import {DatasetType, MapSplitMode} from '@kepler.gl/constants';
+import {DatasetType, MapSplitMode, MapViewMode} from '@kepler.gl/constants';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import KeplerGlSchema from '@kepler.gl/schemas';
 import {KeplerTable, copyTableAndUpdate, sortDatasetByColumn} from '@kepler.gl/table';
-import {getTimeBins, getMapJSON, exportToJsonString} from '@kepler.gl/utils';
+import {
+  getTimeBins,
+  getMapJSON,
+  exportToJsonString,
+  getApplicationConfig,
+  initApplicationConfig
+} from '@kepler.gl/utils';
 
 import testCsvData, {sampleConfig, dataWithNulls} from 'test/fixtures/test-csv-data';
 import testHexIdData, {
@@ -209,6 +217,79 @@ test('#composerStateReducer - addDataToMapUpdater: centerMap padding', t => {
     'left padding should pan west so points are not hidden under the side panel'
   );
 
+  t.end();
+});
+
+test('#composerStateReducer - fit date-line points on import and saved-map load', async t => {
+  const {enableMapRepeat} = getApplicationConfig();
+  const addPoints = longitudes =>
+    addDataToMap({
+      datasets: {
+        info: {id: 'points'},
+        data: processCsvData(['lat,lng', ...longitudes.map(lng => `0,${lng}`)].join('\n'))
+      }
+    });
+  const load = async (action, globe) => {
+    const store = createStore(
+      keplerGlReducer.initialState({mapStyle: {styleType: 'no_map'}}),
+      applyMiddleware(taskMiddleware)
+    );
+    await store.dispatch(registerEntry({id: 'test'}));
+    if (globe) {
+      await store.dispatch(wrapTo('test', setMapViewMode(MapViewMode.MODE_GLOBE)));
+    }
+    await store.dispatch(wrapTo('test', action));
+    return store.getState().test;
+  };
+  const importMap = json =>
+    loadFilesSuccess([{info: {format: 'keplergl'}, data: processKeplerglJSON(json)}]);
+
+  try {
+    for (const [mode, repeat, globe] of [
+      ['single world', false, false],
+      ['repeating world', true, false],
+      ['globe', false, true]
+    ]) {
+      initApplicationConfig({enableMapRepeat: repeat});
+      const points = [179, -179];
+      const fresh = await load(addPoints(points), globe);
+      const ordinary = await load(addPoints([0, 2]), globe);
+      const {longitude, zoom, width, height} = fresh.mapState;
+      t.equal(Math.abs(longitude), repeat || globe ? 180 : 0, `${mode}: center on import`);
+      t.ok(
+        repeat || globe ? Math.abs(zoom - ordinary.mapState.zoom) < 1e-5 : zoom < 2,
+        `${mode}: zoom fits the visible world`
+      );
+      const viewport = globe
+        ? new GlobeViewport(fresh.mapState)
+        : new WebMercatorViewport({...fresh.mapState, repeat});
+      for (const lng of points) {
+        const visible = (viewport.subViewports || [viewport]).some(view => {
+          const [x, y] = view.project([lng, 0]);
+          return x >= -0.001 && x <= width + 0.001 && y >= 0 && y <= height;
+        });
+        t.ok(visible, `${mode}: ${lng}° projects into the viewport`);
+      }
+
+      const camera = {longitude: 145, latitude: 20, zoom: 6, bearing: 23, pitch: 0};
+      const saved = {...fresh, mapState: {...fresh.mapState, ...camera}};
+      const json = JSON.parse(exportToJsonString(getMapJSON(saved, {hasData: true})));
+      const restored = await load(importMap(json), globe);
+      for (const [key, value] of Object.entries(camera)) {
+        t.equal(restored.mapState[key], value, `${mode}: restores saved ${key}`);
+      }
+      delete json.config.config.mapState;
+      const refitted = await load(importMap(json), globe);
+      t.equal(refitted.mapState.longitude, longitude, `${mode}: refits when the camera is missing`);
+      t.equal(refitted.mapState.zoom, zoom, `${mode}: restores the automatic zoom`);
+    }
+    initApplicationConfig({enableMapRepeat: true});
+    const wide = await load(addPoints([179, 0, -179]), false);
+    t.equal(wide.mapState.longitude, 0, 'includes the interior point at Greenwich');
+    t.ok(wide.mapState.zoom < 2, 'keeps a wide view when a short fit would hide data');
+  } finally {
+    initApplicationConfig({enableMapRepeat});
+  }
   t.end();
 });
 

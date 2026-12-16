@@ -45,7 +45,6 @@ import {
   nextFileBatch,
   setFilter,
   processFileContent,
-  fitBounds as fitMapBounds,
   toggleLayerForMap,
   applyFilterConfig,
   SetLoadingIndicatorPayload,
@@ -302,7 +301,7 @@ import {
 import {createEffect} from '@kepler.gl/effects';
 import {PayloadAction} from '@reduxjs/toolkit';
 
-import {findMapBounds} from './data-utils';
+import {fitLayerBounds} from './fit-layer-bounds';
 
 // disable stack capture for withTask calls that happen outside strict reducer context
 disableStackCapturing();
@@ -1194,14 +1193,8 @@ function maybeFitManualLayerBounds(
   ) {
     return state;
   }
-  const bounds = findMapBounds([layer]);
-  if (!bounds) {
-    return state;
-  }
-  return withTask(
-    state,
-    ACTION_TASK_FIT_BOUNDS().map(() => fitMapBounds(bounds))
-  );
+  const fit = fitLayerBounds([layer]);
+  return fit ? withTask(state, ACTION_TASK_FIT_BOUNDS().map(() => fit)) : state;
 }
 
 /**
@@ -5048,12 +5041,9 @@ function postMergeUpdater(mergedState: VisState, postMergerPayload: PostMergerPa
 
   // center the map once the dataset is created
   if (newLayers.length && (options || {}).centerMap) {
-    const bounds = findMapBounds(newLayers);
-    if (bounds) {
-      const padding = options?.padding;
-      const fitBoundsTask = ACTION_TASK_FIT_BOUNDS().map(() => {
-        return fitMapBounds(bounds, padding);
-      });
+    const fit = fitLayerBounds(newLayers, options?.padding);
+    if (fit) {
+      const fitBoundsTask = ACTION_TASK_FIT_BOUNDS().map(() => fit);
       updatedState = withTask(updatedState, fitBoundsTask);
     }
   }

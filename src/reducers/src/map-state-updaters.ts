@@ -14,6 +14,7 @@ import deepmerge from 'deepmerge';
 import pick from 'es-toolkit/compat/pick';
 
 import {
+  getApplicationConfig,
   getCenterAndZoomFromBounds,
   validateBounds,
   MAPBOX_TILE_SIZE,
@@ -21,6 +22,7 @@ import {
 } from '@kepler.gl/utils';
 import {MapStateActions, ReceiveMapConfigPayload, ActionTypes} from '@kepler.gl/actions';
 import {MapState, Bounds, Viewport, ViewportPadding} from '@kepler.gl/types';
+import type {LayerFit} from './fit-layer-bounds';
 import {
   MapSplitMode,
   MapViewMode,
@@ -334,18 +336,18 @@ function fitPaddedFlatBounds(
  * @memberof mapStateUpdaters
  * @public
  */
-export const fitBoundsUpdater = (
-  state: MapState,
-  action: MapStateActions.FitBoundsUpdaterAction
-): MapState => {
+export const fitBoundsUpdater = (state: MapState, action: LayerFit): MapState => {
   const {padding} = action.meta ?? {};
+  const datelineBounds =
+    (state.globe?.enabled || getApplicationConfig().enableMapRepeat) && action.datelineBounds;
+  const bounds = datelineBounds || action.payload;
   const flatFit =
     padding && !state.isSplit && !state.globe?.enabled && !state.pitch
-      ? fitPaddedFlatBounds(action.payload, state, padding)
+      ? fitPaddedFlatBounds(bounds, state, padding)
       : null;
   const centerAndZoom =
     flatFit ??
-    getCenterAndZoomFromBounds(action.payload, {
+    getCenterAndZoomFromBounds(bounds, {
       width: state.width,
       height: state.height,
       padding
@@ -363,10 +365,11 @@ export const fitBoundsUpdater = (
       : centerAndZoom.zoom
     : undefined;
 
+  const [longitude, latitude] = centerAndZoom.center;
   const newState = {
     ...state,
-    latitude: centerAndZoom.center[1],
-    longitude: centerAndZoom.center[0],
+    latitude,
+    longitude: datelineBounds ? longitude + (longitude > 0 ? -180 : 180) : longitude,
     // For marginal or invalid bounds, zoom may be NaN. Make sure to provide a valid value in order
     // to avoid corrupt state and potential crashes as zoom is expected to be a number
     ...(zoom !== undefined ? {zoom} : {})
@@ -542,10 +545,10 @@ export const receiveMapConfigUpdater = (
   state: MapState,
   {
     // @ts-expect-error
-    payload: {config = {}, options = {}, bounds = null}
+    payload: {config = {}, options = {}, bounds = null, layerFit}
   }: {
     type?: typeof ActionTypes.RECEIVE_MAP_CONFIG;
-    payload: ReceiveMapConfigPayload;
+    payload: ReceiveMapConfigPayload & {layerFit?: LayerFit | null};
   }
 ): MapState => {
   /**
@@ -576,11 +579,9 @@ export const receiveMapConfigUpdater = (
 
   // if center map
   // center map will override mapState config
-  if (options.centerMap && bounds) {
-    mergedState = fitBoundsUpdater(mergedState, {
-      payload: bounds,
-      meta: {padding: options.padding}
-    });
+  const fit = layerFit ?? (bounds && {payload: bounds, meta: {padding: options.padding}});
+  if (options.centerMap && fit) {
+    mergedState = fitBoundsUpdater(mergedState, fit);
   }
 
   // make sure we validate map state before we merge
