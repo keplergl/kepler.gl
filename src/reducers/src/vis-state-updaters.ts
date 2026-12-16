@@ -4300,8 +4300,17 @@ export function refreshDatasetSuccessUpdater(
     };
   }
 
+  // Picks identify rows by index, which a full refresh can reorder. Without
+  // stable feature IDs, release only picks that refer to the replaced data.
+  const isRefreshedPick = (info: VisState['clicked'] | VisState['hoverInfo']) =>
+    info && state.layers[info.layer?.props?.idx]?.config.dataId === dataId;
+  const nextPickingState = {
+    ...state,
+    clicked: isRefreshedPick(state.clicked) ? null : state.clicked,
+    hoverInfo: isRefreshedPick(state.hoverInfo) ? null : state.hoverInfo
+  };
   if (!schemaUnchanged) {
-    return rebindLayersAndFiltersAfterSchemaChange(state, dataId, datasets);
+    return rebindLayersAndFiltersAfterSchemaChange(nextPickingState, dataId, datasets);
   }
 
   // Rebuild domains from all datasets in a synced filter, keeping its selection
@@ -4313,7 +4322,7 @@ export function refreshDatasetSuccessUpdater(
     const domainSteps = mergeFilterDomain(filter, datasets);
     return domainSteps ? {...filter, domain: domainSteps.domain, step: domainSteps.step} : filter;
   });
-  const nextState = reapplyFiltersAndLayerData({...state, datasets, filters}, dataId);
+  const nextState = reapplyFiltersAndLayerData({...nextPickingState, datasets, filters}, dataId);
   return {
     ...nextState,
     filters: nextState.filters.map(filter =>

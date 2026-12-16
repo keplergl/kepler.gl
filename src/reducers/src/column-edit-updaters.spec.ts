@@ -879,6 +879,33 @@ describe('column edits', () => {
     expect(state.datasets.cities.metadata?.refreshError).toBeUndefined();
   });
 
+  test('refresh discards picks from the replaced dataset only when its rows change', () => {
+    let state = withCities();
+    const idx = state.layers.findIndex(layer => layer.config.dataId === 'cities');
+    const picked = {
+      picked: true,
+      index: 0,
+      coordinate: [-122, 37],
+      layer: {props: {idx}}
+    } as NonNullable<typeof state.clicked>;
+    state = {...state, clicked: picked, hoverInfo: picked};
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {notModified: true})
+    );
+    expect(state.clicked).toBe(picked);
+    expect(state.hoverInfo).toBe(picked);
+    const fields = state.datasets.cities.fields;
+    const rows = [1, 0].map(i => state.datasets.cities.dataContainer.rowAsArray(i));
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {notModified: false, data: {fields, rows}})
+    );
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)).toEqual(rows[0]);
+    expect(state.clicked).toBeNull();
+    expect(state.hoverInfo).toBeNull();
+  });
+
   test.each(['fillOpacityField', 'drawOrderField'])(
     'refresh keeps a field used only for %s',
     key => {
