@@ -27,6 +27,7 @@
     "dist"
   ],
   "dependencies": {
+    "@kepler.gl/common-utils": "3.3.0-alpha.38",
     "@kepler.gl/types": "3.3.0-alpha.38",
     "@types/d3-array": "^2.8.0",
     "@types/d3-time": "^2",
@@ -34,7 +35,6 @@
     "@types/styled-components": "^5.1.32",
     "d3-array": "^2.8.0",
     "d3-time": "^2.1.1",
-    "fast-json-stable-stringify": "^2.1.0",
     "styled-components": "6.4.3"
   },
   "peerDependencies": {

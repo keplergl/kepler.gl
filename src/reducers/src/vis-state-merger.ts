@@ -74,7 +74,7 @@ import {
 } from '@kepler.gl/types';
 import {KeplerTable, Datasets, assignGpuChannels, resetFilterGpuMode} from '@kepler.gl/table';
 
-import {useCpuForBarRange} from './chart-cross-filter';
+import {chartFilterIds, restoreChartSelection, useCpuForBarRange} from './chart-cross-filter';
 import {getLayerOrderFromLayers} from './layer-utils';
 import {combineZoomOpacityControllers} from './interaction-utils';
 
@@ -96,7 +96,16 @@ export function mergeFilters<S extends VisState>(
     return state;
   }
 
-  const {validated, failed, updatedDatasets} = validateFiltersUpdateDatasets(state, filtersToMerge);
+  // Charts merge first. A cleared legacy selection must not reapply its map filters.
+  const disabledFilterIds = new Set(
+    (state.charts || [])
+      .filter(chart => chart.categoryKeyVersion === 2 && chart.crossFilter?.enabled === false)
+      .flatMap(chartFilterIds)
+  );
+  const {validated, failed, updatedDatasets} = validateFiltersUpdateDatasets(
+    state,
+    filtersToMerge.filter(filter => !disabledFilterIds.has(filter.id))
+  );
   let updatedFilters = insertItemBasedOnPreservedOrder(
     state.filters,
     validated.map(filter => useCpuForBarRange(filter, state.charts)),
@@ -833,7 +842,12 @@ export function mergeCharts<S extends VisState>(
       return;
     }
     existingIds.add(normalized.id);
-    nextCharts.push(normalized);
+    nextCharts.push(
+      restoreChartSelection(
+        normalized,
+        normalized.dataId ? state.datasets[normalized.dataId] : undefined
+      )
+    );
   });
   if (!nextCharts.length && !failed.length) {
     return state;

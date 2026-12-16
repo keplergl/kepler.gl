@@ -54,6 +54,8 @@ export type BaseChartConfig = {
     isJsonEditorActive?: boolean;
   };
   crossFilter?: ChartCrossFilter;
+  /** Version of category keys in a saved cross-filter selection. */
+  categoryKeyVersion?: 1 | 2;
 };
 
 export type DatasetChartConfig = BaseChartConfig & {

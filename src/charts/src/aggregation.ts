@@ -13,7 +13,10 @@ import {
   variance as d3Variance
 } from 'd3-array';
 import {utcDay, utcHour, utcMonth, utcWeek, utcYear} from 'd3-time';
-import stableStringify from 'fast-json-stable-stringify';
+import {
+  chartCategoryKey as toKey,
+  CHART_STRUCTURED_PREFIX as STRUCTURED_PREFIX
+} from '@kepler.gl/common-utils';
 
 import {
   CHART_COLORS,
@@ -181,32 +184,8 @@ function toNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-// Keep structured keys distinct from scalar text containing the same JSON.
-const STRUCTURED_PREFIX = '\0';
-
 function categoryLabel(key: string): string {
   return key.startsWith(STRUCTURED_PREFIX) ? key.slice(1) : key;
-}
-
-function toKey(value: unknown): string {
-  if (value === null || value === undefined) {
-    return '';
-  }
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? '' : value.toISOString();
-  }
-  if (typeof value === 'object') {
-    const prototype = Object.getPrototypeOf(value);
-    if (Array.isArray(value) || prototype === Object.prototype || prototype === null) {
-      try {
-        return STRUCTURED_PREFIX + stableStringify(value);
-      } catch {
-        // Keep the existing scalar conversion for non-JSON data, such as cyclic objects.
-      }
-    }
-  }
-  const scalar = String(value);
-  return scalar.startsWith(STRUCTURED_PREFIX) ? STRUCTURED_PREFIX + scalar : scalar;
 }
 
 function aggregateIndexes(
