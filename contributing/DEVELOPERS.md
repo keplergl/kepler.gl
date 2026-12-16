@@ -38,7 +38,7 @@ Before you can build Kepler.gl, you must install and configure the following dep
 
 #### Fork Kepler.gl Repo
 
-If you plan to contribute code to kepler.gl, you must have a [GitHub account](https://github.com/signup/free) so you can push code and open Pull Requests in the [GitHub Repository][github]. You must [fork](http://help.github.com/forking) the
+If you plan to contribute code to kepler.gl, you must have a [GitHub account](https://github.com/signup/free) so you can push code and open Pull Requests in the [GitHub Repository][github]. You must [fork](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/fork-a-repo) the
 [main kepler.gl repository][github] to [create a Pull Request][github-pr].
 
 #### Developing kepler.gl
