@@ -616,6 +616,48 @@ describe('dataset-ops engine', () => {
       ]);
     });
 
+    const precise = '2024-01-01T00:00:00.000100Z';
+    const samePrecise = '2023-12-31T19:00:00.0001-05:00';
+    const otherPrecise = '2024-01-01T00:00:00.000900Z';
+    const malformed = 'ticket-2024-bad';
+
+    function timestampTable(times: string[]) {
+      return new KeplerTable({color: [0, 0, 0]}).updateSchema({
+        fields: [
+          {name: 'time', type: 'timestamp', format: 'YYYY-M-DTH:m:s'},
+          {name: 'amount', type: 'integer'}
+        ],
+        rows: times.map(time => [time, 1])
+      });
+    }
+
+    test('Group By preserves fractional seconds and groups malformed timestamps literally', () => {
+      const table = timestampTable([precise, samePrecise, otherPrecise, utc, malformed, malformed]);
+      const result = groupByDataset(table, {fieldName: 'time', aggregations: {amount: 'count'}});
+      expect(result.data.rows).toEqual([
+        [precise, 2],
+        [otherPrecise, 1],
+        [utc, 1],
+        [malformed, 2]
+      ]);
+    });
+
+    test('Join matches exact fractional instants and identical malformed timestamp text', () => {
+      const left = timestampTable([precise, otherPrecise, utc, malformed]);
+      const right = timestampTable([samePrecise, malformed, 'other-2024-label']);
+      const result = joinDatasets(left, right, {
+        leftField: 'time',
+        rightField: 'time',
+        leftColumns: ['time'],
+        rightColumns: ['time'],
+        type: 'INNER'
+      });
+      expect(result.data.rows).toEqual([
+        [precise, samePrecise],
+        [malformed, malformed]
+      ]);
+    });
+
     test('inner joins match timestamp instants and preserve literal string joins', () => {
       const left = importTimes('left', [
         [utc, '10'],
