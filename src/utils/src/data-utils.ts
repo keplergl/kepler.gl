@@ -171,6 +171,20 @@ export function isNumber(d: unknown): d is number {
   return Number.isFinite(d);
 }
 
+/** Project a live or JSON-encoded Int64 to Number for numeric operations. */
+export function int64ToNumber(value: unknown): unknown {
+  if (typeof value === 'bigint') return Number(value);
+  // Saved maps encode only unsafe Int64/Uint64 values as decimal strings.
+  if (typeof value === 'string' && /^-?[1-9]\d{15,19}$/.test(value)) {
+    const integer = BigInt(value);
+    const number = Number(integer);
+    if (!Number.isSafeInteger(number) && integer >= -(1n << 63n) && integer < (1n << 64n)) {
+      return number;
+    }
+  }
+  return value;
+}
+
 /**
  * whether object has property
  * @param {string} prop
