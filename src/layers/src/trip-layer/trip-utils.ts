@@ -10,6 +10,7 @@ import type {Feature, LineString} from 'geojson';
 import {cutPolylineByMercatorBounds} from '@math.gl/polygon';
 import {weakMapMemoize} from 'reselect';
 import {bisector} from 'd3-array';
+import {partition} from 'es-toolkit';
 
 const crossesAntimeridian = weakMapMemoize(
   (points: number[][]) =>
@@ -55,12 +56,24 @@ export function getTripLongitude(points: number[][], vertex: number, longitude: 
   const end = pointByVertex.left(path, vertex, 1, path.length - 1);
   const from = path[end - 1];
   const to = path[end];
+  // A seam point extremely close to an endpoint can round to the same source index.
+  if (from[3] === to[3]) return to[0];
   const fraction = (vertex - from[3]) / (to[3] - from[3]);
   return from[0] + fraction * (to[0] - from[0]);
 }
 
 // A saved GeoJSON feature can have its own __source member.
 export const TRIP_SEGMENT = Symbol('tripSegment');
+
+// deck.gl sets longitude wrapping per layer. Cut trips need to keep +180 on the trail's edge.
+export const getTripModelGroups = weakMapMemoize((features: Feature<LineString>[]) => {
+  const [cut, uncut] = partition(features, f => crossesAntimeridian(f.geometry.coordinates));
+  if (!cut.length || !uncut.length) return [{data: features, wrapLongitude: !cut.length}];
+  return [
+    {data: uncut, wrapLongitude: true},
+    {data: cut, wrapLongitude: false}
+  ];
+});
 
 export const getTripTrails = weakMapMemoize((features: Feature<LineString>[]) => {
   if (!features.some(f => crossesAntimeridian(f.geometry.coordinates))) return features;

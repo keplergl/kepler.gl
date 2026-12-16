@@ -254,19 +254,31 @@ describe('TripLayer saved maps', () => {
     return {map, feature};
   }
 
-  function reopen(map) {
+  function enableModel(map) {
+    const {config} = map.config.config.visState.layers.find(l => l.type === 'trip');
+    Object.assign(config.visConfig, {
+      scenegraphEnabled: true,
+      scenegraph: 'custom',
+      scenegraphCustomModelUrl: 'https://example.test/model.glb'
+    });
+  }
+
+  function reopen(map, elapsedSeconds = 90) {
     const {mapState, visState} = mockStateWithSyncedFilterAndTripLayer(map);
     const idx = visState.layers.findIndex(l => l.type === 'trip');
     const layer = visState.layers[idx];
     const dataset = visState.datasets[layer.config.dataId];
-    const animationConfig = {...visState.animationConfig, currentTime: start * 1000 + 90000};
-    const [trail, model] = layer.renderLayer({
+    const animationConfig = {
+      ...visState.animationConfig,
+      currentTime: (start + elapsedSeconds) * 1000
+    };
+    const [trail, ...models] = layer.renderLayer({
       data: visState.layerData[idx],
       gpuFilter: dataset.gpuFilter,
       mapState,
       animationConfig
     });
-    return {trail: trail.props, model, layer, dataset, animationConfig};
+    return {trail: trail.props, models, layer, dataset, animationConfig};
   }
 
   test('preserves per-vertex colors on both sides of a crossing', () => {
@@ -311,13 +323,11 @@ describe('TripLayer saved maps', () => {
     feature.geometry.coordinates.forEach((p, i) => {
       p[1] = i;
     });
-    const {config} = map.config.config.visState.layers.find(l => l.type === 'trip');
-    Object.assign(config.visConfig, {
-      scenegraphEnabled: true,
-      scenegraph: 'custom',
-      scenegraphCustomModelUrl: 'https://example.test/model.glb'
-    });
-    const {trail, model} = reopen(map);
+    enableModel(map);
+    const {
+      trail,
+      models: [model]
+    } = reopen(map);
     const edge = sign * 180;
     expect(
       trail
@@ -328,6 +338,31 @@ describe('TripLayer saved maps', () => {
     expect(model.props.getPosition(model.props.data[0])).toEqual([edge, 1.5, 0]);
     // Mercator's shader would otherwise wrap +180 back to the opposite edge.
     expect(model.props.wrapLongitude).toBe(false);
+  });
+
+  test('wraps an explicitly unwrapped marker when another trip needs the positive dateline edge', () => {
+    const {map} = savedRoute([350, 351, 352]);
+    const {feature} = savedRoute([179, -180, -180]);
+    map.datasets[1].data.allData.push([feature, 'B']);
+    enableModel(map);
+    const {models} = reopen(map);
+    const longitudes = models.flatMap(({props}) =>
+      props.data.map(f => {
+        const [lng] = props.getPosition(f);
+        return props.wrapLongitude ? ((lng + 180) % 360) - 180 : lng;
+      })
+    );
+    expect(longitudes.sort((a, b) => a - b)).toEqual([-8.5, 180]);
+  });
+
+  test('places the marker at the final vertex when a cut rounds to that vertex index', () => {
+    const endpoint = -179.99999999999997;
+    const {map} = savedRoute([1, 15, 30, 45, 60, endpoint]);
+    enableModel(map);
+    const {
+      models: [model]
+    } = reopen(map, 300);
+    expect(model.props.getPosition(model.props.data[0])).toEqual([endpoint, 0, 0]);
   });
 
   test('retains geometry, timing and hover data for a feature with authored __source metadata', () => {

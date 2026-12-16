@@ -43,6 +43,7 @@ import {
   isTripGeoJsonField,
   parseTripGeoJsonTimestamp,
   getTripLongitude,
+  getTripModelGroups,
   getTripTrails,
   getTripVertexAccessor,
   TRIP_SEGMENT,
@@ -953,14 +954,14 @@ export default class TripLayer extends Layer {
     const layers: any[] = [new DeckGLTripsLayer(layerProps)];
     const scenegraph = this._getScenegraph();
     if (scenegraph?.url) {
-      layers.push(
+      const models = getTripModelGroups(data.data).map((group, i) =>
         new DeckScenegraphLayer({
           ...baseLayerProps,
           // gpu data filtering is not supported at the moment in scenegraphLayer https://github.com/visgl/deck.gl/issues/8099
           extensions: [],
-          id: `${layerProps.id}-scenegraph`,
+          id: `${layerProps.id}-scenegraph${i ? '-dateline' : ''}`,
           ...data,
-          wrapLongitude: false,
+          ...group,
           opacity: 1.0,
           fetch: fetchGltf,
           scenegraph: scenegraph.url,
@@ -1006,6 +1007,7 @@ export default class TripLayer extends Layer {
           }
         })
       );
+      layers.push(...models);
     }
 
     const hasTextLabels = this.config.textLabel.some(tl => tl.field);
