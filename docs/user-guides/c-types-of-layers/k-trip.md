@@ -80,6 +80,12 @@ B,40.64222,-74.33001,1565578243
 
   Trail length determines how long it takes for a path to completely fade out in seconds. This can be adjusted using the slider. Short trail length retains few historical locations while long trail length retain more and show a longer tail.
 
+- Dateline crossings
+
+  Under **Trail Length**, **Use shortest path** defaults to on. A leg from 100°E to 90°W travels 170° east across the dateline. Turn it off to follow the input longitudes and travel 190° west through Greenwich.
+
+  For a layer with both kinds of trips, select a boolean **Shortest path field**. A value of `true` uses the shorter arc, `false` follows the input, and an empty value uses the layer default. Table trips read the first chronological row for each trip ID, even if filtering hides that row.
+
 - Animation speed
 
   Animation speed can be adjusted using the animation control at the bottom.

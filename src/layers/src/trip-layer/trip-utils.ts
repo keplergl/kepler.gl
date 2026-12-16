@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {parseGeoJsonRawFeature, getGeojsonFeatureTypes} from '../geojson-layer/geojson-utils';
+import {
+  parseGeoJsonRawFeature,
+  getGeojsonFeatureTypes,
+  type GeojsonDataMaps
+} from '../geojson-layer/geojson-utils';
 import {DataContainerInterface, getSampleContainerData, timeToUnixMilli} from '@kepler.gl/utils';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {getTripTimestampFormat, normalizeTripTimestamp} from './trip-timestamp';
 import {Field} from '@kepler.gl/types';
 import type {Feature, LineString} from 'geojson';
-import {cutPolylineByMercatorBounds} from '@math.gl/polygon';
-import {weakMapMemoize} from 'reselect';
+import {cutPolylineByGrid} from '@math.gl/polygon';
+import {lruMemoize, weakMapMemoize} from 'reselect';
 import {bisector} from 'd3-array';
 import {partition} from 'es-toolkit';
 
 const crossesAntimeridian = weakMapMemoize(
-  (points: number[][]) =>
+  (points: number[][] | null | undefined) =>
+    Array.isArray(points) &&
     points.some((p, i) => Math.abs(p?.[0] - points[i - 1]?.[0]) > 180) &&
     // Preserve explicitly unwrapped routes.
     points.every(p => Math.abs(p?.[0]) <= 180 && Math.abs(p?.[1]) <= 90)
@@ -32,9 +37,20 @@ const cutTripPath = weakMapMemoize((points: number[][]) => {
     offset += tripLongitudeOffset(points, i);
     return [x + offset, y, z ?? 0, i];
   });
-  return cutPolylineByMercatorBounds(xyzi, {size: 4}).flatMap(part => {
+  // Cut the already-unwrapped coordinates without making a second shortest-path decision.
+  const parts = cutPolylineByGrid(xyzi, {
+    size: 4,
+    broken: true,
+    gridResolution: 360,
+    gridOffset: [-180, -180]
+  }) as number[][];
+  return parts.flatMap(part => {
     const path = Array.from({length: part.length / 4}, (_, i) => part.slice(i * 4, i * 4 + 4));
     if (path.length < 2) return [];
+    // A point off the seam identifies the world copy containing this part.
+    const reference = path.find(([x]) => Math.abs(x % 360) !== 180) ?? path[0];
+    const shift = 360 * Math.round(reference[0] / 360);
+    for (const p of path) p[0] -= shift;
     // Trips play in time order even when a return crossing closes a path at the seam.
     const atStart = p => p[0] === path[0][0] && p[1] === path[0][1] && p[2] === path[0][2];
     if (atStart(path[path.length - 1])) {
@@ -53,6 +69,7 @@ export function getTripLongitude(points: number[][], vertex: number, longitude: 
   if (!crossesAntimeridian(points)) return longitude;
   const paths = cutTripPath(points);
   const path = paths[pathByStart.right(paths, vertex) - 1];
+  if (!path) return longitude;
   const end = pointByVertex.left(path, vertex, 1, path.length - 1);
   const from = path[end - 1];
   const to = path[end];
@@ -65,28 +82,86 @@ export function getTripLongitude(points: number[][], vertex: number, longitude: 
 // A saved GeoJSON feature can have its own __source member.
 export const TRIP_SEGMENT = Symbol('tripSegment');
 
-// deck.gl sets longitude wrapping per layer. Cut trips need to keep +180 on the trail's edge.
-export const getTripModelGroups = weakMapMemoize((features: Feature<LineString>[]) => {
-  const [cut, uncut] = partition(features, f => crossesAntimeridian(f.geometry.coordinates));
-  if (!cut.length || !uncut.length) return [{data: features, wrapLongitude: !cut.length}];
-  return [
-    {data: uncut, wrapLongitude: true},
-    {data: cut, wrapLongitude: false}
-  ];
-});
+const isCrossingTrip = (feature: Feature<LineString>) =>
+  crossesAntimeridian(feature.geometry.coordinates);
 
-export const getTripTrails = weakMapMemoize((features: Feature<LineString>[]) => {
-  if (!features.some(f => crossesAntimeridian(f.geometry.coordinates))) return features;
-  return features.flatMap((object, index) => {
-    const points = object.geometry.coordinates;
-    const paths = crossesAntimeridian(points) ? cutTripPath(points) : [null];
-    // deck.gl uses __source.index to pick and count the original trip across all its parts.
-    return paths.map(path => {
-      const source = {object, index, path};
-      return {...object, __source: source, [TRIP_SEGMENT]: source};
-    });
-  });
-});
+export const getTripCrossingTest = weakMapMemoize(
+  (
+    fields: Field[],
+    originals: GeojsonDataMaps,
+    tableMode: boolean,
+    useShortestPath: boolean,
+    fieldName: string
+  ) => {
+    const field = fieldName && fields.find(f => f.name === fieldName && f.type === 'boolean');
+    if (!field) return useShortestPath ? isCrossingTrip : () => false;
+    return (feature: Feature<LineString>) => {
+      if (!isCrossingTrip(feature)) return false;
+      const index = feature.properties!.index;
+      // Use the first chronological source row even when filtering hides that row.
+      const row = tableMode
+        ? (originals[index] as Feature | null)?.properties?.values?.[0]
+        : {index};
+      const value = row && field.valueAccessor(row);
+      return typeof value === 'boolean' ? value : useShortestPath;
+    };
+  }
+);
+
+// deck.gl sets longitude wrapping per layer. Cut trips need to keep +180 on the trail's edge.
+export const getTripModelGroups = weakMapMemoize(
+  (features: Feature<LineString>[], shouldCut: typeof isCrossingTrip) => {
+    const [cut, uncut] = partition(features, shouldCut);
+    if (!cut.length || !uncut.length) return [{data: features, wrapLongitude: !cut.length}];
+    return [
+      {data: uncut, wrapLongitude: true},
+      {data: cut, wrapLongitude: false}
+    ];
+  }
+);
+
+function tripRow(object: Feature<LineString>, index: number, path: number[][] | null) {
+  // deck.gl uses __source.index to pick and count the original trip across all its parts.
+  const source = {object, index, path};
+  return {...object, __source: source, [TRIP_SEGMENT]: source};
+}
+
+export function createTripTrailsSelector() {
+  // Reuse uncut rows while their source and picking index stay the same.
+  let previous: ReturnType<typeof tripRow>[] = [];
+  return lruMemoize(
+    (features: Feature<LineString>[], shouldCut = isCrossingTrip) => {
+      if (!features.some(shouldCut)) {
+        previous = [];
+        return features;
+      }
+      const rows: typeof previous = [];
+      features.forEach((object, index) => {
+        if (shouldCut(object)) {
+          for (const path of cutTripPath(object.geometry.coordinates)) {
+            rows.push(tripRow(object, index, path));
+          }
+        } else {
+          const row = previous[rows.length];
+          const source = row?.[TRIP_SEGMENT];
+          rows.push(
+            source?.object === object && source.index === index && !source.path
+              ? row
+              : tripRow(object, index, null)
+          );
+        }
+      });
+      previous = rows;
+      return rows;
+    },
+    (a, b) =>
+      a === b ||
+      (Array.isArray(a) &&
+        Array.isArray(b) &&
+        a.length === b.length &&
+        a.every((feature, i) => feature === b[i]))
+  );
+}
 
 // Stroke attributes may be nested by vertex or packed with deck.gl's attribute size.
 export function getTripVertexAccessor(accessor, packedSize?: number) {

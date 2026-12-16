@@ -269,6 +269,10 @@ export default {
     billboard: 'Billboard',
     billboardDescription: 'Orient geometry towards the camera',
     fadeTrail: 'Fade trail',
+    useShortestPath: 'Use shortest path',
+    useShortestPathDescription:
+      'Turn off to follow the input longitudes. A boolean field can override this choice per trip. Table trips use their first chronological row. Empty values use the layer setting.',
+    shortestPathField: 'Shortest path field',
     opacity: 'Opacity',
     imageUrl: 'Image URL',
     showBounds: 'Show Bounds',

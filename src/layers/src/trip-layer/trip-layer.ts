@@ -42,9 +42,10 @@ import {
   getAnimationDomainFromTimestamps,
   isTripGeoJsonField,
   parseTripGeoJsonTimestamp,
+  getTripCrossingTest,
   getTripLongitude,
   getTripModelGroups,
-  getTripTrails,
+  createTripTrailsSelector,
   getTripVertexAccessor,
   TRIP_SEGMENT,
   tripLongitudeOffset
@@ -59,6 +60,7 @@ import {
   VisConfigNumber,
   VisConfigInput,
   VisConfigBoolean,
+  VisConfigSelection,
   VisConfigRange,
   LayerColumn,
   LayerTextLabel,
@@ -77,6 +79,8 @@ export type TripLayerVisConfigSettings = {
   thickness: VisConfigNumber;
   colorRange: VisConfigColorRange;
   trailLength: VisConfigNumber;
+  useShortestPath: VisConfigBoolean;
+  shortestPathField: VisConfigSelection;
   sizeScale: VisConfigNumber;
   adjustRoll: VisConfigNumber;
   adjustPitch: VisConfigNumber;
@@ -98,6 +102,8 @@ export type TripLayerVisConfig = {
   sizeRange: [number, number];
   billboard: boolean;
   fadeTrail: boolean;
+  useShortestPath: boolean;
+  shortestPathField: string;
   sizeScale: number;
   adjustRoll: number;
   adjustPitch: number;
@@ -153,6 +159,8 @@ export const tripVisConfigs: {
   colorRange: 'colorRange';
   trailLength: 'trailLength';
   fadeTrail: 'fadeTrail';
+  useShortestPath: VisConfigBoolean;
+  shortestPathField: VisConfigSelection;
   billboard: 'billboard';
   sizeRange: 'strokeWidthRange';
   sizeScale: VisConfigNumber;
@@ -188,6 +196,22 @@ export const tripVisConfigs: {
   colorRange: 'colorRange',
   trailLength: 'trailLength',
   fadeTrail: 'fadeTrail',
+  useShortestPath: {
+    type: 'boolean',
+    defaultValue: true,
+    label: 'layerVisConfigs.useShortestPath',
+    description: 'layerVisConfigs.useShortestPathDescription',
+    group: PROPERTY_GROUPS.stroke,
+    property: 'useShortestPath'
+  },
+  shortestPathField: {
+    type: 'select',
+    defaultValue: '',
+    options: [],
+    label: 'layerVisConfigs.shortestPathField',
+    group: PROPERTY_GROUPS.stroke,
+    property: 'shortestPathField'
+  },
   billboard: 'billboard',
   sizeRange: 'strokeWidthRange',
   sizeScale: {
@@ -291,6 +315,7 @@ type DatumForFeatureByTime = {
   coords: any;
   datum: any[] | null;
   advancement?: any;
+  useShortestPath?: boolean;
   prevDatum?: any;
 };
 
@@ -319,6 +344,19 @@ export default class TripLayer extends Layer {
 
   dataToFeature: GeojsonDataMaps;
   dataToTimeStamp: any[];
+  private getTripTrails = createTripTrailsSelector();
+  private _fields: Field[] = [];
+  private get shouldCutTrip() {
+    const {useShortestPath, shortestPathField} = this.config.visConfig;
+    return getTripCrossingTest(
+      this._fields,
+      this.dataToFeature,
+      this.config.columnMode === COLUMN_MODE_TABLE,
+      useShortestPath,
+      shortestPathField
+    );
+  }
+
   private _filteredTimestamps = new WeakMap<Feature, number[]>();
   getFeature: (columns: TripLayerColumnsConfig) => (dataContainer: DataContainerInterface) => any;
   _layerInfoModal: Record<string, () => JSX.Element>;
@@ -724,6 +762,7 @@ export default class TripLayer extends Layer {
       return oldLayerData;
     }
     const {dataContainer, gpuFilter, fields} = datasets[dataId];
+    this._fields = fields;
     const {data, triggerChanged} = this.updateData(datasets, oldLayerData);
     const {textLabel} = this.config;
 
@@ -907,10 +946,11 @@ export default class TripLayer extends Layer {
 
     const billboardWidthFactor = visConfig.billboard ? PROJECTED_PIXEL_SIZE_MULTIPLIER : 1;
 
+    const shouldCutTrip = this.shouldCutTrip;
     const layerProps = {
       ...baseLayerProps,
       ...data,
-      data: getTripTrails(data.data),
+      data: this.getTripTrails(data.data, shouldCutTrip),
       getPath: d => d[TRIP_SEGMENT]?.path ?? data.getPath(d),
       getTimestamps: d => {
         const times = data.getTimestamps(d[TRIP_SEGMENT]?.object ?? d) || [];
@@ -954,8 +994,9 @@ export default class TripLayer extends Layer {
     const layers: any[] = [new DeckGLTripsLayer(layerProps)];
     const scenegraph = this._getScenegraph();
     if (scenegraph?.url) {
-      const models = getTripModelGroups(data.data).map((group, i) =>
-        new DeckScenegraphLayer({
+      const groups = getTripModelGroups(data.data, shouldCutTrip);
+      const models = groups.map((group, i) => {
+        return new DeckScenegraphLayer({
           ...baseLayerProps,
           // gpu data filtering is not supported at the moment in scenegraphLayer https://github.com/visgl/deck.gl/issues/8099
           extensions: [],
@@ -977,6 +1018,7 @@ export default class TripLayer extends Layer {
           updateTriggers: {
             getTransformMatrix: {
               currentTime: animationConfig.currentTime,
+              shouldCutTrip,
               rollField,
               pitchField,
               yawField,
@@ -1002,11 +1044,15 @@ export default class TripLayer extends Layer {
                   }
                 : {})
             },
-            getPosition: {...this.config.columns, currentTime: animationConfig.currentTime},
+            getPosition: {
+              ...this.config.columns,
+              shouldCutTrip,
+              currentTime: animationConfig.currentTime
+            },
             getFilterValue: gpuFilter.filterValueUpdateTriggers
           }
-        })
-      );
+        });
+      });
       layers.push(...models);
     }
 
@@ -1021,6 +1067,7 @@ export default class TripLayer extends Layer {
             updateTriggers: {
               getPosition: {
                 columns: this.config.columns,
+                shouldCutTrip,
                 currentTime: animationConfig.currentTime
               },
               getText: {
@@ -1063,14 +1110,13 @@ export default class TripLayer extends Layer {
     return feature => {
       const dataForTime = this._findDatumForFeatureByTime(feature, animationConfig);
       const {idx} = dataForTime;
-      const {coordinates} = feature.geometry;
       let roll = 0;
       let pitch = 0;
       let yaw = 0;
       if (idx >= 0) {
         roll = this._getRoll(dataForTime);
         pitch = this._getPitch(dataForTime);
-        yaw = this._getYaw(dataForTime, coordinates);
+        yaw = this._getYaw(dataForTime, feature.geometry.coordinates);
       }
 
       const q2 = toQuaternion(roll, -pitch, yaw);
@@ -1125,7 +1171,7 @@ export default class TripLayer extends Layer {
       yawField,
       visConfig: {invertYaw}
     } = this.config;
-    const {idx, datum, prevDatum, advancement} = dataForTime;
+    const {idx, datum, prevDatum, advancement, useShortestPath = false} = dataForTime;
     let yaw = 0;
     let nextYaw;
     let prevYaw;
@@ -1134,8 +1180,8 @@ export default class TripLayer extends Layer {
       prevYaw = 90 - (invertYaw ? -1 : 1) * prevDatum?.[fieldIdx];
       nextYaw = 90 - (invertYaw ? -1 : 1) * (datum?.[fieldIdx] ?? 0);
     } else if (coordinates && coordinates.length >= 2) {
-      prevYaw = idx > 1 ? getYawFromSpeedVector(coordinates, idx - 1) : 0;
-      nextYaw = getYawFromSpeedVector(coordinates, idx);
+      prevYaw = idx > 1 ? getYawFromSpeedVector(coordinates, idx - 1, useShortestPath) : 0;
+      nextYaw = getYawFromSpeedVector(coordinates, idx, useShortestPath);
     }
     if (
       idx > 1 ||
@@ -1201,14 +1247,22 @@ export default class TripLayer extends Layer {
         const advancement =
           idx > 0 ? (timeDiff === 0 ? 1 : (currentTime - timestamps[idx - 1]) / timeDiff) : 0;
 
+        const useShortestPath = this.shouldCutTrip(feature);
         if (interpolateCoords) {
           coords = interpolateArray(prevCoords, coords)(advancement);
-          coords[0] = getTripLongitude(coordinates, idx > 0 ? idx - 1 + advancement : 0, coords[0]);
+          if (useShortestPath) {
+            coords[0] = getTripLongitude(
+              coordinates,
+              idx > 0 ? idx - 1 + advancement : 0,
+              coords[0]
+            );
+          }
         }
 
         return {
           idx,
           coords,
+          useShortestPath,
           datum,
           advancement,
           prevDatum: idx > 0 ? coordinates[idx - 1]?.datum : null
@@ -1266,14 +1320,14 @@ function toQuaternion(roll: number, pitch: number, yaw: number): Quaternion {
     .rotateX(degreesToRadians(roll));
 }
 
-function getYawFromSpeedVector(coordinates: number[][], index: number) {
+function getYawFromSpeedVector(coordinates: number[][], index: number, useShortestPath: boolean) {
   const prevPoint = coordinates[index - 1];
   const nextPoint = coordinates[index];
   if (!prevPoint || !nextPoint) return 0;
   try {
     const p1 = lngLatToWorld(prevPoint);
     const p2 = lngLatToWorld([
-      nextPoint[0] + tripLongitudeOffset(coordinates, index),
+      nextPoint[0] + (useShortestPath ? tripLongitudeOffset(coordinates, index) : 0),
       nextPoint[1]
     ]);
     const dx = p2[0] - p1[0];
