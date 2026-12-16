@@ -3,7 +3,7 @@
 
 import {unitsPerMeter} from '@math.gl/web-mercator';
 
-const equatorialUnitsPerMeter = unitsPerMeter(0);
+export const equatorialUnitsPerMeter = unitsPerMeter(0);
 
 type SymbolRadiusMapState = {globe?: {enabled?: boolean}; useMercatorSymbolSizing?: boolean};
 

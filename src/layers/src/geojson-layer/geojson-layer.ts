@@ -43,7 +43,7 @@ import {
   getHoveredObjectFromArrow
 } from '../layer-utils';
 import {formatTextLabelData} from '../layer-text-label';
-import {getSymbolRadiusProps} from '../symbol-radius';
+import {equatorialUnitsPerMeter, getSymbolRadiusProps} from '../symbol-radius';
 import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import GeojsonLayerIcon from './geojson-layer-icon';
 import {
@@ -1110,6 +1110,17 @@ export default class GeoJsonLayer extends Layer {
       lineMiterLimit: 4
     };
 
+    // Only the circle stroke follows the symbol radius. Paths keep their width in meters.
+    const pointSublayerProps =
+      radiusUnits === 'common'
+        ? {
+            'points-circle': {
+              lineWidthUnits: radiusUnits,
+              lineWidthScale: layerProps.lineWidthScale * equatorialUnitsPerMeter
+            }
+          }
+        : {};
+
     const updateTriggers = {
       ...this.getVisualChannelUpdateTriggers(opts),
       getFilterValue: gpuFilter.filterValueUpdateTriggers,
@@ -1176,6 +1187,7 @@ export default class GeoJsonLayer extends Layer {
         updateTriggers,
         extensions,
         _subLayerProps: {
+          ...pointSublayerProps,
           'polygons-fill': {
             type: OffsetSolidPolygonLayer,
             getElevationOffset: wrapElevationOffsetAccessor(props.getElevationOffset),
@@ -1207,6 +1219,7 @@ export default class GeoJsonLayer extends Layer {
             new DeckGLGeoJsonLayer({
               ...this.getDefaultHoverLayerProps(),
               ...layerProps,
+              _subLayerProps: pointSublayerProps,
               visible: defaultLayerProps.visible,
               wrapLongitude: false,
               data: hoverOverlayData,

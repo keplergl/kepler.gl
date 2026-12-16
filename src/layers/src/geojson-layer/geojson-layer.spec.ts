@@ -17,6 +17,7 @@ import {
 import {convertGeometryToWKB, getBinaryGeometriesFromArrow} from '@loaders.gl/gis';
 import {datasetSchema, layerPropsV1} from '@kepler.gl/schemas';
 import {PathStyleExtension} from '@deck.gl/extensions';
+import {unitsPerMeter} from '@math.gl/web-mercator';
 
 const point = (x: number) => ({type: 'Point', coordinates: [x, x]});
 const line = (x: number) => ({
@@ -1917,6 +1918,47 @@ describe('GeoJsonLayer numeric feature styles', () => {
       expect(rendered.props.lineWidthScale).toBe(equator.props.lineWidthScale);
     }
     expect(equator.props.pointRadiusUnits).toBe('common');
+  });
+
+  test('preserves the fill inside outlined GeoJSON points at 60°N', async () => {
+    const latitude = 60;
+    const zoom = 16;
+    const {layer, dataset} = await initializeGeoJsonLayer([
+      {geometry: {type: 'Point', coordinates: [0, latitude]}, properties: {}},
+      {geometry: line(latitude), properties: {}},
+      {geometry: polygon(latitude), properties: {}}
+    ]);
+    layer.updateLayerVisConfig({radius: 25, thickness: 4, stroked: true, filled: true});
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {}) as any;
+    const [main, hover] = layer.renderLayer({
+      data,
+      gpuFilter: dataset.gpuFilter,
+      visible: true,
+      interactionConfig: {tooltip: {enabled: true}},
+      mapState: {latitude, longitude: 0, zoom},
+      objectHovered: {picked: true, index: 0, layer: {props: {id: layer.id}}, object: data.data[0]}
+    });
+    const pixelsPerUnit = (units: string) =>
+      2 ** zoom * (units === 'meters' ? unitsPerMeter(latitude) : 1);
+    const equatorialPixelsPerMeter = 2 ** zoom * unitsPerMeter(0);
+    for (const rendered of [main, hover]) {
+      rendered.initializeState();
+      rendered.updateState({props: rendered.props, changeFlags: {dataChanged: true}});
+      const children = rendered.renderLayers().flat().filter(Boolean);
+      const circle = children.find(child => child.id.endsWith('-points-circle'));
+      const {radiusScale, radiusUnits, lineWidthScale, lineWidthUnits} = circle.props;
+      const radius = radiusScale * pixelsPerUnit(radiusUnits);
+      const strokeWidth = lineWidthScale * pixelsPerUnit(lineWidthUnits);
+      // deck.gl centers the stroke on the circle boundary.
+      expect(radius - strokeWidth / 2).toBeCloseTo(9 * equatorialPixelsPerMeter);
+      if (rendered === main) {
+        for (const id of ['linestrings', 'polygons-stroke']) {
+          const path = children.find(child => child.id.endsWith(id));
+          expect(path.props.widthUnits).toBe('meters');
+          expect(path.props.widthScale).toBe(32);
+        }
+      }
+    }
   });
 
   test('retains zero styles through data save/load and same-length refresh', async () => {

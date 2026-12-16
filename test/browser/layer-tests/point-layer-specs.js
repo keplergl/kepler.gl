@@ -3887,7 +3887,7 @@ test('#PointLayer -> projection toggles refresh field-sized label offsets only',
     {point: PointLayer}
   );
   const data = testFormatLayerData(t, layer, {[dataId]: preparedDataset});
-  const render = globe =>
+  const render = (globe, useMercatorSymbolSizing) =>
     renderDeckGlLayer(
       {
         datasets: {[dataId]: preparedDataset},
@@ -3896,7 +3896,13 @@ test('#PointLayer -> projection toggles refresh field-sized label offsets only',
         data,
         // Above the zoom-factor cutoff, globe latitude compensation no longer
         // cancels the label's meter-to-pixel conversion at this latitude.
-        mapState: {...INITIAL_MAP_STATE, latitude: 60, zoom: 16, globe: {enabled: globe}},
+        mapState: {
+          ...INITIAL_MAP_STATE,
+          latitude: 60,
+          zoom: 16,
+          globe: {enabled: globe},
+          useMercatorSymbolSizing
+        },
         interactionConfig: INITIAL_VIS_STATE.interactionConfig
       },
       {}
@@ -3935,6 +3941,25 @@ test('#PointLayer -> projection toggles refresh field-sized label offsets only',
     'projection does not invalidate scatterplot attributes'
   );
   t.equal(globe[0].props.data, flat[0].props.data, 'projection reuses point data');
+
+  const hostGlobeLabel = label(render(false, false));
+  const hostFlatLabel = label(render(false, true));
+  t.deepEqual(
+    hostGlobeLabel.props.getPixelOffset(sizedPoint),
+    globeLabel.props.getPixelOffset(sizedPoint),
+    'field-sized labels follow the host globe with the Kepler globe switch off'
+  );
+  t.deepEqual(
+    hostFlatLabel.props.getPixelOffset(sizedPoint),
+    flatLabel.props.getPixelOffset(sizedPoint),
+    'switching the host back restores the Mercator offset'
+  );
+  t.notDeepEqual(
+    hostGlobeLabel.props.updateTriggers.getPixelOffset,
+    hostFlatLabel.props.updateTriggers.getPixelOffset,
+    'changing only the host view invalidates cached per-row offsets'
+  );
+  t.equal(hostFlatLabel.props.data, hostGlobeLabel.props.data, 'the host switch reuses label rows');
   t.end();
 });
 

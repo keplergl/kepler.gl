@@ -27,6 +27,7 @@ import {applyLegendDimming} from './layer-legend-highlight';
 import {diffUpdateTriggers} from './layer-update';
 import {getMultilinePointOffset, textLabelDeckLayerId} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
+import {usesMercatorSymbolSizing} from './symbol-radius';
 import {getEndpointBrushingTarget} from './brushing';
 import {getSatisfiedColumnMode, FindDefaultLayerPropsReturnValue} from './layer-utils';
 
@@ -2024,6 +2025,7 @@ class Layer implements KeplerLayer {
                       latitude: mapState.latitude,
                       zoom: mapState.zoom,
                       globe: isGlobeMode,
+                      useMercatorSymbolSizing: usesMercatorSymbolSizing(mapState),
                       zoomOffset: mapState.zoomOffset,
                       scale: mapState.scale
                     }),
