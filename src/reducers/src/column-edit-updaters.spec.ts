@@ -5,6 +5,7 @@ import {
   AGGREGATION_TYPES,
   ALL_FIELD_TYPES,
   ANIMATION_WINDOW,
+  AnnotationKind,
   FILTER_TYPES,
   PLOT_TYPES,
   SORT_ORDER
@@ -239,6 +240,76 @@ function withCities(): VisState {
 describe('column edits', () => {
   beforeEach(() => {
     drainTasksForTesting();
+  });
+
+  test('renaming a timestamp preserves the bound layer age styling', () => {
+    const cities = makeTable('cities', {
+      fields: [
+        {name: 'lat', type: 'real'},
+        {name: 'lng', type: 'real'},
+        {name: 'observed', type: 'timestamp', format: 'YYYY-MM-DDTHH:mm:ssZ'}
+      ],
+      rows: [[37, -122, '2024-01-01T00:00:00Z']]
+    });
+    const stops = [
+      {ageMs: 0, opacity: 1},
+      {ageMs: 1000, opacity: 0}
+    ];
+    let state = reduceVisState(
+      withTables(cities),
+      VisStateActions.addLayer({
+        id: 'aged',
+        type: 'point',
+        config: {
+          dataId: 'cities',
+          columns: {lat: 'lat', lng: 'lng'},
+          visConfig: {ageStyle: {timeField: 'observed', stops}}
+        }
+      })
+    );
+    expect(state.layers[0].config.visConfig.ageStyle).toEqual({timeField: 'observed', stops});
+    state = reduceVisState(state, VisStateActions.renameTableColumn('cities', 'observed', 'time'));
+    expect(state.layers[0].config.visConfig.ageStyle).toEqual({timeField: 'time', stops});
+  });
+
+  test('renaming a measurement column preserves an annotation capture and targets only its dataset', () => {
+    const data = {fields: [{name: 'height', type: 'real'}], rows: [[10]]};
+    let state = withTables(makeTable('cities', data), makeTable('other', data));
+    for (const dataId of ['other', 'cities']) {
+      state = reduceVisState(
+        state,
+        VisStateActions.addAnnotation({
+          kind: AnnotationKind.POINT,
+          anchorPoint: [1, 2, 3],
+          elevation: {
+            source: 'measurement',
+            field: {dataId, name: 'height'},
+            value: 10,
+            unit: 'm',
+            datum: 'MSL',
+            reference: null,
+            display: 'altitude',
+            outputUnit: 'm',
+            precision: 0,
+            guide: 'none',
+            marker: 'none'
+          }
+        })
+      );
+    }
+    const [measured, other] = state.annotations;
+    expect(measured).toMatchObject({
+      elevation: {value: 10, field: {dataId: 'cities', name: 'height'}}
+    });
+    state = reduceVisState(
+      state,
+      VisStateActions.renameTableColumn('cities', 'height', 'altitude')
+    );
+    expect(state.annotations[0]).toMatchObject({
+      anchorPoint: [1, 2, 3],
+      elevation: {value: 10, field: {dataId: 'cities', name: 'altitude'}}
+    });
+    expect(state.annotations[1]).toBe(other);
   });
 
   test('rename changes the field identity stored in layers, filters, and saved maps', () => {

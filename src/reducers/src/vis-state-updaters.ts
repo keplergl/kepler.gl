@@ -5122,6 +5122,15 @@ function reconcileLayerWithNewSchema(
     }
   }
 
+  const ageStyle = layer.config.visConfig.ageStyle;
+  if (
+    typeof ageStyle?.timeField === 'string' &&
+    Object.prototype.hasOwnProperty.call(renames, ageStyle.timeField)
+  ) {
+    configPatch.visConfig ??= {...layer.config.visConfig};
+    configPatch.visConfig.ageStyle = {...ageStyle, timeField: renames[ageStyle.timeField]};
+  }
+
   // follow renamed visual-channel fields (colorField, sizeField, ...)
   Object.values(layer.visualChannels).forEach(({field}) => {
     const fieldConfig = layer.config[field];
@@ -5456,13 +5465,27 @@ export function updateDatasetUpdater(
     };
   }
 
+  const annotations = Object.keys(renames).length
+    ? state.annotations.map(annotation => {
+        if (annotation.kind !== AnnotationKind.POINT) return annotation;
+        const elevation = annotation.elevation;
+        const field = elevation?.field;
+        return elevation &&
+          field?.dataId === dataId &&
+          Object.prototype.hasOwnProperty.call(renames, field.name)
+          ? {...annotation, elevation: {...elevation, field: {...field, name: renames[field.name]}}}
+          : annotation;
+      })
+    : state.annotations;
+
   let nextState = {
     ...state,
     datasets: filteredDatasets,
     filters: newFilters,
     layers: newLayers,
     interactionConfig,
-    charts
+    charts,
+    annotations
   };
 
   // 6. drop layers that lost their required columns
