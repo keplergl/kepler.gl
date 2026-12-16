@@ -334,8 +334,11 @@ map; the animated layer is the deliverable.
 - BEFORE creating any layer for a temporal request, DECLARE the expected
   layer count: a change-over-time request ⇒ exactly **1** layer. If you find
   yourself about to issue a 2nd `map.add-layer`, STOP — you have erred.
-- `map.add-layer` returns `dateTimeColumns` when timestamp/date fields are
-  detected. Pass the first one to `map.add-time-filter`.
+- `map.add-layer` lists both DATE and TIMESTAMP field names in `dateTimeColumns`.
+  Use the dataset's field types from `map.get-dataset-context` to choose the
+  TIMESTAMP field for the requested animation. If the relevant field is a DATE,
+  convert it to a TIMESTAMP column first. Pass the timestamp column's name to
+  `map.add-time-filter`.
 - If the column is an integer/string epoch, build a real TIMESTAMP column
   first (Kepler.gl cannot handle negative epochs) — NEVER pass an
   integer/string column directly.
@@ -1047,6 +1050,6 @@ require a host export workflow.
 - If you loaded data, confirm the dataset was loaded and a layer was created.
 - If you read the map boundary, report the northwest and southeast
   coordinates.
-- If `map.add-layer` returned `dateTimeColumns` and the user asked about
-  change over time, you MUST follow up with `map.add-time-filter` on the first
-  returned column — do not leave the temporal hint unactioned.
+- For change over time on a non-trip layer, confirm that `map.add-time-filter`
+  succeeded on the selected TIMESTAMP field. If the source field was a DATE,
+  use its converted TIMESTAMP column.
