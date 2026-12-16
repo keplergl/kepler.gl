@@ -87,6 +87,8 @@ Ask first for a public API change, saved-config compatibility, product behavior,
 
 ## Pull requests
 
+When working on multiple issues, prefer one small PR per issue, even when the issues look similar. Combine issues in one PR only when their fixes depend on each other or would conflict if developed separately.
+
 Name PRs using `type(scope): short description`. Use a lowercase type and scope, with a meaningful scope that identifies the affected area. Examples:
 
 - `fix(layers): preserve filtered point positions`
