@@ -99,11 +99,51 @@ describe('globe navigation', () => {
     expect(anchored.getViewportProps().longitude).not.toBe(0);
   });
 
-  test('zoom-out follows the short longitude path across the dateline', () => {
-    const state = createState({longitude: 179, zoom: 3, startZoom: 3, startZoomLngLat: [-179, 0]});
-    const result = state.zoom({pos: [400, 300], scale: 0.5}).getViewportProps();
-    expect(result.zoom).toBe(2);
-    expect(result.longitude).toBeGreaterThan(179);
-    expect(result.longitude).toBeLessThan(180);
+  test.each([
+    {longitude: 179, latitude: 47, zoom: 4, bearing: 20, pitch: 15},
+    {longitude: -30, latitude: 0, zoom: 3, bearing: 0, pitch: 0}
+  ])('keeps an off-center wheel anchor fixed through a round trip at %o', props => {
+    const initial = createState(props);
+    const pos = [610, 225];
+    const anchor = makeViewport(initial.getViewportProps()).unproject(pos);
+    let state = initial;
+    for (const scale of [0.8, 0.625, 1.25, 1.6]) {
+      const previousScale = visualScale(state);
+      state = state.zoom({pos, scale});
+      const viewport = makeViewport(state.getViewportProps());
+      const [x, y] = viewport.project(anchor);
+      expect(Math.hypot(x - pos[0], y - pos[1])).toBeLessThan(0.1);
+      expect(viewport.scale / previousScale).toBeCloseTo(scale, 6);
+    }
+    expect(state.getViewportProps().longitude).toBeCloseTo(props.longitude, 6);
+    expect(state.getViewportProps().latitude).toBeCloseTo(props.latitude, 6);
+  });
+
+  test('keeps the initial pinch anchor under the moving midpoint at cumulative scales', () => {
+    const initial = createState({longitude: 179, latitude: -45, zoom: 4});
+    const startPos = [540, 230];
+    const anchor = makeViewport(initial.getViewportProps()).unproject(startPos);
+    expect(anchor[0]).toBeLessThan(0); // Across the dateline from the initial center.
+    let state = initial.zoomStart({pos: startPos});
+    for (const {scale, pos} of [
+      {scale: 1.4, pos: [520, 225]},
+      {scale: 0.7, pos: [550, 250]},
+      {scale: 1, pos: startPos}
+    ]) {
+      state = state.zoom({pos, scale});
+      const viewport = makeViewport(state.getViewportProps());
+      const [x, y] = viewport.project(anchor);
+      expect(Math.hypot(x - pos[0], y - pos[1])).toBeLessThan(0.1);
+      expect(viewport.scale / visualScale(initial)).toBeCloseTo(scale, 6);
+    }
+  });
+
+  test('zooms about the center when the smaller globe no longer reaches the cursor', () => {
+    const initial = createState({longitude: 12, latitude: 0, zoom: 2});
+    const pos = [550, 300];
+    const anchor = makeViewport(initial.getViewportProps()).unproject(pos);
+    expect(makeViewport(initial.getViewportProps()).project(anchor)[0]).toBeCloseTo(pos[0]);
+    const result = initial.zoom({pos, scale: 0.25}).getViewportProps();
+    expect(result).toMatchObject({longitude: 12, latitude: 0, zoom: 0});
   });
 });

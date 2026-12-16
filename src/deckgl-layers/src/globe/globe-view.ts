@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import * as DeckCore from '@deck.gl/core';
-import {clamp, vec4} from '@math.gl/core';
+import {clamp, degrees, radians, vec4} from '@math.gl/core';
 import {GLOBE_MAX_LATITUDE} from '@kepler.gl/constants';
 import {GLOBE_COMMON_RADIUS} from './globe-depth-disk-layer';
 
@@ -66,6 +66,41 @@ function isPixelOnGlobe(viewport: any, pos: [number, number]): boolean {
 }
 
 /**
+ * Find the globe center that puts the anchor at a given pixel. At a fixed
+ * visual scale, unprojecting in an equator-centered viewport gives the pixel's
+ * surface vector in the camera target's local east, north and up axes.
+ */
+function centerForZoomAnchor(
+  equatorViewport: any,
+  pos: [number, number],
+  anchor: number[],
+  currentLatitude: number
+) {
+  const [east, minusUp, north] = equatorViewport.projectPosition(equatorViewport.unproject(pos));
+  const up = -minusUp;
+  const anchorZ = GLOBE_COMMON_RADIUS * Math.sin(radians(anchor[1]));
+
+  // Rotating the camera target to latitude L puts the surface point at
+  // world Z = north * cos(L) + up * sin(L). Of the two possible latitudes,
+  // use the one nearest the current view to keep motion continuous near a pole.
+  const tilt = Math.atan2(north, up);
+  const angle = Math.asin(clamp(anchorZ / Math.hypot(north, up), -1, 1));
+  const first = degrees(angle - tilt);
+  const second = degrees((angle < 0 ? -Math.PI : Math.PI) - angle - tilt);
+  const latitude = clamp(
+    Math.abs(first - currentLatitude) <= Math.abs(second - currentLatitude) ? first : second,
+    -GLOBE_MAX_LATITUDE,
+    GLOBE_MAX_LATITUDE
+  );
+
+  // The same rotation leaves east unchanged. Align the resulting meridian
+  // with the anchor's longitude, including when the anchor crosses the dateline.
+  const lat = radians(latitude);
+  const meridian = up * Math.cos(lat) - north * Math.sin(lat);
+  return {latitude, longitude: anchor[0] - degrees(Math.atan2(east, meridian))};
+}
+
+/**
  * Custom GlobeController that restores zoom-to-cursor behavior.
  *
  * In deck.gl 9.x, the default GlobeController's GlobeState.zoom() ignores the
@@ -85,7 +120,7 @@ class ZoomToCursorGlobeController extends GlobeController {
     // only for pinch/touch — so there is no reliable hook to clear a
     // ViewState-based sentinel after a wheel scroll session ends.
     // A simple timestamp lets us detect when a new scroll burst has started
-    // (> BURST_TIMEOUT_MS since the last off-globe tick) so cursor-anchored
+    // (after 200 ms without an off-globe tick) so cursor-anchored
     // zoom can resume naturally on the next independent scroll.
     let offGlobeZoomAt: number | null = null;
 
@@ -124,19 +159,17 @@ class ZoomToCursorGlobeController extends GlobeController {
         return clamp(zoom, minZoom + zoomAdjustment, maxZoom + zoomAdjustment);
       }
 
-      // Exact zoom-to-cursor. deck.gl 9.x's GlobeController does not keep the point
-      // under the cursor fixed while zooming, in two ways we work around here:
-      //   1. Its GlobeState.zoom() ignores the cursor and zooms toward the center.
-      //   2. Its GlobeViewport.panByPosition is a lossy, *linearized* 3-arg
-      //      rotation (longitude += (0.25/scale)*(startPixel-pixel), re-derives
-      //      zoom). Using it per wheel tick accumulates error, so after a long
-      //      continuous zoom the point ends up noticeably shifted from what was
-      //      originally under the cursor.
-      // The recenter below is an *exact absolute* translation: unproject the
-      // cursor pixel in the zoomed viewport to get the geo point currently under it,
-      // then shift the center by (anchor - thatPoint). No zoom coupling, no
-      // rotationSpeed, and it applies to zoom-in and zoom-out symmetrically, so
-      // there is no per-tick accumulated drift.
+      zoomStart({pos}: {pos: [number, number]}) {
+        const props = this.getViewportProps();
+        const viewport = this.makeViewport(props);
+        return this._getUpdatedState({
+          startZoomLngLat: isPixelOnGlobe(viewport, pos) ? viewport.unproject(pos) : null,
+          // Pinch scale is cumulative. Store its starting zoom at the equator
+          // so moving the camera in latitude never changes the gesture's scale.
+          startZoom: props.zoom - zoomAdjust(props.latitude) + zoomAdjust(0)
+        });
+      }
+
       zoom({
         pos,
         startPos,
@@ -146,85 +179,47 @@ class ZoomToCursorGlobeController extends GlobeController {
         startPos?: [number, number];
         scale: number;
       }) {
-        let {startZoom, startZoomLngLat} = (this as any).getState();
-        const currentProps = (this as any).getViewportProps();
+        const {startZoom, startZoomLngLat} = this.getState();
+        const props = this.getViewportProps();
+        const latitudeAdjustment = zoomAdjust(props.latitude) - zoomAdjust(0);
+        const equatorZoom = this._constrainZoom(
+          (startZoom ?? props.zoom - latitudeAdjustment) + Math.log2(scale),
+          {...props, latitude: 0}
+        );
+        const zoom = equatorZoom + latitudeAdjustment;
 
-        if (!startZoomLngLat) {
-          // Wheel zoom: re-derive anchor each tick (pinch sets it once in zoomStart).
-          startZoom = currentProps.zoom;
-
-          // Suppress cursor-anchoring when the cursor is off-globe or when a
-          // recent tick was off-globe (within BURST_TIMEOUT_MS).  deck.gl never
-          // calls zoomEnd() for wheel events so we track the session with the
-          // closure variable `offGlobeZoomAt` rather than ViewState.
-          const BURST_TIMEOUT_MS = 200;
+        let anchor = startZoomLngLat;
+        if (startZoom == null) {
+          const anchorViewport = this.makeViewport(props);
+          const anchorPixel = startPos || pos;
           const now = Date.now();
-          const anchorViewport = (this as any).makeViewport(currentProps);
-          const onGlobe = isPixelOnGlobe(anchorViewport, startPos || pos);
-
-          if (!onGlobe) offGlobeZoomAt = now;
-
-          if (!onGlobe || (offGlobeZoomAt !== null && now - offGlobeZoomAt < BURST_TIMEOUT_MS)) {
-            const zoom = (this as any)._constrainZoom(startZoom + Math.log2(scale));
-            return (this as any)._getUpdatedState({zoom});
+          if (!isPixelOnGlobe(anchorViewport, anchorPixel)) {
+            offGlobeZoomAt = now;
+          } else if (offGlobeZoomAt === null || now - offGlobeZoomAt >= 200) {
+            offGlobeZoomAt = null;
+            anchor = anchorViewport.unproject(anchorPixel);
           }
-
-          offGlobeZoomAt = null;
-          startZoomLngLat = (this as any)._unproject(startPos) || (this as any)._unproject(pos);
+        }
+        if (!anchor || !Number.isFinite(anchor[0]) || !Number.isFinite(anchor[1])) {
+          return this._getUpdatedState({zoom});
         }
 
-        const zoom = (this as any)._constrainZoom(startZoom + Math.log2(scale));
-
-        if (!startZoomLngLat) {
-          return (this as any)._getUpdatedState({zoom});
-        }
-
-        // Zoom-out (scale < 1): exact cursor anchoring is unstable near the limb
-        // (non-linear geo-to-pixel mapping pulls the view toward the poles).
-        // Instead, gently steer the center toward the cursor location per tick.
-        if (scale < 1) {
-          if (
-            !Array.isArray(startZoomLngLat) ||
-            !Number.isFinite(startZoomLngLat[0]) ||
-            !Number.isFinite(startZoomLngLat[1])
-          ) {
-            return (this as any)._getUpdatedState({zoom});
-          }
-
-          // Per-tick lerp strength scales with zoom-out amount; clamped to avoid overshoot.
-          const t = Math.min(1, (1 - scale) * 0.11);
-
-          // Shortest-path longitude interpolation (handles antimeridian wrap).
-          let dLng = startZoomLngLat[0] - currentProps.longitude;
-          if (dLng > 180) dLng -= 360;
-          if (dLng < -180) dLng += 360;
-
-          return (this as any)._getUpdatedState({
-            zoom,
-            longitude: currentProps.longitude + dLng * t,
-            latitude: currentProps.latitude + (startZoomLngLat[1] - currentProps.latitude) * t
-          });
-        }
-
-        const zoomedViewport = (this as any).makeViewport({
-          ...currentProps,
-          zoom
+        const equatorViewport = this.makeViewport({
+          ...props,
+          longitude: 0,
+          latitude: 0,
+          zoom: equatorZoom
         });
-
-        // Zoom-in: exact anchor — unproject the cursor in the post-zoom viewport and
-        // shift the center so the grabbed geo point lands back under the cursor.
-        // Guard with isPixelOnGlobe: if pos moved off-globe during a fast pinch,
-        // fall back to center zoom.
-        if (!isPixelOnGlobe(zoomedViewport, pos)) {
-          return (this as any)._getUpdatedState({zoom});
+        // A shrinking globe can leave the cursor over space. At that scale
+        // no rotation could place a surface point there.
+        if (!isPixelOnGlobe(equatorViewport, pos)) {
+          return this._getUpdatedState({zoom});
         }
 
-        const fromPosition = zoomedViewport.unproject(pos);
-
-        return (this as any)._getUpdatedState({
-          zoom,
-          longitude: startZoomLngLat[0] - fromPosition[0] + zoomedViewport.longitude,
-          latitude: startZoomLngLat[1] - fromPosition[1] + zoomedViewport.latitude
+        const center = centerForZoomAnchor(equatorViewport, pos, anchor, props.latitude);
+        return this._getUpdatedState({
+          ...center,
+          zoom: equatorZoom + (zoomAdjust(center.latitude) - zoomAdjust(0))
         });
       }
 
