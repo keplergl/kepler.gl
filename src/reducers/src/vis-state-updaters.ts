@@ -241,6 +241,7 @@ import {
   setFilterGpuMode,
   sortDatasetByColumn
 } from '@kepler.gl/table';
+import {getPickedLayer, isPickFromLayer, rememberPickedLayer} from './tooltip-picking';
 import {remapChartsForDataset} from './column-edit-reconcile';
 import * as chartFilters from './chart-cross-filter';
 import {
@@ -1309,8 +1310,8 @@ export function layerTypeChangeUpdater(
 
   let newState = {
     ...state,
-    clicked: oldLayer.isLayerHovered(clicked) ? undefined : clicked,
-    hoverInfo: oldLayer.isLayerHovered(hoverInfo) ? undefined : hoverInfo
+    clicked: isPickFromLayer(oldLayer, clicked) ? undefined : clicked,
+    hoverInfo: isPickFromLayer(oldLayer, hoverInfo) ? undefined : hoverInfo
   };
 
   const {layerData, layer} = calculateLayerData(newLayer, newState);
@@ -1514,8 +1515,8 @@ function clearChangedDonutInteractions(
   if (layerType !== 'donut' || !dataChanged) return state;
   return {
     ...state,
-    clicked: layer.isLayerHovered(state.clicked) ? undefined : state.clicked,
-    hoverInfo: layer.isLayerHovered(state.hoverInfo) ? undefined : state.hoverInfo
+    clicked: isPickFromLayer(layer, state.clicked) ? undefined : state.clicked,
+    hoverInfo: isPickFromLayer(layer, state.hoverInfo) ? undefined : state.hoverInfo
   };
 }
 
@@ -2587,8 +2588,8 @@ export function removeLayerUpdater<T extends VisState>(
     layers: filterOutById(layerToRemove.id)(layers),
     layerData: removeElementAtIndex(idx)(layerData),
     layerOrder: removeElementFromLayerOrder(layerOrder, layerToRemove.id),
-    clicked: layerToRemove.isLayerHovered(clicked) ? undefined : clicked,
-    hoverInfo: layerToRemove.isLayerHovered(hoverInfo) ? undefined : hoverInfo,
+    clicked: isPickFromLayer(layerToRemove, clicked) ? undefined : clicked,
+    hoverInfo: isPickFromLayer(layerToRemove, hoverInfo) ? undefined : hoverInfo,
     splitMaps: removeLayerFromSplitMaps(state.splitMaps, layerToRemove),
     // Only replace interactionConfig when a controller actually listed this layer.
     // Partial test states omit it, and adding the key would change that shape.
@@ -3790,7 +3791,7 @@ export const layerHoverUpdater = (
   ...state,
   hoverInfo: {
     // deck.gl info is mutable
-    ...action.info,
+    ...rememberPickedLayer(state.layers, action.info),
     ...(Number.isFinite(action.mapIndex) ? {mapIndex: action.mapIndex} : {})
   }
 });
@@ -3868,7 +3869,7 @@ export const layerClickUpdater = (
         pinned: state.mousePos.pinned ? null : cloneDeep(state.mousePos)
       }
     : state.mousePos,
-  clicked: action.info && action.info.picked ? action.info : null
+  clicked: action.info?.picked ? rememberPickedLayer(state.layers, action.info) : null
 });
 
 /**
@@ -4367,8 +4368,17 @@ export function refreshDatasetSuccessUpdater(
     };
   }
 
+  // Picks identify rows by index, which a full refresh can reorder. Without
+  // stable feature IDs, release only picks that refer to the replaced data.
+  const isRefreshedPick = (info: VisState['clicked'] | VisState['hoverInfo']) =>
+    getPickedLayer(state.layers, info)?.config.dataId === dataId;
+  const nextPickingState = {
+    ...state,
+    clicked: isRefreshedPick(state.clicked) ? null : state.clicked,
+    hoverInfo: isRefreshedPick(state.hoverInfo) ? clearHoverPick(state.hoverInfo) : state.hoverInfo
+  };
   if (!schemaUnchanged) {
-    return rebindLayersAndFiltersAfterSchemaChange(state, dataId, datasets);
+    return rebindLayersAndFiltersAfterSchemaChange(nextPickingState, dataId, datasets);
   }
 
   // Rebuild domains from all datasets in a synced filter, keeping its selection
@@ -4380,7 +4390,7 @@ export function refreshDatasetSuccessUpdater(
     const domainSteps = mergeFilterDomain(filter, datasets);
     return domainSteps ? {...filter, domain: domainSteps.domain, step: domainSteps.step} : filter;
   });
-  const nextState = reapplyFiltersAndLayerData({...state, datasets, filters}, dataId);
+  const nextState = reapplyFiltersAndLayerData({...nextPickingState, datasets, filters}, dataId);
   return {
     ...nextState,
     filters: nextState.filters.map(filter =>
@@ -6274,6 +6284,11 @@ export function updateFileLoadingProgressUpdater(state, {fileName, progress}) {
   return pick_('fileLoadingProgress')(pick_(fileName)(merge_(progress)))(state);
 }
 
+function clearHoverPick(hoverInfo: VisState['hoverInfo']): VisState['hoverInfo'] {
+  // The map popover still needs the pointer's map index and coordinate.
+  return {...hoverInfo, picked: false, object: null, index: -1, layer: null};
+}
+
 type BinInputs = {data?: unknown; _filterData?: unknown};
 
 function clearStaleBinPicks(
@@ -6291,11 +6306,8 @@ function clearStaleBinPicks(
 
   const {clicked, hoverInfo} = picks;
   return {
-    clicked: layer.isLayerHovered(clicked) ? null : clicked,
-    // Keep the pointer's map and coordinate for the coordinate tooltip.
-    hoverInfo: layer.isLayerHovered(hoverInfo)
-      ? {...hoverInfo, picked: false, object: null, index: -1, layer: null}
-      : hoverInfo
+    clicked: isPickFromLayer(layer, clicked) ? null : clicked,
+    hoverInfo: isPickFromLayer(layer, hoverInfo) ? clearHoverPick(hoverInfo) : hoverInfo
   };
 }
 

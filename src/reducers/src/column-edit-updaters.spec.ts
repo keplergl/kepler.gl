@@ -237,6 +237,42 @@ function withCities(): VisState {
   return state;
 }
 
+function withPointLayers(...dataIds: string[]): VisState {
+  return dataIds.reduce(
+    (state, dataId) =>
+      reduceVisState(
+        state,
+        VisStateActions.addLayer({
+          id: `${dataId}-points`,
+          type: 'point',
+          config: {dataId, columns: {lat: 'lat', lng: 'lng'}}
+        })
+      ),
+    withTables(...dataIds.map(id => makeCities(id)))
+  );
+}
+
+function pickPoint(state: VisState, idx: number, id = state.layers[idx].id) {
+  return {
+    picked: true,
+    index: 0,
+    object: {index: 0},
+    coordinate: [-122.4, 37.7],
+    x: 0,
+    y: 0,
+    layer: {id, props: {id, idx}}
+  };
+}
+
+function refreshReorderedRows(state: VisState, dataId: string): VisState {
+  const {fields, dataContainer} = state.datasets[dataId];
+  const rows = [1, 0].map(index => dataContainer.rowAsArray(index));
+  return reduceVisState(
+    state,
+    VisStateActions.refreshDatasetSuccess(dataId, {notModified: false, data: {fields, rows}})
+  );
+}
+
 describe('column edits', () => {
   beforeEach(() => {
     drainTasksForTesting();
@@ -948,6 +984,112 @@ describe('column edits', () => {
       etag: 'valid-snapshot'
     });
     expect(state.datasets.cities.metadata?.refreshError).toBeUndefined();
+  });
+
+  test('refresh discards picks from the replaced dataset only when its rows change', () => {
+    let state = withCities();
+    const picked = pickPoint(state, 0);
+    state = {...state, clicked: picked, hoverInfo: picked};
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {data: null, notModified: true})
+    );
+    expect(state.clicked).toBe(picked);
+    expect(state.hoverInfo).toBe(picked);
+    const expectedFirstRow = state.datasets.cities.dataContainer.rowAsArray(1);
+    state = refreshReorderedRows(state, 'cities');
+    expect(state.datasets.cities.dataContainer.rowAsArray(0)).toEqual(expectedFirstRow);
+    expect(state.clicked).toBeNull();
+    expect(state.hoverInfo).toMatchObject({picked: false, object: null, layer: null, index: -1});
+  });
+
+  test('refreshing the hovered dataset keeps the other pin on the active map', () => {
+    let state = withPointLayers('cities', 'stations');
+    const pinned = pickPoint(state, 0);
+    const hovered = pickPoint(state, 1);
+    state = reduceVisState(state, VisStateActions.onLayerClick(pinned));
+    state = reduceVisState(state, VisStateActions.onLayerHover(hovered, 1));
+
+    state = refreshReorderedRows(state, 'stations');
+
+    expect(state.clicked).toBe(pinned);
+    expect(state.hoverInfo).toMatchObject({
+      mapIndex: 1,
+      coordinate: hovered.coordinate,
+      picked: false,
+      object: null,
+      layer: null,
+      index: -1
+    });
+  });
+
+  test.each(['cities-points', 'custom-deck-pass'])(
+    'a pin from %s follows its layer after removal and closes only on its own refresh',
+    deckId => {
+      let state = withPointLayers('first', 'cities', 'stations');
+      const pinned = pickPoint(state, 1, deckId);
+      state = reduceVisState(state, VisStateActions.onLayerClick(pinned));
+      state = reduceVisState(state, VisStateActions.removeLayer('first-points'));
+
+      state = refreshReorderedRows(state, 'stations');
+      const tooltip = getLayerHoverProp({
+        ...state,
+        hoverInfo: state.clicked,
+        layersToRender: {'cities-points': true, 'stations-points': true}
+      });
+      expect(tooltip?.layer.config.dataId).toBe('cities');
+      expect(tooltip?.data).toEqual(state.datasets.cities.dataContainer.row(0));
+
+      state = refreshReorderedRows(state, 'cities');
+      expect(state.clicked).toBeNull();
+    }
+  );
+
+  test('a rain-fill contour pick belongs to rain even when a second layer is named rain-fill', () => {
+    let state = withTables(makeCities('observations'), makeCities('forecast'));
+    for (const [id, dataId] of [
+      ['rain', 'observations'],
+      ['rain-fill', 'forecast']
+    ]) {
+      state = reduceVisState(
+        state,
+        VisStateActions.addLayer({
+          id,
+          type: 'contour',
+          config: {dataId, columns: {lat: 'lat', lng: 'lng', value: 'pop'}}
+        })
+      );
+    }
+    const object = {properties: {below: false, threshold: 10, rank: 0}};
+    const [fill] = state.layers[0].renderLayer({
+      idx: 0,
+      visible: true,
+      data: {data: [object]},
+      mapState: {zoom: 10}
+    });
+    expect(fill.id).toBe('rain-fill');
+    const pick = {picked: true, index: 0, x: 0, y: 0, object, layer: fill};
+    state = reduceVisState(state, VisStateActions.onLayerClick(pick));
+    // Custom renderers can supply just the deck.gl ID and Kepler layer index.
+    const customFill = {id: fill.id, props: {idx: 0, id: fill.id}};
+    state = reduceVisState(state, VisStateActions.onLayerHover({...pick, layer: customFill}, 0));
+
+    state = refreshReorderedRows(state, 'forecast');
+    for (const hoverInfo of [state.clicked, state.hoverInfo]) {
+      const tooltip = getLayerHoverProp({
+        ...state,
+        hoverInfo,
+        layersToRender: {rain: true, 'rain-fill': true}
+      });
+      expect(tooltip?.layer.id).toBe('rain');
+    }
+    state = reduceVisState(state, VisStateActions.removeLayer('rain-fill'));
+    expect(state.clicked?.picked).toBe(true);
+    expect(state.hoverInfo?.picked).toBe(true);
+
+    state = refreshReorderedRows(state, 'observations');
+    expect(state.clicked).toBeNull();
+    expect(state.hoverInfo).toMatchObject({picked: false, mapIndex: 0});
   });
 
   test.each(['fillOpacityField', 'drawOrderField'])(
