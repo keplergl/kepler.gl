@@ -1140,6 +1140,27 @@ export function findPointFieldPairs(fields: Field[]): FieldPair[] {
   return pairs.concat(camelCasePairs);
 }
 
+const ZONE_FREE_ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
+// Split before converting to Number so fractional epoch strings keep their original precision.
+function epochStringSortKey(value: string, format: string): [number | null, string?] {
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!match) return [null];
+  const [, sign, whole, decimal = ''] = match;
+  const places = format === 'x' ? 3 : 0; // x is seconds, X is milliseconds.
+  const millis = Number(sign + whole + decimal.slice(0, places).padEnd(places, '0'));
+  if (!isNumber(millis)) return [null];
+  const tail = decimal.slice(places).replace(/0+$/, '');
+  if (!tail) return [millis];
+  if (sign === '-') {
+    // Express pre-epoch values relative to the preceding whole millisecond.
+    const unit = BigInt('1' + '0'.repeat(tail.length));
+    const remainder = (unit - BigInt(tail)).toString().padStart(tail.length, '0');
+    return [millis - 1, `0.${remainder}`];
+  }
+  return [millis, `0.${tail}`];
+}
+
 /**
  *
  * @param dataset
@@ -1174,7 +1195,15 @@ export function sortDatasetByColumn(
     field.type === ALL_FIELD_TYPES.timestamp
       ? dataContainer.mapIndex(({index}) => {
           const raw = dataContainer.valueAt(index, fieldIndex);
-          const time = timeToUnixMilli(raw, field.format || '');
+          if (typeof raw === 'string' && (field.format === 'x' || field.format === 'X')) {
+            const [millis, fraction] = epochStringSortKey(raw, field.format);
+            if (fraction) fractions[index] = fraction;
+            return millis;
+          }
+          // Zone-free ISO values are UTC. Use the precision in the cell, even if the
+          // column format was inferred from a value without fractional seconds.
+          const zoneFree = typeof raw === 'string' && ZONE_FREE_ISO_TIMESTAMP.test(raw);
+          const time = timeToUnixMilli(zoneFree ? `${raw}Z` : raw, field.format || '');
           if (!isNumber(time)) return null;
           // Keep digits after milliseconds through the last nonzero digit for exact ties.
           const digits = typeof raw === 'string' && /:\d{1,2}[.,]\d{3}(\d*[1-9])/.exec(raw)?.[1];

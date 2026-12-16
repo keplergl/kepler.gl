@@ -314,6 +314,37 @@ test('#DatasetSchema -> reopened timestamps sort within a millisecond', t => {
   t.end();
 });
 
+for (const [label, times] of [
+  [
+    'zone-free ISO timestamps with mixed precision',
+    [
+      '2024-01-01T00:00:00',
+      '2024-01-01T00:00:00.900',
+      '2024-01-01T00:00:00.100',
+      '1969-12-31T23:59:59.999999999',
+      '1969-12-31T23:59:59.999999998'
+    ]
+  ],
+  [
+    'fractional Unix seconds stored as strings',
+    ['1700000000', '1700000000.900', '1700000000.100', '-1.000000001', '-1.000000002']
+  ]
+]) {
+  test(`#DatasetSchema -> reopens and sorts ${label}`, t => {
+    const table = reloadDataset({
+      id: 'events',
+      fields: [{name: 'time', type: 'timestamp'}],
+      allData: times.map(time => [time])
+    });
+    t.equal(table.getColumnField('time').type, 'timestamp');
+    sortDatasetByColumn(table, 'time', 'ASCENDING');
+    t.deepEqual(table.sortOrder, [4, 3, 0, 2, 1], 'sorts ascending');
+    sortDatasetByColumn(table, 'time', 'DESCENDING');
+    t.deepEqual(table.sortOrder, [1, 2, 0, 3, 4], 'sorts descending');
+    t.end();
+  });
+}
+
 test('#DatasetSchema -> separated native GeoArrow points survive JSON save and reopen', t => {
   for (const withZ of [false, true]) {
     const pointType = new arrow.Struct([
