@@ -41,7 +41,9 @@ import {ColorRange, ColorUI, Filter, NestedPartial, RGBColor} from '@kepler.gl/t
 import {generateHashId} from '@kepler.gl/common-utils';
 import {
   applyDefaultFormat,
+  computePolygonFilteredIndexByLayer,
   getFilterFunction,
+  mergePolygonLayerIndexes,
   runGpuFilterForPlot,
   updateColorRangeByMatchingPalette,
   updateCustomColorRangeByColorUI,
@@ -236,10 +238,7 @@ function fieldNameForFilter(
   return typeof name === 'string' && name ? name : null;
 }
 
-/**
- * Rebuild CPU filteredIndex without this chart's own select/multiSelect filters
- * so category bins stay visible after a cross-filter click.
- */
+/** Rebuild the chart's rows with its own CPU filters excluded. */
 function cpuIndexExcludingFilterIds(
   dataset: Datasets[string],
   dataId: string,
@@ -255,16 +254,24 @@ function cpuIndexExcludingFilterIds(
   if (remaining.length === cpuFilters.length) {
     return undefined;
   }
-  if (!remaining.length) {
-    return dataset.allIndexes;
-  }
-  const {dataContainer, fields = []} = dataset;
+  const {allIndexes, dataContainer, fields = []} = dataset;
   const funcs = remaining.map(filter => {
     const fieldName = fieldNameForFilter(filter, dataId);
     const field = fieldName ? fields.find(item => item.name === fieldName) || null : null;
     return getFilterFunction(field, dataId, filter as Filter, layers, dataContainer);
   });
-  return dataset.allIndexes.filter(index => funcs.every(fn => fn({index})));
+  const baseIndex = funcs.length
+    ? allIndexes.filter(index => funcs.every(fn => fn({index})))
+    : allIndexes;
+  // Cached polygon indexes include the chart's selection. Apply the polygons to the rebuilt rows.
+  const polygonIndexes = computePolygonFilteredIndexByLayer(
+    dataset.filterRecord?.fixedDomain || [],
+    layers,
+    dataId,
+    dataContainer,
+    baseIndex
+  );
+  return mergePolygonLayerIndexes(baseIndex, polygonIndexes);
 }
 
 /**
@@ -301,15 +308,11 @@ function toMapFilteredChartDataset(
       ? getGpuFilterProps(remainingGpuFilters, dataset.id, dataset.fields)
       : dataset.gpuFilter;
   const plotSource =
-    cpuIndex || gpuFilter !== dataset.gpuFilter
-      ? ({
-          ...dataset,
-          gpuFilter,
-          filteredIndex: cpuIndex || dataset.filteredIndex
-        } as typeof dataset)
-      : dataset;
+    gpuFilter === dataset.gpuFilter ? dataset : ({...dataset, gpuFilter} as typeof dataset);
   const filteredIndex =
-    plotSource.gpuFilter?.filterValueAccessor != null ? runGpuFilterForPlot(plotSource) : cpuIndex;
+    plotSource.gpuFilter?.filterValueAccessor != null
+      ? runGpuFilterForPlot(plotSource, undefined, undefined, cpuIndex)
+      : cpuIndex;
   return toChartableDataset(dataset, filteredIndex ? {filteredIndex} : undefined);
 }
 
