@@ -2456,6 +2456,28 @@ export const removeFilterUpdater = (
   {idx}: VisStateActions.RemoveFilterUpdaterAction
 ): VisState => refreshAfterFilterRemoval(chartFilters.removeFilterSelection(state, idx));
 
+function removePolygonFilterToSketch(
+  state: VisState,
+  idx: number,
+  feature: Feature,
+  selectSketch: boolean
+): VisState {
+  const nextState = removeFilterUpdater(state, {idx});
+  if (!feature?.geometry) {
+    return nextState;
+  }
+
+  const sketch = toSketchFeature(feature);
+  return {
+    ...nextState,
+    editor: {
+      ...nextState.editor,
+      features: [...nextState.editor.features, sketch],
+      selectedFeature: selectSketch ? sketch : nextState.editor.selectedFeature
+    }
+  };
+}
+
 function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.FilterRemoval<S>): S {
   const {state, removed, newFilters} = change;
   if (!removed.length) {
@@ -2570,7 +2592,6 @@ export function removeLayerUpdater<T extends VisState>(
     // Only replace interactionConfig when a controller actually listed this layer.
     // Partial test states omit it, and adding the key would change that shape.
     ...(interactionConfig !== state.interactionConfig ? {interactionConfig} : {})
-    // TODO: update filters, create helper to remove layer form filter (remove layerid and dataid) if mapped
   };
 
   return updateAnimationDomain(
@@ -2579,6 +2600,39 @@ export function removeLayerUpdater<T extends VisState>(
       chart => isLayerChartConfig(chart) && chart.layerId === layerToRemove.id
     )
   );
+}
+
+/**
+ * Permanently remove a layer from the map. Reconcile polygon targets while the
+ * layer is still present so the existing filter updater can refilter its dataset.
+ * Internal layer parking uses removeLayerUpdater directly to preserve bindings.
+ */
+export function removeLayerFromMapUpdater(
+  state: VisState,
+  action: VisStateActions.RemoveLayerUpdaterAction
+): VisState {
+  const layerId = Number.isFinite(action.id) ? state.layers[Number(action.id)]?.id : action.id;
+  let nextState = state;
+  if (typeof layerId === 'string' && state.filters) {
+    for (let idx = state.filters.length - 1; idx >= 0; idx--) {
+      const filter = state.filters[idx];
+      if (filter.type !== FILTER_TYPES.polygon || !filter.layerId?.includes(layerId)) {
+        continue;
+      }
+      const layerIds = filter.layerId.filter(id => id !== layerId);
+      if (layerIds.length) {
+        nextState = setFilterUpdater(nextState, {
+          idx,
+          prop: FILTER_UPDATER_PROPS.layerId,
+          value: layerIds
+        });
+      } else {
+        const isSelected = getFilterIdInFeature(nextState.editor.selectedFeature) === filter.id;
+        nextState = removePolygonFilterToSketch(nextState, idx, filter.value, isSelected);
+      }
+    }
+  }
+  return removeLayerUpdater(nextState, action);
 }
 
 /**
@@ -6642,16 +6696,7 @@ export function setPolygonFilterLayerUpdater(
 
     // Last layer removed: turn the filter polygon back into a sketch
     if (!newLayerId.length) {
-      const sketchFeature = toSketchFeature(feature);
-      const stateWithoutFilter = removeFilterUpdater(newState, {idx: filterIdx});
-      return {
-        ...stateWithoutFilter,
-        editor: {
-          ...stateWithoutFilter.editor,
-          features: [...stateWithoutFilter.editor.features, sketchFeature],
-          selectedFeature: sketchFeature
-        }
-      };
+      return removePolygonFilterToSketch(newState, filterIdx, feature, true);
     }
   } else {
     // if we haven't create the polygon filter, create it
