@@ -810,7 +810,10 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
     const indexKey = this.config.animation.enabled ? animationConfig.currentTime : null;
     const filters = (dataset.filterRecord?.cpu || []).filter(
-      filter => filter.type === FILTER_TYPES.multiSelect || filter.type === FILTER_TYPES.select
+      filter =>
+        filter.type === FILTER_TYPES.multiSelect ||
+        filter.type === FILTER_TYPES.select ||
+        filter.type === FILTER_TYPES.range
     );
     // Large spans and shifting the origin of real values can collapse neighbors in float32.
     for (const filter of dataset.filterRecord?.gpu || []) {

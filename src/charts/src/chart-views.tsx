@@ -523,6 +523,7 @@ type ClickHandler = (
   key: string,
   extra?: {
     filterValue?: Array<string | number | boolean>;
+    exclusiveUpper?: boolean;
     filterValueY?: Array<string | number | boolean>;
     x?: string;
     y?: string;
@@ -640,7 +641,11 @@ export function BarChartView({
           <VerticalBarBars>
             {bins.map(bin => {
               const activate = onSelect
-                ? () => onSelect(String(bin.key), {filterValue: bin.filterValue})
+                ? () =>
+                    onSelect(String(bin.key), {
+                      filterValue: bin.filterValue,
+                      ...(bin.exclusiveUpper ? {exclusiveUpper: true} : {})
+                    })
                 : undefined;
               const selected = selectedKey === String(bin.key);
               const negative = bin.value < 0;
@@ -693,7 +698,11 @@ export function BarChartView({
     <ChartWrap className="horizontal-bar-chart">
       {bins.map(bin => {
         const activate = onSelect
-          ? () => onSelect(String(bin.key), {filterValue: bin.filterValue})
+          ? () =>
+              onSelect(String(bin.key), {
+                filterValue: bin.filterValue,
+                ...(bin.exclusiveUpper ? {exclusiveUpper: true} : {})
+              })
           : undefined;
         const selected = selectedKey === String(bin.key);
         return (

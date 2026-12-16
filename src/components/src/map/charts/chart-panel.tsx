@@ -41,10 +41,13 @@ import {ColorRange, ColorUI, Filter, NestedPartial, RGBColor} from '@kepler.gl/t
 import {generateHashId} from '@kepler.gl/common-utils';
 import {
   applyDefaultFormat,
+  computePolygonFilteredIndexByLayer,
   getFilterFunction,
+  mergePolygonLayerIndexes,
   runGpuFilterForPlot,
   updateColorRangeByMatchingPalette,
-  updateCustomColorRangeByColorUI
+  updateCustomColorRangeByColorUI,
+  nextDown
 } from '@kepler.gl/utils';
 
 import {CodeAlt, Settings, Trash, Pin, EyeSeen, EyeUnseen} from '../../common/icons';
@@ -235,10 +238,7 @@ function fieldNameForFilter(
   return typeof name === 'string' && name ? name : null;
 }
 
-/**
- * Rebuild CPU filteredIndex without this chart's own select/multiSelect filters
- * so category bins stay visible after a cross-filter click.
- */
+/** Rebuild the chart's rows with its own CPU filters excluded. */
 function cpuIndexExcludingFilterIds(
   dataset: Datasets[string],
   dataId: string,
@@ -254,16 +254,24 @@ function cpuIndexExcludingFilterIds(
   if (remaining.length === cpuFilters.length) {
     return undefined;
   }
-  if (!remaining.length) {
-    return dataset.allIndexes;
-  }
-  const {dataContainer, fields = []} = dataset;
+  const {allIndexes, dataContainer, fields = []} = dataset;
   const funcs = remaining.map(filter => {
     const fieldName = fieldNameForFilter(filter, dataId);
     const field = fieldName ? fields.find(item => item.name === fieldName) || null : null;
     return getFilterFunction(field, dataId, filter as Filter, layers, dataContainer);
   });
-  return dataset.allIndexes.filter(index => funcs.every(fn => fn({index})));
+  const baseIndex = funcs.length
+    ? allIndexes.filter(index => funcs.every(fn => fn({index})))
+    : allIndexes;
+  // Cached polygon indexes include the chart's selection. Apply the polygons to the rebuilt rows.
+  const polygonIndexes = computePolygonFilteredIndexByLayer(
+    dataset.filterRecord?.fixedDomain || [],
+    layers,
+    dataId,
+    dataContainer,
+    baseIndex
+  );
+  return mergePolygonLayerIndexes(baseIndex, polygonIndexes);
 }
 
 /**
@@ -300,15 +308,11 @@ function toMapFilteredChartDataset(
       ? getGpuFilterProps(remainingGpuFilters, dataset.id, dataset.fields)
       : dataset.gpuFilter;
   const plotSource =
-    cpuIndex || gpuFilter !== dataset.gpuFilter
-      ? ({
-          ...dataset,
-          gpuFilter,
-          filteredIndex: cpuIndex || dataset.filteredIndex
-        } as typeof dataset)
-      : dataset;
+    gpuFilter === dataset.gpuFilter ? dataset : ({...dataset, gpuFilter} as typeof dataset);
   const filteredIndex =
-    plotSource.gpuFilter?.filterValueAccessor != null ? runGpuFilterForPlot(plotSource) : cpuIndex;
+    plotSource.gpuFilter?.filterValueAccessor != null
+      ? runGpuFilterForPlot(plotSource, undefined, undefined, cpuIndex)
+      : cpuIndex;
   return toChartableDataset(dataset, filteredIndex ? {filteredIndex} : undefined);
 }
 
@@ -571,6 +575,7 @@ export function ChartPanelContentFactory(
         key: string,
         extra?: {
           filterValue?: Array<string | number | boolean>;
+          exclusiveUpper?: boolean;
           filterValueY?: Array<string | number | boolean>;
           x?: string;
           y?: string;
@@ -597,7 +602,12 @@ export function ChartPanelContentFactory(
           return;
         }
 
-        const filterValueX = toCrossFilterValue(extra?.filterValue, key);
+        const raw = extra?.filterValue;
+        // Map ranges include both boundaries, while d3's interior bins are half-open.
+        const filterValueX =
+          extra?.exclusiveUpper && typeof raw?.[0] === 'number' && typeof raw[1] === 'number'
+            ? [raw[0], Math.max(raw[0], nextDown(raw[1]))]
+            : toCrossFilterValue(raw, key);
         const xField = fields[0];
         const yField = fields[1];
 
@@ -626,9 +636,7 @@ export function ChartPanelContentFactory(
           return;
         }
 
-        // Numeric/time bins pass [min, max]; categories pass [key]. Never pass the
-        // display label alone when a numeric filterValue is available.
-        visStateActions?.createOrUpdateFilter(filterId, chart.dataId, xField, filterValueX);
+        // Register the owner before creating the filter so numeric bars use the exact range test.
         visStateActions?.updateChart(chart.id, {
           crossFilter: {
             enabled: true,
@@ -637,6 +645,7 @@ export function ChartPanelContentFactory(
             value: {x: key}
           }
         });
+        visStateActions?.createOrUpdateFilter(filterId, chart.dataId, xField, filterValueX);
       },
       [visStateActions]
     );
