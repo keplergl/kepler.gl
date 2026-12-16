@@ -3,7 +3,14 @@
 
 import test from 'tape';
 import * as arrow from 'apache-arrow';
-import {LayerManager, MapView} from '@deck.gl/core';
+import {
+  _GlobeViewport as GlobeViewport,
+  _LayersPass as LayersPass,
+  LayerManager,
+  MapView,
+  UNIT,
+  WebMercatorViewport
+} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
 import {visStateSchemaV1} from '@kepler.gl/schemas';
 import {iconAngleAccessor} from '../../../src/layers/src/icon-layer/icon-layer';
@@ -824,6 +831,83 @@ test('#IconLayer -> angle persistence and field changes', t => {
   next = layer.formatLayerData({[dataId]: updatedDataset}, data);
   t.notEqual(next.data, data.data, 'data changes rebuild the instance rows');
   t.equal(next.getAngle(next.data[0]), -45, 'updated data uses the new angle');
+  t.end();
+});
+
+test('#IconLayer -> projected radius survives projection switches and globe rotation', t => {
+  const datasets = {[dataId]: preparedDataset};
+  const layer = testCreateLayerFromConfig(t, {
+    layer: {type: 'icon', id: 'icon-size', config: {dataId, columns}},
+    datasets
+  });
+  const data = layer.formatLayerData(datasets);
+  const row = data.data[0];
+  const position = data.getPosition(row);
+  const [longitude, latitude] = position;
+  const mapState = {...INITIAL_MAP_STATE, longitude, latitude, zoom: 4, width: 800, height: 600};
+  const manager = new LayerManager(device, {viewport: new WebMercatorViewport(mapState)});
+  const pass = new LayersPass(device);
+  const radii = (globe, camera = mapState) => {
+    const viewport = globe ? new GlobeViewport(camera) : new WebMercatorViewport(camera);
+    manager.activateViewport(viewport);
+    const [base, highlight] = layer.renderLayer({
+      data,
+      idx: 0,
+      mapState: {...camera, globe: {enabled: globe}},
+      gpuFilter: preparedDataset.gpuFilter,
+      interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+      visible: true,
+      objectHovered: {picked: true, object: row, layer: {props: {id: layer.id}}}
+    });
+    manager.setLayers([base, highlight]);
+    pass.render({pass: 'screen', layers: manager.getLayers(), viewports: [viewport]});
+    const pixelsPerMeter = viewport.getDistanceScales(position).unitsPerMeter[2] * viewport.scale;
+    // Read the uploaded radius and draw uniforms. This isolates size from perspective
+    // foreshortening as an icon moves away from the center of the globe.
+    return [base, highlight].map(composite => {
+      const mesh = composite.getSubLayers()[0];
+      const radius = mesh.getAttributeManager().getAttributes().instanceRadius.value[0];
+      const {scatterplot, globeMode} = mesh.state.model.shaderInputs.getUniformValues();
+      const pixelsPerUnit =
+        scatterplot.radiusUnits === UNIT.common ? viewport.scale : pixelsPerMeter;
+      const pixels = Math.min(
+        radius * scatterplot.radiusScale * pixelsPerUnit,
+        scatterplot.radiusMaxPixels
+      );
+      return pixels * Math.abs(globeMode.globeModeMod);
+    });
+  };
+
+  try {
+    const rotatedLatitude = latitude - 10;
+    const cosLatitude = degrees => Math.cos((degrees * Math.PI) / 180);
+    // GlobeController changes stored zoom during a pan to preserve camera distance.
+    const rotated = {
+      ...mapState,
+      latitude: rotatedLatitude,
+      zoom: mapState.zoom + Math.log2(cosLatitude(rotatedLatitude) / cosLatitude(latitude))
+    };
+    for (const fixedRadius of [true, false]) {
+      layer.updateLayerVisConfig({fixedRadius});
+      data.getRadius = fixedRadius ? () => 50000 : 10;
+      const flat = radii(false);
+      t.ok(flat[0] > 0, 'fixture has a visible radius');
+      for (const [mode, sizes] of [
+        ['globe', radii(true)],
+        ['rotated globe', radii(true, rotated)],
+        ['back in 2D', radii(false)]
+      ]) {
+        for (const size of sizes) {
+          t.ok(
+            Math.abs(size / flat[0] - 1) < 0.001,
+            `${fixedRadius ? 'fixed' : 'zoom-scaled'} icon and highlight keep their size ${mode}`
+          );
+        }
+      }
+    }
+  } finally {
+    manager.finalize();
+  }
   t.end();
 });
 
