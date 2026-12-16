@@ -1169,11 +1169,19 @@ export function sortDatasetByColumn(
 
   // Parse timestamps once per row and let the existing null ordering handle invalid dates.
   const field = fields[fieldIndex];
+  const fractions: string[] = [];
   const timestamps =
     field.type === ALL_FIELD_TYPES.timestamp
-      ? dataContainer.mapIndex(row => {
-          const time = field.valueAccessor(row);
-          return isNumber(time) ? time : null;
+      ? dataContainer.mapIndex(({index}) => {
+          const raw = dataContainer.valueAt(index, fieldIndex);
+          const time = timeToUnixMilli(raw, field.format || '');
+          if (!isNumber(time)) return null;
+          // Keep digits after milliseconds through the last nonzero digit for exact ties.
+          const digits = typeof raw === 'string' && /:\d{1,2}[.,]\d{3}(\d*[1-9])/.exec(raw)?.[1];
+          if (digits) {
+            fractions[index] = `0.${digits}`;
+          }
+          return time;
         })
       : null;
   const valueAt = (index: number) =>
@@ -1186,6 +1194,14 @@ export function sortDatasetByColumn(
       return 1;
     } else if (notNullorUndefined(value1) && !notNullorUndefined(value2)) {
       return -1;
+    }
+    if ((fractions[a] || fractions[b]) && Math.floor(value1) === Math.floor(value2)) {
+      // Numeric timestamps can already contain a fractional millisecond.
+      const millisecond = Math.floor(value1);
+      return sortFunction(
+        fractions[a] ?? value1 - millisecond,
+        fractions[b] ?? value2 - millisecond
+      );
     }
     return sortFunction(value1, value2);
   });

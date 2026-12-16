@@ -6,7 +6,7 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import SchemaManager, {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
 import {DatasetType, DATASET_FORMATS} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
-import {KeplerTable, joinDatasets} from '@kepler.gl/table';
+import {KeplerTable, joinDatasets, sortDatasetByColumn} from '@kepler.gl/table';
 import {exportToJsonString, exportMapToHTML, validateInputData} from '@kepler.gl/utils';
 import {processArrowTable, processKeplerglJSON} from '@kepler.gl/processors';
 import {parseGeoJsonRawFeature} from '@kepler.gl/layers';
@@ -293,6 +293,26 @@ function reloadDataset(saved) {
     validateInputData(parsed.datasets[0].data)
   );
 }
+
+test('#DatasetSchema -> reopened timestamps sort within a millisecond', t => {
+  const table = reloadDataset({
+    id: 'events',
+    fields: [{name: 'time', type: 'timestamp'}],
+    allData: [
+      ['2024-01-01T00:00:00.000Z'],
+      ['2024-01-01T00:00:00.000900Z'],
+      ['2024-01-01T00:00:00.000100Z'],
+      ['2023-12-31T19:00:00.000100001-05:00'],
+      ['2023-12-31T19:00:00.0001-05:00']
+    ]
+  });
+  t.equal(table.getColumnField('time').type, 'timestamp', 'restores the timestamp field');
+  sortDatasetByColumn(table, 'time', 'ASCENDING');
+  t.deepEqual(table.sortOrder, [0, 2, 4, 3, 1], 'orders fractional seconds across UTC offsets');
+  sortDatasetByColumn(table, 'time', 'DESCENDING');
+  t.deepEqual(table.sortOrder, [1, 3, 2, 4, 0], 'retains the input order of equivalent instants');
+  t.end();
+});
 
 test('#DatasetSchema -> separated native GeoArrow points survive JSON save and reopen', t => {
   for (const withZ of [false, true]) {
