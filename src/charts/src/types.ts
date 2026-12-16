@@ -42,6 +42,8 @@ export type ChartBin = {
    * is a `[min, max]` range; for categories it is `[key]`; for booleans `[true]`/`[false]`.
    */
   filterValue?: Array<string | number | boolean>;
+  /** Numeric histogram interior bins exclude their upper boundary. */
+  exclusiveUpper?: boolean;
   series?: ChartBin[];
 };
 

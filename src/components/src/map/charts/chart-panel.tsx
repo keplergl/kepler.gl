@@ -44,7 +44,8 @@ import {
   getFilterFunction,
   runGpuFilterForPlot,
   updateColorRangeByMatchingPalette,
-  updateCustomColorRangeByColorUI
+  updateCustomColorRangeByColorUI,
+  nextDown
 } from '@kepler.gl/utils';
 
 import {CodeAlt, Settings, Trash, Pin, EyeSeen, EyeUnseen} from '../../common/icons';
@@ -571,6 +572,7 @@ export function ChartPanelContentFactory(
         key: string,
         extra?: {
           filterValue?: Array<string | number | boolean>;
+          exclusiveUpper?: boolean;
           filterValueY?: Array<string | number | boolean>;
           x?: string;
           y?: string;
@@ -597,7 +599,12 @@ export function ChartPanelContentFactory(
           return;
         }
 
-        const filterValueX = toCrossFilterValue(extra?.filterValue, key);
+        const raw = extra?.filterValue;
+        // Map ranges include both boundaries, while d3's interior bins are half-open.
+        const filterValueX =
+          extra?.exclusiveUpper && typeof raw?.[0] === 'number' && typeof raw[1] === 'number'
+            ? [raw[0], Math.max(raw[0], nextDown(raw[1]))]
+            : toCrossFilterValue(raw, key);
         const xField = fields[0];
         const yField = fields[1];
 

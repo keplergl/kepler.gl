@@ -311,7 +311,11 @@ function numericGroupMap(
   dataset: ChartableDataset,
   fieldName: string,
   numBins: number
-): {groups: Map<string, number[]>; filterValues: Map<string, Array<string | number | boolean>>} {
+): {
+  groups: Map<string, number[]>;
+  filterValues: Map<string, Array<string | number | boolean>>;
+  exclusiveUpperKeys?: Set<string>;
+} {
   const values = indexes
     .map(idx => ({idx, value: toNumber(dataset.getValue(fieldName, idx))}))
     .filter((d): d is {idx: number; value: number} => d.value !== null);
@@ -331,7 +335,8 @@ function numericGroupMap(
   const bins = hist(values);
   const groups = new Map<string, number[]>();
   const filterValues = new Map<string, Array<string | number | boolean>>();
-  bins.forEach(bin => {
+  const exclusiveUpperKeys = new Set<string>();
+  bins.forEach((bin, index) => {
     const x0 = bin.x0 ?? 0;
     const x1 = bin.x1 ?? x0;
     const key = numericBinKey(x0, x1);
@@ -340,8 +345,9 @@ function numericGroupMap(
       bin.map(d => d.idx)
     );
     filterValues.set(key, [x0, x1]);
+    if (index < bins.length - 1) exclusiveUpperKeys.add(key);
   });
-  return {groups, filterValues};
+  return {groups, filterValues, exclusiveUpperKeys};
 }
 
 function getTimeFloor(interval?: string) {
@@ -677,7 +683,11 @@ export function groupIndexes(
   dataset: ChartableDataset,
   axis: ChartAxis | undefined,
   numBins = DEFAULT_NUM_GROUPS
-): {groups: Map<string, number[]>; filterValues: Map<string, Array<string | number | boolean>>} {
+): {
+  groups: Map<string, number[]>;
+  filterValues: Map<string, Array<string | number | boolean>>;
+  exclusiveUpperKeys?: Set<string>;
+} {
   const fieldName = axis?.field?.name;
   if (!fieldName) {
     return {
@@ -754,7 +764,12 @@ export function buildGroupedBins({
   truncate?: boolean;
 }): ChartBin[] {
   const indexes = indexesOverride || getChartIndexes(dataset, applyFilters);
-  const {groups, filterValues} = groupIndexes(indexes, dataset, binAxis, numGroups);
+  const {groups, filterValues, exclusiveUpperKeys} = groupIndexes(
+    indexes,
+    dataset,
+    binAxis,
+    numGroups
+  );
   const valueField = datasetHasField(dataset, valueAxis?.field?.name)
     ? valueAxis?.field?.name
     : undefined;
@@ -787,6 +802,7 @@ export function buildGroupedBins({
         (colors?.length ? colors[colorIndex % colors.length] : undefined) ||
         colorAt(colorIndex),
       filterValue: filterValues.get(key) || [key],
+      ...(exclusiveUpperKeys?.has(key) ? {exclusiveUpper: true} : {}),
       series
     });
     colorIndex += 1;
