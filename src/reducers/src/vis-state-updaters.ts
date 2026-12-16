@@ -241,7 +241,7 @@ import {
   setFilterGpuMode,
   sortDatasetByColumn
 } from '@kepler.gl/table';
-import {getPickedLayer, rememberPickedLayer} from './tooltip-picking';
+import {getPickedLayer, isPickFromLayer, rememberPickedLayer} from './tooltip-picking';
 import {remapChartsForDataset} from './column-edit-reconcile';
 import * as chartFilters from './chart-cross-filter';
 import {
@@ -1310,8 +1310,8 @@ export function layerTypeChangeUpdater(
 
   let newState = {
     ...state,
-    clicked: oldLayer.isLayerHovered(clicked) ? undefined : clicked,
-    hoverInfo: oldLayer.isLayerHovered(hoverInfo) ? undefined : hoverInfo
+    clicked: isPickFromLayer(oldLayer, clicked) ? undefined : clicked,
+    hoverInfo: isPickFromLayer(oldLayer, hoverInfo) ? undefined : hoverInfo
   };
 
   const {layerData, layer} = calculateLayerData(newLayer, newState);
@@ -1515,8 +1515,8 @@ function clearChangedDonutInteractions(
   if (layerType !== 'donut' || !dataChanged) return state;
   return {
     ...state,
-    clicked: layer.isLayerHovered(state.clicked) ? undefined : state.clicked,
-    hoverInfo: layer.isLayerHovered(state.hoverInfo) ? undefined : state.hoverInfo
+    clicked: isPickFromLayer(layer, state.clicked) ? undefined : state.clicked,
+    hoverInfo: isPickFromLayer(layer, state.hoverInfo) ? undefined : state.hoverInfo
   };
 }
 
@@ -2565,8 +2565,8 @@ export function removeLayerUpdater<T extends VisState>(
     layers: filterOutById(layerToRemove.id)(layers),
     layerData: removeElementAtIndex(idx)(layerData),
     layerOrder: removeElementFromLayerOrder(layerOrder, layerToRemove.id),
-    clicked: layerToRemove.isLayerHovered(clicked) ? undefined : clicked,
-    hoverInfo: layerToRemove.isLayerHovered(hoverInfo) ? undefined : hoverInfo,
+    clicked: isPickFromLayer(layerToRemove, clicked) ? undefined : clicked,
+    hoverInfo: isPickFromLayer(layerToRemove, hoverInfo) ? undefined : hoverInfo,
     splitMaps: removeLayerFromSplitMaps(state.splitMaps, layerToRemove),
     // Only replace interactionConfig when a controller actually listed this layer.
     // Partial test states omit it, and adding the key would change that shape.
@@ -6215,8 +6215,8 @@ function clearStaleBinPicks(
 
   const {clicked, hoverInfo} = picks;
   return {
-    clicked: layer.isLayerHovered(clicked) ? null : clicked,
-    hoverInfo: layer.isLayerHovered(hoverInfo) ? clearHoverPick(hoverInfo) : hoverInfo
+    clicked: isPickFromLayer(layer, clicked) ? null : clicked,
+    hoverInfo: isPickFromLayer(layer, hoverInfo) ? clearHoverPick(hoverInfo) : hoverInfo
   };
 }
 

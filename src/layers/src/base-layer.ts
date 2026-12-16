@@ -1838,6 +1838,8 @@ class Layer implements KeplerLayer {
     // layers / 3D view write depth, so coplanar 2D layers still stack by order.
     return {
       id: this.id,
+      // Render passes can override id. Keep their owner across deferred pick events.
+      keplerLayerId: this.id,
       idx,
       coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
       pickable: true,
