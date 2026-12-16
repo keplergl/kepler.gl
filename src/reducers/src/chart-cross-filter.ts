@@ -3,9 +3,7 @@
 
 import partition from 'es-toolkit/compat/partition';
 import type {VisState} from '@kepler.gl/schemas';
-import {chartCategoryKey} from '@kepler.gl/common-utils';
-import type {KeplerTable} from '@kepler.gl/table';
-import type {ChartAxis, ChartConfig, Filter} from '@kepler.gl/types';
+import type {ChartConfig, Filter} from '@kepler.gl/types';
 import {set} from '@kepler.gl/utils';
 
 /** The reducer applies the remaining filters once, after updating the chart selection. */
@@ -69,74 +67,6 @@ function crossFilterAxes(chart: ChartConfig): {x?: string; y?: string} {
     return {x, y};
   }
   return chart.type === 'barChart' || chart.type === 'lineChart' ? {x} : {};
-}
-
-// A v1 key can identify several distinct JSON values. Compare all rows, including filtered ones.
-function restoreCategoryKey(
-  dataset: KeplerTable,
-  axis: ChartAxis | undefined,
-  saved: string
-): string | null {
-  const field = axis?.field;
-  if (
-    !field ||
-    field.type === 'real' ||
-    axis.aggregation === 'numericBin' ||
-    axis.aggregation === 'timeBin' ||
-    (['date', 'timestamp'].includes(field.type) && axis.aggregation !== 'uniqueBin')
-  ) {
-    return saved;
-  }
-  const column = dataset.fields.find(f => f.name === field.name);
-  if (!column) return saved;
-  let match: string | undefined;
-  for (const index of dataset.allIndexes) {
-    const raw = column.valueAccessor({index});
-    // Some JSON objects shadow toString and never had a v1 category.
-    try {
-      if (raw == null || (raw instanceof Date ? chartCategoryKey(raw) : String(raw)) !== saved) {
-        continue;
-      }
-    } catch {
-      continue;
-    }
-    const key = chartCategoryKey(raw);
-    if (match !== undefined && match !== key) return null;
-    match = key;
-  }
-  // Synthetic buckets have no matching row. Preserve literal text keys in that case.
-  return match ?? chartCategoryKey(saved);
-}
-
-export function restoreChartSelection(chart: ChartConfig, dataset?: KeplerTable): ChartConfig {
-  const filter = chart.crossFilter;
-  if (
-    chart.categoryKeyVersion !== 1 ||
-    !filter?.enabled ||
-    !dataset ||
-    typeof filter.value?.x !== 'string'
-  ) {
-    return chart;
-  }
-  const {x, y} = filter.value;
-  const heatmap = chart.type === 'heatmapChart' && typeof y === 'string';
-  const oldX = heatmap && x.endsWith('|' + y) ? x.slice(0, -(y.length + 1)) : x;
-  const nextX = restoreCategoryKey(
-    dataset,
-    chart.type === 'horizontalBar' ? chart.yAxis : chart.xAxis,
-    oldX
-  );
-  const nextY = heatmap ? restoreCategoryKey(dataset, chart.yAxis, y) : undefined;
-  if (nextX === null || nextY === null) {
-    return {...chart, categoryKeyVersion: 2, crossFilter: {...filter, enabled: false, value: {}}};
-  }
-  const value: typeof filter.value =
-    nextY === undefined ? {x: nextX} : {x: nextX + '|' + nextY, y: nextY};
-  return {
-    ...chart,
-    categoryKeyVersion: 2,
-    crossFilter: {...filter, value: {...filter.value, ...value}}
-  };
 }
 
 export function updateChartSelection(

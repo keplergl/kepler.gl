@@ -3857,7 +3857,6 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@kepler.gl/charts@workspace:src/charts"
   dependencies:
-    "@kepler.gl/common-utils": "npm:3.3.0-alpha.38"
     "@kepler.gl/types": "npm:3.3.0-alpha.38"
     "@types/d3-array": "npm:^2.8.0"
     "@types/d3-time": "npm:^2"
@@ -3865,6 +3864,7 @@ __metadata:
     "@types/styled-components": "npm:^5.1.32"
     d3-array: "npm:^2.8.0"
     d3-time: "npm:^2.1.1"
+    fast-json-stable-stringify: "npm:^2.1.0"
     styled-components: "npm:6.4.3"
   peerDependencies:
     react: ">=18"
@@ -3887,7 +3887,6 @@ __metadata:
     "@kepler.gl/constants": "npm:3.3.0-alpha.38"
     "@kepler.gl/types": "npm:3.3.0-alpha.38"
     d3-array: "npm:^2.8.0"
-    fast-json-stable-stringify: "npm:^2.1.0"
     global: "npm:^4.3.0"
     h3-js: "npm:^4.4.0"
     type-analyzer: "npm:0.4.0"

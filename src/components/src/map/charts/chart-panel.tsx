@@ -12,6 +12,7 @@ import {
   LayerChartType,
   computeChart,
   getCrossFilterFields,
+  usesObjectBins,
   heatmapCellKey,
   isLayerChartConfig,
   toChartableDataset,
@@ -642,7 +643,7 @@ export function ChartPanelContentFactory(
             enabled: true,
             filterId,
             fieldNames: {x: xField},
-            value: {x: key}
+            value: {x: key, ...(usesObjectBins(chart) && {objectBins: 1})}
           }
         });
         visStateActions?.createOrUpdateFilter(filterId, chart.dataId, xField, filterValueX);

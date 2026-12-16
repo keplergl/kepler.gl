@@ -202,53 +202,6 @@ test('charts -> buildGroupedBins unique categories', t => {
   t.end();
 });
 
-test('charts -> imported object categories group by content in bars and Count Unique', t => {
-  const table = new KeplerTable({info: {id: 'districts'}, color: [0, 0, 0]});
-  table.updateSchema(
-    processRowObject([
-      {group: {district: 'north', zone: 1}},
-      {group: {district: 'south', zone: 1}},
-      {group: {zone: 1, district: 'north'}},
-      {group: null}
-    ])
-  );
-  const dataset = toChartableDataset(table);
-  const field = dataset.fields.find(f => f.name === 'group');
-  const bins = buildGroupedBins({
-    dataset,
-    applyFilters: false,
-    binAxis: {field, aggregation: BinType.uniqueBin},
-    valueAxis: {aggregation: 'count'}
-  });
-  t.deepEqual(
-    bins.map(bin => [displayBinKey(bin.key), bin.value]),
-    [
-      ['{"district":"north","zone":1}', 2],
-      ['{"district":"south","zone":1}', 1]
-    ]
-  );
-  const unique = buildBigNumber({
-    dataset,
-    applyFilters: false,
-    axis: {field, aggregation: 'countUnique'}
-  });
-  t.equal(unique.value, 2);
-  t.end();
-});
-
-test('charts -> structured categories stay distinct from JSON text', t => {
-  const dataset = mockDataset([[1, '2'], ['1', 2], '[1,"2"]'].map(category => ({category})));
-  const field = dataset.fields[0];
-  const bins = buildGroupedBins({dataset, applyFilters: false, binAxis: {field}});
-  t.deepEqual(
-    bins.map(bin => bin.value),
-    [1, 1, 1]
-  );
-  t.notDeepEqual(bins[0].filterValue, bins[2].filterValue);
-  t.deepEqual(bins[2].filterValue, ['[1,"2"]']);
-  t.end();
-});
-
 test('charts -> numeric bin axis spans full domain', t => {
   const dataset = mockDataset([
     {category: 'A', value: 2.54, time: new Date('2020-01-01'), id: '1'},

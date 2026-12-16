@@ -31,7 +31,6 @@
     "@kepler.gl/constants": "3.3.0-alpha.38",
     "@kepler.gl/types": "3.3.0-alpha.38",
     "d3-array": "^2.8.0",
-    "fast-json-stable-stringify": "^2.1.0",
     "global": "^4.3.0",
     "h3-js": "^4.4.0",
     "type-analyzer": "0.4.0"

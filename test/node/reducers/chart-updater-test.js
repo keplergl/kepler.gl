@@ -3,26 +3,19 @@
 
 import test from 'tape-catch';
 
-import {addDataToMap, VisStateActions} from '@kepler.gl/actions';
+import {VisStateActions} from '@kepler.gl/actions';
 import {
   ChartType,
-  computeDatasetChart,
-  displayBinKey,
-  toChartableDataset,
   createBigNumberChart,
   createBarChart,
   createHeatmapChart
 } from '@kepler.gl/charts';
 import {
-  keplerGlReducerCore,
   visStateReducer as reducer,
   INITIAL_VIS_STATE,
   mergeCharts,
   prepareStateForDatasetReplace
 } from '@kepler.gl/reducers';
-import SchemaManager from '@kepler.gl/schemas';
-import {processKeplerglJSON} from '@kepler.gl/processors';
-import {applyActions} from 'test/helpers/mock-state-utils';
 
 test('#VisStateUpdater -> add/update/remove chart', t => {
   const chart = createBigNumberChart({id: 'c1', dataId: 'd1', title: 'Count'});
@@ -298,104 +291,5 @@ test('#VisStateUpdater -> prepareStateForDatasetReplace remaps charts', t => {
   t.equal(restored.charts.length, 2, 'should restore remapped charts after the new dataset lands');
   t.equal(restored.charts.find(chart => chart.id === 'c-move')?.dataId, 'new');
   t.equal(restored.chartsToBeMerged.length, 0);
-  t.end();
-});
-
-function loadChartMap(saved) {
-  return applyActions(keplerGlReducerCore, keplerGlReducerCore(undefined, {}), [
-    {action: addDataToMap, payload: [processKeplerglJSON(saved)]}
-  ]);
-}
-
-function legacyBarMap(groups, type, key, filters = []) {
-  const field = {name: 'group', type};
-  const chart = createBarChart({
-    dataId: 'd1',
-    applyFilters: false,
-    xAxis: {field, aggregation: 'uniqueBin'},
-    crossFilter: {
-      enabled: true,
-      filterId: 'chart-selection',
-      fieldNames: {x: 'group'},
-      value: {x: key}
-    }
-  });
-  return {
-    datasets: [
-      {
-        version: 'v1',
-        data: {
-          id: 'd1',
-          label: 'Groups',
-          color: [0, 0, 0],
-          fields: [
-            {...field, format: '', analyzerType: type.toUpperCase()},
-            {name: 'region', type: 'string', format: '', analyzerType: 'STRING'}
-          ],
-          allData: groups.map(group => [group, 'A|B'])
-        }
-      }
-    ],
-    config: {version: 'v1', config: {visState: {charts: [chart], filters}}}
-  };
-}
-
-test('#saved chart selections -> restore unambiguous array and literal text keys', t => {
-  const text = '\0{"district":"north"}';
-  const filter = {
-    id: 'chart-selection',
-    dataId: ['d1'],
-    type: 'multiSelect',
-    name: ['group'],
-    value: [text]
-  };
-  for (const [saved, expectedLabel] of [
-    [
-      legacyBarMap([['north', 'one'], ['south'], ['north', 'one']], 'array', 'north,one'),
-      '["north","one"]'
-    ],
-    [legacyBarMap([text, {district: 'north'}, text], 'string', text, [filter]), text]
-  ]) {
-    const restored = loadChartMap(saved);
-    for (const {visState} of [
-      restored,
-      loadChartMap(JSON.parse(JSON.stringify(SchemaManager.save(restored))))
-    ]) {
-      const chart = visState.charts[0];
-      const data = toChartableDataset(visState.datasets.d1);
-      const selected = computeDatasetChart(chart, data).bins.find(
-        bin => bin.key === chart.crossFilter.value.x
-      );
-      t.deepEqual(selected && [displayBinKey(selected.key), selected.count], [expectedLabel, 2]);
-      if (expectedLabel === text) {
-        t.deepEqual(data.filteredIndex, [0, 2], 'map filter still selects the literal text');
-      }
-    }
-  }
-  t.end();
-});
-
-test('#saved chart selections -> clear a split heatmap category and only its owned filters', t => {
-  const filter = {dataId: ['d1'], type: 'multiSelect', name: ['region'], value: ['A|B']};
-  const saved = legacyBarMap(
-    [{district: 'north'}, {district: 'south'}],
-    'object',
-    '[object Object]',
-    [
-      {...filter, id: 'chart-selection-y'},
-      {...filter, id: 'independent'}
-    ]
-  );
-  const chart = saved.config.config.visState.charts[0];
-  chart.type = ChartType.heatmapChart;
-  chart.yAxis = {field: {name: 'region', type: 'string'}, aggregation: 'uniqueBin'};
-  chart.crossFilter.value = {x: '[object Object]|A|B', y: 'A|B'};
-  const {visState} = loadChartMap(saved);
-  t.equal(visState.charts[0].crossFilter.enabled, false);
-  t.deepEqual(visState.charts[0].crossFilter.value, {});
-  t.deepEqual(
-    visState.filters.map(f => f.id),
-    ['independent']
-  );
   t.end();
 });

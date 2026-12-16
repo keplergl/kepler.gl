@@ -13,10 +13,7 @@ import {
   variance as d3Variance
 } from 'd3-array';
 import {utcDay, utcHour, utcMonth, utcWeek, utcYear} from 'd3-time';
-import {
-  chartCategoryKey as toKey,
-  CHART_STRUCTURED_PREFIX as STRUCTURED_PREFIX
-} from '@kepler.gl/common-utils';
+import stableStringify from 'fast-json-stable-stringify';
 
 import {
   CHART_COLORS,
@@ -115,10 +112,7 @@ function categoricalMode(indexes: number[], dataset: ChartableDataset, field: st
       numericMode.add(number);
     }
   }
-  return {
-    value: numericMode.value,
-    formattedValue: labelMode.value === undefined ? undefined : categoryLabel(labelMode.value)
-  };
+  return {value: numericMode.value, formattedValue: labelMode.value};
 }
 
 function aggregateValues(values: number[], technique: ChartAggregation | null | undefined): number {
@@ -184,15 +178,32 @@ function toNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function categoryLabel(key: string): string {
-  return key.startsWith(STRUCTURED_PREFIX) ? key.slice(1) : key;
+function toKey(value: unknown): string {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : value.toISOString();
+  }
+  return String(value);
+}
+
+// Object fields use JSON content as their category. JSON strings retain their quotes.
+function objectKey(value: unknown): string {
+  if (value == null || value === '') return '';
+  try {
+    return stableStringify(value) ?? toKey(value);
+  } catch {
+    return toKey(value);
+  }
 }
 
 function aggregateIndexes(
   indexes: number[],
   dataset: ChartableDataset,
   valueField: string | undefined,
-  aggregation: ChartAggregation | null | undefined
+  aggregation: ChartAggregation | null | undefined,
+  keyOf = toKey
 ): number {
   if (!indexes.length) {
     return 0;
@@ -206,7 +217,7 @@ function aggregateIndexes(
   if (technique === 'countUnique') {
     const keys = new Set<string>();
     for (const idx of indexes) {
-      const key = toKey(dataset.getValue(valueField, idx));
+      const key = keyOf(dataset.getValue(valueField, idx));
       if (key) {
         keys.add(key);
       }
@@ -278,11 +289,12 @@ function truncateBins(
 function uniqueGroupMap(
   indexes: number[],
   dataset: ChartableDataset,
-  fieldName: string
+  fieldName: string,
+  keyOf = toKey
 ): Map<string, number[]> {
   const groups = new Map<string, number[]>();
   for (const idx of indexes) {
-    const key = toKey(dataset.getValue(fieldName, idx));
+    const key = keyOf(dataset.getValue(fieldName, idx));
     if (!key) {
       continue;
     }
@@ -325,9 +337,6 @@ function numericBinKey(x0: number, x1: number): string {
 /** Display label for a bin key; histogram identities decode to readable ranges. */
 export function displayBinKey(key: string): string {
   const original = String(key);
-  if (original.startsWith(STRUCTURED_PREFIX)) {
-    return categoryLabel(original);
-  }
   const isTimeBin = original.startsWith(TIME_BIN_KEY_PREFIX);
   const text = isTimeBin ? original.slice(TIME_BIN_KEY_PREFIX.length) : original;
   const sep = text.indexOf(NUMERIC_BIN_KEY_SEP);
@@ -697,9 +706,7 @@ function uniqueGroupFilterValues(
       // Kepler boolean filters are select filters with a scalar boolean value.
       filterValues.set(key, [key === 'true']);
     } else {
-      // Filters compare scalar values directly. Unescape literal text only.
-      const scalar = key.startsWith(STRUCTURED_PREFIX + STRUCTURED_PREFIX) ? key.slice(1) : key;
-      filterValues.set(key, [scalar]);
+      filterValues.set(key, [key]);
     }
   });
   return filterValues;
@@ -720,7 +727,8 @@ export function groupIndexes(
   indexes: number[],
   dataset: ChartableDataset,
   axis: ChartAxis | undefined,
-  numBins = DEFAULT_NUM_GROUPS
+  numBins = DEFAULT_NUM_GROUPS,
+  keyOf = toKey
 ): {
   groups: Map<string, number[]>;
   filterValues: Map<string, Array<string | number | boolean>>;
@@ -767,7 +775,7 @@ export function groupIndexes(
     return {groups: uniques, filterValues: uniqueGroupFilterValues(uniques, fieldType)};
   }
 
-  const groups = uniqueGroupMap(indexes, dataset, fieldName);
+  const groups = uniqueGroupMap(indexes, dataset, fieldName, keyOf);
   return {groups, filterValues: uniqueGroupFilterValues(groups, fieldType)};
 }
 
@@ -783,7 +791,8 @@ export function buildGroupedBins({
   sort,
   color,
   colors,
-  truncate = true
+  truncate = true,
+  objectBins = false
 }: {
   dataset: ChartableDataset;
   applyFilters: boolean;
@@ -800,13 +809,15 @@ export function buildGroupedBins({
   colors?: string[];
   /** When false, keep every bin (used for numeric/time domain bins). */
   truncate?: boolean;
+  objectBins?: boolean;
 }): ChartBin[] {
   const indexes = indexesOverride || getChartIndexes(dataset, applyFilters);
   const {groups, filterValues, exclusiveUpperKeys} = groupIndexes(
     indexes,
     dataset,
     binAxis,
-    numGroups
+    numGroups,
+    objectBins ? objectKey : toKey
   );
   const valueField = datasetHasField(dataset, valueAxis?.field?.name)
     ? valueAxis?.field?.name
@@ -903,7 +914,8 @@ export function buildBigNumber({
     const {value, formattedValue} = categoricalMode(indexes, dataset, field.name);
     return {value, count, formattedValue: formattedValue ?? '—'};
   }
-  return {value: aggregateIndexes(indexes, dataset, field.name, aggregation), count};
+  const keyOf = field.type === 'object' ? objectKey : toKey;
+  return {value: aggregateIndexes(indexes, dataset, field.name, aggregation, keyOf), count};
 }
 
 /**

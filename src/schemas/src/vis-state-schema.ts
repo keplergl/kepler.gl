@@ -883,7 +883,6 @@ export const chartPropsV1 = {
   pinned: null,
   display: null,
   crossFilter: null,
-  categoryKeyVersion: null,
   xAxis: null,
   yAxis: null,
   groupBy: null,
@@ -910,9 +909,6 @@ export class ChartsSchema extends Schema {
         chart =>
           this.savePropertiesOrApplySchema({
             ...chart,
-            ...(chart.crossFilter?.value?.x != null && {
-              categoryKeyVersion: chart.categoryKeyVersion ?? 2
-            }),
             display: {
               ...chart.display,
               isConfigActive: false,
@@ -933,10 +929,6 @@ export class ChartsSchema extends Schema {
         // Older saved maps omit `pinned`; keep charts visible like the legend.
         return {
           ...loaded,
-          ...(loaded.crossFilter?.enabled &&
-            typeof loaded.crossFilter.value?.x === 'string' && {
-              categoryKeyVersion: loaded.categoryKeyVersion ?? 1
-            }),
           pinned: loaded.pinned !== false
         };
       })
