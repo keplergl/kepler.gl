@@ -11,6 +11,10 @@ import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, SCALE_TYPES} from '@kepler.gl/constants';
 import {timeToUnixMilli} from '@kepler.gl/utils';
 import {console as Console} from 'global/window';
+import {
+  mockStateWithSyncedFilterAndTripLayer,
+  syncedFilterWithTripLayerMap
+} from 'test/fixtures/synced-filter-with-trip-layer';
 
 jest.mock('@kepler.gl/utils', () => {
   const actual = jest.requireActual('@kepler.gl/utils');
@@ -237,6 +241,117 @@ describe('TripLayer antimeridian crossings', () => {
     });
     expect(trail.props.data.map(d => trail.props.getPath(d).map(p => p[0]))).toEqual(paths);
     expect(trail.props.data.map(d => trail.props.getTimestamps(d))).toEqual(times);
+  });
+});
+
+describe('TripLayer saved maps', () => {
+  const start = 1564174363;
+
+  function savedRoute(longitudes: number[]) {
+    const map = JSON.parse(JSON.stringify(syncedFilterWithTripLayerMap));
+    const feature = map.datasets[1].data.allData[0][0];
+    feature.geometry.coordinates = longitudes.map((lng, i) => [lng, 0, 0, start + i * 60]);
+    return {map, feature};
+  }
+
+  function reopen(map) {
+    const {mapState, visState} = mockStateWithSyncedFilterAndTripLayer(map);
+    const idx = visState.layers.findIndex(l => l.type === 'trip');
+    const layer = visState.layers[idx];
+    const dataset = visState.datasets[layer.config.dataId];
+    const animationConfig = {...visState.animationConfig, currentTime: start * 1000 + 90000};
+    const [trail] = layer.renderLayer({
+      data: visState.layerData[idx],
+      gpuFilter: dataset.gpuFilter,
+      mapState,
+      animationConfig
+    });
+    return {trail: trail.props, layer, dataset, animationConfig};
+  }
+
+  test('preserves per-vertex colors on both sides of a crossing', () => {
+    const {map, feature} = savedRoute([178, 179, -179, -178]);
+    const colors = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+      [255, 255, 0]
+    ];
+    feature.properties.lineColor = colors;
+    const {trail} = reopen(map);
+    expect(trail.data.map(d => trail.getColor(d))).toEqual([
+      [colors[0], colors[1], colors[1]],
+      [colors[1], colors[2], colors[3]]
+    ]);
+  });
+
+  test('retains geometry, timing and hover data for a feature with authored __source metadata', () => {
+    const {map, feature} = savedRoute([20, 21, 22]);
+    feature.__source = {index: 0, object: 'survey-A', path: 'original.gpx'};
+    const {trail, layer, dataset, animationConfig} = reopen(map);
+    const [row] = trail.data;
+    expect(trail.getPath(row)).toEqual(feature.geometry.coordinates);
+    expect(trail.getTimestamps(row)).toEqual([0, 60000, 120000]);
+    expect(layer.getHoverData(row, dataset.dataContainer, dataset.fields, animationConfig)).toEqual(
+      dataset.dataContainer.row(0)
+    );
+  });
+
+  test.each([1, -1])('keeps trail and marker on the authored 180° leg (direction %i)', sign => {
+    const {map} = savedRoute([sign * 179, sign * -179, sign]);
+    const {trail, layer, animationConfig} = reopen(map);
+    const last = trail.data[trail.data.length - 1];
+    const end = trail
+      .getPath(last)
+      .slice(-2)
+      .map(p => p[0]);
+    expect(end).toEqual([sign * -179, sign]);
+    expect(trail.getTimestamps(last).slice(-2)).toEqual([60000, 120000]);
+    const [frame] = layer.getDeckRenderCallbackData(animationConfig).data;
+    expect(frame.position[0]).toBe((end[0] + end[1]) / 2);
+  });
+
+  test('reads each source filter value once across repeated crossings', () => {
+    const map = JSON.parse(JSON.stringify(syncedFilterWithTripLayerMap));
+    const count = 64;
+    const dataset = map.datasets[1].data;
+    dataset.fields = [
+      {name: 'id', type: 'string', analyzerType: 'STRING'},
+      {name: 'lat', type: 'real', analyzerType: 'FLOAT'},
+      {name: 'lng', type: 'real', analyzerType: 'FLOAT'},
+      {name: 'timestamp', type: 'timestamp', format: 'X', analyzerType: 'DATETIME'},
+      {name: 'speed', type: 'integer', analyzerType: 'INT'}
+    ];
+    dataset.allData = Array.from({length: count}, (_, i) => [
+      'vehicle',
+      0.1,
+      i % 2 ? -179.2 : 179.2,
+      start + i,
+      i
+    ]);
+    const visState = map.config.config.visState;
+    const {config} = visState.layers.find(l => l.type === 'trip');
+    config.columnMode = 'table';
+    config.columns = {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'timestamp'};
+    visState.filters = [
+      {
+        id: 'speed',
+        dataId: [dataset.id],
+        name: ['speed'],
+        type: 'range',
+        value: [0, count - 1],
+        gpu: true
+      }
+    ];
+    const {trail, dataset: restored} = reopen(map);
+    const speed = restored.fields.find(f => f.name === 'speed');
+    const reads = jest.spyOn(speed, 'valueAccessor');
+    for (const row of trail.data) {
+      expect(trail.getFilterValue(row).map(v => v[0])).toEqual(
+        trail.getTimestamps(row).map(t => Math.floor(t / 1000))
+      );
+    }
+    expect(reads).toHaveBeenCalledTimes(count);
   });
 });
 

@@ -388,9 +388,9 @@ export const syncedFilterWithTripLayerMap = {
   }
 };
 
-export const mockStateWithSyncedFilterAndTripLayer = () => {
+export const mockStateWithSyncedFilterAndTripLayer = (map = syncedFilterWithTripLayerMap) => {
   const initialState = CloneDeep(InitialState);
-  const result = processKeplerglJSON(syncedFilterWithTripLayerMap);
+  const result = processKeplerglJSON(map);
 
   const newState = applyActions(coreReducer, initialState, [
     {

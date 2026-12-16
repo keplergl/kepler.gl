@@ -24,7 +24,12 @@ export function tripLongitudeOffset(points: number[][], index: number) {
 
 function cutTripPath(points: number[][]) {
   // Cut the source vertex index along with XYZ so new vertices can interpolate trip time.
-  const xyzi = points.flatMap(([x, y, z], i) => [x, y, z ?? 0, i]);
+  // Unwrap before cutting so a 180° leg keeps its authored direction in every world copy.
+  let offset = 0;
+  const xyzi = points.flatMap(([x, y, z], i) => {
+    offset += tripLongitudeOffset(points, i);
+    return [x + offset, y, z ?? 0, i];
+  });
   return cutPolylineByMercatorBounds(xyzi, {size: 4}).flatMap(part => {
     const path = Array.from({length: part.length / 4}, (_, i) => part.slice(i * 4, i * 4 + 4));
     if (path.length < 2) return [];
@@ -38,15 +43,35 @@ function cutTripPath(points: number[][]) {
   });
 }
 
+// A saved GeoJSON feature can have its own __source member.
+export const TRIP_SEGMENT = Symbol('tripSegment');
+
 export const getTripTrails = weakMapMemoize((features: Feature<LineString>[]) => {
   if (!features.some(f => crossesAntimeridian(f.geometry.coordinates))) return features;
   return features.flatMap((object, index) => {
     const points = object.geometry.coordinates;
     const paths = crossesAntimeridian(points) ? cutTripPath(points) : [null];
     // deck.gl uses __source.index to pick and count the original trip across all its parts.
-    return paths.map(path => ({...object, __source: {object, index, path}}));
+    return paths.map(path => {
+      const source = {object, index, path};
+      return {...object, __source: source, [TRIP_SEGMENT]: source};
+    });
   });
 });
+
+// Colors and GPU filters can each supply one value per vertex or one value for the whole trip.
+export function getTripVertexAccessor(accessor) {
+  if (typeof accessor !== 'function') return accessor;
+  const getSourceValues = weakMapMemoize(accessor);
+  return (d, info) => {
+    const segment = d[TRIP_SEGMENT];
+    if (!segment?.path) return accessor(segment?.object ?? d, info);
+    const values = getSourceValues(segment.object);
+    return Array.isArray(values?.[0])
+      ? segment.path.map(([, , , vertex]) => values[Math.floor(vertex)])
+      : values;
+  };
+}
 
 /**
  * Parse geojson from string

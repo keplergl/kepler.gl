@@ -43,6 +43,8 @@ import {
   isTripGeoJsonField,
   parseTripGeoJsonTimestamp,
   getTripTrails,
+  getTripVertexAccessor,
+  TRIP_SEGMENT,
   tripLongitudeOffset
 } from './trip-utils';
 import TripInfoModalFactory from './trip-info-modal';
@@ -615,7 +617,7 @@ export default class TripLayer extends Layer {
   }
 
   getHoverData(object, dataContainer: DataContainerInterface, fields, animationConfig) {
-    object = object.__source?.object ?? object;
+    object = object[TRIP_SEGMENT]?.object ?? object;
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
       // index for dataContainer is saved to feature.properties
       return dataContainer.row(object.properties.index);
@@ -907,10 +909,10 @@ export default class TripLayer extends Layer {
       ...baseLayerProps,
       ...data,
       data: getTripTrails(data.data),
-      getPath: d => d.__source?.path ?? data.getPath(d),
+      getPath: d => d[TRIP_SEGMENT]?.path ?? data.getPath(d),
       getTimestamps: d => {
-        const times = data.getTimestamps(d.__source?.object ?? d) || [];
-        const path = d.__source?.path;
+        const times = data.getTimestamps(d[TRIP_SEGMENT]?.object ?? d) || [];
+        const path = d[TRIP_SEGMENT]?.path;
         if (!path) return times.map(ts => ts - domain0);
         return path.map(([, , , vertex]) => {
           const i = Math.floor(vertex);
@@ -918,13 +920,8 @@ export default class TripLayer extends Layer {
           return times[i] - domain0 + fraction * (times[Math.ceil(vertex)] - times[i]);
         });
       },
-      getFilterValue: d => {
-        const values = data.getFilterValue(d.__source?.object ?? d);
-        const path = d.__source?.path;
-        return path && Array.isArray(values[0])
-          ? path.map(([, , , vertex]) => values[Math.floor(vertex)])
-          : values;
-      },
+      getColor: getTripVertexAccessor(data.getColor),
+      getFilterValue: getTripVertexAccessor(data.getFilterValue),
       widthScale: visConfig.thickness * zoomFactor * zoomFactorValue * billboardWidthFactor,
       capRounded: true,
       jointRounded: true,
