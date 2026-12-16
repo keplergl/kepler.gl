@@ -14,6 +14,7 @@ import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
 import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers';
 import {Timeline} from '@luma.gl/engine';
 import {
+  AGGREGATION_TYPES,
   EDITOR_MODES,
   GLOBE_MIN_ZOOM,
   GLOBE_MAX_ZOOM,
@@ -21,8 +22,11 @@ import {
   MapViewMode
 } from '@kepler.gl/constants';
 import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
-import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers} from '@kepler.gl/layers';
+import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers, type Layer} from '@kepler.gl/layers';
+import {processCsvData} from '@kepler.gl/processors';
+import {KeplerTable} from '@kepler.gl/table';
 import MapContainerFactory from './map-container';
+import LayerHoverInfoFactory from './map/layer-hover-info';
 import {getFlatExportLayers} from './modals/hubble-utils';
 import {StateWFiles} from 'test/helpers/mock-state';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
@@ -1014,6 +1018,139 @@ test('a pinned point tooltip follows a nested ancestor visibility switch', () =>
   expect(screen.queryByText('Pinned point')).toBeNull();
   view.rerender(popover(null));
   expect(screen.getByText('Pinned point')).toBeInTheDocument();
+});
+
+describe('tooltip comparison', () => {
+  const LayerHoverInfo = LayerHoverInfoFactory();
+  const TooltipMap = MapContainerFactory(
+    (({frozen, layerHoverProp}) => (frozen ? null : <LayerHoverInfo {...layerHoverProp} />)) as any,
+    Empty as any,
+    Empty as any,
+    Empty as any
+  ) as any;
+  const original = StateWFiles.visState;
+  const point = original.layers.find(layer => layer.type === 'point')!;
+  const dataId = point.config.dataId!;
+  const picked = (idx: number, object: object) => ({
+    picked: true,
+    index: idx,
+    mapIndex: 0,
+    object,
+    coordinate: [0, 0],
+    layer: {props: {idx}}
+  });
+
+  function popover(
+    layers: Layer[],
+    pinnedObject: object,
+    hoveredObject: object,
+    datasets = {...original.datasets, other: original.datasets[dataId]}
+  ) {
+    const map = new TooltipMap({
+      ...StateWFiles,
+      index: 0,
+      visStateActions: {},
+      visState: {
+        ...original,
+        layers,
+        layerOrder: layers.map(layer => layer.id),
+        datasets,
+        clicked: picked(0, pinnedObject),
+        hoverInfo: picked(1, hoveredObject),
+        mousePos: {mousePosition: [0, 0]},
+        interactionConfig: {
+          ...original.interactionConfig,
+          tooltip: {
+            ...original.interactionConfig.tooltip,
+            config: {
+              ...original.interactionConfig.tooltip.config,
+              compareMode: true,
+              fieldsToShow: {[dataId]: [{name: 'uid'}], other: [{name: 'uid'}]}
+            }
+          }
+        }
+      }
+    });
+    return (
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          {map._renderMapPopover()}
+        </IntlProvider>
+      </ThemeProvider>
+    );
+  }
+
+  test('only compares point rows from the same dataset', () => {
+    const hover = (hoveredDataId: string) =>
+      Object.assign(Object.create(point), {
+        id: 'hover-layer',
+        config: {...point.config, dataId: hoveredDataId}
+      });
+    const view = render(popover([point, hover('other')], {index: 0}, {index: 1}));
+    expect(screen.getByRole('row', {name: 'uid 2'})).toBeInTheDocument();
+    view.rerender(popover([point, hover(dataId)], {index: 0}, {index: 1}));
+    expect(screen.getByRole('row', {name: /^uid 2 \+1(?:\.0+)?$/})).toBeInTheDocument();
+  });
+
+  test.each(['GridLayer', 'HexagonLayer'] as const)(
+    'compares matching %s cell measures across datasets',
+    layerType => {
+      const makeTable = (id: string, csv: string) =>
+        new KeplerTable({info: {id}, color: [0, 0, 0]}).updateSchema(processCsvData(csv)!);
+      const before = makeTable(dataId, 'lat,lng,fare,height,uid\n37,-122,10,3,1');
+      const after = makeTable('other', 'lat,lng,uid,fare,height\n37,-122,2,20,7');
+      const layers = [before, after].map(table => {
+        const layer = new KeplerGlLayers[layerType]({id: table.id, dataId: table.id});
+        layer.updateLayerConfig({
+          columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}},
+          colorField: table.fields.find(field => field.name === 'fare'),
+          sizeField: table.fields.find(field => field.name === 'height')
+        });
+        layer.updateLayerVisConfig({
+          colorAggregation: AGGREGATION_TYPES.average,
+          sizeAggregation: AGGREGATION_TYPES.sum
+        });
+        return layer;
+      });
+      const compare = () =>
+        popover(
+          layers,
+          {points: [{index: 0}], colorValue: 10, elevationValue: 3},
+          {points: [{index: 0}], colorValue: 20, elevationValue: 7},
+          {[dataId]: before, other: after}
+        );
+
+      const view = render(compare());
+      expect(screen.getByRole('row', {name: /^average of fare 20 \+10(?:\.0+)?$/i})).toBeVisible();
+      expect(screen.getByRole('row', {name: /^sum of height 7 \+4(?:\.0+)?$/i})).toBeVisible();
+      expect(screen.getByRole('row', {name: /^average of uid 2 \+1(?:\.0+)?$/i})).toBeVisible();
+
+      layers[0].updateLayerVisConfig({colorAggregation: AGGREGATION_TYPES.sum});
+      view.rerender(compare());
+      expect(screen.getByRole('row', {name: /^average of fare 20$/i})).toBeVisible();
+      expect(screen.getByRole('row', {name: /^average of uid 2$/i})).toBeVisible();
+      expect(screen.getByRole('row', {name: /^sum of height 7 \+4(?:\.0+)?$/i})).toBeVisible();
+    }
+  );
+
+  test.each(['RasterTileLayer', 'WMSLayer'] as const)(
+    'compares named %s values across datasets',
+    layerType => {
+      const TileLayer = KeplerGlLayers[layerType];
+      const pinned = new TileLayer({id: 'pinned', dataId});
+      const hovered = new TileLayer({id: 'hovered', dataId: 'other'});
+      pinned.updateLayerVisConfig({allowHover: true});
+      hovered.updateLayerVisConfig({allowHover: true});
+      render(
+        popover(
+          [pinned, hovered],
+          {wmsFeatureInfo: [{name: 'b2', value: '90'}, {name: 'b1', value: '10'}]},
+          {wmsFeatureInfo: [{name: 'b1', value: '20'}]}
+        )
+      );
+      expect(screen.getByRole('row', {name: /^b1 20 \+10(?:\.0+)?$/})).toBeInTheDocument();
+    }
+  );
 });
 
 describe('annotation placement during map initialization', () => {
