@@ -153,7 +153,7 @@ function getValueForSaving(value: any, ancestors = new Set<object>()): any {
 /**
  * TODO Consider moving this cast to ArrowDataContainer?
  * Prepare a data container for export as part of json / html files.
- * 1) Arrow tables can store Timestamps as BigInts, so convert numbers to ISOStrings compatible with Kepler.gl's TIMESTAMP.
+ * 1) Keep numeric columns numeric; convert semantic temporal fields to ISO strings.
  * 2) Geoarrow binary buffers converted to hex wkb
  * 3) Int64 values outside the safe integer range saved as exact decimal strings
  * @param dataContainer A data container to flatten.
@@ -170,6 +170,12 @@ const getAllDataForSaving = (
 
     for (let columnIndex = 0; columnIndex < numColumns; ++columnIndex) {
       const column = dataContainer.getColumn(columnIndex);
+      const fieldType = fields[columnIndex]?.type;
+      if (fieldType === ALL_FIELD_TYPES.integer || fieldType === ALL_FIELD_TYPES.real) {
+        // Respect a numeric field's values and units, even when its backing
+        // Arrow vector is temporal. The generic save path handles BigInts.
+        continue;
+      }
 
       if (arrow.DataType.isTime(column.type)) {
         // Arrow Time values are raw units since midnight, unlike Timestamp getters
