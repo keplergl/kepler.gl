@@ -220,6 +220,19 @@ test('#composerStateReducer - addDataToMapUpdater: centerMap padding', t => {
   t.end();
 });
 
+async function loadPointMap(action, globe = false) {
+  const store = createStore(
+    keplerGlReducer.initialState({mapStyle: {styleType: 'no_map'}}),
+    applyMiddleware(taskMiddleware)
+  );
+  await store.dispatch(registerEntry({id: 'test'}));
+  if (globe) {
+    await store.dispatch(wrapTo('test', setMapViewMode(MapViewMode.MODE_GLOBE)));
+  }
+  await store.dispatch(wrapTo('test', action));
+  return store.getState().test;
+}
+
 test('#composerStateReducer - fit date-line points on import and saved-map load', async t => {
   const {enableMapRepeat} = getApplicationConfig();
   const addPoints = longitudes =>
@@ -229,18 +242,6 @@ test('#composerStateReducer - fit date-line points on import and saved-map load'
         data: processCsvData(['lat,lng', ...longitudes.map(lng => `0,${lng}`)].join('\n'))
       }
     });
-  const load = async (action, globe) => {
-    const store = createStore(
-      keplerGlReducer.initialState({mapStyle: {styleType: 'no_map'}}),
-      applyMiddleware(taskMiddleware)
-    );
-    await store.dispatch(registerEntry({id: 'test'}));
-    if (globe) {
-      await store.dispatch(wrapTo('test', setMapViewMode(MapViewMode.MODE_GLOBE)));
-    }
-    await store.dispatch(wrapTo('test', action));
-    return store.getState().test;
-  };
   const importMap = json =>
     loadFilesSuccess([{info: {format: 'keplergl'}, data: processKeplerglJSON(json)}]);
 
@@ -252,8 +253,8 @@ test('#composerStateReducer - fit date-line points on import and saved-map load'
     ]) {
       initApplicationConfig({enableMapRepeat: repeat});
       const points = [179, -179];
-      const fresh = await load(addPoints(points), globe);
-      const ordinary = await load(addPoints([0, 2]), globe);
+      const fresh = await loadPointMap(addPoints(points), globe);
+      const ordinary = await loadPointMap(addPoints([0, 2]), globe);
       const {longitude, zoom, width, height} = fresh.mapState;
       t.equal(Math.abs(longitude), repeat || globe ? 180 : 0, `${mode}: center on import`);
       t.ok(
@@ -274,19 +275,54 @@ test('#composerStateReducer - fit date-line points on import and saved-map load'
       const camera = {longitude: 145, latitude: 20, zoom: 6, bearing: 23, pitch: 0};
       const saved = {...fresh, mapState: {...fresh.mapState, ...camera}};
       const json = JSON.parse(exportToJsonString(getMapJSON(saved, {hasData: true})));
-      const restored = await load(importMap(json), globe);
+      const restored = await loadPointMap(importMap(json), globe);
       for (const [key, value] of Object.entries(camera)) {
         t.equal(restored.mapState[key], value, `${mode}: restores saved ${key}`);
       }
       delete json.config.config.mapState;
-      const refitted = await load(importMap(json), globe);
+      const refitted = await loadPointMap(importMap(json), globe);
       t.equal(refitted.mapState.longitude, longitude, `${mode}: refits when the camera is missing`);
       t.equal(refitted.mapState.zoom, zoom, `${mode}: restores the automatic zoom`);
     }
     initApplicationConfig({enableMapRepeat: true});
-    const wide = await load(addPoints([179, 0, -179]), false);
+    const wide = await loadPointMap(addPoints([179, 0, -179]), false);
     t.equal(wide.mapState.longitude, 0, 'includes the interior point at Greenwich');
     t.ok(wide.mapState.zoom < 2, 'keeps a wide view when a short fit would hide data');
+  } finally {
+    initApplicationConfig({enableMapRepeat});
+  }
+  t.end();
+});
+
+test('#composerStateReducer - fitting a large date-line layer on a single world adds zero coordinate reads', async t => {
+  const {enableMapRepeat} = getApplicationConfig();
+  const rowCount = 100_000;
+  const importPoints = async centerMap => {
+    let reads = 0;
+    const row = lng =>
+      Object.defineProperty([0, lng], 1, {
+        get() {
+          reads++;
+          return lng;
+        }
+      });
+    const east = row(179);
+    const west = row(-179);
+    const data = processCsvData('lat,lng\n0,179\n0,-179');
+    data.rows = Array.from({length: rowCount}, (_, i) => (i < rowCount / 2 ? east : west));
+    const state = await loadPointMap(
+      addDataToMap({datasets: {info: {id: 'points'}, data}, options: {centerMap}})
+    );
+    return {reads, state};
+  };
+  try {
+    initApplicationConfig({enableMapRepeat: false});
+    const baseline = await importPoints(false);
+    const fitted = await importPoints(true);
+    t.ok(baseline.reads > 0, 'counts longitude reads during ordinary point loading');
+    t.deepEqual(fitted.state.visState.layers[0].meta.bounds, [-179, 0, 179, 0], 'spans 358 degrees');
+    t.equal(fitted.state.mapState.longitude, 0, 'fits both points in the single world');
+    t.equal(fitted.reads - baseline.reads, 0, 'automatic fitting uses only the cached bounds');
   } finally {
     initApplicationConfig({enableMapRepeat});
   }

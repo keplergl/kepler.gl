@@ -2,6 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import {combineReducers} from 'redux';
+import {ActionTypes} from '@kepler.gl/actions';
+import {resolveLayerFit} from './fit-layer-bounds';
 
 import {visStateReducerFactory} from './vis-state';
 import {mapStateReducerFactory} from './map-state';
@@ -44,6 +46,14 @@ export const coreReducerFactory =
   withLayerEditHistory((state, action) => {
     if (composers[action.type]) {
       return composers[action.type](state, action);
+    }
+    if (
+      action.type === ActionTypes.FIT_BOUNDS &&
+      action.fitLayerIds &&
+      state?.visState?.layers &&
+      state.mapState
+    ) {
+      action = resolveLayerFit(action, state.mapState, state.visState.layers);
     }
     return combined(initialState, extraReducers)(state, action);
   });

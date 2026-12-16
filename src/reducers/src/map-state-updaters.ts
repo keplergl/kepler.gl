@@ -22,7 +22,8 @@ import {
 } from '@kepler.gl/utils';
 import {MapStateActions, ReceiveMapConfigPayload, ActionTypes} from '@kepler.gl/actions';
 import {MapState, Bounds, Viewport, ViewportPadding} from '@kepler.gl/types';
-import type {LayerFit} from './fit-layer-bounds';
+import type {Layer} from '@kepler.gl/layers';
+import {fitLayerBounds, LayerFit} from './fit-layer-bounds';
 import {
   MapSplitMode,
   MapViewMode,
@@ -545,10 +546,10 @@ export const receiveMapConfigUpdater = (
   state: MapState,
   {
     // @ts-expect-error
-    payload: {config = {}, options = {}, bounds = null, layerFit}
+    payload: {config = {}, options = {}, bounds = null, fitLayers}
   }: {
     type?: typeof ActionTypes.RECEIVE_MAP_CONFIG;
-    payload: ReceiveMapConfigPayload & {layerFit?: LayerFit | null};
+    payload: ReceiveMapConfigPayload & {fitLayers?: Layer[]};
   }
 ): MapState => {
   /**
@@ -579,9 +580,11 @@ export const receiveMapConfigUpdater = (
 
   // if center map
   // center map will override mapState config
-  const fit = layerFit ?? (bounds && {payload: bounds, meta: {padding: options.padding}});
-  if (options.centerMap && fit) {
-    mergedState = fitBoundsUpdater(mergedState, fit);
+  if (options.centerMap) {
+    const fit = fitLayers
+      ? fitLayerBounds(fitLayers, options.padding, mergedState)
+      : bounds && {payload: bounds, meta: {padding: options.padding}};
+    if (fit) mergedState = fitBoundsUpdater(mergedState, fit);
   }
 
   // make sure we validate map state before we merge

@@ -44,7 +44,6 @@ import {
 import {VisState} from '@kepler.gl/schemas';
 import {Layer} from '@kepler.gl/layers';
 import {isPlainObject, computeSplitMapLayers} from '@kepler.gl/utils';
-import {fitLayerBounds} from './fit-layer-bounds';
 import {
   BASE_MAP_COLOR_MODES,
   OVERLAY_BLENDINGS,
@@ -227,9 +226,7 @@ export const addDataToMapUpdater = (
           payload_({
             config: parsedConfig,
             options,
-            layerFit: options.centerMap
-              ? fitLayerBounds(filterNewlyAddedLayers(visState.layers), options.padding)
-              : null
+            fitLayers: options.centerMap ? filterNewlyAddedLayers(visState.layers) : undefined
           })
         )
       )
