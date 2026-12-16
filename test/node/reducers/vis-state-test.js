@@ -3558,12 +3558,12 @@ test('#visStateReducer -> SET_FILTER.dataId rebinds vector ranges after category
       undefined,
       state.animationConfig
     );
-    const gpuFilter = state.datasets.a.gpuFilter;
-    const getFilterValue = layer.getGpuFilterValueAccessor({
-      gpuFilter,
-      animationConfig: state.animationConfig
-    });
     const passes = fieldValue => {
+      const gpuFilter = state.datasets.a.gpuFilter;
+      const getFilterValue = layer.getGpuFilterValueAccessor({
+        gpuFilter,
+        animationConfig: state.animationConfig
+      });
       const feature = {properties: {[name]: fieldValue}};
       return Boolean(
         getFilterCategory(feature) &&
@@ -3579,6 +3579,13 @@ test('#visStateReducer -> SET_FILTER.dataId rebinds vector ranges after category
       `${type}: excludes false or beds=0 after replacement`
     );
     t.equal(passes(boolean ? true : 75), true, `${type}: retains a matching feature`);
+
+    if (boolean) {
+      state = reducer(state, VisStateActions.setFilter(0, 'value', [0, 0]));
+      t.equal(passes(false), true, 'a zero range retains false');
+      t.equal(passes(true), false, 'a zero range excludes true');
+      t.equal(passes(undefined), false, 'a zero range excludes a missing value');
+    }
   }
   t.end();
 });

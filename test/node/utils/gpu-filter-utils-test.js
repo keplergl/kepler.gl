@@ -2,6 +2,10 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import {LayerManager} from '@deck.gl/core';
+import {DataFilterExtension} from '@deck.gl/extensions';
+import {ScatterplotLayer} from '@deck.gl/layers';
+import {NullDevice} from '@luma.gl/test-utils';
 import {
   resetFilterGpuMode,
   assignGpuChannel,
@@ -357,6 +361,112 @@ test('gpuFilterUtils -> getGpuFilterProps unchanged for single-channel filters',
     t.deepEqual(reenabled.filterValueAccessor(null)()(row), activeValues);
   });
 
+  t.end();
+});
+
+test('gpuFilterUtils -> exact ranges distinguish adjacent values at GPU precision', t => {
+  for (const [type, values] of [
+    [FILTER_TYPES.range, [0, 1000000, 1000000.01]],
+    [FILTER_TYPES.range, [-1e20, 0, 1]],
+    [FILTER_TYPES.range, [0, 2 ** -140, 2 ** -139]],
+    [
+      FILTER_TYPES.timeRange,
+      [Date.UTC(2024, 0, 1), Date.UTC(2025, 0, 1), Date.UTC(2025, 0, 1) + 1000]
+    ]
+  ]) {
+    const filter = {
+      type,
+      gpu: true,
+      gpuChannel: [0],
+      dataId: ['ds'],
+      name: ['value'],
+      fieldIdx: [0],
+      domain: [values[0], values[2]]
+    };
+    const fields = [{valueAccessor: d => values[d.index]}];
+    let previous;
+    for (const selected of values.slice(1)) {
+      const gpu = getGpuFilterProps(
+        [{...filter, value: [selected, selected]}],
+        'ds',
+        fields,
+        previous
+      );
+      const getValue = gpu.filterValueAccessor(null)();
+      const [min, max] = gpu.filterRange[0].map(Math.fround);
+      const visible = values.filter((_, index) => {
+        const value = Math.fround(getValue({index})[0]);
+        return value >= min && value <= max;
+      });
+      t.deepEqual(visible, [selected], `${type}: only the selected value passes the GPU range`);
+      previous = gpu;
+    }
+  }
+  t.end();
+});
+
+test('gpuFilterUtils -> point playback reuses the uploaded time filter buffer', t => {
+  const start = Date.UTC(2025, 0, 1);
+  const times = [Date.UTC(2024, 0, 1), start, start + 1000, start + 2000, null];
+  const data = times.map((_, index) => ({index}));
+  const fields = [
+    {name: 'time', valueAccessor: d => times[d.index], filterProps: {mappedValue: times}}
+  ];
+  const filter = {
+    type: FILTER_TYPES.timeRange,
+    gpu: true,
+    gpuChannel: [0],
+    dataId: ['ds'],
+    name: ['time'],
+    fieldIdx: [0],
+    domain: [times[0], times[3]]
+  };
+  const device = new NullDevice({});
+  const manager = new LayerManager(device, {});
+  const extension = new DataFilterExtension({filterSize: 4});
+  let gpu;
+  let buffer;
+  let lastWrite;
+  try {
+    for (const index of [2, 3, 1, 2]) {
+      gpu = getGpuFilterProps(
+        [{...filter, value: [times[index], times[index]]}],
+        'ds',
+        fields,
+        gpu
+      );
+      const layer = new ScatterplotLayer({
+        id: 'playback',
+        data,
+        getPosition: [0, 0],
+        extensions: [extension],
+        getFilterValue: gpu.filterValueAccessor(null)(),
+        filterRange: gpu.filterRange,
+        updateTriggers: {getFilterValue: gpu.filterValueUpdateTriggers}
+      });
+      manager.setLayers([layer]);
+      const attribute = layer.getAttributeManager().getAttributes().filterValues;
+      const uploaded = attribute.getBuffer();
+      if (buffer) {
+        t.equal(uploaded, buffer, 'keeps the allocated buffer');
+        t.equal(uploaded.updateTimestamp, lastWrite, 'advancing or scrubbing does not rewrite it');
+      }
+      buffer = uploaded;
+      lastWrite = uploaded.updateTimestamp;
+      const [min, max] = layer.props.filterRange[0];
+      t.deepEqual(
+        data.filter((_, i) => {
+          const value = attribute.value[i * 4];
+          return value >= min && value <= max;
+        }),
+        [data[index]],
+        'the new bounds select just the requested row in the cached attribute'
+      );
+    }
+  } finally {
+    manager.finalize();
+    device.destroy();
+  }
   t.end();
 });
 

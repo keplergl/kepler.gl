@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import moment from 'moment';
-import {MAX_GPU_FILTERS, FILTER_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, MAX_GPU_FILTERS, FILTER_TYPES} from '@kepler.gl/constants';
 import {Field, Filter, TimeRangeFilter} from '@kepler.gl/types';
 import {
   set,
@@ -234,8 +234,21 @@ function isEndGpuChannel(filter: Filter, dataId: string, channelIndex: number): 
   return datasetIdx > -1 && toArray(filter.gpuEndChannel)[datasetIdx] === channelIndex;
 }
 
+// A finite float32 that deck.gl can upload for missing or unrepresentable values.
+const NO_EXACT_MATCH = Math.fround(Number.MIN_SAFE_INTEGER);
+
+function getExactOffset(value: number, origin: number): number {
+  if (!Number.isFinite(value)) return NO_EXACT_MATCH;
+  const offset = Math.fround(value - origin);
+  // A selectable offset must recover exactly one source value. Some GPUs flush subnormals to zero.
+  const normalOrZero = offset === 0 || Math.abs(offset) >= 2 ** -126;
+  return normalOrZero && origin + offset === value ? offset : NO_EXACT_MATCH;
+}
+
+type GpuChannel = {filter: Filter | undefined; exactOrigin?: number};
+
 const getFilterValueAccessor =
-  (channels: (Filter | undefined)[], dataId: string, fields: any[]) =>
+  (channels: GpuChannel[], dataId: string, fields: any[]) =>
   (dc: DataContainerInterface) =>
   (
     getIndex = defaultGetIndex,
@@ -243,7 +256,7 @@ const getFilterValueAccessor =
   ) =>
   (d, objectInfo?: {index: number}) => {
     // for empty channel, value is 0 and min max would be [0, 0]
-    const channelValues = channels.map((filter, channelIndex) => {
+    const channelValues = channels.map(({filter, exactOrigin}, channelIndex) => {
       if (!filter) {
         return 0;
       }
@@ -268,6 +281,12 @@ const getFilterValueAccessor =
               ? field.filterProps.mappedValue[getIndex(d)]
               : moment.utc(data).valueOf()
             : data;
+      }
+
+      if (exactOrigin !== undefined) {
+        return Array.isArray(value)
+          ? value.map(v => getExactOffset(v, exactOrigin))
+          : getExactOffset(value, exactOrigin);
       }
 
       if (!notNullorUndefined(value)) {
@@ -299,7 +318,7 @@ const getFilterValueAccessor =
   };
 
 function isFilterTriggerEqual(a, b) {
-  return a === b || (a?.name === b?.name && a?.domain0 === b?.domain0);
+  return a === b || (a?.name === b?.name && a?.domain0 === b?.domain0 && a?.exact === b?.exact);
 }
 
 function findFilterOnGpuChannel(
@@ -346,8 +365,7 @@ export function getGpuFilterProps(
   const filterRange = getEmptyFilterRange();
   const triggers: GpuFilter['filterValueUpdateTriggers'] = {};
 
-  // array of filter for each channel, undefined, if no filter is assigned to that channel
-  const channels: (Filter | undefined)[] = [];
+  const channels: GpuChannel[] = [];
 
   for (let i = 0; i < MAX_GPU_FILTERS; i++) {
     const filter = findFilterOnGpuChannel(filters, dataId, i);
@@ -358,6 +376,9 @@ export function getGpuFilterProps(
       filter && datasetIdx > -1 && isTimeIntervalFilter(filter, datasetIdx)
     );
 
+    const oldFilterTrigger = oldGpuFilter?.filterValueUpdateTriggers?.[`gpuFilter_${i}`] || null;
+    let exactOrigin: number | undefined;
+
     if (endFilter) {
       filterRange[i][0] = endFilter.value[0] - endFilter.domain?.[0];
       filterRange[i][1] = endFilter.domain?.[1] - endFilter.domain?.[0];
@@ -365,12 +386,23 @@ export function getGpuFilterProps(
       // start <= windowEnd
       filterRange[i][0] = 0;
       filterRange[i][1] = filter.value[1] - filter.domain?.[0];
+    } else if (
+      filter &&
+      filter.fieldType !== ALL_FIELD_TYPES.boolean &&
+      filter.value[0] === filter.value[1] &&
+      Number.isFinite(filter.value[0])
+    ) {
+      const selected = filter.value[0];
+      const origin = oldFilterTrigger?.domain0 ?? filter.domain?.[0] ?? selected;
+      // Keep the uploaded attribute while playback can select the next value with just a uniform.
+      const offset = getExactOffset(selected, origin);
+      const rebase = offset === NO_EXACT_MATCH;
+      exactOrigin = rebase ? selected : origin;
+      filterRange[i] = rebase ? [0, 0] : [offset, offset];
     } else {
       filterRange[i][0] = filter ? filter.value[0] - filter.domain?.[0] : 0;
       filterRange[i][1] = filter ? filter.value[1] - filter.domain?.[0] : 0;
     }
-
-    const oldFilterTrigger = oldGpuFilter?.filterValueUpdateTriggers?.[`gpuFilter_${i}`] || null;
 
     const triggerName = endFilter
       ? toArray((endFilter as TimeRangeFilter).endName)[datasetIdx]
@@ -378,14 +410,15 @@ export function getGpuFilterProps(
     const trigger = assigned
       ? {
           name: triggerName || assigned.name[datasetIdx],
-          domain0: assigned.domain?.[0]
+          domain0: exactOrigin ?? assigned.domain?.[0],
+          ...(exactOrigin !== undefined && {exact: true})
         }
       : null;
     // don't create a new object, cause deck.gl use shallow compare
     triggers[`gpuFilter_${i}`] = isFilterTriggerEqual(trigger, oldFilterTrigger)
       ? oldFilterTrigger
       : trigger;
-    channels.push(assigned);
+    channels.push({filter: assigned, exactOrigin});
   }
 
   const filterValueAccessor = getFilterValueAccessor(channels, dataId, fields);
