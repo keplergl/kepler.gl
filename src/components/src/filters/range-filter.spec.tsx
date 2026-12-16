@@ -8,7 +8,11 @@ import RangeSliderFactory from '../common/range-slider';
 import {RangeFilterProps} from './types';
 
 test('numeric filter commits a fractional bound without snapping to the drag step', () => {
-  const RangeFilter = RangeFilterFactory(RangeSliderFactory());
+  const RangeSlider = RangeSliderFactory(
+    () => <></>,
+    () => <></>
+  );
+  const RangeFilter = RangeFilterFactory(RangeSlider);
   const onChange = jest.fn();
   const filter = {
     domain: [0, 200],
