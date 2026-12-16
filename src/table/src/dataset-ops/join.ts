@@ -7,15 +7,17 @@ import {Field, ProtoDataset} from '@kepler.gl/types';
 import {FIELD_DISPLAY_FORMAT, isArrowVector} from '@kepler.gl/utils';
 
 import {copyFieldAs, makeResultProtoDataset, uniqueColumnName} from './proto-dataset';
-import {datasetMapKey} from './structured-key';
+import {DatasetMapKey, datasetMapKey} from './structured-key';
 import {findFieldByName, rowCount, rowValue} from './table-helpers';
 import {DatasetOpsTable, JoinDatasetConfig} from './types';
 
-function joinKey(value: unknown): string | object | null {
+function joinKey(dataset: DatasetOpsTable, rowIndex: number, field: Field, otherField: Field) {
+  const value = rowValue(dataset, rowIndex, field);
   if (value === null || value === undefined || value === '') {
     return null;
   }
-  return datasetMapKey(value);
+  // Keep the existing scalar comparison for joins between different field types.
+  return datasetMapKey(value, field.type === otherField.type ? field : undefined);
 }
 
 // Native coordinates need their encoding before they leave Arrow containers.
@@ -88,10 +90,10 @@ export function joinDatasets(
     )
   ];
 
-  const rightByKey = new Map<string | object, number[]>();
+  const rightByKey = new Map<DatasetMapKey, number[]>();
   const nRight = rowCount(right);
   for (let i = 0; i < nRight; i++) {
-    const key = joinKey(rowValue(right, i, rightField));
+    const key = joinKey(right, i, rightField, leftField);
     if (key === null) {
       continue;
     }
@@ -178,7 +180,7 @@ export function joinDatasets(
   };
 
   for (let i = 0; i < nLeft; i++) {
-    const key = joinKey(rowValue(left, i, leftField));
+    const key = joinKey(left, i, leftField, rightField);
     const matches = key === null ? undefined : rightByKey.get(key);
     if (!matches?.length) {
       if (config.type !== 'INNER') {

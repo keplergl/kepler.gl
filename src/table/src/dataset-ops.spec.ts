@@ -4,7 +4,12 @@
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {getFieldsFromData, idToPolygonGeo, latLngToCell} from '@kepler.gl/common-utils';
 import {Binary, Int64, Table, TimestampMillisecond, Uint64, vectorFromArray} from 'apache-arrow';
-import {datasetToFeatureCollection, processArrowTable, processGeojson} from '@kepler.gl/processors';
+import {
+  datasetToFeatureCollection,
+  processArrowTable,
+  processCsvData,
+  processGeojson
+} from '@kepler.gl/processors';
 import {convertGeometryToWKB} from '@loaders.gl/gis';
 import {Response} from 'node-fetch';
 import {ProtoDataset} from '@kepler.gl/types';
@@ -574,6 +579,60 @@ describe('dataset-ops engine', () => {
       });
     }
   );
+
+  describe('timestamp comparison keys', () => {
+    const utc = '2024-01-01T00:00:00Z';
+    const offset = '2023-12-31T19:00:00-05:00';
+    const later = '2024-01-01T00:00:00.001Z';
+
+    function importTimes(id: string, rows: string[][]) {
+      const data = processCsvData(rows, ['time', 'amount']);
+      if (!data) throw new Error('CSV import failed');
+      return new KeplerTable({info: {id}, color: [0, 0, 0]}).updateSchema(data);
+    }
+
+    test('Group By averages equal instants and keeps the first original timestamp', () => {
+      const table = importTimes('times', [
+        [utc, '10'],
+        [offset, '20'],
+        [later, '40']
+      ]);
+      const result = groupByDataset(table, {fieldName: 'time', aggregations: {amount: 'average'}});
+      expect(result.data.rows).toEqual([
+        [utc, 15],
+        [later, 40]
+      ]);
+    });
+
+    test('unparseable timestamp values keep their own groups', () => {
+      const table = new KeplerTable({color: [0, 0, 0]}).updateSchema({
+        fields: [{name: 'time', type: 'timestamp', format: 'YYYY-MM-DDTHH:mm:ssZ'}],
+        rows: [['missing'], ['invalid'], ['missing'], [null]]
+      });
+      expect(groupByDataset(table, {fieldName: 'time', aggregations: {}}).data.rows).toEqual([
+        ['missing'],
+        ['invalid'],
+        [null]
+      ]);
+    });
+
+    test('inner joins match timestamp instants and preserve literal string joins', () => {
+      const left = importTimes('left', [
+        [utc, '10'],
+        [later, '40']
+      ]);
+      const right = importTimes('right', [[offset, '20']]);
+      const config = {leftField: 'time', rightField: 'time', type: 'INNER'} as const;
+      expect(joinDatasets(left, right, config).data.rows).toEqual([[utc, 10, offset, 20]]);
+
+      const strings = makeTable({
+        id: 'strings',
+        fields: [{name: 'time', type: 'string'}],
+        rows: [[utc], [offset]]
+      });
+      expect(joinDatasets(left, strings, config).data.rows).toEqual([[utc, 10, utc]]);
+    });
+  });
 
   test('grouping imported GeoJSON uses the value of structured keys', () => {
     const source = makeProfileTable('source', [

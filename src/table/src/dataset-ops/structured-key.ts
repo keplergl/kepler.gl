@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {Field} from '@kepler.gl/types';
+import {timeToUnixMilli} from '@kepler.gl/utils';
 import {isPlainObject} from 'es-toolkit';
 
 const STRUCTURED_PREFIX = '\0';
@@ -17,7 +20,15 @@ function orderJsonKeys(_key: string, value: unknown): unknown {
   return value;
 }
 
-export function datasetMapKey(value: unknown): string | object {
+export type DatasetMapKey = string | number | object;
+
+export function datasetMapKey(value: unknown, field?: Field): DatasetMapKey {
+  if (field?.type === ALL_FIELD_TYPES.timestamp) {
+    const time = timeToUnixMilli(value as string | number | Date, field.format || '');
+    if (time !== null && Number.isFinite(time)) {
+      return time;
+    }
+  }
   if (
     typeof value === 'object' &&
     value !== null &&
