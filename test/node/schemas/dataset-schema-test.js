@@ -7,7 +7,13 @@ import SchemaManager, {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
 import {DatasetType, DATASET_FORMATS} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
 import {KeplerTable, joinDatasets, sortDatasetByColumn} from '@kepler.gl/table';
-import {exportToJsonString, exportMapToHTML, validateInputData} from '@kepler.gl/utils';
+import {
+  collectColumnValues,
+  computeColumnStats,
+  exportToJsonString,
+  exportMapToHTML,
+  validateInputData
+} from '@kepler.gl/utils';
 import {processArrowTable, processKeplerglJSON} from '@kepler.gl/processors';
 import {parseGeoJsonRawFeature} from '@kepler.gl/layers';
 import {formatCsv} from '@kepler.gl/reducers';
@@ -433,6 +439,28 @@ test('#DatasetSchema -> Int64 values survive JSON, HTML and reload without preci
     originalRows,
     'saving does not mutate Arrow values'
   );
+  t.end();
+});
+
+test('#DatasetSchema -> reopened Int64 IDs support statistics and range filters', t => {
+  const ids = [9007199254740992n, 9007199254740993n, null];
+  const source = arrowDataset({id: arrow.vectorFromArray(ids, new arrow.Int64())});
+  const table = reloadDataset(datasetSchema.v1.save(source));
+
+  const values = collectColumnValues(table.dataContainer, 0);
+  t.equal(computeColumnStats(values, table.fields[0].type).percentNulls, 1 / 3);
+  t.equal(table.getValue('id', 1), '9007199254740993', 'ordinary field access keeps the exact ID');
+
+  const filter = {
+    ...table.getColumnFilterProps('id'),
+    id: 'id-range',
+    dataId: [table.id],
+    name: ['id'],
+    fieldIdx: [0]
+  };
+  t.deepEqual(filter.domain, source.getColumnFilterProps('id').domain, 'restores the numeric range');
+  table.filterTableCPU([filter], []);
+  t.deepEqual(table.filteredIdxCPU, [0, 1], 'the default range includes both IDs');
   t.end();
 });
 

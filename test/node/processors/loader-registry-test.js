@@ -758,6 +758,90 @@ test('#loader-registry -> Excel sheet selection across workbook formats', async 
   t.end();
 });
 
+function formattedNumber(v, z = 'yyyy-mm-dd') {
+  return {t: 'n', v, z};
+}
+
+async function importExcelRows(rows, date1904 = false) {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  workbook.Workbook = {WBProps: {date1904}};
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), 'Data');
+  const file = new File([XLSX.write(workbook, {type: 'array', bookType: 'xlsx'})], 'dates.xlsx');
+  const [{data}] = await processFileData({content: await readLastBatch(file), fileCache: []});
+  return data;
+}
+
+test('#loader-registry -> date-formatted Excel columns import as timestamps', async t => {
+  const data = await importExcelRows([
+    ['observed', 'plain', 'mixed'],
+    [formattedNumber(45292), 45292.5, formattedNumber(45292.5)],
+    [formattedNumber(45293.5, 'yyyy-mm-dd hh:mm:ss'), 45293.5, 0.5]
+  ]);
+  const timestamps = ['2024-01-01T00:00:00.000Z', '2024-01-02T12:00:00.000Z'];
+  checkColumn(t, data, 'observed', 'timestamp', timestamps, 'Excel');
+  checkColumn(t, data, 'plain', 'real', [45292.5, 45293.5], 'Excel');
+  checkColumn(t, data, 'mixed', 'real', [45292.5, 0.5], 'Excel');
+  t.end();
+});
+
+test('#loader-registry -> an unrepresentable Excel date keeps its entire column numeric', async t => {
+  const data = await importExcelRows([
+    ['negative', 'dayZero', 'leapDay'],
+    [45292, 45292, 45292].map(value => formattedNumber(value)),
+    [-1, 0, 60].map(value => formattedNumber(value)),
+    [45294, 45294, 45294].map(value => formattedNumber(value))
+  ]);
+  checkColumn(t, data, 'negative', 'integer', [45292, -1, 45294], 'Excel');
+  checkColumn(t, data, 'dayZero', 'integer', [45292, 0, 45294], 'Excel');
+  checkColumn(t, data, 'leapDay', 'integer', [45292, 60, 45294], 'Excel');
+  t.end();
+});
+
+test('#loader-registry -> Excel month and hidden-section date formats support time filters', async t => {
+  const serials = [45292, 45323];
+  const data = await importExcelRows([
+    ['month', 'hiddenSections', 'minutes', 'elapsed', 'label'],
+    ...serials.map(value => [
+      formattedNumber(value, 'mm'),
+      formattedNumber(value, 'yyyy-mm-dd;;'),
+      formattedNumber(value, 'mm:ss'),
+      formattedNumber(value, '[h]:mm'),
+      formattedNumber(value, '"pending";yyyy-mm-dd;yyyy-mm-dd')
+    ])
+  ]);
+  const timestamps = ['2024-01-01T00:00:00.000Z', '2024-02-01T00:00:00.000Z'];
+  checkColumn(t, data, 'month', 'timestamp', timestamps, 'Excel');
+  checkColumn(t, data, 'hiddenSections', 'timestamp', timestamps, 'Excel');
+  checkColumn(t, data, 'minutes', 'integer', serials, 'Excel');
+  checkColumn(t, data, 'elapsed', 'integer', serials, 'Excel');
+  checkColumn(t, data, 'label', 'integer', serials, 'Excel');
+  t.end();
+});
+
+test('#loader-registry -> Excel rounds to milliseconds in the workbook date system', async t => {
+  const nextMidnight = 43831;
+  const beforeMidnight = nextMidnight - 0.3 / 86_400_000;
+  const data = await importExcelRows(
+    [
+      ['observed'],
+      ...[0, 60, beforeMidnight, nextMidnight].map(value => [
+        formattedNumber(value, 'yyyy-mm-dd hh:mm:ss.000')
+      ])
+    ],
+    true
+  );
+  const timestamps = [
+    '1904-01-01T00:00:00.000Z',
+    '1904-03-01T00:00:00.000Z',
+    '2024-01-02T00:00:00.000Z',
+    '2024-01-02T00:00:00.000Z'
+  ];
+  checkColumn(t, data, 'observed', 'timestamp', timestamps, 'Excel 1904');
+  t.end();
+});
+
 test('#loader-registry -> flatgeobuf files become GeoJSON datasets', async t => {
   const {serialize} = await import('flatgeobuf/lib/mjs/geojson.js');
   const bytes = serialize({

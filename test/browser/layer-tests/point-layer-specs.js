@@ -58,6 +58,8 @@ import {
   fieldDomain
 } from 'test/helpers/layer-utils';
 
+const equatorialUnitsPerMeter = getDistanceScales({longitude: 0, latitude: 0}).unitsPerMeter[0];
+
 const {PointLayer} = KeplerGlLayers;
 
 const eventTimeFilter = (layer, time) => ({
@@ -1675,7 +1677,8 @@ test('#PointLayer -> renderLayer', t => {
           opacity: layer.config.visConfig.opacity,
           stroked: layer.config.visConfig.outline,
           filled: layer.config.visConfig.filled,
-          radiusScale: layer.getRadiusScaleByZoom(INITIAL_MAP_STATE),
+          radiusUnits: 'common',
+          radiusScale: layer.getRadiusScaleByZoom(INITIAL_MAP_STATE) * equatorialUnitsPerMeter,
           lineWidthScale: layer.config.visConfig.thickness,
           filterRange: preparedDataset.gpuFilter.filterRange
         };
@@ -1740,10 +1743,9 @@ test('#PointLayer -> renderLayer', t => {
           deckLayers[2].props;
         const {getPixelOffset: getPixelOffset1} = deckLayers[4].props;
 
-        const distanceScale = getDistanceScales(INITIAL_MAP_STATE);
         const radiusScale = layer.getRadiusScaleByZoom(INITIAL_MAP_STATE);
         const pixelRadius =
-          radiusScale * distanceScale.unitsPerMeter[0] * zoomToScale(INITIAL_MAP_STATE.zoom);
+          radiusScale * equatorialUnitsPerMeter * zoomToScale(INITIAL_MAP_STATE.zoom);
 
         const padding = 20;
 
@@ -1936,10 +1938,9 @@ test('#PointLayer -> renderLayer', t => {
         // test test_layer_1-label-types
         const {getColor, getSize, getPixelOffset} = deckLayers[2].props;
 
-        const distanceScale = getDistanceScales(INITIAL_MAP_STATE);
         const radiusScale = layer.getRadiusScaleByZoom(INITIAL_MAP_STATE);
         const pixelRadius =
-          radiusScale * distanceScale.unitsPerMeter[0] * zoomToScale(INITIAL_MAP_STATE.zoom);
+          radiusScale * equatorialUnitsPerMeter * zoomToScale(INITIAL_MAP_STATE.zoom);
 
         const padding = 20;
 
@@ -3886,14 +3887,22 @@ test('#PointLayer -> projection toggles refresh field-sized label offsets only',
     {point: PointLayer}
   );
   const data = testFormatLayerData(t, layer, {[dataId]: preparedDataset});
-  const render = globe =>
+  const render = (globe, useMercatorSymbolSizing) =>
     renderDeckGlLayer(
       {
         datasets: {[dataId]: preparedDataset},
         layer,
         layerIndex: 0,
         data,
-        mapState: {...INITIAL_MAP_STATE, latitude: 60, zoom: 3, globe: {enabled: globe}},
+        // Above the zoom-factor cutoff, globe latitude compensation no longer
+        // cancels the label's meter-to-pixel conversion at this latitude.
+        mapState: {
+          ...INITIAL_MAP_STATE,
+          latitude: 60,
+          zoom: 16,
+          globe: {enabled: globe},
+          useMercatorSymbolSizing
+        },
         interactionConfig: INITIAL_VIS_STATE.interactionConfig
       },
       {}
@@ -3932,6 +3941,25 @@ test('#PointLayer -> projection toggles refresh field-sized label offsets only',
     'projection does not invalidate scatterplot attributes'
   );
   t.equal(globe[0].props.data, flat[0].props.data, 'projection reuses point data');
+
+  const hostGlobeLabel = label(render(false, false));
+  const hostFlatLabel = label(render(false, true));
+  t.deepEqual(
+    hostGlobeLabel.props.getPixelOffset(sizedPoint),
+    globeLabel.props.getPixelOffset(sizedPoint),
+    'field-sized labels follow the host globe with the Kepler globe switch off'
+  );
+  t.deepEqual(
+    hostFlatLabel.props.getPixelOffset(sizedPoint),
+    flatLabel.props.getPixelOffset(sizedPoint),
+    'switching the host back restores the Mercator offset'
+  );
+  t.notDeepEqual(
+    hostGlobeLabel.props.updateTriggers.getPixelOffset,
+    hostFlatLabel.props.updateTriggers.getPixelOffset,
+    'changing only the host view invalidates cached per-row offsets'
+  );
+  t.equal(hostFlatLabel.props.data, hostGlobeLabel.props.data, 'the host switch reuses label rows');
   t.end();
 });
 

@@ -43,6 +43,7 @@ import {
   getHoveredObjectFromArrow
 } from '../layer-utils';
 import {formatTextLabelData} from '../layer-text-label';
+import {equatorialUnitsPerMeter, getSymbolRadiusProps} from '../symbol-radius';
 import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import GeojsonLayerIcon from './geojson-layer-icon';
 import {
@@ -1088,9 +1089,11 @@ export default class GeoJsonLayer extends Layer {
     const {data: dataProps, gpuFilter, objectHovered, mapState, interactionConfig} = opts;
 
     const {fixedRadius, featureTypes} = this.meta;
-    const radiusScale = this.getRadiusScaleByZoom(
-      mapState,
-      this.config.radiusField ? false : fixedRadius
+    const useFixedRadius = !this.config.radiusField && Boolean(fixedRadius);
+    const {radiusScale, radiusUnits} = getSymbolRadiusProps(
+      this.getRadiusScaleByZoom(mapState, useFixedRadius),
+      useFixedRadius,
+      mapState
     );
     const zoomFactor = this.getZoomFactor(mapState);
     const eleZoomFactor = this.getElevationZoomFactor(mapState);
@@ -1103,8 +1106,20 @@ export default class GeoJsonLayer extends Layer {
       lineWidthScale: visConfig.thickness * zoomFactor * 8,
       elevationScale: visConfig.elevationScale * eleZoomFactor,
       pointRadiusScale: radiusScale,
+      pointRadiusUnits: radiusUnits,
       lineMiterLimit: 4
     };
+
+    // Only the circle stroke follows the symbol radius. Paths keep their width in meters.
+    const pointSublayerProps =
+      radiusUnits === 'common'
+        ? {
+            'points-circle': {
+              lineWidthUnits: radiusUnits,
+              lineWidthScale: layerProps.lineWidthScale * equatorialUnitsPerMeter
+            }
+          }
+        : {};
 
     const updateTriggers = {
       ...this.getVisualChannelUpdateTriggers(opts),
@@ -1172,6 +1187,7 @@ export default class GeoJsonLayer extends Layer {
         updateTriggers,
         extensions,
         _subLayerProps: {
+          ...pointSublayerProps,
           'polygons-fill': {
             type: OffsetSolidPolygonLayer,
             getElevationOffset: wrapElevationOffsetAccessor(props.getElevationOffset),
@@ -1203,6 +1219,7 @@ export default class GeoJsonLayer extends Layer {
             new DeckGLGeoJsonLayer({
               ...this.getDefaultHoverLayerProps(),
               ...layerProps,
+              _subLayerProps: pointSublayerProps,
               visible: defaultLayerProps.visible,
               wrapLongitude: false,
               data: hoverOverlayData,

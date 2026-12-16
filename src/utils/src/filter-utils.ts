@@ -48,7 +48,7 @@ import {generateHashId, toArray, notNullorUndefined, getCentroid} from '@kepler.
 import {DataContainerInterface} from './data-container-interface';
 import {getApplicationConfig} from './application-config';
 import {set} from './utils';
-import {timeToUnixMilli, unique} from './data-utils';
+import {int64ToNumber, timeToUnixMilli, unique} from './data-utils';
 import {
   mergePolygonLayerIndexes,
   updateTimeFilterPlotType,
@@ -825,7 +825,7 @@ function getFilterPredicate<L extends {config: {dataId: string | null}; id: stri
 ): filterFunction | null {
   switch (filter.type) {
     case FILTER_TYPES.range:
-      return data => isInRange(valueAccessor(data), filter.value);
+      return data => isInRange(int64ToNumber(valueAccessor(data)), filter.value);
     case FILTER_TYPES.multiSelect:
       return data => filter.value.includes(valueAccessor(data));
     case FILTER_TYPES.select:
@@ -1116,7 +1116,7 @@ export function getNumericFieldDomain(
   let domain: [number, number] = [0, 1];
   let step = 0.1;
 
-  const mappedValue = dataContainer.mapIndex(valueAccessor);
+  const mappedValue = dataContainer.mapIndex(d => int64ToNumber(valueAccessor(d)));
 
   if (dataContainer.numRows() > 0) {
     domain = ScaleUtils.getLinearDomain(mappedValue);
