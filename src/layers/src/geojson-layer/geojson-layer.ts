@@ -23,7 +23,9 @@ import Layer, {
   LayerStrokeColorConfig,
   UpdateTriggers
 } from '../base-layer';
-import {PathStyleExtension} from '@deck.gl/extensions';
+import type {Layer as DeckLayer} from '@deck.gl/core';
+import {FillStyleExtension, PathStyleExtension} from '@deck.gl/extensions';
+import type {FillStyleExtensionProps} from '@deck.gl/extensions';
 import {GeoJsonLayer as DeckGLGeoJsonLayer, GeoJsonLayerProps} from '@deck.gl/layers';
 import {
   getGeojsonLayerMeta,
@@ -60,6 +62,7 @@ import {
   VisConfigColorRange,
   VisConfigRange,
   VisConfigBoolean,
+  VisConfigSelection,
   Merge,
   RGBColor,
   ProtoDatasetField,
@@ -67,7 +70,11 @@ import {
 } from '@kepler.gl/types';
 import {KeplerTable} from '@kepler.gl/table';
 import {DataContainerInterface, ArrowDataContainer, getApplicationConfig} from '@kepler.gl/utils';
-import {FilterArrowExtension, OffsetSolidPolygonLayer} from '@kepler.gl/deckgl-layers';
+import {
+  FilterArrowExtension,
+  globeFillPatternModule,
+  OffsetSolidPolygonLayer
+} from '@kepler.gl/deckgl-layers';
 import GeojsonInfoModalFactory from './geojson-info-modal';
 
 const SUPPORTED_ANALYZER_TYPES = {
@@ -76,12 +83,29 @@ const SUPPORTED_ANALYZER_TYPES = {
   [DATA_TYPES.PAIR_GEOMETRY_FROM_STRING]: true
 };
 
+export const FILL_PATTERN_TYPES = [
+  'solid',
+  'diagonal',
+  'backDiagonal',
+  'crossHatch',
+  'horizontal',
+  'vertical',
+  'grid',
+  'dots'
+] as const;
+export type FillPatternType = (typeof FILL_PATTERN_TYPES)[number];
+
 export const geojsonVisConfigs: {
   opacity: 'opacity';
   strokeOpacity: VisConfigNumber;
   dashedLines: VisConfigBoolean;
   dashLength: VisConfigNumber;
   gapLength: VisConfigNumber;
+  fillPattern: VisConfigSelection;
+  fillPatternSpacing: VisConfigNumber;
+  fillPatternThickness: VisConfigNumber;
+  fillPatternAngle: VisConfigNumber;
+  fillPatternBackground: VisConfigBoolean;
   thickness: VisConfigNumber;
   strokeColor: 'strokeColor';
   colorRange: 'colorRange';
@@ -137,6 +161,53 @@ export const geojsonVisConfigs: {
     group: 'stroke',
     property: 'gapLength'
   },
+  fillPattern: {
+    type: 'select',
+    defaultValue: 'solid',
+    options: [...FILL_PATTERN_TYPES],
+    label: 'layerVisConfigs.fillPattern',
+    group: 'color',
+    property: 'fillPattern'
+  },
+  fillPatternSpacing: {
+    type: 'number',
+    defaultValue: 6,
+    label: 'layerVisConfigs.fillPatternSpacing',
+    description: 'layerVisConfigs.fillPatternSpacingDescription',
+    isRanged: false,
+    range: [1, 40],
+    step: 0.5,
+    group: 'color',
+    property: 'fillPatternSpacing'
+  },
+  fillPatternThickness: {
+    type: 'number',
+    defaultValue: 2,
+    label: 'layerVisConfigs.fillPatternThickness',
+    description: 'layerVisConfigs.fillPatternThicknessDescription',
+    isRanged: false,
+    range: [0.5, 20],
+    step: 0.5,
+    group: 'color',
+    property: 'fillPatternThickness'
+  },
+  fillPatternAngle: {
+    type: 'number',
+    defaultValue: 0,
+    label: 'layerVisConfigs.fillPatternAngle',
+    isRanged: false,
+    range: [0, 180],
+    step: 1,
+    group: 'color',
+    property: 'fillPatternAngle'
+  },
+  fillPatternBackground: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.fillPatternBackground',
+    group: 'color',
+    property: 'fillPatternBackground'
+  },
   thickness: {
     ...LAYER_VIS_CONFIGS.thickness,
     defaultValue: 0.5
@@ -174,6 +245,11 @@ export type GeoJsonVisConfigSettings = {
   dashedLines: VisConfigBoolean;
   dashLength: VisConfigNumber;
   gapLength: VisConfigNumber;
+  fillPattern: VisConfigSelection;
+  fillPatternSpacing: VisConfigNumber;
+  fillPatternThickness: VisConfigNumber;
+  fillPatternAngle: VisConfigNumber;
+  fillPatternBackground: VisConfigBoolean;
   thickness: VisConfigNumber;
   strokeColor: VisConfigColorSelect;
   colorRange: VisConfigColorRange;
@@ -206,6 +282,11 @@ export type GeoJsonLayerVisConfig = {
   dashedLines: boolean;
   dashLength: number;
   gapLength: number;
+  fillPattern: FillPatternType;
+  fillPatternSpacing: number;
+  fillPatternThickness: number;
+  fillPatternAngle: number;
+  fillPatternBackground: boolean;
   thickness: number;
   strokeColor: RGBColor;
   colorRange: ColorRange;
@@ -358,16 +439,91 @@ const SUPPORTED_COLUMN_MODES = [
 const DEFAULT_COLUMN_MODE = COLUMN_MODE_GEOJSON;
 
 const geoJsonDashExtension = new PathStyleExtension({dash: true});
+/** Fill patterns that also tile correctly in globe view. */
+class GlobeFillStyleExtension extends FillStyleExtension {
+  static extensionName = 'GlobeFillStyleExtension';
+
+  getShaders(this: DeckLayer<FillStyleExtensionProps>, extension: this) {
+    const shaders = FillStyleExtension.prototype.getShaders.call(this, extension);
+    return shaders && {...shaders, modules: [...shaders.modules, globeFillPatternModule]};
+  }
+}
+
+const geoJsonFillPatternExtension = new GlobeFillStyleExtension({proceduralPattern: true});
 const LINESTRING_SUBLAYER_ID = 'linestrings';
 const DASHED_LINESTRING_SUBLAYER_ID = 'dashed-linestrings';
+const POLYGON_FILL_SUBLAYER_ID = 'polygons-fill';
+const PATTERNED_POLYGON_FILL_SUBLAYER_ID = 'patterned-polygons-fill';
+const FILL_PATTERN_ID = 'fill-pattern';
+const TRANSPARENT_COLOR = [0, 0, 0, 0];
+// Share of the distance to white used for the background behind the pattern.
+const FILL_PATTERN_BACKGROUND_LIGHTEN = 0.6;
 
-class DashedGeoJsonLayer extends DeckGLGeoJsonLayer {
+type ProceduralFillPattern =
+  | {type: 'hatch'; angle: number; strokeWidth: number; gap: number}
+  | {type: 'cross-hatch'; angles: [number, number]; strokeWidth: number; gap: number}
+  | {type: 'dots'; angle: number; radius: number; gap: number};
+
+// Pattern line directions in degrees, before the user rotation is added. The map's
+// y axis points down, so deck.gl angles turn clockwise on screen: 135° draws "/".
+const FILL_PATTERN_ANGLES: Record<Exclude<FillPatternType, 'solid' | 'dots'>, number[]> = {
+  diagonal: [135],
+  backDiagonal: [45],
+  horizontal: [0],
+  vertical: [90],
+  crossHatch: [45, 135],
+  grid: [0, 90]
+};
+
+type ColorAccessor = ((d: any, info?: any) => number[]) | number[];
+
+type KeplerFillPatternProps = {
+  mapping: Record<string, ProceduralFillPattern>;
+  getBackgroundColor: ColorAccessor;
+  backgroundTrigger: unknown;
+};
+
+type StyledGeoJsonLayerProps = {
+  _keplerDashedLines?: boolean;
+  _keplerFillPattern?: KeplerFillPatternProps | null;
+};
+
+const getFillPatternName = () => FILL_PATTERN_ID;
+
+function lightenColor(color: number[]): number[] {
+  const [r, g, b, a = 255] = color;
+  return [
+    ...[r, g, b].map(c => Math.round(c + (255 - c) * FILL_PATTERN_BACKGROUND_LIGHTEN)),
+    a
+  ];
+}
+
+class StyledGeoJsonLayer extends DeckGLGeoJsonLayer {
   protected getSubLayerProps(props?: {id?: string; [key: string]: unknown}) {
     const sublayer = super.getSubLayerProps(props);
-    // deck.gl transfers attributes between matching IDs. Keep the dashed path's
-    // buffers out of the solid path when the extension is removed.
-    if (props?.id === LINESTRING_SUBLAYER_ID) {
+    const {_keplerDashedLines, _keplerFillPattern} = this.props as StyledGeoJsonLayerProps;
+    // deck.gl transfers attributes between matching IDs. Keep the styled
+    // sublayer's buffers out of the plain one when the extension is removed.
+    if (_keplerDashedLines && props?.id === LINESTRING_SUBLAYER_ID) {
       sublayer.id = `${this.id}-${DASHED_LINESTRING_SUBLAYER_ID}`;
+    }
+    if (_keplerFillPattern && props?.id === POLYGON_FILL_SUBLAYER_ID) {
+      const {mapping, getBackgroundColor, backgroundTrigger} = _keplerFillPattern;
+      sublayer.id = `${this.id}-${PATTERNED_POLYGON_FILL_SUBLAYER_ID}`;
+      Object.assign(sublayer, {
+        // Append to the inherited list so extensions added to the parent layer,
+        // such as the globe projection transition, still reach the fill.
+        extensions: [...(sublayer.extensions || []), geoJsonFillPatternExtension],
+        fillPatternMapping: mapping,
+        fillPatternMask: true,
+        fillPatternSizeUnits: 'pixels',
+        getFillPattern: getFillPatternName,
+        getFillPatternBackgroundColor: this.getSubLayerAccessor(getBackgroundColor),
+        updateTriggers: {
+          ...sublayer.updateTriggers,
+          getFillPatternBackgroundColor: backgroundTrigger
+        }
+      });
     }
     return sublayer;
   }
@@ -390,6 +546,8 @@ export default class GeoJsonLayer extends Layer {
   // Stable hover overlay data so deck.gl does not re-parse the feature every redraw.
   _hoverOverlayIndex: number | null = null;
   _hoverOverlayData: Feature[] | null = null;
+  private _fillPatternMappingKey: string | null = null;
+  private _fillPatternMapping: Record<string, ProceduralFillPattern> | null = null;
 
   _layerInfoModal: {
     [COLUMN_MODE_TABLE]: () => React.JSX.Element;
@@ -674,13 +832,64 @@ export default class GeoJsonLayer extends Layer {
     return Boolean(this.meta.featureTypes?.line && this.config.visConfig.dashedLines === true);
   }
 
+  private getFillPatternNumber(
+    property: 'fillPatternSpacing' | 'fillPatternThickness' | 'fillPatternAngle'
+  ) {
+    const value = this.config.visConfig[property];
+    const valid = property === 'fillPatternAngle' ? Number.isFinite(value) : value > 0;
+    return typeof value === 'number' && Number.isFinite(value) && valid
+      ? value
+      : this.visConfigSettings[property].defaultValue;
+  }
+
+  /** The procedural pattern for polygon fills, or null to fill with a solid color. */
+  private getFillPattern(): ProceduralFillPattern | null {
+    const {visConfig} = this.config;
+    const type = visConfig.fillPattern;
+    if (
+      !this.meta.featureTypes?.polygon ||
+      !visConfig.filled ||
+      !FILL_PATTERN_TYPES.includes(type) ||
+      type === 'solid'
+    ) {
+      return null;
+    }
+    const gap = this.getFillPatternNumber('fillPatternSpacing');
+    const thickness = this.getFillPatternNumber('fillPatternThickness');
+    const rotation = this.getFillPatternNumber('fillPatternAngle');
+    if (type === 'dots') {
+      return {type: 'dots', angle: rotation, radius: thickness / 2, gap};
+    }
+    const [angle0, angle1] = FILL_PATTERN_ANGLES[type].map(angle => angle + rotation);
+    return angle1 === undefined
+      ? {type: 'hatch', angle: angle0, strokeWidth: thickness, gap}
+      : {type: 'cross-hatch', angles: [angle0, angle1], strokeWidth: thickness, gap};
+  }
+
+  /** Keeps the mapping identity stable so deck.gl only rebuilds the pattern texture on change. */
+  private getFillPatternMapping(): Record<string, ProceduralFillPattern> | null {
+    const pattern = this.getFillPattern();
+    if (!pattern) {
+      return null;
+    }
+    const key = JSON.stringify(pattern);
+    if (this._fillPatternMappingKey !== key) {
+      this._fillPatternMappingKey = key;
+      this._fillPatternMapping = {[FILL_PATTERN_ID]: pattern};
+    }
+    return this._fillPatternMapping;
+  }
+
   getFilteredItemCount() {
     // return -polygons-fill or -polygons-stroke
     // + the active path sublayer
     // + -points-circle
     if (Object.keys(this.filteredItemCount).length) {
+      const fillId = this.getFillPattern()
+        ? PATTERNED_POLYGON_FILL_SUBLAYER_ID
+        : POLYGON_FILL_SUBLAYER_ID;
       const polygonCount =
-        this.filteredItemCount[`${this.id}-polygons-fill`] ||
+        this.filteredItemCount[`${this.id}-${fillId}`] ||
         this.filteredItemCount[`${this.id}-polygons-stroke`] ||
         0;
       const lineId = this.usesDashedLines()
@@ -1148,6 +1357,22 @@ export default class GeoJsonLayer extends Layer {
     };
 
     const dashedLines = this.usesDashedLines();
+    const fillPatternMapping = this.getFillPatternMapping();
+    const {getFillColor} = props as {getFillColor?: ColorAccessor};
+    const fillPattern: KeplerFillPatternProps | null = fillPatternMapping
+      ? {
+          mapping: fillPatternMapping,
+          getBackgroundColor: !visConfig.fillPatternBackground
+            ? TRANSPARENT_COLOR
+            : typeof getFillColor === 'function'
+            ? (d, info) => lightenColor(getFillColor(d, info))
+            : lightenColor(getFillColor ?? TRANSPARENT_COLOR),
+          backgroundTrigger: {
+            fill: updateTriggers.getFillColor,
+            background: Boolean(visConfig.fillPatternBackground)
+          }
+        }
+      : null;
     const dashPattern = (['dashLength', 'gapLength'] as const).map(property => {
       const value = visConfig[property];
       return Number.isFinite(value) && value > 0
@@ -1165,7 +1390,12 @@ export default class GeoJsonLayer extends Layer {
             getDashArray: dashPattern
           }
         : opaOverwrite;
-      const GeoJsonLayerClass = dashedLines ? DashedGeoJsonLayer : DeckGLGeoJsonLayer;
+      const GeoJsonLayerClass =
+        dashedLines || fillPattern ? StyledGeoJsonLayer : DeckGLGeoJsonLayer;
+      const styleProps: StyledGeoJsonLayerProps =
+        GeoJsonLayerClass === StyledGeoJsonLayer
+          ? {_keplerDashedLines: dashedLines, _keplerFillPattern: fillPattern}
+          : {};
       return new GeoJsonLayerClass({
         ...defaultLayerProps,
         ...layerProps,
@@ -1186,6 +1416,7 @@ export default class GeoJsonLayer extends Layer {
         getElevation: offsetActive && !visConfig.enable3d ? 0 : props.getElevation,
         updateTriggers,
         extensions,
+        ...styleProps,
         _subLayerProps: {
           ...pointSublayerProps,
           'polygons-fill': {

@@ -1459,6 +1459,11 @@ mergedLayer4.config = {
     dashedLines: false,
     dashLength: 3,
     gapLength: 2,
+    fillPattern: 'solid',
+    fillPatternSpacing: 6,
+    fillPatternThickness: 2,
+    fillPatternAngle: 0,
+    fillPatternBackground: false,
     allowHover: true
   },
   animation: {enabled: false}

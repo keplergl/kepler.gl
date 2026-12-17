@@ -620,6 +620,31 @@ export default function LayerConfiguratorFactory(
     );
   };
 
+  const FillPatternSelector: React.FC<{
+    layer: Layer;
+    disabled: boolean;
+    onChange: LayerConfiguratorProps['updateLayerVisConfig'];
+  }> = ({layer, disabled, onChange}) => {
+    const intl = useIntl();
+    // Plain string labels keep the list item titles readable.
+    const options = (layer.visConfigSettings.fillPattern?.options || []).map(id => ({
+      id,
+      label: intl.formatMessage({id: `layerVisConfigs.fillPatternTypes.${id}`})
+    }));
+    return (
+      <ItemSelector
+        selectedItems={options.find(({id}) => id === (layer.config.visConfig.fillPattern || 'solid'))}
+        options={options}
+        disabled={disabled}
+        displayOption="label"
+        getOptionValue="id"
+        multiSelect={false}
+        searchable={false}
+        onChange={value => onChange({fillPattern: value})}
+      />
+    );
+  };
+
   const ContourRangeSlider: React.FC<{
     layer: Layer;
     range: [number, number];
@@ -1983,6 +2008,41 @@ export default function LayerConfiguratorFactory(
                 />
                 <VisConfigSlider {...layer.visConfigSettings.gapLength} {...visConfiguratorProps} />
               </ConfigGroupCollapsibleContent>
+            </LayerConfigGroup>
+          ) : null}
+
+          {/* Fill pattern */}
+          {featureTypes.polygon ? (
+            <LayerConfigGroup
+              label="layerVisConfigs.fillPattern"
+              collapsible={visConfig.fillPattern !== 'solid'}
+              disabled={!visConfig.filled}
+            >
+              <FillPatternSelector
+                layer={layer}
+                disabled={!visConfig.filled}
+                onChange={visConfiguratorProps.onChange}
+              />
+              {visConfig.fillPattern !== 'solid' ? (
+                <ConfigGroupCollapsibleContent>
+                  <VisConfigSlider
+                    {...layer.visConfigSettings.fillPatternSpacing}
+                    {...visConfiguratorProps}
+                  />
+                  <VisConfigSlider
+                    {...layer.visConfigSettings.fillPatternThickness}
+                    {...visConfiguratorProps}
+                  />
+                  <VisConfigSlider
+                    {...layer.visConfigSettings.fillPatternAngle}
+                    {...visConfiguratorProps}
+                  />
+                  <VisConfigSwitch
+                    {...layer.visConfigSettings.fillPatternBackground}
+                    {...visConfiguratorProps}
+                  />
+                </ConfigGroupCollapsibleContent>
+              ) : null}
             </LayerConfigGroup>
           ) : null}
 

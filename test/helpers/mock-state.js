@@ -1077,6 +1077,11 @@ export const expectedSavedLayer2 = {
       dashedLines: false,
       dashLength: 3,
       gapLength: 2,
+      fillPattern: 'solid',
+      fillPatternSpacing: 6,
+      fillPatternThickness: 2,
+      fillPatternAngle: 0,
+      fillPatternBackground: false,
       allowHover: true
     },
     textLabel: [DEFAULT_TEXT_LABEL]
@@ -1121,6 +1126,11 @@ export const expectedLoadedLayer2 = {
       dashedLines: false,
       dashLength: 3,
       gapLength: 2,
+      fillPattern: 'solid',
+      fillPatternSpacing: 6,
+      fillPatternThickness: 2,
+      fillPatternAngle: 0,
+      fillPatternBackground: false,
       radius: 10,
       sizeRange: [0, 10],
       radiusRange: [0, 50],

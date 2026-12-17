@@ -612,6 +612,52 @@ test.each<[string, boolean, boolean, number]>([
   }
 });
 
+test.each<[string, Geometry[], boolean]>([
+  ['polygon only', [polygonGeometry], true],
+  ['mixed lines and polygons', [lineGeometry, polygonGeometry], true],
+  ['line only', [lineGeometry], false]
+])('offers a fill pattern for GeoJSON polygons: %s', async (_name, geometries, hasPolygons) => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator(geometries);
+  const title = screen.queryByText('Fill pattern');
+  expect(Boolean(title)).toBe(hasPolygons);
+  if (!title) {
+    expect(screen.queryByText('Pattern spacing')).toBeNull();
+    return;
+  }
+  const group = title.closest('.layer-config-group') as HTMLElement;
+  expect(within(group).getByText('Solid')).toBeInTheDocument();
+  expect(within(group).queryByText('Pattern spacing')).toBeNull();
+
+  fireEvent.click(within(group).getByText('Solid'));
+  // Options carry readable titles, not "[object Object]".
+  fireEvent.click(
+    within(document.querySelector('.list-selector') as HTMLElement).getByTitle('Cross-hatch')
+  );
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPattern: 'crossHatch'});
+  expect(within(group).getByText('Cross-hatch')).toBeInTheDocument();
+
+  // Pattern settings sit in the group's collapsible content.
+  fireEvent.click(title);
+  expect(group).not.toHaveClass('collapsed');
+  const spacing = within(
+    within(group).getByText('Pattern spacing').closest('.side-panel-section') as HTMLElement
+  ).getByRole('spinbutton');
+  expect(spacing.closest('.layer-config-group__content__collapsible')).not.toBeNull();
+  expect(spacing).toHaveValue(6);
+  fireEvent.change(spacing, {target: {value: '10'}});
+  fireEvent.blur(spacing);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPatternSpacing: 10});
+  fireEvent.click(within(group).getByRole('checkbox', {name: 'Fill behind pattern'}));
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPatternBackground: true});
+});
+
+test('disables the GeoJSON fill pattern when polygon fill is off', async () => {
+  await renderGeojsonConfigurator([polygonGeometry], {filled: false, fillPattern: 'dots'});
+  const group = screen.getByText('Fill pattern').closest('.layer-config-group') as HTMLElement;
+  expect(group).toHaveClass('disabled');
+  expect(within(group).getByText('Dots')).toBeInTheDocument();
+});
+
 test('Point opacity keeps its slider visible and reveals field settings from the three-dot control', async () => {
   const fields = ['lat', 'lng', 'alpha value', 'point name'].map((name, fieldIdx) => ({
     name,
