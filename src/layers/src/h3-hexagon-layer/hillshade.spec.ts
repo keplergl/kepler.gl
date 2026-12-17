@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import {latLngToCell, gridDisk, cellToLatLng} from 'h3-js';
-import {h3Gradients, hillshadeColor} from './hillshade';
+import {h3Gradients} from './hillshade';
+import {hillshadeColor} from '../layer-color-utils';
 
 const id = latLngToCell(20.38, -157.6, 7);
 const rows = gridDisk(id, 1).map((id, index) => {

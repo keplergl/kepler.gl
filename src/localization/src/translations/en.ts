@@ -281,7 +281,8 @@ export default {
     hillshadeHelp:
       'Use the height field to shade neighboring cells. Light direction starts at north and increases clockwise.',
     surface: 'Surface',
-    surfaceHelp: 'Show the top of each hexagon at its height without vertical walls.',
+    heightMode: 'Rendering mode',
+    extruded: 'Extruded',
     useShortestPath: 'Use shortest path',
     useShortestPathDescription: 'Use the shorter longitude span between consecutive trip points.',
     opacity: 'Opacity',

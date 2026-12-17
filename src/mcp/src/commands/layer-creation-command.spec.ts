@@ -8,7 +8,7 @@ import {getPropertyTransitionsCommand} from './property-transitions-command';
 import {getAddLayerCommand} from './layer-creation-command';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
-import {INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
+import {getLayerHoverProp, INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
 import {processArrowTable} from '@kepler.gl/processors';
 import {Table, Utf8, vectorFromArray} from 'apache-arrow';
 import {getLayerOptionsCommand, getSetLayerOptionsCommand} from './layer-options-command';
@@ -1045,7 +1045,7 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     );
     expect(await read()).toMatchObject({data: {settings: {surface: {value: false}}}});
     const terrain = state.layers[0];
-    const renderTerrain = () =>
+    const renderTerrain = (extra = {}) =>
       state.layers[0].renderLayer({
         data: terrain.formatLayerData(state.datasets, {}),
         dataset: table,
@@ -1054,7 +1054,8 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
         visible: true,
         layerCallbacks: {},
         interactionConfig: {brush: {enabled: false, config: {size: 1}}, tooltip: {enabled: false}},
-        mapState: {zoom: 7, width: 1280, height: 720}
+        mapState: {latitude: 20, longitude: -157, zoom: 7, width: 1280, height: 720},
+        ...extra
       } as any) as any;
     const saved = visStateSchema.v1.save(state).visState;
     const clean = saved.layers[0].config.visConfig;
@@ -1144,6 +1145,55 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     expect(flat.props.extruded).toBe(false);
     expect(flat.props.getFillColor(flat.props.data[0], {})).toEqual(fill);
     expect(renderTerrain()).toHaveLength(1);
+    const pick = (index: number) => ({
+      picked: true,
+      index,
+      object: flat.props.data[index],
+      layer: {props: {id: layerId, idx: 0}}
+    });
+    const tooltip = (index: number, animationTimeMs?: number) =>
+      getLayerHoverProp({
+        ...state,
+        animationTimeMs,
+        hoverInfo: pick(index) as any,
+        layersToRender: {[layerId]: true},
+        interactionConfig: {
+          ...state.interactionConfig,
+          tooltip: {...state.interactionConfig.tooltip, enabled: true}
+        }
+      });
+    expect(tooltip(0)).toBeNull();
+    expect(tooltip(1)?.data).toBeTruthy();
+    expect(tooltip(0, 18000)?.data).toBeTruthy();
+    expect(tooltip(0, 9225)).toBeNull();
+    expect(renderTerrain({objectHovered: pick(0)})).toHaveLength(1);
+    expect(renderTerrain({objectHovered: pick(1)})).toHaveLength(2);
+    const data = current.formatLayerData(state.datasets, {});
+    const withLabels = {
+      ...data,
+      textLabels: [{getText: row => String(row.index), characterSet: ['0', '1']}]
+    };
+    const [cells, labels] = renderTerrain({data: withLabels});
+    expect(labels.props.filterRange).toEqual(cells.props.filterRange);
+    expect(labels.props.data.map(labels.props.getFilterValue)).toEqual([-5000, 4080]);
+    expect(labels.props.extensions).toEqual(cells.props.extensions);
+    const filtered = {
+      ...table.gpuFilter,
+      filterValueUpdateTriggers: {0: 'test'},
+      filterRange: [[1, 1]],
+      filterValueAccessor: () => () => row => [row.index]
+    };
+    const [filteredCells, filteredLabels] = renderTerrain({
+      data: withLabels,
+      dataset: {...table, gpuFilter: filtered},
+      gpuFilter: filtered
+    });
+    expect(filteredCells.props.data.map(row => row.index)).toEqual([1]);
+    expect(filteredLabels.props.data.map(filteredLabels.props.getText)).toEqual(['1']);
+    expect(tooltip(0, 18000)).toBeNull();
+    expect(await set({elevationScale: 100})).toMatchObject({success: true});
+    expect(renderTerrain()[0].props.filterRange[0]).toBe(-2500);
+    expect(await set({elevationScale: 10})).toMatchObject({success: true});
     expect(await set({showShoreline: true, enable3d: true})).toMatchObject({success: true});
     const [deck, coast] = renderTerrain();
     if (!(current instanceof KeplerGlLayers.H3Layer)) throw new Error('Expected H3 layer');
@@ -1170,7 +1220,8 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     }
     expect(await set({enableWaterLevel: false})).toMatchObject({success: true});
     expect(renderTerrain()).toHaveLength(1);
-    expect(renderTerrain()[0].props.data[0]).not.toHaveProperty('meters');
+    expect(renderTerrain()[0].props.filterRange).toEqual(table.gpuFilter.filterRange);
+    expect(tooltip(0)?.data).toBeTruthy();
     expect(await set({sizeField: 'slope'})).toMatchObject({success: true});
     expect(await set({opacity: 0.8})).toMatchObject({success: true});
     expect(state.layers[0].config).toMatchObject({

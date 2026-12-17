@@ -18,6 +18,8 @@ import {
   InputLight,
   PanelLabel,
   PanelLabelWrapper,
+  SelectionButton,
+  ButtonGroup,
   SidePanelSection
 } from '../../common/styled-components';
 
@@ -1518,12 +1520,31 @@ export default function LayerConfiguratorFactory(
               {...visConfiguratorProps}
               label={'layerVisConfigs.heightMultiplier'}
             />
-            <VisConfigSwitch
-              {...layer.visConfigSettings.surface}
-              {...visConfiguratorProps}
-              label="layerVisConfigs.surface"
-              description="layerVisConfigs.surfaceHelp"
-            />
+            {layer.config.visConfig.enable3d && (
+              <SidePanelSection>
+                <PanelLabel id={layer.id + '-height-mode'}>
+                  <FormattedMessage id="layerVisConfigs.heightMode" />
+                </PanelLabel>
+                <ButtonGroup role="group" aria-labelledby={layer.id + '-height-mode'}>
+                  {['extruded', 'surface'].map(mode => {
+                    const surface = mode === 'surface';
+                    const selected = Boolean(layer.config.visConfig.surface) === surface;
+                    return (
+                      <SelectionButton
+                        as="button"
+                        type="button"
+                        key={mode}
+                        selected={selected}
+                        aria-pressed={selected}
+                        onClick={() => !selected && visConfiguratorProps.onChange({surface})}
+                      >
+                        <FormattedMessage id={`layerVisConfigs.${mode}`} />
+                      </SelectionButton>
+                    );
+                  })}
+                </ButtonGroup>
+              </SidePanelSection>
+            )}
             <ConfigGroupCollapsibleContent>
               <VisConfigSlider
                 {...layer.visConfigSettings.sizeRange}

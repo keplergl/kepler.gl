@@ -746,7 +746,7 @@ class Layer implements KeplerLayer {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     animationConfig?: AnimationConfig,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    hoverInfo?: {index: number}
+    hoverInfo?: {index: number; animationTimeMs?: number | null}
   ): any {
     if (!object) {
       return null;

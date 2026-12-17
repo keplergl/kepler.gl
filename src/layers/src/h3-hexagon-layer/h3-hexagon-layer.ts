@@ -9,8 +9,9 @@ import Layer, {
   LayerCoverageConfig,
   LayerSizeConfig
 } from '../base-layer';
-import {h3Gradients, hillshadeColor} from './hillshade';
-import {getWaterCells} from './water-level';
+import {h3Gradients} from './hillshade';
+import {getShoreline} from './water-level';
+import {prepareThreshold} from '../value-threshold';
 import {getFilterDataFunc} from '../aggregation-layer';
 import {BrushingExtension, DataFilterExtension} from '@deck.gl/extensions';
 import {GeoJsonLayer, PolygonLayer, LineLayer} from '@deck.gl/layers';
@@ -24,8 +25,12 @@ import {
   getHexFields,
   Centroid
 } from '@kepler.gl/common-utils';
-import {DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
-import {applyDefaultColorField} from '../layer-color-utils';
+import {
+  DataContainerInterface,
+  createDataContainer,
+  getLayerAnimatedConfig
+} from '@kepler.gl/utils';
+import {hillshadeColor, applyDefaultColorField} from '../layer-color-utils';
 import H3HexagonLayerIcon from './h3-hexagon-layer-icon';
 import {
   ALL_FIELD_TYPES,
@@ -256,7 +261,7 @@ const waterFilter = new DataFilterExtension({filterSize: 1});
 // deck.gl's high-precision path only supports uniform coverage. Apply the
 // coverage accessor to its polygon geometry while keeping its renderer selection.
 class H3HexagonLayerWithCoverage extends H3HexagonLayer<
-  HexagonIdLayerData & {meters?: number},
+  HexagonIdLayerData,
   {getCoverage: number | ((object: HexagonIdLayerData) => number); surface?: boolean}
 > {
   renderLayers() {
@@ -620,7 +625,9 @@ export default class HexagonIdLayer extends Layer {
     container: DataContainerInterface;
     revision: number;
     filters: string;
-    result: ReturnType<typeof getWaterCells>;
+    result: ReturnType<typeof prepareThreshold<HexagonIdLayerData>> & {
+      coast: ReturnType<typeof getShoreline>;
+    };
   };
 
   // Evaluate other filters once, leaving a GPU channel free for the animated threshold.
@@ -651,11 +658,13 @@ export default class HexagonIdLayer extends Layer {
           getFilterDataFunc(gpuFilter.filterRange, gpuFilter.filterValueAccessor(dataContainer)())
         )
       : rows;
-    const result = getWaterCells(
-      selected,
-      row => dataContainer.valueAt(row.index, field.fieldIdx),
-      showShoreline
+    const threshold = prepareThreshold(selected, row =>
+      dataContainer.valueAt(row.index, field.fieldIdx)
     );
+    const result = {
+      ...threshold,
+      coast: showShoreline ? getShoreline(threshold.data, threshold.getFilterValue) : []
+    };
     this.waterCache = {
       rows,
       container: dataContainer,
@@ -665,6 +674,25 @@ export default class HexagonIdLayer extends Layer {
       result
     };
     return result;
+  }
+
+  getHoverData(...args: Parameters<Layer['getHoverData']>) {
+    const [object, container, , , info] = args;
+    const {visConfig, sizeField} = this.config;
+    if (object && visConfig.enableWaterLevel && sizeField) {
+      // A pinned pick can outlive both a filter change and a water-level keyframe.
+      const level =
+        getLayerAnimatedConfig(this, info?.animationTimeMs).visConfig?.waterLevel ??
+        visConfig.waterLevel;
+      const cache = this.waterCache;
+      if (cache && cache.container === container && cache.field === sizeField.fieldIdx) {
+        if (!cache.result.includes(object, Number(level))) return null;
+      } else {
+        const value = container.valueAt(object.index, sizeField.fieldIdx);
+        if (!Number.isFinite(value) || value < Number(level)) return null;
+      }
+    }
+    return super.getHoverData(...args);
   }
 
   renderLayer(opts) {
@@ -708,6 +736,11 @@ export default class HexagonIdLayer extends Layer {
 
     const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
     const hoveredObject = this.hasHoveredObject(objectHovered);
+    const showHover =
+      hoveredObject &&
+      (water
+        ? !visConfig.enable3d && water.includes(hoveredObject, visConfig.waterLevel)
+        : !config.sizeField);
 
     // getPixelOffset with no radius
     const radiusScale = 1.0;
@@ -716,12 +749,22 @@ export default class HexagonIdLayer extends Layer {
 
     const brushingProps = this.getBrushingExtensionProps(interactionConfig);
     const extensions = [...defaultLayerProps.extensions, brushingExtension];
+    const renderData = water
+      ? {...data, data: water.data, getFilterValue: water.getFilterValue}
+      : data;
+    const waterProps = water
+      ? {
+          filterRange: [visConfig.waterLevel, Number.MAX_SAFE_INTEGER] as [number, number],
+          extensions: [waterFilter, brushingExtension]
+        }
+      : null;
     const sharedProps = {
-      getFilterValue: data.getFilterValue,
+      getFilterValue: renderData.getFilterValue,
       extensions,
       filterRange: defaultLayerProps.filterRange,
       visible: defaultLayerProps.visible,
-      ...brushingProps
+      ...brushingProps,
+      ...waterProps
     };
 
     const coastHeight =
@@ -740,7 +783,7 @@ export default class HexagonIdLayer extends Layer {
     return [
       new H3HexagonLayerWithCoverage({
         ...defaultLayerProps,
-        ...data,
+        ...renderData,
         ...(slopes
           ? {
               getFillColor: (cell, info) =>
@@ -754,14 +797,7 @@ export default class HexagonIdLayer extends Layer {
           : {}),
         ...brushingProps,
         extensions,
-        ...(water
-          ? {
-              data: water.cells,
-              getFilterValue: cell => cell.meters!,
-              filterRange: [visConfig.waterLevel, Number.MAX_SAFE_INTEGER],
-              extensions: [waterFilter, brushingExtension]
-            }
-          : {}),
+        ...waterProps,
         wrapLongitude: false,
 
         filled: visConfig.filled,
@@ -814,7 +850,7 @@ export default class HexagonIdLayer extends Layer {
           ]
         : []),
       // hover layer
-      ...(hoveredObject && !config.sizeField
+      ...(showHover
         ? [
             new GeoJsonLayer({
               ...this.getDefaultHoverLayerProps(),
@@ -834,7 +870,7 @@ export default class HexagonIdLayer extends Layer {
           getPixelOffset,
           updateTriggers
         },
-        opts
+        water ? {...opts, data: renderData} : opts
       )
     ];
   }
