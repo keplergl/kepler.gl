@@ -35,7 +35,7 @@ export default class MouseEventHandler {
   private track: RefObject<StyleRangeSliderType | null>;
   private setAnchor: null | ((distance: number) => void); // Set correct type
   private onClick: null | ((distance: number) => void);
-  private pressPos = 0;
+  private pressPoint: [number, number] = [0, 0];
   private dragging = false;
 
   constructor({
@@ -55,48 +55,44 @@ export default class MouseEventHandler {
   }
 
   handleMouseDown: ReactMouseEventHandler = (e: MouseEvent) => {
+    // Leave right and middle clicks to the browser, e.g. for the context menu.
+    if (e.button !== 0) return;
     // Stop the browser starting a text selection that can take over the drag.
     e.preventDefault();
     document.addEventListener('mouseup', this.mouseup);
     document.addEventListener('mousemove', this.mousemove);
-    this.press(this.getMousePos(e));
+    this.press(e.clientX, e.clientY);
   };
 
-  private press(pos: number) {
-    this.pressPos = pos;
+  private press(x: number, y: number) {
+    this.pressPoint = [x, y];
     // Without a click callback every movement is a drag, as before.
     this.dragging = !this.onClick;
     if (this.setAnchor) {
-      this.setAnchor(this.getDistanceToTrack(pos));
+      this.setAnchor(this.getDistanceToTrack(x, y));
     }
     this.toggleMouseOver();
   }
 
-  private move(pos: number) {
+  private move(x: number, y: number) {
     if (!this.dragging) {
-      // Ignore jitter so a click does not also nudge the value.
-      if (Math.abs(pos - this.pressPos) <= CLICK_TOLERANCE) return;
+      // Ignore jitter so a click does not also nudge the value. Movement across the
+      // slider counts too, so a swipe that scrolls the page is not a click.
+      const [pressX, pressY] = this.pressPoint;
+      if (Math.max(Math.abs(x - pressX), Math.abs(y - pressY)) <= CLICK_TOLERANCE) return;
       this.dragging = true;
     }
-    this.valueListener(this.getDistanceToTrack(pos));
+    this.valueListener(this.getDistanceToTrack(x, y));
   }
 
   // Returns true when the press ended as a click.
   private release() {
     this.toggleMouseOver();
     if (this.onClick && !this.dragging) {
-      this.onClick(this.getDistanceToTrack(this.pressPos));
+      this.onClick(this.getDistanceToTrack(...this.pressPoint));
       return true;
     }
     return false;
-  }
-
-  private getMousePos(e: MouseEvent) {
-    return this.vertical ? e.clientY : e.clientX;
-  }
-
-  private getTouchPosition(e: TouchEvent) {
-    return this.vertical ? e.touches[0].clientY : e.touches[0].clientX;
   }
 
   private mouseup = () => {
@@ -105,35 +101,47 @@ export default class MouseEventHandler {
     this.release();
   };
 
-  private getDistanceToTrack(pos: number) {
+  private getDistanceToTrack(x: number, y: number) {
     if (!this.track.current) {
       return 0;
     }
     const trackRect = this.track.current.getBoundingClientRect();
-    return pos - (this.vertical ? trackRect.bottom : trackRect.left);
+    return this.vertical ? y - trackRect.bottom : x - trackRect.left;
   }
 
   private mousemove = (e: MouseEvent) => {
     e.preventDefault();
-    this.move(this.getMousePos(e));
+    this.move(e.clientX, e.clientY);
   };
 
   handleTouchStart: TouchEventHandler = (e: TouchEvent) => {
     document.addEventListener('touchend', this.touchend);
     document.addEventListener('touchmove', this.touchmove);
-    this.press(this.getTouchPosition(e));
+    document.addEventListener('touchcancel', this.touchcancel);
+    this.press(e.touches[0].clientX, e.touches[0].clientY);
   };
 
   private touchmove = (e: TouchEvent) => {
-    this.move(this.getTouchPosition(e));
+    this.move(e.touches[0].clientX, e.touches[0].clientY);
   };
 
-  private touchend = (e: TouchEvent) => {
+  private removeTouchListeners() {
     document.removeEventListener('touchend', this.touchend);
     document.removeEventListener('touchmove', this.touchmove);
+    document.removeEventListener('touchcancel', this.touchcancel);
+  }
+
+  private touchend = (e: TouchEvent) => {
+    this.removeTouchListeners();
     if (this.release()) {
       // The browser would otherwise replay the tap as mouse events and click again.
       e.preventDefault();
     }
+  };
+
+  // The browser took over the gesture (e.g. to scroll), so end it without a click.
+  private touchcancel = () => {
+    this.removeTouchListeners();
+    this.toggleMouseOver();
   };
 }

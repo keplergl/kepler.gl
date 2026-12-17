@@ -160,4 +160,45 @@ describe('slider drag events', () => {
     expect(press.valueListener.mock.calls).toEqual([[70]]);
     expect(onClick).toHaveBeenCalledTimes(1);
   });
+
+  test('ignores right and middle mouse presses', () => {
+    const onClick = jest.fn();
+    const press = createHandler(false, true, onClick);
+    [1, 2].forEach(button => {
+      const down = new MouseEvent('mousedown', {button, clientX: 130, cancelable: true});
+      press.handler.handleMouseDown(down);
+      expect(down.defaultPrevented).toBe(false);
+      document.dispatchEvent(new MouseEvent('mousemove', {clientX: 160}));
+      document.dispatchEvent(new MouseEvent('mouseup'));
+    });
+    expect(onClick).not.toHaveBeenCalled();
+    expect(press.valueListener).not.toHaveBeenCalled();
+    expect(press.setAnchor).not.toHaveBeenCalled();
+    expect(press.toggleMouseOver).not.toHaveBeenCalled();
+  });
+
+  test('a swipe across the slider is not a click', () => {
+    const onClick = jest.fn();
+    const press = createHandler(false, false, onClick);
+    press.handler.handleTouchStart(touchEvent('touchstart', 150, 0));
+    document.dispatchEvent(touchEvent('touchmove', 150, 100));
+    const end = new Event('touchend', {cancelable: true});
+    document.dispatchEvent(end);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(end.defaultPrevented).toBe(false);
+  });
+
+  test('a canceled touch ends the gesture without a click', () => {
+    const onClick = jest.fn();
+    const press = createHandler(false, false, onClick);
+    press.handler.handleTouchStart(touchEvent('touchstart', 150, 0));
+    document.dispatchEvent(new Event('touchcancel'));
+    expect(press.toggleMouseOver).toHaveBeenCalledTimes(2);
+
+    document.dispatchEvent(touchEvent('touchmove', 180, 0));
+    document.dispatchEvent(new Event('touchend', {cancelable: true}));
+    expect(onClick).not.toHaveBeenCalled();
+    expect(press.valueListener).not.toHaveBeenCalled();
+    expect(press.toggleMouseOver).toHaveBeenCalledTimes(2);
+  });
 });
