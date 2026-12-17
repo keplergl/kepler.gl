@@ -1023,6 +1023,7 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
       expect(await read()).toMatchObject({
         data: {settings: {sizeField: {value: null, options: ['elevation_m', 'slope']}}}
       });
+      expect(await set({hillshade: true})).toMatchObject({success: false});
       expect(await set(options)).toMatchObject({success: true, data: {options}});
     }
     expect(await read()).toMatchObject({
@@ -1068,6 +1069,19 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     expect(polygon.props.getPolygon(cell, {})[2]).toBeCloseTo(9080);
     expect(await set({surface: false})).toMatchObject({success: true});
     expect(geometry(9).layer.props.extruded).toBe(true);
+    const sample = () => {
+      const [deck] = renderTerrain();
+      return deck.props.getFillColor(deck.props.data[0], {});
+    };
+    const fill = sample();
+    expect(await set({hillshade: true, enable3d: false, hillshadeIntensity: 0})).toMatchObject({
+      success: true
+    });
+    expect(sample()).toEqual(fill);
+    expect(await set({hillshadeIntensity: 1})).toMatchObject({success: true});
+    expect(sample()).not.toEqual(fill);
+    expect(await set({hillshade: false})).toMatchObject({success: true});
+    expect(sample()).toEqual(fill);
     expect(await set({sizeField: 'slope'})).toMatchObject({success: true});
     expect(await set({opacity: 0.8})).toMatchObject({success: true});
     expect(state.layers[0].config).toMatchObject({

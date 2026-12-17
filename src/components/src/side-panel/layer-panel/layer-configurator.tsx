@@ -1535,6 +1535,36 @@ export default function LayerConfiguratorFactory(
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
 
+          <LayerConfigGroup label="layerVisConfigs.h3Elevation" collapsible>
+            {!layer.config.visConfig.enable3d && (
+              <ChannelByValueSelector
+                channel={layer.visualChannels.size}
+                {...layerChannelConfigProps}
+              />
+            )}
+            <VisConfigSwitch
+              {...layer.visConfigSettings.hillshade}
+              {...visConfiguratorProps}
+              label="layerVisConfigs.hillshade"
+              description="layerVisConfigs.hillshadeHelp"
+              disabled={!layer.config.sizeField && !layer.config.visConfig.hillshade}
+            />
+            {layer.config.visConfig.hillshade && (
+              <>
+                <VisConfigSlider
+                  {...layer.visConfigSettings.hillshadeIntensity}
+                  {...visConfiguratorProps}
+                  label="layerVisConfigs.hillshadeIntensity"
+                />
+                <VisConfigSlider
+                  {...layer.visConfigSettings.hillshadeAzimuth}
+                  {...visConfiguratorProps}
+                  label="layerVisConfigs.hillshadeAzimuth"
+                />
+              </>
+            )}
+          </LayerConfigGroup>
+
           {/* text label */}
           <TextLabelPanel
             id={layer.id}
