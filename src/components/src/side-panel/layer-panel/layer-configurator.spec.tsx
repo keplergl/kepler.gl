@@ -1204,7 +1204,7 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
   expect(screen.getByLabelText('Edit warp grid')).not.toBeChecked();
 });
 
-test('H3 terrain is opt-in and requires an elevation channel', async () => {
+test('H3 surface geometry is opt-in for 3D', async () => {
   const table = new KeplerTable({info: {id: 'terrain', label: 'Terrain'}, color: [0, 0, 0]});
   await table.importData({
     data: {
@@ -1220,13 +1220,10 @@ test('H3 terrain is opt-in and requires an elevation channel', async () => {
     dataId: table.id,
     columns: {hex_id: {value: 'hex_id', fieldIdx: 0}}
   });
-  const first = renderColumnConfigurator(layer, table);
-  expect(screen.getByLabelText('Shaded relief')).toBeDisabled();
-  first.view.unmount();
-  layer.updateLayerConfig({sizeField: table.fields[1]});
+  layer.updateLayerVisConfig({enable3d: true});
   const {updateLayerVisConfig} = renderColumnConfigurator(layer, table);
-  const toggle = screen.getByLabelText('Shaded relief');
+  const toggle = screen.getByLabelText('Surface');
   expect(toggle).not.toBeChecked();
   fireEvent.click(toggle);
-  expect(updateLayerVisConfig).toHaveBeenCalledWith({shadedRelief: true});
+  expect(updateLayerVisConfig).toHaveBeenCalledWith({surface: true});
 });

@@ -89,9 +89,6 @@ export function validateLayerOptions(layer: Layer, dataset: KeplerTable, input: 
     throw new Error(
       'sizeField must name a numeric field in this dataset. Use map.get-layer-options.'
     );
-  if (options.shadedRelief === true && !(sizeField || layer.config.sizeField)) {
-    throw new Error('Shaded relief requires a numeric sizeField in meters.');
-  }
   const settings = supportedOptions(layer);
   for (const [key, value] of Object.entries(options)) {
     const setting = Object.prototype.hasOwnProperty.call(settings, key) ? settings[key] : undefined;
@@ -214,7 +211,7 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
     name: 'Set layer options',
     group: 'Map',
     description:
-      'Patch visual settings using keys from map.get-layer-options. For H3, options.sizeField names a numeric height field. Use shadedRelief with a signed elevation sizeField for hillshade, shoreline and animated waterLevel in meters. Use reliefHillshade and reliefShoreline to toggle shading and the zero contour. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
+      'Patch visual settings using keys from map.get-layer-options. For H3, options.sizeField names a numeric height field. Set surface to true to hide column walls in 3D. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
     metadata: {readOnly: false, riskLevel: 'low', idempotent: true},
     inputSchema,
     execute: (_execution, input) => {

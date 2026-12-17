@@ -1518,6 +1518,12 @@ export default function LayerConfiguratorFactory(
               {...visConfiguratorProps}
               label={'layerVisConfigs.heightMultiplier'}
             />
+            <VisConfigSwitch
+              {...layer.visConfigSettings.surface}
+              {...visConfiguratorProps}
+              label="layerVisConfigs.surface"
+              description="layerVisConfigs.surfaceHelp"
+            />
             <ConfigGroupCollapsibleContent>
               <VisConfigSlider
                 {...layer.visConfigSettings.sizeRange}
@@ -1526,41 +1532,6 @@ export default function LayerConfiguratorFactory(
                 disabled={layer.config.visConfig.fixedHeight}
               />
               <VisConfigSwitch {...layer.visConfigSettings.fixedHeight} {...visConfiguratorProps} />
-            </ConfigGroupCollapsibleContent>
-          </LayerConfigGroup>
-
-          <LayerConfigGroup label="layerVisConfigs.terrain" collapsible>
-            <ConfigGroupCollapsibleContent>
-              <ChannelByValueSelector
-                channel={layer.visualChannels.size}
-                {...layerChannelConfigProps}
-              />
-              <VisConfigSwitch
-                {...layer.visConfigSettings.shadedRelief}
-                {...visConfiguratorProps}
-                label="layerVisConfigs.shadedRelief"
-                description="layerVisConfigs.terrainHelp"
-                disabled={!layer.config.sizeField && !layer.config.visConfig.shadedRelief}
-              />
-              {layer.config.visConfig.shadedRelief && layer.config.sizeField ? (
-                <>
-                  <VisConfigSlider
-                    {...layer.visConfigSettings.waterLevel}
-                    {...visConfiguratorProps}
-                    label="layerVisConfigs.waterLevel"
-                  />
-                  <VisConfigSwitch
-                    {...layer.visConfigSettings.reliefHillshade}
-                    {...visConfiguratorProps}
-                    label="layerVisConfigs.reliefHillshade"
-                  />
-                  <VisConfigSwitch
-                    {...layer.visConfigSettings.reliefShoreline}
-                    {...visConfiguratorProps}
-                    label="layerVisConfigs.reliefShoreline"
-                  />
-                </>
-              ) : null}
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
 
