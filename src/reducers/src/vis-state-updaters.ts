@@ -3724,7 +3724,10 @@ export const resetMapConfigUpdater = (state: VisState): VisState => ({
 export const setAdditionalAttributionsUpdater = (
   state: VisState,
   action: ReturnType<typeof VisStateActions.setAdditionalAttributions>
-): VisState => ({...state, additionalAttributions: normalizeAdditionalAttributions(action.payload)});
+): VisState => ({
+  ...state,
+  additionalAttributions: normalizeAdditionalAttributions(action.payload)
+});
 
 export const setCameraBookmarksUpdater = (
   state: VisState,
@@ -6483,7 +6486,8 @@ export function setFeaturesUpdater(
       features: features.filter(f => !getFilterIdInFeature(f)),
       mode:
         lastFeature && lastFeature.properties?.isClosed
-          ? lastFeature.properties?.shape === 'Rectangle'
+          ? // Rectangles and lassos apply their filter right away; that updater sets the mode.
+            ['Rectangle', 'Lasso'].includes(lastFeature.properties?.shape)
             ? state.editor.mode
             : EDITOR_MODES.EDIT
           : state.editor.mode

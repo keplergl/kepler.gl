@@ -1166,7 +1166,12 @@ describe('tooltip comparison', () => {
       render(
         popover(
           [pinned, hovered],
-          {wmsFeatureInfo: [{name: 'b2', value: '90'}, {name: 'b1', value: '10'}]},
+          {
+            wmsFeatureInfo: [
+              {name: 'b2', value: '90'},
+              {name: 'b1', value: '10'}
+            ]
+          },
           {wmsFeatureInfo: [{name: 'b1', value: '20'}]}
         )
       );
@@ -1746,12 +1751,15 @@ describe('Draw on Map click timing', () => {
     controller.setProps({...controllerProps, doubleClickZoom: false});
     onViewStateChange.mockClear();
     const onSetFeatures = jest.fn();
+    const onApplyPolygonFilterAll = jest.fn();
+    const setSelectedFeature = jest.fn();
     const layer: any = getEditorLayer({
       editorMenuActive: true,
       editor: {...INITIAL_VIS_STATE.editor, mode: editorMode},
       onSetFeatures,
+      onApplyPolygonFilterAll,
       pickWorldPosition,
-      setSelectedFeature: jest.fn(),
+      setSelectedFeature,
       featureCollection: {type: 'FeatureCollection', features: []},
       selectedFeatureIndexes: [],
       viewport: new WebMercatorViewport(controllerProps) as any
@@ -1843,6 +1851,8 @@ describe('Draw on Map click timing', () => {
       layer,
       getPicks,
       onSetFeatures,
+      onApplyPolygonFilterAll,
+      setSelectedFeature,
       onViewStateChange,
       finalize,
       setDrawing: (drawing: boolean) => {
@@ -1975,6 +1985,45 @@ describe('Draw on Map click timing', () => {
     [A, B, C, A].forEach(coords => click(coords));
     expect(pickWorldPosition).not.toHaveBeenCalled();
     expect(onSetFeatures.mock.calls[0][0][0].geometry.coordinates).toEqual([[A, B, C, A]]);
+  });
+
+  test('dragging a lasso traces the cursor and applies it as a filter on release', () => {
+    const {
+      pointer,
+      guides,
+      onSetFeatures,
+      onApplyPolygonFilterAll,
+      setSelectedFeature,
+      onViewStateChange
+    } = setupDrawing(EDITOR_MODES.DRAW_LASSO);
+    pointer('pointerdown', A);
+    jest.advanceTimersByTime(10);
+    // The drag starts once the pointer passes the pan threshold, at B.
+    [B, C, D, A].forEach(coords => {
+      pointer('pointermove', coords);
+      jest.advanceTimersByTime(10);
+    });
+    expect(guides()[0].geometry.coordinates).toEqual([[B, C, D, A, A, B]]);
+    expect(onSetFeatures).not.toHaveBeenCalled();
+
+    pointer('pointerup', A);
+    expect(onSetFeatures).toHaveBeenCalledTimes(1);
+    const [lasso] = onSetFeatures.mock.calls[0][0];
+    expect(lasso.geometry.coordinates[0]).toHaveLength(5);
+    expect(new Set(lasso.geometry.coordinates[0].map(String))).toEqual(
+      new Set([A, B, C, D].map(String))
+    );
+    expect(lasso.properties).toMatchObject({shape: 'Lasso', isClosed: true});
+    expect(onApplyPolygonFilterAll).toHaveBeenCalledWith(lasso);
+    expect(setSelectedFeature).not.toHaveBeenCalled();
+    expect(onViewStateChange).not.toHaveBeenCalled();
+  });
+
+  test('clicking with the lasso does not add a shape', () => {
+    const {click, onSetFeatures} = setupDrawing(EDITOR_MODES.DRAW_LASSO);
+    [A, B, C, D].forEach(coords => click(coords));
+    jest.advanceTimersByTime(350);
+    expect(onSetFeatures).not.toHaveBeenCalled();
   });
 
   test('double-clicking before a polygon has three vertices does not finish or duplicate it', () => {
