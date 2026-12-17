@@ -54,7 +54,7 @@ type BasemapPart = 'ground' | 'overlay';
 const RADIUS = 256;
 
 type BasemapProps = {viewState?: unknown; style?: {opacity?: unknown}};
-type ProjectionProps = {
+export type ProjectionProps = {
   mapState: MapState;
   mapControls: MapControls;
   visState: Pick<VisState, 'editor' | 'annotations'>;
@@ -66,19 +66,23 @@ type ProjectionProps = {
   topMapContainerProps?: BasemapProps;
 };
 
-// The bend drives the deck view and the native basemaps' cameras and opacity.
-export function canTransitionView({
+// Animations drive the deck view and the native basemaps' cameras and opacity.
+// An app that supplies its own views or basemap cameras keeps those in charge.
+export function canAnimateCamera({
   deckGlProps,
   bottomMapContainerProps,
   topMapContainerProps
-}: ProjectionProps) {
+}: Pick<ProjectionProps, 'deckGlProps' | 'bottomMapContainerProps' | 'topMapContainerProps'>) {
   return (
-    getApplicationConfig().enableGlobeViewTransition &&
     !deckGlProps?.views &&
     ![bottomMapContainerProps, topMapContainerProps].some(
       map => map?.viewState != null || map?.style?.opacity != null
     )
   );
+}
+
+export function canTransitionView(props: ProjectionProps) {
+  return Boolean(getApplicationConfig().enableViewTransitions && canAnimateCamera(props));
 }
 
 export function getProjectionState(

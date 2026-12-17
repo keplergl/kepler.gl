@@ -47,9 +47,20 @@ describe('globe navigation', () => {
   });
 
   test('clamps the camera latitude while preserving the projected scale', () => {
-    const state = createState({latitude: 80, zoom: 3});
+    const state = createState({latitude: 88, zoom: 3});
     expect(state.getViewportProps().latitude).toBe(GLOBE_MAX_LATITUDE);
-    expect(visualScale(state)).toBeCloseTo(makeViewport({...base, latitude: 80, zoom: 3}).scale);
+    expect(visualScale(state)).toBeCloseTo(makeViewport({...base, latitude: 88, zoom: 3}).scale);
+  });
+
+  test('applies zoom bounds at the rendered latitude when clamping a polar camera', () => {
+    const state = createState({latitude: 88, zoom: 12, maxZoom: 16});
+    expect(state.getViewportProps().latitude).toBe(GLOBE_MAX_LATITUDE);
+    expect(visualScale(state)).toBeCloseTo(makeViewport({...base, latitude: 88, zoom: 12}).scale);
+  });
+
+  test('lets the camera center above 75° up to the latitude limit', () => {
+    const state = createState({latitude: 80, zoom: 3});
+    expect(state.getViewportProps().latitude).toBe(80);
   });
 
   test('starts a drag without a camera jump and preserves visual scale during pan', () => {
