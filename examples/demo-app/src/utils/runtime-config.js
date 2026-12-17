@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {initApplicationConfig} from '@kepler.gl/utils';
+import {keplerGlDuckDBPlugin, KeplerGlDuckDbTable, DuckDBWasmAdapter} from '@kepler.gl/duckdb';
 
 import {CLOUD_PROVIDERS_CONFIGURATION, setMapConfigUrl} from '../constants/default-settings';
 import {getRuntimeConfigHref} from './get-runtime-config-href';
@@ -48,24 +49,33 @@ const CREDENTIAL_TO_CLOUD_KEY = {
   GoogleDriveClientId: 'GOOGLE_DRIVE_CLIENT_ID'
 };
 
+// Reuse one adapter across config reloads. Node also imports this module to
+// read the demo settings and has no browser Worker for DuckDB Wasm.
+const duckdbDefaults =
+  typeof Worker === 'undefined'
+    ? {}
+    : {
+        plugins: [keplerGlDuckDBPlugin],
+        table: KeplerGlDuckDbTable,
+        database: new DuckDBWasmAdapter({config: {query: {castBigIntToDouble: true}}}),
+        // Dataset creation in DuckDB must finish before the next Arrow batch.
+        useArrowProgressiveLoading: false
+      };
+
 /**
  * Built-in demo-app applicationConfig defaults (previously set in reducers/index.js).
  * Applied on first import so kepler.gl.com (website store/app) keeps the same
  * icons/flags, and again from {@link loadAndApplyRuntimeConfig} before any
  * runtime config overlay so Docker/source builds can still override them.
  *
- * To enable DuckDB in a source build, also register the plugin here (or via a custom
- * bootstrap), e.g.:
- *   initApplicationConfig({
- *     plugins: [keplerGlDuckdbPlugin],
- *     table: KeplerGlDuckDbTable,
- *     database: new DuckDBWasmAdapter(...),
- *     useArrowProgressiveLoading: false
- *   });
- * Plugins cannot be loaded from JSON alone — they must be bundled.
+ * DuckDB is on by default for this demo. Plugins cannot be loaded from JSON
+ * alone — they must be bundled. A /config.json `applicationConfig` can still
+ * replace these fields after defaults are applied.
  */
 export function applyDemoApplicationDefaults() {
   initApplicationConfig({
+    ...duckdbDefaults,
+    showReleaseBanner: false,
     enableZarrLayer: true,
     customIcons: [
       {
