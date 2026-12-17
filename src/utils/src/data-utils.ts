@@ -230,8 +230,16 @@ export function preciseRound(num: number, decimals: number): string {
  * e.g. 10 -> 10, 1.12345 -> 1.2345, 2.0 -> 2
  */
 export function roundToFour(num: number): number {
-  // @ts-expect-error
-  return Number(`${Math.round(`${num}e+4`)}e-4`);
+  if (!Number.isFinite(num)) {
+    return num;
+  }
+  // Shift the decimal point by changing the exponent, which avoids float noise from num * 1e4.
+  // String(num) is in exponent form below 1e-6 and from 1e21 (e.g. 1e-7), so add to its exponent
+  // instead of appending a second one
+  const [mantissa, exponent = '0'] = String(num).split('e');
+  const rounded = Math.round(Number(`${mantissa}e${Number(exponent) + 4}`));
+  const [roundedMantissa, roundedExponent = '0'] = String(rounded).split('e');
+  return Number(`${roundedMantissa}e${Number(roundedExponent) - 4}`);
 }
 /**
  * get number of decimals to round to for slider from step
