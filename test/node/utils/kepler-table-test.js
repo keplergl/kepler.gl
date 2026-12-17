@@ -582,13 +582,12 @@ test('KeplerTable -> sorts inferred timestamps chronologically in both direction
 });
 
 test('KeplerTable -> sorts Arrow time and timestamp columns in both directions', t => {
-  for (const [type, values, millisecond] of [
+  for (const [type, values] of [
     [
       new arrow.TimeNanosecond(),
-      [null, 10_000_000_001n, 9_999_999_999n, 10_000_000_000n, 10_000_000_000n],
-      10_000.000001
+      [null, 10_000_000_001n, 9_999_999_999n, 10_000_000_000n, 10_000_000_000n]
     ],
-    [new arrow.TimestampMicrosecond('UTC'), [null, 10.125, -0.125, 10, 10], 10.125]
+    [new arrow.TimestampMicrosecond('UTC'), [null, 10.125, -0.125, 10, 10]]
   ]) {
     const source = new arrow.Table({time: arrow.vectorFromArray(values, type)});
     const table = new KeplerTable({color: [0, 0, 0]}).updateSchema(
@@ -599,7 +598,7 @@ test('KeplerTable -> sorts Arrow time and timestamp columns in both directions',
       ALL_FIELD_TYPES.timestamp,
       `${type} is a timestamp field`
     );
-    t.equal(table.dataContainer.valueAt(1, 0), millisecond, `${type} reads as milliseconds`);
+    t.equal(table.dataContainer.valueAt(1, 0), values[1], `${type} retains its native value`);
 
     sortDatasetByColumn(table, 'time', 'ASCENDING');
     t.deepEqual(table.sortOrder, [2, 3, 4, 1, 0], `${type} ascending`);
