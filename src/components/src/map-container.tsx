@@ -228,7 +228,10 @@ function getTooltipPrimaryData(hovered: LayerHoverProp, pinned: LayerHoverProp) 
   if (hoverConfig.visConfig.colorAggregation === pinConfig.visConfig.colorAggregation) {
     // CellInfo matches additional tooltip fields by name. They use the color aggregation.
     primary.aggregatedData = pinned.data.aggregatedData;
-    if (hoverConfig.colorField?.name === pinConfig.colorField?.name && 'colorValue' in pinned.data) {
+    if (
+      hoverConfig.colorField?.name === pinConfig.colorField?.name &&
+      'colorValue' in pinned.data
+    ) {
       primary.colorValue = pinned.data.colorValue;
     }
   }
@@ -484,7 +487,7 @@ export default function MapContainerFactory(
         // a deck.gl transition. Return its layers to the new mode once the leader is done.
         if (viewModeTransition) {
           this._viewModeTimer = setTimeout(() => {
-            if (!viewModeTransition.started) this._finishViewModeTransition(viewModeTransition);
+            if (!viewModeTransition.started) this._clearViewModeTransition(viewModeTransition);
           }, VIEW_MODE_DURATION);
         }
       }
@@ -518,11 +521,15 @@ export default function MapContainerFactory(
 
     _stopProjection?: () => void;
     _viewModeTimer?: ReturnType<typeof setTimeout>;
-    _finishViewModeTransition = (transition: ViewModeTransition) => {
+    _clearViewModeTransition(transition: ViewModeTransition) {
       // A reversed switch interrupts the previous transition; keep the new one.
       if (!this.unmounted && this.state.viewModeTransition === transition) {
         this.setState({viewModeTransition: null});
       }
+    }
+    // deck.gl interrupts a transition while DeckGL renders. Update state afterward.
+    _finishViewModeTransition = (transition: ViewModeTransition) => {
+      setTimeout(() => this._clearViewModeTransition(transition), 0);
     };
     _projectionTileset = projectionTileset(() => this.state.globeTransition?.surface ?? null);
     _deckGLErrorsElapsed: {[id: string]: number} = {};
@@ -1364,7 +1371,9 @@ export default function MapContainerFactory(
           comparisonLayer: compareMode ? layerHoverProp : null
         });
         const primaryData =
-          layerHoverProp && layerPinnedProp && getTooltipPrimaryData(layerHoverProp, layerPinnedProp);
+          layerHoverProp &&
+          layerPinnedProp &&
+          getTooltipPrimaryData(layerHoverProp, layerPinnedProp);
         if (layerHoverProp && primaryData) {
           layerHoverProp.primaryData = primaryData;
           layerHoverProp.compareType = interactionConfig.tooltip.config.compareType;
@@ -2004,7 +2013,8 @@ export default function MapContainerFactory(
       const {index, mapState, visState, animationTimeMs} = this.props;
       if (animationTimeMs != null) {
         const layer = visState.layers.find(item => item.id === active.layerId);
-        if (!layer || getLayerAnimationOpacityFactor(layer, animationTimeMs) === 0) return undefined;
+        if (!layer || getLayerAnimationOpacityFactor(layer, animationTimeMs) === 0)
+          return undefined;
       }
       const zoom = this.context?.getInternalViewState(index)?.zoom ?? mapState.zoom;
       return getLayerZoomOpacityFactor(active.layerId, zoom, visState.interactionConfig) > 0
@@ -2187,11 +2197,13 @@ export default function MapContainerFactory(
         mapState: views
           ? {
               ...mapState,
-              useMercatorSymbolSizing: [views].flat(Infinity).every(
-                view =>
-                  view?.getViewportType?.(view.filterViewState?.(camera) ?? camera) ===
-                  WebMercatorViewport
-              )
+              useMercatorSymbolSizing: [views]
+                .flat(Infinity)
+                .every(
+                  view =>
+                    view?.getViewportType?.(view.filterViewState?.(camera) ?? camera) ===
+                    WebMercatorViewport
+                )
             }
           : mapState
       };

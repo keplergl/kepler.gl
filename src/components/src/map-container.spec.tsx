@@ -1069,6 +1069,12 @@ describe('Top and 3D view transitions', () => {
     zoom: 9
   };
   const toggle = mapState => mapStateUpdaters.togglePerspectiveUpdater(mapState);
+  // The map container leaves a finished transition after the current render.
+  const settle = (callback: () => void) =>
+    act(() => {
+      callback();
+      jest.advanceTimersByTime(0);
+    });
 
   function setup(start = flat, extra = {}, index = 0) {
     (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
@@ -1103,7 +1109,15 @@ describe('Top and 3D view transitions', () => {
       </MapViewStateContextProvider>
     );
     let mapState = start;
-    const view = render(pane(mapState));
+    const view = render(pane(mapState), {
+      wrapper: ({children}) => (
+        <ThemeProvider theme={theme}>
+          <IntlProvider locale="en" messages={messages.en}>
+            {children}
+          </IntlProvider>
+        </ThemeProvider>
+      )
+    });
     return {
       update: (next: (m: typeof flat) => typeof flat) => {
         mapState = next(mapState);
@@ -1131,7 +1145,7 @@ describe('Top and 3D view transitions', () => {
     act(() => viewState.onTransitionStart());
     map.update(m => ({...m, pitch: 20}));
     expect(map.viewState().transitionDuration).toBeUndefined();
-    act(() => viewState.onTransitionEnd());
+    settle(viewState.onTransitionEnd);
     expect(map.transition()).toBeNull();
     expect(map.layers3d()).toBe(true);
   });
@@ -1220,7 +1234,7 @@ describe('Top and 3D view transitions', () => {
     act(() => viewState.onTransitionStart());
     act(() => jest.advanceTimersByTime(2000));
     expect(map.layers3d()).toBe(true);
-    act(() => viewState.onTransitionEnd());
+    settle(viewState.onTransitionEnd);
     expect(map.layers3d()).toBe(false);
   });
 
@@ -1233,11 +1247,39 @@ describe('Top and 3D view transitions', () => {
     const leaving = map.viewState();
     expect(leaving).toMatchObject({pitch: 0, transitionDuration: 850});
     // deck.gl interrupts the first transition when it starts the reverse one.
-    act(() => entering.onTransitionInterrupt());
+    settle(entering.onTransitionInterrupt);
     expect(map.transition()?.leaving3d).toBe(true);
     expect(map.layers3d()).toBe(true);
-    act(() => leaving.onTransitionEnd());
+    settle(leaving.onTransitionEnd);
     expect(map.layers3d()).toBe(false);
+  });
+
+  test('ends an interrupted tilt after the render that deck.gl interrupted it in', () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const map = setup();
+    map.update(toggle);
+    const viewState = map.viewState();
+    act(() => viewState.onTransitionStart());
+    // deck.gl's React wrapper passes new props to its controller while rendering,
+    // so a fly-to or rotate gesture interrupts the tilt inside the map's own tree.
+    const DeckRender = () => {
+      viewState.onTransitionInterrupt();
+      return null;
+    };
+    const renderDeck = (
+      MapContainer.prototype._renderDeckOverlay as jest.Mock
+    ).getMockImplementation()!;
+    (MapContainer.prototype._renderDeckOverlay as jest.Mock).mockImplementation(function (
+      this: any,
+      ...args
+    ) {
+      renderDeck.apply(this, args);
+      return <DeckRender />;
+    });
+    map.update(m => ({...m}));
+    expect(error).not.toHaveBeenCalled();
+    act(() => jest.advanceTimersByTime(0));
+    expect(map.transition()).toBeNull();
   });
 
   test('returns layers to 2D if deck.gl never starts the camera transition', () => {
