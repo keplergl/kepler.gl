@@ -33,6 +33,11 @@ import {
   projectLayers,
   projectionTileset
 } from './map/projection-mix';
+import {
+  getViewModeTransition,
+  VIEW_MODE_DURATION,
+  type ViewModeTransition
+} from './map/view-mode-transition';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
@@ -223,7 +228,10 @@ function getTooltipPrimaryData(hovered: LayerHoverProp, pinned: LayerHoverProp) 
   if (hoverConfig.visConfig.colorAggregation === pinConfig.visConfig.colorAggregation) {
     // CellInfo matches additional tooltip fields by name. They use the color aggregation.
     primary.aggregatedData = pinned.data.aggregatedData;
-    if (hoverConfig.colorField?.name === pinConfig.colorField?.name && 'colorValue' in pinned.data) {
+    if (
+      hoverConfig.colorField?.name === pinConfig.colorField?.name &&
+      'colorValue' in pinned.data
+    ) {
       primary.colorValue = pinned.data.colorValue;
     }
   }
@@ -408,6 +416,8 @@ export default function MapContainerFactory(
       lastMapState: this.props.mapState,
       // Holds both cameras and the animation progress during a switch. Null between switches.
       globeTransition: null as ProjectionMix | null,
+      // Tilts the camera between Top and 3D. Null between switches.
+      viewModeTransition: null as ViewModeTransition | null,
       // true for built-in kepler.gl styles (dark-matter, positron, …) and when the
       // basemap uses Mapbox-hosted tiles (mapbox:// sources).
       // For user-added custom styles (OpenFreeMap, CARTO self-hosted, …) MapLibre is
@@ -423,7 +433,14 @@ export default function MapContainerFactory(
     };
 
     static getDerivedStateFromProps(props, state) {
-      return getProjectionState(props, state);
+      const projection = getProjectionState(props, state);
+      const viewModeTransition = getViewModeTransition(props, {
+        ...state,
+        globeTransition: projection ? projection.globeTransition : state.globeTransition
+      });
+      return projection || viewModeTransition !== state.viewModeTransition
+        ? {...projection, viewModeTransition}
+        : null;
     }
 
     // Right-button press origin, used to ignore rotate/pitch drags.
@@ -440,6 +457,7 @@ export default function MapContainerFactory(
     componentWillUnmount() {
       this.unmounted = true;
       this._stopProjection?.();
+      clearTimeout(this._viewModeTimer);
       if (this._map) {
         this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
         this._map.off(MAPBOXGL_RENDER, this._onMapRender);
@@ -461,6 +479,17 @@ export default function MapContainerFactory(
           () => this.forceUpdate(),
           () => this.setState({globeTransition: null})
         );
+      }
+      const {viewModeTransition} = this.state;
+      if (prevState.viewModeTransition !== viewModeTransition) {
+        clearTimeout(this._viewModeTimer);
+        // A map without a controller, or a follower in a synced split, never starts
+        // a deck.gl transition. Return its layers to the new mode once the leader is done.
+        if (viewModeTransition) {
+          this._viewModeTimer = setTimeout(() => {
+            if (!viewModeTransition.started) this._clearViewModeTransition(viewModeTransition);
+          }, VIEW_MODE_DURATION);
+        }
       }
       if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
         this._resolveAnnotationTerrain();
@@ -491,6 +520,17 @@ export default function MapContainerFactory(
     }
 
     _stopProjection?: () => void;
+    _viewModeTimer?: ReturnType<typeof setTimeout>;
+    _clearViewModeTransition(transition: ViewModeTransition) {
+      // A reversed switch interrupts the previous transition; keep the new one.
+      if (!this.unmounted && this.state.viewModeTransition === transition) {
+        this.setState({viewModeTransition: null});
+      }
+    }
+    // deck.gl interrupts a transition while DeckGL renders. Update state afterward.
+    _finishViewModeTransition = (transition: ViewModeTransition) => {
+      setTimeout(() => this._clearViewModeTransition(transition), 0);
+    };
     _projectionTileset = projectionTileset(() => this.state.globeTransition?.surface ?? null);
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
@@ -1333,7 +1373,9 @@ export default function MapContainerFactory(
           comparisonLayer: compareMode ? layerHoverProp : null
         });
         const primaryData =
-          layerHoverProp && layerPinnedProp && getTooltipPrimaryData(layerHoverProp, layerPinnedProp);
+          layerHoverProp &&
+          layerPinnedProp &&
+          getTooltipPrimaryData(layerHoverProp, layerPinnedProp);
         if (layerHoverProp && primaryData) {
           layerHoverProp.primaryData = primaryData;
           layerHoverProp.compareType = interactionConfig.tooltip.config.compareType;
@@ -1544,11 +1586,14 @@ export default function MapContainerFactory(
 
       const internalViewState =
         globeTransition?.globeCamera ?? this.context?.getInternalViewState(index);
+      const {viewModeTransition} = this.state;
       const internalMapState = {
         ...mapState,
         ...internalViewState,
         // The live camera can still carry the previous mode on the first render after a switch.
-        globe: this._renderGlobe
+        globe: this._renderGlobe,
+        // Layers keep their 3D depth and terrain until the camera has flattened.
+        dragRotate: mapState.dragRotate || Boolean(viewModeTransition?.leaving3d)
       };
       const viewport = getViewportFromMapState(internalMapState);
 
@@ -1847,7 +1892,10 @@ export default function MapContainerFactory(
             viewState={
               isGlobeMode
                 ? {...internalViewState, minZoom: GLOBE_MIN_ZOOM, maxZoom: GLOBE_MAX_ZOOM}
-                : internalViewState
+                : {
+                    ...internalViewState,
+                    ...viewModeTransition?.cameraProps(this._finishViewModeTransition)
+                  }
             }
             onBeforeRender={this._onBeforeRender}
             onViewStateChange={isInteractive ? this._onViewportChange : undefined}
@@ -1967,7 +2015,8 @@ export default function MapContainerFactory(
       const {index, mapState, visState, animationTimeMs} = this.props;
       if (animationTimeMs != null) {
         const layer = visState.layers.find(item => item.id === active.layerId);
-        if (!layer || getLayerAnimationOpacityFactor(layer, animationTimeMs) === 0) return undefined;
+        if (!layer || getLayerAnimationOpacityFactor(layer, animationTimeMs) === 0)
+          return undefined;
       }
       const zoom = this.context?.getInternalViewState(index)?.zoom ?? mapState.zoom;
       return getLayerZoomOpacityFactor(active.layerId, zoom, visState.interactionConfig) > 0
@@ -2150,11 +2199,13 @@ export default function MapContainerFactory(
         mapState: views
           ? {
               ...mapState,
-              useMercatorSymbolSizing: [views].flat(Infinity).every(
-                view =>
-                  view?.getViewportType?.(view.filterViewState?.(camera) ?? camera) ===
-                  WebMercatorViewport
-              )
+              useMercatorSymbolSizing: [views]
+                .flat(Infinity)
+                .every(
+                  view =>
+                    view?.getViewportType?.(view.filterViewState?.(camera) ?? camera) ===
+                    WebMercatorViewport
+                )
             }
           : mapState
       };

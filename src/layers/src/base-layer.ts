@@ -2016,6 +2016,7 @@ class Layer implements KeplerLayer {
                 ...(updateTriggers.getText || {})
               },
               getPixelOffset: {
+                ...updateTriggers.getPixelOffset,
                 ...updateTriggers.getRadius,
                 ...updateTriggers.getPointRadius,
                 ...(extraLines ? {extraLines, angleField: textLabel[i].angleField} : {}),

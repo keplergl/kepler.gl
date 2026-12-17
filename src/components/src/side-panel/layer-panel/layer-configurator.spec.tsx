@@ -113,10 +113,10 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   // Include the browser keyCode used by the parent typeahead.
   expect(fireEvent.keyDown(firstBoundary, {key: 'Tab', keyCode: 9})).toBe(true);
   await user.tab();
-  expect(nextBoundary).toHaveValue('4');
-  // The next row's keyboard drag control precedes its boundary input.
-  await user.tab();
   expect(nextBoundary).toHaveFocus();
+  expect(nextBoundary).toHaveValue('4');
+  await user.tab({shift: true});
+  expect(firstBoundary).toHaveFocus();
   expect(screen.getByRole('button', {name: 'Confirm'})).toBeVisible();
 });
 

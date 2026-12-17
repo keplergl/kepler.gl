@@ -3,6 +3,7 @@
 
 import * as DeckCore from '@deck.gl/core';
 import {clamp, degrees, radians, vec3, vec4} from '@math.gl/core';
+import {MAX_LATITUDE} from '@math.gl/web-mercator';
 import {GLOBE_MAX_LATITUDE} from '@kepler.gl/constants';
 import {GLOBE_COMMON_RADIUS} from './globe-depth-disk-layer';
 
@@ -91,22 +92,24 @@ function centerForZoomAnchor(
   // The roots can lie on opposite meridians. The largest dot product gives
   // the smallest angular displacement from the current center on the sphere.
   const currentPosition = equatorViewport.projectPosition([current.longitude, current.latitude]);
-  let best: {longitude: number; latitude: number} | null = null;
-  let bestAlignment = -Infinity;
-  for (const root of [angle, (angle < 0 ? -Math.PI : Math.PI) - angle]) {
-    const lat = root - tilt;
+  const [first, second] = [angle, (angle < 0 ? -Math.PI : Math.PI) - angle].map(root => {
+    // Wrap to (-π, π]. A latitude past ±90° is a center beyond a pole.
+    const lat = Math.atan2(Math.sin(root - tilt), Math.cos(root - tilt));
     const latitude = degrees(lat);
-    if (Math.abs(latitude) > GLOBE_MAX_LATITUDE + 1e-9) continue;
     const meridian = up * Math.cos(lat) - north * Math.sin(lat);
     const longitude = anchor[0] - degrees(Math.atan2(east, meridian));
     const position = equatorViewport.projectPosition([longitude, latitude]);
-    const alignment = vec3.dot(currentPosition, position);
-    if (alignment > bestAlignment) {
-      bestAlignment = alignment;
-      best = {longitude, latitude};
-    }
-  }
-  return best;
+    return {longitude, latitude, alignment: vec3.dot(currentPosition, position)};
+  });
+  const nearest = second.alignment > first.alignment ? second : first;
+
+  // Apply the latitude band only after picking the nearest root, including a
+  // root past the pole (which would need an upside-down camera). When the
+  // nearest center is out of band (an anchor across the pole), the other root
+  // sits on the opposite meridian, and jumping there flips the camera to the
+  // far side of the globe. Report the anchor as unreachable instead.
+  if (Math.abs(nearest.latitude) > GLOBE_MAX_LATITUDE + 1e-9) return null;
+  return {longitude: nearest.longitude, latitude: nearest.latitude};
 }
 
 /**
@@ -144,7 +147,10 @@ class ZoomToCursorGlobeController extends GlobeController {
         if (clampedLatitude !== result.latitude) {
           // deck.gl couples zoom to latitude via zoomAdjust; when we further
           // clamp latitude, re-apply the same delta so zoom stays consistent.
-          result.zoom += zoomAdjust(clampedLatitude) - zoomAdjust(result.latitude);
+          // GlobeViewport computes scale from latitude clamped to MAX_LATITUDE,
+          // so measure the delta from that same clamped value.
+          const renderedLatitude = clamp(result.latitude, -MAX_LATITUDE, MAX_LATITUDE);
+          result.zoom += zoomAdjust(clampedLatitude) - zoomAdjust(renderedLatitude);
           result.latitude = clampedLatitude;
         }
         return result;
@@ -164,7 +170,10 @@ class ZoomToCursorGlobeController extends GlobeController {
           minZoom = 0;
         }
         const ZOOM0 = zoomAdjust(0);
-        const zoomAdjustment = zoomAdjust(latitude) - ZOOM0;
+        // deck.gl calls this before applyConstraints clamps latitude, so use the
+        // latitude GlobeViewport renders with (clamped to MAX_LATITUDE).
+        const renderedLatitude = clamp(latitude, -MAX_LATITUDE, MAX_LATITUDE);
+        const zoomAdjustment = zoomAdjust(renderedLatitude) - ZOOM0;
         return clamp(zoom, minZoom + zoomAdjustment, maxZoom + zoomAdjustment);
       }
 

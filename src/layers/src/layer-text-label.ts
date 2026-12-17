@@ -20,28 +20,39 @@ import {
 import uniq from 'es-toolkit/compat/uniq';
 import {max} from 'd3-array';
 
+/** Horizontal gap in pixels between a feature's edge and a left or right label. */
 export const defaultPadding = 20;
+/** Vertical gap in pixels between a feature's edge and a label above or below it. */
+export const LABEL_FEATURE_GAP = 4;
 
+/**
+ * Pixel offset that moves a text label clear of the feature it labels.
+ *
+ * deck.gl's `top` baseline hangs the text below its anchor and `bottom` stacks it above.
+ * Layers store which alignment means "above the feature" (`aboveAlignment`). Point-like
+ * layers store `top`, so the text grows back toward the feature and the offset includes
+ * the label height. GeoJSON stores `bottom`, so the baseline alone grows the text away and
+ * the offset only clears the feature. Either way the label edge sits LABEL_FEATURE_GAP from
+ * the feature, whatever the font size.
+ */
 export function getTextOffsetByRadius(
   radiusScale,
   getRadius,
   mapState,
   radiusMaxPixels?: number,
-  radiusUnits: 'meters' | 'common' = 'meters'
+  radiusUnits: 'meters' | 'common' = 'meters',
+  aboveAlignment: 'top' | 'bottom' = 'top'
 ) {
   return textLabel => {
     const scale = mapState.scale ?? zoomToScale(mapState.zoom);
     const pixelsPerUnit =
       radiusUnits === 'common' ? scale : getDistanceScales(mapState).unitsPerMeter[0] * scale;
     const xMult = textLabel.anchor === 'middle' ? 0 : textLabel.anchor === 'start' ? 1 : -1;
-    const yMult = textLabel.alignment === 'center' ? 0 : textLabel.alignment === 'bottom' ? 1 : -1;
-
+    const yMult =
+      textLabel.alignment === 'center' ? 0 : textLabel.alignment === aboveAlignment ? -1 : 1;
+    // Count the rendered label height once: only when the baseline grows toward the feature.
     const sizeOffset =
-      textLabel.alignment === 'center'
-        ? 0
-        : textLabel.alignment === 'bottom'
-        ? textLabel.size
-        : textLabel.size;
+      aboveAlignment === 'top' ? textLabel.size * PROJECTED_PIXEL_SIZE_MULTIPLIER : 0;
 
     const pixelRadius = radiusScale * pixelsPerUnit;
     const scaleRadius =
@@ -49,8 +60,11 @@ export function getTextOffsetByRadius(
         ? radius => radius * pixelRadius
         : radius => Math.min(radius * pixelRadius, radiusMaxPixels);
     const offsetByRadius = radius => {
-      const offset = scaleRadius(radius) + defaultPadding;
-      return [xMult * offset, yMult * (offset + sizeOffset)];
+      const featureRadius = scaleRadius(radius || 0);
+      return [
+        xMult * (featureRadius + defaultPadding),
+        yMult * (featureRadius + LABEL_FEATURE_GAP + sizeOffset)
+      ];
     };
 
     return typeof getRadius === 'function'
@@ -59,18 +73,30 @@ export function getTextOffsetByRadius(
   };
 }
 
+/** Lines after the first in a label. deck.gl skips empty lines. */
+export function countExtraLines(text: string | null | undefined): number {
+  if (!text?.includes('\n')) return 0;
+  return Math.max(0, (text.match(/[^\n]+/g)?.length ?? 0) - 1);
+}
+
+/**
+ * Moves top and bottom labels so extra lines grow away from the feature.
+ * `extraLines` maps a row index to its extra line count, or reads it from the datum when the
+ * text changes over time (Trip labels).
+ */
 export function getMultilinePointOffset(
   {alignment, anchor, size}: LayerTextLabel,
-  pixelOffset: number[] | ((datum: {index: number}) => number[]),
-  extraLines: ReadonlyMap<number, number>,
+  pixelOffset: number[] | ((datum: any) => number[]),
+  extraLines: ReadonlyMap<number, number> | ((datum: any) => number),
   getAngle?: (datum: {index: number}) => number
 ) {
   const lineHeight = size * PROJECTED_PIXEL_SIZE_MULTIPLIER;
   const yDirection = alignment === 'center' ? 0 : alignment === 'top' ? -1 : 1;
   const xDirection = anchor === 'middle' ? 0 : anchor === 'start' ? 1 : -1;
-  return (datum: {index: number}) => {
+  return (datum: any) => {
     const offset = typeof pixelOffset === 'function' ? pixelOffset(datum) : pixelOffset;
-    const lines = extraLines.get(datum.index);
+    const lines =
+      typeof extraLines === 'function' ? extraLines(datum) : extraLines.get(datum.index);
     if (!lines) return offset;
 
     const radians = getAngle ? (getAngle(datum) * Math.PI) / 180 : 0;
@@ -186,11 +212,9 @@ export const formatTextLabelData = ({
       const readLabel = collectLineCounts
         ? (datum: {index: number}) => {
             const text = getTextAccessor(datum);
-            if (text.includes('\n')) {
-              // deck.gl skips empty lines. The radius offset accounts for the first line.
-              const lines = text.match(/[^\n]+/g)?.length ?? 0;
-              if (lines > 1) (extraLines ??= new Map()).set(datum.index, lines - 1);
-            }
+            // The radius offset accounts for the first line.
+            const lines = countExtraLines(text);
+            if (lines) (extraLines ??= new Map()).set(datum.index, lines);
             return text;
           }
         : getTextAccessor;
