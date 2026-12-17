@@ -1069,16 +1069,18 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     });
     expect(await set({waterLevel: -2500})).toMatchObject({success: true});
     const terrain = state.layers[0];
-    const [deck, coast] = terrain.renderLayer({
-      data: terrain.formatLayerData(state.datasets, {}),
-      dataset: table,
-      gpuFilter: table.gpuFilter,
-      idx: 0,
-      visible: true,
-      layerCallbacks: {},
-      interactionConfig: {brush: {enabled: false, config: {size: 1}}, tooltip: {enabled: false}},
-      mapState: {zoom: 7, width: 1280, height: 720}
-    } as any) as any;
+    const renderTerrain = () =>
+      state.layers[0].renderLayer({
+        data: terrain.formatLayerData(state.datasets, {}),
+        dataset: table,
+        gpuFilter: table.gpuFilter,
+        idx: 0,
+        visible: true,
+        layerCallbacks: {},
+        interactionConfig: {brush: {enabled: false, config: {size: 1}}, tooltip: {enabled: false}},
+        mapState: {zoom: 7, width: 1280, height: 720}
+      } as any) as any;
+    const [deck, coast] = renderTerrain();
     if (!(terrain instanceof KeplerGlLayers.H3Layer)) throw new Error('Expected H3 layer');
     expect(visStateSchema.v1.save(state).visState.layers[0].config.visConfig).toMatchObject({
       shadedRelief: true,
@@ -1098,6 +1100,15 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     const surface = deck.renderLayers();
     expect(surface.props.extruded).toBe(false);
     expect(surface.props.getPosition(deck.props.data[1], {})[2]).toBeCloseTo(9080);
+    for (const waterLevel of [-4999.75, -5000, -4999.75, -2500]) {
+      expect(await set({waterLevel})).toMatchObject({success: true});
+      const [frame] = renderTerrain();
+      expect(frame.props.filterRange[0]).toBe(waterLevel);
+      const selected = frame.props.data.filter(
+        cell => frame.props.getFilterValue(cell) >= frame.props.filterRange[0]
+      );
+      expect(selected).toHaveLength(waterLevel === -5000 ? 2 : 1);
+    }
     expect(await set({sizeField: 'slope'})).toMatchObject({success: true});
     expect(await set({opacity: 0.8})).toMatchObject({success: true});
     expect(state.layers[0].config).toMatchObject({

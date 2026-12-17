@@ -572,7 +572,9 @@ export default class HexagonIdLayer extends Layer {
       visConfig.shadedRelief && config.sizeField && opts.dataset
         ? this.getRelief(data.data, opts.dataset)
         : null;
-    const level = -Math.round(-visConfig.waterLevel) || 0;
+    // Animation interpolation produces fractional meters. Use the same
+    // threshold as numeric readouts, including when seeking backwards.
+    const level = visConfig.waterLevel;
     const h3HexagonLayerTriggers = {
       getHexagon: this.config.columns,
       getFillColor: updateTriggers.getFillColor,
