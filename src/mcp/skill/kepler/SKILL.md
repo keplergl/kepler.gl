@@ -252,6 +252,36 @@ H3 layer:
 `map.add-layer` returns `dateTimeColumns` when the dataset has TIMESTAMP/DATE
 fields. Only TIMESTAMP fields can animate; convert date-only fields first.
 
+### H3 height
+
+For an H3 layer, inspect `map.get-layer-options`. Choose an exact numeric column
+name from `settings.sizeField.options`. Pass the layer ID to `map.set-layer-options`
+with `options: {"sizeField": "elevation_m", "enable3d": true}`. You can also pass
+these options to `map.add-layer` with `layerType: "h3"`. Read back
+`settings.sizeField.value` and `settings.enable3d.value` before reporting 3D relief.
+If the map does not advertise `sizeField`, use the H3 height selector in the UI.
+Setting `sizeRange` alone does not bind a field.
+
+### Shaded H3 relief and drawdown
+
+Inspect an H3 layer with `map.get-layer-options`. If `shadedRelief` and `waterLevel`
+are available, bind signed elevations in meters with `options` such as
+`{"sizeField":"elevation_m","shadedRelief":true,"waterLevel":0,"opacity":1}`.
+The relief palette replaces fill colors. It shades local slopes and traces the
+edges between land and seabed at zero. The GPU displays cells at or above the
+rounded water level. Negative values expose deeper cells. 3D extrusion is optional.
+
+Set `reliefTitle` to show a dark ocean backdrop and a live water level, count
+and color key. Use `|` to split the title over two lines. Optional text settings
+are `reliefHeader`, `reliefTag`, `reliefSubtitle`, `reliefSource`, `reliefCredit`
+and `reliefCaptions` (three phrases separated by `|`). An empty title hides the panel.
+Use a no-map background and one relief layer for this presentation.
+
+Discover `waterLevel` on the **layer** with `map.property-transitions` after
+enabling relief. Animate it from 0 to the signed depth in meters. Check the layer
+settings, track and two preview frames. If the option is absent, report the
+connected app's limitation before attempting this workflow.
+
 ### Layer Range Options
 
 `map.get-layer-options` lists scalar settings and numeric ranges for the selected

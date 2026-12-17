@@ -87,7 +87,7 @@ This guide will teach you how to perform data analysis in Kepler.gl by adding da
 
 #### [Kepler.gl MCP](./kepler-gl-mcp.md)
 
-Animate a map in Codex or Claude Code with three downloadable projects covering street trees, volcanic terrain and lighthouses.
+Turn NOAA elevation data into a 3D map of the Hawaiian Ridge and animate a falling waterline in Codex or Claude Code.
 
 #### [Time playback](./h-playback.md)
 
