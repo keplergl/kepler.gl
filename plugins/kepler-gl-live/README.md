@@ -17,11 +17,6 @@ checks preview frames before recording. Keep the tab active during export.
 Supported video sizes and formats depend on the browser. Save a local copy
 before closing the session. Ask separately for an editable project if needed.
 
-For a complete example, follow [Beneath Hawaiʻi](../../docs/user-guides/kepler-gl-mcp.md).
-It starts with a NOAA elevation tile and uses the H3 layer's `shadedRelief` and
-`waterLevel` settings. Inspect these settings on the connected app before
-building a drawdown. The tutorial includes a CSV, five prompts and one editable project.
-
 ## Install
 
 Add the keplergl/kepler.gl marketplace once and install Live.

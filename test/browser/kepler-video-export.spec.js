@@ -48,13 +48,6 @@ jest.mock('@kepler.gl/localization', () => ({messages: {en: {}}}));
 
 const settings = {width: 1920, height: 1080, durationMs: 20000, frameRate: 30, format: 'webm'};
 const stores = [];
-const island = {
-  id: 'island',
-  name: 'Ouessant',
-  camera: {longitude: -5.091, latitude: 48.452, zoom: 12.23, bearing: 0, pitch: 0},
-  holdDurationMs: 24000,
-  travelDurationMs: 0
-};
 function fixture() {
   const table = new KeplerTable({info: {id: 'data', label: 'Data'}, color: [0, 0, 0]});
   table.updateSchema({fields: [{name: 'value', type: 'integer'}], rows: [[1], [2], [3]]});
@@ -83,9 +76,7 @@ function fixture() {
       effects: [effect],
       filters: [{id: 'time', value: [0, 1]}],
       animationConfig: {currentTime: 0},
-      cameraTour: {
-        stops: [island, {...island, id: 'detail', camera: {...island.camera, zoom: 14}}]
-      },
+      cameraTour: {stops: [{camera: {zoom: 1}}, {camera: {zoom: 3}}]},
       annotations: [{text: 'Title'}],
       interactionConfig: {tooltip: {enabled: true}}
     }
@@ -178,28 +169,6 @@ test('uses explicit export settings and advances private animation state without
   expect(store.dispatch).not.toHaveBeenCalled();
   await finish(service, job, hooks => hooks.onComplete(new Blob(['video'], {type: 'video/webm'})));
   expect(service.status(job.jobId)).toMatchObject({status: 'succeeded', artifact: {size: 5}});
-});
-
-test.each([
-  ['single held shot', [island], true, 'Camera Animation'],
-  ['disabled shot', [island], false, 'None'],
-  [
-    'zero hold with unused final travel',
-    [{...island, holdDurationMs: 0, travelDurationMs: 500}],
-    true,
-    'None'
-  ],
-  ['empty tour', [], true, 'None'],
-  ['missing tour', null, true, 'None']
-])('selects the preview camera for %s', async (_, stops, cameraAnimation, preset) => {
-  const {map, store} = fixture();
-  map.visState.cameraTour = stops && {stops};
-  const {service, job} = await start(store, {cameraAnimation});
-  const props = latestProps();
-  expect(props.exportVideo.cameraPreset).toBe(preset);
-  expect(props.visState.cameraTour).toEqual(map.visState.cameraTour);
-  expect(map.mapState).toEqual({longitude: 1, latitude: 2, zoom: 3});
-  await finish(service, job, hooks => hooks.onComplete(new Blob(['video'])));
 });
 
 test('disabling data and camera animation holds the project state throughout rendering', async () => {

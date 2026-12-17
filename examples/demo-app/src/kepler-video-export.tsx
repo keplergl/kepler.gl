@@ -8,7 +8,6 @@ import {IntlProvider} from 'react-intl';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {createVideoExportService} from '@kepler.gl/mcp';
 import type {VideoExportSettings} from '@kepler.gl/mcp';
-import {getCameraTourDuration} from '@kepler.gl/utils';
 import {copyTable} from '@kepler.gl/table';
 import {EXPORT_VIDEO_ID} from '@kepler.gl/constants';
 
@@ -172,8 +171,9 @@ async function renderVideoSnapshot(
                   durationMs: settings.durationMs,
                   mediaType: settings.format,
                   cameraPreset:
-                    settings.cameraAnimation !== false &&
-                    getCameraTourDuration(snapshot.visState.cameraTour) > 0
+                    settings.cameraAnimation === false
+                      ? 'None'
+                      : snapshot.visState.cameraTour?.stops?.length > 1
                       ? 'Camera Animation'
                       : 'None'
                 }}

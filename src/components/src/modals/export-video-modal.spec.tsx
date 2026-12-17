@@ -2255,26 +2255,6 @@ describe('Camera Animation video export', () => {
       }
     ]
   };
-  test('a single held stop keeps the preview camera throughout the recording', () => {
-    const {preparePreviewFrame} = require('./render-preview-frame');
-    const shot = {stops: [tour.stops[0]]};
-    const live = {
-      mapState: {longitude: 1, latitude: 2, zoom: 20},
-      visState: {cameraTour: shot, datasets: {}, layers: [], filters: []}
-    };
-    const size = {width: 640, height: 480};
-    const keyframes = new CameraKeyframes(
-      getCameraTourExportKeyframes(shot, CAMERA_TOUR_PRESET, 1000, size)
-    );
-    for (const cameraTimeMs of [0, 500, 1000]) {
-      const preview = preparePreviewFrame(live, {...size, cameraTimeMs});
-      keyframes.setTime(cameraTimeMs);
-      const recorded = resolveCameraTourExportFrame(keyframes.getFrame(), shot, live.mapState);
-      expect(preview.mapState).toMatchObject(camera);
-      expect(recorded).toEqual(preview.mapState);
-    }
-    expect(live.mapState.zoom).toBe(20);
-  });
   test('export clock preserves authored seconds and holds the camera when recording continues', () => {
     const spec = getCameraTourExportKeyframes(tour, CAMERA_TOUR_PRESET, 8000, {
       width: 800,

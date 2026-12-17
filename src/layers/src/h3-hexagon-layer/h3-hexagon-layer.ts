@@ -9,11 +9,8 @@ import Layer, {
   LayerCoverageConfig,
   LayerSizeConfig
 } from '../base-layer';
-import {reliefSettings, ReliefConfig, buildRelief} from './relief';
-import {reliefLegend} from './relief-legend';
-import {getFilterDataFunc} from '../aggregation-layer';
-import {BrushingExtension, DataFilterExtension} from '@deck.gl/extensions';
-import {GeoJsonLayer, PolygonLayer, LineLayer} from '@deck.gl/layers';
+import {BrushingExtension} from '@deck.gl/extensions';
+import {GeoJsonLayer, PolygonLayer} from '@deck.gl/layers';
 import {H3HexagonLayer} from '@deck.gl/geo-layers';
 import type {Feature} from 'geojson';
 import {EnhancedColumnLayer} from '@kepler.gl/deckgl-layers';
@@ -38,7 +35,6 @@ import {
 
 import {
   ColorRange,
-  RGBColor,
   VisConfigBoolean,
   VisConfigColorRange,
   VisConfigNumber,
@@ -54,7 +50,7 @@ export type HexagonIdLayerColumnsConfig = {
   hex_id: LayerColumn;
 };
 
-export type HexagonIdLayerVisConfigSettings = typeof reliefSettings & {
+export type HexagonIdLayerVisConfigSettings = {
   opacity: VisConfigNumber;
   strokeOpacity: VisConfigNumber;
   colorRange: VisConfigColorRange;
@@ -70,7 +66,7 @@ export type HexagonIdLayerVisConfigSettings = typeof reliefSettings & {
   thickness: VisConfigNumber;
 };
 
-export type HexagonIdLayerVisConfig = ReliefConfig & {
+export type HexagonIdLayerVisConfig = {
   opacity: number;
   strokeOpacity: number;
   colorRange: ColorRange;
@@ -125,7 +121,7 @@ export const hexIdExAccessor =
 export const defaultElevation = 500;
 export const defaultCoverage = 1;
 
-export const HexagonIdVisConfigs: typeof reliefSettings & {
+export const HexagonIdVisConfigs: {
   opacity: VisConfigNumber;
   strokeOpacity: VisConfigNumber;
   colorRange: 'colorRange';
@@ -142,7 +138,6 @@ export const HexagonIdVisConfigs: typeof reliefSettings & {
   enableElevationZoomFactor: 'enableElevationZoomFactor';
   fixedHeight: 'fixedHeight';
 } = {
-  ...reliefSettings,
   colorRange: 'colorRange',
   filled: {
     ...LAYER_VIS_CONFIGS.filled,
@@ -174,37 +169,16 @@ export const HexagonIdVisConfigs: typeof reliefSettings & {
 };
 
 const brushingExtension = new BrushingExtension();
-const waterFilter = new DataFilterExtension({filterSize: 1});
 
 // deck.gl's high-precision path only supports uniform coverage. Apply the
 // coverage accessor to its polygon geometry while keeping its renderer selection.
 class H3HexagonLayerWithCoverage extends H3HexagonLayer<
-  HexagonIdLayerData & {color?: RGBColor},
-  {getCoverage: number | ((object: HexagonIdLayerData) => number); reliefSurface?: boolean}
+  HexagonIdLayerData,
+  {getCoverage: number | ((object: HexagonIdLayerData) => number)}
 > {
   renderLayers() {
     const layer = super.renderLayers();
-    const {getCoverage, reliefSurface, getElevation, elevationScale} = this.props;
-    // The seabed is a sampled surface. Rendering columns down to the dataset
-    // floor would reveal the submerged walls of islands even at sea level.
-    if (
-      reliefSurface &&
-      layer instanceof EnhancedColumnLayer &&
-      typeof getElevation === 'function'
-    ) {
-      return layer.clone({
-        extruded: false,
-        getPosition: (row, info) => [
-          row.centroid[0],
-          row.centroid[1],
-          getElevation(row, info) * elevationScale
-        ],
-        updateTriggers: {
-          ...layer.props.updateTriggers,
-          getPosition: {...this.props.updateTriggers.getElevation, elevationScale}
-        }
-      });
-    }
+    const {getCoverage} = this.props;
     if (!(layer instanceof PolygonLayer) || typeof getCoverage !== 'function') {
       return layer;
     }
@@ -289,10 +263,6 @@ export default class HexagonIdLayer extends Layer {
         step: this.visConfigSettings.elevationScale.step
       }
     ];
-    if (this.config.visConfig.shadedRelief && this.config.sizeField) {
-      const {range, step, label} = reliefSettings.waterLevel;
-      props.push({name: 'waterLevel', label: String(label), range, step});
-    }
     return props.filter(
       prop =>
         (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
@@ -499,41 +469,6 @@ export default class HexagonIdLayer extends Layer {
     this.updateMeta({bounds});
   }
 
-  private reliefCache?: {
-    rows: HexagonIdLayerData[];
-    field: string;
-    revision: number;
-    filters: string;
-    result: ReturnType<typeof buildRelief>;
-  };
-
-  // Evaluate other filters once, leaving a GPU channel free for the animated threshold.
-  private getRelief(rows: HexagonIdLayerData[], dataset: KeplerTable) {
-    const field = this.config.sizeField!;
-    const {gpuFilter, dataRevision: revision, dataContainer} = dataset;
-    const filters = JSON.stringify([gpuFilter.filterValueUpdateTriggers, gpuFilter.filterRange]);
-    const cache = this.reliefCache;
-    if (
-      cache &&
-      cache.rows === rows &&
-      cache.field === field.name &&
-      cache.revision === revision &&
-      cache.filters === filters
-    )
-      return cache.result;
-    const active = Object.values(gpuFilter.filterValueUpdateTriggers).some(
-      trigger => trigger !== null
-    );
-    const selected = active
-      ? rows.filter(
-          getFilterDataFunc(gpuFilter.filterRange, gpuFilter.filterValueAccessor(dataContainer)())
-        )
-      : rows;
-    const result = buildRelief(selected, row => dataContainer.valueAt(row.index, field.fieldIdx));
-    this.reliefCache = {rows, field: field.name, revision, filters, result};
-    return result;
-  }
-
   renderLayer(opts) {
     opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, objectHovered, mapState, interactionConfig} = opts;
@@ -544,11 +479,6 @@ export default class HexagonIdLayer extends Layer {
     const {visConfig} = config;
     const updateTriggers = this.getVisualChannelUpdateTriggers(opts);
 
-    const relief =
-      visConfig.shadedRelief && config.sizeField && opts.dataset
-        ? this.getRelief(data.data, opts.dataset)
-        : null;
-    const level = -Math.round(-visConfig.waterLevel) || 0;
     const h3HexagonLayerTriggers = {
       getHexagon: this.config.columns,
       getFillColor: updateTriggers.getFillColor,
@@ -580,44 +510,12 @@ export default class HexagonIdLayer extends Layer {
       ...brushingProps
     };
 
-    const coastHeight =
-      relief && visConfig.enable3d && config.sizeDomain
-        ? Number(
-            this.getVisChannelScale(
-              String(config.sizeScale),
-              config.sizeDomain,
-              visConfig.sizeRange,
-              visConfig.fixedHeight
-            )?.(0) ?? 0
-          ) *
-          visConfig.elevationScale *
-          eleZoomFactor
-        : 0;
-    const panel =
-      relief &&
-      defaultLayerProps.visible &&
-      visConfig.reliefTitle &&
-      typeof document !== 'undefined'
-        ? reliefLegend(this.id, visConfig, relief.heights, level, mapState)
-        : null;
     return [
-      ...(panel ? [panel.background] : []),
       new H3HexagonLayerWithCoverage({
         ...defaultLayerProps,
         ...data,
         ...brushingProps,
         extensions,
-        ...(relief
-          ? {
-              data: relief.cells,
-              reliefSurface: visConfig.enable3d,
-              getFillColor: cell => cell.color ?? config.color,
-              getFilterValue: cell => cell.meters,
-              filterRange: [level, Number.MAX_SAFE_INTEGER],
-              extensions: [waterFilter, brushingExtension],
-              material: false
-            }
-          : {}),
         wrapLongitude: false,
 
         filled: visConfig.filled,
@@ -648,27 +546,6 @@ export default class HexagonIdLayer extends Layer {
           }
         }
       }),
-      ...(relief
-        ? [
-            new LineLayer({
-              id: this.id + '-coast',
-              data: relief.coast,
-              visible: defaultLayerProps.visible,
-              opacity: visConfig.opacity,
-              getSourcePosition: edge =>
-                [edge.source[0], edge.source[1], coastHeight] as [number, number, number],
-              getTargetPosition: edge =>
-                [edge.target[0], edge.target[1], coastHeight] as [number, number, number],
-              updateTriggers: {getSourcePosition: coastHeight, getTargetPosition: coastHeight},
-              getColor: [255, 238, 183],
-              getWidth: 0.85,
-              wrapLongitude: true,
-              pickable: false,
-              parameters: {depthCompare: 'always', depthWriteEnabled: false}
-            })
-          ]
-        : []),
-      ...(panel ? [panel.legend] : []),
       // hover layer
       ...(hoveredObject && !config.sizeField
         ? [

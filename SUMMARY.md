@@ -40,7 +40,6 @@
     * [Map Styles](docs/user-guides/f-map-styles.md)
     * [Interactions](docs/user-guides/g-interactions.md)
     * [Map Settings](docs/user-guides/m-map-settings.md)
-    * [Kepler.gl MCP](docs/user-guides/kepler-gl-mcp.md)
     * [Time Playback](docs/user-guides/h-playback.md)
     * [Save and Export](docs/user-guides/k-save-and-export.md)
     * [FAQ](docs/user-guides/i-faq.md)
