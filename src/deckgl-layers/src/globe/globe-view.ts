@@ -94,9 +94,11 @@ function centerForZoomAnchor(
   let best: {longitude: number; latitude: number} | null = null;
   let bestAlignment = -Infinity;
   for (const root of [angle, (angle < 0 ? -Math.PI : Math.PI) - angle]) {
-    const lat = root - tilt;
+    // Wrap to (-π, π]. A center past a pole would need an upside-down camera,
+    // so it is not a north-up solution.
+    const lat = Math.atan2(Math.sin(root - tilt), Math.cos(root - tilt));
+    if (Math.abs(lat) > Math.PI / 2 + 1e-12) continue;
     const latitude = degrees(lat);
-    if (Math.abs(latitude) > GLOBE_MAX_LATITUDE + 1e-9) continue;
     const meridian = up * Math.cos(lat) - north * Math.sin(lat);
     const longitude = anchor[0] - degrees(Math.atan2(east, meridian));
     const position = equatorViewport.projectPosition([longitude, latitude]);
@@ -106,6 +108,11 @@ function centerForZoomAnchor(
       best = {longitude, latitude};
     }
   }
+  // Apply the latitude band only after picking the nearest root. When the
+  // nearest center lies beyond the band (an anchor across the pole), the other
+  // root sits on the opposite meridian, and jumping there flips the camera to
+  // the far side of the globe. Report the anchor as unreachable instead.
+  if (best && Math.abs(best.latitude) > GLOBE_MAX_LATITUDE + 1e-9) return null;
   return best;
 }
 
