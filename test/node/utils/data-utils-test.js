@@ -69,6 +69,12 @@ test('dataUtils -> roundToFour', t => {
     0.1,
     'should round 0.09999999999999987 to 4 decimals correctly'
   );
+  t.equal(roundToFour(1e-7), 0, 'should round 1e-7 to 0');
+  t.equal(roundToFour(-3.2e-7), 0, 'should round -3.2e-7 to 0');
+  t.equal(roundToFour(0.00004567), 0, 'should round 0.00004567 to 0');
+  t.equal(roundToFour(0.00005678), 0.0001, 'should round 0.00005678 to 0.0001');
+  t.equal(roundToFour(1.5e21), 1.5e21, 'should keep 1.5e21');
+  t.equal(roundToFour(-1.23456), -1.2346, 'should round -1.23456 to 4 decimals correctly');
   t.end();
 });
 
