@@ -125,7 +125,8 @@ function velocityAtStop(stops: CameraTourStop[], index: number): CameraSnapshot 
  * Evaluate an authored tour at elapsed milliseconds, without clocks or rendering state.
  * Holds precede travel; boundaries belong to the next stop and zero-length travel is a cut.
  * Bounded cubic travel shares velocity through zero-hold stops, easing to rest at holds,
- * cuts and tour endpoints. Longitude/bearing take the shortest rotation (180° ties go west).
+ * cuts and tour endpoints. The center moves in step with the view's scale, so zooming
+ * keeps a fixed screen point. Longitude/bearing take the shortest rotation (180° ties go west).
  * Time clamps to the tour; NaN means its start. The final hold contributes to duration.
  */
 export function evaluateCameraTour(
@@ -151,12 +152,28 @@ export function evaluateCameraTour(
       const endWeight = fraction ** 2 * (1 - fraction) * stop.travelDurationMs;
       const offset = (key: keyof CameraSnapshot) =>
         startVelocity[key] * startWeight - endVelocity[key] * endWeight;
+      // Easing the center and zoom independently pans at a rate unrelated to the view's
+      // scale: zooming in, the destination drifts toward the screen edge before the
+      // zoomed-in view pans back to it. Instead, move the center in step with the eased
+      // view width (2^-zoom), which zooms about a point that stays fixed on screen.
+      const zoomChange = to.zoom - from.zoom;
+      const easedZoomChange = zoomChange * eased;
+      const progress = zoomChange
+        ? Math.expm1(-easedZoomChange * Math.LN2) / Math.expm1(-zoomChange * Math.LN2)
+        : eased;
+      // Corner handles keep their stop's velocity but shrink once the view is narrower
+      // than at their stop, so a zoomed-out corner does not pan a zoomed-in view.
+      const startScale = Math.min(1, 2 ** -easedZoomChange);
+      const endScale = Math.min(1, 2 ** (zoomChange - easedZoomChange));
+      const positionOffset = (key: 'longitude' | 'latitude') =>
+        startVelocity[key] * startWeight * startScale - endVelocity[key] * endWeight * endScale;
       return {
         longitude:
           from.longitude +
-          shortestRotation(from.longitude, to.longitude) * eased +
-          offset('longitude'),
-        latitude: from.latitude + (to.latitude - from.latitude) * eased + offset('latitude'),
+          shortestRotation(from.longitude, to.longitude) * progress +
+          positionOffset('longitude'),
+        latitude:
+          from.latitude + (to.latitude - from.latitude) * progress + positionOffset('latitude'),
         zoom: from.zoom * (1 - eased) + to.zoom * eased + offset('zoom'),
         bearing:
           from.bearing + shortestRotation(from.bearing, to.bearing) * eased + offset('bearing'),
