@@ -4,7 +4,11 @@
 import React from 'react';
 import {act, fireEvent, waitFor} from '@testing-library/react';
 import {DatasetType, PMTilesType, RasterTileType} from '@kepler.gl/constants';
-import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {
+  getApplicationConfig,
+  getBitmapBoundsFromMapState,
+  initApplicationConfig
+} from '@kepler.gl/utils';
 import {getWMSCapabilities, wmsCapabilitiesToDatasetMetadata} from '@kepler.gl/table';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import useDetectCOGUrl from '../../hooks/use-detect-cog-url';
@@ -263,6 +267,132 @@ describe('bitmap import', () => {
     change(getByLabelText('Image source'), 'https://example.com/new.png');
     expect(lastResponse(setResponse).error).toBeNull();
     expect(lastResponse(setResponse).dataset).not.toBeNull();
+  });
+});
+
+describe('bitmap bounds from the map view', () => {
+  const mapState = {latitude: 51, longitude: 10, zoom: 5, width: 1000, height: 600} as any;
+  const boundsInputs = ['West (min lng)', 'South (min lat)', 'East (max lng)', 'North (max lat)'];
+  const OriginalImage = window.Image;
+  let imageSize = {width: 0, height: 0};
+  let autoLoad = true;
+  let images: Array<{onload: (() => void) | null; onerror: (() => void) | null}> = [];
+
+  beforeEach(() => {
+    autoLoad = true;
+    images = [];
+    window.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = imageSize.width;
+      naturalHeight = imageSize.height;
+      constructor() {
+        images.push(this);
+      }
+      set src(_value: string) {
+        if (autoLoad) setTimeout(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+  });
+  afterEach(() => {
+    window.Image = OriginalImage;
+  });
+
+  it('prefills the visible area and falls back to San Francisco without a valid view', () => {
+    const {getByLabelText, unmount} = renderWithTheme(
+      <TilesetBitmapForm setResponse={jest.fn()} mapState={mapState} />
+    );
+    expect(
+      boundsInputs.map(label => Number((getByLabelText(label) as HTMLInputElement).value))
+    ).toEqual(getBitmapBoundsFromMapState(mapState));
+    unmount();
+
+    const fallback = renderWithTheme(
+      <TilesetBitmapForm setResponse={jest.fn()} mapState={{...mapState, width: 0}} />
+    );
+    expect(
+      boundsInputs.map(label => (fallback.getByLabelText(label) as HTMLInputElement).value)
+    ).toEqual(['-122.52', '37.7', '-122.35', '37.82']);
+  });
+
+  it('fits each loaded image to the view and keeps bounds the user typed', async () => {
+    const setResponse = jest.fn();
+    const {getByLabelText} = renderWithTheme(
+      <TilesetBitmapForm setResponse={setResponse} mapState={mapState} />
+    );
+    const boundsFor = (width: number, height: number) =>
+      getBitmapBoundsFromMapState(mapState, {width, height});
+
+    imageSize = {width: 200, height: 100};
+    change(getByLabelText('Image source'), 'https://example.com/wide.png');
+    await waitFor(() =>
+      expect(lastResponse(setResponse).dataset?.metadata.bounds).toEqual(boundsFor(200, 100))
+    );
+
+    imageSize = {width: 100, height: 400};
+    change(getByLabelText('Image source'), 'https://example.com/tall.png');
+    await waitFor(() =>
+      expect(lastResponse(setResponse).dataset?.metadata.bounds).toEqual(boundsFor(100, 400))
+    );
+
+    change(getByLabelText('West (min lng)'), '5');
+    const typed = [5, ...(boundsFor(100, 400) as number[]).slice(1)];
+    imageSize = {width: 300, height: 100};
+    change(getByLabelText('Image source'), 'https://example.com/other.png');
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(lastResponse(setResponse).dataset?.metadata.bounds).toEqual(typed);
+  });
+
+  it.each(['load', 'error'])('holds the dataset until a slow image finishes (%s)', outcome => {
+    autoLoad = false;
+    imageSize = {width: 400, height: 100};
+    const setResponse = jest.fn();
+    const {getByLabelText} = renderWithTheme(
+      <TilesetBitmapForm setResponse={setResponse} mapState={mapState} />
+    );
+
+    change(getByLabelText('Image source'), 'https://example.com/slow.png');
+    expect(lastResponse(setResponse)).toMatchObject({dataset: null, loading: true});
+
+    act(() => (outcome === 'load' ? images[0].onload?.() : images[0].onerror?.()));
+    expect(lastResponse(setResponse)).toMatchObject({loading: false, error: null});
+    expect(lastResponse(setResponse).dataset.metadata.bounds).toEqual(
+      outcome === 'load'
+        ? getBitmapBoundsFromMapState(mapState, imageSize)
+        : getBitmapBoundsFromMapState(mapState)
+    );
+  });
+
+  it('lets typed bounds be added while the image is still loading', () => {
+    autoLoad = false;
+    const setResponse = jest.fn();
+    const {getByLabelText} = renderWithTheme(
+      <TilesetBitmapForm setResponse={setResponse} mapState={mapState} />
+    );
+
+    change(getByLabelText('Image source'), 'https://example.com/slow.png');
+    change(getByLabelText('West (min lng)'), '5');
+
+    expect(lastResponse(setResponse)).toMatchObject({loading: false});
+    expect(lastResponse(setResponse).dataset.metadata.bounds[0]).toBe(5);
+  });
+
+  it('keeps a very thin fitted image from collapsing to zero height', async () => {
+    const closeUp = {latitude: 80, longitude: 10, zoom: 22, width: 1000, height: 600} as any;
+    imageSize = {width: 5000, height: 100};
+    const setResponse = jest.fn();
+    const {getByLabelText} = renderWithTheme(
+      <TilesetBitmapForm setResponse={setResponse} mapState={closeUp} />
+    );
+
+    change(getByLabelText('Image source'), 'https://example.com/strip.png');
+    await waitFor(() =>
+      expect(lastResponse(setResponse).dataset?.metadata.bounds).toEqual(
+        getBitmapBoundsFromMapState(closeUp, imageSize)
+      )
+    );
+    const [, south, , north] = lastResponse(setResponse).dataset.metadata.bounds;
+    expect(north).toBeGreaterThan(south);
   });
 });
 

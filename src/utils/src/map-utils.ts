@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {WebMercatorViewport} from '@math.gl/web-mercator';
+import {WebMercatorViewport, lngLatToWorld, worldToLngLat} from '@math.gl/web-mercator';
 // @ts-ignore GlobeViewport is an experimental, underscore-prefixed deck.gl export whose named type binding isn't reliably resolvable through the package barrel under this project's module resolution. Access it off the namespace with a loose type.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 
@@ -77,3 +77,65 @@ export const getViewportFromMapState = (mapState: MapState): Viewport => {
 
   return viewPort;
 };
+
+// Web Mercator world size at zoom 0, in the units used by lngLatToWorld.
+const MERCATOR_WORLD_SIZE = 512;
+
+function fitWorldSpan(center: number, span: number): [number, number] {
+  // Keep the span inside the world, shifting it (not cutting it) at the edges.
+  const size = Math.min(span, MERCATOR_WORLD_SIZE);
+  const mid = Math.max(size / 2, Math.min(MERCATOR_WORLD_SIZE - size / 2, center));
+  return [mid - size / 2, mid + size / 2];
+}
+
+/**
+ * Get bitmap bounds `[west, south, east, north]` that cover the current map view.
+ * Uses the unrotated, untilted view around the map center, limited to the Web Mercator
+ * world. A view that crosses the antimeridian is shifted to stay within ±180°.
+ * When the image size is given, the bounds fit the image inside the view, centered,
+ * keeping its aspect ratio in Web Mercator space.
+ * @param mapState - The current map state. Split maps use the first map's view.
+ * @param imageSize - Optional image size in pixels.
+ * @returns The bounds, or null when the map state is missing or not valid.
+ */
+export function getBitmapBoundsFromMapState(
+  mapState?: Partial<MapState> | null,
+  imageSize?: {width: number; height: number} | null
+): [number, number, number, number] | null {
+  if (!mapState) {
+    return null;
+  }
+  const view =
+    !mapState.isViewportSynced && mapState.splitMapViewports?.length
+      ? {...mapState, ...mapState.splitMapViewports[0]}
+      : mapState;
+  const {latitude, longitude, zoom, width, height} = view;
+  if (
+    ![latitude, longitude, zoom, width, height].every(Number.isFinite) ||
+    Math.abs(latitude as number) > 90 ||
+    (width as number) <= 0 ||
+    (height as number) <= 0
+  ) {
+    return null;
+  }
+
+  const normalizedLng = (((((longitude as number) + 180) % 360) + 360) % 360) - 180;
+  const [centerX, centerY] = lngLatToWorld([normalizedLng, latitude as number]);
+  const scale = Math.pow(2, zoom as number);
+  let spanX = Math.min((width as number) / scale, MERCATOR_WORLD_SIZE);
+  let spanY = Math.min((height as number) / scale, MERCATOR_WORLD_SIZE);
+
+  if (imageSize && imageSize.width > 0 && imageSize.height > 0) {
+    // Fit the image around the map center first, so only the image is shifted at the edges.
+    const imageAspect = imageSize.width / imageSize.height;
+    spanX = Math.min(spanX, spanY * imageAspect);
+    spanY = spanX / imageAspect;
+  }
+
+  const [minX, maxX] = fitWorldSpan(centerX, spanX);
+  const [minY, maxY] = fitWorldSpan(centerY, spanY);
+
+  const [west, south] = worldToLngLat([minX, minY]);
+  const [east, north] = worldToLngLat([maxX, maxY]);
+  return [west, south, east, north];
+}

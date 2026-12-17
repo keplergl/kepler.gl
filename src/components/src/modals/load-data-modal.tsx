@@ -24,7 +24,13 @@ import {LOADING_METHODS} from '@kepler.gl/constants';
 import {media} from '@kepler.gl/styles';
 import type {LayerClassesType} from '@kepler.gl/layers';
 import {getApplicationConfig} from '@kepler.gl/utils';
-import {FileLoading, FileLoadingProgress, LoadFiles, ProtoDataset} from '@kepler.gl/types';
+import {
+  FileLoading,
+  FileLoadingProgress,
+  LoadFiles,
+  MapState,
+  ProtoDataset
+} from '@kepler.gl/types';
 
 const StyledLoadDataModal = styled.div.attrs({
   className: 'load-data-modal'
@@ -320,6 +326,8 @@ type LoadDataModalProps = {
   /** When set, confirming the staged upload replaces this dataset. */
   replaceDatasetId?: string | null;
   replaceDatasetLabel?: string;
+  /** Current map state, used to place bitmap images over the visible area. */
+  mapState?: MapState;
 };
 
 LoadDataModalFactory.deps = [
@@ -375,6 +383,7 @@ export function LoadDataModalFactory(
     isCloudMapLoading,
     replaceDatasetId,
     replaceDatasetLabel,
+    mapState,
     ...restProps
   }) => {
     const intl = useIntl();
@@ -498,7 +507,7 @@ export function LoadDataModalFactory(
             replaceDataset: isReplace
           }
         : {}),
-      ...(isTileset ? {confirmInParent: true, onTilesetDraftChange} : {}),
+      ...(isTileset ? {confirmInParent: true, onTilesetDraftChange, mapState} : {}),
       ...(currentMethod?.id === PASTE_DATA_METHOD ? {onAddPastedData, layerClasses} : {})
     };
     const ElementType = currentMethod?.elementType;
