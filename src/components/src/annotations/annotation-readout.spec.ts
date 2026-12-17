@@ -308,3 +308,10 @@ test('aggregates finite values, respects scope and seeks threshold readouts with
   expect(resolve({...metric, layerId: 'gone'})).toBe('—');
   expect(layer.config.visConfig.level).toBe(0);
 });
+
+test('progress follows the export clock on reverse seeks and clamps after the end', () => {
+  const item = {...caption, readout: {type: 'progress' as const, durationMs: 20000}};
+  expect(
+    [0, 10000, 24000, 5000].map(t => getAnnotationReadoutValues([item], {}, t).caption)
+  ).toEqual(['0%', '50%', '100%', '25%']);
+});

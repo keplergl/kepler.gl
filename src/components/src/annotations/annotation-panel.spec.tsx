@@ -583,7 +583,10 @@ describe('AnnotationManager selectors', () => {
         ...state.visState,
         annotations: [{...state.visState.annotations[0], kind: AnnotationKind.TEXT, ...changes}],
         datasets: withDatasets
-          ? {first: {id: 'first', label: 'Monarchs'}, second: {id: 'second', label: 'Sightings'}}
+          ? {
+              first: {id: 'first', label: 'Monarchs', fields: [{name: 'income', type: 'integer'}]},
+              second: {id: 'second', label: 'Sightings'}
+            }
           : {}
       }
     });
@@ -712,6 +715,43 @@ describe('AnnotationManager selectors', () => {
     fireEvent.blur(input);
     expect(input).toHaveValue('MMM YYYY');
     expect(store.getActions()).toEqual([]);
+  });
+
+  test.each([
+    ['Minimal', 2],
+    ['Editorial', 6],
+    ['Dashboard', 4],
+    ['Cinematic', 3]
+  ] as const)('adds editable %s annotations without replacing existing ones', (template, n) => {
+    const store = renderCaption();
+    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
+    fireEvent.click(screen.getByRole('button', {name: template}));
+    const actions = store.getActions();
+    expect(actions).toHaveLength(n);
+    for (const action of actions) {
+      expect(action.type).toEqual(VisStateActions.addAnnotation().type);
+      expect(action.config).toMatchObject({
+        kind: AnnotationKind.TEXT,
+        viewport: {anchor: expect.any(String)},
+        editorState: {root: {type: 'root'}}
+      });
+    }
+    if (template === 'Dashboard')
+      expect(actions.some(action => action.config.readout?.dataId === 'first')).toBe(true);
+  });
+  test('choosing a numeric aggregation keeps its dataset and field', () => {
+    const readout = {
+      type: 'aggregate' as const,
+      dataId: 'first',
+      field: 'income',
+      operation: 'sum' as const
+    };
+    const store = renderCaption({viewport, readout});
+    fireEvent.click(screen.getByText('sum'));
+    fireEvent.click(screen.getByText('average'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {readout: {...readout, operation: 'average'}})
+    ]);
   });
 
   test('changes the dataset used by a filtered count', () => {

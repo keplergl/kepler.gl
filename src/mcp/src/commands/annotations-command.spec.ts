@@ -1194,3 +1194,51 @@ test('validates aggregate and layer bindings before dispatch and preserves them 
   const saved = JSON.parse(JSON.stringify(visStateSchema.v1.save(original() as any)));
   expect(visStateSchema.v1.load(saved.visState).visState).toMatchObject({annotations: [{readout}]});
 });
+
+test('new readouts retain static labels for older loaders and restore on new builds', async () => {
+  const {context} = setup();
+  const readout = {type: 'progress', durationMs: 16000};
+  expect(await execute(getAddAnnotationCommand(context), {...caption, readout})).toMatchObject({
+    success: true
+  });
+  const {visState} = JSON.parse(
+    JSON.stringify(visStateSchema.v1.save(context.getVisState() as any))
+  );
+  expect(visState.annotations[0]).not.toHaveProperty('readout');
+  expect(visState.annotations[0]).toMatchObject({
+    label: caption.label,
+    presentationReadout: readout
+  });
+  expect(visStateSchema.v1.load(visState).visState).toMatchObject({annotations: [{readout}]});
+});
+test('imports the experimental H3 title and layer metrics only once', () => {
+  const visState = {
+    layers: [
+      {
+        id: 'ridge',
+        type: 'hexagonId',
+        config: {
+          dataId: 'data',
+          columns: {hex_id: 'hex_id'},
+          visConfig: {shadedRelief: true, reliefTitle: 'Beneath|Hawaiʻi', reliefHeader: 'DAY 20'}
+        },
+        visualChannels: {}
+      }
+    ]
+  };
+  const first = visStateSchema.v1.load(visState as any).visState as any;
+  expect(first.annotations.map(a => a.label)).toEqual([
+    'DAY 20',
+    'Beneath\nHawaiʻi',
+    'Simulated sea level',
+    'Exposed hexagons'
+  ]);
+  expect(first.annotations[3].readout).toEqual({
+    type: 'layer',
+    layerId: 'ridge',
+    metric: 'exposedCells'
+  });
+  const again = visStateSchema.v1.load({...visState, annotations: first.annotations} as any)
+    .visState as any;
+  expect(again.annotations).toHaveLength(4);
+});

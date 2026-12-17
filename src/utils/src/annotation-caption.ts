@@ -38,6 +38,13 @@ export function normalizeAnnotationReadout(value: unknown): AnnotationReadout | 
   if (!value || typeof value !== 'object') return undefined;
   const readout = value as AnnotationReadout;
   if (
+    readout.type === 'progress' &&
+    Number.isFinite(readout.durationMs) &&
+    readout.durationMs > 0
+  ) {
+    return {type: 'progress', durationMs: readout.durationMs};
+  }
+  if (
     readout.type === 'time' &&
     (readout.format === undefined ||
       (typeof readout.format === 'string' &&
