@@ -30,6 +30,7 @@ import {
   CreateNewDatasetSuccessPayload,
   MapStateActions,
   ReceiveMapConfigPayload,
+  ReplaceDataInMapPayload,
   VisStateActions,
   applyLayerConfig,
   createNewDatasetSuccess,
@@ -4587,14 +4588,17 @@ type ProgressiveLoadContinuation = ReturnType<typeof loadFilesSuccess> & {
   progressiveSteps: FileCacheItem[][];
 };
 
+export type DatasetReplacementOptions = Pick<
+  ReplaceDataInMapPayload,
+  'datasetToReplaceId' | 'onSuccess'
+> & {deleteOriginalDataset: boolean};
+
 type ProgressiveUpdateVisDataUpdaterAction = VisStateActions.UpdateVisDataUpdaterAction & {
   onFinish?: ProgressiveLoadContinuation;
-  replacement?: {datasetToReplaceId: string; deleteOriginalDataset: boolean};
+  replacement?: DatasetReplacementOptions;
 };
 
-type PendingDatasetReplacement = {
-  datasetToReplaceId: string;
-  deleteOriginalDataset: boolean;
+type PendingDatasetReplacement = DatasetReplacementOptions & {
   requestId: string;
   tables: Record<string, {data: Datasets[string]['dataContainer']; revision: number}>;
 };
@@ -4862,6 +4866,8 @@ export const createNewDatasetSuccessUpdater = (
     postMergerPayload
   });
 
+  const onReplacementSuccess =
+    replacementResult?.status === 'fulfilled' ? replacement?.onSuccess : undefined;
   return withTask(
     clearLoadingProgress(
       setLoadingIndicatorUpdater(updatedState, payload_({change: -1})),
@@ -4869,6 +4875,7 @@ export const createNewDatasetSuccessUpdater = (
     ),
     [
       ...notificationTasks,
+      ...(onReplacementSuccess ? [ACTION_TASK().map(() => onReplacementSuccess)] : []),
       // Match the original Arrow batching cadence: cross an event-loop turn so
       // React/deck.gl can paint this snapshot before the next table update.
       ...(onFinish ? [DELAY_TASK(10).map(() => onFinish)] : [])
