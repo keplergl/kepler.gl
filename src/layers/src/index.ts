@@ -129,6 +129,7 @@ export * from './raster-tile/types';
 export * from './raster-tile/raster-tile-utils';
 
 export {default as WMSLayerIcon} from './wms-layer/wms-layer-icon';
+export {getWMSChartValues} from './wms-layer/wms-layer';
 
 import {LAYER_TYPES} from '@kepler.gl/constants';
 export {parseGeoJsonRawFeature} from './geojson-layer/geojson-utils';

@@ -32,13 +32,18 @@ const HoverTitle = styled.div`
 
 export function RasterBandChart({
   bands,
-  isRgba
+  isRgba,
+  isWms
 }: {
   bands: Array<{name: string; value: number}>;
   isRgba?: boolean;
+  /** Values a WMS GetFeatureInfo response reported for the clicked point. */
+  isWms?: boolean;
 }) {
   const intl = useIntl();
-  const title = isRgba
+  const title = isWms
+    ? intl.formatMessage({id: 'mapPopover.reportedValues', defaultMessage: 'Reported values'})
+    : isRgba
     ? intl.formatMessage({id: 'mapPopover.rgbaChannels', defaultMessage: 'RGBA channels'})
     : intl.formatMessage({id: 'mapPopover.bandValues', defaultMessage: 'Band values'});
   const repeatedNames = new Set(bands.map(band => band.name)).size !== bands.length;
