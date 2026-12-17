@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useState, useEffect, useMemo, createContext} from 'react';
+import React, {useState, useMemo, createContext} from 'react';
 import isEqual from 'es-toolkit/compat/isEqual';
 import pick from 'es-toolkit/compat/pick';
 type MapViewState = {
@@ -34,6 +34,20 @@ export const MapViewStateContext: React.Context<MapViewStateContextType> = creat
   }
 });
 
+function getExternalViewStates(mapState: MapState): MapViewState[] {
+  if (mapState.isSplit && !mapState.isViewportSynced && mapState.splitMapViewports?.length) {
+    return mapState.splitMapViewports as MapViewState[];
+  }
+
+  // External navigation also carries transient deck.gl transition settings.
+  return [
+    {
+      ...pickViewportPropsFromMapState(mapState),
+      ...pick(mapState, ['transitionDuration', 'transitionInterpolator'])
+    } as MapViewState
+  ];
+}
+
 /**
  * This context provider is used to localize the map view state so
  * that changes to the map view state do not affect the rest of the app,
@@ -47,42 +61,36 @@ export const MapViewStateContextProvider = ({
   mapState: MapState;
   children: React.ReactNode;
 }) => {
-  const {isSplit, isViewportSynced} = mapState || {};
+  const {isSplit, isViewportSynced} = mapState;
+  const [cameraState, setCameraState] = useState(() => ({
+    externalState: mapState,
+    viewStates: getExternalViewStates(mapState),
+    revision: 0
+  }));
+  const {externalState, viewStates, revision} = cameraState;
 
-  // Store locally map view states by mapIndex
-  const [viewStates, setViewStates] = useState(
-    isSplit && !isViewportSynced && mapState.splitMapViewports?.length
-      ? (mapState.splitMapViewports as MapState[])
-      : [mapState]
-  );
+  if (externalState !== mapState) {
+    const nextViews = getExternalViewStates(mapState);
+    // Ignore transition settings when recognizing a Redux echo of the live view.
+    const cameraKeys = Object.keys(viewStates[0] ?? {}).filter(
+      key => !key.startsWith('transition')
+    );
+    const cameraChanged =
+      externalState.mapSplitMode !== mapState.mapSplitMode ||
+      externalState.isSplit !== isSplit ||
+      externalState.isViewportSynced !== isViewportSynced ||
+      nextViews.length !== viewStates.length ||
+      nextViews.some(
+        (view, index) => !isEqual(pick(view, cameraKeys), pick(viewStates[index], cameraKeys))
+      );
 
-  // Detect and apply outside viewport changes
-  // (e.g. from geocoder or when switching to 3d mode)
-  useEffect(() => {
-    if (!mapState) return;
-    const primaryState = viewStates[0];
-    if (primaryState === mapState) return;
-    const props = Object.keys(primaryState).filter(key => !key.startsWith('transition'));
-    const hasChanged = (a, b) => !isEqual(pick(a, props), pick(b, props));
-    if (isSplit && !isViewportSynced) {
-      if (mapState.splitMapViewports?.some((s, i) => hasChanged(s, viewStates[i]))) {
-        setViewStates(mapState.splitMapViewports as MapState[]);
-      }
-    } else if (viewStates.length !== 1 || hasChanged(primaryState, mapState)) {
-      // Leaving independent split mode must also discard a stale secondary camera.
-      // External navigation carries transient deck.gl options that the viewport picker omits.
-      // Keep them for rendering, but exclude them from equality above so live-view echoes
-      // do not restart an animation.
-      setViewStates([
-        {
-          ...pickViewportPropsFromMapState(mapState),
-          ...pick(mapState, ['transitionDuration', 'transitionInterpolator'])
-        }
-      ] as MapState[]);
-    }
-    // Only update internalViewState when viewState changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapState]);
+    // Synchronize during render so newly mounted panes receive the saved camera immediately.
+    setCameraState({
+      externalState: mapState,
+      viewStates: cameraChanged ? nextViews : viewStates,
+      revision: cameraChanged ? revision + 1 : revision
+    });
+  }
 
   const legendHighlight = useLegendHighlight();
   const value = useMemo<MapViewStateContextType>(
@@ -90,17 +98,19 @@ export const MapViewStateContextProvider = ({
       legendHighlight,
       getInternalViewState: (index = 0) => viewStates[index] ?? viewStates[0],
       setInternalViewState: (newViewState, index = 0) => {
-        setViewStates(prevViewStates => {
+        setCameraState(previous => {
+          // Controllers can deliver an update after a different saved camera has been installed.
+          if (previous.revision !== revision) return previous;
           if (isSplit && !isViewportSynced) {
-            const nextViewStates = [...prevViewStates];
-            nextViewStates[index] = newViewState as MapState;
-            return nextViewStates;
+            const nextViews = [...previous.viewStates];
+            nextViews[index] = newViewState as MapViewState;
+            return {...previous, viewStates: nextViews};
           }
-          return [newViewState] as MapState[];
+          return {...previous, viewStates: [newViewState as MapViewState]};
         });
       }
     }),
-    [viewStates, isSplit, isViewportSynced, legendHighlight]
+    [viewStates, revision, isSplit, isViewportSynced, legendHighlight]
   );
   return <MapViewStateContext.Provider value={value}>{children}</MapViewStateContext.Provider>;
 };

@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useContext} from 'react';
+import React, {startTransition, useContext, useLayoutEffect} from 'react';
+import {flushSync} from 'react-dom';
 import {LinearInterpolator} from '@deck.gl/core';
-import {fireEvent, render, screen} from '@testing-library/react';
-import {toggleSplitMapViewport, updateMap} from '@kepler.gl/actions';
+import {act, fireEvent, render, screen} from '@testing-library/react';
+import {receiveMapConfig, toggleSplitMapViewport, updateMap} from '@kepler.gl/actions';
+import {MapSplitMode} from '@kepler.gl/constants';
 import {INITIAL_MAP_STATE, mapStateUpdaters} from '@kepler.gl/reducers';
 import {MapState} from '@kepler.gl/types';
 import {cameraTransition} from './camera-navigation';
-import {MapViewStateContext, MapViewStateContextProvider} from './map-view-state-context';
+import {
+  MapViewStateContext,
+  MapViewStateContextProvider,
+  MapViewStateContextType
+} from './map-view-state-context';
 
 const camera = {longitude: 10, latitude: 20, zoom: 6, bearing: 30, pitch: 45};
 
@@ -68,6 +74,89 @@ test('updates live camera routing when split viewport synchronization changes', 
   rerender(tree(true));
   fireEvent.click(screen.getByRole('button'));
   expect(screen.getByRole('button')).toHaveTextContent('150,150');
+});
+
+function observePanes() {
+  const readCamera = jest.fn();
+  const readController = jest.fn<void, [MapViewStateContextType['setInternalViewState']]>();
+  function Pane({index}: {index: number}) {
+    const {getInternalViewState, setInternalViewState} = useContext(MapViewStateContext);
+    useLayoutEffect(() => {
+      readCamera(index, getInternalViewState(index));
+      if (index === 0) readController(setInternalViewState);
+    });
+    return null;
+  }
+
+  const tree = (mapState: MapState) => (
+    <MapViewStateContextProvider mapState={mapState}>
+      <Pane index={0} />
+      {mapState.isSplit && <Pane index={1} />}
+    </MapViewStateContextProvider>
+  );
+  return {tree, readCamera, readController};
+}
+
+test.each([true, false])('mounts saved Dual view cameras when sync is %s', isViewportSynced => {
+  const {tree, readCamera} = observePanes();
+  const {rerender} = render(tree(INITIAL_MAP_STATE));
+  const left = {...camera, width: 400, height: 600};
+  const right = {...left, longitude: 100, zoom: 9};
+  const mapState: MapState = {
+    ...INITIAL_MAP_STATE,
+    ...camera,
+    isSplit: true,
+    mapSplitMode: MapSplitMode.DUAL_MAP,
+    isViewportSynced,
+    splitMapViewports: isViewportSynced ? [] : [left, right]
+  };
+  const saved = mapStateUpdaters.receiveMapConfigUpdater(
+    INITIAL_MAP_STATE,
+    receiveMapConfig({mapState}, {})
+  );
+
+  readCamera.mockClear();
+  rerender(tree(saved));
+
+  expect(readCamera).toHaveBeenNthCalledWith(1, 0, expect.objectContaining(camera));
+  expect(readCamera).toHaveBeenNthCalledWith(
+    2,
+    1,
+    expect.objectContaining(isViewportSynced ? camera : right)
+  );
+});
+
+test('a queued camera update cannot replace a newly loaded saved Dual camera', () => {
+  const {tree, readCamera, readController} = observePanes();
+  const old = {
+    ...INITIAL_MAP_STATE,
+    isSplit: true,
+    mapSplitMode: MapSplitMode.DUAL_MAP,
+    isViewportSynced: true
+  };
+  const {rerender} = render(tree(old));
+  const [[updateOldCamera]] = readController.mock.calls;
+  const saved = mapStateUpdaters.receiveMapConfigUpdater(
+    old,
+    receiveMapConfig({mapState: {...old, ...camera}}, {})
+  );
+
+  readCamera.mockClear();
+  act(() => {
+    startTransition(() => updateOldCamera({...old, longitude: -130}));
+    flushSync(() => rerender(tree(saved)));
+  });
+
+  expect(readCamera).toHaveBeenNthCalledWith(1, 0, expect.objectContaining(camera));
+  expect(readCamera).toHaveBeenLastCalledWith(1, expect.objectContaining(camera));
+
+  act(() => updateOldCamera({...old, longitude: -160}));
+  expect(readCamera).toHaveBeenLastCalledWith(1, expect.objectContaining(camera));
+
+  const [updateSavedCamera] = readController.mock.lastCall!;
+  const movedCamera = {...camera, longitude: 30};
+  act(() => updateSavedCamera(movedCamera));
+  expect(readCamera).toHaveBeenLastCalledWith(1, expect.objectContaining(movedCamera));
 });
 
 function setup() {
