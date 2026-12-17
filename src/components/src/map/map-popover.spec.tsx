@@ -190,15 +190,21 @@ describe('pinned Zarr time series', () => {
     open(read);
     const chart = await screen.findByRole('group', {name: 'temperature over time'});
     expect(within(chart).getByText('depth = 5')).toBeInTheDocument();
-    await waitFor(() => expect(chart.querySelector('svg path')).toBeInTheDocument());
-    const xs = [
-      ...chart
-        .querySelector('svg path')!
-        .getAttribute('d')!
-        .matchAll(/[ML]([\d.]+),/g)
-    ].map(match => Number(match[1]));
+    await waitFor(() => expect(chart.querySelector('svg polyline')).toBeInTheDocument());
+    // The NoData sample splits the line: one three-point segment, then a lone dot.
+    const lines = chart.querySelectorAll('svg polyline');
+    expect(lines).toHaveLength(1);
+    const xs = lines[0]
+      .getAttribute('points')!
+      .split(' ')
+      .map(point => Number(point.split(',')[0]));
+    expect(xs).toHaveLength(3);
     expect(xs[2] - xs[0]).toBeCloseTo(4 * (xs[1] - xs[0]));
-    expect(chart.querySelectorAll('svg circle')).toHaveLength(1);
+    const dots = [...chart.querySelectorAll('circle.line-chart__point')].filter(
+      dot => dot.getAttribute('r') !== '0'
+    );
+    expect(dots).toHaveLength(1);
+    expect(within(chart).getByLabelText('1970-01-01 00:00:10 UTC: 0')).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(1);
     expect(within(chart).queryByText(/time steps around/)).not.toBeInTheDocument();
   });

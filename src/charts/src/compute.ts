@@ -40,7 +40,14 @@ export type ChartViewData =
       formattedValue?: string;
     }
   | {kind: 'bars'; bins: ChartBin[]; horizontal?: boolean}
-  | {kind: 'line'; bins: ChartBin[]; xLabel?: string; yLabel?: string}
+  | {
+      kind: 'line';
+      bins: ChartBin[];
+      xLabel?: string;
+      yLabel?: string;
+      /** Bin positions are epoch ms; label x ticks with UTC dates. */
+      timeAxis?: boolean;
+    }
   | {kind: 'heatmap'; cells: HeatmapCell[]; colors?: string[]; xLabel?: string; yLabel?: string}
   | {kind: 'pivot'; table: PivotTableResult; xLabel?: string; yLabel?: string};
 

@@ -499,6 +499,11 @@ test('charts -> calendar dates use UTC days without shifting timestamp instants'
     ]
   );
   t.deepEqual(bins[1].filterValue, [Date.UTC(2016, 8, 17), Date.UTC(2016, 8, 18)]);
+  t.deepEqual(
+    bins.map(bin => bin.position),
+    [Date.UTC(2016, 8, 16), Date.UTC(2016, 8, 17), Date.UTC(2016, 8, 18)],
+    'line points are positioned at their period start'
+  );
   const grouped = buildGroupedBins({
     dataset: mockDataset([
       {time: '09/17/2016', value: 1},

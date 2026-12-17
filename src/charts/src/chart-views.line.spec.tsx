@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import React from 'react';
+import {render, screen} from '@testing-library/react';
+import {ThemeProvider} from 'styled-components';
+import {theme} from '@kepler.gl/styles';
+import {ChartRenderer} from './chart-views';
+import {ChartBin} from './types';
+
+const DAY = 86400000;
+
+function bin(key: string, value: number, extra: Partial<ChartBin> = {}): ChartBin {
+  return {key, value, count: 1, color: '#1F71C5', ...extra};
+}
+
+function renderLine(bins: ChartBin[], timeAxis?: boolean) {
+  const {container} = render(
+    <ThemeProvider theme={theme}>
+      <ChartRenderer data={{kind: 'line', bins, timeAxis}} />
+    </ThemeProvider>
+  );
+  const lines = [...container.querySelectorAll('polyline')].map(line =>
+    line
+      .getAttribute('points')!
+      .split(' ')
+      .map(point => Number(point.split(',')[0]))
+  );
+  return {container, lines};
+}
+
+describe('LineChartView', () => {
+  test('spaces unpositioned bins evenly by order', () => {
+    const {lines} = renderLine([bin('a', 1), bin('b', 3), bin('c', 2)]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0][2] - lines[0][1]).toBeCloseTo(lines[0][1] - lines[0][0]);
+  });
+
+  test('spaces positioned bins by position so skipped periods keep their width', () => {
+    const {lines} = renderLine([
+      bin('Jan 1', 1, {position: 0}),
+      bin('Jan 2', 3, {position: DAY}),
+      bin('Jan 6', 2, {position: 5 * DAY})
+    ]);
+    expect(lines[0][2] - lines[0][1]).toBeCloseTo(4 * (lines[0][1] - lines[0][0]));
+  });
+
+  test('breaks the line at missing bins and marks isolated values', () => {
+    const {container, lines} = renderLine([
+      bin('a', 1, {position: 0}),
+      bin('b', 2, {position: 1}),
+      bin('c', 0, {position: 2, isMissing: true}),
+      bin('d', -4, {position: 3}),
+      bin('e', 0, {position: 4, isMissing: true})
+    ]);
+    expect(lines.map(line => line.length)).toEqual([2]);
+    expect(screen.queryByLabelText('c: 0')).not.toBeInTheDocument();
+    const dots = [...container.querySelectorAll('circle.line-chart__point')].filter(
+      dot => dot.getAttribute('r') !== '0'
+    );
+    expect(dots).toHaveLength(1);
+    expect(screen.getByLabelText('d: -4')).toBeInTheDocument();
+  });
+
+  test('labels a time axis with UTC dates at evenly spaced instants', () => {
+    renderLine(
+      [
+        bin('first', 1, {position: Date.UTC(2020, 0, 1)}),
+        bin('second', 2, {position: Date.UTC(2020, 0, 2)}),
+        bin('last', 3, {position: Date.UTC(2020, 0, 31)})
+      ],
+      true
+    );
+    expect(screen.getByText('2020-01-01')).toBeInTheDocument();
+    expect(screen.getByText('2020-01-16')).toBeInTheDocument();
+    expect(screen.getByText('2020-01-31')).toBeInTheDocument();
+  });
+
+  test('shows an empty state when every value is missing', () => {
+    renderLine([bin('a', 0, {isMissing: true}), bin('b', 0, {isMissing: true})]);
+    expect(screen.getByText('Need at least two points for a line chart.')).toBeInTheDocument();
+  });
+});
