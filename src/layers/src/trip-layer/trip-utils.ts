@@ -91,7 +91,7 @@ const needsTripWrapping = (feature: Feature<LineString>) =>
 
 // Use the globe view's 5° grid and interpolate the source vertex index along with XYZ.
 const getGlobeTripPath = weakMapMemoize((points: number[][], hasVertexIndices: boolean) => {
-  if (!points?.length) return [];
+  if (!Array.isArray(points) || !points.length || !points.every(Array.isArray)) return [];
   const xyzi = points.flatMap(([x, y, z, vertex], i) => [x, y, z ?? 0, hasVertexIndices ? vertex : i]);
   const grid = cutPolylineByGrid(xyzi, {size: 4, gridResolution: 5}) as number[];
   return Array.from({length: grid.length / 4}, (_, i) => grid.slice(i * 4, i * 4 + 4));

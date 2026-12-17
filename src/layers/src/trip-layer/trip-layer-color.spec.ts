@@ -296,8 +296,14 @@ describe('TripLayer saved maps', () => {
     return {trail: trail.props, deckTrail: trail, models, layer, dataset, animationConfig};
   }
 
-  test('keeps the globe trail and marker in sync from 170°E to 170°W', () => {
-    const {map} = savedRoute([170, -170], true);
+  test.each([false, true])('times the 170°E–170°W globe trip (null waypoint: %p)', hasNullTrip => {
+    const {map, feature} = savedRoute([170, -170], true);
+    if (hasNullTrip) {
+      map.datasets[1].data.allData.push([
+        {...feature, geometry: {type: 'LineString', coordinates: [null]}},
+        'B'
+      ]);
+    }
     map.config.config.mapState.globe = {enabled: true};
     enableModel(map);
     const {
