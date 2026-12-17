@@ -269,6 +269,8 @@ export default {
     billboard: 'Billboard',
     billboardDescription: 'Orient geometry towards the camera',
     fadeTrail: 'Fade trail',
+    useShortestPath: 'Use shortest path',
+    useShortestPathDescription: 'Use the shorter longitude span between consecutive trip points.',
     opacity: 'Opacity',
     imageUrl: 'Image URL',
     showBounds: 'Show Bounds',

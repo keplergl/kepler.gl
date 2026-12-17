@@ -1,16 +1,25 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {LayerManager} from '@deck.gl/core';
+import {device} from '@deck.gl/test-utils';
+import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
 import TripLayer from './trip-layer';
 import {
   getAnimationDomainFromTimestamps,
+  getTripLongitude,
   isTripGeoJsonField,
   parseTripGeoJsonTimestamp
 } from './trip-utils';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, SCALE_TYPES} from '@kepler.gl/constants';
-import {timeToUnixMilli} from '@kepler.gl/utils';
+import {exportToJsonString, timeToUnixMilli} from '@kepler.gl/utils';
+import {KeplerGlSchema} from '@kepler.gl/schemas';
 import {console as Console} from 'global/window';
+import {
+  mockStateWithSyncedFilterAndTripLayer,
+  syncedFilterWithTripLayerMap
+} from 'test/fixtures/synced-filter-with-trip-layer';
 
 jest.mock('@kepler.gl/utils', () => {
   const actual = jest.requireActual('@kepler.gl/utils');
@@ -147,6 +156,536 @@ describe('TripLayer TABLE mode color by field', () => {
     expect(colors[0]).toEqual([0, 168, 107]);
     expect(colors[1]).toEqual([0, 0, 0]);
     expect(colors[2]).toEqual([232, 33, 39]);
+  });
+});
+
+describe('TripLayer antimeridian crossings', () => {
+  test.each([1, -1])(
+    'keeps the trail and animation on the short crossing (direction %i)',
+    async sign => {
+      const table = await makeTripTable([
+        ['t1', 0, sign * 179, '2024-01-01 00:00:00', 'Uber'],
+        ['t1', 0, sign * -179, '2024-01-01 00:10:00', 'Lyft']
+      ]);
+      const layer = makeTripLayer(table);
+      layer.updateLayerVisConfig({useShortestPath: true});
+      const data = layer.formatLayerData({[table.id]: table}, null);
+      const domain = layer.config.animation.domain!;
+      const animationConfig = {domain, currentTime: domain[0] + 450000};
+      const [trail] = layer.renderLayer({
+        data,
+        animationConfig,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 0}
+      });
+      expect(trail.props.data.map(d => trail.props.getPath(d).map(p => p[0]))).toEqual([
+        [sign * 179, sign * 180],
+        [sign * -180, sign * -179]
+      ]);
+      expect(trail.props.data.map(d => trail.props.getTimestamps(d))).toEqual([
+        [0, 300000],
+        [300000, 600000]
+      ]);
+      const [frame] = layer.getDeckRenderCallbackData(animationConfig as any)!.data;
+      expect(frame.position[0]).toBeCloseTo(sign * -179.5);
+      expect(Math.abs(frame.orientation.yaw)).toBeCloseTo(sign === 1 ? 0 : 180);
+      for (const d of trail.props.data) {
+        expect(layer.getHoverData(d, table.dataContainer, table.fields, animationConfig)).toEqual(
+          table.dataContainer.rowAsArray(1)
+        );
+      }
+    }
+  );
+
+  test.each([
+    {
+      name: 'a return crossing',
+      lng: [179, -179, 179],
+      paths: [
+        [179, 180],
+        [-180, -179],
+        [-179, -180],
+        [180, 179]
+      ],
+      times: [
+        [0, 150000],
+        [150000, 300000],
+        [300000, 450000],
+        [450000, 600000]
+      ]
+    },
+    {
+      name: 'a route through Greenwich',
+      lng: [179, 0, -179],
+      paths: [[179, 0, -179]],
+      times: [[0, 300000, 600000]]
+    },
+    {
+      name: 'explicitly unwrapped coordinates with shortest path off',
+      useShortestPath: false,
+      lng: [181, 0, -179],
+      paths: [[181, 0, -179]],
+      times: [[0, 300000, 600000]]
+    }
+  ])(
+    'preserves the route and timing for $name',
+    async ({lng, paths, times, useShortestPath = true}) => {
+      const table = await makeTripTable(
+        lng.map((x, i) => [
+          't1',
+          0,
+          x,
+          new Date(Date.UTC(2024, 0, 1, 0, i * 5)).toISOString(),
+          'Uber'
+        ])
+      );
+      const layer = makeTripLayer(table);
+      layer.updateLayerVisConfig({useShortestPath});
+      const data = layer.formatLayerData({[table.id]: table}, null);
+      const domain = layer.config.animation.domain!;
+      const [trail] = layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 0},
+        animationConfig: {domain, currentTime: domain[1]}
+      });
+      expect(trail.props.data.map(d => trail.props.getPath(d).map(p => p[0]))).toEqual(paths);
+      expect(trail.props.data.map(d => trail.props.getTimestamps(d))).toEqual(times);
+    }
+  );
+});
+
+describe('TripLayer saved maps', () => {
+  const start = 1564174363;
+
+  function savedRoute(longitudes: number[], useShortestPath?: boolean) {
+    const map = JSON.parse(JSON.stringify(syncedFilterWithTripLayerMap));
+    const feature = map.datasets[1].data.allData[0][0];
+    feature.geometry.coordinates = longitudes.map((lng, i) => [lng, 0, 0, start + i * 60]);
+    if (useShortestPath !== undefined) {
+      const {config} = map.config.config.visState.layers.find(l => l.type === 'trip');
+      config.visConfig.useShortestPath = useShortestPath;
+    }
+    return {map, feature};
+  }
+
+  function enableModel(map) {
+    const {config} = map.config.config.visState.layers.find(l => l.type === 'trip');
+    Object.assign(config.visConfig, {
+      scenegraphEnabled: true,
+      scenegraph: 'custom',
+      scenegraphCustomModelUrl: 'https://example.test/model.glb'
+    });
+  }
+
+  function reopen(map, elapsedSeconds = 90) {
+    const {mapState, visState} = mockStateWithSyncedFilterAndTripLayer(map);
+    const idx = visState.layers.findIndex(l => l.type === 'trip');
+    const layer = visState.layers[idx];
+    const dataset = visState.datasets[layer.config.dataId];
+    const animationConfig = {
+      ...visState.animationConfig,
+      currentTime: (start + elapsedSeconds) * 1000
+    };
+    const [trail, ...models] = layer.renderLayer({
+      data: visState.layerData[idx],
+      gpuFilter: dataset.gpuFilter,
+      mapState,
+      animationConfig
+    });
+    return {trail: trail.props, deckTrail: trail, models, layer, dataset, animationConfig};
+  }
+
+  function renderedGlobeVertices(deckTrail) {
+    const viewport = new KeplerGlobeView({resolution: 5}).makeViewport({
+      width: 800,
+      height: 600,
+      viewState: {longitude: 180, latitude: 0, zoom: 1}
+    });
+    const manager = new LayerManager(device, {viewport});
+    try {
+      manager.setLayers([deckTrail]);
+      const {vertexPositions, timestamps, instanceColors, instanceStrokeWidths, filterValues} =
+        deckTrail.getAttributeManager().getAttributes();
+      return Array.from({length: deckTrail.state.numInstances}, (_, i) => ({
+        longitude: vertexPositions.value[i * 3],
+        time: timestamps.value[i],
+        color: Array.from(instanceColors.value.subarray(i * 4, i * 4 + 4)),
+        width: instanceStrokeWidths.value[i],
+        filter: filterValues.value[i * filterValues.size]
+      }));
+    } finally {
+      manager.finalize();
+    }
+  }
+
+  test.each([false, true])('times the 170°E–170°W globe trip (null waypoint: %p)', hasNullTrip => {
+    const {map, feature} = savedRoute([170, -170], true);
+    if (hasNullTrip) {
+      map.datasets[1].data.allData.push([
+        {...feature, geometry: {type: 'LineString', coordinates: [null]}},
+        'B'
+      ]);
+    }
+    map.config.config.mapState.globe = {enabled: true};
+    enableModel(map);
+    const {
+      deckTrail,
+      models: [marker]
+    } = reopen(map, 15);
+    const vertices = renderedGlobeVertices(deckTrail).map(({longitude, time}) => [longitude, time]);
+    expect(vertices).toEqual([
+      [170, 0],
+      [175, 15000],
+      [180, 30000],
+      [-180, 30000],
+      [-175, 45000],
+      [-170, 60000]
+    ]);
+    const longitude = marker.props.getPosition(marker.props.data[0])[0];
+    expect(vertices).toContainEqual([longitude, deckTrail.props.currentTime]);
+  });
+
+  const fractionalRoute = [171.37, 174.99999999999997, -168.9];
+  const globeLongitudes = [171.37, 174.99999999999997, 175, 180, -180, -175, -170, -168.9];
+  const sourceVertices = [0, 1, 1, 1, 1, 1, 1, 2];
+
+  test('aligns globe timestamps, packed colors and widths across a fractional dateline crossing', () => {
+    const {map, feature} = savedRoute(fractionalRoute, true);
+    map.config.config.mapState.globe = {enabled: true};
+    const colors = [
+      [240, 10, 20, 180],
+      [30, 210, 40, 140],
+      [50, 60, 220, 95]
+    ];
+    const widths = [2, 5, 9];
+    feature.properties.lineColor = colors.flat();
+    feature.properties.lineWidth = widths;
+
+    const vertices = renderedGlobeVertices(reopen(map).deckTrail);
+    expect(vertices.map(v => v.longitude)).toEqual(globeLongitudes);
+    expect(vertices.map(v => v.color)).toEqual(sourceVertices.map(i => colors[i]));
+    expect(vertices.map(v => v.width)).toEqual(sourceVertices.map(i => widths[i]));
+
+    // Each source leg takes one minute. Measure the second eastbound leg through 180°.
+    const [, middle, end] = fractionalRoute;
+    const msPerDegree = 60000 / (end + 360 - middle);
+    const expectedTimes = globeLongitudes.map((lng, i) => {
+      if (i === 0) return 0;
+      const unwrapped = lng < 0 ? lng + 360 : lng;
+      return Math.fround(60000 + (unwrapped - middle) * msPerDegree);
+    });
+    expect(vertices.map(v => v.time)).toEqual(expectedTimes);
+  });
+
+  test.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true]
+  ])(
+    'handles a null waypoint in the trail path (globe %p, shortest path %p)',
+    (globe, shortest) => {
+      const {map, feature} = savedRoute([170, -170], shortest);
+      map.config.config.mapState.globe = {enabled: globe};
+      const coordinates = [[10, 0, 0, start], null, [20, 0, 0, start + 60]];
+      map.datasets[1].data.allData.push([
+        {...feature, geometry: {type: 'LineString', coordinates}},
+        'B'
+      ]);
+
+      const {trail} = reopen(map);
+      const path = trail.data
+        .filter(row => row.properties.index === 1)
+        .flatMap(row => trail.getPath(row));
+      expect(path).toEqual(globe && shortest ? [] : coordinates);
+    }
+  );
+
+  test('keeps a seam-starting marker finite when no part covers its vertex', () => {
+    const points = [
+      [180, 0],
+      [-179, 0]
+    ];
+    expect(getTripLongitude(points, -1, 180)).toBe(180);
+    expect(getTripLongitude(points, 0.5, 0)).toBeCloseTo(-179.5);
+  });
+
+  test.each([null, undefined])('renders valid trips alongside a missing path (%p)', coordinates => {
+    const {map, feature} = savedRoute([2, 3, 4]);
+    map.datasets[1].data.allData.push([
+      {...feature, geometry: {type: 'LineString', coordinates}},
+      'B'
+    ]);
+    const {trail} = reopen(map);
+    expect(trail.getPath(trail.data[0])).toEqual(feature.geometry.coordinates);
+  });
+
+  test('preserves the direction of a decimal 180° leg after a crossing', () => {
+    const {map} = savedRoute([179, -179, -179.9, 0.1], true);
+    const {layer, trail, animationConfig} = reopen(map, 150);
+    const path = trail.getPath(trail.data[trail.data.length - 1]);
+    expect(path[path.length - 2][0]).toBeCloseTo(-179.9);
+    expect(path[path.length - 1][0]).toBeCloseTo(0.1);
+    expect(layer.getDeckRenderCallbackData(animationConfig).data[0].position[0]).toBeCloseTo(-89.9);
+  });
+
+  test.each([undefined, false, true])('reopens a trip with shortest path set to %p', setting => {
+    const {map} = savedRoute([100, -90], setting);
+    const saved = JSON.parse(
+      exportToJsonString(KeplerGlSchema.save(mockStateWithSyncedFilterAndTripLayer(map)))
+    );
+    for (const file of [map, saved]) {
+      const {layer, trail, animationConfig} = reopen(file, 30);
+      expect(layer.config.visConfig.useShortestPath).toBe(setting === true);
+      expect(trail.data.map(row => trail.getPath(row).map(p => p[0]))).toEqual(
+        setting
+          ? [
+              [100, 180],
+              [-180, -90]
+            ]
+          : [[100, -90]]
+      );
+      const [frame] = layer.getDeckRenderCallbackData(animationConfig).data;
+      expect(frame.position[0]).toBe(setting ? -175 : 5);
+      expect(Math.abs(frame.orientation.yaw)).toBe(setting ? 0 : 180);
+    }
+  });
+
+  test.each([undefined, true])(
+    'restores a filtered, unwrapped table trip with shortest path %p',
+    setting => {
+      const {map} = savedRoute([], setting);
+      const dataset = map.datasets[1].data;
+      dataset.fields = [
+        {name: 'id', type: 'string', analyzerType: 'STRING'},
+        {name: 'lat', type: 'real', analyzerType: 'FLOAT'},
+        {name: 'lng', type: 'real', analyzerType: 'FLOAT'},
+        {name: 'time', type: 'timestamp', format: 'X', analyzerType: 'DATETIME'},
+        {name: 'section', type: 'string', analyzerType: 'STRING'}
+      ];
+      dataset.allData = [
+        ['A', 0, 181, start, 'approach'],
+        ['A', 0, 100, start + 60, 'retained'],
+        ['A', 0, -90, start + 120, 'retained']
+      ];
+      const visState = map.config.config.visState;
+      const {config} = visState.layers.find(l => l.type === 'trip');
+      Object.assign(config, {
+        columnMode: 'table',
+        columns: {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'time'}
+      });
+      visState.filters = [
+        {
+          dataId: [dataset.id],
+          id: 'section-filter',
+          name: ['section'],
+          type: 'multiSelect',
+          value: ['retained'],
+          gpu: false
+        }
+      ];
+      enableModel(map);
+      const {
+        trail,
+        layer,
+        dataset: table,
+        animationConfig,
+        models: [model]
+      } = reopen(map);
+      expect(table.filteredIndex).toEqual([1, 2]);
+      expect(trail.data.map(row => trail.getPath(row).map(p => p[0]))).toEqual(
+        setting
+          ? [
+              [100, 180],
+              [-180, -90]
+            ]
+          : [[100, -90]]
+      );
+      const midpoint = setting ? -175 : 5;
+      expect(model.props.getPosition(model.props.data[0])[0]).toBe(midpoint);
+      expect(layer.getDeckRenderCallbackData(animationConfig).data[0].position[0]).toBe(midpoint);
+    }
+  );
+
+  test.each([undefined, true])(
+    'keeps a starting dateline leg on its departing edge with shortest path %p',
+    setting => {
+      const {map, feature} = savedRoute([180, 180, 179, -179], setting);
+      feature.geometry.coordinates.forEach((point, i) => {
+        point[1] = i;
+      });
+      const {layer, trail, animationConfig} = reopen(map, 30);
+      expect(
+        trail
+          .getPath(trail.data[0])
+          .slice(0, 2)
+          .map(p => p[0])
+      ).toEqual([180, 180]);
+      expect(layer.getDeckRenderCallbackData(animationConfig).data[0].position[0]).toBe(180);
+    }
+  );
+
+  test('preserves per-vertex colors on both sides of a crossing', () => {
+    const {map, feature} = savedRoute([178, 179, -179, -178], true);
+    const colors = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+      [255, 255, 0]
+    ];
+    feature.properties.lineColor = colors;
+    const {trail} = reopen(map);
+    expect(trail.data.map(d => trail.getColor(d))).toEqual([
+      [colors[0], colors[1], colors[1]],
+      [colors[1], colors[2], colors[3]]
+    ]);
+  });
+
+  test('restores packed RGBA colors and per-vertex widths on a split trip', () => {
+    const {map, feature} = savedRoute([178, 179, -179, -178], true);
+    const colors = [
+      [255, 0, 0, 200],
+      [0, 255, 0, 160],
+      [0, 0, 255, 120],
+      [255, 255, 0, 80]
+    ];
+    feature.properties.lineColor = colors.flat();
+    feature.properties.lineWidth = [1, 3, 7, 9];
+    const {trail} = reopen(map);
+    expect(trail.data.map(row => trail.getColor(row).flat())).toEqual([
+      [colors[0], colors[1], colors[1]].flat(),
+      [colors[1], colors[2], colors[3]].flat()
+    ]);
+    expect(trail.data.map(row => trail.getWidth(row))).toEqual([
+      [1, 3, 3],
+      [3, 7, 9]
+    ]);
+  });
+
+  test.each([1, -1])('keeps the moving model on the visible edge for a dateline leg (%i)', sign => {
+    const {map, feature} = savedRoute([sign * 179, sign * -180, sign * -180], true);
+    feature.geometry.coordinates.forEach((p, i) => {
+      p[1] = i;
+    });
+    enableModel(map);
+    const {
+      trail,
+      models: [model]
+    } = reopen(map);
+    const edge = sign * 180;
+    expect(
+      trail
+        .getPath(trail.data[0])
+        .slice(-2)
+        .map(p => p[0])
+    ).toEqual([edge, edge]);
+    expect(model.props.getPosition(model.props.data[0])).toEqual([edge, 1.5, 0]);
+    // Mercator's shader would otherwise wrap +180 back to the opposite edge.
+    expect(model.props.wrapLongitude).toBe(false);
+  });
+
+  test('wraps an explicitly unwrapped marker when another trip needs the positive dateline edge', () => {
+    const {map} = savedRoute([350, 351, 352], true);
+    const {feature} = savedRoute([179, -180, -180]);
+    map.datasets[1].data.allData.push([feature, 'B']);
+    enableModel(map);
+    const {models} = reopen(map);
+    const longitudes = models.flatMap(({props}) =>
+      props.data.map(f => {
+        const [lng] = props.getPosition(f);
+        return props.wrapLongitude ? ((lng + 180) % 360) - 180 : lng;
+      })
+    );
+    expect(longitudes.sort((a, b) => a - b)).toEqual([-8.5, 180]);
+  });
+
+  test('places the marker at the final vertex when a cut rounds to that vertex index', () => {
+    const endpoint = -179.99999999999997;
+    const {map} = savedRoute([1, 15, 30, 45, 60, endpoint], true);
+    enableModel(map);
+    const {
+      models: [model]
+    } = reopen(map, 300);
+    expect(model.props.getPosition(model.props.data[0])).toEqual([endpoint, 0, 0]);
+  });
+
+  test('retains geometry, timing and hover data for a feature with authored __source metadata', () => {
+    const {map, feature} = savedRoute([20, 21, 22]);
+    feature.__source = {index: 0, object: 'survey-A', path: 'original.gpx'};
+    const {trail, layer, dataset, animationConfig} = reopen(map);
+    const [row] = trail.data;
+    expect(trail.getPath(row)).toEqual(feature.geometry.coordinates);
+    expect(trail.getTimestamps(row)).toEqual([0, 60000, 120000]);
+    expect(layer.getHoverData(row, dataset.dataContainer, dataset.fields, animationConfig)).toEqual(
+      dataset.dataContainer.row(0)
+    );
+  });
+
+  test.each([1, -1])('keeps trail and marker on the authored 180° leg (direction %i)', sign => {
+    const {map} = savedRoute([sign * 179, sign * -179, sign], true);
+    const {trail, layer, animationConfig} = reopen(map);
+    const last = trail.data[trail.data.length - 1];
+    const end = trail
+      .getPath(last)
+      .slice(-2)
+      .map(p => p[0]);
+    expect(end).toEqual([sign * -179, sign]);
+    expect(trail.getTimestamps(last).slice(-2)).toEqual([60000, 120000]);
+    const [frame] = layer.getDeckRenderCallbackData(animationConfig).data;
+    expect(frame.position[0]).toBe((end[0] + end[1]) / 2);
+  });
+
+  function savedSpeedRoute(longitudes: number[]) {
+    const map = JSON.parse(JSON.stringify(syncedFilterWithTripLayerMap));
+    const dataset = map.datasets[1].data;
+    dataset.fields = [
+      {name: 'id', type: 'string', analyzerType: 'STRING'},
+      {name: 'lat', type: 'real', analyzerType: 'FLOAT'},
+      {name: 'lng', type: 'real', analyzerType: 'FLOAT'},
+      {name: 'timestamp', type: 'timestamp', format: 'X', analyzerType: 'DATETIME'},
+      {name: 'speed', type: 'integer', analyzerType: 'INT'}
+    ];
+    dataset.allData = longitudes.map((lng, i) => ['vehicle', 0.1, lng, start + i, i]);
+    const visState = map.config.config.visState;
+    const {config} = visState.layers.find(l => l.type === 'trip');
+    config.columnMode = 'table';
+    config.columns = {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'timestamp'};
+    config.visConfig.useShortestPath = true;
+    visState.filters = [
+      {
+        id: 'speed',
+        dataId: [dataset.id],
+        name: ['speed'],
+        type: 'range',
+        value: [0, longitudes.length - 1],
+        gpu: true
+      }
+    ];
+    return map;
+  }
+
+  test('keeps the saved speed filter aligned with fractional globe vertices', () => {
+    const map = savedSpeedRoute(fractionalRoute);
+    map.config.config.mapState.globe = {enabled: true};
+    const vertices = renderedGlobeVertices(reopen(map).deckTrail);
+    expect(vertices.map(v => [v.longitude, v.filter])).toEqual(
+      globeLongitudes.map((lng, i) => [lng, sourceVertices[i]])
+    );
+  });
+
+  test('reads each source filter value once across repeated crossings', () => {
+    const count = 64;
+    const map = savedSpeedRoute(Array.from({length: count}, (_, i) => (i % 2 ? -179.2 : 179.2)));
+    const {trail, dataset: restored} = reopen(map);
+    const speed = restored.fields.find(f => f.name === 'speed');
+    const reads = jest.spyOn(speed, 'valueAccessor');
+    for (const row of trail.data) {
+      expect(trail.getFilterValue(row).map(v => v[0])).toEqual(
+        trail.getTimestamps(row).map(t => Math.floor(t / 1000))
+      );
+    }
+    expect(reads).toHaveBeenCalledTimes(count);
   });
 });
 

@@ -1741,6 +1741,10 @@ export default function LayerConfiguratorFactory(
             />
             <ConfigGroupCollapsibleContent>
               <VisConfigSwitch {...layer.visConfigSettings.fadeTrail} {...visConfiguratorProps} />
+              <VisConfigSwitch
+                {...layer.visConfigSettings.useShortestPath}
+                {...visConfiguratorProps}
+              />
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
 

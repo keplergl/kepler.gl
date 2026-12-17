@@ -809,6 +809,7 @@ test('Point draw order selects a numeric field independently and survives a save
 });
 
 function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
+  const updateLayerVisConfig = jest.fn();
   const updateLayerConfig = jest.fn();
   const updateLayerTextLabel = jest.fn();
   const view = renderWithTheme(
@@ -820,15 +821,48 @@ function renderColumnConfigurator(layer: Layer, dataset: KeplerTable) {
         openModal={jest.fn()}
         updateLayerConfig={updateLayerConfig}
         updateLayerType={jest.fn()}
-        updateLayerVisConfig={jest.fn()}
+        updateLayerVisConfig={updateLayerVisConfig}
         updateLayerVisualChannelConfig={jest.fn()}
         updateLayerColorUI={jest.fn()}
         updateLayerTextLabel={updateLayerTextLabel}
       />
     </IntlWrapper>
   );
-  return {view, updateLayerConfig, updateLayerTextLabel};
+  return {view, updateLayerConfig, updateLayerTextLabel, updateLayerVisConfig};
 }
+
+test('trip shortest-path routing is off until enabled in the layer panel', async () => {
+  const dataset = new KeplerTable({info: {id: 'trips', label: 'Trips'}, color: [0, 0, 0]});
+  await dataset.importData({
+    data: {
+      fields: [{name: 'route', type: 'geojson', analyzerType: 'GEOMETRY'}],
+      rows: [
+        [
+          {
+            type: 'LineString',
+            coordinates: [
+              [100, 0, 0, 0],
+              [-90, 0, 0, 60]
+            ]
+          }
+        ]
+      ]
+    }
+  });
+  const layer = new KeplerGlLayers.TripLayer({
+    id: 'trip',
+    dataId: dataset.id,
+    columns: {geojson: {value: 'route', fieldIdx: 0}}
+  });
+  layer.setInitialLayerConfig(dataset);
+  const {updateLayerVisConfig} = renderColumnConfigurator(layer, dataset);
+  const toggle = screen.getByLabelText('Use shortest path');
+  const group = toggle.closest<HTMLElement>('.layer-config-group')!;
+  fireEvent.click(group.querySelector<HTMLElement>('.layer-config-group__action svg')!);
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({useShortestPath: true});
+});
 
 test('label captions update only their own map when both maps use the same saved layer ID', async () => {
   const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
