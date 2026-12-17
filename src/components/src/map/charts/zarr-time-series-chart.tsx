@@ -60,7 +60,14 @@ export function toTimeSeriesBins(points: Points, query?: Query): ChartBin[] | nu
   });
 }
 
-export default function ZarrTimeSeriesChart({query}: {query: Query}) {
+export default function ZarrTimeSeriesChart({
+  query,
+  title: customTitle
+}: {
+  query: Query;
+  /** A configured chart title; the variable then moves to the subtitle. */
+  title?: string;
+}) {
   const intl = useIntl();
   const [result, setResult] = useState<{query: Query; bins?: ChartBin[] | null}>();
   useEffect(() => {
@@ -77,14 +84,16 @@ export default function ZarrTimeSeriesChart({query}: {query: Query}) {
   }, [query]);
 
   const messages = MESSAGES[query.kind];
-  const title = intl.formatMessage(messages.title, {
+  const autoTitle = intl.formatMessage(messages.title, {
     variable: query.variable,
     dimension: query.dimension
   });
+  const title = customTitle || autoTitle;
+  const context = [...(customTitle ? [autoTitle] : []), ...query.fixedDimensions];
   return (
     <div role="group" aria-label={title}>
       <strong>{title}</strong>
-      {query.fixedDimensions.length > 0 && <div>{query.fixedDimensions.join(', ')}</div>}
+      {context.length > 0 && <div>{context.join(', ')}</div>}
       {query.window.count < query.window.total && (
         <div>{intl.formatMessage(messages.partial, query.window)}</div>
       )}

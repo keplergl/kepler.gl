@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {lazy, Suspense, useEffect, useRef, useMemo} from 'react';
+import React, {useEffect, useRef, useMemo} from 'react';
 import styled from 'styled-components';
 import truncate from 'es-toolkit/compat/truncate';
 import {CompareType, Field, Merge, TooltipField} from '@kepler.gl/types';
@@ -22,11 +22,6 @@ import {useIntl} from 'react-intl';
 import {VisState} from '@kepler.gl/schemas';
 import {capitalizeFirstLetter} from '@kepler.gl/utils';
 import {DonutTooltip} from './donut-layer-info';
-
-const RasterBandChart = lazy(() =>
-  import('./charts/layer-chart-hover').then(module => ({default: module.RasterBandChart}))
-);
-const ZarrTimeSeriesChart = lazy(() => import('./charts/zarr-time-series-chart'));
 
 export const StyledLayerName = styled(CenterFlexbox)`
   color: ${props => props.theme.textColorHl};
@@ -416,13 +411,9 @@ const LayerHoverInfoFactory = () => {
     if (!data || !layer) {
       return null;
     }
-    if (layer.type === LAYER_TYPES.zarr && (data.zarrTimeSeries || data.zarrProfile)) {
-      return props.frozen ? (
-        <Suspense fallback={null}>
-          {data.zarrTimeSeries && <ZarrTimeSeriesChart query={data.zarrTimeSeries} />}
-          {data.zarrProfile && <ZarrTimeSeriesChart query={data.zarrProfile} />}
-        </Suspense>
-      ) : null;
+    if (layer.type === LAYER_TYPES.zarr) {
+      // Zarr picks carry no table rows; configured layer charts render their values.
+      return null;
     }
 
     const hasFieldsToShow =
@@ -468,23 +459,12 @@ const LayerHoverInfoFactory = () => {
             <EntryInfo {...props} />
           )}
         </StyledTable>
-        {props.frozen && layer.type === LAYER_TYPES.rasterTile && data.rasterBands?.length > 0 && (
-          <Suspense fallback={null}>
-            <RasterBandChart bands={data.rasterBands} isRgba={data.isRgba} />
-          </Suspense>
-        )}
-        {props.frozen && layer.type === LAYER_TYPES.wms && data.wmsValues?.length > 0 && (
-          <Suspense fallback={null}>
-            <RasterBandChart bands={data.wmsValues} isWms />
-          </Suspense>
-        )}
         {hasFieldsToShow && <StyledDivider />}
       </div>
     );
   };
 
   LayerHoverInfo.propTypes = {
-    frozen: PropTypes.bool,
     fields: PropTypes.arrayOf(PropTypes.any),
     fieldsToShow: PropTypes.arrayOf(PropTypes.any),
     layer: PropTypes.object,

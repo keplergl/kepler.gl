@@ -53,10 +53,15 @@ export default function MapPopoverContentFactory(
     return (
       <>
         {Array.isArray(coordinate) && <CoordinateInfo coordinate={coordinate} zoom={zoom} />}
-        {layerHoverProp && <LayerHoverInfo {...layerHoverProp} frozen={frozen} />}
+        {layerHoverProp && <LayerHoverInfo {...layerHoverProp} />}
         {hasHoverLayerChart(charts, layerHoverProp) ? (
           <Suspense fallback={null}>
-            <LayerChartHover charts={charts} datasets={datasets} layerHoverProp={layerHoverProp} />
+            <LayerChartHover
+              charts={charts}
+              datasets={datasets}
+              layerHoverProp={layerHoverProp}
+              frozen={frozen}
+            />
           </Suspense>
         ) : null}
       </>

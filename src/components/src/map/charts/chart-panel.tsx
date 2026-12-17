@@ -26,7 +26,8 @@ import {
   TIME_INTERVAL_OPTIONS,
   getDefaultChartColorRange,
   HEATMAP_COLOR_STEPS,
-  formatNumber
+  formatNumber,
+  supportsLayerChartType
 } from '@kepler.gl/charts';
 import {
   DEFAULT_COLOR_UI,
@@ -886,7 +887,9 @@ export function ChartPanelContentFactory(
                           </PanelLabel>
                           <ItemSelector
                             selectedItems={layers.find(layer => layer.id === chart.layerId) || null}
-                            options={layers}
+                            options={layers.filter(layer =>
+                              supportsLayerChartType(layer.type, chart.layerChartType)
+                            )}
                             displayOption={(layer: Layer) => layer.config.label || layer.id}
                             getOptionValue={(layer: Layer) => layer.id}
                             multiSelect={false}

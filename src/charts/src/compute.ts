@@ -16,7 +16,8 @@ import {
   TIME_FIELD_TYPES,
   ChartColorBy,
   CHART_COLORS,
-  getDefaultHeatmapColorRange
+  getDefaultHeatmapColorRange,
+  isCoordinateLayerChartType
 } from './constants';
 import {
   ChartBin,
@@ -302,6 +303,10 @@ export function computeLayerChart(
   dataset: ChartableDataset | null,
   hoverIndexes: number[]
 ): ChartViewData {
+  if (isCoordinateLayerChartType(chart.layerChartType)) {
+    // Values come from the layer at a pinned location, not from table rows.
+    return {kind: 'empty', message: 'Click the layer on the map to see this chart in its tooltip.'};
+  }
   if (!dataset) {
     return {kind: 'empty'};
   }

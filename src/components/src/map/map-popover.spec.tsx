@@ -13,6 +13,7 @@ import {S2Layer} from '@deck.gl/geo-layers';
 import {ScatterplotLayer} from '@deck.gl/layers';
 import {cellToBoundary, hexToU64} from 'a5-js';
 import {messages} from '@kepler.gl/localization';
+import {ChartConfig, createLayerChart, LayerChartType} from '@kepler.gl/charts';
 import {
   getLayerHoverProp,
   getLayerHoverPropValue,
@@ -64,7 +65,12 @@ function renderCellPopover(
   return renderPopover(hover, frozen);
 }
 
-function renderPopover(hover: LayerHoverProp | null, frozen = true, Popover = MapPopover) {
+function renderPopover(
+  hover: LayerHoverProp | null,
+  frozen = true,
+  Popover = MapPopover,
+  charts?: ChartConfig[]
+) {
   const setSelectedFeature = jest.fn();
   const onSetFeatures = jest.fn();
   const onClose = jest.fn();
@@ -83,6 +89,7 @@ function renderPopover(hover: LayerHoverProp | null, frozen = true, Popover = Ma
           frozen={frozen}
           coordinate={false}
           layerHoverProp={hover}
+          charts={charts}
           onClose={onClose}
           setSelectedFeature={setSelectedFeature}
           onSetFeatures={onSetFeatures}
@@ -97,9 +104,16 @@ function renderPopover(hover: LayerHoverProp | null, frozen = true, Popover = Ma
 
 describe('raster pixel chart', () => {
   const coordinate = [0, 0];
-  function renderPixel(layer: Layer, frozen = true) {
+  function renderPixel(layer: Layer, frozen = true, title: string | null = 'Band values') {
     const data = layer.getHoverData({coordinate}, dataContainer);
-    return renderPopover({layer, data, fields: [], fieldsToShow: []}, frozen, PopoverWithContent);
+    const charts =
+      title === null ? [] : [createLayerChart(layer.id, LayerChartType.POINT_VALUES, {title})];
+    return renderPopover(
+      {layer, data, fields: [], fieldsToShow: []},
+      frozen,
+      PopoverWithContent,
+      charts
+    );
   }
 
   test('charts the picked pixel’s signed and zero band values only while pinned', async () => {
@@ -118,6 +132,11 @@ describe('raster pixel chart', () => {
         data: {images: {imageBands: [band([9, 8, 7, -2]), band([6, 5, 4, 0])], imageMask: mask}}
       }
     ];
+    const unconfigured = renderPixel(layer, true, null);
+    expect(screen.getByText('red')).toBeInTheDocument();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+    unconfigured.unmount();
+
     const pinned = renderPixel(layer);
     const chart = within(await screen.findByRole('group', {name: 'Band values'}));
     expect(chart.getByLabelText('red: -2')).toBeInTheDocument();
@@ -146,8 +165,8 @@ describe('raster pixel chart', () => {
         data: {image: {width: 1, height: 1, data: new Uint8Array([0, 10, 90, 255])}}
       }
     ];
-    renderPixel(layer);
-    const chart = within(await screen.findByRole('group', {name: 'RGBA channels'}));
+    renderPixel(layer, true, 'Pixel colors');
+    const chart = within(await screen.findByRole('group', {name: 'Pixel colors'}));
     for (const label of ['R: 0', 'G: 10', 'B: 90', 'A: 255']) {
       expect(chart.getByLabelText(label)).toBeInTheDocument();
     }
@@ -170,14 +189,18 @@ describe('pinned WMS readings', () => {
       undefined,
       {index: 0}
     );
+    const charts = [
+      createLayerChart(layer.id, LayerChartType.POINT_VALUES, {title: 'Reported values'})
+    ];
     const hover = renderPopover(
       {layer, data, fields: [], fieldsToShow: []},
       false,
-      PopoverWithContent
+      PopoverWithContent,
+      charts
     );
     expect(screen.queryByRole('group', {name: 'Reported values'})).not.toBeInTheDocument();
     hover.unmount();
-    renderPopover({layer, data, fields: [], fieldsToShow: []}, true, PopoverWithContent);
+    renderPopover({layer, data, fields: [], fieldsToShow: []}, true, PopoverWithContent, charts);
     const chart = within(await screen.findByRole('group', {name: 'Reported values'}));
     expect(chart.getByLabelText('RED BAND: 255')).toBeInTheDocument();
     expect(chart.getByLabelText('GREEN BAND: 0')).toBeInTheDocument();
@@ -186,6 +209,12 @@ describe('pinned WMS readings', () => {
 
 describe('pinned Zarr time series', () => {
   const layer: Layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
+  const history = createLayerChart(layer.id, LayerChartType.POINT_TIME_SERIES, {
+    title: 'Temperature history'
+  });
+  const profileChart = createLayerChart(layer.id, LayerChartType.VERTICAL_PROFILE, {
+    title: 'Temperature profile'
+  });
   const open = (
     read: (signal: AbortSignal) => Promise<Array<{x: number; y: number | null}>>,
     frozen = true,
@@ -211,7 +240,8 @@ describe('pinned Zarr time series', () => {
         )
       },
       frozen,
-      PopoverWithContent
+      PopoverWithContent,
+      [history]
     );
 
   test('loads on pin, displays the fixed dimension and leaves gaps in the time axis', async () => {
@@ -225,8 +255,8 @@ describe('pinned Zarr time series', () => {
     open(read, false).unmount();
     expect(read).not.toHaveBeenCalled();
     open(read);
-    const chart = await screen.findByRole('group', {name: 'temperature over time'});
-    expect(within(chart).getByText('depth = 5')).toBeInTheDocument();
+    const chart = await screen.findByRole('group', {name: 'Temperature history'});
+    expect(within(chart).getByText('temperature over time, depth = 5')).toBeInTheDocument();
     await waitFor(() => expect(chart.querySelector('svg polyline')).toBeInTheDocument());
     // The NoData sample splits the line: one three-point segment, then a lone dot.
     const lines = chart.querySelectorAll('svg polyline');
@@ -283,11 +313,14 @@ describe('pinned Zarr time series', () => {
         )
       },
       true,
-      PopoverWithContent
+      PopoverWithContent,
+      [history, profileChart]
     );
-    expect(await screen.findByRole('group', {name: 'temperature over time'})).toBeInTheDocument();
-    const profile = await screen.findByRole('group', {name: 'temperature by depth'});
-    expect(within(profile).getByText('time = 2020-01-01T00:00:00.000Z')).toBeInTheDocument();
+    expect(await screen.findByRole('group', {name: 'Temperature history'})).toBeInTheDocument();
+    const profile = await screen.findByRole('group', {name: 'Temperature profile'});
+    expect(
+      within(profile).getByText('temperature by depth, time = 2020-01-01T00:00:00.000Z')
+    ).toBeInTheDocument();
     expect(await within(profile).findByText('depth (m)')).toBeInTheDocument();
     expect(within(profile).getByLabelText('depth 50 m: -1.5')).toBeInTheDocument();
     expect(within(profile).queryByLabelText(/depth 10 m/)).not.toBeInTheDocument();
@@ -295,7 +328,7 @@ describe('pinned Zarr time series', () => {
 
   test('says when a long axis is shown only around the current time', async () => {
     open(async () => [{x: 0, y: 1}], true, {count: 2048, total: 87600});
-    const chart = await screen.findByRole('group', {name: 'temperature over time'});
+    const chart = await screen.findByRole('group', {name: 'Temperature history'});
     expect(
       within(chart).getByText('Showing 2,048 of 87,600 time steps around the current time.')
     ).toBeInTheDocument();
