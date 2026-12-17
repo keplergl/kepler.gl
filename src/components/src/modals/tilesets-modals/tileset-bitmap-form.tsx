@@ -9,7 +9,7 @@ import {DatasetType, BitmapDatasetMetadata, BitmapBounds} from '@kepler.gl/const
 import {MapState} from '@kepler.gl/types';
 import {getBitmapBoundsFromMapState} from '@kepler.gl/utils';
 
-import {MetaResponse, DatasetCreationAttributes} from './common';
+import {MetaResponse, DatasetCreationAttributes, BITMAP_IMAGE_TYPES} from './common';
 import {InputLight} from '../../common';
 import TippyTooltip from '../../common/tippy-tooltip';
 
@@ -91,6 +91,8 @@ type BitmapFormProps = {
   setResponse: (response: MetaResponse) => void;
   /** Used to place the image over the current map view. */
   mapState?: MapState;
+  /** An image file to load when the form opens, e.g. one dropped on Load Files. */
+  initialFile?: File | null;
 };
 
 // Used when the map view is unknown.
@@ -122,9 +124,7 @@ export function getDatasetAttributesFromBitmap({
   };
 }
 
-const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff'];
-
-const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) => {
+const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, initialFile}) => {
   const [layerName, setLayerName] = useState<string>('');
   const [imageUrl, setImageUrl] = useState<string>('');
   const [imageDataUri, setImageDataUri] = useState<string>('');
@@ -144,6 +144,8 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) =
   const [isDragging, setIsDragging] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Each new image source bumps this, so an older file read that finishes late is ignored.
+  const fileReadRef = useRef(0);
 
   const effectiveImageUrl = imageDataUri || imageUrl;
   const isDataUri = Boolean(imageDataUri);
@@ -204,6 +206,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) =
   const onImageUrlChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const newUrl = event.target.value;
+      fileReadRef.current++;
       setImageUrl(newUrl);
       setImageDataUri('');
       setFileError(null);
@@ -214,36 +217,44 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) =
     [layerName]
   );
 
-  const handleFile = useCallback(
-    (file: File) => {
-      if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
-        setFileError('Unsupported image format. Use PNG, JPEG, GIF, WebP, or TIFF.');
+  const handleFile = useCallback((file: File) => {
+    const readId = ++fileReadRef.current;
+    if (!BITMAP_IMAGE_TYPES.includes(file.type)) {
+      setFileError('Unsupported image format. Use PNG, JPEG, GIF, WebP, or TIFF.');
+      return;
+    }
+
+    const MAX_SIZE = 10 * 1024 * 1024; // 10MB
+    if (file.size > MAX_SIZE) {
+      setFileError('Image is too large (max 10MB).');
+      return;
+    }
+
+    setFileError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (readId !== fileReadRef.current) {
         return;
       }
-
-      const MAX_SIZE = 10 * 1024 * 1024; // 10MB
-      if (file.size > MAX_SIZE) {
-        setFileError('Image is too large (max 10MB).');
-        return;
-      }
-
-      setFileError(null);
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUri = reader.result as string;
-        setImageDataUri(dataUri);
-        setImageUrl('');
-        if (!layerName) {
-          setLayerName(file.name.replace(/\.[^.]+$/, ''));
-        }
-      };
-      reader.onerror = () => {
+      const dataUri = reader.result as string;
+      setImageDataUri(dataUri);
+      setImageUrl('');
+      // The file name is only a fallback for a name the user hasn't typed.
+      setLayerName(name => name || file.name.replace(/\.[^.]+$/, ''));
+    };
+    reader.onerror = () => {
+      if (readId === fileReadRef.current) {
         setFileError('Failed to read file.');
-      };
-      reader.readAsDataURL(file);
-    },
-    [layerName]
-  );
+      }
+    };
+    reader.readAsDataURL(file);
+  }, []);
+
+  useEffect(() => {
+    if (initialFile) {
+      handleFile(initialFile);
+    }
+  }, [initialFile, handleFile]);
 
   const onDrop = useCallback(
     (event: React.DragEvent) => {
@@ -281,6 +292,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) =
   }, []);
 
   const onClearImage = useCallback(() => {
+    fileReadRef.current++;
     setImageDataUri('');
     setImageUrl('');
     setFileError(null);
@@ -398,7 +410,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) =
         <input
           ref={fileInputRef}
           type="file"
-          accept={ACCEPTED_IMAGE_TYPES.join(',')}
+          accept={BITMAP_IMAGE_TYPES.join(',')}
           style={{display: 'none'}}
           onChange={onFileInputChange}
         />

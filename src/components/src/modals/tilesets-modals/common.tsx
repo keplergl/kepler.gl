@@ -7,6 +7,17 @@ import type {ZarrDatasetMetadata} from '@kepler.gl/constants';
 import type {VectorTileMetadata, ZarrMetadataProgress} from '@kepler.gl/table';
 import type {StacTypes} from '@kepler.gl/types';
 
+/** Image types the Bitmap form accepts. */
+export const BITMAP_IMAGE_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/tiff'
+];
+
+export const isBitmapImageFile = (file: File): boolean => BITMAP_IMAGE_TYPES.includes(file.type);
+
 export type DatasetCreationAttributes = {
   name: string;
   type: string;

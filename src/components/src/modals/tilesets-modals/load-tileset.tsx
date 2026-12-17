@@ -126,6 +126,10 @@ type LoadTilesetTabProps = {
   intl: IntlShape;
   /** Current map state, used to place bitmap images over the visible area. */
   mapState?: MapState;
+  /** Tile type selected when the tab opens, e.g. 'bitmap'. */
+  initialTileType?: string;
+  /** File handed to the selected form, e.g. an image dropped on Load Files. */
+  initialFile?: File | null;
   /** The parent modal owns Cancel / Add Data, so this tab only reports readiness. */
   confirmInParent?: boolean;
   onTilesetDraftChange?: (draft: {
@@ -186,9 +190,10 @@ function LoadTilesetTabFactory() {
     isAddingDatasets,
     confirmInParent = false,
     onTilesetDraftChange,
-    mapState
+    mapState,
+    initialTileType,
+    initialFile
   }) => {
-    const [typeIndex, setTypeIndex] = useState<number>(0);
     const [response, setResponse] = useState<MetaResponse>({});
 
     const error = response.error;
@@ -247,6 +252,19 @@ function LoadTilesetTabFactory() {
       });
       return types;
     }, [enableRasterTileLayer, enableWMSLayer, enableBitmapLayer, enableZarrLayer]);
+    const [typeIndex, setTypeIndex] = useState<number>(() =>
+      Math.max(
+        0,
+        tileTypes.findIndex(tileType => tileType.id === initialTileType)
+      )
+    );
+    // The dropped file is handed over once; picking a type drops it, so a cleared
+    // image does not come back when the form remounts.
+    const [pendingFile, setPendingFile] = useState(initialFile);
+    const selectType = useCallback((index: number) => {
+      setPendingFile(null);
+      setTypeIndex(index);
+    }, []);
 
     const CurrentForm = tileTypes[typeIndex].Component;
 
@@ -260,13 +278,17 @@ function LoadTilesetTabFactory() {
                   key={tileType.label}
                   name={tileType.label}
                   Icon={<tileType.Icon height={WIDTH_ICON} />}
-                  onClick={() => setTypeIndex(index)}
+                  onClick={() => selectType(index)}
                   selected={typeIndex === index}
                 />
               ))}
             </TilesetTypeContainer>
             <div>
-              <CurrentForm setResponse={setResponse} mapState={mapState} />
+              <CurrentForm
+                setResponse={setResponse}
+                mapState={mapState}
+                initialFile={tileTypes[typeIndex].id === initialTileType ? pendingFile : null}
+              />
             </div>
           </div>
           <MetaContainer>
