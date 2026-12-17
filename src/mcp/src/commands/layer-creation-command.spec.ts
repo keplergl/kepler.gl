@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {KeplerGlLayers} from '@kepler.gl/layers';
 import {visStateSchema} from '@kepler.gl/schemas';
+import {getLayerAnimatedConfig} from '@kepler.gl/utils';
+import {getPropertyTransitionsCommand} from './property-transitions-command';
 import {getAddLayerCommand} from './layer-creation-command';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
@@ -1023,6 +1026,7 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
       expect(await read()).toMatchObject({
         data: {settings: {sizeField: {value: null, options: ['elevation_m', 'slope']}}}
       });
+      expect(await set({enableWaterLevel: true})).toMatchObject({success: false});
       expect(await set({hillshade: true})).toMatchObject({success: false});
       expect(await set(options)).toMatchObject({success: true, data: {options}});
     }
@@ -1052,6 +1056,32 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
         interactionConfig: {brush: {enabled: false, config: {size: 1}}, tooltip: {enabled: false}},
         mapState: {zoom: 7, width: 1280, height: 720}
       } as any) as any;
+    const saved = visStateSchema.v1.save(state).visState;
+    const clean = saved.layers[0].config.visConfig;
+    for (const key of [
+      'enableWaterLevel',
+      'waterLevel',
+      'showShoreline',
+      'hillshade',
+      'hillshadeIntensity',
+      'hillshadeAzimuth',
+      'surface'
+    ])
+      expect(clean).not.toHaveProperty(key);
+    const old = {...clean, shadedRelief: true, reliefHillshade: false, waterLevel: -150};
+    const reload = visStateSchema.v1.load({
+      ...saved,
+      layers: [{...saved.layers[0], config: {...saved.layers[0].config, visConfig: old}}]
+    }).visState?.layers?.[0]?.config?.visConfig;
+    expect(reload).toMatchObject({
+      enableWaterLevel: true,
+      waterLevel: -150,
+      hillshade: false,
+      showShoreline: true,
+      surface: true
+    });
+    expect(reload).not.toHaveProperty('shadedRelief');
+    expect(reload?.colorRange?.colorMap?.[5]).toEqual([0, '#B0D4A9']);
     const geometry = (resolution: number) => {
       const [deck] = renderTerrain();
       deck.state = {resolution, vertices: [], hasPentagon: false, hasMultipleRes: false};
@@ -1082,6 +1112,65 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     expect(sample()).not.toEqual(fill);
     expect(await set({hillshade: false})).toMatchObject({success: true});
     expect(sample()).toEqual(fill);
+    const transitions = getPropertyTransitionsCommand(ctx as any);
+    const track = {
+      action: 'add',
+      target: {type: 'layer', id: layerId},
+      property: 'waterLevel',
+      block: {
+        id: 'drawdown',
+        startTimeMs: 1450,
+        endTimeMs: 17000,
+        startValue: 0,
+        endValue: -5000,
+        easing: 'easeInOut'
+      }
+    };
+    expect(await transitions.execute({} as any, track)).toMatchObject({success: false});
+    expect(await set({enableWaterLevel: true, waterLevel: 0})).toMatchObject({success: true});
+    expect(await transitions.execute({} as any, track)).toMatchObject({success: true});
+    expect(
+      [0, 9225, 18000].map(t => getLayerAnimatedConfig(state.layers[0], t).visConfig?.waterLevel)
+    ).toEqual([0, -2500, -5000]);
+    expect(await set({enableWaterLevel: false, waterLevel: -12001})).toMatchObject({
+      success: false
+    });
+    expect(await read()).toMatchObject({
+      data: {settings: {enableWaterLevel: {value: true}, waterLevel: {value: 0}}}
+    });
+    expect(await set({waterLevel: -2500})).toMatchObject({success: true});
+    const current = state.layers[0];
+    const [flat] = renderTerrain();
+    expect(flat.props.extruded).toBe(false);
+    expect(flat.props.getFillColor(flat.props.data[0], {})).toEqual(fill);
+    expect(renderTerrain()).toHaveLength(1);
+    expect(await set({showShoreline: true, enable3d: true})).toMatchObject({success: true});
+    const [deck, coast] = renderTerrain();
+    if (!(current instanceof KeplerGlLayers.H3Layer)) throw new Error('Expected H3 layer');
+    expect(visStateSchema.v1.save(state).visState.layers[0].config.visConfig).toMatchObject({
+      enableWaterLevel: true,
+      waterLevel: -2500
+    });
+    expect(current.getPresentationMetrics()).toMatchObject([
+      {id: 'waterLevel'},
+      {id: 'exposedCells', thresholdField: 'elevation_m'}
+    ]);
+    expect(deck.props.filterRange[0]).toBe(-2500);
+    expect(deck.props.data.map(deck.props.getFilterValue)).toEqual([-5000, 4080]);
+    expect(coast.props.data).toHaveLength(1);
+    expect(coast.props.getSourcePosition(coast.props.data[0])[2]).toBeCloseTo(5000);
+    for (const waterLevel of [-4999.75, -5000, -4999.75, -2500]) {
+      expect(await set({waterLevel})).toMatchObject({success: true});
+      const [frame] = renderTerrain();
+      expect(frame.props.filterRange[0]).toBe(waterLevel);
+      const selected = frame.props.data.filter(
+        cell => frame.props.getFilterValue(cell) >= frame.props.filterRange[0]
+      );
+      expect(selected).toHaveLength(waterLevel === -5000 ? 2 : 1);
+    }
+    expect(await set({enableWaterLevel: false})).toMatchObject({success: true});
+    expect(renderTerrain()).toHaveLength(1);
+    expect(renderTerrain()[0].props.data[0]).not.toHaveProperty('meters');
     expect(await set({sizeField: 'slope'})).toMatchObject({success: true});
     expect(await set({opacity: 0.8})).toMatchObject({success: true});
     expect(state.layers[0].config).toMatchObject({

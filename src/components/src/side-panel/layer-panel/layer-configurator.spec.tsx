@@ -1227,6 +1227,8 @@ test('H3 surface geometry is opt-in for 3D', async () => {
   const flat = renderColumnConfigurator(layer, table);
   fireEvent.click(screen.getByLabelText('Hillshade'));
   expect(flat.updateLayerVisConfig).toHaveBeenCalledWith({hillshade: true});
+  fireEvent.click(screen.getByLabelText('Water level'));
+  expect(flat.updateLayerVisConfig).toHaveBeenCalledWith({enableWaterLevel: true});
   flat.view.unmount();
   layer.updateLayerVisConfig({enable3d: true});
   const {updateLayerVisConfig} = renderColumnConfigurator(layer, table);

@@ -481,6 +481,44 @@ class VisualChannelSchemaV1 extends Schema {
   load(vc, parents, accumulator) {
     // fold channels into config
     const [layer] = parents.slice(-1);
+    // The prototype overrode the chosen color channel at render time. Translate
+    // its sea/land ramp into standard editable breaks only for those projects.
+    if (
+      layer.type === 'hexagonId' &&
+      layer.config?.visConfig?.shadedRelief === true &&
+      vc?.sizeField
+    ) {
+      const colors = [
+        '#0F334C',
+        '#144C64',
+        '#1C6E81',
+        '#369398',
+        '#83C1B2',
+        '#B0D4A9',
+        '#739B57',
+        '#BFB16D',
+        '#CE8550',
+        '#FAE2B5'
+      ];
+      const breaks = [-4500, -3500, -2500, -1500, -500, 0, 625, 1875, 3125, null];
+      const colorRange = {
+        name: 'color.customPalette',
+        type: 'custom',
+        category: 'Custom',
+        colors,
+        colorMap: breaks.map((value, i) => [value, colors[i]])
+      };
+      return {
+        ...accumulator,
+        config: {
+          ...accumulator.config,
+          ...vc,
+          colorField: vc.sizeField,
+          colorScale: 'custom',
+          visConfig: {...accumulator.config.visConfig, colorRange}
+        }
+      };
+    }
     const modified = visualChannelModificationV1[layer.type]
       ? visualChannelModificationV1[layer.type](vc, parents, accumulator)
       : {};
@@ -561,6 +599,9 @@ class VisConfigSchemaV1 extends Schema {
     if (saved.hillshade === false) delete saved.hillshade;
     if (saved.hillshadeIntensity === 1) delete saved.hillshadeIntensity;
     if (saved.hillshadeAzimuth === 315) delete saved.hillshadeAzimuth;
+    if (saved.enableWaterLevel === false) delete saved.enableWaterLevel;
+    if (saved.showShoreline === false) delete saved.showShoreline;
+    if (saved.waterLevel === 0 && !saved.enableWaterLevel) delete saved.waterLevel;
     if (saved.surface === false) delete saved.surface;
     return {visConfig: saved};
   }
@@ -572,6 +613,18 @@ class VisConfigSchemaV1 extends Schema {
       ? visConfigModificationV1[layer.type](visConfig, parents, accumulated)
       : {};
     const loadedVisConfig = {...visConfig, ...modified};
+    // Only experimental H3 projects used this combined switch. Keep normal maps untouched.
+    if (layer.type === 'hexagonId' && loadedVisConfig.shadedRelief !== undefined) {
+      if (loadedVisConfig.shadedRelief === true) {
+        loadedVisConfig.surface ??= Boolean(loadedVisConfig.enable3d);
+        loadedVisConfig.hillshade ??= loadedVisConfig.reliefHillshade !== false;
+        loadedVisConfig.enableWaterLevel ??= true;
+        loadedVisConfig.showShoreline ??= loadedVisConfig.reliefShoreline !== false;
+      }
+      delete loadedVisConfig.shadedRelief;
+      delete loadedVisConfig.reliefHillshade;
+      delete loadedVisConfig.reliefShoreline;
+    }
 
     // backward compatibility, load colorRange and change the name to match new color Palette
     ['colorRange', 'strokeColorRange'].forEach(prop => {
