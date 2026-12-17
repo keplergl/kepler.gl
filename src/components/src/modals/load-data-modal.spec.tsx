@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, waitFor, within} from '@testing-library/react';
+import {fireEvent, render, waitFor, within} from '@testing-library/react';
+import {ThemeProvider} from 'styled-components';
 import {applyMiddleware, createStore} from 'redux';
 import {IntlProvider} from 'react-intl';
 import {Provider} from 'react-redux';
@@ -23,6 +24,7 @@ import {taskMiddleware} from '@kepler.gl/tasks';
 import type {Datasets} from '@kepler.gl/table';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {messages} from '@kepler.gl/localization';
+import {theme} from '@kepler.gl/styles';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
 // The real demo factory wires these unrelated actions for other tabs. Their file
@@ -37,8 +39,8 @@ const LoadDataModal = appInjector.get(LoadDataModalFactory);
 const first = '8928308280fffff';
 const second = '8928308280bffff';
 
-function renderModal(props?: Partial<React.ComponentProps<typeof LoadDataModal>>) {
-  return renderWithTheme(
+function modalElement(props?: Partial<React.ComponentProps<typeof LoadDataModal>>) {
+  return (
     <IntlProvider locale="en" messages={messages.en}>
       <LoadDataModal
         onFileUpload={jest.fn()}
@@ -54,6 +56,10 @@ function renderModal(props?: Partial<React.ComponentProps<typeof LoadDataModal>>
       />
     </IntlProvider>
   );
+}
+
+function renderModal(props?: Partial<React.ComponentProps<typeof LoadDataModal>>) {
+  return renderWithTheme(modalElement(props));
 }
 
 const [, DemoLoadDataModalFactory] = replaceLoadDataModal();
@@ -414,28 +420,37 @@ describe('dropping an image on Load Files', () => {
 
   const addFilesFirst = 'Add the other files first, then drop this image on its own';
 
-  test('loads data files dropped with an image and asks to add them before the image', () => {
+  test('asks to add data files dropped with an image first, until nothing is left to add', () => {
     const onFileUpload = jest.fn();
     const csv = new File(['a,b\n1,2'], 'points.csv', {type: 'text/csv'});
-    const {container, getByText, queryByLabelText} = renderModal({
-      onFileUpload,
-      fileExtensions: ['csv']
+    const props = {onFileUpload, fileExtensions: ['csv']};
+    const loading = {loadId: 1, filesToLoad: [csv], fileCache: []} as any;
+    // A stable wrapper keeps the uploader mounted across prop updates.
+    const {container, getByText, queryByLabelText, rerender} = render(modalElement(props), {
+      wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
     });
 
     drop(container, [csv, image()]);
-
     expect(onFileUpload).toHaveBeenCalledWith([csv]);
-    expect(getByText(addFilesFirst)).toBeInTheDocument();
     expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+
+    rerender(modalElement({...props, fileLoading: loading}));
+    expect(getByText(addFilesFirst)).toBeInTheDocument();
+    rerender(modalElement({...props, stagedToAdd: [{info: {label: 'points'}, data: {}}]}));
+    expect(getByText(addFilesFirst)).toBeInTheDocument();
+
+    // The CSV failed to load, so the image can now be dropped on its own.
+    rerender(modalElement(props));
+    expect(getByText('Drop images one at a time to add them as a bitmap')).toBeInTheDocument();
   });
 
-  test('asks for images one at a time when several are dropped', () => {
+  test('asks for images one at a time when several are dropped, even with the same name', () => {
     const onFileUpload = jest.fn();
     const {container, getAllByText, queryByLabelText} = renderModal({onFileUpload});
 
-    drop(container, [image('a.png'), image('b.png')]);
+    drop(container, [image('a.png'), image('a.png'), image('b.png')]);
 
-    expect(getAllByText('Drop images one at a time to add them as a bitmap')).toHaveLength(2);
+    expect(getAllByText('Drop images one at a time to add them as a bitmap')).toHaveLength(3);
     expect(queryByLabelText('Image source')).not.toBeInTheDocument();
     expect(onFileUpload).not.toHaveBeenCalled();
   });
@@ -452,6 +467,14 @@ describe('dropping an image on Load Files', () => {
     expect(getByText(addFilesFirst)).toBeInTheDocument();
     expect(queryByLabelText('Image source')).not.toBeInTheDocument();
     expect(onFileUpload).not.toHaveBeenCalled();
+  });
+
+  test('marks an unsupported file named like an object key as unsupported', () => {
+    const {container, getByText} = renderModal();
+
+    drop(container, [new File(['x'], 'constructor', {type: 'application/octet-stream'})]);
+
+    expect(getByText('Unsupported file type or format')).toBeInTheDocument();
   });
 
   test.each([

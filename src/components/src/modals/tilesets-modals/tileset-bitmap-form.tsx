@@ -144,6 +144,8 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
   const [isDragging, setIsDragging] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Each new image source bumps this, so an older file read that finishes late is ignored.
+  const fileReadRef = useRef(0);
 
   const effectiveImageUrl = imageDataUri || imageUrl;
   const isDataUri = Boolean(imageDataUri);
@@ -204,6 +206,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
   const onImageUrlChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const newUrl = event.target.value;
+      fileReadRef.current++;
       setImageUrl(newUrl);
       setImageDataUri('');
       setFileError(null);
@@ -214,44 +217,44 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
     [layerName]
   );
 
-  const handleFile = useCallback(
-    (file: File) => {
-      if (!BITMAP_IMAGE_TYPES.includes(file.type)) {
-        setFileError('Unsupported image format. Use PNG, JPEG, GIF, WebP, or TIFF.');
+  const handleFile = useCallback((file: File) => {
+    const readId = ++fileReadRef.current;
+    if (!BITMAP_IMAGE_TYPES.includes(file.type)) {
+      setFileError('Unsupported image format. Use PNG, JPEG, GIF, WebP, or TIFF.');
+      return;
+    }
+
+    const MAX_SIZE = 10 * 1024 * 1024; // 10MB
+    if (file.size > MAX_SIZE) {
+      setFileError('Image is too large (max 10MB).');
+      return;
+    }
+
+    setFileError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (readId !== fileReadRef.current) {
         return;
       }
-
-      const MAX_SIZE = 10 * 1024 * 1024; // 10MB
-      if (file.size > MAX_SIZE) {
-        setFileError('Image is too large (max 10MB).');
-        return;
-      }
-
-      setFileError(null);
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUri = reader.result as string;
-        setImageDataUri(dataUri);
-        setImageUrl('');
-        if (!layerName) {
-          setLayerName(file.name.replace(/\.[^.]+$/, ''));
-        }
-      };
-      reader.onerror = () => {
+      const dataUri = reader.result as string;
+      setImageDataUri(dataUri);
+      setImageUrl('');
+      // The file name is only a fallback for a name the user hasn't typed.
+      setLayerName(name => name || file.name.replace(/\.[^.]+$/, ''));
+    };
+    reader.onerror = () => {
+      if (readId === fileReadRef.current) {
         setFileError('Failed to read file.');
-      };
-      reader.readAsDataURL(file);
-    },
-    [layerName]
-  );
+      }
+    };
+    reader.readAsDataURL(file);
+  }, []);
 
   useEffect(() => {
     if (initialFile) {
       handleFile(initialFile);
     }
-    // Load each initial file once; later name edits must not reload it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFile]);
+  }, [initialFile, handleFile]);
 
   const onDrop = useCallback(
     (event: React.DragEvent) => {
@@ -289,6 +292,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
   }, []);
 
   const onClearImage = useCallback(() => {
+    fileReadRef.current++;
     setImageDataUri('');
     setImageUrl('');
     setFileError(null);

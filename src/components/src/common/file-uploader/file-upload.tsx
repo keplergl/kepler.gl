@@ -240,8 +240,8 @@ type FileUploadState = {
   fileLoading: FileLoading | false;
   files: File[];
   errorFiles: string[];
-  /** Images that were not added, mapped to the message explaining why. */
-  imageFiles: Record<string, string>;
+  /** Images held back from a drop, each listed on its own row with a hint. */
+  heldImages: {id: string; name: string}[];
   remoteUrl: string;
   remoteFormat: string;
   remoteError: {message: string} | null;
@@ -356,7 +356,7 @@ function FileUploadFactory() {
       fileLoading: false,
       files: [],
       errorFiles: [],
-      imageFiles: {},
+      heldImages: [],
       remoteUrl: '',
       remoteFormat: 'auto',
       remoteError: null,
@@ -371,6 +371,7 @@ function FileUploadFactory() {
     }
 
     frame = createRef<HTMLDivElement>();
+    heldImageCount = 0;
 
     _isValidFileType = filename => {
       const {fileExtensions = []} = this.props;
@@ -406,10 +407,10 @@ function FileUploadFactory() {
       // TODO - move this code out of the component
       const filesToLoad: File[] = [];
       const errorFiles: string[] = [];
-      const imageFiles: string[] = [];
+      const heldImages: {id: string; name: string}[] = [];
       for (const file of files) {
         if (isImage(file)) {
-          imageFiles.push(file.name);
+          heldImages.push({id: `held-image-${++this.heldImageCount}`, name: file.name});
         } else if (disableExtensionFilter || this._isValidFileType(file.name)) {
           filesToLoad.push(file);
         } else {
@@ -420,19 +421,8 @@ function FileUploadFactory() {
       this.setState(
         prev => ({
           files: [...prev.files, ...filesToLoad],
-          errorFiles: [...prev.errorFiles, ...errorFiles, ...imageFiles],
-          imageFiles: {
-            ...prev.imageFiles,
-            ...Object.fromEntries(
-              imageFiles.map(name => [
-                name,
-                // Opening the image as a bitmap would discard files waiting to be added.
-                hasStagedFiles || filesToLoad.length
-                  ? 'fileUploader.addFilesBeforeImage'
-                  : 'fileUploader.addImageSeparately'
-              ])
-            )
-          },
+          errorFiles: [...prev.errorFiles, ...errorFiles],
+          heldImages: [...prev.heldImages, ...heldImages],
           dragOver: false
         }),
         () => (filesToLoad.length ? this.props.onFileUpload(filesToLoad) : null)
@@ -498,7 +488,7 @@ function FileUploadFactory() {
     };
 
     render() {
-      const {dragOver, files, errorFiles, imageFiles, remoteUrl, remoteFormat, remoteError} =
+      const {dragOver, files, errorFiles, heldImages, remoteUrl, remoteFormat, remoteError} =
         this.state;
       const {
         fileLoading,
@@ -624,7 +614,26 @@ function FileUploadFactory() {
         uploadItems.push({
           name,
           ext: extensionOf(name),
-          status: intl.formatMessage({id: imageFiles[name] || 'fileUploader.unsupported'}),
+          status: intl.formatMessage({id: 'fileUploader.unsupported'}),
+          percent: 0,
+          isError: true,
+          isSuccess: false
+        });
+      });
+      // Opening a held image as a bitmap would discard files waiting to be added,
+      // so ask for those first; once nothing is waiting, the image can be dropped alone.
+      const heldImageHint = intl.formatMessage({
+        id:
+          stagedToAdd?.length || fileLoading
+            ? 'fileUploader.addFilesBeforeImage'
+            : 'fileUploader.addImageSeparately'
+      });
+      heldImages.forEach(({id, name}) => {
+        uploadItems.push({
+          id,
+          name,
+          ext: extensionOf(name),
+          status: heldImageHint,
           percent: 0,
           isError: true,
           isSuccess: false

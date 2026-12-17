@@ -664,6 +664,53 @@ describe('bitmap file input interactions', () => {
     expect(lastResponse(setResponse).dataset.name).toBe('good');
   });
 
+  it('ignores a file read that finishes after a URL is entered', () => {
+    const readers: FileReader[] = [];
+    const read = jest
+      .spyOn(FileReader.prototype, 'readAsDataURL')
+      .mockImplementation(function (this: FileReader) {
+        readers.push(this);
+      });
+    try {
+      const setResponse = jest.fn();
+      const {container, getByLabelText} = renderWithTheme(
+        <TilesetBitmapForm setResponse={setResponse} />
+      );
+      fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, {
+        target: {files: [new File(['pixels'], 'overlay.png', {type: 'image/png'})]}
+      });
+      change(getByLabelText('Image source'), 'https://example.com/newer.png');
+
+      Object.defineProperty(readers[0], 'result', {value: 'data:image/png;base64,AAAA'});
+      act(() => {
+        readers[0].dispatchEvent(new ProgressEvent('load'));
+      });
+
+      expect(getByLabelText('Image source')).toBeEnabled();
+      expect(getByLabelText('Image source')).toHaveValue('https://example.com/newer.png');
+      expect(lastResponse(setResponse).dataset).toMatchObject({
+        metadata: {imageUrl: 'https://example.com/newer.png', isDataUri: false}
+      });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('keeps a name typed while a file is being read', async () => {
+    const setResponse = jest.fn();
+    const {container, getByLabelText} = renderWithTheme(
+      <TilesetBitmapForm setResponse={setResponse} />
+    );
+    fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, {
+      target: {files: [new File(['pixels'], 'overlay.png', {type: 'image/png'})]}
+    });
+    change(getByLabelText('Name'), 'My overlay');
+
+    await waitFor(() => expect(lastResponse(setResponse).dataset?.metadata.isDataUri).toBe(true));
+    expect(getByLabelText('Name')).toHaveValue('My overlay');
+    expect(lastResponse(setResponse).dataset.name).toBe('My overlay');
+  });
+
   it('keeps a valid URL selection when the file picker is cancelled or an empty drop occurs', () => {
     const setResponse = jest.fn();
     const {container, getByLabelText, getByText} = renderWithTheme(
