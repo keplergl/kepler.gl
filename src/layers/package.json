@@ -87,6 +87,7 @@
     "delaunator": "^5.1.0",
     "es-toolkit": "^1.39.10",
     "global": "^4.3.0",
+    "h3-js": "^4.4.0",
     "keymirror": "^0.1.1",
     "long": "^4.0.0",
     "markdown-to-jsx": "^7.7.6",
