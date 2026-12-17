@@ -912,18 +912,14 @@ test('#DatasetSchema -> Arrow time units save without BigInt conversion errors',
     t.deepEqual(reloadDataset(saved).dataContainer.flattenData(), expected, `${type} reloads`);
     t.deepEqual(dataset.dataContainer.flattenData(), original, `${type} leaves source unchanged`);
   }
-  for (const [type, value] of [
-    [new arrow.TimeMicrosecond(), 12123456n],
-    [new arrow.TimeNanosecond(), 12123456789n]
+  for (const [type, value, iso] of [
+    [new arrow.TimeMicrosecond(), 12123456n, '1970-01-01T00:00:12.123456Z'],
+    [new arrow.TimeNanosecond(), 12123456789n, '1970-01-01T00:00:12.123456789Z']
   ]) {
     const saved = datasetSchema[VERSIONS.v1].save(
       arrowDataset({time: arrow.vectorFromArray([value], type)})
     );
-    t.deepEqual(
-      saved.allData,
-      [['1970-01-01T00:00:12.123Z']],
-      `${type} uses saved timestamp millisecond precision`
-    );
+    t.deepEqual(saved.allData, [[iso]], `${type} keeps its sub-millisecond digits`);
   }
   t.end();
 });
@@ -943,8 +939,8 @@ test('#DatasetSchema -> numeric Arrow temporal fields retain their values throug
   const dataset = new KeplerTable({color: [1, 2, 3]}).updateSchema(data);
   const raw = dataset.dataContainer.flattenData();
   t.deepEqual(raw, [
-    [43200, 1704067200123.456],
-    [46800, 1704067200123.789]
+    [43200000, 1704067200123.456],
+    [46800000, 1704067200123.789]
   ]);
   const saved = datasetSchema[VERSIONS.v1].save(dataset);
   t.deepEqual(saved.allData, raw, 'embedded rows keep the numeric values');
@@ -957,5 +953,100 @@ test('#DatasetSchema -> numeric Arrow temporal fields retain their values throug
     'saved fields retain their types'
   );
   t.deepEqual(dataset.dataContainer.flattenData(), raw, 'saving leaves the source untouched');
+  t.end();
+});
+
+test('#DatasetSchema -> Arrow temporal fields keep their instants and precision through save and reopen', t => {
+  const precise = arrow.makeVector({
+    type: new arrow.TimestampMicrosecond(),
+    data: new BigInt64Array([1704067200123456n, 1704067200123789n, -1n])
+  });
+  const nanos = arrow.makeVector({
+    type: new arrow.TimestampNanosecond(),
+    data: new BigInt64Array([1704067200123456789n, 1704067200123456790n, 0n])
+  });
+  const dataset = arrowDataset({
+    id: arrow.vectorFromArray(['A', 'B', 'C'], new arrow.Utf8()),
+    time_of_day: arrow.vectorFromArray([43200, 46800, null], new arrow.TimeSecond()),
+    time_of_day_us: arrow.vectorFromArray(
+      [43200000001n, 46800000000n, 0n],
+      new arrow.TimeMicrosecond()
+    ),
+    precise_time: precise,
+    nano_time: nanos
+  });
+  t.deepEqual(
+    dataset.fields.slice(1).map(field => field.type),
+    ['timestamp', 'timestamp', 'timestamp', 'timestamp'],
+    'Arrow Time and Timestamp columns import as timestamps'
+  );
+
+  const saved = datasetSchema[VERSIONS.v1].save(dataset);
+  t.deepEqual(
+    saved.allData,
+    [
+      [
+        'A',
+        '1970-01-01T12:00:00.000Z',
+        '1970-01-01T12:00:00.000001Z',
+        '2024-01-01T00:00:00.123456Z',
+        '2024-01-01T00:00:00.123456789Z'
+      ],
+      [
+        'B',
+        '1970-01-01T13:00:00.000Z',
+        '1970-01-01T13:00:00.000Z',
+        '2024-01-01T00:00:00.123789Z',
+        '2024-01-01T00:00:00.123456790Z'
+      ],
+      [
+        'C',
+        null,
+        '1970-01-01T00:00:00.000Z',
+        '1969-12-31T23:59:59.999999Z',
+        '1970-01-01T00:00:00.000Z'
+      ]
+    ],
+    'sub-millisecond digits are kept; whole milliseconds keep the existing form'
+  );
+  t.deepEqual(
+    saved.fields.slice(1).map(field => field.type),
+    ['timestamp', 'timestamp', 'timestamp', 'timestamp'],
+    'saved fields stay timestamps'
+  );
+
+  const reopened = reloadDataset(saved);
+  t.deepEqual(
+    reopened.dataContainer.flattenData(),
+    saved.allData,
+    'reopen keeps the saved strings'
+  );
+  t.deepEqual(
+    datasetSchema[VERSIONS.v1].save(reopened).allData,
+    saved.allData,
+    'resave is lossless'
+  );
+  t.deepEqual(
+    reopened.fields.map(field => field.type),
+    saved.fields.map(field => field.type),
+    'reopened fields agree with the saved data'
+  );
+
+  const timeOfDay = table => [0, 1, 2].map(index => table.fields[1].valueAccessor({index}));
+  t.deepEqual(
+    timeOfDay(dataset),
+    [43200000, 46800000, null],
+    'time of day reads as 12:00 and 13:00'
+  );
+  t.deepEqual(
+    timeOfDay(reopened),
+    timeOfDay(dataset),
+    'time of day is the same instant after reopen'
+  );
+  t.deepEqual(
+    [0, 1, 2].map(index => dataset.fields[2].valueAccessor({index})),
+    [43200000.001, 46800000, 0],
+    'Time64 values are usable instants'
+  );
   t.end();
 });

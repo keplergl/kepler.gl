@@ -404,6 +404,37 @@ function compactArrowVector(
   return column;
 }
 
+/** Arrow Time units per millisecond, indexed by `arrow.TimeUnit`. */
+const TIME_UNITS_PER_MILLISECOND = [0.001, 1, 1000, 1000000];
+
+/**
+ * Arrow Time getters return raw units since midnight (BigInt for Time64), while
+ * Timestamp getters return milliseconds. Returns the unit of Time columns only.
+ */
+function getTimeColumnUnit(type: arrow.DataType | undefined): arrow.TimeUnit | undefined {
+  return type && arrow.DataType.isTime(type) ? type.unit : undefined;
+}
+
+/** Expose a raw Arrow Time value as milliseconds since midnight. */
+function timeValueToMilliseconds(value: unknown, unit: arrow.TimeUnit): unknown {
+  if (value === null || value === undefined) return value;
+  const units = Number(value);
+  // Multiply seconds: 0.001 has no exact binary form, but 1000 does.
+  return unit === arrow.TimeUnit.SECOND ? units * 1000 : units / TIME_UNITS_PER_MILLISECOND[unit];
+}
+
+/** Encode milliseconds since midnight in an Arrow Time column's storage unit. */
+function timeValueFromMilliseconds(value: unknown, type: arrow.Time): unknown {
+  if (typeof value !== 'number') return value;
+  const units = Math.round(value * TIME_UNITS_PER_MILLISECOND[type.unit]);
+  return type.bitWidth === 64 ? BigInt(units) : units;
+}
+
+/** Row edits arrive as valueAt values; encode Time values back to their storage unit. */
+function timeValueForArrow(value: unknown, type: arrow.DataType): unknown {
+  return arrow.DataType.isTime(type) ? timeValueFromMilliseconds(value, type) : value;
+}
+
 /**
  * Primitive (and dictionary-of-primitive) columns can be rebuilt from JS row
  * arrays via vectorFromArray. Nested, binary, and geoarrow columns cannot.
@@ -623,6 +654,8 @@ export class ArrowDataContainer implements DataContainerInterface {
   _fields: ProtoDatasetField[];
   _numChunks: number;
   _geoArrowBinaryData: GeoArrowBinaryData;
+  /** Per-column Arrow Time unit; undefined for every other column type. */
+  _timeUnits: (arrow.TimeUnit | undefined)[] = [];
   // cache column data to make valueAt() faster
   // _colData: any[][];
 
@@ -640,6 +673,7 @@ export class ArrowDataContainer implements DataContainerInterface {
 
     this._fields = data.fields || [];
     this._cols = data.cols;
+    this._timeUnits = data.cols.map(col => getTimeColumnUnit(col?.type));
     this._numColumns = this._cols.length;
     this._numRows = this._cols[0]?.length ?? 0;
     this._numChunks = this._cols[0]?.data?.length ?? 0;
@@ -667,12 +701,18 @@ export class ArrowDataContainer implements DataContainerInterface {
     return this._arrowTable;
   }
 
+  private _setColumns(cols: arrow.Vector[]) {
+    this._cols = cols;
+    this._timeUnits = cols.map(col => getTimeColumnUnit(col?.type));
+  }
+
   private _assignTable(table: arrow.Table) {
     this._arrowTable = table;
-    this._cols = Array.from(
-      {length: table.numCols},
-      (_, i) => table.getChildAt(i) as arrow.Vector
-    ).filter(col => col);
+    this._setColumns(
+      Array.from({length: table.numCols}, (_, i) => table.getChildAt(i) as arrow.Vector).filter(
+        col => col
+      )
+    );
     this._numColumns = this._cols.length;
     this._numRows = this._cols[0]?.length ?? 0;
     this._numChunks = this._cols[0]?.data?.length ?? 0;
@@ -690,7 +730,7 @@ export class ArrowDataContainer implements DataContainerInterface {
     if (isArrow) {
       this._assignTable(updateData);
     } else {
-      this._cols = updateData;
+      this._setColumns(updateData);
       const table = this._createTable();
       if (table.numCols > 0) {
         this._assignTable(table);
@@ -753,11 +793,14 @@ export class ArrowDataContainer implements DataContainerInterface {
         }
       }
       const keys = arrow.vectorFromArray(
-        rows.map(row => row[keyIndex]),
+        rows.map(row => timeValueForArrow(row[keyIndex], type)),
         type
       );
       checkRowEditDictionaryCapacity(keys);
-      return Array.from(keys);
+      const timeUnit = getTimeColumnUnit(type);
+      return timeUnit === undefined
+        ? Array.from(keys)
+        : Array.from(keys, key => timeValueToMilliseconds(key, timeUnit));
     } catch {
       return null;
     }
@@ -860,7 +903,7 @@ export class ArrowDataContainer implements DataContainerInterface {
     try {
       return fields.map((field, i) => {
         const column = arrow.vectorFromArray(
-          rows.map(row => row[i]),
+          rows.map(row => timeValueForArrow(row[i], field.type)),
           field.type
         );
         checkRowEditDictionaryCapacity(column);
@@ -934,7 +977,10 @@ export class ArrowDataContainer implements DataContainerInterface {
 
   valueAt(rowIndex: number, columnIndex: number): any {
     // return this._colData[columnIndex][rowIndex];
-    return this._cols[columnIndex].get(rowIndex);
+    const value = this._cols[columnIndex].get(rowIndex);
+    const timeUnit = this._timeUnits[columnIndex];
+    // Time columns use milliseconds since midnight, like Timestamp getters use epoch milliseconds.
+    return timeUnit === undefined ? value : timeValueToMilliseconds(value, timeUnit);
   }
 
   row(rowIndex: number, sharedRow?: SharedRowOptions): DataRow {
@@ -949,7 +995,7 @@ export class ArrowDataContainer implements DataContainerInterface {
 
   rowAsArray(rowIndex: number): any[] {
     // return this._colData.map(col => col[rowIndex]);
-    return this._cols.map(col => col.get(rowIndex));
+    return this._cols.map((_, columnIndex) => this.valueAt(rowIndex, columnIndex));
   }
 
   rows(sharedRow: SharedRowOptions) {

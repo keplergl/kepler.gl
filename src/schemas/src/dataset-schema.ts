@@ -150,10 +150,38 @@ function getValueForSaving(value: any, ancestors = new Set<object>()): any {
   return saved;
 }
 
+const UNITS_PER_SECOND = [1n, 1000n, 1000000n, 1000000000n];
+const NANOSECONDS_PER_UNIT = [1000000000n, 1000000n, 1000n, 1n];
+
+/**
+ * Format a raw Arrow Timestamp or Time value as an ISO string. Whole
+ * milliseconds keep the Date.toISOString() form; finer units add only the
+ * microsecond or nanosecond digits they need.
+ * @param value Units since the Unix epoch, or since midnight for Time.
+ * @param unit The column's `arrow.TimeUnit`.
+ */
+function arrowTemporalToIsoString(value: bigint, unit: arrow.TimeUnit): string {
+  const perSecond = UNITS_PER_SECOND[unit];
+  let seconds = value / perSecond;
+  let fraction = value % perSecond;
+  if (fraction < 0n) {
+    // BigInt division truncates toward zero; dates before 1970 need the floor.
+    fraction += perSecond;
+    seconds -= 1n;
+  }
+  const fractionText = (fraction * NANOSECONDS_PER_UNIT[unit])
+    .toString()
+    .padStart(9, '0')
+    .replace(/(?:000){1,2}$/, '');
+  // toISOString() ends with '.000Z' for whole seconds.
+  return `${new Date(Number(seconds) * 1000).toISOString().slice(0, -4)}${fractionText}Z`;
+}
+
 /**
  * TODO Consider moving this cast to ArrowDataContainer?
  * Prepare a data container for export as part of json / html files.
- * 1) Keep numeric columns numeric; convert semantic temporal fields to ISO strings.
+ * 1) Keep numeric columns numeric; convert semantic temporal fields to ISO strings,
+ *    keeping the sub-millisecond digits of Arrow Timestamp and Time units.
  * 2) Geoarrow binary buffers converted to hex wkb
  * 3) Int64 values outside the safe integer range saved as exact decimal strings
  * @param dataContainer A data container to flatten.
@@ -177,15 +205,18 @@ const getAllDataForSaving = (
         continue;
       }
 
-      if (arrow.DataType.isTime(column.type)) {
-        // Arrow Time values are raw units since midnight, unlike Timestamp getters
-        // which already return milliseconds. Time64 getters return BigInt.
-        const divisor = [0.001, 1, 1000, 1000000][column.type.unit];
-        allData.forEach(row => {
-          const value = row[columnIndex];
-          row[columnIndex] = value == null ? null : new Date(Number(value) / divisor).toISOString();
+      if (arrow.DataType.isTime(column.type) || arrow.DataType.isTimestamp(column.type)) {
+        // Read the stored units: Date.toISOString() keeps only milliseconds, and
+        // nanosecond getters lose digits as JS numbers.
+        const raw = arrow.DataType.isTimestamp(column.type)
+          ? new arrow.Vector(column.data.map(data => data.clone(new arrow.Int64())))
+          : column;
+        const {unit} = column.type;
+        allData.forEach((row, rowIndex) => {
+          const value = raw.get(rowIndex);
+          row[columnIndex] = value == null ? null : arrowTemporalToIsoString(BigInt(value), unit);
         });
-      } else if (arrow.DataType.isTimestamp(column.type) || arrow.DataType.isDate(column.type)) {
+      } else if (arrow.DataType.isDate(column.type)) {
         allData.forEach(row => {
           const value = row[columnIndex];
           row[columnIndex] = value == null ? null : new Date(value).toISOString();

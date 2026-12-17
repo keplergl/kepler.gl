@@ -957,6 +957,65 @@ test('ArrowDataContainer.append rejects nested and geoarrow columns', t => {
   t.end();
 });
 
+test('ArrowDataContainer exposes Arrow Time values as milliseconds since midnight', t => {
+  for (const [type, raw, expected, edited, editedMs] of [
+    [new arrow.TimeSecond(), [43201, null, 0], [43201000, null, 0], 46803, 46803000],
+    [new arrow.TimeMillisecond(), [43200123, null, 0], [43200123, null, 0], 46800456, 46800456],
+    [
+      new arrow.TimeMicrosecond(),
+      [43200123456n, null, 0n],
+      [43200123.456, null, 0],
+      46800000001n,
+      46800000.001
+    ],
+    [
+      new arrow.TimeNanosecond(),
+      [43200123456789n, null, 0n],
+      [43200123.456789, null, 0],
+      46800000000001n,
+      46800000.000001
+    ]
+  ]) {
+    const source = new arrow.Table({
+      id: arrow.vectorFromArray(['a', 'b', 'c'], new arrow.Utf8()),
+      time: arrow.vectorFromArray(raw, type)
+    });
+    const dc = arrowContainerFromTable(source);
+    t.deepEqual(
+      Array.from({length: 3}, (_, i) => dc.valueAt(i, 1)),
+      expected,
+      `${type} valueAt returns milliseconds`
+    );
+    t.deepEqual(
+      dc.flattenData().map(row => row[1]),
+      expected,
+      `${type} rows and flattenData match valueAt`
+    );
+    t.deepEqual(Array.from(dc.column(1)), expected, `${type} column iterator matches valueAt`);
+    t.equal(dc.row(0).valueAt(1), expected[0], `${type} data rows match valueAt`);
+    t.deepEqual(
+      dc.getRowEditKeys([['x', editedMs]], 1),
+      [editedMs],
+      `${type} row-edit keys use the valueAt representation`
+    );
+
+    t.ok(dc.append([['d', editedMs]]), `${type} append accepts milliseconds`);
+    t.ok(dc.replace(1, ['b', expected[0]]), `${type} replace accepts milliseconds`);
+    t.deepEqual(
+      dc.flattenData().map(row => row[1]),
+      [expected[0], expected[0], expected[2], editedMs],
+      `${type} edited values read back unchanged`
+    );
+    t.deepEqual(
+      Array.from(dc.getTable().getChildAt(1)),
+      [raw[0], raw[0], raw[2], edited],
+      `${type} storage keeps the column unit`
+    );
+    t.deepEqual(dc.getTable().schema.fields[1].type, type, `${type} keeps its Arrow type`);
+  }
+  t.end();
+});
+
 test('Arrow row edits preserve retained raw timestamps through compaction', t => {
   for (const [type, values] of [
     [
