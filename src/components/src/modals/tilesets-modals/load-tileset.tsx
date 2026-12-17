@@ -17,6 +17,7 @@ import {
 } from '@kepler.gl/layers';
 import {getError, getApplicationConfig} from '@kepler.gl/utils';
 import {DatasetType, ZarrDatasetMetadata} from '@kepler.gl/constants';
+import {MapState} from '@kepler.gl/types';
 
 import LoadingSpinner from '../../common/loading-spinner';
 import {MetaResponse} from './common';
@@ -123,6 +124,8 @@ type LoadTilesetTabProps = {
   isAddingDatasets: boolean;
   onTilesetAdded: (tilesetInfo: any, metadata?: any) => void;
   intl: IntlShape;
+  /** Current map state, used to place bitmap images over the visible area. */
+  mapState?: MapState;
   /** The parent modal owns Cancel / Add Data, so this tab only reports readiness. */
   confirmInParent?: boolean;
   onTilesetDraftChange?: (draft: {
@@ -182,7 +185,8 @@ function LoadTilesetTabFactory() {
     onTilesetAdded,
     isAddingDatasets,
     confirmInParent = false,
-    onTilesetDraftChange
+    onTilesetDraftChange,
+    mapState
   }) => {
     const [typeIndex, setTypeIndex] = useState<number>(0);
     const [response, setResponse] = useState<MetaResponse>({});
@@ -262,7 +266,7 @@ function LoadTilesetTabFactory() {
               ))}
             </TilesetTypeContainer>
             <div>
-              <CurrentForm setResponse={setResponse} />
+              <CurrentForm setResponse={setResponse} mapState={mapState} />
             </div>
           </div>
           <MetaContainer>

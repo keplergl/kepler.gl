@@ -6,6 +6,8 @@ import styled from 'styled-components';
 
 import {validateUrl} from '@kepler.gl/common-utils';
 import {DatasetType, BitmapDatasetMetadata, BitmapBounds} from '@kepler.gl/constants';
+import {MapState} from '@kepler.gl/types';
+import {getBitmapBoundsFromMapState} from '@kepler.gl/utils';
 
 import {MetaResponse, DatasetCreationAttributes} from './common';
 import {InputLight} from '../../common';
@@ -87,7 +89,15 @@ const ClearButton = styled.button`
 
 type BitmapFormProps = {
   setResponse: (response: MetaResponse) => void;
+  /** Used to place the image over the current map view. */
+  mapState?: MapState;
 };
+
+// Used when the map view is unknown.
+const DEFAULT_BOUNDS: BitmapBounds = [-122.52, 37.7, -122.35, 37.82];
+
+const formatBounds = (bounds: BitmapBounds) =>
+  bounds.map(value => String(Number(value.toFixed(6)))) as [string, string, string, string];
 
 export function getDatasetAttributesFromBitmap({
   name,
@@ -113,20 +123,69 @@ export function getDatasetAttributesFromBitmap({
 
 const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff'];
 
-const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse}) => {
+const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) => {
   const [layerName, setLayerName] = useState<string>('');
   const [imageUrl, setImageUrl] = useState<string>('');
   const [imageDataUri, setImageDataUri] = useState<string>('');
-  const [west, setWest] = useState<string>('-122.52');
-  const [south, setSouth] = useState<string>('37.70');
-  const [east, setEast] = useState<string>('-122.35');
-  const [north, setNorth] = useState<string>('37.82');
+  const [initialBounds] = useState(() =>
+    formatBounds(getBitmapBoundsFromMapState(mapState) || DEFAULT_BOUNDS)
+  );
+  const [west, setWest] = useState<string>(initialBounds[0]);
+  const [south, setSouth] = useState<string>(initialBounds[1]);
+  const [east, setEast] = useState<string>(initialBounds[2]);
+  const [north, setNorth] = useState<string>(initialBounds[3]);
+  // Bounds the user typed are never replaced by the view fit.
+  const boundsEditedRef = useRef(false);
+  const mapStateRef = useRef(mapState);
+  mapStateRef.current = mapState;
   const [isDragging, setIsDragging] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const effectiveImageUrl = imageDataUri || imageUrl;
   const isDataUri = Boolean(imageDataUri);
+
+  const setBounds = useCallback((bounds: BitmapBounds) => {
+    const [w, s, e, n] = formatBounds(bounds);
+    setWest(w);
+    setSouth(s);
+    setEast(e);
+    setNorth(n);
+  }, []);
+
+  const onBoundChange = useCallback(
+    (setter: (value: string) => void) => (event: React.ChangeEvent<HTMLInputElement>) => {
+      boundsEditedRef.current = true;
+      setter(event.target.value);
+    },
+    []
+  );
+
+  // Fit the image inside the map view, keeping its aspect ratio, once its size is known.
+  useEffect(() => {
+    if (!effectiveImageUrl || boundsEditedRef.current) {
+      return;
+    }
+    const viewBounds = getBitmapBoundsFromMapState(mapStateRef.current);
+    if (!viewBounds) {
+      return;
+    }
+    setBounds(viewBounds);
+    const image = new Image();
+    image.onload = () => {
+      const fitted = getBitmapBoundsFromMapState(mapStateRef.current, {
+        width: image.naturalWidth,
+        height: image.naturalHeight
+      });
+      if (fitted && !boundsEditedRef.current) {
+        setBounds(fitted);
+      }
+    };
+    image.src = effectiveImageUrl;
+    return () => {
+      image.onload = null;
+    };
+  }, [effectiveImageUrl, setBounds]);
 
   const onLayerNameChange = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     setLayerName(event.target.value);
@@ -329,7 +388,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse}) => {
               id="bitmap-west"
               placeholder="-180"
               value={west}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setWest(e.target.value)}
+              onChange={onBoundChange(setWest)}
             />
           </div>
           <div>
@@ -338,7 +397,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse}) => {
               id="bitmap-east"
               placeholder="180"
               value={east}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEast(e.target.value)}
+              onChange={onBoundChange(setEast)}
             />
           </div>
           <div>
@@ -347,7 +406,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse}) => {
               id="bitmap-south"
               placeholder="-90"
               value={south}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSouth(e.target.value)}
+              onChange={onBoundChange(setSouth)}
             />
           </div>
           <div>
@@ -356,7 +415,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse}) => {
               id="bitmap-north"
               placeholder="90"
               value={north}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNorth(e.target.value)}
+              onChange={onBoundChange(setNorth)}
             />
           </div>
         </BoundsGrid>
