@@ -308,6 +308,57 @@ describe('column edits', () => {
     expect(state.layers[0].config.visConfig.ageStyle).toEqual({timeField: 'time', stops});
   });
 
+  test('renaming an aggregate field preserves formatting and unrelated annotations', () => {
+    const data = {
+      fields: [
+        {name: 'height', type: 'real'},
+        {name: 'area', type: 'real'}
+      ],
+      rows: [[10, 20]]
+    };
+    let state = withTables(makeTable('cities', data), makeTable('other', data));
+    const readout = {
+      type: 'aggregate',
+      dataId: 'cities',
+      field: 'height',
+      operation: 'average',
+      scope: 'all',
+      format: 'number'
+    } as const;
+    for (const binding of [{...readout, dataId: 'other'}, {...readout, field: 'area'}, readout]) {
+      state = reduceVisState(
+        state,
+        VisStateActions.addAnnotation({
+          kind: AnnotationKind.TEXT,
+          anchorPoint: [0, 0],
+          readout: binding
+        })
+      );
+    }
+    const [original, differentField, differentTable] = state.annotations;
+    const next = reduceVisState(
+      state,
+      VisStateActions.renameTableColumn('cities', 'height', 'altitude')
+    );
+    expect(next.annotations[0].readout).toEqual({...readout, field: 'altitude'});
+    expect(original.readout).toEqual(readout);
+    expect(next.annotations[1]).toBe(differentField);
+    expect(next.annotations[2]).toBe(differentTable);
+    const saved = SchemaManager.getConfigToSave({
+      visState: next,
+      mapState: {},
+      mapStyle: {},
+      uiState: {}
+    });
+    expect(SchemaManager.parseSavedConfig(saved)?.visState).toHaveProperty(
+      'annotations.0.readout',
+      {
+        ...readout,
+        field: 'altitude'
+      }
+    );
+  });
+
   test('renaming a measurement column preserves an annotation capture and targets only its dataset', () => {
     const data = {fields: [{name: 'height', type: 'real'}], rows: [[10]]};
     let state = withTables(makeTable('cities', data), makeTable('other', data));
@@ -317,6 +368,7 @@ describe('column edits', () => {
         VisStateActions.addAnnotation({
           kind: AnnotationKind.POINT,
           anchorPoint: [1, 2, 3],
+          readout: {type: 'aggregate', dataId, field: 'height', operation: 'max'},
           elevation: {
             source: 'measurement',
             field: {dataId, name: 'height'},
@@ -343,6 +395,7 @@ describe('column edits', () => {
     );
     expect(state.annotations[0]).toMatchObject({
       anchorPoint: [1, 2, 3],
+      readout: {type: 'aggregate', dataId: 'cities', field: 'altitude', operation: 'max'},
       elevation: {value: 10, field: {dataId: 'cities', name: 'altitude'}}
     });
     expect(state.annotations[1]).toBe(other);

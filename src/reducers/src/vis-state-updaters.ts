@@ -5532,7 +5532,15 @@ export function updateDatasetUpdater(
   }
 
   const annotations = Object.keys(renames).length
-    ? state.annotations.map(annotation => {
+    ? state.annotations.map(original => {
+        const {readout} = original;
+        const annotation =
+          readout?.type === 'aggregate' &&
+          readout.dataId === dataId &&
+          Object.prototype.hasOwnProperty.call(renames, readout.field)
+            ? {...original, readout: {...readout, field: renames[readout.field]}}
+            : original;
+        // A point can use both an aggregate readout and a measured elevation.
         if (annotation.kind !== AnnotationKind.POINT) return annotation;
         const elevation = annotation.elevation;
         const field = elevation?.field;
