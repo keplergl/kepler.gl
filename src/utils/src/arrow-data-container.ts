@@ -229,7 +229,17 @@ export function compactArrowTable(table: arrow.Table, maxArrowBatches?: number):
       const seen = seenNames.get(field.name) ?? 0;
       seenNames.set(field.name, seen + 1);
       const key = seen === 0 ? field.name : `${field.name}_${seen}`;
-      columns[key] = compactArrowVector(column, column.type || field.type);
+      const type = column.type || field.type;
+      const storageType = timestampStorageType(type);
+      // Timestamp getters return JS-number milliseconds, which round micro- and
+      // nanosecond values. Rebuild their raw Int64 storage, then restore the type.
+      columns[key] =
+        storageType === type
+          ? compactArrowVector(column, type)
+          : rowEditStorageVector(
+              compactArrowVector(rowEditStorageVector(column, storageType), storageType),
+              type
+            );
       columnNames.push(key);
     }
 
@@ -438,6 +448,31 @@ function rowEditStorageType(type: arrow.DataType): arrow.DataType {
     return Object.assign(Object.create(Object.getPrototypeOf(type)), type, {
       children: type.children.map(field => field.clone({type: rowEditStorageType(field.type)}))
     });
+  }
+  return type;
+}
+
+/**
+ * Reinterpret only timestamp storage as Int64 for import compaction. Unlike
+ * {@link rowEditStorageType}, dictionaries stay dictionaries so the builder can
+ * merge per-batch dictionaries. Returns `type` itself when it has no timestamps.
+ */
+function timestampStorageType(type: arrow.DataType): arrow.DataType {
+  if (arrow.DataType.isTimestamp(type)) return new arrow.Int64();
+  if (arrow.DataType.isDictionary(type)) {
+    const dictionary = timestampStorageType(type.dictionary);
+    return dictionary === type.dictionary
+      ? type
+      : new arrow.Dictionary(dictionary, type.indices, type.id, type.isOrdered);
+  }
+  if (type.children?.length) {
+    const children = type.children.map(field => {
+      const childType = timestampStorageType(field.type);
+      return childType === field.type ? field : field.clone({type: childType});
+    });
+    if (children.every((field, i) => field === type.children[i])) return type;
+    // Same prototype-preserving copy as rowEditStorageType.
+    return Object.assign(Object.create(Object.getPrototypeOf(type)), type, {children});
   }
   return type;
 }
