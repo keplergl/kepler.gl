@@ -4,7 +4,12 @@
 import {Annotation, AnimationConfig, Filter, TimeRangeFilter} from '@kepler.gl/types';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {copyTable, Datasets, KeplerTable} from '@kepler.gl/table';
-import {datetimeFormatter, getAnimatedVisibility, getLayerAnimatedConfig} from '@kepler.gl/utils';
+import {
+  mergePolygonLayerIndexes,
+  datetimeFormatter,
+  getAnimatedVisibility,
+  getLayerAnimatedConfig
+} from '@kepler.gl/utils';
 import type {Layer} from '@kepler.gl/layers';
 
 import {getDataTimeSettings} from '../animation/data-time';
@@ -27,7 +32,11 @@ const formats = {
 type Summary = {sum: number; min: number; max: number; n: number; sorted?: number[]};
 const summaries = new WeakMap<
   number[],
-  {table: KeplerTable; revision: number; fields: Map<string, Summary>}
+  {
+    container: KeplerTable['dataContainer'];
+    revision: number;
+    fields: Map<KeplerTable['fields'][number], Summary>;
+  }
 >();
 function summarize(table: KeplerTable, rows: number[], name: string, threshold: boolean) {
   const field = table.fields.find(
@@ -35,11 +44,15 @@ function summarize(table: KeplerTable, rows: number[], name: string, threshold: 
   );
   if (!field) return;
   let cached = summaries.get(rows);
-  if (!cached || cached.table !== table || cached.revision !== table.dataRevision) {
-    cached = {table, revision: table.dataRevision, fields: new Map()};
+  if (
+    !cached ||
+    cached.container !== table.dataContainer ||
+    cached.revision !== table.dataRevision
+  ) {
+    cached = {container: table.dataContainer, revision: table.dataRevision, fields: new Map()};
     summaries.set(rows, cached);
   }
-  const previous = cached.fields.get(name);
+  const previous = cached.fields.get(field);
   if (previous && (!threshold || previous.sorted)) return previous;
   const stats: Summary = {
     sum: 0,
@@ -49,7 +62,7 @@ function summarize(table: KeplerTable, rows: number[], name: string, threshold: 
     sorted: threshold ? [] : undefined
   };
   for (const i of rows) {
-    const value = table.dataContainer.valueAt(i, field.fieldIdx);
+    const value = field.valueAccessor({index: i});
     if (typeof value !== 'number' || !Number.isFinite(value)) continue;
     stats.n++;
     stats.sum += value;
@@ -58,7 +71,7 @@ function summarize(table: KeplerTable, rows: number[], name: string, threshold: 
     stats.sorted?.push(value);
   }
   stats.sorted?.sort((a, b) => a - b);
-  cached.fields.set(name, stats);
+  cached.fields.set(field, stats);
   return stats;
 }
 
@@ -75,7 +88,14 @@ function countAtLeast(sorted: number[], value: number) {
 
 const counts = new WeakMap<
   KeplerTable,
-  {filters: Filter[]; layers: Layer[]; revision: number; rows: number[]}
+  {
+    filters: Filter[];
+    layers: Layer[];
+    revision: number;
+    rows: number[];
+    byLayer?: Record<string, number[]>;
+    base?: number[];
+  }
 >();
 
 /** Resolve against the current data frame, never the elapsed camera-tour clock. */
@@ -167,16 +187,31 @@ export function getAnnotationReadoutValues(
       ) {
         // CPU evaluation includes GPU time/range filters and polygon visibility.
         // Copy first: reading captions must not mutate the Redux dataset cache.
-        const filtered = copyTable(table).filterTableCPU(datasetFilters, layers);
+        const copy = copyTable(table);
+        // A projected time window can differ from the editor's CPU selection.
+        // Keep polygon indexes before the export helper unions targeted layers.
+        const project = datasetFilters.some(f => changedFilters.has(f.id) || f.type === 'polygon');
+        const filtered = project
+          ? copy.filterTable(datasetFilters, layers, {cpuOnly: true, ignoreDomain: true})
+          : copy.filterTableCPU(datasetFilters, layers);
         cached = {
           filters: datasetFilters,
           layers,
           revision: table.dataRevision,
-          rows: filtered.filteredIdxCPU ?? []
+          ...(project
+            ? {base: filtered.filteredIndex, byLayer: filtered.filteredIndexByLayer}
+            : {}),
+          rows: project
+            ? mergePolygonLayerIndexes(filtered.filteredIndex, filtered.filteredIndexByLayer)
+            : filtered.filteredIdxCPU ?? []
         };
         counts.set(table, cached);
       }
-      const rows = all ? table.allIndexes : cached?.rows ?? [];
+      const rows = all
+        ? table.allIndexes
+        : layer && cached?.byLayer && Object.prototype.hasOwnProperty.call(cached.byLayer, layer.id)
+        ? cached.byLayer[layer.id]
+        : (layer ? cached?.base : undefined) ?? cached?.rows ?? [];
       if (readout.type === 'count') {
         values[annotation.id] = String(rows.length);
       } else if (readout.type === 'aggregate') {

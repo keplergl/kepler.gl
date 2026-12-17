@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {Int64, Uint64, Table, vectorFromArray} from 'apache-arrow';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {Annotation, Filter} from '@kepler.gl/types';
-import {KeplerTable} from '@kepler.gl/table';
+import {copyTable, KeplerTable} from '@kepler.gl/table';
 import {getAnnotationReadoutValues} from './annotation-readout';
 
 const caption = {
@@ -314,4 +315,125 @@ test('progress follows the export clock on reverse seeks and clamps after the en
   expect(
     [0, 10000, 24000, 5000].map(t => getAnnotationReadoutValues([item], {}, t).caption)
   ).toEqual(['0%', '50%', '100%', '25%']);
+});
+
+test('all-scope summaries reuse normalized values across projected table wrappers', async () => {
+  const table = new KeplerTable({info: {id: 'data'}, color: [0, 0, 0]});
+  await table.importData({
+    data: {fields: [{name: 'n', type: 'integer', analyzerType: 'INT'}], rows: [[1], [2], [null]]}
+  });
+  const read = jest.fn(({index}) => [10, 20, null][index]);
+  table.fields[0].valueAccessor = read;
+  const item = {
+    ...caption,
+    readout: {
+      type: 'aggregate',
+      dataId: 'data',
+      field: 'n',
+      operation: 'sum',
+      scope: 'all'
+    } as const
+  };
+  const sum = () =>
+    getAnnotationReadoutValues([item], {datasets: {data: copyTable(table)}}).caption;
+  expect(sum()).toBe('30');
+  expect(sum()).toBe('30');
+  expect(read).toHaveBeenCalledTimes(3);
+  table.fields[0] = {...table.fields[0], valueAccessor: () => 4};
+  expect(sum()).toBe('12');
+});
+
+test('CPU time windows follow export and seek without changing editor rows', async () => {
+  const table = new KeplerTable({info: {id: 'data'}, color: [0, 0, 0]});
+  await table.importData({
+    data: {fields: [{name: 'n', type: 'integer', analyzerType: 'INT'}], rows: [[0], [1000], [2000]]}
+  });
+  const filter = {
+    id: 't',
+    type: 'timeRange',
+    dataId: ['data'],
+    name: ['n'],
+    fieldIdx: [0],
+    enabled: true,
+    gpu: false,
+    domain: [0, 2000],
+    value: [0, 1000],
+    propertyTransitions: {
+      dataTime: [
+        {
+          id: 't1',
+          startTimeMs: 0,
+          endTimeMs: 1000,
+          startValue: 1000,
+          endValue: 2000,
+          easing: 'linear'
+        }
+      ]
+    }
+  } as unknown as Filter;
+  table.filterTable([filter], []);
+  const item = {
+    ...caption,
+    readout: {type: 'aggregate', dataId: 'data', field: 'n', operation: 'sum'} as const
+  };
+  expect(
+    [0, 1000, 0].map(
+      t =>
+        getAnnotationReadoutValues([item], {datasets: {data: table}, filters: [filter]}, t).caption
+    )
+  ).toEqual(['1,000', '3,000', '1,000']);
+  expect(table.filteredIndex).toEqual([0, 1]);
+});
+test('layer thresholds use individual polygon rows while the dataset count uses their union', async () => {
+  const table = new KeplerTable({info: {id: 'data'}, color: [0, 0, 0]});
+  await table.importData({
+    data: {fields: [{name: 'n', type: 'integer', analyzerType: 'INT'}], rows: [[1], [2], [3]]}
+  });
+  const layers = ['a', 'b'].map(
+    id =>
+      ({
+        id,
+        config: {dataId: 'data', visConfig: {level: 0}},
+        getPresentationMetrics: () => [{id: 'above', property: 'level', thresholdField: 'n'}]
+      } as any)
+  );
+  const items = layers.map(({id}) => ({
+    ...caption,
+    id,
+    readout: {type: 'layer', layerId: id, metric: 'above'} as const
+  }));
+  const filter = jest
+    .spyOn(KeplerTable.prototype, 'filterTable')
+    .mockImplementation(function (this: KeplerTable) {
+      this.filteredIndexByLayer = {a: [0], b: [1, 2]};
+      return this;
+    });
+  try {
+    expect(
+      getAnnotationReadoutValues(
+        [...items, {...caption, readout: {type: 'count', dataId: 'data'}}],
+        {datasets: {data: table}, layers, filters: [{type: 'polygon', dataId: ['data']} as Filter]}
+      )
+    ).toEqual({a: '1', b: '2', caption: '3'});
+    expect(filter).toHaveBeenCalledTimes(1);
+    expect(table.filteredIndexByLayer).toEqual({});
+  } finally {
+    filter.mockRestore();
+  }
+});
+
+test.each([new Int64(), new Uint64()])('uses Arrow %s numeric values and skips nulls', type => {
+  const n = vectorFromArray([10n, 20n, null], type);
+  const data = new KeplerTable({info: {id: 'data'}, color: [0, 0, 0]}).updateSchema({
+    fields: [{name: 'n', type: 'integer'}],
+    rows: [],
+    cols: [n],
+    arrowTable: new Table({n})
+  });
+  expect(data.dataContainer.valueAt(0, 0)).toBe(10n);
+  const item = {
+    ...caption,
+    readout: {type: 'aggregate', dataId: 'data', field: 'n', operation: 'average'} as const
+  };
+  expect(getAnnotationReadoutValues([item], {datasets: {data}}).caption).toBe('15');
 });

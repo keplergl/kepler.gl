@@ -34,7 +34,8 @@ import {
   isAnnotationWithArm
 } from '@kepler.gl/constants';
 import {VisState} from '@kepler.gl/schemas';
-import {makePresentation, presentationTemplates, getCameraTourDuration} from '@kepler.gl/utils';
+import {makePresentation, presentationTemplates} from '@kepler.gl/utils';
+import {getAnimationExportDuration} from '../modals/camera-tour-export';
 import {MapState} from '@kepler.gl/types';
 
 import {withState} from '../injector';
@@ -875,6 +876,7 @@ function ElevationSettings({
 }
 
 function CaptionSettings({
+  durationMs,
   layers = [],
   annotation,
   datasets,
@@ -884,6 +886,7 @@ function CaptionSettings({
   annotation: Annotation;
   datasets: VisState['datasets'];
   layers?: VisState['layers'];
+  durationMs: number;
   intl: IntlShape;
   onChange: (changes: Partial<Annotation>) => void;
 }) {
@@ -949,15 +952,18 @@ function CaptionSettings({
     searchable: false
   };
   function choose<T extends string>(
+    key: string,
     title: string,
     value: string,
     options: readonly T[],
     patch: (id: T) => void
   ) {
+    const id = annotation.id + '-readout-' + key;
     return (
       <StyledConfigRow>
-        <StyledConfigLabel>{title}</StyledConfigLabel>
+        <StyledConfigLabel id={id}>{title}</StyledConfigLabel>
         <StyledSelect
+          aria-labelledby={id}
           {...selectProps}
           options={options.map(id => ({id, label: id}))}
           selectedItems={{id: value, label: value}}
@@ -1027,8 +1033,11 @@ function CaptionSettings({
       {annotation.kind !== AnnotationKind.RULER || annotation.showCustomText ? (
         <>
           <StyledConfigRow>
-            <StyledConfigLabel>{label('content', 'Content')}</StyledConfigLabel>
+            <StyledConfigLabel id={annotation.id + '-readout-content'}>
+              {label('content', 'Content')}
+            </StyledConfigLabel>
             <StyledSelect
+              aria-labelledby={annotation.id + '-readout-content'}
               {...selectProps}
               options={sources}
               selectedItems={sources.find(
@@ -1048,8 +1057,7 @@ function CaptionSettings({
                   onChange({
                     readout: {type: 'layer', layerId: metrics[0].layerId, metric: metrics[0].metric}
                   });
-                if (source === 'progress')
-                  onChange({readout: {type: 'progress', durationMs: 20000}});
+                if (source === 'progress') onChange({readout: {type: 'progress', durationMs}});
                 if (source === 'static') onChange({readout: undefined});
                 if (source === 'time') onChange({readout: {type: 'time', format: 'YYYY-MM-DD'}});
                 if (source === 'count' && datasetOptions.length) {
@@ -1061,8 +1069,11 @@ function CaptionSettings({
           {source?.type === 'aggregate' ? (
             <>
               <StyledConfigRow>
-                <StyledConfigLabel>{label('field', 'Field')}</StyledConfigLabel>
+                <StyledConfigLabel id={annotation.id + '-readout-field'}>
+                  {label('field', 'Field')}
+                </StyledConfigLabel>
                 <StyledSelect
+                  aria-labelledby={annotation.id + '-readout-field'}
                   {...selectProps}
                   searchable
                   options={numeric}
@@ -1077,18 +1088,21 @@ function CaptionSettings({
                 />
               </StyledConfigRow>
               {choose(
+                'operation',
                 label('operation', 'Operation'),
                 source.operation,
                 ['sum', 'average', 'min', 'max'] as const,
                 operation => onChange({readout: {...source, operation}})
               )}
               {choose(
+                'scope',
                 label('scope', 'Scope'),
                 source.scope ?? 'filtered',
                 ['filtered', 'all'] as const,
                 scope => onChange({readout: {...source, scope}})
               )}
               {choose(
+                'format',
                 label('format', 'Format'),
                 source.format ?? 'number',
                 ['number', 'percent', 'usd'] as const,
@@ -1097,8 +1111,11 @@ function CaptionSettings({
             </>
           ) : source?.type === 'layer' ? (
             <StyledConfigRow>
-              <StyledConfigLabel>{label('metric', 'Layer value')}</StyledConfigLabel>
+              <StyledConfigLabel id={annotation.id + '-readout-metric'}>
+                {label('metric', 'Layer value')}
+              </StyledConfigLabel>
               <StyledSelect
+                aria-labelledby={annotation.id + '-readout-metric'}
                 {...selectProps}
                 searchable
                 options={metrics}
@@ -1316,6 +1333,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
       };
     }, [mapState, getInternalViewState]);
 
+    const durationMs = getAnimationExportDuration(visState) || 20000;
     const [templatesOpen, setTemplatesOpen] = React.useState(false);
     const applyTemplate = (template: (typeof presentationTemplates)[number]) => {
       const dataset = Object.values(visState.datasets || {}).find(
@@ -1325,10 +1343,15 @@ export default function AnnotationManagerFactory(): React.FC<any> {
         template,
         dataset?.label || 'Map title',
         dataset?.id,
-        getCameraTourDuration(visState.cameraTour) || 20000
+        durationMs
       );
       for (const item of items.reverse())
-        visStateActions.addAnnotation({...item, mapIndex: addPlacement?.mapIndex});
+        visStateActions.addAnnotation({
+          ...item,
+          ...(mapState.isSplit && mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE
+            ? {showOnBothMaps: true}
+            : {mapIndex: addPlacement?.mapIndex})
+        });
       setTemplatesOpen(false);
     };
     const handleAddAnnotation = () => {
@@ -1638,6 +1661,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                       {annotation.kind === AnnotationKind.TEXT ? (
                         <CaptionSettings
                           layers={visState.layers}
+                          durationMs={durationMs}
                           annotation={annotation}
                           datasets={visState.datasets}
                           intl={intl}
@@ -1807,6 +1831,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                       {annotation.kind !== AnnotationKind.TEXT ? (
                         <CaptionSettings
                           layers={visState.layers}
+                          durationMs={durationMs}
                           annotation={annotation}
                           datasets={visState.datasets}
                           intl={intl}

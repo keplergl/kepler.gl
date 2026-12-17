@@ -119,7 +119,7 @@ export function legacyReliefCaptions(layer: SavedLayer, durationMs: number) {
   const start = track?.startTimeMs ?? 0,
     end = track?.endTimeMs ?? durationMs;
   const boundary = (fraction: number) => {
-    if (track?.easing === 'easeInOut') {
+    if (track && (track.easing ?? 'easeInOut') === 'easeInOut') {
       let lo = 0,
         hi = 1;
       for (let i = 0; i < 24; i++) {
@@ -133,7 +133,8 @@ export function legacyReliefCaptions(layer: SavedLayer, durationMs: number) {
   };
   const times = [0, boundary(0.2), boundary(0.74)];
   lines.forEach((line: string, i: number) => {
-    const item = text(line, 'top-left', 396, 15);
+    const item = text(line, 'bottom-left', 100, 15);
+    item.isVisible = i === 0;
     const fade = (t: number, show: boolean) => ({
       id: 'fade-' + t,
       startTimeMs: Math.max(0, t - 150),
@@ -142,7 +143,16 @@ export function legacyReliefCaptions(layer: SavedLayer, durationMs: number) {
       startValue: show ? 0 : 1,
       endValue: show ? 1 : 0
     });
+    const toggle = (time: number, show: boolean) => ({
+      ...fade(time, show),
+      id: 'visibility-' + time,
+      startTimeMs: time
+    });
     item.propertyTransitions = {
+      isVisible: [
+        ...(i ? [toggle(Math.max(0, times[i] - 150), true)] : []),
+        ...(i < lines.length - 1 ? [toggle(times[i + 1], false)] : [])
+      ],
       opacity: [
         ...(i ? [fade(times[i], true)] : []),
         ...(i < lines.length - 1 ? [fade(times[i + 1], false)] : [])
@@ -153,11 +163,11 @@ export function legacyReliefCaptions(layer: SavedLayer, durationMs: number) {
   return entries.map((item, i) => ({
     ...item,
     id: 'relief-' + layer.id + '-' + i,
-    isVisible: true,
+    isVisible: item.isVisible ?? true,
     autoSize: true,
     autoSizeY: true,
     textWidth: 220,
-    textHeight: 32,
+    textHeight: 0,
     lineWidth: 1,
     lineColor: '#ffffff'
   }));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
+import {getAnimatedVisibility, DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
 
 import {
   addAnnotation,
@@ -1241,4 +1241,28 @@ test('imports the experimental H3 title and layer metrics only once', () => {
   const again = visStateSchema.v1.load({...visState, annotations: first.annotations} as any)
     .visState as any;
   expect(again.annotations).toHaveLength(4);
+  expect(first.annotations[1].textHeight).toBeFalsy();
+  const old = visState.layers[0];
+  const track = {id: 'water', startTimeMs: 0, endTimeMs: 10000, startValue: 0, endValue: -5000};
+  const migrated = visStateSchema.v1.load({
+    layers: [
+      {
+        ...old,
+        config: {
+          ...old.config,
+          propertyTransitions: {waterLevel: [track]},
+          visConfig: {...old.config.visConfig, reliefCaptions: 'start|middle|end'}
+        }
+      }
+    ]
+  } as any).visState as any;
+  const lines = migrated.annotations.slice(-3);
+  for (const line of lines) expect(720 - 2 * line.viewport.margin[1]).toBeGreaterThan(0);
+  const visible = (t: number | null) =>
+    lines.filter(a => getAnimatedVisibility(a, t)).map(a => a.label);
+  expect(visible(null)).toEqual(['start']);
+  expect(visible(2300)).toEqual(['start']);
+  expect(visible(5000)).toEqual(['middle']);
+  expect(visible(9000)).toEqual(['end']);
+  expect(visible(0)).toEqual(['start']);
 });
