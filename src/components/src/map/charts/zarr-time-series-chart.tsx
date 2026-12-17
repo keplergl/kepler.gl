@@ -7,7 +7,7 @@ import styled from 'styled-components';
 import {CHART_COLORS, ChartBin, ChartRenderer} from '@kepler.gl/charts';
 import type {ZarrLayer} from '@kepler.gl/layers';
 
-type Query = NonNullable<ReturnType<ZarrLayer['getHoverData']>>['zarrTimeSeries'];
+type Query = NonNullable<NonNullable<ReturnType<ZarrLayer['getHoverData']>>['zarrTimeSeries']>;
 type Points = Awaited<ReturnType<Query['read']>>;
 
 const ChartWrap = styled.div`
@@ -16,14 +16,41 @@ const ChartWrap = styled.div`
   margin-top: 4px;
 `;
 
-/** Time-positioned bins; NoData samples break the line instead of plotting. */
-export function toTimeSeriesBins(points: Points): ChartBin[] | null {
+const MESSAGES = {
+  time: {
+    title: {id: 'mapPopover.variableOverTime', defaultMessage: '{variable} over time'},
+    partial: {
+      id: 'mapPopover.partialSeries',
+      defaultMessage:
+        'Showing {count, number} of {total, number} time steps around the current time.'
+    },
+    loading: {id: 'mapPopover.loadingSeries', defaultMessage: 'Loading time series…'},
+    failed: {id: 'mapPopover.failedSeries', defaultMessage: 'Could not load the time series.'}
+  },
+  profile: {
+    title: {id: 'mapPopover.variableByDimension', defaultMessage: '{variable} by {dimension}'},
+    partial: {
+      id: 'mapPopover.partialProfile',
+      defaultMessage: 'Showing {count, number} of {total, number} levels around the current level.'
+    },
+    loading: {id: 'mapPopover.loadingProfile', defaultMessage: 'Loading profile…'},
+    failed: {id: 'mapPopover.failedProfile', defaultMessage: 'Could not load the profile.'}
+  }
+};
+
+/** Positioned bins; NoData samples break the line instead of plotting. */
+export function toTimeSeriesBins(points: Points, query?: Query): ChartBin[] | null {
   if (!points.some(point => point.y !== null)) return null;
   const withClock = points.some(point => point.x % 86400000 !== 0);
-  return points.map(({x, y}) => {
+  const units = query?.units ? ` ${query.units}` : '';
+  const label = (x: number) => {
+    if (query?.kind === 'profile') return `${query.dimension} ${Number(x.toPrecision(6))}${units}`;
     const iso = new Date(x).toISOString();
+    return withClock ? `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC` : iso.slice(0, 10);
+  };
+  return points.map(({x, y}) => {
     return {
-      key: withClock ? `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC` : iso.slice(0, 10),
+      key: label(x),
       value: y ?? 0,
       count: 1,
       color: CHART_COLORS[0],
@@ -41,7 +68,7 @@ export default function ZarrTimeSeriesChart({query}: {query: Query}) {
     query
       .read(controller.signal)
       .then(points => {
-        if (!controller.signal.aborted) setResult({query, bins: toTimeSeriesBins(points)});
+        if (!controller.signal.aborted) setResult({query, bins: toTimeSeriesBins(points, query)});
       })
       .catch(() => {
         if (!controller.signal.aborted) setResult({query});
@@ -49,30 +76,32 @@ export default function ZarrTimeSeriesChart({query}: {query: Query}) {
     return () => controller.abort();
   }, [query]);
 
-  const title = intl.formatMessage(
-    {id: 'mapPopover.variableOverTime', defaultMessage: '{variable} over time'},
-    {variable: query.variable}
-  );
+  const messages = MESSAGES[query.kind];
+  const title = intl.formatMessage(messages.title, {
+    variable: query.variable,
+    dimension: query.dimension
+  });
   return (
     <div role="group" aria-label={title}>
       <strong>{title}</strong>
       {query.fixedDimensions.length > 0 && <div>{query.fixedDimensions.join(', ')}</div>}
       {query.window.count < query.window.total && (
-        <div>
-          <FormattedMessage
-            id="mapPopover.partialSeries"
-            defaultMessage="Showing {count, number} of {total, number} time steps around the current time."
-            values={query.window}
-          />
-        </div>
+        <div>{intl.formatMessage(messages.partial, query.window)}</div>
       )}
       {result?.query !== query ? (
-        <div role="status">
-          <FormattedMessage id="mapPopover.loadingSeries" defaultMessage="Loading time series…" />
-        </div>
+        <div role="status">{intl.formatMessage(messages.loading)}</div>
       ) : result.bins ? (
         <ChartWrap>
-          <ChartRenderer data={{kind: 'line', bins: result.bins, timeAxis: true}} />
+          <ChartRenderer
+            data={{
+              kind: 'line',
+              bins: result.bins,
+              timeAxis: query.kind !== 'profile',
+              ...(query.kind === 'profile' && {
+                xLabel: query.units ? `${query.dimension} (${query.units})` : query.dimension
+              })
+            }}
+          />
         </ChartWrap>
       ) : result.bins === null ? (
         <div role="status">
@@ -82,12 +111,7 @@ export default function ZarrTimeSeriesChart({query}: {query: Query}) {
           />
         </div>
       ) : (
-        <div role="status">
-          <FormattedMessage
-            id="mapPopover.failedSeries"
-            defaultMessage="Could not load the time series."
-          />
-        </div>
+        <div role="status">{intl.formatMessage(messages.failed)}</div>
       )}
     </div>
   );

@@ -97,7 +97,7 @@ export {
   zarrVisConfigs
 } from './zarr-layer/zarr-layer';
 export {default as ZarrLayerIcon} from './zarr-layer/zarr-layer-icon';
-export {getTimeWindow} from './zarr-layer/zarr-time-series';
+export {findVerticalDimension, getTimeWindow} from './zarr-layer/zarr-time-series';
 export {applyZarrColormap, estimateZarrDataRange} from './zarr-layer/zarr-colormap';
 export type {ZarrColormapOptions, ZarrTileImage} from './zarr-layer/zarr-colormap';
 export {
