@@ -56,7 +56,8 @@ export default class MouseEventHandler {
 
   handleMouseDown: ReactMouseEventHandler = (e: MouseEvent) => {
     // Leave right and middle clicks to the browser, e.g. for the context menu.
-    if (e.button !== 0) return;
+    // Synthetic events may omit the button, so treat a missing one as primary.
+    if (e.button) return;
     // Stop the browser starting a text selection that can take over the drag.
     e.preventDefault();
     document.addEventListener('mouseup', this.mouseup);
