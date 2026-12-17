@@ -197,7 +197,7 @@ describe('globe view transitions', () => {
   }
 
   test('moves the actual basemap and point with the same projection and reverses continuously into a pitched map', () => {
-    expect(getApplicationConfig().enableGlobeViewTransition).toBe(true);
+    expect(getApplicationConfig().enableViewTransitions).toBe(true);
     const map = setup();
     map.switchTo(true);
     const layers = map.props().layers;
@@ -686,7 +686,7 @@ describe('globe view transitions', () => {
   ])(
     'uses the selected $mode projection on the first render with transitions disabled',
     ({globe, pitch}) => {
-      initApplicationConfig({enableGlobeViewTransition: false});
+      initApplicationConfig({enableViewTransitions: false});
       const onDeckRender = jest.fn(props => props);
       const model = new ScenegraphLayer({id: 'model'});
       const generateDeckGLLayers = jest.fn((_props: {mapState: typeof INITIAL_MAP_STATE}) => [
@@ -718,7 +718,7 @@ describe('globe view transitions', () => {
   test.each(['disabled', 'reduced motion', 'export', 'uninitialized', 'custom views'])(
     'switches immediately for %s',
     reason => {
-      if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
+      if (reason === 'disabled') initApplicationConfig({enableViewTransitions: false});
       if (reason === 'reduced motion')
         window.matchMedia = () => ({matches: true} as MediaQueryList);
       const map = setup({
@@ -756,7 +756,7 @@ describe('globe view transitions', () => {
   });
 
   test.each([true, false])('keeps a host overlay on the map root with transitions %s', enabled => {
-    initApplicationConfig({enableGlobeViewTransition: enabled, enableMapScale: false});
+    initApplicationConfig({enableViewTransitions: enabled, enableMapScale: false});
     const HostMap = () => null;
     const map = setup(
       {
@@ -1119,7 +1119,7 @@ describe('Top and 3D view transitions', () => {
   }
 
   test('tilts the camera into 3D and stops steering deck.gl once the transition starts', () => {
-    expect(getApplicationConfig().enableMapViewModeTransition).toBe(true);
+    expect(getApplicationConfig().enableViewTransitions).toBe(true);
     const map = setup();
     map.update(toggle);
     const viewState = map.viewState();
@@ -1262,7 +1262,7 @@ describe('Top and 3D view transitions', () => {
   test.each(['disabled', 'reduced motion', 'export', 'custom views', 'config load', 'globe'])(
     'switches immediately for %s',
     reason => {
-      if (reason === 'disabled') initApplicationConfig({enableMapViewModeTransition: false});
+      if (reason === 'disabled') initApplicationConfig({enableViewTransitions: false});
       if (reason === 'reduced motion')
         window.matchMedia = () => ({matches: true} as MediaQueryList);
       const start =

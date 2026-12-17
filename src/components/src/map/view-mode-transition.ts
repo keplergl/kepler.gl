@@ -118,7 +118,7 @@ function cameraMoved(before: MapState, after: MapState, index?: number) {
 
 function canAnimateViewMode(props: ViewModeProps) {
   return Boolean(
-    getApplicationConfig().enableMapViewModeTransition &&
+    getApplicationConfig().enableViewTransitions &&
       canAnimateCamera(props) &&
       !props.isExport &&
       typeof window !== 'undefined' &&

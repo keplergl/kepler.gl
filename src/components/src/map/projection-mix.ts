@@ -82,7 +82,7 @@ export function canAnimateCamera({
 }
 
 export function canTransitionView(props: ProjectionProps) {
-  return Boolean(getApplicationConfig().enableGlobeViewTransition && canAnimateCamera(props));
+  return Boolean(getApplicationConfig().enableViewTransitions && canAnimateCamera(props));
 }
 
 export function getProjectionState(
