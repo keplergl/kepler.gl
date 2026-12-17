@@ -920,11 +920,17 @@ export default class TripLayer extends Layer {
     const billboardWidthFactor = visConfig.billboard ? PROJECTED_PIXEL_SIZE_MULTIPLIER : 1;
 
     const {useShortestPath} = visConfig;
+    const globe = Boolean(mapState.globe?.enabled);
     const layerProps = {
       ...baseLayerProps,
       ...data,
-      data: useShortestPath ? this.getTripTrails(data.data) : data.data,
-      getPath: d => d[TRIP_SEGMENT]?.path ?? data.getPath(d),
+      data: useShortestPath ? this.getTripTrails(data.data, globe) : data.data,
+      // Globe paths already contain the grid vertices used by the timestamp and stroke accessors.
+      ...(useShortestPath && globe && {_pathType: 'open' as const}),
+      getPath: d => {
+        const path = d[TRIP_SEGMENT]?.path;
+        return globe && path ? path.flatMap(([x, y, z]) => [x, y, z]) : path ?? data.getPath(d);
+      },
       getTimestamps: d => {
         const times = data.getTimestamps(d[TRIP_SEGMENT]?.object ?? d) || [];
         const path = d[TRIP_SEGMENT]?.path;

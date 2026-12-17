@@ -89,6 +89,14 @@ export const TRIP_SEGMENT = Symbol('tripSegment');
 const needsTripWrapping = (feature: Feature<LineString>) =>
   needsWrapping(feature.geometry.coordinates);
 
+// Use the globe view's 5° grid and interpolate the source vertex index along with XYZ.
+const getGlobeTripPath = weakMapMemoize((points: number[][], hasVertexIndices: boolean) => {
+  if (!points?.length) return [];
+  const xyzi = points.flatMap(([x, y, z, vertex], i) => [x, y, z ?? 0, hasVertexIndices ? vertex : i]);
+  const grid = cutPolylineByGrid(xyzi, {size: 4, gridResolution: 5}) as number[];
+  return Array.from({length: grid.length / 4}, (_, i) => grid.slice(i * 4, i * 4 + 4));
+});
+
 function tripRow(object: Feature<LineString>, index: number, path: number[][] | null) {
   // deck.gl uses __source.index to pick and count the original trip across all its parts.
   const source = {object, index, path};
@@ -96,27 +104,26 @@ function tripRow(object: Feature<LineString>, index: number, path: number[][] | 
 }
 
 export function createTripTrailsSelector() {
-  // Reuse uncut rows while their source and picking index stay the same.
+  // Reuse rows while their path, source and picking index stay the same.
   let previous: ReturnType<typeof tripRow>[] = [];
   return lruMemoize(
-    (features: Feature<LineString>[]) => {
-      if (!features.some(needsTripWrapping)) {
+    (features: Feature<LineString>[], globe: boolean) => {
+      if (!globe && !features.some(needsTripWrapping)) {
         previous = [];
         return features;
       }
       const rows: typeof previous = [];
       features.forEach((object, index) => {
-        if (needsTripWrapping(object)) {
-          for (const path of cutTripPath(object.geometry.coordinates)) {
-            rows.push(tripRow(object, index, path));
-          }
-        } else {
+        const points = object.geometry.coordinates;
+        const parts = needsTripWrapping(object) ? cutTripPath(points) : [null];
+        for (const part of parts) {
+          const path = globe ? getGlobeTripPath(part ?? points, part !== null) : part;
           const row = previous[rows.length];
           const source = row?.[TRIP_SEGMENT];
           rows.push(
-            source?.object === object && source.index === index && !source.path
+            source?.object === object && source.index === index && source.path === path
               ? row
-              : tripRow(object, index, null)
+              : tripRow(object, index, path)
           );
         }
       });

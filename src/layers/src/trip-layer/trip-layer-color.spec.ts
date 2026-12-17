@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {LayerManager} from '@deck.gl/core';
+import {device} from '@deck.gl/test-utils';
+import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
 import TripLayer from './trip-layer';
 import {
   getAnimationDomainFromTimestamps,
@@ -290,8 +293,44 @@ describe('TripLayer saved maps', () => {
       mapState,
       animationConfig
     });
-    return {trail: trail.props, models, layer, dataset, animationConfig};
+    return {trail: trail.props, deckTrail: trail, models, layer, dataset, animationConfig};
   }
+
+  test('keeps the globe trail and marker in sync from 170°E to 170°W', () => {
+    const {map} = savedRoute([170, -170], true);
+    map.config.config.mapState.globe = {enabled: true};
+    enableModel(map);
+    const {
+      deckTrail,
+      models: [marker]
+    } = reopen(map, 15);
+    const viewport = new KeplerGlobeView({resolution: 5}).makeViewport({
+      width: 800,
+      height: 600,
+      viewState: {longitude: 180, latitude: 0, zoom: 1}
+    });
+    const manager = new LayerManager(device, {viewport});
+    try {
+      manager.setLayers([deckTrail]);
+      const {vertexPositions, timestamps} = deckTrail.getAttributeManager().getAttributes();
+      const vertices = Array.from({length: deckTrail.state.numInstances}, (_, i) => [
+        vertexPositions.value[i * 3],
+        timestamps.value[i]
+      ]);
+      expect(vertices).toEqual([
+        [170, 0],
+        [175, 15000],
+        [180, 30000],
+        [-180, 30000],
+        [-175, 45000],
+        [-170, 60000]
+      ]);
+      const longitude = marker.props.getPosition(marker.props.data[0])[0];
+      expect(vertices).toContainEqual([longitude, deckTrail.props.currentTime]);
+    } finally {
+      manager.finalize();
+    }
+  });
 
   test('keeps a seam-starting marker finite when no part covers its vertex', () => {
     const points = [
