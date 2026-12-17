@@ -21,7 +21,12 @@ type MouseEventHandlerProps = {
   toggleMouseOver: () => void;
   track: RefObject<StyleRangeSliderType | null>;
   setAnchor?: null | ((distance: number) => void);
+  // Called with the press position when the pointer is released without dragging.
+  onClick?: null | ((distance: number) => void);
 };
+
+// Pointer travel, in pixels, that still counts as a click rather than a drag.
+const CLICK_TOLERANCE = 3;
 
 export default class MouseEventHandler {
   private vertical: boolean;
@@ -29,19 +34,24 @@ export default class MouseEventHandler {
   private toggleMouseOver: () => void;
   private track: RefObject<StyleRangeSliderType | null>;
   private setAnchor: null | ((distance: number) => void); // Set correct type
+  private onClick: null | ((distance: number) => void);
+  private pressPos = 0;
+  private dragging = false;
 
   constructor({
     vertical = false,
     valueListener = nope,
     toggleMouseOver = nope,
     track,
-    setAnchor = null
+    setAnchor = null,
+    onClick = null
   }: MouseEventHandlerProps) {
     this.vertical = vertical;
     this.valueListener = valueListener;
     this.toggleMouseOver = toggleMouseOver;
     this.track = track;
     this.setAnchor = setAnchor;
+    this.onClick = onClick;
   }
 
   handleMouseDown: ReactMouseEventHandler = (e: MouseEvent) => {
@@ -49,12 +59,37 @@ export default class MouseEventHandler {
     e.preventDefault();
     document.addEventListener('mouseup', this.mouseup);
     document.addEventListener('mousemove', this.mousemove);
+    this.press(this.getMousePos(e));
+  };
+
+  private press(pos: number) {
+    this.pressPos = pos;
+    // Without a click callback every movement is a drag, as before.
+    this.dragging = !this.onClick;
     if (this.setAnchor) {
-      const pos = this.getMousePos(e);
       this.setAnchor(this.getDistanceToTrack(pos));
     }
     this.toggleMouseOver();
-  };
+  }
+
+  private move(pos: number) {
+    if (!this.dragging) {
+      // Ignore jitter so a click does not also nudge the value.
+      if (Math.abs(pos - this.pressPos) <= CLICK_TOLERANCE) return;
+      this.dragging = true;
+    }
+    this.valueListener(this.getDistanceToTrack(pos));
+  }
+
+  // Returns true when the press ended as a click.
+  private release() {
+    this.toggleMouseOver();
+    if (this.onClick && !this.dragging) {
+      this.onClick(this.getDistanceToTrack(this.pressPos));
+      return true;
+    }
+    return false;
+  }
 
   private getMousePos(e: MouseEvent) {
     return this.vertical ? e.clientY : e.clientX;
@@ -67,7 +102,7 @@ export default class MouseEventHandler {
   private mouseup = () => {
     document.removeEventListener('mouseup', this.mouseup);
     document.removeEventListener('mousemove', this.mousemove);
-    this.toggleMouseOver();
+    this.release();
   };
 
   private getDistanceToTrack(pos: number) {
@@ -80,30 +115,25 @@ export default class MouseEventHandler {
 
   private mousemove = (e: MouseEvent) => {
     e.preventDefault();
-    const pos = this.getMousePos(e);
-    this.valueListener(this.getDistanceToTrack(pos));
+    this.move(this.getMousePos(e));
   };
 
   handleTouchStart: TouchEventHandler = (e: TouchEvent) => {
-    // TODO: fix touch event
     document.addEventListener('touchend', this.touchend);
     document.addEventListener('touchmove', this.touchmove);
-    if (this.setAnchor) {
-      const pos = this.getTouchPosition(e);
-      this.setAnchor(this.getDistanceToTrack(pos));
-    }
-    this.toggleMouseOver();
+    this.press(this.getTouchPosition(e));
   };
 
   private touchmove = (e: TouchEvent) => {
-    // TODO: touch not tested
-    const pos = this.getTouchPosition(e);
-    this.valueListener(this.getDistanceToTrack(pos));
+    this.move(this.getTouchPosition(e));
   };
 
-  private touchend = () => {
+  private touchend = (e: TouchEvent) => {
     document.removeEventListener('touchend', this.touchend);
     document.removeEventListener('touchmove', this.touchmove);
-    this.toggleMouseOver();
+    if (this.release()) {
+      // The browser would otherwise replay the tap as mouse events and click again.
+      e.preventDefault();
+    }
   };
 }

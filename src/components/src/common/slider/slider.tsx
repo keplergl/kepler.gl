@@ -7,6 +7,7 @@ import styled from 'styled-components';
 
 import SliderHandle from './slider-handle';
 import SliderBarHandle from './slider-bar-handle';
+import MouseEventHandler from './mouse-event';
 import {normalizeSliderValue, clamp, valueToPosition, positionToValue} from '@kepler.gl/utils';
 import type {SliderScaleConfig} from '@kepler.gl/utils';
 
@@ -23,6 +24,17 @@ const StyledRangeSlider = styled.div<StyledRangeSliderProps>`
   background-color: ${props => props.theme.sliderBarBgd};
   ${props => `${props.$vertical ? 'width' : 'height'}: ${props.theme.sliderBarHeight}px`};
   ${props => `${props.$vertical ? 'height' : 'width'}: 100%`};
+  cursor: pointer;
+
+  // Make the thin track as easy to click as the handles.
+  &::before {
+    content: '';
+    position: absolute;
+    inset: ${props =>
+      props.$vertical
+        ? `0 -${(props.theme.sliderHandleHeight - props.theme.sliderBarHeight) / 2}px`
+        : `-${(props.theme.sliderHandleHeight - props.theme.sliderBarHeight) / 2}px 0`};
+  }
 `;
 
 export type StyleRangeSliderType = typeof StyledRangeSlider & HTMLDivElement;
@@ -86,8 +98,17 @@ export default class Slider extends Component<SliderProps> {
   >();
   public track: RefObject<StyleRangeSliderType | null> = createRef<StyleRangeSliderType | null>();
 
+  private trackEvent: MouseEventHandler;
+
   constructor(public props: SliderProps) {
     super(props);
+    this.trackEvent = new MouseEventHandler({
+      vertical: props.vertical,
+      valueListener: noop,
+      toggleMouseOver: noop,
+      track: this.track,
+      onClick: this.trackClickListener
+    });
   }
 
   private setAnchor = (x: number) => {
@@ -190,6 +211,36 @@ export default class Slider extends Component<SliderProps> {
     }
   };
 
+  trackClickListener = (x: number) => {
+    const {disabled, isRanged, minValue, maxValue, value0, value1} = this.props;
+    const baseDistance = this.getBaseDistance();
+    if (disabled || baseDistance === 0 || minValue === maxValue) return;
+
+    if (!isRanged) {
+      this.slide1Listener(x);
+      return;
+    }
+
+    const start = this.getPositionFromValue(value0) * baseDistance;
+    const end = this.getPositionFromValue(value1) * baseDistance;
+    // Move the handle on the clicked side, or the nearest one when clicking between them.
+    // The end handle wins a tie, matching which handle is drawn on top.
+    if (x < start || (x <= end && x - start < end - x)) {
+      this.slide0Listener(x);
+    } else {
+      this.slide1Listener(x);
+    }
+  };
+
+  // Presses on a handle or the bar are handled by those elements.
+  private onTrackMouseDown = (e: React.MouseEvent) => {
+    if (e.target === e.currentTarget) this.trackEvent.handleMouseDown(e);
+  };
+
+  private onTrackTouchStart = (e: React.TouchEvent) => {
+    if (e.target === e.currentTarget) this.trackEvent.handleTouchStart(e);
+  };
+
   calcHandleLeft0 = (w: number, l: number) => {
     return w === 0
       ? `calc(${l}% - ${this.props.sliderHandleWidth / 2}px)`
@@ -228,7 +279,13 @@ export default class Slider extends Component<SliderProps> {
         $vertical={vertical}
         style={style}
       >
-        <StyledRangeSlider className="kg-range-slider" $vertical={vertical} ref={this.track}>
+        <StyledRangeSlider
+          className="kg-range-slider"
+          $vertical={vertical}
+          ref={this.track}
+          onMouseDown={this.onTrackMouseDown}
+          onTouchStart={this.onTrackTouchStart}
+        >
           <SliderHandle
             left={this.calcHandleLeft0(width, v0Left)}
             valueListener={this.slide0Listener}
@@ -255,6 +312,7 @@ export default class Slider extends Component<SliderProps> {
             vertical={vertical}
             track={this.track}
             setAnchor={this.setAnchor}
+            onClick={this.trackClickListener}
           />
         </StyledRangeSlider>
       </SliderWrapper>
