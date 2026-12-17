@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import * as DeckCore from '@deck.gl/core';
-import {clamp, degrees, radians, vec3, vec4} from '@math.gl/core';
+import {clamp, degrees, radians, vec4} from '@math.gl/core';
 import {MAX_LATITUDE} from '@math.gl/web-mercator';
 import {GLOBE_MAX_LATITUDE} from '@kepler.gl/constants';
 import {GLOBE_COMMON_RADIUS} from './globe-depth-disk-layer';
@@ -96,17 +96,21 @@ function centerForAnchor(
   const angle = Math.asin(clamp(sinAngle, -1, 1));
   const tilt = Math.atan2(north, up);
 
-  // The roots can lie on opposite meridians. The largest dot product gives
-  // the smallest angular displacement from the current center on the sphere.
-  const currentPosition = equatorViewport.projectPosition([current.longitude, current.latitude]);
+  // Pick the root that turns the camera least. Comparing center positions is
+  // not enough: a root past the pole (an upside-down camera on this meridian)
+  // and a north-up root on the opposite meridian can be the same point, as
+  // when the cursor is near the screen center, and only the first continues
+  // the current view. For north-up cameras the trace of the rotation between
+  // them, 1 + 2·cos(angle), is cos Δλ + (1 + cos Δλ)·cos Δφ.
+  const currentLat = radians(current.latitude);
   const [first, second] = [angle, (angle < 0 ? -Math.PI : Math.PI) - angle].map(root => {
     // Wrap to (-π, π]. A latitude past ±90° is a center beyond a pole.
     const lat = Math.atan2(Math.sin(root - tilt), Math.cos(root - tilt));
     const latitude = degrees(lat);
     const meridian = up * Math.cos(lat) - north * Math.sin(lat);
     const longitude = anchor[0] - degrees(Math.atan2(east, meridian));
-    const position = equatorViewport.projectPosition([longitude, latitude]);
-    return {longitude, latitude, alignment: vec3.dot(currentPosition, position)};
+    const cosLng = Math.cos(radians(longitude - current.longitude));
+    return {longitude, latitude, alignment: cosLng + (1 + cosLng) * Math.cos(lat - currentLat)};
   });
   const nearest = second.alignment > first.alignment ? second : first;
   return {longitude: nearest.longitude, latitude: nearest.latitude};

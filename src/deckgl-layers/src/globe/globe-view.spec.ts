@@ -114,6 +114,38 @@ describe('globe navigation', () => {
     }
   );
 
+  test.each([GLOBE_MAX_LATITUDE, -GLOBE_MAX_LATITUDE, 75])(
+    'at %s° keeps the meridian when one pan event carries a point from across the pole to the center',
+    latitude => {
+      const initial = createState({latitude, zoom: 0});
+      const start = makeViewport(initial.getViewportProps()).project([
+        180,
+        Math.sign(latitude) * 80
+      ]);
+      // Just short of the center, toward the pole, in a single event.
+      const result = initial
+        .panStart({pos: start})
+        .pan({pos: [400, 300 + Math.sign(latitude) * 5]});
+      expect(result.getViewportProps()).toMatchObject({
+        longitude: expect.closeTo(0, 6),
+        latitude: Math.sign(latitude) * GLOBE_MAX_LATITUDE
+      });
+    }
+  );
+
+  test.each([
+    [{latitude: 0}, [400, 299], [400, 300]],
+    [{latitude: 20}, [400, 300], [400, 301]],
+    [{latitude: 0}, [401, 300], [396, 304]]
+  ])('drags at %o from %o to %o near the screen center without flipping', (center, from, to) => {
+    const initial = createState({...center, zoom: 0});
+    const anchor = makeViewport(initial.getViewportProps()).unproject(from);
+    const props = initial.panStart({pos: from}).pan({pos: to}).getViewportProps();
+    const [x, y] = makeViewport(props).project(anchor);
+    expect(Math.hypot(x - to[0], y - to[1])).toBeLessThan(0.1);
+    expect(Math.abs(props.longitude)).toBeLessThan(10);
+  });
+
   test('keeps a point grabbed across the pole under the cursor while dragging away from the pole', () => {
     const initial = createState({latitude: GLOBE_MAX_LATITUDE, zoom: 0.5});
     const anchor = [180, 80];
