@@ -5,7 +5,7 @@ import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
-import {Deck, LayerManager, MapView, WebMercatorViewport} from '@deck.gl/core';
+import {Deck, LayerManager, LinearInterpolator, MapView, WebMercatorViewport} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits these exports.
 import {_GlobeViewport as GlobeViewport, OrthographicView} from '@deck.gl/core';
 import {GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
@@ -1040,6 +1040,176 @@ test('a pinned point tooltip follows a nested ancestor visibility switch', () =>
   expect(screen.queryByText('Pinned point')).toBeNull();
   view.rerender(popover(null));
   expect(screen.getByText('Pinned point')).toBeInTheDocument();
+});
+
+describe('Top and 3D view transitions', () => {
+  const originalConfig = {...getApplicationConfig()};
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    initApplicationConfig(originalConfig);
+    window.matchMedia = originalMatchMedia;
+    jest.useRealTimers();
+  });
+
+  const flat = {
+    ...INITIAL_MAP_STATE,
+    width: 640,
+    height: 480,
+    longitude: -122,
+    latitude: 37,
+    zoom: 9
+  };
+  const toggle = mapState => mapStateUpdaters.togglePerspectiveUpdater(mapState);
+
+  function setup(start = flat, extra = {}, index = 0) {
+    (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
+    const renderDeck = MapContainer.prototype._renderDeckOverlay;
+    let deckProps: any;
+    jest
+      .spyOn(MapContainer.prototype, '_renderDeckOverlay')
+      .mockImplementation(function (this: any, ...args) {
+        const overlay = renderDeck.apply(this, args);
+        if (!overlay) return null;
+        deckProps = (React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>)
+          .props;
+        return null;
+      });
+    const generateDeckGLLayers = jest.fn(() => []);
+    const ref = createRef<any>();
+    const pane = mapState => (
+      <MapViewStateContextProvider mapState={mapState}>
+        <MapContainer
+          ref={ref}
+          index={index}
+          mapState={mapState}
+          mapStyle={INITIAL_MAP_STYLE}
+          mapControls={INITIAL_UI_STATE.mapControls}
+          mapStateActions={{}}
+          visStateActions={{}}
+          uiStateActions={{}}
+          visState={INITIAL_VIS_STATE}
+          generateDeckGLLayers={generateDeckGLLayers}
+          {...extra}
+        />
+      </MapViewStateContextProvider>
+    );
+    let mapState = start;
+    const view = render(pane(mapState));
+    return {
+      update: (next: (m: typeof flat) => typeof flat) => {
+        mapState = next(mapState);
+        view.rerender(pane(mapState));
+      },
+      mapState: () => mapState,
+      viewState: () => deckProps.viewState,
+      controllerDragRotate: () => deckProps.controller.dragRotate,
+      // Layers read dragRotate to decide on depth writes and terrain.
+      layers3d: () => (generateDeckGLLayers.mock.lastCall as any)[0].mapState.dragRotate,
+      transition: () => ref.current.state.viewModeTransition
+    };
+  }
+
+  test('tilts the camera into 3D and stops steering deck.gl once the transition starts', () => {
+    expect(getApplicationConfig().enableMapViewModeTransition).toBe(true);
+    const map = setup();
+    map.update(toggle);
+    const viewState = map.viewState();
+    expect(viewState).toMatchObject({pitch: 50, bearing: 24, transitionDuration: 850});
+    expect(viewState.transitionInterpolator).toBeInstanceOf(LinearInterpolator);
+    // Only pitch and bearing move.
+    expect(
+      viewState.transitionInterpolator.arePropsEqual(
+        {pitch: 0, bearing: 0, zoom: 1},
+        {pitch: 0, bearing: 0, zoom: 5}
+      )
+    ).toBe(true);
+    expect(map.layers3d()).toBe(true);
+    expect(map.controllerDragRotate()).toBe(true);
+
+    act(() => viewState.onTransitionStart());
+    map.update(m => ({...m, pitch: 20}));
+    expect(map.viewState().transitionDuration).toBeUndefined();
+    act(() => viewState.onTransitionEnd());
+    expect(map.transition()).toBeNull();
+    expect(map.layers3d()).toBe(true);
+  });
+
+  test('keeps 3D rendering until the camera has flattened when leaving 3D', () => {
+    const map = setup(toggle(flat));
+    map.update(toggle);
+    const viewState = map.viewState();
+    expect(viewState).toMatchObject({pitch: 0, bearing: 0, transitionDuration: 850});
+    expect(map.controllerDragRotate()).toBe(false);
+    expect(map.layers3d()).toBe(true);
+    act(() => viewState.onTransitionStart());
+    act(() => jest.advanceTimersByTime(2000));
+    expect(map.layers3d()).toBe(true);
+    act(() => viewState.onTransitionEnd());
+    expect(map.layers3d()).toBe(false);
+  });
+
+  test('reverses from the live camera when toggled again mid-way', () => {
+    const map = setup();
+    map.update(toggle);
+    const entering = map.viewState();
+    act(() => entering.onTransitionStart());
+    map.update(toggle);
+    const leaving = map.viewState();
+    expect(leaving).toMatchObject({pitch: 0, transitionDuration: 850});
+    // deck.gl interrupts the first transition when it starts the reverse one.
+    act(() => entering.onTransitionInterrupt());
+    expect(map.transition()?.leaving3d).toBe(true);
+    expect(map.layers3d()).toBe(true);
+    act(() => leaving.onTransitionEnd());
+    expect(map.layers3d()).toBe(false);
+  });
+
+  test('returns layers to 2D if deck.gl never starts the camera transition', () => {
+    const map = setup(toggle(flat));
+    map.update(toggle);
+    expect(map.layers3d()).toBe(true);
+    act(() => jest.advanceTimersByTime(850));
+    expect(map.transition()).toBeNull();
+    expect(map.layers3d()).toBe(false);
+  });
+
+  test('lets a synced split follower take its camera from the leading map', () => {
+    const split = mapStateUpdaters.toggleSplitMapUpdater(toggle(flat));
+    const map = setup(split, {}, 1);
+    map.update(toggle);
+    expect(map.viewState().transitionDuration).toBeUndefined();
+    expect(map.layers3d()).toBe(true);
+    act(() => jest.advanceTimersByTime(850));
+    expect(map.layers3d()).toBe(false);
+  });
+
+  test.each(['disabled', 'reduced motion', 'export', 'custom views', 'config load', 'globe'])(
+    'switches immediately for %s',
+    reason => {
+      if (reason === 'disabled') initApplicationConfig({enableMapViewModeTransition: false});
+      if (reason === 'reduced motion')
+        window.matchMedia = () => ({matches: true} as MediaQueryList);
+      const start =
+        reason === 'globe'
+          ? mapStateUpdaters.setMapViewModeUpdater(flat, setMapViewMode(MapViewMode.MODE_GLOBE))
+          : flat;
+      const map = setup(start, {
+        isExport: reason === 'export',
+        ...(reason === 'custom views' ? {deckGlProps: {views: () => [new MapView()]}} : {})
+      });
+      // A loaded config moves the camera along with the mode.
+      const next =
+        reason === 'config load' ? m => ({...toggle(m), longitude: m.longitude + 1}) : toggle;
+      // Leaving the globe is a single switch; the projection transition owns it.
+      for (const _ of reason === 'globe' ? [1] : [1, 2]) {
+        map.update(next);
+        expect(map.transition()).toBeNull();
+        expect(map.viewState().transitionDuration).toBeUndefined();
+        expect(map.layers3d()).toBe(map.mapState().dragRotate);
+      }
+    }
+  );
 });
 
 describe('tooltip comparison', () => {

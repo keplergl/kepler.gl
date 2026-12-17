@@ -289,6 +289,9 @@ export type KeplerApplicationConfig = {
   /** Animate the map projection when entering or leaving globe view on supported browsers. Enabled by default. */
   enableGlobeViewTransition?: boolean;
 
+  /** Animate the camera when switching between the Top (2D) and 3D views. Enabled by default. */
+  enableMapViewModeTransition?: boolean;
+
   /** Whether to enable the layer groups feature. Enabled by default. */
   enableLayerGroups?: boolean;
 
@@ -597,6 +600,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableGlobeView: true,
 
   enableGlobeViewTransition: true,
+
+  enableMapViewModeTransition: true,
 
   enableLayerGroups: true,
 

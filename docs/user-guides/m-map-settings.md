@@ -75,6 +75,11 @@ the app supplies a basemap `viewState` or `style.opacity` through
 `topMapContainerProps` or `bottomMapContainerProps`, or the browser requests reduced motion. To disable the animation,
 set `initApplicationConfig({enableGlobeViewTransition: false})`.
 
+Switching between Top and 3D tilts and rotates the camera smoothly instead of
+jumping. Loading a map config that also moves the camera, custom deck views,
+exports, and reduced motion use the immediate switch. To disable this
+animation, set `initApplicationConfig({enableMapViewModeTransition: false})`.
+
 ### Camera and zoom constraints
 
 To keep the basemap and interactions coherent, globe view applies a few

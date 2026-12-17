@@ -33,6 +33,11 @@ import {
   projectLayers,
   projectionTileset
 } from './map/projection-mix';
+import {
+  getViewModeTransition,
+  VIEW_MODE_DURATION,
+  type ViewModeTransition
+} from './map/view-mode-transition';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
@@ -408,6 +413,8 @@ export default function MapContainerFactory(
       lastMapState: this.props.mapState,
       // Holds both cameras and the animation progress during a switch. Null between switches.
       globeTransition: null as ProjectionMix | null,
+      // Tilts the camera between Top and 3D. Null between switches.
+      viewModeTransition: null as ViewModeTransition | null,
       // true for built-in kepler.gl styles (dark-matter, positron, …) and when the
       // basemap uses Mapbox-hosted tiles (mapbox:// sources).
       // For user-added custom styles (OpenFreeMap, CARTO self-hosted, …) MapLibre is
@@ -423,7 +430,14 @@ export default function MapContainerFactory(
     };
 
     static getDerivedStateFromProps(props, state) {
-      return getProjectionState(props, state);
+      const projection = getProjectionState(props, state);
+      const viewModeTransition = getViewModeTransition(props, {
+        ...state,
+        globeTransition: projection ? projection.globeTransition : state.globeTransition
+      });
+      return projection || viewModeTransition !== state.viewModeTransition
+        ? {...projection, viewModeTransition}
+        : null;
     }
 
     // Right-button press origin, used to ignore rotate/pitch drags.
@@ -440,6 +454,7 @@ export default function MapContainerFactory(
     componentWillUnmount() {
       this.unmounted = true;
       this._stopProjection?.();
+      clearTimeout(this._viewModeTimer);
       if (this._map) {
         this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
         this._map.off(MAPBOXGL_RENDER, this._onMapRender);
@@ -461,6 +476,17 @@ export default function MapContainerFactory(
           () => this.forceUpdate(),
           () => this.setState({globeTransition: null})
         );
+      }
+      const {viewModeTransition} = this.state;
+      if (prevState.viewModeTransition !== viewModeTransition) {
+        clearTimeout(this._viewModeTimer);
+        // A map without a controller, or a follower in a synced split, never starts
+        // a deck.gl transition. Return its layers to the new mode once the leader is done.
+        if (viewModeTransition) {
+          this._viewModeTimer = setTimeout(() => {
+            if (!viewModeTransition.started) this._finishViewModeTransition(viewModeTransition);
+          }, VIEW_MODE_DURATION);
+        }
       }
       if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
         this._resolveAnnotationTerrain();
@@ -491,6 +517,13 @@ export default function MapContainerFactory(
     }
 
     _stopProjection?: () => void;
+    _viewModeTimer?: ReturnType<typeof setTimeout>;
+    _finishViewModeTransition = (transition: ViewModeTransition) => {
+      // A reversed switch interrupts the previous transition; keep the new one.
+      if (!this.unmounted && this.state.viewModeTransition === transition) {
+        this.setState({viewModeTransition: null});
+      }
+    };
     _projectionTileset = projectionTileset(() => this.state.globeTransition?.surface ?? null);
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
@@ -1542,11 +1575,14 @@ export default function MapContainerFactory(
 
       const internalViewState =
         globeTransition?.globeCamera ?? this.context?.getInternalViewState(index);
+      const {viewModeTransition} = this.state;
       const internalMapState = {
         ...mapState,
         ...internalViewState,
         // The live camera can still carry the previous mode on the first render after a switch.
-        globe: this._renderGlobe
+        globe: this._renderGlobe,
+        // Layers keep their 3D depth and terrain until the camera has flattened.
+        dragRotate: mapState.dragRotate || Boolean(viewModeTransition?.leaving3d)
       };
       const viewport = getViewportFromMapState(internalMapState);
 
@@ -1845,7 +1881,10 @@ export default function MapContainerFactory(
             viewState={
               isGlobeMode
                 ? {...internalViewState, minZoom: GLOBE_MIN_ZOOM, maxZoom: GLOBE_MAX_ZOOM}
-                : internalViewState
+                : {
+                    ...internalViewState,
+                    ...viewModeTransition?.cameraProps(this._finishViewModeTransition)
+                  }
             }
             onBeforeRender={this._onBeforeRender}
             onViewStateChange={isInteractive ? this._onViewportChange : undefined}
