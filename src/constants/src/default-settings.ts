@@ -1546,7 +1546,7 @@ export const GLOBE_SUPPORTED_LAYERS: Record<string, boolean> = {
   trip: true,
   rasterTile: true,
   heatmap: true,
-  contour: false,
+  contour: true,
   voronoi: false,
   s2: false,
   tile3d: false,
