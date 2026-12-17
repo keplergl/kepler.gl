@@ -91,29 +91,24 @@ function centerForZoomAnchor(
   // The roots can lie on opposite meridians. The largest dot product gives
   // the smallest angular displacement from the current center on the sphere.
   const currentPosition = equatorViewport.projectPosition([current.longitude, current.latitude]);
-  let best: {longitude: number; latitude: number} | null = null;
-  let bestAlignment = -Infinity;
-  for (const root of [angle, (angle < 0 ? -Math.PI : Math.PI) - angle]) {
-    // Wrap to (-π, π]. A center past a pole would need an upside-down camera,
-    // so it is not a north-up solution.
+  const [first, second] = [angle, (angle < 0 ? -Math.PI : Math.PI) - angle].map(root => {
+    // Wrap to (-π, π]. A latitude past ±90° is a center beyond a pole.
     const lat = Math.atan2(Math.sin(root - tilt), Math.cos(root - tilt));
-    if (Math.abs(lat) > Math.PI / 2 + 1e-12) continue;
     const latitude = degrees(lat);
     const meridian = up * Math.cos(lat) - north * Math.sin(lat);
     const longitude = anchor[0] - degrees(Math.atan2(east, meridian));
     const position = equatorViewport.projectPosition([longitude, latitude]);
-    const alignment = vec3.dot(currentPosition, position);
-    if (alignment > bestAlignment) {
-      bestAlignment = alignment;
-      best = {longitude, latitude};
-    }
-  }
-  // Apply the latitude band only after picking the nearest root. When the
-  // nearest center lies beyond the band (an anchor across the pole), the other
-  // root sits on the opposite meridian, and jumping there flips the camera to
-  // the far side of the globe. Report the anchor as unreachable instead.
-  if (best && Math.abs(best.latitude) > GLOBE_MAX_LATITUDE + 1e-9) return null;
-  return best;
+    return {longitude, latitude, alignment: vec3.dot(currentPosition, position)};
+  });
+  const nearest = second.alignment > first.alignment ? second : first;
+
+  // Apply the latitude band only after picking the nearest root, including a
+  // root past the pole (which would need an upside-down camera). When the
+  // nearest center is out of band (an anchor across the pole), the other root
+  // sits on the opposite meridian, and jumping there flips the camera to the
+  // far side of the globe. Report the anchor as unreachable instead.
+  if (Math.abs(nearest.latitude) > GLOBE_MAX_LATITUDE + 1e-9) return null;
+  return {longitude: nearest.longitude, latitude: nearest.latitude};
 }
 
 /**

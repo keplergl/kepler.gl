@@ -156,6 +156,26 @@ describe('globe navigation', () => {
     }
   );
 
+  test('keeps the camera side when a pinch midpoint moves past an anchor across the pole', () => {
+    const initial = createState({latitude: GLOBE_MAX_LATITUDE, zoom: 2});
+    const props = initial.getViewportProps();
+    const anchor = [180, 80];
+    const pinch = initial.zoomStart({pos: makeViewport(props).project(anchor)});
+    // The nearest center that puts the anchor here is past the pole; the other
+    // one is on the opposite meridian.
+    const equatorViewport = makeViewport({
+      ...props,
+      longitude: 0,
+      latitude: 0,
+      zoom: props.zoom - Math.log2(Math.cos((GLOBE_MAX_LATITUDE * Math.PI) / 180))
+    });
+    expect(equatorViewport.scale).toBeCloseTo(visualScale(initial), 6);
+    const pos = equatorViewport.project([0, 6]);
+    const result = pinch.zoom({pos, scale: 1}).getViewportProps();
+    expect(result.longitude).toBeCloseTo(0, 6);
+    expect(result.latitude).toBeCloseTo(GLOBE_MAX_LATITUDE, 6);
+  });
+
   test('keeps the center when a pinch midpoint on the globe cannot reach its anchor', () => {
     const initial = createState({latitude: 60, zoom: 2});
     const pinch = initial.zoomStart({pos: [400, 300]});
