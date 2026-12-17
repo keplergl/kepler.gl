@@ -98,8 +98,9 @@ type BitmapFormProps = {
 // Used when the map view is unknown.
 const DEFAULT_BOUNDS: BitmapBounds = [-122.52, 37.7, -122.35, 37.82];
 
+// Keep full precision: rounding can collapse a fitted image to zero width or height.
 const formatBounds = (bounds: BitmapBounds) =>
-  bounds.map(value => String(Number(value.toFixed(6)))) as [string, string, string, string];
+  bounds.map(value => String(value)) as [string, string, string, string];
 
 export function getDatasetAttributesFromBitmap({
   name,
@@ -136,6 +137,8 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
   const [north, setNorth] = useState<string>(initialBounds[3]);
   // Bounds the user typed are never replaced by the view fit.
   const boundsEditedRef = useRef(false);
+  // True while the image size is loading, so the whole-view bounds are not added by mistake.
+  const [isFittingImage, setIsFittingImage] = useState(false);
   const mapStateRef = useRef(mapState);
   mapStateRef.current = mapState;
   const [isDragging, setIsDragging] = useState(false);
@@ -156,6 +159,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
   const onBoundChange = useCallback(
     (setter: (value: string) => void) => (event: React.ChangeEvent<HTMLInputElement>) => {
       boundsEditedRef.current = true;
+      setIsFittingImage(false);
       setter(event.target.value);
     },
     []
@@ -163,14 +167,16 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
 
   // Fit the image inside the map view, keeping its aspect ratio, once its size is known.
   useEffect(() => {
-    if (!effectiveImageUrl || boundsEditedRef.current) {
-      return;
-    }
-    const viewBounds = getBitmapBoundsFromMapState(mapStateRef.current);
+    const viewBounds =
+      effectiveImageUrl && !boundsEditedRef.current
+        ? getBitmapBoundsFromMapState(mapStateRef.current)
+        : null;
     if (!viewBounds) {
+      setIsFittingImage(false);
       return;
     }
     setBounds(viewBounds);
+    setIsFittingImage(true);
     const image = new Image();
     image.onload = () => {
       const fitted = getBitmapBoundsFromMapState(mapStateRef.current, {
@@ -180,10 +186,14 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
       if (fitted && !boundsEditedRef.current) {
         setBounds(fitted);
       }
+      setIsFittingImage(false);
     };
+    // An image the browser can't decode keeps the whole-view bounds.
+    image.onerror = () => setIsFittingImage(false);
     image.src = effectiveImageUrl;
     return () => {
       image.onload = null;
+      image.onerror = null;
     };
   }, [effectiveImageUrl, setBounds]);
 
@@ -306,7 +316,14 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
       !isNaN(Number(east)) &&
       !isNaN(Number(north));
 
-    if (layerName && effectiveImageUrl && boundsValid) {
+    if (isFittingImage) {
+      setResponse({
+        metadata: {imagePreviewUrl: effectiveImageUrl},
+        dataset: null,
+        loading: true,
+        error: null
+      });
+    } else if (layerName && effectiveImageUrl && boundsValid) {
       const bounds: BitmapBounds = [Number(west), Number(south), Number(east), Number(north)];
       const dataset = getDatasetAttributesFromBitmap({
         name: layerName,
@@ -328,7 +345,18 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, in
         error: null
       });
     }
-  }, [setResponse, layerName, effectiveImageUrl, west, south, east, north, isDataUri, fileError]);
+  }, [
+    setResponse,
+    layerName,
+    effectiveImageUrl,
+    west,
+    south,
+    east,
+    north,
+    isDataUri,
+    fileError,
+    isFittingImage
+  ]);
 
   return (
     <TilesetInputContainer>
