@@ -269,6 +269,13 @@ export default {
     billboard: 'Billboard',
     billboardDescription: 'Orient geometry towards the camera',
     fadeTrail: 'Fade trail',
+    terrain: 'Terrain',
+    shadedRelief: 'Shaded relief',
+    terrainHelp:
+      'Select a height field in meters. Terrain uses a land and ocean palette in place of fill colors. Enable height for a 3D view.',
+    waterLevel: 'Water level (m)',
+    reliefHillshade: 'Hillshade',
+    reliefShoreline: 'Present-day shoreline',
     useShortestPath: 'Use shortest path',
     useShortestPathDescription: 'Use the shorter longitude span between consecutive trip points.',
     opacity: 'Opacity',

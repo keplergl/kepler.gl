@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {z} from 'zod';
-import {layerVisConfigChange} from '@kepler.gl/actions';
+import {layerVisConfigChange, layerVisualChannelConfigChange} from '@kepler.gl/actions';
 import type {Layer} from '@kepler.gl/layers';
 import type KeplerTable from '@kepler.gl/table';
 import type {KeplerContext, RoomCommand} from './types';
@@ -72,12 +72,26 @@ function supportedOptions(layer: Layer) {
   );
 }
 
-export function validateLayerOptions(
-  layer: Layer,
-  dataset: KeplerTable,
-  input: unknown
-): z.infer<typeof layerOptionsSchema> {
-  const options = layerOptionsSchema.parse(input);
+function h3HeightFields(dataset: KeplerTable) {
+  return dataset.fields.filter(field => field.type === 'integer' || field.type === 'real');
+}
+
+export function validateLayerOptions(layer: Layer, dataset: KeplerTable, input: unknown) {
+  // H3 height is a visual channel. Keep the field out of visConfig.
+  const {sizeField: name, ...options} = layerOptionsSchema.parse(input);
+  if (name !== undefined && layer.type !== 'hexagonId')
+    throw new Error('sizeField is only supported for H3 layers.');
+  const sizeField =
+    typeof name === 'string' && name.trim()
+      ? h3HeightFields(dataset).find(field => field.name === name)
+      : undefined;
+  if (name !== undefined && !sizeField)
+    throw new Error(
+      'sizeField must name a numeric field in this dataset. Use map.get-layer-options.'
+    );
+  if (options.shadedRelief === true && !(sizeField || layer.config.sizeField)) {
+    throw new Error('Shaded relief requires a numeric sizeField in meters.');
+  }
   const settings = supportedOptions(layer);
   for (const [key, value] of Object.entries(options)) {
     const setting = Object.prototype.hasOwnProperty.call(settings, key) ? settings[key] : undefined;
@@ -113,7 +127,7 @@ export function validateLayerOptions(
     )
       throw new Error('pulseTimeField must name a timestamp field in this dataset.');
   }
-  return options;
+  return {visConfig: options, sizeField};
 }
 
 export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
@@ -131,7 +145,7 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
         const {layerId} = z.object({layerId: z.string().min(1)}).parse(input);
         const layer = ctx.getVisState().layers.find(l => l.id === layerId);
         if (!layer) throw new Error(`Layer "${layerId}" not found.`);
-        const settings = Object.fromEntries(
+        const settings: Record<string, unknown> = Object.fromEntries(
           Object.entries(supportedOptions(layer)).map(([key, setting]) => [
             key,
             {
@@ -143,6 +157,14 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
             }
           ])
         );
+        const dataset = ctx.getVisState().datasets[layer.config.dataId];
+        if (layer.type === 'hexagonId' && dataset) {
+          settings.sizeField = {
+            type: 'select',
+            value: layer.config.sizeField?.name ?? null,
+            options: h3HeightFields(dataset).map(field => field.name)
+          };
+        }
         return {
           success: true,
           commandId: id,
@@ -159,23 +181,19 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
                     axis: layer.config.visConfig.zarrAxis,
                     frame: layer.config.visConfig.zarrFrame,
                     rescale: layer.config.visConfig.rescale,
-                    variables: ctx
-                      .getVisState()
-                      .datasets[layer.config.dataId]?.metadata?.variables?.map(variable => ({
-                        path: variable.path,
-                        dimensions: variable.nonSpatialDims.map(dimension => ({
-                          name: dimension.name,
-                          size: dimension.size,
-                          kind: dimension.kind
-                        })),
-                        dataRange: variable.dataRange
-                      }))
+                    variables: dataset?.metadata?.variables?.map(variable => ({
+                      path: variable.path,
+                      dimensions: variable.nonSpatialDims.map(dimension => ({
+                        name: dimension.name,
+                        size: dimension.size,
+                        kind: dimension.kind
+                      })),
+                      dataRange: variable.dataRange
+                    }))
                   }
                 }
               : {}),
-            ...(layer.type === 'wms'
-              ? {wmsLayers: ctx.getVisState().datasets[layer.config.dataId]?.metadata?.layers}
-              : {})
+            ...(layer.type === 'wms' ? {wmsLayers: dataset?.metadata?.layers} : {})
           }
         };
       } catch (error) {
@@ -196,7 +214,7 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
     name: 'Set layer options',
     group: 'Map',
     description:
-      'Patch visual settings using keys from map.get-layer-options. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
+      'Patch visual settings using keys from map.get-layer-options. For H3, options.sizeField names a numeric height field. Use shadedRelief with a signed elevation sizeField for hillshade, shoreline and animated waterLevel in meters. Use reliefHillshade and reliefShoreline to toggle shading and the zero contour. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
     metadata: {readOnly: false, riskLevel: 'low', idempotent: true},
     inputSchema,
     execute: (_execution, input) => {
@@ -207,11 +225,8 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
         if (!layer) throw new Error(`Layer "${args.layerId}" not found.`);
         const dataset = datasets[layer.config.dataId];
         if (!dataset) throw new Error('Layer dataset not found.');
-        let options: Record<string, unknown> = validateLayerOptions(
-          layer,
-          dataset,
-          args.options ?? {}
-        );
+        const {visConfig, sizeField} = validateLayerOptions(layer, dataset, args.options ?? {});
+        let options: Record<string, unknown> = visConfig;
         if (args.ageStyle !== undefined) {
           if (!layer.supportsAgeStyle)
             throw new Error(
@@ -270,10 +285,22 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
           if (!serviceLayer) throw new Error(`WMS service layer "${args.wmsLayer}" not found.`);
           options.wmsLayer = serviceLayer;
         }
-        if (!Object.keys(options).length)
+        if (!sizeField && !Object.keys(options).length)
           throw new Error('Provide options, ageStyle or zarr settings to update.');
-        ctx.dispatch(layerVisConfigChange(layer, options));
-        return {success: true, commandId: id, data: {layerId: layer.id, options}};
+        if (sizeField) {
+          const newConfig: Partial<Layer['config']> = {sizeField};
+          ctx.dispatch(layerVisualChannelConfigChange(layer, newConfig, 'size', options));
+        } else {
+          ctx.dispatch(layerVisConfigChange(layer, options));
+        }
+        return {
+          success: true,
+          commandId: id,
+          data: {
+            layerId: layer.id,
+            options: sizeField ? {...options, sizeField: sizeField.name} : options
+          }
+        };
       } catch (error) {
         return {
           success: false,

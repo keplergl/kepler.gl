@@ -1529,6 +1529,41 @@ export default function LayerConfiguratorFactory(
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
 
+          <LayerConfigGroup label="layerVisConfigs.terrain" collapsible>
+            <ConfigGroupCollapsibleContent>
+              <ChannelByValueSelector
+                channel={layer.visualChannels.size}
+                {...layerChannelConfigProps}
+              />
+              <VisConfigSwitch
+                {...layer.visConfigSettings.shadedRelief}
+                {...visConfiguratorProps}
+                label="layerVisConfigs.shadedRelief"
+                description="layerVisConfigs.terrainHelp"
+                disabled={!layer.config.sizeField && !layer.config.visConfig.shadedRelief}
+              />
+              {layer.config.visConfig.shadedRelief && layer.config.sizeField ? (
+                <>
+                  <VisConfigSlider
+                    {...layer.visConfigSettings.waterLevel}
+                    {...visConfiguratorProps}
+                    label="layerVisConfigs.waterLevel"
+                  />
+                  <VisConfigSwitch
+                    {...layer.visConfigSettings.reliefHillshade}
+                    {...visConfiguratorProps}
+                    label="layerVisConfigs.reliefHillshade"
+                  />
+                  <VisConfigSwitch
+                    {...layer.visConfigSettings.reliefShoreline}
+                    {...visConfiguratorProps}
+                    label="layerVisConfigs.reliefShoreline"
+                  />
+                </>
+              ) : null}
+            </ConfigGroupCollapsibleContent>
+          </LayerConfigGroup>
+
           {/* text label */}
           <TextLabelPanel
             id={layer.id}

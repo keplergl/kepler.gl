@@ -1203,3 +1203,30 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
   fireEvent.click(screen.getByLabelText('Align to map'));
   expect(screen.getByLabelText('Edit warp grid')).not.toBeChecked();
 });
+
+test('H3 terrain is opt-in and requires an elevation channel', async () => {
+  const table = new KeplerTable({info: {id: 'terrain', label: 'Terrain'}, color: [0, 0, 0]});
+  await table.importData({
+    data: {
+      fields: [
+        {name: 'hex_id', type: 'h3', analyzerType: 'H3'},
+        {name: 'elevation', type: 'integer', analyzerType: 'INT'}
+      ],
+      rows: [['8928308280fffff', 123]]
+    }
+  });
+  const layer = new KeplerGlLayers.H3Layer({
+    id: 'terrain',
+    dataId: table.id,
+    columns: {hex_id: {value: 'hex_id', fieldIdx: 0}}
+  });
+  const first = renderColumnConfigurator(layer, table);
+  expect(screen.getByLabelText('Shaded relief')).toBeDisabled();
+  first.view.unmount();
+  layer.updateLayerConfig({sizeField: table.fields[1]});
+  const {updateLayerVisConfig} = renderColumnConfigurator(layer, table);
+  const toggle = screen.getByLabelText('Shaded relief');
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  expect(updateLayerVisConfig).toHaveBeenCalledWith({shadedRelief: true});
+});

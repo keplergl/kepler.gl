@@ -555,6 +555,21 @@ const visConfigModificationV1 = {
 
 class VisConfigSchemaV1 extends Schema {
   key = 'visConfig';
+  // Keep maps that never used H3 terrain free of its default settings.
+  save(visConfig, parents) {
+    const layer = parents[parents.length - 2];
+    if (
+      layer?.type === 'hexagonId' &&
+      visConfig?.shadedRelief === false &&
+      visConfig.waterLevel === 0 &&
+      visConfig.reliefHillshade === true &&
+      visConfig.reliefShoreline === true
+    ) {
+      const {shadedRelief, waterLevel, reliefHillshade, reliefShoreline, ...rest} = visConfig;
+      return {visConfig: rest};
+    }
+    return {visConfig};
+  }
   // layer.config.visConfig
   // colorRange
   load(visConfig, parents, accumulated) {
