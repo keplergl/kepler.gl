@@ -1498,7 +1498,13 @@ ${'```'}
     sourceCredits: 'Source credits'
   },
   mapPopover: {
-    primary: 'Primary'
+    primary: 'Primary',
+    bandValues: 'Band values',
+    rgbaChannels: 'RGBA channels',
+    variableOverTime: '{variable} over time',
+    loadingSeries: 'Loading time series…',
+    emptySeries: 'No data at this location.',
+    failedSeries: 'Could not load the time series.'
   },
   density: 'density',
   'Bug Report': 'Bug Report',

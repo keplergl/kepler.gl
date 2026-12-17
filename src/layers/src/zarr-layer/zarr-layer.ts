@@ -39,6 +39,7 @@ import ZarrLayerIcon from './zarr-layer-icon';
 import {applyZarrColormap, getZarrDataExtent} from './zarr-colormap';
 
 import {loadZarrRuntime, ZarrRuntime} from './zarr-runtime';
+import {getTimeSeriesClickHandler, type ZarrTimeSeries} from './zarr-time-series';
 
 export type ZarrLayerVisConfigSettings = {
   opacity: VisConfigNumber;
@@ -410,8 +411,8 @@ export default class ZarrLayer extends Layer {
     return Boolean(this.type && this.config.isVisible);
   }
 
-  getHoverData(): null {
-    return null;
+  getHoverData(object?: {zarrTimeSeries?: ZarrTimeSeries}) {
+    return object?.zarrTimeSeries ? {zarrTimeSeries: object.zarrTimeSeries} : null;
   }
 
   /**
@@ -617,11 +618,12 @@ export default class ZarrLayer extends Layer {
     }
 
     const {visConfig} = this.config;
+    const axis = this._getAxis(variable);
     const selection = getZarrSelection({
       variable,
       dimensionIndexes: visConfig.dimensionIndexes,
       currentTime: this.config.animation?.enabled ? animationConfig?.currentTime : null,
-      axis: this._getAxis(variable),
+      axis,
       frameIndex: visConfig.zarrFrame
     });
 
@@ -643,6 +645,7 @@ export default class ZarrLayer extends Layer {
     this._onRedrawNeeded = layerCallbacks?.onRedrawNeeded;
     const common = {
       node,
+      idx: defaultLayerProps.idx,
       // Stores that do not declare the GeoZarr conventions get attributes
       // derived at metadata time; passing them keeps the renderer agnostic.
       metadata: variable?.geoAttrs,
@@ -669,7 +672,16 @@ export default class ZarrLayer extends Layer {
         : null;
 
     const current = this._stableSelection(selection);
-    const top = this._renderDeckLayer(this._runtime, common, current, () => {
+    const onClick =
+      opts.interactionConfig?.tooltip?.enabled && variable
+        ? getTimeSeriesClickHandler(
+            {variable, selection: current, nodataValue, get: this._runtime.get},
+            visConfig.zarrAxis,
+            axis
+          )
+        : undefined;
+    const topProps = {...common, pickable: Boolean(onClick), onClick};
+    const top = this._renderDeckLayer(this._runtime, topProps, current, () => {
       // Only the top layer retires the backdrop, and only once it is the one
       // holding tiles. `onViewportLoad` is ignored by deck's prop comparison,
       // so a fresh closure per render costs nothing.
@@ -691,10 +703,10 @@ export default class ZarrLayer extends Layer {
     onViewportLoad?: () => void
   ) {
     return new DeckZarrLayer({
+      pickable: false,
       ...common,
       id: getZarrSublayerId(this.id, selection),
       selection,
-      pickable: false,
       getTileData: this._getTileData,
       renderTile: this._renderTile,
       ...(onViewportLoad && {onViewportLoad})

@@ -924,6 +924,109 @@ test('#ZarrLayer -> renderLayer reloads tiles when a dimension changes', async t
   t.end();
 });
 
+test('#ZarrLayer -> pin reads the clicked native cell through time with its other dimension fixed', async t => {
+  const layer = new ZarrLayer({dataId: 'zarr-dataset', visConfig: {dimensionIndexes: {band: 1}}});
+  const store = new Map();
+  const shape = [2, 6, 2, 2];
+  const array = await zarr.create(store, {
+    shape,
+    chunkShape: [1, 1, 2, 2],
+    dtype: 'float32',
+    dimensionNames: ['band', 'time', 'y', 'x'],
+    attributes: {
+      'spatial:dimensions': ['y', 'x'],
+      'spatial:transform': [1, 0, 350, 0, -1, 2],
+      'spatial:shape': [2, 2],
+      'proj:code': 'EPSG:4326'
+    },
+    codecs: [{name: 'bytes', configuration: {endian: 'little'}}]
+  });
+  const values = new Float32Array(48).fill(99);
+  const series = [0, 12, -9999, -3, NaN, 20];
+  series.forEach((value, i) => {
+    values[24 + 4 * i + 3] = value;
+  });
+  await zarr.set(array, null, {data: values, shape, stride: [24, 4, 2, 1]});
+  const time = {...TIME_DIMENSION, size: 6, values: [0, 3, 1, 4, 5, 9].map(d => T0 + d * DAY)};
+  const variable = {...TEMPERATURE, timeDimension: time, nonSpatialDims: [BAND_DIMENSION, time]};
+  await layer._loadRuntime();
+  layer._node = array;
+  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  const render = (enabled, selected = variable) =>
+    layer.renderLayer({
+      data: {metadata: MOCK_ZARR_DATASET.metadata, variable: selected},
+      mapState: {},
+      idx: 2,
+      interactionConfig: {tooltip: {enabled}},
+      visible: true
+    })[0];
+  t.notOk(render(false).props.pickable, 'respects disabled tooltips');
+  t.notOk(
+    render(true, {...variable, timeDimension: undefined}).props.pickable,
+    'a timeless variable leaves picking to other layers'
+  );
+  const deck = render(true).clone({
+    epsgResolver: async () => ({
+      projName: 'longlat',
+      datumCode: 'WGS84',
+      units: 'degree',
+      a: 6378137
+    })
+  });
+  // Initialize the real renderer's store, projection and level transforms without a GPU.
+  deck.state = {};
+  await deck._parseZarr();
+  t.equal(deck.props.idx, 2, 'the normal tooltip lookup can identify the Kepler layer');
+  t.ok(deck.props.pickable, 'the temporal Zarr layer can receive a click');
+  t.equal(layer.getHoverData({}), null, 'hovering does not start a time series');
+  const pick = (coordinate, rendered = deck) => {
+    const info = {layer: rendered, picked: true, coordinate, object: 1};
+    rendered.onClick(info, {});
+    return layer.getHoverData(info.object)?.zarrTimeSeries;
+  };
+  const query = pick([-8.5, 0.5]);
+  t.ok(query, 'maps a wrapped longitude to the native cell');
+  layer.updateLayerVisConfig({dimensionIndexes: {band: 0}});
+  t.deepEqual(query.fixedDimensions, ['band = 1'], 'the pin identifies its fixed band');
+  t.deepEqual(
+    await query.read(new AbortController().signal),
+    [0, 1, 3, 4, 5, 9].map((d, i) => ({x: T0 + d * DAY, y: [0, null, 12, -3, null, 20][i]})),
+    'selects one spatial cell and band throughout, preserves signed values and gaps, and sorts by actual timestamps'
+  );
+  t.notOk(pick([30, 30]), 'an outside coordinate cannot sample a boundary cell');
+  const controller = new AbortController();
+  controller.abort();
+  t.equal(
+    await query.read(controller.signal).catch(e => e.name),
+    'AbortError',
+    'closed pins cancel the read'
+  );
+  const run = {name: 'band', kind: 'time', size: 2, values: [T0, T0 + DAY]};
+  const lead = {
+    name: 'time',
+    kind: 'duration',
+    size: 6,
+    units: 'hours',
+    values: [0, 2, 1, 4, 5, 9]
+  };
+  layer.updateLayerVisConfig({
+    dimensionIndexes: {band: 1},
+    zarrAxis: {kind: 'forecast', referenceTime: run.name, leadTime: lead.name}
+  });
+  const forecast = render(true, {...variable, timeDimension: run, nonSpatialDims: [run, lead]});
+  forecast.state = deck.state;
+  const forecastQuery = pick([-8.5, 0.5], forecast);
+  t.deepEqual(
+    await forecastQuery.read(new AbortController().signal),
+    [0, 1, 2, 4, 5, 9].map((hour, i) => ({
+      x: T0 + DAY + hour * 3600000,
+      y: [0, null, 12, -3, null, 20][i]
+    })),
+    'the selected forecast run stays fixed while the chart follows valid times, even for out-of-order leads'
+  );
+  t.end();
+});
+
 test('#ZarrLayer -> renderLayer forwards default and custom map parameters to every slice', async t => {
   const layer = new ZarrLayer({dataId: 'zarr-dataset'});
   await layer._loadRuntime();

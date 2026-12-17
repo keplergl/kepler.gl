@@ -3,8 +3,10 @@
 
 import React, {useMemo} from 'react';
 import styled from 'styled-components';
+import {useIntl} from 'react-intl';
 
 import {
+  CHART_COLORS,
   ChartConfig,
   ChartRenderer,
   computeLayerChart,
@@ -27,6 +29,32 @@ const HoverTitle = styled.div`
   color: ${props => props.theme.subtextColor};
   margin-bottom: 4px;
 `;
+
+export function RasterBandChart({
+  bands,
+  isRgba
+}: {
+  bands: Array<{name: string; value: number}>;
+  isRgba?: boolean;
+}) {
+  const intl = useIntl();
+  const title = isRgba
+    ? intl.formatMessage({id: 'mapPopover.rgbaChannels', defaultMessage: 'RGBA channels'})
+    : intl.formatMessage({id: 'mapPopover.bandValues', defaultMessage: 'Band values'});
+  const repeatedNames = new Set(bands.map(band => band.name)).size !== bands.length;
+  const bins = bands.map(({name, value}, i) => ({
+    key: repeatedNames ? `${i + 1}. ${name}` : name,
+    value,
+    count: 1,
+    color: CHART_COLORS[0]
+  }));
+  return (
+    <HoverChartWrap role="group" aria-label={title}>
+      <HoverTitle>{title}</HoverTitle>
+      <ChartRenderer data={{kind: 'bars', bins}} />
+    </HoverChartWrap>
+  );
+}
 
 export type LayerChartHoverProps = {
   charts?: ChartConfig[];

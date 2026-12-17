@@ -15,6 +15,7 @@ const LayerChartHover = lazy(() => import('./charts/layer-chart-hover'));
 MapPopoverContentFactory.deps = [LayerHoverInfoFactory, CoordinateInfoFactory];
 
 type MapPopoverContentProps = {
+  frozen?: boolean;
   coordinate: [number, number] | boolean;
   layerHoverProp: LayerHoverProp | null;
   zoom: number;
@@ -42,6 +43,7 @@ export default function MapPopoverContentFactory(
   CoordinateInfo: ReturnType<typeof CoordinateInfoFactory>
 ) {
   const MapPopoverContent: React.FC<MapPopoverContentProps & IntlProps> = ({
+    frozen,
     coordinate,
     layerHoverProp,
     zoom,
@@ -51,7 +53,7 @@ export default function MapPopoverContentFactory(
     return (
       <>
         {Array.isArray(coordinate) && <CoordinateInfo coordinate={coordinate} zoom={zoom} />}
-        {layerHoverProp && <LayerHoverInfo {...layerHoverProp} />}
+        {layerHoverProp && <LayerHoverInfo {...layerHoverProp} frozen={frozen} />}
         {hasHoverLayerChart(charts, layerHoverProp) ? (
           <Suspense fallback={null}>
             <LayerChartHover charts={charts} datasets={datasets} layerHoverProp={layerHoverProp} />

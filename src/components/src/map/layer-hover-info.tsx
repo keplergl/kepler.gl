@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useRef, useMemo} from 'react';
+import React, {lazy, Suspense, useEffect, useRef, useMemo} from 'react';
 import styled from 'styled-components';
 import truncate from 'es-toolkit/compat/truncate';
 import {CompareType, Field, Merge, TooltipField} from '@kepler.gl/types';
@@ -10,6 +10,7 @@ import {Layers} from '../common/icons';
 import PropTypes from 'prop-types';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {DataRow} from '@kepler.gl/utils';
+import {LAYER_TYPES} from '@kepler.gl/constants';
 import {Layer} from '@kepler.gl/layers';
 import {
   AggregationLayerHoverData,
@@ -21,6 +22,11 @@ import {useIntl} from 'react-intl';
 import {VisState} from '@kepler.gl/schemas';
 import {capitalizeFirstLetter} from '@kepler.gl/utils';
 import {DonutTooltip} from './donut-layer-info';
+
+const RasterBandChart = lazy(() =>
+  import('./charts/layer-chart-hover').then(module => ({default: module.RasterBandChart}))
+);
+const ZarrTimeSeriesChart = lazy(() => import('./charts/zarr-time-series-chart'));
 
 export const StyledLayerName = styled(CenterFlexbox)`
   color: ${props => props.theme.textColorHl};
@@ -410,6 +416,13 @@ const LayerHoverInfoFactory = () => {
     if (!data || !layer) {
       return null;
     }
+    if (layer.type === LAYER_TYPES.zarr && data.zarrTimeSeries) {
+      return props.frozen ? (
+        <Suspense fallback={null}>
+          <ZarrTimeSeriesChart query={data.zarrTimeSeries} />
+        </Suspense>
+      ) : null;
+    }
 
     const hasFieldsToShow =
       data.donut ||
@@ -454,12 +467,18 @@ const LayerHoverInfoFactory = () => {
             <EntryInfo {...props} />
           )}
         </StyledTable>
+        {props.frozen && layer.type === LAYER_TYPES.rasterTile && data.rasterBands?.length > 0 && (
+          <Suspense fallback={null}>
+            <RasterBandChart bands={data.rasterBands} isRgba={data.isRgba} />
+          </Suspense>
+        )}
         {hasFieldsToShow && <StyledDivider />}
       </div>
     );
   };
 
   LayerHoverInfo.propTypes = {
+    frozen: PropTypes.bool,
     fields: PropTypes.arrayOf(PropTypes.any),
     fieldsToShow: PropTypes.arrayOf(PropTypes.any),
     layer: PropTypes.object,
