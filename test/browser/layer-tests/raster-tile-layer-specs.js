@@ -1429,6 +1429,84 @@ test('#RasterTileLayer -> hover, picking, and extract from loaded tiles', t => {
   t.end();
 });
 
+test('#RasterTileLayer -> band means follow the exact drawn polygon', t => {
+  const layer = new RasterTileLayer({id: 'band-means', dataId: 'raster'});
+  layer._identifyContext = {
+    isPMTiles: false,
+    bandCombination: 'single',
+    loadAssetIds: ['red', 'nir']
+  };
+  const band = values => ({width: 2, height: 2, data: new Float32Array(values)});
+  layer._loadedTiles = [
+    {
+      index: {x: 0, y: 0, z: 0},
+      bbox: {west: -180, south: -85.0511, east: 180, north: 85.0511},
+      data: {images: {imageBands: [band([1, 2, 3, 4]), band([-1, 0, 5, 7])]}}
+    }
+  ];
+  // Upper-left triangle: covers the two northern pixel centres only.
+  const triangle = {
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-170, -80],
+          [170, 80],
+          [-170, 80],
+          [-170, -80]
+        ]
+      ]
+    }
+  };
+  t.deepEqual(
+    layer.getBandMeans(triangle),
+    {
+      pixelCount: 2,
+      bands: [
+        {name: 'red', value: 1.5},
+        {name: 'nir', value: -0.5}
+      ]
+    },
+    'averages only pixels inside the drawing, keeping negative means'
+  );
+  t.equal(
+    layer.extractInsideFeature(triangle).features[0].properties.pixel_count,
+    4,
+    'Extract data keeps using the bounding rectangle'
+  );
+  t.deepEqual(
+    layer.getBandMeans({
+      ...triangle,
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 0]
+          ]
+        ]
+      }
+    }),
+    {pixelCount: 0, bands: []},
+    'a drawing between pixel centres has no loaded pixels'
+  );
+  t.equal(layer.getBandMeans(null), null, 'no drawing');
+  t.equal(
+    layer.getBandMeans({
+      type: 'Feature',
+      properties: {},
+      geometry: {type: 'Point', coordinates: [0, 0]}
+    }),
+    null,
+    'only polygons have means'
+  );
+  t.end();
+});
+
 test('#RasterTileLayer -> zonal stats retain uncovered lower-zoom pixels', t => {
   const polygon = {
     type: 'Feature',

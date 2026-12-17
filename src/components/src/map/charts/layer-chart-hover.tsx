@@ -32,13 +32,18 @@ const HoverTitle = styled.div`
 
 export function RasterBandChart({
   bands,
-  isRgba
+  isRgba,
+  title: customTitle
 }: {
   bands: Array<{name: string; value: number}>;
   isRgba?: boolean;
+  /** Overrides the default band or channel heading. */
+  title?: string;
 }) {
   const intl = useIntl();
-  const title = isRgba
+  const title = customTitle
+    ? customTitle
+    : isRgba
     ? intl.formatMessage({id: 'mapPopover.rgbaChannels', defaultMessage: 'RGBA channels'})
     : intl.formatMessage({id: 'mapPopover.bandValues', defaultMessage: 'Band values'});
   const repeatedNames = new Set(bands.map(band => band.name)).size !== bands.length;

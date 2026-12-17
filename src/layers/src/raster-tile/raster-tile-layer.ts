@@ -471,6 +471,26 @@ export default class RasterTileLayer extends KeplerLayer {
   }
 
   /**
+   * Per-band means of the loaded pixels inside the exact drawn polygon.
+   * Bands without a valid pixel are left out; `pixelCount` is the coverage.
+   */
+  getBandMeans(feature: Feature<Polygon> | null): {
+    pixelCount: number;
+    bands: Array<{name: string; value: number}>;
+  } | null {
+    if (feature?.geometry?.type !== 'Polygon') {
+      return null;
+    }
+    const stats = computeRasterZonalStats(this._loadedTiles, feature, this._identifyContext);
+    return {
+      pixelCount: stats.pixelCount,
+      bands: Object.entries(stats.bands)
+        .filter(([, band]) => band.count > 0 && Number.isFinite(band.mean))
+        .map(([name, band]) => ({name, value: band.mean}))
+    };
+  }
+
+  /**
    * Copy zonal stats for pixels currently loaded under a drawn polygon.
    * Also used by Extract data in the editor.
    */
