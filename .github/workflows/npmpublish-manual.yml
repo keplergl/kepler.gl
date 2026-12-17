@@ -1,4 +1,4 @@
-name: Kepler (publish)
+name: Kepler (publish npm packages)
 
 on:
   workflow_dispatch:

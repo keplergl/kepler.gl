@@ -401,7 +401,7 @@ By generating builds for new and updated PRs we support CI/CD so developers can 
 
 2. **Review the generated changes** and push any changelog edits to the release branch. Mark the PR ready for review and merge it into `master` after review.
 
-3. **Publish** through GitHub **Actions → Kepler (publish) → Run workflow**. Select `master`, confirm the prefilled version, and check **publish**. CI checks again, publishes the packages to npm `latest` (including alphas), and creates the GitHub release automatically.
+3. **Publish** through GitHub **Actions → Kepler (publish npm packages) → Run workflow**. Select `master`, confirm the prefilled version, and check **publish**. CI checks again, publishes the packages to npm `latest` (including alphas), and creates the GitHub release automatically.
 
 After publishing, run `yarn example-version`, refresh affected example lockfiles, and commit those updates.
 
