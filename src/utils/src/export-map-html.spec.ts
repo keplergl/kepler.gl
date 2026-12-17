@@ -97,3 +97,75 @@ describe('exportMapToHTML branding', () => {
     );
   });
 });
+
+describe('exported viewer feature compatibility', () => {
+  const terrain = {
+    id: 'terrain',
+    type: 'hexagonId',
+    config: {visConfig: {shadedRelief: true, waterLevel: 0}}
+  };
+  const caption = {
+    id: 'caption',
+    readout: {type: 'aggregate', operation: 'sum', field: 'income', dataId: 'table'}
+  };
+  const saved = {
+    layers: [terrain],
+    annotations: [{id: caption.id, presentationReadout: caption.readout}]
+  };
+  const config = {version: 'v1', config: {visState: saved}};
+  const html = getBranding({config}).html;
+  const body = html.slice(
+    html.indexOf('(function checkMapFeatures'),
+    html.indexOf('}(KeplerGl, store));', html.indexOf('(function checkMapFeatures'))
+  );
+  const run = (current: object) =>
+    new Function('config', 'datasets', 'info', 'store', body)(config, [], null, {
+      getState: () => ({keplerGl: {map: {visState: current}}})
+    });
+  afterEach(() => document.querySelector('aside[role=alert]')?.remove());
+  test('standard maps have no compatibility code and matching builds render silently', () => {
+    expect(getBranding().html).not.toContain('checkMapFeatures');
+    run({
+      ...saved,
+      annotations: [caption],
+      layers: [{...terrain, visConfigSettings: {waterLevel: {}}}]
+    });
+    expect(document.querySelector('aside')).toBeNull();
+  });
+  test('warns about dropped capabilities and recovers the original serialized data', async () => {
+    run({layers: [], annotations: []});
+    const warning = document.querySelector('aside[role=alert]')!;
+    expect(warning.textContent).toContain('H3 terrain and dynamic captions');
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const create = URL.createObjectURL,
+      revoke = URL.revokeObjectURL;
+    let blob: Blob;
+    try {
+      URL.createObjectURL = jest.fn(file => {
+        blob = file as Blob;
+        return 'blob:test';
+      });
+      URL.revokeObjectURL = jest.fn();
+      jest.useFakeTimers();
+      const buttons = warning.querySelectorAll('button');
+      buttons[0].click();
+      expect(click).toHaveBeenCalled();
+      jest.runOnlyPendingTimers();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test');
+      jest.useRealTimers();
+      const file = await new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.readAsText(blob);
+      });
+      expect(JSON.parse(String(file))).toEqual({datasets: [], config, info: null});
+      buttons[1].click();
+      expect(document.querySelector('aside')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+      click.mockRestore();
+      URL.createObjectURL = create;
+      URL.revokeObjectURL = revoke;
+    }
+  });
+});
