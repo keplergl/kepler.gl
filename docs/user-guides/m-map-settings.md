@@ -72,8 +72,13 @@ data layer type, including GeoJSON, arcs, and bitmap imagery. Custom deck.gl
 layers can participate as well. Visible annotations, active drawing tools,
 custom deck views, and exports use the immediate switch. The same applies when
 the app supplies a basemap `viewState` or `style.opacity` through
-`topMapContainerProps` or `bottomMapContainerProps`, or the browser requests reduced motion. To disable the animation,
-set `initApplicationConfig({enableGlobeViewTransition: false})`.
+`topMapContainerProps` or `bottomMapContainerProps`, or the browser requests reduced motion.
+
+Switching between Top and 3D tilts and rotates the camera smoothly instead of
+jumping. Loading a map config that also moves the camera, custom deck views,
+exports, and reduced motion use the immediate switch.
+
+To disable both animations, set `initApplicationConfig({enableViewTransitions: false})`.
 
 ### Camera and zoom constraints
 
