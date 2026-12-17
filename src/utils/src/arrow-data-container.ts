@@ -405,6 +405,32 @@ function compactArrowVector(
 }
 
 /**
+ * Arrow Time getters return raw units since midnight (BigInt for Time64), while
+ * Timestamp getters return epoch milliseconds. Returns a converter from an Arrow
+ * Time column's raw values to milliseconds since midnight, or null for any other
+ * column type. Data containers keep the raw units; timestamp fields convert.
+ * @param type The column's Arrow data type.
+ */
+export function getArrowTimeToMilliseconds(
+  type: unknown
+): ((value: unknown) => number | null) | null {
+  if (!(type instanceof arrow.DataType) || !arrow.DataType.isTime(type)) {
+    return null;
+  }
+  switch (type.unit) {
+    case arrow.TimeUnit.SECOND:
+      // Multiply seconds: 0.001 has no exact binary form, but 1000 does.
+      return value => (value == null ? null : Number(value) * 1000);
+    case arrow.TimeUnit.MILLISECOND:
+      return value => (value == null ? null : Number(value));
+    case arrow.TimeUnit.MICROSECOND:
+      return value => (value == null ? null : Number(value) / 1000);
+    default:
+      return value => (value == null ? null : Number(value) / 1000000);
+  }
+}
+
+/**
  * Primitive (and dictionary-of-primitive) columns can be rebuilt from JS row
  * arrays via vectorFromArray. Nested, binary, and geoarrow columns cannot.
  */
@@ -757,6 +783,17 @@ export class ArrowDataContainer implements DataContainerInterface {
         type
       );
       checkRowEditDictionaryCapacity(keys);
+      if (arrow.DataType.isTime(valueType)) {
+        // Time vectors truncate fractional units: 43200.5 s would match the
+        // 43200 s row. Keep only keys that are exact in the column's unit.
+        const exact = rows.every((row, i) => {
+          const value = row[keyIndex];
+          const key = keys.get(i);
+          if (value === null || value === undefined) return key === null;
+          return typeof key === 'bigint' ? key === BigInt(value) : key === Number(value);
+        });
+        if (!exact) return null;
+      }
       return Array.from(keys);
     } catch {
       return null;

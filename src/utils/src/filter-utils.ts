@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import keyMirror from 'keymirror';
+import * as arrow from 'apache-arrow';
 import get from 'es-toolkit/compat/get';
 import isEqual from 'es-toolkit/compat/isEqual';
 import {ascending, extent} from 'd3-array';
@@ -397,6 +398,56 @@ export function validateFilter<K extends KeplerTableModel<K, L>, L>(
     filter: validateFilterYAxis(updatedFilter, updatedDataset),
     dataset: updatedDataset
   };
+}
+
+const SECONDS_PER_DAY = 86400;
+
+/**
+ * Arrow TimeSecond columns used to be read as epoch milliseconds, so time
+ * filters saved on them hold seconds since midnight: 12:00 was saved as 43200.
+ * They now read as milliseconds since midnight. Scale saved bounds by 1000 when
+ * both are within a day in seconds, neither is in the current domain, and the
+ * scaled range overlaps it. Bounds saved in milliseconds are returned unchanged.
+ * @param value The saved filter value.
+ * @param filter The validated filter.
+ * @param domain The filter domain the value will be adjusted to.
+ * @param dataset The filter's only dataset.
+ */
+function convertLegacyArrowTimeSecondFilterValue<K extends KeplerTableModel<K, L>, L>(
+  value: Filter['value'],
+  filter: Filter,
+  domain: unknown,
+  dataset: K | undefined
+): Filter['value'] {
+  // A synced filter's domain also spans other datasets' fields.
+  if (
+    filter.type !== FILTER_TYPES.timeRange ||
+    filter.fieldIdx.length !== 1 ||
+    !dataset ||
+    !Array.isArray(value) ||
+    value.length !== 2 ||
+    !Array.isArray(domain)
+  ) {
+    return value;
+  }
+  const column = dataset.dataContainer.getColumn?.(filter.fieldIdx[0]) as
+    | {type?: unknown}
+    | undefined;
+  const type = column?.type;
+  if (
+    !(type instanceof arrow.DataType) ||
+    !arrow.DataType.isTime(type) ||
+    type.unit !== arrow.TimeUnit.SECOND
+  ) {
+    return value;
+  }
+  const isLegacy =
+    value.every(
+      d => Number.isFinite(d) && d >= 0 && d <= SECONDS_PER_DAY && !isInRange(d, domain)
+    ) &&
+    value[0] * 1000 <= domain[1] &&
+    value[1] * 1000 >= domain[0];
+  return isLegacy ? [value[0] * 1000, value[1] * 1000] : value;
 }
 
 /**
@@ -1915,7 +1966,13 @@ export function validateFiltersUpdateDatasets<
           validatedFilter.domain = domain;
         }
 
-        validatedFilter.value = adjustValueToFilterDomain(filterToValidate.value, {
+        const savedValue = convertLegacyArrowTimeSecondFilterValue(
+          filterToValidate.value,
+          validatedFilter,
+          domain,
+          augmentedDatasets[datasetIds[0]]
+        );
+        validatedFilter.value = adjustValueToFilterDomain(savedValue, {
           ...validatedFilter,
           domain
         });

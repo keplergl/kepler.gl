@@ -5,7 +5,8 @@ import test from 'tape';
 import moment from 'moment';
 
 import {getDatasetFieldIndexForFilter, KeplerTable} from '@kepler.gl/table';
-import {processCsvData} from '@kepler.gl/processors';
+import {processArrowBatches, processCsvData} from '@kepler.gl/processors';
+import * as arrow from 'apache-arrow';
 
 import {
   isValidFilterValue,
@@ -1366,6 +1367,57 @@ test('filterUtils -> validateFilterWithData rejects unsupported inversion', t =>
 
   t.equal(filter.inverted, false, 'saved filter out is cleared for a GPU-only dataset');
   t.equal(filter.gpu, true, 'the validated range filter remains on the GPU');
+  t.end();
+});
+
+test('filterUtils -> restored Arrow TimeSecond filters convert legacy second bounds', t => {
+  const timeDataset = (id, type, values) =>
+    new KeplerTable({info: {id}, color: [0, 0, 0]}).updateSchema(
+      processArrowBatches(new arrow.Table({time: arrow.vectorFromArray(values, type)}).batches)
+    );
+  const datasets = {
+    seconds: timeDataset('seconds', new arrow.TimeSecond(), [43200, 45000, 46800]),
+    millis: timeDataset('millis', new arrow.TimeMillisecond(), [43200000, 45000000, 46800000])
+  };
+  const restore = (dataId, value) => {
+    const saved = {
+      ...getDefaultFilter({dataId}),
+      name: dataId.map(() => 'time'),
+      type: FILTER_TYPES.timeRange,
+      value
+    };
+    const {validated} = validateFiltersUpdateDatasets(
+      {datasets, layers: [], isMergingDatasets: {}},
+      [JSON.parse(JSON.stringify(saved))]
+    );
+    return validated[0].value;
+  };
+
+  t.deepEqual(
+    restore(['seconds'], [43200, 45000]),
+    [43200000, 45000000],
+    'seconds saved by older maps restore as 12:00-12:30 instead of resetting'
+  );
+  t.deepEqual(
+    restore(['seconds'], [43200000, 45000000]),
+    [43200000, 45000000],
+    'millisecond bounds stay unchanged'
+  );
+  t.deepEqual(
+    restore(['seconds'], [43200000, 86400]),
+    [43200000, 46800000],
+    'bounds partly in the millisecond domain are not scaled'
+  );
+  t.deepEqual(
+    restore(['seconds'], [100, 200]),
+    [43200000, 46800000],
+    'bounds that miss the data after scaling are not scaled'
+  );
+  t.deepEqual(
+    restore(['millis'], [43200, 45000]),
+    [43200000, 46800000],
+    'TimeMillisecond filters, already saved in milliseconds, are not scaled'
+  );
   t.end();
 });
 

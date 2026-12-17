@@ -40,6 +40,7 @@ import {
   isNumber,
   naturalBreaks,
   timeToUnixMilli,
+  getArrowTimeToMilliseconds,
   createDataContainer,
   ArrowDataContainer,
   DataForm,
@@ -1318,6 +1319,15 @@ export function getFieldValueAccessor<
 >(f: F, i: number, dc: DataContainerInterface) {
   if (f.type === ALL_FIELD_TYPES.timestamp) {
     const format = f.format || '';
+    // Arrow Time columns store units since midnight; read them as milliseconds.
+    // The container keeps the raw units for numeric fields and row edits.
+    const timeToMilliseconds = getArrowTimeToMilliseconds(
+      (dc.getColumn?.(i) as {type?: unknown} | undefined)?.type
+    );
+    if (timeToMilliseconds) {
+      // The Arrow type, not the field format, defines the unit.
+      return (d: {index: number} | any[]) => timeToMilliseconds(readFieldValue(i, dc, d));
+    }
     return (d: {index: number} | any[]) => timeToUnixMilli(readFieldValue(i, dc, d), format);
   }
   if (columnContainsBigInts(f) || isInt64ArrowColumn(dc, i)) {
