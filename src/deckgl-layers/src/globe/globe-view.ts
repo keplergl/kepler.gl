@@ -3,6 +3,7 @@
 
 import * as DeckCore from '@deck.gl/core';
 import {clamp, degrees, radians, vec3, vec4} from '@math.gl/core';
+import {MAX_LATITUDE} from '@math.gl/web-mercator';
 import {GLOBE_MAX_LATITUDE} from '@kepler.gl/constants';
 import {GLOBE_COMMON_RADIUS} from './globe-depth-disk-layer';
 
@@ -144,7 +145,10 @@ class ZoomToCursorGlobeController extends GlobeController {
         if (clampedLatitude !== result.latitude) {
           // deck.gl couples zoom to latitude via zoomAdjust; when we further
           // clamp latitude, re-apply the same delta so zoom stays consistent.
-          result.zoom += zoomAdjust(clampedLatitude) - zoomAdjust(result.latitude);
+          // GlobeViewport computes scale from latitude clamped to MAX_LATITUDE,
+          // so measure the delta from that same clamped value.
+          const renderedLatitude = clamp(result.latitude, -MAX_LATITUDE, MAX_LATITUDE);
+          result.zoom += zoomAdjust(clampedLatitude) - zoomAdjust(renderedLatitude);
           result.latitude = clampedLatitude;
         }
         return result;
