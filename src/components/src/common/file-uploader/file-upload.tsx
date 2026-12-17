@@ -228,7 +228,9 @@ type FileUploadProps = {
   replaceDataset?: boolean;
   /**
    * Called when a single image file is dropped or selected, to add it as a bitmap.
-   * Images dropped together with other files are listed as needing their own drop.
+   * Images dropped together with other files, or while files wait to be added, are
+   * listed with a hint instead, so staged files are never lost.
+   * Not used when `disableExtensionFilter` is set.
    */
   onImageFile?: (file: File) => void;
 } & WrappedComponentProps;
@@ -238,8 +240,8 @@ type FileUploadState = {
   fileLoading: FileLoading | false;
   files: File[];
   errorFiles: string[];
-  /** Images dropped with other files; each must be added on its own. */
-  imageFiles: string[];
+  /** Images that were not added, mapped to the message explaining why. */
+  imageFiles: Record<string, string>;
   remoteUrl: string;
   remoteFormat: string;
   remoteError: {message: string} | null;
@@ -354,7 +356,7 @@ function FileUploadFactory() {
       fileLoading: false,
       files: [],
       errorFiles: [],
-      imageFiles: [],
+      imageFiles: {},
       remoteUrl: '',
       remoteFormat: 'auto',
       remoteError: null,
@@ -386,11 +388,16 @@ function FileUploadFactory() {
 
       const files = [...fileList].filter(Boolean);
 
-      const {disableExtensionFilter = false, onImageFile} = this.props;
+      const {disableExtensionFilter = false, onImageFile, stagedToAdd} = this.props;
+      // Apps that filter files themselves get images through onFileUpload as before.
       const isImage = (file: File) =>
-        Boolean(onImageFile) && isBitmapImageFile(file) && !this._isValidFileType(file.name);
+        Boolean(onImageFile) &&
+        !disableExtensionFilter &&
+        isBitmapImageFile(file) &&
+        !this._isValidFileType(file.name);
+      const hasStagedFiles = Boolean(stagedToAdd?.length) || Boolean(this.state.fileLoading);
 
-      if (onImageFile && files.length === 1 && isImage(files[0])) {
+      if (onImageFile && files.length === 1 && isImage(files[0]) && !hasStagedFiles) {
         this.setState({dragOver: false});
         onImageFile(files[0]);
         return;
@@ -414,7 +421,18 @@ function FileUploadFactory() {
         prev => ({
           files: [...prev.files, ...filesToLoad],
           errorFiles: [...prev.errorFiles, ...errorFiles, ...imageFiles],
-          imageFiles: [...prev.imageFiles, ...imageFiles],
+          imageFiles: {
+            ...prev.imageFiles,
+            ...Object.fromEntries(
+              imageFiles.map(name => [
+                name,
+                // Opening the image as a bitmap would discard files waiting to be added.
+                hasStagedFiles || filesToLoad.length
+                  ? 'fileUploader.addFilesBeforeImage'
+                  : 'fileUploader.addImageSeparately'
+              ])
+            )
+          },
           dragOver: false
         }),
         () => (filesToLoad.length ? this.props.onFileUpload(filesToLoad) : null)
@@ -606,11 +624,7 @@ function FileUploadFactory() {
         uploadItems.push({
           name,
           ext: extensionOf(name),
-          status: intl.formatMessage({
-            id: imageFiles.includes(name)
-              ? 'fileUploader.addImageSeparately'
-              : 'fileUploader.unsupported'
-          }),
+          status: intl.formatMessage({id: imageFiles[name] || 'fileUploader.unsupported'}),
           percent: 0,
           isError: true,
           isSuccess: false

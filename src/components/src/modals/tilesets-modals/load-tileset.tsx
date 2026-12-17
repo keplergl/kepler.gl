@@ -258,6 +258,13 @@ function LoadTilesetTabFactory() {
         tileTypes.findIndex(tileType => tileType.id === initialTileType)
       )
     );
+    // The dropped file is handed over once; picking a type drops it, so a cleared
+    // image does not come back when the form remounts.
+    const [pendingFile, setPendingFile] = useState(initialFile);
+    const selectType = useCallback((index: number) => {
+      setPendingFile(null);
+      setTypeIndex(index);
+    }, []);
 
     const CurrentForm = tileTypes[typeIndex].Component;
 
@@ -271,7 +278,7 @@ function LoadTilesetTabFactory() {
                   key={tileType.label}
                   name={tileType.label}
                   Icon={<tileType.Icon height={WIDTH_ICON} />}
-                  onClick={() => setTypeIndex(index)}
+                  onClick={() => selectType(index)}
                   selected={typeIndex === index}
                 />
               ))}
@@ -280,7 +287,7 @@ function LoadTilesetTabFactory() {
               <CurrentForm
                 setResponse={setResponse}
                 mapState={mapState}
-                initialFile={tileTypes[typeIndex].id === initialTileType ? initialFile : null}
+                initialFile={tileTypes[typeIndex].id === initialTileType ? pendingFile : null}
               />
             </div>
           </div>

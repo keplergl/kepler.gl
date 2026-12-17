@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, waitFor} from '@testing-library/react';
+import {fireEvent, waitFor, within} from '@testing-library/react';
 import {applyMiddleware, createStore} from 'redux';
 import {IntlProvider} from 'react-intl';
 import {Provider} from 'react-redux';
@@ -412,7 +412,9 @@ describe('dropping an image on Load Files', () => {
     });
   });
 
-  test('loads data files dropped with images and asks for the images one at a time', () => {
+  const addFilesFirst = 'Add the other files first, then drop this image on its own';
+
+  test('loads data files dropped with an image and asks to add them before the image', () => {
     const onFileUpload = jest.fn();
     const csv = new File(['a,b\n1,2'], 'points.csv', {type: 'text/csv'});
     const {container, getByText, queryByLabelText} = renderModal({
@@ -423,8 +425,70 @@ describe('dropping an image on Load Files', () => {
     drop(container, [csv, image()]);
 
     expect(onFileUpload).toHaveBeenCalledWith([csv]);
-    expect(getByText('Drop images one at a time to add them as a bitmap')).toBeInTheDocument();
+    expect(getByText(addFilesFirst)).toBeInTheDocument();
     expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+  });
+
+  test('asks for images one at a time when several are dropped', () => {
+    const onFileUpload = jest.fn();
+    const {container, getAllByText, queryByLabelText} = renderModal({onFileUpload});
+
+    drop(container, [image('a.png'), image('b.png')]);
+
+    expect(getAllByText('Drop images one at a time to add them as a bitmap')).toHaveLength(2);
+    expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+    expect(onFileUpload).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['files are staged', {stagedToAdd: [{info: {label: 'points'}, data: {}}]}],
+    ['files are loading', {fileLoading: {loadId: 1, filesToLoad: [], fileCache: []} as any}]
+  ])('keeps Load Files open and holds a single image while %s', (_, props) => {
+    const onFileUpload = jest.fn();
+    const {container, getByText, queryByLabelText} = renderModal({onFileUpload, ...props});
+
+    drop(container, [image()]);
+
+    expect(getByText(addFilesFirst)).toBeInTheDocument();
+    expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+    expect(onFileUpload).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a single image', [image()]],
+    ['several images', [image('a.png'), image('b.png')]]
+  ])('passes %s to apps that filter files themselves', (_, files) => {
+    const onFileUpload = jest.fn();
+    const {container, queryByLabelText, queryByText} = renderModal({
+      onFileUpload,
+      disableExtensionFilter: true
+    });
+
+    drop(container, files);
+
+    expect(onFileUpload).toHaveBeenCalledWith(files);
+    expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+    expect(queryByText(/one at a time|on its own/)).not.toBeInTheDocument();
+  });
+
+  test('does not bring back a cleared image after switching tile types', async () => {
+    const {container, getByLabelText, getByRole, queryByRole} = renderModal();
+
+    drop(container, [image()]);
+    await waitFor(() => expect(getByLabelText('Image source')).toBeDisabled());
+    fireEvent.click(getByRole('button', {name: 'Clear image'}));
+
+    const types = within(container.querySelector('.tileset-type') as HTMLElement);
+    fireEvent.click(types.getByText('Vector Tile'));
+    fireEvent.click(types.getByText('Bitmap'));
+
+    // Give the remounted form time to read a file, if it was handed one again.
+    await expect(
+      waitFor(() => expect(getByLabelText('Image source')).toBeDisabled(), {timeout: 300})
+    ).rejects.toThrow();
+    expect(getByLabelText('Image source')).toBeEnabled();
+    expect(getByLabelText('Image source')).toHaveValue('');
+    expect(queryByRole('button', {name: 'Clear image'})).not.toBeInTheDocument();
   });
 
   test('shows the Bitmap size error for an image over 10 MB', async () => {
