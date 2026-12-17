@@ -67,6 +67,7 @@ import {
   normalizeAnnotationElevation,
   normalizeAnnotationVerticalScale,
   normalizeRulerStyle,
+  normalizeAnnotationLineStyle,
   normalizeCameraTour,
   getLayerPropertyTransitions,
   VISIBILITY_PROPERTY,
@@ -3390,6 +3391,9 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
       };
     case AnnotationKind.RULER: {
       const rulerStyle = normalizeRulerStyle((config as Partial<RulerAnnotation>)?.rulerStyle);
+      const lineStyle = normalizeAnnotationLineStyle(
+        (config as Partial<RulerAnnotation>)?.lineStyle
+      );
       const anchorPoint = base.anchorPoint;
       const shifted = addMetersToLngLat(anchorPoint, [
         INITIAL_ANNOTATION_RULER_LENGTH_METERS,
@@ -3407,7 +3411,8 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
         endPoint: (config as any)?.endPoint ?? defaultEndPoint,
         showCustomText: (config as any)?.showCustomText ?? true,
         showDistance: (config as any)?.showDistance ?? true,
-        ...(rulerStyle ? {rulerStyle} : {})
+        ...(rulerStyle ? {rulerStyle} : {}),
+        ...(lineStyle ? {lineStyle} : {})
       };
     }
     case AnnotationKind.TEXT:
@@ -3496,6 +3501,9 @@ export const updateAnnotationUpdater = (
     const style = normalizeRulerStyle(nextAnnotation.rulerStyle);
     if (style) nextAnnotation.rulerStyle = style;
     else delete nextAnnotation.rulerStyle;
+    const lineStyle = normalizeAnnotationLineStyle(nextAnnotation.lineStyle);
+    if (lineStyle) nextAnnotation.lineStyle = lineStyle;
+    else delete nextAnnotation.lineStyle;
   }
   const elevation =
     nextAnnotation.kind === AnnotationKind.POINT
@@ -3724,7 +3732,10 @@ export const resetMapConfigUpdater = (state: VisState): VisState => ({
 export const setAdditionalAttributionsUpdater = (
   state: VisState,
   action: ReturnType<typeof VisStateActions.setAdditionalAttributions>
-): VisState => ({...state, additionalAttributions: normalizeAdditionalAttributions(action.payload)});
+): VisState => ({
+  ...state,
+  additionalAttributions: normalizeAdditionalAttributions(action.payload)
+});
 
 export const setCameraBookmarksUpdater = (
   state: VisState,

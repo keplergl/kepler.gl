@@ -448,6 +448,40 @@ test('#mergeAnnotations -> normalizes ruler presentation without changing legacy
   t.end();
 });
 
+test('#mergeAnnotations -> normalizes ruler line styles', t => {
+  const lineStyle = {dash: 'dashDot', dashScale: 2, cap: 'butt'};
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({id: 'dashed', kind: AnnotationKind.RULER, endPoint: [1, 0], lineStyle}),
+    makeAnnotation({id: 'legacy', kind: AnnotationKind.RULER, endPoint: [1, 0]}),
+    makeAnnotation({
+      id: 'invalid',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: 'wavy', dashScale: 100, cap: 'square'}
+    }),
+    makeAnnotation({id: 'malformed', kind: AnnotationKind.RULER, endPoint: [1, 0], lineStyle: []}),
+    makeAnnotation({
+      id: 'inherited',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: 'constructor'}
+    }),
+    makeAnnotation({id: 'point', lineStyle})
+  ]).annotations;
+  t.deepEqual(result[0].lineStyle, lineStyle, 'valid line style survives import');
+  t.notEqual(result[0].lineStyle, lineStyle, 'import does not share mutable settings');
+  t.notOk('lineStyle' in result[1], 'legacy rulers stay solid');
+  t.deepEqual(
+    result[2].lineStyle,
+    {dash: 'solid', dashScale: 1, cap: 'round'},
+    'invalid settings use safe defaults'
+  );
+  t.notOk('lineStyle' in result[3], 'a malformed line style is discarded');
+  t.equal(result[4].lineStyle.dash, 'solid', 'inherited object keys are not dash patterns');
+  t.notOk('lineStyle' in result[5], 'line style is ignored for other annotation kinds');
+  t.end();
+});
+
 test('#mergeAnnotations -> elevation values remain captured and malformed settings do not remove the point', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

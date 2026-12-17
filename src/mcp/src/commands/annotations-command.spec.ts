@@ -861,7 +861,12 @@ test.each([
   {labelBackground: {color: 'red', opacity: 1, padding: 8}},
   {labelBackground: {color: '#000000', opacity: 2, padding: 8}},
   {labelBackground: {color: '#000000', opacity: 1, padding: -1}},
-  {fontWeight: 'heavy'}
+  {fontWeight: 'heavy'},
+  {lineStyle: {dash: 'wavy'}},
+  {lineStyle: {dashScale: 0.1}},
+  {lineStyle: {dashScale: 5}},
+  {lineStyle: {cap: 'square'}},
+  {lineStyle: {dash: 'dashed', color: '#000000'}}
 ])('rejects invalid ruler presentation settings without changing state: %j', async changes => {
   const {context, dispatch} = setup();
   await execute(getAddAnnotationCommand(context), {...text, kind: 'ruler', endPoint: [0, 0]});
@@ -872,12 +877,44 @@ test.each([
   expect(dispatch).not.toHaveBeenCalled();
 });
 
-test('rejects ruler-only presentation on a text annotation', async () => {
-  const {context, dispatch} = setup();
+test.each([{rulerStyle: {unit: 'm'}}, {lineStyle: {dash: 'dashed'}}])(
+  'rejects ruler-only presentation on a text annotation: %j',
+  async changes => {
+    const {context, dispatch} = setup();
+    expect(await execute(getAddAnnotationCommand(context), {...text, ...changes})).toMatchObject({
+      success: false
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  }
+);
+
+test('round-trips ruler line styles, merges patches and restores a solid line', async () => {
+  let {context} = setup();
   expect(
-    await execute(getAddAnnotationCommand(context), {...text, rulerStyle: {unit: 'm'}})
-  ).toMatchObject({success: false});
-  expect(dispatch).not.toHaveBeenCalled();
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [1, 0],
+      lineStyle: {dash: 'dashed'}
+    })
+  ).toMatchObject({
+    success: true,
+    data: {lineStyle: {dash: 'dashed', dashScale: 1, cap: 'round'}}
+  });
+  ({context} = roundTrip(context));
+  const listed = (await execute(getListAnnotationsCommand(context))).data.annotations[0];
+  expect(listed).toMatchObject({lineStyle: {dash: 'dashed', dashScale: 1, cap: 'round'}});
+  expect(listed).not.toHaveProperty('rulerStyle');
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {
+      id: text.id,
+      lineStyle: {cap: 'butt', dashScale: 2}
+    })
+  ).toMatchObject({success: true, data: {lineStyle: {dash: 'dashed', dashScale: 2, cap: 'butt'}}});
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {id: text.id, lineStyle: null})
+  ).toMatchObject({success: true});
+  expect(context.getVisState().annotations[0]).not.toHaveProperty('lineStyle');
 });
 
 test('creates, patches, duplicates and reopens a point elevation callout with a captured source', async () => {

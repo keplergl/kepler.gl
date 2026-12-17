@@ -18,6 +18,7 @@ import {
   Annotation,
   RulerAnnotation,
   RulerStyle,
+  AnnotationLineStyle,
   PointAnnotation,
   AnnotationElevation,
   ElevationUnit
@@ -74,6 +75,8 @@ import {
   hexToRgb,
   rgbToHex,
   DEFAULT_RULER_STYLE,
+  DEFAULT_ANNOTATION_LINE_STYLE,
+  ANNOTATION_LINE_DASH_SCALE_RANGE,
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION
 } from '@kepler.gl/utils';
@@ -537,8 +540,51 @@ function RulerSettings({
         }}
       />
     ));
+  const lineStyle = annotation.lineStyle ?? DEFAULT_ANNOTATION_LINE_STYLE;
+  // A solid line has no other visible settings; drop the field to keep the legacy stroke.
+  const patchLineStyle = (changes: Partial<AnnotationLineStyle>) => {
+    const next = {...lineStyle, ...changes};
+    onChange({lineStyle: next.dash === 'solid' ? undefined : next});
+  };
   return (
     <>
+      {select(
+        'lineDash',
+        'Line style',
+        lineStyle.dash,
+        [
+          {id: 'solid', label: label('lineSolid', 'Solid')},
+          {id: 'dashed', label: label('lineDashed', 'Dashed')},
+          {id: 'dotted', label: label('lineDotted', 'Dotted')},
+          {id: 'dashDot', label: label('lineDashDot', 'Dash-dot')},
+          {id: 'longDash', label: label('lineLongDash', 'Long dash')}
+        ],
+        dash => patchLineStyle({dash: dash as AnnotationLineStyle['dash']})
+      )}
+      {lineStyle.dash !== 'solid' ? (
+        <>
+          {row('lineDashScale', 'Dash scale', name => (
+            <CaptionMarginInput
+              label={name}
+              value={lineStyle.dashScale}
+              min={ANNOTATION_LINE_DASH_SCALE_RANGE[0]}
+              max={ANNOTATION_LINE_DASH_SCALE_RANGE[1]}
+              step={0.25}
+              onChange={dashScale => patchLineStyle({dashScale})}
+            />
+          ))}
+          {select(
+            'lineCap',
+            'Line ends',
+            lineStyle.cap,
+            [
+              {id: 'round', label: label('lineCapRound', 'Round')},
+              {id: 'butt', label: label('lineCapFlat', 'Flat')}
+            ],
+            cap => patchLineStyle({cap: cap as AnnotationLineStyle['cap']})
+          )}
+        </>
+      ) : null}
       {row('styledDistance', 'Styled distance', name => (
         <StyledRulerSwitch
           id={`annotation-${annotation.id}-styledDistance`}

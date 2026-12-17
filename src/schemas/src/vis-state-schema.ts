@@ -977,6 +977,7 @@ const annotationPropsV1 = {
   verticalScale: null,
   elevation: null,
   rulerStyle: null,
+  lineStyle: null,
   labelBackground: null,
   viewport: null,
   readout: null,

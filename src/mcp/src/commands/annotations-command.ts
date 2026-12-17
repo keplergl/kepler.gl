@@ -4,6 +4,8 @@
 import {z} from 'zod';
 import {
   normalizeRulerStyle,
+  normalizeAnnotationLineStyle,
+  ANNOTATION_LINE_DASH_SCALE_RANGE,
   normalizeAnnotationElevation,
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION,
@@ -97,6 +99,18 @@ const rulerStyle = z
       ),
     startLabel: z.string().max(128),
     endLabel: z.string().max(128)
+  })
+  .partial()
+  .strict();
+const lineStyle = z
+  .object({
+    dash: z.enum(['solid', 'dashed', 'dotted', 'dashDot', 'longDash']),
+    dashScale: z
+      .number()
+      .min(ANNOTATION_LINE_DASH_SCALE_RANGE[0])
+      .max(ANNOTATION_LINE_DASH_SCALE_RANGE[1])
+      .describe('Multiplies dash and gap lengths, which otherwise scale with lineWidth.'),
+    cap: z.enum(['round', 'butt']).describe('Line ends; round makes a dotted line round dots.')
   })
   .partial()
   .strict();
@@ -208,6 +222,9 @@ const annotationFields = z.object({
   rulerStyle: rulerStyle.describe(
     'Opt in to styled live distance. Defaults: auto metric units, one decimal, above, zero offset. Partial updates preserve other settings.'
   ),
+  lineStyle: lineStyle.describe(
+    'Ruler line dash pattern, independent of rulerStyle. Defaults: solid, dash scale 1, round ends. Partial updates preserve other settings.'
+  ),
   labelBackground: labelBackground.describe(
     'Shared label background; opacity affects only the background. Padding is in composition CSS pixels.'
   ),
@@ -276,6 +293,10 @@ const updateSchema = annotationFields
       .nullable()
       .optional()
       .describe('Update ruler settings, or null to restore the legacy ruler presentation.'),
+    lineStyle: lineStyle
+      .nullable()
+      .optional()
+      .describe('Update the ruler line style, or null to restore a solid line.'),
     labelBackground: labelBackground
       .nullable()
       .optional()
@@ -370,7 +391,8 @@ function describeAnnotation(annotation: Annotation) {
           endPoint: annotation.endPoint,
           showCustomText: annotation.showCustomText,
           showDistance: annotation.showDistance,
-          ...(annotation.rulerStyle ? {rulerStyle: annotation.rulerStyle} : {})
+          ...(annotation.rulerStyle ? {rulerStyle: annotation.rulerStyle} : {}),
+          ...(annotation.lineStyle ? {lineStyle: annotation.lineStyle} : {})
         }
       : {})
   };
@@ -396,6 +418,7 @@ function annotationConfig(
     viewport,
     readout,
     rulerStyle,
+    lineStyle,
     elevation,
     verticalScale,
     labelBackground,
@@ -435,10 +458,11 @@ function annotationConfig(
   if (
     kind !== AnnotationKind.RULER &&
     (rulerStyle !== undefined ||
+      lineStyle !== undefined ||
       ['endPoint', 'showCustomText', 'showDistance'].some(key => config[key] !== undefined))
   ) {
     throw new Error(
-      'endPoint, showCustomText, showDistance and rulerStyle are only supported for rulers.'
+      'endPoint, showCustomText, showDistance, rulerStyle and lineStyle are only supported for rulers.'
     );
   }
   if (previous && hasArm) {
@@ -490,6 +514,17 @@ function annotationConfig(
               : normalizeRulerStyle({
                   ...(previous?.kind === AnnotationKind.RULER ? previous.rulerStyle : {}),
                   ...rulerStyle
+                })
+        }
+      : {}),
+    ...(lineStyle !== undefined
+      ? {
+          lineStyle:
+            lineStyle === null
+              ? undefined
+              : normalizeAnnotationLineStyle({
+                  ...(previous?.kind === AnnotationKind.RULER ? previous.lineStyle : {}),
+                  ...lineStyle
                 })
         }
       : {}),

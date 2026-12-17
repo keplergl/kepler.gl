@@ -371,6 +371,83 @@ describe('styled ruler measurement', () => {
   );
 });
 
+describe('ruler line style', () => {
+  const projected: MapViewport = {...viewport, project: ([x, y]) => [x * 100, y * 100]};
+  const ruler = {
+    ...rulerAnnotation,
+    anchorPoint: [0, 0],
+    endPoint: [1, 0],
+    lineWidth: 2
+  } as typeof rulerAnnotation;
+  const renderLine = (annotation: typeof rulerAnnotation, mapViewport = projected, globe = false) =>
+    render(
+      <svg>
+        <AnnotationNode
+          annotation={annotation}
+          viewport={mapViewport}
+          isGlobeEnabled={globe}
+          isEditing={false}
+          isSelected={false}
+        />
+      </svg>
+    ).container;
+  const line = (container: HTMLElement) =>
+    container.querySelector('[data-annotation-part="ruler-line"]');
+
+  test('keeps rulers without a line style solid with round ends', () => {
+    const path = line(renderLine(ruler));
+    expect(path).not.toHaveAttribute('stroke-dasharray');
+    expect(path).toHaveAttribute('stroke-linecap', 'round');
+  });
+
+  test.each([
+    ['dashed', 'butt', 1, 2, '8 4'],
+    ['dashed', 'round', 1, 2, '6 6'],
+    ['dashed', 'butt', 2, 2, '16 8'],
+    ['dotted', 'round', 1, 2, '0 5'],
+    ['dotted', 'butt', 1, 2, '2 3'],
+    ['dashDot', 'butt', 1, 2, '8 4 2 4'],
+    ['longDash', 'round', 1, 0, '7 4']
+  ] as const)(
+    'draws a %s line with %s ends, scale %s and width %s',
+    (dash, cap, dashScale, lineWidth, expected) => {
+      const path = line(renderLine({...ruler, lineWidth, lineStyle: {dash, cap, dashScale}}));
+      expect(path).toHaveAttribute('stroke-dasharray', expected);
+      expect(path).toHaveAttribute('stroke-linecap', cap);
+    }
+  );
+
+  test('keeps dimension ticks solid and dashes the measured line only', () => {
+    const container = renderLine({
+      ...ruler,
+      rulerStyle: {...DEFAULT_RULER_STYLE, offset: 24, dimensionLine: true},
+      lineStyle: {dash: 'dashed', cap: 'butt', dashScale: 1}
+    });
+    expect(line(container)).toHaveAttribute('stroke-dasharray', '8 4');
+    for (const part of ['dimension-ticks', 'dimension-extensions']) {
+      expect(container.querySelector(`[data-annotation-part="${part}"]`)).not.toHaveAttribute(
+        'stroke-dasharray'
+      );
+    }
+  });
+
+  test('dashes a globe surface arc as one continuous path', () => {
+    const globe = new GlobeViewport({longitude: 0, latitude: 0, zoom: 0, width: 800, height: 600});
+    const arc = {
+      ...ruler,
+      endPoint: [60, 30],
+      lineStyle: {dash: 'dotted', cap: 'round', dashScale: 1}
+    } as typeof rulerAnnotation;
+    const marker = makeMarker(arc, globe, true) as RulerAnnotationMarker;
+    const paths = renderLine(arc, globe, true).querySelectorAll(
+      '[data-annotation-part="ruler-line"]'
+    );
+    expect(paths).toHaveLength(1);
+    expect(paths[0]).toHaveAttribute('d', marker.path);
+    expect(paths[0]).toHaveAttribute('stroke-dasharray', '0 5');
+  });
+});
+
 test('globe dimension rulers retain clipped surface arcs and only decorate visible endpoints', () => {
   const globe = new GlobeViewport({longitude: 0, latitude: 0, zoom: 0, width: 800, height: 600});
   const ruler = {

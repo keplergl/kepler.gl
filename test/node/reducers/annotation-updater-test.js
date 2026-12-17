@@ -669,6 +669,42 @@ test('#visStateReducer -> ruler presentation survives endpoint updates and clear
   t.end();
 });
 
+test('#visStateReducer -> ruler line style normalizes, survives edits and clears on kind changes', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'dashed',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [1, 0],
+      lineStyle: {dash: 'dashed', dashScale: 9}
+    })
+  );
+  t.deepEqual(
+    state.annotations[0].lineStyle,
+    {dash: 'dashed', dashScale: 1, cap: 'round'},
+    'new rulers fill omitted and invalid settings with defaults'
+  );
+  t.notOk(state.annotations[0].rulerStyle, 'a dashed line does not opt in to styled distance');
+  state = reducer(state, VisStateActions.updateAnnotation('dashed', {endPoint: [2, 0]}));
+  t.equal(state.annotations[0].lineStyle.dash, 'dashed', 'moving endpoints preserves the style');
+  state = reducer(
+    state,
+    VisStateActions.updateAnnotation('dashed', {lineStyle: {dash: 'dotted', cap: 'butt'}})
+  );
+  t.deepEqual(
+    state.annotations[0].lineStyle,
+    {dash: 'dotted', dashScale: 1, cap: 'butt'},
+    'updates are normalized'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('dashed', {lineStyle: undefined}));
+  t.notOk('lineStyle' in state.annotations[0], 'clearing restores a solid line');
+  state = reducer(state, VisStateActions.updateAnnotation('dashed', {lineStyle: {dash: 'dashed'}}));
+  state = reducer(state, VisStateActions.updateAnnotation('dashed', {kind: AnnotationKind.POINT}));
+  t.notOk('lineStyle' in state.annotations[0], 'point annotations do not retain line styles');
+  t.end();
+});
+
 test('#visStateReducer -> point elevation normalizes, duplicates and clears when changing kind', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,
