@@ -15,11 +15,13 @@ import {
 } from '@kepler.gl/deckgl-layers';
 import PointLayer from './point-layer/point-layer';
 import IconLayer from './icon-layer/icon-layer';
+import GeoJsonLayer from './geojson-layer/geojson-layer';
 import {getSymbolRadiusProps} from './symbol-radius';
 import {
   formatTextLabelData,
   getSingleTextLabelValue,
   getTextOffsetByRadius,
+  LABEL_FEATURE_GAP,
   textLabelDeckLayerId
 } from './layer-text-label';
 
@@ -233,13 +235,13 @@ function renderedTextLabel(layer: PointLayer, data, getPosition = undefined) {
 }
 
 test.each([
-  {alignment: 'top', angle: 0, single: [-38, -26], multiline: [-170, -26]},
+  {alignment: 'top', angle: 0, single: [-16, -4], multiline: [-148, -4]},
   {alignment: 'center', angle: 0, single: [-6, 6], multiline: [-72, 72]},
-  {alignment: 'bottom', angle: 0, single: [26, 38], multiline: [26, 170]},
-  {alignment: 'top', angle: 60, single: [-41, -29], multiline: [-107, -29]},
-  {alignment: 'top', angle: 90, single: [-41, -35], multiline: [-41, -35]},
-  {alignment: 'bottom', angle: -90, single: [35, 41], multiline: [35, 41]},
-  {alignment: 'top', angle: 180, single: [-50, -38], multiline: [-182, -38]},
+  {alignment: 'bottom', angle: 0, single: [4, 16], multiline: [4, 148]},
+  {alignment: 'top', angle: 60, single: [-19, -7], multiline: [-85, -7]},
+  {alignment: 'top', angle: 90, single: [-19, -13], multiline: [-19, -13]},
+  {alignment: 'bottom', angle: -90, single: [13, 19], multiline: [13, 19]},
+  {alignment: 'top', angle: 180, single: [-28, -16], multiline: [-160, -16]},
   {alignment: 'center', anchor: 'end', angle: 90, single: [-26, -14], multiline: [-158, -14]},
   {alignment: 'center', anchor: 'start', angle: -90, single: [14, 26], multiline: [14, 158]},
   {alignment: 'top', anchor: 'end', angle: 90, single: [-20, -8], multiline: [-152, -8]},
@@ -310,6 +312,131 @@ test.each([
     expect(bounds({index: 1})).toEqual(multiline);
   }
 );
+
+describe('top and bottom label placement', () => {
+  const mapState = {latitude: 37, longitude: -122, zoom: 8};
+  const interactionConfig = {tooltip: {enabled: false}, brush: {enabled: false, config: {size: 1}}};
+  const labelConfig = (size: number, alignment: string) => ({
+    alignment,
+    anchor: 'middle',
+    size,
+    background: true
+  });
+
+  // Vertical screen extent [top, bottom] of a single-line label. Down is positive.
+  function labelExtent(labels, datum: {index: number}) {
+    labels.state = {
+      getText: labels.props.getText,
+      fontAtlasManager: {
+        props: {fontSize: 64},
+        atlas: {baselineOffset: 0},
+        mapping: Object.fromEntries(
+          labels.props.characterSet.map(char => [char, {advance: 32, anchorX: 16, height: 64}])
+        )
+      }
+    };
+    const [background] = labels.renderLayers();
+    const {getBoundingRect, getPixelOffset, getSize, sizeScale, fontSize} = background.props;
+    const [, top, , height] = getBoundingRect(datum);
+    const [, dy] = typeof getPixelOffset === 'function' ? getPixelOffset(datum) : getPixelOffset;
+    const scale = (getSize * sizeScale) / fontSize;
+    return [dy + scale * top, dy + scale * (top + height)];
+  }
+
+  function pointLabel(size: number, alignment: string) {
+    const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(labelSnapshot(['A'], false));
+    const layer = makeLabelLayer(dataset);
+    layer.updateLayerVisConfig({radius: 0});
+    Object.assign(layer.config.textLabel[0], labelConfig(size, alignment));
+    const [, labels] = layer.renderLayer({
+      data: layer.formatLayerData({[dataset.id]: dataset}, null),
+      gpuFilter: dataset.gpuFilter,
+      layerCallbacks: {},
+      idx: 0,
+      visible: true,
+      interactionConfig,
+      mapState
+    });
+    return labelExtent(labels, {index: 0});
+  }
+
+  // Row 0 is a point feature, row 1 a polygon labeled at its centroid.
+  function geojsonLabels(size: number, alignment: string, radius: number) {
+    const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema({
+      fields: [
+        {name: 'geometry', type: ALL_FIELD_TYPES.geojson},
+        {name: 'label', type: ALL_FIELD_TYPES.string}
+      ],
+      rows: [
+        [{type: 'Point', coordinates: [-122, 37]}, 'A'],
+        [
+          {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [-122, 37],
+                [-121, 37],
+                [-121, 38],
+                [-122, 37]
+              ]
+            ]
+          },
+          'A'
+        ]
+      ]
+    });
+    const layer = new GeoJsonLayer({
+      id: 'shapes',
+      dataId: dataset.id,
+      columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+    });
+    layer.updateLayerConfig({
+      textLabel: [
+        {...DEFAULT_TEXT_LABEL, field: dataset.fields[1], ...labelConfig(size, alignment)}
+      ]
+    });
+    layer.updateLayerVisConfig({radius});
+    const deckLayers = layer.renderLayer({
+      data: layer.formatLayerData({[dataset.id]: dataset}, null),
+      gpuFilter: dataset.gpuFilter,
+      visible: true,
+      interactionConfig,
+      mapState
+    });
+    const labels = deckLayers.find(deckLayer => deckLayer.id.startsWith('shapes-label-'));
+    return {point: labelExtent(labels, {index: 0}), polygon: labelExtent(labels, {index: 1})};
+  }
+
+  // The GeoJSON panel stores `bottom` for "above" and `top` for "below".
+  test.each([18, 36])(
+    'Point and GeoJSON labels sit the same gap from the anchor (size %i)',
+    size => {
+      const height = (size * 2) / 3;
+      const above = [-LABEL_FEATURE_GAP - height, -LABEL_FEATURE_GAP];
+      const below = [LABEL_FEATURE_GAP, LABEL_FEATURE_GAP + height];
+      expect(pointLabel(size, 'top')).toEqual(above);
+      expect(pointLabel(size, 'bottom')).toEqual(below);
+      expect(geojsonLabels(size, 'bottom', 0)).toEqual({point: above, polygon: above});
+      expect(geojsonLabels(size, 'top', 0)).toEqual({point: below, polygon: below});
+    }
+  );
+
+  test('GeoJSON labels clear the point radius but not polygon centroids', () => {
+    const above = geojsonLabels(18, 'bottom', 20);
+    const below = geojsonLabels(18, 'top', 20);
+    const pointRadius = -above.point[1] - LABEL_FEATURE_GAP;
+    expect(pointRadius).toBeGreaterThan(1);
+    expect(-geojsonLabels(18, 'bottom', 40).point[1] - LABEL_FEATURE_GAP).toBeCloseTo(
+      2 * pointRadius
+    );
+    // Top and bottom labels mirror each other around the point and never overlap it.
+    expect(below.point[0]).toBeCloseTo(pointRadius + LABEL_FEATURE_GAP);
+    expect(above.polygon[1]).toBe(-LABEL_FEATURE_GAP);
+    expect(below.polygon[0]).toBe(LABEL_FEATURE_GAP);
+    // A larger font grows the label outward without moving its inner edge.
+    expect(geojsonLabels(36, 'bottom', 20).point[1]).toBeCloseTo(above.point[1]);
+  });
+});
 
 test('multiline Arrow labels keep per-point offsets and skip empty lines', () => {
   const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(

@@ -20,28 +20,39 @@ import {
 import uniq from 'es-toolkit/compat/uniq';
 import {max} from 'd3-array';
 
+/** Horizontal gap in pixels between a feature's edge and a left or right label. */
 export const defaultPadding = 20;
+/** Vertical gap in pixels between a feature's edge and a label above or below it. */
+export const LABEL_FEATURE_GAP = 4;
 
+/**
+ * Pixel offset that moves a text label clear of the feature it labels.
+ *
+ * deck.gl's `top` baseline hangs the text below its anchor and `bottom` stacks it above.
+ * Layers store which alignment means "above the feature" (`aboveAlignment`). Point-like
+ * layers store `top`, so the text grows back toward the feature and the offset includes
+ * the label height. GeoJSON stores `bottom`, so the baseline alone grows the text away and
+ * the offset only clears the feature. Either way the label edge sits LABEL_FEATURE_GAP from
+ * the feature, whatever the font size.
+ */
 export function getTextOffsetByRadius(
   radiusScale,
   getRadius,
   mapState,
   radiusMaxPixels?: number,
-  radiusUnits: 'meters' | 'common' = 'meters'
+  radiusUnits: 'meters' | 'common' = 'meters',
+  aboveAlignment: 'top' | 'bottom' = 'top'
 ) {
   return textLabel => {
     const scale = mapState.scale ?? zoomToScale(mapState.zoom);
     const pixelsPerUnit =
       radiusUnits === 'common' ? scale : getDistanceScales(mapState).unitsPerMeter[0] * scale;
     const xMult = textLabel.anchor === 'middle' ? 0 : textLabel.anchor === 'start' ? 1 : -1;
-    const yMult = textLabel.alignment === 'center' ? 0 : textLabel.alignment === 'bottom' ? 1 : -1;
-
+    const yMult =
+      textLabel.alignment === 'center' ? 0 : textLabel.alignment === aboveAlignment ? -1 : 1;
+    // Count the rendered label height once: only when the baseline grows toward the feature.
     const sizeOffset =
-      textLabel.alignment === 'center'
-        ? 0
-        : textLabel.alignment === 'bottom'
-        ? textLabel.size
-        : textLabel.size;
+      aboveAlignment === 'top' ? textLabel.size * PROJECTED_PIXEL_SIZE_MULTIPLIER : 0;
 
     const pixelRadius = radiusScale * pixelsPerUnit;
     const scaleRadius =
@@ -49,8 +60,11 @@ export function getTextOffsetByRadius(
         ? radius => radius * pixelRadius
         : radius => Math.min(radius * pixelRadius, radiusMaxPixels);
     const offsetByRadius = radius => {
-      const offset = scaleRadius(radius) + defaultPadding;
-      return [xMult * offset, yMult * (offset + sizeOffset)];
+      const featureRadius = scaleRadius(radius || 0);
+      return [
+        xMult * (featureRadius + defaultPadding),
+        yMult * (featureRadius + LABEL_FEATURE_GAP + sizeOffset)
+      ];
     };
 
     return typeof getRadius === 'function'
