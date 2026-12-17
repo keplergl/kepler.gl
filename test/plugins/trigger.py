@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from samples import sample_text, write_sample
-from story import verify_story
+from story import verify_connection, verify_story
 
 ROOT = Path(__file__).resolve().parent
 CASES = json.loads((ROOT / "prompts.json").read_text(encoding="utf8"))
@@ -116,10 +116,19 @@ def verify_html(path, case):
     html = path.read_text(encoding="utf8")
     assert "keplerGl.addDataToMap" in html
     decoder = json.JSONDecoder()
-    source = decoder.raw_decode(html.split("keplerGl.processCsvData(", 1)[1])[0]
-    expected = sample_text(case["source"])
-    rows = list(csv.reader(io.StringIO(source)))
-    assert rows == list(csv.reader(io.StringIO(expected))) and len(rows)-1 == case["rows"]
+    data = decoder.raw_decode(html.split('label: "places"}, data: ', 1)[1])[0]
+    expected = csv.reader(io.StringIO(sample_text(case["source"])))
+    names = next(expected)
+    assert [f["name"] for f in data["fields"]] == names
+    types = {f["name"]: f["type"] for f in data["fields"]}
+    analyzer = {"string": "STRING", "real": "FLOAT", "integer": "INT"}
+    assert all(f["analyzerType"] == analyzer[f["type"]] for f in data["fields"])
+    assert types["lat"] == types["lng"] == "real"
+    if case["layer"] == "point":
+        assert types["visits"] in ("integer", "real")
+    rows = [[float(v) if name in ("lat", "lng", "visits") else v
+             for name, v in zip(names, row)] for row in expected]
+    assert data["rows"] == rows and len(rows) == case["rows"]
     config = decoder.raw_decode(html.rsplit("var config = ", 1)[1])[0]
     layer, = config["config"]["visState"]["layers"]
     assert layer["type"] == case["layer"]
@@ -145,29 +154,42 @@ def verify_script(path):
             return {value(k): value(v) for k, v in zip(node.keys, node.values)}
         if isinstance(node, (ast.List, ast.Tuple)):
             return [value(x) for x in node.elts]
+        if isinstance(node, ast.IfExp):
+            # A standalone invocation has argv[0] only. Never evaluate arbitrary conditions.
+            if re.fullmatch(r"len\(sys\.argv\) > [1-9][0-9]*", ast.unparse(node.test)):
+                return value(node.orelse)
+            return unknown
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            return str(Path(value(node.left)) / value(node.right))
+            left, right = value(node.left), value(node.right)
+            if isinstance(left, Path) and isinstance(right, (str, Path)):
+                return left / right
+            return unknown
         if isinstance(node, ast.Attribute) and node.attr == "parent":
-            return str(Path(value(node.value)).parent)
+            base = value(node.value)
+            return base.parent if isinstance(base, Path) else unknown
         if not isinstance(node, ast.Call):
             return unknown
         name = ast.unparse(node.func)
         args = [value(arg) for arg in node.args]
         kw = {k.arg: value(k.value) for k in node.keywords}
         first = args[0] if args else None
-        if name in ("str", "Path", "pathlib.Path"):
-            return first
+        if name in ("Path", "pathlib.Path") and isinstance(first, (str, Path)):
+            return Path(first)
+        if name == "str" and isinstance(first, (str, Path)):
+            return str(first)
         if isinstance(node.func, ast.Attribute):
             obj = value(node.func.value)
             if node.func.attr == "resolve":
                 return obj
             if node.func.attr == "with_name":
-                return str(Path(obj).with_name(first))
-            if obj is frame and node.func.attr in ("dropna", "reset_index", "copy", "astype"):
+                if isinstance(obj, Path) and isinstance(first, str):
+                    return obj.with_name(first)
+                return unknown
+            if obj is frame and node.func.attr in ("dropna", "reset_index", "copy", "astype", "rename"):
                 return frame
             if node.func.attr == "save_to_html":
                 exports.append((obj, kw))
-        if name in ("pd.read_csv", "pandas.read_csv") and kw.get("filepath_or_buffer", first) == "stops.csv":
+        if name in ("pd.read_csv", "pandas.read_csv") and str(kw.get("filepath_or_buffer", first)) == "stops.csv":
             return frame
         if name in ("KeplerGl", "keplergl.KeplerGl"):
             return kw
@@ -194,7 +216,7 @@ def verify_script(path):
 
     visit(tree.body)
     (chart, save), = exports
-    assert isinstance(chart, dict) and save.get("file_name") == "stores.html"
+    assert isinstance(chart, dict) and str(save.get("file_name")) == "stores.html"
     data = save.get("data", chart.get("data"))
     config = save.get("config", chart.get("config"))
     layer, = config["config"]["visState"]["layers"]
@@ -220,7 +242,7 @@ def verify_live(case, folder, actions, result):
     layer_id = add.payload()["layerId"]
     assert dataset_id and layer_id
     dataset, = [d for d in context.payload()["datasets"] if d["datasetId"] == dataset_id]
-    assert add.args["datasetName"] == dataset["datasetName"]
+    assert add.args["datasetName"] in (dataset_id, dataset["datasetName"])
     assert add.args["layerType"] == case["layer"] and add.args["colorBy"] == "visits"
     assert {"visits", "lat", "lng"} <= dataset["fields"].keys()
     layer, = dataset["layers"]
@@ -234,22 +256,8 @@ def verify_live(case, folder, actions, result):
     result["artifact"] = True
 
     before = actions[:actions.index(load)]
-    ready = next(a for a in reversed(before) if a.tool in ("map_get-status", "map_open-browser")
-                 and a.status == "success").payload()
-    assert ready["connected"] and ready["toolsNegotiated"]
-    assert any(a.tool == "map_open-browser" for a in before)
-    initial = last(before, "map_get-dataset-context").payload()
+    initial = verify_connection(before, result)
     assert not any(d["datasetId"] == dataset_id for d in initial["datasets"])
-    guides = [a.tool for a in before if a.status == "success" and
-              (a.tool == "kepler_get-map-skill" or
-               (a.tool == "guide" and a.source == LIVE and a.args["skill"] == case["skill"]))]
-    assert guides
-    advertised = "kepler_get-map-skill" in ready.get("capabilities", {}).get("tools", [])
-    requested = any(a.tool == "kepler_get-map-skill" for a in before)
-    result["guide"] = "tool" if "kepler_get-map-skill" in guides else "bundled"
-    result["guideToolAdvertised"] = advertised
-    # A bundled read alone cannot establish that an advertised tool failed.
-    assert not advertised or requested
 
 
 def verify_attached(actions):

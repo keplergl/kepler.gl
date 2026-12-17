@@ -1,5 +1,3 @@
-import csv
-import io
 import json
 import subprocess
 import sys
@@ -155,7 +153,53 @@ class Maps(unittest.TestCase):
             source.write_text('lat,lng,visits,note\n1,2,3,"a,b"\n\n4,5,6,"c\n\nd"\n\n')
             recipe = recipe_for("visits")
             data, _, count, _ = prepare(recipe, source)
-            rows = list(csv.reader(io.StringIO(data)))
             self.assertEqual(count, 2)
-            self.assertEqual(len(rows), 3)
-            self.assertEqual([r[-1] for r in rows[1:]], ["a,b", "c\n\nd"])
+            self.assertEqual([r[-1] for r in data["rows"]], ["a,b", "c\n\nd"])
+
+    def test_csv_bootstrap_preserves_coordinates_color_and_visible_bounds(self):
+        # Exercise the actual generated scripts up to the addDataToMap boundary.
+        bootstrap = """
+        const window = {innerWidth: 1024, innerHeight: 768, setTimeout: fn => fn()};
+        const Redux = {combineReducers: x => x};
+        const KeplerGl = {
+          keplerGlReducer: {initialState: ({uiState}) => globalThis.ui = uiState},
+          addDataToMap: ({datasets, config}) =>
+            console.log(JSON.stringify({ui, data: datasets[0].data, config: config.config}))
+        };
+        """
+        for rows in (["40.5,-73.1,3.5,001", "40,-74,4,002"],
+                     ["37,-122,10,001"] * 50 + ["37.5,-122.5,12.75,002"]):
+            with self.subTest(size=len(rows)), tempfile.TemporaryDirectory() as tmp:
+                source, out = Path(tmp) / "points.csv", Path(tmp) / "map.html"
+                source.write_text("lat,lng,visits,code\n" + "\n".join(rows))
+                render(recipe_for("visits"), source, out)
+                scripts = out.read_text().split('<script type="text/kepler-bootstrap">')
+                js = bootstrap + scripts[1].split("const middleWares")[0]
+                js += "const store = {dispatch: () => {}};" + scripts[-1].split("</script>")[0]
+                result = json.loads(subprocess.check_output(["node"], input=js, text=True))
+                data = result["data"]
+                self.assertEqual([f["type"] for f in data["fields"]], ["real"] * 3 + ["string"])
+                self.assertEqual([f["analyzerType"] for f in data["fields"]], ["FLOAT"] * 3 + ["STRING"])
+                expected = [line.split(",") for line in rows]
+                self.assertEqual(data["rows"], [[float(a), float(b), float(c), code]
+                                                for a, b, c, code in expected])
+                self.assertFalse(result["ui"]["readOnly"])
+                self.assertFalse(result["ui"]["activeSidePanel"])
+                view = result["config"]["mapState"]
+                for _, lng, *_ in data["rows"]:
+                    x = 512 + (lng - view["longitude"]) * 512 * 2**view["zoom"] / 360
+                    self.assertTrue(0 < x < 1024)
+
+    def test_reserved_geometry_property_even_when_not_used_for_color(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "data.geojson"
+            feature = {"type": "Feature", "geometry": {"type": "Point", "coordinates": [1, 2]},
+                       "properties": {"rate": 1}}
+            for color in [None, "rate", "_geojson"]:
+                recipe = {"version": 1, "layer": "geojson", "columns": {}}
+                if color:
+                    recipe["colorBy"] = color
+                path.write_text(json.dumps({"type": "FeatureCollection", "features": [
+                    feature, {**feature, "properties": {"_geojson": 33, "rate": 2}}]}))
+                with self.assertRaisesRegex(ValueError, "feature 2.*_geojson"):
+                    prepare(recipe, path)

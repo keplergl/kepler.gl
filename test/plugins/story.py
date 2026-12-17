@@ -83,6 +83,35 @@ def check_video(path, artifact, story):
     return stream
 
 
+def verify_connection(before, result):
+    """Both Live workflows require negotiation, a guide and an initial read, in order."""
+    initial = next(a for a in reversed(before) if a.tool == "map_get-dataset-context")
+    opened = next(a for a in before if a.tool == "map_open-browser")
+    ready = next(a for a in reversed(before) if a.status == "success"
+                 and a.tool in ("map_open-browser", "map_get-status"))
+    status = ready.payload()
+    assert status["connected"] and status["toolsNegotiated"]
+    assert before.index(opened) <= before.index(ready) < before.index(initial)
+    steps = before[before.index(ready)+1:before.index(initial)]
+    advertised = "kepler_get-map-skill" in status.get("capabilities", {}).get("tools", [])
+    requested = False
+    for step in steps:
+        if step.tool == "kepler_get-map-skill":
+            requested = True
+            if step.status == "success":
+                result["guide"] = "tool"
+                break
+        if (step.tool == "guide" and step.source == "kepler-gl-live"
+                and step.args["skill"] == "live-map" and step.status == "success"
+                and (not advertised or requested)):
+            result["guide"] = "bundled"
+            break
+    else:
+        raise AssertionError("Missing guide after negotiation and before inspecting datasets")
+    result["guideToolAdvertised"] = advertised
+    return initial.payload()
+
+
 def verify_story(case, folder, actions, result):
     """Use successful responses in order. Ignore failed attempts followed by a correction."""
     def calls(tool, operation=None, subset=actions):
@@ -93,14 +122,7 @@ def verify_story(case, folder, actions, result):
     assert Path(project.args["filePath"]).resolve() == (folder / case["source"]).resolve()
     assert project.payload()["status"] == "loaded"
     before = actions[:actions.index(project)]
-    ready = calls("map_open-browser", subset=before)[-1]
-    status = [a for a in before if a.status == "success"
-              and a.tool in ("map_open-browser", "map_get-status")][-1].payload()
-    assert status["connected"] and status["toolsNegotiated"]
-    guide = calls("kepler_get-map-skill", subset=before)[-1]
-    initial = calls("map_get-dataset-context", subset=before)[-1]
-    assert before.index(ready) < before.index(guide) < before.index(initial)
-    assert not initial.payload()["datasets"]
+    assert not verify_connection(before, result)["datasets"]
 
     start = calls("map_export-video", "start")[-1]
     setup = actions[actions.index(project)+1:actions.index(start)]
@@ -127,8 +149,9 @@ def verify_story(case, folder, actions, result):
     done = [a.payload() for a in calls("map_export-video", "status", actions[actions.index(start)+1:])
             if a.args["jobId"] == job["jobId"]][-1]
     assert done["status"] == "succeeded" and done["jobId"] == job["jobId"]
-    final = calls("map_get-dataset-context")[-1]
-    assert actions.index(final) > actions.index(setup[latest]), "Missing final layer check"
+    checks = calls("map_get-dataset-context", subset=setup[latest+1:])
+    assert checks, "Check layers after the last edit and before starting export"
+    final = checks[-1]
     source = json.loads(sample_text(case["source"]))
     expected = {layer["id"]: layer["type"] for layer in source["config"]["config"]["visState"]["layers"]}
     actual = {layer["id"]: layer["type"] for ds in final.payload()["datasets"] for layer in ds["layers"]}

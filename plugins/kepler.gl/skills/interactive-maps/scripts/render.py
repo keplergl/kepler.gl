@@ -1,11 +1,9 @@
 """Render a single-layer map from an explicit local dataset and a versioned recipe."""
 import argparse
+import csv
 import json
 import math
 from pathlib import Path
-
-import csv
-import io
 
 ROLES = {"point": {"lat", "lng"}, "heatmap": {"lat", "lng"}, "hexagon": {"lat", "lng"},
          "arc": {"lat0", "lng0", "lat1", "lng1"}, "geojson": set()}
@@ -37,6 +35,8 @@ def prepare(recipe, source):
             props = feature.get("properties")
             if props is not None and not isinstance(props, dict):
                 raise ValueError(f"feature {index}: invalid properties")
+            if props and "_geojson" in props:
+                raise ValueError(f"feature {index}: rename reserved property _geojson")
             frame.append(props or {})
         columns = {"geojson": "_geojson"}
     else:
@@ -52,12 +52,7 @@ def prepare(recipe, source):
             limit = 90 if role.startswith("lat") else 180
             if any(not -limit <= float(row.get(field, "nan")) <= limit for row in frame):
                 raise ValueError(f"Missing or invalid {role} field: {field}")
-        # DictReader skips blank records. Embed exactly the rows checked above.
-        output = io.StringIO(newline="")
-        writer = csv.DictWriter(output, fieldnames=names)
-        writer.writeheader()
-        writer.writerows(frame)
-        data = output.getvalue()
+        data = None
     visual = {}
     style = {"opacity": 0.83, **STYLES[kind]}
     if "colorBy" in recipe:
@@ -67,15 +62,31 @@ def prepare(recipe, source):
         values = [row.get(field) for row in frame]
         if any(v is None or isinstance(v, bool) or not math.isfinite(float(v)) for v in values):
             raise ValueError("Missing or nonfinite color value")
-        dtype = "integer" if all(str(v).lstrip("-").isdigit() for v in values) else "real"
+        integral = all(str(v).lstrip("-").isdigit() for v in values)
+        dtype = "integer" if integral and field not in columns.values() else "real"
         visual = {"colorField": {"name": field, "type": dtype}, "colorScale": "quantile"}
         style["colorRange"] = {"name": "Lagoon", "type": "sequential", "category": "Custom",
                                "colors": ["#263C85", "#126BA5", "#00A5AB", "#55D8A1", "#FFDE74"]}
     layer = {"id": "primary", "type": kind, "visualChannels": visual,
              "config": {"dataId": "places", "label": source.stem, "columns": columns,
                         "color": [22, 200, 194], "isVisible": True, "visConfig": style}}
-    points = positions(data, frame, columns)
-    return data, layer, len(frame), camera(points)
+    bounds = camera(positions(data, frame, columns))
+    if kind != "geojson":
+        # Preserve identifiers and labels as supplied. Bind numeric columns once,
+        # without asking the browser to infer their types from a CSV sample.
+        types = dict.fromkeys(names, "string")
+        types.update(dict.fromkeys(columns.values(), "real"))
+        if visual:
+            types[visual["colorField"]["name"]] = visual["colorField"]["type"]
+        parse = {"string": str, "real": float, "integer": int}
+        # validateInputData repeats type inference if any field lacks analyzerType.
+        analyzer = {"string": "STRING", "real": "FLOAT", "integer": "INT"}
+        data = {
+            "fields": [{"name": name, "type": typ, "analyzerType": analyzer[typ]}
+                       for name, typ in types.items()],
+            "rows": [[parse[typ](row[name]) for name, typ in types.items()] for row in frame]
+        }
+    return data, layer, len(frame), bounds
 
 
 def vertices(kind, coords):
@@ -114,7 +125,7 @@ def geometry_points(geometry):
 
 
 def positions(data, frame, columns):
-    if isinstance(data, dict):
+    if data is not None:
         for index, feature in enumerate(data["features"], 1):
             try:
                 yield from geometry_points(feature.get("geometry"))
@@ -128,7 +139,7 @@ def positions(data, frame, columns):
 
 
 def camera(points):
-    """Compute Web Mercator bounds, leaving space for the editor and arc curvature."""
+    """Compute Web Mercator bounds, using the shortest longitude span."""
     longitudes = set()
     bottom, top = 90, -90
     for x, y in points:
@@ -164,16 +175,17 @@ def render(recipe, source, output):
     config = {"version": "v1", "config": {"visState": {"layers": [layer]}, "mapState": view}}
     # MIT keplergl 0.4.0 bootstrap with a single insertion point.
     template = Path(__file__).with_name("map.html").read_text(encoding="utf8")
-    processor = "processGeojson" if isinstance(data, dict) else "processCsvData"
     encoded = json.dumps(data, ensure_ascii=False, allow_nan=False)
-    payload = ('datasets.push({info: {id: "places", label: "places"}, data: keplerGl.'
-               + processor + '(' + encoded + ')});\n        var config = '
+    if layer["type"] == "geojson":
+        encoded = "keplerGl.processGeojson(" + encoded + ")"
+    payload = ('datasets.push({info: {id: "places", label: "places"}, data: '
+               + encoded + '});\n        var config = '
                + json.dumps(config, ensure_ascii=False, allow_nan=False) + ';')
     width = max(dx, 1e-8) * 512
     height = max(dy, dx * 0.65 if layer["type"] == "arc" else 0) * 512
     fit = f"""
         config.config.mapState.zoom = Math.max(0, Math.min(14, Math.log2(0.72 * Math.min(
-          Math.max(240, window.innerWidth - 340) / {width}, window.innerHeight / {height}
+          window.innerWidth / {width}, window.innerHeight / {height}
         ))));
         """
     html = template.replace("/*MAP_PAYLOAD*/", payload.replace("<", r"\u003c") + fit)

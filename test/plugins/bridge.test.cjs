@@ -148,3 +148,32 @@ test("a frozen client sees the guide and connected pages own its schema", () => 
   bridge.connected = false;
   assert.equal(guides().length, 1);
 });
+
+test("Explorer exit 1 still requires a negotiated browser connection", async () => {
+  const exitOne = async () => { throw Object.assign(Error("exit"), { code: 1 }); };
+  const open = (url) => openLocal(url, "win32", exitOne);
+  const Pending = adapter(Mock, open, 0);
+  const pending = await new Pending().callTool("map_open-browser");
+  assert.equal(pending.success, false);
+  assert.equal(pending.data.launchState, "pending");
+  const Delayed = adapter(Mock, async (url) => {
+    await open(url);
+    setTimeout(() => { bridge.ready = true; }, 10);
+  }, 1000);
+  const bridge = new Delayed();
+  assert.equal((await bridge.callTool("map_open-browser")).success, true);
+  const url = bridge.getStatus().launcherUrl;
+  await assert.rejects(openLocal(url, "linux", exitOne));
+  await assert.rejects(openLocal(url, "win32", async () => { throw Error("blocked"); }));
+});
+
+test("a late opener error cannot invalidate an established handshake", async () => {
+  const Bridge = adapter(Mock, async () => {
+    bridge.ready = true;
+    throw Error("opener timed out");
+  });
+  const bridge = new Bridge();
+  const result = await bridge.callTool("map_open-browser");
+  assert.equal(result.data.launchState, "ready");
+  assert.equal(result.success, true);
+});

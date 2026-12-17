@@ -34,19 +34,22 @@ function compatible(tool) {
   };
 }
 
-async function openLocal(url) {
+async function openLocal(url, platform = process.platform, run = promisify(execFile)) {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/.test(url) || !new URL(url).port)
     throw Error("Unexpected bridge launcher");
   const command = {
     darwin: "/usr/bin/open",
     win32: "explorer.exe",
     linux: "xdg-open",
-  }[process.platform];
+  }[platform];
   if (!command) throw Error("No desktop browser opener on this platform");
-  await promisify(execFile)(command, [url], {
-    timeout: 10000,
-    windowsHide: true,
-  });
+  try {
+    await run(command, [url], { timeout: 10000, windowsHide: true });
+  } catch (error) {
+    // Explorer can exit with 1 after handing the URL to the browser.
+    // Only the subsequent bridge handshake can establish success.
+    if (platform !== "win32" || error.code !== 1) throw error;
+  }
 }
 
 function adapter(Base, open = openLocal, waitMs = 25000) {
@@ -62,15 +65,17 @@ function adapter(Base, open = openLocal, waitMs = 25000) {
       if (!status.connected) {
         try {
           await open(status.launcherUrl);
-          status = this.getStatus();
         } catch {
-          return {
-            ...status,
-            launchState: "failed",
-            guidance:
-              "Could not start the browser. Open launcherUrl locally and check map_get-status.",
-          };
+          status = this.getStatus();
+          if (!status.connected)
+            return {
+              ...status,
+              launchState: "failed",
+              guidance:
+                "Could not start the browser. Open launcherUrl locally and check map_get-status.",
+            };
         }
+        status = this.getStatus();
       }
       const until = Date.now() + waitMs;
       while (!(status.connected && status.toolsNegotiated) && Date.now() < until) {

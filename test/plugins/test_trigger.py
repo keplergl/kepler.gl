@@ -92,6 +92,8 @@ class TriggerChecks(unittest.TestCase):
                 final = self.call("map_get-dataset-context", {}, {"datasets": [state]})
                 log = "\n".join(lines + [final])
                 self.assertEqual(verify(case, folder, log)["pass"], ok)
+            by_id = log.replace('"shops"', '"stores"', 1)
+            self.assertTrue(verify(case, folder, by_id)["pass"])
             result = verify(case, folder, log)
             self.assertEqual(result["colorRequested"], "visits")
             self.assertIsNone(result["colorReadback"])
@@ -143,10 +145,26 @@ m.save_to_html(file_name="stores.html")
             path = folder / "stores.py"
             path.write_text(script)
             self.assertTrue(verify(CASES["python"], folder, log)["pass"])
+            for extra in ['center = (df["lat"].min() + df["lat"].max()) / 2', 'half = 10 / 2']:
+                path.write_text(script.replace("layer =", extra + "\nlayer ="))
+                self.assertTrue(verify(CASES["python"], folder, log)["pass"])
+            rooted = "from pathlib import Path\n" + script.replace(
+                'file_name="stores.html"', 'file_name=Path(__file__).parent / "stores.html"')
+            path.write_text(rooted)
+            self.assertTrue(verify(CASES["python"], folder, log)["pass"])
+            defaults = ("import sys\n" + script.replace(
+                'pd.read_csv("stops.csv")',
+                'pd.read_csv(sys.argv[1] if len(sys.argv) > 1 else "stops.csv").rename(columns={"lat":"lat"})'
+            ).replace('file_name="stores.html"', 'file_name=sys.argv[2] if len(sys.argv) > 2 else "stores.html"'))
+            path.write_text(defaults)
+            self.assertTrue(verify(CASES["python"], folder, log)["pass"])
             run = json.dumps({"type": "item.completed", "item": {"command": "python3 stores.py"}})
             self.assertFalse(verify(CASES["python"], folder, log + "\n" + run)["pass"])
             for bad in ["if False:\n" + textwrap.indent(script, "    "),
                         "def unused():\n" + textwrap.indent(script, "    "),
+                        defaults.replace("stops.csv", "wrong.csv"),
+                        defaults.replace("stores.html", "other.html"),
+                        rooted.replace("Path(__file__).parent", '"."'),
                         script.replace("stops.csv", "other.csv"), script.replace("stores.html", "x.html"),
                         script.replace("visits", "x") + 'unused = "visits"',
                         script.replace('"shops": df', '"shops": other'),
@@ -240,9 +258,9 @@ m.save_to_html(file_name="stores.html")
                 preview,
                 self.call("map_export-video", {"action": "capabilities"},
                           {"available": True, "formats": ["webm"]}),
+                self.call("map_get-dataset-context", {}, context),
                 self.call("map_export-video", {"action": "start"}, job),
-                video,
-                self.call("map_get-dataset-context", {}, context)
+                video
             ]
             log = "\n".join(lines)
             self.assertFalse(verify(case, folder, log)["pass"])
@@ -250,7 +268,26 @@ m.save_to_html(file_name="stores.html")
             self.assertFalse(verify(case, folder, log)["pass"])
             with patch("story.check_video", return_value={"frames": 90}):
                 self.assertTrue(verify(case, folder, log)["pass"])
-                for bad in ["\n".join(lines[:-1]), "\n".join(lines[:3] + lines[4:]),
+                opened, guide = lines[1:3]
+                pending = opened.replace('"completed"', '"failed"')
+                ready = self.call("map_get-status", {}, {"connected": True, "toolsNegotiated": True,
+                    "capabilities": {"tools": ["kepler_get-map-skill"]}})
+                recovered = log.replace(opened, pending + "\n" + ready)
+                self.assertTrue(verify(case, folder, recovered)["pass"])
+                fallback = json.dumps({"type": "item.completed", "item": {
+                    "command": "cat /plugins/kepler-gl-live/skills/live-map/references/map-management.md",
+                    "exit_code": 0, "aggregated_output": "# Kepler map management"}})
+                failed = guide.replace('"completed"', '"failed"')
+                offline = recovered.replace(guide, failed + "\n" + fallback)
+                self.assertTrue(verify(case, folder, offline)["pass"])
+                self.assertTrue(verify(case, folder, log.replace(guide, fallback))["pass"])
+                check = lines[-3]
+                unchecked = log.replace(check + "\n", "")
+                for bad in [unchecked, unchecked + "\n" + check,
+                            unchecked.replace(lines[6], check + "\n" + lines[6]),
+                            log.replace(opened, pending), recovered.replace(guide, fallback),
+                            offline.replace("live-map/references", "other/references"),
+                            "\n".join(lines[:-1]), "\n".join(lines[:3] + lines[4:]),
                             log.replace("5000", "500"), log.replace("2800", "0"),
                             log.replace(video, video.replace("native", "other")),
                             log.replace("succeeded", "failed"), log.replace("animation-storytelling", "live-map"),
