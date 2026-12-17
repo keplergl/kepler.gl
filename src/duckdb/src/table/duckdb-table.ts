@@ -92,6 +92,22 @@ const SUGGESTED_GEOM_COLUMNS = {
   geometry: GEOARROW_EXTENSIONS.WKB
 };
 
+const UTC_ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+/**
+ * Whether a value is a valid UTC ISO timestamp, such as the ones saved maps write for
+ * Arrow timestamps. DuckDB parses these into TIMESTAMP with their microsecond digits.
+ * Numeric offsets are excluded: DuckDB's TIMESTAMP parser ignores them.
+ * @param value A row value of a timestamp field.
+ */
+function isUtcIsoTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string' || !UTC_ISO_TIMESTAMP.test(value)) return false;
+  const seconds = value.slice(0, 19);
+  const parsed = Date.parse(`${seconds}Z`);
+  // Date.parse rolls invalid dates such as Feb 30 forward, but DuckDB rejects them.
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().startsWith(seconds);
+}
+
 type ImportDataToDuckProps = {
   data: ProcessorResult & {arrowSchema: arrow.Schema};
   db: DatabaseAdapter;
@@ -163,17 +179,21 @@ export class KeplerGlDuckDbTable extends KeplerTable {
 
         fields.forEach((field, index) => {
           const value = isArrayRow ? row[index] : row[field.name];
-          const timestamp =
+          const normalizeTimestamp =
             columnTypes[index].normalizeTimestamp &&
             field.type === ALL_FIELD_TYPES.timestamp &&
             value !== null &&
-            value !== undefined
-              ? restoreSavedGeoJson &&
-                typeof value === 'string' &&
-                /^\d{4}-\d{2}-\d{2}T/.test(value)
-                ? Date.parse(value)
-                : timeToUnixMilli(value as string | number | Date, field.format || '')
-              : null;
+            value !== undefined;
+          if (normalizeTimestamp && isUtcIsoTimestamp(value)) {
+            // Reformatting through Date would drop sub-millisecond digits.
+            newRow[field.name] = value;
+            return;
+          }
+          const timestamp = normalizeTimestamp
+            ? restoreSavedGeoJson && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)
+              ? Date.parse(value)
+              : timeToUnixMilli(value as string | number | Date, field.format || '')
+            : null;
 
           newRow[field.name] =
             timestamp !== null && Number.isFinite(timestamp)
