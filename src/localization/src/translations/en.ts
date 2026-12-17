@@ -1459,6 +1459,7 @@ ${'```'}
     loading: 'Loading...',
     unableToLoad: 'Unable to load file',
     unsupported: 'Unsupported file type or format',
+    addImageSeparately: 'Drop images one at a time to add them as a bitmap',
     urlPlaceholder: 'Enter your dataset URL',
     fetch: 'Fetch',
     addUrl: 'Add',

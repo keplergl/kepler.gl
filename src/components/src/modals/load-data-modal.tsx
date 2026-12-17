@@ -408,6 +408,8 @@ export function LoadDataModalFactory(
       setDeselectedDatasets(prev => ({...prev, [key]: !prev[key]}));
     }, []);
     const [tilesetDraft, setTilesetDraft] = useState<TilesetDraft | null>(null);
+    // An image dropped on Load Files, opened in Tilesets > Bitmap.
+    const [droppedImage, setDroppedImage] = useState<File | null>(null);
     const onToggleAutoCreateLayers = useCallback(() => {
       setAutoCreateLayers(value => !value);
     }, []);
@@ -436,8 +438,22 @@ export function LoadDataModalFactory(
         : selectedMethod;
     const selectMethod = useCallback((method: LoadingMethod) => {
       setTilesetDraft(null);
+      setDroppedImage(null);
       toggleMethod(method);
     }, []);
+    const tilesetMethod = availableMethods.find(method => method.id === LOADING_METHODS.tileset);
+    const canDropImage =
+      !isReplace && Boolean(tilesetMethod) && Boolean(getApplicationConfig().enableBitmapLayer);
+    const onImageFile = useCallback(
+      (file: File) => {
+        if (tilesetMethod) {
+          setTilesetDraft(null);
+          setDroppedImage(file);
+          toggleMethod(tilesetMethod);
+        }
+      },
+      [tilesetMethod]
+    );
     const isUpload = currentMethod?.id === LOADING_METHODS.upload;
     const isTileset = currentMethod?.id === LOADING_METHODS.tileset;
     const showAddBar = isUpload || isTileset;
@@ -504,10 +520,18 @@ export function LoadDataModalFactory(
             onAddRemoteDataset,
             deselectedDatasets,
             onToggleDataset,
-            replaceDataset: isReplace
+            replaceDataset: isReplace,
+            ...(canDropImage ? {onImageFile} : {})
           }
         : {}),
-      ...(isTileset ? {confirmInParent: true, onTilesetDraftChange, mapState} : {}),
+      ...(isTileset
+        ? {
+            confirmInParent: true,
+            onTilesetDraftChange,
+            mapState,
+            ...(droppedImage ? {initialTileType: 'bitmap', initialFile: droppedImage} : {})
+          }
+        : {}),
       ...(currentMethod?.id === PASTE_DATA_METHOD ? {onAddPastedData, layerClasses} : {})
     };
     const ElementType = currentMethod?.elementType;

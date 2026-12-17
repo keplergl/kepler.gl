@@ -23,6 +23,7 @@ import Markdown from 'markdown-to-jsx';
 
 import {Button, InputLight} from '../styled-components';
 import LinkRenderer from '../link-renderer';
+import {isBitmapImageFile} from '../../modals/tilesets-modals/common';
 const fileIconColor = '#D3D8E0';
 
 export const StyledUploadMessage = styled.div`
@@ -225,6 +226,11 @@ type FileUploadProps = {
   onToggleDataset?: (key: string) => void;
   /** Dataset replace does not accept a saved map. */
   replaceDataset?: boolean;
+  /**
+   * Called when a single image file is dropped or selected, to add it as a bitmap.
+   * Images dropped together with other files are listed as needing their own drop.
+   */
+  onImageFile?: (file: File) => void;
 } & WrappedComponentProps;
 
 type FileUploadState = {
@@ -232,6 +238,8 @@ type FileUploadState = {
   fileLoading: FileLoading | false;
   files: File[];
   errorFiles: string[];
+  /** Images dropped with other files; each must be added on its own. */
+  imageFiles: string[];
   remoteUrl: string;
   remoteFormat: string;
   remoteError: {message: string} | null;
@@ -346,6 +354,7 @@ function FileUploadFactory() {
       fileLoading: false,
       files: [],
       errorFiles: [],
+      imageFiles: [],
       remoteUrl: '',
       remoteFormat: 'auto',
       remoteError: null,
@@ -377,13 +386,24 @@ function FileUploadFactory() {
 
       const files = [...fileList].filter(Boolean);
 
-      const {disableExtensionFilter = false} = this.props;
+      const {disableExtensionFilter = false, onImageFile} = this.props;
+      const isImage = (file: File) =>
+        Boolean(onImageFile) && isBitmapImageFile(file) && !this._isValidFileType(file.name);
+
+      if (onImageFile && files.length === 1 && isImage(files[0])) {
+        this.setState({dragOver: false});
+        onImageFile(files[0]);
+        return;
+      }
 
       // TODO - move this code out of the component
       const filesToLoad: File[] = [];
       const errorFiles: string[] = [];
+      const imageFiles: string[] = [];
       for (const file of files) {
-        if (disableExtensionFilter || this._isValidFileType(file.name)) {
+        if (isImage(file)) {
+          imageFiles.push(file.name);
+        } else if (disableExtensionFilter || this._isValidFileType(file.name)) {
           filesToLoad.push(file);
         } else {
           errorFiles.push(file.name);
@@ -393,7 +413,8 @@ function FileUploadFactory() {
       this.setState(
         prev => ({
           files: [...prev.files, ...filesToLoad],
-          errorFiles: [...prev.errorFiles, ...errorFiles],
+          errorFiles: [...prev.errorFiles, ...errorFiles, ...imageFiles],
+          imageFiles: [...prev.imageFiles, ...imageFiles],
           dragOver: false
         }),
         () => (filesToLoad.length ? this.props.onFileUpload(filesToLoad) : null)
@@ -459,7 +480,8 @@ function FileUploadFactory() {
     };
 
     render() {
-      const {dragOver, files, errorFiles, remoteUrl, remoteFormat, remoteError} = this.state;
+      const {dragOver, files, errorFiles, imageFiles, remoteUrl, remoteFormat, remoteError} =
+        this.state;
       const {
         fileLoading,
         fileLoadingProgress,
@@ -584,7 +606,11 @@ function FileUploadFactory() {
         uploadItems.push({
           name,
           ext: extensionOf(name),
-          status: intl.formatMessage({id: 'fileUploader.unsupported'}),
+          status: intl.formatMessage({
+            id: imageFiles.includes(name)
+              ? 'fileUploader.addImageSeparately'
+              : 'fileUploader.unsupported'
+          }),
           percent: 0,
           isError: true,
           isSuccess: false

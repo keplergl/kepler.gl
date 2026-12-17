@@ -379,3 +379,85 @@ test('Paste is not offered when replacing another dataset or when no paste handl
 
   expect(renderModal().queryByText('Paste')).not.toBeInTheDocument();
 });
+
+describe('dropping an image on Load Files', () => {
+  const image = (name = 'overlay.png', size?: number) => {
+    const file = new File(['pixels'], name, {type: 'image/png'});
+    if (size) Object.defineProperty(file, 'size', {value: size});
+    return file;
+  };
+  const drop = (container: HTMLElement, files: File[]) =>
+    fireEvent.change(container.querySelector('.upload-button-input') as HTMLInputElement, {
+      target: {files}
+    });
+
+  test('opens Tilesets > Bitmap with a single image and adds it as a bitmap', async () => {
+    const onFileUpload = jest.fn();
+    const onTilesetAdded = jest.fn();
+    const {container, getByLabelText, getByRole} = renderModal({onFileUpload, onTilesetAdded});
+
+    drop(container, [image()]);
+
+    await waitFor(() => expect(getByLabelText('Name')).toHaveValue('overlay'));
+    expect(getByLabelText('Image source')).toBeDisabled();
+    expect(onFileUpload).not.toHaveBeenCalled();
+    const add = getByRole('button', {name: 'Add Data'});
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await waitFor(() => expect(onTilesetAdded).toHaveBeenCalledTimes(1));
+    expect(onTilesetAdded.mock.calls[0][0]).toMatchObject({
+      name: 'overlay',
+      type: 'bitmap',
+      metadata: {isDataUri: true}
+    });
+  });
+
+  test('loads data files dropped with images and asks for the images one at a time', () => {
+    const onFileUpload = jest.fn();
+    const csv = new File(['a,b\n1,2'], 'points.csv', {type: 'text/csv'});
+    const {container, getByText, queryByLabelText} = renderModal({
+      onFileUpload,
+      fileExtensions: ['csv']
+    });
+
+    drop(container, [csv, image()]);
+
+    expect(onFileUpload).toHaveBeenCalledWith([csv]);
+    expect(getByText('Drop images one at a time to add them as a bitmap')).toBeInTheDocument();
+    expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+  });
+
+  test('shows the Bitmap size error for an image over 10 MB', async () => {
+    const {container, getByRole, findByRole} = renderModal();
+
+    drop(container, [image('huge.png', 10 * 1024 * 1024 + 1)]);
+
+    expect(await findByRole('alert')).toHaveTextContent('Image is too large (max 10MB).');
+    expect(getByRole('button', {name: 'Add Data'})).toBeDisabled();
+  });
+
+  test.each(['replacing a dataset', 'the bitmap layer is disabled'])(
+    'rejects images as unsupported when %s',
+    reason => {
+      const {enableBitmapLayer} = getApplicationConfig();
+      if (reason === 'the bitmap layer is disabled') {
+        initApplicationConfig({enableBitmapLayer: false});
+      }
+      try {
+        const onFileUpload = jest.fn();
+        const {container, getByText, queryByLabelText} = renderModal({
+          onFileUpload,
+          ...(reason === 'replacing a dataset' ? {replaceDatasetId: 'existing'} : {})
+        });
+
+        drop(container, [image()]);
+
+        expect(getByText('Unsupported file type or format')).toBeInTheDocument();
+        expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+        expect(onFileUpload).not.toHaveBeenCalled();
+      } finally {
+        initApplicationConfig({enableBitmapLayer});
+      }
+    }
+  );
+});

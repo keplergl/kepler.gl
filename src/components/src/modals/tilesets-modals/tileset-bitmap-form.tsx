@@ -9,7 +9,7 @@ import {DatasetType, BitmapDatasetMetadata, BitmapBounds} from '@kepler.gl/const
 import {MapState} from '@kepler.gl/types';
 import {getBitmapBoundsFromMapState} from '@kepler.gl/utils';
 
-import {MetaResponse, DatasetCreationAttributes} from './common';
+import {MetaResponse, DatasetCreationAttributes, BITMAP_IMAGE_TYPES} from './common';
 import {InputLight} from '../../common';
 import TippyTooltip from '../../common/tippy-tooltip';
 
@@ -91,6 +91,8 @@ type BitmapFormProps = {
   setResponse: (response: MetaResponse) => void;
   /** Used to place the image over the current map view. */
   mapState?: MapState;
+  /** An image file to load when the form opens, e.g. one dropped on Load Files. */
+  initialFile?: File | null;
 };
 
 // Used when the map view is unknown.
@@ -121,9 +123,7 @@ export function getDatasetAttributesFromBitmap({
   };
 }
 
-const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff'];
-
-const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) => {
+const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState, initialFile}) => {
   const [layerName, setLayerName] = useState<string>('');
   const [imageUrl, setImageUrl] = useState<string>('');
   const [imageDataUri, setImageDataUri] = useState<string>('');
@@ -206,7 +206,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) =
 
   const handleFile = useCallback(
     (file: File) => {
-      if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
+      if (!BITMAP_IMAGE_TYPES.includes(file.type)) {
         setFileError('Unsupported image format. Use PNG, JPEG, GIF, WebP, or TIFF.');
         return;
       }
@@ -234,6 +234,14 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) =
     },
     [layerName]
   );
+
+  useEffect(() => {
+    if (initialFile) {
+      handleFile(initialFile);
+    }
+    // Load each initial file once; later name edits must not reload it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFile]);
 
   const onDrop = useCallback(
     (event: React.DragEvent) => {
@@ -370,7 +378,7 @@ const TilesetBitmapForm: React.FC<BitmapFormProps> = ({setResponse, mapState}) =
         <input
           ref={fileInputRef}
           type="file"
-          accept={ACCEPTED_IMAGE_TYPES.join(',')}
+          accept={BITMAP_IMAGE_TYPES.join(',')}
           style={{display: 'none'}}
           onChange={onFileInputChange}
         />
