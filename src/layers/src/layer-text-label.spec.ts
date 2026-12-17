@@ -16,6 +16,7 @@ import {
 import PointLayer from './point-layer/point-layer';
 import IconLayer from './icon-layer/icon-layer';
 import GeoJsonLayer from './geojson-layer/geojson-layer';
+import HexagonIdLayer from './h3-hexagon-layer/h3-hexagon-layer';
 import {getSymbolRadiusProps} from './symbol-radius';
 import {
   formatTextLabelData,
@@ -316,9 +317,9 @@ test.each([
 describe('top and bottom label placement', () => {
   const mapState = {latitude: 37, longitude: -122, zoom: 8};
   const interactionConfig = {tooltip: {enabled: false}, brush: {enabled: false, config: {size: 1}}};
-  const labelConfig = (size: number, alignment: string) => ({
+  const labelConfig = (size: number, alignment: string, anchor = 'middle') => ({
     alignment,
-    anchor: 'middle',
+    anchor,
     size,
     background: true
   });
@@ -361,7 +362,7 @@ describe('top and bottom label placement', () => {
   }
 
   // Row 0 is a point feature, row 1 a polygon labeled at its centroid.
-  function geojsonLabels(size: number, alignment: string, radius: number) {
+  function renderGeojsonLabels(size: number, alignment: string, radius: number, anchor = 'middle') {
     const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema({
       fields: [
         {name: 'geometry', type: ALL_FIELD_TYPES.geojson},
@@ -392,7 +393,7 @@ describe('top and bottom label placement', () => {
     });
     layer.updateLayerConfig({
       textLabel: [
-        {...DEFAULT_TEXT_LABEL, field: dataset.fields[1], ...labelConfig(size, alignment)}
+        {...DEFAULT_TEXT_LABEL, field: dataset.fields[1], ...labelConfig(size, alignment, anchor)}
       ]
     });
     layer.updateLayerVisConfig({radius});
@@ -403,7 +404,11 @@ describe('top and bottom label placement', () => {
       interactionConfig,
       mapState
     });
-    const labels = deckLayers.find(deckLayer => deckLayer.id.startsWith('shapes-label-'));
+    return deckLayers.find(deckLayer => deckLayer.id.startsWith('shapes-label-'));
+  }
+
+  function geojsonLabels(size: number, alignment: string, radius: number) {
+    const labels = renderGeojsonLabels(size, alignment, radius);
     return {point: labelExtent(labels, {index: 0}), polygon: labelExtent(labels, {index: 1})};
   }
 
@@ -435,6 +440,86 @@ describe('top and bottom label placement', () => {
     expect(below.polygon[0]).toBe(LABEL_FEATURE_GAP);
     // A larger font grows the label outward without moving its inner edge.
     expect(geojsonLabels(36, 'bottom', 20).point[1]).toBeCloseTo(above.point[1]);
+  });
+
+  test.each(['start', 'end'])('GeoJSON %s labels keep their horizontal centroid anchor', anchor => {
+    for (const alignment of ['center', 'bottom', 'top']) {
+      const {getPixelOffset} = renderGeojsonLabels(18, alignment, 20, anchor).props;
+      for (const index of [0, 1]) {
+        const offset =
+          typeof getPixelOffset === 'function' ? getPixelOffset({index}) : getPixelOffset;
+        expect(offset[0]).toBe(0);
+        if (alignment === 'center') expect(offset).toEqual([0, 0]);
+      }
+    }
+  });
+});
+
+describe.each([
+  [
+    'IconLayer',
+    () => {
+      const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema({
+        fields: [
+          {name: 'latitude', type: ALL_FIELD_TYPES.real},
+          {name: 'longitude', type: ALL_FIELD_TYPES.real},
+          {name: 'icon', type: ALL_FIELD_TYPES.string},
+          {name: 'label', type: ALL_FIELD_TYPES.string}
+        ],
+        rows: [
+          [37, -122, 'car', 'A'],
+          [38, -122, 'car', 'B\nC']
+        ]
+      });
+      const layer = new IconLayer({
+        dataId: dataset.id,
+        columns: {
+          lat: {value: 'latitude', fieldIdx: 0},
+          lng: {value: 'longitude', fieldIdx: 1},
+          icon: {value: 'icon', fieldIdx: 2}
+        }
+      });
+      return {dataset, layer};
+    }
+  ],
+  [
+    'HexagonIdLayer',
+    () => {
+      const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema({
+        fields: [
+          {name: 'hex_id', type: ALL_FIELD_TYPES.h3},
+          {name: 'label', type: ALL_FIELD_TYPES.string}
+        ],
+        rows: [
+          ['8928308280fffff', 'A'],
+          ['8928308280bffff', 'B\nC']
+        ]
+      });
+      const layer = new HexagonIdLayer({
+        dataId: dataset.id,
+        columns: {hex_id: {value: 'hex_id', fieldIdx: 0}}
+      });
+      return {dataset, layer};
+    }
+  ]
+] as const)('%s multi-line labels', (_, makeLayer) => {
+  test.each([
+    ['top', -1],
+    ['bottom', 1]
+  ] as const)('grow away from the feature when placed at %s', (alignment, direction) => {
+    const {dataset, layer} = makeLayer();
+    const field = dataset.fields.find(f => f.name === 'label') ?? null;
+    layer.updateLayerConfig({
+      textLabel: [{...DEFAULT_TEXT_LABEL, field, alignment, anchor: 'middle', size: 18}]
+    });
+    const data = layer.formatLayerData({[dataset.id]: dataset}, null);
+    const [label] = layer.renderTextLabelLayer(
+      {getPixelOffset: () => [0, direction * 16], updateTriggers: {}, sharedProps: {}},
+      {data, mapState: {}, visible: true}
+    );
+    // The second label has one extra 12px line, which must not overlap the feature.
+    expect(label.props.getPixelOffset({index: 0})).toEqual([0, direction * 16]);
+    expect(label.props.getPixelOffset({index: 1})).toEqual([0, direction * 28]);
   });
 });
 

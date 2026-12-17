@@ -1147,6 +1147,23 @@ export default class GeoJsonLayer extends Layer {
       const {getPointRadius} = props;
       return typeof getPointRadius === 'function' ? getPointRadius(feature) : getPointRadius;
     };
+    // GeoJSON stores `bottom` for labels above the feature (see the text label panel).
+    const getVerticalOffset = getTextOffsetByRadius(
+      radiusScale,
+      getLabelRadius,
+      mapState,
+      undefined,
+      radiusUnits,
+      'bottom'
+    );
+    // Only top and bottom labels move off the feature. Left and right labels stay anchored
+    // at the centroid, as before.
+    const getLabelOffset = textLabel => {
+      if (textLabel.alignment === 'center') return [0, 0];
+      // getLabelRadius is per feature, so the offset is too.
+      const getOffset = getVerticalOffset(textLabel) as (d: {index: number}) => number[];
+      return (d: {index: number}) => [0, getOffset(d)[1]];
+    };
 
     const sharedProps = {
       getFilterValue: dataProps.getFilterValue,
@@ -1253,15 +1270,7 @@ export default class GeoJsonLayer extends Layer {
                   props.getElevationOffset
                 ),
               sharedProps,
-              // GeoJSON stores `bottom` for labels above the feature (see the text label panel).
-              getPixelOffset: getTextOffsetByRadius(
-                radiusScale,
-                getLabelRadius,
-                mapState,
-                undefined,
-                radiusUnits,
-                'bottom'
-              ),
+              getPixelOffset: getLabelOffset,
               updateTriggers: {
                 ...updateTriggers,
                 getPosition: updateTriggers.getElevationOffset

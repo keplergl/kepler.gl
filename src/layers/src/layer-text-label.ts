@@ -73,18 +73,30 @@ export function getTextOffsetByRadius(
   };
 }
 
+/** Lines after the first in a label. deck.gl skips empty lines. */
+export function countExtraLines(text: string | null | undefined): number {
+  if (!text?.includes('\n')) return 0;
+  return Math.max(0, (text.match(/[^\n]+/g)?.length ?? 0) - 1);
+}
+
+/**
+ * Moves top and bottom labels so extra lines grow away from the feature.
+ * `extraLines` maps a row index to its extra line count, or reads it from the datum when the
+ * text changes over time (Trip labels).
+ */
 export function getMultilinePointOffset(
   {alignment, anchor, size}: LayerTextLabel,
-  pixelOffset: number[] | ((datum: {index: number}) => number[]),
-  extraLines: ReadonlyMap<number, number>,
+  pixelOffset: number[] | ((datum: any) => number[]),
+  extraLines: ReadonlyMap<number, number> | ((datum: any) => number),
   getAngle?: (datum: {index: number}) => number
 ) {
   const lineHeight = size * PROJECTED_PIXEL_SIZE_MULTIPLIER;
   const yDirection = alignment === 'center' ? 0 : alignment === 'top' ? -1 : 1;
   const xDirection = anchor === 'middle' ? 0 : anchor === 'start' ? 1 : -1;
-  return (datum: {index: number}) => {
+  return (datum: any) => {
     const offset = typeof pixelOffset === 'function' ? pixelOffset(datum) : pixelOffset;
-    const lines = extraLines.get(datum.index);
+    const lines =
+      typeof extraLines === 'function' ? extraLines(datum) : extraLines.get(datum.index);
     if (!lines) return offset;
 
     const radians = getAngle ? (getAngle(datum) * Math.PI) / 180 : 0;
@@ -200,11 +212,9 @@ export const formatTextLabelData = ({
       const readLabel = collectLineCounts
         ? (datum: {index: number}) => {
             const text = getTextAccessor(datum);
-            if (text.includes('\n')) {
-              // deck.gl skips empty lines. The radius offset accounts for the first line.
-              const lines = text.match(/[^\n]+/g)?.length ?? 0;
-              if (lines > 1) (extraLines ??= new Map()).set(datum.index, lines - 1);
-            }
+            // The radius offset accounts for the first line.
+            const lines = countExtraLines(text);
+            if (lines) (extraLines ??= new Map()).set(datum.index, lines);
             return text;
           }
         : getTextAccessor;
