@@ -14,6 +14,11 @@ fade between April and June, preview both seasons, then save bloom.webm.”
 The [animation-storytelling skill](skills/animation-storytelling/SKILL.md)
 uses the connected map’s native camera, property and data timelines. It
 checks preview frames before recording. Keep the tab active during export.
+
+On builds that expose H3 elevation controls, try “Shade my elevation grid
+from the northwest in 2D, keeping my colors.” For a drawdown, specify the
+elevation field in meters, start and end levels, and duration. Surface
+geometry, hillshade and water filtering can be used independently.
 Supported video sizes and formats depend on the browser. Save a local copy
 before closing the session. Ask separately for an editable project if needed.
 
