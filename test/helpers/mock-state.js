@@ -1195,6 +1195,7 @@ export const expectedSavedTripLayer = {
       colorRange: DEFAULT_COLOR_RANGE,
       trailLength: 180,
       fadeTrail: true,
+      useShortestPath: false,
       billboard: false,
       sizeRange: [0, 10],
       sizeScale: 1,
