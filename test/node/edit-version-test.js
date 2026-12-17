@@ -160,7 +160,7 @@ All notable changes to kepler.gl will be documented in this file.
 `;
 
 const releaseWorkflowPath = '.github/workflows/npmpublish-manual.yml';
-const releaseWorkflow = `name: npm Manual Publisher
+const releaseWorkflow = `name: Kepler (publish)
 on:
   workflow_dispatch:
     inputs:

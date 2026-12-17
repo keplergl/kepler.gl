@@ -1,4 +1,4 @@
-name: npm Manual Publisher
+name: Kepler (publish)
 
 on:
   workflow_dispatch:
