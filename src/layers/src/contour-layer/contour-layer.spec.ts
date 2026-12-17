@@ -3,7 +3,12 @@
 
 import {spawnSync} from 'node:child_process';
 import {KeplerTable, getGpuFilterProps, assignGpuChannels} from '@kepler.gl/table';
-import {EDITOR_AVAILABLE_LAYERS, FILTER_TYPES, KEPLER_COLOR_PALETTES} from '@kepler.gl/constants';
+import {
+  EDITOR_AVAILABLE_LAYERS,
+  FILTER_TYPES,
+  GLOBE_SUPPORTED_LAYERS,
+  KEPLER_COLOR_PALETTES
+} from '@kepler.gl/constants';
 import {
   colorMaybeToRGB,
   generatePolygonFilter,
@@ -259,6 +264,10 @@ test.each([false, true])('new contours enclose peaks by default (weighted: %s)',
       Math.round(255 * layer.config.visConfig.fillOpacity)
     ]);
   }
+});
+
+test('is not flagged as unsupported in globe mode', () => {
+  expect(GLOBE_SUPPORTED_LAYERS[new ContourLayer({}).type]).toBe(true);
 });
 
 test('registers the layer and renders both passes without recomputing on camera movement', async () => {
