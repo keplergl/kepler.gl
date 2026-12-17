@@ -162,11 +162,15 @@ The three controls share a numeric height field. They work independently. To see
 
 | Control | What to try | What changes |
 | --- | --- | --- |
-| **Height → Surface** | Turn Surface off with 3D on | Each cell becomes a column with side walls. With Surface on, only the elevated hexagonal tops remain. |
+| **Height → Rendering mode** | With 3D on, switch from **Surface** to **Extruded** and back | Extruded draws columns with side walls. Surface draws just the hexagonal tops at their scaled heights. The plugin saves this choice as `surface` (`true` for Surface). |
 | **Elevation → Hillshade** | Turn 3D off and rotate the light from 305° to 125° | Opposite slopes brighten. Hillshade uses nearby cells, keeps the chosen color scale and works in a flat view. |
 | **Elevation → Water level** | Turn the switch off | The entire ridge appears, including cells below sea level. Turn the switch back on to animate the threshold. |
 
 With 3D off, choose the height field under **Elevation**. With 3D on, choose it under **Height**. Use **Present-day shoreline** to keep a reference line at 0 m. Restore the settings in step 4 before continuing.
+
+**Try one cell.** Pause in 2D and set Water level to −5,000 m. Hover over a cell below −2,500 m, then raise the level to −2,500 m. Its fill, any layer text label and its tooltip should disappear together. A cell exactly at −2,500 m stays visible. Return to 0 m and restore 3D Surface before adding the camera tour.
+
+Water level applies to this layer alone. Another layer using the same dataset keeps its own settings. Dataset filters apply first. Missing elevations stay hidden. Low points can disappear even when a ridge separates them from the ocean, so use this view to explore elevation rather than to predict flooding.
 
 **Why leave Effects off?** Light and Shadow uses the sun and ambient light to illuminate 3D objects. Hillshade infers slopes from the grid itself. Applying both can give conflicting light directions.
 
@@ -192,7 +196,7 @@ layer with its actual ID, using the block below.
 {"id":"drawdown","startTimeMs":1450,"endTimeMs":17000,"startValue":0,"endValue":-5000,"easing":"easeInOut"}
 ```
 
-**Check the track.** In the layer timeline, look for one `waterLevel` block. It starts at 1.45 seconds, ends at 17 seconds and uses `easeInOut`. The renderer compares each sample directly with the signed water level. The counters you will add in step 6 read the same animated property and filtered elevations. The count covers the whole filtered dataset, including cells outside the current camera frame.
+**Check the track.** In the layer timeline, look for one `waterLevel` block. It starts at 1.45 seconds, ends at 17 seconds and uses `easeInOut`. The renderer shows cells where `elevation_m >= waterLevel`. At 9.225 seconds the water level reaches −2,500 m. The unfiltered sample has 10,426 exposed cells at that point, regardless of the height multiplier. The counters you will add in step 6 read the same animated property and filtered elevations. The count covers the whole filtered dataset, including cells outside the current camera frame.
 
 **If the agent gets a missing target error**, have it read the water track with `map_property-transitions` using `{"action":"get","target":{"type":"layer","id":"ACTUAL_LAYER_ID"}}`. Substitute the layer ID returned by the map. Read a callout fade separately using its annotation ID and `"type":"annotation"`.
 
@@ -266,6 +270,8 @@ before disconnecting. Check for 600 frames with ffprobe.
 | 0 s | 0 m | 2,783 | Separate islands and a pale shoreline |
 | 9.225 s | −2,500 m | 10,426 | Wider slopes and a changing exposure count |
 | 18 s | −5,000 m | 50,981 | The ridge and the original coast together |
+
+**Check the midpoint in the preview.** Use `cameraTimeMs: 9225` to verify the exact count of 10,426. At 30 fps, 9.225 seconds falls between two video frames. A nearby frame in the exported WebM can show a slightly different water level and count.
 
 Save the `hawaii.json` download while the bridge is connected. If your browser shows the JSON as text, use **Save As**. Keep your own export separate from `reference/hawaii.json`. To verify the WebM with FFmpeg, run the following command.
 
