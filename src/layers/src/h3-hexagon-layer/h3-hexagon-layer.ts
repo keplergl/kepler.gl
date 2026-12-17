@@ -13,8 +13,8 @@ import {h3Gradients} from './hillshade';
 import {getShoreline} from './water-level';
 import {prepareThreshold} from '../value-threshold';
 import {getFilterDataFunc} from '../aggregation-layer';
-import {BrushingExtension, DataFilterExtension} from '@deck.gl/extensions';
-import {GeoJsonLayer, PolygonLayer, LineLayer} from '@deck.gl/layers';
+import {BrushingExtension} from '@deck.gl/extensions';
+import {GeoJsonLayer, PolygonLayer, LineLayer, ArcLayer} from '@deck.gl/layers';
 import {H3HexagonLayer} from '@deck.gl/geo-layers';
 import type {Feature} from 'geojson';
 import {EnhancedColumnLayer} from '@kepler.gl/deckgl-layers';
@@ -33,6 +33,7 @@ import {
 import {hillshadeColor, applyDefaultColorField} from '../layer-color-utils';
 import H3HexagonLayerIcon from './h3-hexagon-layer-icon';
 import {
+  MAX_GPU_FILTERS,
   ALL_FIELD_TYPES,
   CHANNEL_SCALES,
   HIGHLIGH_COLOR_3D,
@@ -256,7 +257,29 @@ export const HexagonIdVisConfigs: {
 };
 
 const brushingExtension = new BrushingExtension();
-const waterFilter = new DataFilterExtension({filterSize: 1});
+function numericHeight(field: LayerSizeConfig['sizeField']) {
+  return field?.type === 'integer' || field?.type === 'real';
+}
+
+function prepareElevation(rows: HexagonIdLayerData[], dataset: KeplerTable, column: number) {
+  const read = dataset.fields[column].valueAccessor;
+  const threshold = prepareThreshold(rows, read);
+  let coastline: ReturnType<typeof getShoreline> | undefined;
+  let visibleCoast: typeof coastline;
+  let coastKey: string | undefined;
+  return {
+    ...threshold,
+    shoreline(key: string, passes?: (row: HexagonIdLayerData) => boolean) {
+      coastline ??= getShoreline(threshold.data, threshold.getFilterValue);
+      if (!passes) return coastline;
+      if (!visibleCoast || key !== coastKey) {
+        visibleCoast = coastline.filter(edge => passes(edge.land) && passes(edge.sea));
+        coastKey = key;
+      }
+      return visibleCoast;
+    }
+  };
+}
 
 // deck.gl's high-precision path only supports uniform coverage. Apply the
 // coverage accessor to its polygon geometry while keeping its renderer selection.
@@ -372,7 +395,7 @@ export default class HexagonIdLayer extends Layer {
         step: this.visConfigSettings.elevationScale.step
       }
     ];
-    if (this.config.visConfig.enableWaterLevel && this.config.sizeField) {
+    if (this.config.visConfig.enableWaterLevel && numericHeight(this.config.sizeField)) {
       const {range, step, label} = this.visConfigSettings.waterLevel;
       props.push({name: 'waterLevel', label: String(label), range, step});
     }
@@ -589,9 +612,15 @@ export default class HexagonIdLayer extends Layer {
     column: number;
     revision: number;
     container: DataContainerInterface;
+    filters: string;
     slopes: ReturnType<typeof h3Gradients>;
   };
-  private gradients(rows: HexagonIdLayerData[], dataset: KeplerTable) {
+  private gradients(
+    rows: HexagonIdLayerData[],
+    dataset: KeplerTable,
+    filters: string,
+    passes?: (row: HexagonIdLayerData) => boolean
+  ) {
     const {dataContainer: container, dataRevision: revision} = dataset;
     const column = this.config.sizeField!.fieldIdx;
     const cached = this.gradientCache;
@@ -599,17 +628,26 @@ export default class HexagonIdLayer extends Layer {
       cached &&
       cached.rows === rows &&
       cached.column === column &&
+      cached.filters === filters &&
       cached.revision === revision &&
       cached.container === container
     )
       return cached.slopes;
-    const slopes = h3Gradients(rows, cell => container.valueAt(cell.index, column));
-    this.gradientCache = {rows, column, revision, container, slopes};
+    const slopes = h3Gradients(
+      passes ? rows.filter(passes) : rows,
+      dataset.fields[column].valueAccessor
+    );
+    this.gradientCache = {rows, column, revision, container, filters, slopes};
     return slopes;
   }
   // Optional readouts are resolved from frame values without changing the authored layer.
   getPresentationMetrics() {
-    if (!this.config.visConfig.enableWaterLevel || !this.config.sizeField) return [];
+    if (
+      !this.config.visConfig.enableWaterLevel ||
+      !this.config.sizeField ||
+      !numericHeight(this.config.sizeField)
+    )
+      return [];
     return [
       {id: 'waterLevel', label: 'Water level', property: 'waterLevel', unit: 'm'},
       {
@@ -626,71 +664,55 @@ export default class HexagonIdLayer extends Layer {
     field: number;
     container: DataContainerInterface;
     revision: number;
-    filters: string;
-    result: ReturnType<typeof prepareThreshold<HexagonIdLayerData>> & {
-      coast: ReturnType<typeof getShoreline>;
-    };
+    result: ReturnType<typeof prepareElevation>;
+    passes?: (row: HexagonIdLayerData) => boolean;
   };
 
-  // Evaluate other filters once, leaving a GPU channel free for the animated threshold.
-  private waterCells(rows: HexagonIdLayerData[], dataset: KeplerTable) {
-    const field = this.config.sizeField!;
-    const {gpuFilter, dataRevision: revision, dataContainer} = dataset;
-    const {showShoreline} = this.config.visConfig;
-    const filters = JSON.stringify([
-      showShoreline,
-      gpuFilter.filterValueUpdateTriggers,
-      gpuFilter.filterRange
-    ]);
+  private waterCells(
+    rows: HexagonIdLayerData[],
+    dataset: KeplerTable,
+    passes?: (row: HexagonIdLayerData) => boolean
+  ) {
+    const field = this.config.sizeField!.fieldIdx;
+    const {dataRevision: revision, dataContainer: container} = dataset;
     const cache = this.waterCache;
     if (
-      cache &&
-      cache.rows === rows &&
-      cache.container === dataContainer &&
-      cache.field === field.fieldIdx &&
-      cache.revision === revision &&
-      cache.filters === filters
-    )
-      return cache.result;
-    const active = Object.values(gpuFilter.filterValueUpdateTriggers).some(
-      trigger => trigger !== null
-    );
-    const selected = active
-      ? rows.filter(
-          getFilterDataFunc(gpuFilter.filterRange, gpuFilter.filterValueAccessor(dataContainer)())
-        )
-      : rows;
-    const threshold = prepareThreshold(selected, row =>
-      dataContainer.valueAt(row.index, field.fieldIdx)
-    );
-    const result = {
-      ...threshold,
-      coast: showShoreline ? getShoreline(threshold.data, threshold.getFilterValue) : []
-    };
-    this.waterCache = {
-      rows,
-      container: dataContainer,
-      field: field.fieldIdx,
-      revision,
-      filters,
-      result
-    };
-    return result;
+      !cache ||
+      cache.rows !== rows ||
+      cache.container !== container ||
+      cache.field !== field ||
+      cache.revision !== revision
+    ) {
+      this.waterCache = {
+        rows,
+        container,
+        field,
+        revision,
+        result: prepareElevation(rows, dataset, field)
+      };
+    }
+    this.waterCache!.passes = passes;
+    return this.waterCache!.result;
   }
 
   getHoverData(...args: Parameters<Layer['getHoverData']>) {
     const [object, container, , , info] = args;
     const {visConfig, sizeField} = this.config;
-    if (object && visConfig.enableWaterLevel && sizeField) {
+    if (object && visConfig.enableWaterLevel && sizeField && numericHeight(sizeField)) {
       // A pinned pick can outlive both a filter change and a water-level keyframe.
       const level =
         getLayerAnimatedConfig(this, info?.animationTimeMs).visConfig?.waterLevel ??
         visConfig.waterLevel;
       const cache = this.waterCache;
       if (cache && cache.container === container && cache.field === sizeField.fieldIdx) {
-        if (!cache.result.includes(object, Number(level))) return null;
+        if (
+          !cache.result.includes(object, Number(level)) ||
+          (cache.passes && !cache.passes(object))
+        )
+          return null;
       } else {
-        const value = container.valueAt(object.index, sizeField.fieldIdx);
+        const raw = container.valueAt(object.index, sizeField.fieldIdx);
+        const value = typeof raw === 'bigint' ? Number(raw) : raw;
         if (!Number.isFinite(value) || value < Number(level)) return null;
       }
     }
@@ -707,14 +729,32 @@ export default class HexagonIdLayer extends Layer {
     const {visConfig} = config;
     const updateTriggers = this.getVisualChannelUpdateTriggers(opts);
 
+    const elevation =
+      (visConfig.enableWaterLevel || visConfig.hillshade) && numericHeight(config.sizeField)
+        ? (opts.dataset as KeplerTable)
+        : undefined;
+    const triggers = gpuFilter.filterValueUpdateTriggers;
+    const active = elevation && Object.values(triggers).some(Boolean);
+    const filterKey = active ? JSON.stringify([triggers, gpuFilter.filterRange]) : '';
+    const readFilter =
+      active && elevation ? gpuFilter.filterValueAccessor(elevation.dataContainer)() : undefined;
+    const passes = readFilter ? getFilterDataFunc(gpuFilter.filterRange, readFilter) : undefined;
     const water =
-      visConfig.enableWaterLevel && config.sizeField && opts.dataset
-        ? this.waterCells(data.data, opts.dataset)
+      elevation && visConfig.enableWaterLevel
+        ? this.waterCells(data.data, elevation, passes)
         : null;
     const slopes =
-      visConfig.hillshade && config.sizeField && opts.dataset
-        ? this.gradients(data.data, opts.dataset)
+      elevation && visConfig.hillshade
+        ? this.gradients(data.data, elevation, filterKey, passes)
         : null;
+
+    // Keep the existing extension and attribute width for both cells and labels.
+    // If all channels are occupied, fold dataset membership into the rank.
+    const available = water ? Object.values(triggers).indexOf(null) : -1;
+    const channel = Math.max(0, available);
+    const filterTriggers = water
+      ? {...triggers, channel, water: water.rank, fallback: available < 0 ? filterKey : null}
+      : triggers;
     const shade = hillshadeColor(visConfig.hillshadeAzimuth, visConfig.hillshadeIntensity);
     const h3HexagonLayerTriggers = {
       getHexagon: this.config.columns,
@@ -729,7 +769,7 @@ export default class HexagonIdLayer extends Layer {
       getLineColor: updateTriggers.getLineColor,
       getElevation: updateTriggers.getElevation,
       getCoverage: updateTriggers.getCoverage,
-      getFilterValue: gpuFilter.filterValueUpdateTriggers
+      getFilterValue: filterTriggers
     };
 
     const columnLayerTriggers = {
@@ -741,8 +781,10 @@ export default class HexagonIdLayer extends Layer {
     const showHover =
       hoveredObject &&
       (water
-        ? !visConfig.enable3d && water.includes(hoveredObject, visConfig.waterLevel)
-        : !config.sizeField);
+        ? !visConfig.enable3d &&
+          water.includes(hoveredObject, visConfig.waterLevel) &&
+          (!passes || passes(hoveredObject))
+        : !visConfig.enable3d || !config.sizeField);
 
     // getPixelOffset with no radius
     const radiusScale = 1.0;
@@ -752,12 +794,26 @@ export default class HexagonIdLayer extends Layer {
     const brushingProps = this.getBrushingExtensionProps(interactionConfig);
     const extensions = [...defaultLayerProps.extensions, brushingExtension];
     const renderData = water
-      ? {...data, data: water.data, getFilterValue: water.getFilterValue}
+      ? {
+          ...data,
+          data: water.data,
+          getFilterValue: (row: HexagonIdLayerData) => {
+            const values =
+              available >= 0 && readFilter ? readFilter(row) : Array(MAX_GPU_FILTERS).fill(0);
+            values[channel] = available < 0 && passes && !passes(row) ? -1 : water.rank(row);
+            return values;
+          }
+        }
       : data;
     const waterProps = water
       ? {
-          filterRange: [visConfig.waterLevel, Number.MAX_SAFE_INTEGER] as [number, number],
-          extensions: [waterFilter, brushingExtension]
+          filterRange: Array.from({length: MAX_GPU_FILTERS}, (_, i) =>
+            i === channel
+              ? water.range(visConfig.waterLevel)
+              : available < 0
+              ? [0, 0]
+              : gpuFilter.filterRange[i]
+          )
         }
       : null;
     const sharedProps = {
@@ -782,6 +838,18 @@ export default class HexagonIdLayer extends Layer {
           visConfig.elevationScale *
           eleZoomFactor
         : 0;
+    const coastColor: [number, number, number] = [255, 238, 183];
+    const coastProps = {
+      data: water && visConfig.showShoreline ? water.shoreline(filterKey, passes) : [],
+      visible: defaultLayerProps.visible,
+      opacity: visConfig.opacity,
+      getSourcePosition: ({source}) => [...source, coastHeight] as [number, number, number],
+      getTargetPosition: ({target}) => [...target, coastHeight] as [number, number, number],
+      updateTriggers: {getSourcePosition: coastHeight, getTargetPosition: coastHeight},
+      getWidth: 0.85,
+      wrapLongitude: true,
+      pickable: false
+    };
     return [
       new H3HexagonLayerWithCoverage({
         ...defaultLayerProps,
@@ -833,22 +901,26 @@ export default class HexagonIdLayer extends Layer {
       }),
       ...(water && visConfig.showShoreline
         ? [
-            new LineLayer({
-              id: this.id + '-coast',
-              data: water.coast,
-              visible: defaultLayerProps.visible,
-              opacity: visConfig.opacity,
-              getSourcePosition: edge =>
-                [edge.source[0], edge.source[1], coastHeight] as [number, number, number],
-              getTargetPosition: edge =>
-                [edge.target[0], edge.target[1], coastHeight] as [number, number, number],
-              updateTriggers: {getSourcePosition: coastHeight, getTargetPosition: coastHeight},
-              getColor: [255, 238, 183],
-              getWidth: 0.85,
-              wrapLongitude: true,
-              pickable: false,
-              parameters: {depthCompare: 'always', depthWriteEnabled: false}
-            })
+            mapState.globe?.enabled
+              ? new ArcLayer({
+                  ...coastProps,
+                  id: this.id + '-coast-globe',
+                  greatCircle: true,
+                  getHeight: 0,
+                  getSourceColor: coastColor,
+                  getTargetColor: coastColor,
+                  parameters: {cullMode: 'none', ...mapState.layerParameters}
+                })
+              : new LineLayer({
+                  ...coastProps,
+                  id: this.id + '-coast',
+                  getColor: coastColor,
+                  parameters: {
+                    ...mapState.layerParameters,
+                    depthCompare: 'always',
+                    depthWriteEnabled: false
+                  }
+                })
           ]
         : []),
       // hover layer
@@ -870,7 +942,7 @@ export default class HexagonIdLayer extends Layer {
           getPosition: data.getPosition,
           sharedProps,
           getPixelOffset,
-          updateTriggers
+          updateTriggers: {...updateTriggers, getFilterValue: filterTriggers}
         },
         water ? {...opts, data: renderData} : opts
       )

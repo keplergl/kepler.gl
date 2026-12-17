@@ -89,10 +89,15 @@ export function validateLayerOptions(layer: Layer, dataset: KeplerTable, input: 
     throw new Error(
       'sizeField must name a numeric field in this dataset. Use map.get-layer-options.'
     );
-  if (options.hillshade === true && !(sizeField || layer.config.sizeField))
-    throw new Error('Hillshade requires a numeric sizeField.');
-  if (options.enableWaterLevel === true && !(sizeField || layer.config.sizeField))
-    throw new Error('Water level requires a numeric sizeField in meters.');
+  if (
+    layer.type === 'hexagonId' &&
+    !sizeField &&
+    !h3HeightFields(dataset).some(field => field.name === layer.config.sizeField?.name)
+  ) {
+    if (options.hillshade === true) throw new Error('Hillshade requires a numeric sizeField.');
+    if (options.enableWaterLevel === true)
+      throw new Error('Water level requires a numeric sizeField in meters.');
+  }
   const settings = supportedOptions(layer);
   for (const [key, value] of Object.entries(options)) {
     const setting = Object.prototype.hasOwnProperty.call(settings, key) ? settings[key] : undefined;

@@ -11,7 +11,11 @@ import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {getLayerHoverProp, INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
 import {processArrowTable} from '@kepler.gl/processors';
 import {Table, Utf8, vectorFromArray} from 'apache-arrow';
-import {getLayerOptionsCommand, getSetLayerOptionsCommand} from './layer-options-command';
+import {
+  validateLayerOptions,
+  getLayerOptionsCommand,
+  getSetLayerOptionsCommand
+} from './layer-options-command';
 
 /**
  * Build a plain JS dataset with two point lat/lng pairs (origin + destination)
@@ -1045,6 +1049,14 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     );
     expect(await read()).toMatchObject({data: {settings: {surface: {value: false}}}});
     const terrain = state.layers[0];
+    for (const option of [{hillshade: true}, {enableWaterLevel: true}]) {
+      const categorical = new KeplerGlLayers.H3Layer({dataId: table.id});
+      categorical.updateLayerConfig({sizeField: table.fields[0]});
+      expect(() => validateLayerOptions(categorical, table, option)).toThrow(/numeric/);
+      expect(() =>
+        validateLayerOptions(new KeplerGlLayers.PointLayer({dataId: table.id}), table, option)
+      ).toThrow(/Unsupported option/);
+    }
     const renderTerrain = (extra = {}) =>
       state.layers[0].renderLayer({
         data: terrain.formatLayerData(state.datasets, {}),
@@ -1105,11 +1117,40 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
       return deck.props.getFillColor(deck.props.data[0], {});
     };
     const fill = sample();
+    const initialExtensions = renderTerrain()[0].props.extensions;
     expect(await set({hillshade: true, enable3d: false, hillshadeIntensity: 0})).toMatchObject({
       success: true
     });
     expect(sample()).toEqual(fill);
     expect(await set({hillshadeIntensity: 1})).toMatchObject({success: true});
+    expect(sample()).not.toEqual(fill);
+    const firstOnly = {
+      ...table.gpuFilter,
+      filterValueUpdateTriggers: {
+        gpuFilter_0: {name: 'index'},
+        gpuFilter_1: null,
+        gpuFilter_2: null,
+        gpuFilter_3: null
+      },
+      filterRange: [
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [0, 0]
+      ],
+      filterValueAccessor: () => () => row => [row.index, 0, 0, 0]
+    };
+    const [solo, outline] = renderTerrain({
+      gpuFilter: firstOnly,
+      objectHovered: {
+        picked: true,
+        index: 0,
+        object: renderTerrain()[0].props.data[0],
+        layer: {props: {id: layerId, idx: 0}}
+      }
+    });
+    expect(outline).toBeDefined();
+    expect(solo.props.getFillColor(solo.props.data[0], {})).toEqual(fill);
     expect(sample()).not.toEqual(fill);
     expect(await set({hillshade: false})).toMatchObject({success: true});
     expect(sample()).toEqual(fill);
@@ -1175,24 +1216,50 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     };
     const [cells, labels] = renderTerrain({data: withLabels});
     expect(labels.props.filterRange).toEqual(cells.props.filterRange);
-    expect(labels.props.data.map(labels.props.getFilterValue)).toEqual([-5000, 4080]);
+    const shown = ({props}) =>
+      props.data.filter(row =>
+        props
+          .getFilterValue(row)
+          .every(
+            (v, i) =>
+              Math.fround(v) >= props.filterRange[i][0] && Math.fround(v) <= props.filterRange[i][1]
+          )
+      );
+    expect(cells.props.extensions).toEqual(initialExtensions);
+    expect(labels.props.data.map(labels.props.getFilterValue)).toEqual([
+      [0, 0, 0, 0],
+      [1, 0, 0, 0]
+    ]);
+    expect(shown(labels)).toEqual(shown(cells));
     expect(labels.props.extensions).toEqual(cells.props.extensions);
     const filtered = {
       ...table.gpuFilter,
-      filterValueUpdateTriggers: {0: 'test'},
-      filterRange: [[1, 1]],
-      filterValueAccessor: () => () => row => [row.index]
+      filterValueUpdateTriggers: {
+        gpuFilter_0: 'a',
+        gpuFilter_1: 'b',
+        gpuFilter_2: 'c',
+        gpuFilter_3: 'd'
+      },
+      filterRange: [
+        [0, 1],
+        [0, 1],
+        [0, 1],
+        [1, 1]
+      ],
+      filterValueAccessor: () => () => row => [row.index, row.index, row.index, row.index]
     };
     const [filteredCells, filteredLabels] = renderTerrain({
       data: withLabels,
       dataset: {...table, gpuFilter: filtered},
       gpuFilter: filtered
     });
-    expect(filteredCells.props.data.map(row => row.index)).toEqual([1]);
-    expect(filteredLabels.props.data.map(filteredLabels.props.getText)).toEqual(['1']);
+    expect(filteredCells.props.data).toBe(cells.props.data);
+    expect(filteredCells.props.getFilterValue(filteredCells.props.data[0])[0]).toBeLessThan(0);
+    expect(shown(filteredCells).map(row => row.index)).toEqual([1]);
+    expect(shown(filteredLabels).map(filteredLabels.props.getText)).toEqual(['1']);
     expect(tooltip(0, 18000)).toBeNull();
     expect(await set({elevationScale: 100})).toMatchObject({success: true});
-    expect(renderTerrain()[0].props.filterRange[0]).toBe(-2500);
+    expect(renderTerrain()[0].props.filterRange).toEqual(cells.props.filterRange);
     expect(await set({elevationScale: 10})).toMatchObject({success: true});
     expect(await set({showShoreline: true, enable3d: true})).toMatchObject({success: true});
     const [deck, coast] = renderTerrain();
@@ -1205,21 +1272,47 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
       {id: 'waterLevel'},
       {id: 'exposedCells', thresholdField: 'elevation_m'}
     ]);
-    expect(deck.props.filterRange[0]).toBe(-2500);
-    expect(deck.props.data.map(deck.props.getFilterValue)).toEqual([-5000, 4080]);
+    expect(deck.props.filterRange).toEqual([
+      [1, 2],
+      [0, 0],
+      [0, 0],
+      [0, 0]
+    ]);
+    const [, globe] = renderTerrain({
+      mapState: {globe: {enabled: true}, zoom: 7, layerParameters: {blend: true}}
+    });
+    expect(globe.props).toMatchObject({greatCircle: true, getHeight: 0, parameters: {blend: true}});
+    expect(globe.props.parameters.depthCompare).not.toBe('always');
+    const [only, hiddenCoast] = renderTerrain({gpuFilter: firstOnly, data: withLabels});
+    expect(shown(only)).toHaveLength(0);
+    expect(hiddenCoast.props.data).toHaveLength(0);
+    const [both, restored] = renderTerrain({
+      gpuFilter: {
+        ...firstOnly,
+        filterRange: [
+          [0, 1],
+          [0, 0],
+          [0, 0],
+          [0, 0]
+        ]
+      },
+      data: withLabels
+    });
+    expect(both.props.data).toBe(only.props.data);
+    expect(shown(both).map(d => d.index)).toEqual([1]);
+    expect(restored.props.data).toHaveLength(1);
     expect(coast.props.data).toHaveLength(1);
     expect(coast.props.getSourcePosition(coast.props.data[0])[2]).toBeCloseTo(5000);
-    for (const waterLevel of [-4999.75, -5000, -4999.75, -2500]) {
+    for (const waterLevel of [-4999.9999, -4999.75, -5000, -4999.75, -2500]) {
       expect(await set({waterLevel})).toMatchObject({success: true});
       const [frame] = renderTerrain();
-      expect(frame.props.filterRange[0]).toBe(waterLevel);
-      const selected = frame.props.data.filter(
-        cell => frame.props.getFilterValue(cell) >= frame.props.filterRange[0]
-      );
+      const selected = shown(frame);
+      expect(Boolean(tooltip(0))).toBe(waterLevel === -5000);
       expect(selected).toHaveLength(waterLevel === -5000 ? 2 : 1);
     }
     expect(await set({enableWaterLevel: false})).toMatchObject({success: true});
     expect(renderTerrain()).toHaveLength(1);
+    expect(renderTerrain()[0].props.extensions).toEqual(initialExtensions);
     expect(renderTerrain()[0].props.filterRange).toEqual(table.gpuFilter.filterRange);
     expect(tooltip(0)?.data).toBeTruthy();
     expect(await set({sizeField: 'slope'})).toMatchObject({success: true});

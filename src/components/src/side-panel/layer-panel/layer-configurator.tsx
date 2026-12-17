@@ -1425,6 +1425,12 @@ export default function LayerConfiguratorFactory(
       layerConfiguratorProps,
       layerChannelConfigProps
     }) {
+      const numeric = field => field?.type === 'integer' || field?.type === 'real';
+      const hasElevation = numeric(layer.config.sizeField);
+      const heightProps =
+        layer.config.visConfig.hillshade || layer.config.visConfig.enableWaterLevel
+          ? {...layerChannelConfigProps, fields: layerChannelConfigProps.fields.filter(numeric)}
+          : layerChannelConfigProps;
       return (
         <StyledLayerVisualConfigurator>
           {/* Fill */}
@@ -1511,10 +1517,7 @@ export default function LayerConfiguratorFactory(
             {...visConfiguratorProps}
             collapsible
           >
-            <ChannelByValueSelector
-              channel={layer.visualChannels.size}
-              {...layerChannelConfigProps}
-            />
+            <ChannelByValueSelector channel={layer.visualChannels.size} {...heightProps} />
             <VisConfigSlider
               {...layer.visConfigSettings.elevationScale}
               {...visConfiguratorProps}
@@ -1558,17 +1561,14 @@ export default function LayerConfiguratorFactory(
 
           <LayerConfigGroup label="layerVisConfigs.h3Elevation" collapsible>
             {!layer.config.visConfig.enable3d && (
-              <ChannelByValueSelector
-                channel={layer.visualChannels.size}
-                {...layerChannelConfigProps}
-              />
+              <ChannelByValueSelector channel={layer.visualChannels.size} {...heightProps} />
             )}
             <VisConfigSwitch
               {...layer.visConfigSettings.hillshade}
               {...visConfiguratorProps}
               label="layerVisConfigs.hillshade"
               description="layerVisConfigs.hillshadeHelp"
-              disabled={!layer.config.sizeField && !layer.config.visConfig.hillshade}
+              disabled={!hasElevation && !layer.config.visConfig.hillshade}
             />
             {layer.config.visConfig.hillshade && (
               <>
@@ -1589,7 +1589,7 @@ export default function LayerConfiguratorFactory(
               {...visConfiguratorProps}
               label="layerVisConfigs.enableWaterLevel"
               description="layerVisConfigs.waterHelp"
-              disabled={!layer.config.sizeField && !layer.config.visConfig.enableWaterLevel}
+              disabled={!hasElevation && !layer.config.visConfig.enableWaterLevel}
             />
             {layer.config.visConfig.enableWaterLevel && (
               <>

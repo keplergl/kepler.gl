@@ -1223,6 +1223,11 @@ test('H3 surface geometry is opt-in for 3D', async () => {
   const first = renderColumnConfigurator(layer, table);
   expect(screen.getByLabelText('Hillshade')).toBeDisabled();
   first.view.unmount();
+  layer.updateLayerConfig({sizeField: table.fields[0]});
+  const categorical = renderColumnConfigurator(layer, table);
+  expect(screen.getByLabelText('Hillshade')).toBeDisabled();
+  expect(screen.getByLabelText('Water level')).toBeDisabled();
+  categorical.view.unmount();
   layer.updateLayerConfig({sizeField: table.fields[1]});
   const flat = renderColumnConfigurator(layer, table);
   expect(screen.queryByRole('button', {name: 'Surface'})).toBeNull();
