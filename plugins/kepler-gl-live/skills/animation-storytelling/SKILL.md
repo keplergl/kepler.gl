@@ -28,9 +28,10 @@ For seasonal comparisons, crossfade two layers while holding the same street vie
 
 Read map_get-layer-options for the actual H3 layer. Use only advertised controls. Bind a numeric sizeField and check its units and sign. Preserve the existing fill and color scale unless the user requests a palette.
 
-- Use enable3d with surface for elevated cell tops without column walls. Leave surface off for ordinary columns.
+- For Height → Rendering mode, use enable3d with surface true for elevated cell tops or surface false for Extruded columns. Keep the saved boolean even when the editor shows two choices.
 - Use hillshade independently in 2D or 3D. hillshadeAzimuth is clockwise from north. hillshadeIntensity changes contrast.
-- For a measured reveal, set enableWaterLevel and animate waterLevel in signed meters. showShoreline marks the original zero contour. Confirm the property is animatable and read back the chosen field and options before recording. Verify visible counts against elevations at or above the threshold. Use presentationMetrics only when advertised.
+- For a drawdown, set enableWaterLevel on the target layer and animate waterLevel in signed meters. Keep dataset filters and sibling layers unchanged. showShoreline marks the original 0 m coastline. This is an elevation threshold, not a flood model.
+- Before recording, read back the height field, options and waterLevel track. At the start, midpoint and end, count finite samples that pass existing filters and satisfy raw elevation >= waterLevel. Include off-screen cells. Ignore display height, zoom and camera pitch. Use presentationMetrics only when advertised. If the counters disagree, check units, filters and timing before exporting.
 - If a capability is missing, identify it. Surface Fog can illustrate a moving plane when requested. It cannot supply measured exposure counts.
 
 ## Preview and deliver

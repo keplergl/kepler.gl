@@ -17,8 +17,10 @@ checks preview frames before recording. Keep the tab active during export.
 
 On builds that expose H3 elevation controls, try “Shade my elevation grid
 from the northwest in 2D, keeping my colors.” For a drawdown, specify the
-elevation field in meters, start and end levels, and duration. Surface
-geometry, hillshade and water filtering can be used independently.
+elevation field in meters, start and end levels, and duration. Choose **Extruded** or **Surface** under **Height → Rendering mode** in 3D.
+Hillshade and Water level also work in 2D. Water level uses the raw height
+field on this layer. Changing height exaggeration leaves the exposed count
+unchanged.
 Supported video sizes and formats depend on the browser. Save a local copy
 before closing the session. Ask separately for an editable project if needed.
 
