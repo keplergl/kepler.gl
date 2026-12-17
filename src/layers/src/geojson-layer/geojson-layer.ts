@@ -1095,7 +1095,8 @@ export default class GeoJsonLayer extends Layer {
       useFixedRadius,
       mapState
     );
-    const zoomFactor = this.getZoomFactor(mapState);
+    // Stroke widths are in meters, so keep compensating beyond the point-radius cutoff.
+    const strokeZoomFactor = 2 ** (14 - getVisualZoom(mapState) + (mapState.zoomOffset ?? 0));
     const eleZoomFactor = this.getElevationZoomFactor(mapState);
 
     const {visConfig} = this.config;
@@ -1103,7 +1104,7 @@ export default class GeoJsonLayer extends Layer {
     const extruded = this.isExtruded();
 
     const layerProps = {
-      lineWidthScale: visConfig.thickness * zoomFactor * 8,
+      lineWidthScale: visConfig.thickness * strokeZoomFactor * 8,
       elevationScale: visConfig.elevationScale * eleZoomFactor,
       pointRadiusScale: radiusScale,
       pointRadiusUnits: radiusUnits,
