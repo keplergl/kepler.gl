@@ -168,7 +168,10 @@ class ZoomToCursorGlobeController extends GlobeController {
           minZoom = 0;
         }
         const ZOOM0 = zoomAdjust(0);
-        const zoomAdjustment = zoomAdjust(latitude) - ZOOM0;
+        // deck.gl calls this before applyConstraints clamps latitude, so use the
+        // latitude GlobeViewport renders with (clamped to MAX_LATITUDE).
+        const renderedLatitude = clamp(latitude, -MAX_LATITUDE, MAX_LATITUDE);
+        const zoomAdjustment = zoomAdjust(renderedLatitude) - ZOOM0;
         return clamp(zoom, minZoom + zoomAdjustment, maxZoom + zoomAdjustment);
       }
 
