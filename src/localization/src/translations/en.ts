@@ -269,6 +269,12 @@ export default {
     billboard: 'Billboard',
     billboardDescription: 'Orient geometry towards the camera',
     fadeTrail: 'Fade trail',
+    h3Elevation: 'Elevation',
+    hillshade: 'Hillshade',
+    hillshadeIntensity: 'Intensity',
+    hillshadeAzimuth: 'Light direction (°)',
+    hillshadeHelp:
+      'Use the height field to shade neighboring cells. Light direction starts at north and increases clockwise.',
     surface: 'Surface',
     surfaceHelp: 'Show the top of each hexagon at its height without vertical walls.',
     useShortestPath: 'Use shortest path',

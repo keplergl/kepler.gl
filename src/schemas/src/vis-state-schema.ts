@@ -558,6 +558,9 @@ class VisConfigSchemaV1 extends Schema {
   save(visConfig, parents) {
     if (parents[parents.length - 2]?.type !== 'hexagonId') return {visConfig};
     const saved = {...visConfig};
+    if (saved.hillshade === false) delete saved.hillshade;
+    if (saved.hillshadeIntensity === 1) delete saved.hillshadeIntensity;
+    if (saved.hillshadeAzimuth === 315) delete saved.hillshadeAzimuth;
     if (saved.surface === false) delete saved.surface;
     return {visConfig: saved};
   }

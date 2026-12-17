@@ -1220,6 +1220,14 @@ test('H3 surface geometry is opt-in for 3D', async () => {
     dataId: table.id,
     columns: {hex_id: {value: 'hex_id', fieldIdx: 0}}
   });
+  const first = renderColumnConfigurator(layer, table);
+  expect(screen.getByLabelText('Hillshade')).toBeDisabled();
+  first.view.unmount();
+  layer.updateLayerConfig({sizeField: table.fields[1]});
+  const flat = renderColumnConfigurator(layer, table);
+  fireEvent.click(screen.getByLabelText('Hillshade'));
+  expect(flat.updateLayerVisConfig).toHaveBeenCalledWith({hillshade: true});
+  flat.view.unmount();
   layer.updateLayerVisConfig({enable3d: true});
   const {updateLayerVisConfig} = renderColumnConfigurator(layer, table);
   const toggle = screen.getByLabelText('Surface');

@@ -9,6 +9,7 @@ import Layer, {
   LayerCoverageConfig,
   LayerSizeConfig
 } from '../base-layer';
+import {h3Gradients, hillshadeColor} from './hillshade';
 import {BrushingExtension} from '@deck.gl/extensions';
 import {GeoJsonLayer, PolygonLayer} from '@deck.gl/layers';
 import {H3HexagonLayer} from '@deck.gl/geo-layers';
@@ -51,6 +52,9 @@ export type HexagonIdLayerColumnsConfig = {
 };
 
 export type HexagonIdLayerVisConfigSettings = {
+  hillshade: VisConfigBoolean;
+  hillshadeIntensity: VisConfigNumber;
+  hillshadeAzimuth: VisConfigNumber;
   surface: VisConfigBoolean;
   opacity: VisConfigNumber;
   strokeOpacity: VisConfigNumber;
@@ -68,6 +72,9 @@ export type HexagonIdLayerVisConfigSettings = {
 };
 
 export type HexagonIdLayerVisConfig = {
+  hillshade: boolean;
+  hillshadeIntensity: number;
+  hillshadeAzimuth: number;
   surface: boolean;
   opacity: number;
   strokeOpacity: number;
@@ -124,6 +131,9 @@ export const defaultElevation = 500;
 export const defaultCoverage = 1;
 
 export const HexagonIdVisConfigs: {
+  hillshade: VisConfigBoolean;
+  hillshadeIntensity: VisConfigNumber;
+  hillshadeAzimuth: VisConfigNumber;
   surface: VisConfigBoolean;
   opacity: VisConfigNumber;
   strokeOpacity: VisConfigNumber;
@@ -141,6 +151,33 @@ export const HexagonIdVisConfigs: {
   enableElevationZoomFactor: 'enableElevationZoomFactor';
   fixedHeight: 'fixedHeight';
 } = {
+  hillshade: {
+    type: 'boolean',
+    label: 'Hillshade',
+    defaultValue: false,
+    property: 'hillshade',
+    group: 'height'
+  },
+  hillshadeIntensity: {
+    type: 'number',
+    isRanged: false,
+    label: 'Intensity',
+    defaultValue: 1,
+    range: [0, 2],
+    step: 0.05,
+    property: 'hillshadeIntensity',
+    group: 'height'
+  },
+  hillshadeAzimuth: {
+    type: 'number',
+    isRanged: false,
+    label: 'Light direction (°)',
+    defaultValue: 315,
+    range: [0, 360],
+    step: 1,
+    property: 'hillshadeAzimuth',
+    group: 'height'
+  },
   surface: {
     type: 'boolean',
     defaultValue: false,
@@ -500,6 +537,29 @@ export default class HexagonIdLayer extends Layer {
     this.updateMeta({bounds});
   }
 
+  private gradientCache?: {
+    rows: HexagonIdLayerData[];
+    column: number;
+    revision: number;
+    container: DataContainerInterface;
+    slopes: ReturnType<typeof h3Gradients>;
+  };
+  private gradients(rows: HexagonIdLayerData[], dataset: KeplerTable) {
+    const {dataContainer: container, dataRevision: revision} = dataset;
+    const column = this.config.sizeField!.fieldIdx;
+    const cached = this.gradientCache;
+    if (
+      cached &&
+      cached.rows === rows &&
+      cached.column === column &&
+      cached.revision === revision &&
+      cached.container === container
+    )
+      return cached.slopes;
+    const slopes = h3Gradients(rows, cell => container.valueAt(cell.index, column));
+    this.gradientCache = {rows, column, revision, container, slopes};
+    return slopes;
+  }
   renderLayer(opts) {
     opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, objectHovered, mapState, interactionConfig} = opts;
@@ -510,9 +570,21 @@ export default class HexagonIdLayer extends Layer {
     const {visConfig} = config;
     const updateTriggers = this.getVisualChannelUpdateTriggers(opts);
 
+    const slopes =
+      visConfig.hillshade && config.sizeField && opts.dataset
+        ? this.gradients(data.data, opts.dataset)
+        : null;
+    const shade = hillshadeColor(visConfig.hillshadeAzimuth, visConfig.hillshadeIntensity);
     const h3HexagonLayerTriggers = {
       getHexagon: this.config.columns,
-      getFillColor: updateTriggers.getFillColor,
+      getFillColor: slopes
+        ? {
+            ...updateTriggers.getFillColor,
+            slopes,
+            azimuth: visConfig.hillshadeAzimuth,
+            intensity: visConfig.hillshadeIntensity
+          }
+        : updateTriggers.getFillColor,
       getLineColor: updateTriggers.getLineColor,
       getElevation: updateTriggers.getElevation,
       getCoverage: updateTriggers.getCoverage,
@@ -545,6 +617,17 @@ export default class HexagonIdLayer extends Layer {
       new H3HexagonLayerWithCoverage({
         ...defaultLayerProps,
         ...data,
+        ...(slopes
+          ? {
+              getFillColor: (cell, info) =>
+                shade(
+                  typeof data.getFillColor === 'function'
+                    ? data.getFillColor(cell, info)
+                    : data.getFillColor,
+                  slopes.get(cell.id)
+                )
+            }
+          : {}),
         ...brushingProps,
         extensions,
         wrapLongitude: false,
