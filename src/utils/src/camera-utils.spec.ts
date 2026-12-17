@@ -321,6 +321,57 @@ describe('camera tour evaluation', () => {
     }
   });
 
+  test('a looped tour returns to the first stop, smoothing through every stop', () => {
+    const looped: CameraTour = {
+      loop: true,
+      // A constant zoom keeps the pan speed at each stop well above rounding error.
+      stops: throughTour.stops.map((stop, index) => ({
+        ...stop,
+        camera: {...stop.camera, zoom: 4},
+        travelDurationMs: index === 2 ? 2000 : stop.travelDurationMs
+      }))
+    };
+    expect(normalizeCameraTour(looped)?.loop).toBe(true);
+    expect(normalizeCameraTour({...looped, loop: 'yes'})).not.toHaveProperty('loop');
+    // The last stop's travel now leads back to the first stop.
+    expect(getCameraTourDuration({...looped, loop: false})).toBe(4000);
+    expect(getCameraTourDuration(looped)).toBe(6000);
+    expect(evaluateCameraTour(looped, 0)).toEqual(looped.stops[0].camera);
+    expect(evaluateCameraTour(looped, 4000)).toEqual(looped.stops[2].camera);
+    for (const time of [6000, Infinity]) {
+      expect(evaluateCameraTour(looped, time)).toEqual(looped.stops[0].camera);
+    }
+    const epsilon = 0.01;
+    const velocity = (from: number, to: number) => {
+      const before = evaluateCameraTour(looped, from)!;
+      const after = evaluateCameraTour(looped, to)!;
+      return (['longitude', 'latitude', 'zoom', 'bearing', 'pitch'] as const).map(
+        key =>
+          (key === 'bearing'
+            ? angleDifference(before[key], after[key])
+            : after[key] - before[key]) / epsilon
+      );
+    };
+    // The final stop no longer eases to rest: it passes through toward the first stop.
+    const intoLast = velocity(4000 - epsilon, 4000);
+    const outOfLast = velocity(4000, 4000 + epsilon);
+    // Arriving at the first stop matches leaving it, so replaying continues seamlessly.
+    const intoFirst = velocity(6000 - epsilon, 6000);
+    const outOfFirst = velocity(0, epsilon);
+    for (const [incoming, outgoing] of [
+      [intoLast, outOfLast],
+      [intoFirst, outOfFirst]
+    ]) {
+      expect(Math.hypot(incoming[0], incoming[1])).toBeGreaterThan(0.0001);
+      // One-sided differences differ by ~acceleration * epsilon where a channel reverses.
+      incoming.forEach((value, index) => expect(outgoing[index]).toBeCloseTo(value, 5));
+    }
+    // A single stop has nothing to close.
+    const single = {loop: true, stops: [looped.stops[0]]};
+    expect(getCameraTourDuration(single)).toBe(0);
+    expect(evaluateCameraTour(single, 500)).toEqual(looped.stops[0].camera);
+  });
+
   test('rejects invalid durations and cameras, duplicate IDs and unsafe total durations', () => {
     for (const value of [undefined, null, {}, {stops: []}])
       expect(normalizeCameraTour(value)).toBeNull();

@@ -1312,6 +1312,8 @@ ${'```'}
     endOfTour: 'End of tour',
     hold: 'Hold (s)',
     travel: 'Travel to next (s)',
+    travelToFirst: 'Travel to first (s)',
+    loop: 'Loop back to first stop',
     duplicate: 'Duplicate',
     goToStop: 'Go to stop',
     scrub: 'Camera tour time',

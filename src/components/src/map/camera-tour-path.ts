@@ -5,7 +5,7 @@ import {PathLayer, ScatterplotLayer, TextLayer} from '@deck.gl/layers';
 import type {Layer} from '@deck.gl/core';
 import type {ScatterplotLayerProps} from '@deck.gl/layers';
 import type {CameraTour} from '@kepler.gl/types';
-import {evaluateCameraTour, normalizeCameraTour} from '@kepler.gl/utils';
+import {evaluateCameraTour, isClosedCameraTour, normalizeCameraTour} from '@kepler.gl/utils';
 
 const PATH_SAMPLES_PER_SEGMENT = 20;
 const OVERLAY_DEPTH = {depthCompare: 'always', depthWriteEnabled: false} as const;
@@ -14,8 +14,12 @@ const OVERLAY_DEPTH = {depthCompare: 'always', depthWriteEnabled: false} as cons
 // data references stable so deck does not rebuild attributes during navigation.
 const cache = new WeakMap<CameraTour, ReturnType<typeof createPathData>>();
 function createPathData(tour: CameraTour) {
-  const stops = normalizeCameraTour(tour)?.stops || [];
+  const normalized = normalizeCameraTour(tour);
+  const stops = normalized?.stops || [];
   if (!stops.length) return null;
+  const closed = isClosedCameraTour(normalized);
+  const count = stops.length;
+  const at = (index: number) => stops[(index + count) % count];
   const data = stops.map((stop, index) => ({
     id: stop.id,
     position: [stop.camera.longitude, stop.camera.latitude] as [number, number],
@@ -34,19 +38,23 @@ function createPathData(tour: CameraTour) {
       latitude
     ]);
   };
+  // A closed tour wraps, so every stop has neighbors on both sides.
   const passesThrough = (index: number) =>
-    index > 0 &&
-    index < stops.length - 1 &&
-    stops[index].holdDurationMs === 0 &&
-    stops[index - 1].travelDurationMs > 0 &&
-    stops[index].travelDurationMs > 0;
-  for (let index = 0; index < stops.length - 1; index++) {
+    (closed || (index > 0 && index < count - 1)) &&
+    at(index).holdDurationMs === 0 &&
+    at(index - 1).travelDurationMs > 0 &&
+    at(index).travelDurationMs > 0;
+  const legs = closed ? count : count - 1;
+  for (let index = 0; index < legs; index++) {
     const stop = stops[index];
     if (passesThrough(index) || passesThrough(index + 1)) {
       // A leg's endpoint velocities depend only on its immediate neighbors.
       // Keep normalization and timeline scans bounded when rebuilding during drag.
-      const segmentTour = {stops: stops.slice(Math.max(0, index - 1), index + 3)};
-      const previous = stops[index - 1];
+      // Closed tours unroll the wrapped neighbors into an open tour with unique ids.
+      const segmentTour = closed
+        ? {stops: [-1, 0, 1, 2].map(offset => ({...at(index + offset), id: `${offset}`}))}
+        : {stops: stops.slice(Math.max(0, index - 1), index + 3)};
+      const previous = closed ? at(index - 1) : stops[index - 1];
       const elapsed =
         stop.holdDurationMs + (previous ? previous.holdDurationMs + previous.travelDurationMs : 0);
       for (let sample = 1; sample < PATH_SAMPLES_PER_SEGMENT; sample++) {
@@ -58,7 +66,7 @@ function createPathData(tour: CameraTour) {
       }
     }
     // Include authored endpoints explicitly, even when the next travel is a cut.
-    appendPosition(data[index + 1].position);
+    appendPosition(data[(index + 1) % count].position);
   }
   return {data, path: [{path}]};
 }
