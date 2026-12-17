@@ -1165,3 +1165,32 @@ test('a partial scale patch on a point without a scale returns the documented de
     data: {verticalScale: {min: 0, max: 1000, tickSpacing: 250, unit: 'm', precision: 2}}
   });
 });
+
+test('validates aggregate and layer bindings before dispatch and preserves them in saved annotations', async () => {
+  const {context} = setup();
+  const original = context.getVisState;
+  context.getVisState = () =>
+    ({
+      ...original(),
+      datasets: {
+        obs: {
+          fields: [
+            {name: 'x', type: 'real'},
+            {name: 'label', type: 'string'}
+          ]
+        }
+      }
+    } as any);
+  const readout = {type: 'aggregate', operation: 'sum', dataId: 'obs', field: 'x', format: 'usd'};
+  const add = (source: unknown) =>
+    execute(getAddAnnotationCommand(context), {...caption, readout: source});
+  for (const bad of [
+    {...readout, field: 'label'},
+    {...readout, operation: 'eval'},
+    {type: 'layer', layerId: 'gone', metric: 'x'}
+  ])
+    expect(await add(bad)).toMatchObject({success: false});
+  expect(await add(readout)).toMatchObject({success: true});
+  const saved = JSON.parse(JSON.stringify(visStateSchema.v1.save(original() as any)));
+  expect(visStateSchema.v1.load(saved.visState).visState).toMatchObject({annotations: [{readout}]});
+});

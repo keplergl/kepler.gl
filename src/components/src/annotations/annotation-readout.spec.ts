@@ -246,3 +246,65 @@ test('an animated caption uses the presentation frame for visibility and the dat
   expect(getAnnotationReadoutValues([hidden], context, 1000)).toEqual({caption: '1970-01-02'});
   expect(getAnnotationReadoutValues([hidden], context)).toEqual({});
 });
+
+test('aggregates finite values, respects scope and seeks threshold readouts without mutating the layer', async () => {
+  const table = new KeplerTable({info: {id: 'data'}, color: [0, 0, 0]});
+  await table.importData({
+    data: {
+      fields: [{name: 'n', type: 'integer', analyzerType: 'INT'}],
+      rows: [[-1], [0], [3], [null]]
+    }
+  });
+  const filter = {
+    id: 'r',
+    dataId: ['data'],
+    name: ['n'],
+    fieldIdx: [0],
+    type: 'range',
+    domain: [-1, 3],
+    value: [0, 3],
+    enabled: true,
+    gpu: true,
+    gpuChannel: [0]
+  } as Filter;
+  const layer = {
+    id: 'cells',
+    config: {
+      dataId: 'data',
+      isVisible: true,
+      visConfig: {level: 0},
+      propertyTransitions: {
+        level: [
+          {
+            id: 'rise',
+            startTimeMs: 0,
+            endTimeMs: 1000,
+            startValue: 0,
+            endValue: 3,
+            easing: 'linear'
+          }
+        ]
+      }
+    },
+    animatableProps: [{name: 'level', range: [-1, 3], step: 1}],
+    getPresentationMetrics: () => [
+      {id: 'above', label: 'Above', property: 'level', thresholdField: 'n'},
+      {id: 'level', label: 'Level', property: 'level', unit: 'm'}
+    ]
+  } as any;
+  const ctx = {datasets: {data: table}, layers: [layer], filters: [filter]};
+  const resolve = (readout: Annotation['readout'], t = 0) =>
+    getAnnotationReadoutValues([{...caption, readout}], ctx, t).caption;
+  const sum = {type: 'aggregate', dataId: 'data', field: 'n', operation: 'sum'} as const;
+  expect(resolve(sum)).toBe('3');
+  expect(resolve({...sum, scope: 'all', format: 'usd'})).toBe('$2.00');
+  expect(resolve({...sum, operation: 'average'})).toBe('1.5');
+  expect(resolve({...sum, operation: 'min'})).toBe('0');
+  expect(resolve({...sum, operation: 'max'})).toBe('3');
+  expect(resolve({...sum, field: 'missing'})).toBe('—');
+  const metric = {type: 'layer', layerId: 'cells', metric: 'above'} as const;
+  expect([0, 1000, 0].map(t => resolve(metric, t))).toEqual(['2', '1', '2']);
+  expect(resolve({...metric, metric: 'level'}, 1000)).toBe('3 m');
+  expect(resolve({...metric, layerId: 'gone'})).toBe('—');
+  expect(layer.config.visConfig.level).toBe(0);
+});

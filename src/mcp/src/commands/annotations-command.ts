@@ -57,6 +57,19 @@ const viewport = z
 const readout = z.discriminatedUnion('type', [
   z
     .object({
+      type: z.literal('aggregate'),
+      dataId: z.string().min(1),
+      field: z.string().min(1),
+      operation: z.enum(['sum', 'average', 'min', 'max']),
+      scope: z.enum(['all', 'filtered']).optional(),
+      format: z.enum(['number', 'percent', 'usd']).optional()
+    })
+    .strict(),
+  z
+    .object({type: z.literal('layer'), layerId: z.string().min(1), metric: z.string().min(1)})
+    .strict(),
+  z
+    .object({
       type: z.literal('time'),
       format: z
         .string()
@@ -306,11 +319,27 @@ function validateCaption(
   }
   if (
     validateReadoutDataset &&
-    annotation.readout?.type === 'count' &&
+    (annotation.readout?.type === 'count' || annotation.readout?.type === 'aggregate') &&
     (!Object.prototype.hasOwnProperty.call(ctx.getVisState().datasets, annotation.readout.dataId) ||
       !ctx.getVisState().datasets[annotation.readout.dataId])
   ) {
     throw new Error(`Dataset "${annotation.readout.dataId}" does not exist.`);
+  }
+  const source = annotation.readout;
+  if (validateReadoutDataset && source?.type === 'aggregate') {
+    const table = ctx.getVisState().datasets[source.dataId];
+    if (
+      table.disableDataOperation ||
+      !table.fields.some(f => f.name === source.field && ['integer', 'real'].includes(f.type))
+    )
+      throw new Error('Select a numeric field in an available dataset.');
+  }
+  if (validateReadoutDataset && source?.type === 'layer') {
+    const layer = ctx.getVisState().layers.find(l => l.id === source.layerId);
+    if (!layer?.getPresentationMetrics?.().some(m => m.id === source.metric))
+      throw new Error(
+        'Unknown layer metric. Inspect map.get-layer-options for presentationMetrics.'
+      );
   }
 }
 
@@ -547,7 +576,7 @@ export function getAddAnnotationCommand(ctx: KeplerContext): RoomCommand {
     name: 'Add a map annotation',
     group: 'Map',
     description:
-      'Add geographic text, a point callout, distance ruler or viewport caption. Geographic placement uses longitude-first coordinates. For a caption use kind text and viewport anchor/margins; omit coordinates. A readout below the label shows UTC data time or a filtered dataset count. Text and point require a label, a readout, a point elevation callout, or a vertical scale; ruler requires endPoint. Provide a new id; existing annotations are never replaced. Returns effective saved settings. Captions render in live maps, export previews and native recordings; this tool does not export them.',
+      'Add geographic text, a point callout, distance ruler or viewport caption. Geographic placement uses longitude-first coordinates. For a caption use kind text and viewport anchor/margins; omit coordinates. A readout below the label shows UTC data time, a filtered count, a numeric aggregate (filtered by default) or a layer metric listed in map.get-layer-options. Text and point require a label, a readout, a point elevation callout, or a vertical scale; ruler requires endPoint. Provide a new id; existing annotations are never replaced. Returns effective saved settings. Captions render in live maps, export previews and native recordings; this tool does not export them.',
     metadata: {readOnly: false, riskLevel: 'low'},
     inputSchema: addSchema,
     execute: (_execution, input) => {

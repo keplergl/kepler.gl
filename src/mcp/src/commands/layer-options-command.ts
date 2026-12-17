@@ -150,6 +150,9 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
             layerId,
             layerType: layer.type,
             settings,
+            ...(layer.getPresentationMetrics
+              ? {presentationMetrics: layer.getPresentationMetrics()}
+              : {}),
             ...(layer.supportsAgeStyle ? {ageStyle: layer.config.visConfig.ageStyle ?? null} : {}),
             ...(layer.type === 'zarr'
               ? {

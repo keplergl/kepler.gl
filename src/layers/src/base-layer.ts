@@ -340,6 +340,15 @@ class Layer implements KeplerLayer {
     return this.type;
   }
 
+  /** Numeric frame properties. A threshold field counts rows at or above the value. */
+  getPresentationMetrics?(): readonly {
+    id: string;
+    label: string;
+    property: string;
+    unit?: string;
+    thresholdField?: string;
+  }[];
+
   get animatableProps(): readonly LayerAnimatableProp[] {
     return DEFAULT_LAYER_ANIMATABLE_PROPS;
   }

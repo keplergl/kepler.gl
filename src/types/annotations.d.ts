@@ -28,6 +28,15 @@ export type ViewportAnnotationPlacement = {
 };
 
 export type AnnotationReadout =
+  | {
+      type: 'aggregate';
+      dataId: string;
+      field: string;
+      operation: 'sum' | 'average' | 'min' | 'max';
+      scope?: 'all' | 'filtered';
+      format?: 'number' | 'percent' | 'usd';
+    }
+  | {type: 'layer'; layerId: string; metric: string}
   | {type: 'time'; /** UTC Moment format; defaults to YYYY-MM-DD. */ format?: string}
   | {
       type: 'count';

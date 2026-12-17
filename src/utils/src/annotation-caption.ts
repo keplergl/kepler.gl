@@ -46,6 +46,28 @@ export function normalizeAnnotationReadout(value: unknown): AnnotationReadout | 
   ) {
     return {type: 'time', ...(readout.format !== undefined ? {format: readout.format} : {})};
   }
+  const named = (s: unknown) => typeof s === 'string' && s.trim().length > 0;
+  if (
+    readout.type === 'aggregate' &&
+    named(readout.dataId) &&
+    named(readout.field) &&
+    ['sum', 'average', 'min', 'max'].includes(readout.operation) &&
+    (readout.scope === undefined || ['all', 'filtered'].includes(readout.scope)) &&
+    (readout.format === undefined || ['number', 'percent', 'usd'].includes(readout.format))
+  ) {
+    const {dataId, field, operation, scope, format} = readout;
+    return {
+      type: 'aggregate',
+      dataId,
+      field,
+      operation,
+      ...(scope ? {scope} : {}),
+      ...(format ? {format} : {})
+    };
+  }
+  if (readout.type === 'layer' && named(readout.layerId) && named(readout.metric)) {
+    return {type: 'layer', layerId: readout.layerId, metric: readout.metric};
+  }
   if (readout.type === 'count' && typeof readout.dataId === 'string' && readout.dataId.trim()) {
     return {type: 'count', dataId: readout.dataId};
   }
