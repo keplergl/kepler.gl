@@ -55,6 +55,7 @@ const viewport = z
   })
   .strict();
 const readout = z.discriminatedUnion('type', [
+  z.object({type: z.literal('progress'), durationMs: z.number().finite().positive()}).strict(),
   z
     .object({
       type: z.literal('aggregate'),

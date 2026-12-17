@@ -116,7 +116,11 @@ export function getAnnotationReadoutValues(
       continue;
     }
     const {readout} = annotation;
-    if (readout.type === 'time') {
+    if (readout.type === 'progress') {
+      const elapsed = animationTimeMs ?? 0;
+      values[annotation.id] =
+        Math.round(100 * Math.min(1, Math.max(0, elapsed / readout.durationMs))) + '%';
+    } else if (readout.type === 'time') {
       values[annotation.id] =
         typeof time === 'number' && Number.isFinite(time) && Math.abs(time) <= 8.64e15
           ? datetimeFormatter()(readout.format || 'YYYY-MM-DD')(time)

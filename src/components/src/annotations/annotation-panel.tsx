@@ -34,6 +34,7 @@ import {
   isAnnotationWithArm
 } from '@kepler.gl/constants';
 import {VisState} from '@kepler.gl/schemas';
+import {makePresentation, presentationTemplates, getCameraTourDuration} from '@kepler.gl/utils';
 import {MapState} from '@kepler.gl/types';
 
 import {withState} from '../injector';
@@ -874,6 +875,7 @@ function ElevationSettings({
 }
 
 function CaptionSettings({
+  layers = [],
   annotation,
   datasets,
   intl,
@@ -881,6 +883,7 @@ function CaptionSettings({
 }: {
   annotation: Annotation;
   datasets: VisState['datasets'];
+  layers?: VisState['layers'];
   intl: IntlShape;
   onChange: (changes: Partial<Annotation>) => void;
 }) {
@@ -904,7 +907,35 @@ function CaptionSettings({
     id: dataset.id,
     label: dataset.label
   }));
+  const numeric = Object.values(datasets ?? {}).flatMap(table =>
+    table.disableDataOperation
+      ? []
+      : (table.fields ?? [])
+          .filter(field => field.type === 'integer' || field.type === 'real')
+          .map(field => ({
+            id: JSON.stringify([table.id, field.name]),
+            label: table.label + ' / ' + field.name,
+            field: field.name,
+            dataId: table.id
+          }))
+  );
+  const metrics = layers.flatMap(layer =>
+    (layer.getPresentationMetrics?.() ?? []).map(metric => ({
+      id: JSON.stringify([layer.id, metric.id]),
+      label: layer.config.label + ' / ' + metric.label,
+      layerId: layer.id,
+      metric: metric.id
+    }))
+  );
+  const source = annotation.readout;
   const sources = [
+    ...(numeric.length || source?.type === 'aggregate'
+      ? [{id: 'aggregate', label: label('aggregate', 'Statistic')}]
+      : []),
+    ...(metrics.length || source?.type === 'layer'
+      ? [{id: 'layer', label: label('metric', 'Layer value')}]
+      : []),
+    {id: 'progress', label: label('progress', 'Progress')},
     {id: 'static', label: label('staticText', 'Static text')},
     {id: 'time', label: label('timelineDate', 'Timeline date')},
     ...(datasetOptions.length || annotation.readout?.type === 'count'
@@ -917,6 +948,27 @@ function CaptionSettings({
     multiSelect: false,
     searchable: false
   };
+  function choose<T extends string>(
+    title: string,
+    value: string,
+    options: readonly T[],
+    patch: (id: T) => void
+  ) {
+    return (
+      <StyledConfigRow>
+        <StyledConfigLabel>{title}</StyledConfigLabel>
+        <StyledSelect
+          {...selectProps}
+          options={options.map(id => ({id, label: id}))}
+          selectedItems={{id: value, label: value}}
+          onChange={id => {
+            const selected = options.find(item => item === id);
+            if (selected) patch(selected);
+          }}
+        />
+      </StyledConfigRow>
+    );
+  }
   const viewport = annotation.viewport;
   const countDataId = annotation.readout?.type === 'count' ? annotation.readout.dataId : undefined;
   return (
@@ -983,6 +1035,21 @@ function CaptionSettings({
                 option => option.id === (annotation.readout?.type || 'static')
               )}
               onChange={source => {
+                if (source === 'aggregate' && numeric.length)
+                  onChange({
+                    readout: {
+                      type: 'aggregate',
+                      dataId: numeric[0].dataId,
+                      field: numeric[0].field,
+                      operation: 'sum'
+                    }
+                  });
+                if (source === 'layer' && metrics.length)
+                  onChange({
+                    readout: {type: 'layer', layerId: metrics[0].layerId, metric: metrics[0].metric}
+                  });
+                if (source === 'progress')
+                  onChange({readout: {type: 'progress', durationMs: 20000}});
                 if (source === 'static') onChange({readout: undefined});
                 if (source === 'time') onChange({readout: {type: 'time', format: 'YYYY-MM-DD'}});
                 if (source === 'count' && datasetOptions.length) {
@@ -991,6 +1058,77 @@ function CaptionSettings({
               }}
             />
           </StyledConfigRow>
+          {source?.type === 'aggregate' ? (
+            <>
+              <StyledConfigRow>
+                <StyledConfigLabel>{label('field', 'Field')}</StyledConfigLabel>
+                <StyledSelect
+                  {...selectProps}
+                  searchable
+                  options={numeric}
+                  selectedItems={numeric.find(
+                    o => o.field === source.field && o.dataId === source.dataId
+                  )}
+                  onChange={id => {
+                    const field = numeric.find(o => o.id === id);
+                    if (field)
+                      onChange({readout: {...source, dataId: field.dataId, field: field.field}});
+                  }}
+                />
+              </StyledConfigRow>
+              {choose(
+                label('operation', 'Operation'),
+                source.operation,
+                ['sum', 'average', 'min', 'max'] as const,
+                operation => onChange({readout: {...source, operation}})
+              )}
+              {choose(
+                label('scope', 'Scope'),
+                source.scope ?? 'filtered',
+                ['filtered', 'all'] as const,
+                scope => onChange({readout: {...source, scope}})
+              )}
+              {choose(
+                label('format', 'Format'),
+                source.format ?? 'number',
+                ['number', 'percent', 'usd'] as const,
+                format => onChange({readout: {...source, format}})
+              )}
+            </>
+          ) : source?.type === 'layer' ? (
+            <StyledConfigRow>
+              <StyledConfigLabel>{label('metric', 'Layer value')}</StyledConfigLabel>
+              <StyledSelect
+                {...selectProps}
+                searchable
+                options={metrics}
+                selectedItems={metrics.find(
+                  o => o.layerId === source.layerId && o.metric === source.metric
+                )}
+                onChange={id => {
+                  const opt = metrics.find(o => o.id === id);
+                  if (opt)
+                    onChange({readout: {type: 'layer', layerId: opt.layerId, metric: opt.metric}});
+                }}
+              />
+            </StyledConfigRow>
+          ) : source?.type === 'progress' ? (
+            <StyledConfigRow>
+              <StyledConfigLabel>{label('duration', 'Duration (s)')}</StyledConfigLabel>
+              <CaptionMarginInput
+                label={label('duration', 'Duration (s)')}
+                value={source.durationMs / 1000}
+                min={0.001}
+                step={0.1}
+                precision={3}
+                onChange={value =>
+                  onChange({
+                    readout: {type: 'progress', durationMs: Math.max(1, Math.round(value * 1000))}
+                  })
+                }
+              />
+            </StyledConfigRow>
+          ) : null}
           {annotation.readout?.type === 'time' ? (
             <StyledConfigRow>
               <StyledConfigLabel>{label('dateFormat', 'Date format (UTC)')}</StyledConfigLabel>
@@ -1178,6 +1316,21 @@ export default function AnnotationManagerFactory(): React.FC<any> {
       };
     }, [mapState, getInternalViewState]);
 
+    const [templatesOpen, setTemplatesOpen] = React.useState(false);
+    const applyTemplate = (template: (typeof presentationTemplates)[number]) => {
+      const dataset = Object.values(visState.datasets || {}).find(
+        table => !table.disableDataOperation
+      );
+      const items = makePresentation(
+        template,
+        dataset?.label || 'Map title',
+        dataset?.id,
+        getCameraTourDuration(visState.cameraTour) || 20000
+      );
+      for (const item of items.reverse())
+        visStateActions.addAnnotation({...item, mapIndex: addPlacement?.mapIndex});
+      setTemplatesOpen(false);
+    };
     const handleAddAnnotation = () => {
       if (addPlacement) visStateActions.addAnnotation(addPlacement);
     };
@@ -1299,6 +1452,35 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                 {intl.formatMessage({id: 'annotationManager.addAnnotation', defaultMessage: 'Add'})}
               </StyledAddButton>
             </StyledPanelHeaderRow>
+            <StyledAddButton
+              type="button"
+              aria-expanded={templatesOpen}
+              onClick={() => setTemplatesOpen(!templatesOpen)}
+            >
+              <FormattedMessage id="annotationManager.presentation" defaultMessage="Presentation" />
+            </StyledAddButton>
+            {templatesOpen ? (
+              <>
+                <StyledConfigRow>
+                  <StyledConfigLabel>
+                    <FormattedMessage
+                      id="annotationManager.templateHelp"
+                      defaultMessage="Add editable captions to this map"
+                    />
+                  </StyledConfigLabel>
+                </StyledConfigRow>
+                {presentationTemplates.map(template => (
+                  <StyledAddButton
+                    key={template}
+                    type="button"
+                    disabled={!addPlacement}
+                    onClick={() => applyTemplate(template)}
+                  >
+                    {template}
+                  </StyledAddButton>
+                ))}
+              </>
+            ) : null}
           </StyledAnnotationPanelHeader>
           <StyledAnnotationPanelContent>
             {annotations.map(annotation => {
@@ -1455,6 +1637,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                       )}
                       {annotation.kind === AnnotationKind.TEXT ? (
                         <CaptionSettings
+                          layers={visState.layers}
                           annotation={annotation}
                           datasets={visState.datasets}
                           intl={intl}
@@ -1623,6 +1806,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                       )}
                       {annotation.kind !== AnnotationKind.TEXT ? (
                         <CaptionSettings
+                          layers={visState.layers}
                           annotation={annotation}
                           datasets={visState.datasets}
                           intl={intl}

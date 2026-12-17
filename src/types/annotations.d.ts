@@ -28,6 +28,7 @@ export type ViewportAnnotationPlacement = {
 };
 
 export type AnnotationReadout =
+  | {type: 'progress'; durationMs: number}
   | {
       type: 'aggregate';
       dataId: string;
