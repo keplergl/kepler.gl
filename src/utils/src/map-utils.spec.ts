@@ -76,6 +76,21 @@ describe('getBitmapBoundsFromMapState', () => {
     }
   );
 
+  test.each([
+    ['east of the antimeridian', 180, 'west', -180],
+    ['west of the antimeridian', 179.99, 'east', 180]
+  ])('keeps a narrow image next to a map center %s', (_, longitude, edge, expected) => {
+    const image = {width: 10, height: 100};
+    const bounds = getBitmapBoundsFromMapState({...view, longitude}, image) as number[];
+    const [west, south, east, north] = bounds;
+
+    // Only the image is shifted, so it touches the antimeridian next to the center.
+    expect(edge === 'west' ? west : east).toBeCloseTo(expected, 6);
+    expect(west).toBeLessThan(east);
+    expect(mercatorAspect(bounds)).toBeCloseTo(image.width / image.height, 6);
+    expect(north).toBeCloseTo(-south, 6);
+  });
+
   test('ignores pitch and bearing', () => {
     expect(getBitmapBoundsFromMapState({...view, pitch: 60, bearing: 45})).toEqual(
       getBitmapBoundsFromMapState(view)
@@ -99,7 +114,9 @@ describe('getBitmapBoundsFromMapState', () => {
     ['missing map state', null],
     ['missing size', {latitude: 0, longitude: 0, zoom: 3}],
     ['zero height', {...view, height: 0}],
-    ['invalid zoom', {...view, zoom: NaN}]
+    ['invalid zoom', {...view, zoom: NaN}],
+    ['latitude above 90', {...view, latitude: 95}],
+    ['latitude below -90', {...view, latitude: -95}]
   ])('returns null for %s', (_, mapState) => {
     expect(getBitmapBoundsFromMapState(mapState as any)).toBeNull();
   });

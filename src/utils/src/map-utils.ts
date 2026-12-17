@@ -112,6 +112,7 @@ export function getBitmapBoundsFromMapState(
   const {latitude, longitude, zoom, width, height} = view;
   if (
     ![latitude, longitude, zoom, width, height].every(Number.isFinite) ||
+    Math.abs(latitude as number) > 90 ||
     (width as number) <= 0 ||
     (height as number) <= 0
   ) {
@@ -121,20 +122,18 @@ export function getBitmapBoundsFromMapState(
   const normalizedLng = (((((longitude as number) + 180) % 360) + 360) % 360) - 180;
   const [centerX, centerY] = lngLatToWorld([normalizedLng, latitude as number]);
   const scale = Math.pow(2, zoom as number);
-  let [minX, maxX] = fitWorldSpan(centerX, (width as number) / scale);
-  let [minY, maxY] = fitWorldSpan(centerY, (height as number) / scale);
+  let spanX = Math.min((width as number) / scale, MERCATOR_WORLD_SIZE);
+  let spanY = Math.min((height as number) / scale, MERCATOR_WORLD_SIZE);
 
   if (imageSize && imageSize.width > 0 && imageSize.height > 0) {
+    // Fit the image around the map center first, so only the image is shifted at the edges.
     const imageAspect = imageSize.width / imageSize.height;
-    const viewWidth = maxX - minX;
-    const viewHeight = maxY - minY;
-    const midX = (minX + maxX) / 2;
-    const midY = (minY + maxY) / 2;
-    const fitWidth = Math.min(viewWidth, viewHeight * imageAspect);
-    const fitHeight = fitWidth / imageAspect;
-    [minX, maxX] = [midX - fitWidth / 2, midX + fitWidth / 2];
-    [minY, maxY] = [midY - fitHeight / 2, midY + fitHeight / 2];
+    spanX = Math.min(spanX, spanY * imageAspect);
+    spanY = spanX / imageAspect;
   }
+
+  const [minX, maxX] = fitWorldSpan(centerX, spanX);
+  const [minY, maxY] = fitWorldSpan(centerY, spanY);
 
   const [west, south] = worldToLngLat([minX, minY]);
   const [east, north] = worldToLngLat([maxX, maxY]);
