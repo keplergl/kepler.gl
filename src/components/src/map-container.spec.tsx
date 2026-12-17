@@ -5,7 +5,14 @@ import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
-import {Deck, FlyToInterpolator, LayerManager, MapView, WebMercatorViewport} from '@deck.gl/core';
+import {
+  Deck,
+  FlyToInterpolator,
+  LayerManager,
+  LinearInterpolator,
+  MapView,
+  WebMercatorViewport
+} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits these exports.
 import {_GlobeViewport as GlobeViewport, MapController, OrthographicView} from '@deck.gl/core';
 import {GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
@@ -1129,7 +1136,7 @@ describe('Top and 3D view transitions', () => {
     expect(map.layers3d()).toBe(true);
   });
 
-  test('lets a pan move with the tilt but hands over to an animated fly-to', () => {
+  function tiltController(leaving3d: boolean) {
     const timeline = new Timeline();
     const frames: any[] = [];
     const controller = new MapController({
@@ -1141,15 +1148,23 @@ describe('Top and 3D view transitions', () => {
     });
     const camera = {width: 640, height: 480, longitude: -122, latitude: 37, zoom: 9};
     const finish = jest.fn();
-    const tilt = new ViewModeTransition(false, true).cameraProps(finish)!;
+    const tilt = new ViewModeTransition(leaving3d, true).cameraProps(finish)!;
     const frame = (time: number) => {
       timeline.setTime(time);
       controller.updateTransition();
       return frames[frames.length - 1];
     };
-    controller.setProps({...camera, pitch: 0, bearing: 0});
-    controller.setProps({...camera, pitch: 50, bearing: 24, ...tilt});
-    const tilting = frame(300);
+    const [from, to] = [
+      {pitch: 0, bearing: 0},
+      {pitch: 50, bearing: 24}
+    ];
+    controller.setProps({...camera, ...(leaving3d ? to : from)});
+    controller.setProps({...camera, ...(leaving3d ? from : to), ...tilt});
+    return {controller, finish, frame, tilting: frame(300)};
+  }
+
+  test('lets a pan move with the tilt but hands over to an animated fly-to', () => {
+    const {controller, finish, frame, tilting} = tiltController(false);
     expect(tilting.pitch).toBeGreaterThan(0);
 
     // A pan carries no animation; the tilt keeps going from the panned camera.
@@ -1172,6 +1187,26 @@ describe('Top and 3D view transitions', () => {
     const flying = frame(600);
     expect(flying.longitude).toBeGreaterThan(-121.9);
     expect(flying.longitude).toBeLessThan(2);
+    controller.finalize();
+  });
+
+  test('still ends flat when a zoom gesture lands during the tilt out of 3D', () => {
+    const {controller, finish, frame, tilting} = tiltController(true);
+    expect(tilting.pitch).toBeGreaterThan(0);
+    // deck.gl's controller animates a double-click zoom at the live camera.
+    controller.setProps({
+      ...tilting,
+      zoom: 10,
+      transitionDuration: 300,
+      transitionInterpolator: new LinearInterpolator({
+        transitionProps: {
+          compare: ['longitude', 'latitude', 'zoom', 'bearing', 'pitch'],
+          required: ['longitude', 'latitude', 'zoom']
+        }
+      })
+    });
+    expect(frame(2000)).toMatchObject({pitch: 0, bearing: 0, zoom: 10});
+    expect(finish).toHaveBeenCalledTimes(1);
     controller.finalize();
   });
 

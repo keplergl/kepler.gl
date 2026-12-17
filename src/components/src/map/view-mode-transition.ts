@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {LinearInterpolator} from '@deck.gl/core';
+import {FlyToInterpolator, LinearInterpolator} from '@deck.gl/core';
 import {equals} from '@math.gl/core';
 import type {MapState} from '@kepler.gl/types';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -14,16 +14,18 @@ const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
 const PLACE = ['longitude', 'latitude', 'zoom'];
 
-const isAnimated = (props: Record<string, any>) =>
-  Boolean(props.transitionInterpolator) &&
+// The geocoder and camera bookmarks fly to a place. deck.gl's controller
+// animates gestures (double-click and keyboard zoom) with a LinearInterpolator.
+const isFlyTo = (props: Record<string, any>) =>
+  props.transitionInterpolator instanceof FlyToInterpolator &&
   (props.transitionDuration > 0 || props.transitionDuration === 'auto');
 
 /**
  * Moves only pitch and bearing. While it runs, deck.gl uses this equality to
- * tell the tilt's own frames from a new camera. A pan or a Redux echo carries
- * no animation, so it composes with the tilt. A move that brings its own
- * animation to another place (a geocoder fly-to) must interrupt the tilt, or
- * deck.gl takes it for a tilt frame and jumps to its destination.
+ * tell the tilt's own frames from a new camera. Pans, zoom gestures and Redux
+ * echoes compose with the tilt, so leaving 3D always ends flat. A fly-to to
+ * another place must interrupt the tilt, or deck.gl takes it for a tilt frame
+ * and jumps to its destination.
  */
 export class TiltInterpolator extends LinearInterpolator {
   constructor() {
@@ -32,10 +34,8 @@ export class TiltInterpolator extends LinearInterpolator {
 
   arePropsEqual(currentProps: Record<string, any>, nextProps: Record<string, any>): boolean {
     if (!super.arePropsEqual(currentProps, nextProps)) return false;
-    const navigating = [currentProps, nextProps].some(
-      props => props.transitionInterpolator !== this && isAnimated(props)
-    );
-    return !navigating || PLACE.every(key => equals(currentProps[key], nextProps[key]));
+    const flying = isFlyTo(currentProps) || isFlyTo(nextProps);
+    return !flying || PLACE.every(key => equals(currentProps[key], nextProps[key]));
   }
 }
 
