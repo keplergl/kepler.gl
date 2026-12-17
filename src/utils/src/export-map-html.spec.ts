@@ -132,6 +132,32 @@ describe('exported viewer feature compatibility', () => {
     });
     expect(document.querySelector('aside')).toBeNull();
   });
+  test.each(['surface', 'hillshade', 'enableWaterLevel'])(
+    'checks %s independently of other H3 capabilities',
+    key => {
+      const layer = {...terrain, config: {visConfig: {[key]: true}}};
+      const map = {version: 'v1', config: {visState: {layers: [layer]}}};
+      const source = getBranding({config: map}).html;
+      const start = source.indexOf('(function checkMapFeatures');
+      const verify = new Function(
+        'config',
+        'datasets',
+        'info',
+        'store',
+        source.slice(start, source.indexOf('}(KeplerGl, store));', start))
+      );
+      const check = (settings: object) =>
+        verify(map, [], null, {
+          getState: () => ({
+            keplerGl: {map: {visState: {layers: [{...layer, visConfigSettings: settings}]}}}
+          })
+        });
+      check({[key]: {}});
+      expect(document.querySelector('aside')).toBeNull();
+      check({waterLevel: {}});
+      expect(document.querySelector('aside[role=alert]')).toBeTruthy();
+    }
+  );
   test('warns about dropped capabilities and recovers the original serialized data', async () => {
     run({layers: [], annotations: []});
     const warning = document.querySelector('aside[role=alert]')!;

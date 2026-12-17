@@ -118,10 +118,13 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
   const branding = {appName, appWebsite, appIcon, appNameColor};
   const mapboxApiAccessToken = options.mapboxApiAccessToken || 'PROVIDE_MAPBOX_TOKEN';
   const saved = options.config?.config?.visState;
+  const terrainKeys = ['surface', 'hillshade', 'enableWaterLevel'];
   const checkFeatures =
     (Array.isArray(saved?.layers) &&
       saved.layers.some(
-        layer => layer?.type === 'hexagonId' && layer.config?.visConfig?.shadedRelief === true
+        layer =>
+          layer?.type === 'hexagonId' &&
+          ['shadedRelief', ...terrainKeys].some(key => layer.config?.visConfig?.[key] === true)
       )) ||
     (Array.isArray(saved?.annotations) &&
       saved.annotations.some(a =>
@@ -724,9 +727,14 @@ ${
             (function checkMapFeatures(saved, current) {
               if (!saved || !current) return;
               const missingTerrain = (saved.layers || []).some(function(layer) {
-                if (layer?.type !== 'hexagonId' || layer.config?.visConfig?.shadedRelief !== true) return false;
+                if (layer?.type !== 'hexagonId') return false;
+                const requested = layer.config?.visConfig;
                 const loaded = (current.layers || []).find(item => item.id === layer.id);
-                return !loaded?.visConfigSettings?.waterLevel || loaded.config?.visConfig?.shadedRelief !== true;
+                const active = key => loaded?.visConfigSettings?.[key] && loaded.config?.visConfig?.[key] === true;
+                if (requested?.shadedRelief && !(loaded?.visConfigSettings?.waterLevel && loaded.config?.visConfig?.shadedRelief) && !active('enableWaterLevel')) return true;
+                return ${JSON.stringify(
+                  terrainKeys
+                )}.some(key => requested?.[key] === true && !active(key));
               });
               const missingReadout = (saved.annotations || []).some(function(annotation) {
                 const kind = (annotation?.presentationReadout ?? annotation?.geographicReadout ?? annotation?.readout)?.type;
