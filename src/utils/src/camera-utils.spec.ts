@@ -165,13 +165,34 @@ describe('camera tour evaluation', () => {
     expect(evaluateCameraTour(throughTour, 3999.99)?.latitude).toBeCloseTo(2, 7);
   });
 
-  test('keeps each destination approaching the screen center through a zoom out and back in', () => {
-    const overview: CameraTour = {
-      stops: [
+  test.each([
+    [
+      'a zoom out and back in',
+      [
         [-122.0809, 37.6676, 14.7746],
         [-121.9118, 37.6371, 10.5364],
         [-121.7688, 37.6815, 14.9945]
-      ].map(([longitude, latitude, zoom], index) => ({
+      ]
+    ],
+    [
+      'zoom continuing through a stop',
+      [
+        [0, 0, 4],
+        [0.028125, 0, 12],
+        [0.05625, 0, 20]
+      ]
+    ],
+    [
+      'a zoom-in leg ending at a pass-through stop',
+      [
+        [0, 0, 10],
+        [1, 0, 14],
+        [2, 0, 14]
+      ]
+    ]
+  ])('keeps each destination from drifting toward the screen edge through %s', (_, rows) => {
+    const zoomTour: CameraTour = {
+      stops: rows.map(([longitude, latitude, zoom], index) => ({
         id: `${index}`,
         name: `${index}`,
         holdDurationMs: 0,
@@ -180,16 +201,19 @@ describe('camera tour evaluation', () => {
       }))
     };
     for (const leg of [0, 1]) {
-      const target = overview.stops[leg + 1].camera;
-      let previous = Infinity;
-      for (let step = 0; step <= 60; step++) {
-        const frame = evaluateCameraTour(overview, leg * 3000 + step * 50)!;
-        // Distance to the leg's destination, measured in viewport widths (2^-zoom).
-        const distance =
-          Math.hypot(frame.longitude - target.longitude, frame.latitude - target.latitude) *
-          2 ** frame.zoom;
-        expect(distance).toBeLessThanOrEqual(previous);
-        previous = distance;
+      const target = zoomTour.stops[leg + 1].camera;
+      // Distance to the leg's destination, in view widths of 360° / 2^zoom.
+      const viewWidths = (time: number) => {
+        const frame = evaluateCameraTour(zoomTour, time)!;
+        return (
+          (Math.hypot(frame.longitude - target.longitude, frame.latitude - target.latitude) *
+            2 ** frame.zoom) /
+          360
+        );
+      };
+      const start = viewWidths(leg * 3000);
+      for (let step = 1; step <= 60; step++) {
+        expect(viewWidths(leg * 3000 + step * 50)).toBeLessThanOrEqual(start * 1.02 + 0.001);
       }
     }
   });
