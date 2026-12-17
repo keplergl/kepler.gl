@@ -76,6 +76,26 @@ export type WMSLayerData = LayerData & {
 };
 
 // Class Definition
+const NUMERIC_TEXT = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
+const IDENTIFIER_NAME = /^(fid|id|gid|objectid|ogc fid|feature id)$/i;
+
+/**
+ * Values worth charting from a GetFeatureInfo response: one feature whose
+ * attributes are all numeric, such as coverage bands, ignoring identifiers.
+ * Responses with text fields or several features are left to the table.
+ */
+export function getWMSChartValues(
+  rows: Array<{name: string; value: string}>
+): Array<{name: string; value: number}> {
+  if (new Set(rows.map(row => row.name)).size !== rows.length) return [];
+  if (!rows.every(row => NUMERIC_TEXT.test(String(row.value).trim()))) return [];
+  const values = rows
+    .filter(row => !IDENTIFIER_NAME.test(row.name.trim()))
+    .map(row => ({name: row.name, value: Number(row.value)}))
+    .filter(row => Number.isFinite(row.value));
+  return values.length > 1 ? values : [];
+}
+
 export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
   declare config: WMSLayerConfig;
   declare visConfigSettings: WMSLayerVisConfigSettings;
@@ -283,7 +303,8 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
     if (object?.wmsFeatureInfo) {
       if (Array.isArray(object.wmsFeatureInfo)) {
         return {
-          wmsFeatureData: object.wmsFeatureInfo
+          wmsFeatureData: object.wmsFeatureInfo,
+          wmsValues: getWMSChartValues(object.wmsFeatureInfo)
         };
       }
 
