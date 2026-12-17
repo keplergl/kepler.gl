@@ -9,7 +9,13 @@
     {
       "name": "kepler-gl",
       "source": "./plugins/kepler.gl",
-      "description": "kepler.gl skills for AI assistants: create standalone HTML maps from Python data with keplergl, and drive a live kepler.gl map with map.* commands (layers, time animation, basemaps).",
+      "description": "Create interactive HTML maps from geographic data, write Python map scripts or edit an attached WebMCP map. Common CSV and GeoJSON maps need only Python 3.9+.",
+      "category": "Data Visualization"
+    },
+    {
+      "name": "kepler-gl-live",
+      "source": "./plugins/kepler-gl-live",
+      "description": "Open and edit a live map in your browser. Animate map stories, export videos, visualize flows and compare maps side by side through a local bridge.",
       "category": "Data Visualization"
     }
   ]

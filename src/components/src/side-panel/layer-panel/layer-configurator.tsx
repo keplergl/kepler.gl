@@ -132,7 +132,7 @@ function PulseDurationInput({
   );
 }
 
-type LayerConfiguratorProps = {
+export type LayerConfiguratorProps = {
   layer: Layer;
   datasets: Datasets;
   layerTypeOptions: {
