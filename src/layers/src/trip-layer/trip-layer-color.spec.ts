@@ -296,6 +296,29 @@ describe('TripLayer saved maps', () => {
     return {trail: trail.props, deckTrail: trail, models, layer, dataset, animationConfig};
   }
 
+  function renderedGlobeVertices(deckTrail) {
+    const viewport = new KeplerGlobeView({resolution: 5}).makeViewport({
+      width: 800,
+      height: 600,
+      viewState: {longitude: 180, latitude: 0, zoom: 1}
+    });
+    const manager = new LayerManager(device, {viewport});
+    try {
+      manager.setLayers([deckTrail]);
+      const {vertexPositions, timestamps, instanceColors, instanceStrokeWidths, filterValues} =
+        deckTrail.getAttributeManager().getAttributes();
+      return Array.from({length: deckTrail.state.numInstances}, (_, i) => ({
+        longitude: vertexPositions.value[i * 3],
+        time: timestamps.value[i],
+        color: Array.from(instanceColors.value.subarray(i * 4, i * 4 + 4)),
+        width: instanceStrokeWidths.value[i],
+        filter: filterValues.value[i * filterValues.size]
+      }));
+    } finally {
+      manager.finalize();
+    }
+  }
+
   test.each([false, true])('times the 170°E–170°W globe trip (null waypoint: %p)', hasNullTrip => {
     const {map, feature} = savedRoute([170, -170], true);
     if (hasNullTrip) {
@@ -310,33 +333,74 @@ describe('TripLayer saved maps', () => {
       deckTrail,
       models: [marker]
     } = reopen(map, 15);
-    const viewport = new KeplerGlobeView({resolution: 5}).makeViewport({
-      width: 800,
-      height: 600,
-      viewState: {longitude: 180, latitude: 0, zoom: 1}
-    });
-    const manager = new LayerManager(device, {viewport});
-    try {
-      manager.setLayers([deckTrail]);
-      const {vertexPositions, timestamps} = deckTrail.getAttributeManager().getAttributes();
-      const vertices = Array.from({length: deckTrail.state.numInstances}, (_, i) => [
-        vertexPositions.value[i * 3],
-        timestamps.value[i]
-      ]);
-      expect(vertices).toEqual([
-        [170, 0],
-        [175, 15000],
-        [180, 30000],
-        [-180, 30000],
-        [-175, 45000],
-        [-170, 60000]
-      ]);
-      const longitude = marker.props.getPosition(marker.props.data[0])[0];
-      expect(vertices).toContainEqual([longitude, deckTrail.props.currentTime]);
-    } finally {
-      manager.finalize();
-    }
+    const vertices = renderedGlobeVertices(deckTrail).map(({longitude, time}) => [longitude, time]);
+    expect(vertices).toEqual([
+      [170, 0],
+      [175, 15000],
+      [180, 30000],
+      [-180, 30000],
+      [-175, 45000],
+      [-170, 60000]
+    ]);
+    const longitude = marker.props.getPosition(marker.props.data[0])[0];
+    expect(vertices).toContainEqual([longitude, deckTrail.props.currentTime]);
   });
+
+  const fractionalRoute = [171.37, 174.99999999999997, -168.9];
+  const globeLongitudes = [171.37, 174.99999999999997, 175, 180, -180, -175, -170, -168.9];
+  const sourceVertices = [0, 1, 1, 1, 1, 1, 1, 2];
+
+  test('aligns globe timestamps, packed colors and widths across a fractional dateline crossing', () => {
+    const {map, feature} = savedRoute(fractionalRoute, true);
+    map.config.config.mapState.globe = {enabled: true};
+    const colors = [
+      [240, 10, 20, 180],
+      [30, 210, 40, 140],
+      [50, 60, 220, 95]
+    ];
+    const widths = [2, 5, 9];
+    feature.properties.lineColor = colors.flat();
+    feature.properties.lineWidth = widths;
+
+    const vertices = renderedGlobeVertices(reopen(map).deckTrail);
+    expect(vertices.map(v => v.longitude)).toEqual(globeLongitudes);
+    expect(vertices.map(v => v.color)).toEqual(sourceVertices.map(i => colors[i]));
+    expect(vertices.map(v => v.width)).toEqual(sourceVertices.map(i => widths[i]));
+
+    // Each source leg takes one minute. Measure the second eastbound leg through 180°.
+    const [, middle, end] = fractionalRoute;
+    const msPerDegree = 60000 / (end + 360 - middle);
+    const expectedTimes = globeLongitudes.map((lng, i) => {
+      if (i === 0) return 0;
+      const unwrapped = lng < 0 ? lng + 360 : lng;
+      return Math.fround(60000 + (unwrapped - middle) * msPerDegree);
+    });
+    expect(vertices.map(v => v.time)).toEqual(expectedTimes);
+  });
+
+  test.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true]
+  ])(
+    'handles a null waypoint in the trail path (globe %p, shortest path %p)',
+    (globe, shortest) => {
+      const {map, feature} = savedRoute([170, -170], shortest);
+      map.config.config.mapState.globe = {enabled: globe};
+      const coordinates = [[10, 0, 0, start], null, [20, 0, 0, start + 60]];
+      map.datasets[1].data.allData.push([
+        {...feature, geometry: {type: 'LineString', coordinates}},
+        'B'
+      ]);
+
+      const {trail} = reopen(map);
+      const path = trail.data
+        .filter(row => row.properties.index === 1)
+        .flatMap(row => trail.getPath(row));
+      expect(path).toEqual(globe && shortest ? [] : coordinates);
+    }
+  );
 
   test('keeps a seam-starting marker finite when no part covers its vertex', () => {
     const points = [
@@ -572,9 +636,8 @@ describe('TripLayer saved maps', () => {
     expect(frame.position[0]).toBe((end[0] + end[1]) / 2);
   });
 
-  test('reads each source filter value once across repeated crossings', () => {
+  function savedSpeedRoute(longitudes: number[]) {
     const map = JSON.parse(JSON.stringify(syncedFilterWithTripLayerMap));
-    const count = 64;
     const dataset = map.datasets[1].data;
     dataset.fields = [
       {name: 'id', type: 'string', analyzerType: 'STRING'},
@@ -583,13 +646,7 @@ describe('TripLayer saved maps', () => {
       {name: 'timestamp', type: 'timestamp', format: 'X', analyzerType: 'DATETIME'},
       {name: 'speed', type: 'integer', analyzerType: 'INT'}
     ];
-    dataset.allData = Array.from({length: count}, (_, i) => [
-      'vehicle',
-      0.1,
-      i % 2 ? -179.2 : 179.2,
-      start + i,
-      i
-    ]);
+    dataset.allData = longitudes.map((lng, i) => ['vehicle', 0.1, lng, start + i, i]);
     const visState = map.config.config.visState;
     const {config} = visState.layers.find(l => l.type === 'trip');
     config.columnMode = 'table';
@@ -601,10 +658,25 @@ describe('TripLayer saved maps', () => {
         dataId: [dataset.id],
         name: ['speed'],
         type: 'range',
-        value: [0, count - 1],
+        value: [0, longitudes.length - 1],
         gpu: true
       }
     ];
+    return map;
+  }
+
+  test('keeps the saved speed filter aligned with fractional globe vertices', () => {
+    const map = savedSpeedRoute(fractionalRoute);
+    map.config.config.mapState.globe = {enabled: true};
+    const vertices = renderedGlobeVertices(reopen(map).deckTrail);
+    expect(vertices.map(v => [v.longitude, v.filter])).toEqual(
+      globeLongitudes.map((lng, i) => [lng, sourceVertices[i]])
+    );
+  });
+
+  test('reads each source filter value once across repeated crossings', () => {
+    const count = 64;
+    const map = savedSpeedRoute(Array.from({length: count}, (_, i) => (i % 2 ? -179.2 : 179.2)));
     const {trail, dataset: restored} = reopen(map);
     const speed = restored.fields.find(f => f.name === 'speed');
     const reads = jest.spyOn(speed, 'valueAccessor');
