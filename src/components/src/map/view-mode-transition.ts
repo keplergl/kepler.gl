@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {LinearInterpolator} from '@deck.gl/core';
+import {equals} from '@math.gl/core';
 import type {MapState} from '@kepler.gl/types';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import {canAnimateCamera, type ProjectionMix, type ProjectionProps} from './projection-mix';
@@ -11,10 +12,37 @@ export const VIEW_MODE_DURATION = 850;
 
 const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
+const PLACE = ['longitude', 'latitude', 'zoom'];
+
+const isAnimated = (props: Record<string, any>) =>
+  Boolean(props.transitionInterpolator) &&
+  (props.transitionDuration > 0 || props.transitionDuration === 'auto');
+
+/**
+ * Moves only pitch and bearing. While it runs, deck.gl uses this equality to
+ * tell the tilt's own frames from a new camera. A pan or a Redux echo carries
+ * no animation, so it composes with the tilt. A move that brings its own
+ * animation to another place (a geocoder fly-to) must interrupt the tilt, or
+ * deck.gl takes it for a tilt frame and jumps to its destination.
+ */
+export class TiltInterpolator extends LinearInterpolator {
+  constructor() {
+    super({transitionProps: ['pitch', 'bearing']});
+  }
+
+  arePropsEqual(currentProps: Record<string, any>, nextProps: Record<string, any>): boolean {
+    if (!super.arePropsEqual(currentProps, nextProps)) return false;
+    const navigating = [currentProps, nextProps].some(
+      props => props.transitionInterpolator !== this && isAnimated(props)
+    );
+    return !navigating || PLACE.every(key => equals(currentProps[key], nextProps[key]));
+  }
+}
+
 // The viewState transition settings deck.gl's controller reads.
 type TransitionProps = {
   transitionDuration: number;
-  transitionInterpolator: LinearInterpolator;
+  transitionInterpolator: TiltInterpolator;
   transitionEasing: (t: number) => number;
   onTransitionStart: () => void;
   onTransitionEnd: () => void;
@@ -47,7 +75,7 @@ export class ViewModeTransition {
     if (!this.animateCamera || this.started) return null;
     this.settings ??= {
       transitionDuration: VIEW_MODE_DURATION,
-      transitionInterpolator: new LinearInterpolator({transitionProps: ['pitch', 'bearing']}),
+      transitionInterpolator: new TiltInterpolator(),
       transitionEasing: smoothstep,
       onTransitionStart: () => {
         this.started = true;

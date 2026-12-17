@@ -5,9 +5,9 @@ import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
-import {Deck, LayerManager, LinearInterpolator, MapView, WebMercatorViewport} from '@deck.gl/core';
+import {Deck, FlyToInterpolator, LayerManager, MapView, WebMercatorViewport} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits these exports.
-import {_GlobeViewport as GlobeViewport, OrthographicView} from '@deck.gl/core';
+import {_GlobeViewport as GlobeViewport, MapController, OrthographicView} from '@deck.gl/core';
 import {GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
 import {ScenegraphLayer} from '@deck.gl/mesh-layers';
 import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
@@ -26,6 +26,7 @@ import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers, type Layer} from '@k
 import {processCsvData} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
 import MapContainerFactory from './map-container';
+import {TiltInterpolator, ViewModeTransition} from './map/view-mode-transition';
 import LayerHoverInfoFactory from './map/layer-hover-info';
 import {getFlatExportLayers} from './modals/hubble-utils';
 import {StateWFiles} from 'test/helpers/mock-state';
@@ -1116,14 +1117,7 @@ describe('Top and 3D view transitions', () => {
     map.update(toggle);
     const viewState = map.viewState();
     expect(viewState).toMatchObject({pitch: 50, bearing: 24, transitionDuration: 850});
-    expect(viewState.transitionInterpolator).toBeInstanceOf(LinearInterpolator);
-    // Only pitch and bearing move.
-    expect(
-      viewState.transitionInterpolator.arePropsEqual(
-        {pitch: 0, bearing: 0, zoom: 1},
-        {pitch: 0, bearing: 0, zoom: 5}
-      )
-    ).toBe(true);
+    expect(viewState.transitionInterpolator).toBeInstanceOf(TiltInterpolator);
     expect(map.layers3d()).toBe(true);
     expect(map.controllerDragRotate()).toBe(true);
 
@@ -1133,6 +1127,52 @@ describe('Top and 3D view transitions', () => {
     act(() => viewState.onTransitionEnd());
     expect(map.transition()).toBeNull();
     expect(map.layers3d()).toBe(true);
+  });
+
+  test('lets a pan move with the tilt but hands over to an animated fly-to', () => {
+    const timeline = new Timeline();
+    const frames: any[] = [];
+    const controller = new MapController({
+      timeline,
+      eventManager: null as any,
+      makeViewport: props => new WebMercatorViewport(props),
+      onViewStateChange: ({viewState}) => frames.push(viewState),
+      onStateChange: () => undefined
+    });
+    const camera = {width: 640, height: 480, longitude: -122, latitude: 37, zoom: 9};
+    const finish = jest.fn();
+    const tilt = new ViewModeTransition(false, true).cameraProps(finish)!;
+    const frame = (time: number) => {
+      timeline.setTime(time);
+      controller.updateTransition();
+      return frames[frames.length - 1];
+    };
+    controller.setProps({...camera, pitch: 0, bearing: 0});
+    controller.setProps({...camera, pitch: 50, bearing: 24, ...tilt});
+    const tilting = frame(300);
+    expect(tilting.pitch).toBeGreaterThan(0);
+
+    // A pan carries no animation; the tilt keeps going from the panned camera.
+    controller.setProps({...tilting, longitude: -121.9});
+    const panned = frame(500);
+    expect(panned).toMatchObject({longitude: -121.9});
+    expect(panned.pitch).toBeGreaterThan(tilting.pitch);
+    expect(finish).not.toHaveBeenCalled();
+
+    // A fly-to at the live pitch and bearing must not be taken for a tilt frame.
+    controller.setProps({
+      ...panned,
+      longitude: 2,
+      latitude: 48,
+      zoom: 5,
+      transitionDuration: 1000,
+      transitionInterpolator: new FlyToInterpolator()
+    });
+    expect(finish).toHaveBeenCalled();
+    const flying = frame(600);
+    expect(flying.longitude).toBeGreaterThan(-121.9);
+    expect(flying.longitude).toBeLessThan(2);
+    controller.finalize();
   });
 
   test('keeps 3D rendering until the camera has flattened when leaving 3D', () => {
@@ -1336,7 +1376,12 @@ describe('tooltip comparison', () => {
       render(
         popover(
           [pinned, hovered],
-          {wmsFeatureInfo: [{name: 'b2', value: '90'}, {name: 'b1', value: '10'}]},
+          {
+            wmsFeatureInfo: [
+              {name: 'b2', value: '90'},
+              {name: 'b1', value: '10'}
+            ]
+          },
           {wmsFeatureInfo: [{name: 'b1', value: '20'}]}
         )
       );
