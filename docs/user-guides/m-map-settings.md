@@ -96,7 +96,7 @@ constraints that do not exist in the flat map:
   resolved upstream. Satellite/raster basemaps hold up better at closer zoom, so
   the cap may be relaxed as globe support matures.
 - __The camera can't be centered on the poles.__ The center latitude is
-  constrained to a band around the equator (about ±75°) so you can't stare
+  constrained to about ±85°, the edge of the basemap tiles, so you can't stare
   straight down at a pole.
 - __Reset bearing/pitch__ recenters the view toward the equator.
 
