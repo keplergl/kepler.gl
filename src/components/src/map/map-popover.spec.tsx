@@ -28,7 +28,6 @@ import {MVTLayer} from '../../../layers/src/vector-tile/mvt-layer';
 import LayerHoverInfoFactory from './layer-hover-info';
 import MapPopoverFactory, {getSelectedFeature} from './map-popover';
 import MapPopoverContentFactory from './map-popover-content';
-import LayerHoverInfoFactory from './layer-hover-info';
 import CoordinateInfoFactory from './coordinate-info';
 
 type PopoverContentProps = React.ComponentProps<
@@ -159,7 +158,8 @@ describe('pinned Zarr time series', () => {
   const layer: Layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
   const open = (
     read: (signal: AbortSignal) => Promise<Array<{x: number; y: number | null}>>,
-    frozen = true
+    frozen = true,
+    window = {count: 5, total: 5}
   ) =>
     renderPopover(
       {
@@ -168,7 +168,7 @@ describe('pinned Zarr time series', () => {
         fieldsToShow: [],
         data: layer.getHoverData(
           {
-            zarrTimeSeries: {variable: 'temperature', fixedDimensions: ['depth = 5'], read}
+            zarrTimeSeries: {variable: 'temperature', fixedDimensions: ['depth = 5'], window, read}
           },
           dataContainer
         )
@@ -200,6 +200,15 @@ describe('pinned Zarr time series', () => {
     expect(xs[2] - xs[0]).toBeCloseTo(4 * (xs[1] - xs[0]));
     expect(chart.querySelectorAll('svg circle')).toHaveLength(1);
     expect(read).toHaveBeenCalledTimes(1);
+    expect(within(chart).queryByText(/time steps around/)).not.toBeInTheDocument();
+  });
+
+  test('says when a long axis is shown only around the current time', async () => {
+    open(async () => [{x: 0, y: 1}], true, {count: 2048, total: 87600});
+    const chart = await screen.findByRole('group', {name: 'temperature over time'});
+    expect(
+      within(chart).getByText('Showing 2,048 of 87,600 time steps around the current time.')
+    ).toBeInTheDocument();
   });
 
   test('closing the pin cancels pending reads and late results cannot replace the next pin', async () => {

@@ -1503,6 +1503,7 @@ ${'```'}
     rgbaChannels: 'RGBA channels',
     variableOverTime: '{variable} over time',
     loadingSeries: 'Loading time series…',
+    partialSeries: 'Showing {count, number} of {total, number} time steps around the current time.',
     emptySeries: 'No data at this location.',
     failedSeries: 'Could not load the time series.'
   },

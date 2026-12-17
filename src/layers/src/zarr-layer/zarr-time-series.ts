@@ -13,8 +13,32 @@ type TimePoint = {x: number; y: number | null};
 export type ZarrTimeSeries = {
   variable: string;
   fixedDimensions: string[];
+  /** Time steps the read covers, and how many the axis has in total. */
+  window: {count: number; total: number};
   read: (signal: AbortSignal) => Promise<TimePoint[]>;
 };
+
+/** Most samples a pin reads, so very long axes stay responsive. */
+export const MAX_TIME_SERIES_POINTS = 2048;
+/** Most time chunks a pin reads; each one downloads a whole spatial chunk. */
+export const MAX_TIME_SERIES_CHUNKS = 128;
+
+/**
+ * Pick a contiguous run of at most `max` time steps, centred on the
+ * displayed one when the axis is longer than that.
+ */
+export function getTimeWindow(
+  length: number,
+  current: number | undefined,
+  max: number
+): {start: number; stop: number} {
+  if (length <= max) return {start: 0, stop: length};
+  const center = Number.isInteger(current)
+    ? Math.min(Math.max(current as number, 0), length - 1)
+    : 0;
+  const start = Math.min(Math.max(center - Math.floor(max / 2), 0), length - max);
+  return {start, stop: start + max};
+}
 
 type SeriesOptions = {
   variable: ZarrVariableInfo;
@@ -99,6 +123,12 @@ function getPointTimeSeries(
   indexes[x] = cell[0];
   indexes[y] = cell[1];
   if (indexes.some((index, i) => i !== t && !Number.isInteger(index))) return null;
+  const length = Math.min(times.length, array.shape[t]);
+  const range = getTimeWindow(
+    length,
+    selection[timeName],
+    Math.min(MAX_TIME_SERIES_POINTS, MAX_TIME_SERIES_CHUNKS * array.chunks[t])
+  );
   const fixedDimensions = variable.nonSpatialDims
     .filter(dim => dim.name !== timeName)
     .map(dim => `${dim.name} = ${formatZarrCoordinate(dim, selection[dim.name])}`);
@@ -106,15 +136,15 @@ function getPointTimeSeries(
   return {
     variable: variable.displayName || variable.name,
     fixedDimensions,
+    window: {count: range.stop - range.start, total: length},
     async read(signal) {
       const points: TimePoint[] = [];
       // Zarrita starts all intersecting chunk reads immediately. Bound parallel
       // downloads and decoded memory without losing samples on long time axes.
       const batch = 4 * array.chunks[t];
-      const length = Math.min(times.length, array.shape[t]);
-      for (let start = 0; start < length; start += batch) {
+      for (let start = range.start; start < range.stop; start += batch) {
         signal.throwIfAborted();
-        const stop = Math.min(start + batch, length);
+        const stop = Math.min(start + batch, range.stop);
         const slice: (number | Slice)[] = indexes.map((index, i) =>
           i === t ? {start, stop, step: 1} : index
         );

@@ -9,7 +9,8 @@ import {
   getZarrMaxZoom,
   getZarrSelection,
   getZarrSublayerId,
-  getZarrTileByteLength
+  getZarrTileByteLength,
+  getTimeWindow
 } from '@kepler.gl/layers';
 import {DatasetType} from '@kepler.gl/constants';
 import {createNewDataEntry, getZarrAxis, getZarrMetadata} from '@kepler.gl/table';
@@ -988,6 +989,7 @@ test('#ZarrLayer -> pin reads the clicked native cell through time with its othe
   t.ok(query, 'maps a wrapped longitude to the native cell');
   layer.updateLayerVisConfig({dimensionIndexes: {band: 0}});
   t.deepEqual(query.fixedDimensions, ['band = 1'], 'the pin identifies its fixed band');
+  t.deepEqual(query.window, {count: 6, total: 6}, 'a short axis is read in full');
   t.deepEqual(
     await query.read(new AbortController().signal),
     [0, 1, 3, 4, 5, 9].map((d, i) => ({x: T0 + d * DAY, y: [0, null, 12, -3, null, 20][i]})),
@@ -1023,6 +1025,19 @@ test('#ZarrLayer -> pin reads the clicked native cell through time with its othe
       y: [0, null, 12, -3, null, 20][i]
     })),
     'the selected forecast run stays fixed while the chart follows valid times, even for out-of-order leads'
+  );
+  t.end();
+});
+
+test('#ZarrLayer -> getTimeWindow bounds long time series around the displayed step', t => {
+  t.deepEqual(getTimeWindow(6, 3, 10), {start: 0, stop: 6}, 'short axes are read in full');
+  t.deepEqual(getTimeWindow(100, 50, 10), {start: 45, stop: 55}, 'centres on the displayed step');
+  t.deepEqual(getTimeWindow(100, 2, 10), {start: 0, stop: 10}, 'clamps at the start');
+  t.deepEqual(getTimeWindow(100, 98, 10), {start: 90, stop: 100}, 'clamps at the end');
+  t.deepEqual(
+    getTimeWindow(100, undefined, 10),
+    {start: 0, stop: 10},
+    'an unknown step starts at the beginning'
   );
   t.end();
 });

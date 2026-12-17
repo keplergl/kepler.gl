@@ -107,6 +107,15 @@ export default function ZarrTimeSeriesChart({query}: {query: Query}) {
     <div role="group" aria-label={title}>
       <strong>{title}</strong>
       {query.fixedDimensions.length > 0 && <div>{query.fixedDimensions.join(', ')}</div>}
+      {query.window.count < query.window.total && (
+        <div>
+          <FormattedMessage
+            id="mapPopover.partialSeries"
+            defaultMessage="Showing {count, number} of {total, number} time steps around the current time."
+            values={query.window}
+          />
+        </div>
+      )}
       {result?.query !== query ? (
         <div role="status">
           <FormattedMessage id="mapPopover.loadingSeries" defaultMessage="Loading time series…" />
