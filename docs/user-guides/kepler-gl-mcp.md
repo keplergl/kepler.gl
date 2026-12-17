@@ -12,9 +12,9 @@ Unzip the files and open a terminal in the folder containing `prepare.py`. You c
 
 - **Start from NOAA data.** Follow steps 1 and 2 to sample the elevation grid.
 - **Start with the prepared cells.** Copy `reference/ridge.csv` next to `prepare.py` and go to step 3.
-- **Inspect the finished project.** Open `reference/hawaii.json` in an empty Kepler.gl map that supports H3 shaded relief. Play the timeline and inspect the layer’s water level track. This one project includes all the data.
+- **Inspect the finished project.** Open `reference/hawaii.json` in an empty Kepler.gl map that supports the three H3 elevation controls. Play the timeline and inspect the layer’s water level track. This one project includes all the data.
 
-**Version check.** The Live Maps plugin connects to a running Kepler.gl app. That app must expose H3 terrain and support layer and progress readouts in Annotations. Check that **Annotations → Presentation** is available. Until the required versions are released, use a development build with the features in steps 3 and 6.
+**Version check.** The Live Maps plugin connects to a running Kepler.gl app. That app must expose H3 surface geometry, hillshade and water levels and support layer and progress readouts in Annotations. Check that **Annotations → Presentation** is available. Until the required versions are released, use a development build with the features in steps 3 and 6.
 
 ## 1. Get the elevation grid
 
@@ -91,26 +91,46 @@ Use Kepler.gl Live Maps and Animation Storytelling to build a 20-second
 editable map in one fresh browser session. Work only from ridge.csv in this
 folder, using the plugin's native tools. Load it as ridge and create one flat
 H3 layer called Hawaiian Ridge with hex_id for geometry and elevation_m for
-color. Set opacity and coverage to 1, outline off, basemap no_map. Confirm
-50,981 rows and one H3 layer. Inspect map_get-layer-options for shadedRelief,
-waterLevel and the numeric sizeField choice elevation_m. Stop if the connected
-app lacks these controls.
+color. On map_add-layer, use colorBy "elevation_m", omit colorType and
+supply this numeric colorMap of upper breaks. Use null for the last class.
+[
+  {"value": -4750, "color": "#0F334C"},
+  {"value": -4250, "color": "#123F58"},
+  {"value": -3750, "color": "#144C64"},
+  {"value": -3250, "color": "#195D73"},
+  {"value": -2750, "color": "#1C6E81"},
+  {"value": -2250, "color": "#29818D"},
+  {"value": -1750, "color": "#369398"},
+  {"value": -1250, "color": "#5DAAA5"},
+  {"value": -750, "color": "#83C1B2"},
+  {"value": -250, "color": "#9ACBB0"},
+  {"value": 0, "color": "#B0D4A9"},
+  {"value": 625, "color": "#739B57"},
+  {"value": 1875, "color": "#BFB16D"},
+  {"value": 3125, "color": "#CE8550"},
+  {"value": null, "color": "#FAE2B5"}
+]
+Set opacity and coverage to 1, outline off, basemap no_map. Confirm 50,981
+rows and one H3 layer. Inspect map_get-layer-options for surface, hillshade,
+enableWaterLevel, waterLevel, showShoreline and the numeric sizeField choice
+elevation_m. Stop if the connected app lacks these controls.
 ```
 
 **Check the map.** Look for one [H3 layer](./c-types-of-layers/j-h3.md) with 50,981 cells. The hexagons get their geometry from `hex_id`. The colors come from `elevation_m`. No bathymetric basemap is involved.
 
-Ask for `map_get-layer-options` on that layer. Check for `settings.shadedRelief`, `settings.waterLevel` and `elevation_m` in `settings.sizeField.options`. If a control is absent, use a Kepler.gl build with H3 shaded relief before continuing. Installing a plugin alone cannot add a renderer to an older web app.
+The last ocean band ends at 0 m. Land starts at 0 m. These breaks belong to this example. Change the palette under **Color** without changing the elevation measurements.
+
+Check that `settings.sizeField.options` includes `elevation_m` and the connected app advertises the controls above. An older demo can still show a flat H3 map. Installing the plugin alone cannot upgrade its renderer.
 
 ## 4. Shade the ridge and trace the coast
 
 ```text
-On the same layer, pass the following options to map_set-layer-options. Keep
-the signed input values. Check sizeField, waterLevel and shadedRelief with
-map_get-layer-options. Use the layer for terrain only. Leave all titles and
-values for the annotation step. Do not add Surface Fog.
+On the same layer, pass these options to map_set-layer-options. Keep the
+signed values and the original colorMap. Read back sizeField, surface,
+hillshade, enableWaterLevel and waterLevel with map_get-layer-options.
+Keep map effects off. Leave titles and counters for the annotation step.
 {
   "sizeField": "elevation_m",
-  "shadedRelief": true,
   "waterLevel": 0,
   "enable3d": true,
   "sizeRange": [
@@ -123,8 +143,12 @@ values for the annotation step. Do not add Surface Fog.
   "opacity": 1,
   "coverage": 1,
   "outline": false,
-  "reliefHillshade": true,
-  "reliefShoreline": true
+  "surface": true,
+  "hillshade": true,
+  "hillshadeIntensity": 1.1,
+  "hillshadeAzimuth": 305,
+  "enableWaterLevel": true,
+  "showShoreline": true
 }
 ```
 
@@ -134,7 +158,17 @@ values for the annotation step. Do not add Surface Fog.
 
 ### What gives the seabed its shape?
 
-The H3 layer reads signed elevations from `sizeField`. It interpolates colors separately for sea and land and shades each cell using the elevation differences and directions of its neighbors. In the H3 layer’s **Terrain** controls, try switching **Hillshade** and **Present-day shoreline** off separately. Restore both before continuing. Editing the title or a counter in Annotations leaves the terrain unchanged.
+The three controls share a numeric height field. They work independently. To see what each contributes, pause playback and try these changes on the H3 layer.
+
+| Control | What to try | What changes |
+| --- | --- | --- |
+| **Height → Surface** | Turn Surface off with 3D on | Each cell becomes a column with side walls. With Surface on, only the elevated hexagonal tops remain. |
+| **Elevation → Hillshade** | Turn 3D off and rotate the light from 305° to 125° | Opposite slopes brighten. Hillshade uses nearby cells, keeps the chosen color scale and works in a flat view. |
+| **Elevation → Water level** | Turn the switch off | The entire ridge appears, including cells below sea level. Turn the switch back on to animate the threshold. |
+
+With 3D off, choose the height field under **Elevation**. With 3D on, choose it under **Height**. Use **Present-day shoreline** to keep a reference line at 0 m. Restore the settings in step 4 before continuing.
+
+**Why leave Effects off?** Light and Shadow uses the sun and ambient light to illuminate 3D objects. Hillshade infers slopes from the grid itself. Applying both can give conflicting light directions.
 
 Keep two height scales in mind.
 
@@ -159,6 +193,8 @@ layer with its actual ID, using the block below.
 ```
 
 **Check the track.** In the layer timeline, look for one `waterLevel` block. It starts at 1.45 seconds, ends at 17 seconds and uses `easeInOut`. The renderer compares each sample directly with the signed water level. The counters you will add in step 6 read the same animated property and filtered elevations. The count covers the whole filtered dataset, including cells outside the current camera frame.
+
+**If the agent gets a missing target error**, have it read the water track with `map_property-transitions` using `{"action":"get","target":{"type":"layer","id":"ACTUAL_LAYER_ID"}}`. Substitute the layer ID returned by the map. Read a callout fade separately using its annotation ID and `"type":"annotation"`.
 
 The tour starts wide, moves in between 2 and 7 seconds and returns between 8 and 15 seconds. The final hold gives the viewer time to see the exposed ridge.
 
