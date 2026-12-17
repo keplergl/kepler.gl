@@ -269,6 +269,11 @@ export default {
     billboard: 'Billboard',
     billboardDescription: 'Orient geometry towards the camera',
     fadeTrail: 'Fade trail',
+    enableWaterLevel: 'Water level',
+    waterLevel: 'Water level (m)',
+    showShoreline: 'Present-day shoreline',
+    waterHelp:
+      'Show cells at or above the threshold in meters. The shoreline marks the original zero contour.',
     h3Elevation: 'Elevation',
     hillshade: 'Hillshade',
     hillshadeIntensity: 'Intensity',

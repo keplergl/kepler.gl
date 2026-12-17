@@ -1563,6 +1563,27 @@ export default function LayerConfiguratorFactory(
                 />
               </>
             )}
+            <VisConfigSwitch
+              {...layer.visConfigSettings.enableWaterLevel}
+              {...visConfiguratorProps}
+              label="layerVisConfigs.enableWaterLevel"
+              description="layerVisConfigs.waterHelp"
+              disabled={!layer.config.sizeField && !layer.config.visConfig.enableWaterLevel}
+            />
+            {layer.config.visConfig.enableWaterLevel && (
+              <>
+                <VisConfigSlider
+                  {...layer.visConfigSettings.waterLevel}
+                  {...visConfiguratorProps}
+                  label="layerVisConfigs.waterLevel"
+                />
+                <VisConfigSwitch
+                  {...layer.visConfigSettings.showShoreline}
+                  {...visConfiguratorProps}
+                  label="layerVisConfigs.showShoreline"
+                />
+              </>
+            )}
           </LayerConfigGroup>
 
           {/* text label */}

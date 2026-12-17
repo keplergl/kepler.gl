@@ -10,8 +10,10 @@ import Layer, {
   LayerSizeConfig
 } from '../base-layer';
 import {h3Gradients, hillshadeColor} from './hillshade';
-import {BrushingExtension} from '@deck.gl/extensions';
-import {GeoJsonLayer, PolygonLayer} from '@deck.gl/layers';
+import {getWaterCells} from './water-level';
+import {getFilterDataFunc} from '../aggregation-layer';
+import {BrushingExtension, DataFilterExtension} from '@deck.gl/extensions';
+import {GeoJsonLayer, PolygonLayer, LineLayer} from '@deck.gl/layers';
 import {H3HexagonLayer} from '@deck.gl/geo-layers';
 import type {Feature} from 'geojson';
 import {EnhancedColumnLayer} from '@kepler.gl/deckgl-layers';
@@ -52,6 +54,9 @@ export type HexagonIdLayerColumnsConfig = {
 };
 
 export type HexagonIdLayerVisConfigSettings = {
+  enableWaterLevel: VisConfigBoolean;
+  waterLevel: VisConfigNumber;
+  showShoreline: VisConfigBoolean;
   hillshade: VisConfigBoolean;
   hillshadeIntensity: VisConfigNumber;
   hillshadeAzimuth: VisConfigNumber;
@@ -72,6 +77,9 @@ export type HexagonIdLayerVisConfigSettings = {
 };
 
 export type HexagonIdLayerVisConfig = {
+  enableWaterLevel: boolean;
+  waterLevel: number;
+  showShoreline: boolean;
   hillshade: boolean;
   hillshadeIntensity: number;
   hillshadeAzimuth: number;
@@ -131,6 +139,9 @@ export const defaultElevation = 500;
 export const defaultCoverage = 1;
 
 export const HexagonIdVisConfigs: {
+  enableWaterLevel: VisConfigBoolean;
+  waterLevel: VisConfigNumber;
+  showShoreline: VisConfigBoolean;
   hillshade: VisConfigBoolean;
   hillshadeIntensity: VisConfigNumber;
   hillshadeAzimuth: VisConfigNumber;
@@ -151,6 +162,30 @@ export const HexagonIdVisConfigs: {
   enableElevationZoomFactor: 'enableElevationZoomFactor';
   fixedHeight: 'fixedHeight';
 } = {
+  enableWaterLevel: {
+    type: 'boolean',
+    label: 'Water level',
+    defaultValue: false,
+    property: 'enableWaterLevel',
+    group: 'height'
+  },
+  waterLevel: {
+    type: 'number',
+    isRanged: false,
+    label: 'Water level (m)',
+    defaultValue: 0,
+    range: [-12000, 10000],
+    step: 1,
+    property: 'waterLevel',
+    group: 'height'
+  },
+  showShoreline: {
+    type: 'boolean',
+    label: 'Present-day shoreline',
+    defaultValue: false,
+    property: 'showShoreline',
+    group: 'height'
+  },
   hillshade: {
     type: 'boolean',
     label: 'Hillshade',
@@ -216,11 +251,12 @@ export const HexagonIdVisConfigs: {
 };
 
 const brushingExtension = new BrushingExtension();
+const waterFilter = new DataFilterExtension({filterSize: 1});
 
 // deck.gl's high-precision path only supports uniform coverage. Apply the
 // coverage accessor to its polygon geometry while keeping its renderer selection.
 class H3HexagonLayerWithCoverage extends H3HexagonLayer<
-  HexagonIdLayerData,
+  HexagonIdLayerData & {meters?: number},
   {getCoverage: number | ((object: HexagonIdLayerData) => number); surface?: boolean}
 > {
   renderLayers() {
@@ -331,6 +367,10 @@ export default class HexagonIdLayer extends Layer {
         step: this.visConfigSettings.elevationScale.step
       }
     ];
+    if (this.config.visConfig.enableWaterLevel && this.config.sizeField) {
+      const {range, step, label} = this.visConfigSettings.waterLevel;
+      props.push({name: 'waterLevel', label: String(label), range, step});
+    }
     return props.filter(
       prop =>
         (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
@@ -560,6 +600,73 @@ export default class HexagonIdLayer extends Layer {
     this.gradientCache = {rows, column, revision, container, slopes};
     return slopes;
   }
+  // Optional readouts are resolved from frame values without changing the authored layer.
+  getPresentationMetrics() {
+    if (!this.config.visConfig.enableWaterLevel || !this.config.sizeField) return [];
+    return [
+      {id: 'waterLevel', label: 'Water level', property: 'waterLevel', unit: 'm'},
+      {
+        id: 'exposedCells',
+        label: 'Exposed cells',
+        property: 'waterLevel',
+        thresholdField: this.config.sizeField.name
+      }
+    ];
+  }
+
+  private waterCache?: {
+    rows: HexagonIdLayerData[];
+    field: number;
+    container: DataContainerInterface;
+    revision: number;
+    filters: string;
+    result: ReturnType<typeof getWaterCells>;
+  };
+
+  // Evaluate other filters once, leaving a GPU channel free for the animated threshold.
+  private waterCells(rows: HexagonIdLayerData[], dataset: KeplerTable) {
+    const field = this.config.sizeField!;
+    const {gpuFilter, dataRevision: revision, dataContainer} = dataset;
+    const {showShoreline} = this.config.visConfig;
+    const filters = JSON.stringify([
+      showShoreline,
+      gpuFilter.filterValueUpdateTriggers,
+      gpuFilter.filterRange
+    ]);
+    const cache = this.waterCache;
+    if (
+      cache &&
+      cache.rows === rows &&
+      cache.container === dataContainer &&
+      cache.field === field.fieldIdx &&
+      cache.revision === revision &&
+      cache.filters === filters
+    )
+      return cache.result;
+    const active = Object.values(gpuFilter.filterValueUpdateTriggers).some(
+      trigger => trigger !== null
+    );
+    const selected = active
+      ? rows.filter(
+          getFilterDataFunc(gpuFilter.filterRange, gpuFilter.filterValueAccessor(dataContainer)())
+        )
+      : rows;
+    const result = getWaterCells(
+      selected,
+      row => dataContainer.valueAt(row.index, field.fieldIdx),
+      showShoreline
+    );
+    this.waterCache = {
+      rows,
+      container: dataContainer,
+      field: field.fieldIdx,
+      revision,
+      filters,
+      result
+    };
+    return result;
+  }
+
   renderLayer(opts) {
     opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, objectHovered, mapState, interactionConfig} = opts;
@@ -570,6 +677,10 @@ export default class HexagonIdLayer extends Layer {
     const {visConfig} = config;
     const updateTriggers = this.getVisualChannelUpdateTriggers(opts);
 
+    const water =
+      visConfig.enableWaterLevel && config.sizeField && opts.dataset
+        ? this.waterCells(data.data, opts.dataset)
+        : null;
     const slopes =
       visConfig.hillshade && config.sizeField && opts.dataset
         ? this.gradients(data.data, opts.dataset)
@@ -613,6 +724,19 @@ export default class HexagonIdLayer extends Layer {
       ...brushingProps
     };
 
+    const coastHeight =
+      water && visConfig.showShoreline && visConfig.enable3d && config.sizeDomain
+        ? Number(
+            this.getVisChannelScale(
+              String(config.sizeScale),
+              config.sizeDomain,
+              visConfig.sizeRange,
+              visConfig.fixedHeight
+            )?.(0) ?? 0
+          ) *
+          visConfig.elevationScale *
+          eleZoomFactor
+        : 0;
     return [
       new H3HexagonLayerWithCoverage({
         ...defaultLayerProps,
@@ -630,6 +754,14 @@ export default class HexagonIdLayer extends Layer {
           : {}),
         ...brushingProps,
         extensions,
+        ...(water
+          ? {
+              data: water.cells,
+              getFilterValue: cell => cell.meters!,
+              filterRange: [visConfig.waterLevel, Number.MAX_SAFE_INTEGER],
+              extensions: [waterFilter, brushingExtension]
+            }
+          : {}),
         wrapLongitude: false,
 
         filled: visConfig.filled,
@@ -661,6 +793,26 @@ export default class HexagonIdLayer extends Layer {
           }
         }
       }),
+      ...(water && visConfig.showShoreline
+        ? [
+            new LineLayer({
+              id: this.id + '-coast',
+              data: water.coast,
+              visible: defaultLayerProps.visible,
+              opacity: visConfig.opacity,
+              getSourcePosition: edge =>
+                [edge.source[0], edge.source[1], coastHeight] as [number, number, number],
+              getTargetPosition: edge =>
+                [edge.target[0], edge.target[1], coastHeight] as [number, number, number],
+              updateTriggers: {getSourcePosition: coastHeight, getTargetPosition: coastHeight},
+              getColor: [255, 238, 183],
+              getWidth: 0.85,
+              wrapLongitude: true,
+              pickable: false,
+              parameters: {depthCompare: 'always', depthWriteEnabled: false}
+            })
+          ]
+        : []),
       // hover layer
       ...(hoveredObject && !config.sizeField
         ? [
