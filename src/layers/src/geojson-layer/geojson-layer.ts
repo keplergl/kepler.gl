@@ -1354,7 +1354,12 @@ export default class GeoJsonLayer extends Layer {
   }
 
   isExtruded(): boolean {
-    return Boolean(this.config.visConfig.enable3d || this.isElevationOffsetActive());
+    // Height and elevation offset raise the polygon fill. With the fill off, polygons stay flat
+    // so their outlines can be drawn, unless height draws a wireframe-only extrusion.
+    const {enable3d, filled, wireframe} = this.config.visConfig;
+    return Boolean(
+      (enable3d && (filled || wireframe)) || (filled && this.isElevationOffsetActive())
+    );
   }
 
   getDefaultDeckLayerProps(opts: Parameters<Layer['getDefaultDeckLayerProps']>[0]) {
@@ -1519,7 +1524,7 @@ export default class GeoJsonLayer extends Layer {
         pickable,
         highlightColor: HIGHLIGH_COLOR_3D,
         autoHighlight: extruded && hoverPickable,
-        stroked: visConfig.stroked && !offsetActive,
+        stroked: visConfig.stroked && !(offsetActive && visConfig.filled),
         filled: visConfig.filled,
         extruded,
         wireframe: visConfig.wireframe,

@@ -1923,11 +1923,13 @@ export default function LayerConfiguratorFactory(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
 
-      // Extruded polygons (height or elevation offset) draw no outlines. The elevation offset
-      // turns off point outlines too; height keeps them, so the switch still matters for points.
+      // Extruded polygons (height or elevation offset, with the fill on) draw no outlines. The
+      // elevation offset turns off point outlines too; height keeps them, so the switch still
+      // matters for points.
       const polygonOutlinesHidden = Boolean(featureTypes.polygon && layer.isExtruded());
       const outlinesHidden =
-        elevationOffsetActive || Boolean(polygonOutlinesHidden && !featureTypes.point);
+        Boolean(elevationOffsetActive && visConfig.filled) ||
+        Boolean(polygonOutlinesHidden && !featureTypes.point);
       const polygonStrokeDisabled = Boolean(
         featureTypes.polygon && !featureTypes.line && outlinesHidden
       );

@@ -140,7 +140,7 @@ export default {
     strokeColor: 'Stroke Color',
     polygonOutlineElevationOffsetHint: 'Polygon outlines are hidden while elevation offset is set.',
     polygonOutlineHeightHint:
-      'Polygon outlines are hidden while height is enabled. Turn on Show Wireframe to outline extruded polygons.',
+      'Polygon outlines are hidden while height is enabled. Use Show Wireframe to outline extruded polygons.',
     basic: 'Basic',
     tooltipFields: 'Tooltip fields',
     customTooltipFields: 'Use layer-specific fields',

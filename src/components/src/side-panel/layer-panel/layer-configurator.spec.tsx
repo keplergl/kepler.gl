@@ -511,7 +511,7 @@ test('GeoJSON elevation offset without a field hides Fixed elevation', async () 
 
 const offsetOutlineHint = 'Polygon outlines are hidden while elevation offset is set.';
 const heightOutlineHint =
-  'Polygon outlines are hidden while height is enabled. Turn on Show Wireframe to outline extruded polygons.';
+  'Polygon outlines are hidden while height is enabled. Use Show Wireframe to outline extruded polygons.';
 
 test.each<
   [
@@ -572,6 +572,31 @@ test.each<
     {},
     heightOutlineHint,
     'editable'
+  ],
+  // Without a fill, height and offset leave the polygons flat, so outlines draw.
+  [
+    'unfilled polygons with height',
+    [polygonGeometry],
+    {enable3d: true, filled: false},
+    {},
+    null,
+    'editable'
+  ],
+  [
+    'unfilled polygons with an offset',
+    [polygonGeometry],
+    {elevationOffset: 10, filled: false},
+    {},
+    null,
+    'editable'
+  ],
+  [
+    'unfilled polygons with a wireframe',
+    [polygonGeometry],
+    {enable3d: true, filled: false, wireframe: true},
+    {},
+    heightOutlineHint,
+    'locked'
   ],
   ['flat polygons', [polygonGeometry], {elevationOffset: 0}, {}, null, 'editable'],
   ['lines with an offset', [lineGeometry], {elevationOffset: 10}, {}, null, 'editable']

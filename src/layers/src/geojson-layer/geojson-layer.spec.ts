@@ -508,6 +508,7 @@ describe('GeoJsonLayer default deck parameters', () => {
 
   test('treats a positive offset or mapped field as elevation offset in use', () => {
     const layer = new GeoJsonLayer({id: 'geojson_offset'});
+    layer.config.visConfig.filled = true;
     layer.config.visConfig.elevationOffset = 12;
     expect(layer.isElevationOffsetActive()).toBe(true);
 
@@ -515,6 +516,11 @@ describe('GeoJsonLayer default deck parameters', () => {
     layer.config.elevationOffsetField = {name: 'offset'} as any;
     expect(layer.isElevationOffsetActive()).toBe(true);
     expect(layer.isExtruded()).toBe(true);
+
+    // The offset lifts only the fill, so without it the polygons stay flat.
+    layer.config.visConfig.filled = false;
+    expect(layer.isElevationOffsetActive()).toBe(true);
+    expect(layer.isExtruded()).toBe(false);
   });
 
   test('rebuilds elevation when Enable height is toggled after offset', () => {
@@ -2430,6 +2436,27 @@ describe('GeoJsonLayer numeric feature styles', () => {
     expect(refreshed.data.map(refreshed.getElevation)).toEqual([500, 500, 500]);
     expect(refreshed.data.map(refreshed.getLineWidth)).toEqual([1, 1, 1]);
   });
+
+  test.each([
+    ['height', {enable3d: true, filled: false}, false, true],
+    ['elevation offset', {elevationOffset: 10, filled: false}, false, true],
+    // A wireframe-only extrusion is a deliberate 3D style without a fill.
+    ['height with wireframe', {enable3d: true, filled: false, wireframe: true}, true, true],
+    ['filled height', {enable3d: true, filled: true}, true, true],
+    ['filled elevation offset', {elevationOffset: 10, filled: true}, true, false]
+  ])(
+    'polygons with %s pass extrusion and outlines that match the fill',
+    async (_name, visConfig, extruded, stroked) => {
+      const {dataset, layer} = await initializeGeoJsonLayer([
+        {geometry: polygon(0), properties: {}}
+      ]);
+      layer.updateLayerVisConfig({stroked: true, wireframe: false, ...visConfig});
+      const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+      const rendered = render(layer, dataset, data, 4);
+      expect(rendered.props.extruded).toBe(extruded);
+      expect(rendered.props.stroked).toBe(stroked);
+    }
+  );
 });
 
 describe('GeoJsonLayer complex polygon stroke defaults', () => {
