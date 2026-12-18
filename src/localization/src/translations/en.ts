@@ -1533,7 +1533,11 @@ ${'```'}
     loadingSeries: 'Loading time series…',
     partialSeries: 'Showing {count, number} of {total, number} time steps around the current time.',
     emptySeries: 'No data at this location.',
-    failedSeries: 'Could not load the time series.'
+    failedSeries: 'Could not load the time series.',
+    variableByDimension: '{variable} by {dimension}',
+    partialProfile: 'Showing {count, number} of {total, number} levels around the current level.',
+    loadingProfile: 'Loading profile…',
+    failedProfile: 'Could not load the profile.'
   },
   density: 'density',
   'Bug Report': 'Bug Report',

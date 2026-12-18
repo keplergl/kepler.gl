@@ -168,7 +168,14 @@ describe('pinned Zarr time series', () => {
         fieldsToShow: [],
         data: layer.getHoverData(
           {
-            zarrTimeSeries: {variable: 'temperature', fixedDimensions: ['depth = 5'], window, read}
+            zarrTimeSeries: {
+              variable: 'temperature',
+              kind: 'time',
+              dimension: 'time',
+              fixedDimensions: ['depth = 5'],
+              window,
+              read
+            }
           },
           dataContainer
         )
@@ -207,6 +214,53 @@ describe('pinned Zarr time series', () => {
     expect(within(chart).getByLabelText('1970-01-01 00:00:10 UTC: 0')).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(1);
     expect(within(chart).queryByText(/time steps around/)).not.toBeInTheDocument();
+  });
+
+  test('pins a vertical profile next to the time series with its levels on x', async () => {
+    renderPopover(
+      {
+        layer,
+        fields: [],
+        fieldsToShow: [],
+        data: layer.getHoverData(
+          {
+            zarrTimeSeries: {
+              variable: 'temperature',
+              kind: 'time',
+              dimension: 'time',
+              fixedDimensions: ['depth = 5'],
+              window: {count: 2, total: 2},
+              read: async () => [
+                {x: 0, y: 1},
+                {x: 1000, y: 2}
+              ]
+            },
+            zarrProfile: {
+              variable: 'temperature',
+              kind: 'profile',
+              dimension: 'depth',
+              units: 'm',
+              fixedDimensions: ['time = 2020-01-01T00:00:00.000Z'],
+              window: {count: 3, total: 3},
+              read: async () => [
+                {x: 0, y: 4},
+                {x: 10, y: null},
+                {x: 50, y: -1.5}
+              ]
+            }
+          },
+          dataContainer
+        )
+      },
+      true,
+      PopoverWithContent
+    );
+    expect(await screen.findByRole('group', {name: 'temperature over time'})).toBeInTheDocument();
+    const profile = await screen.findByRole('group', {name: 'temperature by depth'});
+    expect(within(profile).getByText('time = 2020-01-01T00:00:00.000Z')).toBeInTheDocument();
+    expect(await within(profile).findByText('depth (m)')).toBeInTheDocument();
+    expect(within(profile).getByLabelText('depth 50 m: -1.5')).toBeInTheDocument();
+    expect(within(profile).queryByLabelText(/depth 10 m/)).not.toBeInTheDocument();
   });
 
   test('says when a long axis is shown only around the current time', async () => {

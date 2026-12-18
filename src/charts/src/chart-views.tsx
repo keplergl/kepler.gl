@@ -853,34 +853,27 @@ export function LineChartView({
 
   const yTicks = niceTicks(min, max, 4);
   const tickCount = Math.min(4, bins.length);
-  const xTicks: {x: number; label: string}[] =
-    positioned && timeAxis
-      ? niceTicks(xMin, xMax, tickCount).map((x, _, ticks) => ({
-          x,
-          label: formatTimeTick(
-            x,
-            ticks.length > 1
-              ? xSpan / (ticks.length - 1)
-              : // A single instant shows its time of day unless it is midnight.
-              x % MS_PER_DAY === 0
-              ? MS_PER_DAY
-              : MS_PER_MINUTE
-          )
-        }))
-      : (positioned
-          ? // Label evenly spaced positions with their nearest bin.
-            Array.from(
-              new Set(
-                niceTicks(xMin, xMax, tickCount).map(target =>
-                  xs.reduce(
-                    (best, x, i) => (Math.abs(x - target) < Math.abs(xs[best] - target) ? i : best),
-                    0
-                  )
-                )
-              )
+  // Positioned axes label evenly spaced values (dates or numbers): labeling the
+  // nearest bin instead lets labels collide where bins are unevenly spaced.
+  const xTicks: {x: number; label: string}[] = positioned
+    ? niceTicks(xMin, xMax, tickCount).map((x, _, ticks) => ({
+        x,
+        label: timeAxis
+          ? formatTimeTick(
+              x,
+              ticks.length > 1
+                ? xSpan / (ticks.length - 1)
+                : // A single instant shows its time of day unless it is midnight.
+                x % MS_PER_DAY === 0
+                ? MS_PER_DAY
+                : MS_PER_MINUTE
             )
-          : sampleBinIndexes(bins.length, tickCount)
-        ).map(index => ({x: xs[index], label: displayBinKey(String(bins[index].key))}));
+          : formatNumber(x)
+      }))
+    : sampleBinIndexes(bins.length, tickCount).map(index => ({
+        x: xs[index],
+        label: displayBinKey(String(bins[index].key))
+      }));
   const stroke = drawn[0].color || '#1F71C5';
 
   return (

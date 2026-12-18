@@ -40,7 +40,7 @@ import ZarrLayerIcon from './zarr-layer-icon';
 import {applyZarrColormap, getZarrDataExtent} from './zarr-colormap';
 
 import {loadZarrRuntime, ZarrRuntime} from './zarr-runtime';
-import {getTimeSeriesClickHandler, type ZarrTimeSeries} from './zarr-time-series';
+import {getTimeSeriesClickHandler, type ZarrPointCharts} from './zarr-time-series';
 
 export type ZarrLayerVisConfigSettings = {
   opacity: VisConfigNumber;
@@ -420,8 +420,11 @@ export default class ZarrLayer extends Layer {
     return Boolean(this.type && this.config.isVisible);
   }
 
-  getHoverData(object?: {zarrTimeSeries?: ZarrTimeSeries}) {
-    return object?.zarrTimeSeries ? {zarrTimeSeries: object.zarrTimeSeries} : null;
+  getHoverData(object?: ZarrPointCharts): ZarrPointCharts | null {
+    const {zarrTimeSeries, zarrProfile} = object ?? {};
+    return zarrTimeSeries || zarrProfile
+      ? {...(zarrTimeSeries && {zarrTimeSeries}), ...(zarrProfile && {zarrProfile})}
+      : null;
   }
 
   /**
