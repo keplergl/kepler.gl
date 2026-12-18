@@ -608,6 +608,153 @@ test('KeplerTable -> sorts Arrow time and timestamp columns in both directions',
   t.end();
 });
 
+test('KeplerTable -> Arrow Time timestamp fields filter at their time of day', t => {
+  const noon = 12 * 3600000;
+  const half = 12.5 * 3600000;
+  const one = 13 * 3600000;
+  for (const [type, values, expected] of [
+    [new arrow.TimeSecond(), [43200, 45000, 46800, null], [noon, half, one, null]],
+    [new arrow.TimeMillisecond(), [noon, half, one, null], [noon, half, one, null]],
+    [
+      new arrow.TimeMicrosecond(),
+      [43200000001n, 45000000000n, 46800000000n, null],
+      [noon + 0.001, half, one, null]
+    ],
+    [
+      new arrow.TimeNanosecond(),
+      [43200000000000n, 45000000000000n, 46800000000000n, null],
+      [noon, half, one, null]
+    ]
+  ]) {
+    const source = new arrow.Table({time: arrow.vectorFromArray(values, type)});
+    const table = new KeplerTable({info: {id: 'time-of-day'}, color: [0, 0, 0]}).updateSchema(
+      processArrowBatches(source.batches)
+    );
+    const field = table.getColumnField('time');
+    t.equal(field.type, ALL_FIELD_TYPES.timestamp, `${type} is a timestamp field`);
+    t.equal(field.format, '', `${type} has no inferred Unix format`);
+    t.deepEqual(
+      [0, 1, 2, 3].map(index => field.valueAccessor({index})),
+      expected,
+      `${type} reads as milliseconds since midnight`
+    );
+    t.equal(table.dataContainer.valueAt(0, 0), values[0], `${type} container keeps native units`);
+
+    const filterProps = table.getColumnFilterProps('time');
+    t.deepEqual(filterProps.domain, [expected[0], one], `${type} domain spans 12:00 to 13:00`);
+    const filters = [
+      {
+        ...filterProps,
+        id: 'time',
+        dataId: [table.id],
+        name: ['time'],
+        fieldIdx: [0],
+        value: [noon, half],
+        enabled: true,
+        gpu: true,
+        gpuChannel: [0]
+      }
+    ];
+    table.filterTable(filters, []);
+    table.filterTableCPU(filters, []);
+    t.deepEqual(table.filteredIdxCPU, [0, 1], `${type} 12:00-12:30 keeps the 12:00 and 12:30 rows`);
+    const getValue = table.gpuFilter.filterValueAccessor(table.dataContainer)();
+    t.deepEqual(
+      [0, 1, 2].map(index => getValue({index})[0] >= 0 && getValue({index})[0] <= half - noon),
+      [true, true, false],
+      `${type} GPU filter values are milliseconds`
+    );
+  }
+  t.end();
+});
+
+test('KeplerTable -> Arrow column updates rebind Time accessors to the new unit', async t => {
+  const timeData = (values, type) =>
+    processArrowBatches(new arrow.Table({time: arrow.vectorFromArray(values, type)}).batches);
+  const table = new KeplerTable({info: {id: 'time-update'}, color: [0, 0, 0]}).updateSchema(
+    timeData([43200, 45000], new arrow.TimeSecond())
+  );
+  t.deepEqual(table.getColumnFilterProps('time').domain, [43200000, 45000000], 'seconds domain');
+
+  await table.update(timeData([43200000, 46800000], new arrow.TimeMillisecond()));
+  t.deepEqual(
+    [0, 1].map(index => table.fields[0].valueAccessor({index})),
+    [43200000, 46800000],
+    'the accessor reads the new millisecond column'
+  );
+  t.deepEqual(
+    table.getColumnFilterProps('time').domain,
+    [43200000, 46800000],
+    'the rebuilt domain uses the new unit'
+  );
+  t.end();
+});
+
+test('KeplerTable -> Arrow Time numeric fields and row edits keep native units', t => {
+  const source = new arrow.Table({
+    time: arrow.vectorFromArray([43200, 45000], new arrow.TimeSecond()),
+    value: arrow.vectorFromArray([1, 2], new arrow.Int32())
+  });
+  const data = processArrowBatches(source.batches);
+  data.fields[0] = {...data.fields[0], type: ALL_FIELD_TYPES.integer, analyzerType: 'INT'};
+  const numeric = new KeplerTable({info: {id: 'numeric-time'}, color: [0, 0, 0]}).updateSchema(
+    data
+  );
+  t.deepEqual(
+    [0, 1].map(index => numeric.fields[0].valueAccessor({index})),
+    [43200, 45000],
+    'an integer field reads the stored seconds'
+  );
+  t.deepEqual(
+    numeric.getColumnFilterProps('time').domain,
+    [43200, 45000],
+    'an integer field filters on whole seconds'
+  );
+
+  const table = new KeplerTable({info: {id: 'time-edits'}, color: [0, 0, 0]}).updateSchema(
+    processArrowBatches(source.batches)
+  );
+  t.ok(table.appendRows([[46800, 3]]), 'append takes seconds');
+  t.ok(
+    table.upsertRows(
+      [
+        [45000, 20],
+        [48600, 4]
+      ],
+      'time'
+    ),
+    'upsert matches keys in seconds'
+  );
+  t.deepEqual(
+    table.dataContainer.flattenData(),
+    [
+      [43200, 1],
+      [45000, 20],
+      [46800, 3],
+      [48600, 4]
+    ],
+    'edited rows keep native seconds'
+  );
+  t.deepEqual(
+    [0, 1, 2, 3].map(index => table.fields[0].valueAccessor({index})),
+    [43200000, 45000000, 46800000, 48600000],
+    'edited rows read as their time of day'
+  );
+  t.deepEqual(table.findRowIndexesByFieldValues('time', [46800]), [2], 'delete matches seconds');
+
+  const micros = new KeplerTable({info: {id: 'time64-edits'}, color: [0, 0, 0]}).updateSchema(
+    processArrowBatches(
+      new arrow.Table({
+        time: arrow.vectorFromArray([43200000000n], new arrow.TimeMicrosecond()),
+        value: arrow.vectorFromArray([1], new arrow.Int32())
+      }).batches
+    )
+  );
+  t.ok(micros.upsertRows([[43200000000n, 2]], 'time'), 'Time64 upsert matches native BigInt keys');
+  t.deepEqual(micros.dataContainer.flattenData(), [[43200000000n, 2]], 'Time64 row is replaced');
+  t.end();
+});
+
 test('KeplerTable -> derived BigInt access preserves exact raw sorting', t => {
   const rows = [[9007199254740993n], [9007199254740992n], [null]];
   const source = new KeplerTable({color: [0, 0, 0]}).updateSchema({
@@ -1015,6 +1162,34 @@ test('KeplerTable -> Arrow upserts match and deduplicate encoded Int64 keys', t 
     t.equal(table.dataRevision, currentRevision, 'rejected keys retain the revision');
     t.equal(accessor({index: 0}), 50, 'no replacement leaks from the rejected edit');
   }
+  t.end();
+});
+
+test('KeplerTable -> Arrow upserts reject Time keys the column would truncate', t => {
+  const source = new arrow.Table({
+    time: arrow.vectorFromArray([43200, 45000], new arrow.TimeSecond()),
+    value: arrow.vectorFromArray([1, 2], new arrow.Int32())
+  });
+  const table = new KeplerTable({info: {id: 'time-keys'}, color: [0, 0, 0]}).updateSchema(
+    processArrowBatches(source.batches)
+  );
+  for (const key of [43200.5, 43200.001]) {
+    t.equal(
+      table.upsertRows([[key, 9]], 'time'),
+      false,
+      `rejects key ${key} instead of matching the 43200 s row`
+    );
+  }
+  t.deepEqual(
+    table.dataContainer.flattenData(),
+    [
+      [43200, 1],
+      [45000, 2]
+    ],
+    'rejected upserts leave the rows unchanged'
+  );
+  t.ok(table.upsertRows([[45000, 20]], 'time'), 'an exact key still matches its row');
+  t.deepEqual(table.dataContainer.flattenData()[1], [45000, 20], 'the matched row is replaced');
   t.end();
 });
 

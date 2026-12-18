@@ -921,6 +921,9 @@ mergedLayer0.config = {
   elevationOffsetField: null,
   elevationOffsetScale: 'linear',
   elevationOffsetDomain: [0, 1],
+  fillPatternField: null,
+  fillPatternScale: 'ordinal',
+  fillPatternDomain: [0, 1],
   radiusField: null,
   radiusScale: 'linear',
   radiusDomain: [0, 1],
@@ -983,6 +986,15 @@ mergedLayer0.config = {
     dashedLines: false,
     dashLength: 3,
     gapLength: 2,
+    fillPattern: 'solid',
+    fillPatternSpacing: 6,
+    fillPatternThickness: 2,
+    fillPatternAngle: 0,
+    fillPatternBackground: false,
+    fillPatternRange: {
+      patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+      patternMap: null
+    },
     enable3d: true,
     wireframe: false,
     allowHover: true
@@ -2748,6 +2760,9 @@ mergedLayer1.config = {
   elevationOffsetField: null,
   elevationOffsetScale: 'linear',
   elevationOffsetDomain: [0, 1],
+  fillPatternField: null,
+  fillPatternScale: 'ordinal',
+  fillPatternDomain: [0, 1],
   radiusField: null,
   radiusScale: 'linear',
   radiusDomain: [0, 1],
@@ -2790,6 +2805,15 @@ mergedLayer1.config = {
     dashedLines: false,
     dashLength: 3,
     gapLength: 2,
+    fillPattern: 'solid',
+    fillPatternSpacing: 6,
+    fillPatternThickness: 2,
+    fillPatternAngle: 0,
+    fillPatternBackground: false,
+    fillPatternRange: {
+      patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+      patternMap: null
+    },
     allowHover: true
   },
   animation: {enabled: false}

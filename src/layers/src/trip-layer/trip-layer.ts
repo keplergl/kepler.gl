@@ -23,7 +23,9 @@ import {
 } from '@kepler.gl/constants';
 import TripLayerIcon from './trip-layer-icon';
 import {
+  countExtraLines,
   formatTextLabelData,
+  getMultilinePointOffset,
   getSingleTextLabelValue,
   getTextOffsetByRadius
 } from '../layer-text-label';
@@ -963,7 +965,18 @@ export default class TripLayer extends Layer {
       id: `${baseLayerProps.id}${mapState.globe?.enabled ? '-globe' : ''}`
     };
 
-    const getPixelOffset = getTextOffsetByRadius(10, () => 1, mapState);
+    const getRadiusOffset = getTextOffsetByRadius(10, () => 1, mapState);
+    // Trip label text can change every frame, so count its lines when placing it.
+    const getPixelOffset = (textLabel: LayerTextLabel) => {
+      const offset = getRadiusOffset(textLabel);
+      const label = data.textLabels?.[this.config.textLabel.indexOf(textLabel)];
+      if (textLabel.alignment === 'center' || typeof label?.getText !== 'function') {
+        return offset;
+      }
+      return getMultilinePointOffset(textLabel, offset, f =>
+        countExtraLines(label.getText(f, animationConfig))
+      );
+    };
     const getPosition = f => {
       const {coords} = this._findDatumForFeatureByTime(f, animationConfig);
       if (!coords) {
@@ -1051,6 +1064,10 @@ export default class TripLayer extends Layer {
               },
               getText: {
                 currentTime: animationConfig.currentTime
+              },
+              getPixelOffset: {
+                currentTime: animationConfig.currentTime,
+                fields: this.config.textLabel.map(tl => tl.field?.name)
               }
             },
             sharedProps: null

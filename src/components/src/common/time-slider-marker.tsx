@@ -69,7 +69,7 @@ const TICK_FORMATS = {
 
 // timezone sensitive tick formatter based on moment
 // adapted based on d3 time scale tick format https://github.com/d3/d3-scale/blob/master/src/time.js#L59
-export function getTickFormat(timezone: string) {
+export function getTickFormat(timezone?: string) {
   // date is js date object
   const toMoment = timezone ? date => moment(date).tz(timezone) : moment;
   const formatter = datetimeFormatter(timezone);

@@ -666,7 +666,9 @@ export function arrowSchemaToFields(
     } else {
       // TODO should we use Kepler getFieldsFromData instead
       // of arrowDataTypeToFieldType for all fields?
-      if (keplerField.type === ALL_FIELD_TYPES.timestamp) {
+      // Arrow Time columns are read as milliseconds since midnight by their Arrow
+      // unit; an inferred Unix format would scale them again.
+      if (keplerField.type === ALL_FIELD_TYPES.timestamp && !arrow.DataType.isTime(field.type)) {
         type = keplerField.type;
         analyzerType = keplerField.analyzerType;
         format = keplerField.format;

@@ -4,6 +4,7 @@
 import {SolidPolygonLayer, SolidPolygonLayerProps} from '@deck.gl/layers';
 
 import {editShader, insertBefore} from '../layer-utils/shader-utils';
+import {FILL_PATTERN_MODULE_NAMES} from '../deckgl-extensions/globe-fill-pattern-module';
 
 const ELEVATION_OFFSET_DECL = 'in float elevations;';
 const ELEVATION_OFFSET_DECL_REPLACEMENT = `in float elevations;
@@ -39,6 +40,12 @@ export default class OffsetSolidPolygonLayer<DataT = any> extends SolidPolygonLa
     const shaders = super.getShaders(type);
     return {
       ...shaders,
+      // Fill patterns apply to the top face only. Walls keep the solid fill color,
+      // and their program would exceed the WebGL attribute limit with the pattern.
+      modules:
+        type === 'side'
+          ? shaders.modules?.filter(module => !FILL_PATTERN_MODULE_NAMES.includes(module?.name))
+          : shaders.modules,
       vs: injectElevationOffsetShader(shaders.vs)
     };
   }

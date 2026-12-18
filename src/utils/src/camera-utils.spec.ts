@@ -57,13 +57,12 @@ describe('camera tour evaluation', () => {
     for (const time of [-Infinity, -1, NaN, 0, 999, 1000]) {
       expect(evaluateCameraTour(tour, time)).toEqual(camera);
     }
-    expect(evaluateCameraTour(tour, 2000)).toEqual({
-      longitude: 180,
-      latitude: 45,
-      zoom: 6,
-      bearing: 360,
-      pitch: 30
-    });
+    // Halfway through a 4-level zoom the view is a quarter of its starting width, so the
+    // center has covered (1 - 1/4) / (1 - 1/16) = 80% of the way.
+    const halfway = evaluateCameraTour(tour, 2000)!;
+    expect(halfway).toMatchObject({zoom: 6, bearing: 360, pitch: 30});
+    expect(halfway.longitude).toBeCloseTo(180.6, 10);
+    expect(halfway.latitude).toBeCloseTo(48, 10);
     for (const time of [3000, 3499, 3500, Infinity]) {
       expect(evaluateCameraTour(tour, time)).toEqual(destination);
     }
@@ -89,7 +88,10 @@ describe('camera tour evaluation', () => {
         {...tour.stops[1], camera}
       ]
     };
-    expect(evaluateCameraTour(reverse, 2000)).toMatchObject({longitude: -180, bearing: 0});
+    // Zooming out 4 levels, the center covers (4 - 1) / (16 - 1) = 20% by halfway, heading west.
+    const reverseHalfway = evaluateCameraTour(reverse, 2000)!;
+    expect(reverseHalfway.bearing).toBe(0);
+    expect(reverseHalfway.longitude).toBeCloseTo(-179.4, 10);
     const wrapped = {
       stops: [
         {...tour.stops[0], camera: {...camera, bearing: -370}},
@@ -161,6 +163,59 @@ describe('camera tour evaluation', () => {
     expect(evaluateCameraTour(throughTour, 4000)).toEqual(throughTour.stops[2].camera);
     expect(evaluateCameraTour(throughTour, 0.01)?.longitude).toBeCloseTo(0, 7);
     expect(evaluateCameraTour(throughTour, 3999.99)?.latitude).toBeCloseTo(2, 7);
+  });
+
+  test.each([
+    [
+      'a zoom out and back in',
+      [
+        [-122.0809, 37.6676, 14.7746],
+        [-121.9118, 37.6371, 10.5364],
+        [-121.7688, 37.6815, 14.9945]
+      ]
+    ],
+    [
+      'zoom continuing through a stop',
+      [
+        [0, 0, 4],
+        [0.028125, 0, 12],
+        [0.05625, 0, 20]
+      ]
+    ],
+    [
+      'a zoom-in leg ending at a pass-through stop',
+      [
+        [0, 0, 10],
+        [1, 0, 14],
+        [2, 0, 14]
+      ]
+    ]
+  ])('keeps each destination from drifting toward the screen edge through %s', (_, rows) => {
+    const zoomTour: CameraTour = {
+      stops: rows.map(([longitude, latitude, zoom], index) => ({
+        id: `${index}`,
+        name: `${index}`,
+        holdDurationMs: 0,
+        travelDurationMs: 3000,
+        camera: {longitude, latitude, zoom, bearing: 0, pitch: 0}
+      }))
+    };
+    for (const leg of [0, 1]) {
+      const target = zoomTour.stops[leg + 1].camera;
+      // Distance to the leg's destination, in view widths of 360° / 2^zoom.
+      const viewWidths = (time: number) => {
+        const frame = evaluateCameraTour(zoomTour, time)!;
+        return (
+          (Math.hypot(frame.longitude - target.longitude, frame.latitude - target.latitude) *
+            2 ** frame.zoom) /
+          360
+        );
+      };
+      const start = viewWidths(leg * 3000);
+      for (let step = 1; step <= 60; step++) {
+        expect(viewWidths(leg * 3000 + step * 50)).toBeLessThanOrEqual(start * 1.02 + 0.001);
+      }
+    }
   });
 
   test('eases to rest at explicit holds and on either side of a cut', () => {
@@ -264,6 +319,57 @@ describe('camera tour evaluation', () => {
         if (longitudes[0] === longitudes[1] && time <= 1000) expect(frame.longitude).toBe(0);
       }
     }
+  });
+
+  test('a looped tour returns to the first stop, smoothing through every stop', () => {
+    const looped: CameraTour = {
+      loop: true,
+      // A constant zoom keeps the pan speed at each stop well above rounding error.
+      stops: throughTour.stops.map((stop, index) => ({
+        ...stop,
+        camera: {...stop.camera, zoom: 4},
+        travelDurationMs: index === 2 ? 2000 : stop.travelDurationMs
+      }))
+    };
+    expect(normalizeCameraTour(looped)?.loop).toBe(true);
+    expect(normalizeCameraTour({...looped, loop: 'yes'})).not.toHaveProperty('loop');
+    // The last stop's travel now leads back to the first stop.
+    expect(getCameraTourDuration({...looped, loop: false})).toBe(4000);
+    expect(getCameraTourDuration(looped)).toBe(6000);
+    expect(evaluateCameraTour(looped, 0)).toEqual(looped.stops[0].camera);
+    expect(evaluateCameraTour(looped, 4000)).toEqual(looped.stops[2].camera);
+    for (const time of [6000, Infinity]) {
+      expect(evaluateCameraTour(looped, time)).toEqual(looped.stops[0].camera);
+    }
+    const epsilon = 0.01;
+    const velocity = (from: number, to: number) => {
+      const before = evaluateCameraTour(looped, from)!;
+      const after = evaluateCameraTour(looped, to)!;
+      return (['longitude', 'latitude', 'zoom', 'bearing', 'pitch'] as const).map(
+        key =>
+          (key === 'bearing'
+            ? angleDifference(before[key], after[key])
+            : after[key] - before[key]) / epsilon
+      );
+    };
+    // The final stop no longer eases to rest: it passes through toward the first stop.
+    const intoLast = velocity(4000 - epsilon, 4000);
+    const outOfLast = velocity(4000, 4000 + epsilon);
+    // Arriving at the first stop matches leaving it, so replaying continues seamlessly.
+    const intoFirst = velocity(6000 - epsilon, 6000);
+    const outOfFirst = velocity(0, epsilon);
+    for (const [incoming, outgoing] of [
+      [intoLast, outOfLast],
+      [intoFirst, outOfFirst]
+    ]) {
+      expect(Math.hypot(incoming[0], incoming[1])).toBeGreaterThan(0.0001);
+      // One-sided differences differ by ~acceleration * epsilon where a channel reverses.
+      incoming.forEach((value, index) => expect(outgoing[index]).toBeCloseTo(value, 5));
+    }
+    // A single stop has nothing to close.
+    const single = {loop: true, stops: [looped.stops[0]]};
+    expect(getCameraTourDuration(single)).toBe(0);
+    expect(evaluateCameraTour(single, 500)).toEqual(looped.stops[0].camera);
   });
 
   test('rejects invalid durations and cameras, duplicate IDs and unsafe total durations', () => {

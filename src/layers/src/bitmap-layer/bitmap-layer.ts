@@ -640,7 +640,7 @@ export default class BitmapOverlayLayer extends Layer {
 
     const transform = this.getTransform(bitmapBounds);
     const warped = transform && (transform.deformed || visConfig.rotation);
-    const transitionEnabled = getApplicationConfig().enableGlobeViewTransition;
+    const transitionEnabled = getApplicationConfig().enableViewTransitions;
     const globe = !transitionEnabled && opts.mapState?.globe?.enabled;
     const BitmapLayer: typeof DeckBitmapLayer<object> = transitionEnabled
       ? ViewportBitmapLayer

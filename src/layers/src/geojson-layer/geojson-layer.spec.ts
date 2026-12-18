@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import GeoJsonLayer, {GeoJsonLayerConfig, getTextLabelPosition} from './geojson-layer';
+import GeoJsonLayer, {
+  DEFAULT_FILL_PATTERN_RANGE,
+  GeoJsonLayerConfig,
+  getTextLabelPosition
+} from './geojson-layer';
+import {globeFillPatternModule} from '@kepler.gl/deckgl-layers';
 import {ALL_FIELD_TYPES, LAYER_VIS_CONFIGS} from '@kepler.gl/constants';
 import {getApplicationConfig, getPolygonFilterFunctor, valueToPosition} from '@kepler.gl/utils';
 import {KeplerTable, copyTableAndUpdate} from '@kepler.gl/table';
@@ -16,7 +21,8 @@ import {
 } from '@kepler.gl/processors';
 import {convertGeometryToWKB, getBinaryGeometriesFromArrow} from '@loaders.gl/gis';
 import {datasetSchema, layerPropsV1} from '@kepler.gl/schemas';
-import {PathStyleExtension} from '@deck.gl/extensions';
+import {LayerExtension, WebMercatorViewport} from '@deck.gl/core';
+import {FillStyleExtension, PathStyleExtension} from '@deck.gl/extensions';
 import {unitsPerMeter} from '@math.gl/web-mercator';
 
 const point = (x: number) => ({type: 'Point', coordinates: [x, x]});
@@ -1700,6 +1706,409 @@ describe('GeoJsonLayer numeric feature styles', () => {
     }
   );
 
+  test('fills polygons with a pattern only when enabled, keeping data and parent extensions', async () => {
+    const {layer, dataset} = await initializeGeoJsonLayer([
+      {geometry: line(0), properties: {}},
+      {geometry: polygon(1), properties: {}},
+      {geometry: point(2), properties: {}}
+    ]);
+    layer.updateLayerConfig<GeoJsonLayerConfig>({colorField: null, color: [30, 50, 70]});
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+    const getSublayerProps = (deckLayer, id) => {
+      deckLayer.state = {binary: false};
+      return deckLayer.getSubLayerProps({id});
+    };
+    const hasPattern = props =>
+      props.extensions.some(extension => extension instanceof FillStyleExtension);
+
+    expect(layer.config.visConfig.fillPattern).toBe('solid');
+    const solid = render(layer, dataset, data, 8);
+    const solidFill = getSublayerProps(solid, 'polygons-fill');
+    expect(hasPattern(solidFill)).toBe(false);
+    expect(solidFill.getFillPatternBackgroundColor).toBeUndefined();
+
+    layer.updateLayerVisConfig({fillPattern: 'diagonal'});
+    const saved = JSON.parse(JSON.stringify(layerPropsV1.config.save(layer.config)));
+    expect(layerPropsV1.config.load(saved.config, [layer]).config.visConfig).toMatchObject({
+      fillPattern: 'diagonal',
+      fillPatternSpacing: 6,
+      fillPatternThickness: 2,
+      fillPatternAngle: 0,
+      fillPatternBackground: false
+    });
+
+    const patterned = render(layer, dataset, data, 8);
+    const fillProps = getSublayerProps(patterned, 'polygons-fill');
+    expect(patterned.props.data).toBe(solid.props.data);
+    expect(hasPattern(fillProps)).toBe(true);
+    expect(fillProps.extensions.slice(0, -1)).toEqual(patterned.props.extensions);
+    expect(fillProps.id).not.toBe(solidFill.id);
+    expect(fillProps.fillPatternSizeUnits).toBe('pixels');
+    expect(Object.values(fillProps.fillPatternMapping)).toEqual([
+      {type: 'hatch', angle: 135, strokeWidth: 2, gap: 6}
+    ]);
+    expect(fillProps.getFillPattern({})).toBe(Object.keys(fillProps.fillPatternMapping)[0]);
+    expect(fillProps.getFillPatternBackgroundColor).toEqual([0, 0, 0, 0]);
+    // The fill also carries the globe-view pattern correction.
+    const fillExtension = fillProps.extensions[fillProps.extensions.length - 1];
+    const fillModules = fillExtension.getShaders
+      .call({getAttributeManager: () => ({}), state: {}}, fillExtension)
+      .modules.map(module => module.name);
+    expect(fillModules).toEqual(['fill', globeFillPatternModule.name]);
+    // Only the polygon fill is patterned.
+    for (const id of ['polygons-stroke', 'linestrings', 'points-circle']) {
+      const props = getSublayerProps(patterned, id);
+      expect(hasPattern(props)).toBe(false);
+      expect(props.id).toBe(getSublayerProps(solid, id).id);
+    }
+
+    // Extensions added to the parent later, such as the globe transition, reach the fill.
+    class MarkerExtension extends LayerExtension {}
+    const marker = new MarkerExtension();
+    const projected = patterned.clone({extensions: [...patterned.props.extensions, marker]});
+    const projectedFill = getSublayerProps(projected, 'polygons-fill');
+    expect(projectedFill.extensions).toContain(marker);
+    expect(hasPattern(projectedFill)).toBe(true);
+
+    // The mapping keeps its identity until the pattern changes, so the texture is reused.
+    expect(
+      getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill').fillPatternMapping
+    ).toBe(fillProps.fillPatternMapping);
+    layer.updateLayerVisConfig({
+      fillPattern: 'grid',
+      fillPatternSpacing: 10,
+      fillPatternThickness: 1,
+      fillPatternAngle: 15,
+      fillPatternBackground: true
+    });
+    const grid = getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill');
+    expect(Object.values(grid.fillPatternMapping)).toEqual([
+      {type: 'cross-hatch', angles: [15, 105], strokeWidth: 1, gap: 10}
+    ]);
+    expect(grid.id).toBe(fillProps.id);
+    // The background is a lighter version of the fill color.
+    const polygonFeature = (data as {data: any[]}).data.find(
+      feature => feature.geometry.type === 'Polygon'
+    );
+    expect(
+      grid.getFillPatternBackgroundColor({__source: {object: polygonFeature, index: 0}})
+    ).toEqual([165, 173, 181, 255]);
+    expect(grid.updateTriggers.getFillPatternBackgroundColor).toMatchObject({
+      fillPatternBackground: true
+    });
+
+    layer.updateLayerVisConfig({fillPattern: 'dots'});
+    expect(
+      Object.values(
+        getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill').fillPatternMapping
+      )
+    ).toEqual([{type: 'dots', angle: 15, radius: 0.5, gap: 10}]);
+
+    layer.updateLayerVisConfig({filled: false});
+    expect(hasPattern(getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill'))).toBe(
+      false
+    );
+    layer.updateLayerVisConfig({filled: true, fillPattern: 'solid'});
+    const restored = getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill');
+    expect(hasPattern(restored)).toBe(false);
+    expect(restored.id).toBe(solidFill.id);
+  });
+
+  test('derives the pattern background from data-driven, legend-dimmed fill colors', async () => {
+    const {layer, dataset} = await initializeGeoJsonLayer([
+      {geometry: polygon(0), properties: {value: 0.5}},
+      {geometry: polygon(1), properties: {value: 2.5}}
+    ]);
+    expect(layer.config.colorField?.name).toBe('value');
+    layer.updateLayerVisConfig({fillPattern: 'vertical', fillPatternBackground: true});
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {}) as {data: any[]};
+    const deckLayer = render(layer, dataset, data, 8);
+    deckLayer.state = {binary: false};
+    const props = deckLayer.getSubLayerProps({id: 'polygons-fill'});
+    const lighten = color => [...color.slice(0, 3).map(c => Math.round(c + (255 - c) * 0.6)), 255];
+    const backgrounds = data.data.map((feature, index) =>
+      props.getFillPatternBackgroundColor({__source: {object: feature, index}})
+    );
+    expect(backgrounds).toEqual(
+      data.data.map(feature => lighten(deckLayer.props.getFillColor(feature)))
+    );
+    expect(backgrounds[0]).not.toEqual(backgrounds[1]);
+    const trigger = props.updateTriggers.getFillPatternBackgroundColor;
+    expect(trigger).toEqual({
+      ...deckLayer.props.updateTriggers.getFillColor,
+      fillPatternBackground: true
+    });
+
+    // deck.gl compares trigger values by reference: an unchanged render must not
+    // recompute the background colors.
+    const rerendered = render(layer, dataset, data, 8);
+    rerendered.state = {binary: false};
+    const nextTrigger = rerendered.getSubLayerProps({id: 'polygons-fill'}).updateTriggers
+      .getFillPatternBackgroundColor;
+    expect(Object.keys(nextTrigger)).toEqual(Object.keys(trigger));
+    for (const key of Object.keys(trigger)) {
+      expect(nextTrigger[key]).toBe(trigger[key]);
+    }
+
+    // A legend highlight fades the background of features outside the range with the fill.
+    const highlighted = layer.renderLayerWithLegend({
+      data,
+      dataset,
+      gpuFilter: dataset.gpuFilter,
+      idx: 0,
+      visible: true,
+      layerCallbacks: {},
+      interactionConfig: {tooltip: {enabled: false}},
+      mapState: {zoom: 8, width: 800, height: 600},
+      legendHighlight: {layerId: layer.id, getRowClass: ({index}) => index, classIndex: 1}
+    })[0];
+    highlighted.state = {binary: false};
+    const highlightedProps = highlighted.getSubLayerProps({id: 'polygons-fill'});
+    const dimmed = data.data.map((feature, index) =>
+      highlightedProps.getFillPatternBackgroundColor({__source: {object: feature, index}})
+    );
+    expect(dimmed[0]).toEqual([...backgrounds[0].slice(0, 3), 38]);
+    expect(dimmed[1]).toEqual(backgrounds[1]);
+    expect(highlightedProps.updateTriggers.getFillPatternBackgroundColor).toEqual({
+      ...highlighted.props.updateTriggers.getFillColor,
+      fillPatternBackground: true
+    });
+    expect(highlightedProps.updateTriggers.getFillPatternBackgroundColor).not.toEqual(trigger);
+  });
+
+  test.each([
+    ['unknown pattern', {fillPattern: 'stripes'}, null],
+    [
+      'invalid numbers',
+      {
+        fillPattern: 'horizontal',
+        fillPatternSpacing: -1,
+        fillPatternThickness: NaN,
+        fillPatternAngle: Infinity
+      },
+      {type: 'hatch', angle: 0, strokeWidth: 2, gap: 6}
+    ],
+    [
+      'zero rotation',
+      {fillPattern: 'vertical', fillPatternAngle: 0},
+      {type: 'hatch', angle: 90, strokeWidth: 2, gap: 6}
+    ]
+  ])('falls back to defaults for %s', async (_name, visConfig, expected) => {
+    const {layer, dataset} = await initializeGeoJsonLayer([{geometry: polygon(0), properties: {}}]);
+    layer.updateLayerVisConfig(visConfig as any);
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+    const deckLayer = render(layer, dataset, data, 8);
+    deckLayer.state = {binary: false};
+    const {fillPatternMapping} = deckLayer.getSubLayerProps({id: 'polygons-fill'});
+    expect(fillPatternMapping ? Object.values(fillPatternMapping)[0] : null).toEqual(expected);
+  });
+
+  test.each([
+    ['hatch', {fillPattern: 'diagonal'}, {type: 'hatch', angle: 135, strokeWidth: 4, gap: 12}],
+    ['dots', {fillPattern: 'dots'}, {type: 'dots', angle: 0, radius: 2, gap: 12}]
+  ])(
+    'scales %s pattern sizes with the export zoom offset',
+    async (_name, visConfig, expected) => {
+      const {layer, dataset} = await initializeGeoJsonLayer([
+        {geometry: polygon(0), properties: {}}
+      ]);
+      layer.updateLayerVisConfig(visConfig as any);
+      const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+      const getMapping = (zoomOffset?: number) => {
+        const deckLayer = layer.renderLayer({
+          data,
+          gpuFilter: dataset.gpuFilter,
+          idx: 0,
+          visible: true,
+          layerCallbacks: {},
+          interactionConfig: {tooltip: {enabled: false}},
+          mapState: {zoom: 8 + (zoomOffset ?? 0), zoomOffset, width: 1600, height: 1200}
+        })[0];
+        deckLayer.state = {binary: false};
+        return deckLayer.getSubLayerProps({id: 'polygons-fill'}).fillPatternMapping;
+      };
+      // A 2x export renders one zoom level deeper, so pattern sizes double.
+      const exported = getMapping(1);
+      expect(Object.values(exported)).toEqual([expected]);
+      // The screen keeps the configured pixel sizes.
+      const screen = getMapping();
+      expect(Object.values(screen)).toEqual([
+        {...expected, ...('radius' in expected ? {radius: 1} : {strokeWidth: 2}), gap: 6}
+      ]);
+      // The map and an open export preview render in turn. Each keeps its own
+      // pattern object, so deck.gl does not rebuild the pattern on every render.
+      expect(getMapping(1)).toBe(exported);
+      expect(getMapping()).toBe(screen);
+    }
+  );
+
+  const renderPatternByField = async (
+    properties: Record<string, unknown>[],
+    fieldName: string,
+    {
+      scale,
+      visConfig
+    }: {scale?: string; visConfig?: Partial<GeoJsonLayerConfig['visConfig']>} = {}
+  ) => {
+    const {layer, dataset} = await initializeGeoJsonLayer(
+      properties.map((props, index) => ({geometry: polygon(index), properties: props}))
+    );
+    if (visConfig) {
+      layer.updateLayerVisConfig(visConfig);
+    }
+    layer.updateLayerConfig<GeoJsonLayerConfig>({
+      fillPatternField: dataset.fields.find(field => field.name === fieldName) as any,
+      ...(scale ? {fillPatternScale: scale} : {})
+    });
+    layer.updateLayerVisualChannel(dataset, 'fillPattern');
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {}) as {data: any[]};
+    const deckLayer = render(layer, dataset, data, 8);
+    deckLayer.state = {binary: false};
+    const props = deckLayer.getSubLayerProps({id: 'polygons-fill'});
+    const patterns = data.data.map((feature, index) =>
+      props.getFillPattern({__source: {object: feature, index}})
+    );
+    return {layer, dataset, deckLayer, props, patterns};
+  };
+
+  test('picks each polygon pattern from a categorical field, cycling the pattern list', async () => {
+    const {layer, deckLayer, props, patterns} = await renderPatternByField(
+      [{kind: 'b'}, {kind: 'a'}, {kind: null}, {kind: 'c'}, {kind: 'a'}],
+      'kind',
+      {visConfig: {fillPattern: 'grid'}}
+    );
+    expect(layer.config.fillPatternScale).toBe('ordinal');
+    expect(layer.config.fillPatternDomain).toEqual(['a', 'b', 'c']);
+    // Values take the default patterns in turn; a missing value uses the layer's pattern.
+    expect(patterns).toEqual(['backDiagonal', 'diagonal', 'grid', 'crossHatch', 'diagonal']);
+    // Every pattern type except solid is available to the polygons.
+    expect(Object.keys(props.fillPatternMapping).sort()).toEqual(
+      [...DEFAULT_FILL_PATTERN_RANGE].sort()
+    );
+    expect(props.fillPatternMapping.grid).toEqual({
+      type: 'cross-hatch',
+      angles: [0, 90],
+      strokeWidth: 2,
+      gap: 6
+    });
+    // Changing the field or pattern list refreshes the per-polygon patterns.
+    expect(props.updateTriggers.getFillPattern).toEqual(
+      deckLayer.props.updateTriggers.getFillPattern
+    );
+    expect(props.updateTriggers.getFillPattern).toMatchObject({
+      fillPatternField: layer.config.fillPatternField,
+      fillPatternRange: layer.config.visConfig.fillPatternRange
+    });
+  });
+
+  test('assigns patterns to chosen values and falls back to the layer pattern', async () => {
+    const {patterns} = await renderPatternByField(
+      [{kind: 'a'}, {kind: 'b'}, {kind: 'c'}, {kind: null}],
+      'kind',
+      {
+        scale: 'customOrdinal',
+        visConfig: {
+          fillPattern: 'horizontal',
+          fillPatternRange: {
+            patterns: DEFAULT_FILL_PATTERN_RANGE,
+            patternMap: [
+              [['a', 'c'], 'dots'],
+              [['b'], 'solid']
+            ]
+          }
+        }
+      }
+    );
+    expect(patterns).toEqual(['dots', 'solid', 'dots', 'horizontal']);
+  });
+
+  test('splits a numeric field into pattern classes', async () => {
+    const {layer, patterns} = await renderPatternByField(
+      [{value: 0}, {value: 2}, {value: 8}, {value: 10}],
+      'value',
+      {visConfig: {fillPatternRange: {patterns: ['horizontal', 'vertical'], patternMap: null}}}
+    );
+    expect(layer.config.fillPatternScale).toBe('quantize');
+    expect(patterns).toEqual(['horizontal', 'horizontal', 'vertical', 'vertical']);
+  });
+
+  test('saves and restores the pattern field, scale and assignments', async () => {
+    const {layer} = await renderPatternByField([{kind: 'a'}, {kind: 'b'}], 'kind', {
+      scale: 'customOrdinal',
+      visConfig: {
+        fillPatternRange: {patterns: DEFAULT_FILL_PATTERN_RANGE, patternMap: [[['a'], 'dots']]}
+      }
+    });
+    const saved = JSON.parse(
+      JSON.stringify({
+        ...layerPropsV1.config.save(layer.config),
+        ...layerPropsV1.visualChannels.save(layer.visualChannels, [layer])
+      })
+    );
+    expect(saved.visualChannels).toMatchObject({
+      fillPatternField: {name: 'kind', type: 'string'},
+      fillPatternScale: 'customOrdinal'
+    });
+    const restored = layerPropsV1.visualChannels.load(
+      saved.visualChannels,
+      [layer],
+      layerPropsV1.config.load(saved.config, [layer])
+    );
+    expect(restored.config).toMatchObject({
+      fillPatternField: {name: 'kind', type: 'string'},
+      fillPatternScale: 'customOrdinal',
+      visConfig: {
+        fillPatternRange: {patterns: DEFAULT_FILL_PATTERN_RANGE, patternMap: [[['a'], 'dots']]}
+      }
+    });
+    // Saved pattern lists replace the defaults instead of merging into them.
+    const reopened = new GeoJsonLayer({id: 'reopened'});
+    expect(
+      (
+        reopened.copyLayerConfig(reopened.config, {
+          visConfig: {fillPatternRange: {patterns: ['dots'], patternMap: null}}
+        }) as any
+      ).visConfig.fillPatternRange
+    ).toEqual({patterns: ['dots'], patternMap: null});
+  });
+
+  test('loads maps saved before fill patterns with a solid fill', () => {
+    const reopened = new GeoJsonLayer({id: 'reopened'});
+    expect(reopened.copyLayerConfig(reopened.config, {visConfig: {filled: true}})).toMatchObject({
+      visConfig: {
+        filled: true,
+        fillPattern: 'solid',
+        fillPatternSpacing: 6,
+        fillPatternThickness: 2,
+        fillPatternAngle: 0,
+        fillPatternBackground: false
+      }
+    });
+  });
+
+  test('counts the patterned polygon fill sublayer when filtering', async () => {
+    const {layer, dataset} = await initializeGeoJsonLayer([
+      {geometry: polygon(0), properties: {}},
+      {geometry: point(1), properties: {}}
+    ]);
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+    const fillId = () => {
+      const deckLayer = render(layer, dataset, data, 8);
+      deckLayer.state = {binary: false};
+      return deckLayer.getSubLayerProps({id: 'polygons-fill'}).id;
+    };
+    layer.filteredItemCount[fillId()] = 4;
+    layer.filteredItemCount[`${layer.id}-points-circle`] = 1;
+    expect(layer.getFilteredItemCount()).toBe(5);
+
+    layer.updateLayerVisConfig({fillPattern: 'dots'});
+    layer.filteredItemCount[fillId()] = 2;
+    expect(layer.getFilteredItemCount()).toBe(3);
+
+    layer.updateLayerVisConfig({fillPattern: 'solid'});
+    expect(layer.getFilteredItemCount()).toBe(5);
+  });
+
   test('uses only the rendered path sublayer count when toggling dashes', async () => {
     const {layer, dataset} = await initializeGeoJsonLayer([
       {geometry: line(0), properties: {}},
@@ -1815,6 +2224,25 @@ describe('GeoJsonLayer numeric feature styles', () => {
     }
     expect(restored.props.updateTriggers.getFillColor.defaultValue).toEqual(authoredConfig.color);
     expect(animated.props.updateTriggers.getFillColor.defaultValue).toEqual([10, 20, 30]);
+  });
+
+  test('keeps stroke width constant on screen past zoom 14 while preserving point radius scaling', async () => {
+    const {layer, dataset} = await initializeGeoJsonLayer([
+      {geometry: polygon(0), properties: {}},
+      {geometry: point(1), properties: {}}
+    ]);
+    layer.updateLayerVisConfig({stroked: true, thickness: 2, radius: 3});
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+    const metersPerPixel = (zoom: number) => new WebMercatorViewport({zoom}).metersPerPixel;
+    const widthAtZoom14 = 16 / metersPerPixel(14);
+
+    for (const zoom of [13, 14, 14.5, 16]) {
+      const {props} = render(layer, dataset, data, zoom);
+      const strokeWidthMeters = props.getLineWidth(props.data[0]) * props.lineWidthScale;
+      expect(strokeWidthMeters / metersPerPixel(zoom)).toBeCloseTo(widthAtZoom14);
+      expect(props.pointRadiusUnits).toBe('common');
+      expect(props.pointRadiusScale).toBe((zoom < 14 ? 6 : 3) * unitsPerMeter(0));
+    }
   });
 
   test.each([
@@ -1941,6 +2369,8 @@ describe('GeoJsonLayer numeric feature styles', () => {
     const pixelsPerUnit = (units: string) =>
       2 ** zoom * (units === 'meters' ? unitsPerMeter(latitude) : 1);
     const equatorialPixelsPerMeter = 2 ** zoom * unitsPerMeter(0);
+    // An 8 m stroke at zoom 16 matches the screen width of a 32 m stroke at zoom 14.
+    const expectedStrokeMeters = 8;
     for (const rendered of [main, hover]) {
       rendered.initializeState();
       rendered.updateState({props: rendered.props, changeFlags: {dataChanged: true}});
@@ -1950,12 +2380,15 @@ describe('GeoJsonLayer numeric feature styles', () => {
       const radius = radiusScale * pixelsPerUnit(radiusUnits);
       const strokeWidth = lineWidthScale * pixelsPerUnit(lineWidthUnits);
       // deck.gl centers the stroke on the circle boundary.
-      expect(radius - strokeWidth / 2).toBeCloseTo(9 * equatorialPixelsPerMeter);
+      expect(radius).toBeCloseTo(25 * equatorialPixelsPerMeter);
+      expect(radius - strokeWidth / 2).toBeCloseTo(
+        (25 - expectedStrokeMeters / 2) * equatorialPixelsPerMeter
+      );
       if (rendered === main) {
         for (const id of ['linestrings', 'polygons-stroke']) {
           const path = children.find(child => child.id.endsWith(id));
           expect(path.props.widthUnits).toBe('meters');
-          expect(path.props.widthScale).toBe(32);
+          expect(path.props.widthScale).toBe(expectedStrokeMeters);
         }
       }
     }

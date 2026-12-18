@@ -22,6 +22,7 @@ export {default as EnhancedLineLayer} from './line-layer/line-layer';
 export {default as SvgIconLayer} from './svg-icon-layer/svg-icon-layer';
 export {default as ArrowHeadLayer, getArrowHeadGeometry} from './arrow-head-layer/arrow-head-layer';
 export {default as FilterArrowExtension} from './deckgl-extensions/filter-arrow-layer';
+export {globeFillPatternModule} from './deckgl-extensions/globe-fill-pattern-module';
 
 export {default as RasterLayer} from './raster/raster-layer/raster-layer';
 export {default as RasterMeshLayer} from './raster/raster-mesh-layer/raster-mesh-layer';

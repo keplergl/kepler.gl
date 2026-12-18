@@ -150,10 +150,61 @@ function getValueForSaving(value: any, ancestors = new Set<object>()): any {
   return saved;
 }
 
+const UNITS_PER_SECOND = [1n, 1000n, 1000000n, 1000000000n];
+const NANOSECONDS_PER_UNIT = [1000000000n, 1000000n, 1000n, 1n];
+
+/**
+ * Format a raw Arrow Timestamp or Time value as an ISO string. Whole
+ * milliseconds keep the Date.toISOString() form; finer units add only the
+ * microsecond or nanosecond digits they need.
+ * @param value Units since the Unix epoch, or since midnight for Time.
+ * @param unit The column's `arrow.TimeUnit`.
+ */
+function arrowTemporalToIsoString(value: bigint, unit: arrow.TimeUnit): string {
+  const perSecond = UNITS_PER_SECOND[unit];
+  let seconds = value / perSecond;
+  let fraction = value % perSecond;
+  if (fraction < 0n) {
+    // BigInt division truncates toward zero; dates before 1970 need the floor.
+    fraction += perSecond;
+    seconds -= 1n;
+  }
+  const fractionText = (fraction * NANOSECONDS_PER_UNIT[unit])
+    .toString()
+    .padStart(9, '0')
+    .replace(/(?:000){1,2}$/, '');
+  // toISOString() ends with '.000Z' for whole seconds.
+  return `${new Date(Number(seconds) * 1000).toISOString().slice(0, -4)}${fractionText}Z`;
+}
+
+const TIME_UNITS_PER_MILLISECOND = [0.001, 1, 1000, 1000000];
+
+/**
+ * Read the stored integers of an Arrow Timestamp or Time column. Reads each
+ * chunk's value buffer instead of building a vector, so columns created by
+ * another Arrow JS instance work too.
+ * @param column An Arrow Timestamp or Time column.
+ * @returns One value per row, or undefined for an unrecognised storage layout.
+ */
+function getStoredTemporalValues(column: arrow.Vector): (bigint | null)[] | undefined {
+  const time32 = arrow.DataType.isTime(column.type) && column.type.bitWidth === 32;
+  const stored: (bigint | null)[] = [];
+  for (const data of column.data) {
+    const {values} = data;
+    const supported = values instanceof BigInt64Array || (time32 && values instanceof Int32Array);
+    if (!supported || values.length < data.length) return undefined;
+    for (let index = 0; index < data.length; ++index) {
+      stored.push(data.getValid(index) ? BigInt(values[index]) : null);
+    }
+  }
+  return stored;
+}
+
 /**
  * TODO Consider moving this cast to ArrowDataContainer?
  * Prepare a data container for export as part of json / html files.
- * 1) Keep numeric columns numeric; convert semantic temporal fields to ISO strings.
+ * 1) Keep numeric columns numeric; convert semantic temporal fields to ISO strings,
+ *    keeping the sub-millisecond digits of Arrow Timestamp and Time units.
  * 2) Geoarrow binary buffers converted to hex wkb
  * 3) Int64 values outside the safe integer range saved as exact decimal strings
  * @param dataContainer A data container to flatten.
@@ -177,15 +228,29 @@ const getAllDataForSaving = (
         continue;
       }
 
-      if (arrow.DataType.isTime(column.type)) {
-        // Arrow Time values are raw units since midnight, unlike Timestamp getters
-        // which already return milliseconds. Time64 getters return BigInt.
-        const divisor = [0.001, 1, 1000, 1000000][column.type.unit];
-        allData.forEach(row => {
+      if (arrow.DataType.isTime(column.type) || arrow.DataType.isTimestamp(column.type)) {
+        // Prefer the stored units: Date.toISOString() keeps only milliseconds, and
+        // nanosecond getters lose digits as JS numbers.
+        const stored = getStoredTemporalValues(column);
+        const {unit} = column.type;
+        const isTime = arrow.DataType.isTime(column.type);
+        allData.forEach((row, rowIndex) => {
+          if (stored) {
+            const value = stored[rowIndex];
+            row[columnIndex] = value === null ? null : arrowTemporalToIsoString(value, unit);
+            return;
+          }
+          // Unrecognised storage: format the getter's millisecond value.
+          // Time getters return raw units since midnight, unlike Timestamp getters.
           const value = row[columnIndex];
-          row[columnIndex] = value == null ? null : new Date(Number(value) / divisor).toISOString();
+          row[columnIndex] =
+            value == null
+              ? null
+              : new Date(
+                  isTime ? Number(value) / TIME_UNITS_PER_MILLISECOND[unit] : value
+                ).toISOString();
         });
-      } else if (arrow.DataType.isTimestamp(column.type) || arrow.DataType.isDate(column.type)) {
+      } else if (arrow.DataType.isDate(column.type)) {
         allData.forEach(row => {
           const value = row[columnIndex];
           row[columnIndex] = value == null ? null : new Date(value).toISOString();
