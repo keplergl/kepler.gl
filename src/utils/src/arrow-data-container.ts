@@ -233,11 +233,12 @@ export function compactArrowTable(table: arrow.Table, maxArrowBatches?: number):
       const storageType = timestampStorageType(type);
       // Timestamp getters return JS-number milliseconds, which round micro- and
       // nanosecond values. Rebuild their raw Int64 storage, then restore the type.
+      // Logical children keep null items inside list cells null.
       columns[key] =
         storageType === type
           ? compactArrowVector(column, type)
           : rowEditStorageVector(
-              compactArrowVector(rowEditStorageVector(column, storageType), storageType),
+              compactArrowVector(rowEditStorageVector(column, storageType), storageType, true),
               type
             );
       columnNames.push(key);

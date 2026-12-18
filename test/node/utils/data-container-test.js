@@ -1374,6 +1374,42 @@ test('compactArrowTable -> nested timestamps keep exact source storage', t => {
   t.end();
 });
 
+test('compactArrowTable -> null items inside timestamp list cells stay null', t => {
+  const type = new arrow.TimestampNanosecond('UTC');
+  const nested = new arrow.List(new arrow.Field('time', type, true));
+  // One list cell per batch; the first cell holds a null item between two values.
+  const batch = values =>
+    new arrow.Table({
+      times: arrow.makeVector({
+        type: nested,
+        valueOffsets: new Int32Array([0, values.length]),
+        child: arrow.makeData({
+          type,
+          length: values.length,
+          nullCount: values.filter(value => value === null).length,
+          nullBitmap: new Uint8Array([
+            values.reduce((bits, value, i) => (value === null ? bits : bits | (1 << i)), 0)
+          ]),
+          data: new BigInt64Array(values.map(value => value ?? 0n))
+        })
+      })
+    });
+  const expected = [1700000000000000123n, null, 1700000000000000456n, 1700000000000000789n];
+  const source = batch(expected.slice(0, 3)).concat(batch(expected.slice(3)));
+  const compacted = compactArrowTable(source, 1);
+
+  t.equal(compacted.batches.length, 1, 'timestamp list column collapses to one batch');
+  const items = compacted.batches[0].data.children[0].children[0];
+  t.deepEqual(
+    Array.from({length: items.length}, (_, i) =>
+      items.getValid(i) ? items.values[items.offset + i] : null
+    ),
+    expected,
+    'null list items stay null and the other items keep exact values'
+  );
+  t.end();
+});
+
 test('Arrow deletion counts only retained nested dictionary entries toward capacity', t => {
   const batch = prefix => {
     const dictionary = arrow.vectorFromArray(
