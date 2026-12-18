@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {render, screen} from '@testing-library/react';
+import {cleanup, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {theme} from '@kepler.gl/styles';
 import {ChartRenderer} from './chart-views';
@@ -74,6 +74,34 @@ describe('LineChartView', () => {
     expect(screen.getByText('2020-01-01')).toBeInTheDocument();
     expect(screen.getByText('2020-01-16')).toBeInTheDocument();
     expect(screen.getByText('2020-01-31')).toBeInTheDocument();
+  });
+
+  test('labels sub-minute time axes with seconds and sub-second ones with milliseconds', () => {
+    renderLine(
+      [0, 2500, 5000, 7500, 10000].map(ms => bin(`t${ms}`, ms, {position: ms})),
+      true
+    );
+    for (const label of ['00:00:00', '00:00:03', '00:00:06', '00:00:10']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    cleanup();
+
+    renderLine(
+      [0, 250, 500, 750].map(ms => bin(`t${ms}`, ms, {position: ms})),
+      true
+    );
+    for (const label of ['00:00:00.000', '00:00:00.250', '00:00:00.500', '00:00:00.750']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+  });
+
+  test('draws a single valid value as a dot instead of an empty state', () => {
+    const {container} = renderLine([bin('only', 5, {position: Date.UTC(2020, 0, 1, 6)})], true);
+    expect(screen.queryByText('Need at least two points for a line chart.')).toBeNull();
+    expect(screen.getByLabelText('only: 5')).toBeInTheDocument();
+    const dot = container.querySelector('circle.line-chart__point')!;
+    expect(dot.getAttribute('r')).not.toBe('0');
+    expect(screen.getByText('01-01 06:00')).toBeInTheDocument();
   });
 
   test('shows an empty state when every value is missing', () => {
