@@ -44,17 +44,17 @@ export function RasterBandChart({
   isRgba?: boolean;
   /** Values a WMS GetFeatureInfo response reported for the clicked point. */
   isWms?: boolean;
-  /** Overrides the default band, channel or reading heading. */
+  /** Overrides the default band or channel heading. */
   title?: string;
 }) {
   const intl = useIntl();
-  const title =
-    customTitle ||
-    (isWms
-      ? intl.formatMessage({id: 'mapPopover.reportedValues', defaultMessage: 'Reported values'})
-      : isRgba
-      ? intl.formatMessage({id: 'mapPopover.rgbaChannels', defaultMessage: 'RGBA channels'})
-      : intl.formatMessage({id: 'mapPopover.bandValues', defaultMessage: 'Band values'}));
+  const title = customTitle
+    ? customTitle
+    : isWms
+    ? intl.formatMessage({id: 'mapPopover.reportedValues', defaultMessage: 'Reported values'})
+    : isRgba
+    ? intl.formatMessage({id: 'mapPopover.rgbaChannels', defaultMessage: 'RGBA channels'})
+    : intl.formatMessage({id: 'mapPopover.bandValues', defaultMessage: 'Band values'});
   const repeatedNames = new Set(bands.map(band => band.name)).size !== bands.length;
   const bins = bands.map(({name, value}, i) => ({
     key: repeatedNames ? `${i + 1}. ${name}` : name,
