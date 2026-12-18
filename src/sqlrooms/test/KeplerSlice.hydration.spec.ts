@@ -14,7 +14,12 @@ import {addDataToMap, loadMapStyles, removeLayer} from '@kepler.gl/actions';
 import type {KeplerSliceConfig} from '../src/config';
 import {createStore} from 'zustand';
 import {tableFromArrays, type Table} from 'apache-arrow';
-import {createKeplerSlice, type KeplerSliceState} from '../src/KeplerSlice';
+import {
+  createDefaultKeplerConfig,
+  createKeplerSlice,
+  hasMapId,
+  type KeplerSliceState
+} from '../src/KeplerSlice';
 import type {DataTable} from '@sqlrooms/duckdb-core';
 import {makeQualifiedTableName} from '@sqlrooms/duckdb-core';
 
@@ -589,5 +594,107 @@ describe('Kepler config hydration', () => {
     await settle(store.getState().kepler.syncKeplerDatasets());
     expect(Object.keys(store.getState().kepler.map.tooltip!.visState.datasets)).toEqual(['points']);
     expect(store.getState().kepler.map.tooltip!.visState.interactionToBeMerged).toEqual({});
+  });
+});
+
+describe('Kepler map lifecycle', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  const savedMaps = (store: TestStore) =>
+    store.getState().kepler.config.maps.map(({id, name}) => ({id, name}));
+
+  it('creates a saved map with runtime state and an optional fixed id', async () => {
+    const {store} = createTestStore();
+
+    const generatedId = store.getState().kepler.createMap();
+    store.getState().kepler.createMap('Second', {id: 'second'});
+    await settle();
+
+    expect(generatedId).toEqual(expect.any(String));
+    expect(savedMaps(store)).toEqual([
+      {id: generatedId, name: 'Untitled Map'},
+      {id: 'second', name: 'Second'}
+    ]);
+    expect(Object.keys(store.getState().kepler.map)).toEqual([generatedId, 'second']);
+    expect(store.getState().kepler.forwardDispatch.second).toEqual(expect.any(Function));
+  });
+
+  it('reuses an existing map id, renaming it only when a new name is given', async () => {
+    const {store} = createTestStore();
+    store.getState().kepler.createMap('Original', {id: 'm'});
+    const mapState = store.getState().kepler.map.m;
+
+    store.getState().kepler.ensureMap('m');
+    expect(savedMaps(store)).toEqual([{id: 'm', name: 'Original'}]);
+
+    store.getState().kepler.createMap('Renamed', {id: 'm'});
+    await settle();
+
+    expect(savedMaps(store)).toEqual([{id: 'm', name: 'Renamed'}]);
+    expect(store.getState().kepler.map.m).toBe(mapState);
+  });
+
+  it('renames only the target map and ignores unknown ids', () => {
+    const {store} = createTestStore({maps: [savedMap('a', []), savedMap('b', [])]});
+
+    store.getState().kepler.renameMap('b', 'Better name');
+    store.getState().kepler.renameMap('missing', 'Ghost');
+
+    expect(savedMaps(store)).toEqual([
+      {id: 'a', name: 'a'},
+      {id: 'b', name: 'Better name'}
+    ]);
+  });
+
+  it('deletes the saved entry, runtime state and dispatcher of only one map', async () => {
+    const {store} = createTestStore();
+    store.getState().kepler.createMap('A', {id: 'a'});
+    store.getState().kepler.createMap('B', {id: 'b'});
+    await settle();
+
+    store.getState().kepler.deleteMap('a');
+
+    expect(savedMaps(store)).toEqual([{id: 'b', name: 'B'}]);
+    expect(Object.keys(store.getState().kepler.map)).toEqual(['b']);
+    expect(Object.keys(store.getState().kepler.forwardDispatch)).toEqual(['b']);
+  });
+
+  it('registers runtime state for an unsaved map once without adding a saved entry', () => {
+    const {store} = createTestStore();
+
+    store.getState().kepler.registerKeplerMapIfNotExists('scratch');
+    const mapState = store.getState().kepler.map.scratch;
+    store.getState().kepler.registerKeplerMapIfNotExists('scratch');
+
+    expect(mapState).toBeDefined();
+    expect(store.getState().kepler.map.scratch).toBe(mapState);
+    expect(store.getState().kepler.config.maps).toEqual([]);
+  });
+
+  it('creates a default config with one untitled map unless maps are provided', () => {
+    const config = createDefaultKeplerConfig();
+    expect(config.maps).toEqual([
+      expect.objectContaining({id: expect.any(String), name: 'Untitled Map'})
+    ]);
+    expect(createDefaultKeplerConfig().maps[0]!.id).not.toBe(config.maps[0]!.id);
+
+    const maps = [savedMap('saved', [])];
+    expect(createDefaultKeplerConfig({maps}).maps.map(m => m.id)).toEqual(['saved']);
+  });
+
+  it.each([
+    [{type: 'a', payload: {meta: {_id_: 'map'}}}, true],
+    [{type: 'a', payload: {meta: {_id_: 1}}}, false],
+    [{type: 'a', payload: {meta: null}}, false],
+    [{type: 'a', payload: null}, false],
+    [{type: 'a'}, false],
+    [{payload: {meta: {_id_: 'map'}}}, false],
+    [null, false]
+  ])('recognizes map-scoped actions: %j -> %s', (action, expected) => {
+    expect(hasMapId(action)).toBe(expected);
   });
 });
