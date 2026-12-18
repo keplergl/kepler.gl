@@ -14,6 +14,7 @@ import {
 import {device} from '@deck.gl/test-utils';
 import {visStateSchemaV1} from '@kepler.gl/schemas';
 import {iconAngleAccessor} from '../../../src/layers/src/icon-layer/icon-layer';
+import {LABEL_FEATURE_GAP} from '../../../src/layers/src/layer-text-label';
 import React from 'react';
 import {mount} from 'enzyme';
 import Window from 'global/window';
@@ -613,7 +614,10 @@ test('#IconLayer -> renderLayer', t => {
         // anchor: 'middle', alignment: 'bottom'
         const expectedPixelOffset1 = [
           0 * (pixelRadius + padding),
-          1 * (pixelRadius + padding + DEFAULT_TEXT_LABEL.size)
+          1 *
+            (pixelRadius +
+              LABEL_FEATURE_GAP +
+              DEFAULT_TEXT_LABEL.size * PROJECTED_PIXEL_SIZE_MULTIPLIER)
         ];
 
         t.deepEqual(

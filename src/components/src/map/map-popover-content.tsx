@@ -14,7 +14,7 @@ const LayerChartHover = lazy(() => import('./charts/layer-chart-hover'));
 
 MapPopoverContentFactory.deps = [LayerHoverInfoFactory, CoordinateInfoFactory];
 
-type MapPopoverContentProps = {
+export type MapPopoverContentProps = {
   frozen?: boolean;
   coordinate: [number, number] | boolean;
   layerHoverProp: LayerHoverProp | null;

@@ -1,8 +1,8 @@
 {
   "name": "kepler-gl",
   "displayName": "kepler.gl",
-  "description": "kepler.gl skills for AI assistants: create standalone HTML maps from Python data with keplergl, and drive a live kepler.gl map with map.* commands (layers, time animation, basemaps).",
-  "version": "0.1.0",
+  "description": "Create interactive HTML maps from geographic data, write Python map scripts or edit an attached WebMCP map. Common CSV and GeoJSON maps need only Python 3.9+.",
+  "version": "0.2.0",
   "author": {
     "name": "kepler.gl"
   },
@@ -23,6 +23,10 @@
     "mcp"
   ],
   "category": "data-visualization",
-  "tags": ["maps", "geospatial", "agent-skills"],
+  "tags": [
+    "maps",
+    "geospatial",
+    "agent-skills"
+  ],
   "skills": "./skills/"
 }

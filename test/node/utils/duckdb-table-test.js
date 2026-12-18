@@ -3,6 +3,7 @@
 
 import test from 'tape';
 import * as arrow from 'apache-arrow';
+import {processKeplerglJSON} from '@kepler.gl/processors';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 
 import {KeplerGlDuckDbTable} from '../../../src/duckdb/src/table/duckdb-table';
@@ -61,6 +62,100 @@ test('KeplerGlDuckDbTable -> importRowData maps ordinary Kepler field types', as
   t.ok(query.includes("'epoch_seconds': 'INTEGER'"), 'preserves a numeric timestamp column type');
   t.ok(query.includes("'metadata': 'JSON'"), 'preserves an explicit DuckDB column type');
   t.notOk(query.includes('undefined'), 'does not interpolate an undefined column type');
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> reopened saved maps keep sub-millisecond timestamps', async t => {
+  const first = '2024-01-01T00:00:00.123456Z';
+  const second = '2024-01-01T00:00:00.123457Z';
+  const nanos = '2024-01-01T00:00:00.123456789Z';
+  const offset = '2024-01-01T02:00:00.5+02:00';
+  const loaded = processKeplerglJSON({
+    datasets: [
+      {
+        version: 'v1',
+        data: {
+          id: 'events',
+          label: 'Events',
+          fields: [
+            {name: 'observed_at', type: 'timestamp', format: 'X', analyzerType: 'DATETIME'},
+            {
+              name: 'local_time',
+              type: 'timestamp',
+              format: 'YYYY-MM-DDTHH:mm:ss.SSSZ',
+              analyzerType: 'DATETIME'
+            }
+          ],
+          allData: [
+            [first, offset],
+            [second, null],
+            [nanos, null]
+          ]
+        }
+      }
+    ],
+    config: {version: 'v1', config: {}}
+  });
+  let registered;
+  let query;
+
+  await importRowData(loaded.datasets[0].data, {
+    db: {
+      registerFileText: async (_name, contents) => {
+        registered = JSON.parse(contents);
+      }
+    },
+    c: {
+      query: async sql => {
+        query = sql;
+      }
+    }
+  });
+
+  t.deepEqual(
+    registered.map(row => row.observed_at),
+    [first, second, nanos],
+    'passes saved UTC strings to DuckDB without truncating them to milliseconds'
+  );
+  t.notEqual(
+    registered[0].observed_at,
+    registered[1].observed_at,
+    'keeps timestamps that differ only in microseconds distinct'
+  );
+  t.deepEqual(
+    registered.map(row => row.local_time),
+    ['2024-01-01T00:00:00.500Z', null, null],
+    'still normalizes offsets, which DuckDB TIMESTAMP ignores'
+  );
+  t.ok(query.includes("'observed_at': 'TIMESTAMP'"), 'imports a native timestamp column');
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> importRowData reads UTC strings with a custom field format', async t => {
+  let registered;
+  await importRowData(
+    {
+      fields: [
+        {name: 'day_first', type: 'timestamp', format: 'YYYY-DD-MMTHH:mm:ss.SSSZ'},
+        {name: 'iso', type: 'timestamp', format: 'YYYY-M-DTHH:mm:ss.SSSSZ'}
+      ],
+      rows: [['2024-02-01T00:00:00.123Z', '2024-02-01T00:00:00.123456Z']]
+    },
+    {
+      db: {
+        registerFileText: async (_name, contents) => {
+          registered = JSON.parse(contents);
+        }
+      },
+      c: {query: async () => {}}
+    }
+  );
+
+  t.deepEqual(
+    registered,
+    [{day_first: '2024-01-02T00:00:00.123Z', iso: '2024-02-01T00:00:00.123456Z'}],
+    'parses with a non-ISO format and passes ISO-format strings through'
+  );
   t.end();
 });
 

@@ -15,11 +15,14 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const PLUGIN_DIR = path.join(ROOT, 'plugins', 'kepler.gl');
-const MANIFESTS = {
-  claude: path.join(PLUGIN_DIR, '.claude-plugin', 'plugin.json'),
-  portable: path.join(PLUGIN_DIR, 'plugin.json'),
-  cursor: path.join(PLUGIN_DIR, '.cursor-plugin', 'plugin.json')
-};
+const LIVE_DIR = path.join(ROOT, 'plugins', 'kepler-gl-live');
+const PLUGINS = new Map([
+  [
+    'kepler-gl',
+    {dir: PLUGIN_DIR, skills: ['interactive-maps', 'kepler-gl-app', 'keplergl-python']}
+  ],
+  ['kepler-gl-live', {dir: LIVE_DIR, skills: ['animation-storytelling', 'live-map']}]
+]);
 const MARKETPLACES = {
   claude: path.join(ROOT, '.claude-plugin', 'marketplace.json'),
   codex: path.join(ROOT, '.agents', 'plugins', 'marketplace.json')
@@ -66,8 +69,8 @@ function readFrontmatter(file) {
   return {data, body: text.slice(match[0].length)};
 }
 
-function skillDirs() {
-  const dir = path.join(PLUGIN_DIR, 'skills');
+function skillDirs(pluginDir) {
+  const dir = path.join(pluginDir, 'skills');
   if (!isDir(dir)) return [];
   return fs
     .readdirSync(dir)
@@ -116,95 +119,134 @@ function checkLocalSource(source, label, expectedDir) {
 
 // --- 1. Manifests parse and agree on identity ------------------------------
 
-const manifests = {};
-for (const [label, file] of Object.entries(MANIFESTS)) {
-  const json = readJson(file, `${label} manifest`);
-  if (json) manifests[label] = json;
-}
+function validatePlugin(name, {dir, skills}) {
+  const files = {
+    claude: path.join(dir, '.claude-plugin', 'plugin.json'),
+    portable: path.join(dir, 'plugin.json')
+  };
+  if (dir === PLUGIN_DIR) files.cursor = path.join(dir, '.cursor-plugin', 'plugin.json');
+  const manifests = {};
+  for (const [label, file] of Object.entries(files)) {
+    const json = readJson(file, `${label} manifest`);
+    if (json) manifests[label] = json;
+  }
 
-if (Object.keys(manifests).length === Object.keys(MANIFESTS).length) {
-  const identity = {};
-  for (const [label, json] of Object.entries(manifests)) {
-    identity[label] = {
-      name: json.name,
-      version: json.version,
-      description: normalize(json.description)
-    };
-    if (!json.description) fail(`${label} manifest: missing description`);
-    if (!json.version) fail(`${label} manifest: missing version`);
-    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(json.version || '')) {
-      fail(`${label} manifest: version "${json.version}" is not semver`);
-    }
-  }
-  const reference = identity.claude;
-  for (const [label, value] of Object.entries(identity)) {
-    if (value.name !== reference.name) {
-      fail(`${label} manifest: name "${value.name}" != "${reference.name}"`);
-    }
-    if (value.version !== reference.version) {
-      fail(`${label} manifest: version "${value.version}" != "${reference.version}"`);
-    }
-    if (value.description !== reference.description) {
-      fail(`${label} manifest: description differs from the Claude manifest`);
-    }
-  }
-  // Claude.ai marketplace sync and Codex both require a kebab-case id; the
-  // display name ("kepler.gl") lives in the Cursor and OpenAI metadata.
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(reference.name || '')) {
-    fail(`plugin name "${reference.name}" is not kebab-case`);
-  } else {
-    pass(`manifests agree on name/version/description (${reference.name}@${reference.version})`);
-  }
-}
-
-// --- 2. Portable (Codex / Agent Plugins) manifest --------------------------
-
-if (manifests.portable) {
-  const portable = manifests.portable;
-  if (portable.$schema !== AGENT_PLUGINS_SCHEMA) {
-    fail(`portable manifest: $schema must be exactly ${AGENT_PLUGINS_SCHEMA}`);
-  } else {
-    pass('portable manifest: $schema is the Agent Plugins 1.0.0 schema');
-  }
-  if (
-    !portable.name ||
-    !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(portable.name) ||
-    portable.name.includes('--') ||
-    portable.name.includes('..')
-  ) {
-    fail(`portable manifest: name "${portable.name}" violates the Agent Plugins name rules`);
-  }
-  if (portable.author && typeof portable.author !== 'object') {
-    fail('portable manifest: author must be an object ({name, email, url})');
-  }
-  const openai = portable.extensions && portable.extensions['com.openai'];
-  if (!openai || typeof openai !== 'object') {
-    fail('portable manifest: missing extensions["com.openai"]');
-  } else if (!openai.interface || typeof openai.interface !== 'object') {
-    fail('portable manifest: extensions["com.openai"].interface must be an object');
-  } else {
-    const ui = openai.interface;
-    for (const key of ['displayName', 'shortDescription', 'category']) {
-      if (!ui[key]) fail(`portable manifest: extensions["com.openai"].interface.${key} is missing`);
-    }
-    if (ui.brandColor && !/^#[0-9A-Fa-f]{6}$/.test(ui.brandColor)) {
-      fail(`portable manifest: brandColor "${ui.brandColor}" is not #RRGGBB`);
-    }
-    if (ui.defaultPrompt && !Array.isArray(ui.defaultPrompt)) {
-      fail('portable manifest: interface.defaultPrompt must be an array');
-    }
-    for (const key of ['composerIcon', 'logo']) {
-      const asset = ui[key];
-      if (!asset) continue;
-      if (!asset.startsWith('./')) {
-        fail(`portable manifest: interface.${key} must start with "./"`);
-      } else if (!isFile(path.join(PLUGIN_DIR, asset))) {
-        fail(`portable manifest: interface.${key} -> ${asset} does not exist`);
+  if (Object.keys(manifests).length === Object.keys(files).length) {
+    const identity = {};
+    for (const [label, json] of Object.entries(manifests)) {
+      if ([json, ...Object.values(json.extensions || {})].some(section =>
+        section && Object.hasOwn(section, 'mcpServers')
+      )) {
+        fail(name + ' ' + label + ': inline MCP configuration is prohibited');
+      }
+      identity[label] = {
+        name: json.name,
+        version: json.version,
+        description: normalize(json.description)
+      };
+      if (!json.description) fail(`${label} manifest: missing description`);
+      if (!json.version) fail(`${label} manifest: missing version`);
+      if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(json.version || '')) {
+        fail(`${label} manifest: version "${json.version}" is not semver`);
       }
     }
-    pass('portable manifest: com.openai interface metadata is complete');
+    const reference = identity.claude;
+    if (reference.name !== name) fail(`${name}: wrong manifest id ${reference.name}`);
+    for (const [label, value] of Object.entries(identity)) {
+      if (value.name !== reference.name) {
+        fail(`${label} manifest: name "${value.name}" != "${reference.name}"`);
+      }
+      if (value.version !== reference.version) {
+        fail(`${label} manifest: version "${value.version}" != "${reference.version}"`);
+      }
+      if (value.description !== reference.description) {
+        fail(`${label} manifest: description differs from the Claude manifest`);
+      }
+    }
+    // Claude.ai marketplace sync and Codex both require a kebab-case id; the
+    // display name ("kepler.gl") lives in the Cursor and OpenAI metadata.
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(reference.name || '')) {
+      fail(`plugin name "${reference.name}" is not kebab-case`);
+    } else {
+      pass(`manifests agree on name/version/description (${reference.name}@${reference.version})`);
+    }
   }
+
+  // --- 2. Portable (Codex / Agent Plugins) manifest --------------------------
+
+  if (manifests.portable) {
+    const portable = manifests.portable;
+    if (portable.$schema !== AGENT_PLUGINS_SCHEMA) {
+      fail(`portable manifest: $schema must be exactly ${AGENT_PLUGINS_SCHEMA}`);
+    } else {
+      pass('portable manifest: $schema is the Agent Plugins 1.0.0 schema');
+    }
+    if (
+      !portable.name ||
+      !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(portable.name) ||
+      portable.name.includes('--') ||
+      portable.name.includes('..')
+    ) {
+      fail(`portable manifest: name "${portable.name}" violates the Agent Plugins name rules`);
+    }
+    if (portable.author && typeof portable.author !== 'object') {
+      fail('portable manifest: author must be an object ({name, email, url})');
+    }
+    const openai = portable.extensions && portable.extensions['com.openai'];
+    if (!openai || typeof openai !== 'object') {
+      fail('portable manifest: missing extensions["com.openai"]');
+    } else if (!openai.interface || typeof openai.interface !== 'object') {
+      fail('portable manifest: extensions["com.openai"].interface must be an object');
+    } else {
+      const ui = openai.interface;
+      if (ui.shortDescription?.length > 30) fail(`${name}: shortDescription exceeds 30 characters`);
+      for (const key of ['displayName', 'shortDescription', 'category']) {
+        if (!ui[key])
+          fail(`portable manifest: extensions["com.openai"].interface.${key} is missing`);
+      }
+      if (ui.brandColor && !/^#[0-9A-Fa-f]{6}$/.test(ui.brandColor)) {
+        fail(`portable manifest: brandColor "${ui.brandColor}" is not #RRGGBB`);
+      }
+      if (ui.defaultPrompt && !Array.isArray(ui.defaultPrompt)) {
+        fail('portable manifest: interface.defaultPrompt must be an array');
+      }
+      for (const key of ['composerIcon', 'logo']) {
+        const asset = ui[key];
+        if (!asset) continue;
+        if (!asset.startsWith('./')) {
+          fail(`portable manifest: interface.${key} must start with "./"`);
+        } else if (!isFile(path.join(dir, asset))) {
+          fail(`portable manifest: interface.${key} -> ${asset} does not exist`);
+        }
+      }
+      pass('portable manifest: com.openai interface metadata is complete');
+    }
+  }
+
+  const found = skillDirs(dir);
+  if (found.join(',') !== skills.join(','))
+    fail(`${name}: expected skills ${skills}, found ${found}`);
+  for (const skill of found) {
+    const file = path.join(dir, 'skills', skill, 'SKILL.md');
+    const header = isFile(file) && readFrontmatter(file);
+    if (!header || header.data.name !== skill || !header.data.description) {
+      fail(`${name}: missing or invalid SKILL.md for ${skill}`);
+    }
+  }
+  const declared = manifests.claude?.skills;
+  if (
+    declared !== undefined &&
+    (!Array.isArray(declared) ||
+      declared.slice().sort().join(',') !== found.map(skill => './skills/' + skill).join(','))
+  ) {
+    fail(`${name}: Claude skills must match the installed folders`);
+  }
+  return manifests;
 }
+
+const checked = new Map();
+for (const [name, plugin] of PLUGINS) checked.set(name, validatePlugin(name, plugin));
+const manifests = checked.get('kepler-gl');
 
 // --- 3. Cursor manifest ----------------------------------------------------
 
@@ -268,49 +310,50 @@ if (isFile(path.join(PLUGIN_DIR, 'cursor-plugin.json'))) {
   fail('plugins/kepler.gl/cursor-plugin.json is a legacy path — use .cursor-plugin/plugin.json');
 }
 
-// --- 4. Skill discovery and frontmatter -----------------------------------
+// --- 4. Only Live can start a bridge ---------------------------------------
 
-const dirs = skillDirs();
-const foundSkills = {};
-if (dirs.length !== 2) {
-  fail(`skills/: expected 2 skill directories, found ${dirs.length} (${dirs.join(', ')})`);
+for (const filename of ['.mcp.json', 'mcp.json']) {
+  if (fs.existsSync(path.join(PLUGIN_DIR, filename))) fail('kepler-gl must stay skills-only');
 }
-for (const dir of dirs) {
-  const skillFile = path.join(PLUGIN_DIR, 'skills', dir, 'SKILL.md');
-  if (!isFile(skillFile)) {
-    fail(`skills/${dir}: missing SKILL.md`);
-    continue;
-  }
-  const frontmatter = readFrontmatter(skillFile);
-  if (!frontmatter) {
-    fail(`skills/${dir}: SKILL.md has no YAML frontmatter`);
-    continue;
-  }
-  const {name, description} = frontmatter.data;
-  if (!name) fail(`skills/${dir}: frontmatter is missing "name"`);
-  else if (name !== dir) {
-    fail(`skills/${dir}: frontmatter name "${name}" must match the directory name`);
-  }
-  if (!description) fail(`skills/${dir}: frontmatter is missing "description"`);
-  if (name && description) foundSkills[name] = frontmatter;
-}
-
 const appSkillYaml = path.join(PLUGIN_DIR, 'skills', 'kepler-gl-app', 'skill.yaml');
-if (foundSkills['kepler-gl-app'] && isFile(appSkillYaml)) {
-  fail(
-    'skills/kepler-gl-app: skill.yaml must not exist — skill metadata lives in the SKILL.md frontmatter'
-  );
+if (isFile(appSkillYaml)) fail('Use SKILL.md frontmatter for plugin discovery');
+const portableMcp = readJson(path.join(LIVE_DIR, 'mcp.json'), 'Live portable MCP');
+const claudeMcp = readJson(path.join(LIVE_DIR, '.mcp.json'), 'Live Claude MCP');
+const {isDeepStrictEqual} = require('node:util');
+function liveServer(root) {
+  const version = '3.3.0-alpha.38';
+  return {
+    command: 'npx',
+    args: [
+      '-y',
+      '--legacy-peer-deps',
+      '--ignore-scripts',
+      '--package=@kepler.gl/mcp@' + version,
+      '--package=@babel/runtime@7.28.4',
+      '--',
+      'node',
+      root + '/bridge.cjs',
+      version
+    ]
+  };
 }
 
-if (manifests.claude && Array.isArray(manifests.claude.skills)) {
-  for (const entry of manifests.claude.skills) {
-    if (!isDir(path.join(PLUGIN_DIR, entry))) {
-      fail(`claude manifest: skills entry ${entry} does not exist`);
-    }
+const portableRoot = '${PLUGIN_ROOT}';
+const expectedPortable = {
+  $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+  mcpServers: {
+    'kepler-gl-live': {...liveServer(portableRoot), cwd: portableRoot, type: 'stdio'}
   }
-  if (manifests.claude.skills.length === 2) {
-    pass('claude manifest: both skill directories are declared');
-  }
+};
+const expectedClaude = {
+  mcpServers: {'kepler-gl-live': liveServer('${CLAUDE_PLUGIN_ROOT}')}
+};
+if (
+  !isDeepStrictEqual(portableMcp, expectedPortable) ||
+  !isDeepStrictEqual(claudeMcp, expectedClaude) ||
+  !isFile(path.join(LIVE_DIR, 'bridge.cjs'))
+) {
+  fail('Live requires exactly one kepler-gl-live server with the pinned stdio command');
 }
 
 // --- 5. Shared blocks stay identical --------------------------------------
@@ -350,21 +393,12 @@ if (isFile(appSkill) && isFile(sourceSkill)) {
   } else {
     pass('kepler-gl-app body matches src/mcp/skill/kepler/SKILL.md');
   }
-
-  const skillYaml = path.join(ROOT, 'src', 'mcp', 'skill', 'kepler', 'skill.yaml');
-  if (isFile(skillYaml)) {
-    const description = (readText(skillYaml).match(/^description:\s*(.+)$/m) || [])[1];
-    if (!description) {
-      fail('src/mcp/skill/kepler/skill.yaml: could not read description');
-    } else if (normalize(app.data.description) !== normalize(description)) {
-      fail(
-        'skills/kepler-gl-app/SKILL.md frontmatter description differs from ' +
-          'src/mcp/skill/kepler/skill.yaml (keep the two in sync)'
-      );
-    } else {
-      pass('kepler-gl-app description matches src/mcp/skill/kepler/skill.yaml');
-    }
-  }
+}
+// Discovery descriptions are scoped to each client. Only the command guide
+// must be identical to the guide served by the running app.
+const fallback = path.join(LIVE_DIR, 'skills/live-map/references/map-management.md');
+if (!isFile(sourceSkill) || !isFile(fallback) || readText(sourceSkill) !== readText(fallback)) {
+  fail('Refresh the live-map fallback from src/mcp/skill/kepler/SKILL.md');
 }
 
 // --- 7. Python skill references resolve -----------------------------------
@@ -388,43 +422,25 @@ if (isFile(pythonSkill)) {
 
 // --- 8. Marketplaces point at the plugin ----------------------------------
 
-const claudeMarketplace = readJson(MARKETPLACES.claude, 'claude marketplace');
-if (claudeMarketplace) {
-  const errorsBefore = errors.length;
-  if (!claudeMarketplace.name) fail('claude marketplace: missing name');
-  if (!claudeMarketplace.owner || !claudeMarketplace.owner.name) {
-    fail('claude marketplace: missing owner.name');
-  }
-  const entries = claudeMarketplace.plugins || [];
-  if (entries.length !== 1) fail(`claude marketplace: expected 1 plugin, found ${entries.length}`);
-  for (const entry of entries) {
-    if (!entry.name) fail('claude marketplace: plugin entry is missing name');
-    if (manifests.portable && entry.name !== manifests.portable.name) {
-      fail(
-        `claude marketplace: plugin "${entry.name}" != manifest name "${manifests.portable.name}"`
-      );
+for (const [client, file] of Object.entries(MARKETPLACES)) {
+  const label = client + ' marketplace';
+  const catalog = readJson(file, label);
+  if (!catalog) continue;
+  if (catalog.name !== 'kepler-gl') fail(`${label}: preserve the kepler-gl marketplace name`);
+  if (client === 'claude' && !catalog.owner?.name) fail(`${label}: missing owner.name`);
+  const missing = new Set(PLUGINS.keys());
+  for (const entry of catalog.plugins || []) {
+    if (!missing.delete(entry.name)) {
+      fail(`${label}: duplicate or unknown plugin ${entry.name}`);
+      continue;
     }
-    checkLocalSource(entry.source, 'claude marketplace', PLUGIN_DIR);
-  }
-  if (errors.length === errorsBefore) pass('claude marketplace points at plugins/kepler.gl');
-}
-
-const codexMarketplace = readJson(MARKETPLACES.codex, 'codex marketplace');
-if (codexMarketplace) {
-  const errorsBefore = errors.length;
-  if (!codexMarketplace.name) fail('codex marketplace: missing name');
-  const entries = codexMarketplace.plugins || [];
-  if (entries.length !== 1) fail(`codex marketplace: expected 1 plugin, found ${entries.length}`);
-  for (const entry of entries) {
-    if (!entry.name) fail('codex marketplace: plugin entry is missing name');
-    if (!entry.category) fail('codex marketplace: plugin entry is missing category');
-    if (manifests.portable && entry.name !== manifests.portable.name) {
-      fail(
-        `codex marketplace: plugin "${entry.name}" != manifest name "${manifests.portable.name}"`
-      );
+    checkLocalSource(entry.source, label, PLUGINS.get(entry.name).dir);
+    if (entry.description !== checked.get(entry.name).portable?.description) {
+      fail(`${label}: stale description for ${entry.name}`);
     }
-    if (entry.policy) {
-      const {installation, authentication} = entry.policy;
+    if (client === 'codex') {
+      if (!entry.category) fail('codex marketplace: plugin entry is missing category');
+      const {installation, authentication} = entry.policy || {};
       if (!['NOT_AVAILABLE', 'AVAILABLE', 'INSTALLED_BY_DEFAULT'].includes(installation)) {
         fail(`codex marketplace: invalid policy.installation "${installation}"`);
       }
@@ -432,9 +448,8 @@ if (codexMarketplace) {
         fail(`codex marketplace: invalid policy.authentication "${authentication}"`);
       }
     }
-    checkLocalSource(entry.source, 'codex marketplace', PLUGIN_DIR);
   }
-  if (errors.length === errorsBefore) pass('codex marketplace points at plugins/kepler.gl');
+  if (missing.size) fail(`${label}: missing ${[...missing].join(', ')}`);
 }
 
 // --- Report ---------------------------------------------------------------

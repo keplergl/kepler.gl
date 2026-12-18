@@ -240,6 +240,17 @@ export type ColorRangeConfig = {
 };
 
 export type ColorMap = [string[] | number[] | string | number | null, HexColor][];
+
+/** Field values, or the values of one class, mapped to a fill pattern type. */
+export type PatternMap = [(string | number)[], string][];
+
+/** Range of a pattern visual channel: one pattern per class or value. */
+export type PatternRange = {
+  /** Patterns used in turn by the automatic scales (ordinal, quantize, quantile). */
+  patterns: string[];
+  /** Explicit value-to-pattern assignment, used by the customOrdinal scale. */
+  patternMap?: PatternMap | null;
+};
 // Key is HexColor but as key we can use only string
 export type ColorLegends = {[key: HexColor]: string};
 

@@ -1,0 +1,58 @@
+{
+  "html": {
+    "prompt": "请把 stops.csv 里的门店画在交互式地图上，用颜色表示 visits，保存为 stores.html。",
+    "source": "stops.csv",
+    "skill": "interactive-maps",
+    "layer": "point",
+    "rows": 6
+  },
+  "auto": {
+    "prompt": "这些上车点主要集中在哪儿？帮我把 pickups.csv 画成一张热力图。",
+    "source": "pickups.csv",
+    "skill": "interactive-maps",
+    "layer": "heatmap",
+    "rows": 737
+  },
+  "plain": {
+    "prompt": "帮我把 stops.csv 里的门店位置画在地图上，让我能一眼看出哪些店客流量大。",
+    "source": "stops.csv",
+    "skill": "interactive-maps",
+    "layer": "point",
+    "rows": 6
+  },
+  "live": {
+    "prompt": "请在浏览器里打开一张可以继续编辑的地图，把 stops.csv 里的门店标出来，按 visits 着色。请保持地图打开。",
+    "source": "stops.csv",
+    "skill": "live-map",
+    "layer": "point",
+    "rows": 6
+  },
+  "python": {
+    "prompt": "请写一个 Python 脚本 stores.py，把 stops.csv 读成 pandas DataFrame 后在交互地图上按 visits 着色，导出为 stores.html。只保存脚本，不执行。",
+    "source": "stops.csv",
+    "skill": "keplergl-python"
+  },
+  "diagram": {
+    "prompt": "帮我把新员工入职流程画成思维导图，包含报到、培训和导师见面。请用 Mermaid 写入 onboarding.md。",
+    "skill": null
+  },
+  "attached": {
+    "prompt": "请在当前已经通过 WebMCP 连接的地图上，把“门店”点图层的半径改为 12，读回设置确认。只用已连接的页面，不要新开标签页。",
+    "skill": "kepler-gl-app"
+  },
+  "bloom": {
+    "prompt": "在浏览器新地图中打开 bloom.json 这个地图工程，制作一段 3 秒的地图动画，表现纽约花期。从街区放大到东 84 街（-73.96088, 40.78006），用两个镜头停靠点。在第 1 到 2 秒间让 april 点图层的不透明度从 1 降到 0，june 从 0 升到 1。使用地图自带的时间线和视频导出，先预览两个不同时刻，再导出 640×480、30 fps 的视频，在当前目录保存为 story.webm。",
+    "source": "bloom.json",
+    "skill": "animation-storytelling"
+  },
+  "ridge": {
+    "prompt": "在浏览器新地图中打开 ridge.json 这个地图工程，制作一段 3 秒的地图动画，表现夏威夷海底地形。保持当前视角，用一个持续全片的固定镜头。把 H3 地形上已有的 water 水雾效果的高度从 5000 米降至 0，模拟退水。使用地图自带的时间线和视频导出，先预览两个不同时刻，再导出 640×480、30 fps 的视频，在当前目录保存为 story.webm。",
+    "source": "ridge.json",
+    "skill": "animation-storytelling"
+  },
+  "beacons": {
+    "prompt": "在浏览器新地图中打开 beacons.json 这个地图工程，制作一段 3 秒的地图动画，表现法国乌埃桑岛的五座灯塔。用一个贯穿全片的固定镜头（-5.091, 48.452，缩放 11.5）。让 creach、jument、nividic、stiff、kereon 五个图层的不透明度依次从 0 升到 1，每盏亮起后保持。使用地图自带的时间线和视频导出，先预览两个不同时刻，再导出 640×480、30 fps 的视频，在当前目录保存为 story.webm。",
+    "source": "beacons.json",
+    "skill": "animation-storytelling"
+  }
+}
