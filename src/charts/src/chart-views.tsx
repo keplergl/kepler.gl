@@ -774,10 +774,22 @@ function shortenAxisLabel(label: string, maxLen = 12): string {
   return `${text.slice(0, maxLen - 1)}…`;
 }
 
-/** UTC tick label whose precision follows the visible time span. */
-function formatTimeTick(ms: number, span: number): string {
+const MS_PER_DAY = 86400000;
+const MS_PER_MINUTE = 60000;
+
+/**
+ * UTC tick label precise enough that ticks `step` ms apart read differently.
+ * Every label fits `shortenAxisLabel`'s 12 characters.
+ */
+function formatTimeTick(ms: number, step: number): string {
   const iso = new Date(ms).toISOString();
-  return span <= 2 * 86400000 ? `${iso.slice(5, 10)} ${iso.slice(11, 16)}` : iso.slice(0, 10);
+  if (step >= MS_PER_DAY) {
+    return iso.slice(0, 10);
+  }
+  if (step >= MS_PER_MINUTE) {
+    return `${iso.slice(5, 10)} ${iso.slice(11, 16)}`;
+  }
+  return step >= 1000 ? iso.slice(11, 19) : iso.slice(11, 23);
 }
 
 export function LineChartView({
@@ -796,7 +808,8 @@ export function LineChartView({
   onSelect?: ClickHandler;
 }): React.ReactElement {
   const drawn = bins.filter(bin => !bin.isMissing && Number.isFinite(bin.value));
-  if (bins.length < 2 || !drawn.length) {
+  // A lone valid value is still drawn, as a dot.
+  if (!drawn.length) {
     return (
       <ChartWrap>
         <EmptyState>Need at least two points for a line chart.</EmptyState>
@@ -814,8 +827,10 @@ export function LineChartView({
   const xs = bins.map((bin, i) => (positioned ? (bin.position as number) : i));
   const xMin = Math.min(...xs);
   const xMax = Math.max(...xs);
-  const xSpan = Math.max(1e-9, xMax - xMin);
-  const toX = (value: number) => LINE_MARGIN.left + ((value - xMin) / xSpan) * plotW;
+  const xSpan = xMax - xMin;
+  // Center a single x position instead of pinning it to the left edge.
+  const toX = (value: number) =>
+    LINE_MARGIN.left + (xSpan > 0 ? ((value - xMin) / xSpan) * plotW : plotW / 2);
   const toY = (value: number) => LINE_MARGIN.top + (1 - (value - min) / span) * plotH;
   const isGap = (bin: ChartBin) => Boolean(bin.isMissing) || !Number.isFinite(bin.value);
 
@@ -840,9 +855,17 @@ export function LineChartView({
   const tickCount = Math.min(4, bins.length);
   const xTicks: {x: number; label: string}[] =
     positioned && timeAxis
-      ? niceTicks(xMin, xMax, xMax > xMin ? tickCount : 1).map(x => ({
+      ? niceTicks(xMin, xMax, tickCount).map((x, _, ticks) => ({
           x,
-          label: formatTimeTick(x, xMax - xMin)
+          label: formatTimeTick(
+            x,
+            ticks.length > 1
+              ? xSpan / (ticks.length - 1)
+              : // A single instant shows its time of day unless it is midnight.
+              x % MS_PER_DAY === 0
+              ? MS_PER_DAY
+              : MS_PER_MINUTE
+          )
         }))
       : (positioned
           ? // Label evenly spaced positions with their nearest bin.

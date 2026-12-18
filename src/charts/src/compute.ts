@@ -74,6 +74,23 @@ function axisTitle(axis?: ChartAxis, fallback = ''): string {
   return `${aggregation} of ${fieldName}`;
 }
 
+/** Matches the time-bin branch of `groupIndexes`, which keys bins by period. */
+function isTimeBinAxis(axis?: ChartAxis): boolean {
+  const aggregation = axis?.aggregation;
+  return (
+    (aggregation === BinType.timeBin || TIME_FIELD_TYPES.includes(axis?.field?.type || '')) &&
+    aggregation !== BinType.uniqueBin &&
+    aggregation !== BinType.numericBin
+  );
+}
+
+/** Space time bins by period start so a skipped (empty) period keeps its width. */
+function withPeriodPositions(bins: ChartBin[]): ChartBin[] {
+  return bins.map(bin =>
+    typeof bin.filterValue?.[0] === 'number' ? {...bin, position: bin.filterValue[0]} : bin
+  );
+}
+
 function isOrderedBinAxis(axis?: ChartAxis): boolean {
   if (!axis?.field) {
     return false;
@@ -239,20 +256,21 @@ export function computeDatasetChart(
       const ordered = isOrderedBinAxis(chart.xAxis);
       const interval = chart.xAxis?.interval ?? chart.chartDisplay?.interval ?? null;
       const binAxis = chart.xAxis ? {...chart.xAxis, interval: interval || undefined} : chart.xAxis;
+      const bins = buildGroupedBins({
+        dataset,
+        applyFilters: chart.applyFilters,
+        binAxis,
+        valueAxis: chart.yAxis,
+        groupByAxis: chart.groupBy,
+        numGroups: 0,
+        sort: ordered ? SortType.dataOrder : SortType.alphaAsc
+      });
       return {
         kind: 'line',
         // Line charts plot a full series; do not apply the categorical top-N
         // truncation used by bar charts (DEFAULT_NUM_GROUPS = 10).
         // Datetime X uses period grouping (auto hour/day/week/month/year).
-        bins: buildGroupedBins({
-          dataset,
-          applyFilters: chart.applyFilters,
-          binAxis,
-          valueAxis: chart.yAxis,
-          groupByAxis: chart.groupBy,
-          numGroups: 0,
-          sort: ordered ? SortType.dataOrder : SortType.alphaAsc
-        }),
+        bins: isTimeBinAxis(binAxis) ? withPeriodPositions(bins) : bins,
         xLabel: axisTitle(chart.xAxis, 'X'),
         yLabel: axisTitle(chart.yAxis, 'Y')
       };
