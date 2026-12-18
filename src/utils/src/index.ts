@@ -214,6 +214,7 @@ export {
   compactArrowTable,
   arrowDataTypeToAnalyzerDataType,
   arrowDataTypeToFieldType,
+  getArrowTimeToMilliseconds,
   isArrowTable,
   isArrowFixedSizeList,
   isArrowStruct,

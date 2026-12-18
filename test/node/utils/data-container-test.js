@@ -1053,6 +1053,31 @@ test('ArrowDataContainer.append rejects nested and geoarrow columns', t => {
   t.end();
 });
 
+test('ArrowDataContainer keeps Arrow Time values in native units', t => {
+  for (const [type, values, key] of [
+    [new arrow.TimeSecond(), [43200, null], 43200],
+    [new arrow.TimeMillisecond(), [43200000, null], 43200000],
+    [new arrow.TimeMicrosecond(), [43200000001n, null], 43200000001n]
+  ]) {
+    const source = new arrow.Table({
+      id: arrow.vectorFromArray(['a', 'b'], new arrow.Utf8()),
+      time: arrow.vectorFromArray(values, type)
+    });
+    const dc = arrowContainerFromTable(source);
+    t.deepEqual(
+      [dc.valueAt(0, 1), dc.valueAt(1, 1)],
+      values,
+      `${type} valueAt returns the stored units`
+    );
+    t.deepEqual(
+      dc.getRowEditKeys([['x', key]], 1),
+      [key],
+      `${type} row-edit keys use stored units`
+    );
+  }
+  t.end();
+});
+
 test('ArrowDataContainer row-edit keys must be exact in an Arrow Time unit', t => {
   for (const [type, values, exact, inexact] of [
     [new arrow.TimeSecond(), [43200, null], 43200, [43200.5, 43200.001]],
