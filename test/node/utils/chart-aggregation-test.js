@@ -19,6 +19,7 @@ import {
   propsForChartDatasetChange,
   toChartableDataset,
   computeDatasetChart,
+  computeLayerChart,
   formatNumber,
   displayBinKey,
   getHoverRowIndexes
@@ -767,6 +768,30 @@ test('charts -> dataset time line chart keeps the width of skipped periods', t =
     'category axes stay evenly spaced'
   );
   t.notOk(computeDatasetChart(chart, dataset).timeAxis, 'category axes label their bins');
+  t.end();
+});
+
+test('charts -> layer time-series chart labels a time axis', t => {
+  const dataset = mockDataset([
+    {value: 1, time: Date.UTC(2020, 0, 1)},
+    {value: 2, time: Date.UTC(2020, 0, 2)},
+    {value: 3, time: Date.UTC(2020, 0, 6)}
+  ]);
+  const view = computeLayerChart(
+    {
+      layerChartType: LayerChartType.TIME_SERIES,
+      xAxis: {field: {name: 'time', type: 'timestamp'}, interval: 'day'},
+      yAxis: {field: {name: 'value', type: 'real'}, aggregation: 'sum'}
+    },
+    dataset,
+    [0, 1, 2]
+  );
+  t.equal(view.kind, 'line');
+  t.deepEqual(
+    view.bins.map(bin => bin.position),
+    [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 6)]
+  );
+  t.equal(view.timeAxis, true, 'ticks label evenly spaced instants, not nearest bins');
   t.end();
 });
 
