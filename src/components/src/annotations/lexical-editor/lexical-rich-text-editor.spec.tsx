@@ -23,6 +23,7 @@ import {LinkNode, TOGGLE_LINK_COMMAND} from '@lexical/link';
 import {LexicalToolbar} from './lexical-toolbar';
 import FloatingLinkEditorPlugin from './floating-link-editor';
 import {LexicalRichTextEditor} from './lexical-rich-text-editor';
+import {useLexicalTextFormat} from './use-lexical-toolbar';
 
 function makeEditorState(text: string, color: string): SerializedEditorState {
   const style = `color: ${color};`;
@@ -165,7 +166,7 @@ function CaptureEditor({onEditor}: {onEditor: (editor: LexicalEditor) => void}) 
   return null;
 }
 
-function mountToolbar(editable = true) {
+function mountToolbar(editable = true, extra: React.JSX.Element = <></>) {
   let editor!: LexicalEditor;
   const view = render(
     <LexicalComposer
@@ -191,6 +192,7 @@ function mountToolbar(editable = true) {
       />
       <LexicalToolbar isEditingText={editable} />
       <FloatingLinkEditorPlugin />
+      {extra}
     </LexicalComposer>
   );
   act(() =>
@@ -207,6 +209,45 @@ function mountToolbar(editable = true) {
     )
   );
   return {editor, ...view};
+}
+
+// The toolbar shows active formats only as styling, so read the hook's state directly.
+function FormatProbe() {
+  const [editor] = useLexicalComposerContext();
+  const {isBold, isItalic, isUnderline} = useLexicalTextFormat({editor, isEditingText: true});
+  const active = {bold: isBold, italic: isItalic, underline: isUnderline};
+  return (
+    <output data-testid="active-formats">
+      {Object.keys(active)
+        .filter(format => active[format])
+        .join(' ')}
+    </output>
+  );
+}
+
+function selectText(editor: LexicalEditor, index: number, anchor?: number, focus?: number) {
+  act(() =>
+    editor.update(
+      () => {
+        const node = $getRoot().getAllTextNodes()[index];
+        node.select(anchor ?? 0, focus ?? node.getTextContentSize());
+      },
+      {discrete: true}
+    )
+  );
+}
+
+// Select a text node through the DOM, as a user would, so Lexical derives
+// the selection's formats from the text instead of starting with none.
+async function selectTextInDom(editor: LexicalEditor, index: number) {
+  const key = editor.getEditorState().read(() => $getRoot().getAllTextNodes()[index].getKey());
+  const range = document.createRange();
+  range.selectNodeContents(required(editor.getElementByKey(key)));
+  required(window.getSelection()).removeAllRanges();
+  required(window.getSelection()).addRange(range);
+  await act(async () => {
+    document.dispatchEvent(new Event('selectionchange'));
+  });
 }
 
 function readText(editor: LexicalEditor) {
@@ -317,6 +358,61 @@ describe('annotation toolbar and link editing', () => {
     expect(readText(editor).every(node => node.style.includes('color: #000000'))).toBe(true);
     expect(editor.isEditable()).toBe(false);
     expect((getByRole('button', {name: 'Insert Link'}) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('formats the whole annotation from a collapsed caret while editing', async () => {
+    const {editor, getAllByRole, getByRole} = mountToolbar();
+    selectText(editor, 0, 2, 2);
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', {name: 'Bold'}));
+    });
+    await act(async () => {
+      fireEvent.change(getAllByRole('combobox')[1], {target: {value: '24px'}});
+    });
+
+    expect(readText(editor).map(node => node.bold)).toEqual([true, true]);
+    expect(readText(editor).every(node => node.style.includes('font-size: 24px'))).toBe(true);
+    expect(readText(editor)[1].style).toContain('color: blue');
+  });
+
+  it('shows the font family and size of the selected text', () => {
+    const {editor, getAllByRole} = mountToolbar();
+    const [family, size] = getAllByRole('combobox') as HTMLSelectElement[];
+    act(() =>
+      editor.update(
+        () => {
+          $getRoot().getAllTextNodes()[0].setStyle('font-family: Georgia; font-size: 24px');
+        },
+        {discrete: true}
+      )
+    );
+
+    selectText(editor, 0);
+    expect([family.value, size.value]).toEqual(['Georgia', '24px']);
+
+    selectText(editor, 1);
+    expect([family.value, size.value]).toEqual(['Inter', '14px']);
+  });
+
+  it('reports the text formats of the current selection', async () => {
+    const {editor, getByTestId} = mountToolbar(true, <FormatProbe />);
+    act(() =>
+      editor.update(
+        () => {
+          const first = $getRoot().getAllTextNodes()[0];
+          first.toggleFormat('bold');
+          first.toggleFormat('underline');
+        },
+        {discrete: true}
+      )
+    );
+
+    await selectTextInDom(editor, 0);
+    expect(getByTestId('active-formats').textContent).toBe('bold underline');
+
+    await selectTextInDom(editor, 1);
+    expect(getByTestId('active-formats').textContent).toBe('');
   });
 
   it.each([true, false])(
