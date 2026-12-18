@@ -68,7 +68,11 @@ test('charts -> createChart builders', t => {
   t.equal(createChart({type: LayerChartType.POINT_TIME_SERIES}), null, 'needs a layer');
   t.deepEqual(
     computeLayerChart(pointValues, dataset, [0]),
-    {kind: 'empty', message: 'Click the layer on the map to see this chart in its tooltip.'},
+    {
+      kind: 'empty',
+      message:
+        'Turn on Allow hover for the layer, then click it on the map to see this chart in its tooltip.'
+    },
     'the panel explains where coordinate charts appear instead of reading table rows'
   );
   t.end();

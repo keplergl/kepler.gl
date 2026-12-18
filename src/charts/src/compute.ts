@@ -305,7 +305,11 @@ export function computeLayerChart(
 ): ChartViewData {
   if (isCoordinateLayerChartType(chart.layerChartType)) {
     // Values come from the layer at a pinned location, not from table rows.
-    return {kind: 'empty', message: 'Click the layer on the map to see this chart in its tooltip.'};
+    return {
+      kind: 'empty',
+      message:
+        'Turn on Allow hover for the layer, then click it on the map to see this chart in its tooltip.'
+    };
   }
   if (!dataset) {
     return {kind: 'empty'};
