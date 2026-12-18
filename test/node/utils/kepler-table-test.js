@@ -1018,6 +1018,34 @@ test('KeplerTable -> Arrow upserts match and deduplicate encoded Int64 keys', t 
   t.end();
 });
 
+test('KeplerTable -> Arrow upserts reject Time keys the column would truncate', t => {
+  const source = new arrow.Table({
+    time: arrow.vectorFromArray([43200, 45000], new arrow.TimeSecond()),
+    value: arrow.vectorFromArray([1, 2], new arrow.Int32())
+  });
+  const table = new KeplerTable({info: {id: 'time-keys'}, color: [0, 0, 0]}).updateSchema(
+    processArrowBatches(source.batches)
+  );
+  for (const key of [43200.5, 43200.001]) {
+    t.equal(
+      table.upsertRows([[key, 9]], 'time'),
+      false,
+      `rejects key ${key} instead of matching the 43200 s row`
+    );
+  }
+  t.deepEqual(
+    table.dataContainer.flattenData(),
+    [
+      [43200, 1],
+      [45000, 2]
+    ],
+    'rejected upserts leave the rows unchanged'
+  );
+  t.ok(table.upsertRows([[45000, 20]], 'time'), 'an exact key still matches its row');
+  t.deepEqual(table.dataContainer.flattenData()[1], [45000, 20], 'the matched row is replaced');
+  t.end();
+});
+
 test('KeplerTable -> Arrow upserts reject invalid integer keys before matching', t => {
   const uint64Max = (1n << 64n) - 1n;
   for (const {type, existingKeys, invalidKeys} of [
