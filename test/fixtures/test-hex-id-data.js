@@ -294,7 +294,15 @@ mergedH3Layer.config = {
     enable3d: false,
     elevationScale: 5,
     enableElevationZoomFactor: true,
-    fixedHeight: false
+    fixedHeight: false,
+    // Loading a legacy H3 map leaves the new elevation features disabled.
+    enableWaterLevel: false,
+    waterLevel: 0,
+    showShoreline: false,
+    hillshade: false,
+    hillshadeIntensity: 1,
+    hillshadeAzimuth: 315,
+    surface: false
   },
   textLabel: [
     {
