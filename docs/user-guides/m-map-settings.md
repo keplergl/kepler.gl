@@ -72,8 +72,13 @@ data layer type, including GeoJSON, arcs, and bitmap imagery. Custom deck.gl
 layers can participate as well. Visible annotations, active drawing tools,
 custom deck views, and exports use the immediate switch. The same applies when
 the app supplies a basemap `viewState` or `style.opacity` through
-`topMapContainerProps` or `bottomMapContainerProps`, or the browser requests reduced motion. To disable the animation,
-set `initApplicationConfig({enableGlobeViewTransition: false})`.
+`topMapContainerProps` or `bottomMapContainerProps`, or the browser requests reduced motion.
+
+Switching between Top and 3D tilts and rotates the camera smoothly instead of
+jumping. Loading a map config that also moves the camera, custom deck views,
+exports, and reduced motion use the immediate switch.
+
+To disable both animations, set `initApplicationConfig({enableViewTransitions: false})`.
 
 ### Camera and zoom constraints
 
@@ -91,7 +96,7 @@ constraints that do not exist in the flat map:
   resolved upstream. Satellite/raster basemaps hold up better at closer zoom, so
   the cap may be relaxed as globe support matures.
 - __The camera can't be centered on the poles.__ The center latitude is
-  constrained to a band around the equator (about ±75°) so you can't stare
+  constrained to about ±85°, the edge of the basemap tiles, so you can't stare
   straight down at a pole.
 - __Reset bearing/pitch__ recenters the view toward the equator.
 

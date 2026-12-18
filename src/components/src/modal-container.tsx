@@ -575,6 +575,7 @@ export default function ModalContainerFactory(
                 replaceDatasetLabel={
                   replaceDatasetId ? datasets?.[replaceDatasetId]?.label : undefined
                 }
+                mapState={mapState}
               />
             );
             modalProps = {

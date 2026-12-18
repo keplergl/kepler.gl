@@ -13,6 +13,7 @@ import PulseRippleExtension, {
 } from '../../../src/layers/src/point-layer/pulse-ripple-extension';
 import PointGlowExtension from '../../../src/layers/src/point-layer/point-glow-extension';
 import {getOrderedArrowPointChunks} from '../../../src/layers/src/point-layer/point-draw-order';
+import {LABEL_FEATURE_GAP} from '../../../src/layers/src/layer-text-label';
 import moment from 'moment';
 import {
   getFlatExportLayers,
@@ -813,18 +814,18 @@ test('#PointLayer -> ordered Arrow excludes invalid coordinates from the positio
         return core.getSubLayers()[0];
       };
       const child = render();
-      t.equal(child.getNumInstances(), 2, layout + ': only valid points generate instances');
+      t.equal(child.getNumInstances(), 2, `${layout}: only valid points generate instances`);
       const positions = child.getAttributeManager().getAttributes().instancePositions.value;
       t.deepEqual(
         Array.from(positions.subarray(0, 6)),
         [0, 0, 9, 12, 43, 6],
-        layout + ': the sole origin in the GPU attribute is the real source point'
+        `${layout}: the sole origin in the GPU attribute is the real source point`
       );
       dataset.filteredIndex = [1, 2, 3, 5];
       t.equal(
         render().getNumInstances(),
         0,
-        layout + ': an all-invalid selection renders no points'
+        `${layout}: an all-invalid selection renders no points`
       );
     }
   } finally {
@@ -1755,7 +1756,10 @@ test('#PointLayer -> renderLayer', t => {
         // anchor: 'middle', alignment: 'bottom'
         const expectedPixelOffset1 = [
           0 * (pixelRadius + padding),
-          1 * (pixelRadius + padding + DEFAULT_TEXT_LABEL.size)
+          1 *
+            (pixelRadius +
+              LABEL_FEATURE_GAP +
+              DEFAULT_TEXT_LABEL.size * PROJECTED_PIXEL_SIZE_MULTIPLIER)
         ];
 
         t.deepEqual(
@@ -1949,7 +1953,7 @@ test('#PointLayer -> renderLayer', t => {
 
         const expectedPixelOffset1 = [
           getRadius * pixelRadius + padding,
-          getRadius * pixelRadius + padding + 10
+          getRadius * pixelRadius + LABEL_FEATURE_GAP + 10 * PROJECTED_PIXEL_SIZE_MULTIPLIER
         ];
         t.deepEqual(getColor, [2, 2, 2], 'Should calculate correct getColor');
         t.deepEqual(getSize, PROJECTED_PIXEL_SIZE_MULTIPLIER, 'Should calculate correct getSize');
@@ -3835,7 +3839,7 @@ test('#PointLayer -> globe rotation preserves point size at constant camera dist
     const rotated = render(latitude, zoom);
     t.ok(
       Math.abs(rotated.props.radiusScale - equator.props.radiusScale) < 1e-9,
-      'rotation preserves the radius uniform at latitude ' + latitude
+      `rotation preserves the radius uniform at latitude ${latitude}`
     );
     t.equal(rotated.props.data, equator.props.data, 'rotation reuses point data');
     t.deepEqual(

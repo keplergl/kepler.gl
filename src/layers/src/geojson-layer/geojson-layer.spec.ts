@@ -17,7 +17,7 @@ import {
 } from '@kepler.gl/processors';
 import {convertGeometryToWKB, getBinaryGeometriesFromArrow} from '@loaders.gl/gis';
 import {datasetSchema, layerPropsV1} from '@kepler.gl/schemas';
-import {LayerExtension} from '@deck.gl/core';
+import {LayerExtension, WebMercatorViewport} from '@deck.gl/core';
 import {FillStyleExtension, PathStyleExtension} from '@deck.gl/extensions';
 import {unitsPerMeter} from '@math.gl/web-mercator';
 
@@ -1767,9 +1767,9 @@ describe('GeoJsonLayer numeric feature styles', () => {
     expect(hasPattern(projectedFill)).toBe(true);
 
     // The mapping keeps its identity until the pattern changes, so the texture is reused.
-    expect(getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill').fillPatternMapping).toBe(
-      fillProps.fillPatternMapping
-    );
+    expect(
+      getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill').fillPatternMapping
+    ).toBe(fillProps.fillPatternMapping);
     layer.updateLayerVisConfig({
       fillPattern: 'grid',
       fillPatternSpacing: 10,
@@ -1793,7 +1793,9 @@ describe('GeoJsonLayer numeric feature styles', () => {
 
     layer.updateLayerVisConfig({fillPattern: 'dots'});
     expect(
-      Object.values(getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill').fillPatternMapping)
+      Object.values(
+        getSublayerProps(render(layer, dataset, data, 8), 'polygons-fill').fillPatternMapping
+      )
     ).toEqual([{type: 'dots', angle: 15, radius: 0.5, gap: 10}]);
 
     layer.updateLayerVisConfig({filled: false});
@@ -1821,7 +1823,9 @@ describe('GeoJsonLayer numeric feature styles', () => {
     const backgrounds = data.data.map((feature, index) =>
       props.getFillPatternBackgroundColor({__source: {object: feature, index}})
     );
-    expect(backgrounds).toEqual(data.data.map(feature => lighten(deckLayer.props.getFillColor(feature))));
+    expect(backgrounds).toEqual(
+      data.data.map(feature => lighten(deckLayer.props.getFillColor(feature)))
+    );
     expect(backgrounds[0]).not.toEqual(backgrounds[1]);
     expect(props.updateTriggers.getFillPatternBackgroundColor).toEqual({
       fill: deckLayer.props.updateTriggers.getFillColor,
@@ -1841,7 +1845,11 @@ describe('GeoJsonLayer numeric feature styles', () => {
       },
       {type: 'hatch', angle: 0, strokeWidth: 2, gap: 6}
     ],
-    ['zero rotation', {fillPattern: 'vertical', fillPatternAngle: 0}, {type: 'hatch', angle: 90, strokeWidth: 2, gap: 6}]
+    [
+      'zero rotation',
+      {fillPattern: 'vertical', fillPatternAngle: 0},
+      {type: 'hatch', angle: 90, strokeWidth: 2, gap: 6}
+    ]
   ])('falls back to defaults for %s', async (_name, visConfig, expected) => {
     const {layer, dataset} = await initializeGeoJsonLayer([{geometry: polygon(0), properties: {}}]);
     layer.updateLayerVisConfig(visConfig as any);
@@ -2006,6 +2014,25 @@ describe('GeoJsonLayer numeric feature styles', () => {
     expect(animated.props.updateTriggers.getFillColor.defaultValue).toEqual([10, 20, 30]);
   });
 
+  test('keeps stroke width constant on screen past zoom 14 while preserving point radius scaling', async () => {
+    const {layer, dataset} = await initializeGeoJsonLayer([
+      {geometry: polygon(0), properties: {}},
+      {geometry: point(1), properties: {}}
+    ]);
+    layer.updateLayerVisConfig({stroked: true, thickness: 2, radius: 3});
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+    const metersPerPixel = (zoom: number) => new WebMercatorViewport({zoom}).metersPerPixel;
+    const widthAtZoom14 = 16 / metersPerPixel(14);
+
+    for (const zoom of [13, 14, 14.5, 16]) {
+      const {props} = render(layer, dataset, data, zoom);
+      const strokeWidthMeters = props.getLineWidth(props.data[0]) * props.lineWidthScale;
+      expect(strokeWidthMeters / metersPerPixel(zoom)).toBeCloseTo(widthAtZoom14);
+      expect(props.pointRadiusUnits).toBe('common');
+      expect(props.pointRadiusScale).toBe((zoom < 14 ? 6 : 3) * unitsPerMeter(0));
+    }
+  });
+
   test.each([
     [[0, 0], true],
     [[null, 0], true],
@@ -2130,6 +2157,8 @@ describe('GeoJsonLayer numeric feature styles', () => {
     const pixelsPerUnit = (units: string) =>
       2 ** zoom * (units === 'meters' ? unitsPerMeter(latitude) : 1);
     const equatorialPixelsPerMeter = 2 ** zoom * unitsPerMeter(0);
+    // An 8 m stroke at zoom 16 matches the screen width of a 32 m stroke at zoom 14.
+    const expectedStrokeMeters = 8;
     for (const rendered of [main, hover]) {
       rendered.initializeState();
       rendered.updateState({props: rendered.props, changeFlags: {dataChanged: true}});
@@ -2139,12 +2168,15 @@ describe('GeoJsonLayer numeric feature styles', () => {
       const radius = radiusScale * pixelsPerUnit(radiusUnits);
       const strokeWidth = lineWidthScale * pixelsPerUnit(lineWidthUnits);
       // deck.gl centers the stroke on the circle boundary.
-      expect(radius - strokeWidth / 2).toBeCloseTo(9 * equatorialPixelsPerMeter);
+      expect(radius).toBeCloseTo(25 * equatorialPixelsPerMeter);
+      expect(radius - strokeWidth / 2).toBeCloseTo(
+        (25 - expectedStrokeMeters / 2) * equatorialPixelsPerMeter
+      );
       if (rendered === main) {
         for (const id of ['linestrings', 'polygons-stroke']) {
           const path = children.find(child => child.id.endsWith(id));
           expect(path.props.widthUnits).toBe('meters');
-          expect(path.props.widthScale).toBe(32);
+          expect(path.props.widthScale).toBe(expectedStrokeMeters);
         }
       }
     }

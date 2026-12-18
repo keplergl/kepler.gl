@@ -74,6 +74,43 @@ const transition = (
 });
 
 describe('layer opacity transitions', () => {
+  // Ouessant, 24 seconds at 30 fps. The last partial cycle still has a flash.
+  test.each([
+    ['Créac’h', [500, 3000, 10500, 13000, 20500, 23000], false],
+    ['La Jument', [1000, 4000, 7000, 16000, 19000, 22000], false],
+    ['Nividic', [4000, 14000].flatMap(t => Array.from({length: 9}, (_, i) => t + i * 500)), false],
+    ['Le Stiff', [3700, 8700, 23700], false],
+    ['Kéréon', [9000, 19000, 23000], true]
+  ] as [string, number[], boolean][])(
+    'preserves the %s beacon pattern at export frame times',
+    (_, times, dark) => {
+      const idle = dark ? 1 : 0;
+      const opacity = times.flatMap(t => [
+        transition({
+          id: `in${t}`,
+          startTimeMs: t - 50,
+          endTimeMs: t,
+          startValue: idle,
+          endValue: 1 - idle
+        }),
+        transition({
+          id: `out${t}`,
+          startTimeMs: t + 100,
+          endTimeMs: t + 240,
+          startValue: 1 - idle,
+          endValue: idle
+        })
+      ]);
+      const config = {propertyTransitions: {opacity}};
+      const active = Array.from(
+        {length: 720},
+        (_, frame) => Math.abs(getLayerOpacityFactor(config, (frame * 1000) / 30) - idle) > 0.5
+      );
+      const starts = active.flatMap((on, i) => (on && !active[i - 1] ? [i] : []));
+      expect(starts).toEqual(times.map(t => (t * 30) / 1000));
+    }
+  );
+
   test('clones and sorts a track while defaulting easing and leaving authored values unchanged', () => {
     const first = Object.freeze({...transition(), easing: undefined, unknown: true});
     const later = Object.freeze(transition({id: 'out', startTimeMs: 6000, endTimeMs: 8000}));

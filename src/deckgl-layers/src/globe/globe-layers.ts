@@ -351,17 +351,28 @@ function zoomAdjust(latitude: number): number {
 }
 
 /**
+ * Highest latitude at which tile LOD is fully compensated. Mercator tiles cover
+ * cos(lat) times less ground as latitude grows, so holding equator-level LOD
+ * further poleward multiplies the tile count (~4x more at 85° than at 75°)
+ * while the tiles there are already denser on the ground.
+ */
+const MAX_LOD_COMPENSATION_LATITUDE = 75;
+
+/**
  * Latitude compensation to add to a globe tile layer's `zoomOffset`, so tile LOD
  * tracks the *visual* (on-screen) scale instead of the latitude-adjusted mercator
  * zoom. This cancels the pan-induced zoom drop, keeping tile detail/labels
- * constant while rotating toward the poles.
+ * constant while rotating toward the poles, up to MAX_LOD_COMPENSATION_LATITUDE.
  */
 function globeLatitudeZoomCompensation(latitude?: number): number {
   if (latitude == null || !Number.isFinite(latitude)) {
     return 0;
   }
-  // Clamp away from the poles to avoid log2(0) = -Infinity at |lat| = 90.
-  const clamped = Math.max(-85, Math.min(85, latitude));
+  // Capping the latitude also avoids log2(0) = -Infinity at |lat| = 90.
+  const clamped = Math.max(
+    -MAX_LOD_COMPENSATION_LATITUDE,
+    Math.min(MAX_LOD_COMPENSATION_LATITUDE, latitude)
+  );
   return zoomAdjust(0) - zoomAdjust(clamped);
 }
 

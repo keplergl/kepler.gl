@@ -132,7 +132,7 @@ function PulseDurationInput({
   );
 }
 
-type LayerConfiguratorProps = {
+export type LayerConfiguratorProps = {
   layer: Layer;
   datasets: Datasets;
   layerTypeOptions: {
@@ -633,7 +633,9 @@ export default function LayerConfiguratorFactory(
     }));
     return (
       <ItemSelector
-        selectedItems={options.find(({id}) => id === (layer.config.visConfig.fillPattern || 'solid'))}
+        selectedItems={options.find(
+          ({id}) => id === (layer.config.visConfig.fillPattern || 'solid')
+        )}
         options={options}
         disabled={disabled}
         displayOption="label"
