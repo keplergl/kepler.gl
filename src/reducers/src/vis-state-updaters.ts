@@ -30,6 +30,7 @@ import {
   CreateNewDatasetSuccessPayload,
   MapStateActions,
   ReceiveMapConfigPayload,
+  ReplaceDataInMapPayload,
   VisStateActions,
   applyLayerConfig,
   createNewDatasetSuccess,
@@ -153,7 +154,8 @@ import {
   getRemoteSourceFormat,
   GEOCODER_DATASET_NAME,
   GEOCODER_ICON_COLOR,
-  GEOCODER_LAYER_ID
+  GEOCODER_LAYER_ID,
+  LASSO_SHAPE
 } from '@kepler.gl/constants';
 import {
   AGGREGATION_COUNT_LAYER_TYPES,
@@ -3724,7 +3726,10 @@ export const resetMapConfigUpdater = (state: VisState): VisState => ({
 export const setAdditionalAttributionsUpdater = (
   state: VisState,
   action: ReturnType<typeof VisStateActions.setAdditionalAttributions>
-): VisState => ({...state, additionalAttributions: normalizeAdditionalAttributions(action.payload)});
+): VisState => ({
+  ...state,
+  additionalAttributions: normalizeAdditionalAttributions(action.payload)
+});
 
 export const setCameraBookmarksUpdater = (
   state: VisState,
@@ -4587,14 +4592,17 @@ type ProgressiveLoadContinuation = ReturnType<typeof loadFilesSuccess> & {
   progressiveSteps: FileCacheItem[][];
 };
 
+export type DatasetReplacementOptions = Pick<
+  ReplaceDataInMapPayload,
+  'datasetToReplaceId' | 'onSuccess'
+> & {deleteOriginalDataset: boolean};
+
 type ProgressiveUpdateVisDataUpdaterAction = VisStateActions.UpdateVisDataUpdaterAction & {
   onFinish?: ProgressiveLoadContinuation;
-  replacement?: {datasetToReplaceId: string; deleteOriginalDataset: boolean};
+  replacement?: DatasetReplacementOptions;
 };
 
-type PendingDatasetReplacement = {
-  datasetToReplaceId: string;
-  deleteOriginalDataset: boolean;
+type PendingDatasetReplacement = DatasetReplacementOptions & {
   requestId: string;
   tables: Record<string, {data: Datasets[string]['dataContainer']; revision: number}>;
 };
@@ -4862,6 +4870,8 @@ export const createNewDatasetSuccessUpdater = (
     postMergerPayload
   });
 
+  const onReplacementSuccess =
+    replacementResult?.status === 'fulfilled' ? replacement?.onSuccess : undefined;
   return withTask(
     clearLoadingProgress(
       setLoadingIndicatorUpdater(updatedState, payload_({change: -1})),
@@ -4869,6 +4879,7 @@ export const createNewDatasetSuccessUpdater = (
     ),
     [
       ...notificationTasks,
+      ...(onReplacementSuccess ? [ACTION_TASK().map(() => onReplacementSuccess)] : []),
       // Match the original Arrow batching cadence: cross an event-loop turn so
       // React/deck.gl can paint this snapshot before the next table update.
       ...(onFinish ? [DELAY_TASK(10).map(() => onFinish)] : [])
@@ -6483,7 +6494,8 @@ export function setFeaturesUpdater(
       features: features.filter(f => !getFilterIdInFeature(f)),
       mode:
         lastFeature && lastFeature.properties?.isClosed
-          ? lastFeature.properties?.shape === 'Rectangle'
+          ? // Rectangles and lassos apply their filter right away; that updater sets the mode.
+            ['Rectangle', LASSO_SHAPE].includes(lastFeature.properties?.shape)
             ? state.editor.mode
             : EDITOR_MODES.EDIT
           : state.editor.mode

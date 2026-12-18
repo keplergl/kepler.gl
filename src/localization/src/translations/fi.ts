@@ -442,6 +442,7 @@ export default {
     polygon: 'polygoni',
     rectangle: 'nelikulmio',
     circle: 'ympyrä',
+    lasso: 'lasso',
     copyAll: 'Kopioi kaikki',
     convertToLayer: 'Muunna\ntasoksi',
     hide: 'piilota',

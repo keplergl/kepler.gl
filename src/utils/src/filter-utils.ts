@@ -433,9 +433,11 @@ function convertLegacyArrowTimeSecondFilterValue<K extends KeplerTableModel<K, L
   const column = dataset.dataContainer.getColumn?.(filter.fieldIdx[0]) as
     | {type?: unknown}
     | undefined;
-  const type = column?.type;
+  // Match by type id: the column may come from a separate Arrow module instance.
+  const type = column?.type as arrow.DataType | undefined;
   if (
-    !(type instanceof arrow.DataType) ||
+    !type ||
+    typeof type !== 'object' ||
     !arrow.DataType.isTime(type) ||
     type.unit !== arrow.TimeUnit.SECOND
   ) {

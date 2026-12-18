@@ -1,0 +1,45 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "author": {
+    "name": "kepler.gl",
+    "url": "https://github.com/keplergl"
+  },
+  "homepage": "https://kepler.gl",
+  "repository": "https://github.com/keplergl/kepler.gl",
+  "license": "MIT",
+  "name": "kepler-gl-live",
+  "description": "Open and edit a live map in your browser. Animate map stories, export videos, visualize flows and compare maps side by side through a local bridge.",
+  "keywords": [
+    "maps",
+    "geospatial",
+    "heatmap",
+    "GIS",
+    "GeoJSON",
+    "live"
+  ],
+  "version": "0.2.0",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "kepler.gl Live Maps",
+        "shortDescription": "Edit maps in your browser",
+        "longDescription": "Open and edit a live map in your browser. Animate map stories, export videos, visualize flows and compare maps side by side through a local bridge.",
+        "developerName": "kepler.gl",
+        "category": "Data Visualization",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "defaultPrompt": [
+          "Show my customers on a live map",
+          "Compare the two years side by side",
+          "Turn these stops into a map video"
+        ],
+        "brandColor": "#1FBAD6",
+        "composerIcon": "./assets/icon-large.svg",
+        "logo": "./assets/icon-large.svg",
+        "websiteURL": "https://kepler.gl"
+      }
+    }
+  }
+}

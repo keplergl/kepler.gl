@@ -1363,15 +1363,20 @@ export const EDITOR_MODES = {
   DRAW_POLYGON: 'DRAW_POLYGON',
   DRAW_RECTANGLE: 'DRAW_RECTANGLE',
   DRAW_CIRCLE: 'DRAW_CIRCLE',
+  DRAW_LASSO: 'DRAW_LASSO',
   DRAW_LINESTRING: 'DRAW_LINESTRING',
   DRAW_POINT: 'DRAW_POINT',
   EDIT: 'EDIT_VERTEX'
 };
 
+/** `properties.shape` of a polygon drawn with the lasso tool. */
+export const LASSO_SHAPE = 'Lasso';
+
 export const EDITOR_DRAW_MODES: string[] = [
   EDITOR_MODES.DRAW_POLYGON,
   EDITOR_MODES.DRAW_RECTANGLE,
   EDITOR_MODES.DRAW_CIRCLE,
+  EDITOR_MODES.DRAW_LASSO,
   EDITOR_MODES.DRAW_LINESTRING,
   EDITOR_MODES.DRAW_POINT
 ];
@@ -1462,12 +1467,12 @@ export const GLOBE_MIN_ZOOM = 2;
 export const GLOBE_MAX_ZOOM = 16;
 
 /**
- * Maximum absolute center latitude allowed in globe mode. Constrains the camera
- * target to a band around the equator so the view can't be centered on the
- * poles (deck.gl's default clamps to ~85°, which lets the camera stare straight
- * down at a pole). Applies symmetrically to the northern and southern hemisphere.
+ * Maximum absolute center latitude allowed in globe mode. Kept just inside
+ * deck.gl's Web Mercator limit (~85.051°), where its globe zoom/latitude coupling
+ * and the basemap tiles end; beyond it the view would be centered on the solid
+ * polar cap. Applies symmetrically to the northern and southern hemisphere.
  */
-export const GLOBE_MAX_LATITUDE = 75;
+export const GLOBE_MAX_LATITUDE = 85;
 
 export type GlobeConfig = {
   atmosphere: boolean;
@@ -1546,7 +1551,7 @@ export const GLOBE_SUPPORTED_LAYERS: Record<string, boolean> = {
   trip: true,
   rasterTile: true,
   heatmap: true,
-  contour: false,
+  contour: true,
   voronoi: false,
   s2: false,
   tile3d: false,
