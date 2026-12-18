@@ -274,6 +274,20 @@ export default class RasterTileLayer extends KeplerLayer {
   _redrawTimeout: ReturnType<typeof setTimeout> | undefined;
   /** Viewport tiles currently held by deck.gl, used for identify / extract */
   _loadedTiles: any[] = [];
+  /** Bumped whenever `_loadedTiles` changes, so UI can recompute pixel statistics. */
+  _loadedTilesVersion = 0;
+  _loadedTilesListeners = new Set<() => void>();
+
+  /** Subscribe to loaded-tile changes; returns an unsubscribe function. */
+  subscribeLoadedTiles = (listener: () => void): (() => void) => {
+    this._loadedTilesListeners.add(listener);
+    return () => {
+      this._loadedTilesListeners.delete(listener);
+    };
+  };
+
+  /** Snapshot for `useSyncExternalStore`: changes whenever the loaded tiles do. */
+  getLoadedTilesVersion = (): number => this._loadedTilesVersion;
   /** Band/preset context for sampling currently loaded tiles */
   _identifyContext: RasterIdentifyContext = {
     isPMTiles: false,
@@ -468,6 +482,26 @@ export default class RasterTileLayer extends KeplerLayer {
 
   private isPickable(opts): boolean {
     return Boolean(opts.interactionConfig?.tooltip?.enabled && this.config.visConfig.allowHover);
+  }
+
+  /**
+   * Per-band means of the loaded pixels inside the exact drawn polygon.
+   * Bands without a valid pixel are left out; `pixelCount` is the coverage.
+   */
+  getBandMeans(feature: Feature<Polygon> | null): {
+    pixelCount: number;
+    bands: Array<{name: string; value: number}>;
+  } | null {
+    if (feature?.geometry?.type !== 'Polygon') {
+      return null;
+    }
+    const stats = computeRasterZonalStats(this._loadedTiles, feature, this._identifyContext);
+    return {
+      pixelCount: stats.pixelCount,
+      bands: Object.entries(stats.bands)
+        .filter(([, band]) => band.count > 0 && Number.isFinite(band.mean))
+        .map(([name, band]) => ({name, value: band.mean}))
+    };
   }
 
   /**
@@ -773,6 +807,8 @@ export default class RasterTileLayer extends KeplerLayer {
    */
   onViewportLoad(tiles: (Tile2DHeader | null)[]): void {
     this._loadedTiles = tiles.filter(Boolean);
+    this._loadedTilesVersion++;
+    this._loadedTilesListeners.forEach(listener => listener());
     this.updateMinMaxPixelValue(tiles);
     const newZRange = computeZRange(tiles);
     if (!newZRange) {
