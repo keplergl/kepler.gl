@@ -1899,6 +1899,41 @@ describe('GeoJsonLayer numeric feature styles', () => {
     expect(fillPatternMapping ? Object.values(fillPatternMapping)[0] : null).toEqual(expected);
   });
 
+  test.each([
+    ['hatch', {fillPattern: 'diagonal'}, {type: 'hatch', angle: 135, strokeWidth: 4, gap: 12}],
+    ['dots', {fillPattern: 'dots'}, {type: 'dots', angle: 0, radius: 2, gap: 12}]
+  ])(
+    'scales %s pattern sizes with the export zoom offset',
+    async (_name, visConfig, expected) => {
+      const {layer, dataset} = await initializeGeoJsonLayer([
+        {geometry: polygon(0), properties: {}}
+      ]);
+      layer.updateLayerVisConfig(visConfig as any);
+      const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+      const getMapping = (zoomOffset?: number) => {
+        const deckLayer = layer.renderLayer({
+          data,
+          gpuFilter: dataset.gpuFilter,
+          idx: 0,
+          visible: true,
+          layerCallbacks: {},
+          interactionConfig: {tooltip: {enabled: false}},
+          mapState: {zoom: 8 + (zoomOffset ?? 0), zoomOffset, width: 1600, height: 1200}
+        })[0];
+        deckLayer.state = {binary: false};
+        return Object.values(deckLayer.getSubLayerProps({id: 'polygons-fill'}).fillPatternMapping)[0];
+      };
+      // A 2x export renders one zoom level deeper, so pattern sizes double.
+      expect(getMapping(1)).toEqual(expected);
+      // The screen keeps the configured pixel sizes.
+      expect(getMapping()).toEqual({
+        ...expected,
+        ...('radius' in expected ? {radius: 1} : {strokeWidth: 2}),
+        gap: 6
+      });
+    }
+  );
+
   test('loads maps saved before fill patterns with a solid fill', () => {
     const reopened = new GeoJsonLayer({id: 'reopened'});
     expect(reopened.copyLayerConfig(reopened.config, {visConfig: {filled: true}})).toMatchObject({

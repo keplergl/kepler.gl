@@ -852,8 +852,12 @@ export default class GeoJsonLayer extends Layer {
       : this.visConfigSettings[property].defaultValue;
   }
 
-  /** The procedural pattern for polygon fills, or null to fill with a solid color. */
-  private getFillPattern(): ProceduralFillPattern | null {
+  /**
+   * The procedural pattern for polygon fills, or null to fill with a solid color.
+   * @param pixelScale - multiplies pattern sizes, so a scaled image export keeps
+   * the pattern's size relative to the map
+   */
+  private getFillPattern(pixelScale = 1): ProceduralFillPattern | null {
     const {visConfig} = this.config;
     const type = visConfig.fillPattern;
     if (
@@ -864,8 +868,8 @@ export default class GeoJsonLayer extends Layer {
     ) {
       return null;
     }
-    const gap = this.getFillPatternNumber('fillPatternSpacing');
-    const thickness = this.getFillPatternNumber('fillPatternThickness');
+    const gap = this.getFillPatternNumber('fillPatternSpacing') * pixelScale;
+    const thickness = this.getFillPatternNumber('fillPatternThickness') * pixelScale;
     const rotation = this.getFillPatternNumber('fillPatternAngle');
     if (type === 'dots') {
       return {type: 'dots', angle: rotation, radius: thickness / 2, gap};
@@ -877,8 +881,10 @@ export default class GeoJsonLayer extends Layer {
   }
 
   /** Keeps the mapping identity stable so deck.gl only rebuilds the pattern texture on change. */
-  private getFillPatternMapping(): Record<string, ProceduralFillPattern> | null {
-    const pattern = this.getFillPattern();
+  private getFillPatternMapping(
+    pixelScale?: number
+  ): Record<string, ProceduralFillPattern> | null {
+    const pattern = this.getFillPattern(pixelScale);
     if (!pattern) {
       return null;
     }
@@ -1393,7 +1399,8 @@ export default class GeoJsonLayer extends Layer {
     };
 
     const dashedLines = this.usesDashedLines();
-    const fillPatternMapping = this.getFillPatternMapping();
+    // Image export renders at a higher zoom (zoomOffset): scale pixel sizes to match.
+    const fillPatternMapping = this.getFillPatternMapping(2 ** (mapState.zoomOffset ?? 0));
     const fillPattern: KeplerFillPatternProps | null = fillPatternMapping
       ? {mapping: fillPatternMapping, background: Boolean(visConfig.fillPatternBackground)}
       : null;
