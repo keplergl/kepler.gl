@@ -26,6 +26,7 @@ import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {messages} from '@kepler.gl/localization';
 import {theme} from '@kepler.gl/styles';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import PasteData from './paste-data';
 
 // The real demo factory wires these unrelated actions for other tabs. Their file
 // loaders aren't needed to exercise tab wiring or the Paste import pipeline.
@@ -547,4 +548,85 @@ describe('dropping an image on Load Files', () => {
       }
     }
   );
+});
+
+describe('Paste input', () => {
+  function renderPaste(fileLoading: React.ComponentProps<typeof PasteData>['fileLoading'] = false) {
+    const onAddPastedData = jest.fn();
+    const view = renderWithTheme(
+      <IntlProvider locale="en" messages={messages.en}>
+        <PasteData onAddPastedData={onAddPastedData} fileLoading={fileLoading} />
+      </IntlProvider>
+    );
+    const input = view.getByRole('textbox', {name: 'Paste data'});
+    const paste = (value: string) => fireEvent.change(input, {target: {value}});
+    const add = () => fireEvent.submit(input.closest('form')!);
+    return {...view, onAddPastedData, paste, add};
+  }
+
+  test.each([
+    ['an H3 column heading', 'hex_id', `hex_id\n${first}\n${second}`],
+    ['a plain word heading', 'name', 'name\nAlice\nBob']
+  ])('reads a single column with %s as CSV, not as H3 IDs', (_, heading, csv) => {
+    const {paste, add, onAddPastedData, queryByRole} = renderPaste();
+
+    paste(csv);
+    expect(queryByRole('status')).not.toBeInTheDocument();
+    add();
+
+    expect(onAddPastedData).toHaveBeenCalledTimes(1);
+    const [{info, data}] = onAddPastedData.mock.calls[0];
+    expect(info).toMatchObject({label: 'Pasted CSV', format: 'csv'});
+    expect(data.fields.map(field => field.name)).toEqual([heading]);
+    expect(data.rows).toHaveLength(2);
+  });
+
+  test('rejects CSV rows with more columns than the header, then clears the error on edit', () => {
+    const {paste, add, onAddPastedData, getByRole, queryByRole} = renderPaste();
+
+    paste('name,count\nA,1\nB,2,3');
+    add();
+    expect(onAddPastedData).not.toHaveBeenCalled();
+    expect(getByRole('status')).toHaveTextContent('Enter CSV with column headers');
+    expect(getByRole('textbox', {name: 'Paste data'})).toHaveAttribute('aria-invalid', 'true');
+
+    paste('name,count\nA,1\nB,2');
+    expect(queryByRole('status')).not.toBeInTheDocument();
+    add();
+    expect(onAddPastedData).toHaveBeenCalledTimes(1);
+  });
+
+  test('reports a single invalid H3 ID in the singular', () => {
+    const {paste, getByRole} = renderPaste();
+
+    paste('not-a-cell');
+
+    expect(getByRole('status')).toHaveTextContent(/^1 invalid H3 cell ID: not-a-cell$/);
+    expect(getByRole('button', {name: 'Add Data'})).toBeDisabled();
+  });
+
+  test('lists at most five invalid H3 examples and shortens long ones', () => {
+    const {paste, getByRole} = renderPaste();
+    const long = 'x'.repeat(45);
+
+    paste([first, long, 'b1', 'b2', 'b3', 'b4', 'b5'].join(' '));
+
+    expect(getByRole('status')).toHaveTextContent(
+      `6 invalid H3 cell IDs: ${'x'.repeat(40)}…, b1, b2, b3, b4`
+    );
+  });
+
+  test('does not add data while files are loading', () => {
+    const {paste, add, onAddPastedData, getByRole} = renderPaste({
+      loadId: 1,
+      filesToLoad: [],
+      fileCache: []
+    } as any);
+
+    paste('name,count\nA,1');
+    expect(getByRole('button', {name: 'Add Data'})).toBeDisabled();
+    add();
+
+    expect(onAddPastedData).not.toHaveBeenCalled();
+  });
 });

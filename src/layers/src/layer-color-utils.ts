@@ -28,17 +28,3 @@ export function applyDefaultColorField(
     layer.config = previousConfig;
   }
 }
-
-// Clockwise from true north. Facing the light brightens a slope.
-export function hillshadeColor(azimuth: number, intensity: number) {
-  const angle = (azimuth * Math.PI) / 180;
-  const x = -Math.sin(angle) * intensity;
-  const y = -Math.cos(angle) * intensity;
-  return (color: number[], slope?: [number, number]) => {
-    if (!slope || !color || !intensity) return color;
-    const offset = Math.round(350 * (x * slope[0] + y * slope[1]));
-    if (!offset) return color;
-    const shift = Math.min(45, Math.max(-45, offset));
-    return color.map((v, i) => (i < 3 ? Math.max(0, Math.min(255, v + shift)) : v));
-  };
-}

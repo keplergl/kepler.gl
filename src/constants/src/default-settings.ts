@@ -707,7 +707,8 @@ export const CHANNEL_SCALES = keyMirror({
   size: null,
   colorAggr: null,
   sizeAggr: null,
-  angle: null
+  angle: null,
+  pattern: null
 });
 
 export const AGGREGATION_TYPES: {
@@ -763,7 +764,8 @@ export const linearFieldScaleFunctions = {
   ],
   [CHANNEL_SCALES.radius]: [SCALE_TYPES.sqrt],
   [CHANNEL_SCALES.size]: [SCALE_TYPES.linear, SCALE_TYPES.sqrt, SCALE_TYPES.log],
-  [CHANNEL_SCALES.angle]: [SCALE_TYPES.linear]
+  [CHANNEL_SCALES.angle]: [SCALE_TYPES.linear],
+  [CHANNEL_SCALES.pattern]: [SCALE_TYPES.quantize, SCALE_TYPES.quantile]
 };
 
 const DEFAULT_AGGREGATION_COLOR_SCALES = [
@@ -802,7 +804,8 @@ export const linearFieldAggrScaleFunctions = {
 export const ordinalFieldScaleFunctions = {
   [CHANNEL_SCALES.color]: [SCALE_TYPES.ordinal, SCALE_TYPES.customOrdinal],
   [CHANNEL_SCALES.radius]: [SCALE_TYPES.point],
-  [CHANNEL_SCALES.size]: [SCALE_TYPES.point]
+  [CHANNEL_SCALES.size]: [SCALE_TYPES.point],
+  [CHANNEL_SCALES.pattern]: [SCALE_TYPES.ordinal, SCALE_TYPES.customOrdinal]
 };
 
 export const ordinalFieldAggrScaleFunctions = {
@@ -891,6 +894,10 @@ export const FIELD_OPTS = {
         ...linearFieldScaleFunctions,
         [CHANNEL_SCALES.color]: [
           ...linearFieldScaleFunctions[CHANNEL_SCALES.color],
+          SCALE_TYPES.customOrdinal
+        ],
+        [CHANNEL_SCALES.pattern]: [
+          ...linearFieldScaleFunctions[CHANNEL_SCALES.pattern],
           SCALE_TYPES.customOrdinal
         ]
       },
@@ -1363,15 +1370,20 @@ export const EDITOR_MODES = {
   DRAW_POLYGON: 'DRAW_POLYGON',
   DRAW_RECTANGLE: 'DRAW_RECTANGLE',
   DRAW_CIRCLE: 'DRAW_CIRCLE',
+  DRAW_LASSO: 'DRAW_LASSO',
   DRAW_LINESTRING: 'DRAW_LINESTRING',
   DRAW_POINT: 'DRAW_POINT',
   EDIT: 'EDIT_VERTEX'
 };
 
+/** `properties.shape` of a polygon drawn with the lasso tool. */
+export const LASSO_SHAPE = 'Lasso';
+
 export const EDITOR_DRAW_MODES: string[] = [
   EDITOR_MODES.DRAW_POLYGON,
   EDITOR_MODES.DRAW_RECTANGLE,
   EDITOR_MODES.DRAW_CIRCLE,
+  EDITOR_MODES.DRAW_LASSO,
   EDITOR_MODES.DRAW_LINESTRING,
   EDITOR_MODES.DRAW_POINT
 ];

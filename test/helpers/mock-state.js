@@ -1077,6 +1077,15 @@ export const expectedSavedLayer2 = {
       dashedLines: false,
       dashLength: 3,
       gapLength: 2,
+      fillPattern: 'solid',
+      fillPatternSpacing: 6,
+      fillPatternThickness: 2,
+      fillPatternAngle: 0,
+      fillPatternBackground: false,
+      fillPatternRange: {
+        patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+        patternMap: null
+      },
       allowHover: true
     },
     textLabel: [DEFAULT_TEXT_LABEL]
@@ -1092,6 +1101,8 @@ export const expectedSavedLayer2 = {
     heightScale: 'linear',
     elevationOffsetField: null,
     elevationOffsetScale: 'linear',
+    fillPatternField: null,
+    fillPatternScale: 'ordinal',
     radiusField: null,
     radiusScale: 'linear'
   }
@@ -1121,6 +1132,15 @@ export const expectedLoadedLayer2 = {
       dashedLines: false,
       dashLength: 3,
       gapLength: 2,
+      fillPattern: 'solid',
+      fillPatternSpacing: 6,
+      fillPatternThickness: 2,
+      fillPatternAngle: 0,
+      fillPatternBackground: false,
+      fillPatternRange: {
+        patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+        patternMap: null
+      },
       radius: 10,
       sizeRange: [0, 10],
       radiusRange: [0, 50],
@@ -1147,6 +1167,8 @@ export const expectedLoadedLayer2 = {
     heightScale: 'linear',
     elevationOffsetField: null,
     elevationOffsetScale: 'linear',
+    fillPatternField: null,
+    fillPatternScale: 'ordinal',
     radiusField: null,
     radiusScale: 'linear',
     textLabel: [DEFAULT_TEXT_LABEL]

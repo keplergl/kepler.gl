@@ -489,6 +489,22 @@ test('#RasterTileLayer -> dynamic coloring keeps finite zero endpoints', t => {
   t.end();
 });
 
+test('#RasterTileLayer -> notifies subscribers when loaded tiles change', t => {
+  const layer = new RasterTileLayer({id: 'tiles-raster', dataId: 'stac-data'});
+  const tile = {data: {minPixelValue: 0, maxPixelValue: 1}};
+  let calls = 0;
+  const unsubscribe = layer.subscribeLoadedTiles(() => calls++);
+  const before = layer.getLoadedTilesVersion();
+  layer.onViewportLoad([tile, null]);
+  t.equal(calls, 1, 'a viewport load notifies the subscriber');
+  t.notEqual(layer.getLoadedTilesVersion(), before, 'the snapshot changes with the tiles');
+  t.deepEqual(layer._loadedTiles, [tile], 'subscribers read the new tiles');
+  unsubscribe();
+  layer.onViewportLoad([]);
+  t.equal(calls, 1, 'an unsubscribed listener is not called');
+  t.end();
+});
+
 test('#RasterTileLayer -> findDefaultLayerProps', t => {
   // Test with raster dataset
   const result = RasterTileLayer.findDefaultLayerProps(MOCK_STAC_DATASET);
@@ -1429,6 +1445,84 @@ test('#RasterTileLayer -> hover, picking, and extract from loaded tiles', t => {
   t.end();
 });
 
+test('#RasterTileLayer -> band means follow the exact drawn polygon', t => {
+  const layer = new RasterTileLayer({id: 'band-means', dataId: 'raster'});
+  layer._identifyContext = {
+    isPMTiles: false,
+    bandCombination: 'single',
+    loadAssetIds: ['red', 'nir']
+  };
+  const band = values => ({width: 2, height: 2, data: new Float32Array(values)});
+  layer._loadedTiles = [
+    {
+      index: {x: 0, y: 0, z: 0},
+      bbox: {west: -180, south: -85.0511, east: 180, north: 85.0511},
+      data: {images: {imageBands: [band([1, 2, 3, 4]), band([-1, 0, 5, 7])]}}
+    }
+  ];
+  // Upper-left triangle: covers the two northern pixel centres only.
+  const triangle = {
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-170, -80],
+          [170, 80],
+          [-170, 80],
+          [-170, -80]
+        ]
+      ]
+    }
+  };
+  t.deepEqual(
+    layer.getBandMeans(triangle),
+    {
+      pixelCount: 2,
+      bands: [
+        {name: 'red', value: 1.5},
+        {name: 'nir', value: -0.5}
+      ]
+    },
+    'averages only pixels inside the drawing, keeping negative means'
+  );
+  t.equal(
+    layer.extractInsideFeature(triangle).features[0].properties.pixel_count,
+    4,
+    'Extract data keeps using the bounding rectangle'
+  );
+  t.deepEqual(
+    layer.getBandMeans({
+      ...triangle,
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 0]
+          ]
+        ]
+      }
+    }),
+    {pixelCount: 0, bands: []},
+    'a drawing between pixel centres has no loaded pixels'
+  );
+  t.equal(layer.getBandMeans(null), null, 'no drawing');
+  t.equal(
+    layer.getBandMeans({
+      type: 'Feature',
+      properties: {},
+      geometry: {type: 'Point', coordinates: [0, 0]}
+    }),
+    null,
+    'only polygons have means'
+  );
+  t.end();
+});
+
 test('#RasterTileLayer -> zonal stats retain uncovered lower-zoom pixels', t => {
   const polygon = {
     type: 'Feature',
@@ -2160,6 +2254,7 @@ test('#RasterTileLayer -> identify preserves the picking coordinate for selectio
 
 test('#RasterTileLayer -> TiTiler identification distinguishes masked values from zero', async t => {
   const layer = new RasterTileLayer({id: 'identify-nodata', dataId: 'raster'});
+  layer.config.visConfig.allowHover = true;
   layer._stac = {
     ...MOCK_STAC_METADATA,
     rasterTileServerUrls: ['https://example.com']
@@ -2170,7 +2265,8 @@ test('#RasterTileLayer -> TiTiler identification distinguishes masked values fro
   globalThis.fetch = async () => ({
     ok: true,
     json: async () => ({
-      values: [null, 42, 0, -3.5, '12.5'],
+      coordinates: [1, 2],
+      values: [null, 42, 0, -3.50001, '12.5'],
       band_names: ['masked', 'valid', 'zero', 'negative', 'numeric string']
     })
   });
@@ -2182,13 +2278,26 @@ test('#RasterTileLayer -> TiTiler identification distinguishes masked values fro
     t.deepEqual(
       results[0]?.featureInfo,
       [
+        {name: 'Longitude', value: '1.000000'},
+        {name: 'Latitude', value: '2.000000'},
         {name: 'masked', value: 'NoData'},
-        {name: 'valid', value: '42'},
-        {name: 'zero', value: '0'},
-        {name: 'negative', value: '-3.5000'},
-        {name: 'numeric string', value: '12.5000'}
+        {name: 'valid', value: '42', bandValue: 42},
+        {name: 'zero', value: '0', bandValue: 0},
+        {name: 'negative', value: '-3.5000', bandValue: -3.50001},
+        {name: 'numeric string', value: '12.5000', bandValue: 12.5}
       ],
       'the identification callback keeps masked bands distinct from valid measurements'
+    );
+    const hover = layer.getHoverData({wmsFeatureInfo: results[0].featureInfo});
+    t.deepEqual(
+      hover.rasterBands,
+      [
+        {name: 'valid', value: 42},
+        {name: 'zero', value: 0},
+        {name: 'negative', value: -3.50001},
+        {name: 'numeric string', value: 12.5}
+      ],
+      'the pinned chart receives the unrounded server measurements, excluding coordinates and NoData'
     );
     t.deepEqual(
       parseTitilerPointResponse({value: [null, 0]}),

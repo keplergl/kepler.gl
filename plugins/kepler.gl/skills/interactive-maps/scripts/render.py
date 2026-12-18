@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright contributors to the kepler.gl project
+
 """Render a single-layer map from an explicit local dataset and a versioned recipe."""
 import argparse
 import csv

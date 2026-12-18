@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright contributors to the kepler.gl project
+
 """In-memory MCP fixture for a pre-attached map. No launcher, sockets or files."""
 import json
 import sys

@@ -1089,6 +1089,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
       )
         return;
       const next = normalizeCameraTour({
+        ...cameraTour,
         stops: cameraTour.stops.map(stop =>
           stop.id === segment.stop.id ? {...stop, [segment.field]: nextDuration} : stop
         )
@@ -1534,7 +1535,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                               ? 'Layer groups'
                               : kind === 'Data time'
                               ? kind
-                              : kind + 's'}
+                              : `${kind}s`}
                           </MenuHeading>
                           {editable.map(target => (
                             <ToolbarButton

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright contributors to the kepler.gl project
+
 """Opt-in CLI regression checks. See plugins/kepler.gl/README.md for costs and permissions."""
 import argparse
 import ast

@@ -10,6 +10,7 @@ import {Layers} from '../common/icons';
 import PropTypes from 'prop-types';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {DataRow} from '@kepler.gl/utils';
+import {LAYER_TYPES} from '@kepler.gl/constants';
 import {Layer} from '@kepler.gl/layers';
 import {
   AggregationLayerHoverData,
@@ -408,6 +409,10 @@ const LayerHoverInfoFactory = () => {
     const {data, layer} = props;
     const intl = useIntl();
     if (!data || !layer) {
+      return null;
+    }
+    if (layer.type === LAYER_TYPES.zarr) {
+      // Zarr picks carry no table rows; configured layer charts render their values.
       return null;
     }
 

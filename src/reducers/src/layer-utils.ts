@@ -236,7 +236,6 @@ export function calculateLayerData<S extends MinVisStateForLayerData>(
  * Calculate props passed to LayerHoverInfo
  */
 export function getLayerHoverProp({
-  animationTimeMs,
   animationConfig,
   interactionConfig,
   hoverInfo,
@@ -251,7 +250,6 @@ export function getLayerHoverProp({
   layers: VisState['layers'];
   layersToRender: LayersToRender;
   datasets: VisState['datasets'];
-  animationTimeMs?: number | null;
   comparisonLayer?: Pick<LayerHoverProp, 'layer' | 'fieldsToShow'> | null;
 }): LayerHoverProp | null {
   if (interactionConfig.tooltip.enabled && hoverInfo && hoverInfo.picked) {
@@ -303,7 +301,7 @@ export function getLayerHoverProp({
         dataContainer,
         hoverFields,
         animationConfig,
-        animationTimeMs == null ? hoverInfo : {...hoverInfo, animationTimeMs}
+        hoverInfo
       );
       if (!data) {
         return null;

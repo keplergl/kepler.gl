@@ -266,6 +266,9 @@ mergedH3Layer.config = {
   coverageField: null,
   coverageScale: 'linear',
   coverageDomain: [0, 1],
+  elevationOffsetField: null,
+  elevationOffsetDomain: [0, 1],
+  elevationOffsetScale: 'linear',
   strokeColorDomain: [0, 1],
   strokeColorField: null,
   strokeColorScale: 'quantile',
@@ -295,14 +298,9 @@ mergedH3Layer.config = {
     elevationScale: 5,
     enableElevationZoomFactor: true,
     fixedHeight: false,
-    // Loading a legacy H3 map leaves the new elevation features disabled.
-    enableWaterLevel: false,
-    waterLevel: 0,
-    showShoreline: false,
-    hillshade: false,
-    hillshadeIntensity: 1,
-    hillshadeAzimuth: 315,
-    surface: false
+    elevationOffset: 0,
+    elevationOffsetRange: [0, 500],
+    fixedElevation: true
   },
   textLabel: [
     {

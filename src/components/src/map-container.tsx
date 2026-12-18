@@ -1342,7 +1342,6 @@ export default function MapContainerFactory(
       }
 
       const layerHoverProp = getLayerHoverProp({
-        animationTimeMs: this.props.animationTimeMs,
         animationConfig,
         interactionConfig,
         hoverInfo,
@@ -1363,7 +1362,6 @@ export default function MapContainerFactory(
         const lngLat = clicked ? clicked.coordinate : pinned.coordinate;
         pinnedPosition = this._getHoverXY(viewport, lngLat);
         layerPinnedProp = getLayerHoverProp({
-          animationTimeMs: this.props.animationTimeMs,
           animationConfig,
           interactionConfig,
           hoverInfo: clicked,
