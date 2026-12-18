@@ -45,18 +45,29 @@ function createPathData(tour: CameraTour) {
     at(index - 1).travelDurationMs > 0 &&
     at(index).travelDurationMs > 0;
   const legs = closed ? count : count - 1;
+  // With fewer than four stops, a closed tour's unrolled window repeats stops, and its
+  // total can exceed the safe duration of the tour itself. Sample the tour directly.
+  const sampleWholeTour = closed && count < 4;
+  let legStart = 0;
   for (let index = 0; index < legs; index++) {
     const stop = stops[index];
     if (passesThrough(index) || passesThrough(index + 1)) {
       // A leg's endpoint velocities depend only on its immediate neighbors.
       // Keep normalization and timeline scans bounded when rebuilding during drag.
       // Closed tours unroll the wrapped neighbors into an open tour with unique ids.
-      const segmentTour = closed
+      const segmentTour = sampleWholeTour
+        ? normalized!
+        : closed
         ? {stops: [-1, 0, 1, 2].map(offset => ({...at(index + offset), id: `${offset}`}))}
         : {stops: stops.slice(Math.max(0, index - 1), index + 3)};
       const previous = closed ? at(index - 1) : stops[index - 1];
       const elapsed =
-        stop.holdDurationMs + (previous ? previous.holdDurationMs + previous.travelDurationMs : 0);
+        stop.holdDurationMs +
+        (sampleWholeTour
+          ? legStart
+          : previous
+          ? previous.holdDurationMs + previous.travelDurationMs
+          : 0);
       for (let sample = 1; sample < PATH_SAMPLES_PER_SEGMENT; sample++) {
         const camera = evaluateCameraTour(
           segmentTour,
@@ -67,6 +78,7 @@ function createPathData(tour: CameraTour) {
     }
     // Include authored endpoints explicitly, even when the next travel is a cut.
     appendPosition(data[(index + 1) % count].position);
+    legStart += stop.holdDurationMs + stop.travelDurationMs;
   }
   return {data, path: [{path}]};
 }

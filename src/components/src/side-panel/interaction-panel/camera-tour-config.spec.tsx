@@ -967,6 +967,18 @@ test('looping adds travel from the last stop back to the first and can be turned
   expect(screen.getByLabelText('Tour duration')).toHaveTextContent('4 s');
 });
 
+test('looping is rejected without clearing the tour when the closing travel is unsafe', () => {
+  // Valid while open, because the final travel is ignored until the tour loops.
+  const stops = [tour.stops[0], {...tour.stops[1], travelDurationMs: Number.MAX_SAFE_INTEGER}];
+  const {commit} = setup({stops});
+  const loop = screen.getByRole('checkbox', {name: 'Loop back to first stop'});
+  fireEvent.click(loop);
+  expect(commit).not.toHaveBeenCalled();
+  expect(loop).not.toBeChecked();
+  expect(screen.getByRole('button', {name: 'Stop 2: Work'})).toBeInTheDocument();
+  expect(screen.getByLabelText('Tour duration')).toHaveTextContent('4 s');
+});
+
 test('segment activation selects its owner and focuses the corresponding input without navigation or reorder', () => {
   const {commit, updateMap} = setup();
   fireEvent.click(screen.getByRole('button', {name: 'Play'}));
@@ -1752,6 +1764,19 @@ test('a looped path closes back to the first stop and matches playback on every 
       ])
     );
   }
+  // Two stops repeat in an unrolled neighbor window, doubling travel beyond the safe total.
+  const long: CameraTour = {
+    loop: true,
+    stops: looped.stops.slice(0, 2).map(stop => ({...stop, travelDurationMs: 4e15}))
+  };
+  const longPath = (getCameraTourPathLayers(long)[0].props.data as {path: number[][]}[])[0].path;
+  expect(longPath[longPath.length - 1]).toEqual([10, 20]);
+  const closing = evaluateCameraTour(long, 6e15)!;
+  expect(longPath).toEqual(
+    expect.arrayContaining([
+      [expect.closeTo(closing.longitude, 10), expect.closeTo(closing.latitude, 10)]
+    ])
+  );
   const open = (
     getCameraTourPathLayers({stops: looped.stops})[0].props.data as {
       path: number[][];

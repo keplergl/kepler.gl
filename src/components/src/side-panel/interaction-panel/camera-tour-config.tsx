@@ -955,9 +955,12 @@ export default function CameraTourConfig({
                   checked={loop}
                   disabled={!tour}
                   onChange={() => {
-                    if (!tour) return;
+                    // The closing travel adds to the duration: reject an unsafe total
+                    // rather than letting normalization clear the tour.
+                    const next = normalizeCameraTour(loop ? {stops} : {stops, loop: true});
+                    if (!next) return;
                     playback.pause();
-                    visStateActions.setCameraTour(loop ? {stops} : {stops, loop: true});
+                    visStateActions.setCameraTour(next);
                   }}
                 />
               </PathToggle>
