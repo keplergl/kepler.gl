@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import * as DeckCore from '@deck.gl/core';
-import {clamp, degrees, radians, vec3, vec4} from '@math.gl/core';
+import {clamp, degrees, radians, vec4} from '@math.gl/core';
+import {MAX_LATITUDE} from '@math.gl/web-mercator';
 import {GLOBE_MAX_LATITUDE} from '@kepler.gl/constants';
 import {GLOBE_COMMON_RADIUS} from './globe-depth-disk-layer';
 
@@ -65,12 +66,19 @@ function isPixelOnGlobe(viewport: any, pos: [number, number]): boolean {
   return dSqr <= GLOBE_COMMON_RADIUS * GLOBE_COMMON_RADIUS;
 }
 
+function isInLatitudeBand(latitude: number): boolean {
+  return Math.abs(latitude) <= GLOBE_MAX_LATITUDE + 1e-9;
+}
+
 /**
- * Find the globe center that puts the anchor at a given pixel. At a fixed
- * visual scale, unprojecting in an equator-centered viewport gives the pixel's
- * surface vector in the camera target's local east, north and up axes.
+ * Find the globe center nearest to `current` that puts the anchor at a given
+ * pixel. At a fixed visual scale, unprojecting in an equator-centered viewport
+ * gives the pixel's surface vector in the camera target's local east, north and
+ * up axes. The result can lie outside the latitude band, or past a pole (a
+ * latitude beyond ±90°, which would need an upside-down camera); callers decide
+ * how to constrain it. Returns null when no center puts the anchor there.
  */
-function centerForZoomAnchor(
+function centerForAnchor(
   equatorViewport: any,
   pos: [number, number],
   anchor: number[],
@@ -88,26 +96,23 @@ function centerForZoomAnchor(
   const angle = Math.asin(clamp(sinAngle, -1, 1));
   const tilt = Math.atan2(north, up);
 
-  // The roots can lie on opposite meridians. The largest dot product gives
-  // the smallest angular displacement from the current center on the sphere.
-  const currentPosition = equatorViewport.projectPosition([current.longitude, current.latitude]);
+  // Pick the root that turns the camera least. Comparing center positions is
+  // not enough: a root past the pole (an upside-down camera on this meridian)
+  // and a north-up root on the opposite meridian can be the same point, as
+  // when the cursor is near the screen center, and only the first continues
+  // the current view. For north-up cameras the trace of the rotation between
+  // them, 1 + 2·cos(angle), is cos Δλ + (1 + cos Δλ)·cos Δφ.
+  const currentLat = radians(current.latitude);
   const [first, second] = [angle, (angle < 0 ? -Math.PI : Math.PI) - angle].map(root => {
     // Wrap to (-π, π]. A latitude past ±90° is a center beyond a pole.
     const lat = Math.atan2(Math.sin(root - tilt), Math.cos(root - tilt));
     const latitude = degrees(lat);
     const meridian = up * Math.cos(lat) - north * Math.sin(lat);
     const longitude = anchor[0] - degrees(Math.atan2(east, meridian));
-    const position = equatorViewport.projectPosition([longitude, latitude]);
-    return {longitude, latitude, alignment: vec3.dot(currentPosition, position)};
+    const cosLng = Math.cos(radians(longitude - current.longitude));
+    return {longitude, latitude, alignment: cosLng + (1 + cosLng) * Math.cos(lat - currentLat)};
   });
   const nearest = second.alignment > first.alignment ? second : first;
-
-  // Apply the latitude band only after picking the nearest root, including a
-  // root past the pole (which would need an upside-down camera). When the
-  // nearest center is out of band (an anchor across the pole), the other root
-  // sits on the opposite meridian, and jumping there flips the camera to the
-  // far side of the globe. Report the anchor as unreachable instead.
-  if (Math.abs(nearest.latitude) > GLOBE_MAX_LATITUDE + 1e-9) return null;
   return {longitude: nearest.longitude, latitude: nearest.latitude};
 }
 
@@ -137,6 +142,16 @@ class ZoomToCursorGlobeController extends GlobeController {
 
     // Create patched GlobeState that supports zoom-to-cursor
     this.ControllerState = class PatchedGlobeState extends OriginalGlobeState {
+      // deck.gl's MapState keeps only the interaction fields it knows about, so
+      // carry our pan offset over the same way deck.gl's GlobeState carries its
+      // own pan fields.
+      constructor(options: any) {
+        super(options);
+        if (options.panOffset !== undefined) {
+          (this as any)._state.panOffset = options.panOffset;
+        }
+      }
+
       // Constrain the camera target to a latitude band around the equator so the
       // view can't be centered on the poles. deck.gl's applyConstraints clamps
       // latitude to ~85°, which still lets the camera look straight at a pole.
@@ -146,7 +161,10 @@ class ZoomToCursorGlobeController extends GlobeController {
         if (clampedLatitude !== result.latitude) {
           // deck.gl couples zoom to latitude via zoomAdjust; when we further
           // clamp latitude, re-apply the same delta so zoom stays consistent.
-          result.zoom += zoomAdjust(clampedLatitude) - zoomAdjust(result.latitude);
+          // GlobeViewport computes scale from latitude clamped to MAX_LATITUDE,
+          // so measure the delta from that same clamped value.
+          const renderedLatitude = clamp(result.latitude, -MAX_LATITUDE, MAX_LATITUDE);
+          result.zoom += zoomAdjust(clampedLatitude) - zoomAdjust(renderedLatitude);
           result.latitude = clampedLatitude;
         }
         return result;
@@ -166,7 +184,10 @@ class ZoomToCursorGlobeController extends GlobeController {
           minZoom = 0;
         }
         const ZOOM0 = zoomAdjust(0);
-        const zoomAdjustment = zoomAdjust(latitude) - ZOOM0;
+        // deck.gl calls this before applyConstraints clamps latitude, so use the
+        // latitude GlobeViewport renders with (clamped to MAX_LATITUDE).
+        const renderedLatitude = clamp(latitude, -MAX_LATITUDE, MAX_LATITUDE);
+        const zoomAdjustment = zoomAdjust(renderedLatitude) - ZOOM0;
         return clamp(zoom, minZoom + zoomAdjustment, maxZoom + zoomAdjustment);
       }
 
@@ -221,8 +242,12 @@ class ZoomToCursorGlobeController extends GlobeController {
           latitude: 0,
           zoom: equatorZoom
         });
-        const center = centerForZoomAnchor(equatorViewport, pos, anchor, props);
-        if (!center) return this._getUpdatedState({zoom});
+        const center = centerForAnchor(equatorViewport, pos, anchor, props);
+        // Apply the latitude band only after picking the nearest root. When the
+        // nearest center is out of band (an anchor across the pole), the other
+        // root sits on the opposite meridian, and jumping there flips the camera
+        // to the far side of the globe. Zoom about the center instead.
+        if (!center || !isInLatitudeBand(center.latitude)) return this._getUpdatedState({zoom});
 
         return this._getUpdatedState({
           ...center,
@@ -258,15 +283,16 @@ class ZoomToCursorGlobeController extends GlobeController {
         // ray–sphere discriminant to 0 via Math.max(0, …), which means it
         // always returns a valid-looking lng/lat even for off-globe pixels.
         if (!isPixelOnGlobe(viewport, pos)) {
-          return (this as any)._getUpdatedState({startPanLngLat: false});
+          return (this as any)._getUpdatedState({startPanLngLat: false, panOffset: null});
         }
         return (this as any)._getUpdatedState({
-          startPanLngLat: (this as any)._unproject(pos)
+          startPanLngLat: (this as any)._unproject(pos),
+          panOffset: null
         });
       }
 
       pan({pos, startPos}: {pos: [number, number]; startPos?: [number, number]}) {
-        const storedStart = (this as any).getState().startPanLngLat;
+        const {startPanLngLat: storedStart, panOffset} = (this as any).getState();
 
         const props = (this as any).getViewportProps();
         const viewport = (this as any).makeViewport(props);
@@ -281,7 +307,8 @@ class ZoomToCursorGlobeController extends GlobeController {
           // Cursor just entered the globe — establish the anchor and return
           // without moving; the next pan event will apply the first delta.
           return (this as any)._getUpdatedState({
-            startPanLngLat: (this as any)._unproject(pos)
+            startPanLngLat: (this as any)._unproject(pos),
+            panOffset: null
           });
         }
 
@@ -299,24 +326,64 @@ class ZoomToCursorGlobeController extends GlobeController {
           return this;
         }
 
-        const fromPosition = viewport.unproject(pos);
-
-        const longitude = startPanLngLat[0] - fromPosition[0] + props.longitude;
-        let latitude = startPanLngLat[1] - fromPosition[1] + props.latitude;
-        latitude = clamp(latitude, -GLOBE_MAX_LATITUDE, GLOBE_MAX_LATITUDE);
-
         // deck.gl 9's GlobeViewport scale = 2^(zoom - zoomAdjust(latitude)), so a
         // constant zoom would make the globe grow on screen as the center moves
         // toward the poles. Re-couple zoom to the new latitude (as deck.gl 9's own
         // pan does) to keep the on-screen scale — and thus tile LOD — constant.
         const visualZoom = props.zoom - zoomAdjust(props.latitude);
-        const zoom = visualZoom + zoomAdjust(latitude);
+        const equatorViewport = (this as any).makeViewport({
+          ...props,
+          longitude: 0,
+          latitude: 0,
+          zoom: visualZoom + zoomAdjust(0)
+        });
 
-        return (this as any)._getUpdatedState({longitude, latitude, zoom});
+        // Solve for the nearest center that puts the grabbed point under the
+        // cursor, less any overshoot past the latitude band (see below). A
+        // per-axis delta (latitude += start - cursor) inverts for a point grabbed
+        // across the pole, where moving down on screen means a higher latitude,
+        // and runs the camera off to the opposite meridian.
+        const [offsetX, offsetY] = panOffset || [0, 0];
+        const target: [number, number] = [pos[0] - offsetX, pos[1] - offsetY];
+        const center = centerForAnchor(equatorViewport, target, startPanLngLat, props);
+
+        // No north-up camera puts the point here: the cursor is farther east or
+        // west than the point's parallel reaches. Hold the view, as off the
+        // globe, and keep the grab so tracking resumes from here.
+        if (!center) {
+          return this;
+        }
+        if (isInLatitudeBand(center.latitude)) {
+          return (this as any)._getUpdatedState({
+            ...center,
+            zoom: visualZoom + zoomAdjust(center.latitude)
+          });
+        }
+
+        // The center the point needs is past the latitude band or a pole. Clamp
+        // it into the band on the same meridian (a center past the pole keeps
+        // the current camera's longitude, so the view never flips to the far
+        // side). Then record how far the cursor has run past the grabbed point,
+        // so the drag responds as soon as it turns back instead of waiting for
+        // the point to catch up. Keeping the point and offsetting the cursor,
+        // rather than grabbing the point now under it, avoids grabbing the pole,
+        // whose longitude is arbitrary and would spin the globe on the next move.
+        const longitude = center.longitude;
+        const latitude = clamp(center.latitude, -GLOBE_MAX_LATITUDE, GLOBE_MAX_LATITUDE);
+        const zoom = visualZoom + zoomAdjust(latitude);
+        const [x, y] = (this as any)
+          .makeViewport({...props, longitude, latitude, zoom})
+          .project(startPanLngLat);
+        return (this as any)._getUpdatedState({
+          longitude,
+          latitude,
+          zoom,
+          panOffset: [pos[0] - x, pos[1] - y]
+        });
       }
 
       panEnd() {
-        return (this as any)._getUpdatedState({startPanLngLat: null});
+        return (this as any)._getUpdatedState({startPanLngLat: null, panOffset: null});
       }
     } as any;
   }

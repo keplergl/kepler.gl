@@ -980,6 +980,44 @@ test('a disabled tour keeps its stops spread over its own time on the shared pre
   });
 });
 
+test('looping adds travel from the last stop back to the first and can be turned off', () => {
+  const stops = [tour.stops[0], {...tour.stops[1], travelDurationMs: 4000}];
+  const {commit} = setup({stops});
+  expect(screen.getByLabelText('Tour duration')).toHaveTextContent('4 s');
+  const loop = screen.getByRole('checkbox', {name: 'Loop back to first stop'});
+  fireEvent.click(loop);
+  expect(commit).toHaveBeenLastCalledWith({stops, loop: true});
+  expect(screen.getByLabelText('Tour duration')).toHaveTextContent('8 s');
+  expect(screen.getByRole('button', {name: 'Stop 2: Work — Travel: 4 s'})).toHaveStyle({
+    left: '50%',
+    width: '50%'
+  });
+  fireEvent.click(screen.getByRole('button', {name: 'Stop 2: Work'}));
+  fireEvent.change(screen.getByRole('spinbutton', {name: 'Travel to first (s)'}), {
+    target: {value: '2'}
+  });
+  const edited = [stops[0], {...stops[1], travelDurationMs: 2000}];
+  expect(commit).toHaveBeenLastCalledWith({stops: edited, loop: true});
+  expect(screen.getByLabelText('Tour duration')).toHaveTextContent('6 s');
+  fireEvent.click(loop);
+  expect(commit).toHaveBeenLastCalledWith({stops: edited});
+  expect(screen.queryByRole('button', {name: /Stop 2: Work — Travel:/})).toBeNull();
+  expect(screen.getByText('End of tour')).toBeInTheDocument();
+  expect(screen.getByLabelText('Tour duration')).toHaveTextContent('4 s');
+});
+
+test('looping is rejected without clearing the tour when the closing travel is unsafe', () => {
+  // Valid while open, because the final travel is ignored until the tour loops.
+  const stops = [tour.stops[0], {...tour.stops[1], travelDurationMs: Number.MAX_SAFE_INTEGER}];
+  const {commit} = setup({stops});
+  const loop = screen.getByRole('checkbox', {name: 'Loop back to first stop'});
+  fireEvent.click(loop);
+  expect(commit).not.toHaveBeenCalled();
+  expect(loop).not.toBeChecked();
+  expect(screen.getByRole('button', {name: 'Stop 2: Work'})).toBeInTheDocument();
+  expect(screen.getByLabelText('Tour duration')).toHaveTextContent('4 s');
+});
+
 test('segment activation selects its owner and focuses the corresponding input without navigation or reorder', () => {
   const {commit, updateMap} = setup();
   fireEvent.click(screen.getByRole('button', {name: 'Play'}));
@@ -1736,6 +1774,54 @@ test('path geometry matches playback across interior legs and refreshes after a 
     });
   }
   expect(getCameraTourPathLayers(multiStopTour)[0].props.data).toBe(originalLayers[0].props.data);
+});
+
+test('a looped path closes back to the first stop and matches playback on every leg', () => {
+  const looped: CameraTour = {
+    loop: true,
+    stops: [
+      [10, 20],
+      [30, 20],
+      [20, 35]
+    ].map(([longitude, latitude], index) => ({
+      id: String(index),
+      name: `Stop ${index + 1}`,
+      camera: {...camera, longitude, latitude},
+      holdDurationMs: 0,
+      travelDurationMs: 1000
+    }))
+  };
+  const path = (getCameraTourPathLayers(looped)[0].props.data as {path: number[][]}[])[0].path;
+  expect(path[0]).toEqual([10, 20]);
+  expect(path[path.length - 1]).toEqual([10, 20]);
+  // Includes the closing leg (2000-3000 ms) and the curve leaving the first stop.
+  for (const time of [250, 1500, 2250, 2500, 2750]) {
+    const frame = evaluateCameraTour(looped, time)!;
+    expect(path).toEqual(
+      expect.arrayContaining([
+        [expect.closeTo(frame.longitude, 10), expect.closeTo(frame.latitude, 10)]
+      ])
+    );
+  }
+  // Two stops repeat in an unrolled neighbor window, doubling travel beyond the safe total.
+  const long: CameraTour = {
+    loop: true,
+    stops: looped.stops.slice(0, 2).map(stop => ({...stop, travelDurationMs: 4e15}))
+  };
+  const longPath = (getCameraTourPathLayers(long)[0].props.data as {path: number[][]}[])[0].path;
+  expect(longPath[longPath.length - 1]).toEqual([10, 20]);
+  const closing = evaluateCameraTour(long, 6e15)!;
+  expect(longPath).toEqual(
+    expect.arrayContaining([
+      [expect.closeTo(closing.longitude, 10), expect.closeTo(closing.latitude, 10)]
+    ])
+  );
+  const open = (
+    getCameraTourPathLayers({stops: looped.stops})[0].props.data as {
+      path: number[][];
+    }[]
+  )[0].path;
+  expect(open[open.length - 1]).toEqual([20, 35]);
 });
 
 test('path labels include authored Unicode names in their font atlas', () => {

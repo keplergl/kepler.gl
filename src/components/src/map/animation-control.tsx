@@ -221,7 +221,7 @@ export default function MapAnimationControlFactory(
                       const stops = cameraTour?.stops ?? [];
                       const name = intl.formatMessage({id: 'camera.stop', defaultMessage: 'Stop'});
                       const stop = createCameraStop(camera, `${name} ${stops.length + 1}`);
-                      const next = normalizeCameraTour({stops: [...stops, stop]});
+                      const next = normalizeCameraTour({...cameraTour, stops: [...stops, stop]});
                       if (!next || next.stops.length !== stops.length + 1) return;
                       playback.pause();
                       visStateActions.setCameraTour(next);
