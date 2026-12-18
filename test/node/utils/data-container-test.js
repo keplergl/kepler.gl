@@ -1078,6 +1078,30 @@ test('ArrowDataContainer keeps Arrow Time values in native units', t => {
   t.end();
 });
 
+test('ArrowDataContainer row-edit keys must be exact in an Arrow Time unit', t => {
+  for (const [type, values, exact, inexact] of [
+    [new arrow.TimeSecond(), [43200, null], 43200, [43200.5, 43200.001]],
+    [new arrow.TimeMillisecond(), [43200000, null], 43200000, [43200000.5]],
+    [new arrow.TimeMicrosecond(), [43200000001n, null], 43200000001n, [43200000001.5]]
+  ]) {
+    const source = new arrow.Table({
+      id: arrow.vectorFromArray(['a', 'b'], new arrow.Utf8()),
+      time: arrow.vectorFromArray(values, type)
+    });
+    const dc = arrowContainerFromTable(source);
+    t.deepEqual(dc.getRowEditKeys([['x', exact]], 1), [exact], `${type} accepts an exact key`);
+    t.deepEqual(dc.getRowEditKeys([['x', null]], 1), [null], `${type} accepts a null key`);
+    for (const key of inexact) {
+      t.equal(
+        dc.getRowEditKeys([['x', key]], 1),
+        null,
+        `${type} rejects ${key}, which the column would truncate onto another row`
+      );
+    }
+  }
+  t.end();
+});
+
 test('Arrow row edits preserve retained raw timestamps through compaction', t => {
   for (const [type, values] of [
     [
