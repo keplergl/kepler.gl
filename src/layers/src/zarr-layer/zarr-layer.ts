@@ -26,6 +26,7 @@ import {
 import {
   ColorRange,
   LayerBaseConfig,
+  VisConfigBoolean,
   VisConfigColorRange,
   VisConfigInput,
   VisConfigNumber,
@@ -49,6 +50,7 @@ export type ZarrLayerVisConfigSettings = {
   dimensionIndexes: VisConfigObject;
   zarrAxis: VisConfigObject;
   zarrFrame: VisConfigNumber;
+  allowHover: VisConfigBoolean;
 };
 
 export type ZarrLayerVisConfig = {
@@ -62,6 +64,9 @@ export type ZarrLayerVisConfig = {
   dimensionIndexes: Record<string, number>;
   zarrAxis: ZarrAxisConfig;
   zarrFrame: number;
+  /** Lets a click pin a time-series tooltip. Off by default, so the layer
+   * does not take hover and clicks from the layers beneath it. */
+  allowHover: boolean;
 };
 
 export type ZarrLayerConfig = LayerBaseConfig & {
@@ -150,7 +155,11 @@ export const zarrVisConfigs = {
     label: 'layerVisConfigs.zarrDimensionIndexes',
     group: '',
     property: 'dimensionIndexes'
-  } as VisConfigObject
+  } as VisConfigObject,
+  allowHover: {
+    ...LAYER_VIS_CONFIGS.allowHover,
+    defaultValue: false
+  } as VisConfigBoolean
 };
 
 /** Width in CSS pixels of deck.gl's world at zoom 0. */
@@ -673,7 +682,7 @@ export default class ZarrLayer extends Layer {
 
     const current = this._stableSelection(selection);
     const onClick =
-      opts.interactionConfig?.tooltip?.enabled && variable
+      opts.interactionConfig?.tooltip?.enabled && visConfig.allowHover && variable
         ? getTimeSeriesClickHandler(
             {variable, selection: current, nodataValue, get: this._runtime.get},
             visConfig.zarrAxis,

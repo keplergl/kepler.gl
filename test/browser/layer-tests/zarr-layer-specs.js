@@ -927,6 +927,7 @@ test('#ZarrLayer -> renderLayer reloads tiles when a dimension changes', async t
 
 test('#ZarrLayer -> pin reads the clicked native cell through time with its other dimension fixed', async t => {
   const layer = new ZarrLayer({dataId: 'zarr-dataset', visConfig: {dimensionIndexes: {band: 1}}});
+  t.equal(layer.config.visConfig.allowHover, false, 'hover is off by default');
   const store = new Map();
   const shape = [2, 6, 2, 2];
   const array = await zarr.create(store, {
@@ -961,6 +962,11 @@ test('#ZarrLayer -> pin reads the clicked native cell through time with its othe
       interactionConfig: {tooltip: {enabled}},
       visible: true
     })[0];
+  t.notOk(
+    render(true).props.pickable,
+    'without Allow hover, the layer leaves hover and clicks to the layers beneath'
+  );
+  layer.updateLayerVisConfig({allowHover: true});
   t.notOk(render(false).props.pickable, 'respects disabled tooltips');
   t.notOk(
     render(true, {...variable, timeDimension: undefined}).props.pickable,
@@ -1061,7 +1067,10 @@ test('#ZarrLayer -> getTimeWindow starts long windows on a time chunk boundary',
 });
 
 test('#ZarrLayer -> pin reads each time chunk once, at most four per request', async t => {
-  const layer = new ZarrLayer({dataId: 'zarr-dataset', visConfig: {dimensionIndexes: {time: 301}}});
+  const layer = new ZarrLayer({
+    dataId: 'zarr-dataset',
+    visConfig: {dimensionIndexes: {time: 301}, allowHover: true}
+  });
   const shape = [600, 2, 2];
   const array = await zarr.create(new Map(), {
     shape,
