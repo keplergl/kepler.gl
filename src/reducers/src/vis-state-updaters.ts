@@ -1400,15 +1400,31 @@ export function layerVisualChannelChangeUpdater(
   );
 
   const idx = state.layers.findIndex(l => l.id === oldLayer.id);
+  const visualChannel = oldLayer.visualChannels[channel];
+  // Read the old field before updateLayerConfig, which may change the layer in place.
+  const patternFieldChanged =
+    visualChannel?.channelScaleType === CHANNEL_SCALES.pattern &&
+    !newVisConfig &&
+    Object.prototype.hasOwnProperty.call(newConfig, visualChannel.field) &&
+    newConfig[visualChannel.field]?.name !== oldLayer.config[visualChannel.field]?.name;
   let newLayer = oldLayer.updateLayerConfig(newConfig);
   if (newVisConfig) newLayer = newLayer.updateLayerVisConfig(newVisConfig);
+  if (patternFieldChanged) {
+    // Pattern assignments name the old field's values: start the new field automatic again.
+    const {scale, range} = visualChannel;
+    if (newLayer.config[scale] === SCALE_TYPES.customOrdinal) {
+      newLayer = newLayer.updateLayerConfig({[scale]: SCALE_TYPES.ordinal});
+    }
+    newLayer = newLayer.updateLayerVisConfig({
+      [range]: {...newLayer.config.visConfig[range], patternMap: null}
+    });
+  }
 
   newLayer.updateLayerVisualChannel(dataset, channel);
 
   // calling update animation domain first to merge all layer animation domain
   let updatedState = updateAnimationDomain(state);
 
-  const visualChannel = oldLayer.visualChannels[channel];
   if (visualChannel?.channelScaleType === CHANNEL_SCALES.color && newConfig[visualChannel.field]) {
     // if color field changed, set customBreaks to false
     newLayer.updateLayerColorUI(visualChannel.range, {
