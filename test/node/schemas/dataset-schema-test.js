@@ -488,7 +488,11 @@ test('#DatasetSchema -> reopened Int64 IDs support statistics and range filters'
     name: ['id'],
     fieldIdx: [0]
   };
-  t.deepEqual(filter.domain, source.getColumnFilterProps('id').domain, 'restores the numeric range');
+  t.deepEqual(
+    filter.domain,
+    source.getColumnFilterProps('id').domain,
+    'restores the numeric range'
+  );
   table.filterTableCPU([filter], []);
   t.deepEqual(table.filteredIdxCPU, [0, 1], 'the default range includes both IDs');
   t.end();
@@ -956,6 +960,37 @@ test('#DatasetSchema -> numeric Arrow temporal fields retain their values throug
   t.end();
 });
 
+test('#DatasetSchema -> Arrow Time timestamp fields read the same time of day after reopen', t => {
+  const dataset = arrowDataset({
+    seconds: arrow.vectorFromArray([43200, 45000, null], new arrow.TimeSecond()),
+    micros: arrow.vectorFromArray([43200000000n, 45000000000n, null], new arrow.TimeMicrosecond())
+  });
+  const timesOfDay = table =>
+    table.fields.map(field => [0, 1, 2].map(index => field.valueAccessor({index})));
+  const expected = [
+    [43200000, 45000000, null],
+    [43200000, 45000000, null]
+  ];
+  t.deepEqual(timesOfDay(dataset), expected, 'import reads 12:00 and 12:30');
+  t.deepEqual(
+    dataset.dataContainer.flattenData(),
+    [
+      [43200, 43200000000n],
+      [45000, 45000000000n],
+      [null, null]
+    ],
+    'the container keeps native units'
+  );
+  const reopened = reloadDataset(datasetSchema[VERSIONS.v1].save(dataset));
+  t.deepEqual(
+    reopened.fields.map(field => field.type),
+    ['timestamp', 'timestamp'],
+    'reopened fields stay timestamps'
+  );
+  t.deepEqual(timesOfDay(reopened), expected, 'reopen reads the same times of day');
+  t.end();
+});
+
 test('#DatasetSchema -> Arrow temporal fields keep sub-millisecond precision through save and reopen', t => {
   const precise = arrow.makeVector({
     type: new arrow.TimestampMicrosecond(),
@@ -1082,6 +1117,11 @@ test('#DatasetSchema -> Arrow temporal columns from a separate Arrow runtime sav
       [null, '1970-01-01T00:00:00.000Z']
     ],
     'stored values are read without building a vector in this runtime'
+  );
+  t.deepEqual(
+    [0, 1, 2].map(index => dataset.fields[1].valueAccessor({index})),
+    [43200000, null, 0],
+    'time of day reads as milliseconds since midnight'
   );
   t.end();
 });

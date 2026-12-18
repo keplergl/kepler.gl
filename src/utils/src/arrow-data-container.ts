@@ -416,6 +416,34 @@ function compactArrowVector(
 }
 
 /**
+ * Arrow Time getters return raw units since midnight (BigInt for Time64), while
+ * Timestamp getters return epoch milliseconds. Returns a converter from an Arrow
+ * Time column's raw values to milliseconds since midnight, or null for any other
+ * column type. Data containers keep the raw units; timestamp fields convert.
+ * @param type The column's Arrow data type.
+ */
+export function getArrowTimeToMilliseconds(
+  type: unknown
+): ((value: unknown) => number | null) | null {
+  // Match by type id: the column may come from a separate Arrow module instance.
+  const timeType = type as arrow.DataType | undefined;
+  if (!timeType || typeof timeType !== 'object' || !arrow.DataType.isTime(timeType)) {
+    return null;
+  }
+  switch (timeType.unit) {
+    case arrow.TimeUnit.SECOND:
+      // Multiply seconds: 0.001 has no exact binary form, but 1000 does.
+      return value => (value == null ? null : Number(value) * 1000);
+    case arrow.TimeUnit.MILLISECOND:
+      return value => (value == null ? null : Number(value));
+    case arrow.TimeUnit.MICROSECOND:
+      return value => (value == null ? null : Number(value) / 1000);
+    default:
+      return value => (value == null ? null : Number(value) / 1000000);
+  }
+}
+
+/**
  * Primitive (and dictionary-of-primitive) columns can be rebuilt from JS row
  * arrays via vectorFromArray. Nested, binary, and geoarrow columns cannot.
  */
