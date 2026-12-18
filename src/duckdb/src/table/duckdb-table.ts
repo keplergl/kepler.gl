@@ -108,6 +108,15 @@ function isUtcIsoTimestamp(value: unknown): value is string {
   return Number.isFinite(parsed) && new Date(parsed).toISOString().startsWith(seconds);
 }
 
+/**
+ * Field formats that read a UTC ISO string as the instant it names: no format, an
+ * ISO-shaped one (as in `timeToUnixMilli`), or the epoch format saved maps keep for
+ * Arrow timestamps whose values are ISO strings. Other formats can order the parts
+ * differently, so their values still go through `timeToUnixMilli`.
+ */
+const ISO_COMPATIBLE_FORMAT =
+  /^(?:|X|x|YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?Z{0,2})$/;
+
 type ImportDataToDuckProps = {
   data: ProcessorResult & {arrowSchema: arrow.Schema};
   db: DatabaseAdapter;
@@ -184,7 +193,12 @@ export class KeplerGlDuckDbTable extends KeplerTable {
             field.type === ALL_FIELD_TYPES.timestamp &&
             value !== null &&
             value !== undefined;
-          if (normalizeTimestamp && isUtcIsoTimestamp(value)) {
+          if (
+            normalizeTimestamp &&
+            // Saved maps already read ISO strings as ISO, whatever the format.
+            (restoreSavedGeoJson || ISO_COMPATIBLE_FORMAT.test(field.format || '')) &&
+            isUtcIsoTimestamp(value)
+          ) {
             // Reformatting through Date would drop sub-millisecond digits.
             newRow[field.name] = value;
             return;

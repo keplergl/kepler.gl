@@ -131,6 +131,34 @@ test('KeplerGlDuckDbTable -> reopened saved maps keep sub-millisecond timestamps
   t.end();
 });
 
+test('KeplerGlDuckDbTable -> importRowData reads UTC strings with a custom field format', async t => {
+  let registered;
+  await importRowData(
+    {
+      fields: [
+        {name: 'day_first', type: 'timestamp', format: 'YYYY-DD-MMTHH:mm:ss.SSSZ'},
+        {name: 'iso', type: 'timestamp', format: 'YYYY-M-DTHH:mm:ss.SSSSZ'}
+      ],
+      rows: [['2024-02-01T00:00:00.123Z', '2024-02-01T00:00:00.123456Z']]
+    },
+    {
+      db: {
+        registerFileText: async (_name, contents) => {
+          registered = JSON.parse(contents);
+        }
+      },
+      c: {query: async () => {}}
+    }
+  );
+
+  t.deepEqual(
+    registered,
+    [{day_first: '2024-01-02T00:00:00.123Z', iso: '2024-02-01T00:00:00.123456Z'}],
+    'parses with a non-ISO format and passes ISO-format strings through'
+  );
+  t.end();
+});
+
 test('KeplerGlDuckDbTable -> importRowData rejects unsupported field types', async t => {
   let queried = false;
   const db = {registerFileText: async () => {}};
