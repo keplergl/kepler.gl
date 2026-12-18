@@ -13,6 +13,7 @@ import PulseRippleExtension, {
 } from '../../../src/layers/src/point-layer/pulse-ripple-extension';
 import PointGlowExtension from '../../../src/layers/src/point-layer/point-glow-extension';
 import {getOrderedArrowPointChunks} from '../../../src/layers/src/point-layer/point-draw-order';
+import {LABEL_FEATURE_GAP} from '../../../src/layers/src/layer-text-label';
 import moment from 'moment';
 import {
   getFlatExportLayers,
@@ -1755,7 +1756,10 @@ test('#PointLayer -> renderLayer', t => {
         // anchor: 'middle', alignment: 'bottom'
         const expectedPixelOffset1 = [
           0 * (pixelRadius + padding),
-          1 * (pixelRadius + padding + DEFAULT_TEXT_LABEL.size)
+          1 *
+            (pixelRadius +
+              LABEL_FEATURE_GAP +
+              DEFAULT_TEXT_LABEL.size * PROJECTED_PIXEL_SIZE_MULTIPLIER)
         ];
 
         t.deepEqual(
@@ -1949,7 +1953,7 @@ test('#PointLayer -> renderLayer', t => {
 
         const expectedPixelOffset1 = [
           getRadius * pixelRadius + padding,
-          getRadius * pixelRadius + padding + 10
+          getRadius * pixelRadius + LABEL_FEATURE_GAP + 10 * PROJECTED_PIXEL_SIZE_MULTIPLIER
         ];
         t.deepEqual(getColor, [2, 2, 2], 'Should calculate correct getColor');
         t.deepEqual(getSize, PROJECTED_PIXEL_SIZE_MULTIPLIER, 'Should calculate correct getSize');

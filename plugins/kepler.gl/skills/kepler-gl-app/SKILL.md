@@ -1,6 +1,6 @@
 ---
 name: kepler-gl-app
-description: Create and configure kepler.gl map layers (point, flow, flowField, arc, line, grid, hexagon, geojson, cluster, heatmap, h3, trip, s2) from datasets, animate them over time, compare them side by side, change the basemap, switch between the 2D, 3D and globe views, update layer colors, load data from a URL, add columns, manage bookmarks and camera tours, add and list annotations, and configure zoom fades.
+description: Inspect and edit layers only on an already attached native WebMCP map or separately configured map server (“在已连接的 WebMCP 地图中调整图层”). Reuse that page and its available tools without opening a tab. Use live-map for sessions started by the Live bridge or requests to open a new editable browser map.
 ---
 
 # Kepler map management
