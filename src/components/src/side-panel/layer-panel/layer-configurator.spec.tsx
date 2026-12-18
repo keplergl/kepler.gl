@@ -509,6 +509,125 @@ test('GeoJSON elevation offset without a field hides Fixed elevation', async () 
   expect(screen.queryByRole('button', {name: /elevation offset range/i})).toBeNull();
 });
 
+const offsetOutlineHint = 'Polygon outlines are hidden while elevation offset is set.';
+const heightOutlineHint =
+  'Polygon outlines are hidden while height is enabled. Use Show Wireframe to outline extruded polygons.';
+
+test.each<
+  [
+    string,
+    Geometry[],
+    Partial<LayerVisConfig>,
+    Record<string, unknown>,
+    string | null,
+    'locked' | 'switch off' | 'editable'
+  ]
+>([
+  [
+    'polygons with an offset value',
+    [polygonGeometry],
+    {elevationOffset: 10},
+    {},
+    offsetOutlineHint,
+    'locked'
+  ],
+  [
+    'polygons with an offset field',
+    [polygonGeometry],
+    {},
+    {elevationOffsetField: {name: 'offset', type: 'real'}},
+    offsetOutlineHint,
+    'locked'
+  ],
+  [
+    'polygons and lines with an offset',
+    [polygonGeometry, lineGeometry],
+    {elevationOffset: 10},
+    {},
+    offsetOutlineHint,
+    'switch off'
+  ],
+  ['polygons with height', [polygonGeometry], {enable3d: true}, {}, heightOutlineHint, 'locked'],
+  [
+    'polygons with height and an offset',
+    [polygonGeometry],
+    {enable3d: true, elevationOffset: 10},
+    {},
+    heightOutlineHint,
+    'locked'
+  ],
+  [
+    'polygons and lines with height',
+    [polygonGeometry, lineGeometry],
+    {enable3d: true},
+    {},
+    heightOutlineHint,
+    'switch off'
+  ],
+  // Height keeps point outlines, so the stroke controls stay editable for them.
+  [
+    'polygons and points with height',
+    [polygonGeometry, {type: 'Point', coordinates: [1, 1]}],
+    {enable3d: true},
+    {},
+    heightOutlineHint,
+    'editable'
+  ],
+  // Without a fill, height and offset leave the polygons flat, so outlines draw.
+  [
+    'unfilled polygons with height',
+    [polygonGeometry],
+    {enable3d: true, filled: false},
+    {},
+    null,
+    'editable'
+  ],
+  [
+    'unfilled polygons with an offset',
+    [polygonGeometry],
+    {elevationOffset: 10, filled: false},
+    {},
+    null,
+    'editable'
+  ],
+  [
+    'unfilled polygons with a wireframe',
+    [polygonGeometry],
+    {enable3d: true, filled: false, wireframe: true},
+    {},
+    heightOutlineHint,
+    'locked'
+  ],
+  ['flat polygons', [polygonGeometry], {elevationOffset: 0}, {}, null, 'editable'],
+  ['lines with an offset', [lineGeometry], {elevationOffset: 10}, {}, null, 'editable']
+])(
+  'GeoJSON explains hidden polygon outlines: %s',
+  async (_name, geometries, visConfig, config, expectedHint, strokeState) => {
+    await renderGeojsonConfigurator(geometries, {stroked: true, ...visConfig}, config);
+    for (const hintText of [offsetOutlineHint, heightOutlineHint]) {
+      const hint = screen.queryByText(hintText);
+      expect(Boolean(hint)).toBe(hintText === expectedHint);
+      // The stroke groups may be disabled, so the hint must sit outside them to stay readable.
+      expect(hint?.closest('.disabled') ?? null).toBeNull();
+    }
+
+    const colorGroup = screen.getByText('Stroke Color').closest('.layer-config-group');
+    const widthGroup = screen.getByText('Stroke Width').closest('.layer-config-group');
+    const locked = strokeState === 'locked';
+    expect(colorGroup?.classList.contains('disabled')).toBe(locked);
+    expect(widthGroup?.classList.contains('disabled')).toBe(locked);
+    if (strokeState === 'switch off') {
+      expect(
+        within(colorGroup as HTMLElement).getByRole('checkbox', {name: 'Outline'})
+      ).toBeDisabled();
+    } else if (strokeState === 'editable') {
+      for (const toggle of within(colorGroup as HTMLElement).queryAllByRole('checkbox')) {
+        expect(toggle).toBeEnabled();
+      }
+    }
+  }
+);
+
 const pointGeometry: Geometry = {type: 'Point', coordinates: [1, 1]};
 const mixedCollection: Geometry = {
   type: 'GeometryCollection',
