@@ -773,6 +773,35 @@ test('charts -> stale line-chart field does not emit bins', t => {
   t.end();
 });
 
+test('charts -> dataset time line chart keeps the width of skipped periods', t => {
+  const dataset = mockDataset([
+    {category: 'A', value: 1, time: Date.UTC(2020, 0, 1), id: '1'},
+    {category: 'A', value: 2, time: Date.UTC(2020, 0, 2), id: '2'},
+    {category: 'A', value: 3, time: Date.UTC(2020, 0, 6), id: '3'}
+  ]);
+  const chart = createChart({type: ChartType.lineChart, dataset});
+  chart.xAxis = {
+    field: {name: 'time', type: 'timestamp'},
+    aggregation: BinType.timeBin,
+    interval: 'day'
+  };
+  chart.yAxis = {field: {name: 'value', type: 'real'}, aggregation: 'sum'};
+  const view = computeDatasetChart(chart, dataset);
+  t.equal(view.kind, 'line');
+  t.deepEqual(
+    view.bins.map(bin => bin.position),
+    [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 6)],
+    'points sit at their period start, so Jan 3-5 keep their width'
+  );
+
+  chart.xAxis = {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin};
+  t.ok(
+    computeDatasetChart(chart, dataset).bins.every(bin => bin.position === undefined),
+    'category axes stay evenly spaced'
+  );
+  t.end();
+});
+
 test('charts -> imported day-first dates retain rows and calendar-day filters', t => {
   const data = processCsvData('date,value\n17/09/2016,1\n05/06/2016,2\n18/09/2016,3');
   const table = new KeplerTable({info: {id: 'day-first'}, color: [0, 0, 0]});
