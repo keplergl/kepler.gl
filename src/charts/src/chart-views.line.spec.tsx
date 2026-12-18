@@ -62,6 +62,23 @@ describe('LineChartView', () => {
     expect(screen.getByLabelText('d: -4')).toBeInTheDocument();
   });
 
+  test('labels an unevenly spaced numeric axis with evenly spaced values', () => {
+    // Ocean levels are dense near the surface: nearest-bin labels at 500 and
+    // 1000 m would sit on top of each other.
+    const depths = [0.5, 5, 15, 30, 60, 120, 250, 500, 1000, 2000];
+    const {container} = renderLine(
+      depths.map((depth, i) => bin(`depth ${depth} m`, -i, {position: depth}))
+    );
+    const ticks = [...container.querySelectorAll('text[text-anchor="middle"]')].map(text => [
+      Number(text.getAttribute('x')),
+      text.textContent
+    ]);
+    expect(ticks.map(([, label]) => label)).toEqual(['0.5', '667', '1,334', '2,000']);
+    const xs = ticks.map(([x]) => x as number);
+    expect(xs[2] - xs[1]).toBeCloseTo(xs[1] - xs[0]);
+    expect(screen.getByLabelText('depth 500 m: -7')).toBeInTheDocument();
+  });
+
   test('labels a time axis with UTC dates at evenly spaced instants', () => {
     renderLine(
       [
