@@ -347,7 +347,9 @@ export function computeLayerChart(
         xAxis: chart.xAxis,
         yAxis: chart.yAxis,
         interval: chart.xAxis?.interval || chart.chartDisplay?.interval
-      })
+      }),
+      // Bins are positioned at period starts; label evenly spaced instants.
+      timeAxis: true
     };
   }
   return {
