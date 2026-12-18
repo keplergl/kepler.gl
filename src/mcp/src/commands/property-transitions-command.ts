@@ -5,21 +5,26 @@ import {z} from 'zod';
 import {
   controlCameraTour,
   layerConfigChange,
+  setFilter,
   updateAnnotation,
   updateEffect
 } from '@kepler.gl/actions';
 import {getAnimatableEffectParameters, validateEffectAnimation} from '@kepler.gl/effects';
 import type {Layer} from '@kepler.gl/layers';
-import type {Annotation, Effect, EffectParameterAnimation} from '@kepler.gl/types';
+import type {Annotation, Effect, EffectParameterAnimation, Filter} from '@kepler.gl/types';
 import {
   getAnimatableProperties,
   getLayerPropertyTransitions,
+  getRangeFilterProperties,
   normalizeLayerPropertyTransitions
 } from '@kepler.gl/utils';
 import type {KeplerContext, RoomCommand, VisState} from './types';
 
 const identifier = z.string().min(1).regex(/\S/, 'Identifier must not be blank.');
-const targetSchema = z.object({type: z.enum(['layer', 'annotation', 'effect']), id: identifier});
+const targetSchema = z.object({
+  type: z.enum(['layer', 'annotation', 'effect', 'filter']),
+  id: identifier
+});
 const value = z.union([z.number().finite(), z.array(z.number().finite()).min(1)]);
 const blockFields = z.object({
   startTimeMs: z.number().finite().min(0),
@@ -49,11 +54,19 @@ const inputSchema = z
 
 type Target = z.infer<typeof targetSchema>;
 type ResolvedTarget =
+  | {type: 'filter'; entity: Filter; index: number}
   | {type: 'layer'; entity: Layer}
   | {type: 'annotation'; entity: Annotation}
   | {type: 'effect'; entity: Effect};
 
 function resolveTarget(state: VisState, target: Target): ResolvedTarget {
+  if (target.type === 'filter') {
+    const index = state.filters?.findIndex((filter: Filter) => filter.id === target.id);
+    const entity = state.filters?.[index];
+    if (!entity || !getRangeFilterProperties(entity).length)
+      throw new Error('Expected a numeric range filter.');
+    return {type: 'filter', entity, index};
+  }
   const entities =
     target.type === 'layer'
       ? state.layers
@@ -66,6 +79,7 @@ function resolveTarget(state: VisState, target: Target): ResolvedTarget {
 }
 
 function properties(target: ResolvedTarget) {
+  if (target.type === 'filter') return getRangeFilterProperties(target.entity);
   return target.type === 'effect'
     ? getAnimatableEffectParameters(target.entity)
     : target.type === 'layer'
@@ -90,7 +104,7 @@ export function getPropertyTransitionsCommand(ctx: KeplerContext): RoomCommand {
     name: 'Manage timed property transitions',
     group: 'Map',
     description:
-      'Discover eligible layer, annotation and effect properties; get saved tracks; add, update or remove a block by stable ID. ' +
+      'Discover layer, annotation, effect and numeric filter properties (rangeMin and rangeMax); get saved tracks; add, update or remove a block by stable ID. ' +
       'Times are nonnegative elapsed milliseconds, independent of dataset time. Easing is linear or easeInOut. ' +
       'Blocks on the same property cannot overlap; adjacent blocks and instantaneous cuts are allowed. ' +
       'Toggle properties use 0 (Off) or 1 (On), with equal start and end times. ' +
@@ -106,6 +120,9 @@ export function getPropertyTransitionsCommand(ctx: KeplerContext): RoomCommand {
           const targets: Target[] = args.target
             ? [args.target]
             : [
+                ...(state.filters ?? [])
+                  .filter((filter: Filter) => getRangeFilterProperties(filter).length)
+                  .map((filter: Filter) => ({type: 'filter' as const, id: filter.id})),
                 ...state.layers.map(layer => ({type: 'layer' as const, id: layer.id})),
                 ...(state.annotations ?? []).map(annotation => ({
                   type: 'annotation' as const,
@@ -126,6 +143,8 @@ export function getPropertyTransitionsCommand(ctx: KeplerContext): RoomCommand {
                       ? resolved.entity.config.label
                       : resolved.type === 'annotation'
                       ? resolved.entity.label
+                      : resolved.type === 'filter'
+                      ? resolved.entity.name.join(', ')
                       : resolved.entity.type,
                   properties: properties(resolved)
                 };
@@ -195,6 +214,8 @@ export function getPropertyTransitionsCommand(ctx: KeplerContext): RoomCommand {
           const descriptor = (
             resolved.type === 'layer'
               ? getAnimatableProperties(resolved.entity.animatableProps)
+              : resolved.type === 'filter'
+              ? getRangeFilterProperties(resolved.entity)
               : getAnimatableProperties()
           ).find(property => property.name === name)!;
           const validated = getLayerPropertyTransitions(
@@ -216,6 +237,8 @@ export function getPropertyTransitionsCommand(ctx: KeplerContext): RoomCommand {
           action =
             resolved.type === 'layer'
               ? layerConfigChange(resolved.entity, {propertyTransitions})
+              : resolved.type === 'filter'
+              ? setFilter(resolved.index, 'propertyTransitions', propertyTransitions)
               : updateAnnotation(resolved.entity.id, {propertyTransitions});
         }
         // Validate everything before dispatching, including the pause request.
