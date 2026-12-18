@@ -14,6 +14,7 @@ import {
   getCrossFilterFields,
   usesObjectBins,
   heatmapCellKey,
+  isCoordinateLayerChartType,
   isLayerChartConfig,
   toChartableDataset,
   propsForChartDatasetChange,
@@ -990,7 +991,9 @@ export function ChartPanelContentFactory(
                   {chart.type !== ChartType.bigNumber &&
                   !(
                     isLayerChartConfig(chart) &&
-                    chart.layerChartType === LayerChartType.BREAKDOWN_BY_CATEGORY
+                    (chart.layerChartType === LayerChartType.BREAKDOWN_BY_CATEGORY ||
+                      // Coordinate charts read values at the pinned point, not table fields.
+                      isCoordinateLayerChartType(chart.layerChartType))
                   ) ? (
                     <ChartConfigGroup label="chartPanel.xAxis" defaultMessage="X axis">
                       <ConfigUncollapsibleContent>
@@ -1235,7 +1238,8 @@ export function ChartPanelContentFactory(
                     </>
                   ) : null}
 
-                  {isLayerChartConfig(chart) ? (
+                  {isLayerChartConfig(chart) &&
+                  !isCoordinateLayerChartType(chart.layerChartType) ? (
                     <ChartConfigGroup label="chartPanel.idField" defaultMessage="Feature id field">
                       <ConfigUncollapsibleContent>
                         <ChartConfigSection>
