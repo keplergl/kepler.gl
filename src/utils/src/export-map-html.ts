@@ -117,6 +117,21 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
   const appNameColor = normalizeAppNameColor(options.appNameColor);
   const branding = {appName, appWebsite, appIcon, appNameColor};
   const mapboxApiAccessToken = options.mapboxApiAccessToken || 'PROVIDE_MAPBOX_TOKEN';
+  const saved = options.config?.config?.visState;
+  const terrainKeys = ['surface', 'hillshade', 'enableWaterLevel'];
+  const checkFeatures =
+    (Array.isArray(saved?.layers) &&
+      saved.layers.some(
+        layer =>
+          layer?.type === 'hexagonId' &&
+          ['shadedRelief', ...terrainKeys].some(key => layer.config?.visConfig?.[key] === true)
+      )) ||
+    (Array.isArray(saved?.annotations) &&
+      saved.annotations.some(a =>
+        ['aggregate', 'layer', 'progress'].includes(
+          (a?.presentationReadout ?? a?.geographicReadout ?? a?.readout)?.type
+        )
+      ));
   const keplerStyleUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.css`;
   const keplerScriptUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.js`;
 
@@ -704,7 +719,55 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
                 options: {centerMap: false}
               })
             );
-          }(KeplerGl, store));
+${
+  checkFeatures
+    ? `
+            // Compare the requested capabilities with the restored map. A local
+            // development build can share a version string with an older CDN build.
+            (function checkMapFeatures(saved, current) {
+              if (!saved || !current) return;
+              const missingTerrain = (saved.layers || []).some(function(layer) {
+                if (layer?.type !== 'hexagonId') return false;
+                const requested = layer.config?.visConfig;
+                const loaded = (current.layers || []).find(item => item.id === layer.id);
+                const active = key => loaded?.visConfigSettings?.[key] && loaded.config?.visConfig?.[key] === true;
+                if (requested?.shadedRelief && !(loaded?.visConfigSettings?.waterLevel && loaded.config?.visConfig?.shadedRelief) && !active('enableWaterLevel')) return true;
+                return ${JSON.stringify(
+                  terrainKeys
+                )}.some(key => requested?.[key] === true && !active(key));
+              });
+              const missingReadout = (saved.annotations || []).some(function(annotation) {
+                const kind = (annotation?.presentationReadout ?? annotation?.geographicReadout ?? annotation?.readout)?.type;
+                return (kind === 'aggregate' || kind === 'layer' || kind === 'progress') &&
+                  !(current.annotations || []).some(item => item.id === annotation.id && item.readout?.type === kind);
+              });
+              if (!missingTerrain && !missingReadout) return;
+
+              const notice = document.createElement('aside');
+              notice.setAttribute('role', 'alert');
+              notice.style.cssText = 'position:fixed;bottom:16px;left:16px;right:16px;z-index:2147483647;padding:12px;background:#20242c;color:white;font:14px/1.5 sans-serif';
+              const features = [missingTerrain && 'H3 terrain', missingReadout && 'dynamic captions'].filter(Boolean);
+              notice.textContent = 'This viewer could not restore ' + features.join(' and ') +
+                '. Open the original project in a compatible version of kepler.gl. ';
+              const download = document.createElement('button');
+              download.textContent = 'Save original project JSON';
+              download.onclick = function() {
+                const file = new Blob([JSON.stringify({datasets, config, info})], {type: 'application/json'});
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(file);
+                link.download = 'kepler-project.json';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+              };
+              const dismiss = document.createElement('button');
+              dismiss.textContent = 'Dismiss';
+              dismiss.onclick = () => notice.remove();
+              notice.append(download, dismiss);
+              document.body.appendChild(notice);
+            }(config.config.visState, store.getState().keplerGl.map?.visState));
+`
+    : ''
+}          }(KeplerGl, store));
 
           /** Render at the size of the laid-out viewport, including on first mount. **/
           (function mountMap() {
