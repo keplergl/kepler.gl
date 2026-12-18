@@ -88,6 +88,77 @@ describe('globe navigation', () => {
     expect(moved.pan({pos: [0, 0]})).toBe(moved);
   });
 
+  test.each([GLOBE_MAX_LATITUDE, -GLOBE_MAX_LATITUDE])(
+    'at %s° drags a point grabbed across the pole over the pole without flipping to the far side',
+    latitude => {
+      const initial = createState({latitude, zoom: 0.5});
+      const viewport = makeViewport(initial.getViewportProps());
+      const start = viewport.project([180, Math.sign(latitude) * 80]);
+      const pole = viewport.project([0, Math.sign(latitude) * 90]);
+      let state = initial.panStart({pos: start});
+      // Drag toward the pole and half as far again past it.
+      for (let step = 1; step <= 15; step++) {
+        const previous = state.getViewportProps();
+        state = state.pan({pos: [start[0], start[1] + ((pole[1] - start[1]) * step) / 10]});
+        const props = state.getViewportProps();
+        expect(Math.abs(props.longitude - previous.longitude)).toBeLessThan(10);
+        expect(Math.abs(props.latitude - previous.latitude)).toBeLessThan(10);
+        expect(Math.abs(props.latitude)).toBeLessThanOrEqual(GLOBE_MAX_LATITUDE);
+        expect(visualScale(state)).toBeCloseTo(visualScale(initial), 6);
+      }
+      expect(state.getViewportProps()).toMatchObject({longitude: expect.closeTo(0, 6), latitude});
+
+      // Turning back moves the view at once, away from the pole.
+      const turnedBack = state.pan({pos: [start[0], start[1] + (pole[1] - start[1]) * 1.0]});
+      expect(Math.abs(turnedBack.getViewportProps().latitude)).toBeLessThan(GLOBE_MAX_LATITUDE - 1);
+    }
+  );
+
+  test.each([GLOBE_MAX_LATITUDE, -GLOBE_MAX_LATITUDE, 75])(
+    'at %s° keeps the meridian when one pan event carries a point from across the pole to the center',
+    latitude => {
+      const initial = createState({latitude, zoom: 0});
+      const start = makeViewport(initial.getViewportProps()).project([
+        180,
+        Math.sign(latitude) * 80
+      ]);
+      // Just short of the center, toward the pole, in a single event.
+      const result = initial
+        .panStart({pos: start})
+        .pan({pos: [400, 300 + Math.sign(latitude) * 5]});
+      expect(result.getViewportProps()).toMatchObject({
+        longitude: expect.closeTo(0, 6),
+        latitude: Math.sign(latitude) * GLOBE_MAX_LATITUDE
+      });
+    }
+  );
+
+  test.each([
+    [{latitude: 0}, [400, 299], [400, 300]],
+    [{latitude: 20}, [400, 300], [400, 301]],
+    [{latitude: 0}, [401, 300], [396, 304]]
+  ])('drags at %o from %o to %o near the screen center without flipping', (center, from, to) => {
+    const initial = createState({...center, zoom: 0});
+    const anchor = makeViewport(initial.getViewportProps()).unproject(from);
+    const props = initial.panStart({pos: from}).pan({pos: to}).getViewportProps();
+    const [x, y] = makeViewport(props).project(anchor);
+    expect(Math.hypot(x - to[0], y - to[1])).toBeLessThan(0.1);
+    expect(Math.abs(props.longitude)).toBeLessThan(10);
+  });
+
+  test('keeps a point grabbed across the pole under the cursor while dragging away from the pole', () => {
+    const initial = createState({latitude: GLOBE_MAX_LATITUDE, zoom: 0.5});
+    const anchor = [180, 80];
+    const start = makeViewport(initial.getViewportProps()).project(anchor);
+    const pos = [start[0], start[1] - 30];
+    const moved = initial.panStart({pos: start}).pan({pos});
+    const viewport = makeViewport(moved.getViewportProps());
+    const [x, y] = viewport.project(anchor);
+    expect(Math.hypot(x - pos[0], y - pos[1])).toBeLessThan(0.1);
+    expect(viewport.longitude).toBeCloseTo(0, 6);
+    expect(viewport.latitude).toBeLessThan(GLOBE_MAX_LATITUDE - 1);
+  });
+
   test('does not pan without an anchor and clears pinch state at gesture end', () => {
     const initial = createState();
     expect(initial.pan({pos: [400, 300]})).toBe(initial);
