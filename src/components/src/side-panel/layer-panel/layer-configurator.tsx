@@ -45,6 +45,7 @@ import ScenegraphModelSelectorFactory, {
 import RasterTileLayerConfiguratorFactory from './raster-tile-layer-configurator';
 import VectorTileLayerConfiguratorFactory from './vector-tile-layer-configurator';
 import LayerApiKeyInput from './layer-api-key-input';
+import {FillPatternByValueEditor} from './fill-pattern-by-value-editor';
 import ZarrAxisSelector from './zarr-axis-selector';
 import DonutLayerConfiguratorFactory from './donut-layer-configurator';
 
@@ -616,6 +617,33 @@ export default function LayerConfiguratorFactory(
         // Count labels use the text baseline directly, without the point-radius offset.
         aboveAlignment="bottom"
         fields={[createPointCountLabelField(intl.formatMessage({id: 'property.pointCount'}))]}
+      />
+    );
+  };
+
+  const FillPatternSelector: React.FC<{
+    layer: Layer;
+    disabled: boolean;
+    onChange: LayerConfiguratorProps['updateLayerVisConfig'];
+  }> = ({layer, disabled, onChange}) => {
+    const intl = useIntl();
+    // Plain string labels keep the list item titles readable.
+    const options = (layer.visConfigSettings.fillPattern?.options || []).map(id => ({
+      id,
+      label: intl.formatMessage({id: `layerVisConfigs.fillPatternTypes.${id}`})
+    }));
+    return (
+      <ItemSelector
+        selectedItems={options.find(
+          ({id}) => id === (layer.config.visConfig.fillPattern || 'solid')
+        )}
+        options={options}
+        disabled={disabled}
+        displayOption="label"
+        getOptionValue="id"
+        multiSelect={false}
+        searchable={false}
+        onChange={value => onChange({fillPattern: value})}
       />
     );
   };
@@ -1982,6 +2010,64 @@ export default function LayerConfiguratorFactory(
                   {...visConfiguratorProps}
                 />
                 <VisConfigSlider {...layer.visConfigSettings.gapLength} {...visConfiguratorProps} />
+              </ConfigGroupCollapsibleContent>
+            </LayerConfigGroup>
+          ) : null}
+
+          {/* Fill pattern */}
+          {featureTypes.polygon ? (
+            <LayerConfigGroup
+              label="layerVisConfigs.fillPattern"
+              collapsible
+              disabled={!visConfig.filled}
+            >
+              {/* With a pattern field, the layer's pattern is set as "Other values" below. */}
+              {layer.config.fillPatternField ? null : (
+                <FillPatternSelector
+                  layer={layer}
+                  disabled={!visConfig.filled}
+                  onChange={visConfiguratorProps.onChange}
+                />
+              )}
+              {/* The group only blocks the mouse; inert also keeps keyboard focus out. */}
+              <ConfigGroupCollapsibleContent inert={!visConfig.filled}>
+                <ChannelByValueSelector
+                  channel={layer.visualChannels.fillPattern}
+                  {...layerChannelConfigProps}
+                  disabled={!visConfig.filled}
+                />
+                {layer.config.fillPatternField ? (
+                  <FillPatternByValueEditor
+                    layer={layer}
+                    disabled={!visConfig.filled}
+                    onChangeVisConfig={visConfiguratorProps.onChange}
+                    onChangeChannel={layerChannelConfigProps.onChange}
+                  />
+                ) : null}
+                {visConfig.fillPattern !== 'solid' || layer.config.fillPatternField ? (
+                  <>
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternSpacing}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternThickness}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternAngle}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSwitch
+                      {...layer.visConfigSettings.fillPatternBackground}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                  </>
+                ) : null}
               </ConfigGroupCollapsibleContent>
             </LayerConfigGroup>
           ) : null}

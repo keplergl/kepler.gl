@@ -17,6 +17,7 @@ export default {
     density: 'density',
     height: 'height',
     elevationOffset: 'elevation offset',
+    fillPattern: 'pattern',
     sum: 'sum',
     pointCount: 'Point Count'
   },
@@ -219,6 +220,27 @@ export default {
     dashLengthDescription: 'Length of each dash, as a multiple of half the stroke width.',
     gapLength: 'Gap length',
     gapLengthDescription: 'Space between dashes, as a multiple of half the stroke width.',
+    fillPattern: 'Fill pattern',
+    fillPatternSpacing: 'Pattern spacing',
+    fillPatternSpacingDescription: 'Space between pattern lines or dots, in pixels.',
+    fillPatternThickness: 'Pattern thickness',
+    fillPatternThicknessDescription: 'Width of pattern lines or diameter of dots, in pixels.',
+    fillPatternAngle: 'Pattern rotation',
+    fillPatternBackground: 'Fill behind pattern',
+    fillPatternRange: 'Patterns',
+    fillPatternOtherValues: 'Other values',
+    fillPatternAdd: 'Add pattern',
+    fillPatternRemove: 'Remove pattern',
+    fillPatternTypes: {
+      solid: 'Solid',
+      diagonal: 'Diagonal lines (/)',
+      backDiagonal: 'Diagonal lines (\\)',
+      crossHatch: 'Cross-hatch',
+      horizontal: 'Horizontal lines',
+      vertical: 'Vertical lines',
+      grid: 'Grid',
+      dots: 'Dots'
+    },
     donut: {
       composition: 'Composition',
       description:
@@ -1433,6 +1455,7 @@ ${'```'}
     sizeScale: 'Size Scale',
     strokeScale: 'Stroke Scale',
     strokeColorScale: 'Stroke Color Scale',
+    fillPatternScale: 'Pattern Scale',
     scale: 'Scale'
   },
   fileUploader: {

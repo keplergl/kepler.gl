@@ -642,6 +642,235 @@ test.each<[string, boolean, boolean, number]>([
   }
 });
 
+test.each<[string, Geometry[], boolean]>([
+  ['polygon only', [polygonGeometry], true],
+  ['mixed lines and polygons', [lineGeometry, polygonGeometry], true],
+  ['line only', [lineGeometry], false]
+])('offers a fill pattern for GeoJSON polygons: %s', async (_name, geometries, hasPolygons) => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator(geometries);
+  const title = screen.queryByText('Fill pattern');
+  expect(Boolean(title)).toBe(hasPolygons);
+  if (!title) {
+    expect(screen.queryByText('Pattern spacing')).toBeNull();
+    return;
+  }
+  const group = title.closest('.layer-config-group') as HTMLElement;
+  expect(within(group).getByText('Solid')).toBeInTheDocument();
+  expect(within(group).queryByText('Pattern spacing')).toBeNull();
+
+  fireEvent.click(within(group).getByText('Solid'));
+  // Options carry readable titles, not "[object Object]".
+  fireEvent.click(
+    within(document.querySelector('.list-selector') as HTMLElement).getByTitle('Cross-hatch')
+  );
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPattern: 'crossHatch'});
+  expect(within(group).getByText('Cross-hatch')).toBeInTheDocument();
+
+  // Pattern settings sit in the group's collapsible content.
+  fireEvent.click(title);
+  expect(group).not.toHaveClass('collapsed');
+  const spacing = within(
+    within(group).getByText('Pattern spacing').closest('.side-panel-section') as HTMLElement
+  ).getByRole('spinbutton');
+  expect(spacing.closest('.layer-config-group__content__collapsible')).not.toBeNull();
+  expect(spacing).toHaveValue(6);
+  fireEvent.change(spacing, {target: {value: '10'}});
+  fireEvent.blur(spacing);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPatternSpacing: 10});
+  fireEvent.click(within(group).getByRole('checkbox', {name: 'Fill behind pattern'}));
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPatternBackground: true});
+});
+
+test('disables the GeoJSON fill pattern when polygon fill is off', async () => {
+  await renderGeojsonConfigurator([polygonGeometry], {filled: false, fillPattern: 'dots'});
+  const group = screen.getByText('Fill pattern').closest('.layer-config-group') as HTMLElement;
+  expect(group).toHaveClass('disabled');
+  expect(within(group).getByText('Dots')).toBeInTheDocument();
+  // The group only blocks the mouse, so each control must also refuse keyboard input.
+  fireEvent.click(screen.getByText('Fill pattern'));
+  const spinbuttons = within(group).getAllByRole('spinbutton');
+  expect(spinbuttons).toHaveLength(3);
+  spinbuttons.forEach(input => expect(input.closest('[inert]')).not.toBeNull());
+  expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeDisabled();
+});
+
+async function renderPatternByFieldConfigurator(
+  rows: [string | null, number][],
+  setup: (layer: Layer, dataset: KeplerTable) => void = () => undefined
+) {
+  const dataset = new KeplerTable({
+    info: {id: 'zones', label: 'Zones'},
+    color: [0, 0, 0]
+  });
+  await dataset.importData({
+    data: {
+      fields: [
+        {name: 'geometry', type: 'geojson', analyzerType: 'GEOMETRY'},
+        {name: 'kind', type: 'string'},
+        {name: 'value', type: 'real'}
+      ],
+      rows: rows.map(([kind, value]) => [
+        {type: 'Feature', properties: {}, geometry: polygonGeometry},
+        kind,
+        value
+      ])
+    }
+  });
+  const layer = new KeplerGlLayers.GeojsonLayer({
+    id: 'zones',
+    dataId: dataset.id,
+    columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+  });
+  layer.setInitialLayerConfig(dataset);
+  setup(layer, dataset);
+  layer.updateLayerVisualChannel(dataset, 'fillPattern');
+  const updateLayerVisConfig = jest.fn();
+  const updateLayerVisualChannelConfig = jest.fn();
+  const Configurator = () => {
+    const [, refresh] = React.useReducer(count => count + 1, 0);
+    return (
+      <LayerConfigurator
+        layer={layer}
+        datasets={{[dataset.id]: dataset}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={jest.fn()}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={config => {
+          updateLayerVisConfig(config);
+          layer.updateLayerVisConfig(config);
+          refresh();
+        }}
+        updateLayerVisualChannelConfig={(config, channel, visConfig) => {
+          updateLayerVisualChannelConfig(config, channel, visConfig);
+          layer.updateLayerConfig(config);
+          if (visConfig) layer.updateLayerVisConfig(visConfig);
+          layer.updateLayerVisualChannel(dataset, channel);
+          refresh();
+        }}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    );
+  };
+  renderWithTheme(
+    <IntlWrapper>
+      <Configurator />
+    </IntlWrapper>
+  );
+  const title = screen.getByText('Fill pattern');
+  fireEvent.click(title);
+  const group = title.closest('.layer-config-group') as HTMLElement;
+  return {layer, dataset, group, updateLayerVisConfig, updateLayerVisualChannelConfig};
+}
+
+const pickPattern = (row: HTMLElement, current: string, next: string) => {
+  fireEvent.click(within(row).getByText(current));
+  fireEvent.click(
+    within(document.querySelector('.list-selector') as HTMLElement).getByTitle(next)
+  );
+};
+
+test('Fill pattern offers a field to pick patterns from, even with a solid fill', async () => {
+  const {layer, group, updateLayerVisualChannelConfig} = await renderPatternByFieldConfigurator([
+    ['a', 1],
+    ['b', 2]
+  ]);
+  expect(layer.config.visConfig.fillPattern).toBe('solid');
+  expect(within(group).getByText('pattern based on')).toBeInTheDocument();
+  // Without a field there is one layer-wide pattern and no per-value rows.
+  expect(within(group).queryByText('Other values')).toBeNull();
+  expect(updateLayerVisualChannelConfig).not.toHaveBeenCalled();
+});
+
+test('Fill pattern by a category lists patterns per value and saves edits as assignments', async () => {
+  const {layer, group, updateLayerVisualChannelConfig} = await renderPatternByFieldConfigurator(
+    [
+      ['a', 1],
+      ['b', 2],
+      ['c', 3],
+      [null, 4]
+    ],
+    (layer, dataset) =>
+      layer.updateLayerConfig({
+        fillPatternField: dataset.fields.find(field => field.name === 'kind')
+      } as any)
+  );
+  // The layer-wide pattern becomes the pattern for values in no row.
+  const otherRow = within(group).getByText('Other values').closest(
+    '.fill-pattern-by-value__row'
+  ) as HTMLElement;
+  expect(within(otherRow).getByText('Solid')).toBeInTheDocument();
+  const rows = () =>
+    Array.from(group.querySelectorAll('.fill-pattern-by-value__row')).slice(0, -1) as HTMLElement[];
+  expect(rows().map(row => row.textContent)).toEqual([
+    'Diagonal lines (/)a',
+    'Diagonal lines (\\)b',
+    'Cross-hatchc'
+  ]);
+
+  // Editing a row turns the automatic assignment into an explicit one.
+  pickPattern(rows()[0], 'Diagonal lines (/)', 'Dots');
+  expect(updateLayerVisualChannelConfig).toHaveBeenLastCalledWith(
+    {fillPatternScale: SCALE_TYPES.customOrdinal},
+    'fillPattern',
+    {
+      fillPatternRange: expect.objectContaining({
+        patternMap: [
+          [['a'], 'dots'],
+          [['b'], 'backDiagonal'],
+          [['c'], 'crossHatch']
+        ]
+      })
+    }
+  );
+  expect(rows()[0].textContent).toBe('Dotsa');
+
+  // Removing a row sends its values to "Other values"; adding one starts it empty.
+  fireEvent.click(within(rows()[1]).getByRole('button', {name: 'Remove pattern'}));
+  expect(layer.config.visConfig.fillPatternRange.patternMap).toEqual([
+    [['a'], 'dots'],
+    [['c'], 'crossHatch']
+  ]);
+  fireEvent.click(within(group).getByRole('button', {name: 'Add pattern'}));
+  expect(layer.config.visConfig.fillPatternRange.patternMap).toEqual([
+    [['a'], 'dots'],
+    [['c'], 'crossHatch'],
+    [[], 'diagonal']
+  ]);
+});
+
+test('Fill pattern by a number lists a pattern per value range', async () => {
+  const {layer, group, updateLayerVisConfig} = await renderPatternByFieldConfigurator(
+    [
+      ['a', 0],
+      ['b', 4],
+      ['c', 10]
+    ],
+    (layer, dataset) => {
+      layer.updateLayerVisConfig({
+        fillPatternRange: {patterns: ['horizontal', 'vertical'], patternMap: null}
+      });
+      layer.updateLayerConfig({
+        fillPatternField: dataset.fields.find(field => field.name === 'value')
+      } as any);
+    }
+  );
+  expect(layer.config.fillPatternScale).toBe(SCALE_TYPES.quantize);
+  const rows = Array.from(group.querySelectorAll('.fill-pattern-by-value__row')).slice(
+    0,
+    -1
+  ) as HTMLElement[];
+  expect(rows.map(row => row.textContent)).toEqual([
+    'Horizontal lines0 – 5',
+    'Vertical lines5 – 10'
+  ]);
+  pickPattern(rows[1], 'Vertical lines', 'Grid');
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({
+    fillPatternRange: {patterns: ['horizontal', 'grid'], patternMap: null}
+  });
+});
+
 test('Point opacity keeps its slider visible and reveals field settings from the three-dot control', async () => {
   const fields = ['lat', 'lng', 'alpha value', 'point name'].map((name, fieldIdx) => ({
     name,
