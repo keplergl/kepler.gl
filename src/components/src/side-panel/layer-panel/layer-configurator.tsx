@@ -1923,9 +1923,14 @@ export default function LayerConfiguratorFactory(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
 
-      // The elevation offset lifts only the polygon fill, so polygon outlines are not drawn.
-      const polygonOutlinesHidden = Boolean(featureTypes.polygon && elevationOffsetActive);
-      const polygonStrokeDisabled = polygonOutlinesHidden && !featureTypes.line;
+      // Extruded polygons (height or elevation offset) draw no outlines. The elevation offset
+      // turns off point outlines too; height keeps them, so the switch still matters for points.
+      const polygonOutlinesHidden = Boolean(featureTypes.polygon && layer.isExtruded());
+      const outlinesHidden =
+        elevationOffsetActive || Boolean(polygonOutlinesHidden && !featureTypes.point);
+      const polygonStrokeDisabled = Boolean(
+        featureTypes.polygon && !featureTypes.line && outlinesHidden
+      );
       const hoverOutlineOnly = pointOutlinesOff && visConfig.allowHover && !layer.isExtruded();
       const pointWidthDisabled = pointOutlinesOff && !hoverOutlineOnly;
 
@@ -1963,7 +1968,7 @@ export default function LayerConfiguratorFactory(
                 {...visConfiguratorProps}
                 {...layer.visConfigSettings.stroked}
                 label="layer.outline"
-                disabled={elevationOffsetActive}
+                disabled={outlinesHidden}
               />
             ) : null}
             <ChannelByValueSelector
@@ -1983,7 +1988,13 @@ export default function LayerConfiguratorFactory(
           </LayerConfigGroup>
           {polygonOutlinesHidden ? (
             <StyledConfigGroupHint>
-              <FormattedMessage id="layer.polygonOutlineElevationOffsetHint" />
+              <FormattedMessage
+                id={
+                  visConfig.enable3d
+                    ? 'layer.polygonOutlineHeightHint'
+                    : 'layer.polygonOutlineElevationOffsetHint'
+                }
+              />
             </StyledConfigGroupHint>
           ) : null}
 

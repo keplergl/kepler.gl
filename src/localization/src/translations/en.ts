@@ -139,6 +139,8 @@ export default {
     hoverOutlineWidth: 'Hover Outline Width',
     strokeColor: 'Stroke Color',
     polygonOutlineElevationOffsetHint: 'Polygon outlines are hidden while elevation offset is set.',
+    polygonOutlineHeightHint:
+      'Polygon outlines are hidden while height is enabled. Turn on Show Wireframe to outline extruded polygons.',
     basic: 'Basic',
     tooltipFields: 'Tooltip fields',
     customTooltipFields: 'Use layer-specific fields',
