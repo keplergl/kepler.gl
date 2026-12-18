@@ -166,7 +166,7 @@ function CaptureEditor({onEditor}: {onEditor: (editor: LexicalEditor) => void}) 
   return null;
 }
 
-function mountToolbar(editable = true, extra?: React.ReactNode) {
+function mountToolbar(editable = true, extra: React.JSX.Element = <></>) {
   let editor!: LexicalEditor;
   const view = render(
     <LexicalComposer
