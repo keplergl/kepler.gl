@@ -40,7 +40,14 @@ export type ChartViewData =
       formattedValue?: string;
     }
   | {kind: 'bars'; bins: ChartBin[]; horizontal?: boolean}
-  | {kind: 'line'; bins: ChartBin[]; xLabel?: string; yLabel?: string}
+  | {
+      kind: 'line';
+      bins: ChartBin[];
+      xLabel?: string;
+      yLabel?: string;
+      /** Bin positions are epoch ms; label x ticks with UTC dates. */
+      timeAxis?: boolean;
+    }
   | {kind: 'heatmap'; cells: HeatmapCell[]; colors?: string[]; xLabel?: string; yLabel?: string}
   | {kind: 'pivot'; table: PivotTableResult; xLabel?: string; yLabel?: string};
 
@@ -65,6 +72,23 @@ function axisTitle(axis?: ChartAxis, fallback = ''): string {
     return fieldName;
   }
   return `${aggregation} of ${fieldName}`;
+}
+
+/** Matches the time-bin branch of `groupIndexes`, which keys bins by period. */
+function isTimeBinAxis(axis?: ChartAxis): boolean {
+  const aggregation = axis?.aggregation;
+  return (
+    (aggregation === BinType.timeBin || TIME_FIELD_TYPES.includes(axis?.field?.type || '')) &&
+    aggregation !== BinType.uniqueBin &&
+    aggregation !== BinType.numericBin
+  );
+}
+
+/** Space time bins by period start so a skipped (empty) period keeps its width. */
+function withPeriodPositions(bins: ChartBin[]): ChartBin[] {
+  return bins.map(bin =>
+    typeof bin.filterValue?.[0] === 'number' ? {...bin, position: bin.filterValue[0]} : bin
+  );
 }
 
 function isOrderedBinAxis(axis?: ChartAxis): boolean {
@@ -232,20 +256,24 @@ export function computeDatasetChart(
       const ordered = isOrderedBinAxis(chart.xAxis);
       const interval = chart.xAxis?.interval ?? chart.chartDisplay?.interval ?? null;
       const binAxis = chart.xAxis ? {...chart.xAxis, interval: interval || undefined} : chart.xAxis;
+      const bins = buildGroupedBins({
+        dataset,
+        applyFilters: chart.applyFilters,
+        binAxis,
+        valueAxis: chart.yAxis,
+        groupByAxis: chart.groupBy,
+        numGroups: 0,
+        sort: ordered ? SortType.dataOrder : SortType.alphaAsc
+      });
+      const timeX = isTimeBinAxis(binAxis);
       return {
         kind: 'line',
         // Line charts plot a full series; do not apply the categorical top-N
         // truncation used by bar charts (DEFAULT_NUM_GROUPS = 10).
         // Datetime X uses period grouping (auto hour/day/week/month/year).
-        bins: buildGroupedBins({
-          dataset,
-          applyFilters: chart.applyFilters,
-          binAxis,
-          valueAxis: chart.yAxis,
-          groupByAxis: chart.groupBy,
-          numGroups: 0,
-          sort: ordered ? SortType.dataOrder : SortType.alphaAsc
-        }),
+        bins: timeX ? withPeriodPositions(bins) : bins,
+        // Label evenly spaced instants: nearest-bin labels collide on uneven gaps.
+        ...(timeX ? {timeAxis: true} : {}),
         xLabel: axisTitle(chart.xAxis, 'X'),
         yLabel: axisTitle(chart.yAxis, 'Y')
       };
@@ -310,7 +338,9 @@ export function computeLayerChart(
         xAxis: chart.xAxis,
         yAxis: chart.yAxis,
         interval: chart.xAxis?.interval || chart.chartDisplay?.interval
-      })
+      }),
+      // Bins are positioned at period starts; label evenly spaced instants.
+      timeAxis: true
     };
   }
   return {

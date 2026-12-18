@@ -1141,6 +1141,7 @@ export function buildTimeSeries({
   const {groups, filterValues} = timeGroupMap(indexes, dataset, xAxis.field.name, interval);
   const bins: ChartBin[] = [];
   groups.forEach((groupIndexes, key) => {
+    const filterValue = filterValues.get(key) || [key];
     bins.push({
       key,
       value: aggregateIndexes(
@@ -1151,7 +1152,9 @@ export function buildTimeSeries({
       ),
       count: groupIndexes.length,
       color: CHART_COLORS[0],
-      filterValue: filterValues.get(key) || [key]
+      filterValue,
+      // Space periods by time so a skipped (empty) period keeps its width.
+      ...(typeof filterValue[0] === 'number' && {position: filterValue[0]})
     });
   });
   // Preserve chronological order from timeGroupMap (period labels are not ISO strings).

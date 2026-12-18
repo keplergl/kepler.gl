@@ -774,40 +774,114 @@ function shortenAxisLabel(label: string, maxLen = 12): string {
   return `${text.slice(0, maxLen - 1)}…`;
 }
 
+const MS_PER_DAY = 86400000;
+const MS_PER_MINUTE = 60000;
+
+/**
+ * UTC tick label precise enough that ticks `step` ms apart read differently.
+ * Every label fits `shortenAxisLabel`'s 12 characters.
+ */
+function formatTimeTick(ms: number, step: number): string {
+  const iso = new Date(ms).toISOString();
+  if (step >= MS_PER_DAY) {
+    return iso.slice(0, 10);
+  }
+  if (step >= MS_PER_MINUTE) {
+    return `${iso.slice(5, 10)} ${iso.slice(11, 16)}`;
+  }
+  return step >= 1000 ? iso.slice(11, 19) : iso.slice(11, 23);
+}
+
 export function LineChartView({
   bins,
   xLabel,
   yLabel,
+  timeAxis,
   selectedKey,
   onSelect
 }: {
   bins: ChartBin[];
   xLabel?: string;
   yLabel?: string;
+  timeAxis?: boolean;
   selectedKey?: string;
   onSelect?: ClickHandler;
 }): React.ReactElement {
-  if (bins.length < 2) {
+  const drawn = bins.filter(bin => !bin.isMissing && Number.isFinite(bin.value));
+  // A lone valid value is still drawn, as a dot.
+  if (!drawn.length) {
     return (
       <ChartWrap>
         <EmptyState>Need at least two points for a line chart.</EmptyState>
       </ChartWrap>
     );
   }
-  const values = bins.map(b => b.value);
+  const values = drawn.map(b => b.value);
   const max = Math.max(...values);
   const min = Math.min(...values);
   const span = Math.max(1e-9, max - min);
   const plotW = LINE_CHART_WIDTH - LINE_MARGIN.left - LINE_MARGIN.right;
   const plotH = LINE_CHART_HEIGHT - LINE_MARGIN.top - LINE_MARGIN.bottom;
-  const points = bins.map((bin, i) => {
-    const x = LINE_MARGIN.left + (i / (bins.length - 1)) * plotW;
-    const y = LINE_MARGIN.top + (1 - (bin.value - min) / span) * plotH;
-    return `${x},${y}`;
+  // Space by position (e.g. time) when every bin has one, otherwise by order.
+  const positioned = bins.every(bin => Number.isFinite(bin.position));
+  const xs = bins.map((bin, i) => (positioned ? (bin.position as number) : i));
+  const xMin = Math.min(...xs);
+  const xMax = Math.max(...xs);
+  const xSpan = xMax - xMin;
+  // Center a single x position instead of pinning it to the left edge.
+  const toX = (value: number) =>
+    LINE_MARGIN.left + (xSpan > 0 ? ((value - xMin) / xSpan) * plotW : plotW / 2);
+  const toY = (value: number) => LINE_MARGIN.top + (1 - (value - min) / span) * plotH;
+  const isGap = (bin: ChartBin) => Boolean(bin.isMissing) || !Number.isFinite(bin.value);
+
+  // Missing bins split the line into separately drawn segments.
+  const segments: string[][] = [];
+  let segment: string[] | null = null;
+  bins.forEach((bin, i) => {
+    if (isGap(bin)) {
+      segment = null;
+      return;
+    }
+    if (!segment) {
+      segment = [];
+      segments.push(segment);
+    }
+    segment.push(`${toX(xs[i])},${toY(bin.value)}`);
   });
+  const isolated = (i: number) =>
+    (i === 0 || isGap(bins[i - 1])) && (i === bins.length - 1 || isGap(bins[i + 1]));
+
   const yTicks = niceTicks(min, max, 4);
-  const xIndexes = sampleBinIndexes(bins.length, Math.min(4, bins.length));
-  const stroke = bins[0].color || '#1F71C5';
+  const tickCount = Math.min(4, bins.length);
+  const xTicks: {x: number; label: string}[] =
+    positioned && timeAxis
+      ? niceTicks(xMin, xMax, tickCount).map((x, _, ticks) => ({
+          x,
+          label: formatTimeTick(
+            x,
+            ticks.length > 1
+              ? xSpan / (ticks.length - 1)
+              : // A single instant shows its time of day unless it is midnight.
+              x % MS_PER_DAY === 0
+              ? MS_PER_DAY
+              : MS_PER_MINUTE
+          )
+        }))
+      : (positioned
+          ? // Label evenly spaced positions with their nearest bin.
+            Array.from(
+              new Set(
+                niceTicks(xMin, xMax, tickCount).map(target =>
+                  xs.reduce(
+                    (best, x, i) => (Math.abs(x - target) < Math.abs(xs[best] - target) ? i : best),
+                    0
+                  )
+                )
+              )
+            )
+          : sampleBinIndexes(bins.length, tickCount)
+        ).map(index => ({x: xs[index], label: displayBinKey(String(bins[index].key))}));
+  const stroke = drawn[0].color || '#1F71C5';
 
   return (
     <ChartWrap>
@@ -855,10 +929,10 @@ export function LineChartView({
           );
         })}
         {/* X ticks */}
-        {xIndexes.map(index => {
-          const x = LINE_MARGIN.left + (index / (bins.length - 1)) * plotW;
+        {xTicks.map(tick => {
+          const x = toX(tick.x);
           return (
-            <g key={`x-${index}`}>
+            <g key={`x-${tick.x}`}>
               <line
                 x1={x}
                 x2={x}
@@ -876,47 +950,58 @@ export function LineChartView({
                 opacity={0.9}
                 fontSize={9}
               >
-                {shortenAxisLabel(displayBinKey(String(bins[index].key)))}
+                {shortenAxisLabel(tick.label)}
               </text>
             </g>
           );
         })}
-        <polyline
-          fill="none"
-          stroke={stroke}
-          strokeWidth={1.25}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          points={points.join(' ')}
-        />
+        {segments
+          .filter(points => points.length > 1)
+          .map((points, i) => (
+            <polyline
+              key={`line-${i}`}
+              fill="none"
+              stroke={stroke}
+              strokeWidth={1.25}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              points={points.join(' ')}
+            />
+          ))}
         {bins.map((bin, i) => {
-          const x = LINE_MARGIN.left + (i / (bins.length - 1)) * plotW;
-          const y = LINE_MARGIN.top + (1 - (bin.value - min) / span) * plotH;
+          if (isGap(bin)) {
+            return null;
+          }
+          const x = toX(xs[i]);
+          const y = toY(bin.value);
+          const label = `${displayBinKey(String(bin.key))}: ${formatNumber(bin.value)}`;
           const selected = selectedKey === String(bin.key);
           const activate = onSelect
             ? () => onSelect(String(bin.key), {filterValue: bin.filterValue})
             : undefined;
           return (
             <g
-              key={`pt-${bin.key}`}
+              key={`pt-${i}`}
               role={activate ? 'button' : undefined}
               tabIndex={activate ? 0 : undefined}
               aria-pressed={activate ? selected : undefined}
-              aria-label={`${displayBinKey(String(bin.key))}: ${formatNumber(bin.value)}`}
+              aria-label={label}
               onClick={activate}
               onKeyDown={event => onActivateKey(event, activate)}
             >
+              <title>{label}</title>
               {selected ? <LineSelectedRing cx={x} cy={y} r={LINE_POINT_RING_R} /> : null}
               <circle
+                className="line-chart__point"
                 cx={x}
                 cy={y}
-                r={selected ? LINE_POINT_SELECTED_R : activate ? LINE_POINT_R : 0}
+                r={selected || isolated(i) ? LINE_POINT_SELECTED_R : activate ? LINE_POINT_R : 0}
                 fill={stroke}
                 stroke={selected ? '#fff' : 'none'}
                 strokeWidth={selected ? 1 : 0}
                 pointerEvents="none"
               />
-              {activate ? <LinePointHit cx={x} cy={y} r={LINE_POINT_HIT_R} $clickable /> : null}
+              <LinePointHit cx={x} cy={y} r={LINE_POINT_HIT_R} $clickable={Boolean(activate)} />
             </g>
           );
         })}
@@ -1240,6 +1325,7 @@ export function ChartRenderer({
           bins={data.bins}
           xLabel={data.xLabel}
           yLabel={data.yLabel}
+          timeAxis={data.timeAxis}
           selectedKey={selectedKey}
           onSelect={onSelect}
         />
