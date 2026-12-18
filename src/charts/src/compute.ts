@@ -265,12 +265,15 @@ export function computeDatasetChart(
         numGroups: 0,
         sort: ordered ? SortType.dataOrder : SortType.alphaAsc
       });
+      const timeX = isTimeBinAxis(binAxis);
       return {
         kind: 'line',
         // Line charts plot a full series; do not apply the categorical top-N
         // truncation used by bar charts (DEFAULT_NUM_GROUPS = 10).
         // Datetime X uses period grouping (auto hour/day/week/month/year).
-        bins: isTimeBinAxis(binAxis) ? withPeriodPositions(bins) : bins,
+        bins: timeX ? withPeriodPositions(bins) : bins,
+        // Label evenly spaced instants: nearest-bin labels collide on uneven gaps.
+        ...(timeX ? {timeAxis: true} : {}),
         xLabel: axisTitle(chart.xAxis, 'X'),
         yLabel: axisTitle(chart.yAxis, 'Y')
       };

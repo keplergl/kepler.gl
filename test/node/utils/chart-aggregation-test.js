@@ -759,12 +759,14 @@ test('charts -> dataset time line chart keeps the width of skipped periods', t =
     [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 6)],
     'points sit at their period start, so Jan 3-5 keep their width'
   );
+  t.equal(view.timeAxis, true, 'ticks label evenly spaced instants, not nearest bins');
 
   chart.xAxis = {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin};
   t.ok(
     computeDatasetChart(chart, dataset).bins.every(bin => bin.position === undefined),
     'category axes stay evenly spaced'
   );
+  t.notOk(computeDatasetChart(chart, dataset).timeAxis, 'category axes label their bins');
   t.end();
 });
 
