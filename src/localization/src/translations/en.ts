@@ -850,6 +850,7 @@ export default {
     polygon: 'Polygon',
     rectangle: 'Rectangle',
     circle: 'Circle',
+    lasso: 'Lasso',
     copyAll: 'Copy all',
     convertToLayer: 'Convert to\nLayer',
     hide: 'Hide',
