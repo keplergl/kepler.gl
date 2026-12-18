@@ -45,12 +45,12 @@ import RasterIcon from './raster-tile-icon';
 import {
   computeRasterZonalStats,
   formatRasterIdentifyRows,
-  parseTitilerPointResponse,
+  getTitilerPointRows,
   sampleRasterTileAtLngLat,
   zonalStatsToProperties,
   rasterZonalStatsToSidecar,
   type RasterIdentifyContext,
-  type RasterIdentifyRow
+  type RasterPointRow
 } from './raster-tile-identify';
 import {
   downloadBlob,
@@ -396,7 +396,13 @@ export default class RasterTileLayer extends KeplerLayer {
     }
     if (object?.wmsFeatureInfo) {
       if (Array.isArray(object.wmsFeatureInfo)) {
-        return {rasterFeatureData: object.wmsFeatureInfo};
+        const rows: RasterPointRow[] = object.wmsFeatureInfo;
+        return {
+          rasterFeatureData: rows,
+          rasterBands: rows.flatMap(({name, bandValue}) =>
+            bandValue === undefined ? [] : [{name, value: bandValue}]
+          )
+        };
       }
       return {
         rasterFeatureData: [{name: 'Raster', value: String(object.wmsFeatureInfo)}]
@@ -424,7 +430,13 @@ export default class RasterTileLayer extends KeplerLayer {
       };
     }
 
-    return {rasterFeatureData: formatRasterIdentifyRows(sample, this._identifyContext)};
+    return {
+      rasterFeatureData: formatRasterIdentifyRows(sample, this._identifyContext),
+      rasterBands: sample.nodata
+        ? []
+        : sample.bandValues.map((value, i) => ({name: sample.bandLabels[i], value})),
+      isRgba: Boolean(sample.rgba)
+    };
   }
 
   isLayerHovered(objectInfo): boolean {
@@ -568,10 +580,7 @@ export default class RasterTileLayer extends KeplerLayer {
     if (!Array.isArray(coordinate) || coordinate.length < 2) {
       return;
     }
-    const rows: RasterIdentifyRow[] | null = await this._fetchTitilerPoint(
-      coordinate[0],
-      coordinate[1]
-    );
+    const rows = await this._fetchTitilerPoint(coordinate[0], coordinate[1]);
     if (rows && rows.length > 0 && layerCallbacks?.onWMSFeatureInfo) {
       layerCallbacks.onWMSFeatureInfo({
         featureInfo: rows,
@@ -581,7 +590,7 @@ export default class RasterTileLayer extends KeplerLayer {
     }
   }
 
-  private async _fetchTitilerPoint(lon: number, lat: number): Promise<RasterIdentifyRow[] | null> {
+  private async _fetchTitilerPoint(lon: number, lat: number): Promise<RasterPointRow[] | null> {
     const stac = this._stac;
     const assetId = this._identifyContext.loadAssetIds?.[0];
     if (
@@ -616,7 +625,7 @@ export default class RasterTileLayer extends KeplerLayer {
       if (!response.ok) {
         return null;
       }
-      return parseTitilerPointResponse(await response.json());
+      return getTitilerPointRows(await response.json());
     } catch {
       return null;
     }

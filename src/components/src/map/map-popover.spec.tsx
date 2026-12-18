@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {injectIntl, IntlProvider} from 'react-intl';
 import {ThemeProvider} from 'styled-components';
 import {KeplerGlLayers, Layer, LayerClasses} from '@kepler.gl/layers';
@@ -27,12 +27,17 @@ import {theme} from '@kepler.gl/styles';
 import {MVTLayer} from '../../../layers/src/vector-tile/mvt-layer';
 import LayerHoverInfoFactory from './layer-hover-info';
 import MapPopoverFactory, {getSelectedFeature} from './map-popover';
+import MapPopoverContentFactory from './map-popover-content';
+import CoordinateInfoFactory from './coordinate-info';
 
 type PopoverContentProps = React.ComponentProps<
   Parameters<typeof MapPopoverFactory>[0]['WrappedComponent']
 >;
 const LayerHoverInfo = LayerHoverInfoFactory();
 const MapPopover = MapPopoverFactory(injectIntl((_props: PopoverContentProps) => null));
+const PopoverWithContent = MapPopoverFactory(
+  MapPopoverContentFactory(LayerHoverInfoFactory(), CoordinateInfoFactory())
+);
 const {dataContainer} = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
 const ring = [
   [-122.4, 37.7],
@@ -59,7 +64,7 @@ function renderCellPopover(
   return renderPopover(hover, frozen);
 }
 
-function renderPopover(hover: LayerHoverProp | null, frozen = true) {
+function renderPopover(hover: LayerHoverProp | null, frozen = true, Popover = MapPopover) {
   const setSelectedFeature = jest.fn();
   const onSetFeatures = jest.fn();
   const onClose = jest.fn();
@@ -68,10 +73,10 @@ function renderPopover(hover: LayerHoverProp | null, frozen = true) {
     properties: {},
     geometry: {type: 'Point', coordinates: [-122.4, 37.7]}
   };
-  render(
+  const {unmount} = render(
     <ThemeProvider theme={theme}>
       <IntlProvider locale="en" messages={messages.en}>
-        <MapPopover
+        <Popover
           x={20}
           y={30}
           zoom={10}
@@ -87,8 +92,143 @@ function renderPopover(hover: LayerHoverProp | null, frozen = true) {
     </ThemeProvider>
   );
 
-  return {existingFeature, onClose, onSetFeatures, setSelectedFeature};
+  return {existingFeature, onClose, onSetFeatures, setSelectedFeature, unmount};
 }
+
+describe('raster pixel chart', () => {
+  const coordinate = [0, 0];
+  function renderPixel(layer: Layer, frozen = true) {
+    const data = layer.getHoverData({coordinate}, dataContainer);
+    return renderPopover({layer, data, fields: [], fieldsToShow: []}, frozen, PopoverWithContent);
+  }
+
+  test('charts the picked pixel’s signed and zero band values only while pinned', async () => {
+    const layer = new KeplerGlLayers.RasterTileLayer({dataId: 'raster'});
+    layer.config.visConfig.allowHover = true;
+    layer._identifyContext = {
+      isPMTiles: false,
+      bandCombination: 'single',
+      loadAssetIds: ['red', 'nir']
+    };
+    const band = (values: number[]) => ({width: 2, height: 2, data: new Float32Array(values)});
+    const mask = band([1, 1, 1, 1]);
+    layer._loadedTiles = [
+      {
+        index: {x: 0, y: 0, z: 0},
+        data: {images: {imageBands: [band([9, 8, 7, -2]), band([6, 5, 4, 0])], imageMask: mask}}
+      }
+    ];
+    const pinned = renderPixel(layer);
+    const chart = within(await screen.findByRole('group', {name: 'Band values'}));
+    expect(chart.getByLabelText('red: -2')).toBeInTheDocument();
+    expect(chart.getByLabelText('nir: 0')).toBeInTheDocument();
+    expect(chart.queryByText('Longitude')).not.toBeInTheDocument();
+    pinned.unmount();
+
+    const hover = renderPixel(layer, false);
+    expect(screen.getByText('red')).toBeInTheDocument();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+    hover.unmount();
+
+    mask.data[3] = 0;
+    renderPixel(layer);
+    expect(screen.getByText('NoData')).toBeInTheDocument();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+  });
+
+  test('labels an image pixel’s four display channels', async () => {
+    const layer = new KeplerGlLayers.RasterTileLayer({dataId: 'pmtiles'});
+    layer.config.visConfig.allowHover = true;
+    layer._identifyContext = {isPMTiles: true, bandCombination: 'rgb'};
+    layer._loadedTiles = [
+      {
+        index: {x: 0, y: 0, z: 0},
+        data: {image: {width: 1, height: 1, data: new Uint8Array([0, 10, 90, 255])}}
+      }
+    ];
+    renderPixel(layer);
+    const chart = within(await screen.findByRole('group', {name: 'RGBA channels'}));
+    for (const label of ['R: 0', 'G: 10', 'B: 90', 'A: 255']) {
+      expect(chart.getByLabelText(label)).toBeInTheDocument();
+    }
+  });
+});
+
+describe('pinned Zarr time series', () => {
+  const layer: Layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
+  const open = (
+    read: (signal: AbortSignal) => Promise<Array<{x: number; y: number | null}>>,
+    frozen = true,
+    window = {count: 5, total: 5}
+  ) =>
+    renderPopover(
+      {
+        layer,
+        fields: [],
+        fieldsToShow: [],
+        data: layer.getHoverData(
+          {
+            zarrTimeSeries: {variable: 'temperature', fixedDimensions: ['depth = 5'], window, read}
+          },
+          dataContainer
+        )
+      },
+      frozen,
+      PopoverWithContent
+    );
+
+  test('loads on pin, displays the fixed dimension and leaves gaps in the time axis', async () => {
+    const read = jest.fn().mockResolvedValue([
+      {x: 0, y: 1},
+      {x: 1000, y: 2},
+      {x: 4000, y: 3},
+      {x: 5000, y: null},
+      {x: 10000, y: 0}
+    ]);
+    open(read, false).unmount();
+    expect(read).not.toHaveBeenCalled();
+    open(read);
+    const chart = await screen.findByRole('group', {name: 'temperature over time'});
+    expect(within(chart).getByText('depth = 5')).toBeInTheDocument();
+    await waitFor(() => expect(chart.querySelector('svg path')).toBeInTheDocument());
+    const xs = [
+      ...chart
+        .querySelector('svg path')!
+        .getAttribute('d')!
+        .matchAll(/[ML]([\d.]+),/g)
+    ].map(match => Number(match[1]));
+    expect(xs[2] - xs[0]).toBeCloseTo(4 * (xs[1] - xs[0]));
+    expect(chart.querySelectorAll('svg circle')).toHaveLength(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(within(chart).queryByText(/time steps around/)).not.toBeInTheDocument();
+  });
+
+  test('says when a long axis is shown only around the current time', async () => {
+    open(async () => [{x: 0, y: 1}], true, {count: 2048, total: 87600});
+    const chart = await screen.findByRole('group', {name: 'temperature over time'});
+    expect(
+      within(chart).getByText('Showing 2,048 of 87,600 time steps around the current time.')
+    ).toBeInTheDocument();
+  });
+
+  test('closing the pin cancels pending reads and late results cannot replace the next pin', async () => {
+    let finish!: (points: {x: number; y: number}[]) => void;
+    const read = jest.fn(
+      (_signal: AbortSignal) =>
+        new Promise<{x: number; y: number}[]>(resolve => {
+          finish = resolve;
+        })
+    );
+    const first = open(read);
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    first.unmount();
+    expect(read.mock.calls[0][0].aborted).toBe(true);
+    open(async () => [{x: 0, y: null}]);
+    expect(await screen.findByText('No data at this location.')).toBeInTheDocument();
+    await act(async () => finish([{x: 0, y: 22}]));
+    expect(screen.getByText('No data at this location.')).toBeInTheDocument();
+  });
+});
 
 describe.each([
   {name: 'Hexbin', LayerClass: KeplerGlLayers.HexagonLayer, outline: ring},

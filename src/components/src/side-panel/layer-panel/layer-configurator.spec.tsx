@@ -1462,3 +1462,30 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
   fireEvent.click(screen.getByLabelText('Align to map'));
   expect(screen.getByLabelText('Edit warp grid')).not.toBeChecked();
 });
+
+test('Zarr layers keep hover off until Allow hover is switched on', () => {
+  const layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
+  const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator
+        layer={layer}
+        datasets={{}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={jest.fn()}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={updateLayerVisConfig}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    </IntlWrapper>
+  );
+  const group = screen.getByText('Interaction').closest('.layer-config-group') as HTMLElement;
+  const allowHover = within(group).getByRole('checkbox');
+
+  expect(allowHover).not.toBeChecked();
+  fireEvent.click(allowHover);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({allowHover: true});
+});

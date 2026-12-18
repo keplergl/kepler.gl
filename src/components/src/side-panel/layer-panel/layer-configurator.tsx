@@ -2700,6 +2700,13 @@ export default function LayerConfiguratorFactory(
               })}
             </LayerConfigGroup>
           ) : null}
+          <LayerConfigGroup
+            {...visConfiguratorProps}
+            label={'layer.interaction'}
+            collapsible={false}
+          >
+            <VisConfigSwitch {...visConfiguratorProps} {...layer.visConfigSettings.allowHover} />
+          </LayerConfigGroup>
         </StyledLayerVisualConfigurator>
       );
     }

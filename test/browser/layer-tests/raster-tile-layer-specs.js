@@ -2160,6 +2160,7 @@ test('#RasterTileLayer -> identify preserves the picking coordinate for selectio
 
 test('#RasterTileLayer -> TiTiler identification distinguishes masked values from zero', async t => {
   const layer = new RasterTileLayer({id: 'identify-nodata', dataId: 'raster'});
+  layer.config.visConfig.allowHover = true;
   layer._stac = {
     ...MOCK_STAC_METADATA,
     rasterTileServerUrls: ['https://example.com']
@@ -2170,7 +2171,8 @@ test('#RasterTileLayer -> TiTiler identification distinguishes masked values fro
   globalThis.fetch = async () => ({
     ok: true,
     json: async () => ({
-      values: [null, 42, 0, -3.5, '12.5'],
+      coordinates: [1, 2],
+      values: [null, 42, 0, -3.50001, '12.5'],
       band_names: ['masked', 'valid', 'zero', 'negative', 'numeric string']
     })
   });
@@ -2182,13 +2184,26 @@ test('#RasterTileLayer -> TiTiler identification distinguishes masked values fro
     t.deepEqual(
       results[0]?.featureInfo,
       [
+        {name: 'Longitude', value: '1.000000'},
+        {name: 'Latitude', value: '2.000000'},
         {name: 'masked', value: 'NoData'},
-        {name: 'valid', value: '42'},
-        {name: 'zero', value: '0'},
-        {name: 'negative', value: '-3.5000'},
-        {name: 'numeric string', value: '12.5000'}
+        {name: 'valid', value: '42', bandValue: 42},
+        {name: 'zero', value: '0', bandValue: 0},
+        {name: 'negative', value: '-3.5000', bandValue: -3.50001},
+        {name: 'numeric string', value: '12.5000', bandValue: 12.5}
       ],
       'the identification callback keeps masked bands distinct from valid measurements'
+    );
+    const hover = layer.getHoverData({wmsFeatureInfo: results[0].featureInfo});
+    t.deepEqual(
+      hover.rasterBands,
+      [
+        {name: 'valid', value: 42},
+        {name: 'zero', value: 0},
+        {name: 'negative', value: -3.50001},
+        {name: 'numeric string', value: 12.5}
+      ],
+      'the pinned chart receives the unrounded server measurements, excluding coordinates and NoData'
     );
     t.deepEqual(
       parseTitilerPointResponse({value: [null, 0]}),

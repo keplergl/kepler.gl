@@ -10,6 +10,7 @@ import {BandCombination} from './types';
 import {PRESET_OPTIONS} from './config';
 
 export type RasterIdentifyRow = {name: string; value: string};
+export type RasterPointRow = RasterIdentifyRow & {bandValue?: number};
 
 export type RasterIdentifyContext = {
   isPMTiles: boolean;
@@ -768,6 +769,10 @@ export function rasterZonalStatsToSidecar(
 }
 
 export function parseTitilerPointResponse(payload: any): RasterIdentifyRow[] | null {
+  return getTitilerPointRows(payload)?.map(({name, value}) => ({name, value})) ?? null;
+}
+
+export function getTitilerPointRows(payload: any): RasterPointRow[] | null {
   if (!payload || typeof payload !== 'object') {
     return null;
   }
@@ -778,15 +783,19 @@ export function parseTitilerPointResponse(payload: any): RasterIdentifyRow[] | n
   const names: string[] = Array.isArray(payload.band_names)
     ? payload.band_names
     : values.map((_, i) => `Band ${i + 1}`);
-  const rows: RasterIdentifyRow[] = [];
+  const rows: RasterPointRow[] = [];
   if (Array.isArray(payload.coordinates) && payload.coordinates.length >= 2) {
     rows.push({name: 'Longitude', value: Number(payload.coordinates[0]).toFixed(6)});
     rows.push({name: 'Latitude', value: Number(payload.coordinates[1]).toFixed(6)});
   }
   for (let i = 0; i < values.length; i++) {
+    const raw = values[i];
+    const value = Number(raw);
+    const numeric = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '');
     rows.push({
       name: names[i] || `Band ${i + 1}`,
-      value: values[i] === null ? 'NoData' : formatRasterValue(Number(values[i]))
+      value: raw === null ? 'NoData' : formatRasterValue(value),
+      ...(numeric && Number.isFinite(value) && {bandValue: value})
     });
   }
   return rows;
