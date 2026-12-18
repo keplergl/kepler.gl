@@ -466,6 +466,18 @@ test('#mergeAnnotations -> normalizes ruler line styles', t => {
       endPoint: [1, 0],
       lineStyle: {dash: 'constructor'}
     }),
+    makeAnnotation({
+      id: 'unconvertible',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: {toString: null}}
+    }),
+    makeAnnotation({
+      id: 'array',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: ['dashed']}
+    }),
     makeAnnotation({id: 'point', lineStyle})
   ]).annotations;
   t.deepEqual(result[0].lineStyle, lineStyle, 'valid line style survives import');
@@ -478,7 +490,9 @@ test('#mergeAnnotations -> normalizes ruler line styles', t => {
   );
   t.notOk('lineStyle' in result[3], 'a malformed line style is discarded');
   t.equal(result[4].lineStyle.dash, 'solid', 'inherited object keys are not dash patterns');
-  t.notOk('lineStyle' in result[5], 'line style is ignored for other annotation kinds');
+  t.equal(result[5].lineStyle.dash, 'solid', 'a non-string dash falls back without throwing');
+  t.equal(result[6].lineStyle.dash, 'solid', 'an array is not a dash value');
+  t.notOk('lineStyle' in result[7], 'line style is ignored for other annotation kinds');
   t.end();
 });
 

@@ -71,8 +71,12 @@ export function normalizeAnnotationLineStyle(value: unknown): AnnotationLineStyl
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const input = value as Partial<AnnotationLineStyle>;
   const style = {...DEFAULT_ANNOTATION_LINE_STYLE};
-  if (input.dash === 'solid' || Object.prototype.hasOwnProperty.call(DASH_PATTERNS, input.dash!))
-    style.dash = input.dash!;
+  const dash = input.dash;
+  if (
+    typeof dash === 'string' &&
+    (dash === 'solid' || Object.prototype.hasOwnProperty.call(DASH_PATTERNS, dash))
+  )
+    style.dash = dash;
   const [minScale, maxScale] = ANNOTATION_LINE_DASH_SCALE_RANGE;
   if (
     Number.isFinite(input.dashScale) &&
@@ -97,7 +101,8 @@ export function getAnnotationLineDashArray(
   if (!style || style.dash === 'solid') return undefined;
   const pattern = DASH_PATTERNS[style.dash];
   if (!pattern) return undefined;
-  const width = Number.isFinite(lineWidth) ? Math.max(1, lineWidth) : 1;
+  // A zero or invalid width has no visible stroke; keep a usable pattern for it.
+  const width = Number.isFinite(lineWidth) && lineWidth > 0 ? lineWidth : 1;
   const unit = width * style.dashScale;
   const capExtension = style.cap === 'round' ? width : 0;
   return pattern

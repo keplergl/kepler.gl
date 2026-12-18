@@ -407,7 +407,9 @@ describe('ruler line style', () => {
     ['dotted', 'round', 1, 2, '0 5'],
     ['dotted', 'butt', 1, 2, '2 3'],
     ['dashDot', 'butt', 1, 2, '8 4 2 4'],
-    ['longDash', 'round', 1, 0, '7 4']
+    ['longDash', 'round', 1, 0, '7 4'],
+    ['dashed', 'butt', 1, 0.5, '2 1'],
+    ['dashed', 'butt', 1, -1, '4 2']
   ] as const)(
     'draws a %s line with %s ends, scale %s and width %s',
     (dash, cap, dashScale, lineWidth, expected) => {
