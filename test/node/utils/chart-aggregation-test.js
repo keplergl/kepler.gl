@@ -22,7 +22,8 @@ import {
   computeLayerChart,
   formatNumber,
   displayBinKey,
-  getHoverRowIndexes
+  getHoverRowIndexes,
+  supportsLayerChartType
 } from '@kepler.gl/charts';
 
 function mockDataset(rows) {
@@ -57,6 +58,38 @@ test('charts -> createChart builders', t => {
     LayerChartType.BREAKDOWN_BY_CATEGORY
   );
   t.equal(createChart({type: LayerChartType.TIME_SERIES, dataset}), null);
+  const pointValues = createChart({type: LayerChartType.POINT_VALUES, layerId: 'raster'});
+  t.equal(pointValues.layerId, 'raster', 'point charts attach to the chosen layer');
+  t.equal(pointValues.title, 'Point values', 'point charts get a descriptive title');
+  t.equal(
+    createChart({type: LayerChartType.VERTICAL_PROFILE, layerId: 'zarr'}).title,
+    'Vertical profile'
+  );
+  t.equal(createChart({type: LayerChartType.POINT_TIME_SERIES}), null, 'needs a layer');
+  t.deepEqual(
+    computeLayerChart(pointValues, dataset, [0]),
+    {
+      kind: 'empty',
+      message:
+        'Turn on Allow hover for the layer, then click it on the map to see this chart in its tooltip.'
+    },
+    'the panel explains where coordinate charts appear instead of reading table rows'
+  );
+  t.end();
+});
+
+test('charts -> coordinate layer charts only attach to layers that supply their values', t => {
+  t.ok(supportsLayerChartType('rasterTile', LayerChartType.POINT_VALUES));
+  t.ok(supportsLayerChartType('wms', LayerChartType.POINT_VALUES));
+  t.notOk(supportsLayerChartType('zarr', LayerChartType.POINT_VALUES));
+  t.ok(supportsLayerChartType('zarr', LayerChartType.POINT_TIME_SERIES));
+  t.ok(supportsLayerChartType('zarr', LayerChartType.VERTICAL_PROFILE));
+  t.notOk(supportsLayerChartType('point', LayerChartType.VERTICAL_PROFILE));
+  t.notOk(supportsLayerChartType(undefined, LayerChartType.POINT_TIME_SERIES));
+  t.ok(
+    supportsLayerChartType('point', LayerChartType.BREAKDOWN_BY_CATEGORY),
+    'row-based layer charts keep accepting any layer'
+  );
   t.end();
 });
 
