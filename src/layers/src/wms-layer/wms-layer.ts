@@ -80,6 +80,13 @@ const NUMERIC_TEXT = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 const IDENTIFIER_NAME = /^(fid|id|gid|objectid|ogc fid|feature id)$/i;
 
 /**
+ * Parsed GetFeatureInfo rows that merge attributes from more than one feature.
+ * Rows pass by reference from the parser to the pinned tooltip, so marking them
+ * here keeps the public row shape unchanged.
+ */
+const multiFeatureResponses = new WeakSet<object>();
+
+/**
  * Values worth charting from a GetFeatureInfo response: one feature whose
  * attributes are all numeric, such as coverage bands, ignoring identifiers.
  * Responses with text fields or several features are left to the table.
@@ -87,10 +94,12 @@ const IDENTIFIER_NAME = /^(fid|id|gid|objectid|ogc fid|feature id)$/i;
 export function getWMSChartValues(
   rows: Array<{name: string; value: string}>
 ): Array<{name: string; value: number}> {
+  if (multiFeatureResponses.has(rows)) return [];
   if (new Set(rows.map(row => row.name)).size !== rows.length) return [];
-  if (!rows.every(row => NUMERIC_TEXT.test(String(row.value).trim()))) return [];
-  const values = rows
-    .filter(row => !IDENTIFIER_NAME.test(row.name.trim()))
+  // Identifiers such as `coverage.17` are not readings, so they never block a chart.
+  const readings = rows.filter(row => !IDENTIFIER_NAME.test(row.name.trim()));
+  if (!readings.every(row => NUMERIC_TEXT.test(String(row.value).trim()))) return [];
+  const values = readings
     .map(row => ({name: row.name, value: Number(row.value)}))
     .filter(row => Number.isFinite(row.value));
   return values.length > 1 ? values : [];
@@ -428,6 +437,7 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
       const xmlDoc = parser.parseFromString(xmlString, 'text/xml');
 
       const attributes: Array<{name: string; value: string}> = [];
+      let featureCount = 0;
 
       // Look for feature members
       const featureMembers = xmlDoc.getElementsByTagName('gml:featureMember');
@@ -441,6 +451,7 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
         for (let j = 0; j < children.length; j++) {
           const feature = children[j];
           const featureChildren = feature.children;
+          const before = attributes.length;
 
           // Extract attribute name-value pairs
           for (let k = 0; k < featureChildren.length; k++) {
@@ -459,9 +470,11 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
               });
             }
           }
+          if (attributes.length > before) featureCount++;
         }
       }
 
+      if (featureCount > 1) multiFeatureResponses.add(attributes);
       return attributes;
     } catch (error) {
       console.warn('Error parsing WMS feature info XML:', error);
