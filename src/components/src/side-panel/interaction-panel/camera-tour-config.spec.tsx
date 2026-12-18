@@ -19,6 +19,7 @@ import {MapViewStateContext} from '../../map-view-state-context';
 import {RootContext} from '../../context';
 import CameraTourConfig, {CameraTourConfigProps} from './camera-tour-config';
 import CameraTourPlaybackProvider from './camera-tour-playback-provider';
+import EffectAnimationPreviewProvider from '../../effects/effect-animation-preview';
 import CameraBookmarks from './camera-bookmarks';
 import CameraBookmarkControl from '../../map/camera-bookmark-control';
 import {getCameraTourPathLayers} from '../../map/camera-tour-path';
@@ -939,6 +940,44 @@ test('normalizes Hold and Travel blocks to authored duration, including the fina
   expect(travel).toHaveStyle({left: '12.5%', width: '75%'});
   expect(finalHold).toHaveStyle({left: '87.5%', width: '12.5%'});
   expect(screen.getByLabelText('Tour duration')).toHaveTextContent('8 s');
+});
+
+test('a disabled tour keeps its stops spread over its own time on the shared preview clock', () => {
+  const updateMap = jest.fn();
+  const mapState = {...INITIAL_MAP_STATE, ...camera};
+  renderWithTheme(
+    <IntlWrapper>
+      <MapViewStateContext.Provider
+        value={{getInternalViewState: () => mapState, setInternalViewState: jest.fn()}}
+      >
+        {/* The shared clock leaves a disabled tour out, so its duration is 0 here. */}
+        <EffectAnimationPreviewProvider
+          effects={[]}
+          enabled
+          cameraTour={tour}
+          cameraEnabled={false}
+          updateMap={updateMap}
+        >
+          <CameraTourConfig
+            tour={tour}
+            enabled={false}
+            mapState={mapState}
+            mapStateActions={{...MapStateActions, updateMap}}
+            visStateActions={VisStateActions}
+          />
+        </EffectAnimationPreviewProvider>
+      </MapViewStateContext.Provider>
+    </IntlWrapper>
+  );
+  fireEvent.click(screen.getByRole('button', {name: 'Camera animation'}));
+  expect(screen.getByRole('button', {name: 'Stop 1: Home — Travel: 2 s'})).toHaveStyle({
+    left: '25%',
+    width: '50%'
+  });
+  expect(screen.getByRole('button', {name: 'Stop 2: Work — Hold: 1 s'})).toHaveStyle({
+    left: '75%',
+    width: '25%'
+  });
 });
 
 test('looping adds travel from the last stop back to the first and can be turned off', () => {

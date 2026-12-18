@@ -14,7 +14,12 @@ import {
 } from '@kepler.gl/types';
 import {MapStateActions, UIStateActions, VisStateActions} from '@kepler.gl/actions';
 import {generateHashId} from '@kepler.gl/common-utils';
-import {getCameraSnapshot, isClosedCameraTour, normalizeCameraTour} from '@kepler.gl/utils';
+import {
+  getCameraSnapshot,
+  getCameraTourDuration,
+  isClosedCameraTour,
+  normalizeCameraTour
+} from '@kepler.gl/utils';
 import {Button, Input, InlineInput, PanelContent, PanelLabel} from '../../common/styled-components';
 import {currentCamera, createCameraStop} from '../../animation/camera-stop';
 import {MapViewStateContext} from '../../map-view-state-context';
@@ -593,9 +598,13 @@ export default function CameraTourConfig({
     time += stop.holdDurationMs + stop.travelDurationMs;
     return start;
   });
+  // A disabled tour is left out of the shared preview clock, whose duration can then be
+  // 0 or belong to other animations. Lay stops out on the tour's own time in that case.
+  const tourDuration = getCameraTourDuration(tour);
+  const timelineDuration = enabled ? Math.max(tourDuration, playback.duration) : tourDuration;
   const percent = (duration: number) =>
-    playback.duration > 0 && Number.isFinite(duration)
-      ? Math.max(0, Math.min(100, (duration / playback.duration) * 100))
+    timelineDuration > 0 && Number.isFinite(duration)
+      ? Math.max(0, Math.min(100, (duration / timelineDuration) * 100))
       : 0;
   const focusTiming = (stop: CameraTourStop, field: 'holdDurationMs' | 'travelDurationMs') => {
     playback.pause();
