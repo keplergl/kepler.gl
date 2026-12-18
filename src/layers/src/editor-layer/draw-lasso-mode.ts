@@ -6,7 +6,6 @@ import type {
   DraggingEvent,
   FeatureCollection,
   ModeProps,
-  Position,
   StartDraggingEvent,
   StopDraggingEvent
 } from '@deck.gl-community/editable-layers';
@@ -21,21 +20,33 @@ export const LASSO_MIN_SIZE_PX = 8;
 
 type ModeEventProps = ModeProps<any>;
 
-function getRingArea(positions: Position[]): number {
-  let area = 0;
-  for (let i = 0; i < positions.length; i++) {
-    const [x1, y1] = positions[i];
-    const [x2, y2] = positions[(i + 1) % positions.length];
-    area += x1 * y2 - x2 * y1;
-  }
-  return area / 2;
-}
+/** A traced path counts as flat when every point is within this distance of one line, in pixels. */
+export const LASSO_MIN_THICKNESS_PX = 1;
 
-function hasArea(positions: Position[]): boolean {
-  return (
-    positions.length > 2 &&
-    positions.every(position => Number.isFinite(position[0]) && Number.isFinite(position[1])) &&
-    getRingArea(positions) !== 0
+/**
+ * Returns true when the screen path encloses a region, i.e. its points do not all lie on one line.
+ * This is measured in screen space, where the shape is drawn, so it is independent of the map
+ * projection and of coordinate magnitude, and it accepts self-intersecting paths such as a
+ * figure-eight whose signed area cancels out.
+ */
+function enclosesRegion(points: number[][]): boolean {
+  if (points.length < 3) return false;
+  const [x0, y0] = points[0];
+  // Use the point farthest from the first one as the reference line.
+  let far = points[0];
+  let farDistance = 0;
+  for (const point of points) {
+    const distance = Math.hypot(point[0] - x0, point[1] - y0);
+    if (distance > farDistance) {
+      far = point;
+      farDistance = distance;
+    }
+  }
+  if (farDistance === 0) return false;
+  const dx = far[0] - x0;
+  const dy = far[1] - y0;
+  return points.some(
+    ([x, y]) => Math.abs(dx * (y - y0) - dy * (x - x0)) / farDistance >= LASSO_MIN_THICKNESS_PX
   );
 }
 
@@ -90,9 +101,11 @@ export class DrawLassoMode extends DrawPolygonByDraggingMode {
 
   createTentativeFeature(props: ModeProps<FeatureCollection>) {
     const tentative = super.createTentativeFeature(props);
+    const pointer = props.lastPointerMoveEvent?.screenCoords;
+    const screenPath = pointer ? [...this.screenSequence, pointer] : this.screenSequence;
     // Collapsed polygon strokes can produce unbounded joins in deck.gl.
-    // Show the path as a line until the traced shape encloses an area.
-    if (tentative.geometry.type === 'Polygon' && !hasArea(tentative.geometry.coordinates[0])) {
+    // Show the path as a line until the traced shape encloses a region on screen.
+    if (tentative.geometry.type === 'Polygon' && !enclosesRegion(screenPath)) {
       return {
         ...tentative,
         geometry: {
@@ -126,10 +139,10 @@ export class DrawLassoMode extends DrawPolygonByDraggingMode {
     }
     this.addLassoPosition(event);
     const positions = [...this.getClickSequence()];
-    const largeEnough = this.isLassoLargeEnough();
+    const isValid = this.isLassoLargeEnough() && enclosesRegion(this.screenSequence);
     this.resetLasso();
 
-    if (largeEnough && hasArea(positions)) {
+    if (isValid) {
       const editAction = this.getAddFeatureOrBooleanPolygonAction(
         {type: 'Polygon', coordinates: [[...positions, positions[0]]]},
         props,

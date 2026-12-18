@@ -3,11 +3,15 @@
 
 import {DrawLassoMode, LASSO_MIN_SIZE_PX, LASSO_MIN_VERTEX_DISTANCE_PX} from './draw-lasso-mode';
 
+type Project = (x: number, y: number) => number[];
+
 // One map unit per 10 screen pixels.
-function pointerEvent(x: number, y: number) {
+const linear: Project = (x, y) => [x / 10, y / 10];
+
+function pointerEvent(x: number, y: number, project: Project = linear) {
   return {
     screenCoords: [x, y],
-    mapCoords: [x / 10, y / 10],
+    mapCoords: project(x, y),
     picks: [],
     cancelPan: jest.fn(),
     pointerDownPicks: null,
@@ -28,17 +32,26 @@ function makeProps() {
   } as any;
 }
 
-function drag(mode: DrawLassoMode, props, path: number[][], release = true) {
+function drag(
+  mode: DrawLassoMode,
+  props,
+  path: number[][],
+  release = true,
+  project: Project = linear
+) {
   const [start, ...rest] = path;
-  const startEvent = pointerEvent(start[0], start[1]);
+  const startEvent = pointerEvent(start[0], start[1], project);
   mode.handleStartDragging(startEvent, props);
-  rest.forEach(([x, y]) => mode.handleDragging(pointerEvent(x, y), props));
+  rest.forEach(([x, y]) => mode.handleDragging(pointerEvent(x, y, project), props));
   if (release) {
     const [x, y] = path[path.length - 1];
-    mode.handleStopDragging(pointerEvent(x, y), props);
+    mode.handleStopDragging(pointerEvent(x, y, project), props);
   }
   return startEvent;
 }
+
+const tentativeType = (mode: DrawLassoMode, props) =>
+  mode.getGuides(props).features.find(f => f.properties.guideType === 'tentative')?.geometry.type;
 
 const addedFeatures = props =>
   props.onEdit.mock.calls
@@ -121,13 +134,76 @@ describe('DrawLassoMode', () => {
     drag(mode, props, path, false);
     // The preview stays a line, since a collapsed polygon stroke renders unbounded joins.
     props.lastPointerMoveEvent = pointerEvent(50, 50);
-    const tentative = mode
-      .getGuides(props)
-      .features.find(f => f.properties.guideType === 'tentative');
-    expect(tentative?.geometry.type).toBe('LineString');
+    expect(tentativeType(mode, props)).toBe('LineString');
 
     mode.handleStopDragging(pointerEvent(50, 50), props);
     expect(addedFeatures(props)).toEqual([]);
+  });
+
+  test('rejects a straight drag even when the map projection bends it', () => {
+    const mode = new DrawLassoMode();
+    const props = makeProps();
+    // Latitude is not linear in screen y on a Mercator map, so a straight screen
+    // line maps to a curve with nonzero longitude/latitude area.
+    const mercatorLike: Project = (x, y) => [x / 10, 80 - Math.atan(Math.sinh(y / 50)) * 50];
+    const path = [
+      [0, 0],
+      [25, 25],
+      [50, 50],
+      [75, 75],
+      [100, 100]
+    ];
+    drag(mode, props, path, false, mercatorLike);
+    props.lastPointerMoveEvent = pointerEvent(100, 100, mercatorLike);
+    expect(tentativeType(mode, props)).toBe('LineString');
+
+    mode.handleStopDragging(pointerEvent(100, 100, mercatorLike), props);
+    expect(addedFeatures(props)).toEqual([]);
+  });
+
+  test('keeps a figure-eight whose loops have equal area', () => {
+    const mode = new DrawLassoMode();
+    const props = makeProps();
+    // A bowtie: its two loops cancel out to zero signed area but enclose two regions.
+    const path = [
+      [0, 0],
+      [100, 100],
+      [100, 0],
+      [0, 100]
+    ];
+    drag(mode, props, path, false);
+    props.lastPointerMoveEvent = pointerEvent(0, 100);
+    expect(tentativeType(mode, props)).toBe('Polygon');
+
+    mode.handleStopDragging(pointerEvent(0, 100), props);
+    const [feature] = addedFeatures(props);
+    expect(feature.properties.shape).toBe('Lasso');
+    expect(feature.geometry.coordinates[0]).toHaveLength(5);
+  });
+
+  test('keeps a tiny lasso far from the coordinate origin at high zoom', () => {
+    const mode = new DrawLassoMode();
+    const props = makeProps();
+    // About 2^-24 degrees per pixel near San Francisco. Shoelace area on raw
+    // longitude/latitude rounds this 10px square to zero.
+    const highZoom: Project = (x, y) => [-122 + x * 2 ** -24, 37 + y * 2 ** -24];
+    drag(
+      mode,
+      props,
+      [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10]
+      ],
+      true,
+      highZoom
+    );
+    const [feature] = addedFeatures(props);
+    expect(feature.properties.shape).toBe('Lasso');
+    expect(new Set(feature.geometry.coordinates[0].map(String))).toEqual(
+      new Set([highZoom(0, 0), highZoom(10, 0), highZoom(10, 10), highZoom(0, 10)].map(String))
+    );
   });
 
   test('Escape cancels the lasso being drawn and the release adds nothing', () => {
