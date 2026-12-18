@@ -22,6 +22,7 @@ import {
   loadFilesSuccess,
   refreshDataset,
   registerEntry,
+  replaceDataInMap,
   setColumnDisplayFormat,
   stageLoadedFiles,
   updateDatasetProps,
@@ -1244,6 +1245,127 @@ function replacementTestState() {
   const state = {...added, visState: applyExistingDatasetTasks(visStateReducer, added.visState)};
   drainTasksForTesting();
   return state;
+}
+
+test('#composerStateReducer - dispatches a replacement success action after committing', async t => {
+  const onSuccess = {type: 'HOST_DATASET_REPLACED', payload: {id: 'replacement'}};
+  const completions = [];
+  const observeCompletion =
+    ({getState}) =>
+    next =>
+    action => {
+      if (action.type === onSuccess.type) {
+        const {datasets, layers, filters} = getState().test.visState;
+        completions.push({
+          payload: action.payload.payload,
+          mapId: action.payload.meta._id_,
+          datasetIds: Object.keys(datasets),
+          layerDataIds: layers.map(layer => layer.config.dataId),
+          filterDataIds: filters.map(filter => filter.dataId)
+        });
+      }
+      return next(action);
+    };
+  const initial = replacementTestState();
+  const {layers, filters} = initial.visState;
+  const store = createStore(
+    keplerGlReducer,
+    {test: initial},
+    applyMiddleware(taskMiddleware, observeCompletion)
+  );
+  const dispatch = store.dispatch(
+    wrapTo(
+      'test',
+      replaceDataInMap({
+        datasetToReplaceId: sampleConfig.dataId,
+        datasetToUse: {info: {id: 'replacement'}, data: processCsvData(testCsvData)},
+        onSuccess
+      })
+    )
+  );
+
+  t.equal(completions.length, 0, 'does not dispatch before the replacement commits');
+  await dispatch;
+  t.deepEqual(
+    completions,
+    [
+      {
+        payload: onSuccess.payload,
+        mapId: 'test',
+        datasetIds: ['replacement'],
+        layerDataIds: layers.map(() => 'replacement'),
+        filterDataIds: filters.map(() => ['replacement'])
+      }
+    ],
+    'dispatches once in the same map after remapping layers and filters'
+  );
+  t.end();
+});
+
+for (const outcome of ['failed', 'superseded']) {
+  test(`#composerStateReducer - skips a replacement success action when ${outcome}`, async t => {
+    const originalFetch = global.fetch;
+    let resolveDownload;
+    const downloading = new Promise(resolve => {
+      resolveDownload = resolve;
+    });
+    global.fetch = () => downloading;
+    const completions = [];
+    const observeCompletion = () => next => action => {
+      if (action.type === 'HOST_DATASET_REPLACED') completions.push(action.payload.payload.id);
+      return next(action);
+    };
+    try {
+      const store = createStore(
+        keplerGlReducer,
+        {test: replacementTestState()},
+        applyMiddleware(taskMiddleware, observeCompletion)
+      );
+      const dispatch = store.dispatch(
+        wrapTo(
+          'test',
+          replaceDataInMap({
+            datasetToReplaceId: sampleConfig.dataId,
+            datasetToUse: {
+              info: {id: 'remote', type: DatasetType.EXTERNALLY_HOSTED},
+              metadata: {source: 'https://example.test/replacement.csv', sourceFormat: 'csv'}
+            },
+            onSuccess: {type: 'HOST_DATASET_REPLACED', payload: {id: 'remote'}}
+          })
+        )
+      );
+      if (outcome === 'superseded') {
+        await store.dispatch(
+          wrapTo(
+            'test',
+            replaceDataInMap({
+              datasetToReplaceId: sampleConfig.dataId,
+              datasetToUse: {info: {id: 'current'}, data: processCsvData(testCsvData)},
+              onSuccess: {type: 'HOST_DATASET_REPLACED', payload: {id: 'current'}}
+            })
+          )
+        );
+      }
+      resolveDownload(
+        outcome === 'failed' ? new Response(null, {status: 404}) : new Response(testCsvData)
+      );
+      await dispatch;
+      t.deepEqual(
+        completions,
+        outcome === 'failed' ? [] : ['current'],
+        'dispatches only on commit'
+      );
+      t.deepEqual(
+        Object.keys(store.getState().test.visState.datasets),
+        [outcome === 'failed' ? sampleConfig.dataId : 'current'],
+        'loads only the dataset from the committed request'
+      );
+    } finally {
+      global.fetch = originalFetch;
+      drainTasksForTesting();
+    }
+    t.end();
+  });
 }
 
 test('#composerStateReducer - replacing from a ZIP uses the first dataset and adds its siblings', async t => {

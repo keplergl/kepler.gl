@@ -17,7 +17,12 @@ export {
   normalizeAnnotationCaption
 } from './annotation-caption';
 export {getCameraSnapshot, normalizeCameraBookmarks, cameraForMap} from './camera-utils';
-export {normalizeCameraTour, getCameraTourDuration, evaluateCameraTour} from './camera-tour';
+export {
+  normalizeCameraTour,
+  getCameraTourDuration,
+  evaluateCameraTour,
+  isClosedCameraTour
+} from './camera-tour';
 export {
   getLayerOpacityFactor,
   getAnnotationOpacityDuration,
@@ -213,6 +218,7 @@ export {
   compactArrowTable,
   arrowDataTypeToAnalyzerDataType,
   arrowDataTypeToFieldType,
+  getArrowTimeToMilliseconds,
   isArrowTable,
   isArrowFixedSizeList,
   isArrowStruct,

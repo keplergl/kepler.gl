@@ -443,6 +443,7 @@ export default {
     polygon: 'Многоугольник',
     rectangle: 'Квадрат',
     circle: 'Круг',
+    lasso: 'Лассо',
     copyAll: 'Копировать всё',
     convertToLayer: 'Преобразовать\nв слой',
     hide: 'Скрыть',

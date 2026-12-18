@@ -30,6 +30,7 @@ import {
   CreateNewDatasetSuccessPayload,
   MapStateActions,
   ReceiveMapConfigPayload,
+  ReplaceDataInMapPayload,
   VisStateActions,
   applyLayerConfig,
   createNewDatasetSuccess,
@@ -154,7 +155,8 @@ import {
   getRemoteSourceFormat,
   GEOCODER_DATASET_NAME,
   GEOCODER_ICON_COLOR,
-  GEOCODER_LAYER_ID
+  GEOCODER_LAYER_ID,
+  LASSO_SHAPE
 } from '@kepler.gl/constants';
 import {
   AGGREGATION_COUNT_LAYER_TYPES,
@@ -1401,15 +1403,31 @@ export function layerVisualChannelChangeUpdater(
   );
 
   const idx = state.layers.findIndex(l => l.id === oldLayer.id);
+  const visualChannel = oldLayer.visualChannels[channel];
+  // Read the old field before updateLayerConfig, which may change the layer in place.
+  const patternFieldChanged =
+    visualChannel?.channelScaleType === CHANNEL_SCALES.pattern &&
+    !newVisConfig &&
+    Object.prototype.hasOwnProperty.call(newConfig, visualChannel.field) &&
+    newConfig[visualChannel.field]?.name !== oldLayer.config[visualChannel.field]?.name;
   let newLayer = oldLayer.updateLayerConfig(newConfig);
   if (newVisConfig) newLayer = newLayer.updateLayerVisConfig(newVisConfig);
+  if (patternFieldChanged) {
+    // Pattern assignments name the old field's values: start the new field automatic again.
+    const {scale, range} = visualChannel;
+    if (newLayer.config[scale] === SCALE_TYPES.customOrdinal) {
+      newLayer = newLayer.updateLayerConfig({[scale]: SCALE_TYPES.ordinal});
+    }
+    newLayer = newLayer.updateLayerVisConfig({
+      [range]: {...newLayer.config.visConfig[range], patternMap: null}
+    });
+  }
 
   newLayer.updateLayerVisualChannel(dataset, channel);
 
   // calling update animation domain first to merge all layer animation domain
   let updatedState = updateAnimationDomain(state);
 
-  const visualChannel = oldLayer.visualChannels[channel];
   if (visualChannel?.channelScaleType === CHANNEL_SCALES.color && newConfig[visualChannel.field]) {
     // if color field changed, set customBreaks to false
     newLayer.updateLayerColorUI(visualChannel.range, {
@@ -4598,14 +4616,17 @@ type ProgressiveLoadContinuation = ReturnType<typeof loadFilesSuccess> & {
   progressiveSteps: FileCacheItem[][];
 };
 
+export type DatasetReplacementOptions = Pick<
+  ReplaceDataInMapPayload,
+  'datasetToReplaceId' | 'onSuccess'
+> & {deleteOriginalDataset: boolean};
+
 type ProgressiveUpdateVisDataUpdaterAction = VisStateActions.UpdateVisDataUpdaterAction & {
   onFinish?: ProgressiveLoadContinuation;
-  replacement?: {datasetToReplaceId: string; deleteOriginalDataset: boolean};
+  replacement?: DatasetReplacementOptions;
 };
 
-type PendingDatasetReplacement = {
-  datasetToReplaceId: string;
-  deleteOriginalDataset: boolean;
+type PendingDatasetReplacement = DatasetReplacementOptions & {
   requestId: string;
   tables: Record<string, {data: Datasets[string]['dataContainer']; revision: number}>;
 };
@@ -4873,6 +4894,8 @@ export const createNewDatasetSuccessUpdater = (
     postMergerPayload
   });
 
+  const onReplacementSuccess =
+    replacementResult?.status === 'fulfilled' ? replacement?.onSuccess : undefined;
   return withTask(
     clearLoadingProgress(
       setLoadingIndicatorUpdater(updatedState, payload_({change: -1})),
@@ -4880,6 +4903,7 @@ export const createNewDatasetSuccessUpdater = (
     ),
     [
       ...notificationTasks,
+      ...(onReplacementSuccess ? [ACTION_TASK().map(() => onReplacementSuccess)] : []),
       // Match the original Arrow batching cadence: cross an event-loop turn so
       // React/deck.gl can paint this snapshot before the next table update.
       ...(onFinish ? [DELAY_TASK(10).map(() => onFinish)] : [])
@@ -6494,7 +6518,8 @@ export function setFeaturesUpdater(
       features: features.filter(f => !getFilterIdInFeature(f)),
       mode:
         lastFeature && lastFeature.properties?.isClosed
-          ? lastFeature.properties?.shape === 'Rectangle'
+          ? // Rectangles and lassos apply their filter right away; that updater sets the mode.
+            ['Rectangle', LASSO_SHAPE].includes(lastFeature.properties?.shape)
             ? state.editor.mode
             : EDITOR_MODES.EDIT
           : state.editor.mode

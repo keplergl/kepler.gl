@@ -15,6 +15,39 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.40] - Dec 18 2026
+
+- e2fc092cb fix(table): reject Arrow Time upsert keys that would truncate onto another row (#4866)
+- 2adb221e8 fix(arrow): read Arrow Time timestamp fields as milliseconds since midnight (#4835)
+- ec8881687 fix(utils): keep exact timestamp storage when compacting arrow batches (#4832)
+- 1f127d65e fix(duckdb): keep sub-millisecond timestamps when reopening saved maps (#4831)
+- c00446a98 fix(schemas): keep sub-millisecond precision in Arrow temporal saves (#4827)
+- 6c028c487 feat(editor): add freehand lasso filter drawing (#4860)
+- 90896f2ae feat(reducers): add dataset replacement completion action (#4841)
+- 767853f09 feat(camera): add loop option to close the camera animation path (#4864)
+- ab69dc9c2 fix(globe): keep the camera side when dragging a point across the pole (#4862)
+- 83ef5a460 fix(globe): raise camera latitude limit to 85 degrees (#4851)
+- 460896b0e chore(deps): Bump semver from 5.7.2 to 5.7.3 in /bindings/python (#4863)
+- 2d9d4c30b feat(map): animate the transition between 2D and 3D views (#4836)
+- d929a84d4 fix(layers): make top/bottom text label placement consistent (#4833)
+- 005bd817d fix(export): honor single-stop camera tours in video exports (#4801)
+- 133e012fe feat(plugins): add interactive maps and optional live editing for Codex and Claude Code (#4800)
+- ae78dabc5 fix(test): unmount leaked DOM between tape browser tests (#4858)
+- b716f2119 fix(camera): keep the destination on screen while a tour zooms (#4856)
+- a91715473 fix(layers): stop flagging contour layer as unsupported in globe mode (#4850)
+- e483a459d fix(globe): keep the camera side when zooming toward a point across the pole (#4849)
+- f8dc0abf0 fix(layers): keep GeoJSON stroke widths stable past zoom 14 (#4847)
+- 4d03534c1 fix(docker): include shared kepler theme in demo-app build context (#4859)
+- 26ab1d715 feat(slider): change slider value by clicking the track (#4834)
+- 0194fd94b fix(palettes): tab directly between custom breaks (#4852)
+- c6789f85f feat(bitmap): open the bitmap form when an image is dropped in Add Data (#4830)
+- 476115086 fix(layers): recompute clipped CPU Jenks breaks (#4840)
+- 2e1e4deca fix(components): export public component props (#4854)
+- 057e5569a test(tape): run orphaned dataset-utils and map-container tests (#4855)
+- 4de6adfe3 feat(bitmap): prefill bitmap bounds from the current map view (#4829)
+- f3c798cc2 chore(ci): rename publish workflows (#4826)
+- 4b2414636 chore(layers): note Google 3D Tiles extraction restrictions (#4839)
+
 ## [3.3.0-alpha.39] - Dec 17 2026
 
 - 02e7a56aa fix(layers): preserve trip timing across the antimeridian (#4795)

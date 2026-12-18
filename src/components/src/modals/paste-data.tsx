@@ -117,6 +117,8 @@ export default function PasteData({
     error = intl.formatMessage({id: 'modal.loadData.pasteH3Unavailable'});
   }
 
+  let boldIndex = 0;
+
   function add() {
     if (h3) {
       onAddPastedData({
@@ -179,7 +181,8 @@ export default function PasteData({
       <StyledUploadMessage id={helpId}>
         {intl.formatMessage(
           {id: h3LayerAvailable ? 'modal.loadData.pasteHelp' : 'modal.loadData.pasteHelpWithoutH3'},
-          {strong: chunks => <strong>{chunks}</strong>}
+          // Rich text is returned as an array, so each tag needs its own key.
+          {strong: chunks => <strong key={`strong-${boldIndex++}`}>{chunks}</strong>}
         )}
       </StyledUploadMessage>
       <TextAreaLight

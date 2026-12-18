@@ -45,6 +45,7 @@ import ScenegraphModelSelectorFactory, {
 import RasterTileLayerConfiguratorFactory from './raster-tile-layer-configurator';
 import VectorTileLayerConfiguratorFactory from './vector-tile-layer-configurator';
 import LayerApiKeyInput from './layer-api-key-input';
+import {FillPatternByValueEditor} from './fill-pattern-by-value-editor';
 import ZarrAxisSelector from './zarr-axis-selector';
 import DonutLayerConfiguratorFactory from './donut-layer-configurator';
 
@@ -132,7 +133,7 @@ function PulseDurationInput({
   );
 }
 
-type LayerConfiguratorProps = {
+export type LayerConfiguratorProps = {
   layer: Layer;
   datasets: Datasets;
   layerTypeOptions: {
@@ -176,6 +177,16 @@ const StyledLayerConfigurator = styled.div.attrs({
   padding: ${props => props.theme.layerConfiguratorPadding};
   border-left: ${props => props.theme.layerConfiguratorBorder} dashed
     ${props => props.theme.layerConfiguratorBorderColor};
+`;
+
+// Sits between config groups, outside a disabled group, so it stays readable.
+const StyledConfigGroupHint = styled.div`
+  color: ${props => props.theme.subtextColor};
+  font-size: 11px;
+  line-height: 1.4;
+  padding-left: ${props => props.theme.layerConfigGroupPaddingLeft}px;
+  margin-top: -${props => props.theme.layerConfigGroupMarginBottom / 2}px;
+  margin-bottom: ${props => props.theme.layerConfigGroupMarginBottom}px;
 `;
 
 const StyledLayerVisualConfigurator = styled.div.attrs({
@@ -616,6 +627,33 @@ export default function LayerConfiguratorFactory(
         // Count labels use the text baseline directly, without the point-radius offset.
         aboveAlignment="bottom"
         fields={[createPointCountLabelField(intl.formatMessage({id: 'property.pointCount'}))]}
+      />
+    );
+  };
+
+  const FillPatternSelector: React.FC<{
+    layer: Layer;
+    disabled: boolean;
+    onChange: LayerConfiguratorProps['updateLayerVisConfig'];
+  }> = ({layer, disabled, onChange}) => {
+    const intl = useIntl();
+    // Plain string labels keep the list item titles readable.
+    const options = (layer.visConfigSettings.fillPattern?.options || []).map(id => ({
+      id,
+      label: intl.formatMessage({id: `layerVisConfigs.fillPatternTypes.${id}`})
+    }));
+    return (
+      <ItemSelector
+        selectedItems={options.find(
+          ({id}) => id === (layer.config.visConfig.fillPattern || 'solid')
+        )}
+        options={options}
+        disabled={disabled}
+        displayOption="label"
+        getOptionValue="id"
+        multiSelect={false}
+        searchable={false}
+        onChange={value => onChange({fillPattern: value})}
       />
     );
   };
@@ -1885,8 +1923,15 @@ export default function LayerConfiguratorFactory(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
 
+      // Extruded polygons (height or elevation offset, with the fill on) draw no outlines. The
+      // elevation offset turns off point outlines too; height keeps them, so the switch still
+      // matters for points.
+      const polygonOutlinesHidden = Boolean(featureTypes.polygon && layer.isExtruded());
+      const outlinesHidden =
+        Boolean(elevationOffsetActive && visConfig.filled) ||
+        Boolean(polygonOutlinesHidden && !featureTypes.point);
       const polygonStrokeDisabled = Boolean(
-        featureTypes.polygon && !featureTypes.line && elevationOffsetActive
+        featureTypes.polygon && !featureTypes.line && outlinesHidden
       );
       const hoverOutlineOnly = pointOutlinesOff && visConfig.allowHover && !layer.isExtruded();
       const pointWidthDisabled = pointOutlinesOff && !hoverOutlineOnly;
@@ -1925,7 +1970,7 @@ export default function LayerConfiguratorFactory(
                 {...visConfiguratorProps}
                 {...layer.visConfigSettings.stroked}
                 label="layer.outline"
-                disabled={elevationOffsetActive}
+                disabled={outlinesHidden}
               />
             ) : null}
             <ChannelByValueSelector
@@ -1943,6 +1988,17 @@ export default function LayerConfiguratorFactory(
             )}
             <VisConfigSlider {...layer.visConfigSettings.strokeOpacity} {...visConfiguratorProps} />
           </LayerConfigGroup>
+          {polygonOutlinesHidden ? (
+            <StyledConfigGroupHint>
+              <FormattedMessage
+                id={
+                  visConfig.enable3d
+                    ? 'layer.polygonOutlineHeightHint'
+                    : 'layer.polygonOutlineElevationOffsetHint'
+                }
+              />
+            </StyledConfigGroupHint>
+          ) : null}
 
           {/* Stroke Width */}
           <LayerConfigGroup
@@ -1982,6 +2038,64 @@ export default function LayerConfiguratorFactory(
                   {...visConfiguratorProps}
                 />
                 <VisConfigSlider {...layer.visConfigSettings.gapLength} {...visConfiguratorProps} />
+              </ConfigGroupCollapsibleContent>
+            </LayerConfigGroup>
+          ) : null}
+
+          {/* Fill pattern */}
+          {featureTypes.polygon ? (
+            <LayerConfigGroup
+              label="layerVisConfigs.fillPattern"
+              collapsible
+              disabled={!visConfig.filled}
+            >
+              {/* With a pattern field, the layer's pattern is set as "Other values" below. */}
+              {layer.config.fillPatternField ? null : (
+                <FillPatternSelector
+                  layer={layer}
+                  disabled={!visConfig.filled}
+                  onChange={visConfiguratorProps.onChange}
+                />
+              )}
+              {/* The group only blocks the mouse; inert also keeps keyboard focus out. */}
+              <ConfigGroupCollapsibleContent inert={!visConfig.filled}>
+                <ChannelByValueSelector
+                  channel={layer.visualChannels.fillPattern}
+                  {...layerChannelConfigProps}
+                  disabled={!visConfig.filled}
+                />
+                {layer.config.fillPatternField ? (
+                  <FillPatternByValueEditor
+                    layer={layer}
+                    disabled={!visConfig.filled}
+                    onChangeVisConfig={visConfiguratorProps.onChange}
+                    onChangeChannel={layerChannelConfigProps.onChange}
+                  />
+                ) : null}
+                {visConfig.fillPattern !== 'solid' || layer.config.fillPatternField ? (
+                  <>
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternSpacing}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternThickness}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternAngle}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSwitch
+                      {...layer.visConfigSettings.fillPatternBackground}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                  </>
+                ) : null}
               </ConfigGroupCollapsibleContent>
             </LayerConfigGroup>
           ) : null}
@@ -2031,12 +2145,25 @@ export default function LayerConfiguratorFactory(
                   {...visConfiguratorProps}
                   label={false}
                 />
-              ) : null}
+              ) : (
+                <VisConfigSlider
+                  {...layer.visConfigSettings.elevationOffsetRange}
+                  {...visConfiguratorProps}
+                  label={false}
+                  disabled={visConfig.fixedElevation}
+                />
+              )}
               <ConfigGroupCollapsibleContent>
                 <ChannelByValueSelector
                   channel={layer.visualChannels.elevationOffset}
                   {...layerChannelConfigProps}
                 />
+                {layer.config.elevationOffsetField ? (
+                  <VisConfigSwitch
+                    {...layer.visConfigSettings.fixedElevation}
+                    {...visConfiguratorProps}
+                  />
+                ) : null}
               </ConfigGroupCollapsibleContent>
             </LayerConfigGroup>
           ) : null}
@@ -2601,6 +2728,13 @@ export default function LayerConfiguratorFactory(
               })}
             </LayerConfigGroup>
           ) : null}
+          <LayerConfigGroup
+            {...visConfiguratorProps}
+            label={'layer.interaction'}
+            collapsible={false}
+          >
+            <VisConfigSwitch {...visConfiguratorProps} {...layer.visConfigSettings.allowHover} />
+          </LayerConfigGroup>
         </StyledLayerVisualConfigurator>
       );
     }

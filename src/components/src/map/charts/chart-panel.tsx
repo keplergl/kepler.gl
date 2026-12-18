@@ -14,6 +14,7 @@ import {
   getCrossFilterFields,
   usesObjectBins,
   heatmapCellKey,
+  isCoordinateLayerChartType,
   isLayerChartConfig,
   toChartableDataset,
   propsForChartDatasetChange,
@@ -26,7 +27,8 @@ import {
   TIME_INTERVAL_OPTIONS,
   getDefaultChartColorRange,
   HEATMAP_COLOR_STEPS,
-  formatNumber
+  formatNumber,
+  supportsLayerChartType
 } from '@kepler.gl/charts';
 import {
   DEFAULT_COLOR_UI,
@@ -886,7 +888,9 @@ export function ChartPanelContentFactory(
                           </PanelLabel>
                           <ItemSelector
                             selectedItems={layers.find(layer => layer.id === chart.layerId) || null}
-                            options={layers}
+                            options={layers.filter(layer =>
+                              supportsLayerChartType(layer.type, chart.layerChartType)
+                            )}
                             displayOption={(layer: Layer) => layer.config.label || layer.id}
                             getOptionValue={(layer: Layer) => layer.id}
                             multiSelect={false}
@@ -987,7 +991,9 @@ export function ChartPanelContentFactory(
                   {chart.type !== ChartType.bigNumber &&
                   !(
                     isLayerChartConfig(chart) &&
-                    chart.layerChartType === LayerChartType.BREAKDOWN_BY_CATEGORY
+                    (chart.layerChartType === LayerChartType.BREAKDOWN_BY_CATEGORY ||
+                      // Coordinate charts read values at the pinned point, not table fields.
+                      isCoordinateLayerChartType(chart.layerChartType))
                   ) ? (
                     <ChartConfigGroup label="chartPanel.xAxis" defaultMessage="X axis">
                       <ConfigUncollapsibleContent>
@@ -1232,7 +1238,8 @@ export function ChartPanelContentFactory(
                     </>
                   ) : null}
 
-                  {isLayerChartConfig(chart) ? (
+                  {isLayerChartConfig(chart) &&
+                  !isCoordinateLayerChartType(chart.layerChartType) ? (
                     <ChartConfigGroup label="chartPanel.idField" defaultMessage="Feature id field">
                       <ConfigUncollapsibleContent>
                         <ChartConfigSection>

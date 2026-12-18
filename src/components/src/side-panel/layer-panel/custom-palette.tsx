@@ -244,21 +244,23 @@ type SortableItemProps = {
   children: (listeners: any) => React.ReactNode;
   className?: string;
   isSorting: boolean;
+  hasThresholdInputs?: boolean;
 };
 
-const SortableItem = ({id, children, isSorting}: SortableItemProps) => {
+const SortableItem = ({id, children, isSorting, hasThresholdInputs}: SortableItemProps) => {
   const {attributes, listeners, setNodeRef, transform, transition, isDragging} = useSortable({id});
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
     zIndex: isDragging ? 1 : 0
   };
+  // Skip the row's tab stop when it contains editable thresholds. The handle still accepts drag.
   return (
     <ColorPaletteItem
       ref={setNodeRef}
       style={style}
       className={classnames('custom-palette__sortable-items', {sorting: isSorting || isDragging})}
-      {...attributes}
+      {...(hasThresholdInputs ? {} : attributes)}
     >
       {children(listeners)}
     </ColorPaletteItem>
@@ -463,10 +465,11 @@ export const CustomPaletteInput: React.FC<CustomPaletteInputProps> = ({
   const onColorInput = useCallback(v => inputColorHex(index, v), [inputColorHex, index]);
   const onColorDelete = useCallback(() => onDelete(index), [onDelete, index]);
   const onColorAdd = useCallback(() => onAdd(index), [onAdd, index]);
-  const showHexInput = !colorBreaks;
+  const hasThresholdInputs =
+    colorBreaks != null && index < colorBreaks.length && isNumericColorBreaks(colorBreaks);
 
   return (
-    <SortableItem id={`${index}`} isSorting={isSorting}>
+    <SortableItem id={`${index}`} isSorting={isSorting} hasThresholdInputs={hasThresholdInputs}>
       {listeners => (
         <>
           <div className="custom-palette-input__left">
@@ -474,7 +477,7 @@ export const CustomPaletteInput: React.FC<CustomPaletteInputProps> = ({
               <actionIcons.sort height="20px" />
             </DragHandle>
             <ColorSwatch color={color} onClick={onClickSwtach} />
-            {showHexInput ? (
+            {!colorBreaks ? (
               <StyledColorHexInput>
                 <ColorPaletteInput
                   value={color.toUpperCase()}
@@ -486,7 +489,7 @@ export const CustomPaletteInput: React.FC<CustomPaletteInputProps> = ({
                 />
               </StyledColorHexInput>
             ) : null}
-            {colorBreaks && index < colorBreaks.length && isNumericColorBreaks(colorBreaks) ? (
+            {hasThresholdInputs ? (
               <EditableColorRange
                 item={colorBreaks[index]}
                 isLast={index === colorBreaks.length - 1}

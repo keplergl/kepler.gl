@@ -52,3 +52,5 @@ docker/README.md
 examples/*
 !examples/demo-app
 !examples/demo-app/**
+# demo-app/src/styles.css imports the shared Kepler theme from demo-app-sqlrooms
+!examples/demo-app-sqlrooms/src/kepler-theme.css

@@ -842,6 +842,7 @@ export default {
     polygon: 'مضلع',
     rectangle: 'مستطيل',
     circle: 'دائرة',
+    lasso: 'لاسو',
     copyAll: 'نسخ الكل',
     convertToLayer: 'تحويل إلى\nطبقة',
     hide: 'إخفاء',

@@ -24,7 +24,13 @@ import {LOADING_METHODS} from '@kepler.gl/constants';
 import {media} from '@kepler.gl/styles';
 import type {LayerClassesType} from '@kepler.gl/layers';
 import {getApplicationConfig} from '@kepler.gl/utils';
-import {FileLoading, FileLoadingProgress, LoadFiles, ProtoDataset} from '@kepler.gl/types';
+import {
+  FileLoading,
+  FileLoadingProgress,
+  LoadFiles,
+  MapState,
+  ProtoDataset
+} from '@kepler.gl/types';
 
 const StyledLoadDataModal = styled.div.attrs({
   className: 'load-data-modal'
@@ -320,6 +326,8 @@ type LoadDataModalProps = {
   /** When set, confirming the staged upload replaces this dataset. */
   replaceDatasetId?: string | null;
   replaceDatasetLabel?: string;
+  /** Current map state, used to place bitmap images over the visible area. */
+  mapState?: MapState;
 };
 
 LoadDataModalFactory.deps = [
@@ -375,6 +383,7 @@ export function LoadDataModalFactory(
     isCloudMapLoading,
     replaceDatasetId,
     replaceDatasetLabel,
+    mapState,
     ...restProps
   }) => {
     const intl = useIntl();
@@ -399,6 +408,8 @@ export function LoadDataModalFactory(
       setDeselectedDatasets(prev => ({...prev, [key]: !prev[key]}));
     }, []);
     const [tilesetDraft, setTilesetDraft] = useState<TilesetDraft | null>(null);
+    // An image dropped on Load Files, opened in Tilesets > Bitmap.
+    const [droppedImage, setDroppedImage] = useState<File | null>(null);
     const onToggleAutoCreateLayers = useCallback(() => {
       setAutoCreateLayers(value => !value);
     }, []);
@@ -427,8 +438,22 @@ export function LoadDataModalFactory(
         : selectedMethod;
     const selectMethod = useCallback((method: LoadingMethod) => {
       setTilesetDraft(null);
+      setDroppedImage(null);
       toggleMethod(method);
     }, []);
+    const tilesetMethod = availableMethods.find(method => method.id === LOADING_METHODS.tileset);
+    const canDropImage =
+      !isReplace && Boolean(tilesetMethod) && Boolean(getApplicationConfig().enableBitmapLayer);
+    const onImageFile = useCallback(
+      (file: File) => {
+        if (tilesetMethod) {
+          setTilesetDraft(null);
+          setDroppedImage(file);
+          toggleMethod(tilesetMethod);
+        }
+      },
+      [tilesetMethod]
+    );
     const isUpload = currentMethod?.id === LOADING_METHODS.upload;
     const isTileset = currentMethod?.id === LOADING_METHODS.tileset;
     const showAddBar = isUpload || isTileset;
@@ -495,10 +520,18 @@ export function LoadDataModalFactory(
             onAddRemoteDataset,
             deselectedDatasets,
             onToggleDataset,
-            replaceDataset: isReplace
+            replaceDataset: isReplace,
+            ...(canDropImage ? {onImageFile} : {})
           }
         : {}),
-      ...(isTileset ? {confirmInParent: true, onTilesetDraftChange} : {}),
+      ...(isTileset
+        ? {
+            confirmInParent: true,
+            onTilesetDraftChange,
+            mapState,
+            ...(droppedImage ? {initialTileType: 'bitmap', initialFile: droppedImage} : {})
+          }
+        : {}),
       ...(currentMethod?.id === PASTE_DATA_METHOD ? {onAddPastedData, layerClasses} : {})
     };
     const ElementType = currentMethod?.elementType;

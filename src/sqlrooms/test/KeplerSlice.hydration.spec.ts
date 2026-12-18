@@ -10,11 +10,21 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 
 import {jest} from '@jest/globals';
-import {addDataToMap, loadMapStyles, removeLayer} from '@kepler.gl/actions';
+import {
+  addDataToMap,
+  interactionConfigChange,
+  loadMapStyles,
+  removeLayer
+} from '@kepler.gl/actions';
 import type {KeplerSliceConfig} from '../src/config';
 import {createStore} from 'zustand';
 import {tableFromArrays, type Table} from 'apache-arrow';
-import {createKeplerSlice, type KeplerSliceState} from '../src/KeplerSlice';
+import {
+  createDefaultKeplerConfig,
+  createKeplerSlice,
+  hasMapId,
+  type KeplerSliceState
+} from '../src/KeplerSlice';
 import type {DataTable} from '@sqlrooms/duckdb-core';
 import {makeQualifiedTableName} from '@sqlrooms/duckdb-core';
 
@@ -151,6 +161,168 @@ async function lateAutosaves(store: TestStore, mapId: string) {
   }, 10_000);
   await settle();
 }
+
+describe('Kepler map editing actions', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  // Two maps where only `a` has the `points` table loaded.
+  async function setup() {
+    const {store} = createTestStore({maps: []}, ['points']);
+    await settle(store.getState().kepler.initialize());
+    store.getState().kepler.createMap('A', {id: 'a'});
+    store.getState().kepler.createMap('B', {id: 'b'});
+    await settle(
+      store.getState().kepler.addTableToMap({
+        mapId: 'a',
+        tableName: 'points',
+        options: {autoCreateLayers: false, centerMap: false}
+      })
+    );
+    const [dataId] = Object.keys(store.getState().kepler.map.a!.visState.datasets);
+    const vis = (mapId: string) => store.getState().kepler.map[mapId]!.visState;
+    return {store, dataId: dataId!, vis};
+  }
+
+  it('adds and edits a filter only on the target map', async () => {
+    const {store, dataId, vis} = await setup();
+    const {kepler} = store.getState();
+
+    kepler.addFilter('a', dataId);
+    kepler.setFilter('a', 0, 'name', 'value');
+    kepler.setFilterView('a', 0, 'enlarged');
+
+    expect(vis('a').filters).toEqual([
+      expect.objectContaining({dataId: [dataId], name: ['value'], view: 'enlarged'})
+    ]);
+    expect(vis('b').filters).toEqual([]);
+  });
+
+  it('adds a layer for a dataset only on the target map', async () => {
+    const {store, dataId, vis} = await setup();
+    expect(vis('a').layers).toEqual([]);
+
+    store.getState().kepler.addLayer(
+      'a',
+      {
+        id: 'points-layer',
+        type: 'point',
+        config: {
+          dataId,
+          label: 'Points',
+          columns: {lat: 'lat', lng: 'lng'},
+          isVisible: true
+        }
+      } as any,
+      dataId
+    );
+
+    expect(vis('a').layers.map(layer => [layer.type, layer.config.label])).toEqual([
+      ['point', 'Points']
+    ]);
+    expect(vis('b').layers).toEqual([]);
+  });
+
+  it('toggles split view and per-pane layer visibility on the target map', async () => {
+    const {store, dataId, vis} = await setup();
+    const {kepler} = store.getState();
+    kepler.addLayer(
+      'a',
+      {
+        id: 'points-layer',
+        type: 'point',
+        config: {dataId, label: 'Points', columns: {lat: 'lat', lng: 'lng'}, isVisible: true}
+      } as any,
+      dataId
+    );
+    const layerId = vis('a').layers[0]!.id;
+
+    kepler.toggleSplitMap('a');
+    // Kepler shows visible layers in the left pane and starts the right pane empty.
+    expect(vis('a').splitMaps.map(pane => pane.layers)).toEqual([{[layerId]: true}, {}]);
+    expect(vis('b').splitMaps).toEqual([]);
+
+    kepler.toggleLayerForMap('a', 0, layerId);
+    kepler.toggleLayerForMap('a', 1, layerId);
+    expect(vis('a').splitMaps.map(pane => pane.layers)).toEqual([
+      {[layerId]: false},
+      {[layerId]: true}
+    ]);
+
+    kepler.toggleSplitMap('a', 1);
+    expect(vis('a').splitMaps).toEqual([]);
+  });
+
+  it('registers an unknown map before applying an action, without saving it', async () => {
+    const {store} = await setup();
+
+    store.getState().kepler.toggleSplitMap('scratch');
+
+    expect(store.getState().kepler.map.scratch!.visState.splitMaps).toHaveLength(2);
+    expect(store.getState().kepler.config.maps.map(map => map.id)).toEqual(['a', 'b']);
+  });
+
+  describe('updateTooltipFields', () => {
+    const tooltipFields = (store: TestStore, dataId: string) =>
+      store.getState().kepler.map.a!.visState.interactionConfig.tooltip.config.fieldsToShow[
+        dataId
+      ];
+
+    it('sets the given fields in order, dropping duplicates', async () => {
+      const {store, dataId} = await setup();
+
+      store.getState().kepler.updateTooltipFields('a', dataId, ['value', 'lat', 'value']);
+
+      expect(tooltipFields(store, dataId)).toEqual([
+        {name: 'value', format: null},
+        {name: 'lat', format: null}
+      ]);
+    });
+
+    it('keeps the format of fields that stay in the tooltip', async () => {
+      const {store, dataId} = await setup();
+      const {kepler} = store.getState();
+      kepler.updateTooltipFields('a', dataId, ['lat', 'value']);
+      const tooltip = kepler.map.a!.visState.interactionConfig.tooltip;
+      kepler.dispatchAction(
+        'a',
+        interactionConfigChange({
+          ...tooltip,
+          config: {
+            ...tooltip.config,
+            fieldsToShow: {
+              ...tooltip.config.fieldsToShow,
+              [dataId]: [
+                {name: 'lat', format: null},
+                {name: 'value', format: '.2f'}
+              ]
+            }
+          }
+        })
+      );
+
+      store.getState().kepler.updateTooltipFields('a', dataId, ['value', 'lng']);
+
+      expect(tooltipFields(store, dataId)).toEqual([
+        {name: 'value', format: '.2f'},
+        {name: 'lng', format: null}
+      ]);
+    });
+
+    it('leaves map state untouched when the fields are unchanged', async () => {
+      const {store, dataId} = await setup();
+      store.getState().kepler.updateTooltipFields('a', dataId, ['lat', 'value']);
+      const mapState = store.getState().kepler.map.a;
+
+      store.getState().kepler.updateTooltipFields('a', dataId, ['lat', 'value', 'lat']);
+
+      expect(store.getState().kepler.map.a).toBe(mapState);
+    });
+  });
+});
 
 describe('Kepler config hydration', () => {
   beforeEach(() => jest.useFakeTimers());
@@ -589,5 +761,107 @@ describe('Kepler config hydration', () => {
     await settle(store.getState().kepler.syncKeplerDatasets());
     expect(Object.keys(store.getState().kepler.map.tooltip!.visState.datasets)).toEqual(['points']);
     expect(store.getState().kepler.map.tooltip!.visState.interactionToBeMerged).toEqual({});
+  });
+});
+
+describe('Kepler map lifecycle', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  const savedMaps = (store: TestStore) =>
+    store.getState().kepler.config.maps.map(({id, name}) => ({id, name}));
+
+  it('creates a saved map with runtime state and an optional fixed id', async () => {
+    const {store} = createTestStore();
+
+    const generatedId = store.getState().kepler.createMap();
+    store.getState().kepler.createMap('Second', {id: 'second'});
+    await settle();
+
+    expect(generatedId).toEqual(expect.any(String));
+    expect(savedMaps(store)).toEqual([
+      {id: generatedId, name: 'Untitled Map'},
+      {id: 'second', name: 'Second'}
+    ]);
+    expect(Object.keys(store.getState().kepler.map)).toEqual([generatedId, 'second']);
+    expect(store.getState().kepler.forwardDispatch.second).toEqual(expect.any(Function));
+  });
+
+  it('reuses an existing map id, renaming it only when a new name is given', async () => {
+    const {store} = createTestStore();
+    store.getState().kepler.createMap('Original', {id: 'm'});
+    const mapState = store.getState().kepler.map.m;
+
+    store.getState().kepler.ensureMap('m');
+    expect(savedMaps(store)).toEqual([{id: 'm', name: 'Original'}]);
+
+    store.getState().kepler.createMap('Renamed', {id: 'm'});
+    await settle();
+
+    expect(savedMaps(store)).toEqual([{id: 'm', name: 'Renamed'}]);
+    expect(store.getState().kepler.map.m).toBe(mapState);
+  });
+
+  it('renames only the target map and ignores unknown ids', () => {
+    const {store} = createTestStore({maps: [savedMap('a', []), savedMap('b', [])]});
+
+    store.getState().kepler.renameMap('b', 'Better name');
+    store.getState().kepler.renameMap('missing', 'Ghost');
+
+    expect(savedMaps(store)).toEqual([
+      {id: 'a', name: 'a'},
+      {id: 'b', name: 'Better name'}
+    ]);
+  });
+
+  it('deletes the saved entry, runtime state and dispatcher of only one map', async () => {
+    const {store} = createTestStore();
+    store.getState().kepler.createMap('A', {id: 'a'});
+    store.getState().kepler.createMap('B', {id: 'b'});
+    await settle();
+
+    store.getState().kepler.deleteMap('a');
+
+    expect(savedMaps(store)).toEqual([{id: 'b', name: 'B'}]);
+    expect(Object.keys(store.getState().kepler.map)).toEqual(['b']);
+    expect(Object.keys(store.getState().kepler.forwardDispatch)).toEqual(['b']);
+  });
+
+  it('registers runtime state for an unsaved map once without adding a saved entry', () => {
+    const {store} = createTestStore();
+
+    store.getState().kepler.registerKeplerMapIfNotExists('scratch');
+    const mapState = store.getState().kepler.map.scratch;
+    store.getState().kepler.registerKeplerMapIfNotExists('scratch');
+
+    expect(mapState).toBeDefined();
+    expect(store.getState().kepler.map.scratch).toBe(mapState);
+    expect(store.getState().kepler.config.maps).toEqual([]);
+  });
+
+  it('creates a default config with one untitled map unless maps are provided', () => {
+    const config = createDefaultKeplerConfig();
+    expect(config.maps).toEqual([
+      expect.objectContaining({id: expect.any(String), name: 'Untitled Map'})
+    ]);
+    expect(createDefaultKeplerConfig().maps[0]!.id).not.toBe(config.maps[0]!.id);
+
+    const maps = [savedMap('saved', [])];
+    expect(createDefaultKeplerConfig({maps}).maps.map(m => m.id)).toEqual(['saved']);
+  });
+
+  it.each([
+    [{type: 'a', payload: {meta: {_id_: 'map'}}}, true],
+    [{type: 'a', payload: {meta: {_id_: 1}}}, false],
+    [{type: 'a', payload: {meta: null}}, false],
+    [{type: 'a', payload: null}, false],
+    [{type: 'a'}, false],
+    [{payload: {meta: {_id_: 'map'}}}, false],
+    [null, false]
+  ])('recognizes map-scoped actions: %j -> %s', (action, expected) => {
+    expect(hasMapId(action)).toBe(expected);
   });
 });
