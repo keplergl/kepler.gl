@@ -406,8 +406,10 @@ const SECONDS_PER_DAY = 86400;
  * Arrow TimeSecond columns used to be read as epoch milliseconds, so time
  * filters saved on them hold seconds since midnight: 12:00 was saved as 43200.
  * They now read as milliseconds since midnight. Scale saved bounds by 1000 when
- * both are within a day in seconds, neither is in the current domain, and the
- * scaled range overlaps it. Bounds saved in milliseconds are returned unchanged.
+ * both are within a day in seconds and the scaled range overlaps the domain.
+ * Bounds within the domain still count: data near midnight puts small values
+ * there. A millisecond filter spanning only 00:00:00-00:01:26.4 is ambiguous
+ * and is scaled too.
  * @param value The saved filter value.
  * @param filter The validated filter.
  * @param domain The filter domain the value will be adjusted to.
@@ -444,9 +446,7 @@ function convertLegacyArrowTimeSecondFilterValue<K extends KeplerTableModel<K, L
     return value;
   }
   const isLegacy =
-    value.every(
-      d => Number.isFinite(d) && d >= 0 && d <= SECONDS_PER_DAY && !isInRange(d, domain)
-    ) &&
+    value.every(d => Number.isFinite(d) && d >= 0 && d <= SECONDS_PER_DAY) &&
     value[0] * 1000 <= domain[1] &&
     value[1] * 1000 >= domain[0];
   return isLegacy ? [value[0] * 1000, value[1] * 1000] : value;

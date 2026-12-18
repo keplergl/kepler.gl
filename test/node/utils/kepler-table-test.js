@@ -668,6 +668,28 @@ test('KeplerTable -> Arrow Time timestamp fields filter at their time of day', t
   t.end();
 });
 
+test('KeplerTable -> Arrow column updates rebind Time accessors to the new unit', async t => {
+  const timeData = (values, type) =>
+    processArrowBatches(new arrow.Table({time: arrow.vectorFromArray(values, type)}).batches);
+  const table = new KeplerTable({info: {id: 'time-update'}, color: [0, 0, 0]}).updateSchema(
+    timeData([43200, 45000], new arrow.TimeSecond())
+  );
+  t.deepEqual(table.getColumnFilterProps('time').domain, [43200000, 45000000], 'seconds domain');
+
+  await table.update(timeData([43200000, 46800000], new arrow.TimeMillisecond()));
+  t.deepEqual(
+    [0, 1].map(index => table.fields[0].valueAccessor({index})),
+    [43200000, 46800000],
+    'the accessor reads the new millisecond column'
+  );
+  t.deepEqual(
+    table.getColumnFilterProps('time').domain,
+    [43200000, 46800000],
+    'the rebuilt domain uses the new unit'
+  );
+  t.end();
+});
+
 test('KeplerTable -> Arrow Time numeric fields and row edits keep native units', t => {
   const source = new arrow.Table({
     time: arrow.vectorFromArray([43200, 45000], new arrow.TimeSecond()),

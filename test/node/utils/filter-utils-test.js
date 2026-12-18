@@ -1377,7 +1377,8 @@ test('filterUtils -> restored Arrow TimeSecond filters convert legacy second bou
     );
   const datasets = {
     seconds: timeDataset('seconds', new arrow.TimeSecond(), [43200, 45000, 46800]),
-    millis: timeDataset('millis', new arrow.TimeMillisecond(), [43200000, 45000000, 46800000])
+    millis: timeDataset('millis', new arrow.TimeMillisecond(), [43200000, 45000000, 46800000]),
+    midnight: timeDataset('midnight', new arrow.TimeSecond(), [0, 43200, 45000, 46800])
   };
   const restore = (dataId, value) => {
     const saved = {
@@ -1406,7 +1407,12 @@ test('filterUtils -> restored Arrow TimeSecond filters convert legacy second bou
   t.deepEqual(
     restore(['seconds'], [43200000, 86400]),
     [43200000, 46800000],
-    'bounds partly in the millisecond domain are not scaled'
+    'bounds partly above a day in seconds are not scaled'
+  );
+  t.deepEqual(
+    restore(['midnight'], [43200, 45000]),
+    [43200000, 45000000],
+    'seconds convert when data near midnight puts them inside the domain'
   );
   t.deepEqual(
     restore(['seconds'], [100, 200]),
