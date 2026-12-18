@@ -1921,16 +1921,20 @@ describe('GeoJsonLayer numeric feature styles', () => {
           mapState: {zoom: 8 + (zoomOffset ?? 0), zoomOffset, width: 1600, height: 1200}
         })[0];
         deckLayer.state = {binary: false};
-        return Object.values(deckLayer.getSubLayerProps({id: 'polygons-fill'}).fillPatternMapping)[0];
+        return deckLayer.getSubLayerProps({id: 'polygons-fill'}).fillPatternMapping;
       };
       // A 2x export renders one zoom level deeper, so pattern sizes double.
-      expect(getMapping(1)).toEqual(expected);
+      const exported = getMapping(1);
+      expect(Object.values(exported)).toEqual([expected]);
       // The screen keeps the configured pixel sizes.
-      expect(getMapping()).toEqual({
-        ...expected,
-        ...('radius' in expected ? {radius: 1} : {strokeWidth: 2}),
-        gap: 6
-      });
+      const screen = getMapping();
+      expect(Object.values(screen)).toEqual([
+        {...expected, ...('radius' in expected ? {radius: 1} : {strokeWidth: 2}), gap: 6}
+      ]);
+      // The map and an open export preview render in turn. Each keeps its own
+      // pattern object, so deck.gl does not rebuild the pattern on every render.
+      expect(getMapping(1)).toBe(exported);
+      expect(getMapping()).toBe(screen);
     }
   );
 

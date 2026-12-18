@@ -556,8 +556,12 @@ export default class GeoJsonLayer extends Layer {
   // Stable hover overlay data so deck.gl does not re-parse the feature every redraw.
   _hoverOverlayIndex: number | null = null;
   _hoverOverlayData: Feature[] | null = null;
-  private _fillPatternMappingKey: string | null = null;
-  private _fillPatternMapping: Record<string, ProceduralFillPattern> | null = null;
+  // One entry per pixel scale: the map and an export preview render this layer at
+  // different scales, and must not replace each other's mapping.
+  private _fillPatternMappings = new Map<
+    number,
+    {key: string; mapping: Record<string, ProceduralFillPattern>}
+  >();
 
   _layerInfoModal: {
     [COLUMN_MODE_TABLE]: () => React.JSX.Element;
@@ -881,19 +885,18 @@ export default class GeoJsonLayer extends Layer {
   }
 
   /** Keeps the mapping identity stable so deck.gl only rebuilds the pattern texture on change. */
-  private getFillPatternMapping(
-    pixelScale?: number
-  ): Record<string, ProceduralFillPattern> | null {
+  private getFillPatternMapping(pixelScale = 1): Record<string, ProceduralFillPattern> | null {
     const pattern = this.getFillPattern(pixelScale);
     if (!pattern) {
       return null;
     }
     const key = JSON.stringify(pattern);
-    if (this._fillPatternMappingKey !== key) {
-      this._fillPatternMappingKey = key;
-      this._fillPatternMapping = {[FILL_PATTERN_ID]: pattern};
+    let cached = this._fillPatternMappings.get(pixelScale);
+    if (cached?.key !== key) {
+      cached = {key, mapping: {[FILL_PATTERN_ID]: pattern}};
+      this._fillPatternMappings.set(pixelScale, cached);
     }
-    return this._fillPatternMapping;
+    return cached.mapping;
   }
 
   getFilteredItemCount() {
