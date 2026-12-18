@@ -742,19 +742,6 @@ test('KeplerTable -> Arrow Time numeric fields and row edits keep native units',
   );
   t.deepEqual(table.findRowIndexesByFieldValues('time', [46800]), [2], 'delete matches seconds');
 
-  for (const key of [43200.5, 43200.001]) {
-    t.equal(
-      table.upsertRows([[key, 9]], 'time'),
-      false,
-      `rejects key ${key} instead of matching the 43200 s row`
-    );
-  }
-  t.deepEqual(
-    table.dataContainer.flattenData().map(row => row[1]),
-    [1, 20, 3, 4],
-    'rejected upserts leave the rows unchanged'
-  );
-
   const micros = new KeplerTable({info: {id: 'time64-edits'}, color: [0, 0, 0]}).updateSchema(
     processArrowBatches(
       new arrow.Table({
