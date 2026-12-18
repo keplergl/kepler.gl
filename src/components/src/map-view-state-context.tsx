@@ -34,8 +34,19 @@ export const MapViewStateContext: React.Context<MapViewStateContextType> = creat
   }
 });
 
+function hasIndependentViewports(mapState: MapState): boolean {
+  return Boolean(
+    mapState.isSplit && !mapState.isViewportSynced && mapState.splitMapViewports?.length
+  );
+}
+
+/** The Redux camera of each pane, with every key a controller echo wrote back. */
+function getExternalCameras(mapState: MapState): object[] {
+  return hasIndependentViewports(mapState) ? mapState.splitMapViewports : [mapState];
+}
+
 function getExternalViewStates(mapState: MapState): MapViewState[] {
-  if (mapState.isSplit && !mapState.isViewportSynced && mapState.splitMapViewports?.length) {
+  if (hasIndependentViewports(mapState)) {
     return mapState.splitMapViewports as MapViewState[];
   }
 
@@ -70,24 +81,27 @@ export const MapViewStateContextProvider = ({
   const {externalState, viewStates, revision} = cameraState;
 
   if (externalState !== mapState) {
-    const nextViews = getExternalViewStates(mapState);
-    // Ignore transition settings when recognizing a Redux echo of the live view.
-    const cameraKeys = Object.keys(viewStates[0] ?? {}).filter(
-      key => !key.startsWith('transition')
-    );
+    const externalCameras = getExternalCameras(mapState);
+    // Recognize a Redux echo of the live view. Compare the raw Redux camera, which keeps the
+    // controller-only keys deck.gl sends (altitude, position, ...), and ignore transition settings.
+    const isEcho = (camera: object, index: number) => {
+      const cameraKeys = Object.keys(viewStates[index] ?? {}).filter(
+        key => !key.startsWith('transition')
+      );
+      return isEqual(pick(camera, cameraKeys), pick(viewStates[index], cameraKeys));
+    };
     const cameraChanged =
       externalState.mapSplitMode !== mapState.mapSplitMode ||
       externalState.isSplit !== isSplit ||
       externalState.isViewportSynced !== isViewportSynced ||
-      nextViews.length !== viewStates.length ||
-      nextViews.some(
-        (view, index) => !isEqual(pick(view, cameraKeys), pick(viewStates[index], cameraKeys))
-      );
+      externalCameras.length !== viewStates.length ||
+      !externalCameras.every(isEcho);
+    const nextViews = cameraChanged ? getExternalViewStates(mapState) : viewStates;
 
     // Synchronize during render so newly mounted panes receive the saved camera immediately.
     setCameraState({
       externalState: mapState,
-      viewStates: cameraChanged ? nextViews : viewStates,
+      viewStates: nextViews,
       revision: cameraChanged ? revision + 1 : revision
     });
   }

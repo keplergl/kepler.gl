@@ -45,6 +45,54 @@ test('does not notify camera consumers on parent renders or a Redux echo of the 
   expect(read).toHaveBeenCalledTimes(3);
 });
 
+test('treats the debounced echo of a deck.gl controller view state as the live view', () => {
+  // deck.gl's map controller reports controller-only keys beside the camera.
+  const deckView = {
+    ...camera,
+    width: 800,
+    height: 600,
+    altitude: 1.5,
+    position: [0, 0, 0],
+    normalize: true,
+    minPitch: 0
+  };
+  const read = jest.fn();
+  const Consumer = React.memo(() => {
+    const {getInternalViewState, setInternalViewState} = useContext(MapViewStateContext);
+    const view = getInternalViewState();
+    read(view);
+    return (
+      <>
+        <button onClick={() => setInternalViewState(deckView)}>pan</button>
+        <button onClick={() => setInternalViewState({...deckView, longitude: 11})}>
+          {view.longitude}
+        </button>
+      </>
+    );
+  });
+  const tree = (mapState: MapState) => (
+    <MapViewStateContextProvider mapState={mapState}>
+      <Consumer />
+    </MapViewStateContextProvider>
+  );
+  const {rerender} = render(tree(INITIAL_MAP_STATE));
+  fireEvent.click(screen.getByText('pan'));
+  expect(read).toHaveBeenCalledTimes(2);
+
+  // map-container propagates the live view through onViewPortChange with a primary transition.
+  const echo = mapStateUpdaters.updateMapUpdater(
+    INITIAL_MAP_STATE,
+    updateMap({...deckView, transitionDuration: 300})
+  );
+  rerender(tree(echo));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith(deckView);
+
+  // Navigation that continues after the echo still reaches the live view.
+  fireEvent.click(screen.getByText('10'));
+  expect(screen.getByText('11')).toBeInTheDocument();
+});
+
 test('updates live camera routing when split viewport synchronization changes', () => {
   const left = {...INITIAL_MAP_STATE, ...camera};
   const right = {...left, longitude: 100};
