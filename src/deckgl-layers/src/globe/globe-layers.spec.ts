@@ -70,6 +70,15 @@ describe('globe basemap adapter', () => {
     );
   });
 
+  test('stops raising tile detail past 75° so polar views do not multiply tile requests', () => {
+    const atCap = vectorLayer({latitude: 75}).props.zoomOffset;
+    expect(atCap).toBeGreaterThan(vectorLayer({latitude: 70}).props.zoomOffset);
+    for (const latitude of [80, 85, 90]) {
+      expect(vectorLayer({latitude}).props.zoomOffset).toBe(atCap);
+      expect(vectorLayer({latitude: -latitude}).props.zoomOffset).toBe(atCap);
+    }
+  });
+
   test('satellite mode uses raster tiles and hybrid adds labels without vector water', () => {
     const satellite = getGlobeBaseLayers({...base, mapStyleType: 'satellite'});
     expect(satellite.some(layer => layer instanceof MVTLayer)).toBe(false);

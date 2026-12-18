@@ -17,7 +17,7 @@ export class ViewportBitmapLayer<Props extends object = object> extends BitmapLa
     return (
       super.shouldUpdateState(params) ||
       (params.changeFlags.viewportChanged &&
-        getApplicationConfig().enableGlobeViewTransition &&
+        getApplicationConfig().enableViewTransitions &&
         this.state.meshResolution !==
           (this.internalState?.viewport ?? params.context.viewport).resolution)
     );
@@ -25,7 +25,7 @@ export class ViewportBitmapLayer<Props extends object = object> extends BitmapLa
 
   updateState(params: UpdateParameters<this>) {
     super.updateState(params);
-    if (!getApplicationConfig().enableGlobeViewTransition) return;
+    if (!getApplicationConfig().enableViewTransitions) return;
     const resolution = this.context.viewport.resolution;
     // Deck already refreshes both when the bounds change.
     if (

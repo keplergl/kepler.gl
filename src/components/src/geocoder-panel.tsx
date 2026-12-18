@@ -138,7 +138,7 @@ export function getUpdateVisDataPayload(
   ];
 }
 
-interface GeocoderPanelProps {
+export interface GeocoderPanelProps {
   isGeocoderEnabled: boolean;
   mapState: MapState;
   uiState: UiState;

@@ -617,6 +617,14 @@ export default class Tile3DLayer extends Layer {
     const provider = getTile3DProviderFromUrl(tileUrl);
     let result: {data: string; loadOptions?: Record<string, unknown>; loader?: any};
 
+    // Google Photorealistic 3D Tiles may only be streamed and rendered for
+    // visualization. Do not extract tile geometry or textures: clipping
+    // them into a standalone mesh, caching beyond the HTTP cache headers,
+    // or exporting them is prohibited by the Google Maps Platform Terms
+    // (3.2.3(a)-(c)) and the Map Tiles API policies, even with
+    // attribution kept. Violations can get the API key owner's key
+    // suspended and are excluded from the Terms' liability cap.
+    // https://developers.google.com/maps/documentation/tile/policies
     if (provider === TILE3D_PROVIDERS.google) {
       const separator = tileUrl.includes('?') ? '&' : '?';
       result = {
