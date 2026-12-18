@@ -138,6 +138,7 @@ export default {
     strokeWidth: 'Stroke Width',
     hoverOutlineWidth: 'Hover Outline Width',
     strokeColor: 'Stroke Color',
+    polygonOutlineElevationOffsetHint: 'Polygon outlines are hidden while elevation offset is set.',
     basic: 'Basic',
     tooltipFields: 'Tooltip fields',
     customTooltipFields: 'Use layer-specific fields',

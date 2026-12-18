@@ -179,6 +179,16 @@ const StyledLayerConfigurator = styled.div.attrs({
     ${props => props.theme.layerConfiguratorBorderColor};
 `;
 
+// Sits between config groups, outside a disabled group, so it stays readable.
+const StyledConfigGroupHint = styled.div`
+  color: ${props => props.theme.subtextColor};
+  font-size: 11px;
+  line-height: 1.4;
+  padding-left: ${props => props.theme.layerConfigGroupPaddingLeft}px;
+  margin-top: -${props => props.theme.layerConfigGroupMarginBottom / 2}px;
+  margin-bottom: ${props => props.theme.layerConfigGroupMarginBottom}px;
+`;
+
 const StyledLayerVisualConfigurator = styled.div.attrs({
   className: 'layer-panel__config__visualC-config'
 })`
@@ -1913,9 +1923,9 @@ export default function LayerConfiguratorFactory(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
 
-      const polygonStrokeDisabled = Boolean(
-        featureTypes.polygon && !featureTypes.line && elevationOffsetActive
-      );
+      // The elevation offset lifts only the polygon fill, so polygon outlines are not drawn.
+      const polygonOutlinesHidden = Boolean(featureTypes.polygon && elevationOffsetActive);
+      const polygonStrokeDisabled = polygonOutlinesHidden && !featureTypes.line;
       const hoverOutlineOnly = pointOutlinesOff && visConfig.allowHover && !layer.isExtruded();
       const pointWidthDisabled = pointOutlinesOff && !hoverOutlineOnly;
 
@@ -1971,6 +1981,11 @@ export default function LayerConfiguratorFactory(
             )}
             <VisConfigSlider {...layer.visConfigSettings.strokeOpacity} {...visConfiguratorProps} />
           </LayerConfigGroup>
+          {polygonOutlinesHidden ? (
+            <StyledConfigGroupHint>
+              <FormattedMessage id="layer.polygonOutlineElevationOffsetHint" />
+            </StyledConfigGroupHint>
+          ) : null}
 
           {/* Stroke Width */}
           <LayerConfigGroup

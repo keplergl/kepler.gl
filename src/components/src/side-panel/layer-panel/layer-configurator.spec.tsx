@@ -509,6 +509,37 @@ test('GeoJSON elevation offset without a field hides Fixed elevation', async () 
   expect(screen.queryByRole('button', {name: /elevation offset range/i})).toBeNull();
 });
 
+const offsetOutlineHint = 'Polygon outlines are hidden while elevation offset is set.';
+
+test.each<[string, Geometry[], Partial<LayerVisConfig>, Record<string, unknown>, boolean]>([
+  ['polygons with an offset value', [polygonGeometry], {elevationOffset: 10}, {}, true],
+  [
+    'polygons with an offset field',
+    [polygonGeometry],
+    {},
+    {elevationOffsetField: {name: 'offset', type: 'real'}},
+    true
+  ],
+  [
+    'polygons and lines with an offset',
+    [polygonGeometry, lineGeometry],
+    {elevationOffset: 10},
+    {},
+    true
+  ],
+  ['polygons without an offset', [polygonGeometry], {elevationOffset: 0}, {}, false],
+  ['lines with an offset', [lineGeometry], {elevationOffset: 10}, {}, false]
+])(
+  'GeoJSON explains hidden polygon outlines: %s',
+  async (_name, geometries, visConfig, config, shown) => {
+    await renderGeojsonConfigurator(geometries, {stroked: true, ...visConfig}, config);
+    const hint = screen.queryByText(offsetOutlineHint);
+    expect(Boolean(hint)).toBe(shown);
+    // The stroke groups are disabled, so the hint must sit outside them to stay readable.
+    expect(hint?.closest('.disabled') ?? null).toBeNull();
+  }
+);
+
 const pointGeometry: Geometry = {type: 'Point', coordinates: [1, 1]};
 const mixedCollection: Geometry = {
   type: 'GeometryCollection',
