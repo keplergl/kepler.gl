@@ -150,7 +150,7 @@ filtering, smoothing, or level changes and clears when no contours are generated
 ## Prototype limits
 
 This version supports regional 2D data and aggregation grids of up to 65,536 cells.
-It does not support globe mode, antimeridian-crossing data, routing, or dedicated contour
+It does not support antimeridian-crossing data, routing, or dedicated contour
 export. Geometry is calculated on the CPU when data or contour settings change.
 Color, opacity, camera movement, and outline width do not regenerate it.
 Smoothing is specified in cells, so its physical footprint depends on cell size.

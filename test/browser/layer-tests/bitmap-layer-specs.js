@@ -1236,8 +1236,8 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
 });
 
 test('#BitmapOverlayLayer -> disabled transitions preserve native flat and globe bitmaps', t => {
-  const {enableGlobeViewTransition} = getApplicationConfig();
-  initApplicationConfig({enableGlobeViewTransition: false});
+  const {enableViewTransitions} = getApplicationConfig();
+  initApplicationConfig({enableViewTransitions: false});
   try {
     for (const rotation of [0, 20]) {
       const layer = createBitmapLayer({
@@ -1270,7 +1270,7 @@ test('#BitmapOverlayLayer -> disabled transitions preserve native flat and globe
       }
     }
   } finally {
-    initApplicationConfig({enableGlobeViewTransition});
+    initApplicationConfig({enableViewTransitions});
   }
   t.end();
 });

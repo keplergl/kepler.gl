@@ -356,6 +356,7 @@ export default function VisConfigSliderFactory(
               onChange={v => onChange({[property]: isRanged ? v : v[1]})}
               inputTheme={inputTheme}
               showInput={!allowCustomValue}
+              disabled={disabled}
               scaleConfig={scaleConfig}
             />
           )}

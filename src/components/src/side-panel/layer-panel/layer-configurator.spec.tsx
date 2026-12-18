@@ -113,10 +113,10 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   // Include the browser keyCode used by the parent typeahead.
   expect(fireEvent.keyDown(firstBoundary, {key: 'Tab', keyCode: 9})).toBe(true);
   await user.tab();
-  expect(nextBoundary).toHaveValue('4');
-  // The next row's keyboard drag control precedes its boundary input.
-  await user.tab();
   expect(nextBoundary).toHaveFocus();
+  expect(nextBoundary).toHaveValue('4');
+  await user.tab({shift: true});
+  expect(firstBoundary).toHaveFocus();
   expect(screen.getByRole('button', {name: 'Confirm'})).toBeVisible();
 });
 
@@ -381,7 +381,8 @@ const polygonGeometry: Geometry = {
 
 async function renderGeojsonConfigurator(
   geometries: Geometry[],
-  visConfig: Partial<LayerVisConfig> = {}
+  visConfig: Partial<LayerVisConfig> = {},
+  config: Record<string, unknown> = {}
 ) {
   const dataset = new KeplerTable({
     info: {id: 'geometry', label: 'Geometry'},
@@ -399,6 +400,7 @@ async function renderGeojsonConfigurator(
     columns: {geojson: {value: 'geometry', fieldIdx: 0}}
   });
   layer.setInitialLayerConfig(dataset);
+  layer.updateLayerConfig(config);
   layer.updateLayerVisConfig(visConfig);
   const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
   const Configurator = () => {
@@ -478,6 +480,34 @@ test.each([{enable3d: true}, {elevationOffset: 10}])(
     expect(screen.queryByText('Hover Outline Width')).toBeNull();
   }
 );
+
+test('GeoJSON elevation offset by field can turn off Fixed elevation to use its scale and range', async () => {
+  const update = await renderGeojsonConfigurator(
+    [polygonGeometry],
+    {},
+    {
+      elevationOffsetField: {name: 'offset', type: 'real'}
+    }
+  );
+  const fixed = screen.getByLabelText('Fixed elevation');
+  const editRange = screen.getByRole('button', {
+    name: /enter custom value for elevation offset range/i
+  });
+  // Fixed elevation uses raw field values, so the range has no effect.
+  expect(fixed).toBeChecked();
+  expect(editRange).toBeDisabled();
+
+  fireEvent.click(fixed);
+  expect(update).toHaveBeenLastCalledWith({fixedElevation: false});
+  expect(fixed).not.toBeChecked();
+  expect(editRange).toBeEnabled();
+});
+
+test('GeoJSON elevation offset without a field hides Fixed elevation', async () => {
+  await renderGeojsonConfigurator([polygonGeometry], {elevationOffset: 10});
+  expect(screen.queryByLabelText('Fixed elevation')).toBeNull();
+  expect(screen.queryByRole('button', {name: /elevation offset range/i})).toBeNull();
+});
 
 const pointGeometry: Geometry = {type: 'Point', coordinates: [1, 1]};
 const mixedCollection: Geometry = {
@@ -610,6 +640,235 @@ test.each<[string, boolean, boolean, number]>([
     expect(screen.queryByText('Gap length')).toBeNull();
     expect(updateLayerVisConfig).not.toHaveBeenCalled();
   }
+});
+
+test.each<[string, Geometry[], boolean]>([
+  ['polygon only', [polygonGeometry], true],
+  ['mixed lines and polygons', [lineGeometry, polygonGeometry], true],
+  ['line only', [lineGeometry], false]
+])('offers a fill pattern for GeoJSON polygons: %s', async (_name, geometries, hasPolygons) => {
+  const updateLayerVisConfig = await renderGeojsonConfigurator(geometries);
+  const title = screen.queryByText('Fill pattern');
+  expect(Boolean(title)).toBe(hasPolygons);
+  if (!title) {
+    expect(screen.queryByText('Pattern spacing')).toBeNull();
+    return;
+  }
+  const group = title.closest('.layer-config-group') as HTMLElement;
+  expect(within(group).getByText('Solid')).toBeInTheDocument();
+  expect(within(group).queryByText('Pattern spacing')).toBeNull();
+
+  fireEvent.click(within(group).getByText('Solid'));
+  // Options carry readable titles, not "[object Object]".
+  fireEvent.click(
+    within(document.querySelector('.list-selector') as HTMLElement).getByTitle('Cross-hatch')
+  );
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPattern: 'crossHatch'});
+  expect(within(group).getByText('Cross-hatch')).toBeInTheDocument();
+
+  // Pattern settings sit in the group's collapsible content.
+  fireEvent.click(title);
+  expect(group).not.toHaveClass('collapsed');
+  const spacing = within(
+    within(group).getByText('Pattern spacing').closest('.side-panel-section') as HTMLElement
+  ).getByRole('spinbutton');
+  expect(spacing.closest('.layer-config-group__content__collapsible')).not.toBeNull();
+  expect(spacing).toHaveValue(6);
+  fireEvent.change(spacing, {target: {value: '10'}});
+  fireEvent.blur(spacing);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPatternSpacing: 10});
+  fireEvent.click(within(group).getByRole('checkbox', {name: 'Fill behind pattern'}));
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({fillPatternBackground: true});
+});
+
+test('disables the GeoJSON fill pattern when polygon fill is off', async () => {
+  await renderGeojsonConfigurator([polygonGeometry], {filled: false, fillPattern: 'dots'});
+  const group = screen.getByText('Fill pattern').closest('.layer-config-group') as HTMLElement;
+  expect(group).toHaveClass('disabled');
+  expect(within(group).getByText('Dots')).toBeInTheDocument();
+  // The group only blocks the mouse, so each control must also refuse keyboard input.
+  fireEvent.click(screen.getByText('Fill pattern'));
+  const spinbuttons = within(group).getAllByRole('spinbutton');
+  expect(spinbuttons).toHaveLength(3);
+  spinbuttons.forEach(input => expect(input.closest('[inert]')).not.toBeNull());
+  expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeDisabled();
+});
+
+async function renderPatternByFieldConfigurator(
+  rows: [string | null, number][],
+  setup: (layer: Layer, dataset: KeplerTable) => void = () => undefined
+) {
+  const dataset = new KeplerTable({
+    info: {id: 'zones', label: 'Zones'},
+    color: [0, 0, 0]
+  });
+  await dataset.importData({
+    data: {
+      fields: [
+        {name: 'geometry', type: 'geojson', analyzerType: 'GEOMETRY'},
+        {name: 'kind', type: 'string'},
+        {name: 'value', type: 'real'}
+      ],
+      rows: rows.map(([kind, value]) => [
+        {type: 'Feature', properties: {}, geometry: polygonGeometry},
+        kind,
+        value
+      ])
+    }
+  });
+  const layer = new KeplerGlLayers.GeojsonLayer({
+    id: 'zones',
+    dataId: dataset.id,
+    columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+  });
+  layer.setInitialLayerConfig(dataset);
+  setup(layer, dataset);
+  layer.updateLayerVisualChannel(dataset, 'fillPattern');
+  const updateLayerVisConfig = jest.fn();
+  const updateLayerVisualChannelConfig = jest.fn();
+  const Configurator = () => {
+    const [, refresh] = React.useReducer(count => count + 1, 0);
+    return (
+      <LayerConfigurator
+        layer={layer}
+        datasets={{[dataset.id]: dataset}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={jest.fn()}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={config => {
+          updateLayerVisConfig(config);
+          layer.updateLayerVisConfig(config);
+          refresh();
+        }}
+        updateLayerVisualChannelConfig={(config, channel, visConfig) => {
+          updateLayerVisualChannelConfig(config, channel, visConfig);
+          layer.updateLayerConfig(config);
+          if (visConfig) layer.updateLayerVisConfig(visConfig);
+          layer.updateLayerVisualChannel(dataset, channel);
+          refresh();
+        }}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    );
+  };
+  renderWithTheme(
+    <IntlWrapper>
+      <Configurator />
+    </IntlWrapper>
+  );
+  const title = screen.getByText('Fill pattern');
+  fireEvent.click(title);
+  const group = title.closest('.layer-config-group') as HTMLElement;
+  return {layer, dataset, group, updateLayerVisConfig, updateLayerVisualChannelConfig};
+}
+
+const pickPattern = (row: HTMLElement, current: string, next: string) => {
+  fireEvent.click(within(row).getByText(current));
+  fireEvent.click(
+    within(document.querySelector('.list-selector') as HTMLElement).getByTitle(next)
+  );
+};
+
+test('Fill pattern offers a field to pick patterns from, even with a solid fill', async () => {
+  const {layer, group, updateLayerVisualChannelConfig} = await renderPatternByFieldConfigurator([
+    ['a', 1],
+    ['b', 2]
+  ]);
+  expect(layer.config.visConfig.fillPattern).toBe('solid');
+  expect(within(group).getByText('pattern based on')).toBeInTheDocument();
+  // Without a field there is one layer-wide pattern and no per-value rows.
+  expect(within(group).queryByText('Other values')).toBeNull();
+  expect(updateLayerVisualChannelConfig).not.toHaveBeenCalled();
+});
+
+test('Fill pattern by a category lists patterns per value and saves edits as assignments', async () => {
+  const {layer, group, updateLayerVisualChannelConfig} = await renderPatternByFieldConfigurator(
+    [
+      ['a', 1],
+      ['b', 2],
+      ['c', 3],
+      [null, 4]
+    ],
+    (layer, dataset) =>
+      layer.updateLayerConfig({
+        fillPatternField: dataset.fields.find(field => field.name === 'kind')
+      } as any)
+  );
+  // The layer-wide pattern becomes the pattern for values in no row.
+  const otherRow = within(group).getByText('Other values').closest(
+    '.fill-pattern-by-value__row'
+  ) as HTMLElement;
+  expect(within(otherRow).getByText('Solid')).toBeInTheDocument();
+  const rows = () =>
+    Array.from(group.querySelectorAll('.fill-pattern-by-value__row')).slice(0, -1) as HTMLElement[];
+  expect(rows().map(row => row.textContent)).toEqual([
+    'Diagonal lines (/)a',
+    'Diagonal lines (\\)b',
+    'Cross-hatchc'
+  ]);
+
+  // Editing a row turns the automatic assignment into an explicit one.
+  pickPattern(rows()[0], 'Diagonal lines (/)', 'Dots');
+  expect(updateLayerVisualChannelConfig).toHaveBeenLastCalledWith(
+    {fillPatternScale: SCALE_TYPES.customOrdinal},
+    'fillPattern',
+    {
+      fillPatternRange: expect.objectContaining({
+        patternMap: [
+          [['a'], 'dots'],
+          [['b'], 'backDiagonal'],
+          [['c'], 'crossHatch']
+        ]
+      })
+    }
+  );
+  expect(rows()[0].textContent).toBe('Dotsa');
+
+  // Removing a row sends its values to "Other values"; adding one starts it empty.
+  fireEvent.click(within(rows()[1]).getByRole('button', {name: 'Remove pattern'}));
+  expect(layer.config.visConfig.fillPatternRange.patternMap).toEqual([
+    [['a'], 'dots'],
+    [['c'], 'crossHatch']
+  ]);
+  fireEvent.click(within(group).getByRole('button', {name: 'Add pattern'}));
+  expect(layer.config.visConfig.fillPatternRange.patternMap).toEqual([
+    [['a'], 'dots'],
+    [['c'], 'crossHatch'],
+    [[], 'diagonal']
+  ]);
+});
+
+test('Fill pattern by a number lists a pattern per value range', async () => {
+  const {layer, group, updateLayerVisConfig} = await renderPatternByFieldConfigurator(
+    [
+      ['a', 0],
+      ['b', 4],
+      ['c', 10]
+    ],
+    (layer, dataset) => {
+      layer.updateLayerVisConfig({
+        fillPatternRange: {patterns: ['horizontal', 'vertical'], patternMap: null}
+      });
+      layer.updateLayerConfig({
+        fillPatternField: dataset.fields.find(field => field.name === 'value')
+      } as any);
+    }
+  );
+  expect(layer.config.fillPatternScale).toBe(SCALE_TYPES.quantize);
+  const rows = Array.from(group.querySelectorAll('.fill-pattern-by-value__row')).slice(
+    0,
+    -1
+  ) as HTMLElement[];
+  expect(rows.map(row => row.textContent)).toEqual([
+    'Horizontal lines0 – 5',
+    'Vertical lines5 – 10'
+  ]);
+  pickPattern(rows[1], 'Vertical lines', 'Grid');
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({
+    fillPatternRange: {patterns: ['horizontal', 'grid'], patternMap: null}
+  });
 });
 
 test('Point opacity keeps its slider visible and reveals field settings from the three-dot control', async () => {
@@ -1202,4 +1461,31 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
   expect(angle).toHaveValue(-37.5);
   fireEvent.click(screen.getByLabelText('Align to map'));
   expect(screen.getByLabelText('Edit warp grid')).not.toBeChecked();
+});
+
+test('Zarr layers keep hover off until Allow hover is switched on', () => {
+  const layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
+  const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator
+        layer={layer}
+        datasets={{}}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={jest.fn()}
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={updateLayerVisConfig}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    </IntlWrapper>
+  );
+  const group = screen.getByText('Interaction').closest('.layer-config-group') as HTMLElement;
+  const allowHover = within(group).getByRole('checkbox');
+
+  expect(allowHover).not.toBeChecked();
+  fireEvent.click(allowHover);
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({allowHover: true});
 });

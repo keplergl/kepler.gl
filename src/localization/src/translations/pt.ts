@@ -443,6 +443,7 @@ export default {
     polygon: 'polígono',
     rectangle: 'retângulo',
     circle: 'círculo',
+    lasso: 'laço',
     copyAll: 'Copiar tudo',
     convertToLayer: 'Converter\nem camada',
     hide: 'esconder',

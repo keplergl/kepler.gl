@@ -444,6 +444,7 @@ export default {
     polygon: 'polígono',
     rectangle: 'rectángulo',
     circle: 'círculo',
+    lasso: 'lazo',
     copyAll: 'Copiar todo',
     convertToLayer: 'Convertir\na capa',
     hide: 'esconder',
