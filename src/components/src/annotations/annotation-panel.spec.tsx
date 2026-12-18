@@ -944,6 +944,52 @@ describe('AnnotationManager selectors', () => {
     ]);
   });
 
+  test('dashes a legacy ruler without opting it into styled distance', async () => {
+    const store = mockStore(makeState(false, true));
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Dash scale')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Solid'));
+    await userEvent.click(screen.getByText('Dashed'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {
+        lineStyle: {dash: 'dashed', dashScale: 1, cap: 'round'}
+      })
+    ]);
+  });
+
+  test('edits dash scale and line ends, and returns to a solid line', async () => {
+    const state = makeState(false, true);
+    const lineStyle = {dash: 'dotted', dashScale: 1, cap: 'round'} as const;
+    Object.assign(state.visState.annotations[0], {lineStyle});
+    const store = mockStore(state);
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    fireEvent.change(screen.getByLabelText('Dash scale'), {target: {value: '2'}});
+    fireEvent.blur(screen.getByLabelText('Dash scale'));
+    fireEvent.change(screen.getByLabelText('Dash scale'), {target: {value: '5'}});
+    fireEvent.blur(screen.getByLabelText('Dash scale'));
+    await userEvent.click(screen.getByText('Round'));
+    await userEvent.click(screen.getByText('Flat'));
+    await userEvent.click(screen.getByText('Dotted'));
+    await userEvent.click(screen.getByText('Solid'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, dashScale: 2}}),
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, cap: 'butt'}}),
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: undefined})
+    ]);
+  });
+
   test('edits ruler formatting, dimension geometry, endpoint names and shared background with native controls', async () => {
     const state = makeState(false, true);
     const rulerStyle = {...DEFAULT_RULER_STYLE, offset: 24, prefix: 'Span '};

@@ -5,6 +5,7 @@ import React, {FC} from 'react';
 import {useDraggable} from '@dnd-kit/core';
 import {Annotation, AnnotationWithArm, RulerAnnotation} from '@kepler.gl/types';
 import {AnnotationKind} from '@kepler.gl/constants';
+import {getAnnotationLineDashArray} from '@kepler.gl/utils';
 import {
   makeMarker,
   MapViewport,
@@ -283,11 +284,13 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
           ) : null}
           <g transform={`translate(${dx},${dy})`}>
             <path
+              data-annotation-part="ruler-line"
               d={rulerMarker.path ?? `M0,0 L${rulerMarker.ex},${rulerMarker.ey}`}
               stroke={lineColor}
               fill="none"
               strokeWidth={lineWidth}
-              strokeLinecap="round"
+              strokeLinecap={ruler.lineStyle?.cap ?? 'round'}
+              strokeDasharray={getAnnotationLineDashArray(ruler.lineStyle, lineWidth)}
             />
             {ruler.rulerStyle?.dimensionLine ? (
               <path

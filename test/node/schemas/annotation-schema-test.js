@@ -387,6 +387,23 @@ test('#AnnotationsSchema -> styled rulers preserve presentation and endpoints', 
   t.end();
 });
 
+test('#AnnotationsSchema -> ruler line styles round-trip and old readers ignore them', t => {
+  const lineStyle = {dash: 'dotted', dashScale: 1.5, cap: 'butt'};
+  const dashed = makeRulerAnnotation({lineStyle});
+  const legacy = makeRulerAnnotation({id: 'legacy'});
+  const {visState} = visStateSchemaV1.save({annotations: [dashed, legacy]});
+  const wire = JSON.parse(JSON.stringify(visState));
+  const loaded = visStateSchemaV1.load(wire).visState.annotations;
+  t.deepEqual(loaded[0].lineStyle, lineStyle, 'line style round-trips');
+  t.notOk('rulerStyle' in loaded[0], 'a dashed line does not opt in to styled distance');
+  t.notOk('lineStyle' in loaded[1], 'legacy ruler stays solid');
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const old = oldSchema.load(wire.annotations).annotations[0];
+  t.notOk('lineStyle' in old, 'old readers ignore the new field');
+  t.deepEqual(old.endPoint, dashed.endPoint, 'old readers still load the ruler');
+  t.end();
+});
+
 test('#AnnotationsSchema -> point elevation round-trips independently from drawing altitude', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

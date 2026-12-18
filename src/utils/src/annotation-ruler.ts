@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import type {AnnotationLabelBackground, RulerStyle} from '@kepler.gl/types';
+import type {AnnotationLabelBackground, AnnotationLineStyle, RulerStyle} from '@kepler.gl/types';
 
 export const DEFAULT_RULER_STYLE: Readonly<RulerStyle> = {
   unit: 'auto',
@@ -49,4 +49,66 @@ export function normalizeAnnotationLabelBackground(
   )
     return undefined;
   return {color, opacity, padding};
+}
+
+export const DEFAULT_ANNOTATION_LINE_STYLE: Readonly<AnnotationLineStyle> = {
+  dash: 'solid',
+  dashScale: 1,
+  cap: 'round'
+};
+
+export const ANNOTATION_LINE_DASH_SCALE_RANGE: readonly [number, number] = [0.25, 4];
+
+/** Visible dash and gap lengths, in multiples of the line width. */
+const DASH_PATTERNS: Record<Exclude<AnnotationLineStyle['dash'], 'solid'>, number[]> = {
+  dashed: [4, 2],
+  dotted: [1, 1.5],
+  dashDot: [4, 2, 1, 2],
+  longDash: [8, 3]
+};
+
+export function normalizeAnnotationLineStyle(value: unknown): AnnotationLineStyle | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const input = value as Partial<AnnotationLineStyle>;
+  const style = {...DEFAULT_ANNOTATION_LINE_STYLE};
+  const dash = input.dash;
+  if (
+    typeof dash === 'string' &&
+    (dash === 'solid' || Object.prototype.hasOwnProperty.call(DASH_PATTERNS, dash))
+  )
+    style.dash = dash;
+  const [minScale, maxScale] = ANNOTATION_LINE_DASH_SCALE_RANGE;
+  if (
+    Number.isFinite(input.dashScale) &&
+    input.dashScale! >= minScale &&
+    input.dashScale! <= maxScale
+  )
+    style.dashScale = input.dashScale!;
+  if (input.cap === 'round' || input.cap === 'butt') style.cap = input.cap;
+  return style;
+}
+
+/**
+ * SVG stroke-dasharray for a line style, or undefined for a solid line. Round caps
+ * extend each dash by half the line width at both ends, so dashes are shortened and
+ * gaps lengthened by one width to keep the visible pattern; a dotted line with
+ * round caps becomes round dots.
+ */
+export function getAnnotationLineDashArray(
+  style: AnnotationLineStyle | undefined,
+  lineWidth: number
+): string | undefined {
+  if (!style || style.dash === 'solid') return undefined;
+  const pattern = DASH_PATTERNS[style.dash];
+  if (!pattern) return undefined;
+  // A zero or invalid width has no visible stroke; keep a usable pattern for it.
+  const width = Number.isFinite(lineWidth) && lineWidth > 0 ? lineWidth : 1;
+  const unit = width * style.dashScale;
+  const capExtension = style.cap === 'round' ? width : 0;
+  return pattern
+    .map((length, index) =>
+      index % 2 === 0 ? Math.max(0, length * unit - capExtension) : length * unit + capExtension
+    )
+    .map(length => Number(length.toFixed(2)))
+    .join(' ');
 }

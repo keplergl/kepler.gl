@@ -55,6 +55,16 @@ export type RulerStyle = {
   endLabel: string;
 };
 
+export type AnnotationLineDash = 'solid' | 'dashed' | 'dotted' | 'dashDot' | 'longDash';
+
+/** Stroke of a ruler line. Omitted means a solid line with round caps. */
+export type AnnotationLineStyle = {
+  dash: AnnotationLineDash;
+  /** Multiplies dash and gap lengths, which otherwise scale with lineWidth. */
+  dashScale: number;
+  cap: 'round' | 'butt';
+};
+
 export type BaseAnnotation = {
   id: string;
   kind: AnnotationKind;
@@ -164,6 +174,8 @@ export type RulerAnnotation = BaseAnnotation & {
   /** Whether the computed geodesic length is rendered at the ruler midpoint. */
   showDistance: boolean;
   rulerStyle?: RulerStyle;
+  /** Independent of rulerStyle, so a dashed line keeps the legacy distance format. */
+  lineStyle?: AnnotationLineStyle;
 };
 
 export type Annotation =
