@@ -313,14 +313,18 @@ describe('annotation toolbar and link editing', () => {
       ['Italic', 'italic'],
       ['Underline', 'underline']
     ] as const) {
+      const button = getByRole('button', {name: title});
+      expect(button).toHaveAttribute('aria-pressed', 'false');
       await act(async () => {
-        fireEvent.click(getByRole('button', {name: title}));
+        fireEvent.click(button);
       });
       expect(readText(editor).map(node => node[format])).toEqual([true, false]);
+      expect(button).toHaveAttribute('aria-pressed', 'true');
       await act(async () => {
-        fireEvent.click(getByRole('button', {name: title}));
+        fireEvent.click(button);
       });
       expect(readText(editor).map(node => node[format])).toEqual([false, false]);
+      expect(button).toHaveAttribute('aria-pressed', 'false');
     }
   });
 
@@ -473,12 +477,16 @@ describe('annotation toolbar and link editing', () => {
 
   it('adds and removes links through the toolbar', async () => {
     const {editor, getByRole} = mountToolbar();
-    fireEvent.click(getByRole('button', {name: 'Insert Link'}));
+    const linkButton = getByRole('button', {name: 'Insert Link'});
+    expect(linkButton).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(linkButton);
     await waitFor(() =>
       expect(required(editor.getRootElement()).querySelector('a')).not.toBeNull()
     );
-    fireEvent.click(getByRole('button', {name: 'Insert Link'}));
+    await waitFor(() => expect(linkButton).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(linkButton);
     await waitFor(() => expect(required(editor.getRootElement()).querySelector('a')).toBeNull());
+    await waitFor(() => expect(linkButton).toHaveAttribute('aria-pressed', 'false'));
     expect(
       readText(editor)
         .map(node => node.text)
