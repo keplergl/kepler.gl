@@ -28,7 +28,7 @@ const StyledInfoHelper = styled.div<StyledInfoHelperProps>`
   }
 `;
 
-interface InfoHelperProps {
+export interface InfoHelperProps {
   description: string;
   containerClass?: string;
   width?: number;

@@ -488,7 +488,11 @@ test('#DatasetSchema -> reopened Int64 IDs support statistics and range filters'
     name: ['id'],
     fieldIdx: [0]
   };
-  t.deepEqual(filter.domain, source.getColumnFilterProps('id').domain, 'restores the numeric range');
+  t.deepEqual(
+    filter.domain,
+    source.getColumnFilterProps('id').domain,
+    'restores the numeric range'
+  );
   table.filterTableCPU([filter], []);
   t.deepEqual(table.filteredIdxCPU, [0, 1], 'the default range includes both IDs');
   t.end();
@@ -912,18 +916,14 @@ test('#DatasetSchema -> Arrow time units save without BigInt conversion errors',
     t.deepEqual(reloadDataset(saved).dataContainer.flattenData(), expected, `${type} reloads`);
     t.deepEqual(dataset.dataContainer.flattenData(), original, `${type} leaves source unchanged`);
   }
-  for (const [type, value] of [
-    [new arrow.TimeMicrosecond(), 12123456n],
-    [new arrow.TimeNanosecond(), 12123456789n]
+  for (const [type, value, iso] of [
+    [new arrow.TimeMicrosecond(), 12123456n, '1970-01-01T00:00:12.123456Z'],
+    [new arrow.TimeNanosecond(), 12123456789n, '1970-01-01T00:00:12.123456789Z']
   ]) {
     const saved = datasetSchema[VERSIONS.v1].save(
       arrowDataset({time: arrow.vectorFromArray([value], type)})
     );
-    t.deepEqual(
-      saved.allData,
-      [['1970-01-01T00:00:12.123Z']],
-      `${type} uses saved timestamp millisecond precision`
-    );
+    t.deepEqual(saved.allData, [[iso]], `${type} keeps its sub-millisecond digits`);
   }
   t.end();
 });
@@ -957,5 +957,171 @@ test('#DatasetSchema -> numeric Arrow temporal fields retain their values throug
     'saved fields retain their types'
   );
   t.deepEqual(dataset.dataContainer.flattenData(), raw, 'saving leaves the source untouched');
+  t.end();
+});
+
+test('#DatasetSchema -> Arrow Time timestamp fields read the same time of day after reopen', t => {
+  const dataset = arrowDataset({
+    seconds: arrow.vectorFromArray([43200, 45000, null], new arrow.TimeSecond()),
+    micros: arrow.vectorFromArray([43200000000n, 45000000000n, null], new arrow.TimeMicrosecond())
+  });
+  const timesOfDay = table =>
+    table.fields.map(field => [0, 1, 2].map(index => field.valueAccessor({index})));
+  const expected = [
+    [43200000, 45000000, null],
+    [43200000, 45000000, null]
+  ];
+  t.deepEqual(timesOfDay(dataset), expected, 'import reads 12:00 and 12:30');
+  t.deepEqual(
+    dataset.dataContainer.flattenData(),
+    [
+      [43200, 43200000000n],
+      [45000, 45000000000n],
+      [null, null]
+    ],
+    'the container keeps native units'
+  );
+  const reopened = reloadDataset(datasetSchema[VERSIONS.v1].save(dataset));
+  t.deepEqual(
+    reopened.fields.map(field => field.type),
+    ['timestamp', 'timestamp'],
+    'reopened fields stay timestamps'
+  );
+  t.deepEqual(timesOfDay(reopened), expected, 'reopen reads the same times of day');
+  t.end();
+});
+
+test('#DatasetSchema -> Arrow temporal fields keep sub-millisecond precision through save and reopen', t => {
+  const precise = arrow.makeVector({
+    type: new arrow.TimestampMicrosecond(),
+    data: new BigInt64Array([1704067200123456n, 1704067200123789n, -1n])
+  });
+  const nanos = arrow.makeVector({
+    type: new arrow.TimestampNanosecond(),
+    data: new BigInt64Array([1704067200123456789n, 1704067200123456790n, 0n])
+  });
+  const dataset = arrowDataset({
+    id: arrow.vectorFromArray(['A', 'B', 'C'], new arrow.Utf8()),
+    time_of_day: arrow.vectorFromArray([43200, 46800, null], new arrow.TimeSecond()),
+    time_of_day_us: arrow.vectorFromArray(
+      [43200000001n, 46800000000n, 0n],
+      new arrow.TimeMicrosecond()
+    ),
+    precise_time: precise,
+    nano_time: nanos
+  });
+  t.deepEqual(
+    dataset.fields.slice(1).map(field => field.type),
+    ['timestamp', 'timestamp', 'timestamp', 'timestamp'],
+    'Arrow Time and Timestamp columns import as timestamps'
+  );
+
+  const saved = datasetSchema[VERSIONS.v1].save(dataset);
+  t.deepEqual(
+    saved.allData,
+    [
+      [
+        'A',
+        '1970-01-01T12:00:00.000Z',
+        '1970-01-01T12:00:00.000001Z',
+        '2024-01-01T00:00:00.123456Z',
+        '2024-01-01T00:00:00.123456789Z'
+      ],
+      [
+        'B',
+        '1970-01-01T13:00:00.000Z',
+        '1970-01-01T13:00:00.000Z',
+        '2024-01-01T00:00:00.123789Z',
+        '2024-01-01T00:00:00.123456790Z'
+      ],
+      [
+        'C',
+        null,
+        '1970-01-01T00:00:00.000Z',
+        '1969-12-31T23:59:59.999999Z',
+        '1970-01-01T00:00:00.000Z'
+      ]
+    ],
+    'sub-millisecond digits are kept; whole milliseconds keep the existing form'
+  );
+  t.deepEqual(
+    saved.fields.slice(1).map(field => field.type),
+    ['timestamp', 'timestamp', 'timestamp', 'timestamp'],
+    'saved fields stay timestamps'
+  );
+
+  const reopened = reloadDataset(saved);
+  t.deepEqual(
+    reopened.dataContainer.flattenData(),
+    saved.allData,
+    'reopen keeps the saved strings'
+  );
+  t.deepEqual(
+    datasetSchema[VERSIONS.v1].save(reopened).allData,
+    saved.allData,
+    'resave is lossless'
+  );
+  t.deepEqual(
+    reopened.fields.map(field => field.type),
+    saved.fields.map(field => field.type),
+    'reopened fields agree with the saved data'
+  );
+  t.end();
+});
+
+/** Load a second Apache Arrow module instance, as a bundled loader or app copy would be. */
+function loadSeparateArrowRuntime() {
+  const cached = Object.keys(require.cache).filter(key => key.includes('/apache-arrow/'));
+  const modules = cached.map(key => [key, require.cache[key]]);
+  cached.forEach(key => delete require.cache[key]);
+  try {
+    return require('apache-arrow');
+  } finally {
+    Object.keys(require.cache)
+      .filter(key => key.includes('/apache-arrow/'))
+      .forEach(key => delete require.cache[key]);
+    modules.forEach(([key, module]) => {
+      require.cache[key] = module;
+    });
+  }
+}
+
+test('#DatasetSchema -> Arrow temporal columns from a separate Arrow runtime save precisely', t => {
+  const separate = loadSeparateArrowRuntime();
+  t.notEqual(separate.Vector, arrow.Vector, 'uses a separate Arrow module instance');
+  const table = new separate.Table({
+    time: separate.makeVector({
+      type: new separate.TimestampMicrosecond(),
+      data: new BigInt64Array([1704067200123456n, -1n, 0n]),
+      nullBitmap: new Uint8Array([0b011]),
+      nullCount: 1
+    }),
+    time_of_day: separate.vectorFromArray([43200, null, 0], new separate.TimeSecond())
+  });
+  const fields = ['time', 'time_of_day'].map(name => ({
+    name,
+    type: 'timestamp',
+    analyzerType: 'DATETIME',
+    format: ''
+  }));
+  const dataset = new KeplerTable({color: [1, 2, 3]}).updateSchema({
+    fields,
+    cols: [table.getChildAt(0), table.getChildAt(1)],
+    arrowTable: table
+  });
+  t.deepEqual(
+    datasetSchema[VERSIONS.v1].save(dataset).allData,
+    [
+      ['2024-01-01T00:00:00.123456Z', '1970-01-01T12:00:00.000Z'],
+      ['1969-12-31T23:59:59.999999Z', null],
+      [null, '1970-01-01T00:00:00.000Z']
+    ],
+    'stored values are read without building a vector in this runtime'
+  );
+  t.deepEqual(
+    [0, 1, 2].map(index => dataset.fields[1].valueAccessor({index})),
+    [43200000, null, 0],
+    'time of day reads as milliseconds since midnight'
+  );
   t.end();
 });

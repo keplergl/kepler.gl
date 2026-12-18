@@ -25,19 +25,25 @@ export const MAX_TIME_SERIES_CHUNKS = 128;
 
 /**
  * Pick a contiguous run of at most `max` time steps, centred on the
- * displayed one when the axis is longer than that.
+ * displayed one when the axis is longer than that. With a time `chunk` size,
+ * the run starts on a chunk boundary, so a window of N chunks' worth of steps
+ * reads N chunks rather than straddling N + 1.
  */
 export function getTimeWindow(
   length: number,
   current: number | undefined,
-  max: number
+  max: number,
+  chunk = 1
 ): {start: number; stop: number} {
   if (length <= max) return {start: 0, stop: length};
   const center = Number.isInteger(current)
     ? Math.min(Math.max(current as number, 0), length - 1)
     : 0;
   const start = Math.min(Math.max(center - Math.floor(max / 2), 0), length - max);
-  return {start, stop: start + max};
+  // Moving the start forward by less than a chunk keeps the displayed step,
+  // at least half a window in, inside a window of two chunks or more.
+  const aligned = max >= 2 * chunk ? Math.ceil(start / chunk) * chunk : start;
+  return {start: aligned, stop: start + max};
 }
 
 type SeriesOptions = {
@@ -124,10 +130,12 @@ function getPointTimeSeries(
   indexes[y] = cell[1];
   if (indexes.some((index, i) => i !== t && !Number.isInteger(index))) return null;
   const length = Math.min(times.length, array.shape[t]);
+  const chunk = array.chunks[t];
   const range = getTimeWindow(
     length,
     selection[timeName],
-    Math.min(MAX_TIME_SERIES_POINTS, MAX_TIME_SERIES_CHUNKS * array.chunks[t])
+    Math.min(MAX_TIME_SERIES_POINTS, MAX_TIME_SERIES_CHUNKS * chunk),
+    chunk
   );
   const fixedDimensions = variable.nonSpatialDims
     .filter(dim => dim.name !== timeName)
@@ -141,10 +149,11 @@ function getPointTimeSeries(
       const points: TimePoint[] = [];
       // Zarrita starts all intersecting chunk reads immediately. Bound parallel
       // downloads and decoded memory without losing samples on long time axes.
-      const batch = 4 * array.chunks[t];
-      for (let start = range.start; start < range.stop; start += batch) {
+      // Batches end on the chunk grid, so no read downloads a chunk twice.
+      const batch = 4 * chunk;
+      for (let start = range.start; start < range.stop; ) {
         signal.throwIfAborted();
-        const stop = Math.min(start + batch, range.stop);
+        const stop = Math.min((Math.floor(start / batch) + 1) * batch, range.stop);
         const slice: (number | Slice)[] = indexes.map((index, i) =>
           i === t ? {start, stop, step: 1} : index
         );
@@ -156,6 +165,7 @@ function getPointTimeSeries(
           const value = Number('get' in data ? data.get(i - start) : data[i - start]);
           points.push({x: time, y: Number.isFinite(value) && value !== nodataValue ? value : null});
         }
+        start = stop;
       }
       return points.sort((a, b) => a.x - b.x);
     }

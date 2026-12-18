@@ -1,26 +1,11 @@
 ---
 name: keplergl-python
-description: Create interactive map visualizations and export to standalone HTML using the keplergl Python package. Use when the user wants to create maps, visualize geospatial data, plot locations on a map, or generate HTML map files from DataFrames, GeoDataFrames, PyArrow tables, GeoJSON, or CSV data with coordinates.
+description: Write Python scripts and notebooks using keplergl, map DataFrames or Parquet, and build custom multilayer maps or animations. Use interactive-maps for ordinary CSV and GeoJSON map exports.
 ---
 
-# Create Maps with keplergl
+# Create maps with keplergl in Python
 
-Use the `keplergl` Python package to create standalone, interactive HTML map files from geospatial data. The exported HTML loads kepler.gl from CDN — no JavaScript build or server is needed. The resulting `.html` file can be opened directly in any browser.
-
-## Two surfaces
-
-kepler.gl reaches an AI assistant two ways, and this plugin ships a skill for
-each:
-
-| Surface | What it does | Skill |
-|---------|--------------|-------|
-| `keplergl` Python package | Builds a map from data and exports standalone HTML | this skill (`keplergl-python`) |
-| Live kepler.gl app over `map.*` commands | Mutates a map that is already open in the app | `kepler-gl-app` |
-
-Use this skill when the deliverable is an HTML file or a Python script. Use
-`kepler-gl-app` when the user is looking at a running map and asks you to change
-it. The two are not interchangeable — the same layer can need a different type
-string on each surface (see [Layer Types](#layer-types)).
+Use this workflow for Python or custom map requests. For simple HTML maps from CSV or GeoJSON, use interactive-maps. For an attached WebMCP map, use kepler-gl-app. Layer names can vary between Python and app commands (see [Layer Types](#layer-types)).
 
 ## Installation
 
@@ -37,7 +22,7 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 3. Create a map with `KeplerGl(data={'name': data_object})`
 4. Optionally configure layers, colors, and map state via a `config` dict (default to quantile color scale and a vibrant palette for quantitative color encoding when the user does not specify)
 5. Export with `map.save_to_html(file_name='output.html', center_map=True)` to fit the data, or pass `center_map=False` to keep a composed viewport. These explicit settings work with older releases too.
-6. The output HTML is fully standalone — open it in any browser
+6. The HTML embeds the data and loads libraries and map resources online.
 
 ## API Reference
 
@@ -381,3 +366,7 @@ with open('my_config.json', 'r') as f:
 map_2 = KeplerGl(data={'data_1': df}, config=config)
 map_2.save_to_html(file_name='map.html')
 ```
+
+## Before your final message
+
+Check that each layer references the intended dataset and fields. For a script, identify the required packages and report whether you ran it. For an export, verify the file, rows and layer types before sharing it.
