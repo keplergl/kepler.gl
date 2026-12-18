@@ -4,7 +4,14 @@
 import test from 'tape';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import SchemaManager from '@kepler.gl/schemas';
-import {DEFAULT_GLOBE_CONFIG, MapViewMode} from '@kepler.gl/constants';
+import {mapStateReducerFactory} from '@kepler.gl/reducers';
+import {
+  receiveMapConfig,
+  toggleSplitMap,
+  toggleSplitMapViewport,
+  updateMap
+} from '@kepler.gl/actions';
+import {DEFAULT_GLOBE_CONFIG, MapSplitMode, MapViewMode} from '@kepler.gl/constants';
 import {InitialState} from 'test/helpers/mock-state';
 
 test('#mapStateSchema -> v1 -> save load mapState', t => {
@@ -96,6 +103,107 @@ test('#mapStateSchema -> v1 -> save load globe-enabled mapState', t => {
     msLoaded.globe,
     initialState.mapState.globe,
     'loaded globe config should round-trip non-default config'
+  );
+
+  t.end();
+});
+
+// deck.gl's MapController echoes its internal props, including a default
+// maxBounds of [[-Infinity, -90], [Infinity, 90]], through updateMap.
+const DECK_CONTROLLER_VIEW_STATE = {
+  longitude: -122,
+  latitude: 37.7,
+  zoom: 10,
+  bearing: 0,
+  pitch: 0,
+  width: 400,
+  height: 600,
+  altitude: 1.5,
+  position: [0, 0, 0],
+  maxZoom: 20,
+  minZoom: 0,
+  maxPitch: 60,
+  minPitch: 0,
+  normalize: true,
+  rubberBand: false,
+  maxBounds: [
+    [-Infinity, -90],
+    [Infinity, 90]
+  ],
+  maxBoundsPadding: null
+};
+
+const EXPECTED_SPLIT_VIEWPORT = {
+  width: 400,
+  height: 600,
+  zoom: 10,
+  pitch: 0,
+  bearing: 0,
+  latitude: 37.7,
+  longitude: -122,
+  dragRotate: false,
+  minZoom: 0,
+  maxZoom: 20,
+  maxPitch: 60
+};
+
+test('#mapStateSchema -> v1 -> save Dual-view panes without deck.gl controller props', t => {
+  const initialState = cloneDeep(InitialState);
+  const reducer = mapStateReducerFactory();
+  let mapState = reducer(initialState.mapState, toggleSplitMap());
+  mapState = reducer(mapState, toggleSplitMapViewport({isViewportSynced: false}));
+  mapState = reducer(mapState, updateMap(DECK_CONTROLLER_VIEW_STATE, 1));
+
+  // Mimic Export Map -> JSON: save, then serialize to JSON and back.
+  const saved = JSON.parse(JSON.stringify(SchemaManager.save({...initialState, mapState})));
+  const savedPanes = saved.config.config.mapState.splitMapViewports;
+
+  t.equal(savedPanes.length, 2, 'should save both panes');
+  t.deepEqual(
+    savedPanes[1],
+    EXPECTED_SPLIT_VIEWPORT,
+    'should save only camera props, without non-finite maxBounds'
+  );
+
+  const loaded = reducer(
+    initialState.mapState,
+    receiveMapConfig(SchemaManager.parseSavedConfig(saved.config))
+  );
+  t.deepEqual(
+    loaded.splitMapViewports[1],
+    EXPECTED_SPLIT_VIEWPORT,
+    'should load the saved pane camera'
+  );
+
+  t.end();
+});
+
+test('#mapStateSchema -> v1 -> load Dual-view panes saved with null maxBounds', t => {
+  const initialState = cloneDeep(InitialState);
+  const savedConfig = SchemaManager.getConfigToSave(initialState);
+  savedConfig.config.mapState = {
+    ...savedConfig.config.mapState,
+    isSplit: true,
+    isViewportSynced: false,
+    mapSplitMode: MapSplitMode.DUAL_MAP,
+    splitMapViewports: [
+      // A map saved before the fix: JSON turned deck.gl's infinite bounds into nulls.
+      {...JSON.parse(JSON.stringify(DECK_CONTROLLER_VIEW_STATE)), dragRotate: false},
+      {...EXPECTED_SPLIT_VIEWPORT, longitude: 10, maxBounds: [-20, -10, 30, 40]}
+    ]
+  };
+
+  const {splitMapViewports} = SchemaManager.parseSavedConfig(savedConfig).mapState;
+
+  t.deepEqual(
+    splitMapViewports[0],
+    EXPECTED_SPLIT_VIEWPORT,
+    'should drop controller props and null maxBounds'
+  );
+  t.deepEqual(
+    splitMapViewports[1],
+    {...EXPECTED_SPLIT_VIEWPORT, longitude: 10, maxBounds: [-20, -10, 30, 40]},
+    'should keep valid kepler maxBounds'
   );
 
   t.end();
