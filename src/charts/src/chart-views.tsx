@@ -747,6 +747,27 @@ function niceTicks(min: number, max: number, count = 4): number[] {
   return ticks;
 }
 
+/**
+ * Label evenly spaced numeric ticks. Compact labels are kept while they stay
+ * distinct; closely spaced values get just enough decimals to tell apart.
+ */
+function formatNumericTicks(ticks: number[]): string[] {
+  const compact = ticks.map(formatNumber);
+  if (new Set(compact).size === compact.length) {
+    return compact;
+  }
+  const step = Math.abs(ticks[1] - ticks[0]);
+  for (let digits = Math.max(0, Math.ceil(-Math.log10(step))); digits <= 10; digits++) {
+    const labels = ticks.map(tick =>
+      tick.toLocaleString('en-US', {minimumFractionDigits: digits, maximumFractionDigits: digits})
+    );
+    if (new Set(labels).size === labels.length) {
+      return labels;
+    }
+  }
+  return compact;
+}
+
 function sampleBinIndexes(length: number, count = 4): number[] {
   if (length <= 0) {
     return [];
@@ -855,8 +876,10 @@ export function LineChartView({
   const tickCount = Math.min(4, bins.length);
   // Positioned axes label evenly spaced values (dates or numbers): labeling the
   // nearest bin instead lets labels collide where bins are unevenly spaced.
+  const positionTicks = positioned ? niceTicks(xMin, xMax, tickCount) : [];
+  const numericLabels = positioned && !timeAxis ? formatNumericTicks(positionTicks) : [];
   const xTicks: {x: number; label: string}[] = positioned
-    ? niceTicks(xMin, xMax, tickCount).map((x, _, ticks) => ({
+    ? positionTicks.map((x, i, ticks) => ({
         x,
         label: timeAxis
           ? formatTimeTick(
@@ -868,7 +891,7 @@ export function LineChartView({
                 ? MS_PER_DAY
                 : MS_PER_MINUTE
             )
-          : formatNumber(x)
+          : numericLabels[i]
       }))
     : sampleBinIndexes(bins.length, tickCount).map(index => ({
         x: xs[index],

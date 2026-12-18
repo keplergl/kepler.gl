@@ -79,6 +79,25 @@ describe('LineChartView', () => {
     expect(screen.getByLabelText('depth 500 m: -7')).toBeInTheDocument();
   });
 
+  test.each([
+    [
+      [1000.1, 1000.2, 1000.3],
+      ['1,000.1', '1,000.2', '1,000.3']
+    ],
+    [
+      [10000, 10050, 10100],
+      ['10,000', '10,050', '10,100']
+    ]
+  ])('keeps closely spaced numeric ticks %j distinct', (levels, expected) => {
+    const {container} = renderLine(
+      levels.map((level, i) => bin(`level ${level}`, i, {position: level}))
+    );
+    const labels = [...container.querySelectorAll('text[text-anchor="middle"]')].map(
+      text => text.textContent
+    );
+    expect(labels).toEqual(expected);
+  });
+
   test('labels a time axis with UTC dates at evenly spaced instants', () => {
     renderLine(
       [
