@@ -21,7 +21,9 @@ export type BandMeansLayer = Layer & {
   getLoadedTilesVersion?: () => number;
 };
 
-const noSubscription = () => () => {};
+const noSubscription = () => () => {
+  // Nothing to unsubscribe from.
+};
 const noVersion = () => 0;
 
 /** Layers that can summarize their loaded pixels under a drawn polygon. */
