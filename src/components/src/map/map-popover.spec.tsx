@@ -154,6 +154,36 @@ describe('raster pixel chart', () => {
   });
 });
 
+describe('pinned WMS readings', () => {
+  test('charts a numeric GetFeatureInfo response only while pinned', async () => {
+    const layer: Layer = new KeplerGlLayers.WMSLayer({dataId: 'wms'});
+    layer.config.visConfig.allowHover = true;
+    const data = layer.getHoverData(
+      {
+        wmsFeatureInfo: [
+          {name: 'RED BAND', value: '255.0'},
+          {name: 'GREEN BAND', value: '0'}
+        ]
+      },
+      dataContainer,
+      [],
+      undefined,
+      {index: 0}
+    );
+    const hover = renderPopover(
+      {layer, data, fields: [], fieldsToShow: []},
+      false,
+      PopoverWithContent
+    );
+    expect(screen.queryByRole('group', {name: 'Reported values'})).not.toBeInTheDocument();
+    hover.unmount();
+    renderPopover({layer, data, fields: [], fieldsToShow: []}, true, PopoverWithContent);
+    const chart = within(await screen.findByRole('group', {name: 'Reported values'}));
+    expect(chart.getByLabelText('RED BAND: 255')).toBeInTheDocument();
+    expect(chart.getByLabelText('GREEN BAND: 0')).toBeInTheDocument();
+  });
+});
+
 describe('pinned Zarr time series', () => {
   const layer: Layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
   const open = (
@@ -168,7 +198,14 @@ describe('pinned Zarr time series', () => {
         fieldsToShow: [],
         data: layer.getHoverData(
           {
-            zarrTimeSeries: {variable: 'temperature', fixedDimensions: ['depth = 5'], window, read}
+            zarrTimeSeries: {
+              variable: 'temperature',
+              kind: 'time',
+              dimension: 'time',
+              fixedDimensions: ['depth = 5'],
+              window,
+              read
+            }
           },
           dataContainer
         )
@@ -190,17 +227,70 @@ describe('pinned Zarr time series', () => {
     open(read);
     const chart = await screen.findByRole('group', {name: 'temperature over time'});
     expect(within(chart).getByText('depth = 5')).toBeInTheDocument();
-    await waitFor(() => expect(chart.querySelector('svg path')).toBeInTheDocument());
-    const xs = [
-      ...chart
-        .querySelector('svg path')!
-        .getAttribute('d')!
-        .matchAll(/[ML]([\d.]+),/g)
-    ].map(match => Number(match[1]));
+    await waitFor(() => expect(chart.querySelector('svg polyline')).toBeInTheDocument());
+    // The NoData sample splits the line: one three-point segment, then a lone dot.
+    const lines = chart.querySelectorAll('svg polyline');
+    expect(lines).toHaveLength(1);
+    const xs = lines[0]
+      .getAttribute('points')!
+      .split(' ')
+      .map(point => Number(point.split(',')[0]));
+    expect(xs).toHaveLength(3);
     expect(xs[2] - xs[0]).toBeCloseTo(4 * (xs[1] - xs[0]));
-    expect(chart.querySelectorAll('svg circle')).toHaveLength(1);
+    const dots = [...chart.querySelectorAll('circle.line-chart__point')].filter(
+      dot => dot.getAttribute('r') !== '0'
+    );
+    expect(dots).toHaveLength(1);
+    expect(within(chart).getByLabelText('1970-01-01 00:00:10 UTC: 0')).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(1);
     expect(within(chart).queryByText(/time steps around/)).not.toBeInTheDocument();
+  });
+
+  test('pins a vertical profile next to the time series with its levels on x', async () => {
+    renderPopover(
+      {
+        layer,
+        fields: [],
+        fieldsToShow: [],
+        data: layer.getHoverData(
+          {
+            zarrTimeSeries: {
+              variable: 'temperature',
+              kind: 'time',
+              dimension: 'time',
+              fixedDimensions: ['depth = 5'],
+              window: {count: 2, total: 2},
+              read: async () => [
+                {x: 0, y: 1},
+                {x: 1000, y: 2}
+              ]
+            },
+            zarrProfile: {
+              variable: 'temperature',
+              kind: 'profile',
+              dimension: 'depth',
+              units: 'm',
+              fixedDimensions: ['time = 2020-01-01T00:00:00.000Z'],
+              window: {count: 3, total: 3},
+              read: async () => [
+                {x: 0, y: 4},
+                {x: 10, y: null},
+                {x: 50, y: -1.5}
+              ]
+            }
+          },
+          dataContainer
+        )
+      },
+      true,
+      PopoverWithContent
+    );
+    expect(await screen.findByRole('group', {name: 'temperature over time'})).toBeInTheDocument();
+    const profile = await screen.findByRole('group', {name: 'temperature by depth'});
+    expect(within(profile).getByText('time = 2020-01-01T00:00:00.000Z')).toBeInTheDocument();
+    expect(await within(profile).findByText('depth (m)')).toBeInTheDocument();
+    expect(within(profile).getByLabelText('depth 50 m: -1.5')).toBeInTheDocument();
+    expect(within(profile).queryByLabelText(/depth 10 m/)).not.toBeInTheDocument();
   });
 
   test('says when a long axis is shown only around the current time', async () => {

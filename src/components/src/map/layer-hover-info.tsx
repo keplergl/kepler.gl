@@ -416,10 +416,11 @@ const LayerHoverInfoFactory = () => {
     if (!data || !layer) {
       return null;
     }
-    if (layer.type === LAYER_TYPES.zarr && data.zarrTimeSeries) {
+    if (layer.type === LAYER_TYPES.zarr && (data.zarrTimeSeries || data.zarrProfile)) {
       return props.frozen ? (
         <Suspense fallback={null}>
-          <ZarrTimeSeriesChart query={data.zarrTimeSeries} />
+          {data.zarrTimeSeries && <ZarrTimeSeriesChart query={data.zarrTimeSeries} />}
+          {data.zarrProfile && <ZarrTimeSeriesChart query={data.zarrProfile} />}
         </Suspense>
       ) : null;
     }
@@ -470,6 +471,11 @@ const LayerHoverInfoFactory = () => {
         {props.frozen && layer.type === LAYER_TYPES.rasterTile && data.rasterBands?.length > 0 && (
           <Suspense fallback={null}>
             <RasterBandChart bands={data.rasterBands} isRgba={data.isRgba} />
+          </Suspense>
+        )}
+        {props.frozen && layer.type === LAYER_TYPES.wms && data.wmsValues?.length > 0 && (
+          <Suspense fallback={null}>
+            <RasterBandChart bands={data.wmsValues} isWms />
           </Suspense>
         )}
         {hasFieldsToShow && <StyledDivider />}

@@ -4,94 +4,71 @@
 import React, {useEffect, useState} from 'react';
 import {FormattedMessage, useIntl} from 'react-intl';
 import styled from 'styled-components';
+import {CHART_COLORS, ChartBin, ChartRenderer} from '@kepler.gl/charts';
 import type {ZarrLayer} from '@kepler.gl/layers';
-import type {LineChart, LineDatum} from '@kepler.gl/types';
-import LineChartFactory, {type LineSeriesPoint} from '../../common/line-chart';
 
-const Plot = LineChartFactory();
-type Query = NonNullable<ReturnType<ZarrLayer['getHoverData']>>['zarrTimeSeries'];
+type Query = NonNullable<NonNullable<ReturnType<ZarrLayer['getHoverData']>>['zarrTimeSeries']>;
+type Points = Awaited<ReturnType<Query['read']>>;
 
-const PlotArea = styled.div`
-  padding: 6px 3px 0 38px;
-`;
-const TimeRange = styled.div`
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  color: ${props => props.theme.subtextColor};
+const ChartWrap = styled.div`
+  min-width: 180px;
+  max-width: 260px;
+  margin-top: 4px;
 `;
 
-function makePlot(points: Awaited<ReturnType<Query['read']>>): LineChart | null {
-  const lines: LineDatum[][] = [];
-  let segment: LineDatum[] | undefined;
-  for (const {x, y} of points) {
-    if (y === null) {
-      segment = undefined;
-      continue;
-    }
-    if (!segment) {
-      segment = [];
-      lines.push(segment);
-    }
-    segment.push({x, y, delta: '', pct: null});
+const MESSAGES = {
+  time: {
+    title: {id: 'mapPopover.variableOverTime', defaultMessage: '{variable} over time'},
+    partial: {
+      id: 'mapPopover.partialSeries',
+      defaultMessage:
+        'Showing {count, number} of {total, number} time steps around the current time.'
+    },
+    loading: {id: 'mapPopover.loadingSeries', defaultMessage: 'Loading time series…'},
+    failed: {id: 'mapPopover.failedSeries', defaultMessage: 'Could not load the time series.'}
+  },
+  profile: {
+    title: {id: 'mapPopover.variableByDimension', defaultMessage: '{variable} by {dimension}'},
+    partial: {
+      id: 'mapPopover.partialProfile',
+      defaultMessage: 'Showing {count, number} of {total, number} levels around the current level.'
+    },
+    loading: {id: 'mapPopover.loadingProfile', defaultMessage: 'Loading profile…'},
+    failed: {id: 'mapPopover.failedProfile', defaultMessage: 'Could not load the profile.'}
   }
-  return lines.length
-    ? {
-        series: {lines, markers: []},
-        xDomain: [points[0].x, points[points.length - 1].x],
-        yDomain: [],
-        aggregation: '',
-        interval: null,
-        yAxis: 'value'
-      }
-    : null;
-}
+};
 
-function TimeSeriesPlot({plot}: {plot: LineChart}) {
-  const [hovered, setHovered] = useState<LineSeriesPoint | null>(null);
-  const intl = useIntl();
-  return (
-    <PlotArea>
-      <Plot
-        lineChart={plot}
-        width={220}
-        height={90}
-        margin={{top: 0}}
-        isEnlarged
-        enableChartHover
-        hoveredDP={hovered}
-        onMouseMove={setHovered}
-        timeFormat="YYYY-MM-DD HH:mm:ss [UTC]"
-      />
-      <TimeRange>
-        {plot.xDomain.map((x, i) => (
-          <time key={i} dateTime={new Date(x).toISOString()}>
-            {intl.formatDate(x, {
-              year: 'numeric',
-              month: 'short',
-              day: 'numeric',
-              timeZone: 'UTC',
-              ...(plot.xDomain[1] - plot.xDomain[0] < 86400000 && {
-                hour: '2-digit',
-                minute: '2-digit'
-              })
-            })}
-          </time>
-        ))}
-      </TimeRange>
-    </PlotArea>
-  );
+/** Positioned bins; NoData samples break the line instead of plotting. */
+export function toTimeSeriesBins(points: Points, query?: Query): ChartBin[] | null {
+  if (!points.some(point => point.y !== null)) return null;
+  const withClock = points.some(point => point.x % 86400000 !== 0);
+  const units = query?.units ? ` ${query.units}` : '';
+  const label = (x: number) => {
+    if (query?.kind === 'profile') return `${query.dimension} ${Number(x.toPrecision(6))}${units}`;
+    const iso = new Date(x).toISOString();
+    return withClock ? `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC` : iso.slice(0, 10);
+  };
+  return points.map(({x, y}) => {
+    return {
+      key: label(x),
+      value: y ?? 0,
+      count: 1,
+      color: CHART_COLORS[0],
+      position: x,
+      ...(y === null && {isMissing: true as const})
+    };
+  });
 }
 
 export default function ZarrTimeSeriesChart({query}: {query: Query}) {
   const intl = useIntl();
-  const [result, setResult] = useState<{query: Query; plot?: LineChart | null}>();
+  const [result, setResult] = useState<{query: Query; bins?: ChartBin[] | null}>();
   useEffect(() => {
     const controller = new AbortController();
     query
       .read(controller.signal)
       .then(points => {
-        if (!controller.signal.aborted) setResult({query, plot: makePlot(points)});
+        if (!controller.signal.aborted) setResult({query, bins: toTimeSeriesBins(points, query)});
       })
       .catch(() => {
         if (!controller.signal.aborted) setResult({query});
@@ -99,30 +76,34 @@ export default function ZarrTimeSeriesChart({query}: {query: Query}) {
     return () => controller.abort();
   }, [query]);
 
-  const title = intl.formatMessage(
-    {id: 'mapPopover.variableOverTime', defaultMessage: '{variable} over time'},
-    {variable: query.variable}
-  );
+  const messages = MESSAGES[query.kind];
+  const title = intl.formatMessage(messages.title, {
+    variable: query.variable,
+    dimension: query.dimension
+  });
   return (
     <div role="group" aria-label={title}>
       <strong>{title}</strong>
       {query.fixedDimensions.length > 0 && <div>{query.fixedDimensions.join(', ')}</div>}
       {query.window.count < query.window.total && (
-        <div>
-          <FormattedMessage
-            id="mapPopover.partialSeries"
-            defaultMessage="Showing {count, number} of {total, number} time steps around the current time."
-            values={query.window}
-          />
-        </div>
+        <div>{intl.formatMessage(messages.partial, query.window)}</div>
       )}
       {result?.query !== query ? (
-        <div role="status">
-          <FormattedMessage id="mapPopover.loadingSeries" defaultMessage="Loading time series…" />
-        </div>
-      ) : result.plot ? (
-        <TimeSeriesPlot plot={result.plot} />
-      ) : result.plot === null ? (
+        <div role="status">{intl.formatMessage(messages.loading)}</div>
+      ) : result.bins ? (
+        <ChartWrap>
+          <ChartRenderer
+            data={{
+              kind: 'line',
+              bins: result.bins,
+              timeAxis: query.kind !== 'profile',
+              ...(query.kind === 'profile' && {
+                xLabel: query.units ? `${query.dimension} (${query.units})` : query.dimension
+              })
+            }}
+          />
+        </ChartWrap>
+      ) : result.bins === null ? (
         <div role="status">
           <FormattedMessage
             id="mapPopover.emptySeries"
@@ -130,12 +111,7 @@ export default function ZarrTimeSeriesChart({query}: {query: Query}) {
           />
         </div>
       ) : (
-        <div role="status">
-          <FormattedMessage
-            id="mapPopover.failedSeries"
-            defaultMessage="Could not load the time series."
-          />
-        </div>
+        <div role="status">{intl.formatMessage(messages.failed)}</div>
       )}
     </div>
   );

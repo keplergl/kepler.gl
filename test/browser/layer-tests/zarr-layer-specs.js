@@ -10,7 +10,8 @@ import {
   getZarrSelection,
   getZarrSublayerId,
   getZarrTileByteLength,
-  getTimeWindow
+  getTimeWindow,
+  findVerticalDimension
 } from '@kepler.gl/layers';
 import {DatasetType} from '@kepler.gl/constants';
 import {createNewDataEntry, getZarrAxis, getZarrMetadata} from '@kepler.gl/table';
@@ -1031,6 +1032,98 @@ test('#ZarrLayer -> pin reads the clicked native cell through time with its othe
       y: [0, null, 12, -3, null, 20][i]
     })),
     'the selected forecast run stays fixed while the chart follows valid times, even for out-of-order leads'
+  );
+  t.end();
+});
+
+test('#ZarrLayer -> findVerticalDimension recognizes vertical levels', t => {
+  const variable = dims => ({...TEMPERATURE, nonSpatialDims: dims});
+  t.equal(
+    findVerticalDimension(variable([BAND_DIMENSION, {name: 'depth', size: 3}]))?.name,
+    'depth',
+    'matches common names'
+  );
+  t.equal(
+    findVerticalDimension(variable([{name: 'z_t', size: 4, standardName: 'depth', kind: 'number'}]))
+      ?.name,
+    'z_t',
+    'matches CF standard names'
+  );
+  t.notOk(
+    findVerticalDimension(variable([{name: 'level', size: 1}])),
+    'a single level is no profile'
+  );
+  t.notOk(
+    findVerticalDimension(variable([{name: 'level', size: 3, kind: 'category'}])),
+    'categorical levels are not a profile'
+  );
+  t.notOk(
+    findVerticalDimension(variable([{name: 'depth', size: 3}]), 'depth'),
+    'the charted time axis is never the profile'
+  );
+  t.notOk(findVerticalDimension(variable([BAND_DIMENSION, TIME_DIMENSION])), 'other dimensions');
+  t.end();
+});
+
+test('#ZarrLayer -> pin reads a vertical profile at the clicked cell', async t => {
+  const layer = new ZarrLayer({dataId: 'zarr-dataset', visConfig: {allowHover: true}});
+  const store = new Map();
+  const shape = [3, 2, 2];
+  const array = await zarr.create(store, {
+    shape,
+    chunkShape: [1, 2, 2],
+    dtype: 'float32',
+    dimensionNames: ['depth', 'y', 'x'],
+    attributes: {
+      'spatial:dimensions': ['y', 'x'],
+      'spatial:transform': [1, 0, 0, 0, -1, 2],
+      'spatial:shape': [2, 2],
+      'proj:code': 'EPSG:4326'
+    },
+    codecs: [{name: 'bytes', configuration: {endian: 'little'}}]
+  });
+  const values = new Float32Array(12).fill(99);
+  [4, -9999, -1.5].forEach((value, i) => {
+    values[4 * i + 2] = value;
+  });
+  await zarr.set(array, null, {data: values, shape, stride: [4, 2, 1]});
+  const depth = {name: 'depth', size: 3, kind: 'number', units: 'm', values: [50, 0, 10]};
+  const variable = {...TEMPERATURE, timeDimension: undefined, nonSpatialDims: [depth]};
+  await layer._loadRuntime();
+  layer._node = array;
+  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  const rendered = layer.renderLayer({
+    data: {metadata: MOCK_ZARR_DATASET.metadata, variable},
+    mapState: {},
+    idx: 0,
+    interactionConfig: {tooltip: {enabled: true}},
+    visible: true
+  })[0];
+  t.ok(rendered.props.pickable, 'a variable with only vertical levels can still be pinned');
+  const deck = rendered.clone({
+    epsgResolver: async () => ({
+      projName: 'longlat',
+      datumCode: 'WGS84',
+      units: 'degree',
+      a: 6378137
+    })
+  });
+  deck.state = {};
+  await deck._parseZarr();
+  const info = {layer: deck, picked: true, coordinate: [0.5, 0.5], object: 1};
+  deck.onClick(info, {});
+  const hover = layer.getHoverData(info.object);
+  t.notOk(hover.zarrTimeSeries, 'no time series without a time axis');
+  t.equal(hover.zarrProfile.kind, 'profile', 'attaches a profile');
+  t.equal(hover.zarrProfile.units, 'm', 'keeps the vertical units');
+  t.deepEqual(
+    await hover.zarrProfile.read(new AbortController().signal),
+    [
+      {x: 0, y: null},
+      {x: 10, y: -1.5},
+      {x: 50, y: 4}
+    ],
+    'orders levels by coordinate and keeps NoData as a gap'
   );
   t.end();
 });

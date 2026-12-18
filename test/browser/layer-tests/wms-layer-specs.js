@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape-catch';
-import {KeplerGlLayers} from '@kepler.gl/layers';
+import {KeplerGlLayers, getWMSChartValues} from '@kepler.gl/layers';
 import {testCreateCases} from 'test/helpers/layer-utils';
 import {validateBounds} from '@kepler.gl/utils';
 
@@ -289,6 +289,15 @@ test('WMSLayer -> hover functionality', t => {
     index: 0
   });
   t.equal(wmsArrayHoverData.wmsFeatureData.length, 3, 'should have 3 feature data items');
+  t.deepEqual(
+    wmsArrayHoverData.wmsValues,
+    [
+      {name: 'RED BAND', value: 255},
+      {name: 'GREEN BAND', value: 195},
+      {name: 'BLUE BAND', value: 0}
+    ],
+    'charts numeric coverage values, including zero'
+  );
   t.equal(
     wmsArrayHoverData.wmsFeatureData[0].name,
     'RED BAND',
@@ -416,6 +425,101 @@ test('#WMSLayer -> zoom bounds follow the selected service layer', t => {
   layer.updateLayerVisConfig({wmsLayer: null});
   format();
   t.equal(layer.meta.bounds, null, 'clearing the selected service layer clears the extent');
+  t.end();
+});
+
+test('#WMSLayer -> getWMSChartValues charts only comparable numeric readings', t => {
+  t.deepEqual(
+    getWMSChartValues([
+      {name: 'FID', value: '17'},
+      {name: 'TEMPERATURE', value: '-3.5'},
+      {name: 'SALINITY', value: '3.4e1'}
+    ]),
+    [
+      {name: 'TEMPERATURE', value: -3.5},
+      {name: 'SALINITY', value: 34}
+    ],
+    'drops identifiers and parses signed and exponent values'
+  );
+  t.deepEqual(
+    getWMSChartValues([
+      {name: 'FID', value: 'coverage.17'},
+      {name: 'TEMPERATURE', value: '-3.5'},
+      {name: 'SALINITY', value: '34'}
+    ]),
+    [
+      {name: 'TEMPERATURE', value: -3.5},
+      {name: 'SALINITY', value: 34}
+    ],
+    'a text identifier does not block the chart'
+  );
+  t.deepEqual(
+    getWMSChartValues([
+      {name: 'NAME', value: 'Lake'},
+      {name: 'AREA', value: '12'},
+      {name: 'DEPTH', value: '4'}
+    ]),
+    [],
+    'a feature with text attributes is left to the table'
+  );
+  t.deepEqual(
+    getWMSChartValues([
+      {name: 'GRAY INDEX', value: '3'},
+      {name: 'GRAY INDEX', value: '5'}
+    ]),
+    [],
+    'several features are not compared as one'
+  );
+  t.deepEqual(getWMSChartValues([{name: 'GRAY INDEX', value: '3'}]), [], 'a single reading');
+  t.deepEqual(
+    getWMSChartValues([
+      {name: 'A', value: '1'},
+      {name: 'B', value: ''}
+    ]),
+    [],
+    'an empty value is not zero'
+  );
+  t.end();
+});
+
+test('#WMSLayer -> pinned chart follows the features in a GetFeatureInfo response', t => {
+  const layer = createWMSLayer();
+  layer.updateLayerVisConfig({allowHover: true});
+  // Parse real XML with jsdom instead of the stub above.
+  const stubParser = global.DOMParser;
+  global.DOMParser = window.DOMParser;
+  const response = members => `<?xml version="1.0" encoding="UTF-8"?>
+<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs" xmlns:gml="http://www.opengis.net/gml" xmlns:ocean="http://ocean">
+  ${members
+    .map(
+      fields =>
+        `<gml:featureMember><ocean:reading>${Object.entries(fields)
+          .map(([name, value]) => `<ocean:${name}>${value}</ocean:${name}>`)
+          .join('')}</ocean:reading></gml:featureMember>`
+    )
+    .join('')}
+</wfs:FeatureCollection>`;
+  const chartFor = xml =>
+    layer.getHoverData({wmsFeatureInfo: layer.parseWMSFeatureInfo(xml)}, null, [], null, {
+      index: 0
+    }).wmsValues;
+
+  t.deepEqual(
+    chartFor(response([{TEMPERATURE: '12.5', SALINITY: '35'}])),
+    [
+      {name: 'TEMPERATURE', value: 12.5},
+      {name: 'SALINITY', value: 35}
+    ],
+    'one feature with numeric readings is charted'
+  );
+  const merged = layer.parseWMSFeatureInfo(response([{TEMPERATURE: '12.5'}, {SALINITY: '35'}]));
+  t.equal(merged.length, 2, 'the table still lists both features');
+  t.deepEqual(
+    layer.getHoverData({wmsFeatureInfo: merged}, null, [], null, {index: 0}).wmsValues,
+    [],
+    'readings from two features are not charted as one'
+  );
+  global.DOMParser = stubParser;
   t.end();
 });
 
