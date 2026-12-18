@@ -2026,22 +2026,27 @@ export default function LayerConfiguratorFactory(
                 onChange={visConfiguratorProps.onChange}
               />
               {visConfig.fillPattern !== 'solid' ? (
-                <ConfigGroupCollapsibleContent>
+                // The group only blocks the mouse; inert also keeps keyboard focus out.
+                <ConfigGroupCollapsibleContent inert={!visConfig.filled}>
                   <VisConfigSlider
                     {...layer.visConfigSettings.fillPatternSpacing}
                     {...visConfiguratorProps}
+                    disabled={!visConfig.filled}
                   />
                   <VisConfigSlider
                     {...layer.visConfigSettings.fillPatternThickness}
                     {...visConfiguratorProps}
+                    disabled={!visConfig.filled}
                   />
                   <VisConfigSlider
                     {...layer.visConfigSettings.fillPatternAngle}
                     {...visConfiguratorProps}
+                    disabled={!visConfig.filled}
                   />
                   <VisConfigSwitch
                     {...layer.visConfigSettings.fillPatternBackground}
                     {...visConfiguratorProps}
+                    disabled={!visConfig.filled}
                   />
                 </ConfigGroupCollapsibleContent>
               ) : null}

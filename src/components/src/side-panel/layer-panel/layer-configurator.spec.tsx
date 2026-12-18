@@ -656,6 +656,12 @@ test('disables the GeoJSON fill pattern when polygon fill is off', async () => {
   const group = screen.getByText('Fill pattern').closest('.layer-config-group') as HTMLElement;
   expect(group).toHaveClass('disabled');
   expect(within(group).getByText('Dots')).toBeInTheDocument();
+  // The group only blocks the mouse, so each control must also refuse keyboard input.
+  fireEvent.click(screen.getByText('Fill pattern'));
+  const spinbuttons = within(group).getAllByRole('spinbutton');
+  expect(spinbuttons).toHaveLength(3);
+  spinbuttons.forEach(input => expect(input.closest('[inert]')).not.toBeNull());
+  expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeDisabled();
 });
 
 test('Point opacity keeps its slider visible and reveals field settings from the three-dot control', async () => {

@@ -479,8 +479,7 @@ type ColorAccessor = ((d: any, info?: any) => number[]) | number[];
 
 type KeplerFillPatternProps = {
   mapping: Record<string, ProceduralFillPattern>;
-  getBackgroundColor: ColorAccessor;
-  backgroundTrigger: unknown;
+  background: boolean;
 };
 
 type StyledGeoJsonLayerProps = {
@@ -505,7 +504,18 @@ class StyledGeoJsonLayer extends DeckGLGeoJsonLayer {
       sublayer.id = `${this.id}-${DASHED_LINESTRING_SUBLAYER_ID}`;
     }
     if (_keplerFillPattern && props?.id === POLYGON_FILL_SUBLAYER_ID) {
-      const {mapping, getBackgroundColor, backgroundTrigger} = _keplerFillPattern;
+      const {mapping, background} = _keplerFillPattern;
+      // Read the final parent fill color, after legend dimming has wrapped it,
+      // so the background fades with the fill.
+      const {getFillColor, updateTriggers} = this.props as unknown as {
+        getFillColor?: ColorAccessor;
+        updateTriggers?: Record<string, Record<string, unknown> | undefined>;
+      };
+      const getBackgroundColor: ColorAccessor = !background
+        ? TRANSPARENT_COLOR
+        : typeof getFillColor === 'function'
+        ? (d, info) => lightenColor(getFillColor(d, info))
+        : lightenColor(getFillColor ?? TRANSPARENT_COLOR);
       sublayer.id = `${this.id}-${PATTERNED_POLYGON_FILL_SUBLAYER_ID}`;
       Object.assign(sublayer, {
         // Append to the inherited list so extensions added to the parent layer,
@@ -518,7 +528,10 @@ class StyledGeoJsonLayer extends DeckGLGeoJsonLayer {
         getFillPatternBackgroundColor: this.getSubLayerAccessor(getBackgroundColor),
         updateTriggers: {
           ...sublayer.updateTriggers,
-          getFillPatternBackgroundColor: backgroundTrigger
+          // deck.gl compares trigger values by reference, so keep this flat.
+          getFillPatternBackgroundColor: background
+            ? {...updateTriggers?.getFillColor, fillPatternBackground: true}
+            : {fillPatternBackground: false}
         }
       });
     }
@@ -1381,20 +1394,8 @@ export default class GeoJsonLayer extends Layer {
 
     const dashedLines = this.usesDashedLines();
     const fillPatternMapping = this.getFillPatternMapping();
-    const {getFillColor} = props as {getFillColor?: ColorAccessor};
     const fillPattern: KeplerFillPatternProps | null = fillPatternMapping
-      ? {
-          mapping: fillPatternMapping,
-          getBackgroundColor: !visConfig.fillPatternBackground
-            ? TRANSPARENT_COLOR
-            : typeof getFillColor === 'function'
-            ? (d, info) => lightenColor(getFillColor(d, info))
-            : lightenColor(getFillColor ?? TRANSPARENT_COLOR),
-          backgroundTrigger: {
-            fill: updateTriggers.getFillColor,
-            background: Boolean(visConfig.fillPatternBackground)
-          }
-        }
+      ? {mapping: fillPatternMapping, background: Boolean(visConfig.fillPatternBackground)}
       : null;
     const dashPattern = (['dashLength', 'gapLength'] as const).map(property => {
       const value = visConfig[property];

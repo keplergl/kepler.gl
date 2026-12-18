@@ -1789,7 +1789,9 @@ describe('GeoJsonLayer numeric feature styles', () => {
     expect(
       grid.getFillPatternBackgroundColor({__source: {object: polygonFeature, index: 0}})
     ).toEqual([165, 173, 181, 255]);
-    expect(grid.updateTriggers.getFillPatternBackgroundColor).toMatchObject({background: true});
+    expect(grid.updateTriggers.getFillPatternBackgroundColor).toMatchObject({
+      fillPatternBackground: true
+    });
 
     layer.updateLayerVisConfig({fillPattern: 'dots'});
     expect(
@@ -1808,7 +1810,7 @@ describe('GeoJsonLayer numeric feature styles', () => {
     expect(restored.id).toBe(solidFill.id);
   });
 
-  test('derives the pattern background from data-driven fill colors', async () => {
+  test('derives the pattern background from data-driven, legend-dimmed fill colors', async () => {
     const {layer, dataset} = await initializeGeoJsonLayer([
       {geometry: polygon(0), properties: {value: 0.5}},
       {geometry: polygon(1), properties: {value: 2.5}}
@@ -1827,10 +1829,47 @@ describe('GeoJsonLayer numeric feature styles', () => {
       data.data.map(feature => lighten(deckLayer.props.getFillColor(feature)))
     );
     expect(backgrounds[0]).not.toEqual(backgrounds[1]);
-    expect(props.updateTriggers.getFillPatternBackgroundColor).toEqual({
-      fill: deckLayer.props.updateTriggers.getFillColor,
-      background: true
+    const trigger = props.updateTriggers.getFillPatternBackgroundColor;
+    expect(trigger).toEqual({
+      ...deckLayer.props.updateTriggers.getFillColor,
+      fillPatternBackground: true
     });
+
+    // deck.gl compares trigger values by reference: an unchanged render must not
+    // recompute the background colors.
+    const rerendered = render(layer, dataset, data, 8);
+    rerendered.state = {binary: false};
+    const nextTrigger = rerendered.getSubLayerProps({id: 'polygons-fill'}).updateTriggers
+      .getFillPatternBackgroundColor;
+    expect(Object.keys(nextTrigger)).toEqual(Object.keys(trigger));
+    for (const key of Object.keys(trigger)) {
+      expect(nextTrigger[key]).toBe(trigger[key]);
+    }
+
+    // A legend highlight fades the background of features outside the range with the fill.
+    const highlighted = layer.renderLayerWithLegend({
+      data,
+      dataset,
+      gpuFilter: dataset.gpuFilter,
+      idx: 0,
+      visible: true,
+      layerCallbacks: {},
+      interactionConfig: {tooltip: {enabled: false}},
+      mapState: {zoom: 8, width: 800, height: 600},
+      legendHighlight: {layerId: layer.id, getRowClass: ({index}) => index, classIndex: 1}
+    })[0];
+    highlighted.state = {binary: false};
+    const highlightedProps = highlighted.getSubLayerProps({id: 'polygons-fill'});
+    const dimmed = data.data.map((feature, index) =>
+      highlightedProps.getFillPatternBackgroundColor({__source: {object: feature, index}})
+    );
+    expect(dimmed[0]).toEqual([...backgrounds[0].slice(0, 3), 38]);
+    expect(dimmed[1]).toEqual(backgrounds[1]);
+    expect(highlightedProps.updateTriggers.getFillPatternBackgroundColor).toEqual({
+      ...highlighted.props.updateTriggers.getFillColor,
+      fillPatternBackground: true
+    });
+    expect(highlightedProps.updateTriggers.getFillPatternBackgroundColor).not.toEqual(trigger);
   });
 
   test.each([
