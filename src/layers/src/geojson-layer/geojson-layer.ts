@@ -53,7 +53,8 @@ import {
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
   LAYER_VIS_CONFIGS,
-  DEFAULT_COLOR_UI
+  DEFAULT_COLOR_UI,
+  SCALE_TYPES
 } from '@kepler.gl/constants';
 import {
   ColorRange,
@@ -63,6 +64,11 @@ import {
   VisConfigRange,
   VisConfigBoolean,
   VisConfigSelection,
+  VisConfigObject,
+  PatternRange,
+  VisualChannelDomain,
+  VisualChannelField,
+  VisualChannelScale,
   Merge,
   RGBColor,
   ProtoDatasetField,
@@ -94,6 +100,10 @@ export const FILL_PATTERN_TYPES = [
   'dots'
 ] as const;
 export type FillPatternType = (typeof FILL_PATTERN_TYPES)[number];
+/** Patterns a field's values cycle through until you assign them yourself. */
+export const DEFAULT_FILL_PATTERN_RANGE: FillPatternType[] = FILL_PATTERN_TYPES.filter(
+  type => type !== 'solid'
+);
 
 export const geojsonVisConfigs: {
   opacity: 'opacity';
@@ -106,6 +116,7 @@ export const geojsonVisConfigs: {
   fillPatternThickness: VisConfigNumber;
   fillPatternAngle: VisConfigNumber;
   fillPatternBackground: VisConfigBoolean;
+  fillPatternRange: VisConfigObject;
   thickness: VisConfigNumber;
   strokeColor: 'strokeColor';
   colorRange: 'colorRange';
@@ -208,6 +219,13 @@ export const geojsonVisConfigs: {
     group: 'color',
     property: 'fillPatternBackground'
   },
+  fillPatternRange: {
+    type: 'object',
+    defaultValue: {patterns: DEFAULT_FILL_PATTERN_RANGE, patternMap: null},
+    label: 'layerVisConfigs.fillPatternRange',
+    group: 'color',
+    property: 'fillPatternRange'
+  },
   thickness: {
     ...LAYER_VIS_CONFIGS.thickness,
     defaultValue: 0.5
@@ -250,6 +268,7 @@ export type GeoJsonVisConfigSettings = {
   fillPatternThickness: VisConfigNumber;
   fillPatternAngle: VisConfigNumber;
   fillPatternBackground: VisConfigBoolean;
+  fillPatternRange: VisConfigObject;
   thickness: VisConfigNumber;
   strokeColor: VisConfigColorSelect;
   colorRange: VisConfigColorRange;
@@ -287,6 +306,7 @@ export type GeoJsonLayerVisConfig = {
   fillPatternThickness: number;
   fillPatternAngle: number;
   fillPatternBackground: boolean;
+  fillPatternRange: PatternRange;
   thickness: number;
   strokeColor: RGBColor;
   colorRange: ColorRange;
@@ -309,12 +329,19 @@ export type GeoJsonLayerVisConfig = {
   allowHover: boolean;
 };
 
+type LayerFillPatternConfig = {
+  fillPatternField: VisualChannelField;
+  fillPatternDomain: VisualChannelDomain;
+  fillPatternScale: VisualChannelScale;
+};
+
 type GeoJsonLayerVisualChannelConfig = LayerColorConfig &
   LayerStrokeColorConfig &
   LayerSizeConfig &
   LayerHeightConfig &
   LayerElevationOffsetConfig &
-  LayerRadiusConfig;
+  LayerRadiusConfig &
+  LayerFillPatternConfig;
 export type GeoJsonLayerConfig = Merge<
   LayerBaseConfig,
   {columns: GeoJsonLayerColumnsConfig; visConfig: GeoJsonLayerVisConfig}
@@ -454,7 +481,6 @@ const LINESTRING_SUBLAYER_ID = 'linestrings';
 const DASHED_LINESTRING_SUBLAYER_ID = 'dashed-linestrings';
 const POLYGON_FILL_SUBLAYER_ID = 'polygons-fill';
 const PATTERNED_POLYGON_FILL_SUBLAYER_ID = 'patterned-polygons-fill';
-const FILL_PATTERN_ID = 'fill-pattern';
 const TRANSPARENT_COLOR = [0, 0, 0, 0];
 // Share of the distance to white used for the background behind the pattern.
 const FILL_PATTERN_BACKGROUND_LIGHTEN = 0.6;
@@ -480,6 +506,8 @@ type ColorAccessor = ((d: any, info?: any) => number[]) | number[];
 type KeplerFillPatternProps = {
   mapping: Record<string, ProceduralFillPattern>;
   background: boolean;
+  /** The layer's pattern type, or null when a field picks each feature's pattern. */
+  type: FillPatternType | null;
 };
 
 type StyledGeoJsonLayerProps = {
@@ -487,7 +515,10 @@ type StyledGeoJsonLayerProps = {
   _keplerFillPattern?: KeplerFillPatternProps | null;
 };
 
-const getFillPatternName = () => FILL_PATTERN_ID;
+/** The pattern type, or solid when the value is not a known pattern. */
+export function getValidFillPatternType(type: unknown): FillPatternType {
+  return FILL_PATTERN_TYPES.includes(type as FillPatternType) ? (type as FillPatternType) : 'solid';
+}
 
 function lightenColor(color: number[]): number[] {
   const [r, g, b, a = 255] = color;
@@ -504,13 +535,18 @@ class StyledGeoJsonLayer extends DeckGLGeoJsonLayer {
       sublayer.id = `${this.id}-${DASHED_LINESTRING_SUBLAYER_ID}`;
     }
     if (_keplerFillPattern && props?.id === POLYGON_FILL_SUBLAYER_ID) {
-      const {mapping, background} = _keplerFillPattern;
+      const {mapping, background, type} = _keplerFillPattern;
       // Read the final parent fill color, after legend dimming has wrapped it,
       // so the background fades with the fill.
-      const {getFillColor, updateTriggers} = this.props as unknown as {
+      const {getFillColor, getFillPattern, updateTriggers} = this.props as unknown as {
         getFillColor?: ColorAccessor;
+        getFillPattern?: (d: any, info?: any) => string;
         updateTriggers?: Record<string, Record<string, unknown> | undefined>;
       };
+      // A field picks each feature's pattern; otherwise every feature uses the layer's.
+      const getPattern = type
+        ? () => type
+        : this.getSubLayerAccessor(getFillPattern ?? (() => 'solid'));
       const getBackgroundColor: ColorAccessor = !background
         ? TRANSPARENT_COLOR
         : typeof getFillColor === 'function'
@@ -524,10 +560,11 @@ class StyledGeoJsonLayer extends DeckGLGeoJsonLayer {
         fillPatternMapping: mapping,
         fillPatternMask: true,
         fillPatternSizeUnits: 'pixels',
-        getFillPattern: getFillPatternName,
+        getFillPattern: getPattern,
         getFillPatternBackgroundColor: this.getSubLayerAccessor(getBackgroundColor),
         updateTriggers: {
           ...sublayer.updateTriggers,
+          getFillPattern: type ? {fillPattern: type} : {...updateTriggers?.getFillPattern},
           // deck.gl compares trigger values by reference, so keep this flat.
           getFillPatternBackgroundColor: background
             ? {...updateTriggers?.getFillColor, fillPatternBackground: true}
@@ -757,6 +794,20 @@ export default class GeoJsonLayer extends Layer {
           return config.visConfig.elevationOffset ?? defaultElevationOffset;
         }
       },
+      fillPattern: {
+        property: 'fillPattern',
+        field: 'fillPatternField',
+        scale: 'fillPatternScale',
+        domain: 'fillPatternDomain',
+        range: 'fillPatternRange',
+        key: 'fillPattern',
+        channelScaleType: CHANNEL_SCALES.pattern,
+        accessor: 'getFillPattern',
+        condition: config => config.visConfig.filled,
+        // Values without a pattern of their own use the layer's pattern.
+        nullValue: config => getValidFillPatternType(config.visConfig.fillPattern),
+        defaultValue: config => getValidFillPatternType(config.visConfig.fillPattern)
+      },
       radius: {
         property: 'radius',
         field: 'radiusField',
@@ -821,6 +872,11 @@ export default class GeoJsonLayer extends Layer {
       radiusDomain: [0, 1],
       radiusScale: 'linear',
 
+      // add fill pattern visual channel
+      fillPatternField: null,
+      fillPatternDomain: [0, 1],
+      fillPatternScale: SCALE_TYPES.ordinal,
+
       // add stroke color visual channel
       strokeColorField: null,
       strokeColorDomain: [0, 1],
@@ -856,22 +912,33 @@ export default class GeoJsonLayer extends Layer {
       : this.visConfigSettings[property].defaultValue;
   }
 
+  /** Whether a field picks each polygon's fill pattern. */
+  private usesFillPatternField() {
+    return Boolean(this.config.fillPatternField);
+  }
+
+  /** Pattern types polygons may use. Empty when every polygon has a solid fill. */
+  private getFillPatternTypes(): FillPatternType[] {
+    const {visConfig} = this.config;
+    if (!this.meta.featureTypes?.polygon || !visConfig.filled) {
+      return [];
+    }
+    if (this.usesFillPatternField()) {
+      return [...FILL_PATTERN_TYPES];
+    }
+    const type = getValidFillPatternType(visConfig.fillPattern);
+    return type === 'solid' ? [] : [type];
+  }
+
   /**
-   * The procedural pattern for polygon fills, or null to fill with a solid color.
+   * The procedural definition of a pattern type, with the layer's spacing, thickness and rotation.
    * @param pixelScale - multiplies pattern sizes, so a scaled image export keeps
    * the pattern's size relative to the map
    */
-  private getFillPattern(pixelScale = 1): ProceduralFillPattern | null {
-    const {visConfig} = this.config;
-    const type = visConfig.fillPattern;
-    if (
-      !this.meta.featureTypes?.polygon ||
-      !visConfig.filled ||
-      !FILL_PATTERN_TYPES.includes(type) ||
-      type === 'solid'
-    ) {
-      return null;
-    }
+  private getFillPatternDefinition(
+    type: Exclude<FillPatternType, 'solid'>,
+    pixelScale: number
+  ): ProceduralFillPattern {
     const gap = this.getFillPatternNumber('fillPatternSpacing') * pixelScale;
     const thickness = this.getFillPatternNumber('fillPatternThickness') * pixelScale;
     const rotation = this.getFillPatternNumber('fillPatternAngle');
@@ -884,16 +951,25 @@ export default class GeoJsonLayer extends Layer {
       : {type: 'cross-hatch', angles: [angle0, angle1], strokeWidth: thickness, gap};
   }
 
-  /** Keeps the mapping identity stable so deck.gl only rebuilds the pattern texture on change. */
+  /**
+   * Procedural patterns by type name, or null to fill with a solid color. Solid is left
+   * out: deck.gl draws names missing from the mapping with a solid fill.
+   * Keeps the mapping identity stable so deck.gl only rebuilds the pattern texture on change.
+   */
   private getFillPatternMapping(pixelScale = 1): Record<string, ProceduralFillPattern> | null {
-    const pattern = this.getFillPattern(pixelScale);
-    if (!pattern) {
+    const types = this.getFillPatternTypes();
+    if (!types.length) {
       return null;
     }
-    const key = JSON.stringify(pattern);
+    const mapping = Object.fromEntries(
+      types
+        .filter((type): type is Exclude<FillPatternType, 'solid'> => type !== 'solid')
+        .map(type => [type, this.getFillPatternDefinition(type, pixelScale)])
+    );
+    const key = JSON.stringify(mapping);
     let cached = this._fillPatternMappings.get(pixelScale);
     if (cached?.key !== key) {
-      cached = {key, mapping: {[FILL_PATTERN_ID]: pattern}};
+      cached = {key, mapping};
       this._fillPatternMappings.set(pixelScale, cached);
     }
     return cached.mapping;
@@ -904,7 +980,7 @@ export default class GeoJsonLayer extends Layer {
     // + the active path sublayer
     // + -points-circle
     if (Object.keys(this.filteredItemCount).length) {
-      const fillId = this.getFillPattern()
+      const fillId = this.getFillPatternTypes().length
         ? PATTERNED_POLYGON_FILL_SUBLAYER_ID
         : POLYGON_FILL_SUBLAYER_ID;
       const polygonCount =
@@ -1405,7 +1481,11 @@ export default class GeoJsonLayer extends Layer {
     // Image export renders at a higher zoom (zoomOffset): scale pixel sizes to match.
     const fillPatternMapping = this.getFillPatternMapping(2 ** (mapState.zoomOffset ?? 0));
     const fillPattern: KeplerFillPatternProps | null = fillPatternMapping
-      ? {mapping: fillPatternMapping, background: Boolean(visConfig.fillPatternBackground)}
+      ? {
+          mapping: fillPatternMapping,
+          background: Boolean(visConfig.fillPatternBackground),
+          type: this.usesFillPatternField() ? null : getValidFillPatternType(visConfig.fillPattern)
+        }
       : null;
     const dashPattern = (['dashLength', 'gapLength'] as const).map(property => {
       const value = visConfig[property];

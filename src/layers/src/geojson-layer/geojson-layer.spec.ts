@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import GeoJsonLayer, {GeoJsonLayerConfig, getTextLabelPosition} from './geojson-layer';
+import GeoJsonLayer, {
+  DEFAULT_FILL_PATTERN_RANGE,
+  GeoJsonLayerConfig,
+  getTextLabelPosition
+} from './geojson-layer';
 import {globeFillPatternModule} from '@kepler.gl/deckgl-layers';
 import {ALL_FIELD_TYPES, LAYER_VIS_CONFIGS} from '@kepler.gl/constants';
 import {getApplicationConfig, getPolygonFilterFunctor, valueToPosition} from '@kepler.gl/utils';
@@ -1937,6 +1941,136 @@ describe('GeoJsonLayer numeric feature styles', () => {
       expect(getMapping()).toBe(screen);
     }
   );
+
+  const renderPatternByField = async (
+    properties: Record<string, unknown>[],
+    fieldName: string,
+    {
+      scale,
+      visConfig
+    }: {scale?: string; visConfig?: Partial<GeoJsonLayerConfig['visConfig']>} = {}
+  ) => {
+    const {layer, dataset} = await initializeGeoJsonLayer(
+      properties.map((props, index) => ({geometry: polygon(index), properties: props}))
+    );
+    if (visConfig) {
+      layer.updateLayerVisConfig(visConfig);
+    }
+    layer.updateLayerConfig<GeoJsonLayerConfig>({
+      fillPatternField: dataset.fields.find(field => field.name === fieldName) as any,
+      ...(scale ? {fillPatternScale: scale} : {})
+    });
+    layer.updateLayerVisualChannel(dataset, 'fillPattern');
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {}) as {data: any[]};
+    const deckLayer = render(layer, dataset, data, 8);
+    deckLayer.state = {binary: false};
+    const props = deckLayer.getSubLayerProps({id: 'polygons-fill'});
+    const patterns = data.data.map((feature, index) =>
+      props.getFillPattern({__source: {object: feature, index}})
+    );
+    return {layer, dataset, deckLayer, props, patterns};
+  };
+
+  test('picks each polygon pattern from a categorical field, cycling the pattern list', async () => {
+    const {layer, deckLayer, props, patterns} = await renderPatternByField(
+      [{kind: 'b'}, {kind: 'a'}, {kind: null}, {kind: 'c'}, {kind: 'a'}],
+      'kind',
+      {visConfig: {fillPattern: 'grid'}}
+    );
+    expect(layer.config.fillPatternScale).toBe('ordinal');
+    expect(layer.config.fillPatternDomain).toEqual(['a', 'b', 'c']);
+    // Values take the default patterns in turn; a missing value uses the layer's pattern.
+    expect(patterns).toEqual(['backDiagonal', 'diagonal', 'grid', 'crossHatch', 'diagonal']);
+    // Every pattern type except solid is available to the polygons.
+    expect(Object.keys(props.fillPatternMapping).sort()).toEqual(
+      [...DEFAULT_FILL_PATTERN_RANGE].sort()
+    );
+    expect(props.fillPatternMapping.grid).toEqual({
+      type: 'cross-hatch',
+      angles: [0, 90],
+      strokeWidth: 2,
+      gap: 6
+    });
+    // Changing the field or pattern list refreshes the per-polygon patterns.
+    expect(props.updateTriggers.getFillPattern).toEqual(
+      deckLayer.props.updateTriggers.getFillPattern
+    );
+    expect(props.updateTriggers.getFillPattern).toMatchObject({
+      fillPatternField: layer.config.fillPatternField,
+      fillPatternRange: layer.config.visConfig.fillPatternRange
+    });
+  });
+
+  test('assigns patterns to chosen values and falls back to the layer pattern', async () => {
+    const {patterns} = await renderPatternByField(
+      [{kind: 'a'}, {kind: 'b'}, {kind: 'c'}, {kind: null}],
+      'kind',
+      {
+        scale: 'customOrdinal',
+        visConfig: {
+          fillPattern: 'horizontal',
+          fillPatternRange: {
+            patterns: DEFAULT_FILL_PATTERN_RANGE,
+            patternMap: [
+              [['a', 'c'], 'dots'],
+              [['b'], 'solid']
+            ]
+          }
+        }
+      }
+    );
+    expect(patterns).toEqual(['dots', 'solid', 'dots', 'horizontal']);
+  });
+
+  test('splits a numeric field into pattern classes', async () => {
+    const {layer, patterns} = await renderPatternByField(
+      [{value: 0}, {value: 2}, {value: 8}, {value: 10}],
+      'value',
+      {visConfig: {fillPatternRange: {patterns: ['horizontal', 'vertical'], patternMap: null}}}
+    );
+    expect(layer.config.fillPatternScale).toBe('quantize');
+    expect(patterns).toEqual(['horizontal', 'horizontal', 'vertical', 'vertical']);
+  });
+
+  test('saves and restores the pattern field, scale and assignments', async () => {
+    const {layer} = await renderPatternByField([{kind: 'a'}, {kind: 'b'}], 'kind', {
+      scale: 'customOrdinal',
+      visConfig: {
+        fillPatternRange: {patterns: DEFAULT_FILL_PATTERN_RANGE, patternMap: [[['a'], 'dots']]}
+      }
+    });
+    const saved = JSON.parse(
+      JSON.stringify({
+        ...layerPropsV1.config.save(layer.config),
+        ...layerPropsV1.visualChannels.save(layer.visualChannels, [layer])
+      })
+    );
+    expect(saved.visualChannels).toMatchObject({
+      fillPatternField: {name: 'kind', type: 'string'},
+      fillPatternScale: 'customOrdinal'
+    });
+    const restored = layerPropsV1.visualChannels.load(
+      saved.visualChannels,
+      [layer],
+      layerPropsV1.config.load(saved.config, [layer])
+    );
+    expect(restored.config).toMatchObject({
+      fillPatternField: {name: 'kind', type: 'string'},
+      fillPatternScale: 'customOrdinal',
+      visConfig: {
+        fillPatternRange: {patterns: DEFAULT_FILL_PATTERN_RANGE, patternMap: [[['a'], 'dots']]}
+      }
+    });
+    // Saved pattern lists replace the defaults instead of merging into them.
+    const reopened = new GeoJsonLayer({id: 'reopened'});
+    expect(
+      (
+        reopened.copyLayerConfig(reopened.config, {
+          visConfig: {fillPatternRange: {patterns: ['dots'], patternMap: null}}
+        }) as any
+      ).visConfig.fillPatternRange
+    ).toEqual({patterns: ['dots'], patternMap: null});
+  });
 
   test('loads maps saved before fill patterns with a solid fill', () => {
     const reopened = new GeoJsonLayer({id: 'reopened'});

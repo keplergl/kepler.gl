@@ -1386,6 +1386,9 @@ mergedLayer4.config = {
   elevationOffsetField: null,
   elevationOffsetDomain: [0, 1],
   elevationOffsetScale: 'linear',
+  fillPatternField: null,
+  fillPatternScale: 'ordinal',
+  fillPatternDomain: [0, 1],
 
   // add radius visual channel
   radiusField: null,
@@ -1464,6 +1467,10 @@ mergedLayer4.config = {
     fillPatternThickness: 2,
     fillPatternAngle: 0,
     fillPatternBackground: false,
+    fillPatternRange: {
+      patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+      patternMap: null
+    },
     allowHover: true
   },
   animation: {enabled: false}

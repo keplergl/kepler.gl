@@ -17,6 +17,7 @@ export default {
     density: 'density',
     height: 'height',
     elevationOffset: 'elevation offset',
+    fillPattern: 'pattern',
     sum: 'sum',
     pointCount: 'Point Count'
   },
@@ -226,6 +227,10 @@ export default {
     fillPatternThicknessDescription: 'Width of pattern lines or diameter of dots, in pixels.',
     fillPatternAngle: 'Pattern rotation',
     fillPatternBackground: 'Fill behind pattern',
+    fillPatternRange: 'Patterns',
+    fillPatternOtherValues: 'Other values',
+    fillPatternAdd: 'Add pattern',
+    fillPatternRemove: 'Remove pattern',
     fillPatternTypes: {
       solid: 'Solid',
       diagonal: 'Diagonal lines (/)',
@@ -1449,6 +1454,7 @@ ${'```'}
     sizeScale: 'Size Scale',
     strokeScale: 'Stroke Scale',
     strokeColorScale: 'Stroke Color Scale',
+    fillPatternScale: 'Pattern Scale',
     scale: 'Scale'
   },
   fileUploader: {
