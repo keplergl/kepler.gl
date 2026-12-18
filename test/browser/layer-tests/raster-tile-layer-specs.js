@@ -489,6 +489,22 @@ test('#RasterTileLayer -> dynamic coloring keeps finite zero endpoints', t => {
   t.end();
 });
 
+test('#RasterTileLayer -> notifies subscribers when loaded tiles change', t => {
+  const layer = new RasterTileLayer({id: 'tiles-raster', dataId: 'stac-data'});
+  const tile = {data: {minPixelValue: 0, maxPixelValue: 1}};
+  let calls = 0;
+  const unsubscribe = layer.subscribeLoadedTiles(() => calls++);
+  const before = layer.getLoadedTilesVersion();
+  layer.onViewportLoad([tile, null]);
+  t.equal(calls, 1, 'a viewport load notifies the subscriber');
+  t.notEqual(layer.getLoadedTilesVersion(), before, 'the snapshot changes with the tiles');
+  t.deepEqual(layer._loadedTiles, [tile], 'subscribers read the new tiles');
+  unsubscribe();
+  layer.onViewportLoad([]);
+  t.equal(calls, 1, 'an unsubscribed listener is not called');
+  t.end();
+});
+
 test('#RasterTileLayer -> findDefaultLayerProps', t => {
   // Test with raster dataset
   const result = RasterTileLayer.findDefaultLayerProps(MOCK_STAC_DATASET);

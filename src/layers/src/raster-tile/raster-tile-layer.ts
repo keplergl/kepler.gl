@@ -274,6 +274,20 @@ export default class RasterTileLayer extends KeplerLayer {
   _redrawTimeout: ReturnType<typeof setTimeout> | undefined;
   /** Viewport tiles currently held by deck.gl, used for identify / extract */
   _loadedTiles: any[] = [];
+  /** Bumped whenever `_loadedTiles` changes, so UI can recompute pixel statistics. */
+  _loadedTilesVersion = 0;
+  _loadedTilesListeners = new Set<() => void>();
+
+  /** Subscribe to loaded-tile changes; returns an unsubscribe function. */
+  subscribeLoadedTiles = (listener: () => void): (() => void) => {
+    this._loadedTilesListeners.add(listener);
+    return () => {
+      this._loadedTilesListeners.delete(listener);
+    };
+  };
+
+  /** Snapshot for `useSyncExternalStore`: changes whenever the loaded tiles do. */
+  getLoadedTilesVersion = (): number => this._loadedTilesVersion;
   /** Band/preset context for sampling currently loaded tiles */
   _identifyContext: RasterIdentifyContext = {
     isPMTiles: false,
@@ -793,6 +807,8 @@ export default class RasterTileLayer extends KeplerLayer {
    */
   onViewportLoad(tiles: (Tile2DHeader | null)[]): void {
     this._loadedTiles = tiles.filter(Boolean);
+    this._loadedTilesVersion++;
+    this._loadedTilesListeners.forEach(listener => listener());
     this.updateMinMaxPixelValue(tiles);
     const newZRange = computeZRange(tiles);
     if (!newZRange) {
