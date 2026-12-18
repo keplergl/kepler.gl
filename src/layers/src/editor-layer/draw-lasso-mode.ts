@@ -18,7 +18,69 @@ export const LASSO_MIN_VERTEX_DISTANCE_PX = 4;
 /** Ignore lassos whose screen bounds are narrower or shorter than this, in pixels. */
 export const LASSO_MIN_SIZE_PX = 8;
 
+/** On release, drop vertices that stay within this distance of the simplified outline, in pixels. */
+export const LASSO_SIMPLIFY_TOLERANCE_PX = 1.5;
+
+/** Most vertices a finished lasso keeps; the tolerance grows until the outline fits. */
+export const LASSO_MAX_VERTICES = 200;
+
 type ModeEventProps = ModeProps<any>;
+
+function distanceToSegment([x, y]: number[], [x1, y1]: number[], [x2, y2]: number[]): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lengthSquared = dx * dx + dy * dy;
+  const t =
+    lengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / lengthSquared));
+  return Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
+}
+
+/**
+ * Returns the indexes of a closed ring's vertices to keep after Douglas-Peucker simplification
+ * with the given tolerance. The ring is traversed back to its first point, so the closing edge
+ * is simplified too.
+ */
+function simplifyRing(points: number[][], tolerance: number): number[] {
+  const path = [...points, points[0]];
+  const keep = new Array(path.length).fill(false);
+  keep[0] = true;
+  keep[path.length - 1] = true;
+  const stack: [number, number][] = [[0, path.length - 1]];
+  while (stack.length) {
+    const [start, end] = stack.pop() as [number, number];
+    let farthest = -1;
+    let farthestDistance = tolerance;
+    for (let i = start + 1; i < end; i++) {
+      const distance = distanceToSegment(path[i], path[start], path[end]);
+      if (distance > farthestDistance) {
+        farthest = i;
+        farthestDistance = distance;
+      }
+    }
+    if (farthest !== -1) {
+      keep[farthest] = true;
+      stack.push([start, farthest], [farthest, end]);
+    }
+  }
+  // Drop the repeated first point at the end of the path.
+  return keep.slice(0, -1).flatMap((kept, i) => (kept ? [i] : []));
+}
+
+/**
+ * Simplifies a traced screen ring, growing the tolerance until it has at most
+ * LASSO_MAX_VERTICES vertices. Returns the indexes of the vertices to keep.
+ */
+export function simplifyLasso(points: number[][]): number[] {
+  let tolerance = LASSO_SIMPLIFY_TOLERANCE_PX;
+  let indexes = simplifyRing(points, tolerance);
+  while (indexes.length > LASSO_MAX_VERTICES) {
+    tolerance *= 2;
+    indexes = simplifyRing(points, tolerance);
+  }
+  return indexes;
+}
 
 /** A traced path counts as flat when every point is within this distance of one line, in pixels. */
 export const LASSO_MIN_THICKNESS_PX = 1;
@@ -138,8 +200,11 @@ export class DrawLassoMode extends DrawPolygonByDraggingMode {
       return;
     }
     this.addLassoPosition(event);
-    const positions = [...this.getClickSequence()];
-    const isValid = this.isLassoLargeEnough() && enclosesRegion(this.screenSequence);
+    // Screen and map positions are recorded in pairs, so the same indexes select both.
+    const kept = simplifyLasso(this.screenSequence);
+    const positions = kept.map(i => this.getClickSequence()[i]);
+    const isValid =
+      this.isLassoLargeEnough() && enclosesRegion(kept.map(i => this.screenSequence[i]));
     this.resetLasso();
 
     if (isValid) {

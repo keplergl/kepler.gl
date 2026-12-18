@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DrawLassoMode, LASSO_MIN_SIZE_PX, LASSO_MIN_VERTEX_DISTANCE_PX} from './draw-lasso-mode';
+import {
+  DrawLassoMode,
+  LASSO_MAX_VERTICES,
+  LASSO_MIN_SIZE_PX,
+  LASSO_MIN_VERTEX_DISTANCE_PX
+} from './draw-lasso-mode';
 
 type Project = (x: number, y: number) => number[];
 
@@ -203,6 +208,60 @@ describe('DrawLassoMode', () => {
     expect(feature.properties.shape).toBe('Lasso');
     expect(new Set(feature.geometry.coordinates[0].map(String))).toEqual(
       new Set([highZoom(0, 0), highZoom(10, 0), highZoom(10, 10), highZoom(0, 10)].map(String))
+    );
+  });
+
+  test('drops traced points that lie along a straight edge of the finished lasso', () => {
+    const mode = new DrawLassoMode();
+    const props = makeProps();
+    // Trace a 200px square with a point every 10px and sub-pixel hand jitter.
+    const path: number[][] = [];
+    const corners = [
+      [0, 0],
+      [200, 0],
+      [200, 200],
+      [0, 200]
+    ];
+    corners.forEach(([x1, y1], c) => {
+      const [x2, y2] = corners[(c + 1) % corners.length];
+      for (let step = 0; step < 20; step++) {
+        const jitter = step % 2 ? 0.5 : -0.5;
+        const t = step / 20;
+        path.push([
+          x1 + (x2 - x1) * t + (y1 === y2 || step === 0 ? 0 : jitter),
+          y1 + (y2 - y1) * t + (x1 === x2 || step === 0 ? 0 : jitter)
+        ]);
+      }
+    });
+    drag(mode, props, path);
+
+    const [feature] = addedFeatures(props);
+    const ring = feature.geometry.coordinates[0];
+    expect(new Set(ring.map(String))).toEqual(new Set(['0,0', '20,0', '20,20', '0,20']));
+    expect(ring).toHaveLength(5);
+  });
+
+  test(`keeps at most ${LASSO_MAX_VERTICES} vertices for a long, wiggly lasso`, () => {
+    const mode = new DrawLassoMode();
+    const props = makeProps();
+    // 1000 points around a 1000px circle, each pushed 10px in or out.
+    const path = Array.from({length: 1000}, (_, i) => {
+      const angle = (2 * Math.PI * i) / 1000;
+      const radius = 1000 + (i % 2 ? 10 : -10);
+      return [1000 + radius * Math.cos(angle), 1000 + radius * Math.sin(angle)];
+    });
+    drag(mode, props, path);
+
+    const [feature] = addedFeatures(props);
+    expect(feature.properties.shape).toBe('Lasso');
+    const ring = feature.geometry.coordinates[0];
+    expect(ring.length - 1).toBeLessThanOrEqual(LASSO_MAX_VERTICES);
+    expect(ring.length - 1).toBeGreaterThan(8);
+    // The outline still follows the circle.
+    ring.forEach(([x, y]) =>
+      expect(Math.abs(Math.hypot(x * 10 - 1000, y * 10 - 1000) - 1000)).toBeLessThanOrEqual(
+        10 + 1e-9
+      )
     );
   });
 
