@@ -14,7 +14,12 @@ import {
 } from '@deck.gl-community/editable-layers';
 import {PathStyleExtension} from '@deck.gl/extensions';
 
-import {EDITOR_LAYER_ID, EDITOR_MODES, EDITOR_LAYER_PICKING_RADIUS} from '@kepler.gl/constants';
+import {
+  EDITOR_LAYER_ID,
+  EDITOR_MODES,
+  EDITOR_LAYER_PICKING_RADIUS,
+  LASSO_SHAPE
+} from '@kepler.gl/constants';
 import {Viewport, Editor, Feature, FeatureSelectionContext} from '@kepler.gl/types';
 import {generateHashId} from '@kepler.gl/common-utils';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -26,7 +31,7 @@ import {ModifyModeExtended} from './modify-mode-extended';
 import {DrawRectangleModeExtended} from './draw-rectangle-mode-extended';
 import {DrawCircleModeExtended} from './draw-circle-mode-extended';
 import {DrawLineStringModeExtended} from './draw-line-string-mode-extended';
-import {DrawLassoMode, LASSO_SHAPE} from './draw-lasso-mode';
+import {DrawLassoMode} from './draw-lasso-mode';
 import {isDrawingActive} from './editor-layer-utils';
 
 const DEFAULT_COMPOSITE_MODE = new CompositeMode([

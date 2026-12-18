@@ -9,8 +9,7 @@ import type {
   StartDraggingEvent,
   StopDraggingEvent
 } from '@deck.gl-community/editable-layers';
-
-export const LASSO_SHAPE = 'Lasso';
+import {LASSO_SHAPE} from '@kepler.gl/constants';
 
 /** Skip pointer positions closer than this to the last vertex, in screen pixels. */
 export const LASSO_MIN_VERTEX_DISTANCE_PX = 4;

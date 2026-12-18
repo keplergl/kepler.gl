@@ -153,7 +153,8 @@ import {
   getRemoteSourceFormat,
   GEOCODER_DATASET_NAME,
   GEOCODER_ICON_COLOR,
-  GEOCODER_LAYER_ID
+  GEOCODER_LAYER_ID,
+  LASSO_SHAPE
 } from '@kepler.gl/constants';
 import {
   AGGREGATION_COUNT_LAYER_TYPES,
@@ -6487,7 +6488,7 @@ export function setFeaturesUpdater(
       mode:
         lastFeature && lastFeature.properties?.isClosed
           ? // Rectangles and lassos apply their filter right away; that updater sets the mode.
-            ['Rectangle', 'Lasso'].includes(lastFeature.properties?.shape)
+            ['Rectangle', LASSO_SHAPE].includes(lastFeature.properties?.shape)
             ? state.editor.mode
             : EDITOR_MODES.EDIT
           : state.editor.mode

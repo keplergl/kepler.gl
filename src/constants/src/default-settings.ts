@@ -1369,6 +1369,9 @@ export const EDITOR_MODES = {
   EDIT: 'EDIT_VERTEX'
 };
 
+/** `properties.shape` of a polygon drawn with the lasso tool. */
+export const LASSO_SHAPE = 'Lasso';
+
 export const EDITOR_DRAW_MODES: string[] = [
   EDITOR_MODES.DRAW_POLYGON,
   EDITOR_MODES.DRAW_RECTANGLE,
