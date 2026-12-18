@@ -443,6 +443,18 @@ test('#WMSLayer -> getWMSChartValues charts only comparable numeric readings', t
   );
   t.deepEqual(
     getWMSChartValues([
+      {name: 'FID', value: 'coverage.17'},
+      {name: 'TEMPERATURE', value: '-3.5'},
+      {name: 'SALINITY', value: '34'}
+    ]),
+    [
+      {name: 'TEMPERATURE', value: -3.5},
+      {name: 'SALINITY', value: 34}
+    ],
+    'a text identifier does not block the chart'
+  );
+  t.deepEqual(
+    getWMSChartValues([
       {name: 'NAME', value: 'Lake'},
       {name: 'AREA', value: '12'},
       {name: 'DEPTH', value: '4'}
@@ -467,6 +479,47 @@ test('#WMSLayer -> getWMSChartValues charts only comparable numeric readings', t
     [],
     'an empty value is not zero'
   );
+  t.end();
+});
+
+test('#WMSLayer -> pinned chart follows the features in a GetFeatureInfo response', t => {
+  const layer = createWMSLayer();
+  layer.updateLayerVisConfig({allowHover: true});
+  // Parse real XML with jsdom instead of the stub above.
+  const stubParser = global.DOMParser;
+  global.DOMParser = window.DOMParser;
+  const response = members => `<?xml version="1.0" encoding="UTF-8"?>
+<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs" xmlns:gml="http://www.opengis.net/gml" xmlns:ocean="http://ocean">
+  ${members
+    .map(
+      fields =>
+        `<gml:featureMember><ocean:reading>${Object.entries(fields)
+          .map(([name, value]) => `<ocean:${name}>${value}</ocean:${name}>`)
+          .join('')}</ocean:reading></gml:featureMember>`
+    )
+    .join('')}
+</wfs:FeatureCollection>`;
+  const chartFor = xml =>
+    layer.getHoverData({wmsFeatureInfo: layer.parseWMSFeatureInfo(xml)}, null, [], null, {
+      index: 0
+    }).wmsValues;
+
+  t.deepEqual(
+    chartFor(response([{TEMPERATURE: '12.5', SALINITY: '35'}])),
+    [
+      {name: 'TEMPERATURE', value: 12.5},
+      {name: 'SALINITY', value: 35}
+    ],
+    'one feature with numeric readings is charted'
+  );
+  const merged = layer.parseWMSFeatureInfo(response([{TEMPERATURE: '12.5'}, {SALINITY: '35'}]));
+  t.equal(merged.length, 2, 'the table still lists both features');
+  t.deepEqual(
+    layer.getHoverData({wmsFeatureInfo: merged}, null, [], null, {index: 0}).wmsValues,
+    [],
+    'readings from two features are not charted as one'
+  );
+  global.DOMParser = stubParser;
   t.end();
 });
 
