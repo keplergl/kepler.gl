@@ -8,7 +8,7 @@ import {act, fireEvent, render, screen} from '@testing-library/react';
 import {receiveMapConfig, toggleSplitMapViewport, updateMap} from '@kepler.gl/actions';
 import {GLOBE_MAX_LATITUDE, MapSplitMode} from '@kepler.gl/constants';
 import {INITIAL_MAP_STATE, mapStateUpdaters} from '@kepler.gl/reducers';
-import {MapState} from '@kepler.gl/types';
+import {MapState, Viewport} from '@kepler.gl/types';
 import {cameraTransition} from './camera-navigation';
 import {
   MapViewStateContext,
@@ -54,7 +54,11 @@ test('treats the debounced echo of a deck.gl controller view state as the live v
     altitude: 1.5,
     position: [0, 0, 0],
     normalize: true,
-    minPitch: 0
+    minPitch: 0,
+    maxBounds: [
+      [-Infinity, -90],
+      [Infinity, 90]
+    ]
   };
   const read = jest.fn();
   const Consumer = React.memo(() => {
@@ -80,11 +84,17 @@ test('treats the debounced echo of a deck.gl controller view state as the live v
   expect(read).toHaveBeenCalledTimes(2);
 
   // map-container propagates the live view through onViewPortChange with a primary transition.
+  // deck.gl's nested default maxBounds is not kepler's flat Viewport bounds.
   const echo = mapStateUpdaters.updateMapUpdater(
     INITIAL_MAP_STATE,
-    updateMap({...deckView, transitionDuration: 300})
+    updateMap({...deckView, transitionDuration: 300} as unknown as Viewport)
   );
   rerender(tree(echo));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith(deckView);
+
+  // The map state may keep its own bounds instead of deck.gl's default ones.
+  rerender(tree({...echo, maxBounds: undefined}));
   expect(read).toHaveBeenCalledTimes(2);
   expect(read).toHaveBeenLastCalledWith(deckView);
 

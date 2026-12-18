@@ -83,10 +83,12 @@ export const MapViewStateContextProvider = ({
   if (externalState !== mapState) {
     const externalCameras = getExternalCameras(mapState);
     // Recognize a Redux echo of the live view. Compare the raw Redux camera, which keeps the
-    // controller-only keys deck.gl sends (altitude, position, ...), and ignore transition settings.
+    // controller-only keys deck.gl sends (altitude, position, ...). Ignore transition settings,
+    // and `maxBounds`: it limits the camera rather than placing it, and Redux may not store
+    // deck.gl's default form of it.
     const isEcho = (camera: object, index: number) => {
       const cameraKeys = Object.keys(viewStates[index] ?? {}).filter(
-        key => !key.startsWith('transition')
+        key => !key.startsWith('transition') && key !== 'maxBounds'
       );
       return isEqual(pick(camera, cameraKeys), pick(viewStates[index], cameraKeys));
     };
