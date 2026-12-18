@@ -87,14 +87,14 @@ describe('layer opacity transitions', () => {
       const idle = dark ? 1 : 0;
       const opacity = times.flatMap(t => [
         transition({
-          id: `in${t}`,
+          id: 'in' + t,
           startTimeMs: t - 50,
           endTimeMs: t,
           startValue: idle,
           endValue: 1 - idle
         }),
         transition({
-          id: `out${t}`,
+          id: 'out' + t,
           startTimeMs: t + 100,
           endTimeMs: t + 240,
           startValue: 1 - idle,

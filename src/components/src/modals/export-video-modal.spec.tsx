@@ -574,8 +574,7 @@ describe('ExportVideoModal', () => {
       });
       preview.leftDeckRef.current = preview.rightDeckRef.current = {props: {layers: []}};
       const frames = [];
-      const pane = mapIndex =>
-        preview._renderMapCanvas(mapIndex === 0 ? 'left' : 'right', mapIndex);
+      const pane = mapIndex => preview._renderMapCanvas(mapIndex === 0 ? 'left' : 'right', mapIndex);
       for (const [index, camera] of [leftCamera, rightCamera].entries()) {
         const rendered = pane(index);
         expect(rendered.props.$width).toBe(width / 2);
