@@ -1529,6 +1529,7 @@ ${'```'}
     primary: 'Primary',
     bandValues: 'Band values',
     rgbaChannels: 'RGBA channels',
+    reportedValues: 'Reported values',
     variableOverTime: '{variable} over time',
     loadingSeries: 'Loading time series…',
     partialSeries: 'Showing {count, number} of {total, number} time steps around the current time.',

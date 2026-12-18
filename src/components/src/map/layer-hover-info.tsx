@@ -473,6 +473,11 @@ const LayerHoverInfoFactory = () => {
             <RasterBandChart bands={data.rasterBands} isRgba={data.isRgba} />
           </Suspense>
         )}
+        {props.frozen && layer.type === LAYER_TYPES.wms && data.wmsValues?.length > 0 && (
+          <Suspense fallback={null}>
+            <RasterBandChart bands={data.wmsValues} isWms />
+          </Suspense>
+        )}
         {hasFieldsToShow && <StyledDivider />}
       </div>
     );

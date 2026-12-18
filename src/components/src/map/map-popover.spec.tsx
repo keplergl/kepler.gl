@@ -154,6 +154,36 @@ describe('raster pixel chart', () => {
   });
 });
 
+describe('pinned WMS readings', () => {
+  test('charts a numeric GetFeatureInfo response only while pinned', async () => {
+    const layer: Layer = new KeplerGlLayers.WMSLayer({dataId: 'wms'});
+    layer.config.visConfig.allowHover = true;
+    const data = layer.getHoverData(
+      {
+        wmsFeatureInfo: [
+          {name: 'RED BAND', value: '255.0'},
+          {name: 'GREEN BAND', value: '0'}
+        ]
+      },
+      dataContainer,
+      [],
+      undefined,
+      {index: 0}
+    );
+    const hover = renderPopover(
+      {layer, data, fields: [], fieldsToShow: []},
+      false,
+      PopoverWithContent
+    );
+    expect(screen.queryByRole('group', {name: 'Reported values'})).not.toBeInTheDocument();
+    hover.unmount();
+    renderPopover({layer, data, fields: [], fieldsToShow: []}, true, PopoverWithContent);
+    const chart = within(await screen.findByRole('group', {name: 'Reported values'}));
+    expect(chart.getByLabelText('RED BAND: 255')).toBeInTheDocument();
+    expect(chart.getByLabelText('GREEN BAND: 0')).toBeInTheDocument();
+  });
+});
+
 describe('pinned Zarr time series', () => {
   const layer: Layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
   const open = (
