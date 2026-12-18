@@ -381,7 +381,8 @@ const polygonGeometry: Geometry = {
 
 async function renderGeojsonConfigurator(
   geometries: Geometry[],
-  visConfig: Partial<LayerVisConfig> = {}
+  visConfig: Partial<LayerVisConfig> = {},
+  config: Record<string, unknown> = {}
 ) {
   const dataset = new KeplerTable({
     info: {id: 'geometry', label: 'Geometry'},
@@ -399,6 +400,7 @@ async function renderGeojsonConfigurator(
     columns: {geojson: {value: 'geometry', fieldIdx: 0}}
   });
   layer.setInitialLayerConfig(dataset);
+  layer.updateLayerConfig(config);
   layer.updateLayerVisConfig(visConfig);
   const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
   const Configurator = () => {
@@ -478,6 +480,34 @@ test.each([{enable3d: true}, {elevationOffset: 10}])(
     expect(screen.queryByText('Hover Outline Width')).toBeNull();
   }
 );
+
+test('GeoJSON elevation offset by field can turn off Fixed elevation to use its scale and range', async () => {
+  const update = await renderGeojsonConfigurator(
+    [polygonGeometry],
+    {},
+    {
+      elevationOffsetField: {name: 'offset', type: 'real'}
+    }
+  );
+  const fixed = screen.getByLabelText('Fixed elevation');
+  const editRange = screen.getByRole('button', {
+    name: /enter custom value for elevation offset range/i
+  });
+  // Fixed elevation uses raw field values, so the range has no effect.
+  expect(fixed).toBeChecked();
+  expect(editRange).toBeDisabled();
+
+  fireEvent.click(fixed);
+  expect(update).toHaveBeenLastCalledWith({fixedElevation: false});
+  expect(fixed).not.toBeChecked();
+  expect(editRange).toBeEnabled();
+});
+
+test('GeoJSON elevation offset without a field hides Fixed elevation', async () => {
+  await renderGeojsonConfigurator([polygonGeometry], {elevationOffset: 10});
+  expect(screen.queryByLabelText('Fixed elevation')).toBeNull();
+  expect(screen.queryByRole('button', {name: /elevation offset range/i})).toBeNull();
+});
 
 const pointGeometry: Geometry = {type: 'Point', coordinates: [1, 1]};
 const mixedCollection: Geometry = {

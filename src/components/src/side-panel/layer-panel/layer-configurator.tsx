@@ -2031,12 +2031,25 @@ export default function LayerConfiguratorFactory(
                   {...visConfiguratorProps}
                   label={false}
                 />
-              ) : null}
+              ) : (
+                <VisConfigSlider
+                  {...layer.visConfigSettings.elevationOffsetRange}
+                  {...visConfiguratorProps}
+                  label={false}
+                  disabled={visConfig.fixedElevation}
+                />
+              )}
               <ConfigGroupCollapsibleContent>
                 <ChannelByValueSelector
                   channel={layer.visualChannels.elevationOffset}
                   {...layerChannelConfigProps}
                 />
+                {layer.config.elevationOffsetField ? (
+                  <VisConfigSwitch
+                    {...layer.visConfigSettings.fixedElevation}
+                    {...visConfiguratorProps}
+                  />
+                ) : null}
               </ConfigGroupCollapsibleContent>
             </LayerConfigGroup>
           ) : null}
