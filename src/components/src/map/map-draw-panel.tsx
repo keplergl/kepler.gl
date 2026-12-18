@@ -145,13 +145,6 @@ function MapDrawPanelFactory(
                 active={editor.mode === EDITOR_MODES.DRAW_POLYGON}
               />
               <ToolbarItem
-                className="draw-lasso"
-                onClick={() => onSetEditorMode(EDITOR_MODES.DRAW_LASSO)}
-                label="toolbar.lasso"
-                icon={actionIcons.lasso}
-                active={editor.mode === EDITOR_MODES.DRAW_LASSO}
-              />
-              <ToolbarItem
                 className="draw-rectangle"
                 onClick={() => onSetEditorMode(EDITOR_MODES.DRAW_RECTANGLE)}
                 label="toolbar.rectangle"
@@ -164,6 +157,13 @@ function MapDrawPanelFactory(
                 label="toolbar.circle"
                 icon={actionIcons.circle}
                 active={editor.mode === EDITOR_MODES.DRAW_CIRCLE}
+              />
+              <ToolbarItem
+                className="draw-lasso"
+                onClick={() => onSetEditorMode(EDITOR_MODES.DRAW_LASSO)}
+                label="toolbar.lasso"
+                icon={actionIcons.lasso}
+                active={editor.mode === EDITOR_MODES.DRAW_LASSO}
               />
               {enableSketches ? (
                 <>
