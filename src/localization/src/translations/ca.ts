@@ -443,6 +443,7 @@ export default {
     polygon: 'polígon',
     rectangle: 'rectangle',
     circle: 'cercle',
+    lasso: 'llaç',
     copyAll: 'Copia-ho tot',
     convertToLayer: 'Converteix\na capa',
     hide: 'amaga',

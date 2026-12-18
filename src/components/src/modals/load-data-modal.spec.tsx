@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, waitFor} from '@testing-library/react';
+import {fireEvent, render, waitFor, within} from '@testing-library/react';
+import {ThemeProvider} from 'styled-components';
 import {applyMiddleware, createStore} from 'redux';
 import {IntlProvider} from 'react-intl';
 import {Provider} from 'react-redux';
@@ -23,7 +24,9 @@ import {taskMiddleware} from '@kepler.gl/tasks';
 import type {Datasets} from '@kepler.gl/table';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {messages} from '@kepler.gl/localization';
+import {theme} from '@kepler.gl/styles';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import PasteData from './paste-data';
 
 // The real demo factory wires these unrelated actions for other tabs. Their file
 // loaders aren't needed to exercise tab wiring or the Paste import pipeline.
@@ -37,8 +40,8 @@ const LoadDataModal = appInjector.get(LoadDataModalFactory);
 const first = '8928308280fffff';
 const second = '8928308280bffff';
 
-function renderModal(props?: Partial<React.ComponentProps<typeof LoadDataModal>>) {
-  return renderWithTheme(
+function modalElement(props?: Partial<React.ComponentProps<typeof LoadDataModal>>) {
+  return (
     <IntlProvider locale="en" messages={messages.en}>
       <LoadDataModal
         onFileUpload={jest.fn()}
@@ -54,6 +57,10 @@ function renderModal(props?: Partial<React.ComponentProps<typeof LoadDataModal>>
       />
     </IntlProvider>
   );
+}
+
+function renderModal(props?: Partial<React.ComponentProps<typeof LoadDataModal>>) {
+  return renderWithTheme(modalElement(props));
 }
 
 const [, DemoLoadDataModalFactory] = replaceLoadDataModal();
@@ -378,4 +385,248 @@ test('Paste is not offered when replacing another dataset or when no paste handl
   replacement.unmount();
 
   expect(renderModal().queryByText('Paste')).not.toBeInTheDocument();
+});
+
+describe('dropping an image on Load Files', () => {
+  const image = (name = 'overlay.png', size?: number) => {
+    const file = new File(['pixels'], name, {type: 'image/png'});
+    if (size) Object.defineProperty(file, 'size', {value: size});
+    return file;
+  };
+  const drop = (container: HTMLElement, files: File[]) =>
+    fireEvent.change(container.querySelector('.upload-button-input') as HTMLInputElement, {
+      target: {files}
+    });
+
+  test('opens Tilesets > Bitmap with a single image and adds it as a bitmap', async () => {
+    const onFileUpload = jest.fn();
+    const onTilesetAdded = jest.fn();
+    const {container, getByLabelText, getByRole} = renderModal({onFileUpload, onTilesetAdded});
+
+    drop(container, [image()]);
+
+    await waitFor(() => expect(getByLabelText('Name')).toHaveValue('overlay'));
+    expect(getByLabelText('Image source')).toBeDisabled();
+    expect(onFileUpload).not.toHaveBeenCalled();
+    const add = getByRole('button', {name: 'Add Data'});
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    await waitFor(() => expect(onTilesetAdded).toHaveBeenCalledTimes(1));
+    expect(onTilesetAdded.mock.calls[0][0]).toMatchObject({
+      name: 'overlay',
+      type: 'bitmap',
+      metadata: {isDataUri: true}
+    });
+  });
+
+  const addFilesFirst = 'Add the other files first, then drop this image on its own';
+
+  test('asks to add data files dropped with an image first, until nothing is left to add', () => {
+    const onFileUpload = jest.fn();
+    const csv = new File(['a,b\n1,2'], 'points.csv', {type: 'text/csv'});
+    const props = {onFileUpload, fileExtensions: ['csv']};
+    const loading = {loadId: 1, filesToLoad: [csv], fileCache: []} as any;
+    // A stable wrapper keeps the uploader mounted across prop updates.
+    const {container, getByText, queryByLabelText, rerender} = render(modalElement(props), {
+      wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+    });
+
+    drop(container, [csv, image()]);
+    expect(onFileUpload).toHaveBeenCalledWith([csv]);
+    expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+
+    rerender(modalElement({...props, fileLoading: loading}));
+    expect(getByText(addFilesFirst)).toBeInTheDocument();
+    rerender(modalElement({...props, stagedToAdd: [{info: {label: 'points'}, data: {}}]}));
+    expect(getByText(addFilesFirst)).toBeInTheDocument();
+
+    // The CSV failed to load, so the image can now be dropped on its own.
+    rerender(modalElement(props));
+    expect(getByText('Drop images one at a time to add them as a bitmap')).toBeInTheDocument();
+  });
+
+  test('asks for images one at a time when several are dropped, even with the same name', () => {
+    const onFileUpload = jest.fn();
+    const {container, getAllByText, queryByLabelText} = renderModal({onFileUpload});
+
+    drop(container, [image('a.png'), image('a.png'), image('b.png')]);
+
+    expect(getAllByText('Drop images one at a time to add them as a bitmap')).toHaveLength(3);
+    expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+    expect(onFileUpload).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['files are staged', {stagedToAdd: [{info: {label: 'points'}, data: {}}]}],
+    ['files are loading', {fileLoading: {loadId: 1, filesToLoad: [], fileCache: []} as any}]
+  ])('keeps Load Files open and holds a single image while %s', (_, props) => {
+    const onFileUpload = jest.fn();
+    const {container, getByText, queryByLabelText} = renderModal({onFileUpload, ...props});
+
+    drop(container, [image()]);
+
+    expect(getByText(addFilesFirst)).toBeInTheDocument();
+    expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+    expect(onFileUpload).not.toHaveBeenCalled();
+  });
+
+  test('marks an unsupported file named like an object key as unsupported', () => {
+    const {container, getByText} = renderModal();
+
+    drop(container, [new File(['x'], 'constructor', {type: 'application/octet-stream'})]);
+
+    expect(getByText('Unsupported file type or format')).toBeInTheDocument();
+  });
+
+  test.each([
+    ['a single image', [image()]],
+    ['several images', [image('a.png'), image('b.png')]]
+  ])('passes %s to apps that filter files themselves', (_, files) => {
+    const onFileUpload = jest.fn();
+    const {container, queryByLabelText, queryByText} = renderModal({
+      onFileUpload,
+      disableExtensionFilter: true
+    });
+
+    drop(container, files);
+
+    expect(onFileUpload).toHaveBeenCalledWith(files);
+    expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+    expect(queryByText(/one at a time|on its own/)).not.toBeInTheDocument();
+  });
+
+  test('does not bring back a cleared image after switching tile types', async () => {
+    const {container, getByLabelText, getByRole, queryByRole} = renderModal();
+
+    drop(container, [image()]);
+    await waitFor(() => expect(getByLabelText('Image source')).toBeDisabled());
+    fireEvent.click(getByRole('button', {name: 'Clear image'}));
+
+    const types = within(container.querySelector('.tileset-type') as HTMLElement);
+    fireEvent.click(types.getByText('Vector Tile'));
+    fireEvent.click(types.getByText('Bitmap'));
+
+    // Give the remounted form time to read a file, if it was handed one again.
+    await expect(
+      waitFor(() => expect(getByLabelText('Image source')).toBeDisabled(), {timeout: 300})
+    ).rejects.toThrow();
+    expect(getByLabelText('Image source')).toBeEnabled();
+    expect(getByLabelText('Image source')).toHaveValue('');
+    expect(queryByRole('button', {name: 'Clear image'})).not.toBeInTheDocument();
+  });
+
+  test('shows the Bitmap size error for an image over 10 MB', async () => {
+    const {container, getByRole, findByRole} = renderModal();
+
+    drop(container, [image('huge.png', 10 * 1024 * 1024 + 1)]);
+
+    expect(await findByRole('alert')).toHaveTextContent('Image is too large (max 10MB).');
+    expect(getByRole('button', {name: 'Add Data'})).toBeDisabled();
+  });
+
+  test.each(['replacing a dataset', 'the bitmap layer is disabled'])(
+    'rejects images as unsupported when %s',
+    reason => {
+      const {enableBitmapLayer} = getApplicationConfig();
+      if (reason === 'the bitmap layer is disabled') {
+        initApplicationConfig({enableBitmapLayer: false});
+      }
+      try {
+        const onFileUpload = jest.fn();
+        const {container, getByText, queryByLabelText} = renderModal({
+          onFileUpload,
+          ...(reason === 'replacing a dataset' ? {replaceDatasetId: 'existing'} : {})
+        });
+
+        drop(container, [image()]);
+
+        expect(getByText('Unsupported file type or format')).toBeInTheDocument();
+        expect(queryByLabelText('Image source')).not.toBeInTheDocument();
+        expect(onFileUpload).not.toHaveBeenCalled();
+      } finally {
+        initApplicationConfig({enableBitmapLayer});
+      }
+    }
+  );
+});
+
+describe('Paste input', () => {
+  function renderPaste(fileLoading: React.ComponentProps<typeof PasteData>['fileLoading'] = false) {
+    const onAddPastedData = jest.fn();
+    const view = renderWithTheme(
+      <IntlProvider locale="en" messages={messages.en}>
+        <PasteData onAddPastedData={onAddPastedData} fileLoading={fileLoading} />
+      </IntlProvider>
+    );
+    const input = view.getByRole('textbox', {name: 'Paste data'});
+    const paste = (value: string) => fireEvent.change(input, {target: {value}});
+    const add = () => fireEvent.submit(input.closest('form')!);
+    return {...view, onAddPastedData, paste, add};
+  }
+
+  test.each([
+    ['an H3 column heading', 'hex_id', `hex_id\n${first}\n${second}`],
+    ['a plain word heading', 'name', 'name\nAlice\nBob']
+  ])('reads a single column with %s as CSV, not as H3 IDs', (_, heading, csv) => {
+    const {paste, add, onAddPastedData, queryByRole} = renderPaste();
+
+    paste(csv);
+    expect(queryByRole('status')).not.toBeInTheDocument();
+    add();
+
+    expect(onAddPastedData).toHaveBeenCalledTimes(1);
+    const [{info, data}] = onAddPastedData.mock.calls[0];
+    expect(info).toMatchObject({label: 'Pasted CSV', format: 'csv'});
+    expect(data.fields.map(field => field.name)).toEqual([heading]);
+    expect(data.rows).toHaveLength(2);
+  });
+
+  test('rejects CSV rows with more columns than the header, then clears the error on edit', () => {
+    const {paste, add, onAddPastedData, getByRole, queryByRole} = renderPaste();
+
+    paste('name,count\nA,1\nB,2,3');
+    add();
+    expect(onAddPastedData).not.toHaveBeenCalled();
+    expect(getByRole('status')).toHaveTextContent('Enter CSV with column headers');
+    expect(getByRole('textbox', {name: 'Paste data'})).toHaveAttribute('aria-invalid', 'true');
+
+    paste('name,count\nA,1\nB,2');
+    expect(queryByRole('status')).not.toBeInTheDocument();
+    add();
+    expect(onAddPastedData).toHaveBeenCalledTimes(1);
+  });
+
+  test('reports a single invalid H3 ID in the singular', () => {
+    const {paste, getByRole} = renderPaste();
+
+    paste('not-a-cell');
+
+    expect(getByRole('status')).toHaveTextContent(/^1 invalid H3 cell ID: not-a-cell$/);
+    expect(getByRole('button', {name: 'Add Data'})).toBeDisabled();
+  });
+
+  test('lists at most five invalid H3 examples and shortens long ones', () => {
+    const {paste, getByRole} = renderPaste();
+    const long = 'x'.repeat(45);
+
+    paste([first, long, 'b1', 'b2', 'b3', 'b4', 'b5'].join(' '));
+
+    expect(getByRole('status')).toHaveTextContent(
+      `6 invalid H3 cell IDs: ${'x'.repeat(40)}…, b1, b2, b3, b4`
+    );
+  });
+
+  test('does not add data while files are loading', () => {
+    const {paste, add, onAddPastedData, getByRole} = renderPaste({
+      loadId: 1,
+      filesToLoad: [],
+      fileCache: []
+    } as any);
+
+    paste('name,count\nA,1');
+    expect(getByRole('button', {name: 'Add Data'})).toBeDisabled();
+    add();
+
+    expect(onAddPastedData).not.toHaveBeenCalled();
+  });
 });

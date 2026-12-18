@@ -1,45 +1,40 @@
-# kepler.gl plugin for AI assistants
+# kepler.gl for AI assistants
 
-One plugin, two skills, three client manifests. It replaces the former `skill/`
-directory (the Python-only skill, version 0.0.1) and carries the `map.*` app
-skill that ships with `src/mcp/`.
+Ask “Plot the stores in stops.csv, color them by visits and save an interactive HTML map.”
+The default plugin creates an HTML file without starting a local server.
+Use the optional **kepler.gl Live** plugin to open an editable map in a browser.
 
-| Skill | Surface | Use it when |
-|-------|---------|-------------|
-| [`keplergl-python`](skills/keplergl-python/SKILL.md) | The `keplergl` Python package (>= 0.4.0) | The deliverable is a Python script or a standalone HTML map |
-| [`kepler-gl-app`](skills/kepler-gl-app/SKILL.md) | A running kepler.gl app that exposes the `map.*` commands | The user is looking at an open map and asks to change it |
+| Request | Skill | Requirements |
+| --- | --- | --- |
+| CSV points, heatmaps, hexagons, arcs and GeoJSON | [interactive-maps](skills/interactive-maps/SKILL.md) | Python 3.9+ standard library |
+| Python scripts, DataFrames or custom layers | [keplergl-python](skills/keplergl-python/SKILL.md) | keplergl >= 0.4.0 |
+| Edit a connected WebMCP or manually configured map | [kepler-gl-app](skills/kepler-gl-app/SKILL.md) | Existing map connection |
+| Start a new editable map | live-map in kepler-gl-live | Node 24, npm 11 and a local browser |
+| Direct an animated map or export a video | animation-storytelling in kepler-gl-live | Live and a browser with video export support |
 
-The two surfaces name the same layer differently — H3 is `hexagonId` in a Python
-config but `h3` over MCP, and hexbin is `hexagon` on both. Each skill carries the
-same cross-surface reference tables; see [Shared content](#shared-content).
-
-## Layout
-
-```text
-plugins/kepler.gl/
-├── .claude-plugin/plugin.json   Claude Code manifest (skills/ is auto-discovered)
-├── plugin.json                  portable Agent Plugins manifest (Codex; UI under extensions.com.openai)
-├── .cursor-plugin/plugin.json   Cursor manifest
-├── skills/
-│   ├── keplergl-python/         SKILL.md + references/
-│   └── kepler-gl-app/           SKILL.md
-├── assets/                      icon-small.svg, icon-large.svg
-└── README.md
-```
-
-`src/mcp/skill/kepler/` and the plugin's own contents are checked together by
-`scripts/validate-plugin-manifests.js`; see [Validation](#validation).
+HTML files contain the entire input dataset, including fields outside the tooltip.
+Remove sensitive fields before sharing. Viewing requires WebGL and internet access
+to load libraries, styles, fonts and map tiles. For example, from this plugin directory run
+`python3 skills/interactive-maps/scripts/render.py point stops.csv stores.html --color-by visits`.
+Choose a fresh output filename.
 
 ## Install
 
 The marketplace files live at the repository root: `.claude-plugin/marketplace.json`
 for Claude Code and `.agents/plugins/marketplace.json` for Codex.
 
+The marketplace ID remains `kepler-gl`. Existing users can update it and
+keep their current plugin ID and Python and app skill names. If switching
+from the preview marketplace, disable the old preview plugins first to avoid
+duplicate skills and MCP connections. Install either plugin or both.
+
 ### Claude Code
 
 ```bash
 claude plugin marketplace add keplergl/kepler.gl
 claude plugin install kepler-gl@kepler-gl
+# Optional editable browser sessions
+claude plugin install kepler-gl-live@kepler-gl
 ```
 
 ### Codex
@@ -47,6 +42,8 @@ claude plugin install kepler-gl@kepler-gl
 ```bash
 codex plugin marketplace add keplergl/kepler.gl
 codex plugin add kepler-gl@kepler-gl
+# Optional editable browser sessions
+codex plugin add kepler-gl-live@kepler-gl
 ```
 
 Or run `codex`, then `/plugins` to enable it interactively.
@@ -62,6 +59,7 @@ marketplace that serves it).
 Clients without a plugin loader can take a single skill directly:
 
 ```bash
+cp -R plugins/kepler.gl/skills/interactive-maps ~/.claude/skills/
 cp -R plugins/kepler.gl/skills/keplergl-python ~/.claude/skills/
 cp -R plugins/kepler.gl/skills/kepler-gl-app ~/.agents/skills/
 ```
@@ -75,9 +73,9 @@ execute against the live map. That is how harnesses without WebMCP (Codex
 Desktop, the Codex CLI, Claude Code) reach the map. Agents with a built-in
 browser can instead use the page's WebMCP registration.
 
-The plugin installs skills; register the MCP server separately. It currently
-ships no `.mcp.json` (Claude) or `mcp.json` (portable). The checkout setup below
-does not require publishing a new kepler.gl version.
+The base plugin has no MCP server. Live includes its own launcher and opens
+https://kepler.gl/demo. Use the following manual configuration only when
+connecting a local development build.
 
 ### Connect Codex to a local map
 
@@ -130,78 +128,71 @@ If a tool reports that no map is connected, reopen the bridge link and check
 that the demo is running at the configured `--map-url`. If port 8765 is already
 in use, stop the other bridge process before restarting this one.
 
-### Packaged server
+## Maintaining the plugins
 
-Once the package is published, add both files with the same server, bump the
-plugin version, and update this section:
+Keep the four shared blocks in `keplergl-python` and `kepler-gl-app` identical.
+The app skill wraps the command guide from `src/mcp/skill/kepler/SKILL.md` in
+plugin-specific discovery metadata and a cross-surface appendix. Copy the guide
+verbatim to the Live fallback in `plugins/kepler-gl-live/skills/live-map/references/map-management.md`
+when the upstream guide changes. Keep each installed plugin self-contained.
+The validator checks both copies, catalog paths, skills and client metadata.
 
-```json
-{
-  "mcpServers": {
-    "kepler": {"command": "npx", "args": ["-y", "@kepler.gl/mcp"]}
-  }
-}
+Run from the repository root with the pinned Node version and Python 3.9+.
+
+```sh
+node scripts/validate-plugin-manifests.js
+node --test test/plugins/bridge.test.cjs
+python3 -m unittest discover -s test/plugins
+python3 scripts/package-plugin.py dist/plugins
 ```
 
-## Shared content
-
-The two skills carry four identical blocks, marked in each `SKILL.md`:
-
-```markdown
-<!-- shared:layer-types -->
-...
-<!-- /shared:layer-types -->
-```
-
-`layer-types`, `basemaps`, `trip`, and `palettes` describe kepler.gl facts that
-hold for both surfaces. They are copied, not extracted into a `shared/`
-directory: each skill stays a self-contained folder that can be installed alone.
-The validator fails when the copies drift, so edit both `SKILL.md` files in the
-same commit. If these blocks grow, moving them into a generated include is the
-next step.
-
-## App skill source of truth
-
-`src/mcp/skill/kepler/SKILL.md` is served verbatim by `@kepler.gl/mcp` and the
-demo app, so it stays the source of truth. The plugin's
-`skills/kepler-gl-app/SKILL.md` is that body verbatim, wrapped in frontmatter
-and followed by a cross-surface appendix. Edit the source, then re-copy the body
-— the validator checks that the plugin copy still starts with it.
-
-Skill metadata lives in the `SKILL.md` frontmatter only. `skill.yaml` stays in
-`src/mcp/skill/kepler/` because the npm package exports it, but it is not copied
-here: no plugin client reads it, and a second metadata file in the same folder
-would silently disagree with the frontmatter. The validator instead requires the
-frontmatter description to equal `skill.yaml`'s.
-
-## Validation
+For a local marketplace test, pass the absolute repository path in place of
+`keplergl/kepler.gl` in the marketplace commands above. Use fresh client profiles.
+After installing both plugins, optionally run `python3 test/plugins/trigger.py codex html`
+or `python3 test/plugins/trigger.py claude live`. For a trusted Claude checkout,
+append `--claude-plugins plugins` to load both directories directly. This option
+grants access to the renderer directory and preapproves skill reads, Python,
+file inspection and, for the Live case, browser and layer operations. These checks use your signed-in
+model account, consume usage and create a temporary directory. Allow the client
+to read the plugin scripts and run Python. Live opens a browser and may require
+local network approval. The test checks the skill call and resulting artifact.
+The attached case uses an in-memory WebMCP tool fixture and requires an edit
+followed by a readback without any browser launch. Live checks the requested
+color field separately from what the final dataset context can confirm.
+The Python case checks script structure without running the generated script.
+See `test/plugins/prompts.json` for all unbranded prompts. The optional
+`bloom`, `ridge` and `beacons` cases use the same runner. Install FFmpeg
+(including ffprobe) and run one case at a time with the map tab active.
 
 ```bash
-node scripts/validate-plugin-manifests.js
+python3 test/plugins/trigger.py codex bloom
+python3 test/plugins/trigger.py claude ridge --claude-plugins plugins
+python3 test/plugins/trigger.py codex beacons
 ```
 
-It checks that the three manifests parse, agree on `name`/`version`/`description`,
-and follow their own rules (Agent Plugins `$schema` and name grammar, OpenAI
-interface metadata and asset paths, Cursor's closed field set and
-`author`/`logo`, Claude's kebab-case plugin id); that every skill directory has
-a `SKILL.md` whose frontmatter name matches the directory; that both
-marketplaces point at `./plugins/kepler.gl`; that the shared blocks match; that
-the app skill tracks `src/mcp`; and that every reference link resolves. It needs
-only Node — no dependencies.
+Each run opens a fresh map, imports a small embedded project, authors tracks,
+previews two times and saves a three-second WebM. For these cases the trusted
+Claude option also allows project import, timeline editing, previews, native
+export, file copying and video inspection. The verifier checks the negotiated
+session, track values, preview times, completed job and decoded video. The
+ordinary plugin unit tests need neither model credentials nor a video encoder.
 
-Where the Claude CLI is available, `claude plugin validate plugins/kepler.gl
---strict` and `claude plugin validate .claude-plugin/marketplace.json --strict`
-are the authoritative checks for the Claude side.
+The fixtures are independent excerpts inspired by Igor Dykhta’s #30DayMapChallenge
+[New York](https://www.linkedin.com/feed/update/urn:li:activity:7529267302601486336/),
+[Hawai‘i](https://www.linkedin.com/feed/update/urn:li:activity:7529544197813526528/)
+and [Ouessant](https://www.linkedin.com/feed/update/urn:li:activity:7529726678344998912/)
+posts. They contain 48 locations from the [NYC 2015 Street Tree Census](https://data.cityofnewyork.us/d/uvpi-gqnh),
+120 H3 cells sampled from [NOAA ETOPO 2022](https://www.ncei.noaa.gov/products/etopo-global-relief-model),
+and five lighthouse locations (© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+ODbL). The short beacon trial lights the five layers in sequence. The layer
+opacity unit test checks repeated flashes and occultations over 24 seconds.
 
 ## Release
 
-Versions are tracked in all three manifests and must match. To publish:
-
-```bash
-git tag plugin-v0.1.0
-git push origin plugin-v0.1.0
-```
-
-`.github/workflows/publish-plugin.yml` validates the manifests, builds one zip
-per client and a source zip, and attaches them to the GitHub release. This
-supersedes the old `skill-v*` tag and `publish-skill.yml` workflow.
+Keep each plugin's version identical across its own manifests. The workflow builds
+client-specific ZIPs and a source ZIP. The base plugin includes Cursor support.
+A `plugin-v<version>` tag selects only the base plugin. A `plugin-live-v<version>`
+tag selects only Live. A version mismatch stops packaging. Check the intended
+release locally with `python3 scripts/package-plugin.py dist/check --tag plugin-v0.2.0`.
+Each build prints its ZIP paths under a separate tag directory such as
+`dist/check/plugin-v0.2.0/`. Use only the files listed for this build.
