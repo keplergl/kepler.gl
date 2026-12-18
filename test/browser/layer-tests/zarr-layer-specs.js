@@ -1042,6 +1042,105 @@ test('#ZarrLayer -> getTimeWindow bounds long time series around the displayed s
   t.end();
 });
 
+test('#ZarrLayer -> getTimeWindow starts long windows on a time chunk boundary', t => {
+  const chunks = ({start, stop}, chunk) =>
+    Math.floor((stop - 1) / chunk) - Math.floor(start / chunk) + 1;
+  const window = getTimeWindow(10000, 5000, 128 * 16, 16);
+  t.deepEqual(window, {start: 3984, stop: 6024}, 'moves the start forward onto a chunk boundary');
+  t.equal(chunks(window, 16), 128, 'a 128-chunk window reads 128 chunks, not 129');
+  t.ok(window.start <= 5000 && 5000 < window.stop, 'keeps the displayed step');
+  const end = getTimeWindow(301, 300, 256, 2);
+  t.deepEqual(end, {start: 46, stop: 301}, 'clamping at the end keeps the last step');
+  t.equal(chunks(end, 2), 128, 'and stays within the chunk budget');
+  t.deepEqual(
+    getTimeWindow(10000, 5000, 2048, 4096),
+    {start: 3976, stop: 6024},
+    'a chunk larger than half the window leaves the start unchanged'
+  );
+  t.end();
+});
+
+test('#ZarrLayer -> pin reads each time chunk once, at most four per request', async t => {
+  const layer = new ZarrLayer({dataId: 'zarr-dataset', visConfig: {dimensionIndexes: {time: 301}}});
+  const shape = [600, 2, 2];
+  const array = await zarr.create(new Map(), {
+    shape,
+    chunkShape: [2, 2, 2],
+    dtype: 'float32',
+    dimensionNames: ['time', 'y', 'x'],
+    attributes: {
+      'spatial:dimensions': ['y', 'x'],
+      'spatial:transform': [1, 0, 350, 0, -1, 2],
+      'spatial:shape': [2, 2],
+      'proj:code': 'EPSG:4326'
+    },
+    codecs: [{name: 'bytes', configuration: {endian: 'little'}}]
+  });
+  const values = new Float32Array(2400);
+  for (let i = 0; i < 600; i++) values[4 * i + 3] = i;
+  await zarr.set(array, null, {data: values, shape, stride: [4, 2, 1]});
+  const time = {
+    ...TIME_DIMENSION,
+    size: 600,
+    values: Array.from({length: 600}, (_, i) => T0 + i * DAY)
+  };
+  const variable = {...TEMPERATURE, timeDimension: time, nonSpatialDims: [time]};
+  const runtime = await layer._loadRuntime();
+  const reads = [];
+  layer._runtime = {
+    ...runtime,
+    get: (arr, slice, options) => {
+      reads.push(slice[0]);
+      return runtime.get(arr, slice, options);
+    }
+  };
+  layer._node = array;
+  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  const deck = layer
+    .renderLayer({
+      data: {metadata: MOCK_ZARR_DATASET.metadata, variable},
+      mapState: {},
+      idx: 0,
+      interactionConfig: {tooltip: {enabled: true}},
+      visible: true
+    })[0]
+    .clone({
+      epsgResolver: async () => ({
+        projName: 'longlat',
+        datumCode: 'WGS84',
+        units: 'degree',
+        a: 6378137
+      })
+    });
+  deck.state = {};
+  await deck._parseZarr();
+  const info = {layer: deck, picked: true, coordinate: [-8.5, 0.5], object: 1};
+  deck.onClick(info, {});
+  const query = layer.getHoverData(info.object)?.zarrTimeSeries;
+  const points = await query.read(new AbortController().signal);
+
+  const read = reads.flatMap(({start, stop}) => {
+    const first = Math.floor(start / 2);
+    return Array.from({length: Math.floor((stop - 1) / 2) - first + 1}, (_, i) => first + i);
+  });
+  t.ok(
+    reads.every(({start, stop}) => Math.floor((stop - 1) / 2) - Math.floor(start / 2) < 4),
+    'each request touches at most four chunks'
+  );
+  t.equal(new Set(read).size, read.length, 'no chunk is downloaded twice');
+  t.ok(read.length <= 128, `stays within the chunk budget (${read.length} chunks)`);
+  t.equal(query.window.count, points.length, 'the reported window matches the samples read');
+  t.ok(
+    points.some(point => point.y === 301),
+    'the window still includes the displayed step'
+  );
+  t.ok(
+    points.every(point => point.y === (point.x - T0) / DAY),
+    'every sample comes from its own time step'
+  );
+  t.end();
+});
+
 test('#ZarrLayer -> renderLayer forwards default and custom map parameters to every slice', async t => {
   const layer = new ZarrLayer({dataId: 'zarr-dataset'});
   await layer._loadRuntime();
