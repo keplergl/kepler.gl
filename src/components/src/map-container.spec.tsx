@@ -40,6 +40,7 @@ import {getFlatExportLayers} from './modals/hubble-utils';
 import {StateWFiles} from 'test/helpers/mock-state';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
+import {MAX_RULER_DRAFT_POINTS} from './annotations/annotation-ruler-draft';
 import {
   computeDeckLayers,
   INITIAL_MAP_STATE,
@@ -2047,6 +2048,21 @@ describe('ruler measuring', () => {
     // Drawing clicks never select features or reach the embedding app.
     expect(onLayerClick).not.toHaveBeenCalled();
     expect(hostOnClick).not.toHaveBeenCalled();
+  });
+
+  test('adds the ruler on the click that reaches the most points it can keep', () => {
+    const points = Array.from(
+      {length: MAX_RULER_DRAFT_POINTS - 1},
+      (_, i) => [start[0], start[1] + i / 1000] as [number, number]
+    );
+    const {map, click, addAnnotation} = setupDrawing(points);
+    click(end);
+    expect(map.state.rulerDraft).toBeNull();
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+    const [ruler] = addAnnotation.mock.calls[0];
+    expect(ruler.anchorPoint).toEqual(points[0]);
+    expect(ruler.waypoints).toEqual(points.slice(1));
+    expect(ruler.endPoint).toEqual(end);
   });
 
   test('finishing with only the first point adds nothing', () => {

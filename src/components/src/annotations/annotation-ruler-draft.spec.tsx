@@ -8,6 +8,7 @@ import {WebMercatorViewport} from '@deck.gl/core';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {theme} from '@kepler.gl/styles';
 import {
+  MAX_RULER_DRAFT_POINTS,
   RulerDraftOverlay,
   addRulerDraftPoint,
   makeRulerDraftPreview,
@@ -59,6 +60,18 @@ describe('ruler drawing', () => {
       points,
       finish: true
     });
+  });
+
+  test('finishes on the click that places the last point a ruler can keep', () => {
+    const points = Array.from(
+      {length: MAX_RULER_DRAFT_POINTS - 1},
+      (_, i) => [i / 10, 0] as [number, number]
+    );
+    const last = clickAt(points, [0, 5]);
+    expect(last.finish).toBe(true);
+    expect(last.points).toHaveLength(MAX_RULER_DRAFT_POINTS);
+    expect(last.points[last.points.length - 1]).toEqual([0, 5]);
+    expect(clickAt(points.slice(1), [0, 5]).finish).toBe(false);
   });
 
   test('ignores clicks without a map position', () => {

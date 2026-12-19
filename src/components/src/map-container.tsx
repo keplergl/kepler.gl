@@ -827,15 +827,14 @@ export default function MapContainerFactory(
       if (!points) return;
       const next = addRulerDraftPoint(points, coordinate, screenPoint, viewport);
       if (next.finish) {
-        this._finishRulerDraft();
+        this._finishRulerDraft(next.points);
       } else if (next.points !== points) {
         this.setState({rulerDraft: next.points});
       }
     }
 
     /** Add the drawn ruler as one annotation; fewer than two points just ends drawing. */
-    _finishRulerDraft = () => {
-      const points = this.state.rulerDraft;
+    _finishRulerDraft = (points: RulerDraftPoints | null = this.state.rulerDraft) => {
       if (!points) return;
       const config = rulerDraftToAnnotation(points, this.props.index ?? 0);
       this.setState({rulerDraft: null});

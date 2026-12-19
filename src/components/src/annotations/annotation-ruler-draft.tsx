@@ -13,6 +13,7 @@ import {
 } from '@kepler.gl/constants';
 import AnnotationNode from './annotation-node';
 import AnnotationText from './annotation-text';
+import {MAX_RULER_WAYPOINTS} from '@kepler.gl/utils';
 import {MapViewport} from './annotation-utils';
 
 /** A click this close (px) to the last point finishes the ruler. */
@@ -39,9 +40,13 @@ function normalizeLongitude(lng: number): number {
   return lng >= -180 && lng <= 180 ? lng : ((((lng + 180) % 360) + 360) % 360) - 180;
 }
 
+/** Most points a drawn ruler takes: its two ends and every waypoint it can keep. */
+export const MAX_RULER_DRAFT_POINTS = MAX_RULER_WAYPOINTS + 2;
+
 /**
  * Handle a map click while drawing. A click on the last point finishes, which
- * also makes a double-click finish; any other click adds a point.
+ * also makes a double-click finish; any other click adds a point. The click
+ * that places the last point a ruler can keep also finishes it.
  */
 export function addRulerDraftPoint(
   points: RulerDraftPoints,
@@ -57,7 +62,8 @@ export function addRulerDraftPoint(
       return {points, finish: true};
     }
   }
-  return {points: [...points, [coordinate[0], coordinate[1]]], finish: false};
+  const next: RulerDraftPoints = [...points, [coordinate[0], coordinate[1]]];
+  return {points: next, finish: next.length >= MAX_RULER_DRAFT_POINTS};
 }
 
 /** Drop the last placed point; null once nothing is left, which cancels drawing. */
