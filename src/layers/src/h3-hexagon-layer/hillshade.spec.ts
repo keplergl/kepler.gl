@@ -27,6 +27,23 @@ test('flat, missing and isolated samples keep the original fill', () => {
   }
 });
 
+test('uppercase and mixed-case H3 cells retain their original keys and slopes', () => {
+  const read = (row: (typeof rows)[number]) => row.index * 100;
+  const reference = h3Gradients(rows, read);
+  expect(reference.get(id)).toBeDefined();
+  for (const mixed of [false, true]) {
+    const sample = rows.map(row => ({
+      ...row,
+      id: mixed && row.index % 2 ? row.id : row.id.toUpperCase()
+    }));
+    const slopes = h3Gradients(sample, read);
+    for (const cell of sample) {
+      expect(slopes.get(cell.id)).toEqual(reference.get(cell.id.toLowerCase()));
+    }
+    expect(h3Gradients(sample.slice(0, 3), read).size).toBe(0);
+  }
+});
+
 test('insufficient same-resolution neighbors leave sparse or mixed cells unshaded', () => {
   const sparse = rows.slice(0, 3);
   const mixed = [...sparse, ...rows.slice(3).map(row => ({...row, id: cellToParent(row.id, 6)}))];

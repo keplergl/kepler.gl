@@ -12,7 +12,11 @@ export function h3Gradients(
   const cells = new Map<string, {cell: HexagonIdLayerData; value: number}>();
   for (const cell of rows) {
     const value = read(cell);
-    if (typeof value === 'number' && Number.isFinite(value)) cells.set(cell.id, {cell, value});
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      // gridDisk returns lowercase IDs. The renderer looks up the original row ID.
+      const id = typeof cell.id === 'string' ? cell.id.toLowerCase() : cell.id;
+      cells.set(id, {cell, value});
+    }
   }
   const slopes = new Map<string, [number, number]>();
   for (const [id, {cell, value}] of cells) {
@@ -34,7 +38,7 @@ export function h3Gradients(
     }
     // gridDisk only supplies same-resolution neighbors. Avoid inferring relief
     // from an isolated pair or a narrow strip of samples.
-    if (neighbors >= 3 && distance) slopes.set(id, [east / distance, north / distance]);
+    if (neighbors >= 3 && distance) slopes.set(cell.id, [east / distance, north / distance]);
   }
   return slopes;
 }
