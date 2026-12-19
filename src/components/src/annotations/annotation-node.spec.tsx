@@ -21,7 +21,11 @@ import {
   getElevationGuide,
   getVerticalScaleGeometry,
   isAnnotationVisibleOnGlobe,
-  movePoint
+  movePoint,
+  getRulerSegmentMidpoint,
+  insertRulerVertex,
+  moveRulerVertex,
+  removeRulerVertex
 } from './annotation-utils';
 // @ts-ignore Experimental export is missing from the repository's deck.gl type augmentation.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
@@ -907,4 +911,121 @@ test('scale geometry shares projections across overlays and refreshes for change
   const hidden = {...point, anchorPoint: [180, 0] as [number, number]};
   expect(getVerticalScaleGeometry(hidden, globe)?.ticks).toHaveLength(5);
   expect(getVerticalScaleGeometry(hidden, globe, true)?.ticks).toHaveLength(0);
+});
+
+describe('multi-segment rulers', () => {
+  const projected: MapViewport = {...viewport, project: ([x, y]) => [x * 100, y * 100]};
+  const path = {
+    ...rulerAnnotation,
+    anchorPoint: [0, 0],
+    waypoints: [[1, 0]],
+    endPoint: [1, 3]
+  } as typeof rulerAnnotation;
+  const renderPath = (annotation: Annotation, mapViewport: MapViewport, globe = false) =>
+    render(
+      <svg>
+        <AnnotationNode
+          annotation={annotation}
+          viewport={mapViewport}
+          isGlobeEnabled={globe}
+          isEditing={false}
+          isSelected={false}
+        />
+      </svg>
+    ).container;
+
+  test('draws through every point and labels the middle of the total length', () => {
+    const marker = makeMarker(path, projected) as RulerAnnotationMarker;
+    expect(marker.vertices).toEqual([
+      [0, 0],
+      [100, 0],
+      [100, 300]
+    ]);
+    // Half of the 4° path lies a third of the way along the second segment.
+    expect(marker.mx).toBeCloseTo(100);
+    expect(marker.my).toBeCloseTo(100);
+    expect(marker.labelAngle).toBe(90);
+    expect(
+      renderPath(path, projected).querySelector('[data-annotation-part="ruler-line"]')
+    ).toHaveAttribute('d', 'M0,0 L100,0 L100,300');
+  });
+
+  test('measures the geodesic length of the whole path', () => {
+    const styled = {...path, rulerStyle: {...DEFAULT_RULER_STYLE}};
+    const straight = {...styled, waypoints: undefined, endPoint: [4, 0]} as typeof styled;
+    expect(getRulerDistanceLabel(styled)).toBe(getRulerDistanceLabel(straight));
+    expect(getRulerDistanceLabel(styled)).toBe('444.8 km');
+  });
+
+  test('does not offset a multi-segment path as a dimension line', () => {
+    const container = renderPath(
+      {...path, rulerStyle: {...DEFAULT_RULER_STYLE, offset: 24, dimensionLine: true}},
+      projected
+    );
+    expect(container.querySelector('[data-annotation-part="dimension-ticks"]')).toBeNull();
+    expect(
+      container.querySelector('[data-annotation-part="ruler-line"]')?.parentElement
+    ).toHaveAttribute('transform', 'translate(0,0)');
+  });
+
+  test('splits a globe path where it passes behind the horizon and marks both visible ends', () => {
+    const globe = new GlobeViewport({longitude: 0, latitude: 0, zoom: 0, width: 800, height: 600});
+    const around = {
+      ...path,
+      anchorPoint: [0, 0],
+      waypoints: [[150, 0]],
+      endPoint: [10, 10],
+      lineStyle: {dash: 'solid', cap: 'round', dashScale: 1, startMarker: 'dot', endMarker: 'arrow'}
+    } as typeof rulerAnnotation;
+    const container = renderPath(around, globe, true);
+    const d = container.querySelector('[data-annotation-part="ruler-line"]')?.getAttribute('d');
+    expect(d?.match(/M/g)).toHaveLength(2);
+    expect(container.querySelector('[data-annotation-part="ruler-start-marker"]')).not.toBeNull();
+    expect(container.querySelector('[data-annotation-part="ruler-end-marker"]')).not.toBeNull();
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
+    expect(isAnnotationVisibleOnGlobe({...around, endPoint: [150, 10]}, globe)).toBe(true);
+  });
+
+  test('keeps a path across the antimeridian on one world copy', () => {
+    const mercator = new WebMercatorViewport({
+      longitude: 180,
+      latitude: 0,
+      zoom: 3,
+      width: 800,
+      height: 600
+    });
+    const crossing = {
+      ...path,
+      anchorPoint: [179, 0],
+      waypoints: [[-179, 0]],
+      endPoint: [-177, 1]
+    } as typeof rulerAnnotation;
+    const {vertices} = makeMarker(
+      crossing,
+      mercator as unknown as MapViewport
+    ) as RulerAnnotationMarker;
+    const steps = vertices.slice(1).map(([x], index) => x - vertices[index][0]);
+    expect(steps.every(step => step > 0 && step < 100)).toBe(true);
+  });
+
+  test('moves, adds and removes path points while keeping at least two', () => {
+    const invertible: MapViewport = {...projected, unproject: ([x, y]) => [x / 100, y / 100]};
+    expect(moveRulerVertex(path, 1, {x: 50, y: 0}, invertible)).toEqual({waypoints: [[1.5, 0]]});
+    expect(moveRulerVertex(path, 2, {x: 0, y: -100}, invertible)).toEqual({endPoint: [1, 2]});
+    // On a flat map the new point lies on the drawn Mercator line, a little poleward of 1.5°.
+    const [, [lng, lat]] = insertRulerVertex(path, 1).waypoints!;
+    expect(lng).toBe(1);
+    expect(lat).toBeGreaterThan(1.5);
+    expect(lat).toBeLessThan(1.501);
+    expect(removeRulerVertex(path, 2)).toEqual({endPoint: [1, 0], waypoints: undefined});
+    expect(removeRulerVertex({...path, waypoints: undefined}, 0)).toEqual({});
+  });
+
+  test('splits a segment on the globe along its great circle and across the antimeridian', () => {
+    expect(getRulerSegmentMidpoint([0, 0], [90, 0], true)).toEqual([45, 0]);
+    const [lng, lat] = getRulerSegmentMidpoint([179, 0, 10], [-179, 0, 30]);
+    expect(Math.abs(lng)).toBeCloseTo(180);
+    expect(lat).toBeCloseTo(0);
+    expect(getRulerSegmentMidpoint([179, 0, 10], [-179, 0, 30])[2]).toBe(20);
+  });
 });

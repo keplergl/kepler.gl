@@ -917,6 +917,49 @@ test('round-trips ruler line styles, merges patches and restores a solid line', 
   expect(context.getVisState().annotations[0]).not.toHaveProperty('lineStyle');
 });
 
+test('creates a multi-segment ruler, lists its path and returns it to one segment', async () => {
+  let {context} = setup();
+  const created = await execute(getAddAnnotationCommand(context), {
+    ...text,
+    kind: 'ruler',
+    endPoint: [1, 1],
+    waypoints: [
+      [1, 0],
+      [1, 0.5, 20]
+    ]
+  });
+  expect(created).toMatchObject({
+    success: true,
+    data: {
+      waypoints: [
+        [1, 0],
+        [1, 0.5, 20]
+      ],
+      endPoint: [1, 1]
+    }
+  });
+  ({context} = roundTrip(context));
+  const listed = (await execute(getListAnnotationsCommand(context))).data.annotations[0];
+  expect(listed.waypoints).toEqual([
+    [1, 0],
+    [1, 0.5, 20]
+  ]);
+  const straight = await execute(getUpdateAnnotationCommand(context), {
+    id: text.id,
+    waypoints: null
+  });
+  expect(straight).toMatchObject({success: true});
+  expect(straight.data).not.toHaveProperty('waypoints');
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      id: 'not-a-ruler',
+      kind: 'point',
+      waypoints: [[1, 0]]
+    })
+  ).toMatchObject({success: false});
+});
+
 test('adds ruler end markers, keeps them through partial patches and removes them', async () => {
   let {context} = setup();
   expect(
