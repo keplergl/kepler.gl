@@ -564,6 +564,23 @@ test('#mergeAnnotations -> loads ruler waypoints and drops malformed points', t 
   t.end();
 });
 
+test('#mergeAnnotations -> loads ruler smoothing within 0 to 1 and drops invalid values', t => {
+  const ruler = {kind: AnnotationKind.RULER, endPoint: [2, 0], waypoints: [[1, 1]]};
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({...ruler, id: 'smooth', smoothing: 0.4}),
+    makeAnnotation({...ruler, id: 'over', smoothing: 3}),
+    makeAnnotation({...ruler, id: 'straight', smoothing: 0}),
+    makeAnnotation({...ruler, id: 'invalid', smoothing: 'round'}),
+    makeAnnotation({id: 'point', smoothing: 0.4})
+  ]).annotations;
+  t.equal(result[0].smoothing, 0.4, 'a valid amount loads unchanged');
+  t.equal(result[1].smoothing, 1, 'an amount above 1 loads as a full curve');
+  t.notOk('smoothing' in result[2], 'zero loads as straight segments');
+  t.notOk('smoothing' in result[3], 'an invalid amount loads as straight segments');
+  t.notOk('smoothing' in result[4], 'smoothing is ignored for other annotation kinds');
+  t.end();
+});
+
 test('#mergeAnnotations -> elevation values remain captured and malformed settings do not remove the point', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

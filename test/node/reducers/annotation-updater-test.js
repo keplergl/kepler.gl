@@ -769,6 +769,29 @@ test('#visStateReducer -> ruler waypoints normalize, survive edits and clear on 
   t.end();
 });
 
+test('#visStateReducer -> ruler smoothing normalizes, survives edits and clears at zero', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'curve',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [2, 0],
+      waypoints: [[1, 1]],
+      smoothing: 2
+    })
+  );
+  t.equal(state.annotations[0].smoothing, 1, 'a new ruler clamps smoothing to a full curve');
+  state = reducer(state, VisStateActions.updateAnnotation('curve', {endPoint: [3, 0]}));
+  t.equal(state.annotations[0].smoothing, 1, 'moving an endpoint keeps the curve');
+  state = reducer(state, VisStateActions.updateAnnotation('curve', {smoothing: 0}));
+  t.notOk('smoothing' in state.annotations[0], 'zero returns the ruler to straight segments');
+  state = reducer(state, VisStateActions.updateAnnotation('curve', {smoothing: 0.5}));
+  state = reducer(state, VisStateActions.updateAnnotation('curve', {kind: AnnotationKind.POINT}));
+  t.notOk('smoothing' in state.annotations[0], 'point annotations do not keep smoothing');
+  t.end();
+});
+
 test('#visStateReducer -> point elevation normalizes, duplicates and clears when changing kind', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

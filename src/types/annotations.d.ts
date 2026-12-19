@@ -183,6 +183,12 @@ export type RulerAnnotation = BaseAnnotation & {
    * straight segment; older readers draw that segment between the first and last points.
    */
   waypoints?: Array<[number, number] | [number, number, number]>;
+  /**
+   * How rounded a path through waypoints is drawn, from 0 (straight segments) to 1 (a full
+   * curve through every point). Omitted means straight. The distance is measured along
+   * the drawn curve.
+   */
+  smoothing?: number;
   /** Whether the user-authored rich text is rendered at the ruler midpoint. */
   showCustomText: boolean;
   /** Whether the computed geodesic length is rendered at the ruler midpoint. */

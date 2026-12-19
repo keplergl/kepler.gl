@@ -64,6 +64,15 @@ export function normalizeRulerWaypoints(
   return waypoints.length ? waypoints : undefined;
 }
 
+/** Smoothing a ruler takes when it is first turned on. */
+export const DEFAULT_RULER_SMOOTHING = 0.5;
+
+/** A smoothing amount clamped to (0, 1]; undefined for straight segments or invalid input. */
+export function normalizeRulerSmoothing(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.min(1, value);
+}
+
 export function normalizeAnnotationLabelBackground(
   value: unknown
 ): AnnotationLabelBackground | undefined {

@@ -27,6 +27,7 @@ import {
   isAnnotationVisibleOnGlobe,
   movePoint,
   getRulerSegmentMidpoint,
+  getRulerSegmentMidpoints,
   insertRulerVertex,
   isPointVisibleOnGlobe,
   moveRulerVertex,
@@ -1057,6 +1058,130 @@ describe('multi-segment rulers', () => {
     expect(
       insertRulerVertex({...full, waypoints: full.waypoints!.slice(1)}, 1).waypoints
     ).toHaveLength(MAX_RULER_WAYPOINTS);
+  });
+
+  describe('smoothed', () => {
+    const km = (annotation: Annotation) =>
+      parseFloat(
+        getRulerDistanceLabel({
+          ...annotation,
+          rulerStyle: {...DEFAULT_RULER_STYLE, unit: 'km', precision: 3}
+        } as Annotation)
+      );
+    const curve = {...path, smoothing: 1} as typeof path;
+
+    test('draws a curve through every point and keeps the handles on them', () => {
+      const marker = makeMarker(curve, projected) as RulerAnnotationMarker;
+      expect(marker.vertices).toEqual([
+        [0, 0],
+        [100, 0],
+        [100, 300]
+      ]);
+      const [line] = marker.paths;
+      expect(line.length).toBeGreaterThan(marker.vertices.length);
+      marker.vertices.forEach(vertex => expect(line).toContainEqual(vertex));
+      // The corner is rounded: the first segment no longer runs along y = 0.
+      expect(line.some(([x, y]) => x > 0 && x < 100 && Math.abs(y) > 1)).toBe(true);
+      expect(marker.path).not.toMatch(/NaN|Infinity/);
+    });
+
+    test('measures the drawn curve, which approaches the straight path as smoothing falls', () => {
+      const straight = km(path);
+      expect(km(curve)).toBeGreaterThan(straight);
+      expect(km({...path, smoothing: 0.05} as typeof path)).toBeCloseTo(straight, 0);
+    });
+
+    test('keeps a straight run straight', () => {
+      const run = {...curve, waypoints: [[1, 0]], endPoint: [2, 0]} as typeof curve;
+      const [line] = (makeMarker(run, projected) as RulerAnnotationMarker).paths;
+      line.forEach(([, y]) => expect(y).toBeCloseTo(0, 6));
+      expect(km(run)).toBeCloseTo(km({...run, smoothing: undefined} as typeof run), 6);
+    });
+
+    test('adds a point on the curve, where its insert handle is drawn', () => {
+      const [, [lng, lat]] = insertRulerVertex(curve, 1).waypoints!;
+      // Off the straight midpoint (1, 1.5): the curve bows out between the corner and the end.
+      expect(Math.abs(lng - 1)).toBeGreaterThan(0.01);
+      const handle = getRulerSegmentMidpoints(curve, projected)[1]!;
+      expect(handle.x).toBeCloseTo(lng * 100, 6);
+      expect(handle.y).toBeCloseTo(lat * 100, 6);
+    });
+
+    test('draws on the globe without breaking the path', () => {
+      const globe = new GlobeViewport({
+        longitude: 0,
+        latitude: 0,
+        zoom: 4,
+        width: 800,
+        height: 600
+      });
+      const near = {
+        ...curve,
+        anchorPoint: [0, 0],
+        waypoints: [[5, 0]],
+        endPoint: [5, 5]
+      } as typeof curve;
+      const d = renderPath(near, globe, true)
+        .querySelector('[data-annotation-part="ruler-line"]')
+        ?.getAttribute('d');
+      expect(d?.match(/M/g)).toHaveLength(1);
+      expect(d).not.toMatch(/NaN|Infinity/);
+    });
+
+    test('keeps a path past the Mercator latitude limit straight', () => {
+      const polar = {
+        ...curve,
+        anchorPoint: [0, 89],
+        waypoints: [[1, 89]],
+        endPoint: [2, 89]
+      } as typeof curve;
+      const straight = {...polar, smoothing: undefined} as typeof polar;
+      expect((makeMarker(polar, projected) as RulerAnnotationMarker).paths).toEqual(
+        (makeMarker(straight, projected) as RulerAnnotationMarker).paths
+      );
+      expect(km(polar)).toBeCloseTo(km(straight), 6);
+      expect(insertRulerVertex(polar, 0)).toEqual(insertRulerVertex(straight, 0));
+    });
+
+    describe('on the globe', () => {
+      const globe = new GlobeViewport({
+        longitude: 0,
+        latitude: 0,
+        zoom: 0,
+        width: 800,
+        height: 600
+      });
+
+      test('shows a ruler whose curve bends into view between hidden points', () => {
+        const ruler = {
+          ...curve,
+          anchorPoint: [120, -60],
+          waypoints: [
+            [87, 0],
+            [87, 70]
+          ],
+          endPoint: [120, 60]
+        } as typeof curve;
+        expect(isAnnotationVisibleOnGlobe({...ruler, smoothing: undefined}, globe)).toBe(false);
+        expect(isAnnotationVisibleOnGlobe(ruler, globe)).toBe(true);
+      });
+
+      test('hides the insert handle where the curve bows behind the horizon', () => {
+        const ruler = {
+          ...curve,
+          anchorPoint: [0, 0],
+          waypoints: [[84, 0]],
+          endPoint: [84, 30]
+        } as typeof curve;
+        // Both ends of the second segment face the camera, but its curved midpoint does not.
+        expect(isPointVisibleOnGlobe([84, 0], globe)).toBe(true);
+        expect(isPointVisibleOnGlobe([84, 30], globe)).toBe(true);
+        expect(isPointVisibleOnGlobe(insertRulerVertex(ruler, 1).waypoints![1], globe)).toBe(false);
+        const [first, second] = getRulerSegmentMidpoints(ruler, globe, true);
+        expect(first).not.toBeNull();
+        expect(second).toBeNull();
+      });
+    });
   });
 
   test('splits a segment on the globe along its great circle and across the antimeridian', () => {
