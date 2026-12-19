@@ -2215,6 +2215,10 @@ export default function MapContainerFactory(
       const {globeTransition} = this.state;
       const mapProps: Record<string, any> = {
         ...internalViewState,
+        // When `maxBounds` is dropped (e.g. a loaded camera replaces a deck.gl echo),
+        // react-map-gl falls back to [-180, -85.05, 180, 85.05]. MapLibre clamps a camera
+        // inside those bounds to the antimeridian at max zoom, leaving the basemap blank.
+        maxBounds: (internalViewState as {maxBounds?: unknown} | undefined)?.maxBounds ?? null,
         // The native map enforces zoom limits independently of viewState. Keep
         // its flat limits while the globe camera moves to its own zoom range.
         ...globeTransition?.flatZoomBounds,

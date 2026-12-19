@@ -1577,6 +1577,65 @@ describe('annotation placement during map initialization', () => {
   );
 });
 
+describe('basemap camera bounds', () => {
+  beforeEach(() => (MapContainer.prototype._renderMap as jest.Mock).mockRestore());
+
+  test('clears bounds a deck.gl echo set when a saved Dual-view camera is loaded', () => {
+    let basemap: React.ReactElement<any> | undefined;
+    jest
+      .spyOn(MapContainer.prototype, '_renderDeckOverlay')
+      .mockImplementation((_layers, options: any) => {
+        basemap = options.children;
+        return <div />;
+      });
+    const ref = createRef<any>();
+    const unlocked = mapStateUpdaters.toggleSplitMapViewportUpdater(
+      mapStateUpdaters.toggleSplitMapUpdater({...INITIAL_MAP_STATE, width: 1024, height: 768}),
+      {payload: {isViewportSynced: false}} as any
+    );
+    const pane = mapState => (
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={mapState}>
+            <MapContainer
+              ref={ref}
+              index={1}
+              mapState={mapState}
+              mapStyle={INITIAL_MAP_STYLE}
+              visState={INITIAL_VIS_STATE}
+              mapControls={INITIAL_UI_STATE.mapControls}
+              mapStateActions={{updateMap: jest.fn()}}
+              visStateActions={{}}
+              uiStateActions={{}}
+            />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    const view = render(pane(unlocked));
+    expect(basemap?.props.maxBounds).toBeNull();
+
+    // deck.gl's map controller reports its own default bounds with every camera.
+    const deckBounds = [
+      [-Infinity, -90],
+      [Infinity, 90]
+    ];
+    act(() =>
+      ref.current._onViewportChange({
+        viewState: {...unlocked.splitMapViewports[1], maxBounds: deckBounds}
+      })
+    );
+    expect(basemap?.props.maxBounds).toEqual(deckBounds);
+
+    const saved = {width: 512, height: 768, longitude: -0.12, latitude: 51.5, zoom: 10.3};
+    view.rerender(pane({...unlocked, splitMapViewports: [unlocked.splitMapViewports[0], saved]}));
+    // An omitted prop would make react-map-gl apply its world bounds instead.
+    expect(basemap?.props).toEqual(
+      expect.objectContaining({longitude: -0.12, latitude: 51.5, zoom: 10.3, maxBounds: null})
+    );
+  });
+});
+
 describe('brush radius overlay', () => {
   function setup({
     showBrush,
