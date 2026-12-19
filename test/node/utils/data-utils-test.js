@@ -354,5 +354,10 @@ test('dataUtils -> reverseFormatNumber', t => {
     'should parse µ (micro sign) as written by d3-format'
   );
   t.equal(reverseFormatNumber('12μ'), 12 * Math.pow(10, -6), 'should parse μ (Greek mu)');
+  t.equal(reverseFormatNumber('1.001k'), 1001, 'should not add float noise to k');
+  t.equal(reverseFormatNumber('1.005T'), 1005000000000, 'should not add float noise to T');
+  t.equal(reverseFormatNumber('-4.123M'), -4123000, 'should parse negative values');
+  t.equal(reverseFormatNumber('7.7µ'), 0.0000077, 'should not add float noise to µ');
+  t.ok(Number.isNaN(reverseFormatNumber('NaN')), 'should keep NaN');
   t.end();
 });
