@@ -33,6 +33,7 @@ export {
   getAnimatableProperties,
   DEFAULT_LAYER_ANIMATABLE_PROPS,
   normalizeLayerPropertyTransitions,
+  getRangeFilterProperties,
   getLayerPropertyTransitions,
   getLayerAnimationTracks,
   getLayerAnimationDuration,

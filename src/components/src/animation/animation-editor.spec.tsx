@@ -2337,3 +2337,36 @@ test('authors the shared trip clock at the playhead and edits its sub-minute end
   fireEvent.click(screen.getByRole('button', {name: 'Save'}));
   expect(write.mock.lastCall[1].dataTime[0].endValue).toBe(75125);
 });
+
+test('adds a numeric filter track from its current bound without replacing the other track', () => {
+  const rangeMax = [
+    {
+      id: 'upper',
+      startTimeMs: 0,
+      endTimeMs: 2000,
+      startValue: 2,
+      endValue: 4,
+      easing: 'linear' as const
+    }
+  ];
+  const filter = {
+    id: 'r',
+    name: ['Elevation'],
+    type: 'range',
+    domain: [-5, 5],
+    value: [-2.5, 2],
+    step: 0.1,
+    propertyTransitions: {rangeMax}
+  };
+  const write = jest.fn();
+  setup({dataTimeTargets: getDataTimeTargets({filters: [filter as any]}), onDataTimeChange: write});
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Elevation'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Lower bound'}));
+  expect(write.mock.lastCall[1].rangeMin[0]).toMatchObject({
+    startTimeMs: 5000,
+    startValue: -2.5,
+    endValue: -2.5
+  });
+  expect(write.mock.lastCall[1].rangeMax).toEqual(rangeMax);
+});
