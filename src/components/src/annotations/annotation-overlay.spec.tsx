@@ -621,6 +621,68 @@ describe('AnnotationOverlay multi-segment ruler editing', () => {
     expect(last.waypoints[1][1]).toBeCloseTo(3.5, 1);
   });
 
+  describe('when the page changes during a drag', () => {
+    // jsdom has no layout; place each circle where it is drawn so dnd-kit can measure it.
+    const original = Element.prototype.getBoundingClientRect;
+    beforeAll(() => {
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        const x = Number(this.getAttribute('cx') ?? 0);
+        const y = Number(this.getAttribute('cy') ?? 0);
+        return {x, y, left: x, top: y, right: x, bottom: y, width: 0, height: 0} as DOMRect;
+      };
+    });
+    afterAll(() => {
+      Element.prototype.getBoundingClientRect = original;
+    });
+
+    test.each([
+      ['a point in the middle', 'Ruler point 2 of 3', [550, 300], 0],
+      ['a new point split from a segment', 'Add a point to segment 2', [550, 275], 1]
+    ] as const)('keeps %s under the pointer', async (_, label, from, waypoint) => {
+      // Apply each update, as the store does, so the handles move during the drag.
+      const updates: Partial<RulerAnnotation>[] = [];
+      const Live = () => {
+        const [annotation, setAnnotation] = React.useState(path);
+        return (
+          <AnnotationOverlay
+            annotations={[annotation]}
+            selectedAnnotationId={annotation.id}
+            isEditingAnnotationText={false}
+            isAnnotationMode={true}
+            mapIndex={0}
+            viewport={viewport}
+            updateAnnotation={(_id, changes) => {
+              updates.push(changes as Partial<RulerAnnotation>);
+              setAnnotation(current => ({...current, ...changes} as RulerAnnotation));
+            }}
+            setSelectedAnnotation={jest.fn()}
+          />
+        );
+      };
+      const {container} = renderWithTheme(<Live />);
+      const target = container.querySelector(`[aria-label="${label}"]`) as Element;
+      dispatchPointer(target, 'pointerdown', from[0], from[1]);
+      dispatchPointer(document, 'pointermove', from[0] + 4, from[1]);
+      dispatchPointer(document, 'pointermove', from[0] + 10, from[1] - 5);
+      // Anything added to the page, such as a tooltip, makes dnd-kit measure the handle again.
+      const tooltip = document.createElement('div');
+      await act(async () => {
+        document.body.appendChild(tooltip);
+        await Promise.resolve();
+      });
+      dispatchPointer(document, 'pointermove', from[0] + 20, from[1] - 10);
+      dispatchPointer(document, 'pointerup', from[0] + 20, from[1] - 10);
+      tooltip.remove();
+      await act(() => new Promise(resolve => setTimeout(resolve, 60)));
+
+      const last = updates[updates.length - 1];
+      // 10 px per degree: the pointer ends at 2° east and 1° north of where it started.
+      const [lng, lat] = last.waypoints![waypoint];
+      expect(lng).toBeCloseTo(7, 1);
+      expect(lat).toBeCloseTo(waypoint ? 3.5 : 1, 1);
+    });
+  });
+
   test('removes a point with right-click or Delete without opening the map menu', () => {
     const {handle, updateAnnotation} = renderPath();
     const menu = new MouseEvent('contextmenu', {bubbles: true, cancelable: true});
