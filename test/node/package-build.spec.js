@@ -73,6 +73,47 @@ test('publishes MCP after its workspace dependencies', () => {
   expect(workspaceNames.slice(0, mcpIndex)).toEqual(expect.arrayContaining(workspaceDependencies));
 });
 
+// The root kepler.gl bundle ships the UMD build, its declarations and the UMD
+// entry; its code comes from the scoped packages it depends on. Pack the real
+// allowlist so workspace sources and CJS/ESM builds (with their source maps)
+// under src/<package> are not published a second time.
+test('root bundle publishes UMD, types and entry without workspace copies', () => {
+  const {files} = require('../../package.json');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-root-pack-'));
+  try {
+    for (const file of [
+      'dist/components/index.d.ts',
+      'umd/keplergl.min.js',
+      'src/index.js',
+      'src/components/package.json',
+      'src/components/src/index.ts',
+      'src/components/dist/esm/index.js',
+      'src/components/dist/esm/index.js.map'
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
+      fs.writeFileSync(path.join(directory, file), '{}');
+    }
+    fs.writeFileSync(
+      path.join(directory, 'package.json'),
+      JSON.stringify({name: 'kepler.gl', version: '0.0.0', files})
+    );
+    const [packed] = JSON.parse(
+      execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+        cwd: directory,
+        encoding: 'utf8'
+      })
+    );
+    expect(packed.files.map(file => file.path).sort()).toEqual([
+      'dist/components/index.d.ts',
+      'package.json',
+      'src/index.js',
+      'umd/keplergl.min.js'
+    ]);
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 // Use Babel's actual ignore matching, including every CJS/ESM command, rather
 // than asserting one particular glob spelling in package.json.
 test.each(packages)('%s excludes tests from Babel output', workspace => {
