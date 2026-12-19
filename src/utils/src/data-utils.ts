@@ -217,11 +217,18 @@ export function getSortingFunction(fieldType: string): typeof numberSort | undef
  * return as a string
  */
 export function preciseRound(num: number, decimals: number): string {
-  const t = Math.pow(10, decimals);
+  if (!Number.isFinite(num)) {
+    return num.toFixed(decimals);
+  }
+  // Shift the decimal point through the exponent instead of multiplying by 10^decimals, so
+  // 1.005 rounds to 1.01 (1.005 * 100 is 100.49999999999999) without adding a bias term.
+  // A bias of 10 / 100^decimals moved 1.24 up to 1.3 at one decimal.
+  // Halves round away from zero.
+  const [mantissa, exponent = '0'] = String(Math.abs(num)).split('e');
+  const rounded = Math.round(Number(`${mantissa}e${Number(exponent) + decimals}`));
+  const [roundedMantissa, roundedExponent = '0'] = String(rounded).split('e');
   return (
-    Math.round(
-      num * t + (decimals > 0 ? 1 : 0) * (Math.sign(num) * (10 / Math.pow(100, decimals)))
-    ) / t
+    Math.sign(num) * Number(`${roundedMantissa}e${Number(roundedExponent) - decimals}`)
   ).toFixed(decimals);
 }
 

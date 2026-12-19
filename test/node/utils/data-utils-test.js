@@ -56,6 +56,16 @@ test('dataUtils -> preciseRound', t => {
   t.equal(preciseRound(13, 2), '13.00', 'should round 13 correctly');
   t.equal(preciseRound(1.437, 2), '1.44', 'should round 1.437 correctly');
   t.equal(preciseRound(0.09999999999999987, 8), '0.10000000', 'should round 0.10000000 correctly');
+  t.equal(preciseRound(1.24, 1), '1.2', 'should round 1.24 down to 1.2');
+  t.equal(preciseRound(0.44, 1), '0.4', 'should round 0.44 down to 0.4');
+  t.equal(preciseRound(10.249, 1), '10.2', 'should round 10.249 down to 10.2');
+  t.equal(preciseRound(1.004999, 2), '1.00', 'should round 1.004999 down to 1.00');
+  t.equal(preciseRound(1.005, 2), '1.01', 'should round 1.005 up to 1.01');
+  t.equal(preciseRound(1.25, 1), '1.3', 'should round 1.25 up to 1.3');
+  t.equal(preciseRound(-1.25, 1), '-1.3', 'should round -1.25 away from zero');
+  t.equal(preciseRound(-1.24, 1), '-1.2', 'should round -1.24 to -1.2');
+  t.equal(preciseRound(1e-7, 8), '0.00000010', 'should round 1e-7 correctly');
+  t.equal(preciseRound(2.5, 0), '3', 'should round 2.5 to 3');
   t.end();
 });
 
