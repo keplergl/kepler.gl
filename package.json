@@ -111,7 +111,7 @@
   },
   "files": [
     "dist",
-    "src",
+    "src/index.js",
     "umd"
   ],
   "dependencies": {
