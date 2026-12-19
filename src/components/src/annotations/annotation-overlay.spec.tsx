@@ -549,3 +549,101 @@ describe('AnnotationOverlay ruler interactions', () => {
     });
   });
 });
+
+describe('AnnotationOverlay multi-segment ruler editing', () => {
+  // 10 px per degree: (500,300), (550,300), (550,250).
+  const path: RulerAnnotation = {
+    ...ruler,
+    anchorPoint: [0, 0],
+    waypoints: [[5, 0]],
+    endPoint: [5, 5]
+  };
+  const renderPath = (annotation: RulerAnnotation = path, selected = true) => {
+    const updateAnnotation = jest.fn();
+    const result = renderWithTheme(
+      <AnnotationOverlay
+        annotations={[annotation]}
+        selectedAnnotationId={selected ? annotation.id : null}
+        isEditingAnnotationText={false}
+        isAnnotationMode={true}
+        mapIndex={0}
+        viewport={viewport}
+        updateAnnotation={updateAnnotation}
+        setSelectedAnnotation={jest.fn()}
+      />
+    );
+    const handle = (label: string) =>
+      result.container.querySelector(`[aria-label="${label}"]`) as SVGCircleElement;
+    return {...result, updateAnnotation, handle};
+  };
+  const drag = async (target: Element, from: [number, number], by: [number, number]) => {
+    dispatchPointer(target, 'pointerdown', from[0], from[1]);
+    dispatchPointer(document, 'pointermove', from[0] + 4, from[1]);
+    dispatchPointer(document, 'pointermove', from[0] + by[0], from[1] + by[1]);
+    dispatchPointer(document, 'pointerup', from[0] + by[0], from[1] + by[1]);
+    // Browsers click after a drag; the drag must swallow it rather than insert again.
+    fireEvent.click(target);
+    // dnd-kit swallows clicks for 50 ms after a drag ends.
+    await act(() => new Promise(resolve => setTimeout(resolve, 60)));
+  };
+
+  test('drags a point in the middle of the path', async () => {
+    const {handle, updateAnnotation} = renderPath();
+    await drag(handle('Ruler point 2 of 3'), [550, 300], [20, -10]);
+    const [id, changes] = updateAnnotation.mock.calls[updateAnnotation.mock.calls.length - 1];
+    expect(id).toBe(path.id);
+    expect(Object.keys(changes)).toEqual(['waypoints']);
+    expect(changes.waypoints[0][0]).toBeCloseTo(7);
+    expect(changes.waypoints[0][1]).toBeCloseTo(1);
+  });
+
+  test('adds a point at a segment midpoint by clicking, or by dragging to place it', async () => {
+    const {handle, updateAnnotation, unmount} = renderPath();
+    fireEvent.click(handle('Add a point to segment 1'));
+    expect(updateAnnotation).toHaveBeenLastCalledWith(path.id, {
+      waypoints: [
+        [2.5, 0],
+        [5, 0]
+      ]
+    });
+    unmount();
+
+    const placed = renderPath();
+    await drag(placed.handle('Add a point to segment 2'), [550, 275], [20, -10]);
+    const calls = placed.updateAnnotation.mock.calls;
+    // One insertion when the drag starts, then the new point follows the pointer.
+    expect(calls[0][1].waypoints).toHaveLength(2);
+    expect(calls.every(([, changes]) => changes.waypoints.length === 2)).toBe(true);
+    const [, last] = calls[calls.length - 1];
+    expect(last.waypoints[0]).toEqual([5, 0]);
+    expect(last.waypoints[1][0]).toBeCloseTo(7);
+    expect(last.waypoints[1][1]).toBeCloseTo(3.5, 1);
+  });
+
+  test('removes a point with right-click or Delete without opening the map menu', () => {
+    const {handle, updateAnnotation} = renderPath();
+    const menu = new MouseEvent('contextmenu', {bubbles: true, cancelable: true});
+    fireEvent(handle('Ruler point 1 of 3'), menu);
+    expect(menu.defaultPrevented).toBe(true);
+    expect(updateAnnotation).toHaveBeenLastCalledWith(path.id, {
+      anchorPoint: [5, 0],
+      waypoints: undefined
+    });
+    fireEvent.keyDown(handle('Ruler point 2 of 3'), {key: 'Delete'});
+    expect(updateAnnotation).toHaveBeenLastCalledWith(path.id, {waypoints: undefined});
+  });
+
+  test('keeps at least two points and offers no insert handles unless selected', () => {
+    const single = renderPath({...ruler, endPoint: [5, 0]});
+    const menu = new MouseEvent('contextmenu', {bubbles: true, cancelable: true});
+    fireEvent(single.handle('Ruler point 2 of 2'), menu);
+    expect(menu.defaultPrevented).toBe(false);
+    expect(single.updateAnnotation).not.toHaveBeenCalled();
+    single.unmount();
+
+    const unselected = renderPath(path, false);
+    expect(
+      unselected.container.querySelector('[data-annotation-part="ruler-insert-handle"]')
+    ).toBeNull();
+  });
+});

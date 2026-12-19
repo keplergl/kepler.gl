@@ -1004,6 +1004,7 @@ const annotationPropsV1 = {
   angle: null,
   radiusInMeters: null,
   endPoint: null,
+  waypoints: null,
   showCustomText: null,
   showDistance: null
 };

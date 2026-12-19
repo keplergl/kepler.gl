@@ -737,6 +737,38 @@ test('#visStateReducer -> ruler end markers normalize and survive endpoint edits
   t.end();
 });
 
+test('#visStateReducer -> ruler waypoints normalize, survive edits and clear on kind changes', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'path',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [2, 2],
+      waypoints: [
+        [1, 0],
+        ['bad', 0]
+      ]
+    })
+  );
+  t.deepEqual(state.annotations[0].waypoints, [[1, 0]], 'new rulers keep valid waypoints');
+  state = reducer(state, VisStateActions.updateAnnotation('path', {endPoint: [3, 3]}));
+  t.deepEqual(state.annotations[0].waypoints, [[1, 0]], 'moving an endpoint keeps waypoints');
+  state = reducer(state, VisStateActions.duplicateAnnotation('path'));
+  t.deepEqual(state.annotations[0].waypoints, [[1, 0]], 'duplicates copy the path');
+  t.notEqual(
+    state.annotations[0].waypoints,
+    state.annotations[1].waypoints,
+    'duplicates do not share points'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('path', {waypoints: undefined}));
+  t.notOk('waypoints' in state.annotations[1], 'removing every waypoint leaves a straight ruler');
+  state = reducer(state, VisStateActions.updateAnnotation('path', {waypoints: [[1, 0]]}));
+  state = reducer(state, VisStateActions.updateAnnotation('path', {kind: AnnotationKind.POINT}));
+  t.notOk('waypoints' in state.annotations[1], 'point annotations do not keep waypoints');
+  t.end();
+});
+
 test('#visStateReducer -> point elevation normalizes, duplicates and clears when changing kind', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

@@ -68,6 +68,7 @@ import {
   normalizeAnnotationElevation,
   normalizeAnnotationVerticalScale,
   normalizeRulerStyle,
+  normalizeRulerWaypoints,
   normalizeAnnotationLineStyle,
   normalizeCameraTour,
   getLayerPropertyTransitions,
@@ -3412,6 +3413,7 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
       const lineStyle = normalizeAnnotationLineStyle(
         (config as Partial<RulerAnnotation>)?.lineStyle
       );
+      const waypoints = normalizeRulerWaypoints((config as Partial<RulerAnnotation>)?.waypoints);
       const anchorPoint = base.anchorPoint;
       const shifted = addMetersToLngLat(anchorPoint, [
         INITIAL_ANNOTATION_RULER_LENGTH_METERS,
@@ -3427,6 +3429,7 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
         ...base,
         kind: AnnotationKind.RULER,
         endPoint: (config as any)?.endPoint ?? defaultEndPoint,
+        ...(waypoints ? {waypoints} : {}),
         showCustomText: (config as any)?.showCustomText ?? true,
         showDistance: (config as any)?.showDistance ?? true,
         ...(rulerStyle ? {rulerStyle} : {}),
@@ -3522,6 +3525,9 @@ export const updateAnnotationUpdater = (
     const lineStyle = normalizeAnnotationLineStyle(nextAnnotation.lineStyle);
     if (lineStyle) nextAnnotation.lineStyle = lineStyle;
     else delete nextAnnotation.lineStyle;
+    const waypoints = normalizeRulerWaypoints(nextAnnotation.waypoints);
+    if (waypoints) nextAnnotation.waypoints = waypoints;
+    else delete nextAnnotation.waypoints;
   }
   const elevation =
     nextAnnotation.kind === AnnotationKind.POINT
