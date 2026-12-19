@@ -26,7 +26,8 @@ import {
 import {
   ELEVATION_UNIT_METERS,
   getElevationReferenceStatus,
-  getAnnotationVerticalScaleTicks
+  getAnnotationVerticalScaleTicks,
+  MAX_RULER_WAYPOINTS
 } from '@kepler.gl/utils';
 import {formatLineLengthLabel} from '@kepler.gl/layers';
 import {point} from '@turf/helpers';
@@ -461,8 +462,8 @@ export function getSwipeAnnotationAnchor(
   }
 }
 
-/** Sample the shortest surface arc, with at most 90 segments (two degrees each). */
-function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: MapViewport) {
+/** The shortest surface arc between two points, and how many samples draw it (at most 90). */
+function getRulerArc(start: LngLatAltitude, end: LngLatAltitude) {
   const radians = Math.PI / 180;
   const lat = start[1] * radians;
   const endLat = end[1] * radians;
@@ -501,40 +502,109 @@ function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: M
       (start[2] || 0) + ((end[2] || 0) - (start[2] || 0)) * fraction
     ];
   };
-  const points = Array.from({length: segments + 1}, (_, index) =>
-    viewport.project(pointAt(index / segments))
-  );
-  const startVisible = isPointVisibleOnGlobe(start, viewport);
-  const endVisible = isPointVisibleOnGlobe(end, viewport);
-  if (startVisible === endVisible) {
-    return {
-      points,
-      pathPoints: startVisible ? points : [],
-      labelVisible: startVisible,
-      startVisible,
-      endVisible,
-      pointAt
-    };
+  return {segments, pointAt};
+}
+
+/**
+ * The visible stretch of an arc whose ends are both behind the horizon, as
+ * fractions along it; null when it stays hidden. The visible side of the globe
+ * is a spherical cap, so an arc enters and leaves it at most once. Checks the
+ * arc's samples, so a crossing shorter than one sample (two degrees) is missed.
+ */
+function findHiddenArcCrossing(
+  pointAt: (fraction: number) => LngLatAltitude,
+  segments: number,
+  viewport: MapViewport
+): [number, number] | null {
+  let first = -1;
+  let last = -1;
+  for (let index = 1; index < segments; index++) {
+    if (isPointVisibleOnGlobe(pointAt(index / segments), viewport)) {
+      if (first < 0) first = index;
+      last = index;
+    }
   }
-  // Only partial rulers need clipping. Bisect the spherical arc, not its screen
-  // chord, and keep the visible side of the horizon. Work is bounded per ruler.
-  let visible = startVisible ? 0 : 1;
-  let hidden = startVisible ? 1 : 0;
+  if (first < 0) return null;
+  return [
+    bisectHorizon(pointAt, (first - 1) / segments, first / segments, viewport),
+    bisectHorizon(pointAt, (last + 1) / segments, last / segments, viewport)
+  ];
+}
+
+/** Bisect the spherical arc, not its screen chord, to the visible side of the horizon. */
+function bisectHorizon(
+  pointAt: (fraction: number) => LngLatAltitude,
+  hiddenAt: number,
+  visibleAt: number,
+  viewport: MapViewport
+): number {
+  let hidden = hiddenAt;
+  let visible = visibleAt;
   for (let i = 0; i < 12; i++) {
     const middle = (visible + hidden) / 2;
     if (isPointVisibleOnGlobe(pointAt(middle), viewport)) visible = middle;
     else hidden = middle;
   }
-  const pathPoints = points.filter((_, index) =>
-    startVisible ? index / segments < visible : index / segments > visible
+  return visible;
+}
+
+/**
+ * Whether any point or segment of a ruler faces the camera. Points are checked first;
+ * a long segment can still cross the visible side between two hidden points.
+ */
+function isRulerPathVisibleOnGlobe(annotation: RulerAnnotation, viewport: MapViewport): boolean {
+  const vertices = getRulerVertices(annotation);
+  return (
+    vertices.some(point => isPointVisibleOnGlobe(point, viewport)) ||
+    vertices
+      .slice(1)
+      .some((point, index) => isRulerArcVisibleOnGlobe(vertices[index], point, viewport))
   );
-  const boundary = viewport.project(pointAt(visible));
-  if (startVisible) pathPoints.push(boundary);
-  else pathPoints.unshift(boundary);
+}
+
+/** Whether any part of the surface arc between two points faces the camera. */
+function isRulerArcVisibleOnGlobe(
+  start: LngLatAltitude,
+  end: LngLatAltitude,
+  viewport: MapViewport
+): boolean {
+  if (isPointVisibleOnGlobe(start, viewport) || isPointVisibleOnGlobe(end, viewport)) return true;
+  const {segments, pointAt} = getRulerArc(start, end);
+  return findHiddenArcCrossing(pointAt, segments, viewport) !== null;
+}
+
+/** Sample the shortest surface arc and keep the part on the visible side of the horizon. */
+function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: MapViewport) {
+  const {segments, pointAt} = getRulerArc(start, end);
+  const points = Array.from({length: segments + 1}, (_, index) =>
+    viewport.project(pointAt(index / segments))
+  );
+  const startVisible = isPointVisibleOnGlobe(start, viewport);
+  const endVisible = isPointVisibleOnGlobe(end, viewport);
+  if (startVisible && endVisible) {
+    return {points, pathPoints: points, labelVisible: true, startVisible, endVisible, pointAt};
+  }
+  // Keep the visible stretch [from, to] of the arc, clipped at the horizon.
+  let range: [number, number] | null;
+  if (startVisible) {
+    range = [0, bisectHorizon(pointAt, 1, 0, viewport)];
+  } else if (endVisible) {
+    range = [bisectHorizon(pointAt, 0, 1, viewport), 1];
+  } else {
+    // Both ends are hidden, but a long arc can still cross the visible side.
+    range = findHiddenArcCrossing(pointAt, segments, viewport);
+  }
+  if (!range) {
+    return {points, pathPoints: [], labelVisible: false, startVisible, endVisible, pointAt};
+  }
+  const [from, to] = range;
+  const pathPoints = points.filter((_, index) => index / segments > from && index / segments < to);
+  pathPoints.unshift(viewport.project(pointAt(from)));
+  pathPoints.push(viewport.project(pointAt(to)));
   return {
     points,
     pathPoints,
-    labelVisible: startVisible ? 0.5 <= visible : 0.5 >= visible,
+    labelVisible: from <= 0.5 && 0.5 <= to,
     startVisible,
     endVisible,
     pointAt
@@ -949,10 +1019,7 @@ export function isAnnotationVisibleOnGlobe(annotation: Annotation, viewport: Map
           viewport
         )
       )) ||
-    (annotation.kind === AnnotationKind.RULER &&
-      getRulerVertices(annotation)
-        .slice(1)
-        .some(point => isPointVisibleOnGlobe(point, viewport)))
+    (annotation.kind === AnnotationKind.RULER && isRulerPathVisibleOnGlobe(annotation, viewport))
   );
 }
 
@@ -1121,13 +1188,21 @@ export function getRulerSegmentMidpoints(
   });
 }
 
-/** Add a point halfway along a segment, counted from 0 for the segment that starts at anchorPoint. */
+/** Whether the path has room for another point; saved rulers keep at most MAX_RULER_WAYPOINTS. */
+export function canInsertRulerVertex(annotation: RulerAnnotation): boolean {
+  return (annotation.waypoints?.length ?? 0) < MAX_RULER_WAYPOINTS;
+}
+
+/**
+ * Add a point halfway along a segment, counted from 0 for the segment that starts at
+ * anchorPoint. Returns no changes when the path is full.
+ */
 export function insertRulerVertex(
   annotation: Annotation,
   segment: number,
   isGlobeEnabled = false
 ): Partial<RulerAnnotation> {
-  if (annotation.kind !== AnnotationKind.RULER) return {};
+  if (annotation.kind !== AnnotationKind.RULER || !canInsertRulerVertex(annotation)) return {};
   const vertices = getRulerVertices(annotation);
   if (!Number.isInteger(segment) || segment < 0 || segment >= vertices.length - 1) return {};
   const waypoints = [...(annotation.waypoints ?? [])];

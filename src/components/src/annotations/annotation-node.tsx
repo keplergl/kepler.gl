@@ -24,7 +24,8 @@ import {
   getRulerVertices,
   getRulerSegmentMidpoints,
   insertRulerVertex,
-  removeRulerVertex
+  removeRulerVertex,
+  canInsertRulerVertex
 } from './annotation-utils';
 
 const HANDLE_RADIUS = 6;
@@ -173,7 +174,7 @@ export const RulerEndpointHandles: FC<RulerEndpointHandlesProps> = ({
   const canRemove = Boolean(onUpdateAnnotation) && vertices.length > 2;
   // A short segment has no room for an insert handle that would not cover its point handles.
   const midpoints =
-    isSelected && onUpdateAnnotation
+    isSelected && onUpdateAnnotation && canInsertRulerVertex(annotation)
       ? getRulerSegmentMidpoints(annotation, viewport, isGlobeEnabled).map((midpoint, segment) => {
           const [x0, y0] = marker.vertices[segment];
           const [x1, y1] = marker.vertices[segment + 1];

@@ -12,6 +12,7 @@ import {
 } from 'lexical';
 
 import {AnnotationKind} from '@kepler.gl/constants';
+import {MAX_RULER_WAYPOINTS} from '@kepler.gl/utils';
 import {Annotation, RulerAnnotation} from '@kepler.gl/types';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -631,6 +632,16 @@ describe('AnnotationOverlay multi-segment ruler editing', () => {
     });
     fireEvent.keyDown(handle('Ruler point 2 of 3'), {key: 'Delete'});
     expect(updateAnnotation).toHaveBeenLastCalledWith(path.id, {waypoints: undefined});
+  });
+
+  test('offers no insert handles once the path holds the most waypoints it can', () => {
+    const full: RulerAnnotation = {
+      ...path,
+      waypoints: Array.from({length: MAX_RULER_WAYPOINTS}, () => [5, 0])
+    };
+    const {container} = renderPath(full);
+    expect(container.querySelector('[data-annotation-part="ruler-insert-handle"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Ruler point 1 of 102"]')).not.toBeNull();
   });
 
   test('keeps at least two points and offers no insert handles unless selected', () => {

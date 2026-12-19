@@ -38,7 +38,7 @@ export function normalizeRulerStyle(value: unknown): RulerStyle | undefined {
 }
 
 /** Most points a ruler path keeps between its endpoints. */
-export const MAX_RULER_WAYPOINTS = 1000;
+export const MAX_RULER_WAYPOINTS = 100;
 
 function isRulerCoordinate(value: unknown): value is [number, number] | [number, number, number] {
   return (

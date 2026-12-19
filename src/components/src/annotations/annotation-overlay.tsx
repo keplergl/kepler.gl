@@ -149,6 +149,9 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
         if (Object.keys(changes).length) {
           ann = {...ann, ...changes} as Annotation;
           onUpdateAnnotation(ann.id, changes);
+        } else {
+          // A full path takes no new point; dragging must not move the existing one.
+          ann = null;
         }
       }
       draggedAnnotationRef.current = ann;

@@ -6,7 +6,11 @@ import {DndContext} from '@dnd-kit/core';
 import {render} from '@testing-library/react';
 
 import {AnnotationKind} from '@kepler.gl/constants';
-import {DEFAULT_RULER_STYLE, DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
+import {
+  DEFAULT_RULER_STYLE,
+  DEFAULT_ANNOTATION_ELEVATION,
+  MAX_RULER_WAYPOINTS
+} from '@kepler.gl/utils';
 import {WebMercatorViewport} from '@deck.gl/core';
 import {Annotation} from '@kepler.gl/types';
 
@@ -24,6 +28,7 @@ import {
   movePoint,
   getRulerSegmentMidpoint,
   insertRulerVertex,
+  isPointVisibleOnGlobe,
   moveRulerVertex,
   removeRulerVertex
 } from './annotation-utils';
@@ -986,6 +991,28 @@ describe('multi-segment rulers', () => {
     expect(isAnnotationVisibleOnGlobe({...around, endPoint: [150, 10]}, globe)).toBe(true);
   });
 
+  test('draws a globe segment that crosses the visible side between two hidden ends', () => {
+    const globe = new GlobeViewport({longitude: 0, latitude: 0, zoom: 4, width: 800, height: 600});
+    const across = {
+      ...path,
+      anchorPoint: [-60, 0],
+      waypoints: undefined,
+      endPoint: [60, 0]
+    } as typeof rulerAnnotation;
+    expect(isPointVisibleOnGlobe([-60, 0], globe)).toBe(false);
+    expect(isPointVisibleOnGlobe([60, 0], globe)).toBe(false);
+    expect(isAnnotationVisibleOnGlobe(across, globe)).toBe(true);
+    const d = renderPath(across, globe, true)
+      .querySelector('[data-annotation-part="ruler-line"]')
+      ?.getAttribute('d');
+    expect(d?.match(/M/g)).toHaveLength(1);
+    expect(d).not.toMatch(/NaN|Infinity/);
+
+    // A segment wholly on the far side still draws nothing.
+    const behind = {...across, anchorPoint: [150, 0], endPoint: [-150, 10]} as typeof across;
+    expect(isAnnotationVisibleOnGlobe(behind, globe)).toBe(false);
+  });
+
   test('keeps a path across the antimeridian on one world copy', () => {
     const mercator = new WebMercatorViewport({
       longitude: 180,
@@ -1019,6 +1046,17 @@ describe('multi-segment rulers', () => {
     expect(lat).toBeLessThan(1.501);
     expect(removeRulerVertex(path, 2)).toEqual({endPoint: [1, 0], waypoints: undefined});
     expect(removeRulerVertex({...path, waypoints: undefined}, 0)).toEqual({});
+  });
+
+  test('adds no point once the path holds the most waypoints it can', () => {
+    const full = {
+      ...path,
+      waypoints: Array.from({length: MAX_RULER_WAYPOINTS}, (_, i) => [i / 100, 0])
+    } as typeof path;
+    expect(insertRulerVertex(full, 1)).toEqual({});
+    expect(
+      insertRulerVertex({...full, waypoints: full.waypoints!.slice(1)}, 1).waypoints
+    ).toHaveLength(MAX_RULER_WAYPOINTS);
   });
 
   test('splits a segment on the globe along its great circle and across the antimeridian', () => {
