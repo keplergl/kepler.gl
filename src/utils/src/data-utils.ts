@@ -217,12 +217,22 @@ export function getSortingFunction(fieldType: string): typeof numberSort | undef
  * return as a string
  */
 export function preciseRound(num: number, decimals: number): string {
-  const t = Math.pow(10, decimals);
-  return (
-    Math.round(
-      num * t + (decimals > 0 ? 1 : 0) * (Math.sign(num) * (10 / Math.pow(100, decimals)))
-    ) / t
-  ).toFixed(decimals);
+  // Coerce as the previous num * 10^decimals did: null -> '0.0', undefined -> 'NaN', '1.24' -> '1.2'
+  const value = Number(num);
+  if (!Number.isFinite(value)) {
+    return value.toFixed(decimals);
+  }
+  // Shift the decimal point through the exponent instead of multiplying by 10^decimals, so
+  // 1.005 rounds to 1.01 (1.005 * 100 is 100.49999999999999) without adding a bias term.
+  // A bias of 10 / 100^decimals moved 1.24 up to 1.3 at one decimal.
+  const sign = Math.sign(value);
+  const [mantissa, exponent = '0'] = String(Math.abs(value)).split('e');
+  const shifted = Number(`${mantissa}e${Number(exponent) + decimals}`);
+  // Halves round away from zero with decimals (-1.25 -> -1.3). Whole numbers keep Math.round,
+  // which rounds halves up (-2.5 -> -2), as before.
+  const rounded = decimals > 0 ? sign * Math.round(shifted) : Math.round(sign * shifted);
+  const [roundedMantissa, roundedExponent = '0'] = String(rounded).split('e');
+  return Number(`${roundedMantissa}e${Number(roundedExponent) - decimals}`).toFixed(decimals);
 }
 
 /**
