@@ -4,11 +4,13 @@
 import React, {FC, useCallback, useMemo} from 'react';
 import styled from 'styled-components';
 import {
+  ClientRect,
   DndContext,
   DragMoveEvent,
   DragStartEvent,
   DragEndEvent,
   PointerSensor,
+  getClientRect,
   useSensor,
   useSensors
 } from '@dnd-kit/core';
@@ -111,6 +113,23 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
 
   const draggedAnnotationRef = React.useRef<Annotation | null>(null);
 
+  // A handle is drawn at the point it drags, so it moves during its own drag. dnd-kit
+  // subtracts the dragged element's movement from the drag delta whenever it measures it
+  // again (after any change to the page), which pulls the point off the pointer. Measure
+  // the handle once per drag so the delta is the pointer's movement alone.
+  const dragStartRectRef = React.useRef<ClientRect | null>(null);
+  const measuring = useMemo(
+    () => ({
+      draggable: {
+        measure: (element: HTMLElement) => {
+          if (!dragStartRectRef.current) dragStartRectRef.current = getClientRect(element);
+          return dragStartRectRef.current;
+        }
+      }
+    }),
+    []
+  );
+
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {distance: 3}
@@ -141,6 +160,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
 
   const handleDragStart = useCallback(
     (ev: DragStartEvent) => {
+      dragStartRectRef.current = null;
       const [annId, handleKind, handleIndex] = `${ev.active.id}`.split(':');
       let ann = annotations.find(a => a.id === annId) ?? null;
       if (ann && handleKind === 'INSERT_RULER_VERTEX') {
@@ -214,6 +234,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
 
   const handleDragEnd = useCallback((_ev: DragEndEvent) => {
     draggedAnnotationRef.current = null;
+    dragStartRectRef.current = null;
   }, []);
 
   const handleSelectAnnotation = useCallback(
@@ -240,6 +261,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
     <AnnotationOverlayContainer>
       <DndContext
         sensors={sensors}
+        measuring={measuring}
         accessibility={accessibility}
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
