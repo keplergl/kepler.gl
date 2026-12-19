@@ -23,6 +23,7 @@ import Layer, {
   LayerStrokeColorConfig,
   UpdateTriggers
 } from '../base-layer';
+import {defaultElevationOffset, getElevationOffsetChannel} from '../elevation-offset';
 import type {Layer as DeckLayer} from '@deck.gl/core';
 import {FillStyleExtension, PathStyleExtension} from '@deck.gl/extensions';
 import type {FillStyleExtensionProps} from '@deck.gl/extensions';
@@ -401,7 +402,7 @@ const geoFieldAccessor =
 
 // access feature properties from geojson sub layer
 export const defaultElevation = 500;
-export const defaultElevationOffset = 0;
+export {defaultElevationOffset};
 export const defaultLineWidth = 1;
 export const defaultRadius = 1;
 
@@ -775,17 +776,7 @@ export default class GeoJsonLayer extends Layer {
         getAttributeValue: () => d => d.properties.elevation ?? defaultElevation
       },
       elevationOffset: {
-        property: 'elevationOffset',
-        field: 'elevationOffsetField',
-        scale: 'elevationOffsetScale',
-        domain: 'elevationOffsetDomain',
-        range: 'elevationOffsetRange',
-        key: 'elevationOffset',
-        fixed: 'fixedElevation',
-        channelScaleType: CHANNEL_SCALES.size,
-        accessor: 'getElevationOffset',
-        nullValue: 0,
-        defaultValue: config => config.visConfig.elevationOffset ?? defaultElevationOffset,
+        ...getElevationOffsetChannel(),
         getAttributeValue: config => d => {
           const fromProps = d?.properties?.elevationOffset;
           if (Number.isFinite(fromProps)) {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {h3DefaultElevation} from '@kepler.gl/layers';
+import {visStateSchema} from '@kepler.gl/schemas';
 import {getAddLayerCommand} from './layer-creation-command';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
@@ -948,6 +950,146 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
       colorField: {name: 'count'}
     });
     expect(getDispatched().config.config.visConfig.colorRange.colorMap).toBeUndefined();
+  });
+
+  it.each(['add', 'update'])('binds independent H3 base and height fields on %s', async step => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'hex_id', type: ALL_FIELD_TYPES.h3},
+          {name: 'elevation_m', type: ALL_FIELD_TYPES.integer},
+          {name: 'slope', type: ALL_FIELD_TYPES.real}
+        ],
+        rows: [
+          ['8928308280fffff', -5000, 0.5],
+          ['8928308280bffff', 4080, 2.5]
+        ]
+      } as any
+    });
+    let state = {...INITIAL_VIS_STATE, datasets: {[table.id]: table}};
+    const ctx = {
+      ...makeCtx(table).ctx,
+      getVisState: () => state,
+      dispatch: action => {
+        state = visStateReducer(state, action);
+      }
+    };
+    const options = {
+      sizeField: 'slope',
+      elevationOffsetField: 'elevation_m',
+      enable3d: false,
+      sizeRange: [0, 908],
+      elevationScale: 10,
+      fixedHeight: false,
+      enableElevationZoomFactor: false
+    };
+    const add = getAddLayerCommand(ctx as any);
+    const input = {datasetName: table.id, layerType: 'h3', colorBy: 'elevation_m'};
+    expect(
+      await add.execute({} as any, {...input, options: {elevationOffsetField: 'hex_id'}})
+    ).toMatchObject({
+      success: false
+    });
+    expect(state.layers).toHaveLength(0);
+    expect(
+      await add.execute({} as any, {
+        ...input,
+        options: step === 'add' ? options : {enable3d: false}
+      })
+    ).toMatchObject({success: true});
+    const layerId = state.layers[0].id;
+    const read = () => getLayerOptionsCommand(ctx as any).execute({} as any, {layerId});
+    const set = (options: Record<string, unknown>) =>
+      getSetLayerOptionsCommand(ctx as any).execute({} as any, {layerId, options});
+    if (step === 'update') {
+      expect(await read()).toMatchObject({
+        data: {settings: {sizeField: {value: null, options: ['elevation_m', 'slope']}}}
+      });
+
+      expect(await set(options)).toMatchObject({success: true, data: {options}});
+    }
+    expect(await read()).toMatchObject({
+      data: {
+        settings: {
+          sizeField: {value: 'slope'},
+          elevationOffsetField: {value: 'elevation_m'},
+          enable3d: {value: false}
+        }
+      }
+    });
+    expect(state.layers[0].config).toMatchObject({
+      sizeField: {name: 'slope'},
+      elevationOffsetField: {name: 'elevation_m'},
+      sizeScale: 'linear',
+      elevationOffsetDomain: [-5000, 4080],
+      visConfig: {sizeRange: [0, 908], elevationScale: 10}
+    });
+    expect(state.layers[0].config.visConfig).not.toHaveProperty('sizeField');
+
+    const saved = visStateSchema.v1.save(state).visState;
+    expect(visStateSchema.v1.load(saved).visState?.layers?.[0]?.config).toMatchObject({
+      elevationOffsetField: {name: 'elevation_m'},
+      sizeField: {name: 'slope'}
+    });
+    const render = (resolution: number) => {
+      const layer = state.layers[0];
+      const [deck] = layer.renderLayer({
+        data: layer.formatLayerData(state.datasets, {}),
+        dataset: table,
+        gpuFilter: table.gpuFilter,
+        idx: 0,
+        visible: true,
+        layerCallbacks: {},
+        interactionConfig: {brush: {enabled: false, config: {size: 1}}, tooltip: {enabled: false}},
+        mapState: {latitude: 20, longitude: -157, zoom: 7, width: 1280, height: 720}
+      } as any) as any;
+      deck.state = {resolution, vertices: [], hasPentagon: false, hasMultipleRes: false};
+      deck.context = {viewport: {}};
+      const row = deck.props.data[0];
+      const props = deck.renderLayers().props;
+      const z = resolution === 9 ? props.getPosition(row, {})[2] : props.getPolygon(row, {})[2];
+      return {z, props, row};
+    };
+    for (const resolution of [1, 9]) {
+      const {z, props} = render(resolution);
+      expect(props.extruded).toBe(false);
+      expect(z).toBe(-5000);
+    }
+    expect(
+      await set({enable3d: true, fixedElevation: false, elevationOffsetRange: [25, 125]})
+    ).toMatchObject({success: true});
+    for (const resolution of [1, 9]) {
+      const {z, props, row} = render(resolution);
+      expect(props.extruded).toBe(true);
+      expect(z).toBe(25);
+      expect(props.getElevation(row, {})).toBe(0);
+      expect(props.getElevation(props.data[1], {})).toBeCloseTo(908);
+    }
+
+    // A bad sibling option must not partially clear a valid binding.
+    expect(await set({sizeField: null, elevationOffsetField: 'hex_id'})).toMatchObject({
+      success: false
+    });
+    expect(state.layers[0].config.sizeField?.name).toBe('slope');
+    expect(await set({elevationOffsetField: null, elevationOffset: 15})).toMatchObject({
+      success: true,
+      data: {options: {elevationOffsetField: null, elevationOffset: 15}}
+    });
+    expect(render(9).z).toBe(15);
+    expect(await read()).toMatchObject({
+      data: {settings: {sizeField: {value: 'slope'}, elevationOffsetField: {value: null}}}
+    });
+    expect(await set({sizeField: null, elevationOffset: 0})).toMatchObject({
+      success: true,
+      data: {options: {sizeField: null, elevationOffset: 0}}
+    });
+    const reset = state.layers[0];
+    expect(reset.config).toMatchObject({sizeField: null, elevationOffsetField: null});
+    expect(reset.formatLayerData(state.datasets, {})).toMatchObject({
+      getElevationOffset: 0,
+      getElevation: h3DefaultElevation
+    });
   });
 
   it('creates a native H3 layer for the h3 command alias', async () => {
