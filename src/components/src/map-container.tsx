@@ -59,6 +59,13 @@ import {
 import EditorFactory from './editor/editor';
 import FilterFeatureBadges from './editor/filter-feature-badges';
 import {AnnotationOverlay} from './annotations';
+import {
+  RulerDraftOverlay,
+  RulerDraftPoints,
+  addRulerDraftPoint,
+  removeLastRulerDraftPoint,
+  rulerDraftToAnnotation
+} from './annotations/annotation-ruler-draft';
 import {getAnnotationReadoutValues} from './annotations/annotation-readout';
 import {getCameraTourPathLayers} from './map/camera-tour-path';
 import {getBrushLayers} from './map/brush-overlay';
@@ -428,6 +435,8 @@ export default function MapContainerFactory(
       // OpenFreeMap).  Populated after TileJSON resolves.
       basemapAttributions: [] as string[],
       coordinateMenu: null as CoordinateMenuState | null,
+      // Points of the ruler being drawn from "Measure distance", or null.
+      rulerDraft: null as RulerDraftPoints | null,
       cameraTourZoomStopId: null as string | null,
       brushMousePosition: null as [number, number] | null
     };
@@ -799,6 +808,49 @@ export default function MapContainerFactory(
         mapIndex: index ?? 0
       });
       this._closeCoordinateMenu();
+    };
+
+    _onMeasureDistance = () => {
+      const menu = this.state.coordinateMenu;
+      if (!menu) {
+        return;
+      }
+      const {index, mapControls, uiStateActions} = this.props;
+      if (!mapControls?.annotation?.active) {
+        uiStateActions.toggleMapControl('annotation', Number(index ?? 0));
+      }
+      this.setState({rulerDraft: [menu.coordinate], coordinateMenu: null});
+    };
+
+    _onRulerDraftClick(coordinate: number[], screenPoint: number[], viewport: any) {
+      const points = this.state.rulerDraft;
+      if (!points) return;
+      const next = addRulerDraftPoint(points, coordinate, screenPoint, viewport);
+      if (next.finish) {
+        this._finishRulerDraft();
+      } else if (next.points !== points) {
+        this.setState({rulerDraft: next.points});
+      }
+    }
+
+    /** Add the drawn ruler as one annotation; fewer than two points just ends drawing. */
+    _finishRulerDraft = () => {
+      const points = this.state.rulerDraft;
+      if (!points) return;
+      const config = rulerDraftToAnnotation(points, this.props.index ?? 0);
+      this.setState({rulerDraft: null});
+      if (config) {
+        // A new annotation belongs with the rest of the set, so bring hidden ones back.
+        this._setEachAnnotationVisible(true);
+        this.props.visStateActions.addAnnotation(config);
+      }
+    };
+
+    _removeLastRulerDraftPoint = () => {
+      const points = this.state.rulerDraft;
+      if (points) {
+        this.setState({rulerDraft: removeLastRulerDraftPoint(points)});
+      }
     };
 
     _onToggleAnnotations = () => {
@@ -1621,6 +1673,7 @@ export default function MapContainerFactory(
         };
 
         extraDeckParams.getCursor = ({isDragging}: {isDragging: boolean}) => {
+          if (this.state.rulerDraft && !isDragging) return 'crosshair';
           const editorCursor = EditorLayerUtils.getCursor({
             editorMenuActive,
             editor,
@@ -1872,8 +1925,11 @@ export default function MapContainerFactory(
             controller={
               isInteractive
                 ? {
+                    // Double-click finishes a drawn ruler instead of zooming.
                     doubleClickZoom:
-                      !isEditorDrawingMode && deckGlProps?.controller?.doubleClickZoom !== false,
+                      !isEditorDrawingMode &&
+                      !this.state.rulerDraft &&
+                      deckGlProps?.controller?.doubleClickZoom !== false,
                     // Globe panning already rotates the sphere. Keep the flat-map
                     // modifier/secondary-button rotation exclusive to 3D.
                     dragRotate: !isGlobeMode && this.props.mapState.dragRotate,
@@ -1916,6 +1972,14 @@ export default function MapContainerFactory(
               if (globeTransition) return;
               // @ts-ignore
               normalizeEvent(event.srcEvent, viewport);
+
+              // While drawing a ruler, map clicks place its points.
+              if (this.state.rulerDraft) {
+                if (data.coordinate) {
+                  this._onRulerDraftClick(data.coordinate, [data.x, data.y], viewport);
+                }
+                return;
+              }
 
               // Handle bitmap layer alignment mode: if a bitmap layer is waiting
               // for a map click, route the click coordinate to it
@@ -2399,6 +2463,16 @@ export default function MapContainerFactory(
             updateAnnotation={visStateActions.updateAnnotation}
             setSelectedAnnotation={visStateActions.setSelectedAnnotation}
           />
+          {this.state.rulerDraft && !this.props.readOnly && !this.props.isExport ? (
+            <RulerDraftOverlay
+              points={this.state.rulerDraft}
+              viewport={this._getAnnotationViewport(mapState, internalViewState)}
+              mapIndex={index || 0}
+              isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+              onFinish={this._finishRulerDraft}
+              onRemoveLastPoint={this._removeLastRulerDraftPoint}
+            />
+          ) : null}
           {this.props.children}
           {mapStyle.topMapStyle && (!mapState.globe?.enabled || globeTransition) ? (
             <ResolvedMapComponent
@@ -2544,6 +2618,7 @@ export default function MapContainerFactory(
               text={this.state.coordinateMenu.text}
               {...this._annotationMenuItems()}
               onAddAnnotation={this._onAddAnnotation}
+              onMeasureDistance={this._onMeasureDistance}
               onToggleAnnotations={this._onToggleAnnotations}
               onClose={this._closeCoordinateMenu}
             />

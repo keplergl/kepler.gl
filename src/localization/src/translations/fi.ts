@@ -672,6 +672,7 @@ export default {
     coordinate: 'Koordinaatit',
     annotation: 'Merkinnät',
     addAnnotation: 'Lisää merkintä',
+    measureDistance: 'Mittaa etäisyys',
     showAnnotations: 'Näytä merkinnät',
     hideAnnotations: 'Piilota merkinnät',
     copyCoordinate: 'Kopioi koordinaatit',

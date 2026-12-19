@@ -1288,6 +1288,7 @@ ${'```'}
     coordinate: 'Coordinates',
     annotation: 'Annotations',
     addAnnotation: 'Add Annotation',
+    measureDistance: 'Measure Distance',
     showAnnotations: 'Show Annotations',
     hideAnnotations: 'Hide Annotations',
     copyCoordinate: 'Copy coordinates',
