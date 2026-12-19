@@ -404,6 +404,28 @@ test('#AnnotationsSchema -> ruler line styles round-trip and old readers ignore 
   t.end();
 });
 
+test('#AnnotationsSchema -> ruler waypoints round-trip and old readers keep a straight ruler', t => {
+  const waypoints = [
+    [-122.395, 37.8],
+    [-122.395, 37.805, 50]
+  ];
+  const path = makeRulerAnnotation({waypoints});
+  const legacy = makeRulerAnnotation({id: 'legacy'});
+  const {visState} = visStateSchemaV1.save({annotations: [path, legacy]});
+  const wire = JSON.parse(JSON.stringify(visState));
+  const loaded = visStateSchemaV1.load(wire).visState.annotations;
+  t.deepEqual(loaded[0].waypoints, waypoints, 'waypoints round-trip in order');
+  t.notOk('waypoints' in loaded[1], 'a straight ruler saves no waypoints');
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const old = oldSchema.load(wire.annotations).annotations[0];
+  t.deepEqual(
+    [old.anchorPoint, old.endPoint],
+    [path.anchorPoint, path.endPoint],
+    'old readers still load the first and last points'
+  );
+  t.end();
+});
+
 test('#AnnotationsSchema -> point elevation round-trips independently from drawing altitude', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

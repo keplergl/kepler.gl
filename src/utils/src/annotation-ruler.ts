@@ -37,6 +37,33 @@ export function normalizeRulerStyle(value: unknown): RulerStyle | undefined {
   return style;
 }
 
+/** Most points a ruler path keeps between its endpoints. */
+export const MAX_RULER_WAYPOINTS = 1000;
+
+function isRulerCoordinate(value: unknown): value is [number, number] | [number, number, number] {
+  return (
+    Array.isArray(value) &&
+    (value.length === 2 || value.length === 3) &&
+    value.every(Number.isFinite) &&
+    Math.abs(value[1]) <= 90
+  );
+}
+
+/**
+ * Copies valid [lng, lat] or [lng, lat, altitude] points; malformed points are
+ * dropped rather than discarding the ruler. Undefined when none remain.
+ */
+export function normalizeRulerWaypoints(
+  value: unknown
+): Array<[number, number] | [number, number, number]> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const waypoints = value
+    .filter(isRulerCoordinate)
+    .slice(0, MAX_RULER_WAYPOINTS)
+    .map(point => [...point] as [number, number] | [number, number, number]);
+  return waypoints.length ? waypoints : undefined;
+}
+
 export function normalizeAnnotationLabelBackground(
   value: unknown
 ): AnnotationLabelBackground | undefined {

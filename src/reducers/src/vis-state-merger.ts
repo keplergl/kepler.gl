@@ -16,6 +16,7 @@ import {
   normalizeAnnotationElevation,
   normalizeAnnotationVerticalScale,
   normalizeRulerStyle,
+  normalizeRulerWaypoints,
   normalizeAnnotationLineStyle,
   normalizeCameraTour,
   combineSplitMapsByIndex,
@@ -981,6 +982,9 @@ export function mergeAnnotations<S extends VisState>(state: S, annotations: any[
       const lineStyle =
         a.kind === AnnotationKind.RULER && normalizeAnnotationLineStyle(a.lineStyle);
       if (lineStyle) annotation.lineStyle = lineStyle;
+      delete annotation.waypoints;
+      const waypoints = a.kind === AnnotationKind.RULER && normalizeRulerWaypoints(a.waypoints);
+      if (waypoints) annotation.waypoints = waypoints;
       annotation.anchorPoint = a.anchorPoint ?? [0, 0];
       delete annotation.viewport;
       delete annotation.readout;

@@ -538,6 +538,32 @@ test('#mergeAnnotations -> loads ruler end markers and drops invalid ones', t =>
   t.end();
 });
 
+test('#mergeAnnotations -> loads ruler waypoints and drops malformed points', t => {
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({
+      id: 'path',
+      kind: AnnotationKind.RULER,
+      endPoint: [3, 0],
+      waypoints: [[1, 0], [2, 'x'], [2, 0, 15], [4, 91], null, [5]]
+    }),
+    makeAnnotation({id: 'empty', kind: AnnotationKind.RULER, endPoint: [1, 0], waypoints: []}),
+    makeAnnotation({id: 'malformed', kind: AnnotationKind.RULER, endPoint: [1, 0], waypoints: {}}),
+    makeAnnotation({id: 'point', waypoints: [[1, 0]]})
+  ]).annotations;
+  t.deepEqual(
+    result[0].waypoints,
+    [
+      [1, 0],
+      [2, 0, 15]
+    ],
+    'valid points load in order; malformed ones are dropped without removing the ruler'
+  );
+  t.notOk('waypoints' in result[1], 'an empty list loads as a straight ruler');
+  t.notOk('waypoints' in result[2], 'a malformed list loads as a straight ruler');
+  t.notOk('waypoints' in result[3], 'waypoints are ignored for other annotation kinds');
+  t.end();
+});
+
 test('#mergeAnnotations -> elevation values remain captured and malformed settings do not remove the point', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

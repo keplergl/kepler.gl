@@ -176,8 +176,13 @@ export type CircleAnnotation = AnnotationWithArm & {
 
 export type RulerAnnotation = BaseAnnotation & {
   kind: AnnotationKind.RULER;
-  /** Second [lng, lat] or [lng, lat, altitudeMeters] endpoint. */
+  /** Last [lng, lat] or [lng, lat, altitudeMeters] point of the measured path. */
   endPoint: [number, number] | [number, number, number];
+  /**
+   * Points between anchorPoint and endPoint, in path order. Omitted means a single
+   * straight segment; older readers draw that segment between the first and last points.
+   */
+  waypoints?: Array<[number, number] | [number, number, number]>;
   /** Whether the user-authored rich text is rendered at the ruler midpoint. */
   showCustomText: boolean;
   /** Whether the computed geodesic length is rendered at the ruler midpoint. */

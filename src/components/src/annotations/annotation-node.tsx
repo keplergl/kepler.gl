@@ -19,18 +19,46 @@ import {
   hasAnnotationLabel,
   getRulerLineMarkerGeometry,
   getPolylineEndAngle,
-  trimPolyline
+  trimPolyline,
+  hasRulerDimensionLine,
+  getRulerVertices,
+  getRulerSegmentMidpoints,
+  insertRulerVertex,
+  removeRulerVertex
 } from './annotation-utils';
 
 const HANDLE_RADIUS = 6;
 
-const MoveHandle: FC<{id: string; x: number; y: number}> = ({id, x, y}) => {
+const MoveHandle: FC<{id: string; x: number; y: number; label?: string; onRemove?: () => void}> = ({
+  id,
+  x,
+  y,
+  label,
+  onRemove
+}) => {
   const {attributes, listeners, setNodeRef} = useDraggable({id});
   return (
     <circle
       ref={setNodeRef as any}
       {...listeners}
       {...attributes}
+      {...(label ? {'aria-label': label} : {})}
+      {...(onRemove
+        ? {
+            // Right-click or Delete removes the point instead of opening the map menu.
+            onContextMenu: (event: React.MouseEvent) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onRemove();
+            },
+            onKeyDown: (event: React.KeyboardEvent) => {
+              if (event.key === 'Delete' || event.key === 'Backspace') {
+                event.preventDefault();
+                onRemove();
+              }
+            }
+          }
+        : {})}
       cx={x}
       cy={y}
       r={HANDLE_RADIUS}
@@ -38,6 +66,35 @@ const MoveHandle: FC<{id: string; x: number; y: number}> = ({id, x, y}) => {
       stroke="rgba(255,255,255,0.6)"
       strokeWidth={1}
       cursor="move"
+      style={{pointerEvents: 'all'}}
+    />
+  );
+};
+
+/** Click to split a segment at its midpoint, or drag to place the new point. */
+const InsertHandle: FC<{id: string; x: number; y: number; label: string; onInsert: () => void}> = ({
+  id,
+  x,
+  y,
+  label,
+  onInsert
+}) => {
+  const {attributes, listeners, setNodeRef} = useDraggable({id});
+  return (
+    <circle
+      ref={setNodeRef as any}
+      {...listeners}
+      {...attributes}
+      aria-label={label}
+      data-annotation-part="ruler-insert-handle"
+      onClick={onInsert}
+      cx={x}
+      cy={y}
+      r={HANDLE_RADIUS - 2}
+      fill="rgba(255,255,255,0.3)"
+      stroke="rgba(255,255,255,0.6)"
+      strokeWidth={1}
+      cursor="copy"
       style={{pointerEvents: 'all'}}
     />
   );
@@ -78,6 +135,8 @@ export type RulerEndpointHandlesProps = {
   viewport: MapViewport;
   isEditing: boolean;
   isSelected: boolean;
+  /** Enables adding and removing path points; omitted leaves only dragging. */
+  onUpdateAnnotation?: (changes: Partial<RulerAnnotation>) => void;
 };
 
 /**
@@ -90,22 +149,43 @@ export const RulerEndpointHandles: FC<RulerEndpointHandlesProps> = ({
   opacity = 1,
   viewport,
   isEditing,
-  isSelected
+  isSelected,
+  onUpdateAnnotation
 }) => {
   if (!isEditing) return null;
   const marker = makeMarker(annotation, viewport) as RulerAnnotationMarker;
-  const startVisible = !isGlobeEnabled || isPointVisibleOnGlobe(annotation.anchorPoint, viewport);
-  const endVisible = !isGlobeEnabled || isPointVisibleOnGlobe(annotation.endPoint, viewport);
-  // Keep both hit targets reachable, including when the endpoints coincide.
-  // Dragging still applies its delta to the geographic endpoint, not this offset.
+  const vertices = getRulerVertices(annotation);
+  const last = vertices.length - 1;
+  const visible = vertices.map(point => !isGlobeEnabled || isPointVisibleOnGlobe(point, viewport));
+  const positions = marker.vertices.map(([vx, vy]) => ({x: vx, y: vy}));
+  // Keep both hit targets of a single segment reachable, including when the
+  // endpoints coincide. Dragging still applies its delta to the geographic
+  // endpoint, not this offset.
   const length = Math.hypot(marker.ex, marker.ey);
-  const offset = startVisible && endVisible ? Math.max(0, (HANDLE_RADIUS * 2 + 2 - length) / 2) : 0;
+  const offset =
+    last === 1 && visible[0] && visible[1] ? Math.max(0, (HANDLE_RADIUS * 2 + 2 - length) / 2) : 0;
   const dx = length > 0 ? marker.ex / length : 1;
   const dy = length > 0 ? marker.ey / length : 0;
-  const startX = -dx * offset;
-  const startY = -dy * offset;
-  const endX = marker.ex + dx * offset;
-  const endY = marker.ey + dy * offset;
+  if (offset > 0) {
+    positions[0] = {x: -dx * offset, y: -dy * offset};
+    positions[1] = {x: marker.ex + dx * offset, y: marker.ey + dy * offset};
+  }
+  const canRemove = Boolean(onUpdateAnnotation) && vertices.length > 2;
+  // A short segment has no room for an insert handle that would not cover its point handles.
+  const midpoints =
+    isSelected && onUpdateAnnotation
+      ? getRulerSegmentMidpoints(annotation, viewport, isGlobeEnabled).map((midpoint, segment) => {
+          const [x0, y0] = marker.vertices[segment];
+          const [x1, y1] = marker.vertices[segment + 1];
+          return Math.hypot(x1 - x0, y1 - y0) >= HANDLE_RADIUS * 4 ? midpoint : null;
+        })
+      : [];
+  const handleId = (index: number) =>
+    index === 0
+      ? `${annotation.id}:MOVE_RULER_START`
+      : index === last
+      ? `${annotation.id}:MOVE_RULER_END`
+      : `${annotation.id}:MOVE_RULER_VERTEX:${index}`;
   return (
     <g
       data-annotation-id={annotation.id}
@@ -120,41 +200,58 @@ export const RulerEndpointHandles: FC<RulerEndpointHandlesProps> = ({
     >
       {offset > 0 ? (
         <path
-          d={`M${startX},${startY} L0,0 M${marker.ex},${marker.ey} L${endX},${endY}`}
+          d={`M${positions[0].x},${positions[0].y} L0,0 M${marker.ex},${marker.ey} L${positions[1].x},${positions[1].y}`}
           fill="none"
           stroke="rgba(255,255,255,0.6)"
           strokeWidth={1}
           style={{pointerEvents: 'none'}}
         />
       ) : null}
-      {startVisible ? (
-        <MoveHandle id={`${annotation.id}:MOVE_RULER_START`} x={startX} y={startY} />
-      ) : null}
-      {endVisible ? <MoveHandle id={`${annotation.id}:MOVE_RULER_END`} x={endX} y={endY} /> : null}
-      {isSelected ? (
-        <>
-          {startVisible ? (
-            <circle
-              cx={startX}
-              cy={startY}
-              r={HANDLE_RADIUS + 2}
-              fill="none"
-              stroke="rgba(64,169,255,0.6)"
-              strokeWidth={2}
-            />
-          ) : null}
-          {endVisible ? (
-            <circle
-              cx={endX}
-              cy={endY}
-              r={HANDLE_RADIUS + 2}
-              fill="none"
-              stroke="rgba(64,169,255,0.6)"
-              strokeWidth={2}
-            />
-          ) : null}
-        </>
-      ) : null}
+      {midpoints.map((midpoint, segment) =>
+        midpoint ? (
+          <InsertHandle
+            key={`insert-${segment}`}
+            id={`${annotation.id}:INSERT_RULER_VERTEX:${segment}`}
+            x={midpoint.x}
+            y={midpoint.y}
+            label={`Add a point to segment ${segment + 1}`}
+            onInsert={() =>
+              onUpdateAnnotation?.(insertRulerVertex(annotation, segment, isGlobeEnabled))
+            }
+          />
+        ) : null
+      )}
+      {positions.map(({x, y}, index) =>
+        visible[index] ? (
+          <MoveHandle
+            key={index}
+            id={handleId(index)}
+            x={x}
+            y={y}
+            label={`Ruler point ${index + 1} of ${vertices.length}`}
+            onRemove={
+              canRemove
+                ? () => onUpdateAnnotation?.(removeRulerVertex(annotation, index))
+                : undefined
+            }
+          />
+        ) : null
+      )}
+      {isSelected
+        ? positions.map(({x, y}, index) =>
+            visible[index] ? (
+              <circle
+                key={`selected-${index}`}
+                cx={x}
+                cy={y}
+                r={HANDLE_RADIUS + 2}
+                fill="none"
+                stroke="rgba(64,169,255,0.6)"
+                strokeWidth={2}
+              />
+            ) : null
+          )
+        : null}
     </g>
   );
 };
@@ -278,15 +375,14 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
         visible: !isGlobeEnabled || isPointVisibleOnGlobe(endpoint.point, viewport)
       }));
       const visibleEndpoints = endpoints.filter(endpoint => endpoint.visible);
+      const dimensionLine = hasRulerDimensionLine(ruler);
       // A globe path begins or ends at an endpoint only while that endpoint is visible.
-      const linePoints: [number, number][] = rulerMarker.points ?? [
-        [0, 0],
-        [rulerMarker.ex, rulerMarker.ey]
-      ];
+      const {paths} = rulerMarker;
       const {lineStyle} = ruler;
       const lineMarkers = (['start', 'end'] as const).flatMap((end, index) => {
+        const path = end === 'start' ? paths[0] : paths[paths.length - 1];
         const geometry =
-          endpoints[index].visible && linePoints.length >= 2
+          endpoints[index].visible && path?.length >= 2
             ? getRulerLineMarkerGeometry(
                 end === 'start' ? lineStyle?.startMarker : lineStyle?.endMarker,
                 lineWidth,
@@ -294,20 +390,30 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
               )
             : null;
         if (!geometry) return [];
-        const [px, py] = end === 'start' ? linePoints[0] : linePoints[linePoints.length - 1];
-        return [{end, geometry, x: px, y: py, angle: getPolylineEndAngle(linePoints, end)}];
+        const [px, py] = end === 'start' ? path[0] : path[path.length - 1];
+        return [{end, geometry, x: px, y: py, angle: getPolylineEndAngle(path, end)}];
       });
       const startInset = lineMarkers.find(m => m.end === 'start')?.geometry.inset ?? 0;
       const endInset = lineMarkers.find(m => m.end === 'end')?.geometry.inset ?? 0;
       const linePath =
         startInset || endInset
-          ? trimPolyline(linePoints, startInset, endInset)
-              .map(([px, py], index) => `${index ? 'L' : 'M'}${px},${py}`)
+          ? paths
+              .map((path, index) =>
+                trimPolyline(
+                  path,
+                  index === 0 ? startInset : 0,
+                  index === paths.length - 1 ? endInset : 0
+                )
+              )
+              .filter(path => path.length)
+              .map(path =>
+                path.map(([px, py], index) => `${index ? 'L' : 'M'}${px},${py}`).join(' ')
+              )
               .join(' ')
           : rulerMarker.path ?? `M0,0 L${rulerMarker.ex},${rulerMarker.ey}`;
       body = (
         <>
-          {ruler.rulerStyle?.dimensionLine ? (
+          {dimensionLine ? (
             <path
               data-annotation-part="dimension-extensions"
               d={visibleEndpoints.map(({x, y}) => `M${x},${y} L${x + dx},${y + dy}`).join(' ')}
@@ -339,7 +445,7 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
                 strokeLinejoin="round"
               />
             ))}
-            {ruler.rulerStyle?.dimensionLine ? (
+            {dimensionLine ? (
               <path
                 data-annotation-part="dimension-ticks"
                 d={visibleEndpoints
