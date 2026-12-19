@@ -4,7 +4,7 @@
 import React, {FC, useCallback, useEffect, useMemo} from 'react';
 import styled from 'styled-components';
 import {useDraggable} from '@dnd-kit/core';
-import {Annotation, AnnotationLineMarker} from '@kepler.gl/types';
+import {Annotation, AnnotationLineMarker, RulerAnnotation} from '@kepler.gl/types';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {
   hexToRgb,
@@ -20,6 +20,7 @@ import {
   makeMarker,
   RulerAnnotationMarker,
   getRulerLineMarkerGeometry,
+  getRulerDimensionOffset,
   isPointVisibleOnGlobe,
   MapViewport
 } from './annotation-utils';
@@ -319,12 +320,15 @@ const AnnotationText: FC<AnnotationTextProps> = ({
       ? (() => {
           const marker = makeMarker(annotation, viewport) as RulerAnnotationMarker;
           const {lineStyle, lineWidth} = annotation;
+          // A dimension line moves the markers off the endpoint the label stays attached to.
+          const {dy} = getRulerDimensionOffset(annotation as RulerAnnotation, marker);
           // Lift a label above an end marker, whichever way the marker points.
-          const clearance = (end: AnnotationLineMarker | undefined) =>
-            Math.max(
-              ENDPOINT_LABEL_GAP,
-              (getRulerLineMarkerGeometry(end, lineWidth, lineStyle)?.extent ?? 0) + 4
-            );
+          const clearance = (end: AnnotationLineMarker | undefined) => {
+            const geometry = getRulerLineMarkerGeometry(end, lineWidth, lineStyle);
+            return geometry
+              ? Math.max(ENDPOINT_LABEL_GAP, geometry.extent + 4 - dy)
+              : ENDPOINT_LABEL_GAP;
+          };
           return [
             {
               name: annotation.rulerStyle.startLabel,

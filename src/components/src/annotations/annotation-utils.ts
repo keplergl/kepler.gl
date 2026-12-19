@@ -242,6 +242,8 @@ export type RulerLineMarkerGeometry = {
   inset: number;
   /** Farthest reach from the endpoint, used to keep endpoint labels clear. */
   extent: number;
+  /** Farthest reach to either side of the line, used to keep the midpoint label clear. */
+  halfHeight: number;
 };
 
 /**
@@ -267,21 +269,24 @@ export function getRulerLineMarkerGeometry(
         d: `M0,0 L${-length},${-half} L${-length},${half} Z`,
         filled: true,
         inset: Math.max(0, length - 1),
-        extent: Math.hypot(length, half)
+        extent: Math.hypot(length, half),
+        halfHeight: half
       };
     case 'openArrow':
       return {
         d: `M${-length},${-half} L0,0 L${-length},${half}`,
         filled: false,
         inset: capInset,
-        extent: Math.hypot(length, half) + width / 2
+        extent: Math.hypot(length, half) + width / 2,
+        halfHeight: half + width / 2
       };
     case 'tick':
       return {
         d: `M0,${-half} L0,${half}`,
         filled: false,
         inset: capInset,
-        extent: half + width / 2
+        extent: half + width / 2,
+        halfHeight: half + width / 2
       };
     case 'dot': {
       const r = half * 0.6;
@@ -289,7 +294,8 @@ export function getRulerLineMarkerGeometry(
         d: `M${-r},0 a${r},${r} 0 1,0 ${2 * r},0 a${r},${r} 0 1,0 ${-2 * r},0 Z`,
         filled: true,
         inset: 0,
-        extent: r
+        extent: r,
+        halfHeight: r
       };
     }
     default:
@@ -679,7 +685,19 @@ export function getAnnotationTextBoxStyle(
     const uprightAngle = getRulerLabelAngle(marker as RulerAnnotationMarker);
     const rulerStyle = normalizeRulerStyle(annotation.rulerStyle);
     const below = rulerStyle?.placement === 'below';
-    const gap = Math.max(0, lineWidth) / 2 + 4 + (rulerStyle?.offset ?? 0);
+    // Keep the label clear of the taller end marker, which moves with a dimension line.
+    const {lineStyle} = annotation as RulerAnnotation;
+    const markerHalfHeight = Math.max(
+      0,
+      ...[lineStyle?.startMarker, lineStyle?.endMarker].map(
+        end => getRulerLineMarkerGeometry(end, lineWidth, lineStyle)?.halfHeight ?? 0
+      )
+    );
+    const markerShift = rulerStyle?.dimensionLine ? rulerStyle.offset : 0;
+    const gap = Math.max(
+      Math.max(0, lineWidth) / 2 + 4 + (rulerStyle?.offset ?? 0),
+      markerHalfHeight ? markerShift + markerHalfHeight + 4 : 0
+    );
     style.transformOrigin = below ? '50% 0%' : '50% 100%';
     style.transform = `translate(-50%, ${
       below ? '0%' : '-100%'
