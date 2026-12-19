@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {readFileSync} from 'fs';
+import {basename, join} from 'path';
+
 import {EXPORT_HTML_MAP_MODES} from '@kepler.gl/constants';
 import {registerEntry} from '@kepler.gl/actions';
 import keplerGlReducer, {INITIAL_UI_STATE} from '@kepler.gl/reducers';
@@ -95,5 +98,28 @@ describe('exportMapToHTML branding', () => {
     expect(branding.appIcon).toBe(
       'https://example.test/icon.svg?next=%3C/script%3E%3Cscript%3Ewindow.pwned=1%3C/script%3E'
     );
+  });
+});
+
+describe('exportMapToHTML UMD assets', () => {
+  test('only references kepler.gl UMD files that the UMD build emits', () => {
+    // esbuild writes the bundle to `outfile`; it would only add a sibling .css file
+    // if the bundle imported CSS, which it does not.
+    const umdConfig = readFileSync(
+      join(__dirname, '../../../esbuild/umd-esbuild.config.mjs'),
+      'utf8'
+    );
+    const outfile = umdConfig.match(/outfile:\s*['"]([^'"]+)['"]/)?.[1];
+    expect(outfile).toBe('./umd/keplergl.min.js');
+    const emittedAssets = [basename(outfile as string)];
+
+    const {html} = getBranding();
+    const referencedAssets = Array.from(
+      html.matchAll(/unpkg\.com\/kepler\.gl@[^/]+\/umd\/([^"'\s)]+)/g),
+      match => match[1]
+    );
+
+    expect(referencedAssets).toContain('keplergl.min.js');
+    expect(referencedAssets.filter(asset => !emittedAssets.includes(asset))).toEqual([]);
   });
 });
