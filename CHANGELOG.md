@@ -15,6 +15,34 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.41] - Dec 19 2026
+
+- 750d43915 fix(schemas): drop deck.gl controller props from saved Dual-view panes (#4884)
+- 50628353f fix(map): restore saved Dual-view cameras before rendering (#4853)
+- 262ff9894 feat(annotations): add dashed line styles to ruler annotations (#4861)
+- 1eaabfdbc fix(geojson): lock and explain stroke controls for extruded polygons (#4877)
+- 75c2c8ce7 fix(charts): keep closely spaced numeric axis labels distinct (#4881)
+- 01c532c24 feat(charts): add opt-in point, time series and profile layer charts (#4848)
+- bb3261cf5 fix(annotations): expose toolbar toggle state with aria-pressed (#4880)
+- 3ae8e1a24 feat(editor): chart raster band means for a drawn polygon (#4846)
+- b296bcc33 feat(layers): chart numeric WMS readings in pinned tooltips (#4845)
+- f0ae58733 feat(layers): pin a vertical profile for Zarr variables with levels (#4844)
+- 2e8980aba feat(charts): position line charts by time and break at missing values (#4843)
+- a962183d2 test(sqlrooms): cover kepler slice per-map editing actions (#4878)
+- 25c451b3b test(annotations): cover toolbar caret formatting and selection readout (#4879)
+- bd12e3c88 test(sqlrooms): cover kepler slice map lifecycle actions (#4876)
+- fcfcbb063 test(editor): cover feature properties editor behavior (#4875)
+- e4c0fe669 feat(map): chart raster band values and Zarr time series in pinned tooltips (#4842)
+- 7c2ddf92c fix(modals): key bold format names in the paste help text (#4874)
+- 7ea6f9677 test(data): cover paste input format detection and validation (#4873)
+- 41d017342 test(effects): cover effect time slider day blocks (#4872)
+- 6ce16b6f7 test(filters): cover time range filter panel behavior (#4871)
+- 554696614 test(legend): cover legend settings panel behavior (#4870)
+- 7b8bdeb55 feat(layers): add fill patterns to the polygon layer (#4838)
+- dcad751d9 fix(geojson): expose elevation offset scale controls (#4865)
+- 3951e98ef fix(components): disable slider number inputs when a setting is disabled (#4868)
+- 3a8b51a71 fix(camera): keep tour stops spread out while camera animation is off (#4869)
+
 ## [3.3.0-alpha.40] - Dec 18 2026
 
 - e2fc092cb fix(table): reject Arrow Time upsert keys that would truncate onto another row (#4866)
