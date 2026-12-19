@@ -4,7 +4,7 @@
 import React, {FC, useCallback, useEffect, useMemo} from 'react';
 import styled from 'styled-components';
 import {useDraggable} from '@dnd-kit/core';
-import {Annotation} from '@kepler.gl/types';
+import {Annotation, AnnotationLineMarker} from '@kepler.gl/types';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {
   hexToRgb,
@@ -19,6 +19,7 @@ import {
   hasAnnotationLabel,
   makeMarker,
   RulerAnnotationMarker,
+  getRulerLineMarkerGeometry,
   isPointVisibleOnGlobe,
   MapViewport
 } from './annotation-utils';
@@ -29,6 +30,9 @@ import {
   SerializedLexicalNode,
   SerializedTextNode
 } from 'lexical';
+
+/** Space between a ruler endpoint and its label, in CSS pixels. */
+const ENDPOINT_LABEL_GAP = 10;
 
 function readoutEditorState(
   editorState: SerializedEditorState | undefined,
@@ -314,18 +318,27 @@ const AnnotationText: FC<AnnotationTextProps> = ({
     isRuler && annotation.rulerStyle
       ? (() => {
           const marker = makeMarker(annotation, viewport) as RulerAnnotationMarker;
+          const {lineStyle, lineWidth} = annotation;
+          // Lift a label above an end marker, whichever way the marker points.
+          const clearance = (end: AnnotationLineMarker | undefined) =>
+            Math.max(
+              ENDPOINT_LABEL_GAP,
+              (getRulerLineMarkerGeometry(end, lineWidth, lineStyle)?.extent ?? 0) + 4
+            );
           return [
             {
               name: annotation.rulerStyle.startLabel,
               point: annotation.anchorPoint,
               x: marker.x,
-              y: marker.y
+              y: marker.y,
+              gap: clearance(lineStyle?.startMarker)
             },
             {
               name: annotation.rulerStyle.endLabel,
               point: annotation.endPoint,
               x: marker.x + marker.ex,
-              y: marker.y + marker.ey
+              y: marker.y + marker.ey,
+              gap: clearance(lineStyle?.endMarker)
             }
           ].filter(
             endpoint =>
@@ -483,7 +496,7 @@ const AnnotationText: FC<AnnotationTextProps> = ({
           style={{
             ...backgroundStyle,
             left: endpoint.x,
-            top: endpoint.y - 10,
+            top: endpoint.y - endpoint.gap,
             transform: 'translate(-50%, -100%)',
             opacity,
             visibility: opacity === 0 ? 'hidden' : undefined
