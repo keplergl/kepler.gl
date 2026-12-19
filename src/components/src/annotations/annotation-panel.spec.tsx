@@ -16,7 +16,7 @@ import userEvent from '@testing-library/user-event';
 import {WebMercatorViewport} from '@math.gl/web-mercator';
 
 import {AnnotationKind, MapSplitMode} from '@kepler.gl/constants';
-import {DEFAULT_RULER_STYLE} from '@kepler.gl/utils';
+import {DEFAULT_RULER_STYLE, DEFAULT_RULER_SMOOTHING} from '@kepler.gl/utils';
 import {Annotation, AnnotationElevation, PointAnnotation} from '@kepler.gl/types';
 import {MapStateActions, VisStateActions} from '@kepler.gl/actions';
 import {
@@ -1035,6 +1035,54 @@ describe('AnnotationManager selectors', () => {
       VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, markerScale: 2}}),
       VisStateActions.updateAnnotation('ruler-1', {lineStyle: undefined})
     ]);
+  });
+
+  test('smooths a multi-segment ruler, sets how much, and offers no curve for one segment', () => {
+    const state = makeState(false, true);
+    Object.assign(state.visState.annotations[0], {waypoints: [[1, 1]]});
+    const store = mockStore(state);
+    const view = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Smoothness')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Smooth curve'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {smoothing: DEFAULT_RULER_SMOOTHING})
+    ]);
+    view.unmount();
+
+    const smooth = makeState(false, true);
+    Object.assign(smooth.visState.annotations[0], {waypoints: [[1, 1]], smoothing: 0.5});
+    const smoothStore = mockStore(smooth);
+    const smoothView = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={smoothStore}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    fireEvent.change(screen.getByLabelText('Smoothness'), {target: {value: '0.8'}});
+    fireEvent.blur(screen.getByLabelText('Smoothness'));
+    fireEvent.click(screen.getByLabelText('Smooth curve'));
+    expect(smoothStore.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {smoothing: 0.8}),
+      VisStateActions.updateAnnotation('ruler-1', {smoothing: undefined})
+    ]);
+    smoothView.unmount();
+
+    // One straight segment has no corner to round.
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={mockStore(makeState(false, true))}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Smooth curve')).not.toBeInTheDocument();
   });
 
   test('offers no dimension line for a multi-segment ruler', () => {

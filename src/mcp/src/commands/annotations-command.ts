@@ -279,6 +279,13 @@ const annotationFields = z.object({
   waypoints: rulerWaypoints.describe(
     'Points between anchorPoint and endPoint, in path order, only for a ruler. The distance is the geodesic length of the whole path. Omit for one straight segment.'
   ),
+  smoothing: z
+    .number()
+    .min(0)
+    .max(1)
+    .describe(
+      'How rounded a ruler path through waypoints is drawn: 0 for straight segments, up to 1 for a full curve through every point. The distance is measured along the drawn curve. Only for a ruler.'
+    ),
   showCustomText: z.boolean().describe('Show the ruler caption; only for a ruler.'),
   showDistance: z.boolean().describe('Show the ruler distance; only for a ruler.')
 });
@@ -413,6 +420,7 @@ function describeAnnotation(annotation: Annotation) {
       ? {
           endPoint: annotation.endPoint,
           ...(annotation.waypoints?.length ? {waypoints: annotation.waypoints} : {}),
+          ...(annotation.smoothing ? {smoothing: annotation.smoothing} : {}),
           showCustomText: annotation.showCustomText,
           showDistance: annotation.showDistance,
           ...(annotation.rulerStyle ? {rulerStyle: annotation.rulerStyle} : {}),
@@ -485,10 +493,12 @@ function annotationConfig(
     (rulerStyle !== undefined ||
       lineStyle !== undefined ||
       waypoints !== undefined ||
-      ['endPoint', 'showCustomText', 'showDistance'].some(key => config[key] !== undefined))
+      ['endPoint', 'smoothing', 'showCustomText', 'showDistance'].some(
+        key => config[key] !== undefined
+      ))
   ) {
     throw new Error(
-      'endPoint, waypoints, showCustomText, showDistance, rulerStyle and lineStyle are only supported for rulers.'
+      'endPoint, waypoints, smoothing, showCustomText, showDistance, rulerStyle and lineStyle are only supported for rulers.'
     );
   }
   if (previous && hasArm) {

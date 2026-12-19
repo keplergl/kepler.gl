@@ -7,6 +7,8 @@ export {
   normalizeRulerStyle,
   normalizeRulerWaypoints,
   MAX_RULER_WAYPOINTS,
+  DEFAULT_RULER_SMOOTHING,
+  normalizeRulerSmoothing,
   normalizeAnnotationLabelBackground,
   DEFAULT_ANNOTATION_LINE_STYLE,
   ANNOTATION_LINE_DASH_SCALE_RANGE,

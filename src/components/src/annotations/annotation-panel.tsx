@@ -76,6 +76,7 @@ import {
   hexToRgb,
   rgbToHex,
   DEFAULT_RULER_STYLE,
+  DEFAULT_RULER_SMOOTHING,
   DEFAULT_ANNOTATION_LINE_STYLE,
   ANNOTATION_LINE_DASH_SCALE_RANGE,
   ANNOTATION_LINE_MARKER_SCALE_RANGE,
@@ -618,6 +619,34 @@ function RulerSettings({
             />
           ))
         : null}
+      {/* Only a path with a waypoint has a corner to round. */}
+      {annotation.waypoints?.length ? (
+        <>
+          {row('smoothCurve', 'Smooth curve', name => (
+            <StyledRulerSwitch
+              id={`annotation-${annotation.id}-smoothCurve`}
+              aria-label={name}
+              checked={Boolean(annotation.smoothing)}
+              onChange={event =>
+                onChange({smoothing: event.target.checked ? DEFAULT_RULER_SMOOTHING : undefined})
+              }
+            />
+          ))}
+          {annotation.smoothing
+            ? row('smoothing', 'Smoothness', name => (
+                <CaptionMarginInput
+                  label={name}
+                  value={annotation.smoothing ?? DEFAULT_RULER_SMOOTHING}
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  precision={2}
+                  onChange={smoothing => onChange({smoothing})}
+                />
+              ))
+            : null}
+        </>
+      ) : null}
       {row('styledDistance', 'Styled distance', name => (
         <StyledRulerSwitch
           id={`annotation-${annotation.id}-styledDistance`}

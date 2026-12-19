@@ -960,6 +960,33 @@ test('creates a multi-segment ruler, lists its path and returns it to one segmen
   ).toMatchObject({success: false});
 });
 
+test('smooths a multi-segment ruler, lists the amount and straightens it at zero', async () => {
+  let {context} = setup();
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [2, 0],
+      waypoints: [[1, 1]],
+      smoothing: 0.75
+    })
+  ).toMatchObject({success: true, data: {smoothing: 0.75}});
+  ({context} = roundTrip(context));
+  const listed = (await execute(getListAnnotationsCommand(context))).data.annotations[0];
+  expect(listed.smoothing).toBe(0.75);
+  const straight = await execute(getUpdateAnnotationCommand(context), {id: text.id, smoothing: 0});
+  expect(straight).toMatchObject({success: true});
+  expect(straight.data).not.toHaveProperty('smoothing');
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      id: 'not-a-ruler',
+      kind: 'point',
+      smoothing: 0.5
+    })
+  ).toMatchObject({success: false});
+});
+
 test('adds ruler end markers, keeps them through partial patches and removes them', async () => {
   let {context} = setup();
   expect(
