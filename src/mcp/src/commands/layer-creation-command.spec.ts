@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {h3DefaultElevation} from '@kepler.gl/layers';
 import {visStateSchema} from '@kepler.gl/schemas';
 import {getAddLayerCommand} from './layer-creation-command';
 import KeplerTable from '@kepler.gl/table';
@@ -1065,6 +1066,30 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
       expect(props.getElevation(row, {})).toBe(0);
       expect(props.getElevation(props.data[1], {})).toBeCloseTo(908);
     }
+
+    // A bad sibling option must not partially clear a valid binding.
+    expect(await set({sizeField: null, elevationOffsetField: 'hex_id'})).toMatchObject({
+      success: false
+    });
+    expect(state.layers[0].config.sizeField?.name).toBe('slope');
+    expect(await set({elevationOffsetField: null, elevationOffset: 15})).toMatchObject({
+      success: true,
+      data: {options: {elevationOffsetField: null, elevationOffset: 15}}
+    });
+    expect(render(9).z).toBe(15);
+    expect(await read()).toMatchObject({
+      data: {settings: {sizeField: {value: 'slope'}, elevationOffsetField: {value: null}}}
+    });
+    expect(await set({sizeField: null, elevationOffset: 0})).toMatchObject({
+      success: true,
+      data: {options: {sizeField: null, elevationOffset: 0}}
+    });
+    const reset = state.layers[0];
+    expect(reset.config).toMatchObject({sizeField: null, elevationOffsetField: null});
+    expect(reset.formatLayerData(state.datasets, {})).toMatchObject({
+      getElevationOffset: 0,
+      getElevation: h3DefaultElevation
+    });
   });
 
   it('creates a native H3 layer for the h3 command alias', async () => {

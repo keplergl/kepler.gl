@@ -8,15 +8,25 @@ import type KeplerTable from '@kepler.gl/table';
 import type {KeplerContext, RoomCommand} from './types';
 import {buildZarrLayer, zarrOptions} from './surface-layer-options';
 
-export const layerOptionsSchema = z.record(
-  z.string(),
-  z.union([
-    z.number().finite(),
-    z.boolean(),
-    z.string(),
-    z.tuple([z.number().finite(), z.number().finite()])
-  ])
-);
+const h3FieldBinding = z
+  .string()
+  .min(1)
+  .nullable()
+  .optional()
+  .describe('Numeric H3 field name, or null to clear the binding.');
+export const layerOptionsSchema = z
+  .object({
+    sizeField: h3FieldBinding,
+    elevationOffsetField: h3FieldBinding
+  })
+  .catchall(
+    z.union([
+      z.number().finite(),
+      z.boolean(),
+      z.string(),
+      z.tuple([z.number().finite(), z.number().finite()])
+    ])
+  );
 const ageStyleSchema = z
   .object({
     timeField: z.string().min(1),
@@ -79,12 +89,14 @@ function numericFields(dataset: KeplerTable) {
 
 export function validateLayerOptions(layer: Layer, dataset: KeplerTable, input: unknown) {
   const options = layerOptionsSchema.parse(input);
-  const bindings: {key: string; channel: string; field: KeplerTable['fields'][number]}[] = [];
+  const bindings: {key: string; channel: string; field: KeplerTable['fields'][number] | null}[] =
+    [];
   if (layer.type === 'hexagonId') {
     for (const [key, channel] of Object.entries(h3Channels)) {
       if (!(key in options)) continue;
-      const field = numericFields(dataset).find(f => f.name === options[key]);
-      if (!field) throw new Error(key + ' must name a numeric field in this dataset.');
+      const name = options[key];
+      const field = name === null ? null : numericFields(dataset).find(f => f.name === name);
+      if (field === undefined) throw new Error(key + ' must name a numeric field in this dataset.');
       bindings.push({key, channel, field});
       delete options[key];
     }
@@ -160,6 +172,7 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
             settings[key] = {
               type: 'select',
               value: layer.config[key]?.name ?? null,
+              clearable: true,
               options: numericFields(dataset).map(field => field.name)
             };
           }
@@ -217,7 +230,7 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
     name: 'Set layer options',
     group: 'Map',
     description:
-      'Patch visual settings using keys from map.get-layer-options. For H3, elevationOffsetField sets the base and sizeField sets the height when enable3d is true. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
+      'Patch visual settings using keys from map.get-layer-options. For H3, elevationOffsetField sets the base and sizeField sets the height when enable3d is true. Set either field to null to clear its binding. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
     metadata: {readOnly: false, riskLevel: 'low', idempotent: true},
     inputSchema,
     execute: (_execution, input) => {
@@ -300,7 +313,7 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
           }
           options = {
             ...options,
-            ...Object.fromEntries(bindings.map(({key, field}) => [key, field.name]))
+            ...Object.fromEntries(bindings.map(({key, field}) => [key, field?.name ?? null]))
           };
         } else {
           ctx.dispatch(layerVisConfigChange(layer, options));
