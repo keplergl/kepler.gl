@@ -10,6 +10,8 @@ import {
   normalizeAdditionalAttributions,
   normalizeCameraBookmarks,
   normalizeCameraTour,
+  getCameraTourDuration,
+  legacyReliefCaptions,
   normalizeLayerPropertyTransitions,
   isFilterValidToSave,
   findById
@@ -982,6 +984,7 @@ const annotationPropsV1 = {
   viewport: null,
   readout: null,
   geographicReadout: null,
+  presentationReadout: null,
   id: null,
   kind: null,
   isVisible: null,
@@ -1017,7 +1020,9 @@ export class AnnotationsSchema extends Schema {
         const {viewport, readout} = annotation;
         // Older loaders reject a geographic annotation containing the viewport-only readout key.
         const compatible =
-          !viewport && readout
+          readout && ['aggregate', 'layer', 'progress'].includes(readout.type)
+            ? {...annotation, readout: undefined, presentationReadout: readout}
+            : !viewport && readout
             ? {...annotation, readout: undefined, geographicReadout: readout}
             : annotation;
         return this.savePropertiesOrApplySchema(compatible).annotations;
@@ -1028,8 +1033,9 @@ export class AnnotationsSchema extends Schema {
   load(annotations) {
     return {
       [this.key]: annotations.map(annotation => {
-        const {geographicReadout, ...loaded} =
+        const {geographicReadout, presentationReadout, ...loaded} =
           this.loadPropertiesOrApplySchema(annotation).annotations;
+        if (presentationReadout != null) return {...loaded, readout: presentationReadout};
         return !loaded.viewport && geographicReadout != null
           ? {...loaded, readout: geographicReadout}
           : loaded;
@@ -1200,6 +1206,21 @@ export class VisStateSchemaV1 extends Schema {
   load(node?: SavedVisState): {
     visState: ParsedVisState | undefined;
   } {
+    if (Array.isArray(node?.layers)) {
+      const extra = node.layers.flatMap(layer =>
+        layer?.config?.visConfig?.reliefTitle
+          ? legacyReliefCaptions(layer, getCameraTourDuration(node?.cameraTour) || 20000)
+          : []
+      );
+      if (extra.length) {
+        const saved = (node as SavedVisState & {annotations?: {id: string}[]}).annotations ?? [];
+        const existing = new Set(saved.map(a => a.id));
+        node = {
+          ...node,
+          annotations: [...saved, ...extra.filter(a => !existing.has(a.id))]
+        } as SavedVisState;
+      }
+    }
     // @ts-expect-error
     return this.loadPropertiesOrApplySchema(node);
   }

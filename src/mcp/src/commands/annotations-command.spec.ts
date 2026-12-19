@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
+import {getAnimatedVisibility, DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
 
 import {
   addAnnotation,
@@ -1201,4 +1201,105 @@ test('a partial scale patch on a point without a scale returns the documented de
     success: true,
     data: {verticalScale: {min: 0, max: 1000, tickSpacing: 250, unit: 'm', precision: 2}}
   });
+});
+
+test('validates aggregate and layer bindings before dispatch and preserves them in saved annotations', async () => {
+  const {context} = setup();
+  const original = context.getVisState;
+  context.getVisState = () =>
+    ({
+      ...original(),
+      datasets: {
+        obs: {
+          fields: [
+            {name: 'x', type: 'real'},
+            {name: 'label', type: 'string'}
+          ]
+        }
+      }
+    } as any);
+  const readout = {type: 'aggregate', operation: 'sum', dataId: 'obs', field: 'x', format: 'usd'};
+  const add = (source: unknown) =>
+    execute(getAddAnnotationCommand(context), {...caption, readout: source});
+  for (const bad of [
+    {...readout, field: 'label'},
+    {...readout, operation: 'eval'},
+    {type: 'layer', layerId: 'gone', metric: 'x'}
+  ])
+    expect(await add(bad)).toMatchObject({success: false});
+  expect(await add(readout)).toMatchObject({success: true});
+  const saved = JSON.parse(JSON.stringify(visStateSchema.v1.save(original() as any)));
+  expect(visStateSchema.v1.load(saved.visState).visState).toMatchObject({annotations: [{readout}]});
+});
+
+test('new readouts retain static labels for older loaders and restore on new builds', async () => {
+  const {context} = setup();
+  const readout = {type: 'progress', durationMs: 16000};
+  expect(await execute(getAddAnnotationCommand(context), {...caption, readout})).toMatchObject({
+    success: true
+  });
+  const {visState} = JSON.parse(
+    JSON.stringify(visStateSchema.v1.save(context.getVisState() as any))
+  );
+  expect(visState.annotations[0]).not.toHaveProperty('readout');
+  expect(visState.annotations[0]).toMatchObject({
+    label: caption.label,
+    presentationReadout: readout
+  });
+  expect(visStateSchema.v1.load(visState).visState).toMatchObject({annotations: [{readout}]});
+});
+test('imports the experimental H3 title and layer metrics only once', () => {
+  const visState = {
+    layers: [
+      {
+        id: 'ridge',
+        type: 'hexagonId',
+        config: {
+          dataId: 'data',
+          columns: {hex_id: 'hex_id'},
+          visConfig: {shadedRelief: true, reliefTitle: 'Beneath|Hawaiʻi', reliefHeader: 'DAY 20'}
+        },
+        visualChannels: {}
+      }
+    ]
+  };
+  const first = visStateSchema.v1.load(visState as any).visState as any;
+  expect(first.annotations.map(a => a.label)).toEqual([
+    'DAY 20',
+    'Beneath\nHawaiʻi',
+    'Simulated sea level',
+    'Exposed hexagons'
+  ]);
+  expect(first.annotations[3].readout).toEqual({
+    type: 'layer',
+    layerId: 'ridge',
+    metric: 'exposedCells'
+  });
+  const again = visStateSchema.v1.load({...visState, annotations: first.annotations} as any)
+    .visState as any;
+  expect(again.annotations).toHaveLength(4);
+  expect(first.annotations[1].textHeight).toBeFalsy();
+  const old = visState.layers[0];
+  const track = {id: 'water', startTimeMs: 0, endTimeMs: 10000, startValue: 0, endValue: -5000};
+  const migrated = visStateSchema.v1.load({
+    layers: [
+      {
+        ...old,
+        config: {
+          ...old.config,
+          propertyTransitions: {waterLevel: [track]},
+          visConfig: {...old.config.visConfig, reliefCaptions: 'start|middle|end'}
+        }
+      }
+    ]
+  } as any).visState as any;
+  const lines = migrated.annotations.slice(-3);
+  for (const line of lines) expect(720 - 2 * line.viewport.margin[1]).toBeGreaterThan(0);
+  const visible = (t: number | null) =>
+    lines.filter(a => getAnimatedVisibility(a, t)).map(a => a.label);
+  expect(visible(null)).toEqual(['start']);
+  expect(visible(2300)).toEqual(['start']);
+  expect(visible(5000)).toEqual(['middle']);
+  expect(visible(9000)).toEqual(['end']);
+  expect(visible(0)).toEqual(['start']);
 });
