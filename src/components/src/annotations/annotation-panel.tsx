@@ -676,14 +676,17 @@ function RulerSettings({
               onChange={offset => patch({offset})}
             />
           ))}
-          {row('dimensionLine', 'Dimension line', name => (
-            <StyledRulerSwitch
-              id={`annotation-${annotation.id}-dimensionLine`}
-              aria-label={name}
-              checked={style.dimensionLine}
-              onChange={event => patch({dimensionLine: event.target.checked})}
-            />
-          ))}
+          {/* A dimension line offsets one straight measurement, not a multi-segment path. */}
+          {annotation.waypoints?.length
+            ? null
+            : row('dimensionLine', 'Dimension line', name => (
+                <StyledRulerSwitch
+                  id={`annotation-${annotation.id}-dimensionLine`}
+                  aria-label={name}
+                  checked={style.dimensionLine}
+                  onChange={event => patch({dimensionLine: event.target.checked})}
+                />
+              ))}
           {(['startLabel', 'endLabel'] as const).map(key =>
             row(key, key === 'startLabel' ? 'Start name' : 'End name', name => (
               <StyledCaptionInput

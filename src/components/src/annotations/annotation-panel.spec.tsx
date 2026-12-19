@@ -1037,6 +1037,23 @@ describe('AnnotationManager selectors', () => {
     ]);
   });
 
+  test('offers no dimension line for a multi-segment ruler', () => {
+    const state = makeState(false, true);
+    Object.assign(state.visState.annotations[0], {
+      rulerStyle: {...DEFAULT_RULER_STYLE},
+      waypoints: [[1, 1]]
+    });
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={mockStore(state)}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.getByLabelText('Offset (px)')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Dimension line')).not.toBeInTheDocument();
+  });
+
   test('edits ruler formatting, dimension geometry, endpoint names and shared background with native controls', async () => {
     const state = makeState(false, true);
     const rulerStyle = {...DEFAULT_RULER_STYLE, offset: 24, prefix: 'Span '};

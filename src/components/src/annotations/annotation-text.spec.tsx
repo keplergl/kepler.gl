@@ -453,6 +453,32 @@ describe('AnnotationText ruler labels', () => {
     expect(lift).toBeGreaterThan(markerShift + 28);
   });
 
+  test('ignores a saved dimension line on a multi-segment ruler, which never draws one', () => {
+    const liftFor = (dimensionLine: boolean) => {
+      const {container, unmount} = renderRulerText(
+        makeRuler({
+          endPoint: [10, 0],
+          waypoints: [[5, 0]],
+          rulerStyle: {...DEFAULT_RULER_STYLE, dimensionLine, offset: 24},
+          lineStyle: {
+            dash: 'solid',
+            cap: 'round',
+            dashScale: 1,
+            startMarker: 'arrow',
+            endMarker: 'arrow',
+            markerScale: 4
+          }
+        } as Partial<Annotation>)
+      );
+      const transform =
+        container.querySelector<HTMLElement>('[data-annotation-part="text"]')?.style.transform ??
+        '';
+      unmount();
+      return -Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1]);
+    };
+    expect(liftFor(true)).toBe(liftFor(false));
+  });
+
   test('lifts endpoint labels clear of markers moved by a dimension line, keeping them attached', () => {
     const {container} = renderRulerText(
       makeRuler({

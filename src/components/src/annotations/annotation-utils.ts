@@ -7,7 +7,13 @@ import type {
   SerializedLexicalNode,
   SerializedTextNode
 } from 'lexical';
-import {addMetersToLngLat, MAX_LATITUDE, WebMercatorViewport} from '@math.gl/web-mercator';
+import {
+  addMetersToLngLat,
+  lngLatToWorld,
+  MAX_LATITUDE,
+  WebMercatorViewport,
+  worldToLngLat
+} from '@math.gl/web-mercator';
 import {
   Annotation,
   AnnotationLineMarker,
@@ -20,7 +26,8 @@ import {
 import {
   ELEVATION_UNIT_METERS,
   getElevationReferenceStatus,
-  getAnnotationVerticalScaleTicks
+  getAnnotationVerticalScaleTicks,
+  MAX_RULER_WAYPOINTS
 } from '@kepler.gl/utils';
 import {formatLineLengthLabel} from '@kepler.gl/layers';
 import {point} from '@turf/helpers';
@@ -206,14 +213,19 @@ export type CircleAnnotationMarker = BaseAnnotationMarker & {
 
 export type RulerAnnotationMarker = BaseAnnotationMarker & {
   kind: AnnotationKind.RULER;
-  /** Second endpoint and midpoint, relative to x/y. */
+  /** Last point and label anchor, relative to x/y. */
   ex: number;
   ey: number;
   mx: number;
   my: number;
+  /** Projected path points, start to end, relative to x/y. */
+  vertices: [number, number][];
+  /**
+   * Visible stretches of the drawn path, relative to x/y. A globe path starts or ends
+   * at an endpoint only while that endpoint is visible.
+   */
+  paths: [number, number][][];
   path?: string;
-  /** Visible globe path, relative to x/y; it starts or ends at an endpoint only when that endpoint is visible. */
-  points?: [number, number][];
   labelAngle?: number;
   labelVisible?: boolean;
 };
@@ -223,13 +235,25 @@ export function getRulerLabelAngle(marker: RulerAnnotationMarker): number {
   return angle >= 90 ? angle - 180 : angle < -90 ? angle + 180 : angle;
 }
 
+/** A ruler's points in path order: the start, its waypoints, then the end. */
+export function getRulerVertices(annotation: RulerAnnotation): LngLatAltitude[] {
+  return [annotation.anchorPoint, ...(annotation.waypoints ?? []), annotation.endPoint];
+}
+
+/** Dimension lines offset one straight measurement, so a multi-segment path has none. */
+export function hasRulerDimensionLine(annotation: RulerAnnotation): boolean {
+  return Boolean(annotation.rulerStyle?.dimensionLine && !annotation.waypoints?.length);
+}
+
 /** A screen-space translation of the projected line, including globe surface arcs. */
 export function getRulerDimensionOffset(
   annotation: RulerAnnotation,
   marker: RulerAnnotationMarker
 ) {
   const style = normalizeRulerStyle(annotation.rulerStyle);
-  const offset = style?.dimensionLine ? style.offset * (style.placement === 'below' ? 1 : -1) : 0;
+  const offset = hasRulerDimensionLine(annotation)
+    ? style!.offset * (style!.placement === 'below' ? 1 : -1)
+    : 0;
   const angle = degreesToRadians(getRulerLabelAngle(marker));
   return {dx: -Math.sin(angle) * offset, dy: Math.cos(angle) * offset};
 }
@@ -375,25 +399,6 @@ function calcRadius(viewport: MapViewport, point: LngLatAltitude, radiusInMeters
 }
 
 /**
- * Choose the geographically closest wrapped world copy before projecting. A
- * distant copy can appear closer on screen under perspective projection.
- */
-function projectClosestEndpoint(
-  viewport: MapViewport,
-  startPoint: LngLatAltitude,
-  endPoint: LngLatAltitude
-): [number, number] {
-  const altitude = endPoint[2];
-  const nearestWrap = Math.round((startPoint[0] - endPoint[0]) / 360);
-  const wrappedPoint = [endPoint[0] + nearestWrap * 360, endPoint[1]];
-  if (altitude !== undefined) wrappedPoint.push(altitude);
-  const [x, y] = viewport.project(wrappedPoint);
-  if (Number.isFinite(x) && Number.isFinite(y)) return [x, y];
-  const [sx, sy] = viewport.project(startPoint);
-  return [sx, sy];
-}
-
-/**
  * The copy of a point on the world nearest the view's centre. The map repeats the world past
  * ±180°, and a centre that crosses the antimeridian comes back within ±180°: projected as it is,
  * a point at 178° seen from a centre at -176° lands a whole world away, off screen.
@@ -457,8 +462,8 @@ export function getSwipeAnnotationAnchor(
   }
 }
 
-/** Sample the shortest surface arc, with at most 90 segments (two degrees each). */
-function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: MapViewport) {
+/** The shortest surface arc between two points, and how many samples draw it (at most 90). */
+function getRulerArc(start: LngLatAltitude, end: LngLatAltitude) {
   const radians = Math.PI / 180;
   const lat = start[1] * radians;
   const endLat = end[1] * radians;
@@ -497,33 +502,258 @@ function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: M
       (start[2] || 0) + ((end[2] || 0) - (start[2] || 0)) * fraction
     ];
   };
-  const points = Array.from({length: segments + 1}, (_, index) =>
-    viewport.project(pointAt(index / segments))
-  );
-  const startVisible = isPointVisibleOnGlobe(start, viewport);
-  const endVisible = isPointVisibleOnGlobe(end, viewport);
-  if (startVisible === endVisible) {
-    return {points, pathPoints: startVisible ? points : [], labelVisible: startVisible};
+  return {segments, pointAt};
+}
+
+/**
+ * The visible stretch of an arc whose ends are both behind the horizon, as
+ * fractions along it; null when it stays hidden. The visible side of the globe
+ * is a spherical cap, so an arc enters and leaves it at most once. Checks the
+ * arc's samples, so a crossing shorter than one sample (two degrees) is missed.
+ */
+function findHiddenArcCrossing(
+  pointAt: (fraction: number) => LngLatAltitude,
+  segments: number,
+  viewport: MapViewport
+): [number, number] | null {
+  let first = -1;
+  let last = -1;
+  for (let index = 1; index < segments; index++) {
+    if (isPointVisibleOnGlobe(pointAt(index / segments), viewport)) {
+      if (first < 0) first = index;
+      last = index;
+    }
   }
-  // Only partial rulers need clipping. Bisect the spherical arc, not its screen
-  // chord, and keep the visible side of the horizon. Work is bounded per ruler.
-  let visible = startVisible ? 0 : 1;
-  let hidden = startVisible ? 1 : 0;
+  if (first < 0) return null;
+  return [
+    bisectHorizon(pointAt, (first - 1) / segments, first / segments, viewport),
+    bisectHorizon(pointAt, (last + 1) / segments, last / segments, viewport)
+  ];
+}
+
+/** Bisect the spherical arc, not its screen chord, to the visible side of the horizon. */
+function bisectHorizon(
+  pointAt: (fraction: number) => LngLatAltitude,
+  hiddenAt: number,
+  visibleAt: number,
+  viewport: MapViewport
+): number {
+  let hidden = hiddenAt;
+  let visible = visibleAt;
   for (let i = 0; i < 12; i++) {
     const middle = (visible + hidden) / 2;
     if (isPointVisibleOnGlobe(pointAt(middle), viewport)) visible = middle;
     else hidden = middle;
   }
-  const pathPoints = points.filter((_, index) =>
-    startVisible ? index / segments < visible : index / segments > visible
+  return visible;
+}
+
+/**
+ * Whether any point or segment of a ruler faces the camera. Points are checked first;
+ * a long segment can still cross the visible side between two hidden points.
+ */
+function isRulerPathVisibleOnGlobe(annotation: RulerAnnotation, viewport: MapViewport): boolean {
+  const vertices = getRulerVertices(annotation);
+  return (
+    vertices.some(point => isPointVisibleOnGlobe(point, viewport)) ||
+    vertices
+      .slice(1)
+      .some((point, index) => isRulerArcVisibleOnGlobe(vertices[index], point, viewport))
   );
-  const boundary = viewport.project(pointAt(visible));
-  if (startVisible) pathPoints.push(boundary);
-  else pathPoints.unshift(boundary);
+}
+
+/** Whether any part of the surface arc between two points faces the camera. */
+function isRulerArcVisibleOnGlobe(
+  start: LngLatAltitude,
+  end: LngLatAltitude,
+  viewport: MapViewport
+): boolean {
+  if (isPointVisibleOnGlobe(start, viewport) || isPointVisibleOnGlobe(end, viewport)) return true;
+  const {segments, pointAt} = getRulerArc(start, end);
+  return findHiddenArcCrossing(pointAt, segments, viewport) !== null;
+}
+
+/** Sample the shortest surface arc and keep the part on the visible side of the horizon. */
+function projectRulerArc(start: LngLatAltitude, end: LngLatAltitude, viewport: MapViewport) {
+  const {segments, pointAt} = getRulerArc(start, end);
+  const points = Array.from({length: segments + 1}, (_, index) =>
+    viewport.project(pointAt(index / segments))
+  );
+  const startVisible = isPointVisibleOnGlobe(start, viewport);
+  const endVisible = isPointVisibleOnGlobe(end, viewport);
+  if (startVisible && endVisible) {
+    return {points, pathPoints: points, labelVisible: true, startVisible, endVisible, pointAt};
+  }
+  // Keep the visible stretch [from, to] of the arc, clipped at the horizon.
+  let range: [number, number] | null;
+  if (startVisible) {
+    range = [0, bisectHorizon(pointAt, 1, 0, viewport)];
+  } else if (endVisible) {
+    range = [bisectHorizon(pointAt, 0, 1, viewport), 1];
+  } else {
+    // Both ends are hidden, but a long arc can still cross the visible side.
+    range = findHiddenArcCrossing(pointAt, segments, viewport);
+  }
+  if (!range) {
+    return {points, pathPoints: [], labelVisible: false, startVisible, endVisible, pointAt};
+  }
+  const [from, to] = range;
+  const pathPoints = points.filter((_, index) => index / segments > from && index / segments < to);
+  pathPoints.unshift(viewport.project(pointAt(from)));
+  pathPoints.push(viewport.project(pointAt(to)));
   return {
     points,
     pathPoints,
-    labelVisible: startVisible ? 0.5 <= visible : 0.5 >= visible
+    labelVisible: from <= 0.5 && 0.5 <= to,
+    startVisible,
+    endVisible,
+    pointAt
+  };
+}
+
+/**
+ * Each point moved to the world copy nearest the one before it, so no segment
+ * spans more than half a world. The first point is kept as given.
+ */
+function unwrapRulerVertices(vertices: LngLatAltitude[]): LngLatAltitude[] {
+  const result: LngLatAltitude[] = [];
+  vertices.forEach((point, index) => {
+    if (!index) {
+      result.push(point);
+      return;
+    }
+    const shift = Math.round((result[index - 1][0] - point[0]) / 360) * 360;
+    result.push(
+      point.length === 3 ? [point[0] + shift, point[1], point[2]] : [point[0] + shift, point[1]]
+    );
+  });
+  return result;
+}
+
+/** Where the label sits: the segment holding half the total geodesic length, and how far along it. */
+function getRulerLabelSegment(vertices: LngLatAltitude[]): {index: number; fraction: number} {
+  const lengths = vertices
+    .slice(1)
+    .map((point, index) => geodesicDistanceKm(vertices[index], point));
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  if (!(total > 0)) return {index: 0, fraction: 0.5};
+  let remaining = total / 2;
+  for (let index = 0; index < lengths.length; index++) {
+    if (remaining <= lengths[index]) return {index, fraction: remaining / lengths[index]};
+    remaining -= lengths[index];
+  }
+  return {index: lengths.length - 1, fraction: 1};
+}
+
+function toPathString(paths: [number, number][][]): string {
+  return paths
+    .map(points => points.map(([px, py], index) => `${index ? 'L' : 'M'}${px},${py}`).join(' '))
+    .join(' ');
+}
+
+function makeRulerMarker(
+  annotation: RulerAnnotation,
+  viewport: MapViewport,
+  isGlobeEnabled: boolean,
+  anchorPoint: LngLatAltitude,
+  x: number,
+  y: number
+): RulerAnnotationMarker {
+  const kind = AnnotationKind.RULER;
+  const geographic = unwrapRulerVertices([anchorPoint, ...getRulerVertices(annotation).slice(1)]);
+  // A point that cannot be projected collapses onto the one before it.
+  const screen: [number, number][] = [];
+  geographic.forEach((point, index) => {
+    const [px, py] = viewport.project(point);
+    screen.push(
+      Number.isFinite(px) && Number.isFinite(py)
+        ? [px - x, py - y]
+        : index
+        ? screen[index - 1]
+        : [0, 0]
+    );
+  });
+  const [ex, ey] = screen[screen.length - 1];
+  const isSingleSegment = screen.length === 2;
+  const label = getRulerLabelSegment(geographic);
+
+  if (isGlobeEnabled) {
+    const arcs = geographic
+      .slice(1)
+      .map((point, index) => projectRulerArc(geographic[index], point, viewport));
+    // Join visible pieces of consecutive arcs; the horizon splits the path.
+    const paths: [number, number][][] = [];
+    let current: [number, number][] | null = null;
+    for (const arc of arcs) {
+      const points = arc.pathPoints.map(([px, py]) => [px - x, py - y] as [number, number]);
+      if (!points.length) {
+        current = null;
+        continue;
+      }
+      if (current && arc.startVisible) current.push(...points.slice(1));
+      else {
+        current = points;
+        paths.push(current);
+      }
+      if (!arc.endVisible) current = null;
+    }
+    const arc = arcs[label.index];
+    const last = arc.points.length - 1;
+    const position = label.fraction * last;
+    // The legacy single-segment midpoint is an exact sample; take its neighbours for the angle.
+    const lower = Number.isInteger(position) ? Math.max(0, position - 1) : Math.floor(position);
+    const upper = Number.isInteger(position) ? Math.min(last, position + 1) : Math.ceil(position);
+    const base = Math.floor(position);
+    const next = Math.min(last, base + 1);
+    const t = position - base;
+    const mx = arc.points[base][0] + (arc.points[next][0] - arc.points[base][0]) * t - x;
+    const my = arc.points[base][1] + (arc.points[next][1] - arc.points[base][1]) * t - y;
+    const before = arc.points[lower];
+    const after = arc.points[upper];
+    return {
+      kind,
+      x,
+      y,
+      tx: mx,
+      ty: my,
+      ex,
+      ey,
+      mx,
+      my,
+      vertices: screen,
+      paths,
+      labelVisible: isSingleSegment
+        ? arc.labelVisible
+        : isPointVisibleOnGlobe(arc.pointAt(label.fraction), viewport),
+      path: toPathString(paths),
+      labelAngle: (Math.atan2(after[1] - before[1], after[0] - before[0]) * 180) / Math.PI
+    };
+  }
+
+  const paths = [screen];
+  if (isSingleSegment) {
+    const mx = ex / 2;
+    const my = ey / 2;
+    return {kind, x, y, tx: mx, ty: my, ex, ey, mx, my, vertices: screen, paths};
+  }
+  const [sx, sy] = screen[label.index];
+  const [nx, ny] = screen[label.index + 1];
+  const mx = sx + (nx - sx) * label.fraction;
+  const my = sy + (ny - sy) * label.fraction;
+  return {
+    kind,
+    x,
+    y,
+    tx: mx,
+    ty: my,
+    ex,
+    ey,
+    mx,
+    my,
+    vertices: screen,
+    paths,
+    path: toPathString(paths),
+    labelAngle: (Math.atan2(ny - sy, nx - sx) * 180) / Math.PI
   };
 }
 
@@ -551,43 +781,8 @@ export function makeMarker(
       const [tx, ty] = [Math.cos(angle) * armLength, Math.sin(angle) * armLength];
       return {kind, x, y, tx, ty};
     }
-    case AnnotationKind.RULER: {
-      const [endX, endY] = projectClosestEndpoint(viewport, anchorPoint, annotation.endPoint);
-      const ex = endX - x;
-      const ey = endY - y;
-      if (isGlobeEnabled) {
-        const {points, pathPoints, labelVisible} = projectRulerArc(
-          anchorPoint,
-          annotation.endPoint,
-          viewport
-        );
-        const middle = (points.length - 1) / 2;
-        const mx = points[middle][0] - x;
-        const my = points[middle][1] - y;
-        const before = points[middle - 1];
-        const after = points[middle + 1];
-        return {
-          kind,
-          x,
-          y,
-          tx: mx,
-          ty: my,
-          ex,
-          ey,
-          mx,
-          my,
-          labelVisible,
-          path: pathPoints
-            .map(([px, py], index) => `${index ? 'L' : 'M'}${px - x},${py - y}`)
-            .join(' '),
-          points: pathPoints.map(([px, py]) => [px - x, py - y] as [number, number]),
-          labelAngle: (Math.atan2(after[1] - before[1], after[0] - before[0]) * 180) / Math.PI
-        };
-      }
-      const mx = ex / 2;
-      const my = ey / 2;
-      return {kind, x, y, tx: mx, ty: my, ex, ey, mx, my};
-    }
+    case AnnotationKind.RULER:
+      return makeRulerMarker(annotation, viewport, isGlobeEnabled, anchorPoint, x, y);
     case AnnotationKind.TEXT:
     default:
       return {kind, x, y, tx: 0, ty: 0};
@@ -693,7 +888,9 @@ export function getAnnotationTextBoxStyle(
         end => getRulerLineMarkerGeometry(end, lineWidth, lineStyle)?.halfHeight ?? 0
       )
     );
-    const markerShift = rulerStyle?.dimensionLine ? rulerStyle.offset : 0;
+    const markerShift = hasRulerDimensionLine(annotation as RulerAnnotation)
+      ? rulerStyle?.offset ?? 0
+      : 0;
     const gap = Math.max(
       Math.max(0, lineWidth) / 2 + 4 + (rulerStyle?.offset ?? 0),
       markerHalfHeight ? markerShift + markerHalfHeight + 4 : 0
@@ -822,8 +1019,7 @@ export function isAnnotationVisibleOnGlobe(annotation: Annotation, viewport: Map
           viewport
         )
       )) ||
-    (annotation.kind === AnnotationKind.RULER &&
-      isPointVisibleOnGlobe(annotation.endPoint, viewport))
+    (annotation.kind === AnnotationKind.RULER && isRulerPathVisibleOnGlobe(annotation, viewport))
   );
 }
 
@@ -884,24 +1080,167 @@ export function moveRulerEndpoint(
   pickWorldPosition?: PickWorldPosition
 ): Partial<RulerAnnotation> {
   if (annotation.kind !== AnnotationKind.RULER) return {};
-  if (endpoint === 'start') {
+  const index = endpoint === 'start' ? 0 : getRulerVertices(annotation).length - 1;
+  return moveRulerVertex(annotation, index, delta, viewport, pickWorldPosition);
+}
+
+/** Move one path point, counted from the start: 0 is anchorPoint and the last is endPoint. */
+export function moveRulerVertex(
+  annotation: Annotation,
+  index: number,
+  delta: {x: number; y: number},
+  viewport: MapViewport,
+  pickWorldPosition?: PickWorldPosition
+): Partial<RulerAnnotation> {
+  if (annotation.kind !== AnnotationKind.RULER) return {};
+  const vertices = getRulerVertices(annotation);
+  if (!Number.isInteger(index) || index < 0 || index >= vertices.length) return {};
+  if (index === 0) {
     return {
       // The start is the ruler's screen-space origin. Keep its unwrapped
       // longitude so dragging across the dateline stays on the visible world
-      // copy; makeMarker wraps only the second endpoint relative to it.
+      // copy; makeMarker wraps each later point relative to the one before it.
       anchorPoint: moveCoordinate(annotation.anchorPoint, delta, viewport, pickWorldPosition)
     };
   }
   const marker = makeMarker(annotation, viewport) as RulerAnnotationMarker;
-  const projectedEndPoint: [number, number] = [marker.x + marker.ex, marker.y + marker.ey];
-  return {
-    endPoint: normalizeRulerLongitude(
-      moveCoordinate(annotation.endPoint, delta, viewport, pickWorldPosition, projectedEndPoint)
+  const [vx, vy] = marker.vertices[index];
+  const moved = normalizeRulerLongitude(
+    moveCoordinate(vertices[index], delta, viewport, pickWorldPosition, [
+      marker.x + vx,
+      marker.y + vy
+    ])
+  );
+  if (index === vertices.length - 1) return {endPoint: moved};
+  const waypoints = [...(annotation.waypoints ?? [])];
+  waypoints[index - 1] = moved;
+  return {waypoints};
+}
+
+/**
+ * The point halfway along a drawn segment: on the great circle on a globe, and on the
+ * straight Web Mercator line on a flat map. Altitude is averaged.
+ */
+export function getRulerSegmentMidpoint(
+  start: LngLatAltitude,
+  end: LngLatAltitude,
+  isGlobeEnabled = false
+): LngLatAltitude {
+  const [wrappedEnd] = unwrapRulerVertices([start, end]).slice(1);
+  const altitude =
+    start[2] !== undefined || end[2] !== undefined
+      ? ((start[2] || 0) + (end[2] || 0)) / 2
+      : undefined;
+  let lngLat: [number, number] | null = null;
+  if (isGlobeEnabled) {
+    const radians = Math.PI / 180;
+    const toVector = ([lng, lat]: LngLatAltitude) => [
+      Math.cos(lat * radians) * Math.cos(lng * radians),
+      Math.cos(lat * radians) * Math.sin(lng * radians),
+      Math.sin(lat * radians)
+    ];
+    const [ax, ay, az] = toVector(start);
+    const [bx, by, bz] = toVector(end);
+    const [mx, my, mz] = [ax + bx, ay + by, az + bz];
+    // Antipodal points have no single midpoint; fall back to the flat-map one.
+    if (Math.hypot(mx, my, mz) > 1e-9) {
+      lngLat = [Math.atan2(my, mx) / radians, Math.atan2(mz, Math.hypot(mx, my)) / radians];
+    }
+  }
+  if (!lngLat) {
+    const [sx, sy] = lngLatToWorld([start[0], clampLatitude(start[1])]);
+    const [ex, ey] = lngLatToWorld([wrappedEnd[0], clampLatitude(wrappedEnd[1])]);
+    lngLat = worldToLngLat([(sx + ex) / 2, (sy + ey) / 2]) as [number, number];
+  }
+  return normalizeRulerLongitude(altitude === undefined ? lngLat : [...lngLat, altitude]);
+}
+
+function clampLatitude(latitude: number): number {
+  return Math.max(-MAX_LATITUDE, Math.min(MAX_LATITUDE, latitude));
+}
+
+/**
+ * Screen positions, relative to the ruler's marker origin, of each segment's midpoint;
+ * null where either end of the segment is hidden behind the globe.
+ */
+export function getRulerSegmentMidpoints(
+  annotation: RulerAnnotation,
+  viewport: MapViewport,
+  isGlobeEnabled = false
+): ({x: number; y: number} | null)[] {
+  const start = onNearestWorldCopy(annotation.anchorPoint, viewport);
+  const chain = unwrapRulerVertices([start, ...getRulerVertices(annotation).slice(1)]);
+  const [ox, oy] = viewport.project(start);
+  return chain.slice(1).map((end, index) => {
+    const begin = chain[index];
+    if (
+      isGlobeEnabled &&
+      !(isPointVisibleOnGlobe(begin, viewport) && isPointVisibleOnGlobe(end, viewport))
     )
+      return null;
+    // Keep the midpoint on the same world copy as the segment it splits.
+    const [, midpoint] = unwrapRulerVertices([
+      begin,
+      getRulerSegmentMidpoint(begin, end, isGlobeEnabled)
+    ]);
+    const [px, py] = viewport.project(midpoint);
+    return [px, py, ox, oy].every(Number.isFinite) ? {x: px - ox, y: py - oy} : null;
+  });
+}
+
+/** Whether the path has room for another point; saved rulers keep at most MAX_RULER_WAYPOINTS. */
+export function canInsertRulerVertex(annotation: RulerAnnotation): boolean {
+  return (annotation.waypoints?.length ?? 0) < MAX_RULER_WAYPOINTS;
+}
+
+/**
+ * Add a point halfway along a segment, counted from 0 for the segment that starts at
+ * anchorPoint. Returns no changes when the path is full.
+ */
+export function insertRulerVertex(
+  annotation: Annotation,
+  segment: number,
+  isGlobeEnabled = false
+): Partial<RulerAnnotation> {
+  if (annotation.kind !== AnnotationKind.RULER || !canInsertRulerVertex(annotation)) return {};
+  const vertices = getRulerVertices(annotation);
+  if (!Number.isInteger(segment) || segment < 0 || segment >= vertices.length - 1) return {};
+  const waypoints = [...(annotation.waypoints ?? [])];
+  waypoints.splice(
+    segment,
+    0,
+    getRulerSegmentMidpoint(vertices[segment], vertices[segment + 1], isGlobeEnabled)
+  );
+  return {waypoints};
+}
+
+/**
+ * Remove one path point. A ruler keeps at least two points; removing an end
+ * makes its neighbouring waypoint the new end.
+ */
+export function removeRulerVertex(annotation: Annotation, index: number): Partial<RulerAnnotation> {
+  if (annotation.kind !== AnnotationKind.RULER) return {};
+  const vertices = getRulerVertices(annotation);
+  if (vertices.length <= 2 || !Number.isInteger(index) || index < 0 || index >= vertices.length)
+    return {};
+  const remaining = vertices.filter((_, position) => position !== index);
+  const waypoints = remaining.slice(1, -1);
+  return {
+    ...(index === 0 ? {anchorPoint: remaining[0]} : {}),
+    ...(index === vertices.length - 1 ? {endPoint: remaining[remaining.length - 1]} : {}),
+    // Omitted waypoints keep older readers' single-segment form.
+    waypoints: waypoints.length ? waypoints : undefined
   };
 }
 
-/** Live horizontal geodesic distance; omitted style retains the legacy editor format. */
+function geodesicDistanceKm(start: LngLatAltitude, end: LngLatAltitude): number {
+  return distance(point(start.slice(0, 2)), point(end.slice(0, 2)));
+}
+
+/**
+ * Live horizontal geodesic length of the whole path; omitted style retains the
+ * legacy editor format.
+ */
 export function getRulerDistanceLabel(annotation: Annotation): string {
   if (annotation.kind !== AnnotationKind.RULER) return '';
   if (
@@ -911,7 +1250,15 @@ export function getRulerDistanceLabel(annotation: Annotation): string {
     )
   )
     return '';
-  const lengthKm = distance(point(annotation.anchorPoint), point(annotation.endPoint));
+  const vertices = getRulerVertices(annotation);
+  // Waypoints are validated on load; skip any that are not, rather than break the label.
+  const valid = vertices.filter(
+    coordinate =>
+      Array.isArray(coordinate) && coordinate.length >= 2 && coordinate.every(Number.isFinite)
+  );
+  const lengthKm = valid
+    .slice(1)
+    .reduce((sum, coordinate, index) => sum + geodesicDistanceKm(valid[index], coordinate), 0);
   const style = normalizeRulerStyle(annotation.rulerStyle);
   if (style) {
     const unit = style.unit === 'auto' ? (lengthKm < 1 ? 'm' : 'km') : style.unit;
