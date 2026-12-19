@@ -66,6 +66,11 @@ test('dataUtils -> preciseRound', t => {
   t.equal(preciseRound(-1.24, 1), '-1.2', 'should round -1.24 to -1.2');
   t.equal(preciseRound(1e-7, 8), '0.00000010', 'should round 1e-7 correctly');
   t.equal(preciseRound(2.5, 0), '3', 'should round 2.5 to 3');
+  t.equal(preciseRound(-2.5, 0), '-2', 'should round -2.5 up to -2 like Math.round');
+  t.equal(preciseRound(-0.5, 0), '0', 'should round -0.5 up to 0 like Math.round');
+  t.equal(preciseRound(null, 1), '0.0', 'should treat null as 0');
+  t.equal(preciseRound(undefined, 1), 'NaN', 'should return NaN for undefined');
+  t.equal(preciseRound('1.24', 1), '1.2', 'should round a numeric string');
   t.end();
 });
 
