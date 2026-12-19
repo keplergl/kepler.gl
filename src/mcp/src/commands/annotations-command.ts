@@ -6,6 +6,7 @@ import {
   normalizeRulerStyle,
   normalizeAnnotationLineStyle,
   ANNOTATION_LINE_DASH_SCALE_RANGE,
+  ANNOTATION_LINE_MARKER_SCALE_RANGE,
   normalizeAnnotationElevation,
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION,
@@ -102,6 +103,7 @@ const rulerStyle = z
   })
   .partial()
   .strict();
+const lineMarker = z.enum(['none', 'arrow', 'openArrow', 'tick', 'dot']);
 const lineStyle = z
   .object({
     dash: z.enum(['solid', 'dashed', 'dotted', 'dashDot', 'longDash']),
@@ -110,7 +112,16 @@ const lineStyle = z
       .min(ANNOTATION_LINE_DASH_SCALE_RANGE[0])
       .max(ANNOTATION_LINE_DASH_SCALE_RANGE[1])
       .describe('Multiplies dash and gap lengths, which otherwise scale with lineWidth.'),
-    cap: z.enum(['round', 'butt']).describe('Line ends; round makes a dotted line round dots.')
+    cap: z.enum(['round', 'butt']).describe('Line ends; round makes a dotted line round dots.'),
+    startMarker: lineMarker.describe('Solid marker at the start point; none by default.'),
+    endMarker: lineMarker.describe(
+      'Solid marker at the end point; none by default. An arrow here shows start to end.'
+    ),
+    markerScale: z
+      .number()
+      .min(ANNOTATION_LINE_MARKER_SCALE_RANGE[0])
+      .max(ANNOTATION_LINE_MARKER_SCALE_RANGE[1])
+      .describe('Multiplies marker size, which otherwise scales with lineWidth.')
   })
   .partial()
   .strict();
@@ -223,7 +234,7 @@ const annotationFields = z.object({
     'Opt in to styled live distance. Defaults: auto metric units, one decimal, above, zero offset. Partial updates preserve other settings.'
   ),
   lineStyle: lineStyle.describe(
-    'Ruler line dash pattern, independent of rulerStyle. Defaults: solid, dash scale 1, round ends. Partial updates preserve other settings.'
+    'Ruler line dash pattern and end markers, independent of rulerStyle. Defaults: solid, dash scale 1, round ends, no markers. Partial updates preserve other settings.'
   ),
   labelBackground: labelBackground.describe(
     'Shared label background; opacity affects only the background. Padding is in composition CSS pixels.'
@@ -296,7 +307,7 @@ const updateSchema = annotationFields
     lineStyle: lineStyle
       .nullable()
       .optional()
-      .describe('Update the ruler line style, or null to restore a solid line.'),
+      .describe('Update the ruler line style, or null to restore a solid line without markers.'),
     labelBackground: labelBackground
       .nullable()
       .optional()

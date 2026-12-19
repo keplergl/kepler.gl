@@ -705,6 +705,38 @@ test('#visStateReducer -> ruler line style normalizes, survives edits and clears
   t.end();
 });
 
+test('#visStateReducer -> ruler end markers normalize and survive endpoint edits', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'flow',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [1, 0],
+      lineStyle: {dash: 'solid', endMarker: 'arrow', startMarker: 'none', markerScale: 1}
+    })
+  );
+  t.deepEqual(
+    state.annotations[0].lineStyle,
+    {dash: 'solid', dashScale: 1, cap: 'round', endMarker: 'arrow'},
+    'a solid line keeps its marker, and default settings are omitted'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('flow', {endPoint: [2, 0]}));
+  t.equal(state.annotations[0].lineStyle.endMarker, 'arrow', 'moving endpoints keeps markers');
+  state = reducer(
+    state,
+    VisStateActions.updateAnnotation('flow', {
+      lineStyle: {...state.annotations[0].lineStyle, startMarker: 'arrow', markerScale: 0.1}
+    })
+  );
+  t.deepEqual(
+    state.annotations[0].lineStyle,
+    {dash: 'solid', dashScale: 1, cap: 'round', startMarker: 'arrow', endMarker: 'arrow'},
+    'both ends can point outward, and an invalid size falls back to the default'
+  );
+  t.end();
+});
+
 test('#visStateReducer -> point elevation normalizes, duplicates and clears when changing kind', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

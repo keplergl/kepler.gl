@@ -917,6 +917,45 @@ test('round-trips ruler line styles, merges patches and restores a solid line', 
   expect(context.getVisState().annotations[0]).not.toHaveProperty('lineStyle');
 });
 
+test('adds ruler end markers, keeps them through partial patches and removes them', async () => {
+  let {context} = setup();
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [1, 0],
+      lineStyle: {endMarker: 'arrow', markerScale: 1.5}
+    })
+  ).toMatchObject({
+    success: true,
+    data: {lineStyle: {dash: 'solid', endMarker: 'arrow', markerScale: 1.5}}
+  });
+  ({context} = roundTrip(context));
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {
+      id: text.id,
+      lineStyle: {dash: 'dashed', startMarker: 'tick'}
+    })
+  ).toMatchObject({
+    success: true,
+    data: {
+      lineStyle: {dash: 'dashed', startMarker: 'tick', endMarker: 'arrow', markerScale: 1.5}
+    }
+  });
+  const removed = await execute(getUpdateAnnotationCommand(context), {
+    id: text.id,
+    lineStyle: {startMarker: 'none', endMarker: 'none'}
+  });
+  expect(removed).toMatchObject({success: true});
+  expect(removed.data.lineStyle).toEqual({dash: 'dashed', dashScale: 1, cap: 'round'});
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {
+      id: text.id,
+      lineStyle: {endMarker: 'chevron'}
+    })
+  ).toMatchObject({success: false});
+});
+
 test('creates, patches, duplicates and reopens a point elevation callout with a captured source', async () => {
   const {context, dispatch} = setup();
   const elevation = {

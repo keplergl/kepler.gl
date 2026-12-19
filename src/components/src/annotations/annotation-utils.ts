@@ -10,6 +10,8 @@ import type {
 import {addMetersToLngLat, MAX_LATITUDE, WebMercatorViewport} from '@math.gl/web-mercator';
 import {
   Annotation,
+  AnnotationLineMarker,
+  AnnotationLineStyle,
   AnnotationWithArm,
   RulerAnnotation,
   AnnotationElevation,
@@ -210,6 +212,8 @@ export type RulerAnnotationMarker = BaseAnnotationMarker & {
   mx: number;
   my: number;
   path?: string;
+  /** Visible globe path, relative to x/y; it starts or ends at an endpoint only when that endpoint is visible. */
+  points?: [number, number][];
   labelAngle?: number;
   labelVisible?: boolean;
 };
@@ -228,6 +232,112 @@ export function getRulerDimensionOffset(
   const offset = style?.dimensionLine ? style.offset * (style.placement === 'below' ? 1 : -1) : 0;
   const angle = degreesToRadians(getRulerLabelAngle(marker));
   return {dx: -Math.sin(angle) * offset, dy: Math.cos(angle) * offset};
+}
+
+/** Screen geometry of a ruler end marker, drawn with its tip at the origin pointing along +x. */
+export type RulerLineMarkerGeometry = {
+  d: string;
+  filled: boolean;
+  /** How far the line stops short of the endpoint, so it does not show past the marker. */
+  inset: number;
+  /** Farthest reach from the endpoint, used to keep endpoint labels clear. */
+  extent: number;
+};
+
+/**
+ * A marker sized like the arrow annotation's head, which grows with the line width.
+ * Markers are always solid, whatever the line's dash pattern.
+ */
+export function getRulerLineMarkerGeometry(
+  marker: AnnotationLineMarker | undefined,
+  lineWidth: number,
+  lineStyle?: AnnotationLineStyle
+): RulerLineMarkerGeometry | null {
+  if (!marker || marker === 'none') return null;
+  const width = Number.isFinite(lineWidth) && lineWidth > 0 ? lineWidth : 1;
+  const scale = lineStyle?.markerScale ?? 1;
+  const half = (3 + width * 2) * scale;
+  const length = half + width * scale;
+  // A round cap reaches half the width past the line's end.
+  const capInset = (lineStyle?.cap ?? 'round') === 'round' ? width / 2 : 0;
+  switch (marker) {
+    case 'arrow':
+      // Stop just inside the head's base so no seam shows between line and head.
+      return {
+        d: `M0,0 L${-length},${-half} L${-length},${half} Z`,
+        filled: true,
+        inset: Math.max(0, length - 1),
+        extent: Math.hypot(length, half)
+      };
+    case 'openArrow':
+      return {
+        d: `M${-length},${-half} L0,0 L${-length},${half}`,
+        filled: false,
+        inset: capInset,
+        extent: Math.hypot(length, half) + width / 2
+      };
+    case 'tick':
+      return {
+        d: `M0,${-half} L0,${half}`,
+        filled: false,
+        inset: capInset,
+        extent: half + width / 2
+      };
+    case 'dot': {
+      const r = half * 0.6;
+      return {
+        d: `M${-r},0 a${r},${r} 0 1,0 ${2 * r},0 a${r},${r} 0 1,0 ${-2 * r},0 Z`,
+        filled: true,
+        inset: 0,
+        extent: r
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Direction, in degrees, pointing out of a polyline at its first or last point. */
+export function getPolylineEndAngle(
+  points: readonly [number, number][],
+  end: 'start' | 'end'
+): number {
+  const ordered = end === 'end' ? points : [...points].reverse();
+  const [tipX, tipY] = ordered[ordered.length - 1] ?? [0, 0];
+  for (let index = ordered.length - 2; index >= 0; index--) {
+    const [x, y] = ordered[index];
+    if (Math.hypot(tipX - x, tipY - y) > 1e-6) {
+      return (Math.atan2(tipY - y, tipX - x) * 180) / Math.PI;
+    }
+  }
+  // Coincident points have no direction: point the two ends apart along x.
+  return end === 'end' ? 0 : 180;
+}
+
+/** Shorten a polyline at both ends by screen distances; empty when nothing is left. */
+export function trimPolyline(
+  points: readonly [number, number][],
+  startInset: number,
+  endInset: number
+): [number, number][] {
+  const trimStart = (line: [number, number][], inset: number): [number, number][] => {
+    let remaining = inset;
+    for (let index = 0; index < line.length - 1; index++) {
+      const [x0, y0] = line[index];
+      const [x1, y1] = line[index + 1];
+      const length = Math.hypot(x1 - x0, y1 - y0);
+      if (remaining < length) {
+        const t = remaining / length;
+        return [[x0 + (x1 - x0) * t, y0 + (y1 - y0) * t], ...line.slice(index + 1)];
+      }
+      remaining -= length;
+    }
+    return [];
+  };
+  let line = points.map(([x, y]) => [x, y] as [number, number]);
+  if (startInset > 0) line = trimStart(line, startInset);
+  if (endInset > 0) line = trimStart(line.reverse(), endInset).reverse();
+  return line.length >= 2 ? line : [];
 }
 
 export type AnnotationMarker =
@@ -464,6 +574,7 @@ export function makeMarker(
           path: pathPoints
             .map(([px, py], index) => `${index ? 'L' : 'M'}${px - x},${py - y}`)
             .join(' '),
+          points: pathPoints.map(([px, py]) => [px - x, py - y] as [number, number]),
           labelAngle: (Math.atan2(after[1] - before[1], after[0] - before[0]) * 180) / Math.PI
         };
       }

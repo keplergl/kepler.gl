@@ -8,7 +8,11 @@ export {
   normalizeAnnotationLabelBackground,
   DEFAULT_ANNOTATION_LINE_STYLE,
   ANNOTATION_LINE_DASH_SCALE_RANGE,
+  ANNOTATION_LINE_MARKERS,
+  ANNOTATION_LINE_MARKER_SCALE_RANGE,
   normalizeAnnotationLineStyle,
+  isDefaultAnnotationLineStyle,
+  hasAnnotationLineMarker,
   getAnnotationLineDashArray
 } from './annotation-ruler';
 export {

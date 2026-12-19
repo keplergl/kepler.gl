@@ -496,6 +496,48 @@ test('#mergeAnnotations -> normalizes ruler line styles', t => {
   t.end();
 });
 
+test('#mergeAnnotations -> loads ruler end markers and drops invalid ones', t => {
+  const lineStyle = {
+    dash: 'dashed',
+    dashScale: 1,
+    cap: 'round',
+    endMarker: 'arrow',
+    markerScale: 2
+  };
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({id: 'arrow', kind: AnnotationKind.RULER, endPoint: [1, 0], lineStyle}),
+    makeAnnotation({
+      id: 'invalid',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {
+        dash: 'solid',
+        startMarker: 'chevron',
+        endMarker: ['arrow'],
+        markerScale: 2
+      }
+    }),
+    makeAnnotation({
+      id: 'defaults',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: 'dashed', startMarker: 'none', endMarker: 'dot', markerScale: 99}
+    })
+  ]).annotations;
+  t.deepEqual(result[0].lineStyle, lineStyle, 'saved markers round-trip');
+  t.deepEqual(
+    result[1].lineStyle,
+    {dash: 'solid', dashScale: 1, cap: 'round'},
+    'unknown markers, and a size without markers, are dropped'
+  );
+  t.deepEqual(
+    result[2].lineStyle,
+    {dash: 'dashed', dashScale: 1, cap: 'round', endMarker: 'dot'},
+    'defaults and out-of-range sizes are omitted'
+  );
+  t.end();
+});
+
 test('#mergeAnnotations -> elevation values remain captured and malformed settings do not remove the point', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,
