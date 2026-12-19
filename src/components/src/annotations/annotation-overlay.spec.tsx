@@ -644,6 +644,32 @@ describe('AnnotationOverlay multi-segment ruler editing', () => {
     expect(container.querySelector('[aria-label="Ruler point 1 of 102"]')).not.toBeNull();
   });
 
+  test('lets every pointer event through to the map when not interactive', () => {
+    // Elements whose stylesheet, not an inline style, takes pointer events, as links do.
+    const styledTargets = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll<HTMLElement>('div, a')).filter(
+        element => !element.style.pointerEvents && getComputedStyle(element).pointerEvents === 'all'
+      );
+    const interactive = renderPath();
+    expect(styledTargets(interactive.container).length).toBeGreaterThan(0);
+    interactive.unmount();
+
+    const inert = renderWithTheme(
+      <AnnotationOverlay
+        annotations={[path]}
+        selectedAnnotationId={path.id}
+        isEditingAnnotationText={false}
+        isAnnotationMode={true}
+        isInteractive={false}
+        mapIndex={0}
+        viewport={viewport}
+        updateAnnotation={jest.fn()}
+        setSelectedAnnotation={jest.fn()}
+      />
+    );
+    expect(styledTargets(inert.container)).toEqual([]);
+  });
+
   test('keeps at least two points and offers no insert handles unless selected', () => {
     const single = renderPath({...ruler, endPoint: [5, 0]});
     const menu = new MouseEvent('contextmenu', {bubbles: true, cancelable: true});

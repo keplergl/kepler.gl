@@ -31,7 +31,7 @@ import {
   resizeCircle
 } from './annotation-utils';
 
-const AnnotationOverlayContainer = styled.div`
+const AnnotationOverlayContainer = styled.div<{$isInteractive: boolean}>`
   position: absolute;
   top: 0;
   left: 0;
@@ -40,6 +40,7 @@ const AnnotationOverlayContainer = styled.div`
   pointer-events: none;
   overflow: hidden;
   z-index: 0;
+  ${props => (props.$isInteractive ? '' : '& * { pointer-events: none !important; }')}
 `;
 
 const AnnotationSvgContainer = styled.svg`
@@ -65,6 +66,8 @@ export type AnnotationOverlayProps = {
   selectedAnnotationId: string | null;
   isEditingAnnotationText: boolean;
   isAnnotationMode: boolean;
+  /** False lets every pointer event through to the map, links included. Defaults to true. */
+  isInteractive?: boolean;
   mapIndex: number;
   viewport: MapViewport;
   isGlobeEnabled?: boolean;
@@ -82,6 +85,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   selectedAnnotationId,
   isEditingAnnotationText,
   isAnnotationMode,
+  isInteractive = true,
   mapIndex,
   viewport,
   isGlobeEnabled,
@@ -237,7 +241,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   const {width, height} = viewport;
 
   return (
-    <AnnotationOverlayContainer>
+    <AnnotationOverlayContainer $isInteractive={isInteractive}>
       <DndContext
         sensors={sensors}
         accessibility={accessibility}

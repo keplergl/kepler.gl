@@ -57,13 +57,32 @@ export function addRulerDraftPoint(
   if (!isLngLat(coordinate)) return {points, finish: false};
   const last = points[points.length - 1];
   if (last) {
-    const [x, y] = viewport.project(last);
+    // The map may show the last point on another world copy than the one it was placed on.
+    const shift = Math.round((coordinate[0] - last[0]) / 360) * 360;
+    const [x, y] = viewport.project([last[0] + shift, last[1]]);
     if (Math.hypot(screenPoint[0] - x, screenPoint[1] - y) <= RULER_DRAFT_FINISH_RADIUS) {
       return {points, finish: true};
     }
   }
   const next: RulerDraftPoints = [...points, [coordinate[0], coordinate[1]]];
   return {points: next, finish: next.length >= MAX_RULER_DRAFT_POINTS};
+}
+
+let cancelActiveRulerDraft: (() => void) | null = null;
+
+/**
+ * One ruler is drawn at a time, even across split maps, so keys reach only it.
+ * Starting one cancels the draft another map holds.
+ */
+export function claimRulerDraft(cancel: () => void): void {
+  const previous = cancelActiveRulerDraft;
+  cancelActiveRulerDraft = cancel;
+  if (previous && previous !== cancel) previous();
+}
+
+/** Let go of the drawing claim once this map's draft has ended. */
+export function releaseRulerDraft(cancel: () => void): void {
+  if (cancelActiveRulerDraft === cancel) cancelActiveRulerDraft = null;
 }
 
 /** Drop the last placed point; null once nothing is left, which cancels drawing. */

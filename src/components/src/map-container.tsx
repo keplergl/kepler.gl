@@ -63,6 +63,8 @@ import {
   RulerDraftOverlay,
   RulerDraftPoints,
   addRulerDraftPoint,
+  claimRulerDraft,
+  releaseRulerDraft,
   removeLastRulerDraftPoint,
   rulerDraftToAnnotation
 } from './annotations/annotation-ruler-draft';
@@ -465,6 +467,7 @@ export default function MapContainerFactory(
 
     componentWillUnmount() {
       this.unmounted = true;
+      releaseRulerDraft(this._cancelRulerDraft);
       this._stopProjection?.();
       clearTimeout(this._viewModeTimer);
       if (this._map) {
@@ -502,6 +505,12 @@ export default function MapContainerFactory(
       }
       if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
         this._resolveAnnotationTerrain();
+      }
+      // A read-only map hides the draft and its keys, so it must not keep taking clicks.
+      if (this.state.rulerDraft && this.props.readOnly) {
+        this._cancelRulerDraft();
+      } else if (prevState.rulerDraft && !this.state.rulerDraft) {
+        releaseRulerDraft(this._cancelRulerDraft);
       }
       if (this.state.coordinateMenu && this._coordinateMenuSuppressed()) {
         this.setState({coordinateMenu: null});
@@ -819,12 +828,21 @@ export default function MapContainerFactory(
       if (!mapControls?.annotation?.active) {
         uiStateActions.toggleMapControl('annotation', Number(index ?? 0));
       }
+      // Draw on Map's editor takes clicks itself, so measuring clicks would also draw.
+      if (mapControls?.mapDraw?.active) {
+        uiStateActions.toggleMapControl('mapDraw', Number(index ?? 0));
+      }
+      claimRulerDraft(this._cancelRulerDraft);
       this.setState({rulerDraft: [menu.coordinate], coordinateMenu: null});
+    };
+
+    _cancelRulerDraft = () => {
+      if (!this.unmounted) this.setState({rulerDraft: null});
     };
 
     _onRulerDraftClick(coordinate: number[], screenPoint: number[], viewport: any) {
       const points = this.state.rulerDraft;
-      if (!points) return;
+      if (!points || this.props.readOnly) return;
       const next = addRulerDraftPoint(points, coordinate, screenPoint, viewport);
       if (next.finish) {
         this._finishRulerDraft(next.points);
@@ -835,7 +853,7 @@ export default function MapContainerFactory(
 
     /** Add the drawn ruler as one annotation; fewer than two points just ends drawing. */
     _finishRulerDraft = (points: RulerDraftPoints | null = this.state.rulerDraft) => {
-      if (!points) return;
+      if (!points || this.props.readOnly) return;
       const config = rulerDraftToAnnotation(points, this.props.index ?? 0);
       this.setState({rulerDraft: null});
       if (config) {
@@ -2453,7 +2471,13 @@ export default function MapContainerFactory(
             }
             selectedAnnotationId={visState.selectedAnnotationId}
             isEditingAnnotationText={visState.isEditingAnnotationText}
-            isAnnotationMode={Boolean(mapControls?.annotation?.active) && !this.props.readOnly}
+            isAnnotationMode={
+              Boolean(mapControls?.annotation?.active) &&
+              !this.props.readOnly &&
+              !this.state.rulerDraft
+            }
+            // While drawing a ruler, clicks on existing annotations place points instead.
+            isInteractive={!this.state.rulerDraft}
             mapIndex={index || 0}
             viewport={this._getAnnotationViewport(mapState, internalViewState)}
             isGlobeEnabled={Boolean(mapState.globe?.enabled)}

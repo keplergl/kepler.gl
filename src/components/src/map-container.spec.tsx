@@ -1958,8 +1958,9 @@ describe('ruler measuring', () => {
   const middle: [number, number] = [-122.4, 37.78];
   const end: [number, number] = [-122.35, 37.75];
 
-  function setupDrawing(points: [number, number][] | null) {
+  function setupDrawing(points: [number, number][] | null, props: Record<string, unknown> = {}) {
     const addAnnotation = jest.fn();
+    const toggleMapControl = jest.fn();
     const onLayerClick = jest.fn();
     const hostOnClick = jest.fn();
     const map = new MapContainer({
@@ -1969,8 +1970,10 @@ describe('ruler measuring', () => {
       visState: INITIAL_VIS_STATE,
       mapControls: INITIAL_UI_STATE.mapControls,
       visStateActions: {addAnnotation, onLayerClick, updateAnnotation: jest.fn()},
+      uiStateActions: {toggleMapControl},
       generateDeckGLLayers: () => [],
-      deckGlProps: {onClick: hostOnClick}
+      deckGlProps: {onClick: hostOnClick},
+      ...props
     });
     map.state = {...map.state, rulerDraft: points};
     // The instance is not mounted; apply state updates directly.
@@ -1985,7 +1988,20 @@ describe('ruler measuring', () => {
       const [x, y] = viewport.project(lngLat);
       deckProps().onClick({coordinate: lngLat, x, y}, {srcEvent: {}});
     };
-    return {map, deckProps, click, addAnnotation, onLayerClick, hostOnClick};
+    const measureFrom = (coordinate: [number, number]) => {
+      map.state = {...map.state, coordinateMenu: {coordinate}};
+      map._onMeasureDistance();
+    };
+    return {
+      map,
+      deckProps,
+      click,
+      measureFrom,
+      addAnnotation,
+      onLayerClick,
+      hostOnClick,
+      toggleMapControl
+    };
   }
 
   test('Measure Distance starts drawing at the clicked point in annotation mode', () => {
@@ -2063,6 +2079,41 @@ describe('ruler measuring', () => {
     expect(ruler.anchorPoint).toEqual(points[0]);
     expect(ruler.waypoints).toEqual(points.slice(1));
     expect(ruler.endPoint).toEqual(end);
+  });
+
+  test('a map that turns read-only drops its draft and adds no ruler', () => {
+    const {map, click, addAnnotation} = setupDrawing([start, middle]);
+    const prevProps = map.props;
+    const prevState = map.state;
+    map.props = {...map.props, readOnly: true};
+    click(end);
+    map._finishRulerDraft();
+    expect(addAnnotation).not.toHaveBeenCalled();
+    map.componentDidUpdate(prevProps, prevState);
+    expect(map.state.rulerDraft).toBeNull();
+  });
+
+  test('starting a ruler on one map cancels the one drawn on the other', () => {
+    const left = setupDrawing(null);
+    const right = setupDrawing(null, {index: 1});
+    left.measureFrom(start);
+    expect(left.map.state.rulerDraft).toEqual([start]);
+    right.measureFrom(end);
+    expect(right.map.state.rulerDraft).toEqual([end]);
+    expect(left.map.state.rulerDraft).toBeNull();
+    right.map._cancelRulerDraft();
+    right.map.componentWillUnmount();
+  });
+
+  test('measuring closes Draw on Map, whose editor would take the same clicks', () => {
+    const {measureFrom, toggleMapControl} = setupDrawing(null, {
+      mapControls: {
+        ...INITIAL_UI_STATE.mapControls,
+        mapDraw: {...INITIAL_UI_STATE.mapControls.mapDraw, active: true}
+      }
+    });
+    measureFrom(start);
+    expect(toggleMapControl).toHaveBeenCalledWith('mapDraw', 0);
   });
 
   test('finishing with only the first point adds nothing', () => {

@@ -11,6 +11,8 @@ import {
   MAX_RULER_DRAFT_POINTS,
   RulerDraftOverlay,
   addRulerDraftPoint,
+  claimRulerDraft,
+  releaseRulerDraft,
   makeRulerDraftPreview,
   removeLastRulerDraftPoint,
   rulerDraftToAnnotation
@@ -72,6 +74,37 @@ describe('ruler drawing', () => {
     expect(last.points).toHaveLength(MAX_RULER_DRAFT_POINTS);
     expect(last.points[last.points.length - 1]).toEqual([0, 5]);
     expect(clickAt(points.slice(1), [0, 5]).finish).toBe(false);
+  });
+
+  test('finishes on the last point where the map shows it, on another world copy', () => {
+    const acrossDateLine = new WebMercatorViewport({
+      longitude: -176,
+      latitude: 0,
+      zoom: 4,
+      width: 400,
+      height: 300
+    }) as unknown as MapViewport;
+    const points: [number, number][] = [
+      [170, 0],
+      [178, 0]
+    ];
+    const shown: [number, number] = [-182, 0];
+    expect(
+      addRulerDraftPoint(points, shown, acrossDateLine.project(shown), acrossDateLine)
+    ).toEqual({points, finish: true});
+  });
+
+  test('one ruler is drawn at a time: starting one cancels the other', () => {
+    const first = jest.fn();
+    const second = jest.fn();
+    claimRulerDraft(first);
+    claimRulerDraft(second);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    releaseRulerDraft(second);
+    claimRulerDraft(first);
+    expect(second).not.toHaveBeenCalled();
+    releaseRulerDraft(first);
   });
 
   test('ignores clicks without a map position', () => {
