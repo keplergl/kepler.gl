@@ -237,4 +237,29 @@ describe('RulerDraftOverlay', () => {
     expect(onRemoveLastPoint).not.toHaveBeenCalled();
     input.remove();
   });
+
+  test('leaves Enter and Esc on a focused button or menu item to that control', () => {
+    const {onFinish, onRemoveLastPoint} = setup([[0, 0]]);
+    const button = document.createElement('button');
+    const menuItem = document.createElement('div');
+    menuItem.setAttribute('role', 'menuitem');
+    const label = document.createElement('span');
+    menuItem.appendChild(label);
+    document.body.append(button, menuItem);
+    for (const target of [button, label]) {
+      const enter = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+      target.dispatchEvent(enter);
+      // The browser still presses the button.
+      expect(enter.defaultPrevented).toBe(false);
+      target.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    }
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(onRemoveLastPoint).not.toHaveBeenCalled();
+
+    // Keys pressed with the map or page focused still drive the ruler.
+    document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    expect(onFinish).toHaveBeenCalledTimes(1);
+    button.remove();
+    menuItem.remove();
+  });
 });

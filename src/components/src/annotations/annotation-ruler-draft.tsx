@@ -139,13 +139,27 @@ export function makeRulerDraftPreview(
   } as RulerAnnotation;
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+/** Focused fields and controls that Enter, Esc or Backspace already act on. */
+const KEY_TARGET_SELECTOR = [
+  'input',
+  'textarea',
+  'select',
+  'button',
+  'a[href]',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="tab"]',
+  '[role="checkbox"]',
+  '[role="switch"]'
+].join(',');
+
+function isKeyTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
   return (
-    target.isContentEditable ||
-    target.tagName === 'INPUT' ||
-    target.tagName === 'TEXTAREA' ||
-    target.tagName === 'SELECT'
+    (target instanceof HTMLElement && target.isContentEditable) ||
+    target.closest(KEY_TARGET_SELECTOR) !== null
   );
 }
 
@@ -214,7 +228,7 @@ export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return;
+      if (isKeyTarget(event.target)) return;
       if (event.key === 'Enter') {
         event.preventDefault();
         onFinish();
