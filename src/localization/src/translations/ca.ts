@@ -674,6 +674,7 @@ export default {
     coordinate: 'Coordenades',
     annotation: 'Anotacions',
     addAnnotation: 'Afegeix una anotació',
+    measureDistance: 'Mesura la distància',
     showAnnotations: 'Mostra les anotacions',
     hideAnnotations: 'Amaga les anotacions',
     copyCoordinate: 'Copia les coordenades',

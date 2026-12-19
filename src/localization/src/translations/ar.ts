@@ -1176,6 +1176,7 @@ export default {
     coordinate: 'الإحداثيات',
     annotation: 'التعليقات التوضيحية',
     addAnnotation: 'إضافة تعليق توضيحي',
+    measureDistance: 'قياس المسافة',
     showAnnotations: 'إظهار التعليقات التوضيحية',
     hideAnnotations: 'إخفاء التعليقات التوضيحية',
     copyCoordinate: 'نسخ الإحداثيات',

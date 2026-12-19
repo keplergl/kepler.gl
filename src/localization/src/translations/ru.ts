@@ -676,6 +676,7 @@ export default {
     coordinate: 'Координаты',
     annotation: 'Аннотации',
     addAnnotation: 'Добавить аннотацию',
+    measureDistance: 'Измерить расстояние',
     showAnnotations: 'Показать аннотации',
     hideAnnotations: 'Скрыть аннотации',
     copyCoordinate: 'Копировать координаты',

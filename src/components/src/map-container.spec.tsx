@@ -22,6 +22,7 @@ import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers
 import {Timeline} from '@luma.gl/engine';
 import {
   AGGREGATION_TYPES,
+  AnnotationKind,
   EDITOR_MODES,
   GLOBE_MIN_ZOOM,
   GLOBE_MAX_ZOOM,
@@ -39,6 +40,7 @@ import {getFlatExportLayers} from './modals/hubble-utils';
 import {StateWFiles} from 'test/helpers/mock-state';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
+import {MAX_RULER_DRAFT_POINTS} from './annotations/annotation-ruler-draft';
 import {
   computeDeckLayers,
   INITIAL_MAP_STATE,
@@ -1834,6 +1836,9 @@ describe('map coordinate copying', () => {
       expect(Boolean(screen.queryByRole('menuitem', {name: 'Add Annotation'}))).toBe(
         enableAnnotations
       );
+      expect(Boolean(screen.queryByRole('menuitem', {name: 'Measure Distance'}))).toBe(
+        enableAnnotations
+      );
     }
   );
 
@@ -1841,6 +1846,7 @@ describe('map coordinate copying', () => {
     setupCoordinateMenu(false, true, {readOnly: true});
     expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeVisible();
     expect(screen.queryByRole('menuitem', {name: 'Add Annotation'})).toBeNull();
+    expect(screen.queryByRole('menuitem', {name: 'Measure Distance'})).toBeNull();
   });
 
   test('keeps context menus out of image exports', () => {
@@ -1939,6 +1945,193 @@ describe('planar rotation gestures', () => {
     } finally {
       finalize();
     }
+  });
+});
+
+describe('ruler measuring', () => {
+  const originalConfig = {...getApplicationConfig()};
+  afterEach(() => initApplicationConfig(originalConfig));
+
+  const mapState = {...INITIAL_MAP_STATE, width: 400, height: 300};
+  const viewport = new WebMercatorViewport(mapState);
+  const start: [number, number] = [-122.45, 37.75];
+  const middle: [number, number] = [-122.4, 37.78];
+  const end: [number, number] = [-122.35, 37.75];
+
+  function setupDrawing(points: [number, number][] | null, props: Record<string, unknown> = {}) {
+    const addAnnotation = jest.fn();
+    const toggleMapControl = jest.fn();
+    const onLayerClick = jest.fn();
+    const hostOnClick = jest.fn();
+    const map = new MapContainer({
+      index: 0,
+      mapState,
+      mapStyle: INITIAL_MAP_STYLE,
+      visState: INITIAL_VIS_STATE,
+      mapControls: INITIAL_UI_STATE.mapControls,
+      visStateActions: {addAnnotation, onLayerClick, updateAnnotation: jest.fn()},
+      uiStateActions: {toggleMapControl},
+      generateDeckGLLayers: () => [],
+      deckGlProps: {onClick: hostOnClick},
+      ...props
+    });
+    map.state = {...map.state, rulerDraft: points};
+    // The instance is not mounted; apply state updates directly.
+    map.setState = (update: Record<string, unknown>) => {
+      map.state = {...map.state, ...update};
+    };
+    const deckProps = () => {
+      const overlay = map._renderDeckOverlay([], {primaryMap: true, isInteractive: true});
+      return (React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>).props;
+    };
+    const click = (lngLat: [number, number]) => {
+      const [x, y] = viewport.project(lngLat);
+      deckProps().onClick({coordinate: lngLat, x, y}, {srcEvent: {}});
+    };
+    const measureFrom = (coordinate: [number, number]) => {
+      map.state = {...map.state, coordinateMenu: {coordinate}};
+      map._onMeasureDistance();
+    };
+    return {
+      map,
+      deckProps,
+      click,
+      measureFrom,
+      addAnnotation,
+      onLayerClick,
+      hostOnClick,
+      toggleMapControl
+    };
+  }
+
+  test('Measure Distance starts drawing at the clicked point in annotation mode', () => {
+    initApplicationConfig({enableAnnotations: true});
+    (MapContainer.prototype._renderMap as jest.Mock).mockReturnValue(<div />);
+    const toggleMapControl = jest.fn();
+    const ref = createRef<any>();
+    const view = render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapContainer
+            ref={ref}
+            index={0}
+            mapState={mapState}
+            mapStyle={INITIAL_MAP_STYLE}
+            visState={INITIAL_VIS_STATE}
+            mapControls={INITIAL_UI_STATE.mapControls}
+            mapStateActions={{updateMap: jest.fn()}}
+            uiStateActions={{toggleMapControl}}
+          />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    const map = view.container.firstElementChild as HTMLElement;
+    jest.spyOn(map, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 300
+    } as DOMRect);
+    fireEvent.contextMenu(map, {clientX: 200, clientY: 150});
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Measure Distance'}));
+
+    expect(toggleMapControl).toHaveBeenCalledWith('annotation', 0);
+    expect(screen.queryByRole('menu')).toBeNull();
+    const draft = ref.current.state.rulerDraft;
+    expect(draft).toHaveLength(1);
+    expect(draft[0].every(Number.isFinite)).toBe(true);
+  });
+
+  test('map clicks place points and a click on the last point adds one ruler', () => {
+    const {map, click, addAnnotation, onLayerClick, hostOnClick} = setupDrawing([start]);
+    click(middle);
+    click(end);
+    expect(map.state.rulerDraft).toEqual([start, middle, end]);
+    expect(addAnnotation).not.toHaveBeenCalled();
+
+    click(end);
+    expect(map.state.rulerDraft).toBeNull();
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+    expect(addAnnotation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: AnnotationKind.RULER,
+        anchorPoint: start,
+        waypoints: [middle],
+        endPoint: end,
+        mapIndex: 0
+      })
+    );
+    // Drawing clicks never select features or reach the embedding app.
+    expect(onLayerClick).not.toHaveBeenCalled();
+    expect(hostOnClick).not.toHaveBeenCalled();
+  });
+
+  test('adds the ruler on the click that reaches the most points it can keep', () => {
+    const points = Array.from(
+      {length: MAX_RULER_DRAFT_POINTS - 1},
+      (_, i) => [start[0], start[1] + i / 1000] as [number, number]
+    );
+    const {map, click, addAnnotation} = setupDrawing(points);
+    click(end);
+    expect(map.state.rulerDraft).toBeNull();
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+    const [ruler] = addAnnotation.mock.calls[0];
+    expect(ruler.anchorPoint).toEqual(points[0]);
+    expect(ruler.waypoints).toEqual(points.slice(1));
+    expect(ruler.endPoint).toEqual(end);
+  });
+
+  test('a map that turns read-only drops its draft and adds no ruler', () => {
+    const {map, click, addAnnotation} = setupDrawing([start, middle]);
+    const prevProps = map.props;
+    const prevState = map.state;
+    map.props = {...map.props, readOnly: true};
+    click(end);
+    map._finishRulerDraft();
+    expect(addAnnotation).not.toHaveBeenCalled();
+    map.componentDidUpdate(prevProps, prevState);
+    expect(map.state.rulerDraft).toBeNull();
+  });
+
+  test('starting a ruler on one map cancels the one drawn on the other', () => {
+    const left = setupDrawing(null);
+    const right = setupDrawing(null, {index: 1});
+    left.measureFrom(start);
+    expect(left.map.state.rulerDraft).toEqual([start]);
+    right.measureFrom(end);
+    expect(right.map.state.rulerDraft).toEqual([end]);
+    expect(left.map.state.rulerDraft).toBeNull();
+    right.map._cancelRulerDraft();
+    right.map.componentWillUnmount();
+  });
+
+  test('measuring closes Draw on Map, whose editor would take the same clicks', () => {
+    const {measureFrom, toggleMapControl} = setupDrawing(null, {
+      mapControls: {
+        ...INITIAL_UI_STATE.mapControls,
+        mapDraw: {...INITIAL_UI_STATE.mapControls.mapDraw, active: true}
+      }
+    });
+    measureFrom(start);
+    expect(toggleMapControl).toHaveBeenCalledWith('mapDraw', 0);
+  });
+
+  test('finishing with only the first point adds nothing', () => {
+    const {map, click, addAnnotation} = setupDrawing([start]);
+    click(start);
+    expect(map.state.rulerDraft).toBeNull();
+    expect(addAnnotation).not.toHaveBeenCalled();
+  });
+
+  test('turns double-click zoom off and shows a crosshair only while drawing', () => {
+    const drawing = setupDrawing([start]).deckProps();
+    expect(drawing.controller.doubleClickZoom).toBe(false);
+    expect(drawing.getCursor({isDragging: false})).toBe('crosshair');
+    expect(drawing.getCursor({isDragging: true})).toBe('grabbing');
+
+    const idle = setupDrawing(null).deckProps();
+    expect(idle.controller.doubleClickZoom).toBe(true);
+    expect(idle.getCursor({isDragging: false})).toBe('grab');
   });
 });
 
