@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import type {AnnotationLabelBackground, AnnotationLineStyle, RulerStyle} from '@kepler.gl/types';
+import type {
+  AnnotationLabelBackground,
+  AnnotationLineMarker,
+  AnnotationLineStyle,
+  RulerStyle
+} from '@kepler.gl/types';
 
 export const DEFAULT_RULER_STYLE: Readonly<RulerStyle> = {
   unit: 'auto',
@@ -59,6 +64,16 @@ export const DEFAULT_ANNOTATION_LINE_STYLE: Readonly<AnnotationLineStyle> = {
 
 export const ANNOTATION_LINE_DASH_SCALE_RANGE: readonly [number, number] = [0.25, 4];
 
+export const ANNOTATION_LINE_MARKERS: readonly AnnotationLineMarker[] = [
+  'none',
+  'arrow',
+  'openArrow',
+  'tick',
+  'dot'
+];
+
+export const ANNOTATION_LINE_MARKER_SCALE_RANGE: readonly [number, number] = [0.5, 4];
+
 /** Visible dash and gap lengths, in multiples of the line width. */
 const DASH_PATTERNS: Record<Exclude<AnnotationLineStyle['dash'], 'solid'>, number[]> = {
   dashed: [4, 2],
@@ -85,7 +100,32 @@ export function normalizeAnnotationLineStyle(value: unknown): AnnotationLineStyl
   )
     style.dashScale = input.dashScale!;
   if (input.cap === 'round' || input.cap === 'butt') style.cap = input.cap;
+  // Markers are omitted at their defaults, so a line without them saves as before.
+  for (const key of ['startMarker', 'endMarker'] as const) {
+    const marker = input[key];
+    if (marker !== 'none' && ANNOTATION_LINE_MARKERS.includes(marker as AnnotationLineMarker))
+      style[key] = marker;
+  }
+  const [minMarkerScale, maxMarkerScale] = ANNOTATION_LINE_MARKER_SCALE_RANGE;
+  if (
+    (style.startMarker || style.endMarker) &&
+    Number.isFinite(input.markerScale) &&
+    input.markerScale !== 1 &&
+    input.markerScale! >= minMarkerScale &&
+    input.markerScale! <= maxMarkerScale
+  )
+    style.markerScale = input.markerScale;
   return style;
+}
+
+/** Whether a line style draws any end marker. */
+export function hasAnnotationLineMarker(style: AnnotationLineStyle | undefined): boolean {
+  return [style?.startMarker, style?.endMarker].some(marker => marker && marker !== 'none');
+}
+
+/** Whether a line style draws the same as an omitted one: a plain solid line. */
+export function isDefaultAnnotationLineStyle(style: AnnotationLineStyle | undefined): boolean {
+  return !style || (style.dash === 'solid' && !hasAnnotationLineMarker(style));
 }
 
 /**

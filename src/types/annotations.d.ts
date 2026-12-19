@@ -57,12 +57,21 @@ export type RulerStyle = {
 
 export type AnnotationLineDash = 'solid' | 'dashed' | 'dotted' | 'dashDot' | 'longDash';
 
+/** A solid decoration at a line end; arrows point away from the line. */
+export type AnnotationLineMarker = 'none' | 'arrow' | 'openArrow' | 'tick' | 'dot';
+
 /** Stroke of a ruler line. Omitted means a solid line with round caps. */
 export type AnnotationLineStyle = {
   dash: AnnotationLineDash;
   /** Multiplies dash and gap lengths, which otherwise scale with lineWidth. */
   dashScale: number;
   cap: 'round' | 'butt';
+  /** Omitted means no marker. */
+  startMarker?: AnnotationLineMarker;
+  /** Omitted means no marker. */
+  endMarker?: AnnotationLineMarker;
+  /** Multiplies marker size, which otherwise scales with lineWidth. Omitted means 1. */
+  markerScale?: number;
 };
 
 export type BaseAnnotation = {

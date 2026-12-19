@@ -990,6 +990,53 @@ describe('AnnotationManager selectors', () => {
     ]);
   });
 
+  test('adds an end marker to a solid line without dropping the line style', async () => {
+    const store = mockStore(makeState(false, true));
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Marker size')).not.toBeInTheDocument();
+    const endRow = screen.getByText('End marker').parentElement as HTMLElement;
+    await userEvent.click(within(endRow).getByText('None'));
+    await userEvent.click(screen.getByText('Arrow'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {
+        lineStyle: {dash: 'solid', dashScale: 1, cap: 'round', endMarker: 'arrow'}
+      })
+    ]);
+  });
+
+  test('sizes markers and restores a plain line once the last marker is removed', async () => {
+    const state = makeState(false, true);
+    const lineStyle = {dash: 'solid', dashScale: 1, cap: 'round', startMarker: 'dot'} as const;
+    Object.assign(state.visState.annotations[0], {lineStyle});
+    const store = mockStore(state);
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    fireEvent.change(screen.getByLabelText('Marker size'), {target: {value: '2'}});
+    fireEvent.blur(screen.getByLabelText('Marker size'));
+    const startRow = screen.getByText('Start marker').parentElement as HTMLElement;
+    await userEvent.click(within(startRow).getByText('Dot'));
+    // The end marker shows None too; pick the option from the open list.
+    const noneOption = screen
+      .getAllByText('None')
+      .find(option => !option.closest('.item-selector__dropdown__value'));
+    await userEvent.click(noneOption as HTMLElement);
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, markerScale: 2}}),
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: undefined})
+    ]);
+  });
+
   test('edits ruler formatting, dimension geometry, endpoint names and shared background with native controls', async () => {
     const state = makeState(false, true);
     const rulerStyle = {...DEFAULT_RULER_STYLE, offset: 24, prefix: 'Span '};

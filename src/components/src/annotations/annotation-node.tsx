@@ -16,7 +16,10 @@ import {
   isPointVisibleOnGlobe,
   getElevationGuide,
   getVerticalScaleGeometry,
-  hasAnnotationLabel
+  hasAnnotationLabel,
+  getRulerLineMarkerGeometry,
+  getPolylineEndAngle,
+  trimPolyline
 } from './annotation-utils';
 
 const HANDLE_RADIUS = 6;
@@ -267,10 +270,41 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
       const angle = (getRulerLabelAngle(rulerMarker) * Math.PI) / 180;
       const tickX = -Math.sin(angle) * 5;
       const tickY = Math.cos(angle) * 5;
-      const visibleEndpoints = [
+      const endpoints = [
         {x: 0, y: 0, point: ruler.anchorPoint},
         {x: rulerMarker.ex, y: rulerMarker.ey, point: ruler.endPoint}
-      ].filter(endpoint => !isGlobeEnabled || isPointVisibleOnGlobe(endpoint.point, viewport));
+      ].map(endpoint => ({
+        ...endpoint,
+        visible: !isGlobeEnabled || isPointVisibleOnGlobe(endpoint.point, viewport)
+      }));
+      const visibleEndpoints = endpoints.filter(endpoint => endpoint.visible);
+      // A globe path begins or ends at an endpoint only while that endpoint is visible.
+      const linePoints: [number, number][] = rulerMarker.points ?? [
+        [0, 0],
+        [rulerMarker.ex, rulerMarker.ey]
+      ];
+      const {lineStyle} = ruler;
+      const lineMarkers = (['start', 'end'] as const).flatMap((end, index) => {
+        const geometry =
+          endpoints[index].visible && linePoints.length >= 2
+            ? getRulerLineMarkerGeometry(
+                end === 'start' ? lineStyle?.startMarker : lineStyle?.endMarker,
+                lineWidth,
+                lineStyle
+              )
+            : null;
+        if (!geometry) return [];
+        const [px, py] = end === 'start' ? linePoints[0] : linePoints[linePoints.length - 1];
+        return [{end, geometry, x: px, y: py, angle: getPolylineEndAngle(linePoints, end)}];
+      });
+      const startInset = lineMarkers.find(m => m.end === 'start')?.geometry.inset ?? 0;
+      const endInset = lineMarkers.find(m => m.end === 'end')?.geometry.inset ?? 0;
+      const linePath =
+        startInset || endInset
+          ? trimPolyline(linePoints, startInset, endInset)
+              .map(([px, py], index) => `${index ? 'L' : 'M'}${px},${py}`)
+              .join(' ')
+          : rulerMarker.path ?? `M0,0 L${rulerMarker.ex},${rulerMarker.ey}`;
       body = (
         <>
           {ruler.rulerStyle?.dimensionLine ? (
@@ -285,13 +319,26 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
           <g transform={`translate(${dx},${dy})`}>
             <path
               data-annotation-part="ruler-line"
-              d={rulerMarker.path ?? `M0,0 L${rulerMarker.ex},${rulerMarker.ey}`}
+              d={linePath}
               stroke={lineColor}
               fill="none"
               strokeWidth={lineWidth}
-              strokeLinecap={ruler.lineStyle?.cap ?? 'round'}
-              strokeDasharray={getAnnotationLineDashArray(ruler.lineStyle, lineWidth)}
+              strokeLinecap={lineStyle?.cap ?? 'round'}
+              strokeDasharray={getAnnotationLineDashArray(lineStyle, lineWidth)}
             />
+            {lineMarkers.map(({end, geometry, x: px, y: py, angle}) => (
+              <path
+                key={end}
+                data-annotation-part={`ruler-${end}-marker`}
+                transform={`translate(${px},${py}) rotate(${angle})`}
+                d={geometry.d}
+                fill={geometry.filled ? lineColor : 'none'}
+                stroke={geometry.filled ? 'none' : lineColor}
+                strokeWidth={lineWidth}
+                strokeLinecap={lineStyle?.cap ?? 'round'}
+                strokeLinejoin="round"
+              />
+            ))}
             {ruler.rulerStyle?.dimensionLine ? (
               <path
                 data-annotation-part="dimension-ticks"

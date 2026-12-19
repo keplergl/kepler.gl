@@ -433,6 +433,100 @@ describe('ruler line style', () => {
     }
   });
 
+  const part = (container: HTMLElement, name: string) =>
+    container.querySelector(`[data-annotation-part="${name}"]`);
+  const lineEnd = (container: HTMLElement) =>
+    line(container)
+      ?.getAttribute('d')
+      ?.split(/[ML, ]+/)
+      .filter(Boolean)
+      .map(Number)
+      .slice(-2);
+
+  test('draws no end markers unless a line style asks for them', () => {
+    const container = renderLine({
+      ...ruler,
+      lineStyle: {dash: 'dashed', cap: 'butt', dashScale: 1}
+    });
+    expect(part(container, 'ruler-start-marker')).toBeNull();
+    expect(part(container, 'ruler-end-marker')).toBeNull();
+    expect(line(container)).toHaveAttribute('d', 'M0,0 L100,0');
+  });
+
+  test('points arrows away from the line and stops the line at each arrow base', () => {
+    const container = renderLine({
+      ...ruler,
+      lineStyle: {
+        dash: 'solid',
+        cap: 'round',
+        dashScale: 1,
+        startMarker: 'arrow',
+        endMarker: 'arrow'
+      }
+    });
+    const start = part(container, 'ruler-start-marker');
+    const end = part(container, 'ruler-end-marker');
+    expect(end).toHaveAttribute('transform', 'translate(100,0) rotate(0)');
+    expect(start).toHaveAttribute('transform', 'translate(0,0) rotate(180)');
+    expect(end).toHaveAttribute('fill', '#ffffff');
+    // The 2px line's head is 9px long; the line ends inside it, never past the tip.
+    const [endX, endY] = lineEnd(container)!;
+    expect(endX).toBeGreaterThan(100 - 9);
+    expect(endX).toBeLessThan(100 - 4);
+    expect(endY).toBe(0);
+    expect(line(container)?.getAttribute('d')).toMatch(/^M[4-9](\.\d+)?,0 /);
+  });
+
+  test('keeps markers solid on a dashed line and follows the line direction', () => {
+    const container = renderLine({
+      ...ruler,
+      endPoint: [0, 1],
+      lineStyle: {dash: 'dashed', cap: 'butt', dashScale: 1, endMarker: 'openArrow'}
+    });
+    const end = part(container, 'ruler-end-marker');
+    expect(line(container)).toHaveAttribute('stroke-dasharray', '8 4');
+    expect(end).not.toHaveAttribute('stroke-dasharray');
+    expect(end).toHaveAttribute('transform', 'translate(0,100) rotate(90)');
+    expect(end).toHaveAttribute('fill', 'none');
+    expect(end).toHaveAttribute('stroke', '#ffffff');
+    // A chevron's tip covers a flat line end, so the line reaches the endpoint.
+    expect(lineEnd(container)).toEqual([0, 100]);
+  });
+
+  test('hides the line, not the markers, when arrows overlap on a very short ruler', () => {
+    const container = renderLine({
+      ...ruler,
+      endPoint: [0.1, 0],
+      lineStyle: {
+        dash: 'solid',
+        cap: 'round',
+        dashScale: 1,
+        startMarker: 'arrow',
+        endMarker: 'arrow'
+      }
+    });
+    expect(line(container)).toHaveAttribute('d', '');
+    expect(part(container, 'ruler-start-marker')).not.toBeNull();
+    expect(part(container, 'ruler-end-marker')).not.toBeNull();
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
+  });
+
+  test('marks only the visible end of a globe ruler, along its surface arc', () => {
+    const globe = new GlobeViewport({longitude: 0, latitude: 0, zoom: 0, width: 800, height: 600});
+    const arc = {
+      ...ruler,
+      endPoint: [150, 0],
+      lineStyle: {dash: 'solid', cap: 'round', dashScale: 1, startMarker: 'dot', endMarker: 'arrow'}
+    } as typeof rulerAnnotation;
+    const container = renderLine(arc, globe, true);
+    expect(part(container, 'ruler-start-marker')).toHaveAttribute(
+      'transform',
+      expect.stringMatching(/^translate\(0,0\) rotate\(180\)$/)
+    );
+    expect(part(container, 'ruler-end-marker')).toBeNull();
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
+  });
+
   test('dashes a globe surface arc as one continuous path', () => {
     const globe = new GlobeViewport({longitude: 0, latitude: 0, zoom: 0, width: 800, height: 600});
     const arc = {

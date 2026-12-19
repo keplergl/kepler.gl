@@ -19,6 +19,7 @@ import {
   RulerAnnotation,
   RulerStyle,
   AnnotationLineStyle,
+  AnnotationLineMarker,
   PointAnnotation,
   AnnotationElevation,
   ElevationUnit
@@ -77,6 +78,9 @@ import {
   DEFAULT_RULER_STYLE,
   DEFAULT_ANNOTATION_LINE_STYLE,
   ANNOTATION_LINE_DASH_SCALE_RANGE,
+  ANNOTATION_LINE_MARKER_SCALE_RANGE,
+  isDefaultAnnotationLineStyle,
+  hasAnnotationLineMarker,
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION
 } from '@kepler.gl/utils';
@@ -541,11 +545,18 @@ function RulerSettings({
       />
     ));
   const lineStyle = annotation.lineStyle ?? DEFAULT_ANNOTATION_LINE_STYLE;
-  // A solid line has no other visible settings; drop the field to keep the legacy stroke.
+  // A plain solid line drops the field to keep the legacy stroke.
   const patchLineStyle = (changes: Partial<AnnotationLineStyle>) => {
     const next = {...lineStyle, ...changes};
-    onChange({lineStyle: next.dash === 'solid' ? undefined : next});
+    onChange({lineStyle: isDefaultAnnotationLineStyle(next) ? undefined : next});
   };
+  const markerOptions = [
+    {id: 'none', label: label('lineMarkerNone', 'None')},
+    {id: 'arrow', label: label('lineMarkerArrow', 'Arrow')},
+    {id: 'openArrow', label: label('lineMarkerOpenArrow', 'Open arrow')},
+    {id: 'tick', label: label('lineMarkerTick', 'Tick')},
+    {id: 'dot', label: label('lineMarkerDot', 'Dot')}
+  ];
   return (
     <>
       {select(
@@ -585,6 +596,28 @@ function RulerSettings({
           )}
         </>
       ) : null}
+      {select(
+        'lineStartMarker',
+        'Start marker',
+        lineStyle.startMarker ?? 'none',
+        markerOptions,
+        marker => patchLineStyle({startMarker: marker as AnnotationLineMarker})
+      )}
+      {select('lineEndMarker', 'End marker', lineStyle.endMarker ?? 'none', markerOptions, marker =>
+        patchLineStyle({endMarker: marker as AnnotationLineMarker})
+      )}
+      {hasAnnotationLineMarker(lineStyle)
+        ? row('lineMarkerScale', 'Marker size', name => (
+            <CaptionMarginInput
+              label={name}
+              value={lineStyle.markerScale ?? 1}
+              min={ANNOTATION_LINE_MARKER_SCALE_RANGE[0]}
+              max={ANNOTATION_LINE_MARKER_SCALE_RANGE[1]}
+              step={0.25}
+              onChange={markerScale => patchLineStyle({markerScale})}
+            />
+          ))
+        : null}
       {row('styledDistance', 'Styled distance', name => (
         <StyledRulerSwitch
           id={`annotation-${annotation.id}-styledDistance`}
