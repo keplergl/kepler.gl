@@ -1030,6 +1030,58 @@ describe('ExportVideoModal', () => {
     expect(DEFAULT_PROPS.visStateActions.setLayerAnimationTime).toHaveBeenCalledWith(42);
   });
 
+  test.each(['rangeMin', 'rangeMax', 'dataTime'])(
+    'export only suppresses native time updates for a data clock (%s)',
+    async property => {
+      const domain = [0, 1000];
+      const block = {
+        id: 'move',
+        startTimeMs: 0,
+        endTimeMs: 1000,
+        startValue: 0,
+        endValue: 500,
+        easing: 'linear'
+      };
+      const tracks = {[property]: [block]};
+      const time = {
+        id: 'time',
+        type: 'timeRange',
+        domain,
+        value: [0, 100],
+        isAnimating: true,
+        ...(property === 'dataTime' && {propertyTransitions: tracks})
+      };
+      await renderAndWaitForPanel({
+        ...DEFAULT_PROPS,
+        visState: {
+          ...DEFAULT_PROPS.visState,
+          layers: [{type: 'trip', config: {isVisible: true}}],
+          filters: [
+            time,
+            {
+              id: 'depth',
+              type: 'range',
+              domain,
+              value: domain,
+              propertyTransitions: property === 'dataTime' ? {rangeMin: [block]} : tracks
+            }
+          ]
+        }
+      });
+      const panel = mockExportVideoPanelContainer.mock.lastCall[0];
+      panel.onFilterFrameUpdate(0, 'value', [100, 200]);
+      panel.onTripFrameUpdate(42);
+      const actions = DEFAULT_PROPS.visStateActions;
+      if (property === 'dataTime') {
+        expect(actions.setFilterAnimationTime).not.toHaveBeenCalled();
+        expect(actions.setLayerAnimationTime).not.toHaveBeenCalled();
+      } else {
+        expect(actions.setFilterAnimationTime).toHaveBeenCalledWith(0, 'value', [100, 200]);
+        expect(actions.setLayerAnimationTime).toHaveBeenCalledWith(42);
+      }
+    }
+  );
+
   describe('NO_MAP_ID handling', () => {
     const NO_MAP_PROPS = {
       ...DEFAULT_PROPS,
