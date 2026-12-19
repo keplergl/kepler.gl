@@ -1127,6 +1127,61 @@ describe('multi-segment rulers', () => {
       expect(d?.match(/M/g)).toHaveLength(1);
       expect(d).not.toMatch(/NaN|Infinity/);
     });
+
+    test('keeps a path past the Mercator latitude limit straight', () => {
+      const polar = {
+        ...curve,
+        anchorPoint: [0, 89],
+        waypoints: [[1, 89]],
+        endPoint: [2, 89]
+      } as typeof curve;
+      const straight = {...polar, smoothing: undefined} as typeof polar;
+      expect((makeMarker(polar, projected) as RulerAnnotationMarker).paths).toEqual(
+        (makeMarker(straight, projected) as RulerAnnotationMarker).paths
+      );
+      expect(km(polar)).toBeCloseTo(km(straight), 6);
+      expect(insertRulerVertex(polar, 0)).toEqual(insertRulerVertex(straight, 0));
+    });
+
+    describe('on the globe', () => {
+      const globe = new GlobeViewport({
+        longitude: 0,
+        latitude: 0,
+        zoom: 0,
+        width: 800,
+        height: 600
+      });
+
+      test('shows a ruler whose curve bends into view between hidden points', () => {
+        const ruler = {
+          ...curve,
+          anchorPoint: [120, -60],
+          waypoints: [
+            [87, 0],
+            [87, 70]
+          ],
+          endPoint: [120, 60]
+        } as typeof curve;
+        expect(isAnnotationVisibleOnGlobe({...ruler, smoothing: undefined}, globe)).toBe(false);
+        expect(isAnnotationVisibleOnGlobe(ruler, globe)).toBe(true);
+      });
+
+      test('hides the insert handle where the curve bows behind the horizon', () => {
+        const ruler = {
+          ...curve,
+          anchorPoint: [0, 0],
+          waypoints: [[84, 0]],
+          endPoint: [84, 30]
+        } as typeof curve;
+        // Both ends of the second segment face the camera, but its curved midpoint does not.
+        expect(isPointVisibleOnGlobe([84, 0], globe)).toBe(true);
+        expect(isPointVisibleOnGlobe([84, 30], globe)).toBe(true);
+        expect(isPointVisibleOnGlobe(insertRulerVertex(ruler, 1).waypoints![1], globe)).toBe(false);
+        const [first, second] = getRulerSegmentMidpoints(ruler, globe, true);
+        expect(first).not.toBeNull();
+        expect(second).toBeNull();
+      });
+    });
   });
 
   test('splits a segment on the globe along its great circle and across the antimeridian', () => {

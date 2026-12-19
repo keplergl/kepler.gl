@@ -549,11 +549,17 @@ function bisectHorizon(
 }
 
 /**
- * Whether any point or segment of a ruler faces the camera. Points are checked first;
- * a long segment can still cross the visible side between two hidden points.
+ * Whether any point or segment of a ruler's drawn path faces the camera. Points are checked
+ * first; a long segment can still cross the visible side between two hidden points. A
+ * smoothed ruler is checked along its curve, which can bend into view between hidden points.
  */
 function isRulerPathVisibleOnGlobe(annotation: RulerAnnotation, viewport: MapViewport): boolean {
-  const vertices = getRulerVertices(annotation);
+  const chain = unwrapRulerVertices(getRulerVertices(annotation));
+  const vertices = getRulerDrawnPath(
+    annotation,
+    chain,
+    smoothDrawSamples(viewport, chain.length - 1)
+  );
   return (
     vertices.some(point => isPointVisibleOnGlobe(point, viewport)) ||
     vertices
@@ -722,6 +728,21 @@ function sampleSmoothRulerPath(
 }
 
 /**
+ * How much a ruler chain is smoothed; undefined when it is drawn straight. The curve is
+ * built in Web Mercator, which does not reach the poles, so a path with a point past
+ * MAX_LATITUDE keeps its straight segments rather than bending toward the clamped latitude.
+ */
+function getChainSmoothing(
+  annotation: RulerAnnotation,
+  chain: LngLatAltitude[]
+): number | undefined {
+  const smoothing = normalizeRulerSmoothing(annotation.smoothing);
+  return smoothing && chain.length > 2 && chain.every(([, lat]) => Math.abs(lat) <= MAX_LATITUDE)
+    ? smoothing
+    : undefined;
+}
+
+/**
  * Each segment's halfway point along a smoothed ruler's curve, on the chain's world copies;
  * null for a straight path.
  */
@@ -729,8 +750,8 @@ function getSmoothSegmentMidpoints(
   annotation: RulerAnnotation,
   chain: LngLatAltitude[]
 ): LngLatAltitude[] | null {
-  const smoothing = normalizeRulerSmoothing(annotation.smoothing);
-  if (!smoothing || chain.length < 3) return null;
+  const smoothing = getChainSmoothing(annotation, chain);
+  if (!smoothing) return null;
   return getSmoothSegments(chain.map(toWorld), smoothing).map((segment, index) => {
     const [lng, lat] = worldToLngLat(bezierPoint(segment, 0.5));
     const [from, to] = [chain[index][2], chain[index + 1][2]];
@@ -746,10 +767,8 @@ function getRulerDrawnPath(
   chain: LngLatAltitude[],
   samplesFor: (segment: BezierSegment) => number
 ): LngLatAltitude[] {
-  const smoothing = normalizeRulerSmoothing(annotation.smoothing);
-  return smoothing && chain.length > 2
-    ? sampleSmoothRulerPath(chain, smoothing, samplesFor)
-    : chain;
+  const smoothing = getChainSmoothing(annotation, chain);
+  return smoothing ? sampleSmoothRulerPath(chain, smoothing, samplesFor) : chain;
 }
 
 /** Enough pieces per segment that each is about SMOOTH_DRAW_STEP_PX long on screen. */
@@ -1313,7 +1332,8 @@ function clampLatitude(latitude: number): number {
 
 /**
  * Screen positions, relative to the ruler's marker origin, of each segment's midpoint;
- * null where either end of the segment is hidden behind the globe.
+ * null where either end of the segment, or a smoothed segment's midpoint, is hidden behind
+ * the globe.
  */
 export function getRulerSegmentMidpoints(
   annotation: RulerAnnotation,
@@ -1335,6 +1355,8 @@ export function getRulerSegmentMidpoints(
     const midpoint =
       curve?.[index] ??
       unwrapRulerVertices([begin, getRulerSegmentMidpoint(begin, end, isGlobeEnabled)])[1];
+    // A curve can bow behind the horizon between two visible ends.
+    if (isGlobeEnabled && curve && !isPointVisibleOnGlobe(midpoint, viewport)) return null;
     const [px, py] = viewport.project(midpoint);
     return [px, py, ox, oy].every(Number.isFinite) ? {x: px - ox, y: py - oy} : null;
   });
