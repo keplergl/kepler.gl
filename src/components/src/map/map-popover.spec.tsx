@@ -207,6 +207,32 @@ describe('pinned WMS readings', () => {
   });
 });
 
+describe('WMS display colors', () => {
+  test('shows a picked image color as one swatch row instead of its channels', () => {
+    const layer: Layer = new KeplerGlLayers.WMSLayer({dataId: 'wms'});
+    layer.config.visConfig.allowHover = true;
+    const data = layer.getHoverData(
+      {
+        wmsFeatureInfo: [
+          {name: 'RED BAND', value: '255.0'},
+          {name: 'GREEN BAND', value: '195.0'},
+          {name: 'BLUE BAND', value: '0.0'},
+          {name: 'ALPHA BAND', value: '255.0'}
+        ]
+      },
+      dataContainer,
+      [],
+      undefined,
+      {index: 0}
+    );
+    renderPopover({layer, data, fields: [], fieldsToShow: []}, true, PopoverWithContent);
+    expect(screen.getByText('Color')).toBeInTheDocument();
+    expect(screen.getByText('#FFC300')).toBeInTheDocument();
+    expect(screen.queryByText('RED BAND')).not.toBeInTheDocument();
+    expect(screen.queryByText('ALPHA BAND')).not.toBeInTheDocument();
+  });
+});
+
 describe('pinned Zarr time series', () => {
   const layer: Layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
   const history = createLayerChart(layer.id, LayerChartType.POINT_TIME_SERIES, {
