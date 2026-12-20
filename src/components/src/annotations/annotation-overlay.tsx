@@ -96,10 +96,13 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   updateAnnotation: onUpdateAnnotation,
   setSelectedAnnotation: onSetSelectedAnnotation
 }) => {
+  // Before playback, overlapping captions should match the opening frame.
+  // Keep faded annotations selectable while authoring outside a preview.
+  const opacityTime = animationTimeMs ?? (isAnnotationMode || isEditingAnnotationText ? null : 0);
   const getOpacity = useCallback(
     (annotation: Annotation) =>
-      getAnnotationOpacity(annotation.id) * getLayerOpacityFactor(annotation, animationTimeMs),
-    [getAnnotationOpacity, animationTimeMs]
+      getAnnotationOpacity(annotation.id) * getLayerOpacityFactor(annotation, opacityTime),
+    [getAnnotationOpacity, opacityTime]
   );
   const annotationsToRender = useMemo(
     () =>
