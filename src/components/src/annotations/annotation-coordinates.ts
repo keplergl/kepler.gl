@@ -7,13 +7,22 @@ export type CoordinateAxis = 'lng' | 'lat';
 
 export type CoordinateParseError = 'invalid' | 'outOfRange' | 'wrongHemisphere';
 
+/** A failed read; `axis` names the coordinate whose range an `outOfRange` value exceeds. */
+export type CoordinateErrorResult = {
+  error: CoordinateParseError;
+  axis?: CoordinateAxis;
+  value?: undefined;
+  lng?: undefined;
+  lat?: undefined;
+};
+
 export type CoordinateValueResult =
   | {value: number; axis?: CoordinateAxis; error?: undefined}
-  | {error: CoordinateParseError; value?: undefined; axis?: undefined};
+  | CoordinateErrorResult;
 
 export type CoordinatePairResult =
-  | {lng: number; lat: number; error?: undefined}
-  | {error: CoordinateParseError; lng?: undefined; lat?: undefined};
+  | {lng: number; lat: number; error?: undefined; axis?: undefined}
+  | CoordinateErrorResult;
 
 export const COORDINATE_LIMITS: Record<CoordinateAxis, number> = {lng: 180, lat: 90};
 
@@ -27,7 +36,9 @@ const HEMISPHERES: Record<string, {axis: CoordinateAxis; sign: 1 | -1}> = {
   W: {axis: 'lng', sign: -1}
 };
 
-const NUMBER = /\d+(?:\.\d*)?|\.\d+/g;
+/** One number and the optional degree, minute or second mark after it. */
+const COMPONENT = /\s*(\d+(?:\.\d*)?|\.\d+)\s*([°'"])?/y;
+const MARK_POSITIONS: Record<string, number> = {'°': 0, "'": 1, '"': 2};
 
 function normalizeMarks(text: string): string {
   return text
@@ -62,14 +73,17 @@ export function parseCoordinateValue(text: string, axis?: CoordinateAxis): Coord
     sign = signMatch[1] === '-' ? -1 : 1;
     rest = rest.slice(signMatch[0].length);
   }
-  const parts = rest.match(NUMBER) ?? [];
-  // Only degree, minute and second marks or spaces may separate the numbers.
-  if (!parts.length || parts.length > 3 || !/^[\s°'"]*$/.test(rest.replace(NUMBER, ''))) {
-    return {error: 'invalid'};
+  // Read degrees, then minutes, then seconds. A mark must name its own number's place,
+  // so `40°30"` (no minutes) is rejected rather than read as 40°30'.
+  const parts: string[] = [];
+  COMPONENT.lastIndex = 0;
+  while (COMPONENT.lastIndex < rest.length) {
+    const component = COMPONENT.exec(rest);
+    if (!component) return {error: 'invalid'};
+    if (component[2] && MARK_POSITIONS[component[2]] !== parts.length) return {error: 'invalid'};
+    parts.push(component[1]);
   }
-  // Marks must follow the numbers in order: ° then ' then ".
-  const marks = rest.replace(/[^°'"]/g, '');
-  if (marks && !/^°?'?"?$/.test(marks)) return {error: 'invalid'};
+  if (!parts.length || parts.length > 3) return {error: 'invalid'};
   const [degrees, minutes = 0, seconds = 0] = parts.map(Number);
   // Only the last part may be fractional, and minutes and seconds stay below 60.
   if (parts.slice(0, -1).some(part => part.includes('.')) || minutes >= 60 || seconds >= 60) {
@@ -79,19 +93,21 @@ export function parseCoordinateValue(text: string, axis?: CoordinateAxis): Coord
   if (!Number.isFinite(value)) return {error: 'invalid'};
   if (axis && hemisphere && hemisphere.axis !== axis) return {error: 'wrongHemisphere'};
   const limitAxis = axis ?? hemisphere?.axis;
-  if (limitAxis && Math.abs(value) > COORDINATE_LIMITS[limitAxis]) return {error: 'outOfRange'};
+  if (limitAxis && Math.abs(value) > COORDINATE_LIMITS[limitAxis]) {
+    return {error: 'outOfRange', axis: limitAxis};
+  }
   return hemisphere ? {value, axis: hemisphere.axis} : {value};
 }
 
 type ParsedValue = Extract<CoordinateValueResult, {value: number}>;
 
-function splitPair(text: string): [ParsedValue, ParsedValue] | CoordinateParseError {
+function splitPair(text: string): [ParsedValue, ParsedValue] | CoordinateErrorResult {
   const separated = text.split(/[,;]/);
-  if (separated.length > 2) return 'invalid';
+  if (separated.length > 2) return {error: 'invalid'};
   if (separated.length === 2) {
     const [first, second] = separated.map(part => parseCoordinateValue(part));
-    if (first.error !== undefined) return first.error;
-    if (second.error !== undefined) return second.error;
+    if (first.error !== undefined) return first;
+    if (second.error !== undefined) return second;
     return [first, second];
   }
   // Without a comma or semicolon, split at the one space that leaves two readable values,
@@ -102,10 +118,10 @@ function splitPair(text: string): [ParsedValue, ParsedValue] | CoordinateParseEr
     const first = parseCoordinateValue(words.slice(0, i).join(' '));
     const second = parseCoordinateValue(words.slice(i).join(' '));
     if (first.error !== undefined || second.error !== undefined) continue;
-    if (found) return 'invalid';
+    if (found) return {error: 'invalid'};
     found = [first, second];
   }
-  return found ?? 'invalid';
+  return found ?? {error: 'invalid'};
 }
 
 /**
@@ -115,7 +131,7 @@ function splitPair(text: string): [ParsedValue, ParsedValue] | CoordinateParseEr
  */
 export function parseCoordinatePair(text: string): CoordinatePairResult {
   const pair = splitPair(text);
-  if (typeof pair === 'string') return {error: pair};
+  if (!Array.isArray(pair)) return pair;
   const [first, second] = pair;
   let axes: [CoordinateAxis, CoordinateAxis];
   if (first.axis || second.axis) {
@@ -134,19 +150,21 @@ export function parseCoordinatePair(text: string): CoordinatePairResult {
     CoordinateAxis,
     number
   >;
-  if (
-    Math.abs(values.lng) > COORDINATE_LIMITS.lng ||
-    Math.abs(values.lat) > COORDINATE_LIMITS.lat
-  ) {
-    return {error: 'outOfRange'};
-  }
+  const outside = (['lat', 'lng'] as const).find(
+    axis => Math.abs(values[axis]) > COORDINATE_LIMITS[axis]
+  );
+  if (outside) return {error: 'outOfRange', axis: outside};
   return {lng: values.lng, lat: values.lat};
+}
+
+/** Bring a longitude unwrapped by a drag across the dateline back into [-180, 180]. */
+export function wrapLongitude(lng: number): number {
+  return Math.abs(lng) <= 180 ? lng : ((((lng + 180) % 360) + 360) % 360) - 180;
 }
 
 /** Show a stored coordinate with fixed decimals; longitudes wrap into [-180, 180]. */
 export function formatCoordinate(value: number, axis: CoordinateAxis): string {
-  const wrapped =
-    axis === 'lng' && Math.abs(value) > 180 ? ((((value + 180) % 360) + 360) % 360) - 180 : value;
+  const wrapped = axis === 'lng' ? wrapLongitude(value) : value;
   // Number() drops trailing zeros and turns -0 into 0 through String().
   return String(Number(wrapped.toFixed(COORDINATE_DISPLAY_DECIMALS)) || 0);
 }

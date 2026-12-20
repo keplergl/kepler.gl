@@ -30,7 +30,10 @@ describe('parseCoordinateValue', () => {
     [`79°58'56"W`, 'lng', DMS_LNG],
     [`79°58'56''W`, 'lng', DMS_LNG],
     ['73.5 w', 'lng', -73.5],
-    [`33°52.5'S`, 'lat', -(33 + 52.5 / 60)]
+    [`33°52.5'S`, 'lat', -(33 + 52.5 / 60)],
+    // An unmarked number takes the next place.
+    [`40 30' N`, 'lat', 40.5],
+    [`40°30'N`, 'lat', 40.5]
   ])('reads degrees, minutes and seconds %p', (text, axis, value) => {
     const result = parseCoordinateValue(text, axis);
     expect(result.error).toBeUndefined();
@@ -49,7 +52,13 @@ describe('parseCoordinateValue', () => {
     '-40 S',
     'N 40 N',
     `40"26'`,
-    '4-0'
+    '4-0',
+    // Each mark must name its own number's place: no skipped minutes, no leading mark.
+    `40°30"N`,
+    `°40 26 46 N`,
+    `40 26°`,
+    `40'`,
+    `40°26'46"'`
   ])('rejects unreadable text %p', text => {
     expect(parseCoordinateValue(text, 'lat')).toEqual({error: 'invalid'});
   });
@@ -60,7 +69,7 @@ describe('parseCoordinateValue', () => {
     ['90.5', 'lat'],
     ['91 S', 'lat']
   ])('rejects %p outside the %s range', (text, axis) => {
-    expect(parseCoordinateValue(text, axis)).toEqual({error: 'outOfRange'});
+    expect(parseCoordinateValue(text, axis)).toEqual({error: 'outOfRange', axis});
   });
 
   test.each(['180', '-180'])('accepts the longitude limit %p', text => {
@@ -104,8 +113,13 @@ describe('parseCoordinatePair', () => {
     expect(parseCoordinatePair(text)).toEqual({error: 'invalid'});
   });
 
-  test.each(['100, 100', '95, 95', '10 E, 95 N'])('rejects %p outside the ranges', text => {
-    expect(parseCoordinatePair(text)).toEqual({error: 'outOfRange'});
+  test.each([
+    ['100, 100', 'lat'],
+    ['95, 95', 'lat'],
+    ['10 E, 95 N', 'lat'],
+    ['10, 200', 'lng']
+  ])('rejects %p outside the %s range', (text, axis) => {
+    expect(parseCoordinatePair(text)).toEqual({error: 'outOfRange', axis});
   });
 });
 

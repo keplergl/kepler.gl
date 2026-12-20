@@ -1684,8 +1684,10 @@ describe('Annotation coordinates', () => {
   });
 
   test.each([
-    ['Latitude', '91', 'Enter a value from -90 to 90'],
-    ['Longitude', '-180.5', 'Enter a value from -180 to 180'],
+    ['Latitude', '91', 'Latitude must be from -90 to 90'],
+    ['Longitude', '-180.5', 'Longitude must be from -180 to 180'],
+    // The pair fails on latitude, so the message is about latitude.
+    ['Longitude', '100, 100', 'Latitude must be from -90 to 90'],
     ['Longitude', '40 N', 'Use E or W for longitude'],
     ['Latitude', 'north', `Enter degrees, e.g. 40.7128 or 40°42'46"N`]
   ])('rejects %s %p with an inline error', async (name, text, message) => {
@@ -1704,6 +1706,40 @@ describe('Annotation coordinates', () => {
     expect(field).toHaveValue(name === 'Longitude' ? '-73.985428' : '40.7484');
     expect(field).toHaveAttribute('aria-invalid', 'false');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('shows this field after a pasted pair that changes only the other one', async () => {
+    const {actions, annotation, open} = renderAnnotation(point);
+    open();
+    const longitude = screen.getByLabelText('Longitude');
+    await enter(longitude, '41, -73.98542812345');
+    expect(longitude).toHaveValue('-73.985428');
+    expect(annotation().anchorPoint).toEqual([-73.98542812345, 41, 381]);
+    // Blurring the longitude again must not replay the pair over a later latitude edit.
+    await enter(screen.getByLabelText('Latitude'), '42');
+    longitude.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(annotation().anchorPoint).toEqual([-73.98542812345, 42, 381]);
+    expect(actions).toHaveLength(2);
+  });
+
+  test('ignores a pasted pair for the place the point already is', async () => {
+    const elevation: AnnotationElevation = {
+      ...DEFAULT_ANNOTATION_ELEVATION,
+      source: 'measurement',
+      value: 120,
+      field: {dataId: 'detections', name: 'altitude'}
+    };
+    const {actions, open} = renderAnnotation({
+      ...point,
+      anchorPoint: [190, 40, 381],
+      elevation
+    } as Partial<Annotation>);
+    open();
+    // 190 is -170 unwrapped, so this is the same place.
+    await enter(screen.getByLabelText('Latitude'), '40, -170');
+    expect(actions).toEqual([]);
+    expect(screen.getByLabelText('Latitude')).toHaveValue('40');
   });
 
   test('follows the annotation when it is dragged on the map', () => {

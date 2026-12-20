@@ -101,7 +101,8 @@ import {
   CoordinateParseError,
   formatCoordinate,
   parseCoordinatePair,
-  parseCoordinateValue
+  parseCoordinateValue,
+  wrapLongitude
 } from './annotation-coordinates';
 
 const InfoHelper = InfoHelperFactory();
@@ -1064,7 +1065,11 @@ function CoordinateInput({
 }) {
   const shown = formatCoordinate(value, axis);
   const [draft, setDraft] = React.useState(shown);
-  const [error, setError] = React.useState<CoordinateParseError | null>(null);
+  // `axis` is the coordinate the message is about; a pasted pair can fail on the other one.
+  const [error, setError] = React.useState<{
+    code: CoordinateParseError;
+    axis: CoordinateAxis;
+  } | null>(null);
   // Dragging the annotation, or another input's edit, replaces what is shown here.
   React.useEffect(() => {
     setDraft(shown);
@@ -1088,25 +1093,35 @@ function CoordinateInput({
     const pair = parseCoordinatePair(draft);
     if (pair.error === undefined) {
       setError(null);
+      // The pair may change only the other field, so this one won't be reset by a new value.
+      setDraft(formatCoordinate(axis === 'lng' ? pair.lng : pair.lat, axis));
       onChangePair(pair.lng, pair.lat);
       return;
     }
-    setError(single.error === 'invalid' ? pair.error : single.error);
+    setError(
+      single.error === 'invalid'
+        ? {code: pair.error, axis: pair.axis ?? axis}
+        : {code: single.error, axis}
+    );
   };
   const errorId = `${id}-error`;
   const errorText =
-    error === 'outOfRange'
+    error?.code === 'outOfRange'
       ? intl.formatMessage(
           {
-            id: 'annotationManager.coordinates.outOfRange',
-            defaultMessage: 'Enter a value from -{limit} to {limit}'
+            id: `annotationManager.coordinates.outOfRange.${error.axis}`,
+            defaultMessage:
+              error.axis === 'lng'
+                ? 'Longitude must be from -{limit} to {limit}'
+                : 'Latitude must be from -{limit} to {limit}'
           },
-          {limit: COORDINATE_LIMITS[axis]}
+          {limit: COORDINATE_LIMITS[error.axis]}
         )
-      : error === 'wrongHemisphere'
+      : error?.code === 'wrongHemisphere'
       ? intl.formatMessage({
-          id: `annotationManager.coordinates.wrongHemisphere.${axis}`,
-          defaultMessage: axis === 'lng' ? 'Use E or W for longitude' : 'Use N or S for latitude'
+          id: `annotationManager.coordinates.wrongHemisphere.${error.axis}`,
+          defaultMessage:
+            error.axis === 'lng' ? 'Use E or W for longitude' : 'Use N or S for latitude'
         })
       : error
       ? intl.formatMessage({
@@ -1225,7 +1240,12 @@ function PositionSettings({
                       : withLngLat(point, point[0], next)
                   )
                 }
-                onChangePair={(lng, lat) => move(withLngLat(point, lng, lat))}
+                onChangePair={(lng, lat) => {
+                  // Re-entering the same place is not a move, and keeps e.g. a captured elevation.
+                  if (wrapLongitude(lng) !== wrapLongitude(point[0]) || lat !== point[1]) {
+                    move(withLngLat(point, lng, lat));
+                  }
+                }}
               />
             );
           })}
