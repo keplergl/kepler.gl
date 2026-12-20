@@ -119,20 +119,27 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
   const mapboxApiAccessToken = options.mapboxApiAccessToken || 'PROVIDE_MAPBOX_TOKEN';
   const saved = options.config?.config?.visState;
   const terrainKeys = ['surface', 'hillshade', 'enableWaterLevel'];
+  const readoutTypes = ['aggregate', 'layer', 'progress', 'range', 'count'];
+  const bounds = ['rangeMin', 'rangeMax'];
   const checkFeatures =
     (Array.isArray(saved?.layers) &&
-      saved.layers.some(
-        layer =>
+      saved.layers.some(layer => {
+        const vis = layer?.config?.visConfig;
+        return (
           layer?.type === 'hexagonId' &&
-          ['shadedRelief', ...terrainKeys].some(key => layer.config?.visConfig?.[key] === true)
-      )) ||
+          (layer.visualChannels?.elevationOffsetField?.name ||
+            vis?.hillshadeField ||
+            ['shadedRelief', ...terrainKeys].some(key => vis?.[key] === true))
+        );
+      })) ||
     (Array.isArray(saved?.annotations) &&
       saved.annotations.some(a =>
-        ['aggregate', 'layer', 'progress'].includes(
-          (a?.presentationReadout ?? a?.geographicReadout ?? a?.readout)?.type
-        )
-      ));
-  const keplerStyleUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.css`;
+        readoutTypes.includes((a?.presentationReadout ?? a?.geographicReadout ?? a?.readout)?.type)
+      )) ||
+    (Array.isArray(saved?.filters) &&
+      saved.filters.some(f => bounds.some(key => f?.propertyTransitions?.[key]?.length)));
+  // The UMD build emits only this script: kepler.gl styles are injected at runtime by
+  // styled-components, so there is no `umd/keplergl.min.css` to link.
   const keplerScriptUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.js`;
 
   return `
@@ -144,9 +151,6 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
 
         <!--Uber Font-->
         <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
-
-        <!--Kepler css-->
-        <link href="${escapeHTML(keplerStyleUrl)}" rel="stylesheet">
 
         <!--MapBox css-->
         <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">
@@ -726,10 +730,27 @@ ${
             // development build can share a version string with an older CDN build.
             (function checkMapFeatures(saved, current) {
               if (!saved || !current) return;
+              // addDataToMap commits tables asynchronously. Wait for the initial
+              // load before comparing layers and filters, then stop observing edits.
+              const ids = (Array.isArray(datasets) ? datasets : []).map(d => d?.data?.id).filter(Boolean);
+              const ready = state => ids.every(id => Object.prototype.hasOwnProperty.call(state?.datasets || {}, id));
+              if (!ready(current)) {
+                const unsubscribe = store.subscribe(() => {
+                  const state = store.getState().keplerGl.map?.visState;
+                  if (!ready(state)) return;
+                  unsubscribe();
+                  checkMapFeatures(saved, state);
+                });
+                return;
+              }
               const missingTerrain = (saved.layers || []).some(function(layer) {
                 if (layer?.type !== 'hexagonId') return false;
                 const requested = layer.config?.visConfig;
                 const loaded = (current.layers || []).find(item => item.id === layer.id);
+                const offset = layer.visualChannels?.elevationOffsetField?.name;
+                if (offset && loaded?.config?.elevationOffsetField?.name !== offset) return true;
+                if (requested?.hillshadeField && (!loaded?.visConfigSettings?.hillshadeField ||
+                    loaded.config?.visConfig?.hillshadeField !== requested.hillshadeField)) return true;
                 const active = key => loaded?.visConfigSettings?.[key] && loaded.config?.visConfig?.[key] === true;
                 if (requested?.shadedRelief && !(loaded?.visConfigSettings?.waterLevel && loaded.config?.visConfig?.shadedRelief) && !active('enableWaterLevel')) return true;
                 return ${JSON.stringify(
@@ -737,17 +758,32 @@ ${
                 )}.some(key => requested?.[key] === true && !active(key));
               });
               const missingReadout = (saved.annotations || []).some(function(annotation) {
-                const kind = (annotation?.presentationReadout ?? annotation?.geographicReadout ?? annotation?.readout)?.type;
-                return (kind === 'aggregate' || kind === 'layer' || kind === 'progress') &&
-                  !(current.annotations || []).some(item => item.id === annotation.id && item.readout?.type === kind);
+                const requested = annotation?.presentationReadout ?? annotation?.geographicReadout ?? annotation?.readout;
+                if (!${JSON.stringify(readoutTypes)}.includes(requested?.type)) return false;
+                const loaded = (current.annotations || []).find(item => item.id === annotation.id)?.readout;
+                return !loaded || Object.keys(requested).some(key => loaded[key] !== requested[key]);
               });
-              if (!missingTerrain && !missingReadout) return;
+              const missingRange = (saved.filters || []).some(function(filter) {
+                const loaded = (current.filters || []).find(item => item.id === filter?.id);
+                return ${JSON.stringify(bounds)}.some(key =>
+                  (filter?.propertyTransitions?.[key] || []).some(block =>
+                    !loaded?.propertyTransitions?.[key]?.some(item => item.id === block.id)
+                  )
+                );
+              });
+              if (!missingTerrain && !missingReadout && !missingRange) return;
 
               const notice = document.createElement('aside');
               notice.setAttribute('role', 'alert');
               notice.style.cssText = 'position:fixed;bottom:16px;left:16px;right:16px;z-index:2147483647;padding:12px;background:#20242c;color:white;font:14px/1.5 sans-serif';
-              const features = [missingTerrain && 'H3 terrain', missingReadout && 'dynamic captions'].filter(Boolean);
-              notice.textContent = 'This viewer could not restore ' + features.join(' and ') +
+              const features = [
+                missingTerrain && 'H3 terrain',
+                missingReadout && 'dynamic captions',
+                missingRange && 'range animation'
+              ].filter(Boolean);
+              const last = features.pop();
+              const summary = features.length ? features.join(', ') + ' and ' + last : last;
+              notice.textContent = 'This viewer could not restore ' + summary +
                 '. Open the original project in a compatible version of kepler.gl. ';
               const download = document.createElement('button');
               download.textContent = 'Save original project JSON';

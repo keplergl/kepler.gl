@@ -45,6 +45,13 @@ export type ChartBin = {
   /** Numeric histogram interior bins exclude their upper boundary. */
   exclusiveUpper?: boolean;
   series?: ChartBin[];
+  /**
+   * Numeric x position for line charts, e.g. a period start in epoch ms. When every
+   * bin has one, points are spaced by it instead of by their order.
+   */
+  position?: number;
+  /** A line chart breaks at this bin instead of drawing its value. */
+  isMissing?: true;
 };
 
 export type ChartSeriesPoint = {

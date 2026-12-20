@@ -977,6 +977,7 @@ const annotationPropsV1 = {
   verticalScale: null,
   elevation: null,
   rulerStyle: null,
+  lineStyle: null,
   labelBackground: null,
   viewport: null,
   readout: null,
@@ -1003,6 +1004,9 @@ const annotationPropsV1 = {
   angle: null,
   radiusInMeters: null,
   endPoint: null,
+  waypoints: null,
+  smoothing: null,
+  segmentCurvature: null,
   showCustomText: null,
   showDistance: null
 };

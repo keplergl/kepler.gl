@@ -9,7 +9,9 @@ import {
   getZarrMaxZoom,
   getZarrSelection,
   getZarrSublayerId,
-  getZarrTileByteLength
+  getZarrTileByteLength,
+  getTimeWindow,
+  findVerticalDimension
 } from '@kepler.gl/layers';
 import {DatasetType} from '@kepler.gl/constants';
 import {createNewDataEntry, getZarrAxis, getZarrMetadata} from '@kepler.gl/table';
@@ -921,6 +923,323 @@ test('#ZarrLayer -> renderLayer reloads tiles when a dimension changes', async t
   // deck.gl caches tile data per layer, so only a new id refetches the chunks.
   t.notEqual(second.id, first.id, 'should render under a new sublayer id');
 
+  t.end();
+});
+
+test('#ZarrLayer -> pin reads the clicked native cell through time with its other dimension fixed', async t => {
+  const layer = new ZarrLayer({dataId: 'zarr-dataset', visConfig: {dimensionIndexes: {band: 1}}});
+  t.equal(layer.config.visConfig.allowHover, false, 'hover is off by default');
+  const store = new Map();
+  const shape = [2, 6, 2, 2];
+  const array = await zarr.create(store, {
+    shape,
+    chunkShape: [1, 1, 2, 2],
+    dtype: 'float32',
+    dimensionNames: ['band', 'time', 'y', 'x'],
+    attributes: {
+      'spatial:dimensions': ['y', 'x'],
+      'spatial:transform': [1, 0, 350, 0, -1, 2],
+      'spatial:shape': [2, 2],
+      'proj:code': 'EPSG:4326'
+    },
+    codecs: [{name: 'bytes', configuration: {endian: 'little'}}]
+  });
+  const values = new Float32Array(48).fill(99);
+  const series = [0, 12, -9999, -3, NaN, 20];
+  series.forEach((value, i) => {
+    values[24 + 4 * i + 3] = value;
+  });
+  await zarr.set(array, null, {data: values, shape, stride: [24, 4, 2, 1]});
+  const time = {...TIME_DIMENSION, size: 6, values: [0, 3, 1, 4, 5, 9].map(d => T0 + d * DAY)};
+  const variable = {...TEMPERATURE, timeDimension: time, nonSpatialDims: [BAND_DIMENSION, time]};
+  await layer._loadRuntime();
+  layer._node = array;
+  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  const render = (enabled, selected = variable) =>
+    layer.renderLayer({
+      data: {metadata: MOCK_ZARR_DATASET.metadata, variable: selected},
+      mapState: {},
+      idx: 2,
+      interactionConfig: {tooltip: {enabled}},
+      visible: true
+    })[0];
+  t.notOk(
+    render(true).props.pickable,
+    'without Allow hover, the layer leaves hover and clicks to the layers beneath'
+  );
+  layer.updateLayerVisConfig({allowHover: true});
+  t.notOk(render(false).props.pickable, 'respects disabled tooltips');
+  t.notOk(
+    render(true, {...variable, timeDimension: undefined}).props.pickable,
+    'a timeless variable leaves picking to other layers'
+  );
+  const deck = render(true).clone({
+    epsgResolver: async () => ({
+      projName: 'longlat',
+      datumCode: 'WGS84',
+      units: 'degree',
+      a: 6378137
+    })
+  });
+  // Initialize the real renderer's store, projection and level transforms without a GPU.
+  deck.state = {};
+  await deck._parseZarr();
+  t.equal(deck.props.idx, 2, 'the normal tooltip lookup can identify the Kepler layer');
+  t.ok(deck.props.pickable, 'the temporal Zarr layer can receive a click');
+  t.equal(layer.getHoverData({}), null, 'hovering does not start a time series');
+  const pick = (coordinate, rendered = deck) => {
+    const info = {layer: rendered, picked: true, coordinate, object: 1};
+    rendered.onClick(info, {});
+    return layer.getHoverData(info.object)?.zarrTimeSeries;
+  };
+  const query = pick([-8.5, 0.5]);
+  t.ok(query, 'maps a wrapped longitude to the native cell');
+  layer.updateLayerVisConfig({dimensionIndexes: {band: 0}});
+  t.deepEqual(query.fixedDimensions, ['band = 1'], 'the pin identifies its fixed band');
+  t.deepEqual(query.window, {count: 6, total: 6}, 'a short axis is read in full');
+  t.deepEqual(
+    await query.read(new AbortController().signal),
+    [0, 1, 3, 4, 5, 9].map((d, i) => ({x: T0 + d * DAY, y: [0, null, 12, -3, null, 20][i]})),
+    'selects one spatial cell and band throughout, preserves signed values and gaps, and sorts by actual timestamps'
+  );
+  t.notOk(pick([30, 30]), 'an outside coordinate cannot sample a boundary cell');
+  const controller = new AbortController();
+  controller.abort();
+  t.equal(
+    await query.read(controller.signal).catch(e => e.name),
+    'AbortError',
+    'closed pins cancel the read'
+  );
+  const run = {name: 'band', kind: 'time', size: 2, values: [T0, T0 + DAY]};
+  const lead = {
+    name: 'time',
+    kind: 'duration',
+    size: 6,
+    units: 'hours',
+    values: [0, 2, 1, 4, 5, 9]
+  };
+  layer.updateLayerVisConfig({
+    dimensionIndexes: {band: 1},
+    zarrAxis: {kind: 'forecast', referenceTime: run.name, leadTime: lead.name}
+  });
+  const forecast = render(true, {...variable, timeDimension: run, nonSpatialDims: [run, lead]});
+  forecast.state = deck.state;
+  const forecastQuery = pick([-8.5, 0.5], forecast);
+  t.deepEqual(
+    await forecastQuery.read(new AbortController().signal),
+    [0, 1, 2, 4, 5, 9].map((hour, i) => ({
+      x: T0 + DAY + hour * 3600000,
+      y: [0, null, 12, -3, null, 20][i]
+    })),
+    'the selected forecast run stays fixed while the chart follows valid times, even for out-of-order leads'
+  );
+  t.end();
+});
+
+test('#ZarrLayer -> findVerticalDimension recognizes vertical levels', t => {
+  const variable = dims => ({...TEMPERATURE, nonSpatialDims: dims});
+  t.equal(
+    findVerticalDimension(variable([BAND_DIMENSION, {name: 'depth', size: 3}]))?.name,
+    'depth',
+    'matches common names'
+  );
+  t.equal(
+    findVerticalDimension(variable([{name: 'z_t', size: 4, standardName: 'depth', kind: 'number'}]))
+      ?.name,
+    'z_t',
+    'matches CF standard names'
+  );
+  t.notOk(
+    findVerticalDimension(variable([{name: 'level', size: 1}])),
+    'a single level is no profile'
+  );
+  t.notOk(
+    findVerticalDimension(variable([{name: 'level', size: 3, kind: 'category'}])),
+    'categorical levels are not a profile'
+  );
+  t.notOk(
+    findVerticalDimension(variable([{name: 'depth', size: 3}]), 'depth'),
+    'the charted time axis is never the profile'
+  );
+  t.notOk(findVerticalDimension(variable([BAND_DIMENSION, TIME_DIMENSION])), 'other dimensions');
+  t.end();
+});
+
+test('#ZarrLayer -> pin reads a vertical profile at the clicked cell', async t => {
+  const layer = new ZarrLayer({dataId: 'zarr-dataset', visConfig: {allowHover: true}});
+  const store = new Map();
+  const shape = [3, 2, 2];
+  const array = await zarr.create(store, {
+    shape,
+    chunkShape: [1, 2, 2],
+    dtype: 'float32',
+    dimensionNames: ['depth', 'y', 'x'],
+    attributes: {
+      'spatial:dimensions': ['y', 'x'],
+      'spatial:transform': [1, 0, 0, 0, -1, 2],
+      'spatial:shape': [2, 2],
+      'proj:code': 'EPSG:4326'
+    },
+    codecs: [{name: 'bytes', configuration: {endian: 'little'}}]
+  });
+  const values = new Float32Array(12).fill(99);
+  [4, -9999, -1.5].forEach((value, i) => {
+    values[4 * i + 2] = value;
+  });
+  await zarr.set(array, null, {data: values, shape, stride: [4, 2, 1]});
+  const depth = {name: 'depth', size: 3, kind: 'number', units: 'm', values: [50, 0, 10]};
+  const variable = {...TEMPERATURE, timeDimension: undefined, nonSpatialDims: [depth]};
+  await layer._loadRuntime();
+  layer._node = array;
+  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  const rendered = layer.renderLayer({
+    data: {metadata: MOCK_ZARR_DATASET.metadata, variable},
+    mapState: {},
+    idx: 0,
+    interactionConfig: {tooltip: {enabled: true}},
+    visible: true
+  })[0];
+  t.ok(rendered.props.pickable, 'a variable with only vertical levels can still be pinned');
+  const deck = rendered.clone({
+    epsgResolver: async () => ({
+      projName: 'longlat',
+      datumCode: 'WGS84',
+      units: 'degree',
+      a: 6378137
+    })
+  });
+  deck.state = {};
+  await deck._parseZarr();
+  const info = {layer: deck, picked: true, coordinate: [0.5, 0.5], object: 1};
+  deck.onClick(info, {});
+  const hover = layer.getHoverData(info.object);
+  t.notOk(hover.zarrTimeSeries, 'no time series without a time axis');
+  t.equal(hover.zarrProfile.kind, 'profile', 'attaches a profile');
+  t.equal(hover.zarrProfile.units, 'm', 'keeps the vertical units');
+  t.deepEqual(
+    await hover.zarrProfile.read(new AbortController().signal),
+    [
+      {x: 0, y: null},
+      {x: 10, y: -1.5},
+      {x: 50, y: 4}
+    ],
+    'orders levels by coordinate and keeps NoData as a gap'
+  );
+  t.end();
+});
+
+test('#ZarrLayer -> getTimeWindow bounds long time series around the displayed step', t => {
+  t.deepEqual(getTimeWindow(6, 3, 10), {start: 0, stop: 6}, 'short axes are read in full');
+  t.deepEqual(getTimeWindow(100, 50, 10), {start: 45, stop: 55}, 'centres on the displayed step');
+  t.deepEqual(getTimeWindow(100, 2, 10), {start: 0, stop: 10}, 'clamps at the start');
+  t.deepEqual(getTimeWindow(100, 98, 10), {start: 90, stop: 100}, 'clamps at the end');
+  t.deepEqual(
+    getTimeWindow(100, undefined, 10),
+    {start: 0, stop: 10},
+    'an unknown step starts at the beginning'
+  );
+  t.end();
+});
+
+test('#ZarrLayer -> getTimeWindow starts long windows on a time chunk boundary', t => {
+  const chunks = ({start, stop}, chunk) =>
+    Math.floor((stop - 1) / chunk) - Math.floor(start / chunk) + 1;
+  const window = getTimeWindow(10000, 5000, 128 * 16, 16);
+  t.deepEqual(window, {start: 3984, stop: 6024}, 'moves the start forward onto a chunk boundary');
+  t.equal(chunks(window, 16), 128, 'a 128-chunk window reads 128 chunks, not 129');
+  t.ok(window.start <= 5000 && 5000 < window.stop, 'keeps the displayed step');
+  const end = getTimeWindow(301, 300, 256, 2);
+  t.deepEqual(end, {start: 46, stop: 301}, 'clamping at the end keeps the last step');
+  t.equal(chunks(end, 2), 128, 'and stays within the chunk budget');
+  t.deepEqual(
+    getTimeWindow(10000, 5000, 2048, 4096),
+    {start: 3976, stop: 6024},
+    'a chunk larger than half the window leaves the start unchanged'
+  );
+  t.end();
+});
+
+test('#ZarrLayer -> pin reads each time chunk once, at most four per request', async t => {
+  const layer = new ZarrLayer({
+    dataId: 'zarr-dataset',
+    visConfig: {dimensionIndexes: {time: 301}, allowHover: true}
+  });
+  const shape = [600, 2, 2];
+  const array = await zarr.create(new Map(), {
+    shape,
+    chunkShape: [2, 2, 2],
+    dtype: 'float32',
+    dimensionNames: ['time', 'y', 'x'],
+    attributes: {
+      'spatial:dimensions': ['y', 'x'],
+      'spatial:transform': [1, 0, 350, 0, -1, 2],
+      'spatial:shape': [2, 2],
+      'proj:code': 'EPSG:4326'
+    },
+    codecs: [{name: 'bytes', configuration: {endian: 'little'}}]
+  });
+  const values = new Float32Array(2400);
+  for (let i = 0; i < 600; i++) values[4 * i + 3] = i;
+  await zarr.set(array, null, {data: values, shape, stride: [4, 2, 1]});
+  const time = {
+    ...TIME_DIMENSION,
+    size: 600,
+    values: Array.from({length: 600}, (_, i) => T0 + i * DAY)
+  };
+  const variable = {...TEMPERATURE, timeDimension: time, nonSpatialDims: [time]};
+  const runtime = await layer._loadRuntime();
+  const reads = [];
+  layer._runtime = {
+    ...runtime,
+    get: (arr, slice, options) => {
+      reads.push(slice[0]);
+      return runtime.get(arr, slice, options);
+    }
+  };
+  layer._node = array;
+  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  const deck = layer
+    .renderLayer({
+      data: {metadata: MOCK_ZARR_DATASET.metadata, variable},
+      mapState: {},
+      idx: 0,
+      interactionConfig: {tooltip: {enabled: true}},
+      visible: true
+    })[0]
+    .clone({
+      epsgResolver: async () => ({
+        projName: 'longlat',
+        datumCode: 'WGS84',
+        units: 'degree',
+        a: 6378137
+      })
+    });
+  deck.state = {};
+  await deck._parseZarr();
+  const info = {layer: deck, picked: true, coordinate: [-8.5, 0.5], object: 1};
+  deck.onClick(info, {});
+  const query = layer.getHoverData(info.object)?.zarrTimeSeries;
+  const points = await query.read(new AbortController().signal);
+
+  const read = reads.flatMap(({start, stop}) => {
+    const first = Math.floor(start / 2);
+    return Array.from({length: Math.floor((stop - 1) / 2) - first + 1}, (_, i) => first + i);
+  });
+  t.ok(
+    reads.every(({start, stop}) => Math.floor((stop - 1) / 2) - Math.floor(start / 2) < 4),
+    'each request touches at most four chunks'
+  );
+  t.equal(new Set(read).size, read.length, 'no chunk is downloaded twice');
+  t.ok(read.length <= 128, `stays within the chunk budget (${read.length} chunks)`);
+  t.equal(query.window.count, points.length, 'the reported window matches the samples read');
+  t.ok(
+    points.some(point => point.y === 301),
+    'the window still includes the displayed step'
+  );
+  t.ok(
+    points.every(point => point.y === (point.x - T0) / DAY),
+    'every sample comes from its own time step'
+  );
   t.end();
 });
 

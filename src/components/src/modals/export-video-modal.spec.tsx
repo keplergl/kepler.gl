@@ -1030,6 +1030,58 @@ describe('ExportVideoModal', () => {
     expect(DEFAULT_PROPS.visStateActions.setLayerAnimationTime).toHaveBeenCalledWith(42);
   });
 
+  test.each(['rangeMin', 'rangeMax', 'dataTime'])(
+    'export only suppresses native time updates for a data clock (%s)',
+    async property => {
+      const domain = [0, 1000];
+      const block = {
+        id: 'move',
+        startTimeMs: 0,
+        endTimeMs: 1000,
+        startValue: 0,
+        endValue: 500,
+        easing: 'linear'
+      };
+      const tracks = {[property]: [block]};
+      const time = {
+        id: 'time',
+        type: 'timeRange',
+        domain,
+        value: [0, 100],
+        isAnimating: true,
+        ...(property === 'dataTime' && {propertyTransitions: tracks})
+      };
+      await renderAndWaitForPanel({
+        ...DEFAULT_PROPS,
+        visState: {
+          ...DEFAULT_PROPS.visState,
+          layers: [{type: 'trip', config: {isVisible: true}}],
+          filters: [
+            time,
+            {
+              id: 'depth',
+              type: 'range',
+              domain,
+              value: domain,
+              propertyTransitions: property === 'dataTime' ? {rangeMin: [block]} : tracks
+            }
+          ]
+        }
+      });
+      const panel = mockExportVideoPanelContainer.mock.lastCall[0];
+      panel.onFilterFrameUpdate(0, 'value', [100, 200]);
+      panel.onTripFrameUpdate(42);
+      const actions = DEFAULT_PROPS.visStateActions;
+      if (property === 'dataTime') {
+        expect(actions.setFilterAnimationTime).not.toHaveBeenCalled();
+        expect(actions.setLayerAnimationTime).not.toHaveBeenCalled();
+      } else {
+        expect(actions.setFilterAnimationTime).toHaveBeenCalledWith(0, 'value', [100, 200]);
+        expect(actions.setLayerAnimationTime).toHaveBeenCalledWith(42);
+      }
+    }
+  );
+
   describe('NO_MAP_ID handling', () => {
     const NO_MAP_PROPS = {
       ...DEFAULT_PROPS,
@@ -2255,6 +2307,26 @@ describe('Camera Animation video export', () => {
       }
     ]
   };
+  test('a single held stop keeps the preview camera throughout the recording', () => {
+    const {preparePreviewFrame} = require('./render-preview-frame');
+    const shot = {stops: [tour.stops[0]]};
+    const live = {
+      mapState: {longitude: 1, latitude: 2, zoom: 20},
+      visState: {cameraTour: shot, datasets: {}, layers: [], filters: []}
+    };
+    const size = {width: 640, height: 480};
+    const keyframes = new CameraKeyframes(
+      getCameraTourExportKeyframes(shot, CAMERA_TOUR_PRESET, 1000, size)
+    );
+    for (const cameraTimeMs of [0, 500, 1000]) {
+      const preview = preparePreviewFrame(live, {...size, cameraTimeMs});
+      keyframes.setTime(cameraTimeMs);
+      const recorded = resolveCameraTourExportFrame(keyframes.getFrame(), shot, live.mapState);
+      expect(preview.mapState).toMatchObject(camera);
+      expect(recorded).toEqual(preview.mapState);
+    }
+    expect(live.mapState.zoom).toBe(20);
+  });
   test('export clock preserves authored seconds and holds the camera when recording continues', () => {
     const spec = getCameraTourExportKeyframes(tour, CAMERA_TOUR_PRESET, 8000, {
       width: 800,

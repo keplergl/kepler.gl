@@ -7,7 +7,24 @@ import copy from 'copy-to-clipboard';
 import {FormattedMessage} from '@kepler.gl/localization';
 
 import {formatMapCoordinate} from './coordinate-info';
-import {AnnotationText, Checkmark, Copy, EyeSeen, EyeUnseen} from '../common/icons';
+import {
+  AnnotationText,
+  Base,
+  BaseProps,
+  Checkmark,
+  Copy,
+  EyeSeen,
+  EyeUnseen
+} from '../common/icons';
+
+const RulerIcon = (props: Partial<BaseProps>) => (
+  <Base viewBox="0 0 24 24" {...props}>
+    <g fill="none" stroke="currentColor" strokeWidth="1.5">
+      <rect x="2" y="7" width="20" height="10" rx="1" />
+      <path d="M6 7v5m4-5v3m4-3v5m4-5v3" />
+    </g>
+  </Base>
+);
 
 const RIGHT_DRAG_THRESHOLD_PX = 3;
 const MENU_OPEN_OFFSET_PX = 4;
@@ -32,14 +49,25 @@ export function annotationContextMenuItems({
   annotationCount: number;
   /** Annotations with their own visibility turned off. */
   hiddenAnnotationCount?: number;
-}): {showAddAnnotation: boolean; showAnnotationToggle: boolean; annotationsVisible: boolean} {
+}): {
+  showAddAnnotation: boolean;
+  showMeasureDistance: boolean;
+  showAnnotationToggle: boolean;
+  annotationsVisible: boolean;
+} {
   if (!annotationsEnabled) {
-    return {showAddAnnotation: false, showAnnotationToggle: false, annotationsVisible: true};
+    return {
+      showAddAnnotation: false,
+      showMeasureDistance: false,
+      showAnnotationToggle: false,
+      annotationsVisible: true
+    };
   }
   // Hide while any annotation is on the map. Show when every one is hidden.
   const annotationsVisible = annotationCount > 0 && hiddenAnnotationCount < annotationCount;
   return {
     showAddAnnotation: !readOnly,
+    showMeasureDistance: !readOnly,
     showAnnotationToggle: annotationCount > 0,
     annotationsVisible
   };
@@ -212,9 +240,12 @@ export type MapCoordinateMenuProps = {
   onClose: () => void;
   showCopy?: boolean;
   showAddAnnotation?: boolean;
+  /** Start drawing a ruler from the clicked point. */
+  showMeasureDistance?: boolean;
   showAnnotationToggle?: boolean;
   annotationsVisible?: boolean;
   onAddAnnotation?: () => void;
+  onMeasureDistance?: () => void;
   onToggleAnnotations?: () => void;
 };
 
@@ -225,9 +256,11 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
   onClose,
   showCopy = true,
   showAddAnnotation = false,
+  showMeasureDistance = false,
   showAnnotationToggle = false,
   annotationsVisible = true,
   onAddAnnotation,
+  onMeasureDistance,
   onToggleAnnotations
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -249,7 +282,17 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
       next.y = -node.offsetHeight - MENU_OPEN_OFFSET_PX;
     }
     setShift(next);
-  }, [x, y, text, copied, showCopy, showAddAnnotation, showAnnotationToggle, annotationsVisible]);
+  }, [
+    x,
+    y,
+    text,
+    copied,
+    showCopy,
+    showAddAnnotation,
+    showMeasureDistance,
+    showAnnotationToggle,
+    annotationsVisible
+  ]);
 
   useEffect(() => {
     setInteractive(false);
@@ -328,6 +371,12 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
         <button type="button" role="menuitem" onClick={() => onAddAnnotation?.()}>
           <AnnotationText height="14px" aria-hidden={true} />
           <FormattedMessage id="interactions.addAnnotation" />
+        </button>
+      ) : null}
+      {showMeasureDistance ? (
+        <button type="button" role="menuitem" onClick={() => onMeasureDistance?.()}>
+          <RulerIcon height="14px" aria-hidden={true} />
+          <FormattedMessage id="interactions.measureDistance" />
         </button>
       ) : null}
       {showAnnotationToggle ? (

@@ -92,6 +92,31 @@ const SUGGESTED_GEOM_COLUMNS = {
   geometry: GEOARROW_EXTENSIONS.WKB
 };
 
+const UTC_ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+/**
+ * Whether a value is a valid UTC ISO timestamp, such as the ones saved maps write for
+ * Arrow timestamps. DuckDB parses these into TIMESTAMP with their microsecond digits.
+ * Numeric offsets are excluded: DuckDB's TIMESTAMP parser ignores them.
+ * @param value A row value of a timestamp field.
+ */
+function isUtcIsoTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string' || !UTC_ISO_TIMESTAMP.test(value)) return false;
+  const seconds = value.slice(0, 19);
+  const parsed = Date.parse(`${seconds}Z`);
+  // Date.parse rolls invalid dates such as Feb 30 forward, but DuckDB rejects them.
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().startsWith(seconds);
+}
+
+/**
+ * Field formats that read a UTC ISO string as the instant it names: no format, an
+ * ISO-shaped one (as in `timeToUnixMilli`), or the epoch format saved maps keep for
+ * Arrow timestamps whose values are ISO strings. Other formats can order the parts
+ * differently, so their values still go through `timeToUnixMilli`.
+ */
+const ISO_COMPATIBLE_FORMAT =
+  /^(?:|X|x|YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?Z{0,2})$/;
+
 type ImportDataToDuckProps = {
   data: ProcessorResult & {arrowSchema: arrow.Schema};
   db: DatabaseAdapter;
@@ -163,17 +188,26 @@ export class KeplerGlDuckDbTable extends KeplerTable {
 
         fields.forEach((field, index) => {
           const value = isArrayRow ? row[index] : row[field.name];
-          const timestamp =
+          const normalizeTimestamp =
             columnTypes[index].normalizeTimestamp &&
             field.type === ALL_FIELD_TYPES.timestamp &&
             value !== null &&
-            value !== undefined
-              ? restoreSavedGeoJson &&
-                typeof value === 'string' &&
-                /^\d{4}-\d{2}-\d{2}T/.test(value)
-                ? Date.parse(value)
-                : timeToUnixMilli(value as string | number | Date, field.format || '')
-              : null;
+            value !== undefined;
+          if (
+            normalizeTimestamp &&
+            // Saved maps already read ISO strings as ISO, whatever the format.
+            (restoreSavedGeoJson || ISO_COMPATIBLE_FORMAT.test(field.format || '')) &&
+            isUtcIsoTimestamp(value)
+          ) {
+            // Reformatting through Date would drop sub-millisecond digits.
+            newRow[field.name] = value;
+            return;
+          }
+          const timestamp = normalizeTimestamp
+            ? restoreSavedGeoJson && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)
+              ? Date.parse(value)
+              : timeToUnixMilli(value as string | number | Date, field.format || '')
+            : null;
 
           newRow[field.name] =
             timestamp !== null && Number.isFinite(timestamp)

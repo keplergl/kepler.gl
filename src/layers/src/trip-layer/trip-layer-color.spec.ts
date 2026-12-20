@@ -159,6 +159,48 @@ describe('TripLayer TABLE mode color by field', () => {
   });
 });
 
+describe('TripLayer multi-line labels', () => {
+  test('grow away from the trip head as the label text changes over time', async () => {
+    const table = await makeTripTable([
+      ['t1', 37.77, -122.42, '2024-01-01 00:00:00', 'Uber\nBlack'],
+      ['t1', 37.78, -122.41, '2024-01-01 00:00:10', 'Uber\nBlack'],
+      ['t1', 37.79, -122.4, '2024-01-01 00:00:20', 'Lyft'],
+      ['t1', 37.8, -122.39, '2024-01-01 00:00:30', 'Lyft']
+    ]);
+    const layer = makeTripLayer(table);
+    const field = table.fields.find(f => f.name === 'company') ?? null;
+    layer.updateLayerConfig({
+      textLabel: [{...DEFAULT_TEXT_LABEL, field, alignment: 'top', anchor: 'middle', size: 18}]
+    });
+    const data = layer.formatLayerData({[table.id]: table}, null);
+    const [feature] = data.data;
+    const domain = layer.config.animation.domain!;
+    const labelAt = (currentTime: number) => {
+      const animationConfig = {domain, currentTime};
+      const label = layer
+        .renderLayer({
+          data,
+          animationConfig,
+          gpuFilter: table.gpuFilter,
+          mapState: {zoom: 10, latitude: 37.77, longitude: -122.42},
+          visible: true
+        })
+        .find(deckLayer => deckLayer.id.includes('-label-'));
+      return {
+        text: label.props.getText(feature),
+        offset: label.props.getPixelOffset(feature),
+        trigger: label.props.updateTriggers.getPixelOffset.currentTime
+      };
+    };
+    const early = labelAt(domain[0] + 5000);
+    const late = labelAt(domain[0] + 25000);
+    expect([early.text, late.text]).toEqual(['Uber\nBlack', 'Lyft']);
+    // The extra 12px line moves the two-line label up instead of over the trip head.
+    expect(early.offset[1]).toBeCloseTo(late.offset[1] - 12);
+    expect([early.trigger, late.trigger]).toEqual([domain[0] + 5000, domain[0] + 25000]);
+  });
+});
+
 describe('TripLayer antimeridian crossings', () => {
   test.each([1, -1])(
     'keeps the trail and animation on the short crossing (direction %i)',

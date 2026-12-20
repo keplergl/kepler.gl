@@ -339,6 +339,7 @@ export const LexicalToolbar: FC<LexicalToolbarProps> = ({
         >
           <ToolbarButton
             $active={isBold}
+            aria-pressed={isBold}
             onClick={() => handleToggleTextFormat('bold')}
             aria-label="Bold"
           >
@@ -352,6 +353,7 @@ export const LexicalToolbar: FC<LexicalToolbarProps> = ({
         >
           <ToolbarButton
             $active={isItalic}
+            aria-pressed={isItalic}
             onClick={() => handleToggleTextFormat('italic')}
             aria-label="Italic"
           >
@@ -365,6 +367,7 @@ export const LexicalToolbar: FC<LexicalToolbarProps> = ({
         >
           <ToolbarButton
             $active={isUnderline}
+            aria-pressed={isUnderline}
             onClick={() => handleToggleTextFormat('underline')}
             aria-label="Underline"
           >
@@ -407,6 +410,7 @@ export const LexicalToolbar: FC<LexicalToolbarProps> = ({
         >
           <ToolbarButton
             $active={isLink}
+            aria-pressed={isLink}
             onClick={insertLink}
             disabled={!isEditingText}
             aria-label="Insert Link"

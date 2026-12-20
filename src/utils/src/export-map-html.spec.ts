@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {readFileSync} from 'fs';
+import {basename, join} from 'path';
+
 import {EXPORT_HTML_MAP_MODES} from '@kepler.gl/constants';
 import {registerEntry} from '@kepler.gl/actions';
 import keplerGlReducer, {INITIAL_UI_STATE} from '@kepler.gl/reducers';
@@ -113,15 +116,22 @@ describe('exported viewer feature compatibility', () => {
     annotations: [{id: caption.id, presentationReadout: caption.readout}]
   };
   const config = {version: 'v1', config: {visState: saved}};
-  const html = getBranding({config}).html;
-  const body = html.slice(
-    html.indexOf('(function checkMapFeatures'),
-    html.indexOf('}(KeplerGl, store));', html.indexOf('(function checkMapFeatures'))
-  );
-  const run = (current: object) =>
-    new Function('config', 'datasets', 'info', 'store', body)(config, [], null, {
+  function run(
+    current: object,
+    requested: object = saved,
+    datasets: object[] = [],
+    subscribe = jest.fn()
+  ) {
+    const map = {version: 'v1', config: {visState: requested}};
+    const {html} = getBranding({config: map});
+    const start = html.indexOf('(function checkMapFeatures');
+    expect(start).toBeGreaterThan(0);
+    const body = html.slice(start, html.indexOf('}(KeplerGl, store));', start));
+    new Function('config', 'datasets', 'info', 'store', body)(map, datasets, null, {
+      subscribe,
       getState: () => ({keplerGl: {map: {visState: current}}})
     });
+  }
   afterEach(() => document.querySelector('aside[role=alert]')?.remove());
   test('standard maps have no compatibility code and matching builds render silently', () => {
     expect(getBranding().html).not.toContain('checkMapFeatures');
@@ -132,32 +142,85 @@ describe('exported viewer feature compatibility', () => {
     });
     expect(document.querySelector('aside')).toBeNull();
   });
+  test.each([true, false])(
+    'waits for all embedded tables before checking restored layers (supported %s)',
+    supported => {
+      const layer = {...terrain, visConfigSettings: {waterLevel: {}}};
+      const current = {datasets: {}, layers: [] as object[]};
+      const unsubscribe = jest.fn();
+      const subscribe = jest.fn().mockReturnValue(unsubscribe);
+      run(current, {layers: [terrain]}, [{data: {id: 'a'}}, {data: {id: 'b'}}], subscribe);
+      const onChange = subscribe.mock.calls[0][0];
+      current.datasets = {a: {}};
+      onChange();
+      expect(document.querySelector('aside')).toBeNull();
+      expect(unsubscribe).not.toHaveBeenCalled();
+      current.datasets = {a: {}, b: {}};
+      if (supported) current.layers = [layer];
+      onChange();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      expect(Boolean(document.querySelector('aside[role=alert]'))).toBe(!supported);
+    }
+  );
+
   test.each(['surface', 'hillshade', 'enableWaterLevel'])(
     'checks %s independently of other H3 capabilities',
     key => {
       const layer = {...terrain, config: {visConfig: {[key]: true}}};
-      const map = {version: 'v1', config: {visState: {layers: [layer]}}};
-      const source = getBranding({config: map}).html;
-      const start = source.indexOf('(function checkMapFeatures');
-      const verify = new Function(
-        'config',
-        'datasets',
-        'info',
-        'store',
-        source.slice(start, source.indexOf('}(KeplerGl, store));', start))
-      );
       const check = (settings: object) =>
-        verify(map, [], null, {
-          getState: () => ({
-            keplerGl: {map: {visState: {layers: [{...layer, visConfigSettings: settings}]}}}
-          })
-        });
+        run({layers: [{...layer, visConfigSettings: settings}]}, {layers: [layer]});
       check({[key]: {}});
       expect(document.querySelector('aside')).toBeNull();
       check({waterLevel: {}});
       expect(document.querySelector('aside[role=alert]')).toBeTruthy();
     }
   );
+  test.each(['hillshadeField', 'elevationOffsetField'])(
+    'detects a missing H3 %s binding',
+    field => {
+      const offset = field === 'elevationOffsetField';
+      const column = {name: 'height', type: 'integer'};
+      const layer = {
+        ...terrain,
+        config: {visConfig: offset ? {} : {hillshadeField: column.name}},
+        visualChannels: offset ? {elevationOffsetField: column} : {}
+      };
+      const restored = {
+        ...layer,
+        config: {...layer.config, elevationOffsetField: offset ? column : null},
+        visConfigSettings: {hillshadeField: {}}
+      };
+      run({layers: [restored]}, {layers: [layer]});
+      expect(document.querySelector('aside')).toBeNull();
+      run({layers: [{...restored, config: {visConfig: {}}}]}, {layers: [layer]});
+      expect(document.querySelector('aside[role=alert]')?.textContent).toContain('H3 terrain');
+    }
+  );
+
+  test.each([
+    {type: 'range', filterId: 'height', property: 'rangeMin', format: 'integer', suffix: ' m'},
+    {type: 'count', dataId: 'ridge', format: 'integer', suffix: ' cells'}
+  ])('checks the $type binding and numeric formatting without a terrain layer', readout => {
+    const key = readout.type === 'range' ? 'presentationReadout' : 'readout';
+    const requested = {annotations: [{id: 'label', [key]: readout}]};
+    run({annotations: [{id: 'label', readout}]}, requested);
+    expect(document.querySelector('aside')).toBeNull();
+    run({annotations: [{id: 'label', readout: {...readout, suffix: undefined}}]}, requested);
+    expect(document.querySelector('aside[role=alert]')?.textContent).toContain('dynamic captions');
+    document.querySelector('aside')?.remove();
+    run({annotations: []}, requested);
+    expect(document.querySelector('aside[role=alert]')).toBeTruthy();
+  });
+
+  test.each(['rangeMin', 'rangeMax'])('detects a dropped %s transition', key => {
+    const filter = {id: 'height', propertyTransitions: {[key]: [{id: 'a'}, {id: 'b'}]}};
+    const requested = {filters: [filter]};
+    run(requested, requested);
+    expect(document.querySelector('aside')).toBeNull();
+    run({filters: [{id: 'height', propertyTransitions: {[key]: [{id: 'a'}]}}]}, requested);
+    expect(document.querySelector('aside[role=alert]')?.textContent).toContain('range animation');
+  });
+
   test('warns about dropped capabilities and recovers the original serialized data', async () => {
     run({layers: [], annotations: []});
     const warning = document.querySelector('aside[role=alert]')!;
@@ -193,5 +256,28 @@ describe('exported viewer feature compatibility', () => {
       URL.createObjectURL = create;
       URL.revokeObjectURL = revoke;
     }
+  });
+});
+
+describe('exportMapToHTML UMD assets', () => {
+  test('only references kepler.gl UMD files that the UMD build emits', () => {
+    // esbuild writes the bundle to `outfile`; it would only add a sibling .css file
+    // if the bundle imported CSS, which it does not.
+    const umdConfig = readFileSync(
+      join(__dirname, '../../../esbuild/umd-esbuild.config.mjs'),
+      'utf8'
+    );
+    const outfile = umdConfig.match(/outfile:\s*['"]([^'"]+)['"]/)?.[1];
+    expect(outfile).toBe('./umd/keplergl.min.js');
+    const emittedAssets = [basename(outfile as string)];
+
+    const {html} = getBranding();
+    const referencedAssets = Array.from(
+      html.matchAll(/unpkg\.com\/kepler\.gl@[^/]+\/umd\/([^"'\s)]+)/g),
+      match => match[1]
+    );
+
+    expect(referencedAssets).toContain('keplergl.min.js');
+    expect(referencedAssets.filter(asset => !emittedAssets.includes(asset))).toEqual([]);
   });
 });

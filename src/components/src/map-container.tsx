@@ -33,6 +33,11 @@ import {
   projectLayers,
   projectionTileset
 } from './map/projection-mix';
+import {
+  getViewModeTransition,
+  VIEW_MODE_DURATION,
+  type ViewModeTransition
+} from './map/view-mode-transition';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
@@ -54,6 +59,20 @@ import {
 import EditorFactory from './editor/editor';
 import FilterFeatureBadges from './editor/filter-feature-badges';
 import {AnnotationOverlay} from './annotations';
+import {
+  RulerDraftOverlay,
+  RulerDraftPoints,
+  ScreenPoint,
+  FREEHAND_MIN_STEP_PX,
+  addRulerDraftPoint,
+  appendFreehandStroke,
+  claimRulerDraft,
+  isInFrontOfCamera,
+  releaseRulerDraft,
+  removeLastRulerDraftPoint,
+  rulerDraftToAnnotation,
+  strokeSampleLngLat
+} from './annotations/annotation-ruler-draft';
 import {getAnnotationReadoutValues} from './annotations/annotation-readout';
 import {getCameraTourPathLayers} from './map/camera-tour-path';
 import {getBrushLayers} from './map/brush-overlay';
@@ -101,7 +120,8 @@ import {
   getLayerAnimationOpacityFactor,
   GetMapRef,
   getLayerBlendingParameters,
-  patchDeckRendererForPostProcessing
+  patchDeckRendererForPostProcessing,
+  DEFAULT_RULER_SMOOTHING
 } from '@kepler.gl/utils';
 
 // default-settings
@@ -223,7 +243,10 @@ function getTooltipPrimaryData(hovered: LayerHoverProp, pinned: LayerHoverProp) 
   if (hoverConfig.visConfig.colorAggregation === pinConfig.visConfig.colorAggregation) {
     // CellInfo matches additional tooltip fields by name. They use the color aggregation.
     primary.aggregatedData = pinned.data.aggregatedData;
-    if (hoverConfig.colorField?.name === pinConfig.colorField?.name && 'colorValue' in pinned.data) {
+    if (
+      hoverConfig.colorField?.name === pinConfig.colorField?.name &&
+      'colorValue' in pinned.data
+    ) {
       primary.colorValue = pinned.data.colorValue;
     }
   }
@@ -408,6 +431,8 @@ export default function MapContainerFactory(
       lastMapState: this.props.mapState,
       // Holds both cameras and the animation progress during a switch. Null between switches.
       globeTransition: null as ProjectionMix | null,
+      // Tilts the camera between Top and 3D. Null between switches.
+      viewModeTransition: null as ViewModeTransition | null,
       // true for built-in kepler.gl styles (dark-matter, positron, …) and when the
       // basemap uses Mapbox-hosted tiles (mapbox:// sources).
       // For user-added custom styles (OpenFreeMap, CARTO self-hosted, …) MapLibre is
@@ -418,12 +443,23 @@ export default function MapContainerFactory(
       // OpenFreeMap).  Populated after TileJSON resolves.
       basemapAttributions: [] as string[],
       coordinateMenu: null as CoordinateMenuState | null,
+      // Points of the ruler being drawn from "Measure distance", or null.
+      rulerDraft: null as RulerDraftPoints | null,
+      // On-map points of the freehand stroke being dragged while measuring, or null.
+      rulerStroke: null as RulerDraftPoints | null,
       cameraTourZoomStopId: null as string | null,
       brushMousePosition: null as [number, number] | null
     };
 
     static getDerivedStateFromProps(props, state) {
-      return getProjectionState(props, state);
+      const projection = getProjectionState(props, state);
+      const viewModeTransition = getViewModeTransition(props, {
+        ...state,
+        globeTransition: projection ? projection.globeTransition : state.globeTransition
+      });
+      return projection || viewModeTransition !== state.viewModeTransition
+        ? {...projection, viewModeTransition}
+        : null;
     }
 
     // Right-button press origin, used to ignore rotate/pitch drags.
@@ -439,7 +475,9 @@ export default function MapContainerFactory(
 
     componentWillUnmount() {
       this.unmounted = true;
+      releaseRulerDraft(this._cancelRulerDraft);
       this._stopProjection?.();
+      clearTimeout(this._viewModeTimer);
       if (this._map) {
         this._map.off(MAPBOXGL_STYLE_UPDATE, this._onMapboxStyleUpdate);
         this._map.off(MAPBOXGL_RENDER, this._onMapRender);
@@ -462,8 +500,25 @@ export default function MapContainerFactory(
           () => this.setState({globeTransition: null})
         );
       }
+      const {viewModeTransition} = this.state;
+      if (prevState.viewModeTransition !== viewModeTransition) {
+        clearTimeout(this._viewModeTimer);
+        // A map without a controller, or a follower in a synced split, never starts
+        // a deck.gl transition. Return its layers to the new mode once the leader is done.
+        if (viewModeTransition) {
+          this._viewModeTimer = setTimeout(() => {
+            if (!viewModeTransition.started) this._clearViewModeTransition(viewModeTransition);
+          }, VIEW_MODE_DURATION);
+        }
+      }
       if (prevProps.visState?.annotations !== this.props.visState?.annotations) {
         this._resolveAnnotationTerrain();
+      }
+      // A read-only map hides the draft and its keys, so it must not keep taking clicks.
+      if (this.state.rulerDraft && this.props.readOnly) {
+        this._cancelRulerDraft();
+      } else if (prevState.rulerDraft && !this.state.rulerDraft) {
+        releaseRulerDraft(this._cancelRulerDraft);
       }
       if (this.state.coordinateMenu && this._coordinateMenuSuppressed()) {
         this.setState({coordinateMenu: null});
@@ -491,6 +546,17 @@ export default function MapContainerFactory(
     }
 
     _stopProjection?: () => void;
+    _viewModeTimer?: ReturnType<typeof setTimeout>;
+    _clearViewModeTransition(transition: ViewModeTransition) {
+      // A reversed switch interrupts the previous transition; keep the new one.
+      if (!this.unmounted && this.state.viewModeTransition === transition) {
+        this.setState({viewModeTransition: null});
+      }
+    }
+    // deck.gl interrupts a transition while DeckGL renders. Update state afterward.
+    _finishViewModeTransition = (transition: ViewModeTransition) => {
+      setTimeout(() => this._clearViewModeTransition(transition), 0);
+    };
     _projectionTileset = projectionTileset(() => this.state.globeTransition?.surface ?? null);
     _deckGLErrorsElapsed: {[id: string]: number} = {};
     _basemapSourceDataListener: ((e: any) => void) | null = null;
@@ -759,6 +825,152 @@ export default function MapContainerFactory(
         mapIndex: index ?? 0
       });
       this._closeCoordinateMenu();
+    };
+
+    /**
+     * Draw a ruler from the right-clicked point: clicks place points and a drag draws the
+     * rest freehand.
+     */
+    _onMeasureDistance = () => {
+      const menu = this.state.coordinateMenu;
+      if (!menu) {
+        return;
+      }
+      const {index, mapControls, uiStateActions} = this.props;
+      if (!mapControls?.annotation?.active) {
+        uiStateActions.toggleMapControl('annotation', Number(index ?? 0));
+      }
+      // Draw on Map's editor takes clicks itself, so measuring clicks would also draw.
+      if (mapControls?.mapDraw?.active) {
+        uiStateActions.toggleMapControl('mapDraw', Number(index ?? 0));
+      }
+      claimRulerDraft(this._cancelRulerDraft);
+      // A right-click in the sky of a tilted map starts measuring with no point.
+      const start = isInFrontOfCamera(
+        menu.coordinate,
+        this._getAnnotationViewport(this.props.mapState, this.context?.getInternalViewState(index))
+      )
+        ? [menu.coordinate]
+        : [];
+      this.setState({rulerDraft: start, coordinateMenu: null});
+    };
+
+    _cancelRulerDraft = () => {
+      this._rulerStroke = null;
+      if (!this.unmounted) this.setState({rulerDraft: null, rulerStroke: null});
+    };
+
+    /** The freehand stroke being dragged while measuring: its screen samples and map points. */
+    _rulerStroke: {screen: ScreenPoint[]; points: RulerDraftPoints} | null = null;
+
+    _dropRulerStroke = () => {
+      this._rulerStroke = null;
+      this.setState({rulerStroke: null});
+    };
+
+    /** A plain drag while measuring draws the rest of the ruler freehand. */
+    _onRulerStrokeStart(info: {x: number; y: number}, event: any, viewport: any) {
+      if (!this.state.rulerDraft || this.props.readOnly) return;
+      const key = event?.srcEvent;
+      // A right-button or modified drag still rotates the map.
+      if (
+        event?.rightButton ||
+        event?.middleButton ||
+        key?.shiftKey ||
+        key?.ctrlKey ||
+        key?.metaKey ||
+        key?.altKey
+      ) {
+        return;
+      }
+      // deck.gl reports a drag once the pointer has moved 1 px, but measures a click from
+      // where it was pressed. Starting the stroke there too means a press that deck.gl takes
+      // as a click is a click to the stroke as well, so one release never does both.
+      const press: ScreenPoint = [info.x - (event?.deltaX ?? 0), info.y - (event?.deltaY ?? 0)];
+      const lngLat = strokeSampleLngLat(press, viewport);
+      this._rulerStroke = {screen: [press], points: lngLat ? [lngLat] : []};
+      this.setState({rulerStroke: this._rulerStroke.points});
+      this._onRulerStrokeMove(info, event, viewport);
+    }
+
+    _onRulerStrokeMove(info: {x: number; y: number}, event: any, viewport: any) {
+      const stroke = this._rulerStroke;
+      if (!stroke) return;
+      // Leaving the map, or a second finger, drops the stroke.
+      if (!this._isOnMap(info, viewport) || event?.pointers?.length > 1) {
+        this._dropRulerStroke();
+        return;
+      }
+      const last = stroke.screen[stroke.screen.length - 1];
+      if (Math.hypot(info.x - last[0], info.y - last[1]) < FREEHAND_MIN_STEP_PX) return;
+      const point: ScreenPoint = [info.x, info.y];
+      stroke.screen.push(point);
+      const lngLat = strokeSampleLngLat(point, viewport);
+      if (lngLat) {
+        stroke.points = [...stroke.points, lngLat];
+        this.setState({rulerStroke: stroke.points});
+      }
+    }
+
+    /** Releasing a stroke adds the ruler, smoothed so it reads as the curve that was drawn. */
+    _onRulerStrokeEnd(info: {x: number; y: number}, viewport: any) {
+      const stroke = this._rulerStroke;
+      if (!stroke) return;
+      this._dropRulerStroke();
+      const points = this.state.rulerDraft;
+      // A release off the map drops the stroke.
+      if (!points || !this._isOnMap(info, viewport)) return;
+      // A stroke short enough to be a click draws nothing: the click places a point.
+      const next = appendFreehandStroke(points, [...stroke.screen, [info.x, info.y]], viewport);
+      if (next) this._finishRulerDraft(next, {smooth: true});
+    }
+
+    _isOnMap({x, y}: {x: number; y: number}, viewport: any) {
+      return x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
+    }
+
+    _onRulerDraftClick(coordinate: number[], screenPoint: number[], viewport: any) {
+      const points = this.state.rulerDraft;
+      if (!points || this.props.readOnly) return;
+      const next = addRulerDraftPoint(points, coordinate, screenPoint, viewport);
+      if (next.finish) {
+        this._finishRulerDraft(next.points);
+      } else if (next.points !== points) {
+        this.setState({rulerDraft: next.points});
+      }
+    }
+
+    /**
+     * Add the drawn ruler as one annotation; fewer than two points just ends drawing.
+     * A ruler with a freehand stroke is smoothed.
+     */
+    _finishRulerDraft = (
+      points: RulerDraftPoints | null = this.state.rulerDraft,
+      {smooth = false}: {smooth?: boolean} = {}
+    ) => {
+      if (!points || this.props.readOnly) return;
+      const config = rulerDraftToAnnotation(points, this.props.index ?? 0);
+      this._rulerStroke = null;
+      this.setState({rulerDraft: null, rulerStroke: null});
+      if (config) {
+        // A new annotation belongs with the rest of the set, so bring hidden ones back.
+        this._setEachAnnotationVisible(true);
+        this.props.visStateActions.addAnnotation(
+          smooth && config.waypoints ? {...config, smoothing: DEFAULT_RULER_SMOOTHING} : config
+        );
+      }
+    };
+
+    /** Esc or Backspace: drop the stroke being dragged, or else the last point. */
+    _removeLastRulerDraftPoint = () => {
+      if (this._rulerStroke) {
+        this._dropRulerStroke();
+        return;
+      }
+      const points = this.state.rulerDraft;
+      if (points) {
+        this.setState({rulerDraft: removeLastRulerDraftPoint(points)});
+      }
     };
 
     _onToggleAnnotations = () => {
@@ -1331,7 +1543,9 @@ export default function MapContainerFactory(
           comparisonLayer: compareMode ? layerHoverProp : null
         });
         const primaryData =
-          layerHoverProp && layerPinnedProp && getTooltipPrimaryData(layerHoverProp, layerPinnedProp);
+          layerHoverProp &&
+          layerPinnedProp &&
+          getTooltipPrimaryData(layerHoverProp, layerPinnedProp);
         if (layerHoverProp && primaryData) {
           layerHoverProp.primaryData = primaryData;
           layerHoverProp.compareType = interactionConfig.tooltip.config.compareType;
@@ -1542,11 +1756,14 @@ export default function MapContainerFactory(
 
       const internalViewState =
         globeTransition?.globeCamera ?? this.context?.getInternalViewState(index);
+      const {viewModeTransition} = this.state;
       const internalMapState = {
         ...mapState,
         ...internalViewState,
         // The live camera can still carry the previous mode on the first render after a switch.
-        globe: this._renderGlobe
+        globe: this._renderGlobe,
+        // Layers keep their 3D depth and terrain until the camera has flattened.
+        dragRotate: mapState.dragRotate || Boolean(viewModeTransition?.leaving3d)
       };
       const viewport = getViewportFromMapState(internalMapState);
 
@@ -1576,6 +1793,7 @@ export default function MapContainerFactory(
         };
 
         extraDeckParams.getCursor = ({isDragging}: {isDragging: boolean}) => {
+          if (this.state.rulerDraft) return 'crosshair';
           const editorCursor = EditorLayerUtils.getCursor({
             editorMenuActive,
             editor,
@@ -1827,8 +2045,15 @@ export default function MapContainerFactory(
             controller={
               isInteractive
                 ? {
+                    // Double-click finishes a drawn ruler instead of zooming.
                     doubleClickZoom:
-                      !isEditorDrawingMode && deckGlProps?.controller?.doubleClickZoom !== false,
+                      !isEditorDrawingMode &&
+                      !this.state.rulerDraft &&
+                      deckGlProps?.controller?.doubleClickZoom !== false,
+                    // While measuring, a drag draws the ruler instead of panning, and the
+                    // map holds still under a stroke.
+                    ...(this.state.rulerDraft ? {dragPan: false} : {}),
+                    ...(this.state.rulerStroke ? {scrollZoom: false, touchZoom: false} : {}),
                     // Globe panning already rotates the sphere. Keep the flat-map
                     // modifier/secondary-button rotation exclusive to 3D.
                     dragRotate: !isGlobeMode && this.props.mapState.dragRotate,
@@ -1845,11 +2070,21 @@ export default function MapContainerFactory(
             viewState={
               isGlobeMode
                 ? {...internalViewState, minZoom: GLOBE_MIN_ZOOM, maxZoom: GLOBE_MAX_ZOOM}
-                : internalViewState
+                : {
+                    ...internalViewState,
+                    ...viewModeTransition?.cameraProps(this._finishViewModeTransition)
+                  }
             }
             onBeforeRender={this._onBeforeRender}
             onViewStateChange={isInteractive ? this._onViewportChange : undefined}
             {...extraDeckParams}
+            {...(this.state.rulerDraft
+              ? {
+                  onDragStart: (info, event) => this._onRulerStrokeStart(info, event, viewport),
+                  onDrag: (info, event) => this._onRulerStrokeMove(info, event, viewport),
+                  onDragEnd: info => this._onRulerStrokeEnd(info, viewport)
+                }
+              : {})}
             onHover={
               isInteractive
                 ? data => {
@@ -1868,6 +2103,14 @@ export default function MapContainerFactory(
               if (globeTransition) return;
               // @ts-ignore
               normalizeEvent(event.srcEvent, viewport);
+
+              // While drawing a ruler, map clicks place its points.
+              if (this.state.rulerDraft) {
+                if (data.coordinate) {
+                  this._onRulerDraftClick(data.coordinate, [data.x, data.y], viewport);
+                }
+                return;
+              }
 
               // Handle bitmap layer alignment mode: if a bitmap layer is waiting
               // for a map click, route the click coordinate to it
@@ -1965,7 +2208,8 @@ export default function MapContainerFactory(
       const {index, mapState, visState, animationTimeMs} = this.props;
       if (animationTimeMs != null) {
         const layer = visState.layers.find(item => item.id === active.layerId);
-        if (!layer || getLayerAnimationOpacityFactor(layer, animationTimeMs) === 0) return undefined;
+        if (!layer || getLayerAnimationOpacityFactor(layer, animationTimeMs) === 0)
+          return undefined;
       }
       const zoom = this.context?.getInternalViewState(index)?.zoom ?? mapState.zoom;
       return getLayerZoomOpacityFactor(active.layerId, zoom, visState.interactionConfig) > 0
@@ -2148,11 +2392,13 @@ export default function MapContainerFactory(
         mapState: views
           ? {
               ...mapState,
-              useMercatorSymbolSizing: [views].flat(Infinity).every(
-                view =>
-                  view?.getViewportType?.(view.filterViewState?.(camera) ?? camera) ===
-                  WebMercatorViewport
-              )
+              useMercatorSymbolSizing: [views]
+                .flat(Infinity)
+                .every(
+                  view =>
+                    view?.getViewportType?.(view.filterViewState?.(camera) ?? camera) ===
+                    WebMercatorViewport
+                )
             }
           : mapState
       };
@@ -2164,6 +2410,10 @@ export default function MapContainerFactory(
       const {globeTransition} = this.state;
       const mapProps: Record<string, any> = {
         ...internalViewState,
+        // When `maxBounds` is dropped (e.g. a loaded camera replaces a deck.gl echo),
+        // react-map-gl falls back to [-180, -85.05, 180, 85.05]. MapLibre clamps a camera
+        // inside those bounds to the antimeridian at max zoom, leaving the basemap blank.
+        maxBounds: (internalViewState as {maxBounds?: unknown} | undefined)?.maxBounds ?? null,
         // The native map enforces zoom limits independently of viewState. Keep
         // its flat limits while the globe camera moves to its own zoom range.
         ...globeTransition?.flatZoomBounds,
@@ -2335,7 +2585,13 @@ export default function MapContainerFactory(
             }
             selectedAnnotationId={visState.selectedAnnotationId}
             isEditingAnnotationText={visState.isEditingAnnotationText}
-            isAnnotationMode={Boolean(mapControls?.annotation?.active) && !this.props.readOnly}
+            isAnnotationMode={
+              Boolean(mapControls?.annotation?.active) &&
+              !this.props.readOnly &&
+              !this.state.rulerDraft
+            }
+            // While drawing a ruler, clicks on existing annotations place points instead.
+            isInteractive={!this.state.rulerDraft}
             mapIndex={index || 0}
             viewport={this._getAnnotationViewport(mapState, internalViewState)}
             isGlobeEnabled={Boolean(mapState.globe?.enabled)}
@@ -2344,6 +2600,17 @@ export default function MapContainerFactory(
             updateAnnotation={visStateActions.updateAnnotation}
             setSelectedAnnotation={visStateActions.setSelectedAnnotation}
           />
+          {this.state.rulerDraft && !this.props.readOnly && !this.props.isExport ? (
+            <RulerDraftOverlay
+              points={this.state.rulerDraft}
+              stroke={this.state.rulerStroke}
+              viewport={this._getAnnotationViewport(mapState, internalViewState)}
+              mapIndex={index || 0}
+              isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+              onFinish={this._finishRulerDraft}
+              onRemoveLastPoint={this._removeLastRulerDraftPoint}
+            />
+          ) : null}
           {this.props.children}
           {mapStyle.topMapStyle && (!mapState.globe?.enabled || globeTransition) ? (
             <ResolvedMapComponent
@@ -2489,6 +2756,7 @@ export default function MapContainerFactory(
               text={this.state.coordinateMenu.text}
               {...this._annotationMenuItems()}
               onAddAnnotation={this._onAddAnnotation}
+              onMeasureDistance={this._onMeasureDistance}
               onToggleAnnotations={this._onToggleAnnotations}
               onClose={this._closeCoordinateMenu}
             />

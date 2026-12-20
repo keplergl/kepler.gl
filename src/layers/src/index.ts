@@ -97,6 +97,7 @@ export {
   zarrVisConfigs
 } from './zarr-layer/zarr-layer';
 export {default as ZarrLayerIcon} from './zarr-layer/zarr-layer-icon';
+export {findVerticalDimension, getTimeWindow} from './zarr-layer/zarr-time-series';
 export {applyZarrColormap, estimateZarrDataRange} from './zarr-layer/zarr-colormap';
 export type {ZarrColormapOptions, ZarrTileImage} from './zarr-layer/zarr-colormap';
 export {
@@ -128,6 +129,7 @@ export * from './raster-tile/types';
 export * from './raster-tile/raster-tile-utils';
 
 export {default as WMSLayerIcon} from './wms-layer/wms-layer-icon';
+export {getWMSChartValues} from './wms-layer/wms-layer';
 
 import {LAYER_TYPES} from '@kepler.gl/constants';
 export {parseGeoJsonRawFeature} from './geojson-layer/geojson-utils';
@@ -242,4 +244,5 @@ export {
 
 export * from './layer-update';
 export * from './layer-utils';
+export * from './layer-pattern-utils';
 export {usesMercatorSymbolSizing} from './symbol-radius';

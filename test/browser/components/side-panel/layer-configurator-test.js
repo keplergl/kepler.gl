@@ -58,6 +58,7 @@ import {
 import {act} from 'react-dom/test-utils';
 import {STYLED_COMPONENTS_DUPLICATED_ENTRIES} from '../../../helpers/utils';
 import {KeplerGlLayers} from '@kepler.gl/layers';
+import {LABEL_FEATURE_GAP} from '../../../../src/layers/src/layer-text-label';
 
 // components
 const LayerConfigurator = appInjector.get(LayerConfiguratorFactory);
@@ -378,7 +379,11 @@ test('Components -> GeoJSON label placement uses the selected side of the centro
       mapState: StateWFiles.mapState
     });
     t.equal(label.props.getAlignmentBaseline, 'bottom', 'draws the text above its coordinate');
-    t.deepEqual(label.props.getPixelOffset, [0, 0], 'keeps the text baseline at the centroid');
+    t.deepEqual(
+      label.props.getPixelOffset(label.props.data[0]),
+      [0, -LABEL_FEATURE_GAP],
+      'lifts the text a small gap above the centroid'
+    );
   } finally {
     view.unmount();
     t.end();

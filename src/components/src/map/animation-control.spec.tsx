@@ -7,7 +7,7 @@ import {MapStateActions, VisStateActions} from '@kepler.gl/actions';
 import {INITIAL_MAP_STATE} from '@kepler.gl/reducers';
 import {createEffect} from '@kepler.gl/effects';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
-import type {Annotation} from '@kepler.gl/types';
+import type {Annotation, CameraTour} from '@kepler.gl/types';
 import {renderWithTheme, IntlWrapper} from 'test/helpers/component-jest-utils';
 import {RootContext} from '../context';
 import AnimationControlFactory, {AnimationControlProps} from './animation-control';
@@ -470,20 +470,24 @@ test('opening and closing the toolbar panel does not interrupt the shared camera
   }
 });
 
-test.each([null, tour])('captures the primary map camera and appends a stop', cameraTour => {
-  const view = setup({cameraTour, mapState: {...INITIAL_MAP_STATE, ...camera}});
-  fireEvent.click(screen.getByRole('button', {name: 'Animation'}));
-  fireEvent.click(screen.getByRole('button', {name: 'Capture view'}));
-  expect(view.setCameraTour).toHaveBeenCalledWith({
-    stops: [
-      ...(cameraTour?.stops ?? []),
-      expect.objectContaining({
-        name: cameraTour ? 'Stop 2' : 'Stop 1',
-        camera,
-        holdDurationMs: 0,
-        travelDurationMs: 3000
-      })
-    ]
-  });
-  expect(view.playback.pause).toHaveBeenCalled();
-});
+test.each<CameraTour | null>([null, tour, {...tour, loop: true}])(
+  'captures the primary map camera and appends a stop',
+  cameraTour => {
+    const view = setup({cameraTour, mapState: {...INITIAL_MAP_STATE, ...camera}});
+    fireEvent.click(screen.getByRole('button', {name: 'Animation'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Capture view'}));
+    expect(view.setCameraTour).toHaveBeenCalledWith({
+      ...(cameraTour?.loop ? {loop: true} : {}),
+      stops: [
+        ...(cameraTour?.stops ?? []),
+        expect.objectContaining({
+          name: cameraTour ? 'Stop 2' : 'Stop 1',
+          camera,
+          holdDurationMs: 0,
+          travelDurationMs: 3000
+        })
+      ]
+    });
+    expect(view.playback.pause).toHaveBeenCalled();
+  }
+);
