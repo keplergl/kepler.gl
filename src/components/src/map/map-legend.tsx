@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {FC, useCallback, useId, useState, ComponentType} from 'react';
+import React, {FC, useCallback, useId, useMemo, useState, ComponentType} from 'react';
 import styled from 'styled-components';
 import {rgb} from 'd3-color';
 import {format as d3Format} from 'd3-format';
 import {useIntl} from 'react-intl';
-import ColorLegendFactory, {LegendRowFactory, StyledLegend} from '../common/color-legend';
+import ColorLegendFactory, {
+  LegendRowFactory,
+  LegendRowPattern,
+  StyledLegend
+} from '../common/color-legend';
 import RadiusLegend from '../common/radius-legend';
 import {DonutLegend} from './donut-layer-info';
 import {FillPatternSwatch} from '../common/fill-pattern-swatch';
-import {CHANNEL_SCALES, DIMENSIONS} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, CHANNEL_SCALES, DIMENSIONS, SCALE_TYPES} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
   Layer,
@@ -20,10 +24,12 @@ import {
   VisualChannelDescription,
   KeplerGlLayers,
   usesMercatorSymbolSizing,
-  getPatternClasses
+  getPatternClasses,
+  getPatternsOfLegendClasses,
+  LegendClass
 } from '@kepler.gl/layers';
 import {LayerVisConfig, LayerOrder, MapState, PatternRange, RGBColor} from '@kepler.gl/types';
-import {formatNumber} from '@kepler.gl/utils';
+import {formatNumber, getLayerColorScale} from '@kepler.gl/utils';
 import {unitsPerMeter, zoomToScale} from '@math.gl/web-mercator';
 import {ArrowDown, ArrowRight, EyeSeen, EyeUnseen} from '../common/icons';
 import PanelHeaderActionFactory from '../side-panel/panel-header-action';
@@ -218,6 +224,8 @@ export type LayerColorLegendProps = {
   isExport?: boolean;
   mapState?: MapState;
   actionIcons: MapLegendIcons;
+  /** Fill pattern of each color class, when the layer's pattern classifies the same field. */
+  rowPatterns?: LegendRowPattern[] | null;
 };
 
 LayerColorLegendFactory.deps = [
@@ -239,7 +247,8 @@ export function LayerColorLegendFactory(
     onLayerVisConfigChange,
     isExport,
     mapState,
-    actionIcons
+    actionIcons,
+    rowPatterns
   }) => {
     const intl = useIntl();
     const enableColorBy = description.measure;
@@ -295,6 +304,7 @@ export function LayerColorLegendFactory(
                   disableEdit={disableEdit || Boolean(isExport)}
                   isFixed={isFixed}
                   mapState={mapState}
+                  rowPatterns={rowPatterns}
                   orientation={isHeatmap ? 'horizontal' : 'vertical'}
                   endpointLabels={
                     isHeatmap
@@ -426,6 +436,95 @@ export type LayerPatternLegendProps = {
   visualChannel: VisualChannel;
 };
 
+const getPatternRotation = (config: LayerBaseConfig): number =>
+  Number.isFinite(config.visConfig.fillPatternAngle) ? config.visConfig.fillPatternAngle : 0;
+
+/** Pattern of values in no pattern class, and of missing values: the layer's own pattern. */
+const getOtherValuesPattern = (config: LayerBaseConfig, visualChannel: VisualChannel): string =>
+  String(
+    (typeof visualChannel.nullValue === 'function'
+      ? visualChannel.nullValue(config)
+      : visualChannel.nullValue) ?? 'solid'
+  );
+
+const isChannelShown = (config: LayerBaseConfig, visualChannel: VisualChannel) =>
+  !visualChannel.condition || visualChannel.condition(config);
+
+/** Classes of a color channel, in the order its legend lists them. */
+function getColorLegendClasses(layer: Layer, colorChannel: VisualChannel): LegendClass[] | null {
+  const {config} = layer;
+  const scaleType = config[colorChannel.scale];
+  const range = config.visConfig[colorChannel.range];
+  const scale = getLayerColorScale({range, domain: config[colorChannel.domain], scaleType, layer});
+  if (!scale || scale.byZoom) {
+    return null;
+  }
+  if (scaleType === SCALE_TYPES.customOrdinal && range?.colorMap) {
+    return range.colorMap.map(([values]) => ({values: Array.isArray(values) ? values : [values]}));
+  }
+  if (
+    scaleType === SCALE_TYPES.ordinal ||
+    scaleType === SCALE_TYPES.customOrdinal ||
+    config[colorChannel.field]?.type === ALL_FIELD_TYPES.string
+  ) {
+    return scale.domain().map(value => ({values: [value]}));
+  }
+  if (typeof scale.invertExtent !== 'function' || typeof scale.copy !== 'function') {
+    return null;
+  }
+  // Invert bin indices rather than colors, which a color range may repeat.
+  const indexed = scale.copy().range(scale.range().map((_, index) => index));
+  return scale.range().map((_, index) => ({extent: indexed.invertExtent(index)}));
+}
+
+type MergedPatternLegend = {
+  colorChannelKey: string;
+  patternChannelKey: string;
+  rowPatterns: LegendRowPattern[];
+};
+
+/**
+ * When the fill color and fill pattern classify the same field so that each color class has
+ * one pattern, draws the patterns into the color legend instead of a legend of their own.
+ */
+function getMergedPatternLegend(layer: Layer): MergedPatternLegend | null {
+  const {config} = layer;
+  const channels = Object.values(layer.getLegendVisualChannels()) as VisualChannel[];
+  const patternChannel = channels.find(
+    vc => vc.channelScaleType === CHANNEL_SCALES.pattern && isChannelShown(config, vc)
+  );
+  const colorChannel = channels.find(
+    vc => isColorChannel(vc) && vc.accessor === 'getFillColor' && isChannelShown(config, vc)
+  );
+  const patternField = patternChannel && config[patternChannel.field];
+  const colorField = colorChannel && config[colorChannel.field];
+  if (!patternChannel || !colorChannel || !patternField || patternField.name !== colorField?.name) {
+    return null;
+  }
+  const legendClasses = getColorLegendClasses(layer, colorChannel);
+  const patterns =
+    legendClasses &&
+    getPatternsOfLegendClasses(
+      legendClasses,
+      getPatternClasses(
+        config[patternChannel.scale],
+        config[patternChannel.domain],
+        config.visConfig[patternChannel.range]
+      ),
+      getOtherValuesPattern(config, patternChannel)
+    );
+  if (!patterns) {
+    return null;
+  }
+  const rotation = getPatternRotation(config);
+  const background = Boolean(config.visConfig.fillPatternBackground);
+  return {
+    colorChannelKey: colorChannel.key,
+    patternChannelKey: patternChannel.key,
+    rowPatterns: patterns.map(pattern => ({pattern, rotation, background}))
+  };
+}
+
 /** Fill pattern swatches for each value group or range of a pattern channel. */
 export const LayerPatternLegend: FC<LayerPatternLegendProps> = React.memo(
   ({layer, visualChannel}) => {
@@ -439,9 +538,7 @@ export const LayerPatternLegend: FC<LayerPatternLegendProps> = React.memo(
       config[visualChannel.domain],
       range
     );
-    const rotation = Number.isFinite(config.visConfig.fillPatternAngle)
-      ? config.visConfig.fillPatternAngle
-      : 0;
+    const rotation = getPatternRotation(config);
     const fieldType = field?.type ?? 'real';
     const rows = [
       ...classes.map(({pattern, values, extent}) => ({
@@ -452,11 +549,7 @@ export const LayerPatternLegend: FC<LayerPatternLegendProps> = React.memo(
       })),
       {
         // Values in no group, and missing values, use the layer's own pattern.
-        pattern: String(
-          (typeof visualChannel.nullValue === 'function'
-            ? visualChannel.nullValue(config)
-            : visualChannel.nullValue) ?? 'solid'
-        ),
+        pattern: getOtherValuesPattern(config, visualChannel),
         label: intl.formatMessage({id: 'layerVisConfigs.fillPatternOtherValues'})
       }
     ];
@@ -734,6 +827,9 @@ export function LayerLegendContentFactory(
     onLayerVisConfigChange,
     actionIcons
   }) => {
+    // Layer updates may keep the instance and replace its config.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const mergedPattern = useMemo(() => getMergedPatternLegend(layer), [layer, layer.config]);
     if (layer.type === 'donut') {
       return (
         <DonutLegend
@@ -793,9 +889,18 @@ export function LayerLegendContentFactory(
             mapState={mapState}
             onLayerVisConfigChange={onLayerVisConfigChange}
             actionIcons={actionIcons}
+            rowPatterns={
+              mergedPattern?.colorChannelKey === colorChannel.key
+                ? mergedPattern.rowPatterns
+                : undefined
+            }
           />
         ))}
         {nonColorChannels.map((visualChannel: VisualChannel) => {
+          if (mergedPattern?.patternChannelKey === visualChannel.key) {
+            // Shown in the color legend.
+            return null;
+          }
           const matchCondition = !visualChannel.condition || visualChannel.condition(layer.config);
           const enabled = layer.config[visualChannel.field] || visualChannel.defaultMeasure;
 

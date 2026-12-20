@@ -72,3 +72,73 @@ export function getPatternClasses(
     extent: [index === 0 ? min : thresholds[index - 1], thresholds[index] ?? max]
   }));
 }
+
+/** A class of a color legend: its field values (categories) or value range (numbers). */
+export type LegendClass = {values: unknown[]} | {extent: [number, number]};
+
+/** Share of the distance to white used for the background behind a fill pattern. */
+const FILL_PATTERN_BACKGROUND_LIGHTEN = 0.6;
+
+/** Background color drawn behind a fill pattern of the given color. */
+export function lightenFillPatternColor(color: number[]): number[] {
+  const [r, g, b, a = 255] = color;
+  return [...[r, g, b].map(c => Math.round(c + (255 - c) * FILL_PATTERN_BACKGROUND_LIGHTEN)), a];
+}
+
+function getPatternOfValue(
+  value: unknown,
+  patternClasses: PatternClass[],
+  otherPattern: string
+): string {
+  const match = patternClasses.find(({values, extent}, index) => {
+    if (values) {
+      return values.includes(value as string | number);
+    }
+    if (!extent || typeof value !== 'number') {
+      return false;
+    }
+    // Numeric classes own their lower bound; the last one also owns the upper bound.
+    const isLast = index === patternClasses.length - 1;
+    return value >= extent[0] && (value < extent[1] || (isLast && value === extent[1]));
+  });
+  return match?.pattern ?? otherPattern;
+}
+
+/**
+ * Fill pattern of each color legend class when color and pattern classify the same field,
+ * so one legend can show both. Returns null when a color class spans more than one
+ * pattern: then the color and pattern legends must be shown apart.
+ */
+export function getPatternsOfLegendClasses(
+  legendClasses: LegendClass[],
+  patternClasses: PatternClass[],
+  otherPattern: string
+): string[] | null {
+  const patterns: string[] = [];
+  for (const legendClass of legendClasses) {
+    if ('values' in legendClass) {
+      const rowPatterns = new Set(
+        legendClass.values.map(value => getPatternOfValue(value, patternClasses, otherPattern))
+      );
+      if (rowPatterns.size > 1) {
+        return null;
+      }
+      patterns.push(rowPatterns.size ? [...rowPatterns][0] : otherPattern);
+      continue;
+    }
+    const [min, max] = legendClass.extent;
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      return null;
+    }
+    // Class bounds come from separate scales; allow for rounding where they meet.
+    const tolerance = Math.max(Math.abs(min), Math.abs(max), 1) * 1e-9;
+    const match = patternClasses.find(
+      ({extent}) => extent && extent[0] <= min + tolerance && max <= extent[1] + tolerance
+    );
+    if (!match) {
+      return null;
+    }
+    patterns.push(match.pattern);
+  }
+  return patterns;
+}

@@ -83,6 +83,7 @@ import {
   OffsetSolidPolygonLayer
 } from '@kepler.gl/deckgl-layers';
 import GeojsonInfoModalFactory from './geojson-info-modal';
+import {lightenFillPatternColor} from '../layer-pattern-utils';
 
 const SUPPORTED_ANALYZER_TYPES = {
   [DATA_TYPES.GEOMETRY]: true,
@@ -483,8 +484,6 @@ const DASHED_LINESTRING_SUBLAYER_ID = 'dashed-linestrings';
 const POLYGON_FILL_SUBLAYER_ID = 'polygons-fill';
 const PATTERNED_POLYGON_FILL_SUBLAYER_ID = 'patterned-polygons-fill';
 const TRANSPARENT_COLOR = [0, 0, 0, 0];
-// Share of the distance to white used for the background behind the pattern.
-const FILL_PATTERN_BACKGROUND_LIGHTEN = 0.6;
 
 type ProceduralFillPattern =
   | {type: 'hatch'; angle: number; strokeWidth: number; gap: number}
@@ -521,11 +520,6 @@ export function getValidFillPatternType(type: unknown): FillPatternType {
   return FILL_PATTERN_TYPES.includes(type as FillPatternType) ? (type as FillPatternType) : 'solid';
 }
 
-function lightenColor(color: number[]): number[] {
-  const [r, g, b, a = 255] = color;
-  return [...[r, g, b].map(c => Math.round(c + (255 - c) * FILL_PATTERN_BACKGROUND_LIGHTEN)), a];
-}
-
 class StyledGeoJsonLayer extends DeckGLGeoJsonLayer {
   protected getSubLayerProps(props?: {id?: string; [key: string]: unknown}) {
     const sublayer = super.getSubLayerProps(props);
@@ -551,8 +545,8 @@ class StyledGeoJsonLayer extends DeckGLGeoJsonLayer {
       const getBackgroundColor: ColorAccessor = !background
         ? TRANSPARENT_COLOR
         : typeof getFillColor === 'function'
-        ? (d, info) => lightenColor(getFillColor(d, info))
-        : lightenColor(getFillColor ?? TRANSPARENT_COLOR);
+        ? (d, info) => lightenFillPatternColor(getFillColor(d, info))
+        : lightenFillPatternColor(getFillColor ?? TRANSPARENT_COLOR);
       sublayer.id = `${this.id}-${PATTERNED_POLYGON_FILL_SUBLAYER_ID}`;
       Object.assign(sublayer, {
         // Append to the inherited list so extensions added to the parent layer,
