@@ -441,24 +441,59 @@ describe('3D tile asynchronous lifecycle', () => {
   });
 
   test('a late successful old request cannot overwrite an accepted newer tileset', async () => {
-    const layer = deckLayer();
+    const owner = new Tile3DLayer({dataId: 'tiles'});
+    const layer: any = render(owner);
+    layer.initializeState();
+    layer.context = {timeline: {}};
     const oldRequest = deferred();
     const newRequest = deferred();
-    const stale = {destroy: jest.fn()};
-    const current = {destroy: jest.fn()};
+    // One point at the origin, so extraction shows which tileset it reads.
+    const pointTile = {
+      type: 'pointcloud',
+      content: {
+        pointCount: 1,
+        cartographicOrigin: [0, 0, 0],
+        attributes: {positions: new Float32Array([0, 0, 0])}
+      }
+    };
+    const drawing = {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+            [-1, -1]
+          ]
+        ]
+      }
+    } as any;
+    const stale = {destroy: jest.fn(), url: 'old', selectedTiles: [pointTile, pointTile]};
+    const current = {destroy: jest.fn(), url: 'new', selectedTiles: [pointTile]};
     mockLoad(layer, async function (url) {
       await (url === 'old' ? oldRequest.promise : newRequest.promise);
-      this.setState({tileset3d: url === 'old' ? stale : current});
+      const tileset = url === 'old' ? stale : current;
+      // deck.gl calls onTilesetLoad before Kepler's race guard runs.
+      owner._onTilesetLoad({...tileset, options: {}} as any);
+      this.setState({tileset3d: tileset});
     });
     const oldLoad = layer._loadTileset('old');
     const newLoad = layer._loadTileset('new');
+    expect(owner.extractInsideFeature(drawing)).toBeNull();
     newRequest.resolve();
     await newLoad;
+    expect(owner.extractInsideFeature(drawing)?.rowCount).toBe(1);
     oldRequest.resolve();
     await oldLoad;
     expect(layer.state.tileset3d).toBe(current);
     expect(stale.destroy).toHaveBeenCalledTimes(1);
     expect(current.destroy).not.toHaveBeenCalled();
+    // Extraction keeps reading the accepted tileset, not the destroyed stale one.
+    expect(owner.extractInsideFeature(drawing)?.rowCount).toBe(1);
   });
 
   test('an old success is discarded while the newer request is still pending', async () => {
@@ -773,7 +808,7 @@ describe('3D tile point cloud extraction', () => {
   const loadedLayer = (tileUrl: string) => {
     const layer = new Tile3DLayer({id: 'tiles', dataId: 'tiles'});
     layer.updateLayerMeta({type: DatasetType.TILE_3D, metadata: {tile3dUrl: tileUrl}} as any);
-    layer._onTilesetLoad({
+    layer._onTilesetAccepted({
       url: tileUrl,
       options: {},
       selectedTiles: [pointCloudTile()]
