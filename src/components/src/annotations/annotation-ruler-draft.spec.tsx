@@ -15,6 +15,7 @@ import {
   MAX_RULER_DRAFT_POINTS,
   RulerDraftOverlay,
   freehandStrokeToPoints,
+  isInFrontOfCamera,
   simplifyStroke,
   addRulerDraftPoint,
   claimRulerDraft,
@@ -351,6 +352,32 @@ describe('freehand strokes', () => {
     const ends = [points[0], points[points.length - 1]].map(point => globe.project(point));
     [onGlobe[0], onGlobe[onGlobe.length - 1]].forEach((point, i) => {
       expect(Math.hypot(ends[i][0] - point[0], ends[i][1] - point[1])).toBeLessThanOrEqual(1);
+    });
+  });
+
+  test('a stroke drawn from the sky of a tilted map keeps only the part on the ground', () => {
+    const tilted = new WebMercatorViewport({
+      longitude: 0,
+      latitude: 0,
+      zoom: 4,
+      pitch: 80,
+      width: 400,
+      height: 300
+    }) as unknown as MapViewport;
+    // Near the top, pixels above the horizon unproject behind the camera yet project back.
+    const sky = tilted.unproject([200, 2]);
+    expect(tilted.project(sky)[1]).toBeCloseTo(2, 6);
+    expect(isInFrontOfCamera(sky, tilted)).toBe(false);
+    expect(isInFrontOfCamera(tilted.unproject([200, 150]), tilted)).toBe(true);
+
+    const stroke = Array.from({length: 50}, (_, i) => [200, 2 + i * 3] as [number, number]);
+    const points = freehandStrokeToPoints(stroke, tilted)!;
+    points.forEach(point => expect(isInFrontOfCamera(point, tilted)).toBe(true));
+    expect(points[points.length - 1]).toEqual(tilted.unproject([200, 149]).slice(0, 2));
+    // A click in the sky places no point.
+    expect(addRulerDraftPoint([[0, 0]], sky, [200, 2], tilted)).toEqual({
+      points: [[0, 0]],
+      finish: false
     });
   });
 

@@ -35,6 +35,18 @@ function isLngLat(value: ReadonlyArray<number> | null | undefined): value is [nu
   );
 }
 
+/**
+ * Whether a map point lies in front of the camera. On a steeply tilted map a pixel above the
+ * horizon unprojects to a point behind the camera, which still projects back to that pixel.
+ */
+export function isInFrontOfCamera(
+  lngLat: ReadonlyArray<number>,
+  viewport: Pick<MapViewport, 'project'>
+): boolean {
+  const depth = viewport.project([lngLat[0], lngLat[1], 0])?.[2];
+  return !(Number(depth) > 1);
+}
+
 /** Bring a click on another world copy back to [-180, 180]. */
 function normalizeLongitude(lng: number): number {
   return lng >= -180 && lng <= 180 ? lng : ((((lng + 180) % 360) + 360) % 360) - 180;
@@ -54,7 +66,9 @@ export function addRulerDraftPoint(
   screenPoint: ReadonlyArray<number>,
   viewport: Pick<MapViewport, 'project'>
 ): {points: RulerDraftPoints; finish: boolean} {
-  if (!isLngLat(coordinate)) return {points, finish: false};
+  // A click in the sky of a tilted map has no place on it.
+  if (!isLngLat(coordinate) || !isInFrontOfCamera(coordinate, viewport))
+    return {points, finish: false};
   const last = points[points.length - 1];
   if (last) {
     // The map may show the last point on another world copy than the one it was placed on.
@@ -212,15 +226,16 @@ function keepLongitudeRuns(indices: number[], travel: number[]): number[] {
 }
 
 /**
- * Where a stroke sample lies on the map, or null off it. The globe returns a point on its
- * edge for a pixel beside it, so a sample counts only if it projects back where it was drawn.
+ * Where a stroke sample lies on the map, or null off it: in the sky of a tilted map, or beside
+ * the globe, which returns a point on its edge, so a sample also has to project back where it
+ * was drawn.
  */
 function strokeSampleLngLat(
   point: ScreenPoint,
   viewport: Pick<MapViewport, 'project' | 'unproject'>
 ): [number, number] | null {
   const lngLat = viewport.unproject(point);
-  if (!isLngLat(lngLat)) return null;
+  if (!isLngLat(lngLat) || !isInFrontOfCamera(lngLat, viewport)) return null;
   const [x, y] = viewport.project([lngLat[0], lngLat[1]]);
   return Math.hypot(x - point[0], y - point[1]) <= 1 ? [lngLat[0], lngLat[1]] : null;
 }
@@ -407,7 +422,9 @@ export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
   const cursor = useMemo(() => {
     if (!pointer) return null;
     const lngLat = viewport.unproject(pointer);
-    return isLngLat(lngLat) ? ([lngLat[0], lngLat[1]] as [number, number]) : null;
+    return isLngLat(lngLat) && isInFrontOfCamera(lngLat, viewport)
+      ? ([lngLat[0], lngLat[1]] as [number, number])
+      : null;
   }, [pointer, viewport]);
 
   const preview = useMemo(

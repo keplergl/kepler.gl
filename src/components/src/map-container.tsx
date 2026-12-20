@@ -65,6 +65,7 @@ import {
   FreehandRulerOverlay,
   addRulerDraftPoint,
   claimRulerDraft,
+  isInFrontOfCamera,
   releaseRulerDraft,
   removeLastRulerDraftPoint,
   rulerDraftToAnnotation
@@ -846,8 +847,15 @@ export default function MapContainerFactory(
         uiStateActions.toggleMapControl('mapDraw', Number(index ?? 0));
       }
       claimRulerDraft(this._cancelRulerDraft);
+      // A right-click in the sky of a tilted map starts measuring with no point.
+      const start = isInFrontOfCamera(
+        menu.coordinate,
+        this._getAnnotationViewport(this.props.mapState, this.context?.getInternalViewState(index))
+      )
+        ? [menu.coordinate]
+        : [];
       this.setState({
-        rulerDraft: freehand ? null : [menu.coordinate],
+        rulerDraft: freehand ? null : start,
         rulerFreehand: freehand,
         coordinateMenu: null
       });

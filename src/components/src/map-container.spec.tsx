@@ -2115,6 +2115,18 @@ describe('ruler measuring', () => {
     right.map.componentWillUnmount();
   });
 
+  test('a right-click or click in the sky of a tilted map places no point', () => {
+    const tilted = {...mapState, pitch: 80};
+    const sky = new WebMercatorViewport(tilted).unproject([200, 2]) as [number, number];
+    const {map, measureFrom, click} = setupDrawing(null, {mapState: tilted});
+    measureFrom(sky);
+    expect(map.state.rulerDraft).toEqual([]);
+    click(sky);
+    expect(map.state.rulerDraft).toEqual([]);
+    map._cancelRulerDraft();
+    map.componentWillUnmount();
+  });
+
   test('measuring closes Draw on Map, whose editor would take the same clicks', () => {
     const {measureFrom, toggleMapControl} = setupDrawing(null, {
       mapControls: {
