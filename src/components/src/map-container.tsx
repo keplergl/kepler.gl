@@ -2462,6 +2462,7 @@ export default function MapContainerFactory(
               this.props.animationTimeMs
             )}
             animationTimeMs={this.props.animationTimeMs}
+            showOpeningOpacity={Boolean(visState.cameraTour?.stops.length)}
             getAnnotationOpacity={annotationId =>
               getLayerZoomOpacityFactor(
                 getZoomOpacityAnnotationTargetId(annotationId),

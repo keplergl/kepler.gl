@@ -191,6 +191,7 @@ describe('AnnotationOverlay opacity animation', () => {
     }));
     const props = {
       annotations: captions,
+      showOpeningOpacity: true,
       selectedAnnotationId: null,
       isEditingAnnotationText: false,
       isAnnotationMode: false,
@@ -208,6 +209,9 @@ describe('AnnotationOverlay opacity animation', () => {
     expect(caption('next')).toBeVisible();
     rerender(<AnnotationOverlay {...props} animationTimeMs={null} />);
     expect(caption('next')).not.toBeVisible();
+    rerender(<AnnotationOverlay {...props} showOpeningOpacity={false} />);
+    expect(caption('first')).toBeVisible();
+    expect(caption('next')).toBeVisible();
     rerender(<AnnotationOverlay {...props} isAnnotationMode />);
     expect(caption('first')).toBeVisible();
     expect(caption('next')).toBeVisible();
