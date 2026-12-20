@@ -154,14 +154,17 @@ jobs:
           coverage-reporter-version: v0.6.22
 
   # One stable status for the whole workflow, usable as a required check.
+  # It runs with always(): GitHub counts a skipped required job as passing,
+  # so it must run and fail when the run is cancelled before tests finish.
   ci-result:
     name: CI result
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     needs: [checks, test]
     runs-on: ubuntu-latest
 
     steps:
       - name: Finish Coveralls parallel build
+        if: ${{ !cancelled() }}
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         continue-on-error: true
         with:
@@ -169,8 +172,10 @@ jobs:
           parallel-finished: true
           coverage-reporter-version: v0.6.22
 
+      # always() overrides the implicit success() a step condition gets,
+      # which would skip this check in a cancelled run.
       - name: Require every job to pass
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')) }}
         run: |
           echo "checks: ${{ needs.checks.result }}, test: ${{ needs.test.result }}"
           exit 1
