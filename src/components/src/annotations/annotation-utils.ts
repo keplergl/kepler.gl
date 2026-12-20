@@ -417,6 +417,28 @@ function onNearestWorldCopy(point: LngLatAltitude, viewport: MapViewport): LngLa
   return point.length === 3 ? [point[0] + shift, point[1], point[2]] : [point[0] + shift, point[1]];
 }
 
+/** Share of the view's width and height, around its centre, that already shows a point well. */
+export const VIEW_CENTER_SHARE = 0.8;
+
+/**
+ * Whether a point is on screen and inside the middle of the view, rather than near an edge,
+ * off screen or behind the globe.
+ */
+export function isPointNearViewCenter(
+  point: ReadonlyArray<number>,
+  viewport: MapViewport,
+  globe = false
+): boolean {
+  const lngLat: LngLatAltitude = [point[0], point[1]];
+  if (globe && !isPointVisibleOnGlobe(lngLat, viewport)) return false;
+  const [x, y] = viewport.project(globe ? lngLat : onNearestWorldCopy(lngLat, viewport));
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  return (
+    Math.abs(x - viewport.width / 2) <= (viewport.width * VIEW_CENTER_SHARE) / 2 &&
+    Math.abs(y - viewport.height / 2) <= (viewport.height * VIEW_CENTER_SHARE) / 2
+  );
+}
+
 /** Find a geographic anchor inside the part of the map exposed by the swipe divider. */
 export function getSwipeAnnotationAnchor(
   viewport: MapViewport,
