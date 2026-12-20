@@ -95,6 +95,14 @@ import {
   MapViewport
 } from './annotation-utils';
 import {MapViewStateContext} from '../map-view-state-context';
+import {
+  COORDINATE_LIMITS,
+  CoordinateAxis,
+  CoordinateParseError,
+  formatCoordinate,
+  parseCoordinatePair,
+  parseCoordinateValue
+} from './annotation-coordinates';
 
 const InfoHelper = InfoHelperFactory();
 const LayerConfigGroupLabel = LayerConfigGroupLabelFactory(InfoHelper);
@@ -772,11 +780,13 @@ function AnnotationConfigGroup({
 }: {
   id: string;
   label: string;
-  checked: boolean;
-  onToggle: (enabled: boolean) => void;
+  /** Without onToggle the group only collapses and its settings stay enabled. */
+  checked?: boolean;
+  onToggle?: (enabled: boolean) => void;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = React.useState(false);
+  const enabled = checked ?? true;
   return (
     <StyledLayerConfigGroup className={classnames('layer-config-group', {collapsed: !open})}>
       <StyledConfigGroupHeader
@@ -799,34 +809,36 @@ function AnnotationConfigGroup({
         }}
       >
         <LayerConfigGroupLabel label={label} collapsed={!open} />
-        <StyledLayerConfigGroupAction className="layer-config-group__action">
-          <Switch
-            id={`${id}-enabled`}
-            label={
-              <span
-                style={{
-                  position: 'absolute',
-                  width: 1,
-                  height: 1,
-                  overflow: 'hidden',
-                  clipPath: 'inset(50%)'
-                }}
-              >
-                {label}
-              </span>
-            }
-            checked={checked}
-            onChange={event => onToggle(event.target.checked)}
-          />
-          <VertThreeDots height="18px" />
-        </StyledLayerConfigGroupAction>
+        {onToggle ? (
+          <StyledLayerConfigGroupAction className="layer-config-group__action">
+            <Switch
+              id={`${id}-enabled`}
+              label={
+                <span
+                  style={{
+                    position: 'absolute',
+                    width: 1,
+                    height: 1,
+                    overflow: 'hidden',
+                    clipPath: 'inset(50%)'
+                  }}
+                >
+                  {label}
+                </span>
+              }
+              checked={enabled}
+              onChange={event => onToggle(event.target.checked)}
+            />
+            <VertThreeDots height="18px" />
+          </StyledLayerConfigGroupAction>
+        ) : null}
       </StyledConfigGroupHeader>
       <ConfigGroupContent
         as="fieldset"
-        className={classnames('layer-config-group__content', {disabled: !checked})}
+        className={classnames('layer-config-group__content', {disabled: !enabled})}
         id={`${id}-content`}
-        disabled={!checked}
-        aria-disabled={!checked}
+        disabled={!enabled}
+        aria-disabled={!enabled}
         style={{border: 0, margin: 0, padding: 0, minWidth: 0}}
       >
         {open ? <ConfigGroupCollapsibleContent>{children}</ConfigGroupCollapsibleContent> : null}
@@ -1011,6 +1023,214 @@ function ElevationSettings({
         ['none', 'dot', 'ring'].map(id => ({id, label: label(id, id)})),
         marker => patch({marker: marker as AnnotationElevation['marker']})
       )}
+    </AnnotationConfigGroup>
+  );
+}
+
+const StyledCoordinateError = styled.div`
+  color: ${props => props.theme.errorColor};
+  font-size: 10px;
+  margin: -4px 0 8px;
+  text-align: right;
+`;
+
+const StyledCoordinateInput = styled(StyledCaptionInput)<{$invalid: boolean}>`
+  ${props => (props.$invalid ? `border-color: ${props.theme.errorColor};` : '')}
+`;
+
+const StyledCoordinatePointLabel = styled(StyledConfigLabel)`
+  color: ${props => props.theme.effectPanelTextSecondary2};
+  margin-bottom: 4px;
+`;
+
+type LngLatPoint = Annotation['anchorPoint'];
+
+function CoordinateInput({
+  id,
+  label,
+  axis,
+  value,
+  intl,
+  onChange,
+  onChangePair
+}: {
+  id: string;
+  label: string;
+  axis: CoordinateAxis;
+  value: number;
+  intl: IntlShape;
+  onChange: (value: number) => void;
+  onChangePair: (lng: number, lat: number) => void;
+}) {
+  const shown = formatCoordinate(value, axis);
+  const [draft, setDraft] = React.useState(shown);
+  const [error, setError] = React.useState<CoordinateParseError | null>(null);
+  // Dragging the annotation, or another input's edit, replaces what is shown here.
+  React.useEffect(() => {
+    setDraft(shown);
+    setError(null);
+  }, [shown]);
+  const commit = () => {
+    // An untouched field keeps the stored value, however many decimals it has.
+    if (draft.trim() === shown) {
+      setDraft(shown);
+      setError(null);
+      return;
+    }
+    const single = parseCoordinateValue(draft, axis);
+    if (single.error === undefined) {
+      setError(null);
+      setDraft(formatCoordinate(single.value, axis));
+      if (single.value !== value) onChange(single.value);
+      return;
+    }
+    // A pasted pair such as `40.7128, -74.0060` sets both fields at once.
+    const pair = parseCoordinatePair(draft);
+    if (pair.error === undefined) {
+      setError(null);
+      onChangePair(pair.lng, pair.lat);
+      return;
+    }
+    setError(single.error === 'invalid' ? pair.error : single.error);
+  };
+  const errorId = `${id}-error`;
+  const errorText =
+    error === 'outOfRange'
+      ? intl.formatMessage(
+          {
+            id: 'annotationManager.coordinates.outOfRange',
+            defaultMessage: 'Enter a value from -{limit} to {limit}'
+          },
+          {limit: COORDINATE_LIMITS[axis]}
+        )
+      : error === 'wrongHemisphere'
+      ? intl.formatMessage({
+          id: `annotationManager.coordinates.wrongHemisphere.${axis}`,
+          defaultMessage: axis === 'lng' ? 'Use E or W for longitude' : 'Use N or S for latitude'
+        })
+      : error
+      ? intl.formatMessage({
+          id: 'annotationManager.coordinates.invalid',
+          defaultMessage: 'Enter degrees, e.g. 40.7128 or 40°42\'46"N'
+        })
+      : null;
+  return (
+    <>
+      <StyledConfigRow>
+        <StyledConfigLabel as="label" htmlFor={id}>
+          {label}
+        </StyledConfigLabel>
+        <StyledCoordinateInput
+          id={id}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
+          $invalid={Boolean(error)}
+          inputMode="decimal"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          onChange={event => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={event => {
+            if (event.key === 'Enter') event.currentTarget.blur();
+            if (event.key === 'Escape') {
+              setDraft(shown);
+              setError(null);
+            }
+          }}
+        />
+      </StyledConfigRow>
+      {errorText ? (
+        <StyledCoordinateError id={errorId} role="alert">
+          {errorText}
+        </StyledCoordinateError>
+      ) : null}
+    </>
+  );
+}
+
+/** Replace a point's longitude and latitude and keep its altitude. */
+function withLngLat(point: LngLatPoint, lng: number, lat: number): LngLatPoint {
+  return point.length === 3 ? [lng, lat, point[2]] : [lng, lat];
+}
+
+function PositionSettings({
+  annotation,
+  intl,
+  onChange
+}: {
+  annotation: Annotation;
+  intl: IntlShape;
+  onChange: (changes: Partial<Annotation>) => void;
+}) {
+  const label = (id: string, defaultMessage: string, values?: Record<string, number>) =>
+    intl.formatMessage({id: `annotationManager.coordinates.${id}`, defaultMessage}, values);
+  const moveAnchor = (anchorPoint: LngLatPoint): Partial<Annotation> =>
+    annotation.kind === AnnotationKind.POINT &&
+    annotation.elevation?.source !== 'map' &&
+    annotation.elevation?.field
+      ? // A value captured from a feature no longer describes the new place, as when dragged off it.
+        {anchorPoint, elevation: {...annotation.elevation, value: null}}
+      : {anchorPoint};
+  const points: {key: string; name?: string; point: LngLatPoint; move: (p: LngLatPoint) => void}[] =
+    annotation.kind === AnnotationKind.RULER
+      ? [
+          {
+            key: 'start',
+            name: label('start', 'Start'),
+            point: annotation.anchorPoint,
+            move: p => onChange(moveAnchor(p))
+          },
+          ...(annotation.waypoints ?? []).map((point, index) => ({
+            key: `waypoint-${index}`,
+            name: label('waypoint', 'Point {index}', {index: index + 2}),
+            point,
+            move: (p: LngLatPoint) => {
+              const waypoints = [...(annotation.waypoints ?? [])];
+              waypoints[index] = p;
+              onChange({waypoints});
+            }
+          })),
+          {
+            key: 'end',
+            name: label('end', 'End'),
+            point: annotation.endPoint,
+            move: p => onChange({endPoint: p})
+          }
+        ]
+      : [{key: 'anchor', point: annotation.anchorPoint, move: p => onChange(moveAnchor(p))}];
+  return (
+    <AnnotationConfigGroup
+      id={`annotation-${annotation.id}-position`}
+      label={label('position', 'Coordinates')}
+    >
+      {points.map(({key, name, point, move}) => (
+        <div key={key} role={name ? 'group' : undefined} aria-label={name}>
+          {name ? <StyledCoordinatePointLabel>{name}</StyledCoordinatePointLabel> : null}
+          {(['lng', 'lat'] as const).map(axis => {
+            const axisName =
+              axis === 'lng' ? label('longitude', 'Longitude') : label('latitude', 'Latitude');
+            return (
+              <CoordinateInput
+                key={axis}
+                id={`annotation-${annotation.id}-${key}-${axis}`}
+                label={axisName}
+                axis={axis}
+                value={point[axis === 'lng' ? 0 : 1]}
+                intl={intl}
+                onChange={next =>
+                  move(
+                    axis === 'lng'
+                      ? withLngLat(point, next, point[1])
+                      : withLngLat(point, point[0], next)
+                  )
+                }
+                onChangePair={(lng, lat) => move(withLngLat(point, lng, lat))}
+              />
+            );
+          })}
+        </div>
+      ))}
     </AnnotationConfigGroup>
   );
 }
@@ -1773,6 +1993,16 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                           }
                         />
                       ) : null}
+                      {/* A viewport-pinned caption has a screen position, not map coordinates. */}
+                      {annotation.kind === AnnotationKind.TEXT && annotation.viewport ? null : (
+                        <PositionSettings
+                          annotation={annotation}
+                          intl={intl}
+                          onChange={changes =>
+                            visStateActions.updateAnnotation(annotation.id, changes)
+                          }
+                        />
+                      )}
                       <AnnotationBackgroundSettings
                         annotation={annotation}
                         intl={intl}
