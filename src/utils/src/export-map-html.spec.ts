@@ -223,9 +223,10 @@ describe('exported viewer feature compatibility', () => {
 
   test('warns about dropped capabilities and recovers the original serialized data', async () => {
     run({layers: [], annotations: []});
-    const warning = document.querySelector('aside[role=alert]')!;
+    const warning = document.querySelector('aside[role=alert]');
+    if (!warning) throw new Error('Expected a compatibility warning');
     expect(warning.textContent).toContain('H3 terrain and dynamic captions');
-    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockReturnValue(undefined);
     const create = URL.createObjectURL,
       revoke = URL.revokeObjectURL;
     let blob: Blob;
