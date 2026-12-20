@@ -893,7 +893,14 @@ function makeRulerMarker(
   const drawn = geographic === points ? screen : projectChain(geographic);
   const [ex, ey] = screen[screen.length - 1];
   const isSingleSegment = geographic.length === 2;
-  const label = getRulerLabelSegment(geographic);
+  // One curved segment is sampled evenly along its curve, so its middle sample is the arc's
+  // peak, as a straight segment's label sits at its screen midpoint. A longer path labels
+  // the middle of its total length.
+  const half = (geographic.length - 1) / 2;
+  const label =
+    points.length === 2 && geographic !== points
+      ? {index: Math.floor(half), fraction: half - Math.floor(half)}
+      : getRulerLabelSegment(geographic);
 
   if (isGlobeEnabled) {
     const arcs = geographic

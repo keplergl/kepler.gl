@@ -1215,6 +1215,22 @@ describe('multi-segment rulers', () => {
       expect(right.my).toBeCloseTo(-50, 0);
     });
 
+    test('labels a long north–south arc at its peak, where its insert handle is', () => {
+      const mercator = new WebMercatorViewport({
+        longitude: 0,
+        latitude: 30,
+        zoom: 2,
+        width: 800,
+        height: 600
+      }) as unknown as MapViewport;
+      const long = {...arc, endPoint: [0, 60]} as typeof arc;
+      const marker = makeMarker(long, mercator) as RulerAnnotationMarker;
+      const [ox, oy] = mercator.project(long.anchorPoint);
+      const [px, py] = mercator.project(insertRulerVertex(long, 0).waypoints![0]);
+      // Half the arc's ground length lies well south of its peak on the map.
+      expect(Math.hypot(marker.mx - (px - ox), marker.my - (py - oy))).toBeLessThan(1);
+    });
+
     test('measures the distance between its points and has no dimension line', () => {
       const styled = {
         ...arc,
