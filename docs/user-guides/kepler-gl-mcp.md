@@ -10,11 +10,11 @@ What connects the Hawaiian Islands below the Pacific? Lower a simulated waterlin
 
 [Download the editable map, data and walkthrough](./assets/beneath-hawaii.zip)
 
-- **Watch the finished map.** Open `reference/hawaii.json` in an empty Kepler.gl map and play the camera tour.
+- **Play or edit the map.** Open `reference/hawaii.json` in an empty Kepler.gl map and play the camera tour. The project includes both datasets, the animated filter, the camera tour and all 21 annotations. You can play and export it without an MCP client.
 - **Build the animation.** Copy `reference/starter.json` to the folder containing `commands.json` and skip to step 3. The starter contains both datasets, the color scale, a flat H3 layer, a coastline and a numeric filter. It has no animation or annotations.
 - **Rebuild the data.** Start at step 1. The preparation script creates the same starter from the NOAA tile.
 
-**Version check.** Use a build with H3 elevation offset, experimental hillshade, numeric range animation, filter-bound annotation readouts and MCP font selection. The app needs the changes in [#4803](https://github.com/keplergl/kepler.gl/pull/4803). A plugin can only use features exposed by its connected app.
+**Version check.** Use a build with H3 elevation offset, experimental hillshade, numeric range animation and the annotation changes in [#4803](https://github.com/keplergl/kepler.gl/pull/4803). The reference screenshots use Georgia and Arial. Other systems may substitute fonts. Authoring with MCP requires the connected app to support those settings.
 
 ## 1. Get the elevation grid
 
@@ -186,36 +186,13 @@ ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=width,he
 
 Expect `1280`, `720`, `30/1` and `600`. Keep the browser tab active until export finishes. If rendering stalls, close unused map tabs, bring this map to the front and confirm the existing job has stopped before starting another one. See [Export Video](./k-save-and-export.md#export-video) for other sizes and formats.
 
-## Optional film layout
+## Reopen the project or share it
 
-![Finished video frame with the film title, elevation key, island labels and credits](./images/kepler-gl-mcp-film.jpg)
+Keep `hawaii.json` as the editable project. Open it in a fresh map and check the three times above. Before playback you should see just the opening caption. Scrub backwards to check that the water level, exposed count and timed captions follow the map. The percentage measures elapsed tour time. The water stops descending at 17 seconds, three seconds before the tour ends.
 
-The native export above keeps the title, sea level, count, progress and callouts editable in Kepler.gl. For the earlier film layout, the download includes a separate finishing script. It draws a dark ocean gradient, a two-line title, an elevation key with a moving marker, short captions, credits and a scale bar over a fresh native render. The bar shows approximate horizontal scale at the camera center. The thin line near the footer tracks the fraction of the 5,000 m drawdown.
-
-The sample client reads `reference/frames.json`. Each frame supplies elapsed time, camera position, filter bounds, the exposed count and formatted readouts. Change `installArtwork` in `finish.cjs` to design a different title, legend or animation. The artwork runs in a separate local Chrome instance. Kepler.gl receives no client code.
-
-Use the supplied reference project and original timing for this pass. Install Node.js 24, Chrome, FFmpeg with libx264 and ffprobe. Use Georgia and Arial to match the screenshots. Set `CHROME_PATH` to the browser executable if Chrome is installed in a custom location. In the extracted folder, run these commands.
-
-```sh
-node finish.cjs --prepare
-npm install --no-save --ignore-scripts puppeteer-core@24.42.0
-```
-
-Open the resulting `clean.json` in a fresh map. It keeps the geographic callouts and uses black behind the terrain so the script can add the ocean. Export with the same settings as step 7, saving this second video as `clean.webm` beside `finish.cjs`. Run the following command.
-
-```sh
-node finish.cjs
-```
-
-The script writes `ocean.png` and `Beneath-Hawaii.mp4` and checks the decoded frame count. Move both outputs aside before rendering again. Font availability and video compression can change the appearance.
-
-**Save your work.** Reopen `hawaii.json` to edit the map and its native annotations. To reproduce the film, also keep `finish.cjs`, `clean.webm` and the `reference` folder together. Client artwork lives in the script. Saving a Kepler.gl project or exporting HTML does not embed it. If you edit the camera or data, update both the map video and the frame data before rendering again.
-
-**For developers.** The included frame data comes from a local sampler for this single-filter project. It uses Kepler.gl’s camera, animation and readout functions and checks each count against the unrounded filter range. There is no public MCP command for this complete timeline yet. To regenerate `reference/frames.json`, run the following command from a checkout of #4803 with dependencies installed. Substitute the path to the extracted script.
-
-```sh
-NODE_ENV=test node -r ./babel-register.js -r @loaders.gl/polyfills /path/to/sample-frames.cjs
-```
+- **For a presentation**, share the native WebM. It preserves the rendered appearance even when the recipient has different fonts or an older viewer.
+- **For an interactive map**, use [Export Map as HTML](./k-save-and-export.md#export-html-map). The browser loads the viewer from a CDN and needs internet access. Open the exported file and check the terrain, captions and animation before sharing.
+- **If a compatibility warning appears**, choose **Save original project JSON** and open the download in a compatible build. HTML exported with [#4804](https://github.com/keplergl/kepler.gl/pull/4804) checks for missing terrain settings, readouts and range animation after the data loads. The recovery file retains the embedded datasets and map configuration. Keep your original JSON as well, since the warning requires a working viewer.
 
 ## Try a different ending in the editable project
 
