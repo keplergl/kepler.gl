@@ -130,6 +130,14 @@ export function validateLayerOptions(layer: Layer, dataset: KeplerTable, input: 
       }
     }
     if (
+      key === 'hillshadeField' &&
+      value &&
+      !dataset.fields.some(
+        field => field.name === value && (field.type === 'integer' || field.type === 'real')
+      )
+    )
+      throw new Error('Experimental hillshade requires a numeric elevation field in meters.');
+    if (
       key === 'pulseTimeField' &&
       value &&
       !dataset.fields.some(field => field.name === value && field.type === 'timestamp')
@@ -162,7 +170,20 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
               value: layer.config.visConfig[key],
               ...(setting.type === 'number' && setting.isRanged ? {isRanged: true} : {}),
               ...('range' in setting ? {range: setting.range} : {}),
-              ...('options' in setting ? {options: setting.options} : {})
+              ...('options' in setting ? {options: setting.options} : {}),
+              ...(key === 'hillshadeField'
+                ? {
+                    experimental: true,
+                    description:
+                      'Dense H3 terrain in meters at a single resolution. Choose an empty string to disable.',
+                    options: [
+                      '',
+                      ...(ctx.getVisState().datasets[layer.config.dataId]?.fields ?? [])
+                        .filter(field => field.type === 'integer' || field.type === 'real')
+                        .map(field => field.name)
+                    ]
+                  }
+                : {})
             }
           ])
         );

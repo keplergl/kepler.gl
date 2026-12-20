@@ -10,6 +10,8 @@ import Layer, {
   LayerElevationOffsetConfig,
   LayerSizeConfig
 } from '../base-layer';
+import {getFilterDataFunc} from '../aggregation-layer';
+import {h3Gradients, hillshadeColor} from './hillshade';
 import {BrushingExtension} from '@deck.gl/extensions';
 import {GeoJsonLayer, PolygonLayer} from '@deck.gl/layers';
 import {H3HexagonLayer} from '@deck.gl/geo-layers';
@@ -40,6 +42,7 @@ import {
   VisConfigBoolean,
   VisConfigColorRange,
   VisConfigNumber,
+  VisConfigSelection,
   VisConfigRange,
   Merge,
   LayerColumn
@@ -69,6 +72,9 @@ export type HexagonIdLayerVisConfigSettings = {
   filled: VisConfigBoolean;
   outline: VisConfigBoolean;
   thickness: VisConfigNumber;
+  hillshadeField: VisConfigSelection;
+  hillshadeIntensity: VisConfigNumber;
+  hillshadeAzimuth: VisConfigNumber;
 };
 
 export type HexagonIdLayerVisConfig = {
@@ -88,6 +94,9 @@ export type HexagonIdLayerVisConfig = {
   filled: boolean;
   outline: boolean;
   thickness: number;
+  hillshadeField: string;
+  hillshadeIntensity: number;
+  hillshadeAzimuth: number;
 };
 
 export type HexagonIdLayerVisualChannelConfig = LayerColorConfig &
@@ -131,6 +140,9 @@ export const defaultElevation = 500;
 export const defaultCoverage = 1;
 
 export const HexagonIdVisConfigs: {
+  hillshadeField: VisConfigSelection;
+  hillshadeIntensity: VisConfigNumber;
+  hillshadeAzimuth: VisConfigNumber;
   opacity: VisConfigNumber;
   strokeOpacity: VisConfigNumber;
   colorRange: 'colorRange';
@@ -150,6 +162,35 @@ export const HexagonIdVisConfigs: {
   enableElevationZoomFactor: 'enableElevationZoomFactor';
   fixedHeight: 'fixedHeight';
 } = {
+  // Experimental API/MCP only. An empty field leaves the fill unchanged.
+  hillshadeField: {
+    type: 'select',
+    label: 'Experimental hillshade elevation (meters)',
+    property: 'hillshadeField',
+    group: 'height',
+    defaultValue: '',
+    options: []
+  },
+  hillshadeIntensity: {
+    type: 'number',
+    isRanged: false,
+    label: 'Intensity',
+    defaultValue: 1,
+    range: [0, 2],
+    step: 0.05,
+    property: 'hillshadeIntensity',
+    group: 'height'
+  },
+  hillshadeAzimuth: {
+    type: 'number',
+    isRanged: false,
+    label: 'Light direction (°)',
+    defaultValue: 315,
+    range: [0, 360],
+    step: 1,
+    property: 'hillshadeAzimuth',
+    group: 'height'
+  },
   colorRange: 'colorRange',
   filled: {
     ...LAYER_VIS_CONFIGS.filled,
@@ -521,6 +562,44 @@ export default class HexagonIdLayer extends Layer {
     this.updateMeta({bounds});
   }
 
+  private gradientCache?: {
+    rows: HexagonIdLayerData[];
+    column: number;
+    revision: number;
+    container: DataContainerInterface;
+    filters: string;
+    slopes: ReturnType<typeof h3Gradients>;
+  };
+  private gradients(
+    rows: HexagonIdLayerData[],
+    dataset: KeplerTable,
+    gpuFilter: KeplerTable['gpuFilter']
+  ) {
+    const {dataContainer: container, dataRevision: revision} = dataset;
+    const field = dataset.fields.find(f => f.name === this.config.visConfig.hillshadeField);
+    if (!field || (field.type !== 'integer' && field.type !== 'real')) return null;
+    const column = field.fieldIdx;
+    const triggers = gpuFilter.filterValueUpdateTriggers;
+    const active = Object.values(triggers).some(Boolean);
+    const filters = active ? JSON.stringify([triggers, gpuFilter.filterRange]) : '';
+    const cached = this.gradientCache;
+    if (
+      cached &&
+      cached.rows === rows &&
+      cached.column === column &&
+      cached.filters === filters &&
+      cached.revision === revision &&
+      cached.container === container
+    )
+      return cached.slopes;
+    const passes = active
+      ? getFilterDataFunc(gpuFilter.filterRange, gpuFilter.filterValueAccessor(container)())
+      : undefined;
+    const slopes = h3Gradients(passes ? rows.filter(passes) : rows, field.valueAccessor);
+    this.gradientCache = {rows, column, revision, container, filters, slopes};
+    return slopes;
+  }
+
   renderLayer(opts) {
     opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, objectHovered, mapState, interactionConfig} = opts;
@@ -529,6 +608,12 @@ export default class HexagonIdLayer extends Layer {
     const eleZoomFactor = this.getElevationZoomFactor(mapState);
     const {config} = this;
     const {visConfig} = config;
+    const slopes =
+      visConfig.hillshadeField && visConfig.hillshadeIntensity && opts.dataset
+        ? this.gradients(data.data, opts.dataset, gpuFilter)
+        : null;
+    const shade =
+      slopes && hillshadeColor(visConfig.hillshadeAzimuth, visConfig.hillshadeIntensity);
     const updateTriggers = this.getVisualChannelUpdateTriggers(opts);
 
     // Offset moves the base in meters. Only extrusion uses the height multiplier.
@@ -545,7 +630,14 @@ export default class HexagonIdLayer extends Layer {
     const h3HexagonLayerTriggers = {
       getElevationOffset: updateTriggers.getElevationOffset,
       getHexagon: this.config.columns,
-      getFillColor: updateTriggers.getFillColor,
+      getFillColor: slopes
+        ? {
+            ...updateTriggers.getFillColor,
+            slopes,
+            azimuth: visConfig.hillshadeAzimuth,
+            intensity: visConfig.hillshadeIntensity
+          }
+        : updateTriggers.getFillColor,
       getLineColor: updateTriggers.getLineColor,
       getElevation: {...updateTriggers.getElevation, enable3d: visConfig.enable3d},
       getCoverage: updateTriggers.getCoverage,
@@ -587,6 +679,17 @@ export default class HexagonIdLayer extends Layer {
           : {}),
         ...brushingProps,
         extensions,
+        ...(shade && slopes
+          ? {
+              getFillColor: (cell, info) =>
+                shade(
+                  typeof data.getFillColor === 'function'
+                    ? data.getFillColor(cell, info)
+                    : data.getFillColor,
+                  slopes.get(cell.id)
+                )
+            }
+          : {}),
         wrapLongitude: false,
 
         filled: visConfig.filled,
