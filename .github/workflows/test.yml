@@ -1,5 +1,7 @@
-# This workflow will do a clean install of node dependencies, build the source code and run tests across different versions of node
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-nodejs-with-github-actions
+# Installs dependencies, then runs static checks and the test suites in
+# parallel jobs. Tape (node and jsdom) and four Jest shards each upload their
+# own coverage to Coveralls, which merges them when the `ci-result` job
+# reports the parallel build finished.
 
 name: Node.js CI
 
@@ -14,8 +16,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  checks:
+    name: checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -36,9 +40,6 @@ jobs:
           key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
           restore-keys: |
             ${{ runner.os }}-yarn-
-
-      - name: Install XVFB
-        run: sudo apt-get install xvfb
 
       - name: Install Dependencies
         run: yarn install --immutable && yarn bootstrap:prepare
@@ -65,9 +66,6 @@ jobs:
             (cd "$d" && touch yarn.lock && YARN_ENABLE_IMMUTABLE_INSTALLS=false corepack yarn)
           done
 
-      # - name: Install Puppeteer
-      #   run: yarn dlx "puppeteer@23.1.0"
-
       - name: Check circular dependencies
         run: yarn check-circular-deps
 
@@ -86,14 +84,93 @@ jobs:
         # prettier/prettier issues. Switch after a formatting cleanup.
         run: yarn eslint src test webpack examples website --fix --ignore-path .gitignore
 
+  test:
+    name: test (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # Let every suite finish so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        include:
+          # Tape: the same suites as `yarn cover-tape`, split by environment.
+          - suite: tape-node
+            command: yarn nyc --reporter=lcov --report-dir=coverage yarn test-node
+            lcov: coverage/lcov.info
+          - suite: tape-browser
+            command: yarn nyc --reporter=lcov --report-dir=coverage yarn test-browser
+            lcov: coverage/lcov.info
+          # Jest: `yarn cover-jest`, split into shards by test file.
+          - suite: jest-1
+            command: yarn cover-jest --shard=1/4
+            lcov: jest-coverage/lcov.info
+          - suite: jest-2
+            command: yarn cover-jest --shard=2/4
+            lcov: jest-coverage/lcov.info
+          - suite: jest-3
+            command: yarn cover-jest --shard=3/4
+            lcov: jest-coverage/lcov.info
+          - suite: jest-4
+            command: yarn cover-jest --shard=4/4
+            lcov: jest-coverage/lcov.info
+
+    steps:
+      - uses: actions/checkout@v4
+      # use Volta to manage yarn/node versions
+      - uses: volta-cli/action@v4
+
+      - name: Get Yarn cache directory
+        id: yarn-cache-dir
+        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Yarn
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.yarn-cache-dir.outputs.dir }}
+          key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-yarn-
+
+      - name: Install XVFB
+        run: sudo apt-get install xvfb
+
+      - name: Install Dependencies
+        run: yarn install --immutable && yarn bootstrap:prepare
+        env:
+          HUSKY: 0
+          PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: true
+
       - name: Test
-        run: xvfb-run --auto-servernum yarn cover
+        run: xvfb-run --auto-servernum ${{ matrix.command }}
 
       - name: Coveralls
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         continue-on-error: true
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          # Preserve the legacy action's single merged-report input.
-          file: coverage/lcov.info
+          file: ${{ matrix.lcov }}
+          flag-name: ${{ matrix.suite }}
+          parallel: true
           coverage-reporter-version: v0.6.22
+
+  # One stable status for the whole workflow, usable as a required check.
+  ci-result:
+    name: CI result
+    if: ${{ !cancelled() }}
+    needs: [checks, test]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Finish Coveralls parallel build
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        continue-on-error: true
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          parallel-finished: true
+          coverage-reporter-version: v0.6.22
+
+      - name: Require every job to pass
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          echo "checks: ${{ needs.checks.result }}, test: ${{ needs.test.result }}"
+          exit 1
