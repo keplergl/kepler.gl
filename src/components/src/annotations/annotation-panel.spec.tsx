@@ -9,11 +9,12 @@ import {
 
 import React, {useContext} from 'react';
 import {Provider} from 'react-redux';
-import {createStore} from 'redux';
+import {AnyAction, createStore} from 'redux';
 import configureStore from 'redux-mock-store';
 import {act, fireEvent, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {WebMercatorViewport} from '@math.gl/web-mercator';
+import {FlyToInterpolator} from '@deck.gl/core';
 
 import {AnnotationKind, MapSplitMode} from '@kepler.gl/constants';
 import {
@@ -32,8 +33,8 @@ import {
 import {theme} from '@kepler.gl/styles';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
-import AnnotationManagerFactory from './annotation-panel';
-import {makeMarker, MapViewport} from './annotation-utils';
+import AnnotationManagerFactory, {ANNOTATION_REVEAL_DURATION} from './annotation-panel';
+import {isPointNearViewCenter, makeMarker, MapViewport} from './annotation-utils';
 import {MapViewStateContext, MapViewStateContextProvider} from '../map-view-state-context';
 
 const mockStore = configureStore();
@@ -1693,4 +1694,367 @@ describe('Point elevation settings', () => {
       ]);
     }
   );
+});
+
+describe('Annotation coordinates', () => {
+  function renderAnnotation(changes: Partial<Annotation>, mapState = INITIAL_MAP_STATE) {
+    const seed = makeState(true, true);
+    const initialState: {
+      visState: ReturnType<typeof visStateReducer>;
+      mapState: typeof INITIAL_MAP_STATE;
+    } = {
+      visState: {
+        ...INITIAL_VIS_STATE,
+        ...seed.visState,
+        annotations: [{...seed.visState.annotations[0], ...changes} as Annotation]
+      },
+      mapState
+    };
+    const actions: unknown[] = [];
+    const mapActions: ReturnType<typeof MapStateActions.updateMap>[] = [];
+    const store = createStore(
+      (state: typeof initialState = initialState, action: AnyAction): typeof initialState => {
+        if (action.type === MapStateActions.updateMap.toString()) {
+          mapActions.push(action as ReturnType<typeof MapStateActions.updateMap>);
+        } else if (action.type.startsWith('@@kepler.gl/')) {
+          actions.push(action);
+        }
+        return {
+          ...state,
+          visState: visStateReducer(state.visState, action as Parameters<typeof visStateReducer>[1])
+        };
+      }
+    );
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    const annotation = () => store.getState().visState.annotations[0];
+    const open = () => fireEvent.click(screen.getByRole('button', {name: 'Coordinates'}));
+    return {store, actions, mapActions, annotation, open};
+  }
+
+  const point: Partial<Annotation> = {
+    kind: AnnotationKind.POINT,
+    anchorPoint: [-73.98542812345, 40.7484, 381],
+    armLength: 40,
+    angle: 0
+  };
+
+  async function enter(field: HTMLElement, text: string) {
+    await userEvent.clear(field);
+    await userEvent.type(field, text);
+    await userEvent.keyboard('{Enter}');
+  }
+
+  test('is collapsed by default and shows the anchor once opened', () => {
+    const {open} = renderAnnotation(point);
+    const group = screen.getByRole('button', {name: 'Coordinates'});
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(within(group).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Longitude')).not.toBeInTheDocument();
+    open();
+    expect(group).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Longitude')).toHaveValue('-73.985428');
+    expect(screen.getByLabelText('Latitude')).toHaveValue('40.7484');
+  });
+
+  test('moves the anchor to typed coordinates, keeping altitude and full precision', async () => {
+    const {actions, annotation, open} = renderAnnotation(point);
+    open();
+    await enter(screen.getByLabelText('Longitude'), '-0.123456789012');
+    expect(annotation().anchorPoint).toEqual([-0.123456789012, 40.7484, 381]);
+    expect(screen.getByLabelText('Longitude')).toHaveValue('-0.123457');
+    await enter(screen.getByLabelText('Latitude'), `51°30'26"N`);
+    expect(annotation().anchorPoint[0]).toBe(-0.123456789012);
+    expect(annotation().anchorPoint[1]).toBeCloseTo(51 + 30 / 60 + 26 / 3600, 12);
+    expect(annotation().anchorPoint[2]).toBe(381);
+    expect(actions).toHaveLength(2);
+  });
+
+  test('leaves an untouched field without rounding the stored value', async () => {
+    const {actions, open} = renderAnnotation(point);
+    open();
+    const longitude = screen.getByLabelText('Longitude');
+    longitude.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(actions).toEqual([]);
+  });
+
+  test('sets both coordinates in one update from a pasted lat, lng pair', async () => {
+    const {actions, annotation, open} = renderAnnotation(point);
+    open();
+    const longitude = screen.getByLabelText('Longitude');
+    await userEvent.clear(longitude);
+    longitude.focus();
+    await userEvent.paste('48.858370, 2.294481');
+    await userEvent.keyboard('{Enter}');
+    expect(actions).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {anchorPoint: [2.294481, 48.85837, 381]})
+    ]);
+    expect(annotation().anchorPoint).toEqual([2.294481, 48.85837, 381]);
+    expect(screen.getByLabelText('Longitude')).toHaveValue('2.294481');
+    expect(screen.getByLabelText('Latitude')).toHaveValue('48.85837');
+  });
+
+  test.each([
+    ['Latitude', '91', 'Latitude must be from -90 to 90'],
+    ['Longitude', '-180.5', 'Longitude must be from -180 to 180'],
+    // The pair fails on latitude, so the message is about latitude.
+    ['Longitude', '100, 100', 'Latitude must be from -90 to 90'],
+    ['Longitude', '40 N', 'Use E or W for longitude'],
+    ['Latitude', 'north', `Enter degrees, e.g. 40.7128 or 40°42'46"N`]
+  ])('rejects %s %p with an inline error', async (name, text, message) => {
+    const {actions, annotation, open} = renderAnnotation(point);
+    open();
+    const field = screen.getByLabelText(name);
+    await enter(field, text);
+    expect(actions).toEqual([]);
+    expect(annotation().anchorPoint).toEqual(point.anchorPoint);
+    expect(field).toHaveValue(text);
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveAccessibleDescription(message);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    field.focus();
+    await userEvent.keyboard('{Escape}');
+    expect(field).toHaveValue(name === 'Longitude' ? '-73.985428' : '40.7484');
+    expect(field).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('shows this field after a pasted pair that changes only the other one', async () => {
+    const {actions, annotation, open} = renderAnnotation(point);
+    open();
+    const longitude = screen.getByLabelText('Longitude');
+    await enter(longitude, '41, -73.98542812345');
+    expect(longitude).toHaveValue('-73.985428');
+    expect(annotation().anchorPoint).toEqual([-73.98542812345, 41, 381]);
+    // Blurring the longitude again must not replay the pair over a later latitude edit.
+    await enter(screen.getByLabelText('Latitude'), '42');
+    longitude.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(annotation().anchorPoint).toEqual([-73.98542812345, 42, 381]);
+    expect(actions).toHaveLength(2);
+  });
+
+  test('ignores a pasted pair for the place the point already is', async () => {
+    const elevation: AnnotationElevation = {
+      ...DEFAULT_ANNOTATION_ELEVATION,
+      source: 'measurement',
+      value: 120,
+      field: {dataId: 'detections', name: 'altitude'}
+    };
+    const {actions, open} = renderAnnotation({
+      ...point,
+      anchorPoint: [190, 40, 381],
+      elevation
+    } as Partial<Annotation>);
+    open();
+    // 190 is -170 unwrapped, so this is the same place.
+    await enter(screen.getByLabelText('Latitude'), '40, -170');
+    expect(actions).toEqual([]);
+    expect(screen.getByLabelText('Latitude')).toHaveValue('40');
+  });
+
+  test('follows the annotation when it is dragged on the map', () => {
+    const {store, open} = renderAnnotation(point);
+    open();
+    act(() => {
+      store.dispatch(VisStateActions.updateAnnotation('ruler-1', {anchorPoint: [190, -33.5, 381]}));
+    });
+    // A drag across the dateline keeps an unwrapped longitude; the field shows it wrapped.
+    expect(screen.getByLabelText('Longitude')).toHaveValue('-170');
+    expect(screen.getByLabelText('Latitude')).toHaveValue('-33.5');
+  });
+
+  test('clears a value captured from a feature when the point moves away from it', async () => {
+    const elevation: AnnotationElevation = {
+      ...DEFAULT_ANNOTATION_ELEVATION,
+      source: 'measurement',
+      value: 120,
+      field: {dataId: 'detections', name: 'altitude'}
+    };
+    const {annotation, open} = renderAnnotation({...point, elevation} as Partial<Annotation>);
+    open();
+    await enter(screen.getByLabelText('Latitude'), '41');
+    expect(annotation().anchorPoint).toEqual([-73.98542812345, 41, 381]);
+    expect((annotation() as PointAnnotation).elevation).toMatchObject({
+      field: elevation.field,
+      value: null
+    });
+  });
+
+  test('edits each point of a ruler path', async () => {
+    const {annotation, open} = renderAnnotation({
+      anchorPoint: [0, 0],
+      waypoints: [[0.5, 0.5]],
+      endPoint: [1, 0, 12]
+    });
+    open();
+    const groups = ['Start', 'Point 2', 'End'].map(name => screen.getByRole('group', {name}));
+    expect(within(groups[1]).getByLabelText('Longitude')).toHaveValue('0.5');
+    await enter(within(groups[0]).getByLabelText('Latitude'), '-1.25');
+    await enter(within(groups[1]).getByLabelText('Longitude'), '0.75');
+    await enter(within(groups[2]).getByLabelText('Latitude'), '0.5, 2');
+    expect(annotation()).toMatchObject({
+      anchorPoint: [0, -1.25],
+      waypoints: [[0.75, 0.5]],
+      endPoint: [2, 0.5, 12]
+    });
+  });
+
+  test('is hidden for a caption pinned to the viewport', () => {
+    renderAnnotation({kind: AnnotationKind.TEXT, viewport: {anchor: 'top-left', margin: [24, 24]}});
+    expect(screen.queryByRole('button', {name: 'Coordinates'})).not.toBeInTheDocument();
+  });
+
+  test('is offered for a geographic caption', () => {
+    renderAnnotation({kind: AnnotationKind.TEXT});
+    expect(screen.getByRole('button', {name: 'Coordinates'})).toBeInTheDocument();
+  });
+});
+
+describe('Bringing a typed position into view', () => {
+  const center: [number, number] = [INITIAL_MAP_STATE.longitude, INITIAL_MAP_STATE.latitude];
+  const point: Partial<Annotation> = {
+    kind: AnnotationKind.POINT,
+    anchorPoint: center,
+    armLength: 40,
+    angle: 0
+  };
+
+  function renderAnnotation(changes: Partial<Annotation>, mapState = INITIAL_MAP_STATE) {
+    const mapActions: AnyAction[] = [];
+    const initialState = {
+      visState: {
+        ...INITIAL_VIS_STATE,
+        ...makeState(true, true).visState,
+        annotations: [{...makeState(true, true).visState.annotations[0], ...changes} as Annotation]
+      } as ReturnType<typeof visStateReducer>,
+      mapState
+    };
+    const store = createStore(
+      (state: typeof initialState = initialState, action: AnyAction): typeof initialState => {
+        if (action.type === MapStateActions.updateMap.toString()) mapActions.push(action);
+        return {
+          ...state,
+          visState: visStateReducer(state.visState, action as Parameters<typeof visStateReducer>[1])
+        };
+      }
+    );
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    fireEvent.click(screen.getByRole('button', {name: 'Coordinates'}));
+    return {store, mapActions};
+  }
+
+  async function enter(field: HTMLElement, text: string) {
+    await userEvent.clear(field);
+    await userEvent.type(field, text);
+    await userEvent.keyboard('{Enter}');
+  }
+
+  const originalMatchMedia = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  test('flies slowly to a typed position far from the view, keeping zoom and angle', async () => {
+    const mapState = {...INITIAL_MAP_STATE, pitch: 30, bearing: 15};
+    const {mapActions} = renderAnnotation(point, mapState);
+    await enter(screen.getByLabelText('Latitude'), '40.7484, -73.985428');
+    expect(mapActions).toHaveLength(1);
+    const {viewport, mapIndex} = mapActions[0].payload;
+    expect(viewport).toMatchObject({
+      longitude: -73.985428,
+      latitude: 40.7484,
+      zoom: mapState.zoom,
+      pitch: 30,
+      bearing: 15,
+      transitionDuration: ANNOTATION_REVEAL_DURATION
+    });
+    expect(viewport.transitionInterpolator).toBeInstanceOf(FlyToInterpolator);
+    expect(ANNOTATION_REVEAL_DURATION).toBeGreaterThan(1000);
+    expect(mapIndex).toBe(0);
+  });
+
+  test('leaves the camera alone for a position already near the middle of the view', async () => {
+    const {store, mapActions} = renderAnnotation(point);
+    await enter(screen.getByLabelText('Longitude'), String(center[0] + 0.01));
+    expect(store.getState().visState.annotations[0].anchorPoint[0]).toBeCloseTo(center[0] + 0.01);
+    expect(mapActions).toEqual([]);
+  });
+
+  test('jumps without animating when the user prefers reduced motion', async () => {
+    window.matchMedia = jest.fn().mockReturnValue({matches: true}) as typeof window.matchMedia;
+    const {mapActions} = renderAnnotation(point);
+    await enter(screen.getByLabelText('Longitude'), '2.2945');
+    expect(window.matchMedia).toHaveBeenCalledWith('(prefers-reduced-motion: reduce)');
+    expect(mapActions[0].payload.viewport).toMatchObject({
+      longitude: 2.2945,
+      latitude: center[1],
+      transitionDuration: 0
+    });
+  });
+
+  test('flies to the edited ruler point', async () => {
+    const {mapActions} = renderAnnotation({anchorPoint: center, endPoint: center});
+    await enter(
+      within(screen.getByRole('group', {name: 'End'})).getByLabelText('Latitude'),
+      '-33.9'
+    );
+    expect(mapActions[0].payload.viewport).toMatchObject({longitude: center[0], latitude: -33.9});
+  });
+
+  test("moves only the annotation's own pane when split maps are not synced", async () => {
+    const pane = {...INITIAL_MAP_STATE, width: 400, height: 800};
+    const mapState = {
+      ...pane,
+      isSplit: true,
+      isViewportSynced: false,
+      mapSplitMode: MapSplitMode.DUAL_MAP,
+      splitMapViewports: [pane, {...pane, longitude: 10, latitude: 50, zoom: 4}]
+    };
+    const {mapActions} = renderAnnotation(
+      {...point, anchorPoint: [10, 50], mapIndex: 1} as Partial<Annotation>,
+      mapState
+    );
+    // Near the right pane's centre: no move.
+    await enter(screen.getByLabelText('Longitude'), '10.5');
+    expect(mapActions).toEqual([]);
+    await enter(screen.getByLabelText('Longitude'), '60');
+    expect(mapActions).toHaveLength(1);
+    expect(mapActions[0].payload.mapIndex).toBe(1);
+    expect(mapActions[0].payload.viewport).toMatchObject({longitude: 60, latitude: 50, zoom: 4});
+  });
+});
+
+describe('isPointNearViewCenter', () => {
+  const viewport = new WebMercatorViewport({
+    width: 1000,
+    height: 600,
+    longitude: 179,
+    latitude: 0,
+    zoom: 6
+  }) as unknown as MapViewport;
+
+  test.each<[string, [number, number], boolean]>([
+    ['the centre', [179, 0], true],
+    // The map repeats the world: -179.5 is just east of 179.5 across the dateline.
+    ['a point across the dateline', [-179.5, 0], true],
+    // The middle 80% of a 1000px-wide view spans x from 100 to 900.
+    ['a point inside the middle', viewport.unproject([850, 300]) as [number, number], true],
+    ['a point near the edge', viewport.unproject([950, 300]) as [number, number], false],
+    ['a point off screen', [170, 0], false]
+  ])('%s', (_, point, near) => {
+    expect(isPointNearViewCenter(point, viewport)).toBe(near);
+  });
 });
