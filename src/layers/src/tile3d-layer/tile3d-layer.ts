@@ -21,7 +21,8 @@ import {
   Tile3DDatasetMetadata
 } from '@kepler.gl/constants';
 import {KeplerTable as KeplerDataset, Datasets as KeplerDatasets} from '@kepler.gl/table';
-import {VisConfigNumber, BindedLayerCallbacks} from '@kepler.gl/types';
+import {VisConfigNumber, BindedLayerCallbacks, Feature} from '@kepler.gl/types';
+import {extractPointCloudInsideFeature, Tile3DExtractResult} from './tile3d-extract';
 
 /**
  * @loaders.gl/i3s defines its own COORDINATE_SYSTEM enum with legacy numeric
@@ -502,6 +503,8 @@ export default class Tile3DLayer extends Layer {
   private _tokenRevision = 0;
   private _layerCallbacks: BindedLayerCallbacks | null = null;
   private _hasFittedBounds = false;
+  /** Loaded tileset, read by Extract data for the tiles currently selected for rendering. */
+  private _tileset3d: Tileset3D | null = null;
   /** Set when the tileset request fails, so the layer panel can explain why nothing drew. */
   tilesetLoadError: Tile3DLoadErrorKind | null = null;
 
@@ -671,6 +674,8 @@ export default class Tile3DLayer extends Layer {
     const tileUrl = tileset3d.url || '';
     const provider = getTile3DProviderFromUrl(tileUrl);
     const isGoogle = provider === TILE3D_PROVIDERS.google;
+    // Never keep a Google tileset around for extraction (see _getDataAndLoaderOptions).
+    this._tileset3d = isGoogle ? null : tileset3d;
 
     if (!this._hasFittedBounds && this.meta?.bounds && !isGoogle) {
       this._hasFittedBounds = true;
@@ -750,6 +755,9 @@ export default class Tile3DLayer extends Layer {
   _onTilesetError = (kind: Tile3DLoadErrorKind | null): void => {
     const previous = this.tilesetLoadError;
     this.tilesetLoadError = kind;
+    if (kind) {
+      this._tileset3d = null;
+    }
     if (kind || previous) {
       this._layerCallbacks?.onTilesetLoadError?.(kind);
     }
@@ -758,6 +766,29 @@ export default class Tile3DLayer extends Layer {
   _onTileUnload = (_tile: Tile3D): void => {
     /* noop */
   };
+
+  /**
+   * Point clouds from tilesets other than Google Photorealistic 3D Tiles can be
+   * copied into a dataset. Whether the source's terms allow it is up to the user.
+   */
+  get canExtractData(): boolean {
+    return this.meta?.provider !== TILE3D_PROVIDERS.google;
+  }
+
+  /**
+   * Copy point cloud points from the tiles currently selected for rendering that
+   * fall inside a drawn polygon. Used by Extract data in the editor.
+   */
+  extractInsideFeature(feature: Feature | null): Tile3DExtractResult | null {
+    const tileset = this._tileset3d;
+    if (!this.canExtractData || !tileset) {
+      return null;
+    }
+    if (getTile3DProviderFromUrl(tileset.url) === TILE3D_PROVIDERS.google) {
+      return null;
+    }
+    return extractPointCloudInsideFeature(tileset.selectedTiles as any[], feature);
+  }
 
   renderLayer(opts: any): KeplerTile3DLayer[] {
     const {data, layerCallbacks} = opts;

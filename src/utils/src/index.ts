@@ -250,9 +250,12 @@ export {
   extractRowsInsideFeature,
   extractVectorTileFeaturesInsideFeature,
   extractRasterInsideFeature,
+  extractTile3DInsideFeature,
   isExtractableDataset,
   isExtractableLayer,
+  isGoogle3DTilesDataset,
   isRasterTileExtractLayer,
+  isTile3DExtractLayer,
   isVectorTileExtractLayer
 } from './extract-dataset-utils';
 export type {
