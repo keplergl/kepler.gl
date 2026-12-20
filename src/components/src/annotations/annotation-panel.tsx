@@ -11,6 +11,7 @@ import {
   updateAnnotation,
   duplicateAnnotation,
   setSelectedAnnotation,
+  updateMap,
   ActionHandler
 } from '@kepler.gl/actions';
 import {visStateLens, mapStateLens} from '@kepler.gl/reducers';
@@ -91,10 +92,12 @@ import {FormattedMessage} from '@kepler.gl/localization';
 import {
   angleForTextPlacement,
   getSwipeAnnotationAnchor,
+  isPointNearViewCenter,
   getTextPlacement,
   MapViewport
 } from './annotation-utils';
 import {MapViewStateContext} from '../map-view-state-context';
+import {cameraTransition} from '../camera-navigation';
 import {
   COORDINATE_LIMITS,
   CoordinateAxis,
@@ -130,6 +133,9 @@ const ANNOTATION_ICONS = {
   [AnnotationKind.CIRCLE]: Circle,
   [AnnotationKind.RULER]: AnnotationRulerIcon
 };
+
+/** A slow fly-to, so the jump to a typed position far away is easy to follow. */
+export const ANNOTATION_REVEAL_DURATION = 2000;
 
 const MIN_LINE_WIDTH = Math.min(...ANNOTATION_LINE_WIDTH_OPTIONS);
 const MAX_LINE_WIDTH = Math.max(...ANNOTATION_LINE_WIDTH_OPTIONS);
@@ -1172,11 +1178,14 @@ function withLngLat(point: LngLatPoint, lng: number, lat: number): LngLatPoint {
 function PositionSettings({
   annotation,
   intl,
-  onChange
+  onChange,
+  onMoved
 }: {
   annotation: Annotation;
   intl: IntlShape;
   onChange: (changes: Partial<Annotation>) => void;
+  /** Called with the typed point after it is moved, e.g. to bring it into view. */
+  onMoved?: (point: LngLatPoint) => void;
 }) {
   const label = (id: string, defaultMessage: string, values?: Record<string, number>) =>
     intl.formatMessage({id: `annotationManager.coordinates.${id}`, defaultMessage}, values);
@@ -1219,38 +1228,44 @@ function PositionSettings({
       id={`annotation-${annotation.id}-position`}
       label={label('position', 'Coordinates')}
     >
-      {points.map(({key, name, point, move}) => (
-        <div key={key} role={name ? 'group' : undefined} aria-label={name}>
-          {name ? <StyledCoordinatePointLabel>{name}</StyledCoordinatePointLabel> : null}
-          {(['lng', 'lat'] as const).map(axis => {
-            const axisName =
-              axis === 'lng' ? label('longitude', 'Longitude') : label('latitude', 'Latitude');
-            return (
-              <CoordinateInput
-                key={axis}
-                id={`annotation-${annotation.id}-${key}-${axis}`}
-                label={axisName}
-                axis={axis}
-                value={point[axis === 'lng' ? 0 : 1]}
-                intl={intl}
-                onChange={next =>
-                  move(
-                    axis === 'lng'
-                      ? withLngLat(point, next, point[1])
-                      : withLngLat(point, point[0], next)
-                  )
-                }
-                onChangePair={(lng, lat) => {
-                  // Re-entering the same place is not a move, and keeps e.g. a captured elevation.
-                  if (wrapLongitude(lng) !== wrapLongitude(point[0]) || lat !== point[1]) {
-                    move(withLngLat(point, lng, lat));
+      {points.map(({key, name, point, move: apply}) => {
+        const move = (p: LngLatPoint) => {
+          apply(p);
+          onMoved?.(p);
+        };
+        return (
+          <div key={key} role={name ? 'group' : undefined} aria-label={name}>
+            {name ? <StyledCoordinatePointLabel>{name}</StyledCoordinatePointLabel> : null}
+            {(['lng', 'lat'] as const).map(axis => {
+              const axisName =
+                axis === 'lng' ? label('longitude', 'Longitude') : label('latitude', 'Latitude');
+              return (
+                <CoordinateInput
+                  key={axis}
+                  id={`annotation-${annotation.id}-${key}-${axis}`}
+                  label={axisName}
+                  axis={axis}
+                  value={point[axis === 'lng' ? 0 : 1]}
+                  intl={intl}
+                  onChange={next =>
+                    move(
+                      axis === 'lng'
+                        ? withLngLat(point, next, point[1])
+                        : withLngLat(point, point[0], next)
+                    )
                   }
-                }}
-              />
-            );
-          })}
-        </div>
-      ))}
+                  onChangePair={(lng, lat) => {
+                    // Re-entering the same place is not a move, and keeps e.g. a captured elevation.
+                    if (wrapLongitude(lng) !== wrapLongitude(point[0]) || lat !== point[1]) {
+                      move(withLngLat(point, lng, lat));
+                    }
+                  }}
+                />
+              );
+            })}
+          </div>
+        );
+      })}
     </AnnotationConfigGroup>
   );
 }
@@ -1521,6 +1536,9 @@ export type AnnotationManagerState = {
     duplicateAnnotation: ActionHandler<typeof duplicateAnnotation>;
     setSelectedAnnotation: ActionHandler<typeof setSelectedAnnotation>;
   };
+  mapStateActions: {
+    updateMap: ActionHandler<typeof updateMap>;
+  };
 };
 
 export type AnnotationManagerProps = {
@@ -1534,7 +1552,8 @@ export default function AnnotationManagerFactory(): React.FC<any> {
     intl,
     visState,
     mapState,
-    visStateActions
+    visStateActions,
+    mapStateActions
   }) => {
     const {annotations, selectedAnnotationId} = visState;
     const {getInternalViewState} = useContext(MapViewStateContext);
@@ -1559,6 +1578,35 @@ export default function AnnotationManagerFactory(): React.FC<any> {
         ...(mapState.isSplit && {mapIndex: 0})
       };
     }, [mapState, getInternalViewState]);
+
+    // Fly to a typed position that is off screen or near the edge of its map pane.
+    const revealPoint = useCallback(
+      (annotation: Annotation, point: Annotation['anchorPoint']) => {
+        if (!mapStateActions?.updateMap || !(mapState.width > 0 && mapState.height > 0)) return;
+        const separatePanes = mapState.isSplit && !mapState.isViewportSynced;
+        const pane = separatePanes ? annotation.mapIndex ?? 0 : 0;
+        const paneState = separatePanes
+          ? {...mapState, ...mapState.splitMapViewports?.[pane]}
+          : mapState;
+        const camera =
+          getCameraSnapshot(getInternalViewState(pane)) ?? getCameraSnapshot(paneState);
+        if (!camera) return;
+        const viewport = getViewportFromMapState({...paneState, ...camera}) as MapViewport;
+        if (isPointNearViewCenter(point, viewport, Boolean(mapState.globe?.enabled))) return;
+        const reduceMotion =
+          typeof window !== 'undefined' &&
+          Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+        mapStateActions.updateMap(
+          cameraTransition(
+            {...camera, longitude: point[0], latitude: point[1]},
+            mapState,
+            reduceMotion ? 0 : ANNOTATION_REVEAL_DURATION
+          ),
+          pane
+        );
+      },
+      [mapState, mapStateActions, getInternalViewState]
+    );
 
     const handleAddAnnotation = () => {
       if (addPlacement) visStateActions.addAnnotation(addPlacement);
@@ -2018,6 +2066,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                         <PositionSettings
                           annotation={annotation}
                           intl={intl}
+                          onMoved={point => revealPoint(annotation, point)}
                           onChange={changes =>
                             visStateActions.updateAnnotation(annotation.id, changes)
                           }
@@ -2057,6 +2106,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
       updateAnnotation,
       duplicateAnnotation,
       setSelectedAnnotation
-    }
+    },
+    mapStateActions: {updateMap}
   })(injectIntl(AnnotationManager)) as React.FC<any>;
 }

@@ -7,7 +7,8 @@ import {cameraForMap} from '@kepler.gl/utils';
 
 export function cameraTransition(
   camera: CameraSnapshot,
-  mapState?: MapState
+  mapState?: MapState,
+  transitionDuration = 1000
 ): CameraSnapshot & {
   transitionDuration: number;
   transitionInterpolator?: FlyToInterpolator | LinearInterpolator;
@@ -17,8 +18,8 @@ export function cameraTransition(
   return mapState?.globe?.enabled
     ? {
         ...cameraForMap(camera, true),
-        transitionDuration: 1000,
+        transitionDuration,
         transitionInterpolator: new LinearInterpolator()
       }
-    : {...camera, transitionDuration: 1000, transitionInterpolator: new FlyToInterpolator()};
+    : {...camera, transitionDuration, transitionInterpolator: new FlyToInterpolator()};
 }
