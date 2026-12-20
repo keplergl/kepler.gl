@@ -112,11 +112,20 @@ export function isRasterTileExtractLayer(layer?: ExtractableLayer | null): boole
   return Boolean(layer && layer.type === LAYER_TYPES.rasterTile);
 }
 
+/** WMS layers extract a GetMap PNG clip of the drawing's bbox, not rows. */
+export function isWMSExtractLayer(layer?: ExtractableLayer | null): boolean {
+  return Boolean(layer && layer.type === LAYER_TYPES.wms);
+}
+
 export function isExtractableLayer(
   layer: ExtractableLayer,
   datasets: Record<string, ExtractableDataset | undefined>
 ): boolean {
-  if (isVectorTileExtractLayer(layer) || isRasterTileExtractLayer(layer)) {
+  if (
+    isVectorTileExtractLayer(layer) ||
+    isRasterTileExtractLayer(layer) ||
+    isWMSExtractLayer(layer)
+  ) {
     return Boolean(layer.config?.dataId);
   }
   // getPolygonFilterFunctor returns true for unsupported types, which would copy
@@ -251,12 +260,29 @@ export function extractRasterInsideFeature({
   return null;
 }
 
+export function extractWMSInsideFeature({
+  layer,
+  feature
+}: {
+  layer: ExtractableLayer;
+  feature: Feature | null;
+}): ExtractedGeojson | null {
+  if (!feature || !canApplyFeatureFilter(feature) || !isWMSExtractLayer(layer)) {
+    return null;
+  }
+  if (typeof layer.extractInsideFeature === 'function') {
+    return layer.extractInsideFeature(feature);
+  }
+  return null;
+}
+
 /**
  * Copy in-memory rows whose geometry falls inside a drawn polygon.
  * Existing table filters (range/select/time), including GPU-backed ones via
  * `filteredIdxCPU`, are applied; the polygon clip is extra.
  * Vector tiles use currently loaded viewport tiles instead of dataset.rows.
  * Raster tiles report whether any loaded pixels fall inside the drawing.
+ * WMS layers describe the GetMap clip of the drawing's bbox.
  */
 export function extractRowsInsideFeature({
   layer,
@@ -272,6 +298,9 @@ export function extractRowsInsideFeature({
   }
   if (isRasterTileExtractLayer(layer)) {
     return extractRasterInsideFeature({layer, feature});
+  }
+  if (isWMSExtractLayer(layer)) {
+    return extractWMSInsideFeature({layer, feature});
   }
 
   if (

@@ -4,6 +4,7 @@
 import test from 'tape-catch';
 
 import {DatasetType, LAYER_TYPES} from '@kepler.gl/constants';
+import {KeplerGlLayers} from '@kepler.gl/layers';
 import {
   createDataContainer,
   extractRowsInsideFeature,
@@ -95,6 +96,17 @@ test('extract-dataset-utils -> isExtractableLayer', t => {
       }
     ),
     'raster tile layers are extractable from the loaded tile cache'
+  );
+  t.ok(
+    isExtractableLayer(
+      {type: LAYER_TYPES.wms, config: {dataId: 'wms'}},
+      {wms: {type: DatasetType.WMS_TILE, fields: [], dataContainer: createDataContainer([])}}
+    ),
+    'WMS layers are extractable as a GetMap image clip'
+  );
+  t.notOk(
+    isExtractableLayer({type: LAYER_TYPES.wms, config: {dataId: null}}, {}),
+    'WMS layers without a dataset are not extractable'
   );
   t.end();
 });
@@ -356,6 +368,77 @@ test('extract-dataset-utils -> local extraction requires a usable polygon and da
     }),
     null,
     'empty source dataset is not extractable'
+  );
+  t.end();
+});
+
+function makeWMSLayer({serviceUrl = 'https://example.com/wms?map=/data/roads.map', version} = {}) {
+  const layer = new KeplerGlLayers.WMSLayer({
+    id: 'wms-extract',
+    dataId: 'wms',
+    label: 'Road Network',
+    layers: [{name: 'roads', title: 'Roads', boundingBox: [], queryable: false}]
+  });
+  if (serviceUrl) {
+    layer.updateMeta({tilesetDataUrl: serviceUrl, wmsVersion: version});
+  }
+  return layer;
+}
+
+const wmsDataset = {type: DatasetType.WMS_TILE, fields: [], dataContainer: createDataContainer([])};
+
+test('extract-dataset-utils -> extractRowsInsideFeature WMS clip', t => {
+  const extracted = extractRowsInsideFeature({
+    layer: makeWMSLayer({version: '1.1.1'}),
+    dataset: wmsDataset,
+    feature: mockPolygonFeature
+  });
+
+  t.equal(extracted.kind, 'geojson', 'WMS extract describes a clip, not table rows');
+  t.equal(extracted.rowCount, 1, 'one clip for the drawing');
+  const [clip] = extracted.features;
+  t.deepEqual(
+    clip.geometry.coordinates[0],
+    [
+      [28.66601562502387, 11.109477534559822],
+      [32.75292968752382, 11.109477534559822],
+      [32.75292968752382, 15.343585399424173],
+      [28.66601562502387, 15.343585399424173],
+      [28.66601562502387, 11.109477534559822]
+    ],
+    'clip geometry is the lon/lat bbox rectangle of the drawing'
+  );
+
+  const url = new URL(clip.properties.request_url);
+  t.equal(url.searchParams.get('REQUEST'), 'GetMap', 'requests a map image');
+  t.equal(url.searchParams.get('LAYERS'), 'roads', 'requests the selected WMS layer');
+  t.equal(url.searchParams.get('SRS'), 'EPSG:3857', 'WMS 1.1.1 names the CRS as SRS');
+  t.equal(url.searchParams.get('STYLES'), '', 'sends the required STYLES parameter');
+  t.equal(url.searchParams.get('map'), '/data/roads.map', 'keeps vendor query params');
+  const bbox = url.searchParams.get('BBOX').split(',').map(Number);
+  t.ok(Math.abs(bbox[0] - 3191086.3) < 1, 'west edge is in web mercator meters');
+  t.ok(Math.abs(bbox[3] - 1728829.2) < 1, 'north edge is in web mercator meters');
+  const width = Number(url.searchParams.get('WIDTH'));
+  const height = Number(url.searchParams.get('HEIGHT'));
+  t.equal(Math.max(width, height), 2048, 'the longest side is capped at 2048 px');
+  t.ok(
+    Math.abs(width / height - (bbox[2] - bbox[0]) / (bbox[3] - bbox[1])) < 0.01,
+    'the image keeps the mercator aspect ratio'
+  );
+  t.end();
+});
+
+test('extract-dataset-utils -> extractRowsInsideFeature WMS without a service URL', t => {
+  const extracted = extractRowsInsideFeature({
+    layer: makeWMSLayer({serviceUrl: null}),
+    dataset: wmsDataset,
+    feature: mockPolygonFeature
+  });
+  t.equal(extracted.rowCount, 0, 'nothing to download without a GetMap endpoint');
+  t.equal(
+    extractRowsInsideFeature({layer: makeWMSLayer(), dataset: wmsDataset, feature: null}),
+    null,
+    'no clip without a drawing'
   );
   t.end();
 });

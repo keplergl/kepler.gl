@@ -250,10 +250,12 @@ export {
   extractRowsInsideFeature,
   extractVectorTileFeaturesInsideFeature,
   extractRasterInsideFeature,
+  extractWMSInsideFeature,
   isExtractableDataset,
   isExtractableLayer,
   isRasterTileExtractLayer,
-  isVectorTileExtractLayer
+  isVectorTileExtractLayer,
+  isWMSExtractLayer
 } from './extract-dataset-utils';
 export type {
   ExtractableDataset,

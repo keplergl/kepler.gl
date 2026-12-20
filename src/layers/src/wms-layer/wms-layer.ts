@@ -3,9 +3,14 @@
 
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import type {BitmapLayerPickingInfo} from '@deck.gl/layers';
+import type {Feature, Polygon} from 'geojson';
 import {DatasetType, WMSDatasetMetadata, LAYER_TYPES} from '@kepler.gl/constants';
 import {WMSLayer as DeckWMSLayer} from '@kepler.gl/deckgl-layers';
-import {KeplerTable as KeplerDataset, buildWmsGetLegendGraphicUrl} from '@kepler.gl/table';
+import {
+  KeplerTable as KeplerDataset,
+  buildWmsGetLegendGraphicUrl,
+  buildWmsGetMapUrl
+} from '@kepler.gl/table';
 import {
   AnimationConfig,
   Field,
@@ -19,6 +24,13 @@ import {DataContainerInterface} from '@kepler.gl/utils';
 import TileDataset from '../vector-tile/common-tile/tile-dataset';
 import WMSLayerIcon from './wms-layer-icon';
 import {FindDefaultLayerPropsReturnValue} from '../layer-utils';
+import {
+  downloadBlob,
+  isDownloadableImageBlob,
+  polygonBbox,
+  polygonToBboxRectangle
+} from '../raster-tile/raster-tile-extract';
+import {mercatorPixelSizeForBbox} from '../raster-tile/raster-tile-identify';
 
 import AbstractTileLayer, {
   AbstractTileLayerVisConfigSettings,
@@ -73,6 +85,17 @@ export type WMSLayerVisConfigSettings = AbstractTileLayerVisConfigSettings & {
 export type WMSLayerData = LayerData & {
   tilesetDataUrl?: string | null;
   metadata?: any;
+};
+
+/** Longest side of a WMS clip image requested for Extract data. */
+export const WMS_CLIP_MAX_SIZE = 2048;
+
+type WMSClipRequest = {
+  feature: Feature<Polygon>;
+  url: string;
+  layerName: string;
+  width: number;
+  height: number;
 };
 
 // Class Definition
@@ -281,6 +304,112 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
         attribution: {title: metadata.label, url: metadata.tilesetDataUrl || ''}
       });
     }
+  }
+
+  /**
+   * GetMap request covering the lon/lat bbox of a drawn polygon, in EPSG:3857
+   * like the rendered 2D layer, with its longest side capped at WMS_CLIP_MAX_SIZE.
+   */
+  _getClipRequest(feature: Feature<Polygon> | null): WMSClipRequest | null {
+    if (!feature?.geometry) {
+      return null;
+    }
+    const rectangle = polygonToBboxRectangle(feature);
+    const bbox = rectangle && polygonBbox(rectangle);
+    const layerName = this._getCurrentServiceLayer()?.name;
+    const serviceUrl = this.meta?.tilesetDataUrl;
+    if (!rectangle || !bbox || !layerName || typeof serviceUrl !== 'string') {
+      return null;
+    }
+    const {width, height} = mercatorPixelSizeForBbox(bbox, WMS_CLIP_MAX_SIZE);
+    const url = buildWmsGetMapUrl(serviceUrl, {
+      layerName,
+      bbox,
+      width,
+      height,
+      version: this.meta?.wmsVersion,
+      transparent: this.config.visConfig.transparent !== false
+    });
+    return url ? {feature: rectangle, url, layerName, width, height} : null;
+  }
+
+  _getClipProperties(request: WMSClipRequest): Record<string, string | number> {
+    return {
+      layer: this.config.label,
+      wms_layer: request.layerName,
+      shape: 'Rectangle',
+      crs: 'EPSG:3857',
+      width: request.width,
+      height: request.height,
+      request_url: request.url
+    };
+  }
+
+  /**
+   * Describe the GetMap clip Extract data would download for a drawn polygon.
+   * WMS serves rendered images, so there are no rows to copy into a dataset.
+   */
+  extractInsideFeature(feature: Feature<Polygon> | null): {
+    kind: 'geojson';
+    features: Array<{type: 'Feature'; geometry: any; properties: Record<string, string | number>}>;
+    rowCount: number;
+  } | null {
+    if (!feature?.geometry) {
+      return null;
+    }
+    const request = this._getClipRequest(feature);
+    if (!request) {
+      return {kind: 'geojson', features: [], rowCount: 0};
+    }
+    return {
+      kind: 'geojson',
+      features: [
+        {
+          type: 'Feature',
+          geometry: request.feature.geometry,
+          properties: this._getClipProperties(request)
+        }
+      ],
+      rowCount: 1
+    };
+  }
+
+  /**
+   * Download a GetMap PNG for the polygon's lon/lat bbox plus a GeoJSON sidecar
+   * with the bbox rectangle and the request. The sidecar is only written when
+   * the server returns an image.
+   */
+  async downloadClip(feature: Feature<Polygon> | null): Promise<{png: boolean; json: boolean}> {
+    const request = this._getClipRequest(feature);
+    if (!request) {
+      return {png: false, json: false};
+    }
+    const response = await fetch(request.url);
+    if (!response.ok) {
+      return {png: false, json: false};
+    }
+    const blob = await response.blob();
+    // Servers report errors as XML with a 200 status.
+    if (!isDownloadableImageBlob(blob)) {
+      return {png: false, json: false};
+    }
+    const fileBase = (this.config.label || 'wms').replace(/[^\w.-]+/g, '_');
+    downloadBlob(blob, `${fileBase}-clip.png`);
+    const sidecar = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: this._getClipProperties(request),
+          geometry: request.feature.geometry
+        }
+      ]
+    };
+    downloadBlob(
+      new Blob([JSON.stringify(sidecar, null, 2)], {type: 'application/json'}),
+      `${fileBase}-clip.json`
+    );
+    return {png: true, json: true};
   }
 
   hasHoveredObject(objectInfo: any) {
