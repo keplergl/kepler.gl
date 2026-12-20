@@ -15,6 +15,26 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.42] - Dec 20 2026
+
+- 1c5c7f5b4 feat(annotations): position annotations from typed coordinates (#4900)
+- 89405005e chore(deps): Bump semver from 7.6.3 to 7.8.6 in /examples/demo-app (#4897)
+- 9ccf4dd8b feat(annotations): draw rulers freehand by dragging while measuring (#4898)
+- 88bdbf9da feat(annotations): bend ruler segments into arcs (#4896)
+- 06f5ab89e feat(layers): add experimental H3 hillshade through API and MCP (#4883)
+- 22dcd6bdb feat(animation): animate numeric range filter bounds (#4882)
+- 1c7641e89 feat(layers): share GeoJSON elevation offsets with H3 (#4802)
+- 436e0f073 feat(annotations): smooth multi-segment rulers (#4895)
+- 48cb47207 feat(annotations): draw rulers by clicking on the map (#4893)
+- f9ba74d13 fix(annotations): keep a dragged annotation point under the pointer (#4894)
+- 4caad46ad feat(annotations): support multi-segment rulers (#4892)
+- 3a1963083 fix(map): keep the right Dual-view basemap at its loaded camera (#4885)
+- e0866c2a9 feat(annotations): add end markers to ruler annotations (#4889)
+- f3b98cb78 fix(utils): stop preciseRound from rounding 1.24 up to 1.3 (#4890)
+- b55bd4425 fix(utils): parse SI-prefixed numbers without float noise in reverseFormatNumber (#4891)
+- 0195c381d chore(release): stop publishing workspace copies in the kepler.gl bundle (#4887)
+- 5660b3799 fix(export): drop dead keplergl.min.css link from exported HTML maps (#4888)
+
 ## [3.3.0-alpha.41] - Dec 19 2026
 
 - 750d43915 fix(schemas): drop deck.gl controller props from saved Dual-view panes (#4884)
