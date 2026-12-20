@@ -7,6 +7,7 @@ import Layer, {
   LayerBaseConfigPartial,
   LayerColorConfig,
   LayerCoverageConfig,
+  LayerElevationOffsetConfig,
   LayerSizeConfig
 } from '../base-layer';
 import {BrushingExtension} from '@deck.gl/extensions';
@@ -22,6 +23,7 @@ import {
   Centroid
 } from '@kepler.gl/common-utils';
 import {DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
+import {getElevationOffsetChannel} from '../elevation-offset';
 import {applyDefaultColorField} from '../layer-color-utils';
 import H3HexagonLayerIcon from './h3-hexagon-layer-icon';
 import {
@@ -59,6 +61,9 @@ export type HexagonIdLayerVisConfigSettings = {
   sizeRange: VisConfigRange;
   coverageRange: VisConfigRange;
   elevationScale: VisConfigNumber;
+  elevationOffset: VisConfigNumber;
+  elevationOffsetRange: VisConfigRange;
+  fixedElevation: VisConfigBoolean;
   enableElevationZoomFactor: VisConfigBoolean;
   fixedHeight: VisConfigBoolean;
   filled: VisConfigBoolean;
@@ -75,6 +80,9 @@ export type HexagonIdLayerVisConfig = {
   sizeRange: [number, number];
   coverageRange: [number, number];
   elevationScale: number;
+  elevationOffset: number;
+  elevationOffsetRange: [number, number];
+  fixedElevation: boolean;
   enableElevationZoomFactor: boolean;
   fixedHeight: boolean;
   filled: boolean;
@@ -84,7 +92,8 @@ export type HexagonIdLayerVisConfig = {
 
 export type HexagonIdLayerVisualChannelConfig = LayerColorConfig &
   LayerSizeConfig &
-  LayerCoverageConfig;
+  LayerCoverageConfig &
+  LayerElevationOffsetConfig;
 export type HexagonIdLayerConfig = Merge<
   LayerBaseConfig,
   {columns: HexagonIdLayerColumnsConfig; visConfig: HexagonIdLayerVisConfig}
@@ -135,6 +144,9 @@ export const HexagonIdVisConfigs: {
   sizeRange: 'elevationRange';
   coverageRange: 'coverageRange';
   elevationScale: 'elevationScale';
+  elevationOffset: 'elevationOffset';
+  elevationOffsetRange: 'elevationOffsetRange';
+  fixedElevation: 'fixedElevation';
   enableElevationZoomFactor: 'enableElevationZoomFactor';
   fixedHeight: 'fixedHeight';
 } = {
@@ -164,6 +176,9 @@ export const HexagonIdVisConfigs: {
   sizeRange: 'elevationRange',
   coverageRange: 'coverageRange',
   elevationScale: 'elevationScale',
+  elevationOffset: 'elevationOffset',
+  elevationOffsetRange: 'elevationOffsetRange',
+  fixedElevation: 'fixedElevation',
   enableElevationZoomFactor: 'enableElevationZoomFactor',
   fixedHeight: 'fixedHeight'
 };
@@ -174,12 +189,27 @@ const brushingExtension = new BrushingExtension();
 // coverage accessor to its polygon geometry while keeping its renderer selection.
 class H3HexagonLayerWithCoverage extends H3HexagonLayer<
   HexagonIdLayerData,
-  {getCoverage: number | ((object: HexagonIdLayerData) => number)}
+  {
+    getCoverage: number | ((object: HexagonIdLayerData) => number);
+    getOffsetPosition?: (object: HexagonIdLayerData) => [number, number, number];
+  }
 > {
   renderLayers() {
     const layer = super.renderLayers();
-    const {getCoverage} = this.props;
-    if (!(layer instanceof PolygonLayer) || typeof getCoverage !== 'function') {
+    const {getCoverage, getOffsetPosition, updateTriggers: triggers} = this.props;
+    if (getOffsetPosition && layer instanceof EnhancedColumnLayer) {
+      return layer.clone({
+        getPosition: getOffsetPosition,
+        updateTriggers: {
+          ...layer.props.updateTriggers,
+          getPosition: {...layer.props.updateTriggers.getPosition, ...triggers.getElevationOffset}
+        }
+      });
+    }
+    if (
+      !(layer instanceof PolygonLayer) ||
+      (!getOffsetPosition && typeof getCoverage !== 'function')
+    ) {
       return layer;
     }
     const {getPolygon, updateTriggers} = layer.props;
@@ -188,28 +218,36 @@ class H3HexagonLayerWithCoverage extends H3HexagonLayer<
     }
 
     return layer.clone({
+      ...(getOffsetPosition ? {positionFormat: 'XYZ' as const} : {}),
       getPolygon: (object, objectInfo) => {
-        const coverage = getCoverage(object);
+        const coverage = typeof getCoverage === 'function' ? getCoverage(object) : 1;
         const polygon = getPolygon(object, objectInfo) as Float64Array;
-        if (coverage === 1) {
+        if (coverage === 1 && !getOffsetPosition) {
           return polygon;
         }
         const [lng, lat] = object.centroid;
+        const z = getOffsetPosition?.(object)[2];
+        const output = getOffsetPosition ? new Float64Array((polygon.length / 2) * 3) : polygon;
         for (let i = 0; i < polygon.length; i += 2) {
           // Keep dateline-crossing vertices on the same side as the cell center.
           const delta = polygon[i] - lng;
           const lngOffset = delta > 180 ? delta - 360 : delta < -180 ? delta + 360 : delta;
-          polygon[i] = lng + lngOffset * coverage;
-          polygon[i + 1] = lat + (polygon[i + 1] - lat) * coverage;
+          const j = getOffsetPosition ? (i / 2) * 3 : i;
+          output[j] = lng + lngOffset * coverage;
+          if (getOffsetPosition) output[j + 2] = z ?? 0;
+          output[j + 1] = lat + (polygon[i + 1] - lat) * coverage;
         }
-        return polygon;
+        return output;
       },
       updateTriggers: {
         ...updateTriggers,
         // deck.gl compares trigger values shallowly; avoid nesting freshly created objects.
         getPolygon: {
           ...updateTriggers.getPolygon,
-          ...this.props.updateTriggers.getCoverage
+          ...triggers.getCoverage,
+          ...(getOffsetPosition
+            ? {...triggers.getElevationOffset, coverageDefault: triggers.getCoverage?.defaultValue}
+            : {})
         }
       }
     });
@@ -257,6 +295,12 @@ export default class HexagonIdLayer extends Layer {
         step: this.visConfigSettings.coverage.step
       },
       {
+        name: 'elevationOffset',
+        label: 'Elevation offset',
+        range: this.visConfigSettings.elevationOffset.range,
+        step: this.visConfigSettings.elevationOffset.step
+      },
+      {
         name: 'elevationScale',
         label: 'Elevation scale',
         range: this.visConfigSettings.elevationScale.range,
@@ -270,6 +314,7 @@ export default class HexagonIdLayer extends Layer {
           (this.config.visConfig.outline && !this.config[this.visualChannels.strokeColor.field])) &&
         (!['thickness', 'strokeOpacity'].includes(prop.name) || this.config.visConfig.outline) &&
         (prop.name !== 'coverage' || !this.config.coverageField) &&
+        (prop.name !== 'elevationOffset' || !this.config.elevationOffsetField) &&
         (prop.name !== 'elevationScale' || this.config.visConfig.enable3d)
     );
   }
@@ -320,6 +365,7 @@ export default class HexagonIdLayer extends Layer {
         condition: config => config.visConfig.enable3d,
         defaultValue: defaultElevation
       },
+      elevationOffset: getElevationOffsetChannel(),
       coverage: {
         property: 'coverage',
         field: 'coverageField',
@@ -375,6 +421,10 @@ export default class HexagonIdLayer extends Layer {
         ...defaultLayerConfig.colorUI,
         strokeColorRange: DEFAULT_COLOR_UI
       },
+
+      elevationOffsetField: null,
+      elevationOffsetDomain: [0, 1],
+      elevationOffsetScale: 'linear',
 
       // add radius visual channel
       coverageField: null,
@@ -481,11 +531,23 @@ export default class HexagonIdLayer extends Layer {
     const {visConfig} = config;
     const updateTriggers = this.getVisualChannelUpdateTriggers(opts);
 
+    // Offset moves the base in meters. Only extrusion uses the height multiplier.
+    const offsetActive = Boolean(config.elevationOffsetField || visConfig.elevationOffset);
+    const getOffsetPosition = offsetActive
+      ? (row: HexagonIdLayerData): [number, number, number] => {
+          const offset =
+            typeof data.getElevationOffset === 'function'
+              ? data.getElevationOffset(row)
+              : data.getElevationOffset;
+          return [row.centroid[0], row.centroid[1], Number.isFinite(offset) ? offset : 0];
+        }
+      : undefined;
     const h3HexagonLayerTriggers = {
+      getElevationOffset: updateTriggers.getElevationOffset,
       getHexagon: this.config.columns,
       getFillColor: updateTriggers.getFillColor,
       getLineColor: updateTriggers.getLineColor,
-      getElevation: updateTriggers.getElevation,
+      getElevation: {...updateTriggers.getElevation, enable3d: visConfig.enable3d},
       getCoverage: updateTriggers.getCoverage,
       getFilterValue: gpuFilter.filterValueUpdateTriggers
     };
@@ -516,6 +578,13 @@ export default class HexagonIdLayer extends Layer {
       new H3HexagonLayerWithCoverage({
         ...defaultLayerProps,
         ...data,
+        ...(offsetActive
+          ? {
+              getOffsetPosition,
+              getElevation: visConfig.enable3d ? data.getElevation : 0,
+              parameters: {...defaultLayerProps.parameters, depthMask: true}
+            }
+          : {}),
         ...brushingProps,
         extensions,
         wrapLongitude: false,
@@ -530,7 +599,7 @@ export default class HexagonIdLayer extends Layer {
         coverage: config.coverageField ? 1 : visConfig.coverage,
 
         // highlight
-        autoHighlight: visConfig.enable3d,
+        autoHighlight: visConfig.enable3d || offsetActive,
         highlightColor: HIGHLIGH_COLOR_3D,
 
         // elevation
@@ -549,7 +618,7 @@ export default class HexagonIdLayer extends Layer {
         }
       }),
       // hover layer
-      ...(hoveredObject && !config.sizeField
+      ...(hoveredObject && !offsetActive && !config.sizeField
         ? [
             new GeoJsonLayer({
               ...this.getDefaultHoverLayerProps(),
@@ -564,10 +633,10 @@ export default class HexagonIdLayer extends Layer {
       // text label layer
       ...this.renderTextLabelLayer(
         {
-          getPosition: data.getPosition,
+          getPosition: getOffsetPosition ?? data.getPosition,
           sharedProps,
           getPixelOffset,
-          updateTriggers
+          updateTriggers: {...updateTriggers, getPosition: updateTriggers.getElevationOffset}
         },
         opts
       )

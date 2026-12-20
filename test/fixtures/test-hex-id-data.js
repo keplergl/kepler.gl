@@ -266,6 +266,9 @@ mergedH3Layer.config = {
   coverageField: null,
   coverageScale: 'linear',
   coverageDomain: [0, 1],
+  elevationOffsetField: null,
+  elevationOffsetDomain: [0, 1],
+  elevationOffsetScale: 'linear',
   strokeColorDomain: [0, 1],
   strokeColorField: null,
   strokeColorScale: 'quantile',
@@ -294,7 +297,10 @@ mergedH3Layer.config = {
     enable3d: false,
     elevationScale: 5,
     enableElevationZoomFactor: true,
-    fixedHeight: false
+    fixedHeight: false,
+    elevationOffset: 0,
+    elevationOffsetRange: [0, 500],
+    fixedElevation: true
   },
   textLabel: [
     {

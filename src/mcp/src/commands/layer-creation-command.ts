@@ -555,7 +555,7 @@ LAYER TYPES:
 - point: Point markers (requires lat/lng columns)
 - flow: Origin->destination flow map (requires two point lat/lng pairs, auto-detected)
 - flowField: Animated streamlines over a vector field (u/v, speed/direction, or altitude)
-- h3: H3 hexagon cells (requires hexId column)
+- h3: H3 hexagon cells (requires hexId column). Use options.elevationOffsetField for the base and options.sizeField with enable3d for extrusion.
 - geojson: Polygon/geometry features (uses geometry column, usually auto-detected)
 - hexagon: Hexagonal binning of points
 - heatmap: Heat map visualization
@@ -804,10 +804,9 @@ For geojson datasets:
         }
 
         if (args.options !== undefined) {
-          layer.config.visConfig = {
-            ...layer.config.visConfig,
-            ...validateLayerOptions(layer, dataset, args.options)
-          };
+          const {options, bindings} = validateLayerOptions(layer, dataset, args.options);
+          layer.config.visConfig = {...layer.config.visConfig, ...options};
+          for (const {key, field} of bindings) layer.config[key] = field;
         }
         const newLayer = buildLayerConfig(layer, datasetId, layerName, datasetName, layerType);
         if (['contour', 'zarr'].includes(layerType) && (colorBy || colorMap || colorType)) {

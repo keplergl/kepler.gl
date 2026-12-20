@@ -1608,3 +1608,29 @@ test('Zarr layers keep hover off until Allow hover is switched on', () => {
   fireEvent.click(allowHover);
   expect(updateLayerVisConfig).toHaveBeenLastCalledWith({allowHover: true});
 });
+
+test('H3 offset by field can switch to a scaled range with extrusion off', async () => {
+  const table = new KeplerTable({info: {id: 'terrain', label: 'Terrain'}, color: [0, 0, 0]});
+  await table.importData({
+    data: {
+      fields: [
+        {name: 'hex_id', type: 'h3', analyzerType: 'H3'},
+        {name: 'elevation', type: 'integer', analyzerType: 'INT'}
+      ],
+      rows: [['8928308280fffff', 123]]
+    }
+  });
+  const layer = new KeplerGlLayers.H3Layer({
+    id: 'terrain',
+    dataId: table.id,
+    columns: {hex_id: {value: 'hex_id', fieldIdx: 0}}
+  });
+
+  layer.updateLayerConfig({elevationOffsetField: table.fields[1]});
+  const {updateLayerVisConfig} = renderColumnConfigurator(layer, table);
+  expect(layer.config.visConfig.enable3d).toBe(false);
+  const fixed = screen.getByLabelText('Fixed elevation');
+  expect(fixed).toBeChecked();
+  fireEvent.click(fixed);
+  expect(updateLayerVisConfig).toHaveBeenCalledWith({fixedElevation: false});
+});

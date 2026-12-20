@@ -86,6 +86,7 @@ test('#H3Layer -> formatLayerData', t => {
             }
           ],
           getElevation: () => {},
+          getElevationOffset: 0,
           getFilterValue: () => {},
           getFillColor: () => {},
           getLineColor: () => {},
@@ -97,7 +98,7 @@ test('#H3Layer -> formatLayerData', t => {
         t.deepEqual(
           Object.keys(layerData).sort(),
           Object.keys(expectedLayerData).sort(),
-          `layerData should have ${expectedLayerData.length} keys`
+          'H3 layerData should expose the expected keys'
         );
         t.deepEqual(
           layerData.data,
@@ -110,6 +111,11 @@ test('#H3Layer -> formatLayerData', t => {
         t.deepEqual(layerData.getLineColor, [2, 3, 4], 'getLineColor should be a constant');
         // getElevation
         t.deepEqual(layerData.getElevation, defaultElevation, 'getElevation should be a constant');
+        t.equal(
+          layerData.getElevationOffset,
+          expectedLayerData.getElevationOffset,
+          'H3 cells should start at ground level without an offset'
+        );
         // getHexId
         t.deepEqual(
           layerData.data.map(layerData.getHexId),

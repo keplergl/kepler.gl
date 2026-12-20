@@ -1455,6 +1455,45 @@ export default function LayerConfiguratorFactory(
     }
 
     // TODO: Shan move these into layer class
+    _renderElevationOffset({layer, visConfiguratorProps, layerChannelConfigProps}) {
+      const {visConfig} = layer.config;
+      return (
+        <LayerConfigGroup
+          label={'layerVisConfigs.elevationOffset'}
+          description={'layerVisConfigs.elevationOffsetDescription'}
+          collapsible
+          disabled={!visConfig.filled}
+        >
+          {!layer.config.elevationOffsetField ? (
+            <VisConfigSlider
+              {...layer.visConfigSettings.elevationOffset}
+              {...visConfiguratorProps}
+              label={false}
+            />
+          ) : (
+            <VisConfigSlider
+              {...layer.visConfigSettings.elevationOffsetRange}
+              {...visConfiguratorProps}
+              label={false}
+              disabled={visConfig.fixedElevation}
+            />
+          )}
+          <ConfigGroupCollapsibleContent>
+            <ChannelByValueSelector
+              channel={layer.visualChannels.elevationOffset}
+              {...layerChannelConfigProps}
+            />
+            {layer.config.elevationOffsetField ? (
+              <VisConfigSwitch
+                {...layer.visConfigSettings.fixedElevation}
+                {...visConfiguratorProps}
+              />
+            ) : null}
+          </ConfigGroupCollapsibleContent>
+        </LayerConfigGroup>
+      );
+    }
+
     _renderHexagonIdLayerConfig({
       layer,
       visConfiguratorProps,
@@ -1566,6 +1605,8 @@ export default function LayerConfiguratorFactory(
               <VisConfigSwitch {...layer.visConfigSettings.fixedHeight} {...visConfiguratorProps} />
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
+
+          {this._renderElevationOffset({layer, visConfiguratorProps, layerChannelConfigProps})}
 
           {/* text label */}
           <TextLabelPanel
@@ -2131,42 +2172,9 @@ export default function LayerConfiguratorFactory(
             </LayerConfigGroup>
           ) : null}
 
-          {/* Elevation Offset */}
-          {featureTypes.polygon ? (
-            <LayerConfigGroup
-              label={'layerVisConfigs.elevationOffset'}
-              description={'layerVisConfigs.elevationOffsetDescription'}
-              collapsible
-              disabled={!visConfig.filled}
-            >
-              {!layer.config.elevationOffsetField ? (
-                <VisConfigSlider
-                  {...layer.visConfigSettings.elevationOffset}
-                  {...visConfiguratorProps}
-                  label={false}
-                />
-              ) : (
-                <VisConfigSlider
-                  {...layer.visConfigSettings.elevationOffsetRange}
-                  {...visConfiguratorProps}
-                  label={false}
-                  disabled={visConfig.fixedElevation}
-                />
-              )}
-              <ConfigGroupCollapsibleContent>
-                <ChannelByValueSelector
-                  channel={layer.visualChannels.elevationOffset}
-                  {...layerChannelConfigProps}
-                />
-                {layer.config.elevationOffsetField ? (
-                  <VisConfigSwitch
-                    {...layer.visConfigSettings.fixedElevation}
-                    {...visConfiguratorProps}
-                  />
-                ) : null}
-              </ConfigGroupCollapsibleContent>
-            </LayerConfigGroup>
-          ) : null}
+          {featureTypes.polygon
+            ? this._renderElevationOffset({layer, visConfiguratorProps, layerChannelConfigProps})
+            : null}
 
           {/* Radius */}
           {featureTypes.point ? (
