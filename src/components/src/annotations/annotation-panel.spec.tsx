@@ -16,7 +16,11 @@ import userEvent from '@testing-library/user-event';
 import {WebMercatorViewport} from '@math.gl/web-mercator';
 
 import {AnnotationKind, MapSplitMode} from '@kepler.gl/constants';
-import {DEFAULT_RULER_STYLE} from '@kepler.gl/utils';
+import {
+  DEFAULT_RULER_STYLE,
+  DEFAULT_RULER_SMOOTHING,
+  DEFAULT_RULER_CURVATURE
+} from '@kepler.gl/utils';
 import {Annotation, AnnotationElevation, PointAnnotation} from '@kepler.gl/types';
 import {MapStateActions, VisStateActions} from '@kepler.gl/actions';
 import {
@@ -586,7 +590,8 @@ describe('AnnotationManager selectors', () => {
   const renderCaption = (
     changes: Partial<Annotation> = {},
     withDatasets = true,
-    layers: any[] = []
+    layers: any[] = [],
+    filters: any[] = []
   ) => {
     const state = makeState(true, true);
     const store = mockStore({
@@ -595,6 +600,7 @@ describe('AnnotationManager selectors', () => {
         ...state.visState,
         annotations: [{...state.visState.annotations[0], kind: AnnotationKind.TEXT, ...changes}],
         layers,
+        filters,
         datasets: withDatasets
           ? {
               first: {id: 'first', label: 'Monarchs', fields: [{name: 'income', type: 'integer'}]},
@@ -805,6 +811,21 @@ describe('AnnotationManager selectors', () => {
     fireEvent.click(screen.getByText('average'));
     expect(store.getActions()).toEqual([
       VisStateActions.updateAnnotation('ruler-1', {readout: {...readout, operation: 'average'}})
+    ]);
+  });
+
+  test('selects the other bound of the same numeric filter', () => {
+    const readout = {type: 'range', filterId: 'depth', property: 'rangeMin'} as const;
+    const store = renderCaption(
+      {viewport, readout},
+      true,
+      [],
+      [{id: 'depth', type: 'range', name: ['elevation'], value: [0, 4], domain: [-5, 4]}]
+    );
+    fireEvent.click(screen.getByText('elevation / Lower bound'));
+    fireEvent.click(screen.getByText('elevation / Upper bound'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {readout: {...readout, property: 'rangeMax'}})
     ]);
   });
 
@@ -1036,6 +1057,222 @@ describe('AnnotationManager selectors', () => {
     expect(store.getActions()).toEqual([
       VisStateActions.updateAnnotation('ruler-1', {rulerStyle: {...DEFAULT_RULER_STYLE}})
     ]);
+  });
+
+  test('dashes a legacy ruler without opting it into styled distance', async () => {
+    const store = mockStore(makeState(false, true));
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Dash scale')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Solid'));
+    await userEvent.click(screen.getByText('Dashed'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {
+        lineStyle: {dash: 'dashed', dashScale: 1, cap: 'round'}
+      })
+    ]);
+  });
+
+  test('edits dash scale and line ends, and returns to a solid line', async () => {
+    const state = makeState(false, true);
+    const lineStyle = {dash: 'dotted', dashScale: 1, cap: 'round'} as const;
+    Object.assign(state.visState.annotations[0], {lineStyle});
+    const store = mockStore(state);
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    fireEvent.change(screen.getByLabelText('Dash scale'), {target: {value: '2'}});
+    fireEvent.blur(screen.getByLabelText('Dash scale'));
+    fireEvent.change(screen.getByLabelText('Dash scale'), {target: {value: '5'}});
+    fireEvent.blur(screen.getByLabelText('Dash scale'));
+    await userEvent.click(screen.getByText('Round'));
+    await userEvent.click(screen.getByText('Flat'));
+    await userEvent.click(screen.getByText('Dotted'));
+    await userEvent.click(screen.getByText('Solid'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, dashScale: 2}}),
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, cap: 'butt'}}),
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: undefined})
+    ]);
+  });
+
+  test('adds an end marker to a solid line without dropping the line style', async () => {
+    const store = mockStore(makeState(false, true));
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Marker size')).not.toBeInTheDocument();
+    const endRow = screen.getByText('End marker').parentElement as HTMLElement;
+    await userEvent.click(within(endRow).getByText('None'));
+    await userEvent.click(screen.getByText('Arrow'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {
+        lineStyle: {dash: 'solid', dashScale: 1, cap: 'round', endMarker: 'arrow'}
+      })
+    ]);
+  });
+
+  test('sizes markers and restores a plain line once the last marker is removed', async () => {
+    const state = makeState(false, true);
+    const lineStyle = {dash: 'solid', dashScale: 1, cap: 'round', startMarker: 'dot'} as const;
+    Object.assign(state.visState.annotations[0], {lineStyle});
+    const store = mockStore(state);
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    fireEvent.change(screen.getByLabelText('Marker size'), {target: {value: '2'}});
+    fireEvent.blur(screen.getByLabelText('Marker size'));
+    const startRow = screen.getByText('Start marker').parentElement as HTMLElement;
+    await userEvent.click(within(startRow).getByText('Dot'));
+    // The end marker shows None too; pick the option from the open list.
+    const noneOption = screen
+      .getAllByText('None')
+      .find(option => !option.closest('.item-selector__dropdown__value'));
+    await userEvent.click(noneOption as HTMLElement);
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, markerScale: 2}}),
+      VisStateActions.updateAnnotation('ruler-1', {lineStyle: undefined})
+    ]);
+  });
+
+  test('smooths a multi-segment ruler, sets how much, and offers no curve for one segment', () => {
+    const state = makeState(false, true);
+    Object.assign(state.visState.annotations[0], {waypoints: [[1, 1]]});
+    const store = mockStore(state);
+    const view = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Smoothness')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Smooth curve'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {smoothing: DEFAULT_RULER_SMOOTHING})
+    ]);
+    view.unmount();
+
+    const smooth = makeState(false, true);
+    Object.assign(smooth.visState.annotations[0], {waypoints: [[1, 1]], smoothing: 0.5});
+    const smoothStore = mockStore(smooth);
+    const smoothView = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={smoothStore}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    fireEvent.change(screen.getByLabelText('Smoothness'), {target: {value: '0.8'}});
+    fireEvent.blur(screen.getByLabelText('Smoothness'));
+    fireEvent.click(screen.getByLabelText('Smooth curve'));
+    expect(smoothStore.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {smoothing: 0.8}),
+      VisStateActions.updateAnnotation('ruler-1', {smoothing: undefined})
+    ]);
+    smoothView.unmount();
+
+    // One straight segment has no corner to round.
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={mockStore(makeState(false, true))}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Smooth curve')).not.toBeInTheDocument();
+  });
+
+  test('bends every segment into an arc, sets how far, and gives way to smoothing', () => {
+    const state = makeState(false, true);
+    Object.assign(state.visState.annotations[0], {waypoints: [[1, 1]]});
+    const store = mockStore(state);
+    const view = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Curvature')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Arc'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {
+        segmentCurvature: [DEFAULT_RULER_CURVATURE, DEFAULT_RULER_CURVATURE]
+      })
+    ]);
+    view.unmount();
+
+    const arcs = makeState(false, true);
+    Object.assign(arcs.visState.annotations[0], {waypoints: [[1, 1]], segmentCurvature: [0, 0.4]});
+    const arcStore = mockStore(arcs);
+    const arcView = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={arcStore}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.getByLabelText('Curvature')).toHaveValue(0.4);
+    fireEvent.change(screen.getByLabelText('Curvature'), {target: {value: '-0.3'}});
+    fireEvent.blur(screen.getByLabelText('Curvature'));
+    fireEvent.click(screen.getByLabelText('Arc'));
+    expect(arcStore.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {segmentCurvature: [-0.3, -0.3]}),
+      VisStateActions.updateAnnotation('ruler-1', {segmentCurvature: undefined})
+    ]);
+    arcView.unmount();
+
+    // Smoothing a path through waypoints takes precedence over its arcs.
+    const smooth = makeState(false, true);
+    Object.assign(smooth.visState.annotations[0], {
+      waypoints: [[1, 1]],
+      segmentCurvature: [0.4],
+      smoothing: 0.5
+    });
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={mockStore(smooth)}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.getByLabelText('Arc')).toBeDisabled();
+    expect(screen.queryByLabelText('Curvature')).not.toBeInTheDocument();
+  });
+
+  test('offers no dimension line for a multi-segment ruler', () => {
+    const state = makeState(false, true);
+    Object.assign(state.visState.annotations[0], {
+      rulerStyle: {...DEFAULT_RULER_STYLE},
+      waypoints: [[1, 1]]
+    });
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={mockStore(state)}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.getByLabelText('Offset (px)')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Dimension line')).not.toBeInTheDocument();
   });
 
   test('edits ruler formatting, dimension geometry, endpoint names and shared background with native controls', async () => {

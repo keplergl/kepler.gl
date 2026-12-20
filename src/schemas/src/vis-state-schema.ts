@@ -979,6 +979,7 @@ const annotationPropsV1 = {
   verticalScale: null,
   elevation: null,
   rulerStyle: null,
+  lineStyle: null,
   labelBackground: null,
   viewport: null,
   readout: null,
@@ -1006,6 +1007,9 @@ const annotationPropsV1 = {
   angle: null,
   radiusInMeters: null,
   endPoint: null,
+  waypoints: null,
+  smoothing: null,
+  segmentCurvature: null,
   showCustomText: null,
   showDistance: null
 };
@@ -1019,7 +1023,7 @@ export class AnnotationsSchema extends Schema {
         const {viewport, readout} = annotation;
         // Older loaders reject a geographic annotation containing the viewport-only readout key.
         const compatible =
-          readout && ['aggregate', 'layer', 'progress'].includes(readout.type)
+          readout && ['aggregate', 'layer', 'progress', 'range'].includes(readout.type)
             ? {...annotation, readout: undefined, presentationReadout: readout}
             : !viewport && readout
             ? {...annotation, readout: undefined, geographicReadout: readout}

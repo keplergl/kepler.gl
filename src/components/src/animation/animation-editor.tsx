@@ -110,7 +110,8 @@ type Selection =
     };
 
 type PropertyTarget = {
-  kind: 'Layer' | 'Annotation' | 'Group' | 'Data time';
+  kind: 'Layer' | 'Annotation' | 'Group' | 'Data time' | 'Filter';
+  rangeValue?: [number, number];
   timezone?: string;
   id: string;
   label: string;
@@ -942,12 +943,13 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
     const targets: PropertyTarget[] = [
       ...dataTimeTargets.map(
         (source): PropertyTarget => ({
-          kind: 'Data time',
+          kind: source.filter?.type === 'range' ? 'Filter' : 'Data time',
+          rangeValue: source.filter?.type === 'range' ? source.filter.value : undefined,
           timezone: source.timezone,
           id: source.id,
           label: source.label,
           config: {...source.config, isVisible: source.filter?.enabled !== false},
-          properties: [source.property],
+          properties: source.properties,
           save: onDataTimeChange && (transitions => onDataTimeChange(source, transitions))
         })
       ),
@@ -1089,6 +1091,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
       )
         return;
       const next = normalizeCameraTour({
+        ...cameraTour,
         stops: cameraTour.stops.map(stop =>
           stop.id === segment.stop.id ? {...stop, [segment.field]: nextDuration} : stop
         )
@@ -1292,7 +1295,9 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
           endValue: [current[0], current[1], current[2]]
         };
       } else {
-        const current = addLayer?.config.visConfig?.[property.name];
+        const current = propertyTarget.rangeValue
+          ? propertyTarget.rangeValue[property.name === 'rangeMin' ? 0 : 1]
+          : addLayer?.config.visConfig?.[property.name];
         const previousValue = typeof heldValue === 'number' ? heldValue : undefined;
         const initialValue =
           typeof current === 'number' && Number.isFinite(current)
@@ -1524,7 +1529,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                       Add camera stop from current view
                     </ToolbarButton>
                   )}
-                  {(['Layer', 'Group', 'Annotation', 'Data time'] as const).map(kind => {
+                  {(['Layer', 'Group', 'Annotation', 'Data time', 'Filter'] as const).map(kind => {
                     const editable = targets.filter(target => target.kind === kind && target.save);
                     return (
                       editable.length > 0 && (
@@ -1534,7 +1539,7 @@ export default function AnimationEditorFactory(RangeSlider: ReturnType<typeof Ra
                               ? 'Layer groups'
                               : kind === 'Data time'
                               ? kind
-                              : kind + 's'}
+                              : `${kind}s`}
                           </MenuHeading>
                           {editable.map(target => (
                             <ToolbarButton

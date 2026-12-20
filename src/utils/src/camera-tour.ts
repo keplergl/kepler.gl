@@ -10,10 +10,18 @@ const validDuration = (value: unknown): value is number =>
   value >= 0 &&
   value <= Number.MAX_SAFE_INTEGER;
 
-const durationOfStops = (stops: CameraTourStop[]) =>
+/** A looped tour with two or more stops travels from its last stop back to its first. */
+export const isClosedCameraTour = (tour: CameraTour | null | undefined): boolean =>
+  Boolean(tour?.loop && tour.stops.length > 1);
+
+/** Number of travel legs: one per stop when closed, otherwise one fewer. */
+const legCount = (stops: CameraTourStop[], closed: boolean) =>
+  closed ? stops.length : Math.max(0, stops.length - 1);
+
+const durationOfStops = (stops: CameraTourStop[], closed = false) =>
   stops.reduce(
     (total, stop, index) =>
-      total + stop.holdDurationMs + (index < stops.length - 1 ? stop.travelDurationMs : 0),
+      total + stop.holdDurationMs + (index < legCount(stops, closed) ? stop.travelDurationMs : 0),
     0
   );
 
@@ -45,11 +53,21 @@ export function normalizeCameraTour(value: unknown): CameraTour | null {
       travelDurationMs: stop.travelDurationMs
     });
   }
-  return stops.length && durationOfStops(stops) <= Number.MAX_SAFE_INTEGER ? {stops} : null;
+  const loop = (value as CameraTour).loop === true;
+  return stops.length && durationOfStops(stops, loop && stops.length > 1) <= Number.MAX_SAFE_INTEGER
+    ? loop
+      ? {stops, loop}
+      : {stops}
+    : null;
 }
 
+/**
+ * Total tour duration. A closed tour ends on arriving back at its first stop, so the first
+ * stop's hold plays once, at the start, and replaying from zero continues seamlessly.
+ */
 export function getCameraTourDuration(tour: CameraTour | null | undefined): number {
-  return durationOfStops(normalizeCameraTour(tour)?.stops || []);
+  const normalized = normalizeCameraTour(tour);
+  return normalized ? durationOfStops(normalized.stops, isClosedCameraTour(normalized)) : 0;
 }
 
 const shortestRotation = (from: number, to: number) =>
@@ -65,12 +83,16 @@ const zoomPanRate = (zoomChange: number, zoomRate: number, atEnd: boolean) =>
       (atEnd ? Math.expm1(zoomChange * Math.LN2) : -Math.expm1(-zoomChange * Math.LN2))
     : 0;
 
-/** Shared velocity at a waypoint, in camera units per millisecond. */
-function velocityAtStop(stops: CameraTourStop[], index: number): CameraSnapshot {
+/**
+ * Shared velocity at a waypoint, in camera units per millisecond. In a closed tour the
+ * neighbors wrap, so the first stop is smoothed between the last stop and the second one.
+ */
+function velocityAtStop(stops: CameraTourStop[], index: number, closed: boolean): CameraSnapshot {
   const velocity = {longitude: 0, latitude: 0, zoom: 0, bearing: 0, pitch: 0};
-  const previous = stops[index - 1];
-  const stop = stops[index];
-  const next = stops[index + 1];
+  const count = stops.length;
+  const previous = closed ? stops[(index - 1 + count) % count] : stops[index - 1];
+  const stop = stops[index % count];
+  const next = closed ? stops[(index + 1) % count] : stops[index + 1];
   if (
     !previous ||
     !next ||
@@ -154,6 +176,8 @@ function velocityAtStop(stops: CameraTourStop[], index: number): CameraSnapshot 
  * cuts and tour endpoints. The center moves in step with the view's scale, so zooming
  * keeps a fixed screen point. Longitude/bearing take the shortest rotation (180° ties go west).
  * Time clamps to the tour; NaN means its start. The final hold contributes to duration.
+ * A closed (`loop`) tour adds a leg from the last stop back to the first, using the last
+ * stop's travel time, and smooths through every stop as if the stops repeated forever.
  */
 export function evaluateCameraTour(
   tour: CameraTour | null | undefined,
@@ -162,8 +186,9 @@ export function evaluateCameraTour(
   const normalized = normalizeCameraTour(tour);
   if (!normalized) return null;
   const {stops} = normalized;
+  const closed = isClosedCameraTour(normalized);
   let remaining = Number.isNaN(elapsedMs) ? 0 : Math.max(0, elapsedMs);
-  for (let index = 0; index < stops.length - 1; index++) {
+  for (let index = 0; index < legCount(stops, closed); index++) {
     const stop = stops[index];
     if (remaining < stop.holdDurationMs) return {...stop.camera};
     remaining -= stop.holdDurationMs;
@@ -171,9 +196,9 @@ export function evaluateCameraTour(
       const fraction = remaining / stop.travelDurationMs;
       const eased = fraction * fraction * (3 - 2 * fraction);
       const from = stop.camera;
-      const to = stops[index + 1].camera;
-      const startVelocity = velocityAtStop(stops, index);
-      const endVelocity = velocityAtStop(stops, index + 1);
+      const to = stops[(index + 1) % stops.length].camera;
+      const startVelocity = velocityAtStop(stops, index, closed);
+      const endVelocity = velocityAtStop(stops, (index + 1) % stops.length, closed);
       const startWeight = fraction * (1 - fraction) ** 2 * stop.travelDurationMs;
       const endWeight = fraction ** 2 * (1 - fraction) * stop.travelDurationMs;
       const offset = (key: keyof CameraSnapshot) =>
@@ -213,5 +238,5 @@ export function evaluateCameraTour(
     }
     remaining -= stop.travelDurationMs;
   }
-  return {...stops[stops.length - 1].camera};
+  return {...stops[closed ? 0 : stops.length - 1].camera};
 }

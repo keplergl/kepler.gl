@@ -217,12 +217,22 @@ export function getSortingFunction(fieldType: string): typeof numberSort | undef
  * return as a string
  */
 export function preciseRound(num: number, decimals: number): string {
-  const t = Math.pow(10, decimals);
-  return (
-    Math.round(
-      num * t + (decimals > 0 ? 1 : 0) * (Math.sign(num) * (10 / Math.pow(100, decimals)))
-    ) / t
-  ).toFixed(decimals);
+  // Coerce as the previous num * 10^decimals did: null -> '0.0', undefined -> 'NaN', '1.24' -> '1.2'
+  const value = Number(num);
+  if (!Number.isFinite(value)) {
+    return value.toFixed(decimals);
+  }
+  // Shift the decimal point through the exponent instead of multiplying by 10^decimals, so
+  // 1.005 rounds to 1.01 (1.005 * 100 is 100.49999999999999) without adding a bias term.
+  // A bias of 10 / 100^decimals moved 1.24 up to 1.3 at one decimal.
+  const sign = Math.sign(value);
+  const [mantissa, exponent = '0'] = String(Math.abs(value)).split('e');
+  const shifted = Number(`${mantissa}e${Number(exponent) + decimals}`);
+  // Halves round away from zero with decimals (-1.25 -> -1.3). Whole numbers keep Math.round,
+  // which rounds halves up (-2.5 -> -2), as before.
+  const rounded = decimals > 0 ? sign * Math.round(shifted) : Math.round(sign * shifted);
+  const [roundedMantissa, roundedExponent = '0'] = String(rounded).split('e');
+  return Number(`${roundedMantissa}e${Number(roundedExponent) - decimals}`).toFixed(decimals);
 }
 
 /**
@@ -556,30 +566,43 @@ export function formatNumber(n: number, type?: string): string {
   }
 }
 
+// SI prefix -> power of ten
 const transformation = {
-  Y: Math.pow(10, 24),
-  Z: Math.pow(10, 21),
-  E: Math.pow(10, 18),
-  P: Math.pow(10, 15),
-  T: Math.pow(10, 12),
-  G: Math.pow(10, 9),
-  M: Math.pow(10, 6),
-  k: Math.pow(10, 3),
-  h: Math.pow(10, 2),
-  da: Math.pow(10, 1),
-  d: Math.pow(10, -1),
-  c: Math.pow(10, -2),
-  m: Math.pow(10, -3),
+  Y: 24,
+  Z: 21,
+  E: 18,
+  P: 15,
+  T: 12,
+  G: 9,
+  M: 6,
+  k: 3,
+  h: 2,
+  da: 1,
+  d: -1,
+  c: -2,
+  m: -3,
   // d3-format writes micro as 'µ' (U+00B5), not the Greek letter 'μ' (U+03BC)
-  µ: Math.pow(10, -6),
-  μ: Math.pow(10, -6),
-  n: Math.pow(10, -9),
-  p: Math.pow(10, -12),
-  f: Math.pow(10, -15),
-  a: Math.pow(10, -18),
-  z: Math.pow(10, -21),
-  y: Math.pow(10, -24)
+  µ: -6,
+  μ: -6,
+  n: -9,
+  p: -12,
+  f: -15,
+  a: -18,
+  z: -21,
+  y: -24
 };
+
+/**
+ * Multiply by 10^exponent by shifting the decimal exponent, so that '1.001k' gives 1001
+ * (1.001 * 1000 is 1000.9999999999999)
+ */
+function shiftDecimal(value: number, exponent: number): number {
+  if (!Number.isFinite(value)) {
+    return value * Math.pow(10, exponent);
+  }
+  const [mantissa, valueExponent] = value.toExponential().split('e');
+  return Number(`${mantissa}e${Number(valueExponent) + exponent}`);
+}
 
 /**
  * Convert a formatted number from string back to number
@@ -589,7 +612,7 @@ export function reverseFormatNumber(str: string): number {
   const strNum = str.trim().replace(/,/g, '');
   Object.entries(transformation).forEach(d => {
     if (strNum.includes(d[0])) {
-      returnValue = parseFloat(strNum) * d[1];
+      returnValue = shiftDecimal(parseFloat(strNum), d[1]);
       return true;
     }
     return false;

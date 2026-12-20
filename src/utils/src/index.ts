@@ -11,7 +11,21 @@ export {presentationTemplates, makePresentation, legacyReliefCaptions} from './p
 export {
   DEFAULT_RULER_STYLE,
   normalizeRulerStyle,
-  normalizeAnnotationLabelBackground
+  normalizeRulerWaypoints,
+  MAX_RULER_WAYPOINTS,
+  DEFAULT_RULER_SMOOTHING,
+  normalizeRulerSmoothing,
+  DEFAULT_RULER_CURVATURE,
+  normalizeRulerSegmentCurvature,
+  normalizeAnnotationLabelBackground,
+  DEFAULT_ANNOTATION_LINE_STYLE,
+  ANNOTATION_LINE_DASH_SCALE_RANGE,
+  ANNOTATION_LINE_MARKERS,
+  ANNOTATION_LINE_MARKER_SCALE_RANGE,
+  normalizeAnnotationLineStyle,
+  isDefaultAnnotationLineStyle,
+  hasAnnotationLineMarker,
+  getAnnotationLineDashArray
 } from './annotation-ruler';
 export {
   normalizeAnnotationViewport,
@@ -19,7 +33,12 @@ export {
   normalizeAnnotationCaption
 } from './annotation-caption';
 export {getCameraSnapshot, normalizeCameraBookmarks, cameraForMap} from './camera-utils';
-export {normalizeCameraTour, getCameraTourDuration, evaluateCameraTour} from './camera-tour';
+export {
+  normalizeCameraTour,
+  getCameraTourDuration,
+  evaluateCameraTour,
+  isClosedCameraTour
+} from './camera-tour';
 export {
   getLayerOpacityFactor,
   getAnnotationOpacityDuration,
@@ -30,6 +49,7 @@ export {
   getAnimatableProperties,
   DEFAULT_LAYER_ANIMATABLE_PROPS,
   normalizeLayerPropertyTransitions,
+  getRangeFilterProperties,
   getLayerPropertyTransitions,
   getLayerAnimationTracks,
   getLayerAnimationDuration,
@@ -215,6 +235,7 @@ export {
   compactArrowTable,
   arrowDataTypeToAnalyzerDataType,
   arrowDataTypeToFieldType,
+  getArrowTimeToMilliseconds,
   isArrowTable,
   isArrowFixedSizeList,
   isArrowStruct,

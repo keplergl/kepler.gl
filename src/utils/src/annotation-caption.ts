@@ -72,6 +72,13 @@ export function normalizeAnnotationReadout(value: unknown): AnnotationReadout | 
       ...(format ? {format} : {})
     };
   }
+  if (
+    readout.type === 'range' &&
+    named(readout.filterId) &&
+    (readout.property === 'rangeMin' || readout.property === 'rangeMax')
+  ) {
+    return {type: 'range', filterId: readout.filterId, property: readout.property};
+  }
   if (readout.type === 'layer' && named(readout.layerId) && named(readout.metric)) {
     return {type: 'layer', layerId: readout.layerId, metric: readout.metric};
   }

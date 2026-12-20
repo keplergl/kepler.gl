@@ -140,6 +140,14 @@ export function getAnnotationReadoutValues(
       const elapsed = animationTimeMs ?? 0;
       values[annotation.id] =
         Math.round(100 * Math.min(1, Math.max(0, elapsed / readout.durationMs))) + '%';
+    } else if (readout.type === 'range') {
+      const filter = filters.find(f => f.id === readout.filterId);
+      const value =
+        filter?.type === 'range' && filter.enabled !== false
+          ? filter.value?.[readout.property === 'rangeMin' ? 0 : 1]
+          : undefined;
+      values[annotation.id] =
+        typeof value === 'number' && Number.isFinite(value) ? number.format(value) : '—';
     } else if (readout.type === 'time') {
       values[annotation.id] =
         typeof time === 'number' && Number.isFinite(time) && Math.abs(time) <= 8.64e15

@@ -24,6 +24,7 @@ import {
   isLayerAgeStyle
 } from './layer-age-style';
 import {applyLegendDimming} from './layer-legend-highlight';
+import {getPatternMap} from './layer-pattern-utils';
 import {diffUpdateTriggers} from './layer-update';
 import {getMultilinePointOffset, textLabelDeckLayerId} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
@@ -75,6 +76,7 @@ import {
 import {
   AggregatedBin,
   ColorRange,
+  PatternRange,
   ColorUI,
   Field,
   Filter,
@@ -1253,6 +1255,41 @@ class Layer implements KeplerLayer {
     return this.getVisChannelScale(colorScale, colorDomain, colorRange.colors.map(hexToRgb));
   }
 
+  /**
+   * Scale for a pattern channel: field values to pattern type names. Values without
+   * a pattern return null, so the channel's null value (the default pattern) applies.
+   */
+  getPatternScale(
+    patternScale: string,
+    patternDomain: VisualChannelDomain,
+    patternRange: PatternRange | undefined
+  ): GetVisChannelScaleReturnType | null {
+    if (patternScale === SCALE_TYPES.customOrdinal) {
+      const domain: (string | number)[] = [];
+      const range: string[] = [];
+      getPatternMap(patternDomain, patternRange).forEach(([values, pattern]) =>
+        values.forEach(value => {
+          domain.push(value);
+          range.push(pattern);
+        })
+      );
+      const scale = getScaleFunction(SCALE_TYPES.ordinal, range, domain as string[], false);
+      scale.unknown(null);
+      return scale as GetVisChannelScaleReturnType;
+    }
+    const patterns = patternRange?.patterns;
+    if (!patterns?.length) {
+      return null;
+    }
+    const scale = this.getVisChannelScale(patternScale, patternDomain, patterns);
+    // d3 ordinal scales add unknown values to their domain; return null instead.
+    const ordinal = scale as unknown as {unknown?: (value: null) => void};
+    if (patternScale === SCALE_TYPES.ordinal && typeof ordinal?.unknown === 'function') {
+      ordinal.unknown(null);
+    }
+    return scale;
+  }
+
   accessVSFieldValue(_field, _indexKey) {
     return defaultGetFieldValue;
   }
@@ -1299,6 +1336,12 @@ class Layer implements KeplerLayer {
           const scaleFunction =
             channelScaleType === CHANNEL_SCALES.color
               ? this.getColorScale(
+                  this.config[scale],
+                  this.config[domain],
+                  this.config.visConfig[range]
+                )
+              : channelScaleType === CHANNEL_SCALES.pattern
+              ? this.getPatternScale(
                   this.config[scale],
                   this.config[domain],
                   this.config.visConfig[range]

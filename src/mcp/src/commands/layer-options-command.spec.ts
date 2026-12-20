@@ -553,3 +553,33 @@ describe('feature age styling', () => {
     }
   );
 });
+
+test('experimental H3 hillshade accepts only numeric fields and can be cleared', async () => {
+  const {ctx, dataset, layer, state, set, dispatch} = setup('hexagonId');
+  dataset.updateSchema({
+    fields: [
+      {name: 'hex_id', type: 'h3'},
+      {name: 'z', type: 'real'}
+    ],
+    rows: [['8928308280fffff', -3]]
+  });
+  layer.updateLayerConfig({columns: {hex_id: {value: 'hex_id', fieldIdx: 0}}});
+  const layerId = layer.id;
+  expect(await getLayerOptionsCommand(ctx).execute({} as any, {layerId})).toMatchObject({
+    data: {settings: {hillshadeField: {experimental: true, options: ['', 'z'], value: ''}}}
+  });
+  for (const options of [
+    {hillshadeField: 'hex_id'},
+    {hillshadeField: 'missing'},
+    {hillshadeIntensity: 3},
+    {hillshadeAzimuth: -1}
+  ])
+    expect(await set({layerId, options})).toMatchObject({success: false});
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(
+    await set({layerId, options: {hillshadeField: 'z', hillshadeIntensity: 1.1}})
+  ).toMatchObject({success: true});
+  expect(state().layers[0].config.visConfig).toMatchObject({hillshadeField: 'z', enable3d: false});
+  expect(await set({layerId, options: {hillshadeField: ''}})).toMatchObject({success: true});
+  expect(state().layers[0].config.visConfig.hillshadeField).toBe('');
+});

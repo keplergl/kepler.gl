@@ -343,6 +343,61 @@ test('all-scope summaries reuse normalized values across projected table wrapper
   expect(sum()).toBe('12');
 });
 
+test('range bounds and filtered counts follow forward and reverse export frames', async () => {
+  const table = new KeplerTable({info: {id: 'data'}, color: [0, 0, 0]});
+  await table.importData({
+    data: {
+      fields: [{name: 'n', type: 'integer', analyzerType: 'INT'}],
+      rows: [[-5000], [-1200], [0], [4000]]
+    }
+  });
+  const filter = {
+    id: 'depth',
+    type: 'range',
+    dataId: ['data'],
+    name: ['n'],
+    fieldIdx: [0],
+    enabled: true,
+    gpu: false,
+    domain: [-5000, 4000],
+    value: [0, 4000],
+    propertyTransitions: {
+      rangeMin: [
+        {
+          id: 'draw',
+          startTimeMs: 0,
+          endTimeMs: 1000,
+          startValue: 0,
+          endValue: -5000,
+          easing: 'linear'
+        }
+      ]
+    }
+  } as unknown as Filter;
+  table.filterTable([filter], []);
+  const items = [
+    {
+      ...caption,
+      id: 'min',
+      readout: {type: 'range', filterId: 'depth', property: 'rangeMin'} as const
+    },
+    {
+      ...caption,
+      id: 'max',
+      readout: {type: 'range', filterId: 'depth', property: 'rangeMax'} as const
+    },
+    {...caption, id: 'count', readout: {type: 'count', dataId: 'data'} as const}
+  ];
+  const at = (time: number, filters = [filter]) =>
+    getAnnotationReadoutValues(items, {datasets: {data: table}, filters}, time);
+  expect(at(500)).toEqual({min: '-2,500', max: '4,000', count: '3'});
+  expect(at(1000)).toEqual({min: '-5,000', max: '4,000', count: '4'});
+  expect(at(0)).toEqual({min: '0', max: '4,000', count: '2'});
+  expect(at(0, []).min).toBe('—');
+  expect(at(0, [{...filter, enabled: false}]).max).toBe('—');
+  expect(filter.value).toEqual([0, 4000]);
+});
+
 test('CPU time windows follow export and seek without changing editor rows', async () => {
   const table = new KeplerTable({info: {id: 'data'}, color: [0, 0, 0]});
   await table.importData({

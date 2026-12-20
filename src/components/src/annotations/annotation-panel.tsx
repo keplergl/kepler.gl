@@ -18,6 +18,8 @@ import {
   Annotation,
   RulerAnnotation,
   RulerStyle,
+  AnnotationLineStyle,
+  AnnotationLineMarker,
   PointAnnotation,
   AnnotationElevation,
   ElevationUnit
@@ -35,6 +37,7 @@ import {
 } from '@kepler.gl/constants';
 import {VisState} from '@kepler.gl/schemas';
 import {makePresentation, presentationTemplates} from '@kepler.gl/utils';
+import {getDataTimeTargets} from '../animation/data-time';
 import {getAnimationExportDuration} from '../modals/camera-tour-export';
 import {MapState} from '@kepler.gl/types';
 
@@ -76,6 +79,14 @@ import {
   hexToRgb,
   rgbToHex,
   DEFAULT_RULER_STYLE,
+  DEFAULT_RULER_SMOOTHING,
+  DEFAULT_RULER_CURVATURE,
+  normalizeRulerSegmentCurvature,
+  DEFAULT_ANNOTATION_LINE_STYLE,
+  ANNOTATION_LINE_DASH_SCALE_RANGE,
+  ANNOTATION_LINE_MARKER_SCALE_RANGE,
+  isDefaultAnnotationLineStyle,
+  hasAnnotationLineMarker,
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION
 } from '@kepler.gl/utils';
@@ -508,6 +519,12 @@ function RulerSettings({
   const style = annotation.rulerStyle;
   const patch = (changes: Partial<RulerStyle>) =>
     onChange({rulerStyle: {...DEFAULT_RULER_STYLE, ...style, ...changes}});
+  const segmentCount = (annotation.waypoints?.length ?? 0) + 1;
+  const curvature = normalizeRulerSegmentCurvature(annotation.segmentCurvature, segmentCount);
+  const isSmoothed = Boolean(annotation.smoothing && annotation.waypoints?.length);
+  // The panel bends every segment alike; 0 makes the whole path straight.
+  const setCurvature = (value: number) =>
+    onChange({segmentCurvature: value ? Array(segmentCount).fill(value) : undefined});
   const row = (id: string, fallback: string, control: (name: string) => React.ReactNode) => {
     const name = label(id, fallback);
     return (
@@ -539,8 +556,131 @@ function RulerSettings({
         }}
       />
     ));
+  const lineStyle = annotation.lineStyle ?? DEFAULT_ANNOTATION_LINE_STYLE;
+  // A plain solid line drops the field to keep the legacy stroke.
+  const patchLineStyle = (changes: Partial<AnnotationLineStyle>) => {
+    const next = {...lineStyle, ...changes};
+    onChange({lineStyle: isDefaultAnnotationLineStyle(next) ? undefined : next});
+  };
+  const markerOptions = [
+    {id: 'none', label: label('lineMarkerNone', 'None')},
+    {id: 'arrow', label: label('lineMarkerArrow', 'Arrow')},
+    {id: 'openArrow', label: label('lineMarkerOpenArrow', 'Open arrow')},
+    {id: 'tick', label: label('lineMarkerTick', 'Tick')},
+    {id: 'dot', label: label('lineMarkerDot', 'Dot')}
+  ];
   return (
     <>
+      {select(
+        'lineDash',
+        'Line style',
+        lineStyle.dash,
+        [
+          {id: 'solid', label: label('lineSolid', 'Solid')},
+          {id: 'dashed', label: label('lineDashed', 'Dashed')},
+          {id: 'dotted', label: label('lineDotted', 'Dotted')},
+          {id: 'dashDot', label: label('lineDashDot', 'Dash-dot')},
+          {id: 'longDash', label: label('lineLongDash', 'Long dash')}
+        ],
+        dash => patchLineStyle({dash: dash as AnnotationLineStyle['dash']})
+      )}
+      {lineStyle.dash !== 'solid' ? (
+        <>
+          {row('lineDashScale', 'Dash scale', name => (
+            <CaptionMarginInput
+              label={name}
+              value={lineStyle.dashScale}
+              min={ANNOTATION_LINE_DASH_SCALE_RANGE[0]}
+              max={ANNOTATION_LINE_DASH_SCALE_RANGE[1]}
+              step={0.25}
+              onChange={dashScale => patchLineStyle({dashScale})}
+            />
+          ))}
+          {select(
+            'lineCap',
+            'Line ends',
+            lineStyle.cap,
+            [
+              {id: 'round', label: label('lineCapRound', 'Round')},
+              {id: 'butt', label: label('lineCapFlat', 'Flat')}
+            ],
+            cap => patchLineStyle({cap: cap as AnnotationLineStyle['cap']})
+          )}
+        </>
+      ) : null}
+      {select(
+        'lineStartMarker',
+        'Start marker',
+        lineStyle.startMarker ?? 'none',
+        markerOptions,
+        marker => patchLineStyle({startMarker: marker as AnnotationLineMarker})
+      )}
+      {select('lineEndMarker', 'End marker', lineStyle.endMarker ?? 'none', markerOptions, marker =>
+        patchLineStyle({endMarker: marker as AnnotationLineMarker})
+      )}
+      {hasAnnotationLineMarker(lineStyle)
+        ? row('lineMarkerScale', 'Marker size', name => (
+            <CaptionMarginInput
+              label={name}
+              value={lineStyle.markerScale ?? 1}
+              min={ANNOTATION_LINE_MARKER_SCALE_RANGE[0]}
+              max={ANNOTATION_LINE_MARKER_SCALE_RANGE[1]}
+              step={0.25}
+              onChange={markerScale => patchLineStyle({markerScale})}
+            />
+          ))
+        : null}
+      {row('arc', 'Arc', name => (
+        <StyledRulerSwitch
+          id={`annotation-${annotation.id}-arc`}
+          aria-label={name}
+          checked={Boolean(curvature)}
+          // Smoothing a path through waypoints takes precedence over its arcs.
+          disabled={isSmoothed}
+          onChange={event => setCurvature(event.target.checked ? DEFAULT_RULER_CURVATURE : 0)}
+        />
+      ))}
+      {curvature && !isSmoothed
+        ? row('curvature', 'Curvature', name => (
+            <CaptionMarginInput
+              label={name}
+              value={curvature.find(Boolean) ?? DEFAULT_RULER_CURVATURE}
+              min={-1}
+              max={1}
+              step={0.05}
+              precision={2}
+              onChange={setCurvature}
+            />
+          ))
+        : null}
+      {/* Only a path with a waypoint has a corner to round. */}
+      {annotation.waypoints?.length ? (
+        <>
+          {row('smoothCurve', 'Smooth curve', name => (
+            <StyledRulerSwitch
+              id={`annotation-${annotation.id}-smoothCurve`}
+              aria-label={name}
+              checked={Boolean(annotation.smoothing)}
+              onChange={event =>
+                onChange({smoothing: event.target.checked ? DEFAULT_RULER_SMOOTHING : undefined})
+              }
+            />
+          ))}
+          {annotation.smoothing
+            ? row('smoothing', 'Smoothness', name => (
+                <CaptionMarginInput
+                  label={name}
+                  value={annotation.smoothing ?? DEFAULT_RULER_SMOOTHING}
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  precision={2}
+                  onChange={smoothing => onChange({smoothing})}
+                />
+              ))
+            : null}
+        </>
+      ) : null}
       {row('styledDistance', 'Styled distance', name => (
         <StyledRulerSwitch
           id={`annotation-${annotation.id}-styledDistance`}
@@ -599,14 +739,17 @@ function RulerSettings({
               onChange={offset => patch({offset})}
             />
           ))}
-          {row('dimensionLine', 'Dimension line', name => (
-            <StyledRulerSwitch
-              id={`annotation-${annotation.id}-dimensionLine`}
-              aria-label={name}
-              checked={style.dimensionLine}
-              onChange={event => patch({dimensionLine: event.target.checked})}
-            />
-          ))}
+          {/* A dimension line offsets one straight measurement, not a multi-segment path. */}
+          {annotation.waypoints?.length
+            ? null
+            : row('dimensionLine', 'Dimension line', name => (
+                <StyledRulerSwitch
+                  id={`annotation-${annotation.id}-dimensionLine`}
+                  aria-label={name}
+                  checked={style.dimensionLine}
+                  onChange={event => patch({dimensionLine: event.target.checked})}
+                />
+              ))}
           {(['startLabel', 'endLabel'] as const).map(key =>
             row(key, key === 'startLabel' ? 'Start name' : 'End name', name => (
               <StyledCaptionInput
@@ -878,6 +1021,7 @@ function ElevationSettings({
 function CaptionSettings({
   durationMs,
   layers = [],
+  filters = [],
   annotation,
   datasets,
   intl,
@@ -886,6 +1030,7 @@ function CaptionSettings({
   annotation: Annotation;
   datasets: VisState['datasets'];
   layers?: VisState['layers'];
+  filters?: VisState['filters'];
   durationMs: number;
   intl: IntlShape;
   onChange: (changes: Partial<Annotation>) => void;
@@ -930,8 +1075,26 @@ function CaptionSettings({
       metric: metric.id
     }))
   );
+  const ranges = getDataTimeTargets({filters}).flatMap(({filter, label, properties}) =>
+    filter?.type === 'range'
+      ? properties.flatMap(({name, label: bound}) =>
+          name === 'rangeMin' || name === 'rangeMax'
+            ? [
+                {
+                  id: JSON.stringify([filter.id, name]),
+                  label: label + ' / ' + bound,
+                  readout: {type: 'range', filterId: filter.id, property: name} as const
+                }
+              ]
+            : []
+        )
+      : []
+  );
   const source = annotation.readout;
   const sources = [
+    ...(ranges.length || source?.type === 'range'
+      ? [{id: 'range', label: label('range', 'Filter bound')}]
+      : []),
     ...(numeric.length || source?.type === 'aggregate'
       ? [{id: 'aggregate', label: label('aggregate', 'Statistic')}]
       : []),
@@ -1053,6 +1216,7 @@ function CaptionSettings({
                       operation: 'sum'
                     }
                   });
+                if (source === 'range' && ranges.length) onChange({readout: ranges[0].readout});
                 if (source === 'layer' && metrics.length)
                   onChange({
                     readout: {type: 'layer', layerId: metrics[0].layerId, metric: metrics[0].metric}
@@ -1109,6 +1273,26 @@ function CaptionSettings({
                 format => onChange({readout: {...source, format}})
               )}
             </>
+          ) : source?.type === 'range' ? (
+            <StyledConfigRow>
+              <StyledConfigLabel id={annotation.id + '-readout-range'}>
+                {label('range', 'Filter bound')}
+              </StyledConfigLabel>
+              <StyledSelect
+                aria-labelledby={annotation.id + '-readout-range'}
+                {...selectProps}
+                searchable
+                options={ranges}
+                selectedItems={ranges.find(
+                  o =>
+                    o.readout.filterId === source.filterId && o.readout.property === source.property
+                )}
+                onChange={id => {
+                  const opt = ranges.find(o => o.id === id);
+                  if (opt) onChange({readout: opt.readout});
+                }}
+              />
+            </StyledConfigRow>
           ) : source?.type === 'layer' ? (
             <StyledConfigRow>
               <StyledConfigLabel id={annotation.id + '-readout-metric'}>
@@ -1661,6 +1845,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                       {annotation.kind === AnnotationKind.TEXT ? (
                         <CaptionSettings
                           layers={visState.layers}
+                          filters={visState.filters}
                           durationMs={durationMs}
                           annotation={annotation}
                           datasets={visState.datasets}
@@ -1831,6 +2016,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                       {annotation.kind !== AnnotationKind.TEXT ? (
                         <CaptionSettings
                           layers={visState.layers}
+                          filters={visState.filters}
                           durationMs={durationMs}
                           annotation={annotation}
                           datasets={visState.datasets}

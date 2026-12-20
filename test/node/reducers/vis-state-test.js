@@ -8207,7 +8207,10 @@ testPolygonDomainModes('S2, A5 and Geohash polygon filters use cell centers', (t
   state = reducer(state, VisStateActions.setFeatures([polygon]));
 
   for (const type of types) {
-    t.ok(EDITOR_AVAILABLE_LAYERS.includes(type), `${type} is selectable in the polygon layer picker`);
+    t.ok(
+      EDITOR_AVAILABLE_LAYERS.includes(type),
+      `${type} is selectable in the polygon layer picker`
+    );
     const layer = state.layers.find(candidate => candidate.id === type);
     state = reducer(
       state,
@@ -8216,7 +8219,11 @@ testPolygonDomainModes('S2, A5 and Geohash polygon filters use cell centers', (t
     t.deepEqual(layerDataIndexes(state, layer), [2], `${type} selects the cell centered inside`);
   }
   state = reducer(state, VisStateActions.applyCPUFilter(dataId));
-  t.deepEqual(state.datasets[dataId].filteredIdxCPU, [2], 'filtered export uses the selected cells');
+  t.deepEqual(
+    state.datasets[dataId].filteredIdxCPU,
+    [2],
+    'filtered export uses the selected cells'
+  );
 
   const s2 = state.layers.find(layer => layer.id === 's2');
   state = reducer(
@@ -8230,7 +8237,11 @@ testPolygonDomainModes('S2, A5 and Geohash polygon filters use cell centers', (t
   );
   state = reducer(state, VisStateActions.setFilter(0, 'enabled', false));
   state = reducer(state, VisStateActions.setFilter(0, 'enabled', true));
-  t.deepEqual(state.datasets[dataId].filteredIndexByLayer.s2, [3], 'reapplying uses the new column');
+  t.deepEqual(
+    state.datasets[dataId].filteredIndexByLayer.s2,
+    [3],
+    'reapplying uses the new column'
+  );
 
   t.end();
 });
@@ -8862,6 +8873,39 @@ test('#uiStateReducer -> SET_FEATURES/SET_SELECTED_FEATURE/DELETE_FEATURE', t =>
   );
 
   t.equal(newState.editor.mode, EDITOR_MODES.EDIT, 'Editor mode should be set to edit_vertex');
+  t.end();
+});
+
+test('#visStateReducer -> SET_FEATURES lasso applies a filter and then returns to edit mode', t => {
+  const lasso = {
+    type: 'Feature',
+    id: 'lasso-1',
+    properties: {shape: 'Lasso', isClosed: true},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 0]
+        ]
+      ]
+    }
+  };
+  let state = reducer(INITIAL_VIS_STATE, VisStateActions.setEditorMode(EDITOR_MODES.DRAW_LASSO));
+  state = reducer(state, VisStateActions.setFeatures([lasso]));
+  t.equal(
+    state.editor.mode,
+    EDITOR_MODES.DRAW_LASSO,
+    'A lasso should not switch to edit mode before its filter is applied'
+  );
+
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(lasso));
+  t.equal(state.filters.length, 1, 'The lasso should be added as a filter');
+  t.equal(state.filters[0].type, 'polygon', 'The lasso filter should be a polygon filter');
+  t.deepEqual(state.editor.features, [], 'The lasso should move from sketches to the filter');
+  t.equal(state.editor.mode, EDITOR_MODES.EDIT, 'Applying the filter should return to edit mode');
   t.end();
 });
 

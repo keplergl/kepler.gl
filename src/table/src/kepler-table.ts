@@ -40,6 +40,7 @@ import {
   isNumber,
   naturalBreaks,
   timeToUnixMilli,
+  getArrowTimeToMilliseconds,
   createDataContainer,
   ArrowDataContainer,
   DataForm,
@@ -456,6 +457,7 @@ class KeplerTable<F extends Field = Field> {
     // Row snapshots must not pass leftover arrowTable into RowDataContainer.
     const dataContainerData = isRowSnapshot ? data.rows : data.arrowTable ?? data.cols ?? data.rows;
 
+    const timeUnitsBefore = this.fields.map((_, i) => getArrowTimeUnit(this.dataContainer, i));
     if (typeof this.dataContainer.update === 'function') {
       this.dataContainer.update(dataContainerData, {
         geoArrowBinaryData: data.geoArrowBinaryData
@@ -466,6 +468,10 @@ class KeplerTable<F extends Field = Field> {
         inputDataFormat: DataForm.ROWS_ARRAY
       });
     }
+
+    const timeUnitChanged = this.fields.map(
+      (_, i) => getArrowTimeUnit(this.dataContainer, i) !== timeUnitsBefore[i]
+    );
 
     // Column snapshots can reorder or replace rows without changing the schema,
     // invalidating row-indexed timestamp mappings. Collect only already-cached
@@ -485,16 +491,19 @@ class KeplerTable<F extends Field = Field> {
         };
       }) as F[];
       this.gpuFilter = getGpuFilterProps([], this.id, this.fields, undefined);
-    } else if (timestampFieldsToRebuild.length) {
+    } else if (timestampFieldsToRebuild.length || timeUnitChanged.some(Boolean)) {
       // getColumnFilterProps returns existing filterProps without recomputing.
       // Remove the stale cache so it reads the new snapshot, while preserving
       // the GPU filter configuration and channels across column updates.
-      this.fields = this.fields.map(f => {
-        if (f.type !== ALL_FIELD_TYPES.timestamp || !f.filterProps) {
+      this.fields = this.fields.map((f, i) => {
+        if (f.type !== ALL_FIELD_TYPES.timestamp || (!f.filterProps && !timeUnitChanged[i])) {
           return f;
         }
         const {filterProps: _filterProps, ...rest} = f;
-        return rest;
+        // Accessors convert by Arrow Time unit, so rebind them when it changes.
+        return timeUnitChanged[i]
+          ? {...rest, valueAccessor: getFieldValueAccessor(f, i, this.dataContainer)}
+          : rest;
       }) as F[];
     }
 
@@ -1301,6 +1310,12 @@ function fieldNamesMatch(current: {name: string}[], incoming: {name: string}[]):
   return current.every((field, i) => field.name === incoming[i].name);
 }
 
+/** The Arrow Time unit of a column, or undefined for any other column. */
+function getArrowTimeUnit(dc: DataContainerInterface, fieldIdx: number): unknown {
+  const type = (dc.getColumn?.(fieldIdx) as {type?: {unit?: unknown}} | undefined)?.type;
+  return getArrowTimeToMilliseconds(type) ? type?.unit : undefined;
+}
+
 /**
  * Arrow Int64/Uint64 columns yield JS BigInt. Detect from the column type once
  * at bind time so other columns keep the existing accessor with no extra checks.
@@ -1318,6 +1333,15 @@ export function getFieldValueAccessor<
 >(f: F, i: number, dc: DataContainerInterface) {
   if (f.type === ALL_FIELD_TYPES.timestamp) {
     const format = f.format || '';
+    // Arrow Time columns store units since midnight; read them as milliseconds.
+    // The container keeps the raw units for numeric fields and row edits.
+    const timeToMilliseconds = getArrowTimeToMilliseconds(
+      (dc.getColumn?.(i) as {type?: unknown} | undefined)?.type
+    );
+    if (timeToMilliseconds) {
+      // The Arrow type, not the field format, defines the unit.
+      return (d: {index: number} | any[]) => timeToMilliseconds(readFieldValue(i, dc, d));
+    }
     return (d: {index: number} | any[]) => timeToUnixMilli(readFieldValue(i, dc, d), format);
   }
   if (columnContainsBigInts(f) || isInt64ArrowColumn(dc, i)) {

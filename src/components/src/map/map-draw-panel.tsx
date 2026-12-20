@@ -19,7 +19,8 @@ import {
   LineString,
   Polygon,
   Rectangle,
-  Circle
+  Circle,
+  Lasso
 } from '../common/icons';
 import {MapControlButton} from '../common/styled-components';
 import ToolbarItem from '../common/toolbar-item';
@@ -73,6 +74,7 @@ function MapDrawPanelFactory(
     innerPolygon: Polygon,
     rectangle: Rectangle,
     circle: Circle,
+    lasso: Lasso,
     point: DrawPoint,
     line: LineString,
     copy: Copy,
@@ -155,6 +157,13 @@ function MapDrawPanelFactory(
                 label="toolbar.circle"
                 icon={actionIcons.circle}
                 active={editor.mode === EDITOR_MODES.DRAW_CIRCLE}
+              />
+              <ToolbarItem
+                className="draw-lasso"
+                onClick={() => onSetEditorMode(EDITOR_MODES.DRAW_LASSO)}
+                label="toolbar.lasso"
+                icon={actionIcons.lasso}
+                active={editor.mode === EDITOR_MODES.DRAW_LASSO}
               />
               {enableSketches ? (
                 <>

@@ -428,6 +428,82 @@ describe('AnnotationText ruler labels', () => {
     });
   });
 
+  test.each([
+    ['on the ruler', false, 0],
+    ['on a dimension line', true, 24]
+  ])('lifts the midpoint label clear of large end markers %s', (_, dimensionLine, markerShift) => {
+    // A 100px ruler whose arrowheads reach 28px to each side of the line.
+    const {container} = renderRulerText(
+      makeRuler({
+        endPoint: [10, 0],
+        rulerStyle: {...DEFAULT_RULER_STYLE, dimensionLine, offset: 24},
+        lineStyle: {
+          dash: 'solid',
+          cap: 'round',
+          dashScale: 1,
+          startMarker: 'arrow',
+          endMarker: 'arrow',
+          markerScale: 4
+        }
+      } as Partial<Annotation>)
+    );
+    const transform =
+      container.querySelector<HTMLElement>('[data-annotation-part="text"]')?.style.transform ?? '';
+    const lift = -Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1]);
+    expect(lift).toBeGreaterThan(markerShift + 28);
+  });
+
+  test('ignores a saved dimension line on a multi-segment ruler, which never draws one', () => {
+    const liftFor = (dimensionLine: boolean) => {
+      const {container, unmount} = renderRulerText(
+        makeRuler({
+          endPoint: [10, 0],
+          waypoints: [[5, 0]],
+          rulerStyle: {...DEFAULT_RULER_STYLE, dimensionLine, offset: 24},
+          lineStyle: {
+            dash: 'solid',
+            cap: 'round',
+            dashScale: 1,
+            startMarker: 'arrow',
+            endMarker: 'arrow',
+            markerScale: 4
+          }
+        } as Partial<Annotation>)
+      );
+      const transform =
+        container.querySelector<HTMLElement>('[data-annotation-part="text"]')?.style.transform ??
+        '';
+      unmount();
+      return -Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1]);
+    };
+    expect(liftFor(true)).toBe(liftFor(false));
+  });
+
+  test('lifts endpoint labels clear of markers moved by a dimension line, keeping them attached', () => {
+    const {container} = renderRulerText(
+      makeRuler({
+        endPoint: [10, 0],
+        rulerStyle: {
+          ...DEFAULT_RULER_STYLE,
+          dimensionLine: true,
+          placement: 'above',
+          offset: 24,
+          startLabel: 'A',
+          endLabel: 'B'
+        },
+        lineStyle: {dash: 'solid', cap: 'round', dashScale: 1, endMarker: 'arrow'}
+      } as Partial<Annotation>)
+    );
+    const [start, end]: HTMLElement[] = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-annotation-part="endpoint-label"]')
+    );
+    // The end arrow sits 24px above the endpoint and reaches 7px past that.
+    expect(end).toHaveStyle({left: '600px'});
+    expect(parseFloat(end.style.top)).toBeLessThan(300 - 24 - 7);
+    // Without a marker, the start label keeps its usual spot above its endpoint.
+    expect(start).toHaveStyle({left: '500px', top: '290px'});
+  });
+
   test('can show only distance, or no midpoint text at all while leaving shape rendering separate', () => {
     const distanceOnly = renderRulerText(makeRuler({showCustomText: false}));
     expect(screen.getByText('Length: 111.20 km')).toBeInTheDocument();

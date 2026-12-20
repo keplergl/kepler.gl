@@ -387,6 +387,75 @@ test('#AnnotationsSchema -> styled rulers preserve presentation and endpoints', 
   t.end();
 });
 
+test('#AnnotationsSchema -> ruler line styles round-trip and old readers ignore them', t => {
+  const lineStyle = {dash: 'dotted', dashScale: 1.5, cap: 'butt'};
+  const dashed = makeRulerAnnotation({lineStyle});
+  const legacy = makeRulerAnnotation({id: 'legacy'});
+  const {visState} = visStateSchemaV1.save({annotations: [dashed, legacy]});
+  const wire = JSON.parse(JSON.stringify(visState));
+  const loaded = visStateSchemaV1.load(wire).visState.annotations;
+  t.deepEqual(loaded[0].lineStyle, lineStyle, 'line style round-trips');
+  t.notOk('rulerStyle' in loaded[0], 'a dashed line does not opt in to styled distance');
+  t.notOk('lineStyle' in loaded[1], 'legacy ruler stays solid');
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const old = oldSchema.load(wire.annotations).annotations[0];
+  t.notOk('lineStyle' in old, 'old readers ignore the new field');
+  t.deepEqual(old.endPoint, dashed.endPoint, 'old readers still load the ruler');
+  t.end();
+});
+
+test('#AnnotationsSchema -> ruler waypoints round-trip and old readers keep a straight ruler', t => {
+  const waypoints = [
+    [-122.395, 37.8],
+    [-122.395, 37.805, 50]
+  ];
+  const path = makeRulerAnnotation({waypoints});
+  const legacy = makeRulerAnnotation({id: 'legacy'});
+  const {visState} = visStateSchemaV1.save({annotations: [path, legacy]});
+  const wire = JSON.parse(JSON.stringify(visState));
+  const loaded = visStateSchemaV1.load(wire).visState.annotations;
+  t.deepEqual(loaded[0].waypoints, waypoints, 'waypoints round-trip in order');
+  t.notOk('waypoints' in loaded[1], 'a straight ruler saves no waypoints');
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const old = oldSchema.load(wire.annotations).annotations[0];
+  t.deepEqual(
+    [old.anchorPoint, old.endPoint],
+    [path.anchorPoint, path.endPoint],
+    'old readers still load the first and last points'
+  );
+  t.end();
+});
+
+test('#AnnotationsSchema -> ruler smoothing round-trips and old readers keep the straight path', t => {
+  const curve = makeRulerAnnotation({waypoints: [[-122.395, 37.8]], smoothing: 0.6});
+  const straight = makeRulerAnnotation({id: 'straight', waypoints: [[-122.395, 37.8]]});
+  const {visState} = visStateSchemaV1.save({annotations: [curve, straight]});
+  const wire = JSON.parse(JSON.stringify(visState));
+  const loaded = visStateSchemaV1.load(wire).visState.annotations;
+  t.equal(loaded[0].smoothing, 0.6, 'smoothing round-trips');
+  t.notOk('smoothing' in loaded[1], 'a straight path saves no smoothing');
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const old = oldSchema.load(wire.annotations).annotations[0];
+  t.notOk('smoothing' in old, 'old readers ignore the curve');
+  t.deepEqual(old.endPoint, curve.endPoint, 'old readers still load the ruler');
+  t.end();
+});
+
+test('#AnnotationsSchema -> ruler arcs round-trip and old readers keep the straight path', t => {
+  const arc = makeRulerAnnotation({waypoints: [[-122.395, 37.8]], segmentCurvature: [0.3, -0.2]});
+  const straight = makeRulerAnnotation({id: 'straight', waypoints: [[-122.395, 37.8]]});
+  const {visState} = visStateSchemaV1.save({annotations: [arc, straight]});
+  const wire = JSON.parse(JSON.stringify(visState));
+  const loaded = visStateSchemaV1.load(wire).visState.annotations;
+  t.deepEqual(loaded[0].segmentCurvature, [0.3, -0.2], 'arcs round-trip');
+  t.notOk('segmentCurvature' in loaded[1], 'a straight path saves no arcs');
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const old = oldSchema.load(wire.annotations).annotations[0];
+  t.notOk('segmentCurvature' in old, 'old readers ignore the arcs');
+  t.deepEqual(old.endPoint, arc.endPoint, 'old readers still load the ruler');
+  t.end();
+});
+
 test('#AnnotationsSchema -> point elevation round-trips independently from drawing altitude', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

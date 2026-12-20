@@ -131,18 +131,34 @@ describe('annotationContextMenuItems', () => {
   test('offers add on an editable map and hide once annotations exist', () => {
     expect(
       annotationContextMenuItems({annotationsEnabled: true, readOnly: false, annotationCount: 0})
-    ).toEqual({showAddAnnotation: true, showAnnotationToggle: false, annotationsVisible: false});
+    ).toEqual({
+      showAddAnnotation: true,
+      showMeasureDistance: true,
+      showAnnotationToggle: false,
+      annotationsVisible: false
+    });
     expect(
       annotationContextMenuItems({annotationsEnabled: true, readOnly: false, annotationCount: 2})
-    ).toEqual({showAddAnnotation: true, showAnnotationToggle: true, annotationsVisible: true});
+    ).toEqual({
+      showAddAnnotation: true,
+      showMeasureDistance: true,
+      showAnnotationToggle: true,
+      annotationsVisible: true
+    });
   });
 
   test('hides add on a read-only map and both actions when annotations are off', () => {
     expect(
       annotationContextMenuItems({annotationsEnabled: true, readOnly: true, annotationCount: 1})
-    ).toEqual({showAddAnnotation: false, showAnnotationToggle: true, annotationsVisible: true});
+    ).toEqual({
+      showAddAnnotation: false,
+      showMeasureDistance: false,
+      showAnnotationToggle: true,
+      annotationsVisible: true
+    });
     expect(annotationContextMenuItems({annotationsEnabled: false, annotationCount: 3})).toEqual({
       showAddAnnotation: false,
+      showMeasureDistance: false,
       showAnnotationToggle: false,
       annotationsVisible: true
     });
@@ -155,21 +171,36 @@ describe('annotationContextMenuItems', () => {
         annotationCount: 2,
         hiddenAnnotationCount: 2
       })
-    ).toEqual({showAddAnnotation: true, showAnnotationToggle: true, annotationsVisible: false});
+    ).toEqual({
+      showAddAnnotation: true,
+      showMeasureDistance: true,
+      showAnnotationToggle: true,
+      annotationsVisible: false
+    });
     expect(
       annotationContextMenuItems({
         annotationsEnabled: true,
         annotationCount: 2,
         hiddenAnnotationCount: 1
       })
-    ).toEqual({showAddAnnotation: true, showAnnotationToggle: true, annotationsVisible: true});
+    ).toEqual({
+      showAddAnnotation: true,
+      showMeasureDistance: true,
+      showAnnotationToggle: true,
+      annotationsVisible: true
+    });
     expect(
       annotationContextMenuItems({
         annotationsEnabled: true,
         annotationCount: 0,
         hiddenAnnotationCount: 0
       })
-    ).toEqual({showAddAnnotation: true, showAnnotationToggle: false, annotationsVisible: false});
+    ).toEqual({
+      showAddAnnotation: true,
+      showMeasureDistance: true,
+      showAnnotationToggle: false,
+      annotationsVisible: false
+    });
   });
 });
 
