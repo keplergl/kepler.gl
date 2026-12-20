@@ -163,7 +163,12 @@ function distanceToSegment([px, py]: ScreenPoint, [ax, ay]: ScreenPoint, [bx, by
  * `tolerance` pixels of every drawn point. Both ends are always kept.
  */
 export function simplifyStroke(points: ScreenPoint[], tolerance: number): ScreenPoint[] {
-  if (points.length < 3) return points;
+  return simplifyStrokeIndices(points, tolerance).map(index => points[index]);
+}
+
+/** The indices of the points simplifyStroke keeps, in order. */
+function simplifyStrokeIndices(points: ScreenPoint[], tolerance: number): number[] {
+  if (points.length < 3) return points.map((_, index) => index);
   const keep = new Array<boolean>(points.length).fill(false);
   keep[0] = keep[points.length - 1] = true;
   const stack: [number, number][] = [[0, points.length - 1]];
@@ -183,17 +188,52 @@ export function simplifyStroke(points: ScreenPoint[], tolerance: number): Screen
       stack.push([first, farthest], [farthest, last]);
     }
   }
-  return points.filter((_, index) => keep[index]);
+  return keep.flatMap((kept, index) => (kept ? [index] : []));
 }
 
 /**
- * The ruler points of a finished freehand stroke, in screen pixels: simplified until it
- * fits in one ruler, then placed on the map. Null for a stroke short enough to be a click,
- * or one with fewer than two points on the map.
+ * Add back stroke samples wherever two kept points are more than 180° of longitude apart
+ * along the stroke: a ruler joins its points the shorter way round, which would then run
+ * against the stroke. `travel` is each sample's longitude, unwrapped along the stroke.
+ */
+function keepLongitudeRuns(indices: number[], travel: number[]): number[] {
+  const result = [indices[0]];
+  const reach = (from: number, to: number) => {
+    if (to - from > 1 && Math.abs(travel[to] - travel[from]) > 180) {
+      const middle = Math.floor((from + to) / 2);
+      reach(from, middle);
+      reach(middle, to);
+    } else {
+      result.push(to);
+    }
+  };
+  indices.slice(1).forEach((to, position) => reach(indices[position], to));
+  return result;
+}
+
+/**
+ * Where a stroke sample lies on the map, or null off it. The globe returns a point on its
+ * edge for a pixel beside it, so a sample counts only if it projects back where it was drawn.
+ */
+function strokeSampleLngLat(
+  point: ScreenPoint,
+  viewport: Pick<MapViewport, 'project' | 'unproject'>
+): [number, number] | null {
+  const lngLat = viewport.unproject(point);
+  if (!isLngLat(lngLat)) return null;
+  const [x, y] = viewport.project([lngLat[0], lngLat[1]]);
+  return Math.hypot(x - point[0], y - point[1]) <= 1 ? [lngLat[0], lngLat[1]] : null;
+}
+
+/**
+ * The ruler points of a finished freehand stroke, given in screen pixels: its samples on
+ * the map, simplified until they fit in one ruler while still following the stroke's
+ * longitude. Null for a stroke short enough to be a click, one with fewer than two points
+ * on the map, or one too long to fit.
  */
 export function freehandStrokeToPoints(
   stroke: ScreenPoint[],
-  viewport: Pick<MapViewport, 'unproject'>
+  viewport: Pick<MapViewport, 'project' | 'unproject'>
 ): RulerDraftPoints | null {
   const [start] = stroke;
   if (
@@ -201,17 +241,32 @@ export function freehandStrokeToPoints(
     stroke.every(([x, y]) => Math.hypot(x - start[0], y - start[1]) <= FREEHAND_CLICK_PX)
   )
     return null;
+  // Simplify only the samples on the map, so a stroke that starts or ends off the globe
+  // keeps its first and last points on it.
+  const samples = stroke.flatMap(point => {
+    const lngLat = strokeSampleLngLat(point, viewport);
+    return lngLat ? [{point, lngLat}] : [];
+  });
+  if (samples.length < 2) return null;
+  const screen = samples.map(sample => sample.point);
+  const travel: number[] = [];
+  samples.forEach(({lngLat: [lng]}, index) => {
+    const previous = samples[index - 1]?.lngLat[0];
+    // A step across the antimeridian on the globe is the short way, not a lap.
+    travel.push(
+      previous === undefined
+        ? lng
+        : travel[index - 1] + ((((lng - previous + 180) % 360) + 360) % 360) - 180
+    );
+  });
   let tolerance = FREEHAND_SIMPLIFY_PX;
-  let simplified = simplifyStroke(stroke, tolerance);
-  while (simplified.length > MAX_RULER_DRAFT_POINTS) {
+  let kept = keepLongitudeRuns(simplifyStrokeIndices(screen, tolerance), travel);
+  // Past the stroke's own size, simplification can drop nothing more.
+  while (kept.length > MAX_RULER_DRAFT_POINTS && tolerance < 1e6) {
     tolerance *= 1.5;
-    simplified = simplifyStroke(stroke, tolerance);
+    kept = keepLongitudeRuns(simplifyStrokeIndices(screen, tolerance), travel);
   }
-  const points = simplified
-    .map(point => viewport.unproject(point))
-    .filter(isLngLat)
-    .map(([lng, lat]) => [lng, lat] as [number, number]);
-  return points.length >= 2 ? points : null;
+  return kept.length <= MAX_RULER_DRAFT_POINTS ? kept.map(index => samples[index].lngLat) : null;
 }
 
 /** Focused fields and controls that Enter, Esc or Backspace already act on. */
@@ -415,16 +470,23 @@ export const FreehandRulerOverlay: FC<FreehandRulerOverlayProps> = ({
     setPoints([]);
   };
 
+  /** Where the pointer is on the map; null while it is outside the map. */
   const toScreen = (event: React.PointerEvent): ScreenPoint | null => {
     const bounds = containerRef.current?.getBoundingClientRect();
-    return bounds ? [event.clientX - bounds.left, event.clientY - bounds.top] : null;
+    if (!bounds) return null;
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    return x >= 0 && y >= 0 && x <= bounds.width && y <= bounds.height ? [x, y] : null;
   };
+
+  const isStrokePointer = (event: React.PointerEvent) =>
+    strokeRef.current !== null && strokeRef.current.pointerId === event.pointerId;
 
   const addPoint = (stroke: FreehandStroke, point: ScreenPoint) => {
     stroke.screen.push(point);
-    const lngLat = viewport.unproject(point);
-    if (isLngLat(lngLat)) {
-      stroke.points = [...stroke.points, [lngLat[0], lngLat[1]]];
+    const lngLat = strokeSampleLngLat(point, viewport);
+    if (lngLat) {
+      stroke.points = [...stroke.points, lngLat];
       setPoints(stroke.points);
     }
   };
@@ -446,8 +508,13 @@ export const FreehandRulerOverlay: FC<FreehandRulerOverlayProps> = ({
 
   const onPointerMove = (event: React.PointerEvent) => {
     const stroke = strokeRef.current;
-    const point = stroke && stroke.pointerId === event.pointerId ? toScreen(event) : null;
-    if (!stroke || !point) return;
+    if (!stroke || !isStrokePointer(event)) return;
+    const point = toScreen(event);
+    // Captured moves keep arriving off the map; leaving the map drops the stroke.
+    if (!point) {
+      dropStroke();
+      return;
+    }
     const last = stroke.screen[stroke.screen.length - 1];
     if (Math.hypot(point[0] - last[0], point[1] - last[1]) >= FREEHAND_MIN_STEP_PX) {
       addPoint(stroke, point);
@@ -456,12 +523,19 @@ export const FreehandRulerOverlay: FC<FreehandRulerOverlayProps> = ({
 
   const onPointerUp = (event: React.PointerEvent) => {
     const stroke = strokeRef.current;
-    if (!stroke || stroke.pointerId !== event.pointerId) return;
+    if (!stroke || !isStrokePointer(event)) return;
     const point = toScreen(event);
-    if (point) stroke.screen.push(point);
     dropStroke();
+    // A release off the map drops the stroke too.
+    if (!point) return;
+    stroke.screen.push(point);
     const result = freehandStrokeToPoints(stroke.screen, viewport);
     if (result) onFinish(result);
+  };
+
+  // Another finger's events must not end the stroke being drawn.
+  const onStrokePointerLost = (event: React.PointerEvent) => {
+    if (isStrokePointer(event)) dropStroke();
   };
 
   useEffect(() => {
@@ -496,11 +570,9 @@ export const FreehandRulerOverlay: FC<FreehandRulerOverlayProps> = ({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={dropStroke}
+      onPointerCancel={onStrokePointerLost}
       // Losing the pointer mid-stroke, as when the page takes it, drops the stroke.
-      onLostPointerCapture={() => {
-        if (strokeRef.current) dropStroke();
-      }}
+      onLostPointerCapture={onStrokePointerLost}
     >
       {preview ? (
         <RulerDraftPreview preview={preview} viewport={viewport} isGlobeEnabled={isGlobeEnabled} />

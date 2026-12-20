@@ -5,6 +5,8 @@ import React from 'react';
 import {act, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {WebMercatorViewport} from '@deck.gl/core';
+// @ts-ignore Experimental export is missing from the repository's deck.gl type augmentation.
+import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {theme} from '@kepler.gl/styles';
 import {
@@ -314,6 +316,44 @@ describe('freehand strokes', () => {
     );
   });
 
+  test('a long drag across the world keeps enough points to run the way it was drawn', () => {
+    // At zoom 0 the 360 px drag spans about 253° of longitude in a straight line.
+    const world = new WebMercatorViewport({
+      longitude: 0,
+      latitude: 0,
+      zoom: 0,
+      width: 600,
+      height: 300
+    }) as unknown as MapViewport;
+    const stroke = Array.from({length: 121}, (_, i) => [100 + i * 3, 150] as [number, number]);
+    const points = freehandStrokeToPoints(stroke, world)!;
+    const steps = points.slice(1).map(([lng], i) => lng - points[i][0]);
+    // A ruler joins its points the shorter way round, so every step stays under 180°.
+    steps.forEach(step => expect(Math.abs(step)).toBeLessThan(180));
+    const [from] = world.unproject(stroke[0]);
+    const [to] = world.unproject(stroke[stroke.length - 1]);
+    expect(to - from).toBeGreaterThan(180);
+    expect(steps.reduce((sum, step) => sum + step, 0)).toBeCloseTo(to - from, 6);
+  });
+
+  test('a stroke that starts and ends off the globe keeps the part drawn on it', () => {
+    const globe = new GlobeViewport({longitude: 0, latitude: 0, zoom: -1, width: 400, height: 300});
+    // A straight stroke across the whole view, past both edges of the small globe.
+    const stroke = Array.from({length: 134}, (_, i) => [i * 3, 150] as [number, number]);
+    const onGlobe = stroke.filter(point => {
+      const [x, y] = globe.project(globe.unproject(point));
+      return Math.hypot(x - point[0], y - point[1]) <= 1;
+    });
+    expect(onGlobe.length).toBeGreaterThan(2);
+    expect(onGlobe.length).toBeLessThan(stroke.length);
+    const points = freehandStrokeToPoints(stroke, globe)!;
+    // The ruler runs from where the stroke enters the globe to where it leaves.
+    const ends = [points[0], points[points.length - 1]].map(point => globe.project(point));
+    [onGlobe[0], onGlobe[onGlobe.length - 1]].forEach((point, i) => {
+      expect(Math.hypot(ends[i][0] - point[0], ends[i][1] - point[1])).toBeLessThanOrEqual(1);
+    });
+  });
+
   test('a stroke that barely moves is a click and makes no ruler', () => {
     expect(
       freehandStrokeToPoints(
@@ -351,11 +391,17 @@ describe('FreehandRulerOverlay', () => {
       height: 300
     } as DOMRect);
     // jsdom lacks PointerEvent; MouseEvent carries the button and coordinates.
-    const pointer = (type: string, x: number, y: number, button = 0) =>
+    const pointer = (type: string, x: number, y: number, button = 0, pointerId = 1) =>
       act(() => {
-        container.dispatchEvent(
-          new MouseEvent(type, {clientX: x, clientY: y, button, bubbles: true, cancelable: true})
-        );
+        const event = new MouseEvent(type, {
+          clientX: x,
+          clientY: y,
+          button,
+          bubbles: true,
+          cancelable: true
+        });
+        Object.defineProperty(event, 'pointerId', {value: pointerId});
+        container.dispatchEvent(event);
       });
     const drag = (path: [number, number][]) => {
       pointer('pointerdown', ...path[0]);
@@ -422,5 +468,28 @@ describe('FreehandRulerOverlay', () => {
     // With no stroke, Esc stops drawing.
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test('leaving the map drops the stroke, whether by moving or by releasing off it', () => {
+    const {container, onFinish, pointer, drag} = setup();
+    drag(stroke);
+    pointer('pointermove', 450, 130);
+    expect(container.querySelector('[data-annotation-part="ruler-line"]')).toBeNull();
+    pointer('pointermove', 220, 130);
+    pointer('pointerup', 220, 130);
+    drag(stroke);
+    pointer('pointerup', 220, 320);
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
+  test('another finger lifting or cancelling leaves the stroke being drawn', () => {
+    const {container, onFinish, pointer, drag} = setup();
+    drag(stroke);
+    pointer('pointerdown', 300, 200, 0, 2);
+    pointer('lostpointercapture', 300, 200, 0, 2);
+    pointer('pointercancel', 300, 200, 0, 2);
+    expect(container.querySelector('[data-annotation-part="ruler-line"]')).not.toBeNull();
+    pointer('pointerup', 220, 130);
+    expect(onFinish).toHaveBeenCalledTimes(1);
   });
 });
