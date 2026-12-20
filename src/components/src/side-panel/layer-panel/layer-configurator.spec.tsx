@@ -20,7 +20,11 @@ import SchemaManager from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import type {LayerVisConfig} from '@kepler.gl/types';
-import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {
+  getApplicationConfig,
+  getBitmapBoundsFromMapState,
+  initApplicationConfig
+} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import LayerConfiguratorFactory from './layer-configurator';
 import ColorScaleSelectorFactory, {OnSelectFunc} from './color-scale-selector';
@@ -1564,22 +1568,133 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
     );
   }
   renderWithTheme(<Controls />);
-  fireEvent.click(screen.getByText('Alignment'));
   const angle = within(
     screen.getByText('Rotation (°)').closest('.side-panel-section') as HTMLElement
   ).getByRole('spinbutton');
   fireEvent.change(angle, {target: {value: '-37.5'}});
   fireEvent.blur(angle);
   expect(layer.config.visConfig.rotation).toBe(-37.5);
-  fireEvent.click(screen.getByLabelText('Edit warp grid'));
+  const modes = screen.getByRole('group', {name: 'Edit on map'});
+  expect(within(modes).getByRole('button', {name: 'Off'})).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(within(modes).getByRole('button', {name: 'Warp'}));
+  expect(within(modes).getByRole('button', {name: 'Warp'})).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
   expect(other.config.visConfig.editBounds).toBe(false);
   fireEvent.click(screen.getByRole('button', {name: 'Refine to 5 × 5'}));
   expect(layer.config.visConfig.warpGrid.points).toHaveLength(25);
   fireEvent.click(screen.getByRole('button', {name: 'Reset warp'}));
   expect(layer.config.visConfig.warpGrid).toEqual({});
   expect(angle).toHaveValue(-37.5);
-  fireEvent.click(screen.getByLabelText('Align to map'));
-  expect(screen.getByLabelText('Edit warp grid')).not.toBeChecked();
+  fireEvent.click(within(modes).getByRole('button', {name: 'Align'}));
+  expect(layer.config.visConfig).toMatchObject({alignMode: true, editWarp: false});
+  expect(within(modes).getByRole('button', {name: 'Warp'})).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  );
+  expect(screen.queryByRole('button', {name: 'Reset warp'})).toBeNull();
+  fireEvent.click(within(modes).getByRole('button', {name: 'Move'}));
+  expect(layer.config.visConfig).toMatchObject({editBounds: true, alignMode: false});
+  fireEvent.click(within(modes).getByRole('button', {name: 'Off'}));
+  expect(layer.config.visConfig).toMatchObject({
+    editBounds: false,
+    alignMode: false,
+    editWarp: false
+  });
+});
+
+describe('bitmap Fit to view', () => {
+  const OriginalImage = window.Image;
+  const mapState = {latitude: 37.75, longitude: -122.4, zoom: 10, width: 1024, height: 512};
+  let imageSize: {width: number; height: number} | null;
+
+  beforeEach(() => {
+    imageSize = {width: 100, height: 100};
+    // jsdom does not decode images; report the size, or an error, once src is set.
+    class FakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(_url: string) {
+        if (imageSize) {
+          this.naturalWidth = imageSize.width;
+          this.naturalHeight = imageSize.height;
+          this.onload?.();
+        } else {
+          this.onerror?.();
+        }
+      }
+    }
+    window.Image = FakeImage as unknown as typeof Image;
+  });
+
+  afterEach(() => {
+    window.Image = OriginalImage;
+  });
+
+  function renderBitmap(props: {imageUrl?: string; mapState?: typeof mapState}) {
+    const dataset = new KeplerTable({info: {id: 'scan', label: 'Scan'}, color: [0, 0, 0]});
+    dataset.metadata = {imageUrl: props.imageUrl} as any;
+    const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+    const updateLayerVisConfig = jest.fn();
+    renderWithTheme(
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={{[dataset.id]: dataset}}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerType={jest.fn()}
+          updateLayerConfig={jest.fn()}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+          updateLayerVisualChannelConfig={jest.fn()}
+          updateLayerVisConfig={updateLayerVisConfig}
+          mapState={props.mapState as any}
+        />
+      </IntlWrapper>
+    );
+    return updateLayerVisConfig;
+  }
+
+  test('places the image in the current view at its aspect ratio', () => {
+    const update = renderBitmap({imageUrl: 'https://example.com/scan.png', mapState});
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to view'}));
+    const fitted = getBitmapBoundsFromMapState(mapState as any, {width: 100, height: 100});
+    expect(fitted).not.toEqual(getBitmapBoundsFromMapState(mapState as any));
+    const [west, south, east, north] = fitted as number[];
+    expect(update).toHaveBeenCalledWith({
+      boundsWest: west,
+      boundsSouth: south,
+      boundsEast: east,
+      boundsNorth: north
+    });
+  });
+
+  test('fills the view when the image cannot be decoded', () => {
+    imageSize = null;
+    const update = renderBitmap({imageUrl: 'https://example.com/broken.png', mapState});
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to view'}));
+    const [west, south, east, north] = getBitmapBoundsFromMapState(mapState as any) as number[];
+    expect(update).toHaveBeenCalledWith({
+      boundsWest: west,
+      boundsSouth: south,
+      boundsEast: east,
+      boundsNorth: north
+    });
+  });
+
+  test('is disabled without an image', () => {
+    renderBitmap({mapState});
+    expect(screen.getByRole('button', {name: 'Fit to view'})).toBeDisabled();
+  });
+
+  test('is disabled without a map view', () => {
+    renderBitmap({imageUrl: 'https://example.com/scan.png'});
+    expect(screen.getByRole('button', {name: 'Fit to view'})).toBeDisabled();
+  });
 });
 
 test('Zarr layers keep hover off until Allow hover is switched on', () => {

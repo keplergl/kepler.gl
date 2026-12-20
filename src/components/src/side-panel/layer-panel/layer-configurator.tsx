@@ -14,6 +14,8 @@ import InfoHelperFactory from '../../common/info-helper';
 import TippyTooltip from '../../common/tippy-tooltip';
 import Switch from '../../common/switch';
 import {
+  Button,
+  ButtonGroup,
   Input,
   InputLight,
   PanelLabel,
@@ -74,12 +76,13 @@ import {
   isExplicitZarrAxis,
   formatZarrCoordinate
 } from '@kepler.gl/table';
-import {ColorUI, Field, LayerVisConfig, NestedPartial} from '@kepler.gl/types';
+import {ColorUI, Field, LayerVisConfig, MapState, NestedPartial} from '@kepler.gl/types';
 import {
   capitalizeFirstLetter,
   clamp,
   colorMaybeToRGB,
   getApplicationConfig,
+  getBitmapBoundsFromMapState,
   getNumericStepSize
 } from '@kepler.gl/utils';
 
@@ -155,6 +158,8 @@ export type LayerConfiguratorProps = {
   updateLayerTextLabel: (idx: number | 'all', prop: string, value: any) => void;
   updateDatasetProps?: ActionHandler<typeof updateDatasetProps>;
   disableTypeSelect?: boolean;
+  /** Current map view, used to place a bitmap layer in view */
+  mapState?: MapState;
 };
 
 type AggregationSelectorProps = {
@@ -508,6 +513,120 @@ const BitmapAlignModeUI: React.FC<BitmapAlignModeUIProps> = ({layer, onChange}) 
         <AlignModeResetButton onClick={onReset}>Reset Points</AlignModeResetButton>
       )}
     </AlignModeContainer>
+  );
+};
+
+// The bitmap layer allows one map editing mode at a time.
+const BITMAP_EDIT_MODES = [
+  {id: 'off', label: 'layerVisConfigs.bitmapEditOff'},
+  {id: 'editBounds', label: 'layerVisConfigs.bitmapEditMove'},
+  {id: 'alignMode', label: 'layerVisConfigs.bitmapEditAlign'},
+  {id: 'editWarp', label: 'layerVisConfigs.bitmapEditWarp'}
+] as const;
+
+type BitmapEditMode = (typeof BITMAP_EDIT_MODES)[number]['id'];
+
+const BitmapEditModeButtons = styled(ButtonGroup)`
+  margin: 6px 0 8px;
+  .button {
+    flex: 1;
+    justify-content: center;
+    padding: 7px 3px;
+    color: ${props => props.theme.textColor};
+    border-radius: 0;
+    border-bottom: 2px solid ${props => props.theme.panelBorderColor};
+  }
+  .button[aria-pressed='true'] {
+    color: ${props => props.theme.textColorHl};
+    border-bottom-color: ${props => props.theme.activeColor};
+  }
+`;
+
+const BitmapEditModeSelector: React.FC<{
+  layer: BitmapOverlayLayer;
+  onChange: (v: Record<string, any>) => void;
+}> = ({layer, onChange}) => {
+  const {visConfig} = layer.config;
+  const active: BitmapEditMode =
+    BITMAP_EDIT_MODES.find(({id}) => id !== 'off' && visConfig[id])?.id ?? 'off';
+  const labelId = `${layer.id}-bitmap-edit-mode`;
+  return (
+    <SidePanelSection>
+      <PanelLabel id={labelId}>
+        <FormattedMessage id="layerVisConfigs.bitmapEditMode" />
+      </PanelLabel>
+      <BitmapEditModeButtons role="group" aria-labelledby={labelId}>
+        {BITMAP_EDIT_MODES.map(({id, label}) => (
+          <Button
+            key={id}
+            link
+            small
+            type="button"
+            aria-pressed={active === id}
+            onClick={() =>
+              onChange({
+                editBounds: id === 'editBounds',
+                alignMode: id === 'alignMode',
+                editWarp: id === 'editWarp'
+              })
+            }
+          >
+            <FormattedMessage id={label} />
+          </Button>
+        ))}
+      </BitmapEditModeButtons>
+    </SidePanelSection>
+  );
+};
+
+// Place the image in the current map view, keeping its aspect ratio once its size is known.
+const BitmapFitToViewButton: React.FC<{
+  imageUrl?: string;
+  mapState?: MapState;
+  onChange: (v: Record<string, any>) => void;
+}> = ({imageUrl, mapState, onChange}) => {
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const cancel = useCallback(() => {
+    if (imageRef.current) {
+      imageRef.current.onload = null;
+      imageRef.current.onerror = null;
+      imageRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancel, [cancel]);
+
+  const canFit = Boolean(imageUrl && getBitmapBoundsFromMapState(mapState));
+  const onClick = useCallback(() => {
+    const viewBounds = getBitmapBoundsFromMapState(mapState);
+    if (!imageUrl || !viewBounds) return;
+    const apply = ([west, south, east, north]: [number, number, number, number]) =>
+      onChange({boundsWest: west, boundsSouth: south, boundsEast: east, boundsNorth: north});
+    cancel();
+    const image = new Image();
+    imageRef.current = image;
+    image.onload = () => {
+      cancel();
+      apply(
+        getBitmapBoundsFromMapState(mapState, {
+          width: image.naturalWidth,
+          height: image.naturalHeight
+        }) || viewBounds
+      );
+    };
+    // An image the browser can't decode fills the whole view.
+    image.onerror = () => {
+      cancel();
+      apply(viewBounds);
+    };
+    image.src = imageUrl;
+  }, [imageUrl, mapState, onChange, cancel]);
+
+  return (
+    <SidePanelSection>
+      <Button secondary small type="button" disabled={!canFit} onClick={onClick}>
+        <FormattedMessage id="layerVisConfigs.bitmapFitToView" />
+      </Button>
+    </SidePanelSection>
   );
 };
 
@@ -2535,22 +2654,18 @@ export default function LayerConfiguratorFactory(
               description={undefined}
             />
           </LayerConfigGroup>
-          <LayerConfigGroup label={'layer.bounds'} collapsible>
-            <VisConfigSwitch {...layer.visConfigSettings.editBounds} {...visConfiguratorProps} />
-            <BitmapBoundsSliders
-              key={layer.id}
-              layer={layer}
-              onChange={visConfiguratorProps.onChange}
-            />
-            <VisConfigSwitch {...layer.visConfigSettings.showBounds} {...visConfiguratorProps} />
-          </LayerConfigGroup>
-          <LayerConfigGroup label={'layer.alignment'} collapsible>
-            <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
-            <VisConfigSwitch {...layer.visConfigSettings.alignMode} {...visConfiguratorProps} />
+          <LayerConfigGroup label={'layer.placement'}>
+            <BitmapEditModeSelector layer={layer} onChange={visConfiguratorProps.onChange} />
+            {layer.config.visConfig.editBounds && (
+              <AlignModeContainer>
+                <AlignModeStatus $highlight>
+                  <FormattedMessage id="layerVisConfigs.bitmapMoveHelp" />
+                </AlignModeStatus>
+              </AlignModeContainer>
+            )}
             {layer.config.visConfig.alignMode && (
               <BitmapAlignModeUI layer={layer} onChange={visConfiguratorProps.onChange} />
             )}
-            <VisConfigSwitch {...layer.visConfigSettings.editWarp} {...visConfiguratorProps} />
             {layer.config.visConfig.editWarp && (
               <AlignModeContainer>
                 <AlignModeStatus $highlight>
@@ -2576,6 +2691,20 @@ export default function LayerConfiguratorFactory(
                 )}
               </AlignModeContainer>
             )}
+            <BitmapFitToViewButton
+              imageUrl={(dataset?.metadata as BitmapDatasetMetadata | undefined)?.imageUrl}
+              mapState={this.props.mapState}
+              onChange={visConfiguratorProps.onChange}
+            />
+            <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
+          </LayerConfigGroup>
+          <LayerConfigGroup label={'layer.bounds'} collapsible>
+            <BitmapBoundsSliders
+              key={layer.id}
+              layer={layer}
+              onChange={visConfiguratorProps.onChange}
+            />
+            <VisConfigSwitch {...layer.visConfigSettings.showBounds} {...visConfiguratorProps} />
           </LayerConfigGroup>
         </StyledLayerVisualConfigurator>
       );
