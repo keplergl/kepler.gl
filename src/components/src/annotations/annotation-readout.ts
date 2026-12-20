@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {Annotation, AnimationConfig, Filter, TimeRangeFilter} from '@kepler.gl/types';
+import {
+  Annotation,
+  AnnotationReadout,
+  AnimationConfig,
+  Filter,
+  TimeRangeFilter
+} from '@kepler.gl/types';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {copyTable, Datasets, KeplerTable} from '@kepler.gl/table';
 import {
@@ -24,6 +30,16 @@ type ReadoutContext = {
 const EMPTY_FILTERS: Filter[] = [];
 const EMPTY_LAYERS: Layer[] = [];
 const number = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2});
+const integer = new Intl.NumberFormat('en-US', {maximumFractionDigits: 0});
+function displayValue(value: number, style: Extract<AnnotationReadout, {type: 'count' | 'range'}>) {
+  const text =
+    style.format === 'integer'
+      ? integer.format(Math.round(value) || 0).replace('-', '−')
+      : style.type === 'count'
+      ? String(value)
+      : number.format(value);
+  return text + (style.suffix ?? '');
+}
 const formats = {
   number,
   percent: new Intl.NumberFormat('en-US', {style: 'percent', maximumFractionDigits: 2}),
@@ -147,7 +163,7 @@ export function getAnnotationReadoutValues(
           ? filter.value?.[readout.property === 'rangeMin' ? 0 : 1]
           : undefined;
       values[annotation.id] =
-        typeof value === 'number' && Number.isFinite(value) ? number.format(value) : '—';
+        typeof value === 'number' && Number.isFinite(value) ? displayValue(value, readout) : '—';
     } else if (readout.type === 'time') {
       values[annotation.id] =
         typeof time === 'number' && Number.isFinite(time) && Math.abs(time) <= 8.64e15
@@ -221,7 +237,7 @@ export function getAnnotationReadoutValues(
         ? cached.byLayer[layer.id]
         : (layer ? cached?.base : undefined) ?? cached?.rows ?? [];
       if (readout.type === 'count') {
-        values[annotation.id] = String(rows.length);
+        values[annotation.id] = displayValue(rows.length, readout);
       } else if (readout.type === 'aggregate') {
         const summary = summarize(table, rows, readout.field, false);
         if (!summary?.n) continue;

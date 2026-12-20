@@ -27,8 +27,14 @@ export type ViewportAnnotationPlacement = {
   margin: [number, number];
 };
 
+type NumericReadoutStyle = {
+  /** Round and group the displayed number without changing the underlying filter. */
+  format?: 'integer';
+  suffix?: string;
+};
+
 export type AnnotationReadout =
-  | {type: 'range'; filterId: string; property: 'rangeMin' | 'rangeMax'}
+  | ({type: 'range'; filterId: string; property: 'rangeMin' | 'rangeMax'} & NumericReadoutStyle)
   | {type: 'progress'; durationMs: number}
   | {
       type: 'aggregate';
@@ -40,10 +46,10 @@ export type AnnotationReadout =
     }
   | {type: 'layer'; layerId: string; metric: string}
   | {type: 'time'; /** UTC Moment format; defaults to YYYY-MM-DD. */ format?: string}
-  | {
+  | ({
       type: 'count';
       /** Count rows passing the dataset's current filters, including GPU filters. */ dataId: string;
-    };
+    } & NumericReadoutStyle);
 
 export type AnnotationLabelBackground = {
   color: string;

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {DEFAULT_ANNOTATION_FONT_FAMILY, type ANNOTATION_FONT_FAMILIES} from '@kepler.gl/constants';
 import type {Annotation} from '@kepler.gl/types';
 
 type TextAlignment = 'left' | 'center' | 'right' | 'justify';
 type TextChanges = {
   label?: string;
+  fontFamily?: (typeof ANNOTATION_FONT_FAMILIES)[number];
   fontSize?: number;
   fontWeight?: 'normal' | 'bold';
   textColor?: string;
@@ -80,6 +82,7 @@ function cssValue(style: string | undefined, property: string): string | undefin
 
 function patchStyle(style: string | undefined, changes: TextChanges): string {
   const updates: Record<string, string> = {};
+  if (changes.fontFamily !== undefined) updates['font-family'] = changes.fontFamily;
   if (changes.fontSize !== undefined) updates['font-size'] = `${changes.fontSize}px`;
   if (changes.textColor !== undefined) updates.color = changes.textColor;
   const kept = declarations(style).filter(entry => {
@@ -304,6 +307,7 @@ export function buildAnnotationEditorState(
         };
   if (changes.label !== undefined) root = replaceLabel(root, changes.label);
   const hasStyle =
+    changes.fontFamily !== undefined ||
     changes.fontSize !== undefined ||
     changes.textColor !== undefined ||
     changes.fontWeight !== undefined;
@@ -350,6 +354,7 @@ export function getAnnotationText(annotation: TextAnnotation): string {
 }
 
 export function describeAnnotationText(annotation: TextAnnotation): {
+  fontFamily: string | null;
   fontSize: number | null;
   fontWeight: 'normal' | 'bold' | null;
   textColor: string | null;
@@ -378,6 +383,10 @@ export function describeAnnotationText(annotation: TextAnnotation): {
     return /^\d+(?:\.\d+)?px$/i.test(value) ? Number.parseFloat(value) : null;
   });
   return {
+    fontFamily: uniform(
+      styles.map(({style}) => cssValue(style, 'font-family') ?? DEFAULT_ANNOTATION_FONT_FAMILY),
+      DEFAULT_ANNOTATION_FONT_FAMILY
+    ),
     fontSize: uniform(sizes, 14),
     fontWeight: uniform<'normal' | 'bold'>(
       runs.map(({node}) => {

@@ -72,18 +72,23 @@ export function normalizeAnnotationReadout(value: unknown): AnnotationReadout | 
       ...(format ? {format} : {})
     };
   }
-  if (
-    readout.type === 'range' &&
-    named(readout.filterId) &&
-    (readout.property === 'rangeMin' || readout.property === 'rangeMax')
-  ) {
-    return {type: 'range', filterId: readout.filterId, property: readout.property};
+  if (readout.type === 'range' || readout.type === 'count') {
+    const {format, suffix} = readout;
+    if (format !== undefined && format !== 'integer') return undefined;
+    if (suffix !== undefined && (typeof suffix !== 'string' || suffix.length > 128))
+      return undefined;
+    const style = {...(format && {format}), ...(suffix !== undefined && {suffix})};
+    if (readout.type === 'count')
+      return named(readout.dataId) ? {type: 'count', dataId: readout.dataId, ...style} : undefined;
+    if (
+      named(readout.filterId) &&
+      (readout.property === 'rangeMin' || readout.property === 'rangeMax')
+    ) {
+      return {type: 'range', filterId: readout.filterId, property: readout.property, ...style};
+    }
   }
   if (readout.type === 'layer' && named(readout.layerId) && named(readout.metric)) {
     return {type: 'layer', layerId: readout.layerId, metric: readout.metric};
-  }
-  if (readout.type === 'count' && typeof readout.dataId === 'string' && readout.dataId.trim()) {
-    return {type: 'count', dataId: readout.dataId};
   }
   return undefined;
 }

@@ -520,6 +520,44 @@ test('creates, lists and updates viewport captions without requiring geographic 
   expect(context.getVisState().annotations[0].anchorPoint).toEqual([12, 24]);
 });
 
+test('uses editor fonts for live values and keeps the rest of the style on a font-only edit', async () => {
+  const {context} = setup();
+  const add = getAddAnnotationCommand(context);
+  const input = {
+    ...caption,
+    id: 'live',
+    label: '',
+    fontSize: 59,
+    textColor: '#FFD18A',
+    readout: {type: 'progress', durationMs: 20000}
+  };
+  expect(await execute(add, {...input, fontFamily: 'Georgia; color: red'})).toMatchObject({
+    success: false
+  });
+  expect(await execute(add, {...input, fontFamily: 'Georgia'})).toMatchObject({
+    success: true,
+    data: {fontFamily: 'Georgia'}
+  });
+  const {visState} = JSON.parse(
+    JSON.stringify(visStateSchema.v1.save(context.getVisState() as any))
+  );
+  expect(visStateSchema.v1.load(visState).visState).toMatchObject({
+    annotations: [
+      {
+        editorState: {
+          root: {children: [{children: [{style: expect.stringContaining('font-family: Georgia')}]}]}
+        }
+      }
+    ]
+  });
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {id: 'live', fontFamily: 'Arial'})
+  ).toMatchObject({
+    success: true,
+    data: {fontFamily: 'Arial', fontSize: 59, textColor: '#FFD18A', readout: input.readout}
+  });
+});
+
 test('supports static captions and count readouts from an existing dataset', async () => {
   const {context} = setup();
   expect(
@@ -1388,10 +1426,17 @@ test('binds an existing numeric filter and restores its bound from a saved capti
       ...original(),
       filters: [{id: 'depth', type: 'range', domain: [-5, 4], value: [0, 4]}]
     } as any);
-  const readout = {type: 'range', filterId: 'depth', property: 'rangeMin'};
+  const readout = {
+    type: 'range',
+    filterId: 'depth',
+    property: 'rangeMin',
+    format: 'integer',
+    suffix: ' m'
+  };
   const add = (source: unknown) =>
     execute(getAddAnnotationCommand(context), {...caption, readout: source});
   expect(await add({...readout, filterId: 'missing'})).toMatchObject({success: false});
+  expect(await add({...readout, suffix: 'x'.repeat(129)})).toMatchObject({success: false});
   expect(await add({...readout, property: 'dataTime'})).toMatchObject({success: false});
   expect(await add(readout)).toMatchObject({success: true});
   const saved = JSON.parse(JSON.stringify(visStateSchema.v1.save(original() as any)));

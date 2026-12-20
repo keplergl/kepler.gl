@@ -1289,7 +1289,7 @@ function CaptionSettings({
                 )}
                 onChange={id => {
                   const opt = ranges.find(o => o.id === id);
-                  if (opt) onChange({readout: opt.readout});
+                  if (opt) onChange({readout: {...source, ...opt.readout}});
                 }}
               />
             </StyledConfigRow>
@@ -1339,7 +1339,7 @@ function CaptionSettings({
                 onChange={format => onChange({readout: {type: 'time', format}})}
               />
             </StyledConfigRow>
-          ) : annotation.readout?.type === 'count' ? (
+          ) : source?.type === 'count' ? (
             <StyledConfigRow>
               <StyledConfigLabel>{label('dataset', 'Dataset')}</StyledConfigLabel>
               <StyledSelect
@@ -1351,7 +1351,7 @@ function CaptionSettings({
                     typeof dataId === 'string' &&
                     datasetOptions.some(option => option.id === dataId)
                   ) {
-                    onChange({readout: {type: 'count', dataId}});
+                    onChange({readout: {...source, dataId}});
                   }
                 }}
               />

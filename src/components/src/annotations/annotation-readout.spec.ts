@@ -393,6 +393,20 @@ test('range bounds and filtered counts follow forward and reverse export frames'
   expect(at(500)).toEqual({min: '-2,500', max: '4,000', count: '3'});
   expect(at(1000)).toEqual({min: '-5,000', max: '4,000', count: '4'});
   expect(at(0)).toEqual({min: '0', max: '4,000', count: '2'});
+  const styled = items.map(item => ({
+    ...item,
+    readout: {
+      ...item.readout,
+      format: 'integer' as const,
+      suffix: item.id === 'count' ? ' cells' : ' m'
+    }
+  }));
+  expect(
+    getAnnotationReadoutValues(styled, {datasets: {data: table}, filters: [filter]}, 500.02)
+  ).toEqual({min: '−2,500 m', max: '4,000 m', count: '3 cells'});
+  expect(getAnnotationReadoutValues(styled, {datasets: {data: table}, filters: []}, 0).min).toBe(
+    '—'
+  );
   expect(at(0, []).min).toBe('—');
   expect(at(0, [{...filter, enabled: false}]).max).toBe('—');
   expect(filter.value).toEqual([0, 4000]);
