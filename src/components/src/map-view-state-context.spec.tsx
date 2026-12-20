@@ -312,6 +312,48 @@ test.each([false, true])(
   }
 );
 
+test.each([false, true])(
+  'live split pane navigation updates the other pane zoom when zoom lock is %s',
+  isZoomLocked => {
+    const left = {...camera, width: 400, height: 600};
+    const right = {...left, longitude: 100, zoom: 9};
+    let state: MapState = {
+      ...INITIAL_MAP_STATE,
+      ...right,
+      isSplit: true,
+      isViewportSynced: false,
+      isZoomLocked,
+      splitMapViewports: [left, right]
+    };
+    const read = jest.fn();
+    const moved = {...right, longitude: 150, zoom: 12};
+    const Consumer = React.memo(() => {
+      const {getInternalViewState, setInternalViewState} = useContext(MapViewStateContext);
+      read([getInternalViewState(0), getInternalViewState(1)]);
+      return <button onClick={() => setInternalViewState(moved, 1)}>Zoom right pane</button>;
+    });
+    const tree = () => (
+      <MapViewStateContextProvider mapState={state}>
+        <Consumer />
+      </MapViewStateContextProvider>
+    );
+    const {rerender} = render(tree());
+    fireEvent.click(screen.getByRole('button'));
+
+    // The other pane follows before the debounced Redux update arrives.
+    const [live0, live1] = read.mock.lastCall[0];
+    expect(live0).toEqual({...left, zoom: isZoomLocked ? 12 : 6});
+    expect(live1).toBe(moved);
+
+    // The Redux update that applies the same zoom lock is recognized as an echo.
+    const renders = read.mock.calls.length;
+    state = mapStateUpdaters.updateMapUpdater(state, updateMap(moved, 1));
+    rerender(tree());
+    expect(read).toHaveBeenCalledTimes(renders);
+    expect(read.mock.lastCall[0][0]).toBe(live0);
+  }
+);
+
 test.each([0, 1])('resyncs both panes after the last interaction in pane %s', mapIndex => {
   const left = {...camera, width: 400, height: 600};
   const right = {...left, longitude: 100, zoom: 9};

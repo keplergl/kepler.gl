@@ -72,7 +72,7 @@ export const MapViewStateContextProvider = ({
   mapState: MapState;
   children: React.ReactNode;
 }) => {
-  const {isSplit, isViewportSynced} = mapState;
+  const {isSplit, isViewportSynced, isZoomLocked} = mapState;
   const [cameraState, setCameraState] = useState(() => ({
     externalState: mapState,
     viewStates: getExternalViewStates(mapState),
@@ -118,7 +118,14 @@ export const MapViewStateContextProvider = ({
           // Controllers can deliver an update after a different saved camera has been installed.
           if (previous.revision !== revision) return previous;
           if (isSplit && !isViewportSynced) {
-            const nextViews = [...previous.viewStates];
+            const zoom = newViewState?.zoom;
+            // Zoom lock is also applied by the debounced `updateMap` reducer; mirror it here so the
+            // other pane follows every frame instead of waiting for that Redux round trip.
+            const nextViews = previous.viewStates.map(view =>
+              isZoomLocked && view && zoom !== undefined && view.zoom !== zoom
+                ? {...view, zoom}
+                : view
+            );
             nextViews[index] = newViewState as MapViewState;
             return {...previous, viewStates: nextViews};
           }
@@ -126,7 +133,7 @@ export const MapViewStateContextProvider = ({
         });
       }
     }),
-    [viewStates, revision, isSplit, isViewportSynced, legendHighlight]
+    [viewStates, revision, isSplit, isViewportSynced, isZoomLocked, legendHighlight]
   );
   return <MapViewStateContext.Provider value={value}>{children}</MapViewStateContext.Provider>;
 };
