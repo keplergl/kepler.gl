@@ -8,8 +8,12 @@ import {WebMercatorViewport} from '@deck.gl/core';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {theme} from '@kepler.gl/styles';
 import {
+  FREEHAND_CLICK_PX,
+  FreehandRulerOverlay,
   MAX_RULER_DRAFT_POINTS,
   RulerDraftOverlay,
+  freehandStrokeToPoints,
+  simplifyStroke,
   addRulerDraftPoint,
   claimRulerDraft,
   releaseRulerDraft,
@@ -261,5 +265,162 @@ describe('RulerDraftOverlay', () => {
     expect(onFinish).toHaveBeenCalledTimes(1);
     button.remove();
     menuItem.remove();
+  });
+});
+
+describe('freehand strokes', () => {
+  test('simplifying keeps the ends and every bend farther than the tolerance', () => {
+    const line: [number, number][] = [
+      [0, 0],
+      [10, 0.5],
+      [20, -0.5],
+      [30, 0]
+    ];
+    expect(simplifyStroke(line, 2)).toEqual([
+      [0, 0],
+      [30, 0]
+    ]);
+    const corner: [number, number][] = [
+      [0, 0],
+      [10, 0],
+      [20, 0],
+      [20, 10],
+      [20, 20]
+    ];
+    expect(simplifyStroke(corner, 2)).toEqual([
+      [0, 0],
+      [20, 0],
+      [20, 20]
+    ]);
+  });
+
+  test('a stroke becomes ruler points on the map, fitting in one ruler', () => {
+    // Four rows of waves across the map need more bends at the default tolerance than a
+    // ruler can hold.
+    const zigzag = [0, 1, 2, 3].flatMap(row =>
+      Array.from({length: 380}, (_, i) => {
+        const x = row % 2 ? 389 - i : 10 + i;
+        return [x, 40 + row * 70 + 20 * Math.sin((2 * Math.PI * x) / 50)] as [number, number];
+      })
+    );
+    expect(simplifyStroke(zigzag, 2).length).toBeGreaterThan(MAX_RULER_DRAFT_POINTS);
+    const points = freehandStrokeToPoints(zigzag, viewport)!;
+    expect(points.length).toBeLessThanOrEqual(MAX_RULER_DRAFT_POINTS);
+    // Loosening the tolerance only as far as needed keeps every wave.
+    expect(points.length).toBeGreaterThan(60);
+    expect(points[0]).toEqual(viewport.unproject(zigzag[0]).slice(0, 2));
+    expect(points[points.length - 1]).toEqual(
+      viewport.unproject(zigzag[zigzag.length - 1]).slice(0, 2)
+    );
+  });
+
+  test('a stroke that barely moves is a click and makes no ruler', () => {
+    expect(
+      freehandStrokeToPoints(
+        [
+          [100, 100],
+          [100 + FREEHAND_CLICK_PX, 100],
+          [100, 100 + FREEHAND_CLICK_PX]
+        ],
+        viewport
+      )
+    ).toBeNull();
+    expect(freehandStrokeToPoints([], viewport)).toBeNull();
+  });
+});
+
+describe('FreehandRulerOverlay', () => {
+  function setup() {
+    const onFinish = jest.fn();
+    const onCancel = jest.fn();
+    render(
+      <ThemeProvider theme={theme}>
+        <FreehandRulerOverlay
+          viewport={viewport}
+          mapIndex={0}
+          onFinish={onFinish}
+          onCancel={onCancel}
+        />
+      </ThemeProvider>
+    );
+    const container = screen.getByTestId('ruler-freehand-overlay');
+    jest.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 300
+    } as DOMRect);
+    // jsdom lacks PointerEvent; MouseEvent carries the button and coordinates.
+    const pointer = (type: string, x: number, y: number, button = 0) =>
+      act(() => {
+        container.dispatchEvent(
+          new MouseEvent(type, {clientX: x, clientY: y, button, bubbles: true, cancelable: true})
+        );
+      });
+    const drag = (path: [number, number][]) => {
+      pointer('pointerdown', ...path[0]);
+      path.slice(1).forEach(([x, y]) => pointer('pointermove', x, y));
+    };
+    return {container, onFinish, onCancel, pointer, drag};
+  }
+
+  const stroke: [number, number][] = [
+    [100, 150],
+    [140, 120],
+    [180, 160],
+    [220, 130]
+  ];
+
+  test('a drag draws one ruler along the pointer, with its running distance', () => {
+    const {container, onFinish, pointer, drag} = setup();
+    drag(stroke);
+    expect(container.querySelector('[data-annotation-part="ruler-line"]')).not.toBeNull();
+    const drawn = stroke.map(point => viewport.unproject(point).slice(0, 2) as [number, number]);
+    const preview = makeRulerDraftPreview(drawn, null, 0)!;
+    expect(screen.getByText(getRulerDistanceLabel(preview))).toBeInTheDocument();
+    expect(onFinish).not.toHaveBeenCalled();
+
+    pointer('pointerup', 220, 130);
+    expect(onFinish).toHaveBeenCalledTimes(1);
+    expect(onFinish).toHaveBeenCalledWith(
+      freehandStrokeToPoints([...stroke, [220, 130]], viewport)
+    );
+    expect(container.querySelector('[data-annotation-part="ruler-line"]')).toBeNull();
+  });
+
+  test('a click, or a drag with another button, draws nothing', () => {
+    const {onFinish, pointer, drag} = setup();
+    pointer('pointerdown', 100, 100);
+    pointer('pointerup', 101, 101);
+    pointer('pointerdown', 100, 150, 2);
+    stroke.forEach(([x, y]) => pointer('pointermove', x, y));
+    pointer('pointerup', 220, 130, 2);
+    expect(onFinish).not.toHaveBeenCalled();
+    // The next real drag still draws.
+    drag(stroke);
+    pointer('pointerup', 220, 130);
+    expect(onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  test('Esc, a cancelled pointer or leaving the window drops the stroke', () => {
+    const {container, onFinish, onCancel, pointer, drag} = setup();
+    drag(stroke);
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    pointer('pointerup', 220, 130);
+    drag(stroke);
+    pointer('pointercancel', 220, 130);
+    pointer('pointerup', 220, 130);
+    drag(stroke);
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    pointer('pointerup', 220, 130);
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-annotation-part="ruler-line"]')).toBeNull();
+
+    // With no stroke, Esc stops drawing.
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

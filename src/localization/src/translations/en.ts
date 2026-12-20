@@ -1289,6 +1289,7 @@ ${'```'}
     annotation: 'Annotations',
     addAnnotation: 'Add Annotation',
     measureDistance: 'Measure Distance',
+    drawFreehand: 'Draw Freehand',
     showAnnotations: 'Show Annotations',
     hideAnnotations: 'Hide Annotations',
     copyCoordinate: 'Copy coordinates',

@@ -62,6 +62,7 @@ import {AnnotationOverlay} from './annotations';
 import {
   RulerDraftOverlay,
   RulerDraftPoints,
+  FreehandRulerOverlay,
   addRulerDraftPoint,
   claimRulerDraft,
   releaseRulerDraft,
@@ -115,7 +116,8 @@ import {
   getLayerAnimationOpacityFactor,
   GetMapRef,
   getLayerBlendingParameters,
-  patchDeckRendererForPostProcessing
+  patchDeckRendererForPostProcessing,
+  DEFAULT_RULER_SMOOTHING
 } from '@kepler.gl/utils';
 
 // default-settings
@@ -439,6 +441,8 @@ export default function MapContainerFactory(
       coordinateMenu: null as CoordinateMenuState | null,
       // Points of the ruler being drawn from "Measure distance", or null.
       rulerDraft: null as RulerDraftPoints | null,
+      // Whether "Draw freehand" is waiting for, or drawing, a stroke.
+      rulerFreehand: false,
       cameraTourZoomStopId: null as string | null,
       brushMousePosition: null as [number, number] | null
     };
@@ -507,9 +511,9 @@ export default function MapContainerFactory(
         this._resolveAnnotationTerrain();
       }
       // A read-only map hides the draft and its keys, so it must not keep taking clicks.
-      if (this.state.rulerDraft && this.props.readOnly) {
+      if (this._isDrawingRuler() && this.props.readOnly) {
         this._cancelRulerDraft();
-      } else if (prevState.rulerDraft && !this.state.rulerDraft) {
+      } else if ((prevState.rulerDraft || prevState.rulerFreehand) && !this._isDrawingRuler()) {
         releaseRulerDraft(this._cancelRulerDraft);
       }
       if (this.state.coordinateMenu && this._coordinateMenuSuppressed()) {
@@ -819,7 +823,16 @@ export default function MapContainerFactory(
       this._closeCoordinateMenu();
     };
 
-    _onMeasureDistance = () => {
+    _onMeasureDistance = () => this._startRulerDrawing(false);
+
+    _onDrawFreehand = () => this._startRulerDrawing(true);
+
+    _isDrawingRuler() {
+      return Boolean(this.state.rulerDraft || this.state.rulerFreehand);
+    }
+
+    /** Draw a ruler from the right-clicked point by clicks, or freehand by one drag. */
+    _startRulerDrawing(freehand: boolean) {
       const menu = this.state.coordinateMenu;
       if (!menu) {
         return;
@@ -833,11 +846,29 @@ export default function MapContainerFactory(
         uiStateActions.toggleMapControl('mapDraw', Number(index ?? 0));
       }
       claimRulerDraft(this._cancelRulerDraft);
-      this.setState({rulerDraft: [menu.coordinate], coordinateMenu: null});
-    };
+      this.setState({
+        rulerDraft: freehand ? null : [menu.coordinate],
+        rulerFreehand: freehand,
+        coordinateMenu: null
+      });
+    }
 
     _cancelRulerDraft = () => {
-      if (!this.unmounted) this.setState({rulerDraft: null});
+      if (!this.unmounted) this.setState({rulerDraft: null, rulerFreehand: false});
+    };
+
+    /** Add a freehand stroke as one ruler, smoothed so it reads as the curve that was drawn. */
+    _finishFreehandRuler = (points: RulerDraftPoints) => {
+      if (this.props.readOnly) return;
+      const config = rulerDraftToAnnotation(points, this.props.index ?? 0);
+      this.setState({rulerFreehand: false});
+      if (config) {
+        this._setEachAnnotationVisible(true);
+        this.props.visStateActions.addAnnotation({
+          ...config,
+          ...(config.waypoints ? {smoothing: DEFAULT_RULER_SMOOTHING} : {})
+        });
+      }
     };
 
     _onRulerDraftClick(coordinate: number[], screenPoint: number[], viewport: any) {
@@ -2474,10 +2505,10 @@ export default function MapContainerFactory(
             isAnnotationMode={
               Boolean(mapControls?.annotation?.active) &&
               !this.props.readOnly &&
-              !this.state.rulerDraft
+              !this._isDrawingRuler()
             }
             // While drawing a ruler, clicks on existing annotations place points instead.
-            isInteractive={!this.state.rulerDraft}
+            isInteractive={!this._isDrawingRuler()}
             mapIndex={index || 0}
             viewport={this._getAnnotationViewport(mapState, internalViewState)}
             isGlobeEnabled={Boolean(mapState.globe?.enabled)}
@@ -2494,6 +2525,15 @@ export default function MapContainerFactory(
               isGlobeEnabled={Boolean(mapState.globe?.enabled)}
               onFinish={this._finishRulerDraft}
               onRemoveLastPoint={this._removeLastRulerDraftPoint}
+            />
+          ) : null}
+          {this.state.rulerFreehand && !this.props.readOnly && !this.props.isExport ? (
+            <FreehandRulerOverlay
+              viewport={this._getAnnotationViewport(mapState, internalViewState)}
+              mapIndex={index || 0}
+              isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+              onFinish={this._finishFreehandRuler}
+              onCancel={this._cancelRulerDraft}
             />
           ) : null}
           {this.props.children}
@@ -2642,6 +2682,7 @@ export default function MapContainerFactory(
               {...this._annotationMenuItems()}
               onAddAnnotation={this._onAddAnnotation}
               onMeasureDistance={this._onMeasureDistance}
+              onDrawFreehand={this._onDrawFreehand}
               onToggleAnnotations={this._onToggleAnnotations}
               onClose={this._closeCoordinateMenu}
             />

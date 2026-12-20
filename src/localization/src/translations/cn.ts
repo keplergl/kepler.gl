@@ -654,6 +654,7 @@ export default {
     annotation: '注释',
     addAnnotation: '添加注释',
     measureDistance: '测量距离',
+    drawFreehand: '手绘',
     showAnnotations: '显示注释',
     hideAnnotations: '隐藏注释',
     copyCoordinate: '复制坐标',

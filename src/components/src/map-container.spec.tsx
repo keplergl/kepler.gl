@@ -41,6 +41,7 @@ import {StateWFiles} from 'test/helpers/mock-state';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
 import {MAX_RULER_DRAFT_POINTS} from './annotations/annotation-ruler-draft';
+import {DEFAULT_RULER_SMOOTHING} from '@kepler.gl/utils';
 import {
   computeDeckLayers,
   INITIAL_MAP_STATE,
@@ -1839,6 +1840,9 @@ describe('map coordinate copying', () => {
       expect(Boolean(screen.queryByRole('menuitem', {name: 'Measure Distance'}))).toBe(
         enableAnnotations
       );
+      expect(Boolean(screen.queryByRole('menuitem', {name: 'Draw Freehand'}))).toBe(
+        enableAnnotations
+      );
     }
   );
 
@@ -1847,6 +1851,7 @@ describe('map coordinate copying', () => {
     expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeVisible();
     expect(screen.queryByRole('menuitem', {name: 'Add Annotation'})).toBeNull();
     expect(screen.queryByRole('menuitem', {name: 'Measure Distance'})).toBeNull();
+    expect(screen.queryByRole('menuitem', {name: 'Draw Freehand'})).toBeNull();
   });
 
   test('keeps context menus out of image exports', () => {
@@ -1992,11 +1997,16 @@ describe('ruler measuring', () => {
       map.state = {...map.state, coordinateMenu: {coordinate}};
       map._onMeasureDistance();
     };
+    const drawFreehandFrom = (coordinate: [number, number]) => {
+      map.state = {...map.state, coordinateMenu: {coordinate}};
+      map._onDrawFreehand();
+    };
     return {
       map,
       deckProps,
       click,
       measureFrom,
+      drawFreehandFrom,
       addAnnotation,
       onLayerClick,
       hostOnClick,
@@ -2121,6 +2131,69 @@ describe('ruler measuring', () => {
     click(start);
     expect(map.state.rulerDraft).toBeNull();
     expect(addAnnotation).not.toHaveBeenCalled();
+  });
+
+  test('Draw Freehand waits for a stroke and adds it as one smoothed ruler', () => {
+    const {map, drawFreehandFrom, toggleMapControl, addAnnotation} = setupDrawing(null, {
+      mapControls: {
+        ...INITIAL_UI_STATE.mapControls,
+        mapDraw: {...INITIAL_UI_STATE.mapControls.mapDraw, active: true}
+      }
+    });
+    drawFreehandFrom(start);
+    expect(map.state.rulerFreehand).toBe(true);
+    // A stroke starts wherever it is drawn, not at the right-clicked point.
+    expect(map.state.rulerDraft).toBeNull();
+    expect(toggleMapControl).toHaveBeenCalledWith('annotation', 0);
+    expect(toggleMapControl).toHaveBeenCalledWith('mapDraw', 0);
+
+    map._finishFreehandRuler([start, middle, end]);
+    expect(map.state.rulerFreehand).toBe(false);
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+    expect(addAnnotation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: AnnotationKind.RULER,
+        anchorPoint: start,
+        waypoints: [middle],
+        endPoint: end,
+        smoothing: DEFAULT_RULER_SMOOTHING,
+        mapIndex: 0
+      })
+    );
+
+    // A straight stroke has no corner to smooth.
+    drawFreehandFrom(start);
+    map._finishFreehandRuler([start, end]);
+    expect(addAnnotation.mock.calls[1][0]).not.toHaveProperty('smoothing');
+    map.componentWillUnmount();
+  });
+
+  test('freehand drawing ends on cancel, on a read-only map and when another ruler starts', () => {
+    const {map, drawFreehandFrom, measureFrom, addAnnotation} = setupDrawing(null);
+    drawFreehandFrom(start);
+    map._cancelRulerDraft();
+    expect(map.state.rulerFreehand).toBe(false);
+
+    drawFreehandFrom(start);
+    const prevProps = map.props;
+    const prevState = map.state;
+    map.props = {...map.props, readOnly: true};
+    map._finishFreehandRuler([start, end]);
+    map.componentDidUpdate(prevProps, prevState);
+    expect(map.state.rulerFreehand).toBe(false);
+    expect(addAnnotation).not.toHaveBeenCalled();
+    map.props = prevProps;
+
+    const other = setupDrawing(null, {index: 1});
+    drawFreehandFrom(start);
+    other.measureFrom(end);
+    expect(map.state.rulerFreehand).toBe(false);
+    expect(other.map.state.rulerDraft).toEqual([end]);
+    measureFrom(start);
+    expect(other.map.state.rulerDraft).toBeNull();
+    map._cancelRulerDraft();
+    map.componentWillUnmount();
+    other.map.componentWillUnmount();
   });
 
   test('turns double-click zoom off and shows a crosshair only while drawing', () => {

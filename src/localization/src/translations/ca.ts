@@ -675,6 +675,7 @@ export default {
     annotation: 'Anotacions',
     addAnnotation: 'Afegeix una anotació',
     measureDistance: 'Mesura la distància',
+    drawFreehand: 'Dibuixa a mà alçada',
     showAnnotations: 'Mostra les anotacions',
     hideAnnotations: 'Amaga les anotacions',
     copyCoordinate: 'Copia les coordenades',

@@ -676,6 +676,7 @@ export default {
     annotation: 'Anotações',
     addAnnotation: 'Adicionar anotação',
     measureDistance: 'Medir distância',
+    drawFreehand: 'Desenhar à mão livre',
     showAnnotations: 'Mostrar anotações',
     hideAnnotations: 'Ocultar anotações',
     copyCoordinate: 'Copiar coordenadas',
