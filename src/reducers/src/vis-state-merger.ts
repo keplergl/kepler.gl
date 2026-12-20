@@ -18,6 +18,7 @@ import {
   normalizeRulerStyle,
   normalizeRulerWaypoints,
   normalizeRulerSmoothing,
+  normalizeRulerSegmentCurvature,
   normalizeAnnotationLineStyle,
   normalizeCameraTour,
   combineSplitMapsByIndex,
@@ -989,6 +990,11 @@ export function mergeAnnotations<S extends VisState>(state: S, annotations: any[
       delete annotation.smoothing;
       const smoothing = a.kind === AnnotationKind.RULER && normalizeRulerSmoothing(a.smoothing);
       if (smoothing) annotation.smoothing = smoothing;
+      delete annotation.segmentCurvature;
+      const segmentCurvature =
+        a.kind === AnnotationKind.RULER &&
+        normalizeRulerSegmentCurvature(a.segmentCurvature, (waypoints || []).length + 1);
+      if (segmentCurvature) annotation.segmentCurvature = segmentCurvature;
       annotation.anchorPoint = a.anchorPoint ?? [0, 0];
       delete annotation.viewport;
       delete annotation.readout;

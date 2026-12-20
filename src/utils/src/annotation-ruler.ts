@@ -73,6 +73,29 @@ export function normalizeRulerSmoothing(value: unknown): number | undefined {
   return Math.min(1, value);
 }
 
+/** Curvature each segment of a ruler takes when arcs are first turned on. */
+export const DEFAULT_RULER_CURVATURE = 0.25;
+
+/**
+ * Per-segment arc curvature: each value is the arc's peak height as a share of its segment's
+ * length, clamped to [-1, 1]; positive bends left of the direction of travel, 0 is straight.
+ * Non-numeric values become straight, values past the last segment are dropped and trailing
+ * straight segments are trimmed. Undefined when every segment is straight.
+ */
+export function normalizeRulerSegmentCurvature(
+  value: unknown,
+  segmentCount = MAX_RULER_WAYPOINTS + 1
+): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const curvature = value
+    .slice(0, Math.max(0, segmentCount))
+    .map(item =>
+      typeof item === 'number' && Number.isFinite(item) ? Math.max(-1, Math.min(1, item)) || 0 : 0
+    );
+  while (curvature.length && curvature[curvature.length - 1] === 0) curvature.pop();
+  return curvature.length ? curvature : undefined;
+}
+
 export function normalizeAnnotationLabelBackground(
   value: unknown
 ): AnnotationLabelBackground | undefined {

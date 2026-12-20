@@ -70,6 +70,7 @@ import {
   normalizeRulerStyle,
   normalizeRulerWaypoints,
   normalizeRulerSmoothing,
+  normalizeRulerSegmentCurvature,
   normalizeAnnotationLineStyle,
   normalizeCameraTour,
   getLayerPropertyTransitions,
@@ -3416,6 +3417,10 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
       );
       const waypoints = normalizeRulerWaypoints((config as Partial<RulerAnnotation>)?.waypoints);
       const smoothing = normalizeRulerSmoothing((config as Partial<RulerAnnotation>)?.smoothing);
+      const segmentCurvature = normalizeRulerSegmentCurvature(
+        (config as Partial<RulerAnnotation>)?.segmentCurvature,
+        (waypoints?.length ?? 0) + 1
+      );
       const anchorPoint = base.anchorPoint;
       const shifted = addMetersToLngLat(anchorPoint, [
         INITIAL_ANNOTATION_RULER_LENGTH_METERS,
@@ -3433,6 +3438,7 @@ function makeNewAnnotation(config?: AnnotationPropsPartial): Annotation {
         endPoint: (config as any)?.endPoint ?? defaultEndPoint,
         ...(waypoints ? {waypoints} : {}),
         ...(smoothing ? {smoothing} : {}),
+        ...(segmentCurvature ? {segmentCurvature} : {}),
         showCustomText: (config as any)?.showCustomText ?? true,
         showDistance: (config as any)?.showDistance ?? true,
         ...(rulerStyle ? {rulerStyle} : {}),
@@ -3534,6 +3540,12 @@ export const updateAnnotationUpdater = (
     const smoothing = normalizeRulerSmoothing(nextAnnotation.smoothing);
     if (smoothing) nextAnnotation.smoothing = smoothing;
     else delete nextAnnotation.smoothing;
+    const segmentCurvature = normalizeRulerSegmentCurvature(
+      nextAnnotation.segmentCurvature,
+      (nextAnnotation.waypoints?.length ?? 0) + 1
+    );
+    if (segmentCurvature) nextAnnotation.segmentCurvature = segmentCurvature;
+    else delete nextAnnotation.segmentCurvature;
   }
   const elevation =
     nextAnnotation.kind === AnnotationKind.POINT

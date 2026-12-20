@@ -9,6 +9,8 @@ export {
   MAX_RULER_WAYPOINTS,
   DEFAULT_RULER_SMOOTHING,
   normalizeRulerSmoothing,
+  DEFAULT_RULER_CURVATURE,
+  normalizeRulerSegmentCurvature,
   normalizeAnnotationLabelBackground,
   DEFAULT_ANNOTATION_LINE_STYLE,
   ANNOTATION_LINE_DASH_SCALE_RANGE,

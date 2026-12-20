@@ -189,6 +189,13 @@ export type RulerAnnotation = BaseAnnotation & {
    * the drawn curve.
    */
   smoothing?: number;
+  /**
+   * How far each segment bows into an arc, one value per segment in path order: the peak
+   * height as a share of the segment's length, from -1 to 1. Positive bends to the left of
+   * the direction from anchorPoint toward endPoint; 0 or a missing value is straight.
+   * Smoothing takes precedence. The distance is still measured between the points.
+   */
+  segmentCurvature?: number[];
   /** Whether the user-authored rich text is rendered at the ruler midpoint. */
   showCustomText: boolean;
   /** Whether the computed geodesic length is rendered at the ruler midpoint. */

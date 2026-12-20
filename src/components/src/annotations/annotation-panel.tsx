@@ -77,6 +77,8 @@ import {
   rgbToHex,
   DEFAULT_RULER_STYLE,
   DEFAULT_RULER_SMOOTHING,
+  DEFAULT_RULER_CURVATURE,
+  normalizeRulerSegmentCurvature,
   DEFAULT_ANNOTATION_LINE_STYLE,
   ANNOTATION_LINE_DASH_SCALE_RANGE,
   ANNOTATION_LINE_MARKER_SCALE_RANGE,
@@ -514,6 +516,12 @@ function RulerSettings({
   const style = annotation.rulerStyle;
   const patch = (changes: Partial<RulerStyle>) =>
     onChange({rulerStyle: {...DEFAULT_RULER_STYLE, ...style, ...changes}});
+  const segmentCount = (annotation.waypoints?.length ?? 0) + 1;
+  const curvature = normalizeRulerSegmentCurvature(annotation.segmentCurvature, segmentCount);
+  const isSmoothed = Boolean(annotation.smoothing && annotation.waypoints?.length);
+  // The panel bends every segment alike; 0 makes the whole path straight.
+  const setCurvature = (value: number) =>
+    onChange({segmentCurvature: value ? Array(segmentCount).fill(value) : undefined});
   const row = (id: string, fallback: string, control: (name: string) => React.ReactNode) => {
     const name = label(id, fallback);
     return (
@@ -616,6 +624,29 @@ function RulerSettings({
               max={ANNOTATION_LINE_MARKER_SCALE_RANGE[1]}
               step={0.25}
               onChange={markerScale => patchLineStyle({markerScale})}
+            />
+          ))
+        : null}
+      {row('arc', 'Arc', name => (
+        <StyledRulerSwitch
+          id={`annotation-${annotation.id}-arc`}
+          aria-label={name}
+          checked={Boolean(curvature)}
+          // Smoothing a path through waypoints takes precedence over its arcs.
+          disabled={isSmoothed}
+          onChange={event => setCurvature(event.target.checked ? DEFAULT_RULER_CURVATURE : 0)}
+        />
+      ))}
+      {curvature && !isSmoothed
+        ? row('curvature', 'Curvature', name => (
+            <CaptionMarginInput
+              label={name}
+              value={curvature.find(Boolean) ?? DEFAULT_RULER_CURVATURE}
+              min={-1}
+              max={1}
+              step={0.05}
+              precision={2}
+              onChange={setCurvature}
             />
           ))
         : null}

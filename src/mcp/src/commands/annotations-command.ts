@@ -286,6 +286,12 @@ const annotationFields = z.object({
     .describe(
       'How rounded a ruler path through waypoints is drawn: 0 for straight segments, up to 1 for a full curve through every point. The distance is measured along the drawn curve. Only for a ruler.'
     ),
+  segmentCurvature: z
+    .array(z.number().min(-1).max(1))
+    .max(MAX_RULER_WAYPOINTS + 1)
+    .describe(
+      'Arc of each ruler segment in path order (anchorPoint to the first waypoint is first): the peak height as a share of the segment length, positive bending left of the direction of travel and negative right; 0 or a missing value is straight. Use [] for all straight. Smoothing takes precedence. The distance stays the distance between the points. Only for a ruler.'
+    ),
   showCustomText: z.boolean().describe('Show the ruler caption; only for a ruler.'),
   showDistance: z.boolean().describe('Show the ruler distance; only for a ruler.')
 });
@@ -421,6 +427,9 @@ function describeAnnotation(annotation: Annotation) {
           endPoint: annotation.endPoint,
           ...(annotation.waypoints?.length ? {waypoints: annotation.waypoints} : {}),
           ...(annotation.smoothing ? {smoothing: annotation.smoothing} : {}),
+          ...(annotation.segmentCurvature?.length
+            ? {segmentCurvature: annotation.segmentCurvature}
+            : {}),
           showCustomText: annotation.showCustomText,
           showDistance: annotation.showDistance,
           ...(annotation.rulerStyle ? {rulerStyle: annotation.rulerStyle} : {}),
@@ -493,12 +502,12 @@ function annotationConfig(
     (rulerStyle !== undefined ||
       lineStyle !== undefined ||
       waypoints !== undefined ||
-      ['endPoint', 'smoothing', 'showCustomText', 'showDistance'].some(
+      ['endPoint', 'smoothing', 'segmentCurvature', 'showCustomText', 'showDistance'].some(
         key => config[key] !== undefined
       ))
   ) {
     throw new Error(
-      'endPoint, waypoints, smoothing, showCustomText, showDistance, rulerStyle and lineStyle are only supported for rulers.'
+      'endPoint, waypoints, smoothing, segmentCurvature, showCustomText, showDistance, rulerStyle and lineStyle are only supported for rulers.'
     );
   }
   if (previous && hasArm) {

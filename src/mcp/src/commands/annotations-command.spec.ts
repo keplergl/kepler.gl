@@ -987,6 +987,45 @@ test('smooths a multi-segment ruler, lists the amount and straightens it at zero
   ).toMatchObject({success: false});
 });
 
+test('bends ruler segments into arcs, lists them and straightens them with an empty list', async () => {
+  let {context} = setup();
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [2, 0],
+      waypoints: [[1, 1]],
+      segmentCurvature: [0.3, -0.5, 0.9]
+    })
+  ).toMatchObject({success: true, data: {segmentCurvature: [0.3, -0.5]}});
+  ({context} = roundTrip(context));
+  const listed = (await execute(getListAnnotationsCommand(context))).data.annotations[0];
+  expect(listed.segmentCurvature).toEqual([0.3, -0.5]);
+  const straight = await execute(getUpdateAnnotationCommand(context), {
+    id: text.id,
+    segmentCurvature: []
+  });
+  expect(straight).toMatchObject({success: true});
+  expect(straight.data).not.toHaveProperty('segmentCurvature');
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      id: 'too-curved',
+      kind: 'ruler',
+      endPoint: [2, 0],
+      segmentCurvature: [1.5]
+    })
+  ).toMatchObject({success: false});
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      id: 'not-a-ruler',
+      kind: 'point',
+      segmentCurvature: [0.5]
+    })
+  ).toMatchObject({success: false});
+});
+
 test('adds ruler end markers, keeps them through partial patches and removes them', async () => {
   let {context} = setup();
   expect(

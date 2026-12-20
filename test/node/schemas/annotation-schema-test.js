@@ -441,6 +441,21 @@ test('#AnnotationsSchema -> ruler smoothing round-trips and old readers keep the
   t.end();
 });
 
+test('#AnnotationsSchema -> ruler arcs round-trip and old readers keep the straight path', t => {
+  const arc = makeRulerAnnotation({waypoints: [[-122.395, 37.8]], segmentCurvature: [0.3, -0.2]});
+  const straight = makeRulerAnnotation({id: 'straight', waypoints: [[-122.395, 37.8]]});
+  const {visState} = visStateSchemaV1.save({annotations: [arc, straight]});
+  const wire = JSON.parse(JSON.stringify(visState));
+  const loaded = visStateSchemaV1.load(wire).visState.annotations;
+  t.deepEqual(loaded[0].segmentCurvature, [0.3, -0.2], 'arcs round-trip');
+  t.notOk('segmentCurvature' in loaded[1], 'a straight path saves no arcs');
+  const oldSchema = new AnnotationsSchema({version: VERSIONS.v1, properties: annotationPropsV1});
+  const old = oldSchema.load(wire.annotations).annotations[0];
+  t.notOk('segmentCurvature' in old, 'old readers ignore the arcs');
+  t.deepEqual(old.endPoint, arc.endPoint, 'old readers still load the ruler');
+  t.end();
+});
+
 test('#AnnotationsSchema -> point elevation round-trips independently from drawing altitude', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

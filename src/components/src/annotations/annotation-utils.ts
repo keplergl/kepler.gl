@@ -32,7 +32,11 @@ import {
 import {formatLineLengthLabel} from '@kepler.gl/layers';
 import {point} from '@turf/helpers';
 import distance from '@turf/distance';
-import {normalizeRulerSmoothing, normalizeRulerStyle} from '@kepler.gl/utils';
+import {
+  normalizeRulerSegmentCurvature,
+  normalizeRulerSmoothing,
+  normalizeRulerStyle
+} from '@kepler.gl/utils';
 import {
   AnnotationKind,
   AnnotationTextSide,
@@ -240,9 +244,13 @@ export function getRulerVertices(annotation: RulerAnnotation): LngLatAltitude[] 
   return [annotation.anchorPoint, ...(annotation.waypoints ?? []), annotation.endPoint];
 }
 
-/** Dimension lines offset one straight measurement, so a multi-segment path has none. */
+/** Dimension lines offset one straight measurement, so a multi-segment path or an arc has none. */
 export function hasRulerDimensionLine(annotation: RulerAnnotation): boolean {
-  return Boolean(annotation.rulerStyle?.dimensionLine && !annotation.waypoints?.length);
+  return Boolean(
+    annotation.rulerStyle?.dimensionLine &&
+      !annotation.waypoints?.length &&
+      !normalizeRulerSegmentCurvature(annotation.segmentCurvature, 1)
+  );
 }
 
 /** A screen-space translation of the projected line, including globe surface arcs. */
@@ -551,7 +559,7 @@ function bisectHorizon(
 /**
  * Whether any point or segment of a ruler's drawn path faces the camera. Points are checked
  * first; a long segment can still cross the visible side between two hidden points. A
- * smoothed ruler is checked along its curve, which can bend into view between hidden points.
+ * curved ruler is checked along its curve, which can bend into view between hidden points.
  */
 function isRulerPathVisibleOnGlobe(annotation: RulerAnnotation, viewport: MapViewport): boolean {
   const chain = unwrapRulerVertices(getRulerVertices(annotation));
@@ -641,10 +649,10 @@ type BezierSegment = [WorldPoint, WorldPoint, WorldPoint, WorldPoint];
 
 /** Pieces that measure each smoothed segment, so a ruler's length does not change with zoom. */
 const SMOOTH_MEASURE_SAMPLES = 32;
-/** Most pieces that draw one smoothed segment, and the whole path. */
+/** Most pieces that draw one curved segment, and the whole path. */
 const SMOOTH_DRAW_MAX_SAMPLES = 64;
 const SMOOTH_DRAW_MAX_TOTAL = 2000;
-/** Screen length of each drawn piece of a smoothed segment. */
+/** Screen length of each drawn piece of a curved segment. */
 const SMOOTH_DRAW_STEP_PX = 6;
 
 /**
@@ -693,30 +701,56 @@ function bezierPoint([p0, p1, p2, p3]: BezierSegment, t: number): WorldPoint {
   ];
 }
 
+/**
+ * The arc of one segment as a cubic Bézier: a quadratic whose control point sits on the
+ * segment's perpendicular bisector, so its peak rises `curvature` × the segment's length.
+ * World y grows northward, so a positive curvature bends left of the direction of travel.
+ * Null for a straight or zero-length segment.
+ */
+function getArcSegment(
+  start: WorldPoint,
+  end: WorldPoint,
+  curvature: number
+): BezierSegment | null {
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  if (!curvature || !(Math.hypot(dx, dy) > 0)) return null;
+  // The quadratic's peak is halfway between the chord's midpoint and its control point.
+  const control: WorldPoint = [
+    (start[0] + end[0]) / 2 - dy * 2 * curvature,
+    (start[1] + end[1]) / 2 + dx * 2 * curvature
+  ];
+  const toward = (from: WorldPoint): WorldPoint => [
+    from[0] + ((control[0] - from[0]) * 2) / 3,
+    from[1] + ((control[1] - from[1]) * 2) / 3
+  ];
+  return [start, toward(start), toward(end), end];
+}
+
 function toWorld([lng, lat]: LngLatAltitude): WorldPoint {
   return lngLatToWorld([lng, clampLatitude(lat)]) as WorldPoint;
 }
 
 /**
- * Points along a smoothed path through `vertices`, on the same world copies. The curve is
+ * Points along a curved path through `vertices`, on the same world copies. The curve is
  * computed in Web Mercator, so it keeps its shape at every zoom; altitude changes linearly
- * along each segment. `samplesFor` says how many pieces draw each segment.
+ * along each segment. `samplesFor` says how many pieces draw each curved segment; a straight
+ * one (null) keeps only its end.
  */
-function sampleSmoothRulerPath(
+function sampleRulerCurve(
   vertices: LngLatAltitude[],
-  smoothing: number,
+  segments: (BezierSegment | null)[],
   samplesFor: (segment: BezierSegment) => number
 ): LngLatAltitude[] {
-  const segments = getSmoothSegments(vertices.map(toWorld), smoothing);
   const hasAltitude = vertices.some(vertex => vertex[2] !== undefined);
   const result: LngLatAltitude[] = [vertices[0]];
   segments.forEach((segment, index) => {
-    const count = Math.max(1, Math.round(samplesFor(segment)));
+    const count = segment ? Math.max(1, Math.round(samplesFor(segment))) : 1;
     const fromAltitude = vertices[index][2] ?? 0;
     const toAltitude = vertices[index + 1][2] ?? 0;
     for (let step = 1; step < count; step++) {
       const t = step / count;
-      const [lng, lat] = worldToLngLat(bezierPoint(segment, t));
+      const [lng, lat] = worldToLngLat(bezierPoint(segment!, t));
       result.push(
         hasAltitude ? [lng, lat, fromAltitude + (toAltitude - fromAltitude) * t] : [lng, lat]
       );
@@ -728,31 +762,43 @@ function sampleSmoothRulerPath(
 }
 
 /**
- * How much a ruler chain is smoothed; undefined when it is drawn straight. The curve is
- * built in Web Mercator, which does not reach the poles, so a path with a point past
- * MAX_LATITUDE keeps its straight segments rather than bending toward the clamped latitude.
+ * The curve of each segment of a ruler chain, null where a segment is straight; null for an
+ * all-straight path. Smoothing a path through waypoints takes precedence over arcs, and
+ * `arcs: false` leaves arcs out, for measuring. The curve is built in Web Mercator, which
+ * does not reach the poles, so a path with a point past MAX_LATITUDE stays straight rather
+ * than bending toward the clamped latitude.
  */
-function getChainSmoothing(
+function getRulerCurveSegments(
   annotation: RulerAnnotation,
-  chain: LngLatAltitude[]
-): number | undefined {
+  chain: LngLatAltitude[],
+  {arcs = true}: {arcs?: boolean} = {}
+): (BezierSegment | null)[] | null {
+  if (chain.length < 2 || !chain.every(([, lat]) => Math.abs(lat) <= MAX_LATITUDE)) return null;
   const smoothing = normalizeRulerSmoothing(annotation.smoothing);
-  return smoothing && chain.length > 2 && chain.every(([, lat]) => Math.abs(lat) <= MAX_LATITUDE)
-    ? smoothing
+  if (smoothing && chain.length > 2) return getSmoothSegments(chain.map(toWorld), smoothing);
+  const curvature = arcs
+    ? normalizeRulerSegmentCurvature(annotation.segmentCurvature, chain.length - 1)
     : undefined;
+  if (!curvature) return null;
+  const world = chain.map(toWorld);
+  const segments = world
+    .slice(1)
+    .map((end, index) => getArcSegment(world[index], end, curvature[index] ?? 0));
+  return segments.some(Boolean) ? segments : null;
 }
 
 /**
- * Each segment's halfway point along a smoothed ruler's curve, on the chain's world copies;
- * null for a straight path.
+ * Each segment's halfway point along a curved ruler's path, on the chain's world copies;
+ * null for a straight segment, and instead of the list for an all-straight path.
  */
-function getSmoothSegmentMidpoints(
+function getRulerCurveMidpoints(
   annotation: RulerAnnotation,
   chain: LngLatAltitude[]
-): LngLatAltitude[] | null {
-  const smoothing = getChainSmoothing(annotation, chain);
-  if (!smoothing) return null;
-  return getSmoothSegments(chain.map(toWorld), smoothing).map((segment, index) => {
+): (LngLatAltitude | null)[] | null {
+  const segments = getRulerCurveSegments(annotation, chain);
+  if (!segments) return null;
+  return segments.map((segment, index) => {
+    if (!segment) return null;
     const [lng, lat] = worldToLngLat(bezierPoint(segment, 0.5));
     const [from, to] = [chain[index][2], chain[index + 1][2]];
     return from !== undefined || to !== undefined
@@ -761,14 +807,15 @@ function getSmoothSegmentMidpoints(
   });
 }
 
-/** The drawn path of a ruler chain: its points, or points along its curve when smoothed. */
+/** The drawn path of a ruler chain: its points, or points along its curves. */
 function getRulerDrawnPath(
   annotation: RulerAnnotation,
   chain: LngLatAltitude[],
-  samplesFor: (segment: BezierSegment) => number
+  samplesFor: (segment: BezierSegment) => number,
+  options?: {arcs?: boolean}
 ): LngLatAltitude[] {
-  const smoothing = getChainSmoothing(annotation, chain);
-  return smoothing ? sampleSmoothRulerPath(chain, smoothing, samplesFor) : chain;
+  const segments = getRulerCurveSegments(annotation, chain, options);
+  return segments ? sampleRulerCurve(chain, segments, samplesFor) : chain;
 }
 
 /** Enough pieces per segment that each is about SMOOTH_DRAW_STEP_PX long on screen. */
@@ -837,7 +884,7 @@ function makeRulerMarker(
     return projected;
   };
   const screen = projectChain(points);
-  // A smoothed ruler draws, labels and measures along its curve; its handles stay on its points.
+  // A curved ruler draws and labels along its curve; its handles stay on its points.
   const geographic = getRulerDrawnPath(
     annotation,
     points,
@@ -1332,7 +1379,7 @@ function clampLatitude(latitude: number): number {
 
 /**
  * Screen positions, relative to the ruler's marker origin, of each segment's midpoint;
- * null where either end of the segment, or a smoothed segment's midpoint, is hidden behind
+ * null where either end of the segment, or a curved segment's midpoint, is hidden behind
  * the globe.
  */
 export function getRulerSegmentMidpoints(
@@ -1342,7 +1389,7 @@ export function getRulerSegmentMidpoints(
 ): ({x: number; y: number} | null)[] {
   const start = onNearestWorldCopy(annotation.anchorPoint, viewport);
   const chain = unwrapRulerVertices([start, ...getRulerVertices(annotation).slice(1)]);
-  const curve = getSmoothSegmentMidpoints(annotation, chain);
+  const curve = getRulerCurveMidpoints(annotation, chain);
   const [ox, oy] = viewport.project(start);
   return chain.slice(1).map((end, index) => {
     const begin = chain[index];
@@ -1356,7 +1403,7 @@ export function getRulerSegmentMidpoints(
       curve?.[index] ??
       unwrapRulerVertices([begin, getRulerSegmentMidpoint(begin, end, isGlobeEnabled)])[1];
     // A curve can bow behind the horizon between two visible ends.
-    if (isGlobeEnabled && curve && !isPointVisibleOnGlobe(midpoint, viewport)) return null;
+    if (isGlobeEnabled && curve?.[index] && !isPointVisibleOnGlobe(midpoint, viewport)) return null;
     const [px, py] = viewport.project(midpoint);
     return [px, py, ox, oy].every(Number.isFinite) ? {x: px - ox, y: py - oy} : null;
   });
@@ -1380,16 +1427,24 @@ export function insertRulerVertex(
   const vertices = getRulerVertices(annotation);
   if (!Number.isInteger(segment) || segment < 0 || segment >= vertices.length - 1) return {};
   const waypoints = [...(annotation.waypoints ?? [])];
-  // A smoothed path takes the new point on its curve, where the insert handle is drawn.
-  const curve = getSmoothSegmentMidpoints(annotation, unwrapRulerVertices(vertices));
+  // A curved path takes the new point on its curve, where the insert handle is drawn.
+  const midpoint = getRulerCurveMidpoints(annotation, unwrapRulerVertices(vertices))?.[segment];
   waypoints.splice(
     segment,
     0,
-    curve
-      ? normalizeRulerLongitude(curve[segment])
+    midpoint
+      ? normalizeRulerLongitude(midpoint)
       : getRulerSegmentMidpoint(vertices[segment], vertices[segment + 1], isGlobeEnabled)
   );
-  return {waypoints};
+  // Both halves of a split arc keep its curvature.
+  const curvature = normalizeRulerSegmentCurvature(
+    annotation.segmentCurvature,
+    vertices.length - 1
+  );
+  if (!curvature) return {waypoints};
+  const split = [...curvature];
+  if (segment < split.length) split.splice(segment, 0, split[segment]);
+  return {waypoints, segmentCurvature: normalizeRulerSegmentCurvature(split)};
 }
 
 /**
@@ -1403,7 +1458,22 @@ export function removeRulerVertex(annotation: Annotation, index: number): Partia
     return {};
   const remaining = vertices.filter((_, position) => position !== index);
   const waypoints = remaining.slice(1, -1);
+  // Removing an end drops its segment; an inner point joins its two segments into one arc
+  // with their average curvature.
+  const curvature = normalizeRulerSegmentCurvature(
+    annotation.segmentCurvature,
+    vertices.length - 1
+  );
+  const joined = curvature
+    ? Array.from({length: vertices.length - 1}, (_, position) => curvature[position] ?? 0)
+    : null;
+  if (joined) {
+    if (index === 0) joined.shift();
+    else if (index === vertices.length - 1) joined.pop();
+    else joined.splice(index - 1, 2, (joined[index - 1] + joined[index]) / 2);
+  }
   return {
+    ...(joined ? {segmentCurvature: normalizeRulerSegmentCurvature(joined)} : {}),
     ...(index === 0 ? {anchorPoint: remaining[0]} : {}),
     ...(index === vertices.length - 1 ? {endPoint: remaining[remaining.length - 1]} : {}),
     // Omitted waypoints keep older readers' single-segment form.
@@ -1434,11 +1504,13 @@ export function getRulerDistanceLabel(annotation: Annotation): string {
     coordinate =>
       Array.isArray(coordinate) && coordinate.length >= 2 && coordinate.every(Number.isFinite)
   );
-  // A smoothed ruler measures the curve it draws.
+  // A smoothed ruler measures the curve it draws; an arc only shows a connection, so it
+  // measures the distance between its points.
   const path = getRulerDrawnPath(
     annotation,
     unwrapRulerVertices(valid),
-    () => SMOOTH_MEASURE_SAMPLES
+    () => SMOOTH_MEASURE_SAMPLES,
+    {arcs: false}
   );
   const lengthKm = path
     .slice(1)
