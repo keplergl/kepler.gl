@@ -2212,6 +2212,20 @@ describe('ruler measuring', () => {
     map.componentWillUnmount();
   });
 
+  test('a flick that stays within a click of where it was pressed draws nothing', () => {
+    const {map, deckProps, addAnnotation} = setupDrawing([start]);
+    const [x, y] = viewport.project(end);
+    // deck.gl starts the drag 6 px from the press; the pointer then flicks back past it.
+    // Every position stays under 9 px from the press, so deck.gl also reports a click.
+    deckProps().onDragStart({x: x + 6, y}, {srcEvent: {}, deltaX: 6, deltaY: 0});
+    deckProps().onDrag({x: x - 5, y}, {srcEvent: {}, deltaX: -5, deltaY: 0});
+    deckProps().onDragEnd({x: x - 5, y}, {srcEvent: {}, deltaX: -5, deltaY: 0});
+    expect(addAnnotation).not.toHaveBeenCalled();
+    expect(map.state.rulerDraft).toEqual([start]);
+    map._cancelRulerDraft();
+    map.componentWillUnmount();
+  });
+
   test('drags pan the map and reach the embedding app when not measuring', () => {
     const onDragStart = jest.fn();
     const {deckProps} = setupDrawing(null, {deckGlProps: {onDragStart}});

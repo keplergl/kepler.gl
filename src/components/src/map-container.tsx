@@ -883,10 +883,14 @@ export default function MapContainerFactory(
       ) {
         return;
       }
-      const point: ScreenPoint = [info.x, info.y];
-      const lngLat = strokeSampleLngLat(point, viewport);
-      this._rulerStroke = {screen: [point], points: lngLat ? [lngLat] : []};
+      // deck.gl reports a drag once the pointer has moved 1 px, but measures a click from
+      // where it was pressed. Starting the stroke there too means a press that deck.gl takes
+      // as a click is a click to the stroke as well, so one release never does both.
+      const press: ScreenPoint = [info.x - (event?.deltaX ?? 0), info.y - (event?.deltaY ?? 0)];
+      const lngLat = strokeSampleLngLat(press, viewport);
+      this._rulerStroke = {screen: [press], points: lngLat ? [lngLat] : []};
       this.setState({rulerStroke: this._rulerStroke.points});
+      this._onRulerStrokeMove(info, event, viewport);
     }
 
     _onRulerStrokeMove(info: {x: number; y: number}, event: any, viewport: any) {
