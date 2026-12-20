@@ -14,7 +14,12 @@ import {
 } from '@deck.gl-community/editable-layers';
 import {PathStyleExtension} from '@deck.gl/extensions';
 
-import {EDITOR_LAYER_ID, EDITOR_MODES, EDITOR_LAYER_PICKING_RADIUS} from '@kepler.gl/constants';
+import {
+  EDITOR_LAYER_ID,
+  EDITOR_MODES,
+  EDITOR_LAYER_PICKING_RADIUS,
+  LASSO_SHAPE
+} from '@kepler.gl/constants';
 import {Viewport, Editor, Feature, FeatureSelectionContext} from '@kepler.gl/types';
 import {generateHashId} from '@kepler.gl/common-utils';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -26,6 +31,7 @@ import {ModifyModeExtended} from './modify-mode-extended';
 import {DrawRectangleModeExtended} from './draw-rectangle-mode-extended';
 import {DrawCircleModeExtended} from './draw-circle-mode-extended';
 import {DrawLineStringModeExtended} from './draw-line-string-mode-extended';
+import {DrawLassoMode} from './draw-lasso-mode';
 import {isDrawingActive} from './editor-layer-utils';
 
 const DEFAULT_COMPOSITE_MODE = new CompositeMode([
@@ -144,6 +150,8 @@ export function getEditorLayer({
     // @ts-ignore
     else if (editorMode === EDITOR_MODES.DRAW_CIRCLE) mode = DrawCircleModeExtended;
     // @ts-ignore
+    else if (editorMode === EDITOR_MODES.DRAW_LASSO) mode = DrawLassoMode;
+    // @ts-ignore
     else if (sketchesEnabled && editorMode === EDITOR_MODES.DRAW_LINESTRING)
       // @ts-ignore
       mode = DrawLineStringModeExtended;
@@ -199,8 +207,9 @@ export function getEditorLayer({
             lastFeature.id = generateHashId(6);
             onSetFeatures(updatedData.features as unknown as Feature[]);
 
-            const isRectangle = lastFeature.properties?.shape === 'Rectangle';
-            if (isRectangle && onApplyPolygonFilterAll) {
+            const shape = lastFeature.properties?.shape;
+            const appliesFilter = shape === 'Rectangle' || shape === LASSO_SHAPE;
+            if (appliesFilter && onApplyPolygonFilterAll) {
               onApplyPolygonFilterAll(lastFeature as unknown as Feature);
             } else if (geometryType === 'Point' || geometryType === 'LineString') {
               // Stay in draw mode so multiple sketches can be added in a row.

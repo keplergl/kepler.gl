@@ -481,7 +481,9 @@ export default class IconLayer extends Layer {
       triggerChanged,
       oldLayerData,
       data,
-      dataContainer
+      dataContainer,
+      // Multi-line labels above or below the feature grow away from it.
+      collectLineCounts: true
     });
 
     const accessors = this.getAttributeAccessors({dataContainer});

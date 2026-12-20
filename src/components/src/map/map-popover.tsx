@@ -324,6 +324,7 @@ export default function MapPopoverFactory(
           ) : null}
           <PopoverContent>
             <MapPopoverContent
+              frozen={frozen}
               coordinate={coordinate}
               zoom={zoom}
               layerHoverProp={layerHoverProp}

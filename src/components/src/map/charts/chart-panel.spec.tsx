@@ -15,8 +15,10 @@ import {
   createBarChart,
   createBigNumberChart,
   createHeatmapChart,
+  createLayerChart,
   createLineChart,
-  createPivotTableChart
+  createPivotTableChart,
+  LayerChartType
 } from '@kepler.gl/charts';
 import {VisStateActions} from '@kepler.gl/actions';
 import {LayerClasses} from '@kepler.gl/layers';
@@ -947,6 +949,19 @@ describe('chart editing contracts', () => {
       expect(queryByRole('button', {pressed: true})).toBeNull();
     }
   );
+
+  test.each([
+    [LayerChartType.TIME_SERIES, true],
+    [LayerChartType.POINT_VALUES, false],
+    [LayerChartType.POINT_TIME_SERIES, false],
+    [LayerChartType.VERTICAL_PROFILE, false]
+  ])('%s layer chart shows table field pickers: %s', (layerChartType, showsFields) => {
+    const {queryByText} = renderEditable(
+      createLayerChart('layer-1', layerChartType, {id: 'layer-chart', dataId: 'd1'})
+    );
+    expect(Boolean(queryByText('X axis'))).toBe(showsFields);
+    expect(Boolean(queryByText('Feature id field'))).toBe(showsFields);
+  });
 
   test('keeps a new big-number title accurate after changing its metric and dataset', () => {
     const firstDataset = makeDataset();

@@ -5,9 +5,16 @@ import React, {createRef, StrictMode, useContext, useState} from 'react';
 import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
-import {Deck, LayerManager, MapView, WebMercatorViewport} from '@deck.gl/core';
+import {
+  Deck,
+  FlyToInterpolator,
+  LayerManager,
+  LinearInterpolator,
+  MapView,
+  WebMercatorViewport
+} from '@deck.gl/core';
 // @ts-expect-error The repository's deck.gl type augmentation omits these exports.
-import {_GlobeViewport as GlobeViewport, OrthographicView} from '@deck.gl/core';
+import {_GlobeViewport as GlobeViewport, MapController, OrthographicView} from '@deck.gl/core';
 import {GeoJsonLayer, PathLayer, ScatterplotLayer, SolidPolygonLayer} from '@deck.gl/layers';
 import {ScenegraphLayer} from '@deck.gl/mesh-layers';
 import {_Tileset2D as Tileset2D} from '@deck.gl/geo-layers';
@@ -15,6 +22,7 @@ import {EditableGeoJsonLayer, ViewMode} from '@deck.gl-community/editable-layers
 import {Timeline} from '@luma.gl/engine';
 import {
   AGGREGATION_TYPES,
+  AnnotationKind,
   EDITOR_MODES,
   GLOBE_MIN_ZOOM,
   GLOBE_MAX_ZOOM,
@@ -26,11 +34,13 @@ import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers, type Layer} from '@k
 import {processCsvData} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
 import MapContainerFactory from './map-container';
+import {TiltInterpolator, ViewModeTransition} from './map/view-mode-transition';
 import LayerHoverInfoFactory from './map/layer-hover-info';
 import {getFlatExportLayers} from './modals/hubble-utils';
 import {StateWFiles} from 'test/helpers/mock-state';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
+import {MAX_RULER_DRAFT_POINTS} from './annotations/annotation-ruler-draft';
 import {
   computeDeckLayers,
   INITIAL_MAP_STATE,
@@ -189,7 +199,7 @@ describe('globe view transitions', () => {
   }
 
   test('moves the actual basemap and point with the same projection and reverses continuously into a pitched map', () => {
-    expect(getApplicationConfig().enableGlobeViewTransition).toBe(true);
+    expect(getApplicationConfig().enableViewTransitions).toBe(true);
     const map = setup();
     map.switchTo(true);
     const layers = map.props().layers;
@@ -678,7 +688,7 @@ describe('globe view transitions', () => {
   ])(
     'uses the selected $mode projection on the first render with transitions disabled',
     ({globe, pitch}) => {
-      initApplicationConfig({enableGlobeViewTransition: false});
+      initApplicationConfig({enableViewTransitions: false});
       const onDeckRender = jest.fn(props => props);
       const model = new ScenegraphLayer({id: 'model'});
       const generateDeckGLLayers = jest.fn((_props: {mapState: typeof INITIAL_MAP_STATE}) => [
@@ -710,7 +720,7 @@ describe('globe view transitions', () => {
   test.each(['disabled', 'reduced motion', 'export', 'uninitialized', 'custom views'])(
     'switches immediately for %s',
     reason => {
-      if (reason === 'disabled') initApplicationConfig({enableGlobeViewTransition: false});
+      if (reason === 'disabled') initApplicationConfig({enableViewTransitions: false});
       if (reason === 'reduced motion')
         window.matchMedia = () => ({matches: true} as MediaQueryList);
       const map = setup({
@@ -748,7 +758,7 @@ describe('globe view transitions', () => {
   });
 
   test.each([true, false])('keeps a host overlay on the map root with transitions %s', enabled => {
-    initApplicationConfig({enableGlobeViewTransition: enabled, enableMapScale: false});
+    initApplicationConfig({enableViewTransitions: enabled, enableMapScale: false});
     const HostMap = () => null;
     const map = setup(
       {
@@ -1042,6 +1052,285 @@ test('a pinned point tooltip follows a nested ancestor visibility switch', () =>
   expect(screen.getByText('Pinned point')).toBeInTheDocument();
 });
 
+describe('Top and 3D view transitions', () => {
+  const originalConfig = {...getApplicationConfig()};
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    initApplicationConfig(originalConfig);
+    window.matchMedia = originalMatchMedia;
+    jest.useRealTimers();
+  });
+
+  const flat = {
+    ...INITIAL_MAP_STATE,
+    width: 640,
+    height: 480,
+    longitude: -122,
+    latitude: 37,
+    zoom: 9
+  };
+  const toggle = mapState => mapStateUpdaters.togglePerspectiveUpdater(mapState);
+  // The map container leaves a finished transition after the current render.
+  const settle = (callback: () => void) =>
+    act(() => {
+      callback();
+      jest.advanceTimersByTime(0);
+    });
+
+  function setup(start = flat, extra = {}, index = 0) {
+    (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
+    const renderDeck = MapContainer.prototype._renderDeckOverlay;
+    let deckProps: any;
+    jest
+      .spyOn(MapContainer.prototype, '_renderDeckOverlay')
+      .mockImplementation(function (this: any, ...args) {
+        const overlay = renderDeck.apply(this, args);
+        if (!overlay) return null;
+        deckProps = (React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>)
+          .props;
+        return null;
+      });
+    const generateDeckGLLayers = jest.fn(() => []);
+    const ref = createRef<any>();
+    const pane = mapState => (
+      <MapViewStateContextProvider mapState={mapState}>
+        <MapContainer
+          ref={ref}
+          index={index}
+          mapState={mapState}
+          mapStyle={INITIAL_MAP_STYLE}
+          mapControls={INITIAL_UI_STATE.mapControls}
+          mapStateActions={{}}
+          visStateActions={{}}
+          uiStateActions={{}}
+          visState={INITIAL_VIS_STATE}
+          generateDeckGLLayers={generateDeckGLLayers}
+          {...extra}
+        />
+      </MapViewStateContextProvider>
+    );
+    let mapState = start;
+    const view = render(pane(mapState), {
+      wrapper: ({children}) => (
+        <ThemeProvider theme={theme}>
+          <IntlProvider locale="en" messages={messages.en}>
+            {children}
+          </IntlProvider>
+        </ThemeProvider>
+      )
+    });
+    return {
+      update: (next: (m: typeof flat) => typeof flat) => {
+        mapState = next(mapState);
+        view.rerender(pane(mapState));
+      },
+      mapState: () => mapState,
+      viewState: () => deckProps.viewState,
+      controllerDragRotate: () => deckProps.controller.dragRotate,
+      // Layers read dragRotate to decide on depth writes and terrain.
+      layers3d: () => (generateDeckGLLayers.mock.lastCall as any)[0].mapState.dragRotate,
+      transition: () => ref.current.state.viewModeTransition
+    };
+  }
+
+  test('tilts the camera into 3D and stops steering deck.gl once the transition starts', () => {
+    expect(getApplicationConfig().enableViewTransitions).toBe(true);
+    const map = setup();
+    map.update(toggle);
+    const viewState = map.viewState();
+    expect(viewState).toMatchObject({pitch: 50, bearing: 24, transitionDuration: 850});
+    expect(viewState.transitionInterpolator).toBeInstanceOf(TiltInterpolator);
+    expect(map.layers3d()).toBe(true);
+    expect(map.controllerDragRotate()).toBe(true);
+
+    act(() => viewState.onTransitionStart());
+    map.update(m => ({...m, pitch: 20}));
+    expect(map.viewState().transitionDuration).toBeUndefined();
+    settle(viewState.onTransitionEnd);
+    expect(map.transition()).toBeNull();
+    expect(map.layers3d()).toBe(true);
+  });
+
+  function tiltController(leaving3d: boolean) {
+    const timeline = new Timeline();
+    const frames: any[] = [];
+    const controller = new MapController({
+      timeline,
+      eventManager: null as any,
+      makeViewport: props => new WebMercatorViewport(props),
+      onViewStateChange: ({viewState}) => frames.push(viewState),
+      onStateChange: () => undefined
+    });
+    const camera = {width: 640, height: 480, longitude: -122, latitude: 37, zoom: 9};
+    const finish = jest.fn();
+    const tilt = new ViewModeTransition(leaving3d, true).cameraProps(finish)!;
+    const frame = (time: number) => {
+      timeline.setTime(time);
+      controller.updateTransition();
+      return frames[frames.length - 1];
+    };
+    const [from, to] = [
+      {pitch: 0, bearing: 0},
+      {pitch: 50, bearing: 24}
+    ];
+    controller.setProps({...camera, ...(leaving3d ? to : from)});
+    controller.setProps({...camera, ...(leaving3d ? from : to), ...tilt});
+    return {controller, finish, frame, tilting: frame(300)};
+  }
+
+  test('lets a pan move with the tilt but hands over to an animated fly-to', () => {
+    const {controller, finish, frame, tilting} = tiltController(false);
+    expect(tilting.pitch).toBeGreaterThan(0);
+
+    // A pan carries no animation; the tilt keeps going from the panned camera.
+    controller.setProps({...tilting, longitude: -121.9});
+    const panned = frame(500);
+    expect(panned).toMatchObject({longitude: -121.9});
+    expect(panned.pitch).toBeGreaterThan(tilting.pitch);
+    expect(finish).not.toHaveBeenCalled();
+
+    // A fly-to at the live pitch and bearing must not be taken for a tilt frame.
+    controller.setProps({
+      ...panned,
+      longitude: 2,
+      latitude: 48,
+      zoom: 5,
+      transitionDuration: 1000,
+      transitionInterpolator: new FlyToInterpolator()
+    });
+    expect(finish).toHaveBeenCalled();
+    const flying = frame(600);
+    expect(flying.longitude).toBeGreaterThan(-121.9);
+    expect(flying.longitude).toBeLessThan(2);
+    controller.finalize();
+  });
+
+  test('still ends flat when a zoom gesture lands during the tilt out of 3D', () => {
+    const {controller, finish, frame, tilting} = tiltController(true);
+    expect(tilting.pitch).toBeGreaterThan(0);
+    // deck.gl's controller animates a double-click zoom at the live camera.
+    controller.setProps({
+      ...tilting,
+      zoom: 10,
+      transitionDuration: 300,
+      transitionInterpolator: new LinearInterpolator({
+        transitionProps: {
+          compare: ['longitude', 'latitude', 'zoom', 'bearing', 'pitch'],
+          required: ['longitude', 'latitude', 'zoom']
+        }
+      })
+    });
+    expect(frame(2000)).toMatchObject({pitch: 0, bearing: 0, zoom: 10});
+    expect(finish).toHaveBeenCalledTimes(1);
+    controller.finalize();
+  });
+
+  test('keeps 3D rendering until the camera has flattened when leaving 3D', () => {
+    const map = setup(toggle(flat));
+    map.update(toggle);
+    const viewState = map.viewState();
+    expect(viewState).toMatchObject({pitch: 0, bearing: 0, transitionDuration: 850});
+    expect(map.controllerDragRotate()).toBe(false);
+    expect(map.layers3d()).toBe(true);
+    act(() => viewState.onTransitionStart());
+    act(() => jest.advanceTimersByTime(2000));
+    expect(map.layers3d()).toBe(true);
+    settle(viewState.onTransitionEnd);
+    expect(map.layers3d()).toBe(false);
+  });
+
+  test('reverses from the live camera when toggled again mid-way', () => {
+    const map = setup();
+    map.update(toggle);
+    const entering = map.viewState();
+    act(() => entering.onTransitionStart());
+    map.update(toggle);
+    const leaving = map.viewState();
+    expect(leaving).toMatchObject({pitch: 0, transitionDuration: 850});
+    // deck.gl interrupts the first transition when it starts the reverse one.
+    settle(entering.onTransitionInterrupt);
+    expect(map.transition()?.leaving3d).toBe(true);
+    expect(map.layers3d()).toBe(true);
+    settle(leaving.onTransitionEnd);
+    expect(map.layers3d()).toBe(false);
+  });
+
+  test('ends an interrupted tilt after the render that deck.gl interrupted it in', () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const map = setup();
+    map.update(toggle);
+    const viewState = map.viewState();
+    act(() => viewState.onTransitionStart());
+    // deck.gl's React wrapper passes new props to its controller while rendering,
+    // so a fly-to or rotate gesture interrupts the tilt inside the map's own tree.
+    const DeckRender = () => {
+      viewState.onTransitionInterrupt();
+      return null;
+    };
+    const renderDeck = (
+      MapContainer.prototype._renderDeckOverlay as jest.Mock
+    ).getMockImplementation()!;
+    (MapContainer.prototype._renderDeckOverlay as jest.Mock).mockImplementation(function (
+      this: any,
+      ...args
+    ) {
+      renderDeck.apply(this, args);
+      return <DeckRender />;
+    });
+    map.update(m => ({...m}));
+    expect(error).not.toHaveBeenCalled();
+    act(() => jest.advanceTimersByTime(0));
+    expect(map.transition()).toBeNull();
+  });
+
+  test('returns layers to 2D if deck.gl never starts the camera transition', () => {
+    const map = setup(toggle(flat));
+    map.update(toggle);
+    expect(map.layers3d()).toBe(true);
+    act(() => jest.advanceTimersByTime(850));
+    expect(map.transition()).toBeNull();
+    expect(map.layers3d()).toBe(false);
+  });
+
+  test('lets a synced split follower take its camera from the leading map', () => {
+    const split = mapStateUpdaters.toggleSplitMapUpdater(toggle(flat));
+    const map = setup(split, {}, 1);
+    map.update(toggle);
+    expect(map.viewState().transitionDuration).toBeUndefined();
+    expect(map.layers3d()).toBe(true);
+    act(() => jest.advanceTimersByTime(850));
+    expect(map.layers3d()).toBe(false);
+  });
+
+  test.each(['disabled', 'reduced motion', 'export', 'custom views', 'config load', 'globe'])(
+    'switches immediately for %s',
+    reason => {
+      if (reason === 'disabled') initApplicationConfig({enableViewTransitions: false});
+      if (reason === 'reduced motion')
+        window.matchMedia = () => ({matches: true} as MediaQueryList);
+      const start =
+        reason === 'globe'
+          ? mapStateUpdaters.setMapViewModeUpdater(flat, setMapViewMode(MapViewMode.MODE_GLOBE))
+          : flat;
+      const map = setup(start, {
+        isExport: reason === 'export',
+        ...(reason === 'custom views' ? {deckGlProps: {views: () => [new MapView()]}} : {})
+      });
+      // A loaded config moves the camera along with the mode.
+      const next =
+        reason === 'config load' ? m => ({...toggle(m), longitude: m.longitude + 1}) : toggle;
+      // Leaving the globe is a single switch; the projection transition owns it.
+      for (const _ of reason === 'globe' ? [1] : [1, 2]) {
+        map.update(next);
+        expect(map.transition()).toBeNull();
+        expect(map.viewState().transitionDuration).toBeUndefined();
+        expect(map.layers3d()).toBe(map.mapState().dragRotate);
+      }
+    }
+  );
+});
+
 describe('tooltip comparison', () => {
   const LayerHoverInfo = LayerHoverInfoFactory();
   const TooltipMap = MapContainerFactory(
@@ -1166,7 +1455,12 @@ describe('tooltip comparison', () => {
       render(
         popover(
           [pinned, hovered],
-          {wmsFeatureInfo: [{name: 'b2', value: '90'}, {name: 'b1', value: '10'}]},
+          {
+            wmsFeatureInfo: [
+              {name: 'b2', value: '90'},
+              {name: 'b1', value: '10'}
+            ]
+          },
           {wmsFeatureInfo: [{name: 'b1', value: '20'}]}
         )
       );
@@ -1283,6 +1577,65 @@ describe('annotation placement during map initialization', () => {
       expect(position()[1]).toBeCloseTo(expected[1]);
     }
   );
+});
+
+describe('basemap camera bounds', () => {
+  beforeEach(() => (MapContainer.prototype._renderMap as jest.Mock).mockRestore());
+
+  test('clears bounds a deck.gl echo set when a saved Dual-view camera is loaded', () => {
+    let basemap: React.ReactElement<any> | undefined;
+    jest
+      .spyOn(MapContainer.prototype, '_renderDeckOverlay')
+      .mockImplementation((_layers, options: any) => {
+        basemap = options.children;
+        return <div />;
+      });
+    const ref = createRef<any>();
+    const unlocked = mapStateUpdaters.toggleSplitMapViewportUpdater(
+      mapStateUpdaters.toggleSplitMapUpdater({...INITIAL_MAP_STATE, width: 1024, height: 768}),
+      {payload: {isViewportSynced: false}} as any
+    );
+    const pane = mapState => (
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={mapState}>
+            <MapContainer
+              ref={ref}
+              index={1}
+              mapState={mapState}
+              mapStyle={INITIAL_MAP_STYLE}
+              visState={INITIAL_VIS_STATE}
+              mapControls={INITIAL_UI_STATE.mapControls}
+              mapStateActions={{updateMap: jest.fn()}}
+              visStateActions={{}}
+              uiStateActions={{}}
+            />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    const view = render(pane(unlocked));
+    expect(basemap?.props.maxBounds).toBeNull();
+
+    // deck.gl's map controller reports its own default bounds with every camera.
+    const deckBounds = [
+      [-Infinity, -90],
+      [Infinity, 90]
+    ];
+    act(() =>
+      ref.current._onViewportChange({
+        viewState: {...unlocked.splitMapViewports[1], maxBounds: deckBounds}
+      })
+    );
+    expect(basemap?.props.maxBounds).toEqual(deckBounds);
+
+    const saved = {width: 512, height: 768, longitude: -0.12, latitude: 51.5, zoom: 10.3};
+    view.rerender(pane({...unlocked, splitMapViewports: [unlocked.splitMapViewports[0], saved]}));
+    // An omitted prop would make react-map-gl apply its world bounds instead.
+    expect(basemap?.props).toEqual(
+      expect.objectContaining({longitude: -0.12, latitude: 51.5, zoom: 10.3, maxBounds: null})
+    );
+  });
 });
 
 describe('brush radius overlay', () => {
@@ -1483,6 +1836,9 @@ describe('map coordinate copying', () => {
       expect(Boolean(screen.queryByRole('menuitem', {name: 'Add Annotation'}))).toBe(
         enableAnnotations
       );
+      expect(Boolean(screen.queryByRole('menuitem', {name: 'Measure Distance'}))).toBe(
+        enableAnnotations
+      );
     }
   );
 
@@ -1490,6 +1846,7 @@ describe('map coordinate copying', () => {
     setupCoordinateMenu(false, true, {readOnly: true});
     expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeVisible();
     expect(screen.queryByRole('menuitem', {name: 'Add Annotation'})).toBeNull();
+    expect(screen.queryByRole('menuitem', {name: 'Measure Distance'})).toBeNull();
   });
 
   test('keeps context menus out of image exports', () => {
@@ -1588,6 +1945,193 @@ describe('planar rotation gestures', () => {
     } finally {
       finalize();
     }
+  });
+});
+
+describe('ruler measuring', () => {
+  const originalConfig = {...getApplicationConfig()};
+  afterEach(() => initApplicationConfig(originalConfig));
+
+  const mapState = {...INITIAL_MAP_STATE, width: 400, height: 300};
+  const viewport = new WebMercatorViewport(mapState);
+  const start: [number, number] = [-122.45, 37.75];
+  const middle: [number, number] = [-122.4, 37.78];
+  const end: [number, number] = [-122.35, 37.75];
+
+  function setupDrawing(points: [number, number][] | null, props: Record<string, unknown> = {}) {
+    const addAnnotation = jest.fn();
+    const toggleMapControl = jest.fn();
+    const onLayerClick = jest.fn();
+    const hostOnClick = jest.fn();
+    const map = new MapContainer({
+      index: 0,
+      mapState,
+      mapStyle: INITIAL_MAP_STYLE,
+      visState: INITIAL_VIS_STATE,
+      mapControls: INITIAL_UI_STATE.mapControls,
+      visStateActions: {addAnnotation, onLayerClick, updateAnnotation: jest.fn()},
+      uiStateActions: {toggleMapControl},
+      generateDeckGLLayers: () => [],
+      deckGlProps: {onClick: hostOnClick},
+      ...props
+    });
+    map.state = {...map.state, rulerDraft: points};
+    // The instance is not mounted; apply state updates directly.
+    map.setState = (update: Record<string, unknown>) => {
+      map.state = {...map.state, ...update};
+    };
+    const deckProps = () => {
+      const overlay = map._renderDeckOverlay([], {primaryMap: true, isInteractive: true});
+      return (React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>).props;
+    };
+    const click = (lngLat: [number, number]) => {
+      const [x, y] = viewport.project(lngLat);
+      deckProps().onClick({coordinate: lngLat, x, y}, {srcEvent: {}});
+    };
+    const measureFrom = (coordinate: [number, number]) => {
+      map.state = {...map.state, coordinateMenu: {coordinate}};
+      map._onMeasureDistance();
+    };
+    return {
+      map,
+      deckProps,
+      click,
+      measureFrom,
+      addAnnotation,
+      onLayerClick,
+      hostOnClick,
+      toggleMapControl
+    };
+  }
+
+  test('Measure Distance starts drawing at the clicked point in annotation mode', () => {
+    initApplicationConfig({enableAnnotations: true});
+    (MapContainer.prototype._renderMap as jest.Mock).mockReturnValue(<div />);
+    const toggleMapControl = jest.fn();
+    const ref = createRef<any>();
+    const view = render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapContainer
+            ref={ref}
+            index={0}
+            mapState={mapState}
+            mapStyle={INITIAL_MAP_STYLE}
+            visState={INITIAL_VIS_STATE}
+            mapControls={INITIAL_UI_STATE.mapControls}
+            mapStateActions={{updateMap: jest.fn()}}
+            uiStateActions={{toggleMapControl}}
+          />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    const map = view.container.firstElementChild as HTMLElement;
+    jest.spyOn(map, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 300
+    } as DOMRect);
+    fireEvent.contextMenu(map, {clientX: 200, clientY: 150});
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Measure Distance'}));
+
+    expect(toggleMapControl).toHaveBeenCalledWith('annotation', 0);
+    expect(screen.queryByRole('menu')).toBeNull();
+    const draft = ref.current.state.rulerDraft;
+    expect(draft).toHaveLength(1);
+    expect(draft[0].every(Number.isFinite)).toBe(true);
+  });
+
+  test('map clicks place points and a click on the last point adds one ruler', () => {
+    const {map, click, addAnnotation, onLayerClick, hostOnClick} = setupDrawing([start]);
+    click(middle);
+    click(end);
+    expect(map.state.rulerDraft).toEqual([start, middle, end]);
+    expect(addAnnotation).not.toHaveBeenCalled();
+
+    click(end);
+    expect(map.state.rulerDraft).toBeNull();
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+    expect(addAnnotation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: AnnotationKind.RULER,
+        anchorPoint: start,
+        waypoints: [middle],
+        endPoint: end,
+        mapIndex: 0
+      })
+    );
+    // Drawing clicks never select features or reach the embedding app.
+    expect(onLayerClick).not.toHaveBeenCalled();
+    expect(hostOnClick).not.toHaveBeenCalled();
+  });
+
+  test('adds the ruler on the click that reaches the most points it can keep', () => {
+    const points = Array.from(
+      {length: MAX_RULER_DRAFT_POINTS - 1},
+      (_, i) => [start[0], start[1] + i / 1000] as [number, number]
+    );
+    const {map, click, addAnnotation} = setupDrawing(points);
+    click(end);
+    expect(map.state.rulerDraft).toBeNull();
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+    const [ruler] = addAnnotation.mock.calls[0];
+    expect(ruler.anchorPoint).toEqual(points[0]);
+    expect(ruler.waypoints).toEqual(points.slice(1));
+    expect(ruler.endPoint).toEqual(end);
+  });
+
+  test('a map that turns read-only drops its draft and adds no ruler', () => {
+    const {map, click, addAnnotation} = setupDrawing([start, middle]);
+    const prevProps = map.props;
+    const prevState = map.state;
+    map.props = {...map.props, readOnly: true};
+    click(end);
+    map._finishRulerDraft();
+    expect(addAnnotation).not.toHaveBeenCalled();
+    map.componentDidUpdate(prevProps, prevState);
+    expect(map.state.rulerDraft).toBeNull();
+  });
+
+  test('starting a ruler on one map cancels the one drawn on the other', () => {
+    const left = setupDrawing(null);
+    const right = setupDrawing(null, {index: 1});
+    left.measureFrom(start);
+    expect(left.map.state.rulerDraft).toEqual([start]);
+    right.measureFrom(end);
+    expect(right.map.state.rulerDraft).toEqual([end]);
+    expect(left.map.state.rulerDraft).toBeNull();
+    right.map._cancelRulerDraft();
+    right.map.componentWillUnmount();
+  });
+
+  test('measuring closes Draw on Map, whose editor would take the same clicks', () => {
+    const {measureFrom, toggleMapControl} = setupDrawing(null, {
+      mapControls: {
+        ...INITIAL_UI_STATE.mapControls,
+        mapDraw: {...INITIAL_UI_STATE.mapControls.mapDraw, active: true}
+      }
+    });
+    measureFrom(start);
+    expect(toggleMapControl).toHaveBeenCalledWith('mapDraw', 0);
+  });
+
+  test('finishing with only the first point adds nothing', () => {
+    const {map, click, addAnnotation} = setupDrawing([start]);
+    click(start);
+    expect(map.state.rulerDraft).toBeNull();
+    expect(addAnnotation).not.toHaveBeenCalled();
+  });
+
+  test('turns double-click zoom off and shows a crosshair only while drawing', () => {
+    const drawing = setupDrawing([start]).deckProps();
+    expect(drawing.controller.doubleClickZoom).toBe(false);
+    expect(drawing.getCursor({isDragging: false})).toBe('crosshair');
+    expect(drawing.getCursor({isDragging: true})).toBe('grabbing');
+
+    const idle = setupDrawing(null).deckProps();
+    expect(idle.controller.doubleClickZoom).toBe(true);
+    expect(idle.getCursor({isDragging: false})).toBe('grab');
   });
 });
 
@@ -1746,12 +2290,15 @@ describe('Draw on Map click timing', () => {
     controller.setProps({...controllerProps, doubleClickZoom: false});
     onViewStateChange.mockClear();
     const onSetFeatures = jest.fn();
+    const onApplyPolygonFilterAll = jest.fn();
+    const setSelectedFeature = jest.fn();
     const layer: any = getEditorLayer({
       editorMenuActive: true,
       editor: {...INITIAL_VIS_STATE.editor, mode: editorMode},
       onSetFeatures,
+      onApplyPolygonFilterAll,
       pickWorldPosition,
-      setSelectedFeature: jest.fn(),
+      setSelectedFeature,
       featureCollection: {type: 'FeatureCollection', features: []},
       selectedFeatureIndexes: [],
       viewport: new WebMercatorViewport(controllerProps) as any
@@ -1843,6 +2390,8 @@ describe('Draw on Map click timing', () => {
       layer,
       getPicks,
       onSetFeatures,
+      onApplyPolygonFilterAll,
+      setSelectedFeature,
       onViewStateChange,
       finalize,
       setDrawing: (drawing: boolean) => {
@@ -1975,6 +2524,45 @@ describe('Draw on Map click timing', () => {
     [A, B, C, A].forEach(coords => click(coords));
     expect(pickWorldPosition).not.toHaveBeenCalled();
     expect(onSetFeatures.mock.calls[0][0][0].geometry.coordinates).toEqual([[A, B, C, A]]);
+  });
+
+  test('dragging a lasso traces the cursor and applies it as a filter on release', () => {
+    const {
+      pointer,
+      guides,
+      onSetFeatures,
+      onApplyPolygonFilterAll,
+      setSelectedFeature,
+      onViewStateChange
+    } = setupDrawing(EDITOR_MODES.DRAW_LASSO);
+    pointer('pointerdown', A);
+    jest.advanceTimersByTime(10);
+    // The drag starts once the pointer passes the pan threshold, at B.
+    [B, C, D, A].forEach(coords => {
+      pointer('pointermove', coords);
+      jest.advanceTimersByTime(10);
+    });
+    expect(guides()[0].geometry.coordinates).toEqual([[B, C, D, A, A, B]]);
+    expect(onSetFeatures).not.toHaveBeenCalled();
+
+    pointer('pointerup', A);
+    expect(onSetFeatures).toHaveBeenCalledTimes(1);
+    const [lasso] = onSetFeatures.mock.calls[0][0];
+    expect(lasso.geometry.coordinates[0]).toHaveLength(5);
+    expect(new Set(lasso.geometry.coordinates[0].map(String))).toEqual(
+      new Set([A, B, C, D].map(String))
+    );
+    expect(lasso.properties).toMatchObject({shape: 'Lasso', isClosed: true});
+    expect(onApplyPolygonFilterAll).toHaveBeenCalledWith(lasso);
+    expect(setSelectedFeature).not.toHaveBeenCalled();
+    expect(onViewStateChange).not.toHaveBeenCalled();
+  });
+
+  test('clicking with the lasso does not add a shape', () => {
+    const {click, onSetFeatures} = setupDrawing(EDITOR_MODES.DRAW_LASSO);
+    [A, B, C, D].forEach(coords => click(coords));
+    jest.advanceTimersByTime(350);
+    expect(onSetFeatures).not.toHaveBeenCalled();
   });
 
   test('double-clicking before a polygon has three vertices does not finish or duplicate it', () => {

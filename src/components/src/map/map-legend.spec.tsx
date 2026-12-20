@@ -22,7 +22,11 @@ import {IntlWrapper} from 'test/helpers/component-jest-utils';
 
 import MapControlPanelFactory from './map-control-panel';
 import {DraggableLegend} from './map-legend-panel';
-import MapLegendFactory, {LayerLegendHeaderFactory, LayerRadiusLegend} from './map-legend';
+import MapLegendFactory, {
+  LayerLegendContentFactory,
+  LayerLegendHeaderFactory,
+  LayerRadiusLegend
+} from './map-legend';
 
 const LayerLegendHeader = LayerLegendHeaderFactory();
 const MapLegend = MapLegendFactory(LayerLegendHeader, () => null);
@@ -81,6 +85,66 @@ test.each([
     }
   }
 );
+
+test.each([
+  [
+    'categories',
+    {name: 'kind', type: 'string'},
+    'customOrdinal',
+    ['a', 'b', 'c'],
+    {patterns: ['dots'], patternMap: [[['a', 'c'], 'dots'], [['b'], 'grid']]},
+    [
+      ['dots', 'a, c'],
+      ['grid', 'b'],
+      ['horizontal', 'Other values']
+    ]
+  ],
+  [
+    'ranges',
+    {name: 'value', type: 'real'},
+    'quantize',
+    [0, 10],
+    {patterns: ['diagonal', 'vertical'], patternMap: null},
+    [
+      ['diagonal', '0 – 5'],
+      ['vertical', '5 – 10'],
+      ['horizontal', 'Other values']
+    ]
+  ]
+])('fill pattern legend lists a swatch per %s and one for other values', (_, field, scale, domain, range, expected) => {
+  const layer: Layer = new LayerClasses.geojson({dataId: 'zones'});
+  layer.updateLayerConfig({
+    fillPatternField: field,
+    fillPatternScale: scale,
+    fillPatternDomain: domain
+  } as any);
+  layer.updateLayerVisConfig({filled: true, fillPattern: 'horizontal', fillPatternRange: range} as any);
+  // Color and contour legends are not under test here.
+  const LayerLegendContent = LayerLegendContentFactory(React.memo(() => null), () => null);
+  const {container} = renderLegend(
+    <LayerLegendContent
+      layer={layer}
+      containerW={240}
+      actionIcons={{expanded: () => null, collapsed: () => null}}
+    />
+  );
+  const rows = Array.from(container.querySelectorAll('.legend--pattern-row'));
+  expect(
+    rows.map(row => [row.querySelector('[data-pattern]')?.getAttribute('data-pattern'), row.textContent])
+  ).toEqual(expected);
+  expect(screen.getByText(field.name)).toBeInTheDocument();
+
+  // Without fill there is nothing to pattern.
+  layer.updateLayerVisConfig({filled: false});
+  const hidden = renderLegend(
+    <LayerLegendContent
+      layer={layer}
+      containerW={240}
+      actionIcons={{expanded: () => null, collapsed: () => null}}
+    />
+  );
+  expect(hidden.container.querySelector('.legend--pattern-row')).toBeNull();
+});
 
 const layer = {
   id: 'points',

@@ -150,6 +150,14 @@ export function createPivotTableChart(props: Partial<DatasetChartConfig> = {}): 
   };
 }
 
+const LAYER_CHART_TITLES: Record<string, string> = {
+  [LayerChartType.TIME_SERIES]: 'Time series',
+  [LayerChartType.BREAKDOWN_BY_CATEGORY]: 'Category breakdown',
+  [LayerChartType.POINT_VALUES]: 'Point values',
+  [LayerChartType.POINT_TIME_SERIES]: 'Point time series',
+  [LayerChartType.VERTICAL_PROFILE]: 'Vertical profile'
+};
+
 export function createLayerChart(
   layerId: string,
   layerChartType: LayerChartType,
@@ -164,9 +172,7 @@ export function createLayerChart(
     axis: props.axis || makeAxis(null, BinType.uniqueBin),
     xAxis: props.xAxis || makeAxis(null, BinType.timeBin),
     yAxis: props.yAxis || makeAxis(null, 'count'),
-    title:
-      props.title ||
-      (layerChartType === LayerChartType.TIME_SERIES ? 'Time series' : 'Category breakdown'),
+    title: props.title || LAYER_CHART_TITLES[layerChartType] || 'Category breakdown',
     chartDisplay: {
       idField: props.chartDisplay?.idField ?? null,
       numEntries: props.chartDisplay?.numEntries ?? 5,
@@ -254,6 +260,12 @@ export function createChart(args: {
         title: 'Pivot table',
         display
       });
+    case LayerChartType.POINT_VALUES:
+    case LayerChartType.POINT_TIME_SERIES:
+    case LayerChartType.VERTICAL_PROFILE:
+      return layerId
+        ? createLayerChart(layerId, type, {dataId: dataId ?? dataset?.id ?? null, display})
+        : null;
     case LayerChartType.BREAKDOWN_BY_CATEGORY:
     case LayerChartType.TIME_SERIES:
       if (!layerId) {

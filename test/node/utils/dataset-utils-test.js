@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
-import {findDefaultColorField, createNewDataEntry} from '@kepler.gl/utils';
+import {findDefaultColorField} from '@kepler.gl/utils';
+import {KeplerTable} from '@kepler.gl/table';
 import {isHexWkb} from '@kepler.gl/common-utils';
 import {processCsvData} from '@kepler.gl/processors';
 
@@ -20,9 +21,10 @@ const DEFAULT_FIELD_TEST_CASES = [
     expected: null
   },
   {
+    // Integer fallback lives in findDefaultColorFieldWithValues, which checks variation.
     name: 'integer only',
     csv: 'a,b\na,0\na,1',
-    expected: 'b'
+    expected: null
   },
   {
     name: 'integer and real',
@@ -51,12 +53,10 @@ const DEFAULT_FIELD_TEST_CASES = [
   }
 ];
 
-test('datasetUtils.findDefaultColorField', t => {
+test('datasetUtils.findDefaultColorField', async t => {
   for (const tc of DEFAULT_FIELD_TEST_CASES) {
-    const dataset = createNewDataEntry({
-      info: {id: 'taro'},
-      data: processCsvData(tc.csv)
-    }).taro;
+    const dataset = new KeplerTable({info: {id: 'taro'}});
+    await dataset.importData({data: processCsvData(tc.csv)});
 
     const defaultField = findDefaultColorField(dataset);
     if (!tc.expected) {
@@ -93,4 +93,6 @@ test('datasetUtils.isHexWkb', t => {
 
   const validEWktNDR = '0020000001000013ff0000000000400000000000000040';
   t.ok(isHexWkb(validEWktNDR), 'A valid hex ewkb in NDR should be valid');
+
+  t.end();
 });

@@ -117,7 +117,8 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
   const appNameColor = normalizeAppNameColor(options.appNameColor);
   const branding = {appName, appWebsite, appIcon, appNameColor};
   const mapboxApiAccessToken = options.mapboxApiAccessToken || 'PROVIDE_MAPBOX_TOKEN';
-  const keplerStyleUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.css`;
+  // The UMD build emits only this script: kepler.gl styles are injected at runtime by
+  // styled-components, so there is no `umd/keplergl.min.css` to link.
   const keplerScriptUrl = `https://unpkg.com/kepler.gl@${version}/umd/keplergl.min.js`;
 
   return `
@@ -129,9 +130,6 @@ export const exportMapToHTML = (options, version = KEPLER_GL_VERSION) => {
 
         <!--Uber Font-->
         <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
-
-        <!--Kepler css-->
-        <link href="${escapeHTML(keplerStyleUrl)}" rel="stylesheet">
 
         <!--MapBox css-->
         <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">

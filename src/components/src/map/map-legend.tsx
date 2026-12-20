@@ -9,6 +9,7 @@ import {useIntl} from 'react-intl';
 import ColorLegendFactory, {LegendRowFactory, StyledLegend} from '../common/color-legend';
 import RadiusLegend from '../common/radius-legend';
 import {DonutLegend} from './donut-layer-info';
+import {FillPatternSwatch} from '../common/fill-pattern-swatch';
 import {CHANNEL_SCALES, DIMENSIONS} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
@@ -18,9 +19,11 @@ import {
   VisualChannel,
   VisualChannelDescription,
   KeplerGlLayers,
-  usesMercatorSymbolSizing
+  usesMercatorSymbolSizing,
+  getPatternClasses
 } from '@kepler.gl/layers';
-import {LayerVisConfig, LayerOrder, MapState, RGBColor} from '@kepler.gl/types';
+import {LayerVisConfig, LayerOrder, MapState, PatternRange, RGBColor} from '@kepler.gl/types';
+import {formatNumber} from '@kepler.gl/utils';
 import {unitsPerMeter, zoomToScale} from '@math.gl/web-mercator';
 import {ArrowDown, ArrowRight, EyeSeen, EyeUnseen} from '../common/icons';
 import PanelHeaderActionFactory from '../side-panel/panel-header-action';
@@ -395,6 +398,90 @@ export const LayerRadiusLegend: FC<LayerRadiusLegendProps> = React.memo(
   }
 );
 
+const StyledPatternLegend = styled.div`
+  margin-top: 6px;
+
+  .legend--pattern-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 18px;
+    color: ${props => props.theme.textColor};
+  }
+
+  .legend--pattern-swatch {
+    flex-shrink: 0;
+  }
+
+  .legend--pattern-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+`;
+
+export type LayerPatternLegendProps = {
+  layer: Layer;
+  visualChannel: VisualChannel;
+};
+
+/** Fill pattern swatches for each value group or range of a pattern channel. */
+export const LayerPatternLegend: FC<LayerPatternLegendProps> = React.memo(
+  ({layer, visualChannel}) => {
+    const intl = useIntl();
+    const {config} = layer;
+    const description = layer.getVisualChannelDescription(visualChannel.key);
+    const field = config[visualChannel.field];
+    const range: PatternRange | undefined = config.visConfig[visualChannel.range];
+    const classes = getPatternClasses(
+      config[visualChannel.scale],
+      config[visualChannel.domain],
+      range
+    );
+    const rotation = Number.isFinite(config.visConfig.fillPatternAngle)
+      ? config.visConfig.fillPatternAngle
+      : 0;
+    const fieldType = field?.type ?? 'real';
+    const rows = [
+      ...classes.map(({pattern, values, extent}) => ({
+        pattern,
+        label: extent
+          ? `${formatNumber(extent[0], fieldType)} – ${formatNumber(extent[1], fieldType)}`
+          : (values ?? []).map(String).join(', ')
+      })),
+      {
+        // Values in no group, and missing values, use the layer's own pattern.
+        pattern: String(
+          (typeof visualChannel.nullValue === 'function'
+            ? visualChannel.nullValue(config)
+            : visualChannel.nullValue) ?? 'solid'
+        ),
+        label: intl.formatMessage({id: 'layerVisConfigs.fillPatternOtherValues'})
+      }
+    ];
+    return (
+      <div className="legend--layer__item">
+        {description.measure ? <VisualChannelMetric name={description.measure} /> : null}
+        <StyledPatternLegend role="list">
+          {rows.map(({pattern, label}, index) => (
+            <div className="legend--pattern-row" role="listitem" key={index} title={label}>
+              <FillPatternSwatch
+                className="legend--pattern-swatch"
+                pattern={pattern}
+                rotation={rotation}
+              />
+              <span className="legend--pattern-label">{label}</span>
+            </div>
+          ))}
+        </StyledPatternLegend>
+      </div>
+    );
+  }
+);
+
+LayerPatternLegend.displayName = 'LayerPatternLegend';
+
 const isColorChannel = visualChannel =>
   [CHANNEL_SCALES.color, CHANNEL_SCALES.colorAggr].includes(visualChannel.channelScaleType);
 
@@ -714,6 +801,15 @@ export function LayerLegendContentFactory(
 
           if (matchCondition && enabled) {
             const description = layer.getVisualChannelDescription(visualChannel.key);
+            if (visualChannel.channelScaleType === CHANNEL_SCALES.pattern) {
+              return (
+                <LayerPatternLegend
+                  key={visualChannel.key}
+                  layer={layer}
+                  visualChannel={visualChannel}
+                />
+              );
+            }
             if (isRadiusChannel(visualChannel)) {
               return (
                 <LayerRadiusLegend

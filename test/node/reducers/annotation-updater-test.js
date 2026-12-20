@@ -669,6 +669,166 @@ test('#visStateReducer -> ruler presentation survives endpoint updates and clear
   t.end();
 });
 
+test('#visStateReducer -> ruler line style normalizes, survives edits and clears on kind changes', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'dashed',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [1, 0],
+      lineStyle: {dash: 'dashed', dashScale: 9}
+    })
+  );
+  t.deepEqual(
+    state.annotations[0].lineStyle,
+    {dash: 'dashed', dashScale: 1, cap: 'round'},
+    'new rulers fill omitted and invalid settings with defaults'
+  );
+  t.notOk(state.annotations[0].rulerStyle, 'a dashed line does not opt in to styled distance');
+  state = reducer(state, VisStateActions.updateAnnotation('dashed', {endPoint: [2, 0]}));
+  t.equal(state.annotations[0].lineStyle.dash, 'dashed', 'moving endpoints preserves the style');
+  state = reducer(
+    state,
+    VisStateActions.updateAnnotation('dashed', {lineStyle: {dash: 'dotted', cap: 'butt'}})
+  );
+  t.deepEqual(
+    state.annotations[0].lineStyle,
+    {dash: 'dotted', dashScale: 1, cap: 'butt'},
+    'updates are normalized'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('dashed', {lineStyle: undefined}));
+  t.notOk('lineStyle' in state.annotations[0], 'clearing restores a solid line');
+  state = reducer(state, VisStateActions.updateAnnotation('dashed', {lineStyle: {dash: 'dashed'}}));
+  state = reducer(state, VisStateActions.updateAnnotation('dashed', {kind: AnnotationKind.POINT}));
+  t.notOk('lineStyle' in state.annotations[0], 'point annotations do not retain line styles');
+  t.end();
+});
+
+test('#visStateReducer -> ruler end markers normalize and survive endpoint edits', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'flow',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [1, 0],
+      lineStyle: {dash: 'solid', endMarker: 'arrow', startMarker: 'none', markerScale: 1}
+    })
+  );
+  t.deepEqual(
+    state.annotations[0].lineStyle,
+    {dash: 'solid', dashScale: 1, cap: 'round', endMarker: 'arrow'},
+    'a solid line keeps its marker, and default settings are omitted'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('flow', {endPoint: [2, 0]}));
+  t.equal(state.annotations[0].lineStyle.endMarker, 'arrow', 'moving endpoints keeps markers');
+  state = reducer(
+    state,
+    VisStateActions.updateAnnotation('flow', {
+      lineStyle: {...state.annotations[0].lineStyle, startMarker: 'arrow', markerScale: 0.1}
+    })
+  );
+  t.deepEqual(
+    state.annotations[0].lineStyle,
+    {dash: 'solid', dashScale: 1, cap: 'round', startMarker: 'arrow', endMarker: 'arrow'},
+    'both ends can point outward, and an invalid size falls back to the default'
+  );
+  t.end();
+});
+
+test('#visStateReducer -> ruler waypoints normalize, survive edits and clear on kind changes', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'path',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [2, 2],
+      waypoints: [
+        [1, 0],
+        ['bad', 0]
+      ]
+    })
+  );
+  t.deepEqual(state.annotations[0].waypoints, [[1, 0]], 'new rulers keep valid waypoints');
+  state = reducer(state, VisStateActions.updateAnnotation('path', {endPoint: [3, 3]}));
+  t.deepEqual(state.annotations[0].waypoints, [[1, 0]], 'moving an endpoint keeps waypoints');
+  state = reducer(state, VisStateActions.duplicateAnnotation('path'));
+  t.deepEqual(state.annotations[0].waypoints, [[1, 0]], 'duplicates copy the path');
+  t.notEqual(
+    state.annotations[0].waypoints,
+    state.annotations[1].waypoints,
+    'duplicates do not share points'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('path', {waypoints: undefined}));
+  t.notOk('waypoints' in state.annotations[1], 'removing every waypoint leaves a straight ruler');
+  state = reducer(state, VisStateActions.updateAnnotation('path', {waypoints: [[1, 0]]}));
+  state = reducer(state, VisStateActions.updateAnnotation('path', {kind: AnnotationKind.POINT}));
+  t.notOk('waypoints' in state.annotations[1], 'point annotations do not keep waypoints');
+  t.end();
+});
+
+test('#visStateReducer -> ruler smoothing normalizes, survives edits and clears at zero', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'curve',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [2, 0],
+      waypoints: [[1, 1]],
+      smoothing: 2
+    })
+  );
+  t.equal(state.annotations[0].smoothing, 1, 'a new ruler clamps smoothing to a full curve');
+  state = reducer(state, VisStateActions.updateAnnotation('curve', {endPoint: [3, 0]}));
+  t.equal(state.annotations[0].smoothing, 1, 'moving an endpoint keeps the curve');
+  state = reducer(state, VisStateActions.updateAnnotation('curve', {smoothing: 0}));
+  t.notOk('smoothing' in state.annotations[0], 'zero returns the ruler to straight segments');
+  state = reducer(state, VisStateActions.updateAnnotation('curve', {smoothing: 0.5}));
+  state = reducer(state, VisStateActions.updateAnnotation('curve', {kind: AnnotationKind.POINT}));
+  t.notOk('smoothing' in state.annotations[0], 'point annotations do not keep smoothing');
+  t.end();
+});
+
+test('#visStateReducer -> ruler arcs normalize, follow the path and clear when straight', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'arc',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [2, 0],
+      waypoints: [[1, 1]],
+      segmentCurvature: [2, -0.5, 0.25]
+    })
+  );
+  t.deepEqual(
+    state.annotations[0].segmentCurvature,
+    [1, -0.5],
+    'a new ruler clamps each arc and keeps one per segment'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {endPoint: [3, 0]}));
+  t.deepEqual(
+    state.annotations[0].segmentCurvature,
+    [1, -0.5],
+    'moving an endpoint keeps the arcs'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {waypoints: undefined}));
+  t.deepEqual(
+    state.annotations[0].segmentCurvature,
+    [1],
+    'removing waypoints keeps only the arcs of remaining segments'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {segmentCurvature: [0]}));
+  t.notOk('segmentCurvature' in state.annotations[0], 'a straight path keeps no arcs');
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {segmentCurvature: [0.5]}));
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {kind: AnnotationKind.POINT}));
+  t.notOk('segmentCurvature' in state.annotations[0], 'point annotations do not keep arcs');
+  t.end();
+});
+
 test('#visStateReducer -> point elevation normalizes, duplicates and clears when changing kind', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

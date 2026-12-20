@@ -7,6 +7,7 @@ import {createEffect} from '@kepler.gl/effects';
 import {LayerClasses} from '@kepler.gl/layers';
 import {INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
 import KeplerTable from '@kepler.gl/table';
+import {getDefaultFilter} from '@kepler.gl/utils';
 import {getPropertyTransitionsCommand} from './property-transitions-command';
 import type {KeplerContext, RoomCommandResult} from './types';
 
@@ -370,4 +371,44 @@ test('MCP discovers Fill cuts and rejects interpolation for a toggle', async () 
   const cut = {...block, endTimeMs: block.startTimeMs};
   expect((await run({...action, block: cut})).success).toBe(true);
   expect(state().layers[0].config.propertyTransitions?.filled).toEqual([cut]);
+});
+
+test('MCP edits only eligible numeric filter bounds, with validation before dispatch', async () => {
+  const {run, state, dispatch} = setup();
+  const table = state().datasets.data;
+  table.updateSchema({
+    fields: [{name: 'Elevation', type: 'real', analyzerType: 'FLOAT'}],
+    rows: [[-10], [0], [3]]
+  });
+  state().filters = [
+    {
+      ...getDefaultFilter({id: 'r', dataId: table.id}),
+      ...table.getColumnFilterProps('Elevation'),
+      type: 'range',
+      name: ['Elevation'],
+      fieldIdx: [0],
+      domain: [-10, 3],
+      value: [0, 3],
+      fixedDomain: true
+    },
+    {...getDefaultFilter({id: 'category'}), type: 'multiSelect', name: ['Type'], value: ['x']}
+  ];
+  const target = {type: 'filter', id: 'r'};
+  const discover = await run({action: 'discover'});
+  expect(discover.data.targets.filter(t => t.target.type === 'filter')).toMatchObject([
+    {target, properties: [{name: 'rangeMin', range: [-10, 3]}, {name: 'rangeMax'}]}
+  ]);
+  const add = {action: 'add', target, property: 'rangeMin', block: {...block, endValue: -4.5}};
+  expect((await run({...add, block: {...block, endValue: 12}})).success).toBe(false);
+  expect((await run({...add, property: 'opacity'})).success).toBe(false);
+  expect(dispatch).not.toHaveBeenCalled();
+  const result = await run(add);
+  expect(result.error).toBeUndefined();
+  expect(result.success).toBe(true);
+  expect(state().filters[0].propertyTransitions?.rangeMin).toEqual([add.block]);
+  expect(state().filters[0].value).toEqual([0, 3]);
+  expect(
+    (await run({action: 'remove', target, property: 'rangeMin', blockId: 'first'})).success
+  ).toBe(true);
+  expect(state().filters[0].propertyTransitions?.rangeMin).toEqual([]);
 });

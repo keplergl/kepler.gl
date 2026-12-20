@@ -52,14 +52,10 @@ Kepler.gl is also a React component that uses [Redux](https://redux.js.org/) to 
 
 ## AI assistants and MCP
 
-Use Codex, Claude Code, or another MCP client to control a live kepler.gl map:
-load data, configure layers, apply filters, manage bookmarks, and play camera
-tours. The client connects through a local MCP bridge to an open map tab.
-
-Follow the [MCP setup guide](plugins/kepler.gl/README.md#mcp-server) for a local
-checkout, including Codex configuration and connecting the browser. You can also
-[install the kepler.gl skills](plugins/kepler.gl/README.md#install) for guidance
-on working with the app or creating maps with the Python package.
+[Install the map plugins](plugins/kepler.gl/README.md#install) in Codex or Claude Code.
+Ask for an interactive HTML map of a CSV or GeoJSON file with **kepler.gl**,
+or open an editable browser session with **[kepler.gl Live](plugins/kepler-gl-live/README.md)**.
+For a local development checkout, follow the [MCP setup guide](plugins/kepler.gl/README.md#mcp-server).
 
 ## Env
 
