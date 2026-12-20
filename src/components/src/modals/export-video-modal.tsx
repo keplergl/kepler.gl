@@ -499,7 +499,11 @@ const ExportVideoModalFactory = () => {
       return renderNativeVideo(hubbleContainerRef.current, programmaticExport);
     }, [hubble, defaultFormatReady, programmaticExport]);
 
-    const authoredDataTime = useMemo(() => getDataTimeTracks(visState).length > 0, [visState]);
+    // Numeric range tracks change filter bounds without supplying a playback clock.
+    const authoredDataTime = useMemo(
+      () => getDataTimeTracks(visState).some(track => track.property.name === 'dataTime'),
+      [visState]
+    );
     const dataTimeLighting =
       authoredDataTime &&
       visState.effects?.some(
