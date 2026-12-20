@@ -52,6 +52,19 @@ function normalizeLongitude(lng: number): number {
   return lng >= -180 && lng <= 180 ? lng : ((((lng + 180) % 360) + 360) % 360) - 180;
 }
 
+/** Whether a pointer at `screenPoint` (on the map at `coordinate`) is on a placed point. */
+function isAtPoint(
+  point: ReadonlyArray<number>,
+  coordinate: ReadonlyArray<number>,
+  screenPoint: ReadonlyArray<number>,
+  viewport: Pick<MapViewport, 'project'>
+): boolean {
+  // The map may show the point on another world copy than the one it was placed on.
+  const shift = Math.round((coordinate[0] - point[0]) / 360) * 360;
+  const [x, y] = viewport.project([point[0] + shift, point[1]]);
+  return Math.hypot(screenPoint[0] - x, screenPoint[1] - y) <= RULER_DRAFT_FINISH_RADIUS;
+}
+
 /** Most points a drawn ruler takes: its two ends and every waypoint it can keep. */
 export const MAX_RULER_DRAFT_POINTS = MAX_RULER_WAYPOINTS + 2;
 
@@ -70,13 +83,8 @@ export function addRulerDraftPoint(
   if (!isLngLat(coordinate) || !isInFrontOfCamera(coordinate, viewport))
     return {points, finish: false};
   const last = points[points.length - 1];
-  if (last) {
-    // The map may show the last point on another world copy than the one it was placed on.
-    const shift = Math.round((coordinate[0] - last[0]) / 360) * 360;
-    const [x, y] = viewport.project([last[0] + shift, last[1]]);
-    if (Math.hypot(screenPoint[0] - x, screenPoint[1] - y) <= RULER_DRAFT_FINISH_RADIUS) {
-      return {points, finish: true};
-    }
+  if (last && isAtPoint(last, coordinate, screenPoint, viewport)) {
+    return {points, finish: true};
   }
   const next: RulerDraftPoints = [...points, [coordinate[0], coordinate[1]]];
   return {points: next, finish: next.length >= MAX_RULER_DRAFT_POINTS};
@@ -157,10 +165,13 @@ export function makeRulerDraftPreview(
 export const FREEHAND_MIN_STEP_PX = 3;
 /** Farthest (px) a simplified freehand stroke strays from the drawn one. */
 export const FREEHAND_SIMPLIFY_PX = 2;
-/** A stroke that stays this close (px) to where it began is a click, not a ruler. */
-export const FREEHAND_CLICK_PX = 4;
+/**
+ * A drag that stays closer than this (px) to where it began is a click, not a stroke. It
+ * matches deck.gl's click threshold, so one press never both draws and clicks.
+ */
+export const FREEHAND_CLICK_PX = 9;
 
-type ScreenPoint = [number, number];
+export type ScreenPoint = [number, number];
 
 function distanceToSegment([px, py]: ScreenPoint, [ax, ay]: ScreenPoint, [bx, by]: ScreenPoint) {
   const dx = bx - ax;
@@ -230,7 +241,7 @@ function keepLongitudeRuns(indices: number[], travel: number[]): number[] {
  * the globe, which returns a point on its edge, so a sample also has to project back where it
  * was drawn.
  */
-function strokeSampleLngLat(
+export function strokeSampleLngLat(
   point: ScreenPoint,
   viewport: Pick<MapViewport, 'project' | 'unproject'>
 ): [number, number] | null {
@@ -242,18 +253,19 @@ function strokeSampleLngLat(
 
 /**
  * The ruler points of a finished freehand stroke, given in screen pixels: its samples on
- * the map, simplified until they fit in one ruler while still following the stroke's
+ * the map, simplified until they fit in `maxPoints` while still following the stroke's
  * longitude. Null for a stroke short enough to be a click, one with fewer than two points
  * on the map, or one too long to fit.
  */
 export function freehandStrokeToPoints(
   stroke: ScreenPoint[],
-  viewport: Pick<MapViewport, 'project' | 'unproject'>
+  viewport: Pick<MapViewport, 'project' | 'unproject'>,
+  maxPoints: number = MAX_RULER_DRAFT_POINTS
 ): RulerDraftPoints | null {
   const [start] = stroke;
   if (
     !start ||
-    stroke.every(([x, y]) => Math.hypot(x - start[0], y - start[1]) <= FREEHAND_CLICK_PX)
+    stroke.every(([x, y]) => Math.hypot(x - start[0], y - start[1]) < FREEHAND_CLICK_PX)
   )
     return null;
   // Simplify only the samples on the map, so a stroke that starts or ends off the globe
@@ -277,11 +289,34 @@ export function freehandStrokeToPoints(
   let tolerance = FREEHAND_SIMPLIFY_PX;
   let kept = keepLongitudeRuns(simplifyStrokeIndices(screen, tolerance), travel);
   // Past the stroke's own size, simplification can drop nothing more.
-  while (kept.length > MAX_RULER_DRAFT_POINTS && tolerance < 1e6) {
+  while (kept.length > maxPoints && tolerance < 1e6) {
     tolerance *= 1.5;
     kept = keepLongitudeRuns(simplifyStrokeIndices(screen, tolerance), travel);
   }
-  return kept.length <= MAX_RULER_DRAFT_POINTS ? kept.map(index => samples[index].lngLat) : null;
+  return kept.length <= maxPoints ? kept.map(index => samples[index].lngLat) : null;
+}
+
+/**
+ * The ruler a freehand stroke draws on from the points placed so far, or null when it draws
+ * nothing. A stroke that starts on the last placed point continues from it; one that starts
+ * elsewhere is joined to it by a straight segment.
+ */
+export function appendFreehandStroke(
+  points: RulerDraftPoints,
+  stroke: ScreenPoint[],
+  viewport: Pick<MapViewport, 'project' | 'unproject'>
+): RulerDraftPoints | null {
+  const drawn = freehandStrokeToPoints(
+    stroke,
+    viewport,
+    MAX_RULER_DRAFT_POINTS - points.length + 1
+  );
+  if (!drawn) return null;
+  const last = points[points.length - 1];
+  const startsOnLast =
+    last !== undefined && isAtPoint(last, drawn[0], viewport.project(drawn[0]), viewport);
+  const result = [...points, ...(startsOnLast ? drawn.slice(1) : drawn)];
+  return result.length <= MAX_RULER_DRAFT_POINTS ? result : null;
 }
 
 /** Focused fields and controls that Enter, Esc or Backspace already act on. */
@@ -367,12 +402,14 @@ const RulerDraftPreview: FC<{
 
 export type RulerDraftOverlayProps = {
   points: RulerDraftPoints;
+  /** The on-map points of a freehand stroke being dragged, which then replaces the cursor. */
+  stroke?: RulerDraftPoints | null;
   viewport: MapViewport;
   mapIndex: number;
   isGlobeEnabled?: boolean;
   /** Enter, or a click on the last point. */
   onFinish: () => void;
-  /** Esc or Backspace: drop the last point. */
+  /** Esc or Backspace: drop the stroke being dragged, or else the last point. */
   onRemoveLastPoint: () => void;
 };
 
@@ -382,6 +419,7 @@ export type RulerDraftOverlayProps = {
  */
 export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
   points,
+  stroke,
   viewport,
   mapIndex,
   isGlobeEnabled,
@@ -428,8 +466,11 @@ export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
   }, [pointer, viewport]);
 
   const preview = useMemo(
-    () => makeRulerDraftPreview(points, cursor, mapIndex),
-    [points, cursor, mapIndex]
+    () =>
+      stroke
+        ? makeRulerDraftPreview([...points, ...stroke], null, mapIndex)
+        : makeRulerDraftPreview(points, cursor, mapIndex),
+    [points, stroke, cursor, mapIndex]
   );
 
   return (
@@ -438,163 +479,6 @@ export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
         <RulerDraftPreview preview={preview} viewport={viewport} isGlobeEnabled={isGlobeEnabled} />
       ) : null}
     </DraftContainer>
-  );
-};
-
-/** Covers the map while drawing freehand, so a drag draws instead of panning the map. */
-const FreehandContainer = styled(DraftContainer)`
-  pointer-events: auto;
-  cursor: crosshair;
-  /* Touch and pen drags draw rather than scroll or zoom the page. */
-  touch-action: none;
-`;
-
-export type FreehandRulerOverlayProps = {
-  viewport: MapViewport;
-  mapIndex: number;
-  isGlobeEnabled?: boolean;
-  /** A finished stroke, as ruler points. */
-  onFinish: (points: RulerDraftPoints) => void;
-  /** Esc while no stroke is being drawn. */
-  onCancel: () => void;
-};
-
-type FreehandStroke = {
-  pointerId: number | undefined;
-  screen: ScreenPoint[];
-  points: RulerDraftPoints;
-};
-
-/**
- * Freehand ruler drawing: press, drag and release draws one ruler along the pointer.
- * The map stays still meanwhile. A press that barely moves is a click and draws nothing;
- * Esc, a cancelled pointer or leaving the window drops the stroke, and Esc with no stroke
- * stops drawing.
- */
-export const FreehandRulerOverlay: FC<FreehandRulerOverlayProps> = ({
-  viewport,
-  mapIndex,
-  isGlobeEnabled,
-  onFinish,
-  onCancel
-}) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const strokeRef = useRef<FreehandStroke | null>(null);
-  const [points, setPoints] = useState<RulerDraftPoints>([]);
-
-  const dropStroke = () => {
-    strokeRef.current = null;
-    setPoints([]);
-  };
-
-  /** Where the pointer is on the map; null while it is outside the map. */
-  const toScreen = (event: React.PointerEvent): ScreenPoint | null => {
-    const bounds = containerRef.current?.getBoundingClientRect();
-    if (!bounds) return null;
-    const x = event.clientX - bounds.left;
-    const y = event.clientY - bounds.top;
-    return x >= 0 && y >= 0 && x <= bounds.width && y <= bounds.height ? [x, y] : null;
-  };
-
-  const isStrokePointer = (event: React.PointerEvent) =>
-    strokeRef.current !== null && strokeRef.current.pointerId === event.pointerId;
-
-  const addPoint = (stroke: FreehandStroke, point: ScreenPoint) => {
-    stroke.screen.push(point);
-    const lngLat = strokeSampleLngLat(point, viewport);
-    if (lngLat) {
-      stroke.points = [...stroke.points, lngLat];
-      setPoints(stroke.points);
-    }
-  };
-
-  const onPointerDown = (event: React.PointerEvent) => {
-    // Only the main button or a touch or pen contact draws.
-    if (event.button !== 0 || event.isPrimary === false || strokeRef.current) return;
-    const point = toScreen(event);
-    if (!point) return;
-    event.preventDefault();
-    try {
-      containerRef.current?.setPointerCapture?.(event.pointerId);
-    } catch {
-      // A pointer that is already gone cannot be captured; its moves still arrive here.
-    }
-    strokeRef.current = {pointerId: event.pointerId, screen: [], points: []};
-    addPoint(strokeRef.current, point);
-  };
-
-  const onPointerMove = (event: React.PointerEvent) => {
-    const stroke = strokeRef.current;
-    if (!stroke || !isStrokePointer(event)) return;
-    const point = toScreen(event);
-    // Captured moves keep arriving off the map; leaving the map drops the stroke.
-    if (!point) {
-      dropStroke();
-      return;
-    }
-    const last = stroke.screen[stroke.screen.length - 1];
-    if (Math.hypot(point[0] - last[0], point[1] - last[1]) >= FREEHAND_MIN_STEP_PX) {
-      addPoint(stroke, point);
-    }
-  };
-
-  const onPointerUp = (event: React.PointerEvent) => {
-    const stroke = strokeRef.current;
-    if (!stroke || !isStrokePointer(event)) return;
-    const point = toScreen(event);
-    dropStroke();
-    // A release off the map drops the stroke too.
-    if (!point) return;
-    stroke.screen.push(point);
-    const result = freehandStrokeToPoints(stroke.screen, viewport);
-    if (result) onFinish(result);
-  };
-
-  // Another finger's events must not end the stroke being drawn.
-  const onStrokePointerLost = (event: React.PointerEvent) => {
-    if (isStrokePointer(event)) dropStroke();
-  };
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isKeyTarget(event.target)) return;
-      event.preventDefault();
-      if (strokeRef.current) {
-        strokeRef.current = null;
-        setPoints([]);
-      } else {
-        onCancel();
-      }
-    };
-    const onBlur = () => {
-      strokeRef.current = null;
-      setPoints([]);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, [onCancel]);
-
-  const preview = useMemo(() => makeRulerDraftPreview(points, null, mapIndex), [points, mapIndex]);
-
-  return (
-    <FreehandContainer
-      ref={containerRef}
-      data-testid="ruler-freehand-overlay"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onStrokePointerLost}
-      // Losing the pointer mid-stroke, as when the page takes it, drops the stroke.
-      onLostPointerCapture={onStrokePointerLost}
-    >
-      {preview ? (
-        <RulerDraftPreview preview={preview} viewport={viewport} isGlobeEnabled={isGlobeEnabled} />
-      ) : null}
-    </FreehandContainer>
   );
 };
 

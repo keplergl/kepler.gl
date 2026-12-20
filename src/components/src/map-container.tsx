@@ -62,13 +62,16 @@ import {AnnotationOverlay} from './annotations';
 import {
   RulerDraftOverlay,
   RulerDraftPoints,
-  FreehandRulerOverlay,
+  ScreenPoint,
+  FREEHAND_MIN_STEP_PX,
   addRulerDraftPoint,
+  appendFreehandStroke,
   claimRulerDraft,
   isInFrontOfCamera,
   releaseRulerDraft,
   removeLastRulerDraftPoint,
-  rulerDraftToAnnotation
+  rulerDraftToAnnotation,
+  strokeSampleLngLat
 } from './annotations/annotation-ruler-draft';
 import {getAnnotationReadoutValues} from './annotations/annotation-readout';
 import {getCameraTourPathLayers} from './map/camera-tour-path';
@@ -442,8 +445,8 @@ export default function MapContainerFactory(
       coordinateMenu: null as CoordinateMenuState | null,
       // Points of the ruler being drawn from "Measure distance", or null.
       rulerDraft: null as RulerDraftPoints | null,
-      // Whether "Draw freehand" is waiting for, or drawing, a stroke.
-      rulerFreehand: false,
+      // On-map points of the freehand stroke being dragged while measuring, or null.
+      rulerStroke: null as RulerDraftPoints | null,
       cameraTourZoomStopId: null as string | null,
       brushMousePosition: null as [number, number] | null
     };
@@ -512,9 +515,9 @@ export default function MapContainerFactory(
         this._resolveAnnotationTerrain();
       }
       // A read-only map hides the draft and its keys, so it must not keep taking clicks.
-      if (this._isDrawingRuler() && this.props.readOnly) {
+      if (this.state.rulerDraft && this.props.readOnly) {
         this._cancelRulerDraft();
-      } else if ((prevState.rulerDraft || prevState.rulerFreehand) && !this._isDrawingRuler()) {
+      } else if (prevState.rulerDraft && !this.state.rulerDraft) {
         releaseRulerDraft(this._cancelRulerDraft);
       }
       if (this.state.coordinateMenu && this._coordinateMenuSuppressed()) {
@@ -824,16 +827,11 @@ export default function MapContainerFactory(
       this._closeCoordinateMenu();
     };
 
-    _onMeasureDistance = () => this._startRulerDrawing(false);
-
-    _onDrawFreehand = () => this._startRulerDrawing(true);
-
-    _isDrawingRuler() {
-      return Boolean(this.state.rulerDraft || this.state.rulerFreehand);
-    }
-
-    /** Draw a ruler from the right-clicked point by clicks, or freehand by one drag. */
-    _startRulerDrawing(freehand: boolean) {
+    /**
+     * Draw a ruler from the right-clicked point: clicks place points and a drag draws the
+     * rest freehand.
+     */
+    _onMeasureDistance = () => {
       const menu = this.state.coordinateMenu;
       if (!menu) {
         return;
@@ -854,30 +852,78 @@ export default function MapContainerFactory(
       )
         ? [menu.coordinate]
         : [];
-      this.setState({
-        rulerDraft: freehand ? null : start,
-        rulerFreehand: freehand,
-        coordinateMenu: null
-      });
-    }
+      this.setState({rulerDraft: start, coordinateMenu: null});
+    };
 
     _cancelRulerDraft = () => {
-      if (!this.unmounted) this.setState({rulerDraft: null, rulerFreehand: false});
+      this._rulerStroke = null;
+      if (!this.unmounted) this.setState({rulerDraft: null, rulerStroke: null});
     };
 
-    /** Add a freehand stroke as one ruler, smoothed so it reads as the curve that was drawn. */
-    _finishFreehandRuler = (points: RulerDraftPoints) => {
-      if (this.props.readOnly) return;
-      const config = rulerDraftToAnnotation(points, this.props.index ?? 0);
-      this.setState({rulerFreehand: false});
-      if (config) {
-        this._setEachAnnotationVisible(true);
-        this.props.visStateActions.addAnnotation({
-          ...config,
-          ...(config.waypoints ? {smoothing: DEFAULT_RULER_SMOOTHING} : {})
-        });
-      }
+    /** The freehand stroke being dragged while measuring: its screen samples and map points. */
+    _rulerStroke: {screen: ScreenPoint[]; points: RulerDraftPoints} | null = null;
+
+    _dropRulerStroke = () => {
+      this._rulerStroke = null;
+      this.setState({rulerStroke: null});
     };
+
+    /** A plain drag while measuring draws the rest of the ruler freehand. */
+    _onRulerStrokeStart(info: {x: number; y: number}, event: any, viewport: any) {
+      if (!this.state.rulerDraft || this.props.readOnly) return;
+      const key = event?.srcEvent;
+      // A right-button or modified drag still rotates the map.
+      if (
+        event?.rightButton ||
+        event?.middleButton ||
+        key?.shiftKey ||
+        key?.ctrlKey ||
+        key?.metaKey ||
+        key?.altKey
+      ) {
+        return;
+      }
+      const point: ScreenPoint = [info.x, info.y];
+      const lngLat = strokeSampleLngLat(point, viewport);
+      this._rulerStroke = {screen: [point], points: lngLat ? [lngLat] : []};
+      this.setState({rulerStroke: this._rulerStroke.points});
+    }
+
+    _onRulerStrokeMove(info: {x: number; y: number}, event: any, viewport: any) {
+      const stroke = this._rulerStroke;
+      if (!stroke) return;
+      // Leaving the map, or a second finger, drops the stroke.
+      if (!this._isOnMap(info, viewport) || event?.pointers?.length > 1) {
+        this._dropRulerStroke();
+        return;
+      }
+      const last = stroke.screen[stroke.screen.length - 1];
+      if (Math.hypot(info.x - last[0], info.y - last[1]) < FREEHAND_MIN_STEP_PX) return;
+      const point: ScreenPoint = [info.x, info.y];
+      stroke.screen.push(point);
+      const lngLat = strokeSampleLngLat(point, viewport);
+      if (lngLat) {
+        stroke.points = [...stroke.points, lngLat];
+        this.setState({rulerStroke: stroke.points});
+      }
+    }
+
+    /** Releasing a stroke adds the ruler, smoothed so it reads as the curve that was drawn. */
+    _onRulerStrokeEnd(info: {x: number; y: number}, viewport: any) {
+      const stroke = this._rulerStroke;
+      if (!stroke) return;
+      this._dropRulerStroke();
+      const points = this.state.rulerDraft;
+      // A release off the map drops the stroke.
+      if (!points || !this._isOnMap(info, viewport)) return;
+      // A stroke short enough to be a click draws nothing: the click places a point.
+      const next = appendFreehandStroke(points, [...stroke.screen, [info.x, info.y]], viewport);
+      if (next) this._finishRulerDraft(next, {smooth: true});
+    }
+
+    _isOnMap({x, y}: {x: number; y: number}, viewport: any) {
+      return x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
+    }
 
     _onRulerDraftClick(coordinate: number[], screenPoint: number[], viewport: any) {
       const points = this.state.rulerDraft;
@@ -890,19 +936,33 @@ export default function MapContainerFactory(
       }
     }
 
-    /** Add the drawn ruler as one annotation; fewer than two points just ends drawing. */
-    _finishRulerDraft = (points: RulerDraftPoints | null = this.state.rulerDraft) => {
+    /**
+     * Add the drawn ruler as one annotation; fewer than two points just ends drawing.
+     * A ruler with a freehand stroke is smoothed.
+     */
+    _finishRulerDraft = (
+      points: RulerDraftPoints | null = this.state.rulerDraft,
+      {smooth = false}: {smooth?: boolean} = {}
+    ) => {
       if (!points || this.props.readOnly) return;
       const config = rulerDraftToAnnotation(points, this.props.index ?? 0);
-      this.setState({rulerDraft: null});
+      this._rulerStroke = null;
+      this.setState({rulerDraft: null, rulerStroke: null});
       if (config) {
         // A new annotation belongs with the rest of the set, so bring hidden ones back.
         this._setEachAnnotationVisible(true);
-        this.props.visStateActions.addAnnotation(config);
+        this.props.visStateActions.addAnnotation(
+          smooth && config.waypoints ? {...config, smoothing: DEFAULT_RULER_SMOOTHING} : config
+        );
       }
     };
 
+    /** Esc or Backspace: drop the stroke being dragged, or else the last point. */
     _removeLastRulerDraftPoint = () => {
+      if (this._rulerStroke) {
+        this._dropRulerStroke();
+        return;
+      }
       const points = this.state.rulerDraft;
       if (points) {
         this.setState({rulerDraft: removeLastRulerDraftPoint(points)});
@@ -1729,7 +1789,7 @@ export default function MapContainerFactory(
         };
 
         extraDeckParams.getCursor = ({isDragging}: {isDragging: boolean}) => {
-          if (this.state.rulerDraft && !isDragging) return 'crosshair';
+          if (this.state.rulerDraft) return 'crosshair';
           const editorCursor = EditorLayerUtils.getCursor({
             editorMenuActive,
             editor,
@@ -1986,6 +2046,10 @@ export default function MapContainerFactory(
                       !isEditorDrawingMode &&
                       !this.state.rulerDraft &&
                       deckGlProps?.controller?.doubleClickZoom !== false,
+                    // While measuring, a drag draws the ruler instead of panning, and the
+                    // map holds still under a stroke.
+                    ...(this.state.rulerDraft ? {dragPan: false} : {}),
+                    ...(this.state.rulerStroke ? {scrollZoom: false, touchZoom: false} : {}),
                     // Globe panning already rotates the sphere. Keep the flat-map
                     // modifier/secondary-button rotation exclusive to 3D.
                     dragRotate: !isGlobeMode && this.props.mapState.dragRotate,
@@ -2010,6 +2074,13 @@ export default function MapContainerFactory(
             onBeforeRender={this._onBeforeRender}
             onViewStateChange={isInteractive ? this._onViewportChange : undefined}
             {...extraDeckParams}
+            {...(this.state.rulerDraft
+              ? {
+                  onDragStart: (info, event) => this._onRulerStrokeStart(info, event, viewport),
+                  onDrag: (info, event) => this._onRulerStrokeMove(info, event, viewport),
+                  onDragEnd: info => this._onRulerStrokeEnd(info, viewport)
+                }
+              : {})}
             onHover={
               isInteractive
                 ? data => {
@@ -2513,10 +2584,10 @@ export default function MapContainerFactory(
             isAnnotationMode={
               Boolean(mapControls?.annotation?.active) &&
               !this.props.readOnly &&
-              !this._isDrawingRuler()
+              !this.state.rulerDraft
             }
             // While drawing a ruler, clicks on existing annotations place points instead.
-            isInteractive={!this._isDrawingRuler()}
+            isInteractive={!this.state.rulerDraft}
             mapIndex={index || 0}
             viewport={this._getAnnotationViewport(mapState, internalViewState)}
             isGlobeEnabled={Boolean(mapState.globe?.enabled)}
@@ -2528,20 +2599,12 @@ export default function MapContainerFactory(
           {this.state.rulerDraft && !this.props.readOnly && !this.props.isExport ? (
             <RulerDraftOverlay
               points={this.state.rulerDraft}
+              stroke={this.state.rulerStroke}
               viewport={this._getAnnotationViewport(mapState, internalViewState)}
               mapIndex={index || 0}
               isGlobeEnabled={Boolean(mapState.globe?.enabled)}
               onFinish={this._finishRulerDraft}
               onRemoveLastPoint={this._removeLastRulerDraftPoint}
-            />
-          ) : null}
-          {this.state.rulerFreehand && !this.props.readOnly && !this.props.isExport ? (
-            <FreehandRulerOverlay
-              viewport={this._getAnnotationViewport(mapState, internalViewState)}
-              mapIndex={index || 0}
-              isGlobeEnabled={Boolean(mapState.globe?.enabled)}
-              onFinish={this._finishFreehandRuler}
-              onCancel={this._cancelRulerDraft}
             />
           ) : null}
           {this.props.children}
@@ -2690,7 +2753,6 @@ export default function MapContainerFactory(
               {...this._annotationMenuItems()}
               onAddAnnotation={this._onAddAnnotation}
               onMeasureDistance={this._onMeasureDistance}
-              onDrawFreehand={this._onDrawFreehand}
               onToggleAnnotations={this._onToggleAnnotations}
               onClose={this._closeCoordinateMenu}
             />

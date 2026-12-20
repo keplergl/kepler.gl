@@ -293,30 +293,6 @@ describe('MapCoordinateMenu', () => {
     expect(onToggleAnnotations).toHaveBeenCalledTimes(1);
   });
 
-  test('offers drawing a ruler by clicks or freehand', () => {
-    const onMeasureDistance = jest.fn();
-    const onDrawFreehand = jest.fn();
-    render(
-      <ThemeProvider theme={theme}>
-        <IntlProvider locale="en" messages={messages.en}>
-          <MapCoordinateMenu
-            x={20}
-            y={30}
-            text="37.774929, -122.419418"
-            onClose={jest.fn()}
-            showMeasureDistance={true}
-            onMeasureDistance={onMeasureDistance}
-            onDrawFreehand={onDrawFreehand}
-          />
-        </IntlProvider>
-      </ThemeProvider>
-    );
-    fireEvent.click(screen.getByRole('menuitem', {name: 'Draw Freehand'}));
-    expect(onDrawFreehand).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('menuitem', {name: 'Measure Distance'}));
-    expect(onMeasureDistance).toHaveBeenCalledTimes(1);
-  });
-
   test('keeps add available while annotations are hidden and offers show', () => {
     const onAddAnnotation = jest.fn();
     render(

@@ -673,7 +673,6 @@ export default {
     annotation: 'Merkinnät',
     addAnnotation: 'Lisää merkintä',
     measureDistance: 'Mittaa etäisyys',
-    drawFreehand: 'Piirrä vapaalla kädellä',
     showAnnotations: 'Näytä merkinnät',
     hideAnnotations: 'Piilota merkinnät',
     copyCoordinate: 'Kopioi koordinaatit',

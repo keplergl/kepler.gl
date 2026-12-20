@@ -1840,9 +1840,6 @@ describe('map coordinate copying', () => {
       expect(Boolean(screen.queryByRole('menuitem', {name: 'Measure Distance'}))).toBe(
         enableAnnotations
       );
-      expect(Boolean(screen.queryByRole('menuitem', {name: 'Draw Freehand'}))).toBe(
-        enableAnnotations
-      );
     }
   );
 
@@ -1851,7 +1848,6 @@ describe('map coordinate copying', () => {
     expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeVisible();
     expect(screen.queryByRole('menuitem', {name: 'Add Annotation'})).toBeNull();
     expect(screen.queryByRole('menuitem', {name: 'Measure Distance'})).toBeNull();
-    expect(screen.queryByRole('menuitem', {name: 'Draw Freehand'})).toBeNull();
   });
 
   test('keeps context menus out of image exports', () => {
@@ -1997,16 +1993,20 @@ describe('ruler measuring', () => {
       map.state = {...map.state, coordinateMenu: {coordinate}};
       map._onMeasureDistance();
     };
-    const drawFreehandFrom = (coordinate: [number, number]) => {
-      map.state = {...map.state, coordinateMenu: {coordinate}};
-      map._onDrawFreehand();
+    /** Drag through screen points, as deck.gl reports a pan. */
+    const drag = (path: [number, number][], event: Record<string, unknown> = {srcEvent: {}}) => {
+      const [first, ...rest] = path;
+      deckProps().onDragStart({x: first[0], y: first[1]}, event);
+      rest.forEach(([x, y]) => deckProps().onDrag?.({x, y}, event));
+      const [x, y] = path[path.length - 1];
+      deckProps().onDragEnd?.({x, y}, event);
     };
     return {
       map,
       deckProps,
       click,
+      drag,
       measureFrom,
-      drawFreehandFrom,
       addAnnotation,
       onLayerClick,
       hostOnClick,
@@ -2145,74 +2145,85 @@ describe('ruler measuring', () => {
     expect(addAnnotation).not.toHaveBeenCalled();
   });
 
-  test('Draw Freehand waits for a stroke and adds it as one smoothed ruler', () => {
-    const {map, drawFreehandFrom, toggleMapControl, addAnnotation} = setupDrawing(null, {
-      mapControls: {
-        ...INITIAL_UI_STATE.mapControls,
-        mapDraw: {...INITIAL_UI_STATE.mapControls.mapDraw, active: true}
-      }
+  /** Screen points every 3 px along straight lines through the given map points. */
+  function strokeThrough(...lngLats: [number, number][]): [number, number][] {
+    const corners = lngLats.map(lngLat => viewport.project(lngLat) as [number, number]);
+    return corners.slice(1).flatMap(([x, y], i) => {
+      const [x0, y0] = corners[i];
+      const steps = Math.max(1, Math.round(Math.hypot(x - x0, y - y0) / 3));
+      return Array.from({length: steps + (i === 0 ? 1 : 0)}, (_, k) => {
+        const t = (k + (i === 0 ? 0 : 1)) / steps;
+        return [x0 + (x - x0) * t, y0 + (y - y0) * t] as [number, number];
+      });
     });
-    drawFreehandFrom(start);
-    expect(map.state.rulerFreehand).toBe(true);
-    // A stroke starts wherever it is drawn, not at the right-clicked point.
+  }
+
+  test('a drag while measuring draws the rest of the ruler and adds it smoothed', () => {
+    const {map, deckProps, addAnnotation} = setupDrawing([start]);
+    // The map holds still under the drag.
+    expect(deckProps().controller.dragPan).toBe(false);
+    const path = strokeThrough(start, middle, end);
+    deckProps().onDragStart({x: path[0][0], y: path[0][1]}, {srcEvent: {}});
+    path.slice(1, -1).forEach(([x, y]) => deckProps().onDrag({x, y}, {srcEvent: {}}));
+    expect(map.state.rulerStroke.length).toBeGreaterThan(2);
+    expect(deckProps().controller.scrollZoom).toBe(false);
+    const [x, y] = path[path.length - 1];
+    deckProps().onDragEnd({x, y}, {srcEvent: {}});
+
     expect(map.state.rulerDraft).toBeNull();
-    expect(toggleMapControl).toHaveBeenCalledWith('annotation', 0);
-    expect(toggleMapControl).toHaveBeenCalledWith('mapDraw', 0);
-
-    map._finishFreehandRuler([start, middle, end]);
-    expect(map.state.rulerFreehand).toBe(false);
+    expect(map.state.rulerStroke).toBeNull();
     expect(addAnnotation).toHaveBeenCalledTimes(1);
-    expect(addAnnotation).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: AnnotationKind.RULER,
-        anchorPoint: start,
-        waypoints: [middle],
-        endPoint: end,
-        smoothing: DEFAULT_RULER_SMOOTHING,
-        mapIndex: 0
-      })
-    );
-
-    // A straight stroke has no corner to smooth.
-    drawFreehandFrom(start);
-    map._finishFreehandRuler([start, end]);
-    expect(addAnnotation.mock.calls[1][0]).not.toHaveProperty('smoothing');
+    const [ruler] = addAnnotation.mock.calls[0];
+    // The stroke starts on the placed point, so it continues from there.
+    expect(ruler.anchorPoint).toEqual(start);
+    expect(ruler.waypoints).toHaveLength(1);
+    const [bend] = ruler.waypoints;
+    expect(Math.hypot(bend[0] - middle[0], bend[1] - middle[1])).toBeLessThan(0.01);
+    expect(Math.hypot(ruler.endPoint[0] - end[0], ruler.endPoint[1] - end[1])).toBeLessThan(0.01);
+    expect(ruler.smoothing).toBe(DEFAULT_RULER_SMOOTHING);
     map.componentWillUnmount();
   });
 
-  test('freehand drawing ends on cancel, on a read-only map and when another ruler starts', () => {
-    const {map, drawFreehandFrom, measureFrom, addAnnotation} = setupDrawing(null);
-    drawFreehandFrom(start);
-    map._cancelRulerDraft();
-    expect(map.state.rulerFreehand).toBe(false);
+  test('a drag that is a click, rotates, leaves the map or meets Esc draws nothing', () => {
+    const {map, drag, deckProps, addAnnotation} = setupDrawing([start]);
+    const [x, y] = viewport.project(end);
+    const path = strokeThrough(start, end);
 
-    drawFreehandFrom(start);
-    const prevProps = map.props;
-    const prevState = map.state;
-    map.props = {...map.props, readOnly: true};
-    map._finishFreehandRuler([start, end]);
-    map.componentDidUpdate(prevProps, prevState);
-    expect(map.state.rulerFreehand).toBe(false);
+    // A press that barely moves is left to the click it also makes.
+    drag([
+      [x, y],
+      [x + 4, y + 4]
+    ]);
+    // A modified or right-button drag rotates the map.
+    drag(path, {srcEvent: {shiftKey: true}});
+    drag(path, {srcEvent: {}, rightButton: true});
+    // Leaving the map drops the stroke.
+    drag([...path, [-5, y], path[path.length - 1]]);
+    // Esc drops the stroke being dragged but keeps the placed points.
+    deckProps().onDragStart({x: path[0][0], y: path[0][1]}, {srcEvent: {}});
+    deckProps().onDrag({x: path[5][0], y: path[5][1]}, {srcEvent: {}});
+    map._removeLastRulerDraftPoint();
+    expect(map.state.rulerStroke).toBeNull();
+    deckProps().onDragEnd({x, y}, {srcEvent: {}});
+
     expect(addAnnotation).not.toHaveBeenCalled();
-    map.props = prevProps;
-
-    const other = setupDrawing(null, {index: 1});
-    drawFreehandFrom(start);
-    other.measureFrom(end);
-    expect(map.state.rulerFreehand).toBe(false);
-    expect(other.map.state.rulerDraft).toEqual([end]);
-    measureFrom(start);
-    expect(other.map.state.rulerDraft).toBeNull();
+    expect(map.state.rulerDraft).toEqual([start]);
     map._cancelRulerDraft();
     map.componentWillUnmount();
-    other.map.componentWillUnmount();
+  });
+
+  test('drags pan the map and reach the embedding app when not measuring', () => {
+    const onDragStart = jest.fn();
+    const {deckProps} = setupDrawing(null, {deckGlProps: {onDragStart}});
+    expect(deckProps().controller.dragPan).toBeUndefined();
+    expect(deckProps().onDragStart).toBe(onDragStart);
   });
 
   test('turns double-click zoom off and shows a crosshair only while drawing', () => {
     const drawing = setupDrawing([start]).deckProps();
     expect(drawing.controller.doubleClickZoom).toBe(false);
     expect(drawing.getCursor({isDragging: false})).toBe('crosshair');
-    expect(drawing.getCursor({isDragging: true})).toBe('grabbing');
+    expect(drawing.getCursor({isDragging: true})).toBe('crosshair');
 
     const idle = setupDrawing(null).deckProps();
     expect(idle.controller.doubleClickZoom).toBe(true);

@@ -677,7 +677,6 @@ export default {
     annotation: 'Аннотации',
     addAnnotation: 'Добавить аннотацию',
     measureDistance: 'Измерить расстояние',
-    drawFreehand: 'Нарисовать от руки',
     showAnnotations: 'Показать аннотации',
     hideAnnotations: 'Скрыть аннотации',
     copyCoordinate: 'Копировать координаты',

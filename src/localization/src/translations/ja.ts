@@ -671,7 +671,6 @@ export default {
     annotation: 'アノテーション',
     addAnnotation: '注釈を追加',
     measureDistance: '距離を測定',
-    drawFreehand: 'フリーハンドで描画',
     showAnnotations: '注釈を表示',
     hideAnnotations: '注釈を非表示',
     copyCoordinate: '座標をコピー',

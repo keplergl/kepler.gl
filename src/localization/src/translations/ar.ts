@@ -1177,7 +1177,6 @@ export default {
     annotation: 'التعليقات التوضيحية',
     addAnnotation: 'إضافة تعليق توضيحي',
     measureDistance: 'قياس المسافة',
-    drawFreehand: 'رسم حر',
     showAnnotations: 'إظهار التعليقات التوضيحية',
     hideAnnotations: 'إخفاء التعليقات التوضيحية',
     copyCoordinate: 'نسخ الإحداثيات',

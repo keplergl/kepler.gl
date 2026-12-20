@@ -26,18 +26,6 @@ const RulerIcon = (props: Partial<BaseProps>) => (
   </Base>
 );
 
-const FreehandIcon = (props: Partial<BaseProps>) => (
-  <Base viewBox="0 0 24 24" {...props}>
-    <path
-      d="M3 17c2.5-6 5-8 7-6s1 6 4 5 3-7 7-8"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-    />
-  </Base>
-);
-
 const RIGHT_DRAG_THRESHOLD_PX = 3;
 const MENU_OPEN_OFFSET_PX = 4;
 
@@ -252,13 +240,12 @@ export type MapCoordinateMenuProps = {
   onClose: () => void;
   showCopy?: boolean;
   showAddAnnotation?: boolean;
-  /** Start drawing a ruler from the clicked point, or freehand when onDrawFreehand is given. */
+  /** Start drawing a ruler from the clicked point. */
   showMeasureDistance?: boolean;
   showAnnotationToggle?: boolean;
   annotationsVisible?: boolean;
   onAddAnnotation?: () => void;
   onMeasureDistance?: () => void;
-  onDrawFreehand?: () => void;
   onToggleAnnotations?: () => void;
 };
 
@@ -274,7 +261,6 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
   annotationsVisible = true,
   onAddAnnotation,
   onMeasureDistance,
-  onDrawFreehand,
   onToggleAnnotations
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -391,12 +377,6 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
         <button type="button" role="menuitem" onClick={() => onMeasureDistance?.()}>
           <RulerIcon height="14px" aria-hidden={true} />
           <FormattedMessage id="interactions.measureDistance" />
-        </button>
-      ) : null}
-      {showMeasureDistance && onDrawFreehand ? (
-        <button type="button" role="menuitem" onClick={() => onDrawFreehand()}>
-          <FreehandIcon height="14px" aria-hidden={true} />
-          <FormattedMessage id="interactions.drawFreehand" />
         </button>
       ) : null}
       {showAnnotationToggle ? (
