@@ -792,6 +792,43 @@ test('#visStateReducer -> ruler smoothing normalizes, survives edits and clears 
   t.end();
 });
 
+test('#visStateReducer -> ruler arcs normalize, follow the path and clear when straight', t => {
+  let state = reducer(
+    initialState,
+    VisStateActions.addAnnotation({
+      id: 'arc',
+      kind: AnnotationKind.RULER,
+      anchorPoint: [0, 0],
+      endPoint: [2, 0],
+      waypoints: [[1, 1]],
+      segmentCurvature: [2, -0.5, 0.25]
+    })
+  );
+  t.deepEqual(
+    state.annotations[0].segmentCurvature,
+    [1, -0.5],
+    'a new ruler clamps each arc and keeps one per segment'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {endPoint: [3, 0]}));
+  t.deepEqual(
+    state.annotations[0].segmentCurvature,
+    [1, -0.5],
+    'moving an endpoint keeps the arcs'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {waypoints: undefined}));
+  t.deepEqual(
+    state.annotations[0].segmentCurvature,
+    [1],
+    'removing waypoints keeps only the arcs of remaining segments'
+  );
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {segmentCurvature: [0]}));
+  t.notOk('segmentCurvature' in state.annotations[0], 'a straight path keeps no arcs');
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {segmentCurvature: [0.5]}));
+  state = reducer(state, VisStateActions.updateAnnotation('arc', {kind: AnnotationKind.POINT}));
+  t.notOk('segmentCurvature' in state.annotations[0], 'point annotations do not keep arcs');
+  t.end();
+});
+
 test('#visStateReducer -> point elevation normalizes, duplicates and clears when changing kind', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

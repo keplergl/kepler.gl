@@ -28,6 +28,7 @@ import {
   movePoint,
   getRulerSegmentMidpoint,
   getRulerSegmentMidpoints,
+  hasRulerDimensionLine,
   insertRulerVertex,
   isPointVisibleOnGlobe,
   moveRulerVertex,
@@ -1181,6 +1182,142 @@ describe('multi-segment rulers', () => {
         expect(first).not.toBeNull();
         expect(second).toBeNull();
       });
+    });
+  });
+
+  describe('arcs', () => {
+    const arc = {
+      ...rulerAnnotation,
+      anchorPoint: [0, 0],
+      waypoints: undefined,
+      endPoint: [2, 0],
+      segmentCurvature: [0.25]
+    } as typeof rulerAnnotation;
+
+    test('bows a segment by its curvature, to the left when positive, and labels the peak', () => {
+      const marker = makeMarker(arc, projected) as RulerAnnotationMarker;
+      expect(marker.vertices).toEqual([
+        [0, 0],
+        [200, 0]
+      ]);
+      const [line] = marker.paths;
+      expect(line[0]).toEqual([0, 0]);
+      expect(line[line.length - 1]).toEqual([200, 0]);
+      // The peak rises a quarter of the 2° segment: 0.5° north of its middle.
+      expect(Math.max(...line.map(([, y]) => y))).toBeCloseTo(50, 0);
+      expect(marker.mx).toBeCloseTo(100, 0);
+      expect(marker.my).toBeCloseTo(50, 0);
+      expect(marker.path).not.toMatch(/NaN|Infinity/);
+      const right = makeMarker(
+        {...arc, segmentCurvature: [-0.25]} as typeof arc,
+        projected
+      ) as RulerAnnotationMarker;
+      expect(right.my).toBeCloseTo(-50, 0);
+    });
+
+    test('labels a long north–south arc at its peak, where its insert handle is', () => {
+      const mercator = new WebMercatorViewport({
+        longitude: 0,
+        latitude: 30,
+        zoom: 2,
+        width: 800,
+        height: 600
+      }) as unknown as MapViewport;
+      const long = {...arc, endPoint: [0, 60]} as typeof arc;
+      const marker = makeMarker(long, mercator) as RulerAnnotationMarker;
+      const [ox, oy] = mercator.project(long.anchorPoint);
+      const [px, py] = mercator.project(insertRulerVertex(long, 0).waypoints![0]);
+      // Half the arc's ground length lies well south of its peak on the map.
+      expect(Math.hypot(marker.mx - (px - ox), marker.my - (py - oy))).toBeLessThan(1);
+    });
+
+    test('measures the distance between its points and has no dimension line', () => {
+      const styled = {
+        ...arc,
+        rulerStyle: {...DEFAULT_RULER_STYLE, dimensionLine: true, unit: 'km', precision: 3}
+      } as typeof arc;
+      const straight = {...styled, segmentCurvature: undefined} as typeof styled;
+      expect(getRulerDistanceLabel(styled)).toBe(getRulerDistanceLabel(straight));
+      expect(hasRulerDimensionLine(styled)).toBe(false);
+      expect(hasRulerDimensionLine(straight)).toBe(true);
+    });
+
+    test('bends each segment by its own curvature', () => {
+      const [line] = (
+        makeMarker(
+          {...path, segmentCurvature: [0, 0.5]} as typeof path,
+          projected
+        ) as RulerAnnotationMarker
+      ).paths;
+      // The first segment stays one straight piece; the second, heading north, bows west.
+      expect(line.slice(0, 2)).toEqual([
+        [0, 0],
+        [100, 0]
+      ]);
+      expect(Math.min(...line.map(([x]) => x))).toBeCloseTo(-50, -1);
+    });
+
+    test('lets smoothing take precedence over arcs', () => {
+      const smoothed = {...path, smoothing: 0.5} as typeof path;
+      expect(
+        (
+          makeMarker(
+            {...smoothed, segmentCurvature: [0.5, 0.5]} as typeof path,
+            projected
+          ) as RulerAnnotationMarker
+        ).paths
+      ).toEqual((makeMarker(smoothed, projected) as RulerAnnotationMarker).paths);
+    });
+
+    test('splits an arc at its peak, where its insert handle is, and keeps its curvature', () => {
+      const split = insertRulerVertex(arc, 0);
+      const [[lng, lat]] = split.waypoints!;
+      expect(lng).toBeCloseTo(1, 6);
+      expect(lat).toBeCloseTo(0.5, 2);
+      expect(split.segmentCurvature).toEqual([0.25, 0.25]);
+      const handle = getRulerSegmentMidpoints(arc, projected)[0]!;
+      expect(handle.x).toBeCloseTo(lng * 100, 6);
+      expect(handle.y).toBeCloseTo(lat * 100, 6);
+      // A straight segment splits on its line and later arcs move along with their segments.
+      expect(insertRulerVertex({...path, segmentCurvature: [0, 0.5]} as typeof path, 0)).toEqual({
+        waypoints: [
+          [0.5, 0],
+          [1, 0]
+        ],
+        segmentCurvature: [0, 0, 0.5]
+      });
+    });
+
+    test('drops an end segment or joins two arcs when a point is removed', () => {
+      const arcs = {
+        ...path,
+        waypoints: [
+          [1, 0],
+          [2, 0]
+        ],
+        endPoint: [3, 0],
+        segmentCurvature: [0.25, 0.75, 0.5]
+      } as typeof path;
+      expect(removeRulerVertex(arcs, 0).segmentCurvature).toEqual([0.75, 0.5]);
+      expect(removeRulerVertex(arcs, 3).segmentCurvature).toEqual([0.25, 0.75]);
+      expect(removeRulerVertex(arcs, 1).segmentCurvature).toEqual([0.5, 0.5]);
+      expect(removeRulerVertex(arcs, 2).segmentCurvature).toEqual([0.25, 0.625]);
+    });
+
+    test('draws on the globe without breaking the path', () => {
+      const globe = new GlobeViewport({
+        longitude: 0,
+        latitude: 0,
+        zoom: 4,
+        width: 800,
+        height: 600
+      });
+      const d = renderPath({...arc, endPoint: [5, 0]} as typeof arc, globe, true)
+        .querySelector('[data-annotation-part="ruler-line"]')
+        ?.getAttribute('d');
+      expect(d?.match(/M/g)).toHaveLength(1);
+      expect(d?.match(/L/g)!.length).toBeGreaterThan(2);
+      expect(d).not.toMatch(/NaN|Infinity/);
     });
   });
 

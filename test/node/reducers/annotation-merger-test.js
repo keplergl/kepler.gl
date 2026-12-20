@@ -581,6 +581,27 @@ test('#mergeAnnotations -> loads ruler smoothing within 0 to 1 and drops invalid
   t.end();
 });
 
+test('#mergeAnnotations -> loads ruler arcs per segment and drops invalid values', t => {
+  const ruler = {kind: AnnotationKind.RULER, endPoint: [2, 0], waypoints: [[1, 1]]};
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({...ruler, id: 'arcs', segmentCurvature: [0.25, -0.5]}),
+    makeAnnotation({...ruler, id: 'clamped', segmentCurvature: ['bend', 3, 0.5]}),
+    makeAnnotation({...ruler, id: 'straight', segmentCurvature: [0, 0]}),
+    makeAnnotation({...ruler, id: 'invalid', segmentCurvature: 0.5}),
+    makeAnnotation({id: 'point', segmentCurvature: [0.5]})
+  ]).annotations;
+  t.deepEqual(result[0].segmentCurvature, [0.25, -0.5], 'valid arcs load unchanged');
+  t.deepEqual(
+    result[1].segmentCurvature,
+    [0, 1],
+    'an invalid value loads straight, a large one clamps, and extra values are dropped'
+  );
+  t.notOk('segmentCurvature' in result[2], 'all-straight arcs load as none');
+  t.notOk('segmentCurvature' in result[3], 'a value that is not a list loads as straight');
+  t.notOk('segmentCurvature' in result[4], 'arcs are ignored for other annotation kinds');
+  t.end();
+});
+
 test('#mergeAnnotations -> elevation values remain captured and malformed settings do not remove the point', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

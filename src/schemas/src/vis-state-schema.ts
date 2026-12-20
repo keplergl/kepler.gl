@@ -1006,6 +1006,7 @@ const annotationPropsV1 = {
   endPoint: null,
   waypoints: null,
   smoothing: null,
+  segmentCurvature: null,
   showCustomText: null,
   showDistance: null
 };

@@ -16,7 +16,11 @@ import userEvent from '@testing-library/user-event';
 import {WebMercatorViewport} from '@math.gl/web-mercator';
 
 import {AnnotationKind, MapSplitMode} from '@kepler.gl/constants';
-import {DEFAULT_RULER_STYLE, DEFAULT_RULER_SMOOTHING} from '@kepler.gl/utils';
+import {
+  DEFAULT_RULER_STYLE,
+  DEFAULT_RULER_SMOOTHING,
+  DEFAULT_RULER_CURVATURE
+} from '@kepler.gl/utils';
 import {Annotation, AnnotationElevation, PointAnnotation} from '@kepler.gl/types';
 import {MapStateActions, VisStateActions} from '@kepler.gl/actions';
 import {
@@ -1083,6 +1087,64 @@ describe('AnnotationManager selectors', () => {
       </IntlWrapper>
     );
     expect(screen.queryByLabelText('Smooth curve')).not.toBeInTheDocument();
+  });
+
+  test('bends every segment into an arc, sets how far, and gives way to smoothing', () => {
+    const state = makeState(false, true);
+    Object.assign(state.visState.annotations[0], {waypoints: [[1, 1]]});
+    const store = mockStore(state);
+    const view = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.queryByLabelText('Curvature')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Arc'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {
+        segmentCurvature: [DEFAULT_RULER_CURVATURE, DEFAULT_RULER_CURVATURE]
+      })
+    ]);
+    view.unmount();
+
+    const arcs = makeState(false, true);
+    Object.assign(arcs.visState.annotations[0], {waypoints: [[1, 1]], segmentCurvature: [0, 0.4]});
+    const arcStore = mockStore(arcs);
+    const arcView = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={arcStore}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.getByLabelText('Curvature')).toHaveValue(0.4);
+    fireEvent.change(screen.getByLabelText('Curvature'), {target: {value: '-0.3'}});
+    fireEvent.blur(screen.getByLabelText('Curvature'));
+    fireEvent.click(screen.getByLabelText('Arc'));
+    expect(arcStore.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {segmentCurvature: [-0.3, -0.3]}),
+      VisStateActions.updateAnnotation('ruler-1', {segmentCurvature: undefined})
+    ]);
+    arcView.unmount();
+
+    // Smoothing a path through waypoints takes precedence over its arcs.
+    const smooth = makeState(false, true);
+    Object.assign(smooth.visState.annotations[0], {
+      waypoints: [[1, 1]],
+      segmentCurvature: [0.4],
+      smoothing: 0.5
+    });
+    renderWithTheme(
+      <IntlWrapper>
+        <Provider store={mockStore(smooth)}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    expect(screen.getByLabelText('Arc')).toBeDisabled();
+    expect(screen.queryByLabelText('Curvature')).not.toBeInTheDocument();
   });
 
   test('offers no dimension line for a multi-segment ruler', () => {
