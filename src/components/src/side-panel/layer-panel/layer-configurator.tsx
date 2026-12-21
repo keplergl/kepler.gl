@@ -526,8 +526,8 @@ const BitmapAlignModeUI: React.FC<BitmapAlignModeUIProps> = ({layer, onChange}) 
 const BITMAP_EDIT_MODES = [
   {id: 'off', label: 'layerVisConfigs.bitmapEditOff'},
   {id: 'editBounds', label: 'layerVisConfigs.bitmapEditMove'},
-  {id: 'alignMode', label: 'layerVisConfigs.bitmapEditAlign'},
-  {id: 'editWarp', label: 'layerVisConfigs.bitmapEditWarp'}
+  {id: 'editWarp', label: 'layerVisConfigs.bitmapEditWarp'},
+  {id: 'alignMode', label: 'layerVisConfigs.bitmapEditAlign'}
 ] as const;
 
 type BitmapEditMode = (typeof BITMAP_EDIT_MODES)[number]['id'];
