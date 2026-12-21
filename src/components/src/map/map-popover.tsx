@@ -17,6 +17,7 @@ import {Datasets} from '@kepler.gl/table';
 import {sanitizeEditorFeature} from '@kepler.gl/utils';
 import {
   FloatingPortal,
+  Placement,
   flip,
   offset,
   useClientPoint,
@@ -27,6 +28,14 @@ import {
 const SELECTABLE_LAYERS: string[] = [LAYER_TYPES.hexagonId, LAYER_TYPES.geojson];
 const MAX_WIDTH = 500;
 const MAX_HEIGHT = 600;
+// Distance between the hovered or pinned point and the popover's nearest corner, on both axes.
+const ANCHOR_OFFSET = 20;
+
+// Positioned by floating-ui. Holds the popover body and, when pinned, the anchor leader,
+// which has to sit outside the body because the body scrolls and would clip it.
+const StyledPopoverFrame = styled.div`
+  z-index: 98; /* should be below 99 which is side pane */
+`;
 
 const StyledMapPopover = styled.div`
   display: flex;
@@ -44,7 +53,6 @@ const StyledMapPopover = styled.div`
   font-weight: 500;
   background-color: ${props => props.theme.panelBackground};
   color: ${props => props.theme.textColor};
-  z-index: 98; /* should be below 99 which is side pane */
   overflow-x: auto;
   box-shadow: ${props => props.theme.panelBoxShadow};
 
@@ -135,6 +143,61 @@ const StyledIcon = styled.div`
     color: ${props => props.theme.linkBtnColor};
   }
 `;
+
+const StyledAnchorLeader = styled.svg`
+  position: absolute;
+  width: ${ANCHOR_OFFSET}px;
+  height: ${ANCHOR_OFFSET}px;
+  overflow: visible;
+  pointer-events: none;
+
+  .map-popover__anchor-line {
+    stroke: ${props => props.theme.activeColor};
+    stroke-width: 1.5;
+  }
+  .map-popover__anchor-halo {
+    fill: ${props => props.theme.activeColor};
+    fill-opacity: 0.25;
+  }
+  .map-popover__anchor-dot {
+    fill: ${props => props.theme.activeColor};
+    stroke: ${props => props.theme.panelBackground};
+    stroke-width: 1.5;
+  }
+`;
+
+/**
+ * Marks the pinned point on the map and connects it to the popover corner nearest to it,
+ * so a pinned tooltip still shows which location it describes once the cursor has left.
+ */
+export function PinnedAnchor({placement}: {placement: Placement}) {
+  const [side, alignment = 'start'] = placement.split('-');
+  if (side !== 'left' && side !== 'right') return null;
+  const popoverOnLeft = side === 'left';
+  const popoverAbove = alignment === 'end';
+  const corner = {x: popoverOnLeft ? 0 : ANCHOR_OFFSET, y: popoverAbove ? 0 : ANCHOR_OFFSET};
+  const anchor = {x: popoverOnLeft ? ANCHOR_OFFSET : 0, y: popoverAbove ? ANCHOR_OFFSET : 0};
+  return (
+    <StyledAnchorLeader
+      className="map-popover__anchor"
+      aria-hidden="true"
+      style={{
+        [popoverOnLeft ? 'left' : 'right']: '100%',
+        [popoverAbove ? 'top' : 'bottom']: '100%'
+      }}
+    >
+      <line
+        className="map-popover__anchor-line"
+        x1={corner.x}
+        y1={corner.y}
+        x2={anchor.x}
+        y2={anchor.y}
+      />
+      <circle className="map-popover__anchor-halo" cx={anchor.x} cy={anchor.y} r={7} />
+      <circle className="map-popover__anchor-dot" cx={anchor.x} cy={anchor.y} r={3.5} />
+    </StyledAnchorLeader>
+  );
+}
 
 const StyledSelectGeometry = styled.div`
   display: flex;
@@ -264,9 +327,9 @@ export default function MapPopoverFactory(
     const moveLeft = () => setHorizontalPlacement('end');
     const moveRight = () => setHorizontalPlacement('start');
     const rootContext = useContext(RootContext);
-    const {refs, context, floatingStyles} = useFloating({
+    const {refs, context, floatingStyles, placement} = useFloating({
       placement: `${horizontalPlacement == 'end' ? 'left' : 'right'}-start`,
-      middleware: [offset({mainAxis: 20, alignmentAxis: 20}), flip()]
+      middleware: [offset({mainAxis: ANCHOR_OFFSET, alignmentAxis: ANCHOR_OFFSET}), flip()]
     });
     const onSetSelectedFeature = useCallback(() => {
       const clickContext = {
@@ -294,56 +357,59 @@ export default function MapPopoverFactory(
 
     return (
       <FloatingPortal root={rootContext?.current}>
-        <StyledMapPopover
+        <StyledPopoverFrame
           className="map-popover"
           ref={refs.setFloating}
           style={floatingStyles}
           {...getFloatingProps()}
         >
-          {frozen ? (
-            <PinnedButtons>
-              {horizontalPlacement === 'start' && (
-                <StyledIcon className="popover-arrow-left" onClick={moveLeft}>
-                  <ArrowLeft />
+          {frozen ? <PinnedAnchor placement={placement} /> : null}
+          <StyledMapPopover className="map-popover__body">
+            {frozen ? (
+              <PinnedButtons>
+                {horizontalPlacement === 'start' && (
+                  <StyledIcon className="popover-arrow-left" onClick={moveLeft}>
+                    <ArrowLeft />
+                  </StyledIcon>
+                )}
+                <StyledIcon className="popover-pin" onClick={onClose}>
+                  <Pin height="16px" />
                 </StyledIcon>
-              )}
-              <StyledIcon className="popover-pin" onClick={onClose}>
-                <Pin height="16px" />
-              </StyledIcon>
-              {horizontalPlacement === 'end' && (
-                <StyledIcon className="popover-arrow-right" onClick={moveRight}>
-                  <ArrowRight />
-                </StyledIcon>
-              )}
-              {isBase && (
-                <div className="primary-label">
-                  <FormattedMessage id="mapPopover.primary" />
-                </div>
-              )}
-            </PinnedButtons>
-          ) : null}
-          <PopoverContent>
-            <MapPopoverContent
-              frozen={frozen}
-              coordinate={coordinate}
-              zoom={zoom}
-              layerHoverProp={layerHoverProp}
-              charts={charts}
-              datasets={datasets}
-            />
-          </PopoverContent>
-          {frozen &&
-          (layerHoverProp?.selectionFeature ||
-            (layerHoverProp?.layer?.type === LAYER_TYPES.grid ||
-            layerHoverProp?.layer?.type === LAYER_TYPES.hexagon
-              ? getCellRing(layerHoverProp.data)
-              : SELECTABLE_LAYERS.includes(layerHoverProp?.layer?.type ?? ''))) ? (
-            <StyledSelectGeometry className="select-geometry" onClick={onSetSelectedFeature}>
-              <CursorPoint />
-              Select Geometry
-            </StyledSelectGeometry>
-          ) : null}
-        </StyledMapPopover>
+                {horizontalPlacement === 'end' && (
+                  <StyledIcon className="popover-arrow-right" onClick={moveRight}>
+                    <ArrowRight />
+                  </StyledIcon>
+                )}
+                {isBase && (
+                  <div className="primary-label">
+                    <FormattedMessage id="mapPopover.primary" />
+                  </div>
+                )}
+              </PinnedButtons>
+            ) : null}
+            <PopoverContent>
+              <MapPopoverContent
+                frozen={frozen}
+                coordinate={coordinate}
+                zoom={zoom}
+                layerHoverProp={layerHoverProp}
+                charts={charts}
+                datasets={datasets}
+              />
+            </PopoverContent>
+            {frozen &&
+            (layerHoverProp?.selectionFeature ||
+              (layerHoverProp?.layer?.type === LAYER_TYPES.grid ||
+              layerHoverProp?.layer?.type === LAYER_TYPES.hexagon
+                ? getCellRing(layerHoverProp.data)
+                : SELECTABLE_LAYERS.includes(layerHoverProp?.layer?.type ?? ''))) ? (
+              <StyledSelectGeometry className="select-geometry" onClick={onSetSelectedFeature}>
+                <CursorPoint />
+                Select Geometry
+              </StyledSelectGeometry>
+            ) : null}
+          </StyledMapPopover>
+        </StyledPopoverFrame>
       </FloatingPortal>
     );
   };
