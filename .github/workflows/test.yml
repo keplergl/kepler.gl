@@ -1,7 +1,7 @@
 # Installs dependencies, then runs static checks and the test suites in
-# parallel jobs. Tape (node and jsdom) and four Jest shards each upload their
-# own coverage to Coveralls, which merges them when the `ci-result` job
-# reports the parallel build finished.
+# parallel jobs. Tape (node and jsdom) and four Jest shards each save their
+# coverage as an artifact; the `ci-result` job merges them and uploads one
+# report to Coveralls.
 
 name: Node.js CI
 
@@ -95,24 +95,24 @@ jobs:
         include:
           # Tape: the same suites as `yarn cover-tape`, split by environment.
           - suite: tape-node
-            command: yarn nyc --reporter=lcov --report-dir=coverage yarn test-node
-            lcov: coverage/lcov.info
+            command: yarn nyc --reporter=json --report-dir=coverage yarn test-node
+            coverage: coverage/coverage-final.json
           - suite: tape-browser
-            command: yarn nyc --reporter=lcov --report-dir=coverage yarn test-browser
-            lcov: coverage/lcov.info
+            command: yarn nyc --reporter=json --report-dir=coverage yarn test-browser
+            coverage: coverage/coverage-final.json
           # Jest: `yarn cover-jest`, split into shards by test file.
           - suite: jest-1
             command: yarn cover-jest --shard=1/4
-            lcov: jest-coverage/lcov.info
+            coverage: jest-coverage/coverage-final.json
           - suite: jest-2
             command: yarn cover-jest --shard=2/4
-            lcov: jest-coverage/lcov.info
+            coverage: jest-coverage/coverage-final.json
           - suite: jest-3
             command: yarn cover-jest --shard=3/4
-            lcov: jest-coverage/lcov.info
+            coverage: jest-coverage/coverage-final.json
           - suite: jest-4
             command: yarn cover-jest --shard=4/4
-            lcov: jest-coverage/lcov.info
+            coverage: jest-coverage/coverage-final.json
 
     steps:
       - uses: actions/checkout@v4
@@ -143,15 +143,13 @@ jobs:
       - name: Test
         run: xvfb-run --auto-servernum ${{ matrix.command }}
 
-      - name: Coveralls
-        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
-        continue-on-error: true
+      - name: Save coverage
+        uses: actions/upload-artifact@v4
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          file: ${{ matrix.lcov }}
-          flag-name: ${{ matrix.suite }}
-          parallel: true
-          coverage-reporter-version: v0.6.22
+          name: coverage-${{ matrix.suite }}
+          path: ${{ matrix.coverage }}
+          if-no-files-found: error
+          retention-days: 1
 
   # One stable status for the whole workflow, usable as a required check.
   # It runs with always(): GitHub counts a skipped required job as passing,
@@ -163,13 +161,38 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Finish Coveralls parallel build
-        if: ${{ !cancelled() }}
+      # Coverage is reported only when every test job passed, as before, and a
+      # coverage problem never fails the job.
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+
+      - name: Download coverage
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-parts
+
+      # One JSON file per suite, merged by nyc with the package.json `nyc`
+      # include/exclude scope, as `yarn cover-merge` and `cover-report` do.
+      - name: Merge coverage
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        continue-on-error: true
+        run: |
+          mkdir -p coverage-merged
+          for f in coverage-parts/*/coverage-final.json; do
+            cp "$f" "coverage-merged/$(basename "$(dirname "$f")").json"
+          done
+          npx --yes nyc@15.1.0 report --temp-dir coverage-merged --report-dir coverage --reporter=lcov
+
+      - name: Coveralls
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         continue-on-error: true
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          parallel-finished: true
+          file: coverage/lcov.info
           coverage-reporter-version: v0.6.22
 
       # always() overrides the implicit success() a step condition gets,
