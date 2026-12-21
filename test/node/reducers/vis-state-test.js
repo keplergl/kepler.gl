@@ -142,6 +142,7 @@ import {
 } from 'test/helpers/comparison-utils';
 import {
   applyActions,
+  applyCreateTableTasks,
   applyExistingDatasetTasks,
   StateWTripGeojson,
   StateWSplitMaps,
@@ -9361,6 +9362,95 @@ test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE WMS downloads a clip with a 
   t.ok(
     empty.payload.message.includes('Select a WMS layer with a service URL'),
     'explains why a WMS layer without an endpoint cannot be clipped'
+  );
+  t.end();
+});
+
+test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE 3D tile point cloud', t => {
+  drainTasksForTesting();
+  const extractInsideFeature = sinon.stub().returns({
+    kind: 'table',
+    fields: [
+      {name: 'longitude', type: 'real'},
+      {name: 'latitude', type: 'real'},
+      {name: 'altitude', type: 'real'}
+    ],
+    rows: [
+      [-122.4, 37.8, 10],
+      [-122.39, 37.79, 12]
+    ],
+    rowCount: 2,
+    truncated: false
+  });
+  const layer = {
+    id: 'tile3d-extract',
+    type: LAYER_TYPES.tile3d,
+    config: {dataId: 'tile3d-data', label: 'Point cloud', isVisible: true},
+    canExtractData: true,
+    extractInsideFeature
+  };
+  const tile3dDataset = url => ({
+    id: 'tile3d-data',
+    type: DatasetType.TILE_3D,
+    label: 'Point cloud',
+    metadata: {tile3dUrl: url},
+    fields: [],
+    dataContainer: createDataContainer([])
+  });
+  const startState = url => ({
+    ...INITIAL_VIS_STATE,
+    layers: [layer],
+    datasets: {'tile3d-data': tile3dDataset(url)},
+    editor: {...INITIAL_VIS_STATE.editor, selectedFeature: mockPolygonFeature}
+  });
+
+  const pendingState = reducer(
+    startState('https://example.com/pointcloud/tileset.json'),
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  const tasks = drainTasksForTesting();
+  const notificationTask = tasks.find(task =>
+    JSON.stringify(succeedTaskInTest(task, null)).includes('terms of use')
+  );
+  t.ok(notificationTask, 'Should warn the user to check the provider terms');
+  t.equal(
+    succeedTaskInTest(notificationTask, null).payload.type,
+    'warning',
+    'The data policy reminder is a warning'
+  );
+  const state = applyCreateTableTasks(tasks, reducer, pendingState);
+  const extractedIds = Object.keys(state.datasets).filter(id => id !== 'tile3d-data');
+  t.equal(extractedIds.length, 1, 'Should create one extracted dataset');
+  t.equal(
+    state.datasets[extractedIds[0]].dataContainer.numRows(),
+    2,
+    'Should copy the extracted points'
+  );
+  drainTasksForTesting();
+
+  extractInsideFeature.resetHistory();
+  const googleState = startState('https://tile.googleapis.com/v1/3dtiles/root.json');
+  const nextGoogleState = reducer(
+    googleState,
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  t.equal(extractInsideFeature.callCount, 0, 'Should never read Google 3D tiles');
+  t.deepEqual(
+    Object.keys(nextGoogleState.datasets),
+    ['tile3d-data'],
+    'Should not create a dataset from Google 3D tiles'
+  );
+  t.equal(drainTasksForTesting().length, 0, 'Should not queue any task for Google 3D tiles');
+
+  extractInsideFeature.returns({kind: 'table', fields: [], rows: [], rowCount: 0});
+  reducer(
+    startState('https://example.com/mesh/tileset.json'),
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  const [emptyTask] = drainTasksForTesting();
+  t.ok(
+    succeedTaskInTest(emptyTask, null).payload.message.includes('Only point cloud 3D tiles'),
+    'Should explain that only point clouds can be extracted when nothing was found'
   );
   t.end();
 });

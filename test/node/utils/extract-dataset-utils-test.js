@@ -111,6 +111,43 @@ test('extract-dataset-utils -> isExtractableLayer', t => {
   t.end();
 });
 
+test('extract-dataset-utils -> 3D tile layers are extractable except Google tiles', t => {
+  const layer = {
+    type: LAYER_TYPES.tile3d,
+    config: {dataId: 'tiles'},
+    canExtractData: true,
+    extractInsideFeature: () => ({kind: 'table', fields: [], rows: [[1]], rowCount: 1})
+  };
+  const datasets = url => ({
+    tiles: {
+      type: DatasetType.TILE_3D,
+      metadata: {tile3dUrl: url},
+      fields: [],
+      dataContainer: createDataContainer([])
+    }
+  });
+  for (const url of [
+    'https://example.com/pointcloud/tileset.json',
+    'https://assets.ion.cesium.com/43978/tileset.json',
+    'https://tiles.arcgis.com/tiles/z2tnIkrLQ2BRzr6P/arcgis/rest/services/SceneServer/layers/0'
+  ]) {
+    t.ok(isExtractableLayer(layer, datasets(url)), `${url} can be extracted`);
+  }
+  const google = datasets('https://tile.googleapis.com/v1/3dtiles/root.json');
+  t.notOk(isExtractableLayer(layer, google), 'Google Photorealistic 3D Tiles cannot be extracted');
+  t.equal(
+    extractRowsInsideFeature({layer, dataset: google.tiles, feature: mockPolygonFeature}),
+    null,
+    'extraction refuses Google 3D tiles even when called directly'
+  );
+  t.notOk(
+    isExtractableLayer({...layer, canExtractData: false}, datasets('https://example.com/t.json')),
+    'layers that refuse extraction are not listed'
+  );
+  t.notOk(isExtractableLayer(layer, {}), '3D tile layers without a dataset are not extractable');
+  t.end();
+});
+
 test('extract-dataset-utils -> extractRowsInsideFeature vector tiles', t => {
   const layer = {
     type: LAYER_TYPES.vectorTile,

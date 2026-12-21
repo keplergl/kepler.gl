@@ -95,6 +95,7 @@ import {
   editorFeaturesToFeatureCollection,
   extractRowsInsideFeature,
   isRasterTileExtractLayer,
+  isTile3DExtractLayer,
   isVectorTileExtractLayer,
   isWMSExtractLayer,
   mergeUserFeatureProperties,
@@ -7226,10 +7227,11 @@ export function convertEditorFeaturesToLayerUpdater(
 }
 
 /**
- * Copy in-memory rows (or loaded vector-tile features) inside the selected
- * Draw on Map polygon into a new dataset. Raster tiles download a PNG clip and a
- * GeoJSON sidecar (bbox rectangle + stats) instead of creating a dataset. WMS
- * layers download a GetMap PNG of the drawing's bbox and a GeoJSON sidecar.
+ * Copy in-memory rows (or loaded vector-tile features, or loaded 3D tile point
+ * cloud points) inside the selected Draw on Map polygon into a new dataset.
+ * Raster tiles download a PNG clip and a GeoJSON sidecar (bbox rectangle + stats)
+ * instead of creating a dataset. WMS layers download a GetMap PNG of the
+ * drawing's bbox and a GeoJSON sidecar.
  */
 export function extractDataFromFeatureUpdater(
   state: VisState,
@@ -7245,7 +7247,10 @@ export function extractDataFromFeatureUpdater(
   }
 
   const isTiledExtract =
-    isVectorTileExtractLayer(layer) || isRasterTileExtractLayer(layer) || isWMSExtractLayer(layer);
+    isVectorTileExtractLayer(layer) ||
+    isRasterTileExtractLayer(layer) ||
+    isWMSExtractLayer(layer) ||
+    isTile3DExtractLayer(layer);
 
   // GPU range/time filters are not reflected in filteredIndex; evaluate them on CPU
   // the same way export data does, then clip the result to the drawing.
@@ -7289,6 +7294,8 @@ export function extractDataFromFeatureUpdater(
               ? 'No loaded raster pixels found inside the selected drawing'
               : isWMSExtractLayer(layer)
               ? 'Select a WMS layer with a service URL before extracting an image clip'
+              : isTile3DExtractLayer(layer)
+              ? 'No loaded point cloud points found inside the selected drawing. Only point cloud 3D tiles can be extracted.'
               : isVectorTileExtractLayer(layer)
               ? 'No loaded vector tile features found inside the selected drawing'
               : 'No rows found inside the selected drawing',
@@ -7394,7 +7401,7 @@ export function extractDataFromFeatureUpdater(
     );
   }
 
-  return updateVisDataUpdater(state, {
+  const nextState = updateVisDataUpdater(state, {
     datasets: {
       info: {
         id: `extract-${generateHashId(6)}`,
@@ -7408,6 +7415,30 @@ export function extractDataFromFeatureUpdater(
       autoCreateLayers: true
     }
   });
+
+  if (!isTile3DExtractLayer(layer)) {
+    return nextState;
+  }
+
+  // 3D tiles come from third-party services with their own terms. Google
+  // Photorealistic 3D Tiles are never extracted; for any other source the
+  // user has to check that copying the data is allowed.
+  const truncatedMessage =
+    extracted.kind === 'table' && extracted.truncated
+      ? ` Only the first ${extracted.rowCount.toLocaleString()} points were copied.`
+      : '';
+  return withTask(
+    nextState,
+    ACTION_TASK_ADD_NOTIFICATION().map(() =>
+      addNotification(
+        createNotification({
+          type: 'warning',
+          message: `Extracted ${extracted.rowCount.toLocaleString()} points from loaded 3D tiles.${truncatedMessage} Check the 3D tiles provider's terms of use before using or sharing this data.`,
+          id: 'extract-tile3d-data-policy'
+        })
+      )
+    )
+  );
 }
 
 export function setFilterAnimationTimeConfigUpdater(

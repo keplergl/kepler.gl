@@ -2,6 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import Tile3DLayer, {tile3dLoadErrorKind} from './tile3d-layer';
+import {extractPointCloudInsideFeature} from './tile3d-extract';
+import {DatasetType} from '@kepler.gl/constants';
 import {LightingEffect, COORDINATE_SYSTEM} from '@deck.gl/core';
 import {UniformStore} from '@luma.gl/core';
 import type {Device} from '@luma.gl/core/dist/adapter/device';
@@ -439,24 +441,59 @@ describe('3D tile asynchronous lifecycle', () => {
   });
 
   test('a late successful old request cannot overwrite an accepted newer tileset', async () => {
-    const layer = deckLayer();
+    const owner = new Tile3DLayer({dataId: 'tiles'});
+    const layer: any = render(owner);
+    layer.initializeState();
+    layer.context = {timeline: {}};
     const oldRequest = deferred();
     const newRequest = deferred();
-    const stale = {destroy: jest.fn()};
-    const current = {destroy: jest.fn()};
+    // One point at the origin, so extraction shows which tileset it reads.
+    const pointTile = {
+      type: 'pointcloud',
+      content: {
+        pointCount: 1,
+        cartographicOrigin: [0, 0, 0],
+        attributes: {positions: new Float32Array([0, 0, 0])}
+      }
+    };
+    const drawing = {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+            [-1, -1]
+          ]
+        ]
+      }
+    } as any;
+    const stale = {destroy: jest.fn(), url: 'old', selectedTiles: [pointTile, pointTile]};
+    const current = {destroy: jest.fn(), url: 'new', selectedTiles: [pointTile]};
     mockLoad(layer, async function (url) {
       await (url === 'old' ? oldRequest.promise : newRequest.promise);
-      this.setState({tileset3d: url === 'old' ? stale : current});
+      const tileset = url === 'old' ? stale : current;
+      // deck.gl calls onTilesetLoad before Kepler's race guard runs.
+      owner._onTilesetLoad({...tileset, options: {}} as any);
+      this.setState({tileset3d: tileset});
     });
     const oldLoad = layer._loadTileset('old');
     const newLoad = layer._loadTileset('new');
+    expect(owner.extractInsideFeature(drawing)).toBeNull();
     newRequest.resolve();
     await newLoad;
+    expect(owner.extractInsideFeature(drawing)?.rowCount).toBe(1);
     oldRequest.resolve();
     await oldLoad;
     expect(layer.state.tileset3d).toBe(current);
     expect(stale.destroy).toHaveBeenCalledTimes(1);
     expect(current.destroy).not.toHaveBeenCalled();
+    // Extraction keeps reading the accepted tileset, not the destroyed stale one.
+    expect(owner.extractInsideFeature(drawing)?.rowCount).toBe(1);
   });
 
   test('an old success is discarded while the newer request is still pending', async () => {
@@ -653,5 +690,147 @@ describe('3D tile export and lighting transitions', () => {
       COORDINATE_SYSTEM.LNGLAT
     ]);
     expect(renderBase).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('3D tile point cloud extraction', () => {
+  const ORIGIN = [-122.4, 37.8, 10];
+  const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const polygon = {
+    type: 'Feature',
+    id: 'drawn',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-122.41, 37.79],
+          [-122.39, 37.79],
+          [-122.39, 37.81],
+          [-122.41, 37.81],
+          [-122.41, 37.79]
+        ]
+      ]
+    }
+  } as any;
+  // Roughly 100 m east of the origin at this latitude.
+  const lngOffset100m = 100 / (111320 * Math.cos((37.8 * Math.PI) / 180));
+
+  const pointCloudTile = (overrides: Record<string, unknown> = {}) => ({
+    type: 'pointcloud',
+    content: {
+      pointCount: 3,
+      cartographicOrigin: ORIGIN,
+      modelMatrix: IDENTITY,
+      attributes: {
+        // origin, 100 m east and 5 m up, and ~100 km east (outside the drawing)
+        positions: new Float32Array([0, 0, 0, 100, 0, 5, 100000, 0, 0]),
+        colors: {
+          value: new Uint8ClampedArray([255, 0, 0, 255, 0, 128, 255, 255, 1, 2, 3, 255]),
+          size: 4,
+          normalized: true
+        }
+      }
+    },
+    ...overrides
+  });
+
+  test('copies points inside the drawing with lng/lat, altitude and color', () => {
+    const result = extractPointCloudInsideFeature([pointCloudTile()], polygon)!;
+
+    expect(result.fields.map(f => f.name)).toEqual([
+      'longitude',
+      'latitude',
+      'altitude',
+      'red',
+      'green',
+      'blue'
+    ]);
+    expect(result.rowCount).toBe(2);
+    expect(result.truncated).toBe(false);
+    const [first, second] = result.rows as number[][];
+    expect(first[0]).toBeCloseTo(-122.4, 6);
+    expect(first[1]).toBeCloseTo(37.8, 6);
+    expect(first.slice(2)).toEqual([10, 255, 0, 0]);
+    expect(second[0] - first[0]).toBeCloseTo(lngOffset100m, 5);
+    expect(second[1]).toBeCloseTo(37.8, 6);
+    expect(second.slice(2)).toEqual([15, 0, 128, 255]);
+  });
+
+  test('decodes quantized positions through the model matrix', () => {
+    const scaleX200 = [200, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const tile = pointCloudTile({
+      content: {
+        pointCount: 2,
+        cartographicOrigin: ORIGIN,
+        modelMatrix: scaleX200,
+        constantRGBA: [9, 8, 7, 255],
+        attributes: {
+          positions: {value: new Uint16Array([0, 0, 0, 32768, 0, 0]), size: 3, normalized: true}
+        }
+      }
+    });
+    const result = extractPointCloudInsideFeature([tile], polygon)!;
+
+    expect(result.rowCount).toBe(2);
+    const rows = result.rows as number[][];
+    expect(rows[1][0] - rows[0][0]).toBeCloseTo(lngOffset100m, 5);
+    expect(rows[1].slice(3)).toEqual([9, 8, 7]);
+  });
+
+  test('skips mesh tiles and tiles outside the drawing, and omits missing colors', () => {
+    const mesh = pointCloudTile({type: 'mesh'});
+    const farAway = pointCloudTile({
+      boundingBox: [
+        [10, 10, 0],
+        [11, 11, 0]
+      ]
+    });
+    expect(extractPointCloudInsideFeature([mesh, farAway], polygon)?.rowCount).toBe(0);
+
+    const noColor = pointCloudTile();
+    noColor.content.attributes.colors = null as any;
+    const result = extractPointCloudInsideFeature([noColor], polygon)!;
+    expect(result.fields.map(f => f.name)).toEqual(['longitude', 'latitude', 'altitude']);
+    expect(result.rows.every(row => row.length === 3)).toBe(true);
+  });
+
+  test('stops at the point limit and reports truncation', () => {
+    const result = extractPointCloudInsideFeature([pointCloudTile()], polygon, 1)!;
+    expect(result.rowCount).toBe(1);
+    expect(result.truncated).toBe(true);
+  });
+
+  test('returns null without a usable drawing', () => {
+    expect(extractPointCloudInsideFeature([pointCloudTile()], null)).toBeNull();
+  });
+
+  const loadedLayer = (tileUrl: string) => {
+    const layer = new Tile3DLayer({id: 'tiles', dataId: 'tiles'});
+    layer.updateLayerMeta({type: DatasetType.TILE_3D, metadata: {tile3dUrl: tileUrl}} as any);
+    layer._onTilesetAccepted({
+      url: tileUrl,
+      options: {},
+      selectedTiles: [pointCloudTile()]
+    } as any);
+    return layer;
+  };
+
+  test('extracts from the selected tiles of a non-Google tileset', () => {
+    const layer = loadedLayer('https://example.com/pointcloud/tileset.json');
+    expect(layer.canExtractData).toBe(true);
+    expect(layer.extractInsideFeature(polygon)?.rowCount).toBe(2);
+  });
+
+  test('never extracts Google Photorealistic 3D Tiles', () => {
+    const layer = loadedLayer('https://tile.googleapis.com/v1/3dtiles/root.json');
+    expect(layer.canExtractData).toBe(false);
+    expect(layer.extractInsideFeature(polygon)).toBeNull();
+  });
+
+  test('stops extracting after the tileset fails to load', () => {
+    const layer = loadedLayer('https://example.com/pointcloud/tileset.json');
+    layer._onTilesetError('generic');
+    expect(layer.extractInsideFeature(polygon)).toBeNull();
   });
 });
