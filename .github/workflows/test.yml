@@ -29,23 +29,11 @@ jobs:
       - name: Validate plugin manifests
         run: node scripts/validate-plugin-manifests.js
 
-      - name: Get Yarn cache directory
-        id: yarn-cache-dir
-        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Yarn
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.yarn-cache-dir.outputs.dir }}
-          key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn-
-
+      # The only job that saves node_modules, so a cache miss uploads once.
       - name: Install Dependencies
-        run: yarn install --immutable && yarn bootstrap:prepare
-        env:
-          HUSKY: 0
-          PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: true
+        uses: ./.github/actions/install-dependencies
+        with:
+          save-cache: 'true'
 
       # Install dependencies for the standalone example apps and website so
       # that `yarn lint` (eslint over `examples website`) can resolve their
@@ -119,26 +107,12 @@ jobs:
       # use Volta to manage yarn/node versions
       - uses: volta-cli/action@v4
 
-      - name: Get Yarn cache directory
-        id: yarn-cache-dir
-        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Yarn
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.yarn-cache-dir.outputs.dir }}
-          key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn-
 
       - name: Install XVFB
         run: sudo apt-get install xvfb
 
       - name: Install Dependencies
-        run: yarn install --immutable && yarn bootstrap:prepare
-        env:
-          HUSKY: 0
-          PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: true
+        uses: ./.github/actions/install-dependencies
 
       - name: Test
         run: xvfb-run --auto-servernum ${{ matrix.command }}
