@@ -354,6 +354,48 @@ test.each([false, true])(
   }
 );
 
+test('locked zoom follows the frames of an animated zoom, not its final zoom', () => {
+  const left = {...camera, width: 400, height: 600};
+  const right = {...left, longitude: 100, zoom: 9};
+  const state: MapState = {
+    ...INITIAL_MAP_STATE,
+    ...right,
+    isSplit: true,
+    isViewportSynced: false,
+    isZoomLocked: true,
+    splitMapViewports: [left, right]
+  };
+  // deck.gl reports a double-click or keyboard zoom as its final view with a transition,
+  // then reports each frame of that transition.
+  const request = {
+    ...right,
+    zoom: 10,
+    transitionDuration: 300,
+    transitionInterpolator: new LinearInterpolator()
+  };
+  const frame = {...right, zoom: 9.5};
+  const read = jest.fn();
+  function Consumer() {
+    const {getInternalViewState, setInternalViewState} = useContext(MapViewStateContext);
+    read([getInternalViewState(0).zoom, getInternalViewState(1).zoom]);
+    return (
+      <>
+        <button onClick={() => setInternalViewState(request, 1)}>Request</button>
+        <button onClick={() => setInternalViewState(frame, 1)}>Frame</button>
+      </>
+    );
+  }
+  render(
+    <MapViewStateContextProvider mapState={state}>
+      <Consumer />
+    </MapViewStateContextProvider>
+  );
+  fireEvent.click(screen.getByText('Request'));
+  expect(read.mock.lastCall[0]).toEqual([6, 10]);
+  fireEvent.click(screen.getByText('Frame'));
+  expect(read.mock.lastCall[0]).toEqual([9.5, 9.5]);
+});
+
 test.each([0, 1])('resyncs both panes after the last interaction in pane %s', mapIndex => {
   const left = {...camera, width: 400, height: 600};
   const right = {...left, longitude: 100, zoom: 9};

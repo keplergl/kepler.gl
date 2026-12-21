@@ -59,6 +59,14 @@ function getExternalViewStates(mapState: MapState): MapViewState[] {
   ];
 }
 
+/** Whether deck.gl will animate to this view state instead of applying it at once. */
+function isAnimatedViewState(viewState?: MapViewState): boolean {
+  const duration = viewState?.transitionDuration as number | 'auto' | undefined;
+  return Boolean(
+    viewState?.transitionInterpolator && (duration === 'auto' || (duration ?? 0) > 0)
+  );
+}
+
 /**
  * This context provider is used to localize the map view state so
  * that changes to the map view state do not affect the rest of the app,
@@ -121,8 +129,12 @@ export const MapViewStateContextProvider = ({
             const zoom = newViewState?.zoom;
             // Zoom lock is also applied by the debounced `updateMap` reducer; mirror it here so the
             // other pane follows every frame instead of waiting for that Redux round trip.
+            // An animated request carries the final zoom before its frames; mirror only the frames
+            // so the other pane does not jump to the end and back.
+            const mirrorZoom =
+              isZoomLocked && zoom !== undefined && !isAnimatedViewState(newViewState);
             const nextViews = previous.viewStates.map(view =>
-              isZoomLocked && view && zoom !== undefined && view.zoom !== zoom
+              mirrorZoom && view && view.zoom !== zoom
                 ? {...view, zoom}
                 : view
             );
