@@ -598,6 +598,131 @@ test('#BitmapOverlayLayer -> dragging the center handle translates the rectangle
   t.end();
 });
 
+test('#BitmapOverlayLayer -> the image follows a large rectangle while it is dragged', t => {
+  const layer = createBitmapLayer({
+    visConfig: {editBounds: true, boundsWest: -125, boundsSouth: 25, boundsEast: -65, boundsNorth: 50}
+  });
+  let redraws = 0;
+  const render = () =>
+    layer.renderLayer({
+      data: layer.formatLayerData(MOCK_DATASETS),
+      mapState: {globe: {enabled: false}},
+      visible: true,
+      layerCallbacks: {onRedrawNeeded: () => redraws++}
+    });
+  const editor = render().find(l => l.id === `${layer.id}-edit`);
+  const props = {
+    data: editor.props.data,
+    selectedIndexes: editor.props.selectedFeatureIndexes,
+    modeConfig: editor.props.modeConfig,
+    onEdit: editor.props.onEdit,
+    onUpdateCursor: () => {}
+  };
+  const mode = editor.props.mode;
+  const handle = mode
+    .getGuides(props)
+    .features.find(f => f.properties.editHandleType === BITMAP_MOVE_HANDLE_TYPE);
+  const picks = [{isGuide: true, object: handle}];
+  const start = handle.geometry.coordinates;
+  const drag = mapCoords => ({
+    picks,
+    pointerDownPicks: picks,
+    mapCoords,
+    pointerDownMapCoords: start,
+    cancelPan: () => {}
+  });
+
+  mode.handleStartDragging(drag(start), props);
+  mode.handleDragging(drag([start[0] + 10, start[1] + 20]), props);
+
+  const rendered = render();
+  const bitmap = rendered[0];
+  const editing = rendered.find(l => l.id === `${layer.id}-edit`);
+  const corners = editing.props.data.features[0].geometry.coordinates[0].slice(0, -1);
+  t.deepEqual(
+    corners,
+    [
+      [-115, 70],
+      [-55, 70],
+      [-55, 45],
+      [-115, 45]
+    ],
+    'every corner moves by the same longitude and latitude'
+  );
+  t.deepEqual(bitmap.props.bounds, [-115, 45, -55, 70], 'the image follows the outline mid-drag');
+  t.deepEqual(
+    [layer.config.visConfig.boundsWest, layer.config.visConfig.boundsNorth],
+    [-125, 50],
+    'saved bounds wait for the drag to end'
+  );
+
+  mode.handleDragging(drag([start[0], start[1] + 80]), props);
+  const lats = render()
+    .find(l => l.id === `${layer.id}-edit`)
+    .props.data.features[0].geometry.coordinates[0].map(c => c[1]);
+  t.equal(Math.max(...lats), 90, 'the image stops at the pole');
+  t.equal(Math.max(...lats) - Math.min(...lats), 25, 'and keeps its height');
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> dragging the center handle across the dateline does not jump a world', t => {
+  const mode = new BitmapBoundsEditMode();
+  let lastEdit = null;
+  const props = {
+    data: {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {shape: 'Rectangle'},
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [170, 10],
+                [178, 10],
+                [178, 0],
+                [170, 0],
+                [170, 10]
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    selectedIndexes: [0],
+    modeConfig: {lockRectangles: true},
+    onEdit: action => {
+      lastEdit = action;
+    },
+    onUpdateCursor: () => {}
+  };
+  const handle = mode
+    .getGuides(props)
+    .features.find(f => f.properties.editHandleType === BITMAP_MOVE_HANDLE_TYPE);
+  const picks = [{isGuide: true, object: handle}];
+  const start = handle.geometry.coordinates;
+  const drag = mapCoords => ({
+    picks,
+    pointerDownPicks: picks,
+    mapCoords,
+    pointerDownMapCoords: start,
+    cancelPan: () => {}
+  });
+  mode.handleStartDragging(drag(start), props);
+  mode.handleDragging(drag([179, 5]), props);
+  // Globe picking reports the next step east as -179.
+  mode.handleDragging(drag([-179, 5]), props);
+  mode.handleStopDragging(drag([-178, 5]), props);
+  t.equal(lastEdit.editType, 'translated', 'the drag finishes as a translation');
+  t.deepEqual(
+    lastEdit.updatedData.features[0].geometry.coordinates[0][0],
+    [178, 10],
+    'the rectangle keeps moving east past 180'
+  );
+  t.end();
+});
+
 test('#BitmapOverlayLayer -> resizing across the dateline keeps the corner in the same world', t => {
   const cases = [
     {west: -190, east: -179.5, corner: 1, target: 179.5, expected: [-190, -180.5]},
