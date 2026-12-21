@@ -259,6 +259,7 @@ function LayerPanelFactory(
                 updateLayerTextLabel={this.updateLayerTextLabel}
                 updateLayerVisConfig={this.updateLayerVisConfig}
                 updateDatasetProps={this.props.updateDatasetProps}
+                mapState={mapState}
               />
             ))}
         </PanelWrapper>
