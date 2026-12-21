@@ -302,7 +302,7 @@ export default {
     showBounds: 'Show Bounds',
     editBounds: 'Move / resize image',
     alignMode: 'Align to map',
-    bitmapRotation: 'Rotation (°)',
+    bitmapRotation: 'Rotation',
     editWarp: 'Edit warp grid',
     bitmapWarpHelp:
       'Drag a grid point to match a landmark. Drag the blue handle above the grid to rotate the image.',

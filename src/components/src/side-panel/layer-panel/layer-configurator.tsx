@@ -475,6 +475,12 @@ const AlignModeResetButton = styled.button`
   }
 `;
 
+const AlignModeActions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+`;
+
 const AlignPointCount = styled.span`
   font-weight: 600;
   color: ${props => props.theme.activeColor};
@@ -2672,32 +2678,34 @@ export default function LayerConfiguratorFactory(
                 <AlignModeStatus $highlight>
                   <FormattedMessage id="layerVisConfigs.bitmapWarpHelp" />
                 </AlignModeStatus>
-                {layer.config.visConfig.warpGrid?.points?.length !== 25 && (
-                  <AlignModeResetButton
-                    type="button"
-                    onClick={() =>
-                      visConfiguratorProps.onChange({warpGrid: layer.refineWarpGrid()})
-                    }
-                  >
-                    <FormattedMessage id="layerVisConfigs.refineBitmapGrid" />
-                  </AlignModeResetButton>
-                )}
-                {layer.config.visConfig.warpGrid?.points && (
-                  <AlignModeResetButton
-                    type="button"
-                    onClick={() => visConfiguratorProps.onChange({warpGrid: {}})}
-                  >
-                    <FormattedMessage id="layerVisConfigs.resetBitmapGrid" />
-                  </AlignModeResetButton>
-                )}
+                <AlignModeActions>
+                  {layer.config.visConfig.warpGrid?.points?.length !== 25 && (
+                    <AlignModeResetButton
+                      type="button"
+                      onClick={() =>
+                        visConfiguratorProps.onChange({warpGrid: layer.refineWarpGrid()})
+                      }
+                    >
+                      <FormattedMessage id="layerVisConfigs.refineBitmapGrid" />
+                    </AlignModeResetButton>
+                  )}
+                  {layer.config.visConfig.warpGrid?.points && (
+                    <AlignModeResetButton
+                      type="button"
+                      onClick={() => visConfiguratorProps.onChange({warpGrid: {}})}
+                    >
+                      <FormattedMessage id="layerVisConfigs.resetBitmapGrid" />
+                    </AlignModeResetButton>
+                  )}
+                </AlignModeActions>
               </AlignModeContainer>
             )}
+            <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
             <BitmapFitToViewButton
               imageUrl={(dataset?.metadata as BitmapDatasetMetadata | undefined)?.imageUrl}
               mapState={this.props.mapState}
               onChange={visConfiguratorProps.onChange}
             />
-            <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
           </LayerConfigGroup>
           <LayerConfigGroup label={'layer.bounds'} collapsible>
             <VisConfigSwitch {...layer.visConfigSettings.showBounds} {...visConfiguratorProps} />

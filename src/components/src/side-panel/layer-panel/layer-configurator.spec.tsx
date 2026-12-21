@@ -1569,7 +1569,7 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
   }
   renderWithTheme(<Controls />);
   const angle = within(
-    screen.getByText('Rotation (°)').closest('.side-panel-section') as HTMLElement
+    screen.getByText('Rotation').closest('.side-panel-section') as HTMLElement
   ).getByRole('spinbutton');
   fireEvent.change(angle, {target: {value: '-37.5'}});
   fireEvent.blur(angle);

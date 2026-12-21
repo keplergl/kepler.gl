@@ -274,7 +274,7 @@ export default {
     showBounds: 'إظهار الحدود',
     editBounds: 'نقل الصورة / تغيير حجمها',
     alignMode: 'المحاذاة مع الخريطة',
-    bitmapRotation: 'الدوران (°)',
+    bitmapRotation: 'الدوران',
     editWarp: 'تعديل شبكة الالتواء',
     bitmapWarpHelp:
       'اسحب نقطة من الشبكة لمطابقتها مع معلم على الخريطة. اسحب المقبض الأزرق فوق الشبكة لتدوير الصورة.',
