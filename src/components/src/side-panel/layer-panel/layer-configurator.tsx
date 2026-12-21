@@ -2700,12 +2700,15 @@ export default function LayerConfiguratorFactory(
             <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
           </LayerConfigGroup>
           <LayerConfigGroup label={'layer.bounds'} collapsible>
-            <BitmapBoundsSliders
-              key={layer.id}
-              layer={layer}
-              onChange={visConfiguratorProps.onChange}
-            />
             <VisConfigSwitch {...layer.visConfigSettings.showBounds} {...visConfiguratorProps} />
+            {/* Typed coordinates are for fine-tuning; placement usually happens on the map. */}
+            <ConfigGroupCollapsibleContent>
+              <BitmapBoundsSliders
+                key={layer.id}
+                layer={layer}
+                onChange={visConfiguratorProps.onChange}
+              />
+            </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
         </StyledLayerVisualConfigurator>
       );

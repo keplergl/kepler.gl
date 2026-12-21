@@ -1720,6 +1720,28 @@ describe('bitmap Fit to view', () => {
     renderBitmap({imageUrl: 'https://example.com/scan.png'});
     expect(screen.getByRole('button', {name: 'Fit to view'})).toBeDisabled();
   });
+
+  test('keeps typed bounds collapsed until the Bounds group is opened', () => {
+    const update = renderBitmap({imageUrl: 'https://example.com/scan.png', mapState});
+    const boundsLabel = screen.getByText('Bounds');
+    const group = boundsLabel.closest('.layer-config-group');
+    const west = within(
+      screen.getByText('West').closest('.side-panel-section') as HTMLElement
+    ).getByRole('spinbutton');
+    expect(group).toHaveClass('collapsed');
+    // jsdom does not apply the styled collapse; verify the inputs are inside it.
+    const collapsible = west.closest('.layer-config-group__content__collapsible');
+    expect(collapsible?.closest('.layer-config-group')).toBe(group);
+    expect(
+      screen.getByLabelText('Show Bounds').closest('.layer-config-group__content__collapsible')
+    ).toBeNull();
+
+    fireEvent.click(boundsLabel);
+    expect(group).not.toHaveClass('collapsed');
+    fireEvent.change(west, {target: {value: '-122.5'}});
+    fireEvent.blur(west);
+    expect(update).toHaveBeenLastCalledWith({boundsWest: -122.5});
+  });
 });
 
 test('Zarr layers keep hover off until Allow hover is switched on', () => {
