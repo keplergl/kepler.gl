@@ -235,6 +235,8 @@ class H3HexagonLayerWithCoverage extends H3HexagonLayer<
     getOffsetPosition?: (object: HexagonIdLayerData) => [number, number, number];
   }
 > {
+  static layerName = 'H3HexagonLayerWithCoverage';
+
   renderLayers() {
     const layer = super.renderLayers();
     const {getCoverage, getOffsetPosition, updateTriggers: triggers} = this.props;
