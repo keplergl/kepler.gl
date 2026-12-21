@@ -366,3 +366,29 @@ test('interactionUtil -> getTooltipDisplayValue', t => {
   );
   t.end();
 });
+
+test('interactionUtil -> getTooltipDisplayValue formats unformatted epoch milliseconds', t => {
+  const field = {name: 'timestamp', type: 'timestamp'};
+  const display = (value, overrides = {}) =>
+    getTooltipDisplayValue({item: {name: 'timestamp'}, field, value, ...overrides});
+
+  t.equal(display(0), '1970-01-01T00:00:00.000Z', 'preserves and formats Unix epoch zero');
+  t.equal(display(1234), '1970-01-01T00:00:01.234Z', 'preserves millisecond precision');
+  t.equal(
+    display(0, {timezone: 'America/Los_Angeles'}),
+    '1969-12-31T16:00:00.000-08:00',
+    'formats the fallback in the configured timezone'
+  );
+  t.equal(
+    display(0, {item: {name: 'timestamp', format: 'YYYY-MM-DD'}}),
+    '1970-01-01',
+    'preserves the explicitly configured tooltip format'
+  );
+  t.equal(
+    display(0, {field: {...field, displayFormat: 'HH:mm'}}),
+    '00:00',
+    'preserves the field display format'
+  );
+  t.equal(display(null), '', 'leaves null values empty');
+  t.end();
+});
