@@ -159,7 +159,16 @@ export default function EditorFactory(
           .concat(editorFeatures)
     );
 
-    isInFocus = () => document.activeElement?.id === DECKGL_RENDER_LAYER;
+    isInFocus = () => {
+      const activeElement = document.activeElement;
+      // deck.gl focuses its event root inside the overlay wrapper.
+      return Boolean(
+        activeElement &&
+          (activeElement.id === DECKGL_RENDER_LAYER ||
+            (activeElement.classList.contains('deck-events-root') &&
+              activeElement.closest(`#${DECKGL_RENDER_LAYER}`)))
+      );
+    };
 
     isTypingTarget = (target: EventTarget | null) => {
       const element = target as HTMLElement | null;
