@@ -16,7 +16,7 @@ import {
   layerVisConfigChangeUpdater,
   validateLayerWithData
 } from '@kepler.gl/reducers';
-import SchemaManager from '@kepler.gl/schemas';
+import SchemaManager, {type VisState} from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import type {LayerVisConfig} from '@kepler.gl/types';
@@ -247,6 +247,85 @@ test('can change the data source without expanding the column settings', async (
   expect(Boolean(alternativeOption)).toBe(true);
   fireEvent.click(alternativeOption!);
   expect(updateLayerConfig).toHaveBeenCalledWith({dataId: alternative.id});
+});
+
+test('switching datasets expands Basic and marks missing required columns invalid', async () => {
+  const makeTable = async (id: string, label: string, names: string[]) => {
+    const table = new KeplerTable({info: {id, label}, color: [0, 0, 0]});
+    await table.importData({
+      data: {
+        fields: names.map((name, fieldIdx) => ({
+          name,
+          displayName: name,
+          type: 'real',
+          format: '',
+          fieldIdx
+        })),
+        rows: [[40, -70]]
+      }
+    });
+    return table;
+  };
+  const primary = await makeTable('primary', 'Primary points', ['lat', 'lng']);
+  const alternative = await makeTable('alternative', 'Alternative points', ['northing', 'easting']);
+  const datasets = {[primary.id]: primary, [alternative.id]: alternative};
+  const layer = new KeplerGlLayers.PointLayer({
+    dataId: primary.id,
+    columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+  });
+
+  function Configurator() {
+    const [state, setState] = React.useState<VisState>({...INITIAL_VIS_STATE, datasets, layers: [layer]});
+    return (
+      <LayerConfigurator
+        layer={state.layers[0]}
+        datasets={datasets}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={config =>
+          setState(current =>
+            layerConfigChangeUpdater(current, layerConfigChange(current.layers[0], config))
+          )
+        }
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={jest.fn()}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    );
+  }
+  renderWithTheme(
+    <IntlWrapper>
+      <Configurator />
+    </IntlWrapper>
+  );
+
+  const source = screen.getByRole('button', {name: 'Primary points'});
+  expect(source.closest('.layer-config-group')).toHaveClass('collapsed');
+  fireEvent.keyDown(source, {key: 'Enter'});
+  fireEvent.click(screen.getByText('Alternative points'));
+
+  const group = screen
+    .getByRole('button', {name: 'Alternative points'})
+    .closest<HTMLElement>('.layer-config-group')!;
+  expect(group).not.toHaveClass('collapsed');
+  const [latitude, longitude, altitude] = within(group).getAllByRole('button', {
+    name: 'Select a field'
+  });
+  for (const field of [latitude, longitude]) {
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    const dropdown = field.querySelector<HTMLElement>('.item-selector__dropdown')!;
+    expect(dropdown).toHaveStyle(`border: 1px solid ${theme.errorColor}`);
+  }
+  expect(altitude).not.toHaveAttribute('aria-invalid');
+
+  fireEvent.click(latitude.querySelector('.item-selector__dropdown')!);
+  fireEvent.click(screen.getByText('northing'));
+  expect(latitude).not.toHaveAttribute('aria-invalid');
+  fireEvent.click(longitude.querySelector('.item-selector__dropdown')!);
+  fireEvent.click(screen.getByText('easting'));
+  expect(longitude).not.toHaveAttribute('aria-invalid');
 });
 
 test.each([
