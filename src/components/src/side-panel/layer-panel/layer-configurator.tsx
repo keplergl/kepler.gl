@@ -475,7 +475,7 @@ const AlignModeResetButton = styled.button`
   }
 `;
 
-const AlignModeActions = styled.div`
+const BitmapActionRow = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -585,6 +585,9 @@ const BitmapEditModeSelector: React.FC<{
   );
 };
 
+// One zoom level in, the view spans half the width and height around the same center.
+const HALF_VIEW_ZOOM_OFFSET = 1;
+
 // Place the image in the current map view, keeping its aspect ratio once its size is known.
 const BitmapFitToViewButton: React.FC<{
   imageUrl?: string;
@@ -603,36 +606,51 @@ const BitmapFitToViewButton: React.FC<{
   useEffect(() => cancel, [cancel, imageUrl]);
 
   const canFit = Boolean(imageUrl && getBitmapBoundsFromMapState(mapState));
-  const onClick = useCallback(() => {
-    const viewBounds = getBitmapBoundsFromMapState(mapState);
-    if (!imageUrl || !viewBounds) return;
-    const apply = ([west, south, east, north]: [number, number, number, number]) =>
-      onChange({boundsWest: west, boundsSouth: south, boundsEast: east, boundsNorth: north});
-    cancel();
-    const image = new Image();
-    imageRef.current = image;
-    image.onload = () => {
+  const fit = useCallback(
+    (zoomOffset: number) => {
+      const view = mapState && {...mapState, zoom: mapState.zoom + zoomOffset};
+      const viewBounds = getBitmapBoundsFromMapState(view);
+      if (!imageUrl || !viewBounds) return;
+      const apply = ([west, south, east, north]: [number, number, number, number]) =>
+        onChange({boundsWest: west, boundsSouth: south, boundsEast: east, boundsNorth: north});
       cancel();
-      apply(
-        getBitmapBoundsFromMapState(mapState, {
-          width: image.naturalWidth,
-          height: image.naturalHeight
-        }) || viewBounds
-      );
-    };
-    // An image the browser can't decode fills the whole view.
-    image.onerror = () => {
-      cancel();
-      apply(viewBounds);
-    };
-    image.src = imageUrl;
-  }, [imageUrl, mapState, onChange, cancel]);
+      const image = new Image();
+      imageRef.current = image;
+      image.onload = () => {
+        cancel();
+        apply(
+          getBitmapBoundsFromMapState(view, {
+            width: image.naturalWidth,
+            height: image.naturalHeight
+          }) || viewBounds
+        );
+      };
+      // An image the browser can't decode fills the whole view.
+      image.onerror = () => {
+        cancel();
+        apply(viewBounds);
+      };
+      image.src = imageUrl;
+    },
+    [imageUrl, mapState, onChange, cancel]
+  );
 
   return (
     <SidePanelSection>
-      <Button secondary small type="button" disabled={!canFit} onClick={onClick}>
-        <FormattedMessage id="layerVisConfigs.bitmapFitToView" />
-      </Button>
+      <BitmapActionRow>
+        <Button secondary small type="button" disabled={!canFit} onClick={() => fit(0)}>
+          <FormattedMessage id="layerVisConfigs.bitmapFitToView" />
+        </Button>
+        <Button
+          secondary
+          small
+          type="button"
+          disabled={!canFit}
+          onClick={() => fit(HALF_VIEW_ZOOM_OFFSET)}
+        >
+          <FormattedMessage id="layerVisConfigs.bitmapFitToHalfView" />
+        </Button>
+      </BitmapActionRow>
     </SidePanelSection>
   );
 };
@@ -2678,7 +2696,7 @@ export default function LayerConfiguratorFactory(
                 <AlignModeStatus $highlight>
                   <FormattedMessage id="layerVisConfigs.bitmapWarpHelp" />
                 </AlignModeStatus>
-                <AlignModeActions>
+                <BitmapActionRow>
                   {layer.config.visConfig.warpGrid?.points?.length !== 25 && (
                     <AlignModeResetButton
                       type="button"
@@ -2697,7 +2715,7 @@ export default function LayerConfiguratorFactory(
                       <FormattedMessage id="layerVisConfigs.resetBitmapGrid" />
                     </AlignModeResetButton>
                   )}
-                </AlignModeActions>
+                </BitmapActionRow>
               </AlignModeContainer>
             )}
             <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />

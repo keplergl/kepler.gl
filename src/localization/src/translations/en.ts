@@ -315,6 +315,7 @@ export default {
     bitmapEditWarp: 'Warp',
     bitmapMoveHelp: 'Drag a yellow corner to resize the image, or the center handle to move it.',
     bitmapFitToView: 'Fit to view',
+    bitmapFitToHalfView: 'Fit to half view',
     boundsWest: 'West',
     boundsSouth: 'South',
     boundsEast: 'East',

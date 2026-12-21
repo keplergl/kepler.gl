@@ -1688,6 +1688,20 @@ describe('bitmap Fit to view', () => {
     });
   });
 
+  test('places the image in half the current view, centered', () => {
+    const update = renderBitmap({imageUrl: 'https://example.com/scan.png', mapState});
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to half view'}));
+    const [fullWest, , fullEast] = getBitmapBoundsFromMapState(mapState as any, {
+      width: 100,
+      height: 100
+    }) as number[];
+    const {boundsWest, boundsSouth, boundsEast, boundsNorth} = update.mock.calls[0][0];
+    expect(boundsEast - boundsWest).toBeCloseTo((fullEast - fullWest) / 2, 6);
+    expect((boundsEast + boundsWest) / 2).toBeCloseTo(mapState.longitude, 6);
+    expect(boundsSouth).toBeLessThan(mapState.latitude);
+    expect(boundsNorth).toBeGreaterThan(mapState.latitude);
+  });
+
   test('ignores a fit still loading when the image is replaced', () => {
     deferred = [];
     const update = renderBitmap({imageUrl: 'https://example.com/slow.png', mapState});
@@ -1714,11 +1728,13 @@ describe('bitmap Fit to view', () => {
   test('is disabled without an image', () => {
     renderBitmap({mapState});
     expect(screen.getByRole('button', {name: 'Fit to view'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: 'Fit to half view'})).toBeDisabled();
   });
 
   test('is disabled without a map view', () => {
     renderBitmap({imageUrl: 'https://example.com/scan.png'});
     expect(screen.getByRole('button', {name: 'Fit to view'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: 'Fit to half view'})).toBeDisabled();
   });
 
   test('keeps typed bounds collapsed until the Bounds group is opened', () => {

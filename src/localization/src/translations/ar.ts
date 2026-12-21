@@ -287,6 +287,7 @@ export default {
     bitmapEditWarp: 'التواء',
     bitmapMoveHelp: 'اسحب زاوية صفراء لتغيير حجم الصورة، أو المقبض الأوسط لنقلها.',
     bitmapFitToView: 'ملاءمة للعرض',
+    bitmapFitToHalfView: 'ملاءمة لنصف العرض',
     boundsWest: 'الغرب',
     boundsSouth: 'الجنوب',
     boundsEast: 'الشرق',
