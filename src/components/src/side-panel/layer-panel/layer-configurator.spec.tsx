@@ -1641,7 +1641,7 @@ describe('bitmap Fit to view', () => {
     window.Image = OriginalImage;
   });
 
-  function renderBitmap(props: {imageUrl?: string; mapState?: typeof mapState}) {
+  function renderBitmap(props: {imageUrl?: string; mapState?: Record<string, any>}) {
     const dataset = new KeplerTable({info: {id: 'scan', label: 'Scan'}, color: [0, 0, 0]});
     dataset.metadata = {imageUrl: props.imageUrl} as any;
     const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
@@ -1700,6 +1700,28 @@ describe('bitmap Fit to view', () => {
     expect((boundsEast + boundsWest) / 2).toBeCloseTo(mapState.longitude, 6);
     expect(boundsSouth).toBeLessThan(mapState.latitude);
     expect(boundsNorth).toBeGreaterThan(mapState.latitude);
+  });
+
+  test('places the image in half of the first viewport of an unsynced split map', () => {
+    const viewport = {latitude: 40.7, longitude: -74, zoom: 9, width: 512, height: 512};
+    const splitMapState = {
+      ...mapState,
+      isSplit: true,
+      isViewportSynced: false,
+      splitMapViewports: [viewport, {...viewport, longitude: 2.35, latitude: 48.85}]
+    };
+    const update = renderBitmap({
+      imageUrl: 'https://example.com/scan.png',
+      mapState: splitMapState
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to half view'}));
+    const [fullWest, , fullEast] = getBitmapBoundsFromMapState(splitMapState as any, {
+      width: 100,
+      height: 100
+    }) as number[];
+    const {boundsWest, boundsEast} = update.mock.calls[0][0];
+    expect(boundsEast - boundsWest).toBeCloseTo((fullEast - fullWest) / 2, 6);
+    expect((boundsEast + boundsWest) / 2).toBeCloseTo(viewport.longitude, 6);
   });
 
   test('ignores a fit still loading when the image is replaced', () => {

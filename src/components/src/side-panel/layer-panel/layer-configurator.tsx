@@ -533,7 +533,6 @@ const BITMAP_EDIT_MODES = [
 type BitmapEditMode = (typeof BITMAP_EDIT_MODES)[number]['id'];
 
 const BitmapEditModeButtons = styled(ButtonGroup)`
-  margin-top: 6px;
   .button {
     flex: 1;
     justify-content: center;
@@ -555,13 +554,13 @@ const BitmapEditModeSelector: React.FC<{
   const {visConfig} = layer.config;
   const active: BitmapEditMode =
     BITMAP_EDIT_MODES.find(({id}) => id !== 'off' && visConfig[id])?.id ?? 'off';
-  const labelId = `${layer.id}-bitmap-edit-mode`;
+  const intl = useIntl();
   return (
     <SidePanelSection>
-      <PanelLabel id={labelId}>
-        <FormattedMessage id="layerVisConfigs.bitmapEditMode" />
-      </PanelLabel>
-      <BitmapEditModeButtons role="group" aria-labelledby={labelId}>
+      <BitmapEditModeButtons
+        role="group"
+        aria-label={intl.formatMessage({id: 'layerVisConfigs.bitmapEditMode'})}
+      >
         {BITMAP_EDIT_MODES.map(({id, label}) => (
           <Button
             key={id}
@@ -608,7 +607,15 @@ const BitmapFitToViewButton: React.FC<{
   const canFit = Boolean(imageUrl && getBitmapBoundsFromMapState(mapState));
   const fit = useCallback(
     (zoomOffset: number) => {
-      const view = mapState && {...mapState, zoom: mapState.zoom + zoomOffset};
+      // Unsynced split maps place the image in the first viewport, so zoom that one too.
+      const view = mapState && {
+        ...mapState,
+        zoom: mapState.zoom + zoomOffset,
+        splitMapViewports: mapState.splitMapViewports?.map(viewport => ({
+          ...viewport,
+          zoom: (viewport.zoom ?? mapState.zoom) + zoomOffset
+        }))
+      };
       const viewBounds = getBitmapBoundsFromMapState(view);
       if (!imageUrl || !viewBounds) return;
       const apply = ([west, south, east, north]: [number, number, number, number]) =>
