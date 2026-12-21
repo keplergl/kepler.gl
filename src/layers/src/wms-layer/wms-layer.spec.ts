@@ -29,14 +29,17 @@ function readBlobText(blob: Blob): Promise<string> {
   });
 }
 
-function makeLayer() {
+function makeLayer({
+  serviceUrl = 'https://example.test/wms?map=roads&token=secret-token',
+  version = '1.3.0'
+} = {}) {
   const layer = new WMSLayer({
     id: 'wms-extract',
     dataId: 'wms',
     label: 'Road Network',
     layers: [{name: 'roads', title: 'Roads', boundingBox: [], queryable: false}]
   } as any);
-  layer.updateMeta({tilesetDataUrl: 'https://example.test/wms', wmsVersion: '1.3.0'});
+  layer.updateMeta({tilesetDataUrl: serviceUrl, wmsVersion: version});
   return layer;
 }
 
@@ -92,11 +95,24 @@ describe('WMSLayer.downloadClip', () => {
     expect(downloads.map(d => d.name)).toEqual(['Road_Network-clip.png', 'Road_Network-clip.json']);
     expect(downloads[0].blob.type).toBe('image/png');
     const sidecar = JSON.parse(await readBlobText(downloads[1].blob));
-    expect(sidecar.features[0].properties).toMatchObject({
+    expect(requestUrl.searchParams.get('STYLES')).toBe('');
+    expect(requestUrl.searchParams.get('map')).toBe('roads');
+    expect(requestUrl.searchParams.get('token')).toBe('secret-token');
+    const [width, height] = ['WIDTH', 'HEIGHT'].map(key =>
+      Number(requestUrl.searchParams.get(key))
+    );
+    expect(Math.max(width, height)).toBe(2048);
+
+    expect(sidecar.features[0].properties).toEqual({
+      layer: 'Road Network',
       wms_layer: 'roads',
+      shape: 'Rectangle',
       crs: 'EPSG:3857',
-      request_url: requestUrl.toString()
+      width,
+      height
     });
+    // Service URLs may carry access tokens, and the sidecar is meant to be shared.
+    expect(JSON.stringify(sidecar)).not.toContain('secret-token');
     expect(sidecar.features[0].geometry.coordinates[0]).toEqual([
       [10, 40],
       [12, 40],
@@ -104,6 +120,23 @@ describe('WMSLayer.downloadClip', () => {
       [10, 42],
       [10, 40]
     ]);
+  });
+
+  it('requests WMS 1.1.1 clips with SRS in web mercator meters', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(['png'], {type: 'image/png'})
+    });
+
+    await makeLayer({version: '1.1.1'}).downloadClip(polygon);
+
+    const requestUrl = new URL((global.fetch as jest.Mock).mock.calls[0][0]);
+    expect(requestUrl.searchParams.get('SRS')).toBe('EPSG:3857');
+    expect(requestUrl.searchParams.get('CRS')).toBeNull();
+    const bbox = (requestUrl.searchParams.get('BBOX') || '').split(',').map(Number);
+    expect(bbox[0]).toBeCloseTo(1113194.91, 1);
+    expect(bbox[2]).toBeCloseTo(1335833.89, 1);
+    expect(bbox[3]).toBeCloseTo(5160979.44, 1);
   });
 
   it('saves nothing when the server returns a service exception', async () => {

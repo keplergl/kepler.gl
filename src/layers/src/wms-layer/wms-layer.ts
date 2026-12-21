@@ -364,6 +364,11 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
     return url ? {feature: rectangle, url, layerName, width, height} : null;
   }
 
+  /**
+   * Properties saved with the clip. The request URL is left out on purpose:
+   * WMS service URLs often carry API keys or tokens, and the sidecar is meant
+   * to be shared with the image.
+   */
   _getClipProperties(request: WMSClipRequest): Record<string, string | number> {
     return {
       layer: this.config.label,
@@ -371,8 +376,7 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
       shape: 'Rectangle',
       crs: 'EPSG:3857',
       width: request.width,
-      height: request.height,
-      request_url: request.url
+      height: request.height
     };
   }
 
@@ -407,7 +411,7 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
 
   /**
    * Download a GetMap PNG for the polygon's lon/lat bbox plus a GeoJSON sidecar
-   * with the bbox rectangle and the request. The sidecar is only written when
+   * with the bbox rectangle, WMS layer name and image size. The sidecar is only written when
    * the server returns an image.
    */
   async downloadClip(feature: Feature<Polygon> | null): Promise<{png: boolean; json: boolean}> {

@@ -409,7 +409,10 @@ test('extract-dataset-utils -> local extraction requires a usable polygon and da
   t.end();
 });
 
-function makeWMSLayer({serviceUrl = 'https://example.com/wms?map=/data/roads.map', version} = {}) {
+function makeWMSLayer({
+  serviceUrl = 'https://example.com/wms?map=/data/roads.map&token=secret-token',
+  version
+} = {}) {
   const layer = new KeplerGlLayers.WMSLayer({
     id: 'wms-extract',
     dataId: 'wms',
@@ -446,20 +449,31 @@ test('extract-dataset-utils -> extractRowsInsideFeature WMS clip', t => {
     'clip geometry is the lon/lat bbox rectangle of the drawing'
   );
 
-  const url = new URL(clip.properties.request_url);
-  t.equal(url.searchParams.get('REQUEST'), 'GetMap', 'requests a map image');
-  t.equal(url.searchParams.get('LAYERS'), 'roads', 'requests the selected WMS layer');
-  t.equal(url.searchParams.get('SRS'), 'EPSG:3857', 'WMS 1.1.1 names the CRS as SRS');
-  t.equal(url.searchParams.get('STYLES'), '', 'sends the required STYLES parameter');
-  t.equal(url.searchParams.get('map'), '/data/roads.map', 'keeps vendor query params');
-  const bbox = url.searchParams.get('BBOX').split(',').map(Number);
-  t.ok(Math.abs(bbox[0] - 3191086.3) < 1, 'west edge is in web mercator meters');
-  t.ok(Math.abs(bbox[3] - 1728829.2) < 1, 'north edge is in web mercator meters');
-  const width = Number(url.searchParams.get('WIDTH'));
-  const height = Number(url.searchParams.get('HEIGHT'));
+  const {width, height} = clip.properties;
+  t.deepEqual(
+    clip.properties,
+    {
+      layer: 'Road Network',
+      wms_layer: 'roads',
+      shape: 'Rectangle',
+      crs: 'EPSG:3857',
+      width,
+      height
+    },
+    'describes the WMS layer and image size'
+  );
+  t.notOk(
+    JSON.stringify(extracted).includes('secret-token'),
+    'never copies the service URL, which may carry an access token'
+  );
   t.equal(Math.max(width, height), 2048, 'the longest side is capped at 2048 px');
+  const mercatorY = lat => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+  const mercatorAspect =
+    ((32.75292968752382 - 28.66601562502387) * Math.PI) /
+    180 /
+    (mercatorY(15.343585399424173) - mercatorY(11.109477534559822));
   t.ok(
-    Math.abs(width / height - (bbox[2] - bbox[0]) / (bbox[3] - bbox[1])) < 0.01,
+    Math.abs(width / height - mercatorAspect) < 0.01,
     'the image keeps the mercator aspect ratio'
   );
   t.end();
