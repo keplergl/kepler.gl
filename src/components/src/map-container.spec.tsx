@@ -1332,6 +1332,51 @@ describe('Top and 3D view transitions', () => {
   );
 });
 
+test('a pinned tooltip follows the live camera before the debounced map state catches up', () => {
+  const PositionMap = MapContainerFactory(
+    (({frozen, x, y}) =>
+      frozen ? <div>{`pinned at ${Math.round(x)},${Math.round(y)}`}</div> : null) as any,
+    Empty as any,
+    Empty as any,
+    Empty as any
+  ) as any;
+  const index = StateWFiles.visState.layers.findIndex(layer => layer.type === 'point');
+  const mapState = {
+    ...StateWFiles.mapState,
+    longitude: 0,
+    latitude: 0,
+    zoom: 4,
+    pitch: 0,
+    bearing: 0,
+    width: 800,
+    height: 600
+  };
+  const live = {longitude: 10, latitude: 20, zoom: 4, pitch: 0, bearing: 0};
+  const map = new PositionMap({
+    ...StateWFiles,
+    mapState,
+    visStateActions: {},
+    index: 0,
+    visState: {
+      ...StateWFiles.visState,
+      hoverInfo: {mapIndex: 0, picked: false},
+      clicked: {
+        picked: true,
+        object: {index: 0},
+        coordinate: [live.longitude, live.latitude],
+        layer: {props: {idx: index}}
+      },
+      mousePos: {mousePosition: [0, 0]}
+    }
+  });
+  map.context = {getInternalViewState: () => live};
+
+  render(map._renderMapPopover());
+
+  // The pinned point is at the center of the live view, not of the stale redux view.
+  expect(screen.getByText('pinned at 400,300')).toBeInTheDocument();
+});
+
 describe('tooltip comparison', () => {
   const LayerHoverInfo = LayerHoverInfoFactory();
   const TooltipMap = MapContainerFactory(

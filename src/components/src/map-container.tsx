@@ -1529,8 +1529,11 @@ export default function MapContainerFactory(
       let pinnedPosition = {x: 0, y: 0};
       let layerPinnedProp: LayerHoverProp | null = null;
       if (pinned || clicked) {
-        // project lnglat to screen so that tooltip follows the object on zoom
-        const viewport = getViewportFromMapState(mapState);
+        // Project with the live camera: the redux mapState is debounced and lags behind a pan.
+        const viewport = this._getAnnotationViewport(
+          mapState,
+          this.context?.getInternalViewState(this.props.index)
+        );
         const lngLat = clicked ? clicked.coordinate : pinned.coordinate;
         pinnedPosition = this._getHoverXY(viewport, lngLat);
         layerPinnedProp = getLayerHoverProp({
