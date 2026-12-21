@@ -593,7 +593,8 @@ const BitmapFitToViewButton: React.FC<{
       imageRef.current = null;
     }
   }, []);
-  useEffect(() => cancel, [cancel]);
+  // A fit still loading the previous image must not move the new one.
+  useEffect(() => cancel, [cancel, imageUrl]);
 
   const canFit = Boolean(imageUrl && getBitmapBoundsFromMapState(mapState));
   const onClick = useCallback(() => {

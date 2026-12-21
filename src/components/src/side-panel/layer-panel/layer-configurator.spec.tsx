@@ -1608,9 +1608,12 @@ describe('bitmap Fit to view', () => {
   const OriginalImage = window.Image;
   const mapState = {latitude: 37.75, longitude: -122.4, zoom: 10, width: 1024, height: 512};
   let imageSize: {width: number; height: number} | null;
+  // When set, images wait here until the test finishes loading them.
+  let deferred: {onload: (() => void) | null}[] | null;
 
   beforeEach(() => {
     imageSize = {width: 100, height: 100};
+    deferred = null;
     // jsdom does not decode images; report the size, or an error, once src is set.
     class FakeImage {
       onload: (() => void) | null = null;
@@ -1618,7 +1621,11 @@ describe('bitmap Fit to view', () => {
       naturalWidth = 0;
       naturalHeight = 0;
       set src(_url: string) {
-        if (imageSize) {
+        if (deferred) {
+          this.naturalWidth = 400;
+          this.naturalHeight = 100;
+          deferred.push(this);
+        } else if (imageSize) {
           this.naturalWidth = imageSize.width;
           this.naturalHeight = imageSize.height;
           this.onload?.();
@@ -1639,7 +1646,7 @@ describe('bitmap Fit to view', () => {
     dataset.metadata = {imageUrl: props.imageUrl} as any;
     const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
     const updateLayerVisConfig = jest.fn();
-    renderWithTheme(
+    const element = () => (
       <IntlWrapper>
         <LayerConfigurator
           layer={layer}
@@ -1656,7 +1663,15 @@ describe('bitmap Fit to view', () => {
         />
       </IntlWrapper>
     );
-    return updateLayerVisConfig;
+    const {rerender} = render(element(), {
+      wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+    });
+    // The Image Source section replaces the image in the dataset metadata, then re-renders.
+    const replaceImage = (imageUrl: string) => {
+      dataset.metadata = {imageUrl} as any;
+      rerender(element());
+    };
+    return Object.assign(updateLayerVisConfig, {replaceImage});
   }
 
   test('places the image in the current view at its aspect ratio', () => {
@@ -1671,6 +1686,16 @@ describe('bitmap Fit to view', () => {
       boundsEast: east,
       boundsNorth: north
     });
+  });
+
+  test('ignores a fit still loading when the image is replaced', () => {
+    deferred = [];
+    const update = renderBitmap({imageUrl: 'https://example.com/slow.png', mapState});
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to view'}));
+    expect(deferred).toHaveLength(1);
+    update.replaceImage('https://example.com/other.png');
+    deferred[0].onload?.();
+    expect(update).not.toHaveBeenCalled();
   });
 
   test('fills the view when the image cannot be decoded', () => {
