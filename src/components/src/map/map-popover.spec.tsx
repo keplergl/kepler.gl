@@ -207,6 +207,36 @@ describe('pinned WMS readings', () => {
   });
 });
 
+describe('WMS display colors', () => {
+  test('shows a picked image color as one swatch row instead of its channels', () => {
+    const layer: Layer = new KeplerGlLayers.WMSLayer({dataId: 'wms'});
+    layer.config.visConfig.allowHover = true;
+    const data = layer.getHoverData(
+      {
+        wmsFeatureInfo: [
+          {name: 'RED BAND', value: '255.0'},
+          {name: 'GREEN BAND', value: '195.0'},
+          {name: 'BLUE BAND', value: '0.0'},
+          {name: 'ALPHA BAND', value: '255.0'}
+        ]
+      },
+      dataContainer,
+      [],
+      undefined,
+      {index: 0}
+    );
+    renderPopover({layer, data, fields: [], fieldsToShow: []}, true, PopoverWithContent);
+    expect(screen.getByText('Color')).toBeInTheDocument();
+    const value = screen.getByText('#FFC300').closest('td') as HTMLElement;
+    // The swatch is decorative next to the hex text, so assistive tech skips it.
+    const swatch = value.querySelector('[aria-hidden="true"]');
+    expect(swatch).toBeInTheDocument();
+    expect(swatch).toHaveStyle({backgroundColor: 'rgb(255, 195, 0)'});
+    expect(screen.queryByText('RED BAND')).not.toBeInTheDocument();
+    expect(screen.queryByText('ALPHA BAND')).not.toBeInTheDocument();
+  });
+});
+
 describe('pinned Zarr time series', () => {
   const layer: Layer = new KeplerGlLayers.ZarrLayer({dataId: 'zarr'});
   const history = createLayerChart(layer.id, LayerChartType.POINT_TIME_SERIES, {

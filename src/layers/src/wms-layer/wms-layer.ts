@@ -10,11 +10,12 @@ import {
   AnimationConfig,
   Field,
   LayerBaseConfig,
+  RGBColor,
   VisConfigBoolean,
   VisConfigNumber,
   VisConfigSelection
 } from '@kepler.gl/types';
-import {DataContainerInterface} from '@kepler.gl/utils';
+import {DataContainerInterface, rgbToHex} from '@kepler.gl/utils';
 
 import TileDataset from '../vector-tile/common-tile/tile-dataset';
 import WMSLayerIcon from './wms-layer-icon';
@@ -103,6 +104,38 @@ export function getWMSChartValues(
     .map(row => ({name: row.name, value: Number(row.value)}))
     .filter(row => Number.isFinite(row.value));
   return values.length > 1 ? values : [];
+}
+
+const COLOR_BAND_NAME = /^(red|green|blue|alpha)[ _]band$/i;
+
+/** A GetFeatureInfo row; `color` marks a row that stands for a picked display color. */
+type WMSFeatureInfoRow = {name: string; value: string; color?: RGBColor};
+
+/**
+ * Detects a GetFeatureInfo response that reports a rendered image's display
+ * channels (GeoServer's RED_BAND, GREEN_BAND, BLUE_BAND and optional ALPHA_BAND)
+ * rather than data values, and folds it into one color row. A fully transparent
+ * pixel has no data. Returns null for any other response.
+ */
+function getWMSPixelColorRow(
+  rows: Array<{name: string; value: string}>
+): WMSFeatureInfoRow | null {
+  if (multiFeatureResponses.has(rows) || rows.length < 3 || rows.length > 4) return null;
+  const channels: Record<string, number> = {};
+  for (const row of rows) {
+    const match = COLOR_BAND_NAME.exec(row.name.trim());
+    const text = String(row.value).trim();
+    const value = Number(text);
+    if (!match || !NUMERIC_TEXT.test(text) || value < 0 || value > 255) return null;
+    const channel = match[1].toLowerCase();
+    if (channel in channels) return null;
+    channels[channel] = value;
+  }
+  const {red, green, blue, alpha} = channels;
+  if (red === undefined || green === undefined || blue === undefined) return null;
+  if (alpha === 0) return {name: 'Color', value: 'No data'};
+  const color: RGBColor = [Math.round(red), Math.round(green), Math.round(blue)];
+  return {name: 'Color', value: rgbToHex(color), color};
 }
 
 export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
@@ -311,8 +344,9 @@ export default class WMSLayer extends AbstractTileLayer<WMSTile, any[]> {
     // Check if this is a WMS feature info object from clicked state
     if (object?.wmsFeatureInfo) {
       if (Array.isArray(object.wmsFeatureInfo)) {
+        const colorRow = getWMSPixelColorRow(object.wmsFeatureInfo);
         return {
-          wmsFeatureData: object.wmsFeatureInfo,
+          wmsFeatureData: colorRow ? [colorRow] : object.wmsFeatureInfo,
           wmsValues: getWMSChartValues(object.wmsFeatureInfo)
         };
       }
