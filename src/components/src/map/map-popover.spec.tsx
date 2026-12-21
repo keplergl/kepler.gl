@@ -227,7 +227,11 @@ describe('WMS display colors', () => {
     );
     renderPopover({layer, data, fields: [], fieldsToShow: []}, true, PopoverWithContent);
     expect(screen.getByText('Color')).toBeInTheDocument();
-    expect(screen.getByText('#FFC300')).toBeInTheDocument();
+    const value = screen.getByText('#FFC300').closest('td') as HTMLElement;
+    // The swatch is decorative next to the hex text, so assistive tech skips it.
+    const swatch = value.querySelector('[aria-hidden="true"]');
+    expect(swatch).toBeInTheDocument();
+    expect(swatch).toHaveStyle({backgroundColor: 'rgb(255, 195, 0)'});
     expect(screen.queryByText('RED BAND')).not.toBeInTheDocument();
     expect(screen.queryByText('ALPHA BAND')).not.toBeInTheDocument();
   });
