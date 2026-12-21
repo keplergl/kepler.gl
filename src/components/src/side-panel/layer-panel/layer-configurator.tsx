@@ -533,7 +533,7 @@ const BITMAP_EDIT_MODES = [
 type BitmapEditMode = (typeof BITMAP_EDIT_MODES)[number]['id'];
 
 const BitmapEditModeButtons = styled(ButtonGroup)`
-  margin: 6px 0 8px;
+  margin-top: 6px;
   .button {
     flex: 1;
     justify-content: center;
