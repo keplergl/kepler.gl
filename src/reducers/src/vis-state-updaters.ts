@@ -97,6 +97,7 @@ import {
   isRasterTileExtractLayer,
   isTile3DExtractLayer,
   isVectorTileExtractLayer,
+  isWMSExtractLayer,
   mergeUserFeatureProperties,
   toSketchFeature,
   featureToFilterValue,
@@ -7229,7 +7230,8 @@ export function convertEditorFeaturesToLayerUpdater(
  * Copy in-memory rows (or loaded vector-tile features, or loaded 3D tile point
  * cloud points) inside the selected Draw on Map polygon into a new dataset.
  * Raster tiles download a PNG clip and a GeoJSON sidecar (bbox rectangle + stats)
- * instead of creating a dataset.
+ * instead of creating a dataset. WMS layers download a GetMap PNG of the
+ * drawing's bbox and a GeoJSON sidecar.
  */
 export function extractDataFromFeatureUpdater(
   state: VisState,
@@ -7247,6 +7249,7 @@ export function extractDataFromFeatureUpdater(
   const isTiledExtract =
     isVectorTileExtractLayer(layer) ||
     isRasterTileExtractLayer(layer) ||
+    isWMSExtractLayer(layer) ||
     isTile3DExtractLayer(layer);
 
   // GPU range/time filters are not reflected in filteredIndex; evaluate them on CPU
@@ -7289,6 +7292,8 @@ export function extractDataFromFeatureUpdater(
           errorNotification({
             message: isRasterTileExtractLayer(layer)
               ? 'No loaded raster pixels found inside the selected drawing'
+              : isWMSExtractLayer(layer)
+              ? 'Select a WMS layer with a service URL before extracting an image clip'
               : isTile3DExtractLayer(layer)
               ? 'No loaded point cloud points found inside the selected drawing. Only point cloud 3D tiles can be extracted.'
               : isVectorTileExtractLayer(layer)
@@ -7329,6 +7334,43 @@ export function extractDataFromFeatureUpdater(
                 err instanceof Error ? err.message : String(err)
               }`,
               id: 'extract-raster-clip'
+            })
+          )
+      )
+    );
+  }
+
+  if (isWMSExtractLayer(layer)) {
+    const download =
+      typeof (layer as any).downloadClip === 'function'
+        ? Promise.resolve((layer as any).downloadClip(feature))
+        : Promise.resolve({png: false, json: false});
+    return withTask(
+      state,
+      UNWRAP_TASK(download).bimap(
+        (result: {png?: boolean} | null) =>
+          addNotification(
+            result?.png
+              ? // WMS images come from third-party services with their own terms;
+                // the user has to check that copying them is allowed.
+                createNotification({
+                  type: 'warning',
+                  message:
+                    "Downloaded WMS clip image and request file. Check the WMS provider's terms of use before using or sharing this image.",
+                  id: 'extract-wms-clip'
+                })
+              : errorNotification({
+                  message: 'Failed to download WMS clip image: the server did not return an image',
+                  id: 'extract-wms-clip'
+                })
+          ),
+        err =>
+          addNotification(
+            errorNotification({
+              message: `Failed to download WMS clip: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+              id: 'extract-wms-clip'
             })
           )
       )

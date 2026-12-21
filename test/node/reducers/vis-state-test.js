@@ -9294,6 +9294,78 @@ test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE raster awaits clip download'
   t.end();
 });
 
+test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE WMS downloads a clip with a terms warning', t => {
+  drainTasksForTesting();
+  const layer = {
+    id: 'wms-extract',
+    type: LAYER_TYPES.wms,
+    config: {dataId: 'wms-data', label: 'Roads'},
+    extractInsideFeature: () => ({
+      kind: 'geojson',
+      features: [{type: 'Feature', geometry: mockPolygonFeature.geometry, properties: {}}],
+      rowCount: 1
+    }),
+    downloadClip: sinon.stub().resolves({png: true, json: true})
+  };
+  const startState = {
+    ...INITIAL_VIS_STATE,
+    layers: [layer],
+    datasets: {
+      'wms-data': {
+        id: 'wms-data',
+        type: DatasetType.WMS_TILE,
+        fields: [],
+        dataContainer: createDataContainer([])
+      }
+    },
+    editor: {...INITIAL_VIS_STATE.editor, selectedFeature: mockPolygonFeature}
+  };
+
+  const pendingState = reducer(
+    startState,
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  t.equal(pendingState.datasets, startState.datasets, 'WMS extract does not create a dataset');
+  t.equal(layer.downloadClip.callCount, 1, 'downloads the GetMap clip');
+  t.equal(layer.downloadClip.firstCall.args[0], mockPolygonFeature, 'clips the selected drawing');
+  const tasks = drainTasksForTesting();
+  t.equal(tasks.length, 1, 'waits on the download before notifying');
+
+  const success = succeedTaskInTest(tasks[0], {png: true, json: true});
+  t.equal(success.payload.type, 'warning', 'a downloaded clip shows a warning');
+  t.ok(
+    success.payload.message.includes("Check the WMS provider's terms of use"),
+    'the warning asks the user to check the provider terms'
+  );
+
+  const failure = succeedTaskInTest(tasks[0], {png: false, json: false});
+  t.equal(failure.payload.type, 'error', 'a non-image response shows an error');
+  t.ok(failure.payload.message.includes('Failed to download WMS clip image'));
+
+  const rejected = errorTaskInTest(tasks[0], new Error('CORS blocked'));
+  t.ok(rejected.payload.message.includes('CORS blocked'), 'network errors are reported');
+
+  reducer(
+    {
+      ...startState,
+      layers: [
+        {
+          ...layer,
+          extractInsideFeature: () => ({kind: 'geojson', features: [], rowCount: 0})
+        }
+      ]
+    },
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  const [emptyTask] = drainTasksForTesting();
+  const empty = succeedTaskInTest(emptyTask, undefined);
+  t.ok(
+    empty.payload.message.includes('Select a WMS layer with a service URL'),
+    'explains why a WMS layer without an endpoint cannot be clipped'
+  );
+  t.end();
+});
+
 test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE 3D tile point cloud', t => {
   drainTasksForTesting();
   const extractInsideFeature = sinon.stub().returns({

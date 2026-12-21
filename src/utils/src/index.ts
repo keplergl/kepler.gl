@@ -251,12 +251,14 @@ export {
   extractVectorTileFeaturesInsideFeature,
   extractRasterInsideFeature,
   extractTile3DInsideFeature,
+  extractWMSInsideFeature,
   isExtractableDataset,
   isExtractableLayer,
   isGoogle3DTilesDataset,
   isRasterTileExtractLayer,
   isTile3DExtractLayer,
-  isVectorTileExtractLayer
+  isVectorTileExtractLayer,
+  isWMSExtractLayer
 } from './extract-dataset-utils';
 export type {
   ExtractableDataset,

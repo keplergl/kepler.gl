@@ -120,6 +120,11 @@ export function isRasterTileExtractLayer(layer?: ExtractableLayer | null): boole
   return Boolean(layer && layer.type === LAYER_TYPES.rasterTile);
 }
 
+/** WMS layers extract a GetMap PNG clip of the drawing's bbox, not rows. */
+export function isWMSExtractLayer(layer?: ExtractableLayer | null): boolean {
+  return Boolean(layer && layer.type === LAYER_TYPES.wms);
+}
+
 export function isTile3DExtractLayer(layer?: ExtractableLayer | null): boolean {
   return Boolean(layer && layer.type === LAYER_TYPES.tile3d);
 }
@@ -152,7 +157,11 @@ export function isExtractableLayer(
   layer: ExtractableLayer,
   datasets: Record<string, ExtractableDataset | undefined>
 ): boolean {
-  if (isVectorTileExtractLayer(layer) || isRasterTileExtractLayer(layer)) {
+  if (
+    isVectorTileExtractLayer(layer) ||
+    isRasterTileExtractLayer(layer) ||
+    isWMSExtractLayer(layer)
+  ) {
     return Boolean(layer.config?.dataId);
   }
   if (isTile3DExtractLayer(layer)) {
@@ -291,6 +300,22 @@ export function extractRasterInsideFeature({
   return null;
 }
 
+export function extractWMSInsideFeature({
+  layer,
+  feature
+}: {
+  layer: ExtractableLayer;
+  feature: Feature | null;
+}): ExtractedGeojson | null {
+  if (!feature || !canApplyFeatureFilter(feature) || !isWMSExtractLayer(layer)) {
+    return null;
+  }
+  if (typeof layer.extractInsideFeature === 'function') {
+    return layer.extractInsideFeature(feature);
+  }
+  return null;
+}
+
 /**
  * Copy point cloud points from the 3D tiles currently loaded in the viewport.
  * Google Photorealistic 3D Tiles are refused. For other sources, checking the
@@ -317,6 +342,7 @@ export function extractTile3DInsideFeature({
  * `filteredIdxCPU`, are applied; the polygon clip is extra.
  * Vector tiles use currently loaded viewport tiles instead of dataset.rows.
  * Raster tiles report whether any loaded pixels fall inside the drawing.
+ * WMS layers describe the GetMap clip of the drawing's bbox.
  * 3D tiles copy loaded point cloud points (never Google 3D tiles).
  */
 export function extractRowsInsideFeature({
@@ -333,6 +359,9 @@ export function extractRowsInsideFeature({
   }
   if (isRasterTileExtractLayer(layer)) {
     return extractRasterInsideFeature({layer, feature});
+  }
+  if (isWMSExtractLayer(layer)) {
+    return extractWMSInsideFeature({layer, feature});
   }
   if (isTile3DExtractLayer(layer)) {
     return extractTile3DInsideFeature({layer, dataset, feature});
