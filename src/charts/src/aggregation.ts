@@ -53,26 +53,25 @@ export function formatNumber(n: number): string {
   const abs = Math.abs(n);
   const sign = n < 0 ? '-' : '';
 
-  const compact = (value: number, suffix: string, digits: number): string => {
-    const scaled =
-      value / (suffix === 'k' ? 1e3 : suffix === 'M' ? 1e6 : suffix === 'G' ? 1e9 : 1e12);
-    const rounded = Number(scaled.toFixed(digits));
-    return `${sign}${rounded}${suffix}`;
-  };
+  // The unit is picked from the value as it will be shown, so 999,999 (1000.0k once rounded) reads
+  // as 1M and 9,999.6 (10,000 once rounded) as 10k, not 1000k and 10,000.
+  const scaled = (scale: number, digits: number): number => Number((abs / scale).toFixed(digits));
+  const compact = (scale: number, suffix: string, digits: number): string =>
+    `${sign}${scaled(scale, digits)}${suffix}`;
 
-  if (abs >= 1e12) {
-    return compact(abs, 'T', 2);
+  if (scaled(1e9, 2) >= 1000) {
+    return compact(1e12, 'T', 2);
   }
-  if (abs >= 1e9) {
-    return compact(abs, 'G', 2);
+  if (scaled(1e6, 2) >= 1000) {
+    return compact(1e9, 'G', 2);
   }
-  if (abs >= 1e6) {
-    return compact(abs, 'M', 2);
+  if (scaled(1e3, 1) >= 1000) {
+    return compact(1e6, 'M', 2);
   }
-  if (abs >= 10000) {
-    return compact(abs, 'k', 1);
+  if (Math.round(abs) >= 10000) {
+    return compact(1e3, 'k', 1);
   }
-  if (abs >= 1000) {
+  if (Number(abs.toPrecision(4)) >= 1000) {
     return `${sign}${Math.round(abs).toLocaleString('en-US')}`;
   }
   if (Number.isInteger(n)) {

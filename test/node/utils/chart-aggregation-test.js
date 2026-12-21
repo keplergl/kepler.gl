@@ -720,6 +720,20 @@ test('charts -> formatNumber uses compact SI instead of scientific notation', t 
   t.end();
 });
 
+test('charts -> formatNumber picks the unit after rounding', t => {
+  t.equal(formatNumber(999949), '999.9k');
+  t.equal(formatNumber(999999), '1M', 'not 1000k');
+  t.equal(formatNumber(-999999), '-1M');
+  t.equal(formatNumber(999999999), '1G', 'not 1000M');
+  t.equal(formatNumber(999999999999), '1T', 'not 1000G');
+  t.equal(formatNumber(9999.6), '10k', 'like 10000');
+  t.equal(formatNumber(10000), '10k');
+  t.equal(formatNumber(999.96), '1,000', 'like 1000');
+  t.equal(formatNumber(1000), '1,000');
+  t.equal(formatNumber(999.94), '999.9');
+  t.end();
+});
+
 test('charts -> toChartableDataset does not look up missing fields', t => {
   const missingLookups = [];
   const raw = {
