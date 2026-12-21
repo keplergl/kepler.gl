@@ -2673,11 +2673,6 @@ export default function LayerConfiguratorFactory(
           </LayerConfigGroup>
           <LayerConfigGroup label={'layer.appearance'}>
             <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
-            <VisConfigSlider
-              {...layer.visConfigSettings.elevationOffset}
-              {...visConfiguratorProps}
-              description={undefined}
-            />
           </LayerConfigGroup>
           <LayerConfigGroup label={'layer.placement'}>
             <BitmapEditModeSelector layer={layer} onChange={visConfiguratorProps.onChange} />
@@ -2719,6 +2714,11 @@ export default function LayerConfiguratorFactory(
               </AlignModeContainer>
             )}
             <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
+            <VisConfigSlider
+              {...layer.visConfigSettings.elevationOffset}
+              {...visConfiguratorProps}
+              description={undefined}
+            />
             <BitmapFitToViewButton
               imageUrl={(dataset?.metadata as BitmapDatasetMetadata | undefined)?.imageUrl}
               mapState={this.props.mapState}
