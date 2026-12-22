@@ -5,6 +5,7 @@ import React, {useState} from 'react';
 import {screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {IntlProvider} from 'react-intl';
+import {ThemeProvider} from 'styled-components';
 import {FILTER_TYPES, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {messages} from '@kepler.gl/localization';
 import {visStateUpdaters} from '@kepler.gl/reducers';
@@ -176,4 +177,34 @@ test('pauses displaced playback when floating a category and preserves category 
   await user.click(screen.getByRole('button', {name: 'Toggle sidebar'}));
   expect(screen.getByText('Alpha')).toBeInTheDocument();
   expect(screen.getByLabelText('Time filter playback')).toHaveTextContent('Paused');
+});
+
+test('forwards the public ref and preserves the existing rootRef prop', () => {
+  const ref = React.createRef<HTMLDivElement>();
+  const rootRef = React.createRef<HTMLDivElement>();
+  const props = {
+    containerW: 900,
+    sidePanelWidth: 300,
+    datasets: {},
+    filters: [],
+    layers: [],
+    animationConfig: {} as any,
+    uiState: {} as any,
+    toggleModal: jest.fn(),
+    visStateActions: {} as any
+  };
+  const view = renderWithTheme(<BottomWidget {...props} ref={ref} />);
+  expect(ref.current).toBeInstanceOf(HTMLDivElement);
+  view.rerender(
+    <ThemeProvider theme={theme}>
+      <IntlProvider locale="en" messages={messages.en}>
+        <BottomWidget {...props} ref={ref} rootRef={rootRef} />
+      </IntlProvider>
+    </ThemeProvider>
+  );
+  expect(ref.current).toBeInstanceOf(HTMLDivElement);
+  expect(rootRef.current).toBe(ref.current);
+  view.unmount();
+  expect(ref.current).toBeNull();
+  expect(rootRef.current).toBeNull();
 });
