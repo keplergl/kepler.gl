@@ -248,16 +248,19 @@ type FileUploadState = {
   deselectedDatasets: Record<string, boolean>;
 };
 
-function formatFileSize(size?: number): string {
+export function formatFileSize(size?: number): string {
   if (!Number.isFinite(size)) {
     return '';
   }
-  const bytes = size as number;
+  // the loaded size is a fraction of the file size, so it is rarely a whole number of bytes
+  const bytes = Math.round(size as number);
   if (bytes < 1024) {
     return `${bytes} B`;
   }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
+  // pick the unit from the rounded value, so 1,048,575 bytes is 1.0 MB and not 1024.0 KB
+  const kilobytes = (bytes / 1024).toFixed(1);
+  if (Number(kilobytes) < 1024) {
+    return `${kilobytes} KB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
