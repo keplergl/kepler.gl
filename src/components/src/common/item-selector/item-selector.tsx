@@ -223,6 +223,15 @@ class ItemSelectorUnmemoized extends Component<
     if (this._preparingSelection) {
       return;
     }
+    if (item == null && !this.props.multiSelect) {
+      // Enter without a highlighted option closes the list and keeps the current value.
+      // Clearing a value goes through _onErase.
+      if (this.props.closeOnSelect) {
+        this._hideTypeahead();
+        this.root.current?.focus();
+      }
+      return;
+    }
     const getValue = Accessor.generateOptionToStringFor(
       this.props.getOptionValue || this.props.displayOption
     );

@@ -364,7 +364,12 @@ class Typeahead extends Component<TypeaheadProps, TypeaheadState> {
   };
 
   _onEnter = event => {
-    const selection = this.getSelection() ?? this._getCustomValue();
+    // With nothing highlighted, a typed filter picks its first result, like Tab does
+    const hasTypedFilter = this.props.searchable && Boolean(this.state.entryValue?.trim());
+    const selection =
+      this.getSelection() ??
+      this._getCustomValue() ??
+      (hasTypedFilter ? this.state.searchResults[0] : null);
     if (!selection) {
       this.props.onKeyDown?.(event);
     }

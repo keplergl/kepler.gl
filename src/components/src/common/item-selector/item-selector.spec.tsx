@@ -246,4 +246,58 @@ describe('ItemSelector', () => {
     expect(onChange).toHaveBeenCalledWith([selectedItem]);
     expect(screen.queryByPlaceholderText('Search')).not.toBeInTheDocument();
   });
+
+  describe('Enter in a searchable single selector', () => {
+    const openSelector = async (props = {}) => {
+      const onChange = jest.fn();
+      const user = userEvent.setup();
+      renderWithTheme(
+        <IntlProvider locale="en" messages={messages.en}>
+          <ItemSelector
+            options={['Alpha', 'Beta', 'Berlin']}
+            selectedItems="Alpha"
+            onChange={onChange}
+            multiSelect={false}
+            {...props}
+          />
+        </IntlProvider>
+      );
+      await user.click(screen.getByText('Alpha'));
+      const input = screen.getByPlaceholderText('Search');
+      const press = (key: string, keyCode: number) => fireEvent.keyDown(input, {key, keyCode});
+      return {onChange, user, input, press};
+    };
+
+    test.each([
+      ['picks the first result', {}, 'Be', 'Beta'],
+      ['picks a filtered result over fixed options', {fixedOptions: ['Alpha']}, 'Be', 'Beta'],
+      ['keeps a custom value', {allowCustomValues: 1}, 'Be', 'Be']
+    ])('%s for a typed filter with no highlight', async (_, props, text, expected) => {
+      const {onChange, user, input, press} = await openSelector(props);
+      await user.type(input, text);
+      press('Enter', 13);
+
+      expect(onChange.mock.calls).toEqual([[expected]]);
+      expect(screen.queryByPlaceholderText('Search')).not.toBeInTheDocument();
+    });
+
+    test('keeps the value when nothing is typed or highlighted', async () => {
+      const {onChange, press} = await openSelector();
+      press('Enter', 13);
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.queryByPlaceholderText('Search')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', {name: 'Alpha'})).toHaveFocus();
+    });
+
+    test('selects the highlighted option over the first result', async () => {
+      const {onChange, user, input, press} = await openSelector();
+      await user.type(input, 'Be');
+      press('ArrowDown', 40);
+      press('ArrowDown', 40);
+      press('Enter', 13);
+
+      expect(onChange.mock.calls).toEqual([['Berlin']]);
+    });
+  });
 });
