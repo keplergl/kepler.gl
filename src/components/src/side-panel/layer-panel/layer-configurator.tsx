@@ -3319,10 +3319,10 @@ export default function LayerConfiguratorFactory(
             <HowToButton onClick={() => openModal(layer.layerInfoModal as any)} />
           ) : null}
           <LayerConfigGroup
-            key={config.dataId}
             label={'layer.basic'}
             collapsible
             expanded={!layer.hasAllColumns()}
+            expandKey={config.dataId}
           >
             <SourceDataSelector
               datasets={sourceDataSelectorOptions}

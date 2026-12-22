@@ -249,7 +249,7 @@ test('can change the data source without expanding the column settings', async (
   expect(updateLayerConfig).toHaveBeenCalledWith({dataId: alternative.id});
 });
 
-test('switching datasets expands Basic and marks missing required columns invalid', async () => {
+async function renderSwitchableDatasets(alternativeColumns: string[]) {
   const makeTable = async (id: string, label: string, names: string[]) => {
     const table = new KeplerTable({info: {id, label}, color: [0, 0, 0]});
     await table.importData({
@@ -267,7 +267,7 @@ test('switching datasets expands Basic and marks missing required columns invali
     return table;
   };
   const primary = await makeTable('primary', 'Primary points', ['lat', 'lng']);
-  const alternative = await makeTable('alternative', 'Alternative points', ['northing', 'easting']);
+  const alternative = await makeTable('alternative', 'Alternative points', alternativeColumns);
   const datasets = {[primary.id]: primary, [alternative.id]: alternative};
   const layer = new KeplerGlLayers.PointLayer({
     dataId: primary.id,
@@ -300,7 +300,10 @@ test('switching datasets expands Basic and marks missing required columns invali
       <Configurator />
     </IntlWrapper>
   );
+}
 
+test('switching datasets expands Basic and marks missing required columns invalid', async () => {
+  await renderSwitchableDatasets(['northing', 'easting']);
   const source = screen.getByRole('button', {name: 'Primary points'});
   expect(source.closest('.layer-config-group')).toHaveClass('collapsed');
   fireEvent.keyDown(source, {key: 'Enter'});
@@ -310,6 +313,7 @@ test('switching datasets expands Basic and marks missing required columns invali
     .getByRole('button', {name: 'Alternative points'})
     .closest<HTMLElement>('.layer-config-group')!;
   expect(group).not.toHaveClass('collapsed');
+  expect(screen.getByRole('button', {name: 'Alternative points'})).toHaveFocus();
   const [latitude, longitude, altitude] = within(group).getAllByRole('button', {
     name: 'Select a field'
   });
@@ -326,6 +330,24 @@ test('switching datasets expands Basic and marks missing required columns invali
   fireEvent.click(longitude.querySelector('.item-selector__dropdown')!);
   fireEvent.click(screen.getByText('easting'));
   expect(longitude).not.toHaveAttribute('aria-invalid');
+});
+
+test.each([
+  {state: 'expanded', expand: true},
+  {state: 'collapsed', expand: false}
+])('switching to matching columns keeps Basic $state and focuses the source', async ({expand}) => {
+  await renderSwitchableDatasets(['lat', 'lng']);
+  const source = screen.getByRole('button', {name: 'Primary points'});
+  const group = source.closest<HTMLElement>('.layer-config-group')!;
+  if (expand) fireEvent.click(within(group).getByText('Basic'));
+  expect(group.classList.contains('collapsed')).toBe(!expand);
+
+  fireEvent.keyDown(source, {key: 'Enter'});
+  fireEvent.click(screen.getByText('Alternative points'));
+
+  const next = screen.getByRole('button', {name: 'Alternative points'});
+  expect(next).toHaveFocus();
+  expect(next.closest('.layer-config-group')!.classList.contains('collapsed')).toBe(!expand);
 });
 
 test.each([
