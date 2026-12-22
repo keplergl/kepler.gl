@@ -266,7 +266,7 @@ export type SetExportImageSettingUpdaterAction = {
   payload: Partial<ExportImage>;
 };
 /**
- * Set `exportImage` settings: ratio, resolution, legend, charts, transparent background
+ * Set `exportImage` settings: ratio, resolution, legend, charts, transparent background, and custom camera
  * @memberof uiStateActions
  * @param newSetting - {ratio: '1x'}
  * @public
@@ -292,6 +292,7 @@ export const startExportingImage: (options?: {
   legend?: string;
   transparentBackground?: boolean;
   center?: boolean;
+  customMapState?: ExportImage['customMapState'];
 }) => Merge<SetExportImageSettingUpdaterAction, {type: typeof ActionTypes.START_EXPORTING_IMAGE}> =
   createAction(ActionTypes.START_EXPORTING_IMAGE, (payload: any) => ({payload}));
 

@@ -561,10 +561,16 @@ export type BaseMapStyle = {
   complimentaryStyleId?: string;
 };
 
+export type ExportImageCamera = Partial<
+  Pick<MapState, 'latitude' | 'longitude' | 'zoom' | 'bearing' | 'pitch'>
+>;
+
 export declare type ExportImage = {
   ratio: EXPORT_IMG_RATIOS;
   resolution: ExportResolutionOption;
   customDimensions?: {width: number; height: number};
+  /** Optional camera for the exported image. Its fields override the live camera and take precedence over centering. */
+  customMapState?: ExportImageCamera;
   legend: boolean;
   /** When true, include the charts panel in the exported image. */
   charts: boolean;

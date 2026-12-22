@@ -18,7 +18,7 @@ import MapsLayoutFactory from './maps-layout';
 import {MapViewStateContextProvider} from './map-view-state-context';
 
 import {EMPTY_MAPBOX_STYLE, EXPORT_IMG_RATIOS, GEOCODER_LAYER_ID} from '@kepler.gl/constants';
-import {Effect, SplitMap, ExportImage} from '@kepler.gl/types';
+import {Effect, SplitMap, ExportImage, ExportImageCamera} from '@kepler.gl/types';
 import {
   ActionHandler,
   addNotification,
@@ -111,7 +111,7 @@ const StyledMapContainer = styled.div<StyledMapContainerProps>`
   display: flex;
 `;
 
-interface PlotContainerProps {
+export interface PlotContainerProps {
   // Image export settings
   ratio?: string;
   resolution?: string;
@@ -119,6 +119,7 @@ interface PlotContainerProps {
   charts?: boolean;
   transparentBackground?: boolean;
   center?: boolean;
+  customMapState?: ExportImageCamera;
   imageSize: ExportImage['imageSize'];
   escapeXhtmlForWebpack?: boolean;
 
@@ -151,6 +152,7 @@ export default function PlotContainerFactory(
     charts = false,
     transparentBackground = false,
     center,
+    customMapState,
     imageSize,
     escapeXhtmlForWebpack,
 
@@ -187,6 +189,16 @@ export default function PlotContainerFactory(
     );
 
     const {mapState} = mapFields;
+    const cameraOverride = useMemo(() => {
+      const camera: ExportImageCamera = {};
+      for (const key of ['latitude', 'longitude', 'zoom', 'bearing', 'pitch'] as const) {
+        const value = customMapState?.[key];
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          camera[key] = value;
+        }
+      }
+      return camera;
+    }, [customMapState]);
 
     const deckLayersLoadingRef = useRef(true);
     const mapStyleLoadedRef = useRef(false);
@@ -270,6 +282,7 @@ export default function PlotContainerFactory(
     }, [
       effectiveBottomMapStyle,
       effectiveTopMapStyle,
+      cameraOverride,
       transparentBackground,
       imageSize.imageW,
       imageSize.imageH,
@@ -353,7 +366,7 @@ export default function PlotContainerFactory(
         }
       }, 30000);
       return () => clearTimeout(timer);
-    }, [tryScreenshot]);
+    }, [tryScreenshot, cameraOverride]);
 
     // Memoize the onMapRender callback
     const debouncedMapRender = useMemo(
@@ -416,6 +429,7 @@ export default function PlotContainerFactory(
       legend,
       charts,
       transparentBackground,
+      cameraOverride,
       scale,
       setExportImageSetting,
       tryScreenshot
@@ -440,11 +454,28 @@ export default function PlotContainerFactory(
       const zoomOffset = Math.log2(scale) || 0;
       const baseMapState = {
         ...mapState,
+        ...cameraOverride,
         width,
         height,
-        zoom: mapState.zoom + zoomOffset,
+        zoom: (cameraOverride.zoom ?? mapState.zoom) + zoomOffset,
         zoomOffset
       };
+
+      if (Object.keys(cameraOverride).length) {
+        // Independent split panes read their own camera from the view-state context.
+        // Override only the requested fields in each pane and keep the export zoom scale.
+        if (mapState.isSplit && !mapState.isViewportSynced && mapState.splitMapViewports?.length) {
+          return {
+            ...baseMapState,
+            splitMapViewports: mapState.splitMapViewports.map(viewport => ({
+              ...viewport,
+              ...cameraOverride,
+              ...(cameraOverride.zoom === undefined ? {} : {zoom: baseMapState.zoom})
+            }))
+          };
+        }
+        return baseMapState;
+      }
 
       if (center) {
         const renderedLayers = mapFields.visState.layers.filter(
@@ -466,7 +497,7 @@ export default function PlotContainerFactory(
       }
 
       return baseMapState;
-    }, [mapState, width, height, scale, center, mapFields.visState]);
+    }, [mapState, cameraOverride, width, height, scale, center, mapFields.visState]);
 
     // Memoize map props
     const mapProps = useMemo(
