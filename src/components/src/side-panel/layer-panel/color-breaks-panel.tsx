@@ -4,7 +4,7 @@
 import {toArray} from '@kepler.gl/common-utils';
 import {SCALE_TYPES} from '@kepler.gl/constants';
 import {KeplerTable} from '@kepler.gl/table';
-import {Bin, ColorMap, ColorUI, Field} from '@kepler.gl/types';
+import {Bin, ColorMap, ColorRange, ColorUI, Field} from '@kepler.gl/types';
 import {
   ColorBreak,
   ColorBreakOrdinal,
@@ -22,7 +22,8 @@ import CustomPaletteFactory, {
   ColorSwatch,
   EditableColorRange,
   CategoricalSelector,
-  SetColorUIFunc
+  SetColorUIFunc,
+  RefreshAdditionalColorPaletteGroupsFunc
 } from './custom-palette';
 
 const StyledColorBreaksPanel = styled.div.attrs({
@@ -110,6 +111,8 @@ export const CategoricalColorDisplay: React.FC<CategoricalColorDisplayProps> = (
 export type ColorBreaksPanelProps = {
   colorBreaks: ColorBreak[] | ColorBreakOrdinal[] | null;
   colorUIConfig: ColorUI;
+  range?: ColorRange;
+  refreshAdditionalColorPaletteGroups?: RefreshAdditionalColorPaletteGroupsFunc;
   dataset: KeplerTable | undefined;
   colorField: Field;
   isCustomBreaks: boolean;
@@ -134,6 +137,8 @@ function ColorBreaksPanelFactory(
   const ColorBreaksPanel: React.FC<ColorBreaksPanelProps> = ({
     colorBreaks,
     colorUIConfig,
+    range,
+    refreshAdditionalColorPaletteGroups,
     dataset,
     colorField,
     isCustomBreaks,
@@ -174,15 +179,25 @@ function ColorBreaksPanelFactory(
       });
     }, [setColorUI]);
 
-    const onCilckCancel = useCallback(() => {
+    const closeEditor = useCallback(() => {
       setColorUI({
         showSketcher: false,
         colorRangeConfig: {
           customBreaks: false
         }
       });
+    }, [setColorUI]);
+    const onClickCancel = useCallback(() => {
+      closeEditor();
       onCancel();
-    }, [setColorUI, onCancel]);
+    }, [closeEditor, onCancel]);
+    const onApplyCustomPalette = useCallback(
+      (event: React.MouseEvent) => {
+        closeEditor();
+        onApply(event);
+      },
+      [closeEditor, onApply]
+    );
 
     const onColumnStatsChartChanged = useCallback(
       newColorBreaks => {
@@ -232,10 +247,14 @@ function ColorBreaksPanelFactory(
             <CustomPalette
               ordinalDomain={ordinalDomain}
               customPalette={customPalette}
+              colorPaletteUI={colorUIConfig}
+              selectedColorRange={range}
+              refreshAdditionalColorPaletteGroups={refreshAdditionalColorPaletteGroups}
+              closeOnApply={false}
               setColorPaletteUI={setColorUI}
               showSketcher={showSketcher}
-              onApply={onApply}
-              onCancel={onCilckCancel}
+              onApply={onApplyCustomPalette}
+              onCancel={onClickCancel}
             />
           ) : currentBreaks && allBins.length > 1 && notOrdinalColorBreaks(colorBreaks) ? (
             <ColorBreaksDisplay

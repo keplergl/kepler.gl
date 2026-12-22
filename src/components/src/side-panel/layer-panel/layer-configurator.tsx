@@ -680,7 +680,9 @@ export const getLayerConfiguratorProps = (props: LayerConfiguratorProps) => ({
 export const getVisConfiguratorProps = (props: LayerConfiguratorProps) => ({
   layer: props.layer,
   fields: getLayerFields(props.datasets, props.layer),
+  dataset: getLayerDataset(props.datasets, props.layer),
   onChange: props.updateLayerVisConfig,
+  setLayerVisualChannelConfig: props.updateLayerVisualChannelConfig,
   setColorUI: props.updateLayerColorUI
 });
 

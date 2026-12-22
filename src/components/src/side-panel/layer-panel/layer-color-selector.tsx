@@ -4,7 +4,9 @@
 import React, {useCallback} from 'react';
 
 import {ColorRange} from '@kepler.gl/types';
-import {Layer} from '@kepler.gl/layers';
+import {Layer, VisualChannel} from '@kepler.gl/layers';
+import {KeplerTable} from '@kepler.gl/table';
+import type {SetLayerVisualChannelConfigFunc} from './channel-by-value-selector';
 import {NestedPartial, RGBColor, ColorUI} from '@kepler.gl/types';
 
 import ColorSelectorFactory from './color-selector';
@@ -28,6 +30,9 @@ type ArcLayerColorSelectorProps = {
 
 type LayerColorRangeSelectorProps = {
   layer: Layer;
+  dataset?: KeplerTable;
+  channel?: VisualChannel;
+  setLayerVisualChannelConfig?: SetLayerVisualChannelConfigFunc;
   onChange: (v: Record<string, ColorRange>) => void;
   property?: string;
   setColorUI: (prop: string, newConfig: NestedPartial<ColorUI>) => void;
@@ -71,7 +76,10 @@ export function LayerColorRangeSelectorFactory(ColorSelector) {
     layer,
     onChange,
     property = 'colorRange',
-    setColorUI
+    setColorUI,
+    dataset,
+    channel,
+    setLayerVisualChannelConfig
   }: LayerColorRangeSelectorProps) => {
     const onSetColorUI = useCallback(
       newConfig => setColorUI(property, newConfig),
@@ -90,6 +98,12 @@ export function LayerColorRangeSelectorFactory(ColorSelector) {
           ]}
           colorUI={layer.config.colorUI[property]}
           setColorUI={onSetColorUI}
+          rangeProps={{
+            layer,
+            dataset,
+            channel: channel ?? Object.values(layer.visualChannels).find(c => c.range === property)
+          }}
+          setLayerVisualChannelConfig={setLayerVisualChannelConfig}
         />
       </SidePanelSection>
     );

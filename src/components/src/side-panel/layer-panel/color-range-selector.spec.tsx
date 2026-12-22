@@ -2,16 +2,25 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useState} from 'react';
-import {fireEvent, renderHook, screen, within} from '@testing-library/react';
+import {act, fireEvent, renderHook, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {DEFAULT_COLOR_RANGE, DEFAULT_COLOR_UI} from '@kepler.gl/constants';
+import {DEFAULT_COLOR_RANGE, DEFAULT_COLOR_UI, KEPLER_COLOR_PALETTES} from '@kepler.gl/constants';
 import {LayerClasses} from '@kepler.gl/layers';
 import type {ColorRange, Field} from '@kepler.gl/types';
 import {getCategoricalColorScale, initCustomPaletteByCustomScale} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import {useLayerColorLegends} from '../../common/color-legend';
-import ColorRangeSelectorFactory from './color-range-selector';
-import CustomPaletteFactory from './custom-palette';
+import ColorRangeSelectorFactory, {
+  ColorPaletteItemProps,
+  ColorRangeSelectorProps
+} from './color-range-selector';
+import CustomPaletteFactory, {
+  CustomPaletteProps,
+  CustomPaletteSaveButtonProps
+} from './custom-palette';
+import ColorSelectorFactory from './color-selector';
+import {LayerColorRangeSelectorFactory} from './layer-color-selector';
+import {KeplerTable} from '@kepler.gl/table';
 
 const ColorRangeSelector = ColorRangeSelectorFactory(CustomPaletteFactory());
 
@@ -330,3 +339,145 @@ test.each(['bulk input', 'individual swatches'])(
     });
   }
 );
+
+test('host palette groups render through an injected item with layer context', async () => {
+  const palette = {...KEPLER_COLOR_PALETTES[0], name: 'Workspace palette'};
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const dataset = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
+  layer.updateLayerColorUI('colorRange', {showDropdown: 0});
+  const applyRange = jest.fn();
+  const updateChannel = jest.fn();
+  const refresh = jest.fn();
+  const itemContext = jest.fn();
+  const Item = (props: ColorPaletteItemProps) => {
+    if (props.colorPalette.name !== palette.name) return null;
+    return (
+      <button
+        onClick={event => {
+          itemContext(
+            props.rangeProps,
+            props.setLayerVisualChannelConfig,
+            props.refreshAdditionalColorPaletteGroups
+          );
+          props.onSelect(props.colorPalette, event);
+        }}
+      >
+        {props.colorPalette.name}
+      </button>
+    );
+  };
+  const GroupSelector = ColorRangeSelectorFactory(CustomPaletteFactory(), Item);
+  function InjectedSelector(props: ColorRangeSelectorProps) {
+    const [isGroupOpen, setOpen] = useState(false);
+    return (
+      <GroupSelector
+        {...props}
+        additionalColorPaletteGroups={[
+          {
+            id: 'workspace',
+            title: 'Workspace palettes',
+            colorPalettes: [palette],
+            isGroupOpen,
+            onToggleGroupOpen: () => setOpen(open => !open),
+            secondaryTitleAction: <button>Manage</button>
+          }
+        ]}
+        refreshAdditionalColorPaletteGroups={refresh}
+      />
+    );
+  }
+  const LayerPicker = LayerColorRangeSelectorFactory(
+    ColorSelectorFactory(InjectedSelector, () => null)
+  );
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerPicker
+        {...{
+          layer,
+          dataset,
+          setLayerVisualChannelConfig: updateChannel,
+          onChange: applyRange,
+          setColorUI: jest.fn()
+        }}
+      />
+    </IntlWrapper>
+  );
+  const group = screen.getByRole('button', {name: 'Workspace palettes'});
+  expect(group).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', {name: palette.name})).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Manage'})).toBeInTheDocument();
+  await userEvent.click(group);
+  expect(group).toHaveAttribute('aria-expanded', 'true');
+  await userEvent.click(screen.getByRole('button', {name: palette.name}));
+  expect(itemContext).toHaveBeenCalledWith(
+    {layer, dataset, channel: expect.objectContaining({key: 'color', range: 'colorRange'})},
+    updateChannel,
+    refresh
+  );
+  expect(applyRange).toHaveBeenCalledWith({
+    colorRange: expect.objectContaining({name: palette.name})
+  });
+  await userEvent.click(group);
+  expect(screen.queryByRole('button', {name: palette.name})).not.toBeInTheDocument();
+});
+
+test('a host editor can add content and defer applying the range until its custom save completes', async () => {
+  let finishSave!: () => void;
+  const save = new Promise<void>(resolve => {
+    finishSave = resolve;
+  });
+  const onSelect = jest.fn();
+  const setUI = jest.fn();
+  const refresh = jest.fn();
+  const CustomPalette = CustomPaletteFactory();
+  const customUI = {
+    ...DEFAULT_COLOR_UI,
+    customPalette: DEFAULT_COLOR_RANGE,
+    colorRangeConfig: {...DEFAULT_COLOR_UI.colorRangeConfig, custom: true}
+  };
+  const SaveButton = ({onClick, disabled}: CustomPaletteSaveButtonProps) => (
+    <button onClick={onClick} disabled={disabled}>
+      Save and apply
+    </button>
+  );
+  const editorContext = jest.fn();
+  const Editor = (props: CustomPaletteProps) => (
+    <CustomPalette
+      {...props}
+      SaveButton={SaveButton}
+      onApply={async event => {
+        editorContext(
+          props.colorPaletteUI,
+          props.selectedColorRange,
+          props.refreshAdditionalColorPaletteGroups
+        );
+        await save;
+        props.onApply(event);
+      }}
+    >
+      <div>Workspace save settings</div>
+    </CustomPalette>
+  );
+  const Selector = ColorRangeSelectorFactory(Editor);
+  renderWithTheme(
+    <IntlWrapper>
+      <Selector
+        {...{
+          colorPaletteUI: customUI,
+          selectedColorRange: DEFAULT_COLOR_RANGE,
+          onSelectColorRange: onSelect,
+          setColorPaletteUI: setUI,
+          refreshAdditionalColorPaletteGroups: refresh
+        }}
+      />
+    </IntlWrapper>
+  );
+  expect(screen.getByText('Workspace save settings')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', {name: 'Save and apply'}));
+  expect(editorContext).toHaveBeenCalledWith(customUI, DEFAULT_COLOR_RANGE, refresh);
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(setUI).not.toHaveBeenCalled();
+  await act(async () => finishSave());
+  expect(setUI).toHaveBeenCalledWith({showSketcher: false, colorRangeConfig: {custom: false}});
+  expect(onSelect).toHaveBeenCalledWith(customUI.customPalette, expect.anything());
+});
