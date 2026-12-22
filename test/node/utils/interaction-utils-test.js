@@ -389,6 +389,16 @@ test('interactionUtil -> getTooltipDisplayValue formats unformatted epoch millis
     '00:00',
     'preserves the field display format'
   );
+  t.equal(
+    display(1767261600, {field: {...field, format: 'x'}}),
+    '2026-01-01T10:00:00.000Z',
+    'converts epoch seconds to milliseconds'
+  );
+  t.equal(
+    display(1767261600000, {field: {...field, format: 'X'}}),
+    '2026-01-01T10:00:00.000Z',
+    'keeps epoch milliseconds unscaled'
+  );
   t.equal(display(null), '', 'leaves null values empty');
   t.end();
 });
