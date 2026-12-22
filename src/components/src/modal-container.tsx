@@ -29,6 +29,7 @@ import ExportImageModalFactory from './modals/export-image-modal';
 import ExportDataModalFactory from './modals/export-data-modal';
 import ExportMapModalFactory from './modals/export-map-modal/export-map-modal';
 import ExportVideoModalFactory from './modals/export-video-modal';
+import type {CustomGlobeBasemap} from './map/globe-basemap';
 import AddMapStyleModalFactory from './modals/add-map-style-modal';
 import SaveMapModalFactory from './modals/save-map-modal';
 import ShareMapModalFactory from './modals/share-map-modal';
@@ -121,6 +122,7 @@ export type ModalContainerProps = {
   mapboxApiUrl?: string;
   mapState: MapState;
   mapStyle: MapStyle;
+  customGlobeBasemap?: CustomGlobeBasemap;
   uiState: UiState;
   visState: VisState;
   providerState: ProviderState;
@@ -677,6 +679,7 @@ export default function ModalContainerFactory(
                 mapboxApiUrl={this.props.mapboxApiUrl}
                 mapState={mapState}
                 mapStyle={mapStyle}
+                customGlobeBasemap={this.props.customGlobeBasemap}
                 visState={visState}
                 exportVideo={uiState.exportVideo}
                 cameraAnimationEnabled={Boolean(uiState.mapControls?.cameraTour?.show)}

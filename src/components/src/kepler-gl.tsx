@@ -193,6 +193,7 @@ export const mapFieldsSelector = (props: KeplerGLProps, index = 0) => {
     onViewStateChange: props.onViewStateChange,
     onMouseMove: props.onMouseMove,
     deckGlProps: props.deckGlProps,
+    customGlobeBasemap: props.customGlobeBasemap,
     uiStateActions: props.uiStateActions,
     visStateActions: props.visStateActions,
     mapStateActions: props.mapStateActions,
@@ -309,6 +310,7 @@ export const modalContainerSelector = (props: KeplerGLProps, rootNode) => ({
 
   mapboxApiAccessToken: props.mapboxApiAccessToken,
   mapboxApiUrl: props.mapboxApiUrl,
+  customGlobeBasemap: props.customGlobeBasemap,
   visStateActions: props.visStateActions,
   uiStateActions: props.uiStateActions,
   mapStyleActions: props.mapStyleActions,
@@ -508,6 +510,7 @@ type KeplerGLBasicProps = {
   theme?: object;
   cloudProviders?: Provider[];
   deckGlProps?: object;
+  customGlobeBasemap?: MapContainerProps['customGlobeBasemap'];
   onLoadCloudMapSuccess?: OnSuccessCallBack;
   onLoadCloudMapError?: OnErrorCallBack;
   onMouseMove?: (event: React.MouseEvent & {lngLat?: [number, number]}) => void;

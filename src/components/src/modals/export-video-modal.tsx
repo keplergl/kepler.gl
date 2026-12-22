@@ -45,6 +45,7 @@ import {
   scaleToVideoExport,
   scaleZoomOpacityForVideoExport
 } from './hubble-utils';
+import type {CustomGlobeBasemap} from '../map/globe-basemap';
 import {useEffectAnimation} from './effect-animation';
 import {getCameraTourDuration} from '@kepler.gl/utils';
 import {
@@ -237,6 +238,7 @@ export interface ExportVideoModalProps {
   mapboxApiUrl?: string;
   mapState: any;
   mapStyle: MapStyle;
+  customGlobeBasemap?: CustomGlobeBasemap;
   visState: any;
   exportVideo: ExportVideo;
   cameraAnimationEnabled?: boolean;
@@ -259,6 +261,7 @@ const ExportVideoModalFactory = () => {
     mapboxApiUrl = DEFAULT_MAPBOX_API_URL,
     mapState,
     mapStyle,
+    customGlobeBasemap,
     visState: savedVisState,
     exportVideo,
     cameraAnimationEnabled = true,
@@ -431,6 +434,7 @@ const ExportVideoModalFactory = () => {
           return {
             visState: exportVisStateWithFades,
             mapState: exportMapState,
+            customGlobeBasemap,
             mapStyle: {
               ...mapStyle,
               mapStyles: {
@@ -441,11 +445,17 @@ const ExportVideoModalFactory = () => {
           };
         }
       }
-      return {visState: exportVisStateWithFades, mapState: exportMapState, mapStyle};
+      return {
+        visState: exportVisStateWithFades,
+        mapState: exportMapState,
+        mapStyle,
+        customGlobeBasemap
+      };
     }, [
       visState,
       mapState,
       mapStyle,
+      customGlobeBasemap,
       exportVideoWidth,
       videoConfiguration.resolution,
       isDualView,

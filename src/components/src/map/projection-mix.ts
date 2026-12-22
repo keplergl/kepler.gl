@@ -15,6 +15,7 @@ import {
 import type {MapControls, MapState} from '@kepler.gl/types';
 import type {VisState} from '@kepler.gl/schemas';
 import {getApplicationConfig} from '@kepler.gl/utils';
+import type {CustomGlobeBasemap} from './globe-basemap';
 
 type Camera = Pick<
   MapState,
@@ -62,6 +63,7 @@ export type ProjectionProps = {
   isExport?: boolean;
   transparentBackground?: boolean;
   deckGlProps?: {views?: unknown};
+  customGlobeBasemap?: CustomGlobeBasemap;
   bottomMapContainerProps?: BasemapProps;
   topMapContainerProps?: BasemapProps;
 };
@@ -82,7 +84,12 @@ export function canAnimateCamera({
 }
 
 export function canTransitionView(props: ProjectionProps) {
-  return Boolean(getApplicationConfig().enableViewTransitions && canAnimateCamera(props));
+  // The projection morph uses shader and tile hooks specific to Kepler's built-in basemap.
+  return Boolean(
+    getApplicationConfig().enableViewTransitions &&
+      !props.customGlobeBasemap &&
+      canAnimateCamera(props)
+  );
 }
 
 export function getProjectionState(

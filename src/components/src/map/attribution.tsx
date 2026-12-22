@@ -107,6 +107,7 @@ export const DatasetAttributions = ({
 
 type AttributionProps = {
   showBaseMapLibLogo: boolean;
+  showGlobeBasemapLogo?: boolean;
   basemapAttributions?: string[];
   datasetAttributions: DatasetAttribution[];
   baseMapLibraryConfig: BaseMapLibraryConfig;
@@ -353,6 +354,7 @@ function renderSeparatedLinks<T>(
 
 export const Attribution: React.FC<AttributionProps> = ({
   showBaseMapLibLogo = true,
+  showGlobeBasemapLogo = true,
   basemapAttributions = [],
   datasetAttributions,
   baseMapLibraryConfig,
@@ -382,17 +384,18 @@ export const Attribution: React.FC<AttributionProps> = ({
     ));
 
     if (!showBaseMapLibLogo) {
+      const showGlobeLogo = showGlobeBasemapLogo && globeAttributions.length > 0;
       return (
         <StyledAttribution
           mapLibCssClass={baseMapLibraryConfig.mapLibCssClass}
           mapLibAttributionCssClass={baseMapLibraryConfig.mapLibAttributionCssClass}
-          showLogo={globeAttributions.length > 0}
+          showLogo={showGlobeLogo}
         >
           <AttributionRow>
             <DatasetAttributions datasetAttributions={datasetAttributions} isPalm={isPalm} />
             <div className="attrition-link">
               {datasetAttributions?.length ? <span className="pipe-separator">|</span> : null}
-              {globeAttributions.length && isPalm ? (
+              {showGlobeLogo && isPalm ? (
                 <MapLibLogo baseMapLibraryConfig={baseMapLibraryConfig} />
               ) : null}
               <a href="https://kepler.gl/policy/" target="_blank" rel="noopener noreferrer">
@@ -400,8 +403,8 @@ export const Attribution: React.FC<AttributionProps> = ({
               </a>
               {basemapAttributionNodes}
               {globeAttributionNodes}
-              {globeAttributions.length ? <span className="pipe-separator">|</span> : null}
-              {globeAttributions.length && !isPalm ? (
+              {showGlobeLogo ? <span className="pipe-separator">|</span> : null}
+              {showGlobeLogo && !isPalm ? (
                 <MapLibLogo baseMapLibraryConfig={baseMapLibraryConfig} />
               ) : null}
             </div>
@@ -434,6 +437,7 @@ export const Attribution: React.FC<AttributionProps> = ({
     );
   }, [
     showBaseMapLibLogo,
+    showGlobeBasemapLogo,
     basemapAttributions,
     datasetAttributions,
     isPalm,

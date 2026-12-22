@@ -78,6 +78,7 @@ import {getAnnotationReadoutValues} from './annotations/annotation-readout';
 import {getCameraTourPathLayers} from './map/camera-tour-path';
 import {getBrushLayers} from './map/brush-overlay';
 import CameraTourZoomControl from './map/camera-tour-zoom-control';
+import {CustomGlobeBasemap, getCustomGlobeBasemapLayers} from './map/globe-basemap';
 
 // utils
 import {
@@ -373,6 +374,8 @@ export interface MapContainerProps {
   editor?: any;
   MapComponent?: typeof MapboxLegacyMap | typeof MaplibreMap;
   deckGlProps?: any;
+  /** Replace the stock globe basemap tiles while retaining the globe surface and atmosphere. */
+  customGlobeBasemap?: CustomGlobeBasemap;
   onDeckInitialized?: (a: any, b: any) => void;
   onViewStateChange?: (viewport: Viewport) => void;
 
@@ -1915,16 +1918,26 @@ export default function MapContainerFactory(
         mapboxApiAccessToken || ''
       );
 
+      // A secondary Deck overlay (such as geocoder markers) needs globe depth,
+      // but the custom basemap and atmosphere are already drawn by the main Deck.
+      const globeDepthOnly =
+        this.props.transparentBackground || Boolean(this.props.customGlobeBasemap && !primaryMap);
       // In globe mode, prepend globe base layers and append top layers
       const globeBaseLayers =
         isGlobeMode && internalMapState.globe
-          ? this.props.transparentBackground
+          ? globeDepthOnly
             ? [getGlobeDepthDiskLayer({fillColor: [0, 0, 0, 0] as any})]
             : getGlobeBaseLayers({
                 mapboxApiAccessToken: mapboxApiAccessToken || '',
                 globe: internalMapState.globe,
                 mapStyleType: mapStyle?.styleType,
                 basemapProvider: globeBasemapProvider,
+                basemapLayers: getCustomGlobeBasemapLayers(this.props.customGlobeBasemap, {
+                  mapState: internalMapState,
+                  mapStyle,
+                  mapIndex: index ?? 0,
+                  isExport: Boolean(this.props.isExport)
+                }),
                 // Use the live (internal) latitude so the tile LOD compensation
                 // stays in sync with the deck viewport during a drag; mapState
                 // latitude lags behind while rotating.
@@ -1934,7 +1947,7 @@ export default function MapContainerFactory(
           : [];
       const globeTopLayers =
         isGlobeMode && internalMapState.globe
-          ? this.props.transparentBackground
+          ? globeDepthOnly
             ? []
             : getGlobeTopLayers({globe: internalMapState.globe, zoom: internalMapState.zoom})
           : [];
@@ -2466,6 +2479,9 @@ export default function MapContainerFactory(
 
       const hasGeocoderLayer = Boolean(layers.find(l => l.id === GEOCODER_LAYER_ID));
       const isSplit = Boolean(mapState.isSplit);
+      const hasCustomGlobeBasemap = Boolean(
+        this._renderGlobe?.enabled && this.props.customGlobeBasemap
+      );
 
       const flatMapStyle = globeTransition
         ? {opacity: `var(--kepler-flat-opacity, ${globeTransition.nativeOpacity})`}
@@ -2700,14 +2716,20 @@ export default function MapContainerFactory(
           ) : null}
           {this.props.primary ? (
             <Attribution
-              showBaseMapLibLogo={this.state.showBaseMapLibLogo}
-              basemapAttributions={this.state.basemapAttributions}
+              showBaseMapLibLogo={!hasCustomGlobeBasemap && this.state.showBaseMapLibLogo}
+              showGlobeBasemapLogo={!hasCustomGlobeBasemap}
+              basemapAttributions={hasCustomGlobeBasemap ? [] : this.state.basemapAttributions}
               datasetAttributions={datasetAttributions}
               baseMapLibraryConfig={baseMapLibraryConfig}
               globeAttributions={getGlobeBasemapAttributions({
                 globe: this._renderGlobe,
                 mapboxApiAccessToken,
                 mapStyleType: mapStyle?.styleType,
+                customAttributions: this.props.customGlobeBasemap
+                  ? this.props.transparentBackground
+                    ? []
+                    : this.props.customGlobeBasemap.attributions ?? []
+                  : undefined,
                 basemapProvider: resolveGlobeBasemapProvider(
                   baseMapLibraryName,
                   mapboxApiAccessToken

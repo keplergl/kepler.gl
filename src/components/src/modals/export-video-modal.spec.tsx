@@ -230,6 +230,30 @@ describe('ExportVideoModal', () => {
     mockComputeDeckEffects.mockReturnValue([]);
   });
 
+  test.each([false, true])(
+    'forwards a custom globe basemap to the video preview (split=%s)',
+    async isSplit => {
+      const customGlobeBasemap = {getLayers: jest.fn(() => [])};
+      const panel = isSplit
+        ? jest.requireMock('./swipe-export-video-container').SwipeExportVideoPanelContainer
+        : jest.requireMock('./globe-export-video-container').GlobeExportVideoPanelContainer;
+      renderWithThemeLocal(
+        <ExportVideoModal
+          {...DEFAULT_PROPS}
+          customGlobeBasemap={customGlobeBasemap}
+          mapState={{
+            ...DEFAULT_PROPS.mapState,
+            globe: {enabled: true},
+            isSplit,
+            mapSplitMode: isSplit ? MapSplitMode.SWIPE_COMPARE : MapSplitMode.SINGLE_MAP
+          }}
+        />
+      );
+      await waitFor(() => expect(panel).toHaveBeenCalled());
+      expect(panel.mock.lastCall[0].mapData.customGlobeBasemap).toBe(customGlobeBasemap);
+    }
+  );
+
   test('programmatic export honors explicit duration and camera settings and starts the renderer', async () => {
     const helpers = require('./programmatic-video-export');
     const cleanupExport = jest.fn();

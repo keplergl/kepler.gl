@@ -482,16 +482,20 @@ export const getGlobeBasemapAttributions = ({
   globe,
   mapboxApiAccessToken,
   mapStyleType,
-  basemapProvider
+  basemapProvider,
+  customAttributions
 }: {
   globe?: Globe;
   mapboxApiAccessToken?: string;
   mapStyleType?: string;
   basemapProvider?: GlobeBasemapProvider;
+  /** Credits for replacement basemap layers. An empty array suppresses stock tile credits. */
+  customAttributions?: GlobeAttribution[];
 }): GlobeAttribution[] => {
   if (!globe?.enabled || !globe.config?.basemap) {
     return [];
   }
+  if (customAttributions) return customAttributions;
 
   const provider: GlobeBasemapProvider =
     basemapProvider ?? resolveGlobeBasemapProvider(undefined, mapboxApiAccessToken);
@@ -514,7 +518,8 @@ export const getGlobeBaseLayers = ({
   mapStyleType,
   basemapProvider,
   latitude,
-  zoom
+  zoom,
+  basemapLayers
 }: {
   mapboxApiAccessToken: string;
   globe: Globe;
@@ -535,8 +540,11 @@ export const getGlobeBaseLayers = ({
    * zooms in past a certain threshold (mirrors Google Maps globe behaviour).
    */
   zoom?: number;
+  /** Replacement basemap layers, drawn over the globe surface and below the map data. */
+  basemapLayers?: readonly Layer[];
 }): Layer[] => {
   const {config} = globe;
+  const useDefaultBasemap = config.basemap && basemapLayers === undefined;
 
   const isSatellite = mapStyleType === 'satellite';
   const isSatelliteStreet = mapStyleType === 'satellite-street';
@@ -562,7 +570,7 @@ export const getGlobeBaseLayers = ({
     getGlobeDepthDiskLayer({fillColor: config.surfaceColor}),
 
     // Background surface polygon
-    (!config.basemap || (!isSatellite && !isSatelliteStreet)) &&
+    (!useDefaultBasemap || (!isSatellite && !isSatelliteStreet)) &&
       new SolidPolygonLayer({
         id: 'globe-background',
         data: BACKGROUND_DATA,
@@ -573,7 +581,7 @@ export const getGlobeBaseLayers = ({
       }),
 
     // Fill hole at north pole
-    config.basemap &&
+    useDefaultBasemap &&
       new SolidPolygonLayer({
         id: 'globe-background-north-pole',
         data: BACKGROUND_NORTH_POLE_DATA,
@@ -584,7 +592,7 @@ export const getGlobeBaseLayers = ({
       }),
 
     // Satellite tiles
-    config.basemap &&
+    useDefaultBasemap &&
       (isSatellite || isSatelliteStreet) &&
       hasTileAccess &&
       new TileLayer({
@@ -618,7 +626,7 @@ export const getGlobeBaseLayers = ({
       }),
 
     // Vector basemap (MVT labels/admin/water)
-    config.basemap &&
+    useDefaultBasemap &&
       !isSatellite &&
       hasTileAccess &&
       new MVTLayer({
@@ -695,7 +703,8 @@ export const getGlobeBaseLayers = ({
         lineWidthMaxPixels: 20,
         getPointRadius: 0,
         pointRadiusMinPixels: 0
-      } as any)
+      } as any),
+    ...(config.basemap ? basemapLayers ?? [] : [])
   ].filter(Boolean) as Layer[];
 };
 
