@@ -107,6 +107,11 @@ export function releaseRulerDraft(cancel: () => void): void {
   if (cancelActiveRulerDraft === cancel) cancelActiveRulerDraft = null;
 }
 
+/** Whether a ruler is being drawn on any map. */
+export function isRulerDraftActive(): boolean {
+  return cancelActiveRulerDraft !== null;
+}
+
 /** Drop the last placed point; null once nothing is left, which cancels drawing. */
 export function removeLastRulerDraftPoint(points: RulerDraftPoints): RulerDraftPoints | null {
   return points.length > 1 ? points.slice(0, -1) : null;

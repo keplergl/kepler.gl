@@ -2547,6 +2547,7 @@ export default function MapContainerFactory(
           {this._renderMapboxOverlays()}
           <Editor
             index={index || 0}
+            mapRef={this._ref}
             datasets={datasets}
             editor={editor}
             filters={this.polygonFiltersSelector(this.props)}

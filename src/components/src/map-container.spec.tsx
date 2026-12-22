@@ -33,6 +33,7 @@ import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
 import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers, type Layer} from '@kepler.gl/layers';
 import {processCsvData} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
+import EditorFactory from './editor/editor';
 import MapContainerFactory from './map-container';
 import {TiltInterpolator, ViewModeTransition} from './map/view-mode-transition';
 import LayerHoverInfoFactory from './map/layer-hover-info';
@@ -40,7 +41,7 @@ import {getFlatExportLayers} from './modals/hubble-utils';
 import {StateWFiles} from 'test/helpers/mock-state';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
-import {MAX_RULER_DRAFT_POINTS} from './annotations/annotation-ruler-draft';
+import {MAX_RULER_DRAFT_POINTS, releaseRulerDraft} from './annotations/annotation-ruler-draft';
 import {DEFAULT_RULER_SMOOTHING} from '@kepler.gl/utils';
 import {
   computeDeckLayers,
@@ -1996,7 +1997,12 @@ describe('planar rotation gestures', () => {
 
 describe('ruler measuring', () => {
   const originalConfig = {...getApplicationConfig()};
-  afterEach(() => initApplicationConfig(originalConfig));
+  const maps: any[] = [];
+  afterEach(() => {
+    initApplicationConfig(originalConfig);
+    // These maps never mount, so they do not release their drawing claim themselves.
+    maps.splice(0).forEach(map => releaseRulerDraft(map._cancelRulerDraft));
+  });
 
   const mapState = {...INITIAL_MAP_STATE, width: 400, height: 300};
   const viewport = new WebMercatorViewport(mapState);
@@ -2021,6 +2027,7 @@ describe('ruler measuring', () => {
       deckGlProps: {onClick: hostOnClick},
       ...props
     });
+    maps.push(map);
     map.state = {...map.state, rulerDraft: points};
     // The instance is not mounted; apply state updates directly.
     map.setState = (update: Record<string, unknown>) => {
@@ -3811,4 +3818,66 @@ test('the final idle event resolves tiles inside the retry interval and unregist
   expect(update).toHaveBeenCalledTimes(1);
   container.componentWillUnmount();
   expect(map.off).toHaveBeenCalledWith('idle', idle);
+});
+
+test('deleting a polygon by key only affects the map that has focus', () => {
+  const EditorMap = MapContainerFactory(
+    Empty as any,
+    Empty as any,
+    EditorFactory(Empty) as any,
+    Empty as any
+  ) as any;
+  // Every map renders the same overlay id, as deck.gl does.
+  jest.spyOn(EditorMap.prototype, '_renderDeckOverlay').mockImplementation(function (this: any) {
+    return (
+      <div id="default-deckgl-overlay-wrapper">
+        <div className="deck-events-root" tabIndex={0} data-testid={this.props.id} />
+      </div>
+    );
+  });
+  const renderMap = (id: string) => {
+    const deleteFeature = jest.fn();
+    const selectedFeature = {
+      type: 'Feature',
+      id: `polygon-${id}`,
+      properties: {},
+      geometry: {type: 'Polygon', coordinates: []}
+    };
+    const map = (
+      <EditorMap
+        key={id}
+        id={id}
+        index={0}
+        theme={theme}
+        mapState={{...INITIAL_MAP_STATE, width: 400, height: 300}}
+        mapStyle={INITIAL_MAP_STYLE}
+        mapControls={INITIAL_UI_STATE.mapControls}
+        mapStateActions={{}}
+        visStateActions={{deleteFeature}}
+        uiStateActions={{}}
+        visState={{
+          ...INITIAL_VIS_STATE,
+          editor: {...INITIAL_VIS_STATE.editor, selectedFeature}
+        }}
+        generateDeckGLLayers={() => []}
+      />
+    );
+    return {map, deleteFeature, selectedFeature};
+  };
+  const first = renderMap('first');
+  const second = renderMap('second');
+  render(
+    <ThemeProvider theme={theme}>
+      <IntlProvider locale="en" messages={messages.en}>
+        {first.map}
+        {second.map}
+      </IntlProvider>
+    </ThemeProvider>
+  );
+
+  const secondRoot = screen.getByTestId('second');
+  secondRoot.focus();
+  fireEvent.keyDown(secondRoot, {key: 'Backspace', keyCode: 8});
+  expect(first.deleteFeature).not.toHaveBeenCalled();
+  expect(second.deleteFeature).toHaveBeenCalledWith(second.selectedFeature);
 });
