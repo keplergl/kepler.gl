@@ -6,6 +6,7 @@ import {fireEvent, screen} from '@testing-library/react';
 import {EDITOR_MODES} from '@kepler.gl/constants';
 import type {Feature} from '@kepler.gl/types';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {claimRulerDraft, releaseRulerDraft} from '../annotations/annotation-ruler-draft';
 import EditorFactory from './editor';
 
 const Editor = EditorFactory(() => null);
@@ -28,6 +29,7 @@ const selected: Feature = {
 
 function renderEditor() {
   const onDeleteFeature = jest.fn();
+  const onSelect = jest.fn();
   renderWithTheme(
     <>
       <div id="default-deckgl-overlay-wrapper" tabIndex={0} data-testid="wrapper">
@@ -43,7 +45,7 @@ function renderEditor() {
         datasets={{}}
         editor={{selectedFeature: selected, mode: EDITOR_MODES.EDIT}}
         style={{}}
-        onSelect={jest.fn()}
+        onSelect={onSelect}
         onSetEditorMode={jest.fn()}
         onDeleteFeature={onDeleteFeature}
         onSetFeatureProperties={jest.fn()}
@@ -51,7 +53,7 @@ function renderEditor() {
       />
     </>
   );
-  return onDeleteFeature;
+  return {onDeleteFeature, onSelect};
 }
 
 const deleteKeys = [
@@ -60,7 +62,7 @@ const deleteKeys = [
 ];
 
 test.each(deleteKeys)('$key deletes the selected feature with deck.gl event-root focus', event => {
-  const onDeleteFeature = renderEditor();
+  const {onDeleteFeature} = renderEditor();
   const map = screen.getByTestId('map');
   map.focus();
   fireEvent.keyDown(map, event);
@@ -68,7 +70,7 @@ test.each(deleteKeys)('$key deletes the selected feature with deck.gl event-root
 });
 
 test.each(deleteKeys)('$key leaves the feature alone while typing or using another deck', event => {
-  const onDeleteFeature = renderEditor();
+  const {onDeleteFeature} = renderEditor();
   for (const target of [screen.getByRole('textbox'), screen.getByTestId('unrelated-deck')]) {
     target.focus();
     fireEvent.keyDown(target, event);
@@ -77,9 +79,28 @@ test.each(deleteKeys)('$key leaves the feature alone while typing or using anoth
 });
 
 test('the legacy overlay wrapper still supports deletion', () => {
-  const onDeleteFeature = renderEditor();
+  const {onDeleteFeature} = renderEditor();
   const wrapper = screen.getByTestId('wrapper');
   wrapper.focus();
   fireEvent.keyDown(wrapper, deleteKeys[0]);
+  expect(onDeleteFeature).toHaveBeenCalledWith(selected);
+});
+
+test('keys leave the selected feature alone until ruler drawing ends', () => {
+  const {onDeleteFeature, onSelect} = renderEditor();
+  const map = screen.getByTestId('map');
+  const cancelDraft = jest.fn();
+  map.focus();
+  claimRulerDraft(cancelDraft);
+  try {
+    for (const event of [...deleteKeys, {key: 'Escape', keyCode: 27}]) {
+      fireEvent.keyDown(map, event);
+    }
+    expect(onDeleteFeature).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  } finally {
+    releaseRulerDraft(cancelDraft);
+  }
+  fireEvent.keyDown(map, deleteKeys[0]);
   expect(onDeleteFeature).toHaveBeenCalledWith(selected);
 });

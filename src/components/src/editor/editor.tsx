@@ -22,6 +22,7 @@ import {Feature as EditableFeature, Polygon} from '@deck.gl-community/editable-l
 import {Datasets} from '@kepler.gl/table';
 import {isExtractableLayer} from '@kepler.gl/utils';
 
+import {isRulerDraftActive} from '../annotations/annotation-ruler-draft';
 import {RootContext} from '../context';
 
 const DECKGL_RENDER_LAYER = 'default-deckgl-overlay-wrapper';
@@ -185,6 +186,9 @@ export default function EditorFactory(
     };
 
     _onKeyPressed = (event: KeyboardEvent) => {
+      // Backspace and Escape undo ruler points while measuring, even from another split map.
+      if (isRulerDraftActive()) return;
+
       const isEscape = event.keyCode === KeyEvent.DOM_VK_ESCAPE || event.key === 'Escape';
       if (isEscape && !this.isTypingTarget(event.target)) {
         const drawing = EditorLayerUtils.isDrawingActive(true, this.props.editor.mode);
