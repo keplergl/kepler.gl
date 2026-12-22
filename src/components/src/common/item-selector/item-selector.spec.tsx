@@ -10,7 +10,8 @@ import {theme} from '@kepler.gl/styles';
 
 import {messages} from '@kepler.gl/localization';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
-import ItemSelector from './item-selector';
+import ItemSelector, {ItemSelectorProps} from './item-selector';
+import Typeahead from './typeahead';
 import FieldSelectorFactory from '../field-selector';
 
 beforeAll(() => {
@@ -163,6 +164,45 @@ describe('ItemSelector', () => {
         expect(onChange).not.toHaveBeenCalled();
       }
     );
+  });
+
+  test('uses a custom filter and search callback with the query and options', async () => {
+    const filter = (query: string, option: unknown) => String(option).startsWith(query);
+    const search = <T,>(query: string, options: readonly T[]) =>
+      options.filter(option => filter(query, option)).reverse();
+    const filterOption: React.ComponentProps<typeof Typeahead>['filterOption'] = filter;
+    const searchOptions: React.ComponentProps<typeof Typeahead>['searchOptions'] = search;
+    const callbacks: Pick<ItemSelectorProps<string>, 'filterOption' | 'searchOptions'> = {
+      filterOption,
+      searchOptions
+    };
+    const onChange = jest.fn();
+    const user = userEvent.setup();
+    const selector = (useSearch: boolean) => (
+      <IntlProvider locale="en" messages={messages.en}>
+        <ItemSelector
+          options={['Alpha', 'Beta', 'Berlin']}
+          selectedItems="Alpha"
+          onChange={onChange}
+          multiSelect={false}
+          filterOption={useSearch ? undefined : callbacks.filterOption}
+          searchOptions={useSearch ? callbacks.searchOptions : undefined}
+        />
+      </IntlProvider>
+    );
+    const view = renderWithTheme(selector(false));
+    await user.click(screen.getByText('Alpha'));
+    await user.type(screen.getByPlaceholderText('Search'), 'Be');
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    expect(screen.getByText('Berlin')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByPlaceholderText('Search'), {key: 'Enter', keyCode: 13});
+    expect(onChange).toHaveBeenLastCalledWith('Beta');
+
+    view.rerender(selector(true));
+    await user.click(screen.getByText('Alpha'));
+    await user.type(screen.getByPlaceholderText('Search'), 'Be');
+    fireEvent.keyDown(screen.getByPlaceholderText('Search'), {key: 'Enter', keyCode: 13});
+    expect(onChange).toHaveBeenLastCalledWith('Berlin');
   });
 
   test('keeps disabled single selectors out of the tab order and blocks keyboard opening', async () => {

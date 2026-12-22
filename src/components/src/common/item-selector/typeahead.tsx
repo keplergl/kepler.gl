@@ -147,8 +147,8 @@ interface TypeaheadProps {
   onKeyUp?: KeyboardEventHandler<HTMLDivElement>;
   onFocus?: (event: React.FocusEvent<HTMLDivElement>) => void;
   onBlur?: (event: React.FocusEvent<HTMLInputElement>) => void;
-  filterOption?: string | ((o: Option, s: string) => boolean);
-  searchOptions?: (o: Option, s: string) => boolean;
+  filterOption?: string | ((query: string, option: Option) => boolean);
+  searchOptions?: (query: string, options: ReadonlyArray<Option>) => ReadonlyArray<Option>;
   displayOption?: string | ((o: Option) => string);
   inputDisplayOption?: string | ((o: Option) => string);
   formInputOption?: string | ((o: Option) => string);
