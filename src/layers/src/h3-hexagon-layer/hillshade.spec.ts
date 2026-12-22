@@ -122,3 +122,27 @@ test.each([new Int64(), new Uint64()])(
     expect(sample()).toEqual(fill);
   }
 );
+
+test('H3 coverage rendering supplies its own deck.gl component name', () => {
+  const table = new KeplerTable({info: {id: 'cells'}, color: [0, 0, 0]}).updateSchema({
+    fields: [{name: 'hex_id', type: 'h3'}],
+    rows: [[id]]
+  });
+  const layer = new HexagonIdLayer({
+    id: 'coverage',
+    dataId: table.id,
+    columns: {hex_id: {value: 'hex_id', fieldIdx: 0}}
+  });
+  const data = layer.formatLayerData({cells: table}, {});
+  const [deck] = layer.renderLayer({
+    data,
+    dataset: table,
+    gpuFilter: table.gpuFilter,
+    visible: true,
+    idx: 0,
+    layerCallbacks: {},
+    interactionConfig: {brush: {enabled: false, config: {size: 1}}, tooltip: {enabled: false}},
+    mapState: {zoom: 7, latitude: 20, longitude: -157, width: 1280, height: 720}
+  });
+  expect(deck.constructor).toHaveProperty('componentName', 'H3HexagonLayerWithCoverage');
+});
