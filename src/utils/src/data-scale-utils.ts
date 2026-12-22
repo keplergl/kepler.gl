@@ -754,8 +754,11 @@ export function initCustomPaletteByCustomScale({
   colorBreaks: ColorBreakOrdinal[] | null;
 }): ColorUI['customPalette'] {
   const customPaletteName = `color.customPalette.${scale}.${field?.name || 'point-count'}`;
-  // reuse range.colorMap if the field and scale not changed
-  const reuseColorMap = range.colorMap && range.name === customPaletteName && range.type === scale;
+  // Generated names identify the field. Named palettes carry an explicit mapping
+  // and should retain it when editing the same scale.
+  const generatedName = range.name?.startsWith('color.customPalette.');
+  const reuseColorMap =
+    range.colorMap && range.type === scale && (!generatedName || range.name === customPaletteName);
   const colorMap = reuseColorMap
     ? range.colorMap
     : scale === SCALE_TYPES.customOrdinal && ordinalDomain
@@ -767,8 +770,9 @@ export function initCustomPaletteByCustomScale({
 
   // update custom breaks
   const customPalette: ColorUI['customPalette'] = {
-    category: 'Custom',
-    name: customPaletteName,
+    ...(reuseColorMap ? range : {}),
+    category: reuseColorMap ? range.category ?? 'Custom' : 'Custom',
+    name: reuseColorMap ? range.name ?? customPaletteName : customPaletteName,
     type: scale,
     colorMap,
     colors: colors || []

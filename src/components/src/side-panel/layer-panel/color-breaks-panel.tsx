@@ -10,6 +10,7 @@ import {
   ColorBreakOrdinal,
   colorBreaksToColorMap,
   colorMapToColorBreaks,
+  colorMapToCategoricalColorBreaks,
   isNumericColorBreaks as notOrdinalColorBreaks
 } from '@kepler.gl/utils';
 import React, {useCallback, useMemo, useEffect} from 'react';
@@ -155,10 +156,20 @@ function ColorBreaksPanelFactory(
     const {customPalette, showSketcher, colorRangeConfig} = colorUIConfig;
     const isEditingCustomBreaks = Boolean(colorRangeConfig.customBreaks);
 
-    const currentBreaks = useMemo(
-      () => (isEditingCustomBreaks ? colorMapToColorBreaks(customPalette.colorMap) : colorBreaks),
-      [customPalette.colorMap, isEditingCustomBreaks, colorBreaks]
-    );
+    // Once the editor is closed, the active range is the source of truth.
+    // The temporary customPalette may be empty after loading a saved map.
+    const activePalette = range ?? customPalette;
+    const currentBreaks = useMemo(() => {
+      const palette = isEditingCustomBreaks
+        ? customPalette
+        : isCustomBreaks && !colorBreaks?.length
+        ? activePalette
+        : undefined;
+      if (!palette) return colorBreaks;
+      return palette.type === SCALE_TYPES.customOrdinal
+        ? colorMapToCategoricalColorBreaks(palette.colorMap)
+        : colorMapToColorBreaks(palette.colorMap);
+    }, [activePalette, customPalette, isEditingCustomBreaks, isCustomBreaks, colorBreaks]);
 
     // Update layers on editing custom breaks
     useEffect(() => {
@@ -175,9 +186,10 @@ function ColorBreaksPanelFactory(
       setColorUI({
         colorRangeConfig: {
           customBreaks: true
-        }
+        },
+        ...(range?.colorMap ? {customPalette: range} : {})
       });
-    }, [setColorUI]);
+    }, [setColorUI, range]);
 
     const closeEditor = useCallback(() => {
       setColorUI({
@@ -230,7 +242,7 @@ function ColorBreaksPanelFactory(
 
     return (
       <ColorBreaksPanelWrapper>
-        {dataset && allBins.length > 1 && notOrdinalColorBreaks(colorBreaks) ? (
+        {dataset && allBins.length > 1 && notOrdinalColorBreaks(currentBreaks) ? (
           <ColumnStatsChart
             colorField={colorField}
             dataset={dataset}
@@ -256,17 +268,17 @@ function ColorBreaksPanelFactory(
               onApply={onApplyCustomPalette}
               onCancel={onClickCancel}
             />
-          ) : currentBreaks && allBins.length > 1 && notOrdinalColorBreaks(colorBreaks) ? (
+          ) : notOrdinalColorBreaks(currentBreaks) ? (
             <ColorBreaksDisplay
               currentBreaks={currentBreaks}
               onEdit={isCustomBreaks ? onClickEditCustomBreaks : null}
             />
-          ) : (isCustomBreaks || customPalette.type === SCALE_TYPES.customOrdinal) &&
-            customPalette.colorMap &&
-            customPalette.name?.endsWith(colorField.name) ? (
+          ) : isCustomBreaks &&
+            activePalette.type === SCALE_TYPES.customOrdinal &&
+            activePalette.colorMap ? (
             <CategoricalColorDisplay
-              colorMap={customPalette.colorMap}
-              onEdit={isCustomBreaks ? onClickEditCustomBreaks : null}
+              colorMap={activePalette.colorMap}
+              onEdit={onClickEditCustomBreaks}
             />
           ) : null}
         </StyledColorBreaksPanel>
