@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import styled from 'styled-components';
 import classnames from 'classnames';
 import {FormattedMessage} from 'react-intl';
@@ -25,6 +25,8 @@ export type LayerConfigGroupProps = {
   description?: string;
   collapsible?: boolean;
   expanded?: boolean;
+  /** Opens the mounted group when this value changes while `expanded` is true. Never closes it. */
+  expandKey?: string | null;
   disabled?: boolean;
   onChange?: (newVisConfig: Partial<LayerVisConfig>) => void;
   IconComponent?: React.ElementType;
@@ -164,12 +166,20 @@ function LayerConfigGroupFactory(
     description = '',
     disabled = false,
     expanded = false,
+    expandKey,
     IconComponent = VertThreeDots
   }) => {
     const [collapsed, toggleCollapsed] = useState(!expanded);
     const onToggleCollapsed = useCallback(() => {
       collapsible && toggleCollapsed(!collapsed);
     }, [collapsed, toggleCollapsed, collapsible]);
+
+    const prevExpandKey = useRef(expandKey);
+    useEffect(() => {
+      if (prevExpandKey.current === expandKey) return;
+      prevExpandKey.current = expandKey;
+      if (expanded) toggleCollapsed(false);
+    }, [expandKey, expanded]);
 
     return (
       <StyledLayerConfigGroup className={classnames('layer-config-group', {collapsed, disabled})}>

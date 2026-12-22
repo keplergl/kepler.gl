@@ -3318,7 +3318,12 @@ export default function LayerConfiguratorFactory(
             // TODO figure out handler type. String or return type of layer.layerInfoModal ?
             <HowToButton onClick={() => openModal(layer.layerInfoModal as any)} />
           ) : null}
-          <LayerConfigGroup label={'layer.basic'} collapsible expanded={!layer.hasAllColumns()}>
+          <LayerConfigGroup
+            label={'layer.basic'}
+            collapsible
+            expanded={!layer.hasAllColumns()}
+            expandKey={config.dataId}
+          >
             <SourceDataSelector
               datasets={sourceDataSelectorOptions}
               id={layer.id}
