@@ -1524,6 +1524,60 @@ describe('annotation placement during map initialization', () => {
   });
   afterEach(() => jest.useRealTimers());
 
+  test('a host can opt out of annotation rendering while keeping annotations in the map', () => {
+    const mapState = {...INITIAL_MAP_STATE, width: 800, height: 600};
+    const ref = createRef<any>();
+    const visState = visStateUpdaters.addAnnotationUpdater(
+      INITIAL_VIS_STATE,
+      addAnnotation({anchorPoint: [mapState.longitude, mapState.latitude]})
+    );
+    const pane = (renderAnnotationOverlay?: boolean) => (
+      <MapViewStateContextProvider mapState={mapState}>
+        <MapContainer
+          ref={ref}
+          mapState={mapState}
+          mapStyle={INITIAL_MAP_STYLE}
+          visState={visState}
+          mapControls={INITIAL_UI_STATE.mapControls}
+          visStateActions={{}}
+          uiStateActions={{}}
+          mapStateActions={{updateMap: jest.fn()}}
+          renderAnnotationOverlay={renderAnnotationOverlay}
+        >
+          {renderAnnotationOverlay === false ? <div>Host annotation</div> : null}
+        </MapContainer>
+      </MapViewStateContextProvider>
+    );
+    const {container, rerender} = render(pane(), {
+      wrapper: ({children}) => (
+        <ThemeProvider theme={theme}>
+          <IntlProvider locale="en" messages={messages.en}>
+            {children}
+          </IntlProvider>
+        </ThemeProvider>
+      )
+    });
+    act(() => ref.current._handleResize({width: 800, height: 600}));
+    act(() =>
+      ref.current.setState({
+        rulerDraft: [[mapState.longitude, mapState.latitude]],
+        rulerStroke: []
+      })
+    );
+    expect(container.querySelector('[data-annotation-part="shape"]')).toBeInTheDocument();
+    expect(screen.getByTestId('ruler-draft-overlay')).toBeInTheDocument();
+
+    rerender(pane(false));
+    expect(screen.getByText('Host annotation')).toBeInTheDocument();
+    expect(container.querySelector('[data-annotation-part="shape"]')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ruler-draft-overlay')).not.toBeInTheDocument();
+    expect(visState.annotations).toHaveLength(1);
+
+    rerender(pane(true));
+    expect(container.querySelector('[data-annotation-part="shape"]')).toBeInTheDocument();
+    expect(screen.getByTestId('ruler-draft-overlay')).toBeInTheDocument();
+  });
+
   test.each([
     [0, 0],
     [1, 1],
