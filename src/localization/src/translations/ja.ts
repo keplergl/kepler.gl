@@ -13,7 +13,7 @@ export default {
     strokeColor: '線の色',
     radius: '半径',
     outline: '輪郭線',
-    stroke: '線の太さ',
+    stroke: '線',
     density: '密度',
     height: '高さ',
     elevationOffset: '標高オフセット',
@@ -27,14 +27,14 @@ export default {
     selectType: 'タイプを選択',
     selectValue: '値を選択',
     enterValue: '値を入力',
-    empty: '未選択',
+    empty: '空',
     selectLayer: 'レイヤを選択',
     endTimeField: '終了時刻を選択'
   },
   misc: {
     by: '',
-    valuesIn: '値が以下に含まれる',
-    valueEquals: '値が以下に等しい',
+    valuesIn: '値が次に含まれる',
+    valueEquals: '値が次に等しい',
     dataSource: 'データソース',
     brushRadius: 'ブラシ半径 (km)',
     empty: ' '
@@ -110,8 +110,8 @@ export default {
     hoverOutlineWidth: 'ホバー時の輪郭の太さ',
     strokeColor: '線の色',
     basic: '基本設定',
-    trailLength: '痕跡の長さ',
-    trailLengthDescription: '痕跡が完全に消えるまでの秒数',
+    trailLength: '軌跡の長さ',
+    trailLengthDescription: '軌跡が完全に消えるまでの秒数',
     newLayer: '新しいレイヤ',
     elevationByDescription: 'オフの場合、高さは点の数に応じて決まります',
     colorByDescription: 'オフの場合、色は点の数に応じて決まります',
@@ -127,37 +127,37 @@ export default {
     hideNullsDescription:
       'オンにすると、塗りつぶし色の値がないフィーチャは非表示になります。オフの場合は灰色で表示されます。',
     type: {
-      point: 'point',
-      arc: 'arc',
-      line: 'line',
-      grid: 'grid',
-      hexbin: 'hexbin',
-      polygon: 'polygon',
+      point: 'ポイント',
+      arc: 'アーク',
+      line: 'ライン',
+      grid: 'グリッド',
+      hexbin: '六角形ビン',
+      polygon: 'ポリゴン',
       geojson: 'geojson',
-      cluster: 'cluster',
-      icon: 'icon',
-      heatmap: 'heatmap',
-      hexagon: 'hexagon',
+      cluster: 'クラスター',
+      icon: 'アイコン',
+      heatmap: 'ヒートマップ',
+      hexagon: '六角形',
       hexagonid: 'H3',
-      trip: 'trip',
+      trip: 'トリップ',
       s2: 'S2',
       geohash: 'GeoHash',
-      flowfield: 'Flow Field',
+      flowfield: 'フローフィールド',
       '3d': '3D',
-      flow: 'flow',
-      vectortile: 'vector tile',
-      rastertile: 'raster tile',
+      flow: 'フロー',
+      vectortile: 'ベクタータイル',
+      rastertile: 'ラスタータイル',
       wms: 'WMS',
-      tile3d: '3D tile'
+      tile3d: '3D タイル'
     },
     wms: {
-      hover: 'Value:'
+      hover: '値:'
     },
     layerUpdateError:
       'レイヤ更新中にエラーが発生しました: {errorMessage}。入力データの形式が正しいことを確認してください。',
     interaction: 'インタラクション',
-    heatmap: 'Heatmap',
-    aggregation: 'Aggregation'
+    heatmap: 'ヒートマップ',
+    aggregation: '集計'
   },
   layerVisConfigs: {
     angle: '角度',
@@ -167,14 +167,14 @@ export default {
     fixedRadius: '半径をメートルで固定',
     fixedRadiusDescription: '半径をメートル単位の絶対半径に変換します（例: 5 → 5メートル）',
     radiusRange: '半径の範囲',
-    clusterRadius: 'クラスターの範囲[ピクセル]',
+    clusterRadius: 'クラスターの半径[ピクセル]',
     radiusRangePixels: '半径の範囲[ピクセル]',
     minClusterSize: 'クラスターあたりの最小ポイント数',
     minClusterSizeDescription:
       'これより少ないポイント数のクラスターを非表示にします。例: 2 で単一ポイントのクラスターを除外',
     billboard: 'ビルボードモード',
     billboardDescription: 'ジオメトリをカメラに向けます',
-    fadeTrail: 'フェージングパス',
+    fadeTrail: '軌跡をフェード',
     opacity: '不透明度',
     coverage: 'カバー率',
     outline: '輪郭線',
@@ -182,13 +182,13 @@ export default {
     stroke: '線',
     strokeColor: '線の色',
     strokeColorRange: '線の色の範囲',
-    targetColor: 'Targetの色',
+    targetColor: '終点の色',
     colorAggregation: '色の集計',
     heightAggregation: '高さの集計',
-    weightAggregation: 'Weight Aggregation',
+    weightAggregation: '重みの集計',
     resolutionRange: '解像度の範囲',
     sizeScale: 'サイズのスケール',
-    worldUnitSize: 'World Unit Size',
+    worldUnitSize: 'ワールド単位のサイズ',
     elevationScale: '標高のスケール',
     elevationOffset: '標高オフセット',
     elevationOffsetDescription: '押し出したポリゴンを地面から持ち上げます（高さと同じ単位）',
@@ -201,13 +201,13 @@ export default {
     highPrecisionRendering: '高精度レンダリング',
     highPrecisionRenderingDescription: '高精度にすると速度は低下します',
     height: '高さ',
-    heightDescription: '3Dビューに切り替えるには画面右上のボタンをクリックします',
+    heightDescription: '3Dビューに切り替えるには地図右上のボタンをクリックします',
     fill: '塗りつぶし',
     enablePolygonHeight: 'ポリゴンの高さを有効にする',
     showWireframe: 'ワイヤーフレームを表示',
     weightIntensity: '重みづけの強さ',
-    intensity: 'Intensity',
-    threshold: 'Threshold',
+    intensity: '強度',
+    threshold: 'しきい値',
     zoomScale: 'ズームのスケール',
     heightRange: '高さの範囲',
     heightMultiplier: '高さ乗数',
@@ -216,7 +216,8 @@ export default {
     fixedElevation: '固定標高',
     fixedElevationDescription: '標高オフセットを変更せずに使用する',
     allowHover: 'ツールチップを表示',
-    allowHoverDescription: 'レイヤー要素にホバーしたときにツールチップを表示または非表示にする',
+    allowHoverDescription:
+      'レイヤのフィーチャにホバーしたときにツールチップを表示または非表示にする',
     flow: {
       fade: 'フェード',
       fadeEnabled: 'フェード',
@@ -307,7 +308,7 @@ export default {
     distanceFog:
       'カメラからの深度に基づいて遠くのオブジェクトをフォグカラーにフェードさせ、奥行き感を高めます。密度、開始距離、範囲、フォグカラーを制御します。',
     surfaceFog:
-      '地形表面の上の特定の高度にフォグレイヤをレンダリングします。高度、遷移の厚さ、密度、色、オプションのノイズパターンを調整します。'
+      '設定した高度に霧または反射する水面をレンダリングします。高度、遷移の厚さ、密度、色を調整します。'
   },
   layerConfiguration: {
     defaultDescription: '選択されたフィールドに基づいて{property}を計算します',
@@ -356,8 +357,8 @@ export default {
   tooltip: {
     hideLayer: 'レイヤを非表示',
     showLayer: 'レイヤを表示',
-    hideFeature: 'フィーチャーを非表示',
-    showFeature: 'フィーチャーを表示',
+    hideFeature: 'フィーチャを非表示',
+    showFeature: 'フィーチャを表示',
     hide: '非表示にする',
     show: '表示する',
     removeLayer: 'レイヤを削除',
@@ -377,9 +378,9 @@ export default {
     selectLocale: '言語設定',
     switchToLightTheme: 'ライトテーマに切り替え',
     switchToDarkTheme: 'ダークテーマに切り替え',
-    switchToSpaceTheme: 'Spaceテーマに切り替え',
-    showAiAssistantPanel: 'AI 助手パネルを表示',
-    hideAiAssistantPanel: 'AI 助手パネルを非表示',
+    switchToSpaceTheme: 'スペーステーマに切り替え',
+    showAiAssistantPanel: 'AI アシスタントを表示',
+    hideAiAssistantPanel: 'AI アシスタントを非表示',
     hideLayerPanel: 'レイヤパネルを非表示',
     showLayerPanel: 'レイヤパネルを表示',
     moveToTop: 'データレイヤの手前に移動',
@@ -388,8 +389,8 @@ export default {
     timePlayback: '時系列で再生',
     cloudStorage: 'クラウドストレージ',
     '3DMap': '3D地図',
-    animationByWindow: '時間枠を移動',
-    animationByIncremental: '時間枠を増加',
+    animationByWindow: '移動する時間枠',
+    animationByIncremental: '累積する時間枠',
     animationByInterval: '間隔ごとに進む',
     previousInterval: '前の区間',
     nextInterval: '次の区間',
@@ -400,9 +401,9 @@ export default {
     export: 'エクスポート',
     resetAfterError: 'エラー後にレイヤを有効にしてみる',
     removeBaseMapStyle: 'ベースマップスタイルを削除',
-    timeFilterSync: '別のデータセットの列と同期',
-    syncTimelineStart: '現在のフィルタ期間の開始',
-    syncTimelineEnd: '現在のフィルタ期間の終了',
+    timeFilterSync: '同期フィルターを追加',
+    syncTimelineStart: '現在のフィルター期間の開始',
+    syncTimelineEnd: '現在のフィルター期間の終了',
     showEffectPanel: 'エフェクトパネルを表示',
     hideEffectPanel: 'エフェクトパネルを非表示',
     showChartPanel: 'チャートを表示',
@@ -411,13 +412,13 @@ export default {
     hideAnnotationPanel: 'アノテーションを非表示',
     removeAnnotation: 'アノテーションを削除',
     duplicateAnnotation: 'アノテーションを複製',
-    hideAnnotation: 'アノテーションを隠す',
+    hideAnnotation: 'アノテーションを非表示',
     showAnnotation: 'アノテーションを表示',
     annotationSettings: 'アノテーション設定',
     removeEffect: 'エフェクトを削除',
     disableEffect: 'エフェクトを無効化',
     effectSettings: 'エフェクト設定',
-    editLayerJson: 'レイヤーJSONを編集',
+    editLayerJson: 'レイヤJSONを編集',
     editFilterJson: 'フィルターJSONを編集',
     editEffectJson: 'エフェクトJSONを編集',
     editViewportJson: 'ビューポートJSONを編集',
@@ -447,17 +448,17 @@ export default {
     ...LOCALES
   },
   editor: {
-    filterLayer: 'レイヤをフィルタ',
+    filterLayer: 'レイヤをフィルター',
     filterLayerDisabled: 'ポリゴン以外のジオメトリはフィルタリングに使用できません',
     copyGeometry: 'ジオメトリをコピー',
     extractData: 'データを抽出',
-    extractFromLayer: '{layerName} レイヤーから',
+    extractFromLayer: '{layerName} レイヤから',
     editProperties: 'プロパティを編集',
     propertyName: 'プロパティ',
     propertyValue: '値',
     removeProperty: 'プロパティを削除',
-    polygonFilter: 'ポリゴンフィルタ',
-    noLayersToFilter: 'フィルタするレイヤがありません',
+    polygonFilter: 'ポリゴンフィルター',
+    noLayersToFilter: 'フィルターするレイヤがありません',
     noLayersToExtract: '抽出できるレイヤがありません'
   },
   exportVideoModal: {
@@ -496,7 +497,7 @@ export default {
       resolutionDescription: '印刷には高解像度が適しています。',
       resolutionPlaceholder: '解像度を選択...',
       mapLegendTitle: '地図の凡例',
-      mapLegendAdd: '地図に判例を追加',
+      mapLegendAdd: '地図に凡例を追加',
       chartsTitle: 'チャート',
       chartsAdd: '地図にチャートを追加'
     },
@@ -510,11 +511,11 @@ export default {
       allDatasets: '全て',
       dataTypeTitle: 'データ形式',
       dataTypeSubtitle: 'エクスポートしたいデータ形式を選択します',
-      filterDataTitle: 'データのフィルタ',
+      filterDataTitle: 'データのフィルター',
       filterDataSubtitle:
-        '元データ（フィルタなし）とフィルタ済データのどちらをエクスポートするか選択します',
-      filteredData: 'フィルタ済データ',
-      unfilteredData: '元データ',
+        '元データ（フィルターなし）とフィルター済データのどちらをエクスポートするか選択します',
+      filteredData: 'フィルター済データ',
+      unfilteredData: 'フィルターなしのデータ',
       fileCount: '{fileCount}個のファイル',
       rowCount: '{rowCount}行',
       tiledDatasetWarning: '* タイルデータセットのデータエクスポートはサポートされていません'
@@ -532,11 +533,11 @@ export default {
       publishSubtitle5: '非公開のスタイルを使用するには、自身の',
       publishSubtitle6: 'アクセストークン',
       publishSubtitle7:
-        'をここに入力します。*kepler.glはクライアント上で動作するため、データは自身のブラウザに保持されます。',
+        'をここに入力します。*kepler.glはクライアント上で動作するため、データはご自身のブラウザに保持されます。',
       exampleToken: '例) pk.abcdefg.xxxxxx',
       pasteTitle: '1. スタイルのURLをペースト',
       pasteSubtitle0: 'スタイルのURLはMapboxの',
-      pasteSubtitle1: 'What is a',
+      pasteSubtitle1: '次の説明を参照：',
       pasteSubtitle2: 'スタイルURL',
       pasteSubtitle3: 'を指定するか、Mapbox GLの仕様に沿ったstyle.jsonのURLを指定します：',
       pasteSubtitle4: 'Mapbox GL スタイル仕様',
@@ -578,18 +579,18 @@ export default {
         tokenSecurityWarning:
           '* 警告：MapboxトークンはエクスポートされたHTMLファイルに埋め込まれます。このファイルにアクセスできる人は誰でもトークンを確認・使用できます。可能な場合はURL制限付きのスコープトークンを使用してください。',
         tokenDisclaimer: 'Mapboxのトークンは下記の方法に従って後から変更することも可能です：',
-        tokenUpdate: '既存の地図のトークンを更新する方法',
+        tokenUpdate: 'トークンの更新方法を見る',
         modeTitle: '地図のモード',
-        modeSubtitle1: '地図のモードを選択します。詳細は',
-        modeSubtitle2: 'こちら',
+        modeSubtitle1: '閲覧者ができる操作を選択します。',
+        modeSubtitle2: '詳細',
         modeDescription: 'ユーザーに地図の{mode}を許可',
-        read: '閲覧',
-        edit: '編集'
+        read: '閲覧のみ',
+        edit: '閲覧と編集'
       },
       json: {
         configTitle: '地図の設定',
         configDisclaimer:
-          '地図の設定はjsonファイルに収められます。他のアプリケーションでkepler.glを使用する場合、この設定をコピーペーストすることが可能です：',
+          '地図の設定はJsonファイルに含まれます。ご自身のアプリケーションでkepler.glを使用している場合、この設定をコピーして次に渡すことができます：',
         selection:
           '現在の地図データと設定を単一のjsonファイルに出力します。このファイルをkepler.glにアップロードすることで、同じ地図を後から開くことが可能になります。',
         disclaimer:
@@ -607,13 +608,10 @@ export default {
       storage: 'ストレージからロード'
     },
     tripInfo: {
-      title: '移動アニメーションを有効にする方法',
+      title: 'GeoJsonからトリップを作成',
       description1:
-        '経路をアニメーション化するには、geoJSONデータはfeatureのgeometryとして `LineString` を含む必要があります。また、LineStringの座標は4つの要素を',
-      code: ' [経度, 緯度, 標高, timestamp] ',
-      description2:
-        'という形式（最後にタイムスタンプを含む）で保持する必要があります。タイムスタンプの形式は、 UNIX時間の秒単位（例: `1564184363`）またはミリ秒単位（例: `1564184363000`）が有効です。',
-      example: '例：',
+        '経路をアニメーション化するには、GeoJSONデータのフィーチャのジオメトリに `LineString` が含まれ、LineStringの座標が次の形式の4つの要素を持つ必要があります\n```json\n[longitude, latitude, altitude, timestamp]\n```\n4番目の要素はタイムスタンプです。有効なタイムスタンプ形式は、`1564184363` のような秒単位のunix時間、または `1564184363000` のようなミリ秒単位のunix時間です。',
+      example: 'GeoJSONの例',
       titleTable: 'ポイントリストからトリップを作成',
       descriptionTable1:
         'トリップは緯度と経度のポイントリストを結合し、タイムスタンプで並べ替え、一意のIDでグループ化して作成できます。'
@@ -628,7 +626,7 @@ export default {
       icons: 'アイコン一覧'
     },
     polygonInfo: {
-      title: 'GeoJSON機能からポリゴンレイヤを作成',
+      title: 'GeoJSONフィーチャからポリゴンレイヤを作成',
       titleTable: 'ポイントからパスを作成',
       descriptionTable: `パスは緯度と経度のポイントリストを結合し、インデックスフィールド（例：タイムスタンプ）で並べ替え、一意のIDでグループ化して作成できます。
 
@@ -639,7 +637,7 @@ export default {
   - **alt**: - *任意*&nbsp;- ポイントの高度
   - **sort by**: - *任意*&nbsp;- \`sort by\` 列はポイントの並べ替えに使用されます。指定しない場合、ポイントは行インデックス順に並べ替えられます。
 `,
-      exampleTable: 'Example CSV'
+      exampleTable: 'CSVの例'
     },
     storageMapViewer: {
       lastModified: '最終編集：{lastUpdated} 前',
@@ -660,7 +658,7 @@ export default {
   },
   header: {
     visibleLayers: '表示中のレイヤ',
-    layerLegend: 'レイヤ判例',
+    layerLegend: '凡例',
     annotations: 'アノテーション',
     charts: 'チャート'
   },
@@ -669,10 +667,10 @@ export default {
     brush: 'ブラシ',
     coordinate: '座標',
     annotation: 'アノテーション',
-    addAnnotation: '注釈を追加',
+    addAnnotation: 'アノテーションを追加',
     measureDistance: '距離を測定',
-    showAnnotations: '注釈を表示',
-    hideAnnotations: '注釈を非表示',
+    showAnnotations: 'アノテーションを表示',
+    hideAnnotations: 'アノテーションを非表示',
     copyCoordinate: '座標をコピー',
     coordinateCopied: 'コピーしました',
     geocoder: 'ジオコーダー',
@@ -680,47 +678,47 @@ export default {
     legendHint: '凡例に表示するレイヤを選びます。マップ上のレイヤはそのままです。',
     legendEmpty: 'レイヤを追加すると、凡例に表示する項目を選べます。',
     legendHiddenByGroup: 'グループが凡例から除外されているため非表示です',
-    legendHideInvisible: '非表示のレイヤを凡例から隠す',
+    legendHideInvisible: '非表示のレイヤを凡例に表示しない',
     legendAllLayers: 'すべてのレイヤ'
   },
   layerBlending: {
     title: 'レイヤのブレンド',
-    additive: 'additive',
-    normal: 'normal',
-    subtractive: 'subtractive'
+    additive: '加算',
+    normal: '通常',
+    subtractive: '減算'
   },
   overlayBlending: {
     title: 'マップオーバーレイブレンド',
     description: 'レイヤとベースマップをブレンドして両方を表示します。',
     screen: 'ダークベースマップ',
-    normal: 'ノーマル',
+    normal: '通常',
     darken: 'ライトベースマップ'
   },
   columns: {
     title: '列',
     lat: '緯度',
     lng: '経度',
-    altitude: '標高',
+    altitude: '高度',
     alt: '高度',
     id: 'id',
     timestamp: '時間',
     icon: 'アイコン',
     geojson: 'geojson',
     geoarrow: 'geoarrow',
-    geoarrow0: 'geoarrow ソース',
-    geoarrow1: 'geoarrow ターゲット',
+    geoarrow0: 'geoarrow 始点',
+    geoarrow1: 'geoarrow 終点',
     token: 'トークン',
     sortBy: '並べ替え',
     neighbors: '隣接',
     arc: {
-      lat0: '出発 緯度',
-      lng0: '出発 経度',
-      lat1: '到着 緯度',
-      lng1: '到着 経度'
+      lat0: '始点の緯度または六角形ID',
+      lng0: '始点の経度または六角形ID',
+      lat1: '終点の緯度または六角形ID',
+      lng1: '終点の経度または六角形ID'
     },
     line: {
-      alt0: '出発 標高',
-      alt1: '到着 標高'
+      alt0: '始点の高度',
+      alt1: '終点の高度'
     },
     grid: {
       worldUnitSize: 'グリッドサイズ (km)'
@@ -728,19 +726,19 @@ export default {
     hexagon: {
       worldUnitSize: '六角形の半径 (km)'
     },
-    hex_id: 'hex id',
+    hex_id: '六角形ID',
     flow: {
       source: {
-        lat: '出発 緯度',
-        lng: '出発 経度',
-        name: '出発名',
-        h3: '出発 H3'
+        lat: '始点の緯度',
+        lng: '始点の経度',
+        name: '始点の名称',
+        h3: '始点の H3'
       },
       target: {
-        lat: '到着 緯度',
-        lng: '到着 経度',
-        name: '到着名',
-        h3: '到着 H3'
+        lat: '終点の緯度',
+        lng: '終点の経度',
+        name: '終点の名称',
+        h3: '終点の H3'
       },
       count: '件数'
     }
@@ -750,7 +748,7 @@ export default {
     steps: '段階数',
     type: 'タイプ',
     reversed: '反転',
-    colorBlindSafe: '色覚安全',
+    colorBlindSafe: '色覚多様性に対応',
     disableStepReason:
       'カスタムカラーブレークでは段階数を変更できません。段階を編集するにはカスタムパレットを使用してください',
     preset: 'プリセットカラー',

@@ -103,7 +103,7 @@ export default {
     propertyBasedOn: '{property} perustuen arvoon',
     color: 'Väri',
     fillColor: 'Täytön väri',
-    outline: 'ääriviiva',
+    outline: 'Ääriviiva',
     coverage: 'Kattavuus',
     stroke: 'Viiva',
     strokeWidth: 'Viivan paksuus',
@@ -115,7 +115,7 @@ export default {
     newLayer: 'uusi taso',
     elevationByDescription: 'Kun asetus on pois päältä, korkeus perustuu pisteiden määrään',
     colorByDescription: 'Kun asetus on pois päältä, väri perustuu pisteiden määrään',
-    aggregateBy: 'Aggregoi kenttä {field} by',
+    aggregateBy: 'Aggregoi kenttä {field}, menetelmä:',
     '3DModel': '3D-malli',
     '3DModelOptions': '3D-mallin asetukset',
     service: 'Palvelu',
@@ -130,18 +130,18 @@ export default {
       arc: 'kaari',
       line: 'viiva',
       grid: 'ruudukko',
-      hexbin: 'hexbin',
+      hexbin: 'heksagoniruudukko',
       polygon: 'polygoni',
       geojson: 'geojson',
       cluster: 'klusteri',
-      icon: 'kuva',
+      icon: 'kuvake',
       heatmap: 'lämpökartta',
       hexagon: 'kuusikulmio',
       hexagonid: 'H3',
       trip: 'matka',
       s2: 'S2',
       geohash: 'GeoHash',
-      flowfield: 'Flow Field',
+      flowfield: 'virtauskenttä',
       '3d': '3D',
       flow: 'virtaus',
       vectortile: 'vektoritiili',
@@ -155,26 +155,26 @@ export default {
     layerUpdateError:
       'Tason päivityksen aikana tapahtui virhe: {errorMessage}. Varmista, että syötetietojen muoto on kelvollinen.',
     interaction: 'Vuorovaikutus',
-    heatmap: 'Heatmap',
-    aggregation: 'Aggregation'
+    heatmap: 'Lämpökartta',
+    aggregation: 'Aggregointi'
   },
   layerVisConfigs: {
     angle: 'Kulma',
-    strokeWidth: 'Viivan paksuus',
+    strokeWidth: 'Viivan paksuus (pikseleinä)',
     strokeWidthRange: 'Viivan paksuuden rajat',
     radius: 'Säde',
     fixedRadius: 'Vakiosäde metreinä',
-    fixedRadiusDescription: 'Kartan säde absoluuttiseksi säteeksi metreinä, esim. 5 -> 5 metriin',
+    fixedRadiusDescription: 'Muunna säde absoluuttiseksi säteeksi metreinä, esim. 5 -> 5 metriä',
     radiusRange: 'Säteen rajat',
     clusterRadius: 'Klusterien säde pikseleinä',
     radiusRangePixels: 'Säteen rajat pikseleinä',
     minClusterSize: 'Pisteiden vähimmäismäärä klusterissa',
     minClusterSizeDescription:
       'Piilota klusterit, joissa on tätä vähemmän pisteitä, esim. 2 poistaa yhden pisteen klusterit',
-    billboard: 'Billboard -tila',
+    billboard: 'Billboard-tila',
     billboardDescription: 'Suuntaa geometria kameraa kohti',
     fadeTrail: 'Häipyvä polku',
-    opacity: 'Läpinäkyvyys',
+    opacity: 'Peittävyys',
     pointSize: 'Pisteen koko',
     coverage: 'Kattavuus',
     outline: 'Ääriviiva',
@@ -185,31 +185,31 @@ export default {
     targetColor: 'Kohteen väri',
     colorAggregation: 'Värien aggregointi',
     heightAggregation: 'Korkeuden aggregointi',
-    weightAggregation: 'Weight Aggregation',
+    weightAggregation: 'Painotuksen aggregointi',
     resolutionRange: 'Resoluution rajat',
     sizeScale: 'Koon skaala',
-    worldUnitSize: 'Yksikkö',
-    elevationScale: 'Korottamisen skaala',
+    worldUnitSize: 'Maailmanyksikön koko',
+    elevationScale: 'Korkeusaseman skaala',
     elevationOffset: 'Korkeuspoikkeama',
     elevationOffsetDescription:
       'Nosta pursotetut polygoni irti maasta (samat yksiköt kuin korkeus)',
     elevationOffsetRange: 'Korkeuspoikkeaman rajat',
-    enableElevationZoomFactor: 'Käytä korkeuden zoomauskerrointa',
+    enableElevationZoomFactor: 'Käytä korkeusaseman zoomauskerrointa',
     enableElevationZoomFactorDescription:
-      'Säädä korkeus / korkeus nykyisen zoomauskertoimen perusteella',
+      'Säädä korkeutta / korkeusasemaa nykyisen zoomauskertoimen perusteella',
     enableHeightZoomFactor: 'Käytä korkeuden zoomauskerrointa',
     heightScale: 'Korkeuden skaala',
-    coverageRange: 'Peittävyyden rajat',
+    coverageRange: 'Kattavuuden rajat',
     highPrecisionRendering: 'Tarkka renderöinti',
     highPrecisionRenderingDescription: 'Tarkka renderöinti johtaa hitaampaan suorittamiseen',
     height: 'Korkeus',
     heightDescription: 'Klikkaa oikeasta ylänurkasta nappia vaihtaaksesi 3D-näkymään',
     fill: 'Täyttö',
-    enablePolygonHeight: 'Salli polygonien korkeus',
+    enablePolygonHeight: 'Ota polygonien korkeus käyttöön',
     showWireframe: 'Näytä rautalankamalli',
     weightIntensity: 'Painotuksen intensiteetti',
-    intensity: 'Intensity',
-    threshold: 'Threshold',
+    intensity: 'Intensiteetti',
+    threshold: 'Kynnysarvo',
     zoomScale: 'Zoomausskaala',
     heightRange: 'Korkeuden rajat',
     heightMultiplier: 'Korkeuskerroin',
@@ -218,8 +218,7 @@ export default {
     fixedElevation: 'Kiinteä korkeuspoikkeama',
     fixedElevationDescription: 'Käytä korkeuspoikkeamaa ilman muutoksia',
     allowHover: 'Näytä työkaluvihje',
-    allowHoverDescription:
-      'Näytä tai piilota työkaluvihje, kun osoitin on tason ominaisuuksien päällä',
+    allowHoverDescription: 'Näytä tai piilota työkaluvihje, kun osoitin on tason kohteiden päällä',
     flow: {
       fade: 'Häivytys',
       fadeEnabled: 'Häivytys',
@@ -309,7 +308,7 @@ export default {
     distanceFog:
       'Häivyttää kaukaisia kohteita sumuväriksi niiden syvyyden perusteella kamerasta, tehostamalla syvyysvaikutelmaa. Hallitse tiheyttä, alkuetäisyyttä, aluetta ja sumun väriä.',
     surfaceFog:
-      'Renderöi sumukerroksen tietyllä korkeudella maanpinnan yläpuolella. Säädä korkeutta, siirtymän paksuutta, tiheyttä, väriä ja valinnaista kohinakuviota.'
+      'Renderöi sumun tai heijastavan veden tietylle korkeudelle. Säädä korkeutta, siirtymän paksuutta, tiheyttä ja väriä.'
   },
   layerConfiguration: {
     defaultDescription: 'Laske suureen {property} arvo valitun kentän perusteella',
@@ -368,7 +367,7 @@ export default {
     resetAfterError: 'Yritä ottaa taso käyttöön virheen jälkeen',
     layerSettings: 'Tason asetukset',
     closePanel: 'Sulje paneeli',
-    switchToDualView: 'Vaihda kaksoiskarrtanäkymään',
+    switchToDualView: 'Vaihda kaksoiskarttanäkymään',
     selectSplitMode: 'Valitse karttanäkymätila',
     singleView: 'Yksi',
     dualView: 'Kaksois',
@@ -378,7 +377,7 @@ export default {
     DrawOnMap: 'Piirrä kartalle',
     copyAllSketches: 'Kopioi kaikki luonnokset leikepöydälle GeoJSON-muodossa',
     convertToLayer: 'Muunna luonnokset GeoJSON-tasoksi ja tyhjennä piirros',
-    selectLocale: 'Valitse kielisyys',
+    selectLocale: 'Valitse kieli',
     switchToLightTheme: 'Vaihda vaaleaan teemaan',
     switchToDarkTheme: 'Vaihda tummaan teemaan',
     switchToSpaceTheme: 'Vaihda Space-teemaan',
@@ -403,7 +402,7 @@ export default {
     pause: 'tauko',
     reset: 'nollaa',
     export: 'vie',
-    timeFilterSync: 'Synkronoi toisen aineiston sarakkeen kanssa',
+    timeFilterSync: 'Lisää synkronoitu suodatin',
     syncTimelineStart: 'Nykyisen suodattimen aikajakson alku',
     syncTimelineEnd: 'Nykyisen suodattimen aikajakson loppu',
     showEffectPanel: 'Näytä efektipaneeli',
@@ -475,7 +474,7 @@ export default {
       exportData: 'Vie aineistot',
       exportMap: 'Vie kartta',
       exportVideo: 'Vie video',
-      addCustomMapboxStyle: 'Lisää oma Mapbox-tyyli',
+      addCustomMapboxStyle: 'Lisää oma karttatyyli',
       saveMap: 'Tallenna kartta',
       shareURL: 'Jaa URL'
     },
@@ -508,11 +507,11 @@ export default {
       settings: 'Asetukset'
     },
     exportData: {
-      datasetTitle: 'Aineistot',
-      datasetSubtitle: 'Valitse aineisto, jonka aiot viedä',
+      datasetTitle: 'Aineisto',
+      datasetSubtitle: 'Valitse aineistot, jotka haluat viedä',
       allDatasets: 'Kaikki',
-      dataTypeTitle: 'Aineistojen formaatti',
-      dataTypeSubtitle: 'Valitse aineistoformaatti valitsemillesi aineistoille',
+      dataTypeTitle: 'Tietotyyppi',
+      dataTypeSubtitle: 'Valitse vietävien tietojen tyyppi',
       filterDataTitle: 'Suodata aineistoja',
       filterDataSubtitle: 'Voit viedä joko alkuperäiset aineistot tai suodatetut aineistot',
       filteredData: 'Suodatetut aineistot',
@@ -522,10 +521,11 @@ export default {
       tiledDatasetWarning: '* Tietojen vienti tiiliaineistoille ei ole tuettu'
     },
     deleteData: {
-      warning: 'aiot poistaa tämän aineiston. Aineostoa käyttävien tasojen lukumäärä: {length}'
+      warning: 'aiot poistaa tämän aineiston. Aineistoa käyttävien tasojen lukumäärä: {length}'
     },
     addStyle: {
-      publishTitle: '1. Julkaise tyylisi Mapboxissa tai anna tunniste',
+      publishTitle:
+        '2. Jos annoit vaiheessa 1 Mapbox-tyylin URL-osoitteen, julkaise tyylisi Mapboxissa tai anna käyttöoikeustunniste. (Valinnainen)',
       publishSubtitle1: 'Voit luoda oman karttatyylisi sivulla',
       publishSubtitle2: 'ja',
       publishSubtitle3: 'julkaista',
@@ -533,12 +533,12 @@ export default {
       publishSubtitle5: 'Käyttääksesi yksityistä tyyliä, liitä',
       publishSubtitle6: 'tunnisteesi',
       publishSubtitle7:
-        'tänne. *kepler.gl on client-side sovellus, data pysyy vain selaimessasi...',
+        'tänne. *kepler.gl on selaimessa toimiva sovellus, ja tiedot pysyvät selaimessasi.',
       exampleToken: 'esim. pk.abcdefg.xxxxxx',
-      pasteTitle: '2. Liitä tyyli-URL',
+      pasteTitle: '1. Liitä tyyli-URL',
       pasteSubtitle0: 'Tyyli-URL voi olla Mapboxin',
       pasteSubtitle1: 'Mikä on',
-      pasteSubtitle2: 'tyyli-URL?',
+      pasteSubtitle2: 'tyyli-URL',
       pasteSubtitle3: 'tai style.json, joka käyttää',
       pasteSubtitle4: 'Mapbox GL Style Spec -määritystä',
       namingTitle: '3. Nimeä tyylisi'
@@ -549,14 +549,14 @@ export default {
       shareUriSubtitle: 'Luo kartalle URL, jonka voit jakaa muiden kanssa',
       cloudTitle: 'Pilvitallennus',
       cloudSubtitle:
-        'Kirjaudu sisään ja lataa kartta ja aineistot henkilökohtaiseen pilvipalveluun',
+        'Kirjaudu sisään ja lähetä kartan tiedot henkilökohtaiseen pilvitallennustilaasi',
       shareDisclaimer:
         'kepler.gl tallentaa kartan datan henkilökohtaiseen pilvitallennustilaasi, vain ihmiset, joilla on URL, voivat päästä käsiksi karttaan ja aineistoihin. ' +
         'Voit muokata tiedostoja tai poistaa ne pilvipalvelustasi milloin vain.',
       gotoPage: 'Mene Kepler.gl {currentProvider} sivullesi'
     },
     statusPanel: {
-      mapUploading: 'Karttaa ladataan',
+      mapUploading: 'Karttaa lähetetään',
       error: 'Virhe'
     },
     saveMap: {
@@ -580,13 +580,13 @@ export default {
         tokenSecurityWarning:
           '* Varoitus: Mapbox-tunnisteesi upotetaan vietyyn HTML-tiedostoon. Kuka tahansa, jolla on pääsy tähän tiedostoon, voi nähdä ja käyttää tunnistettasi. Käytä mahdollisuuksien mukaan URL-rajoitettua tunnistetta. ',
         tokenDisclaimer: 'Voit vaihtaa Mapbox-tunnisteesi näiden ohjeiden avulla: ',
-        tokenUpdate: 'Kuinka vaihtaa olemassaoleva Mapbox-tunniste',
+        tokenUpdate: 'Lue, kuinka tunniste päivitetään.',
         modeTitle: 'Kartan tila',
-        modeSubtitle1: 'Valitse kartan tila.',
+        modeSubtitle1: 'Valitse, mitä katselijat voivat tehdä.',
         modeSubtitle2: 'Lisätietoja',
         modeDescription: 'Anna käyttäjien {mode} karttaa',
-        read: 'lukea',
-        edit: 'muokata'
+        read: 'Vain katselu',
+        edit: 'Katselu ja muokkaus'
       },
       json: {
         configTitle: 'Kartan asetukset',
@@ -609,28 +609,25 @@ export default {
       storage: 'Lataa tallennustilasta'
     },
     tripInfo: {
-      title: 'Kuinka käyttää matka-animaatiota',
+      title: 'Luo matkoja GeoJsonista',
       titleTable: 'Luo matkoja pisteluettelosta',
       description1:
-        'Reitin animoimiseksi geoJSON-aineiston täytyy olla geometriatyypiltään `LineString`, LineString-koordinaattien täytyy sisältää 4 elementtiä formaatissa:',
-      code: ' [pituusaste, leveysaste, korkeus, aikaleima] ',
-      description2:
-        'siten, että viimeinen elementti on aikaleima. Aikaleima voi olla muodoltaan unix-sekunteja, kuten `1564184363` tai millisekunteja, kuten `1564184363000`.',
+        'Reitin animoimiseksi GeoJSON-aineiston geometriatyypin täytyy olla `LineString`, ja LineString-koordinaateissa täytyy olla 4 elementtiä muodossa\n```json\n[longitude, latitude, altitude, timestamp]\n```\nNeljäs elementti on aikaleima. Kelvollisia aikaleimamuotoja ovat unix-aika sekunteina, kuten `1564184363`, tai millisekunteina, kuten `1564184363000`.',
       descriptionTable1:
         'Matkat voidaan luoda yhdistämällä luettelo pisteistä leveys- ja pituusasteista, lajittelemalla aikaleiman mukaan ja ryhmittelemällä yksilöivillä tunnuksilla.',
-      example: 'Esimerkki:'
+      example: 'Esimerkki GeoJSON'
     },
     iconInfo: {
-      title: 'Miten piirtää kuvia',
+      title: 'Miten piirtää kuvakkeita',
       description1:
-        'csv-tiedostossasi, luo sarake nimeltä icon. Voit jättää sen tyhjäksi jos et halua piirtää kuvaa joillain pisteillä. Kun sarakkeen nimi on ',
+        'Luo csv-tiedostoosi sarake ja kirjoita siihen haluamasi kuvakkeen nimi. Voit jättää solun tyhjäksi, jos et halua näyttää kuvaketta joillakin pisteillä. Kun sarakkeen nimi on',
       code: 'icon',
-      description2: ' kepler.gl luo automaattisesti kuvatason sinua varten.',
+      description2: ' kepler.gl luo automaattisesti kuvaketason sinua varten.',
       example: 'Esimerkki:',
-      icons: 'Kuvat'
+      icons: 'Kuvakkeet'
     },
     polygonInfo: {
-      title: 'Luo monikulmiotaso GeoJSON-ominaisuudesta',
+      title: 'Luo polygonitaso GeoJSON-kohteesta',
       titleTable: 'Luo polku pisteistä',
       descriptionTable: `Polut voidaan luoda yhdistämällä luettelo pisteistä leveys- ja pituusasteista, lajittelemalla indeksikentän (esim. aikaleima) mukaan ja ryhmittelemällä yksilöivillä tunnuksilla.
 
@@ -641,7 +638,7 @@ export default {
   - **alt**: - *valinnainen*&nbsp;- Pisteen korkeus
   - **sort by**: - *valinnainen*&nbsp;- \`sort by\`-saraketta käytetään pisteiden lajitteluun; jos ei ole määritetty, pisteet lajitellaan rivin indeksin mukaan.
 `,
-      exampleTable: 'Example CSV'
+      exampleTable: 'Esimerkki-CSV'
     },
     storageMapViewer: {
       lastModified: 'Viimeksi muokattu {lastUpdated} sitten',
@@ -677,12 +674,12 @@ export default {
     hideAnnotations: 'Piilota merkinnät',
     copyCoordinate: 'Kopioi koordinaatit',
     coordinateCopied: 'Kopioitu',
-    geocoder: 'Geocoder',
+    geocoder: 'Geokoodaus',
     legend: 'Selite',
     legendHint: 'Valitse, mitkä tasot näkyvät selitteessä. Tasot pysyvät kartalla.',
     legendEmpty: 'Lisää taso valitaksesi, mitä selitteessä näkyy.',
     legendHiddenByGroup: 'Piilotettu, koska ryhmä on jätetty pois selitteestä',
-    legendHideInvisible: 'Piilota piilotetut tasot selitteestä',
+    legendHideInvisible: 'Jätä piilotetut tasot pois selitteestä',
     legendAllLayers: 'Kaikki tasot'
   },
   layerBlending: {
@@ -706,7 +703,7 @@ export default {
     alt: 'korkeus',
     id: 'id',
     timestamp: 'aika',
-    icon: 'kuva',
+    icon: 'kuvake',
     geojson: 'geojson',
     geoarrow: 'geoarrow',
     geoarrow0: 'geoarrow lähde',
@@ -715,14 +712,14 @@ export default {
     sortBy: 'lajittele',
     neighbors: 'naapurit',
     arc: {
-      lat0: 'lähdön lat',
-      lng0: 'lähdön lng',
-      lat1: 'kohteen lat',
-      lng1: 'kohteen lng'
+      lat0: 'lähteen lat tai hex id',
+      lng0: 'lähteen lng tai hex id',
+      lat1: 'kohteen lat tai hex id',
+      lng1: 'kohteen lng tai hex id'
     },
     line: {
       alt0: 'lähteen korkeus',
-      alt1: 'kohde korkeus'
+      alt1: 'kohteen korkeus'
     },
     grid: {
       worldUnitSize: 'Ruutujen koko (km)'
@@ -768,14 +765,13 @@ export default {
   fileUploader: {
     message: 'Raahaa ja pudota tiedostosi tänne',
     chromeMessage:
-      '*Tiedostot käsitellään selaimessa. Suuret tiedostot voivat loppua muistista; käytä tilesetiä hyvin suurille aineistoille.',
+      '*Tiedostot käsitellään selaimessa. Suurten tiedostojen käsittelyssä muisti voi loppua; käytä tiilijoukkoa hyvin suurille aineistoille.',
     disclaimer:
-      '*kepler.gl on client-side sovellus, data pysyy vain selaimessasi...' +
-      'Tietoja ei lähetetä palvelimelle.',
+      '*kepler.gl on selaimessa toimiva sovellus ilman taustapalvelinta. Tiedot ovat vain omalla koneellasi/selaimessasi. Tietoja tai karttadataa ei lähetetä millekään palvelimelle.',
     configUploadMessage:
       'Lisää tuettu tiedosto tai tallennettu kartta **Json**. Lue lisää [**tuetuista formaateista**]',
     browseFiles: 'selaa tiedostojasi',
-    uploading: 'ladataan',
+    uploading: 'Lähetetään',
     downloading: 'Ladataan',
     fileNotSupported: 'Tiedosto {errorFiles} ei ole tuettu.',
     or: 'tai',
@@ -783,7 +779,7 @@ export default {
     urlPlaceholder: 'Syötä aineiston URL',
     fetch: 'Hae',
     format: 'Muoto',
-    formatAuto: 'Auto',
+    formatAuto: 'Automaattinen',
     cors: 'URL-osoitteen on sallittava [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS).'
   },
   density: 'tiheys',
