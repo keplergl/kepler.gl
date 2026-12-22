@@ -3,6 +3,7 @@
 
 import {
   ActionTypes,
+  layerColorUIChange,
   layerConfigChange,
   layerVisConfigChange,
   layerVisualChannelConfigChange,
@@ -28,12 +29,18 @@ type EditKind = 'config' | 'visConfig' | 'channel' | 'filter' | 'visState' | 'ma
 // What an edit changed. `id` is the layer or filter, and `keys` are its properties.
 // A channel edit has the channel name as its only key.
 type Edit = {kind: EditKind; id?: string; keys: string[]};
+// State that an edit changes along with its own value.
+type SideEffects = {
+  // Palette settings by color range property.
+  palettes?: Record<string, Values>;
+  mapStyle?: Values;
+  overlayBlending?: VisState['overlayBlending'];
+};
 type Entry = {
   edit: Edit;
   before: Values;
   after: Values;
-  // Base map state that the edit replaces as a side effect. Only undo needs it.
-  mapStyle?: Values;
+  sideEffects: {before: SideEffects; after: SideEffects};
   group?: string;
 };
 type LayerEditHistory = {past: Entry[]; future: Entry[]};
@@ -147,6 +154,7 @@ const trackedActions: Record<
 
 // Switching the base map drops layer groups the new style lacks, and picking a building
 // color stops it from following the style.
+const paletteSettings = ['type', 'steps', 'reversed', 'colorBlindSafe'];
 const mapStyleSideEffects: Record<string, string[]> = {
   styleType: ['visibleLayerGroups', 'backgroundColor'],
   threeDBuildingColor: ['custom3DBuildingColor']
@@ -188,6 +196,26 @@ function readEdit(state: KeplerGlState, {kind, id, keys}: Edit): Values | undefi
     source = kind === 'config' ? layer?.config : layer?.config.visConfig;
   }
   return source && cloneDeep(pick(source, keys));
+}
+
+function readSideEffects(state: KeplerGlState, {kind, id, keys}: Edit): SideEffects {
+  if (kind === 'mapStyle' && mapStyleSideEffects[keys[0]]) {
+    return {
+      mapStyle: cloneDeep(pick(state.mapStyle, mapStyleSideEffects[keys[0]])),
+      // A switch between light and dark styles picks a matching overlay blending.
+      ...(keys[0] === 'styleType' ? {overlayBlending: state.visState.overlayBlending} : {})
+    };
+  }
+  if (kind !== 'visConfig') return {};
+  const config = findLayer(state, id)?.config;
+  const palettes: Record<string, Values> = {};
+  for (const key of keys) {
+    const settings = config?.colorUI?.[key]?.colorRangeConfig;
+    if (settings && config?.visConfig[key]?.colors) {
+      palettes[key] = pick(settings, paletteSettings);
+    }
+  }
+  return {palettes};
 }
 
 // Undo and redo replay ordinary actions, so every derived value goes through its own updater.
@@ -246,6 +274,12 @@ function isInvalidatedBy(action: AnyAction, previous: VisState, {kind, id}: Edit
   }
   if (action.type === ActionTypes.SET_FILTER) {
     return kind === 'filter' && id === previous.filters[action.idx]?.id;
+  }
+  if (action.type === ActionTypes.APPLY_FILTER_CONFIG) {
+    return kind === 'filter' && id === action.filterId;
+  }
+  if (action.type === ActionTypes.CREATE_OR_UPDATE_FILTER) {
+    return kind === 'filter' && id === action.id;
   }
   return false;
 }
@@ -349,9 +383,28 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
       if (!restore || !isEqual(readEdit(state, entry.edit), redo ? entry.before : entry.after)) {
         return setHistory(state, emptyHistory);
       }
-      let restored = reduce(state, restore);
-      if (!redo && entry.mapStyle) {
-        restored = reduce(restored, mapConfigChange(cloneDeep(entry.mapStyle)));
+      const {before: effectsBefore, after: effectsAfter} = entry.sideEffects;
+      let restored = state;
+      // Palette settings regenerate the color range, so the saved range has to come after them.
+      const {palettes = {}} = redo ? effectsAfter : effectsBefore;
+      for (const [key, colorRangeConfig] of Object.entries(palettes)) {
+        const layer = findLayer(restored, entry.edit.id);
+        if (layer) {
+          restored = reduce(restored, layerColorUIChange(layer, key, {colorRangeConfig}));
+        }
+      }
+      restored = reduce(restored, restore);
+      // Redo switches the base map again, which reproduces its side effects.
+      if (!redo && effectsBefore.mapStyle) {
+        restored = reduce(restored, mapConfigChange(cloneDeep(effectsBefore.mapStyle)));
+      }
+      if (!redo && effectsBefore.overlayBlending) {
+        restored = reduce(
+          restored,
+          updateOverlayBlending(
+            effectsBefore.overlayBlending as Parameters<typeof updateOverlayBlending>[0]
+          )
+        );
       }
       return setHistory(
         restored,
@@ -364,8 +417,7 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
     // Layer instances are mutable. Read the value before the real updater runs.
     const edit = trackedActions[action.type]?.(action, state);
     const before = edit && readEdit(state, edit);
-    const sideEffects = edit?.kind === 'mapStyle' && mapStyleSideEffects[edit.keys[0]];
-    const mapStyle = sideEffects ? cloneDeep(pick(state.mapStyle, sideEffects)) : undefined;
+    const effectsBefore = edit ? readSideEffects(state, edit) : {};
     const next: KeplerGlState = reduce(state, action);
     const after = before && readEdit(next, edit);
     if (before && after) {
@@ -379,9 +431,15 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
         isEqual(edit, last.edit) &&
         isEqual(before, last.after);
       const past = merge ? history.past.slice(0, -1) : history.past.slice(1 - limit);
-      const start = merge ? last : {before, mapStyle};
+      const start = merge ? last : {before, sideEffects: {before: effectsBefore}};
       if (!isEqual(start.before, after)) {
-        past.push({edit, before: start.before, after, mapStyle: start.mapStyle, group});
+        past.push({
+          edit,
+          before: start.before,
+          after,
+          sideEffects: {before: start.sideEffects.before, after: readSideEffects(next, edit)},
+          group
+        });
       }
       return setHistory(next, {past, future: []});
     }

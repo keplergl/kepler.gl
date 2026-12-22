@@ -14,6 +14,8 @@ import {
 import {
   addFilter,
   addLayer,
+  applyFilterConfig,
+  createOrUpdateFilter,
   layerColorUIChange,
   layerConfigChange,
   layerTextLabelChange,
@@ -546,3 +548,80 @@ test('typing a legend label is one undo step', () => {
   core(state, undoLayerEdit());
   expect(layer.config.visConfig.colorRange).toEqual(colorRange);
 });
+
+test('undo and redo keep palette settings in step with the colors', () => {
+  let state = mapState();
+  const layer = state.visState.layers[0];
+  const read = () => {
+    const {steps, reversed} = layer.config.colorUI.colorRange.colorRangeConfig;
+    return {steps, reversed, colors: layer.config.visConfig.colorRange.colors};
+  };
+  const change = (colorRangeConfig: {steps?: number; reversed?: boolean}) => {
+    state = core(state, layerColorUIChange(layer, 'colorRange', {colorRangeConfig}));
+    return read();
+  };
+  const initial = read();
+  const reversed = change({reversed: true});
+  const shorter = change({steps: 4});
+  expect(shorter.colors).toHaveLength(4);
+  state = core(state, undoLayerEdit());
+  expect(read()).toEqual(reversed);
+  state = core(state, undoLayerEdit());
+  expect(read()).toEqual(initial);
+  state = core(state, redoLayerEdit());
+  expect(read()).toEqual(reversed);
+  state = core(state, redoLayerEdit());
+  expect(read()).toEqual(shorter);
+  state = core(state, undoLayerEdit());
+  state = core(state, undoLayerEdit());
+  expect(change({reversed: true})).toEqual(reversed);
+});
+
+test('undoing a base map switch restores overlay blending and the edit before it', () => {
+  let state = mapState();
+  const style = (id: string, colorMode: string) => ({
+    id,
+    label: id,
+    url: '',
+    icon: '',
+    colorMode,
+    style: {version: 8, sources: {}, layers: []},
+    layerGroups: []
+  });
+  state.visState.overlayBlending = 'screen';
+  state.mapStyle = {
+    ...state.mapStyle,
+    styleType: 'night',
+    mapStyles: {night: style('night', 'DARK'), day: style('day', 'LIGHT')} as any
+  };
+  state = core(state, updateOverlayBlending('darken'));
+  state = core(state, mapStyleChange('day'));
+  state = core(state, undoLayerEdit());
+  expect(state.mapStyle.styleType).toBe('night');
+  expect(state.visState.overlayBlending).toBe('darken');
+  state = core(state, undoLayerEdit());
+  expect(state.visState.overlayBlending).toBe('screen');
+});
+
+test.each(['applyFilterConfig', 'createOrUpdateFilter'])(
+  '%s drops older steps of its filter and keeps the other steps',
+  async source => {
+    let state = await mapStateWithData();
+    const layer = state.visState.layers[0];
+    state = core(state, layerConfigChange(layer, {label: 'Stations'}));
+    state = core(state, addFilter('places'));
+    state = core(state, setFilter(0, 'name', 'size'));
+    state = core(state, setFilter(0, 'value', [2, 6]));
+    const [filter] = state.visState.filters;
+    state = core(
+      state,
+      source === 'applyFilterConfig'
+        ? applyFilterConfig(filter.id, {...filter, value: [3, 6]} as any)
+        : createOrUpdateFilter(filter.id, 'places', 'size', [3, 6])
+    );
+    expect(state.visState.filters[0].value).toEqual([3, 6]);
+    state = core(state, undoLayerEdit());
+    expect(state.visState.filters[0].value).toEqual([3, 6]);
+    expect(layer.config.label).toBe('Points');
+  }
+);
