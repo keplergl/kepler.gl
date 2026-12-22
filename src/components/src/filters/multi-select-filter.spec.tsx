@@ -126,6 +126,41 @@ describe('MultiSelectFilter', () => {
     expect(screen.getByTitle('Alpha').closest('.list__item')).not.toHaveClass('selected');
     expect(screen.getByTitle('Beta').closest('.list__item')).toHaveClass('selected');
   });
+
+  test('typed Enter toggles the first match and keeps other selections and the search open', async () => {
+    const setFilter = jest.fn();
+    const user = userEvent.setup();
+    const StatefulMultiSelectFilter = () => {
+      const [value, setValue] = useState<ReadonlyArray<string>>(['Alpha']);
+
+      return (
+        <MultiSelectFilter
+          filter={{id: 'filter-1', domain: ['Alpha', 'Beta', 'Berlin'], value} as any}
+          setFilter={nextValue => {
+            setFilter(nextValue);
+            setValue(nextValue as ReadonlyArray<string>);
+          }}
+        />
+      );
+    };
+
+    renderWithTheme(
+      <IntlProvider locale="en" messages={messages.en}>
+        <StatefulMultiSelectFilter />
+      </IntlProvider>
+    );
+    await user.click(screen.getByText('Alpha'));
+
+    for (const expected of [['Alpha', 'Beta'], ['Alpha']]) {
+      const input = screen.getByPlaceholderText('Search');
+      await user.type(input, 'Be');
+      fireEvent.keyDown(input, {key: 'Enter', keyCode: 13});
+
+      expect(setFilter).toHaveBeenLastCalledWith(expected);
+      expect(screen.getByPlaceholderText('Search')).toHaveValue('');
+    }
+    expect(setFilter).toHaveBeenCalledTimes(2);
+  });
 });
 
 test.each([
