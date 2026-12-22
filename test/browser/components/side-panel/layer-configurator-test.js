@@ -1015,18 +1015,20 @@ test('Components -> VisConfigSlider -> names actions by the localized setting wi
   );
   const sliders = within(view.container);
   try {
-    const editRadius = sliders.getByRole('button', {name: 'Enter custom value for Radio'});
-    const editRange = sliders.getByRole('button', {name: 'Enter custom value for Rango de radio'});
+    const editRadius = sliders.getByRole('button', {name: 'Introducir valor personalizado: Radio'});
+    const editRange = sliders.getByRole('button', {
+      name: 'Introducir valor personalizado: Rango de radio'
+    });
     t.notEqual(editRadius, editRange, 'each setting has a distinct localized accessible name');
     t.notOk(sliders.queryByText('Radio'), 'a hidden visual label still names the action');
     fireEvent.click(editRadius);
     t.ok(
-      sliders.getByRole('button', {name: 'Use slider for Radio'}),
+      sliders.getByRole('button', {name: 'Usar control deslizante: Radio'}),
       'return action names the radius'
     );
     fireEvent.click(editRange);
     t.ok(
-      sliders.getByRole('button', {name: 'Use slider for Rango de radio'}),
+      sliders.getByRole('button', {name: 'Usar control deslizante: Rango de radio'}),
       'return action uses the functional setting label'
     );
   } finally {
