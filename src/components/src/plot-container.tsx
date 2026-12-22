@@ -10,6 +10,7 @@ import {
   scaleMapStyleByResolution,
   getCenterAndZoomFromBounds,
   convertToPng,
+  getExportImageCamera,
   getScaleFromImageSize
 } from '@kepler.gl/utils';
 import {findMapBounds, areAnyDeckLayersLoading} from '@kepler.gl/reducers';
@@ -189,19 +190,16 @@ export default function PlotContainerFactory(
     );
 
     const {mapState} = mapFields;
-    const cameraOverride = useMemo(() => {
-      const camera: ExportImageCamera = {};
-      for (const key of ['latitude', 'longitude', 'zoom', 'bearing', 'pitch'] as const) {
-        const value = customMapState?.[key];
-        if (typeof value === 'number' && Number.isFinite(value)) {
-          camera[key] = value;
-        }
-      }
-      return camera;
-    }, [customMapState]);
+    const {latitude, longitude, zoom, bearing, pitch} = getExportImageCamera(customMapState);
+    // Depend on the values: hosts may pass an equal camera in a new object on every render.
+    const cameraOverride = useMemo(
+      () => getExportImageCamera({latitude, longitude, zoom, bearing, pitch}),
+      [latitude, longitude, zoom, bearing, pitch]
+    );
 
     const deckLayersLoadingRef = useRef(true);
     const mapStyleLoadedRef = useRef(false);
+    const renderedMapRef = useRef<{isStyleLoaded: () => boolean | void} | null>(null);
     const screenshotTakenRef = useRef(false);
     const captureGenerationRef = useRef(0);
     const renderedMapStylesRef = useRef<{
@@ -296,6 +294,12 @@ export default function PlotContainerFactory(
           if (captureGeneration !== captureGenerationRef.current) {
             return;
           }
+          // A camera change can request new basemap tiles after the style first loaded.
+          // Their render events schedule the capture again once they are ready.
+          if (renderedMapRef.current && !renderedMapRef.current.isStyleLoaded()) {
+            screenshotTakenRef.current = false;
+            return;
+          }
           if (plottingAreaRef.current) {
             const drawWidth = imageSize.imageW / (splitMaps.length > 1 ? 2 : 1);
             const exceedsDeckLimit =
@@ -386,7 +390,10 @@ export default function PlotContainerFactory(
     useEffect(() => () => debouncedMapRender.cancel(), [debouncedMapRender]);
 
     const onMapRender = useCallback(
-      map => debouncedMapRender(map, captureGenerationRef.current),
+      map => {
+        renderedMapRef.current = map;
+        debouncedMapRender(map, captureGenerationRef.current);
+      },
       [debouncedMapRender]
     );
 

@@ -6,7 +6,11 @@ import {act, render} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 
 import {EXPORT_IMG_RATIOS, RESOLUTIONS} from '@kepler.gl/constants';
-import {setExportImageSetting, startExportingImage} from '@kepler.gl/actions';
+import {
+  setExportImageDataUri,
+  setExportImageSetting,
+  startExportingImage
+} from '@kepler.gl/actions';
 import {uiStateUpdaters} from '@kepler.gl/reducers';
 import {MapViewStateContext} from './map-view-state-context';
 import {calculateExportImageSize} from '@kepler.gl/utils';
@@ -303,4 +307,129 @@ test('an explicit camera applies to both independent export panes without changi
   expect(cameras[1]).toMatchObject({latitude: 4, longitude: 12, zoom: 9, bearing: 20});
   expect(splitMapViewports[0].longitude).toBe(2);
   expect(splitMapViewports[1].longitude).toBe(5);
+});
+
+describe('export camera updates through the reducer', () => {
+  type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
+  type CustomMapState = ReturnType<typeof setExportImageSetting>['payload']['customMapState'];
+  const PNG = 'data:image/png;base64,AA==';
+  let toPng: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    toPng = jest.spyOn(domtoimage, 'toPng').mockResolvedValue(PNG);
+  });
+  afterEach(() => {
+    toPng.mockRestore();
+    jest.useRealTimers();
+  });
+
+  /** Host that feeds PlotContainer's callbacks back into the UI state reducer. */
+  function renderExport(customMapState: CustomMapState, inlineCamera?: CustomMapState) {
+    let mapProps!: MapProps;
+    let uiState = mockKeplerProps.uiState;
+    let update!: (next: (state: typeof uiState) => typeof uiState) => void;
+    let settingUpdates = 0;
+    const Plot = PlotContainerFactory(
+      props => {
+        mapProps = props;
+        return <div />;
+      },
+      ({children}: React.PropsWithChildren) => <>{children}</>
+    );
+    const onSetting: typeof setExportImageSetting = settings => {
+      settingUpdates += 1;
+      if (settingUpdates > 40) throw new Error('PlotContainer keeps updating export settings');
+      const action = setExportImageSetting(settings);
+      update(state => uiStateUpdaters.setExportImageSettingUpdater(state, action));
+      return action;
+    };
+    const onDataUri: typeof setExportImageDataUri = dataUri => {
+      const action = setExportImageDataUri(dataUri);
+      update(state => uiStateUpdaters.setExportImageDataUriUpdater(state, action));
+      return action;
+    };
+    const onError = jest.fn();
+    const Host = () => {
+      const [state, setState] = React.useState(() =>
+        uiStateUpdaters.setExportImageSettingUpdater(
+          mockKeplerProps.uiState,
+          setExportImageSetting({mapW: 800, mapH: 600, exporting: true, customMapState})
+        )
+      );
+      uiState = state;
+      update = setState;
+      return (
+        <Plot
+          {...plotContainerSelector({...mockKeplerProps, uiState: state})}
+          {...(inlineCamera ? {customMapState: {...inlineCamera}} : {})}
+          setExportImageSetting={onSetting}
+          setExportImageDataUri={onDataUri}
+          setExportImageError={onError}
+        />
+      );
+    };
+    render(<Host />, {
+      wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+    });
+    return {
+      exportImage: () => uiState.exportImage,
+      setCamera: (camera: CustomMapState) => act(() => void onSetting({customMapState: camera})),
+      renderDeck: () =>
+        act(async () => {
+          mapProps.deckRenderCallbacks?.onDeckAfterRender?.({layers: []});
+          jest.advanceTimersByTime(1500);
+        }),
+      renderMap: (isStyleLoaded: () => boolean) =>
+        act(async () => {
+          mapProps.onMapRender!({isStyleLoaded} as Parameters<
+            NonNullable<MapProps['onMapRender']>
+          >[0]);
+          jest.advanceTimersByTime(1500);
+        })
+    };
+  }
+
+  test.each([
+    ['an equal camera in a new object', {zoom: 8}],
+    ['only an invalid extra field', {zoom: 8, latitude: NaN}],
+    ['only an undefined extra field', {zoom: 8, pitch: undefined}]
+  ])('keeps the finished PNG when the host sends %s', async (_, camera) => {
+    const view = renderExport({zoom: 8});
+    await view.renderDeck();
+    await view.renderMap(() => true);
+    expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
+
+    view.setCamera(camera);
+    await view.renderDeck();
+    await view.renderMap(() => true);
+    expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
+  });
+
+  test('waits for the basemap at a new camera', async () => {
+    let tilesLoaded = true;
+    const view = renderExport({zoom: 8});
+    await view.renderDeck();
+    await view.renderMap(() => tilesLoaded);
+    expect(toPng).toHaveBeenCalledTimes(1);
+
+    tilesLoaded = false;
+    view.setCamera({zoom: 8, longitude: 100});
+    await view.renderDeck();
+    await view.renderMap(() => tilesLoaded);
+    expect(toPng).toHaveBeenCalledTimes(1);
+    expect(view.exportImage()).toMatchObject({processing: true, imageDataUri: ''});
+
+    tilesLoaded = true;
+    await view.renderMap(() => tilesLoaded);
+    expect(toPng).toHaveBeenCalledTimes(2);
+    expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
+  });
+
+  test('accepts an inline camera object without an update loop', async () => {
+    const view = renderExport(undefined, {zoom: 8});
+    await view.renderDeck();
+    await view.renderMap(() => true);
+    expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
+  });
 });

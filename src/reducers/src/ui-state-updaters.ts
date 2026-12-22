@@ -20,6 +20,7 @@ import {
   createNotification,
   errorNotification,
   calculateExportImageSize,
+  getExportImageCamera,
   getApplicationConfig,
   getConfiguredThemes,
   getDefaultUiTheme,
@@ -641,8 +642,8 @@ export const setExportImageSettingUpdater = (
       imageSize.scale !== state.exportImage.imageSize.scale);
 
   const cameraChanged = !isEqual(
-    state.exportImage.customMapState ?? {},
-    updated.customMapState ?? {}
+    getExportImageCamera(state.exportImage.customMapState),
+    getExportImageCamera(updated.customMapState)
   );
 
   return {
