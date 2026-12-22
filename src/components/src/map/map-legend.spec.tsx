@@ -198,6 +198,17 @@ test.each([
     {fillPatternScale: 'quantize', fillPatternDomain: [0, 10]},
     {patterns: ['diagonal', 'vertical'], patternMap: null},
     ['diagonal', 'diagonal', 'vertical', 'vertical']
+  ],
+  [
+    // Quantiles of [0, 5, 5, 5] give color classes [0, 3.75], [3.75, 5], [5, 5], [5, 5]
+    // and pattern classes [0, 5], [5, 5]. A value of 5 takes the last class of each.
+    'zero-width quantile classes, by the value they hold',
+    {name: 'value', type: 'real'},
+    {colorScale: 'quantile', colorDomain: [0, 5, 5, 5]},
+    COLORS,
+    {fillPatternScale: 'quantile', fillPatternDomain: [0, 5, 5, 5]},
+    {patterns: ['diagonal', 'vertical'], patternMap: null},
+    ['diagonal', 'diagonal', 'vertical', 'vertical']
   ]
 ] as const)(
   'one legend shows color and fill pattern by the same field: %s',
@@ -249,31 +260,43 @@ test.each([
     'the fields differ',
     {name: 'value', type: 'real'},
     {name: 'other', type: 'real'},
-    COLORS.slice(0, 2)
+    COLORS.slice(0, 2),
+    [0, 10]
   ],
   [
     'a color range spans two patterns',
     {name: 'value', type: 'real'},
     {name: 'value', type: 'real'},
-    COLORS.slice(0, 3)
+    COLORS.slice(0, 3),
+    [0, 10]
+  ],
+  [
+    'a color range spans two patterns, among large values',
+    {name: 'value', type: 'real'},
+    {name: 'value', type: 'real'},
+    COLORS.slice(0, 3),
+    [1e12, 1e12 + 300]
   ]
-])('color and fill pattern legends stay apart when %s', (_, colorField, patternField, colors) => {
-  const {container} = renderPatternedColorLegend({
-    colorField,
-    fillPatternField: patternField,
-    colorConfig: {colorScale: 'quantize', colorDomain: [0, 10]},
-    colors,
-    patternConfig: {fillPatternScale: 'quantize', fillPatternDomain: [0, 10]},
-    patternRange: {patterns: ['diagonal', 'vertical'], patternMap: null}
-  });
-  expect(
-    Array.from(container.querySelectorAll('.legend--pattern-row [data-pattern]')).map(swatch =>
-      swatch.getAttribute('data-pattern')
-    )
-  ).toEqual(['diagonal', 'vertical', 'horizontal']);
-  expect(container.querySelectorAll('.legend-row-color')).toHaveLength(colors.length);
-  expect(container.querySelector('.legend-row-color [data-pattern]')).toBeNull();
-});
+])(
+  'color and fill pattern legends stay apart when %s',
+  (_, colorField, patternField, colors, domain) => {
+    const {container} = renderPatternedColorLegend({
+      colorField,
+      fillPatternField: patternField,
+      colorConfig: {colorScale: 'quantize', colorDomain: domain},
+      colors,
+      patternConfig: {fillPatternScale: 'quantize', fillPatternDomain: domain},
+      patternRange: {patterns: ['diagonal', 'vertical'], patternMap: null}
+    });
+    expect(
+      Array.from(container.querySelectorAll('.legend--pattern-row [data-pattern]')).map(swatch =>
+        swatch.getAttribute('data-pattern')
+      )
+    ).toEqual(['diagonal', 'vertical', 'horizontal']);
+    expect(container.querySelectorAll('.legend-row-color')).toHaveLength(colors.length);
+    expect(container.querySelector('.legend-row-color [data-pattern]')).toBeNull();
+  }
+);
 
 function renderPatternedColorLegend({
   colorField,

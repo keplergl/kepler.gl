@@ -114,6 +114,16 @@ export function getPatternsOfLegendClasses(
   patternClasses: PatternClass[],
   otherPattern: string
 ): string[] | null {
+  // Class bounds come from separate scales; allow for floating-point roundoff where they
+  // meet, measured at the size of the values being classified.
+  const magnitude = Math.max(
+    0,
+    ...[...legendClasses, ...patternClasses]
+      .flatMap(item => ('extent' in item && item.extent) || [])
+      .filter(Number.isFinite)
+      .map(Math.abs)
+  );
+  const tolerance = magnitude * Number.EPSILON * 16;
   const patterns: string[] = [];
   for (const legendClass of legendClasses) {
     if ('values' in legendClass) {
@@ -130,8 +140,12 @@ export function getPatternsOfLegendClasses(
     if (!Number.isFinite(min) || !Number.isFinite(max)) {
       return null;
     }
-    // Class bounds come from separate scales; allow for rounding where they meet.
-    const tolerance = Math.max(Math.abs(min), Math.abs(max), 1) * 1e-9;
+    if (max - min <= tolerance) {
+      // A class with no width, from repeated quantile thresholds or a constant field, holds
+      // only its bound, which may belong to a later pattern class than one ending there.
+      patterns.push(getPatternOfValue(max, patternClasses, otherPattern));
+      continue;
+    }
     const match = patternClasses.find(
       ({extent}) => extent && extent[0] <= min + tolerance && max <= extent[1] + tolerance
     );
