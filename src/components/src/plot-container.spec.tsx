@@ -433,3 +433,40 @@ describe('export camera updates through the reducer', () => {
     expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
   });
 });
+
+test('centering fills in the camera fields that an export override leaves out', () => {
+  type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
+  let mapState!: MapProps['mapState'];
+  const Plot = PlotContainerFactory(
+    props => {
+      mapState = props.mapState;
+      return <div />;
+    },
+    ({children}: React.PropsWithChildren) => <>{children}</>
+  );
+  const plot = (props: Partial<React.ComponentProps<typeof Plot>>) => (
+    <Plot
+      {...plotContainerSelector(mockKeplerProps)}
+      imageSize={{imageW: 1600, imageH: 1200, scale: 2, zoomOffset: 1}}
+      setExportImageSetting={jest.fn()}
+      {...props}
+    />
+  );
+  const {rerender} = render(plot({}), {
+    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+  });
+  const live = mapState;
+  rerender(plot({center: true}));
+  const {latitude, longitude, zoom} = mapState;
+  expect(longitude).not.toBe(live.longitude);
+  expect(zoom).not.toBe(live.zoom);
+
+  rerender(plot({center: true, customMapState: {pitch: 45}}));
+  expect(mapState).toMatchObject({latitude, longitude, zoom, pitch: 45});
+
+  rerender(plot({center: true, customMapState: {zoom: 8}}));
+  expect(mapState).toMatchObject({latitude, longitude, zoom: 9});
+
+  rerender(plot({center: true, customMapState: {latitude: 1, longitude: 2, zoom: 8}}));
+  expect(mapState).toMatchObject({latitude: 1, longitude: 2, zoom: 9});
+});

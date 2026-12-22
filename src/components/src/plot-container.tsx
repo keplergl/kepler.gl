@@ -459,30 +459,7 @@ export default function PlotContainerFactory(
     // Memoize map state
     const newMapState = useMemo(() => {
       const zoomOffset = Math.log2(scale) || 0;
-      const baseMapState = {
-        ...mapState,
-        ...cameraOverride,
-        width,
-        height,
-        zoom: (cameraOverride.zoom ?? mapState.zoom) + zoomOffset,
-        zoomOffset
-      };
-
-      if (Object.keys(cameraOverride).length) {
-        // Independent split panes read their own camera from the view-state context.
-        // Override only the requested fields in each pane and keep the export zoom scale.
-        if (mapState.isSplit && !mapState.isViewportSynced && mapState.splitMapViewports?.length) {
-          return {
-            ...baseMapState,
-            splitMapViewports: mapState.splitMapViewports.map(viewport => ({
-              ...viewport,
-              ...cameraOverride,
-              ...(cameraOverride.zoom === undefined ? {} : {zoom: baseMapState.zoom})
-            }))
-          };
-        }
-        return baseMapState;
-      }
+      let centeredCamera: ExportImageCamera = {};
 
       if (center) {
         const renderedLayers = mapFields.visState.layers.filter(
@@ -493,14 +470,41 @@ export default function PlotContainerFactory(
         const bounds = findMapBounds(renderedLayers);
         const centerAndZoom = getCenterAndZoomFromBounds(bounds, {width, height});
         if (centerAndZoom) {
-          const zoom = Number.isFinite(centerAndZoom.zoom) ? centerAndZoom.zoom : mapState.zoom;
-          return {
-            ...baseMapState,
+          centeredCamera = getExportImageCamera({
             longitude: centerAndZoom.center[0],
             latitude: centerAndZoom.center[1],
-            zoom: zoom + Number(Math.log2(scale) || 0)
-          };
+            zoom: centerAndZoom.zoom
+          });
         }
+      }
+
+      // Explicit camera fields win; centering fills in the ones the host left out.
+      const camera = {...centeredCamera, ...cameraOverride};
+      const baseMapState = {
+        ...mapState,
+        ...camera,
+        width,
+        height,
+        zoom: (camera.zoom ?? mapState.zoom) + zoomOffset,
+        zoomOffset
+      };
+
+      // Independent split panes read their own camera from the view-state context.
+      // Override only the requested fields in each pane and keep the export zoom scale.
+      if (
+        Object.keys(cameraOverride).length &&
+        mapState.isSplit &&
+        !mapState.isViewportSynced &&
+        mapState.splitMapViewports?.length
+      ) {
+        return {
+          ...baseMapState,
+          splitMapViewports: mapState.splitMapViewports.map(viewport => ({
+            ...viewport,
+            ...cameraOverride,
+            ...(cameraOverride.zoom === undefined ? {} : {zoom: baseMapState.zoom})
+          }))
+        };
       }
 
       return baseMapState;
