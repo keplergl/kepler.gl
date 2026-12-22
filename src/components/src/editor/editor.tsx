@@ -41,6 +41,8 @@ interface EditorProps {
   datasets: Datasets;
   editor: {selectedFeature: Feature; mode: string; selectionContext?: FeatureSelectionContext};
   index: number;
+  /** Element of the map this editor belongs to; keys pressed in other maps are ignored. */
+  mapRef?: React.RefObject<HTMLElement | null>;
   className?: string;
   style: CSSProperties;
   onSelect: (f: Feature | null) => any;
@@ -162,6 +164,11 @@ export default function EditorFactory(
 
     isInFocus = () => {
       const activeElement = document.activeElement;
+      const {mapRef} = this.props;
+      // Every map uses the same overlay id, so check that the focus is in this editor's map.
+      if (mapRef && !mapRef.current?.contains(activeElement)) {
+        return false;
+      }
       // deck.gl focuses its event root inside the overlay wrapper.
       return Boolean(
         activeElement &&
