@@ -5,7 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
-    weight: 'Espessura do texto',
+    weight: 'Peso',
     label: 'Rótulo',
     fillColor: 'Cor do preenchimento',
     color: 'Cor',
@@ -103,7 +103,7 @@ export default {
     color: 'Cor',
     fillColor: 'Cor de preenchimento',
     outline: 'Contorno',
-    weight: 'Espessura',
+    weight: 'Peso',
     propertyBasedOn: '{property} baseada em',
     coverage: 'Cobertura',
     stroke: 'Traço',
@@ -131,20 +131,20 @@ export default {
       arc: 'arco',
       line: 'linha',
       grid: 'grade',
-      hexbin: 'hexágono',
+      hexbin: 'agrupamento hexagonal',
       polygon: 'polígono',
       geojson: 'geojson',
       cluster: 'grupo',
-      icon: 'icon',
+      icon: 'ícone',
       heatmap: 'mapa de calor',
       hexagon: 'hexágono',
       hexagonid: 'H3',
       trip: 'viagem',
       s2: 'S2',
       geohash: 'GeoHash',
-      flowfield: 'Flow Field',
+      flowfield: 'campo de fluxo',
       '3d': '3D',
-      flow: 'flow',
+      flow: 'fluxo',
       vectortile: 'mosaico vetorial',
       rastertile: 'mosaico raster',
       wms: 'WMS',
@@ -156,40 +156,41 @@ export default {
     layerUpdateError:
       'Ocorreu um erro ao atualizar a camada: {errorMessage}. Certifique-se de que o formato dos dados de entrada seja válido.',
     interaction: 'Interação',
-    heatmap: 'Heatmap',
-    aggregation: 'Aggregation'
+    heatmap: 'Mapa de calor',
+    aggregation: 'Agregação'
   },
   layerVisConfigs: {
     angle: 'Ângulo',
-    strokeWidth: 'Largura do Traço',
-    strokeWidthRange: 'Alcance da Largura do Traço',
+    strokeWidth: 'Largura do Traço (pixels)',
+    strokeWidthRange: 'Intervalo da Largura do Traço',
     radius: 'Raio',
-    fixedRadius: 'Raio ajustado para metro',
-    fixedRadiusDescription: 'Raio do Mapa para Raio absoluto em metros, e.g. 5 para 5 metros',
-    radiusRange: 'Alcance do Raio',
+    fixedRadius: 'Raio fixo em metros',
+    fixedRadiusDescription:
+      'Converte o raio em raio absoluto em metros, por exemplo, 5 para 5 metros',
+    radiusRange: 'Intervalo do Raio',
     clusterRadius: 'Raio do Agrupamento em pixels',
-    radiusRangePixels: 'Alcance do Raio em pixels',
+    radiusRangePixels: 'Intervalo do Raio em pixels',
     minClusterSize: 'Mínimo de pontos por cluster',
     minClusterSizeDescription:
       'Oculta clusters com menos pontos do que este valor, por exemplo, 2 remove os de um só ponto',
-    billboard: 'Câmera de rosto',
+    billboard: 'Modo billboard',
     billboardDescription: 'Oriente a geometria em direção à câmera',
-    fadeTrail: 'Fade trilha',
+    fadeTrail: 'Esmaecer trilha',
     opacity: 'Opacidade',
     pointSize: 'Tamanho do ponto',
     coverage: 'Cobertura',
     outline: 'Contorno',
-    colorRange: 'Alcance da Cor',
+    colorRange: 'Intervalo de Cores',
     stroke: 'Traçado',
     strokeColor: 'Cor do Traçado',
-    strokeColorRange: 'Alcance da Cor do Traçado',
+    strokeColorRange: 'Intervalo de Cores do Traçado',
     targetColor: 'Cor de destino',
     colorAggregation: 'Agregação da Cor',
     heightAggregation: 'Agregação da Altura',
-    weightAggregation: 'Weight Aggregation',
-    resolutionRange: 'Alcance da Resolução',
+    weightAggregation: 'Agregação do Peso',
+    resolutionRange: 'Intervalo de Resolução',
     sizeScale: 'Escala de tamanho',
-    worldUnitSize: 'Tamanho unitário do mundo',
+    worldUnitSize: 'Tamanho da unidade do mundo',
     elevationScale: 'Escala de Elevação',
     elevationOffset: 'Deslocamento de Elevação',
     elevationOffsetDescription: 'Eleva polígonos extrudidos do chão (mesmas unidades que a altura)',
@@ -199,20 +200,20 @@ export default {
       'Ajuste a altura / elevação com base no fator de zoom atual',
     enableHeightZoomFactor: 'Usar fator de zoom de altura',
     heightScale: 'Escala de Altura',
-    coverageRange: 'Alcance de cobertura',
+    coverageRange: 'Intervalo de cobertura',
     highPrecisionRendering: 'Renderização de Alta Precisão',
-    highPrecisionRenderingDescription: 'Alta precisão irá em resultar em baixa performance',
+    highPrecisionRenderingDescription: 'Alta precisão resultará em desempenho mais lento',
     height: 'Altura',
     heightDescription:
       'Clique no botão no canto superior direito para trocar para a visualização 3d',
     fill: 'Preenchimento',
     enablePolygonHeight: 'Habilitar Altura de Polígono',
     showWireframe: 'Mostrar Wireframe',
-    weightIntensity: 'Intensidade da Espessura',
-    intensity: 'Intensity',
-    threshold: 'Threshold',
+    weightIntensity: 'Intensidade do peso',
+    intensity: 'Intensidade',
+    threshold: 'Limiar',
     zoomScale: 'Escala do Zoom',
-    heightRange: 'Alcance da Altura',
+    heightRange: 'Intervalo da Altura',
     heightMultiplier: 'Multiplicador de altura',
     fixedHeight: 'Altura fixa',
     fixedHeightDescription: 'Use a altura sem modificações',
@@ -220,7 +221,7 @@ export default {
     fixedElevationDescription: 'Use o deslocamento de elevação sem modificações',
     allowHover: 'Mostrar dica de ferramenta',
     allowHoverDescription:
-      'Mostrar ou ocultar dica de ferramenta ao passar o cursor sobre os recursos da camada',
+      'Mostrar ou ocultar dica de ferramenta ao passar o cursor sobre as entidades da camada',
     flow: {
       fade: 'Esmaecimento',
       fadeEnabled: 'Esmaecimento',
@@ -310,11 +311,11 @@ export default {
     distanceFog:
       'Desvanece objetos distantes em uma cor de neblina com base na profundidade em relação à câmera, realçando a sensação de profundidade. Controle a densidade, distância inicial, alcance e cor da neblina.',
     surfaceFog:
-      'Renderiza uma camada de neblina em uma elevação específica acima da superfície do terreno. Ajuste a elevação, espessura de transição, densidade, cor e um padrão de ruído opcional.'
+      'Renderiza neblina ou água reflexiva em uma elevação definida. Ajuste a elevação, a espessura da transição, a densidade e a cor.'
   },
   layerConfiguration: {
     defaultDescription: 'Calcular {property} baseada no campo selecionado',
-    howTo: 'Como',
+    howTo: 'Como fazer',
     showColorChart: 'Mostrar gráfico de cores',
     hideColorChart: 'Ocultar gráfico de cores'
   },
@@ -332,11 +333,11 @@ export default {
   },
   datasetTitle: {
     showDataTable: 'Mostrar tabela de dados',
-    removeDataset: 'Remover tabela de dados',
+    removeDataset: 'Remover conjunto de dados',
     refreshDataset: 'Atualizar conjunto de dados',
     refreshFailed: 'Falha ao atualizar',
     refreshSettings: 'Configurações de atualização',
-    refreshOff: 'Off',
+    refreshOff: 'Desligado',
     refresh10s: '10s',
     refresh15s: '15s',
     refresh1m: '1 min',
@@ -351,21 +352,21 @@ export default {
     wmsTile: 'Mosaico WMS',
     tile3d: 'Mosaico 3D',
     remoteFile: '{rowCount} linhas (remoto)',
-    refreshInterval: 'Atualizar',
+    refreshInterval: 'Atualização',
     refreshCustomSeconds: 'Segundos',
     refreshing: 'Atualizando…',
     refreshingPercent: 'Atualizando {percent}%'
   },
   tooltip: {
-    hideLayer: 'esconder camada',
+    hideLayer: 'Ocultar camada',
     showLayer: 'mostrar camada',
-    hideFeature: 'Esconder propriedade',
-    showFeature: 'Mostrar propriedade',
-    hide: 'esconder',
+    hideFeature: 'Ocultar entidade',
+    showFeature: 'Mostrar entidade',
+    hide: 'ocultar',
     show: 'mostrar',
     removeLayer: 'Remover Camada',
     duplicateLayer: 'Duplicar camada',
-    zoomToLayer: 'Zoom para a camada',
+    zoomToLayer: 'Aplicar zoom à camada',
     resetAfterError: 'Tente habilitar a camada após um erro',
     layerSettings: 'Configurações de Camada',
     closePanel: 'Fechar painel atual',
@@ -379,22 +380,22 @@ export default {
     DrawOnMap: 'Desenhar no mapa',
     copyAllSketches: 'Copiar todos os esboços para a área de transferência como GeoJSON',
     convertToLayer: 'Transformar os esboços em uma camada GeoJSON e limpar o desenho',
-    selectLocale: 'Selecionar língua',
+    selectLocale: 'Selecionar idioma',
     switchToLightTheme: 'Mudar para tema claro',
     switchToDarkTheme: 'Mudar para tema escuro',
-    switchToSpaceTheme: 'Mudar para tema space',
-    showAiAssistantPanel: 'Mostrar painel de AI Assistant',
-    hideAiAssistantPanel: 'Esconder painel de AI Assistant',
-    hideLayerPanel: 'Esconder painel de camada',
-    showLayerPanel: 'Mostrar painel de camada',
+    switchToSpaceTheme: 'Mudar para tema espacial',
+    showAiAssistantPanel: 'Mostrar assistente de IA',
+    hideAiAssistantPanel: 'Ocultar assistente de IA',
+    hideLayerPanel: 'Ocultar painel de camadas',
+    showLayerPanel: 'Mostrar painel de camadas',
     moveToTop: 'Mover para o topo das camadas',
     selectBaseMapStyle: 'Selecionar o Estilo do Mapa Base',
     removeBaseMapStyle: 'Remover estilo de mapa base',
-    delete: 'Deletar',
-    timePlayback: 'Tempo de reprodução',
-    timeFilterSync: 'Sincronizar com uma coluna de outro conjunto de dados',
-    cloudStorage: 'Armazenamento Cloud',
-    '3DMap': ' Mapa 3D',
+    delete: 'Excluir',
+    timePlayback: 'Reprodução temporal',
+    timeFilterSync: 'Adicionar filtro sincronizado',
+    cloudStorage: 'Armazenamento em nuvem',
+    '3DMap': 'Mapa 3D',
     animationByWindow: 'Janela de tempo móvel',
     animationByIncremental: 'Janela de tempo incremental',
     animationByInterval: 'Passo por intervalo',
@@ -446,7 +447,7 @@ export default {
     lasso: 'laço',
     copyAll: 'Copiar tudo',
     convertToLayer: 'Converter\nem camada',
-    hide: 'esconder',
+    hide: 'ocultar',
     show: 'mostrar',
     ...LOCALES
   },
@@ -470,19 +471,19 @@ export default {
   },
   modal: {
     title: {
-      deleteDataset: 'Deletar Conjunto de Dados',
+      deleteDataset: 'Excluir Conjunto de Dados',
       addDataToMap: 'Adicionar Dados ao Mapa',
       exportImage: 'Exportar Imagem',
       exportData: 'Exportar Dados',
       exportMap: 'Exportar Mapa',
       exportVideo: 'Exportar Vídeo',
-      addCustomMapboxStyle: 'Adicionar Estilo Mapbox Customizado',
+      addCustomMapboxStyle: 'Adicionar estilo de mapa personalizado',
       saveMap: 'Salvar Mapa',
       shareURL: 'Compartilhar URL'
     },
     button: {
-      delete: 'Deletar',
-      download: 'Download',
+      delete: 'Excluir',
+      download: 'Baixar',
       export: 'Exportar',
       addStyle: 'Adicionar Estilo',
       save: 'Salvar',
@@ -493,7 +494,7 @@ export default {
       ratioTitle: 'Proporção',
       ratioDescription: 'Escolha a proporção para vários usos.',
       ratioOriginalScreen: 'Tela Original',
-      ratioCustom: 'Customizado',
+      ratioCustom: 'Personalizado',
       ratio4_3: '4:3',
       ratio16_9: '16:9',
       resolutionTitle: 'Resolução',
@@ -510,7 +511,7 @@ export default {
     },
     exportData: {
       datasetTitle: 'Conjunto de dados',
-      datasetSubtitle: 'Escolha o conjunto de dados que você quer exportar',
+      datasetSubtitle: 'Escolha os conjuntos de dados que você quer exportar',
       allDatasets: 'Todos',
       dataTypeTitle: 'Tipo de Dado',
       dataTypeSubtitle: 'Escolha o tipo de dados que você quer exportar',
@@ -524,24 +525,25 @@ export default {
         '* A exportação de dados para conjuntos de dados em mosaico não é suportada'
     },
     deleteData: {
-      warning: 'você irá deletar esse conjunto de dados. Isso irá afetar {length} camadas'
+      warning: 'você irá excluir este conjunto de dados. Isso afetará {length} camadas'
     },
     addStyle: {
-      publishTitle: '1. Publique o seu Estilo no Mapbox ou providencie a chave de acesso',
+      publishTitle:
+        '2. Se você informou uma URL de estilo do Mapbox no passo 1, publique o seu estilo no Mapbox ou forneça a chave de acesso. (Opcional)',
       publishSubtitle1: 'Você pode criar o seu próprio estilo em',
       publishSubtitle2: 'e',
       publishSubtitle3: 'publicar',
-      publishSubtitle4: 'isso.',
+      publishSubtitle4: 'o estilo.',
       publishSubtitle5: 'Para utilizar estilo privado, cole a sua',
       publishSubtitle6: 'chave de acesso',
       publishSubtitle7:
-        'aqui. *kepler.gl é uma aplicação client-side, os dados permanecem no seu browser..',
+        'aqui. *kepler.gl é uma aplicação que roda no cliente, os dados permanecem no seu navegador.',
       exampleToken: 'e.g. pk.abcdefg.xxxxxx',
-      pasteTitle: '2. Cole a url do seu estilo',
-      pasteSubtitle0: 'A URL do estilo pode ser um estilo do Mapbox',
+      pasteTitle: '1. Cole a URL do estilo',
+      pasteSubtitle0: 'A URL do estilo pode ser uma',
       pasteSubtitle1: 'O que é uma',
-      pasteSubtitle2: 'URL de estilo',
-      pasteSubtitle3: 'ou um style.json usando a',
+      pasteSubtitle2: 'URL de estilo do Mapbox',
+      pasteSubtitle3: 'ou um style.json que siga a',
       pasteSubtitle4: 'especificação Mapbox GL Style Spec',
       namingTitle: '3. Nomeie o seu estilo'
     },
@@ -549,11 +551,11 @@ export default {
       title: 'Compartilhar Mapa',
       shareUriTitle: 'Compartilhar a URL do Mapa',
       shareUriSubtitle: 'Gerar a url do mapa e compartilhar com outros',
-      cloudTitle: 'Armazenamento Cloud',
-      cloudSubtitle: 'Conecte-se e envie os dados do mapa para o seu armazenamento cloud pessoal',
+      cloudTitle: 'Armazenamento em nuvem',
+      cloudSubtitle:
+        'Conecte-se e envie os dados do mapa para o seu armazenamento em nuvem pessoal',
       shareDisclaimer:
-        'kepler.gl irá salvar os dados do mapa em seu armazenamento cloud pessoal, apenas pessoas com a URL podem acessar o seu mapa e dados. ' +
-        'Você pode editar/deletar o arquivo de dados na sua conta de armazenamento cloud em qualquer momento.',
+        'kepler.gl salvará os dados do seu mapa no seu armazenamento em nuvem pessoal. Apenas pessoas com a URL podem acessar o seu mapa e os dados. Você pode editar/excluir o arquivo de dados na sua conta na nuvem a qualquer momento.',
       gotoPage: 'Vá para a sua página Kepler.gl {currentProvider}'
     },
     statusPanel: {
@@ -561,8 +563,8 @@ export default {
       error: 'Erro'
     },
     saveMap: {
-      title: 'Armazenamento Cloud',
-      subtitle: 'Conecte-se para salvar o mapa para o seu armazenamento cloud pessoal'
+      title: 'Armazenamento em nuvem',
+      subtitle: 'Conecte-se para salvar o mapa no seu armazenamento em nuvem pessoal'
     },
     providerSelect: {
       disclaimer:
@@ -577,54 +579,50 @@ export default {
         tokenSubtitle: 'Use a sua própria chave de acesso Mapbox em seu arquivo html (opcional)',
         tokenPlaceholder: 'Cole a sua chave de acesso Mapbox',
         tokenMisuseWarning:
-          '* Se você não fornecer a sua própria chave de acesso, o mapa pode falhar em exibir a qualquer momento quando nós substituirmos a nossa para evitar mau uso. ',
+          '* Se você não fornecer a sua própria chave de acesso, o mapa pode deixar de ser exibido a qualquer momento quando substituirmos a nossa para evitar mau uso. ',
         tokenSecurityWarning:
           '* Aviso: seu token Mapbox será incorporado no arquivo HTML exportado. Qualquer pessoa com acesso a este arquivo poderá ver e usar seu token. Use um token com restrições de URL quando possível. ',
         tokenDisclaimer:
-          'Você pode trocar a sua chave de acesso Mapbox mais tarde utizando as instruções seguintes: ',
-        tokenUpdate: 'Como atualizar a chave de acesso de um mapa existente.',
+          'Você pode trocar a sua chave de acesso Mapbox mais tarde utilizando as instruções seguintes: ',
+        tokenUpdate: 'Saiba como atualizar a chave de acesso.',
         modeTitle: 'Modo do Mapa',
-        modeSubtitle1: 'Selecionar o modo do aplicativo. Mais ',
-        modeSubtitle2: 'info',
-        modeDescription: 'Permitir usuários a {mode} o mapa',
-        read: 'ler',
-        edit: 'editar'
+        modeSubtitle1: 'Escolha o que os visualizadores podem fazer.',
+        modeSubtitle2: 'Saiba mais',
+        modeDescription: 'Permitir que os usuários possam {mode} o mapa',
+        read: 'Somente visualizar',
+        edit: 'Visualizar e editar'
       },
       json: {
         configTitle: 'Configurações do Mapa',
         configDisclaimer:
-          'A configuração do mapa será incluida no arquivo Json. Se você está utilizando kepler.gl no seu próprio mapa. Você pode copiar essa configuração e passar para ele ',
+          'A configuração do mapa será incluída no arquivo Json. Se você está utilizando kepler.gl no seu próprio aplicativo, pode copiar essa configuração e passá-la para ',
         selection:
-          'Exportar atuais dados e configurações do mapa em um único arquivo Json. Você pode mais tarde abrir o mesmo mapa enviando esse arquivo para o kepler.gl.',
+          'Exportar os dados e as configurações atuais do mapa em um único arquivo Json. Mais tarde, você pode abrir o mesmo mapa enviando esse arquivo para o kepler.gl.',
         disclaimer:
-          '* Configuração do mapa é aclopado com conjunto de dados carregados. ‘dataId’ é utilizado para ligar as camadas, filtros, e dicas de contextos a conjunto de dados expecíficos. ' +
-          'Quando passando essa configuração para addDataToMap, tenha certeza de que o id do conjunto de dados combina com o(s) dataId/s nessa configuração.'
+          '* A configuração do mapa está acoplada aos conjuntos de dados carregados. ‘dataId’ é utilizado para vincular camadas, filtros e dicas de contexto a um conjunto de dados específico. Ao passar essa configuração para addDataToMap, certifique-se de que o id do conjunto de dados corresponda ao(s) dataId/s nessa configuração.'
       }
     },
     loadingDialog: {
       loading: 'Carregando...'
     },
     loadData: {
-      upload: 'Carregar arquivo',
-      tileset: 'Conjunto de mosaico',
+      upload: 'Carregar arquivos',
+      tileset: 'Conjunto de mosaicos',
       storageShort: 'Do armazenamento',
       storage: 'Carregar do armazenamento'
     },
     tripInfo: {
-      title: 'Como habilitar animação de viagem',
+      title: 'Criar viagens a partir de GeoJson',
       titleTable: 'Criar viagens a partir de uma lista de pontos',
       description1:
-        'Para animar o caminho, o dado geoJSON deve conter `LineString` na sua propriedade geometry, e as coordenadas na LineString devem ter 4 elementos no seguinte formato',
+        'Para animar o caminho, os dados GeoJSON devem conter `LineString` na geometria da entidade, e as coordenadas na LineString devem ter 4 elementos no formato\n```json\n[longitude, latitude, altitude, timestamp]\n```\nO 4º elemento é um timestamp. Os formatos de timestamp válidos incluem unix em segundos, como `1564184363`, ou em milissegundos, como `1564184363000`.',
       descriptionTable1:
         'As viagens podem ser criadas unindo uma lista de pontos de latitude e longitude, ordenando por marcas de tempo e agrupando por identificadores únicos.',
-      code: ' [longitude, latitude, altitude, data] ',
-      description2:
-        'com um ultimo elemento sendo uma data. Um formato de data válida inclui segundos unix como `1564184363` ou em milisegundos como `1564184363000`.',
-      example: 'Exemplo:',
-      exampleTable: 'Example Csv'
+      example: 'Exemplo de GeoJSON',
+      exampleTable: 'Exemplo de CSV'
     },
     polygonInfo: {
-      title: 'Criar camada de polígonos a partir de recursos GeoJSON',
+      title: 'Criar camada de polígonos a partir de entidades GeoJSON',
       titleTable: 'Criar caminho a partir de pontos',
       descriptionTable: `Os caminhos podem ser criados unindo uma lista de pontos de latitude e longitude, ordenando por um campo de índice (ex. marca de tempo) e agrupando por identificadores únicos.
 
@@ -635,7 +633,7 @@ export default {
   - **alt**: - *opcional*&nbsp;- A altitude do ponto
   - **sort by**: - *opcional*&nbsp;- Uma coluna \`sort by\` é usada para ordenar os pontos; se não especificada, os pontos serão ordenados por índice de linha.
 `,
-      exampleTable: 'Example CSV'
+      exampleTable: 'Exemplo de CSV'
     },
     iconInfo: {
       title: 'Como desenhar ícones',
@@ -643,7 +641,7 @@ export default {
         'No seu csv, crie uma coluna, coloque o nome do ícone que você quer desenhar nele. Você pode deixar o campo vazio se você não desejar que o ícone apareça para alguns pontos. Quando a coluna tem nome',
       code: 'icon',
       description2: ' kepler.gl irá automaticamente criar uma camada de ícone para você.',
-      example: 'Exemplos:',
+      example: 'Exemplo:',
       icons: 'Ícones'
     },
     storageMapViewer: {
@@ -652,7 +650,7 @@ export default {
     },
     overwriteMap: {
       title: 'Salvando mapa...',
-      alreadyExists: 'já existe no mapa {mapSaved}. Você desejaria sobrescrever o mapa?'
+      alreadyExists: 'já existe em {mapSaved}. Deseja sobrescrevê-lo?'
     },
     loadStorageMap: {
       back: 'Voltar',
@@ -680,19 +678,19 @@ export default {
     hideAnnotations: 'Ocultar anotações',
     copyCoordinate: 'Copiar coordenadas',
     coordinateCopied: 'Copiado',
-    geocoder: 'Geocoder',
+    geocoder: 'Geocodificador',
     legend: 'Legenda',
     legendHint: 'Escolha quais camadas aparecem na legenda. As camadas continuam no mapa.',
     legendEmpty: 'Adicione uma camada para escolher o que aparece na legenda.',
     legendHiddenByGroup: 'Oculta porque um grupo está excluído da legenda',
-    legendHideInvisible: 'Ocultar camadas ocultas na legenda',
+    legendHideInvisible: 'Não mostrar camadas ocultas na legenda',
     legendAllLayers: 'Todas as camadas'
   },
   layerBlending: {
     title: 'Mistura de Camadas',
-    additive: 'aditivo',
+    additive: 'aditiva',
     normal: 'normal',
-    subtractive: 'subtrativo'
+    subtractive: 'subtrativa'
   },
   overlayBlending: {
     title: 'Mistura de sobreposição do mapa',
@@ -718,14 +716,14 @@ export default {
     sortBy: 'ordenar por',
     neighbors: 'vizinhos',
     arc: {
-      lat0: 'origem lat',
-      lng0: 'origem lng',
-      lat1: 'destino lat',
-      lng1: 'destino lng'
+      lat0: 'lat origem ou id hex',
+      lng0: 'lng origem ou id hex',
+      lat1: 'lat destino ou id hex',
+      lng1: 'lng destino ou id hex'
     },
     line: {
-      alt0: 'origem altitude',
-      alt1: 'destino altitude'
+      alt0: 'altitude origem',
+      alt1: 'altitude destino'
     },
     grid: {
       worldUnitSize: 'Tamanho da Grade (km)'
@@ -751,19 +749,19 @@ export default {
     hex_id: 'hex id'
   },
   color: {
-    customPalette: 'Paletas customizadas',
-    steps: 'caminhos',
+    customPalette: 'Paleta personalizada',
+    steps: 'etapas',
     type: 'tipo',
     colorBlindSafe: 'Seguro para daltônicos',
-    reversed: 'reverso',
+    reversed: 'invertida',
     disableStepReason:
-      'Não é possível alterar o número de passos com quebras de cor personalizadas, use a paleta personalizada para editar os passos',
+      'Não é possível alterar o número de etapas com quebras de cor personalizadas, use a paleta personalizada para editar as etapas',
     preset: 'Cores predefinidas',
     picker: 'Seletor de cor'
   },
   scale: {
     colorScale: 'Escala da Cor',
-    sizeScale: 'Tamanho da Escala',
+    sizeScale: 'Escala de Tamanho',
     strokeScale: 'Escala do Traço',
     strokeColorScale: 'Escala de cor do traço',
     scale: 'Escala'
@@ -771,10 +769,9 @@ export default {
   fileUploader: {
     message: 'Arraste e solte seu(s) arquivo(s) aqui',
     chromeMessage:
-      '*Os arquivos são processados no navegador. Arquivos grandes podem esgotar a memória; use um tileset para conjuntos de dados muito grandes.',
+      '*Os arquivos são processados no navegador. Arquivos grandes podem esgotar a memória; use um conjunto de mosaicos para conjuntos de dados muito grandes.',
     disclaimer:
-      '*kepler.gl é uma aplicação client-side, sem um servidor backend. Os dados ficam apenas na sua máquina/browser. ' +
-      'Nenhuma informação ou dados de mapa é enviado para qualquer server.',
+      '*kepler.gl é uma aplicação que roda no cliente, sem servidor backend. Os dados ficam apenas na sua máquina/navegador. Nenhuma informação ou dado de mapa é enviado para qualquer servidor.',
     configUploadMessage:
       'Envie um arquivo suportado ou mapas salvos **Json**. Leia mais sobre [**tipos de arquivos suportados**]',
     browseFiles: 'procure seus arquivos',
@@ -786,13 +783,13 @@ export default {
     urlPlaceholder: 'Insira a URL do conjunto de dados',
     fetch: 'Buscar',
     format: 'Formato',
-    formatAuto: 'Auto',
+    formatAuto: 'Automático',
     cors: 'A URL deve permitir [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS).'
   },
   tilesetSetup: {
     header: 'Configurar mosaicos vetoriais',
     rasterTileHeader: 'Configurar mosaicos raster',
-    addTilesetText: 'Adicionar conjunto de mosaico'
+    addTilesetText: 'Adicionar conjunto de mosaicos'
   },
   geocoder: {
     title: 'Insira um endereço ou coordenadas, ex 37.79,-122.40'
@@ -813,7 +810,7 @@ export default {
     primary: 'Primário'
   },
   density: 'densidade',
-  'Bug Report': 'Reportar Bug',
+  'Bug Report': 'Relatar erro',
   'User Guide': 'Guia do Usuário',
   Save: 'Salvar',
   Share: 'Compartilhar',

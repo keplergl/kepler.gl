@@ -6,7 +6,7 @@ import {LOCALES} from '../locales';
 export default {
   property: {
     weight: 'вес',
-    label: 'ярлык',
+    label: 'подпись',
     fillColor: 'цвет заливки',
     color: 'цвет',
     coverage: 'покрытие',
@@ -18,22 +18,22 @@ export default {
     height: 'высота',
     elevationOffset: 'смещение высоты',
     sum: 'сумма',
-    pointCount: 'Кол-во точек'
+    pointCount: 'Количество точек'
   },
   placeholder: {
     search: 'Поиск',
     selectField: 'Выберите поле',
-    yAxis: 'Y Ось',
-    selectType: 'Выберите A тип',
-    selectValue: 'Выберите A значение',
+    yAxis: 'Ось Y',
+    selectType: 'Выберите тип',
+    selectValue: 'Выберите значение',
     enterValue: 'Введите значение',
-    empty: 'пустой',
+    empty: 'пусто',
     selectLayer: 'Выберите слой',
     endTimeField: 'Выберите время окончания'
   },
   misc: {
     by: '',
-    valuesIn: 'Значение в',
+    valuesIn: 'Значения в',
     valueEquals: 'Значение равно',
     dataSource: 'Источник данных',
     brushRadius: 'Радиус кисти (km)',
@@ -47,19 +47,19 @@ export default {
     building: 'Здания',
     water: 'Вода',
     land: 'Земля',
-    '3dBuilding': '3D здания',
+    '3dBuilding': '3D-здания',
     background: 'Фон'
   },
   panel: {
     text: {
       label: 'Подписи',
-      labelWithId: 'Ярлык {labelId}',
+      labelWithId: 'Подпись {labelId}',
       fontSize: 'Размер шрифта',
       fontWeight: 'Толщина шрифта',
       fontColor: 'Цвет шрифта',
       backgroundColor: 'Цвет фона',
-      textAnchor: 'Анкор текста',
-      alignment: 'Положение',
+      textAnchor: 'Привязка текста',
+      alignment: 'Выравнивание',
       position: {
         label: 'Положение',
         aboveLeft: 'Сверху слева',
@@ -97,7 +97,7 @@ export default {
     }
   },
   layer: {
-    required: 'Требования*',
+    required: 'Обязательно*',
     columnModesSeparator: 'Или',
     radius: 'Радиус',
     color: 'Цвет',
@@ -108,7 +108,7 @@ export default {
     coverage: 'Покрытие',
     stroke: 'Обводка',
     strokeWidth: 'Ширина обводки',
-    hoverOutlineWidth: 'Ширина обводки при наведении',
+    hoverOutlineWidth: 'Ширина контура при наведении',
     strokeColor: 'Цвет обводки',
     basic: 'Базовый',
     trailLength: 'Длина следа',
@@ -117,8 +117,8 @@ export default {
     elevationByDescription: 'При выключении высота основана на количестве точек',
     colorByDescription: 'При выключении цвет основан на количестве точек',
     aggregateBy: 'Агрегировать {field} по',
-    '3DModel': '3D Модель',
-    '3DModelOptions': 'Настройки 3D модели',
+    '3DModel': '3D-модель',
+    '3DModelOptions': 'Настройки 3D-модели',
     service: 'Сервис',
     layer: 'Слой',
     appearance: 'Внешний вид',
@@ -131,7 +131,7 @@ export default {
       arc: 'дуги',
       line: 'линии',
       grid: 'сетка',
-      hexbin: 'hexbin',
+      hexbin: 'гексагональная сетка',
       polygon: 'многоугольники',
       geojson: 'geojson',
       cluster: 'кластеры',
@@ -142,13 +142,13 @@ export default {
       trip: 'пути',
       s2: 'S2',
       geohash: 'GeoHash',
-      flowfield: 'Flow Field',
+      flowfield: 'поле потоков',
       '3d': '3D',
       flow: 'поток',
       vectortile: 'векторный тайл',
       rastertile: 'растровый тайл',
       wms: 'WMS',
-      tile3d: '3D тайл'
+      tile3d: '3D-тайл'
     },
     wms: {
       hover: 'Значение:'
@@ -156,17 +156,17 @@ export default {
     layerUpdateError:
       'Произошла ошибка при обновлении слоя: {errorMessage}. Убедитесь, что формат входных данных корректен.',
     interaction: 'Взаимодействие',
-    heatmap: 'Heatmap',
-    aggregation: 'Aggregation'
+    heatmap: 'Тепловая карта',
+    aggregation: 'Агрегация'
   },
   layerVisConfigs: {
     angle: 'Угол',
-    strokeWidth: 'Ширина штриха (в пикселях)',
-    strokeWidthRange: 'Диапазон ширины штриха',
+    strokeWidth: 'Ширина обводки (в пикселях)',
+    strokeWidthRange: 'Диапазон ширины обводки',
     radius: 'Радиус',
     fixedRadius: 'Фиксированный радиус в метрах',
     fixedRadiusDescription:
-      'Сопоставьте радиус с абсолютным радиусом в метрах, например От 5 до 5 метров',
+      'Преобразовать радиус в абсолютный радиус в метрах, например 5 — это 5 метров',
     radiusRange: 'Диапазон радиуса',
     clusterRadius: 'Радиус кластера в пикселях',
     radiusRangePixels: 'Диапазон радиуса в пикселях',
@@ -180,47 +180,47 @@ export default {
     pointSize: 'Размер точки',
     coverage: 'Покрытие',
     outline: 'Контур',
-    colorRange: 'Цветовая гамма',
+    colorRange: 'Цветовой диапазон',
     stroke: 'Обводка',
     strokeColor: 'Цвет обводки',
-    strokeColorRange: 'Обводка Цветовой диапазон',
-    targetColor: 'Целевой цвет',
-    colorAggregation: 'Цветовая агрегация',
-    heightAggregation: 'Агрегация по высоте',
-    weightAggregation: 'Weight Aggregation',
+    strokeColorRange: 'Цветовой диапазон обводки',
+    targetColor: 'Цвет цели',
+    colorAggregation: 'Агрегация цвета',
+    heightAggregation: 'Агрегация высоты',
+    weightAggregation: 'Агрегация веса',
     resolutionRange: 'Диапазон разрешения',
-    sizeScale: 'Шкала размеров',
-    worldUnitSize: 'Мировые ед.изм.',
-    elevationScale: 'Шкала возвышения',
+    sizeScale: 'Масштаб размера',
+    worldUnitSize: 'Размер мировой единицы',
+    elevationScale: 'Масштаб возвышения',
     elevationOffset: 'Смещение высоты',
     elevationOffsetDescription:
-      'Поднимает выдавленные полигоны над землёй (те же единицы, что и высота)',
+      'Поднимает экструдированные полигоны над землёй (те же единицы, что и высота)',
     elevationOffsetRange: 'Диапазон смещения высоты',
-    enableElevationZoomFactor: 'Использовать коэффициент увеличения по высоте',
+    enableElevationZoomFactor: 'Использовать коэффициент масштабирования возвышения',
     enableElevationZoomFactorDescription:
-      'Отрегулируйте высоту / возвышение на основе текущего коэффициента масштабирования',
-    enableHeightZoomFactor: 'Использовать коэффициент масштабирования по высоте',
+      'Корректировать высоту / возвышение на основе текущего коэффициента масштабирования',
+    enableHeightZoomFactor: 'Использовать коэффициент масштабирования высоты',
     heightScale: 'Масштаб высоты',
     coverageRange: 'Диапазон покрытия',
-    highPrecisionRendering: 'Высокая точность рендеринга',
+    highPrecisionRendering: 'Высокоточный рендеринг',
     highPrecisionRenderingDescription: 'Высокая точность приведет к снижению производительности',
     height: 'Высота',
     heightDescription: 'Нажмите кнопку в правом верхнем углу карты, чтобы переключиться в 3D-вид',
-    fill: 'Наполнить',
+    fill: 'Заливка',
     enablePolygonHeight: 'Включить высоту многоугольника',
     showWireframe: 'Показать каркас',
-    weightIntensity: 'Вес Интенсивность',
-    intensity: 'Intensity',
-    threshold: 'Threshold',
-    zoomScale: 'Масштаб увеличения',
+    weightIntensity: 'Интенсивность веса',
+    intensity: 'Интенсивность',
+    threshold: 'Порог',
+    zoomScale: 'Масштаб зума',
     heightRange: 'Диапазон высоты',
     heightMultiplier: 'Множитель высоты',
     fixedHeight: 'Фиксированная высота',
     fixedHeightDescription: 'Использовать высоту без изменений',
-    fixedElevation: 'Фиксированное смещение',
+    fixedElevation: 'Фиксированное возвышение',
     fixedElevationDescription: 'Использовать смещение высоты без изменений',
     allowHover: 'Показать подсказку',
-    allowHoverDescription: 'Показать или скрыть подсказку при наведении на элементы слоя',
+    allowHoverDescription: 'Показать или скрыть подсказку при наведении на объекты слоя',
     flow: {
       fade: 'Затухание',
       fadeEnabled: 'Затухание',
@@ -232,7 +232,7 @@ export default {
         curved: 'Изогнутые',
         'animated-straight': 'Анимированные'
       },
-      adaptiveScalesEnabled: 'Адаптивные масштабы',
+      adaptiveScalesEnabled: 'Адаптивные шкалы',
       clusteringEnabled: 'Кластеризация',
       lineThicknessScale: 'Толщина линий',
       lineCurviness: 'Кривизна',
@@ -248,12 +248,12 @@ export default {
     addData: 'Добавить данные',
     addLayer: 'Добавить слой',
     layerBlending: 'Смешивание слоев',
-    overlayBlending: 'Наложение слоев'
+    overlayBlending: 'Смешивание наложения'
   },
   mapManager: {
     mapStyle: 'Стиль карты',
     addMapStyle: 'Добавить стиль карты',
-    '3dBuildingColor': '3D Цвет здания',
+    '3dBuildingColor': 'Цвет 3D-зданий',
     backgroundColor: 'Цвет фона'
   },
   effectManager: {
@@ -278,7 +278,7 @@ export default {
   effectDescription: {
     lightAndShadow:
       'Имитирует реалистичное солнечное освещение и отбрасывание теней на основе времени суток и географического положения. Регулируемая интенсивность теней, цвета солнечного и рассеянного света.',
-    ink: 'Применяет художественный стиль тушевой заливки, затемняющий края и создающий рукописный вид. Регулируйте силу для управления интенсивностью эффекта.',
+    ink: 'Применяет художественный стиль размывки тушью, затемняющий края и создающий эффект рисунка от руки. Регулируйте силу для управления интенсивностью эффекта.',
     brightnessContrast:
       'Регулирует общую яркость и контрастность карты. Используйте положительные значения для увеличения яркости или контраста, отрицательные — для затемнения или выравнивания изображения.',
     hueSaturation:
@@ -310,7 +310,7 @@ export default {
     distanceFog:
       'Затуманивает удалённые объекты на основе их глубины от камеры, усиливая ощущение глубины. Управляйте плотностью, начальным расстоянием, диапазоном и цветом тумана.',
     surfaceFog:
-      'Отрисовывает слой тумана на определённой высоте над поверхностью рельефа. Настройте высоту, толщину перехода, плотность, цвет и необязательный шумовой паттерн.'
+      'Отрисовывает туман или отражающую воду на заданной высоте. Настройте высоту, толщину перехода, плотность и цвет.'
   },
   layerConfiguration: {
     defaultDescription: 'Рассчитать {property} на основе выбранного поля',
@@ -331,7 +331,7 @@ export default {
     selectTimezone: 'Выберите часовой пояс отображения'
   },
   datasetTitle: {
-    showDataTable: 'Показать таблицу данных ',
+    showDataTable: 'Показать таблицу данных',
     removeDataset: 'Удалить набор данных',
     refreshDataset: 'Обновить набор данных',
     refreshFailed: 'Не удалось обновить',
@@ -345,12 +345,12 @@ export default {
     refreshCustom: 'Свой'
   },
   datasetInfo: {
-    rowCount: '{rowCount} строк',
+    rowCount: 'Строк: {rowCount}',
     vectorTile: 'Векторный тайл',
     rasterTile: 'Растровый тайл',
     wmsTile: 'WMS тайл',
-    tile3d: '3D тайл',
-    remoteFile: '{rowCount} строк (удалённый)',
+    tile3d: '3D-тайл',
+    remoteFile: 'Строк: {rowCount} (удалённый)',
     refreshInterval: 'Обновление',
     refreshCustomSeconds: 'Секунды',
     refreshing: 'Обновление…',
@@ -359,8 +359,8 @@ export default {
   tooltip: {
     hideLayer: 'скрыть слой',
     showLayer: 'показать слой',
-    hideFeature: 'Скрыть функцию',
-    showFeature: 'Показать функцию',
+    hideFeature: 'Скрыть объект',
+    showFeature: 'Показать объект',
     hide: 'скрыть',
     show: 'показать',
     removeLayer: 'Удалить слой',
@@ -373,38 +373,38 @@ export default {
     dualView: 'Двойная',
     swipeView: 'Сравнение',
     showLegend: 'Показать легенду',
-    disable3DMap: 'Отключить 3D Карту',
+    disable3DMap: 'Отключить 3D-карту',
     DrawOnMap: 'Рисовать на карте',
     copyAllSketches: 'Скопировать все наброски в буфер обмена как GeoJSON',
     convertToLayer: 'Преобразовать наброски в слой GeoJSON и очистить рисунок',
-    selectLocale: 'Выберите регион',
+    selectLocale: 'Выберите язык',
     switchToLightTheme: 'Переключить на светлую тему',
     switchToDarkTheme: 'Переключить на тёмную тему',
-    switchToSpaceTheme: 'Переключить на тему Space',
-    showAiAssistantPanel: 'Показать панель AI Assistant',
-    hideAiAssistantPanel: 'Скрыть панель AI Assistant',
+    switchToSpaceTheme: 'Переключить на космическую тему',
+    showAiAssistantPanel: 'Показать ИИ-ассистента',
+    hideAiAssistantPanel: 'Скрыть ИИ-ассистента',
     hideLayerPanel: 'Скрыть панель слоев',
     showLayerPanel: 'Показать панель слоев',
-    moveToTop: 'Перейти к верхним слоям данных',
+    moveToTop: 'Переместить поверх слоев данных',
     selectBaseMapStyle: 'Выберите стиль базовой карты',
     delete: 'Удалить',
-    timePlayback: 'Воспроизведение времени',
+    timePlayback: 'Воспроизведение по времени',
     cloudStorage: 'Облачное хранилище',
-    '3DMap': '3D Карта',
-    animationByWindow: 'Перемещение временного окна',
-    animationByIncremental: 'Дополнительное временное окно',
+    '3DMap': '3D-карта',
+    animationByWindow: 'Скользящее временное окно',
+    animationByIncremental: 'Нарастающее временное окно',
     animationByInterval: 'Шаг по интервалу',
     previousInterval: 'Предыдущий интервал',
     nextInterval: 'Следующий интервал',
     speed: 'скорость',
-    play: 'проиграть',
+    play: 'воспроизвести',
     pause: 'пауза',
-    reset: 'перезапустить',
+    reset: 'сбросить',
     export: 'экспорт',
     resetAfterError: 'Попытаться включить слой после ошибки',
     zoomToLayer: 'Приблизить к слою',
     removeBaseMapStyle: 'Удалить стиль базовой карты',
-    timeFilterSync: 'Синхронизировать со столбцом из другого набора данных',
+    timeFilterSync: 'Добавить синхронизированный фильтр',
     syncTimelineStart: 'Начало текущего периода фильтра',
     syncTimelineEnd: 'Конец текущего периода фильтра',
     showEffectPanel: 'Показать панель эффектов',
@@ -436,12 +436,12 @@ export default {
     exportMap: 'Экспорт карты',
     shareMapURL: 'Поделиться URL карты',
     exportVideo: 'Экспорт видео',
-    saveMap: 'Сохарнить Карту',
+    saveMap: 'Сохранить карту',
     select: 'Выбрать',
     point: 'Точка',
     line: 'Линия',
     polygon: 'Многоугольник',
-    rectangle: 'Квадрат',
+    rectangle: 'Прямоугольник',
     circle: 'Круг',
     lasso: 'Лассо',
     copyAll: 'Копировать всё',
@@ -451,7 +451,7 @@ export default {
     ...LOCALES
   },
   editor: {
-    filterLayer: 'Слои фильтров',
+    filterLayer: 'Фильтровать слои',
     filterLayerDisabled: 'Неполигональные геометрии нельзя использовать для фильтрации',
     copyGeometry: 'Копировать геометрию',
     extractData: 'Извлечь данные',
@@ -471,14 +471,14 @@ export default {
 
   modal: {
     title: {
-      deleteDataset: 'Удалить данные',
+      deleteDataset: 'Удалить набор данных',
       addDataToMap: 'Добавить данные на карту',
       exportImage: 'Экспорт изображения',
       exportData: 'Экспорт данных',
       exportMap: 'Экспорт карты',
       exportVideo: 'Экспорт видео',
       addCustomMapboxStyle: 'Добавить собственный стиль карты',
-      saveMap: 'Поделиться Картой',
+      saveMap: 'Сохранить карту',
       shareURL: 'Поделиться URL'
     },
     button: {
@@ -487,18 +487,18 @@ export default {
       export: 'Экспортировать',
       addStyle: 'Добавить стиль',
       save: 'Сохранить',
-      defaultCancel: 'Отменить',
+      defaultCancel: 'Отмена',
       defaultConfirm: 'Подтвердить'
     },
     exportImage: {
-      ratioTitle: 'Ratio',
-      ratioDescription: 'Выберите соотношение для различного использования',
+      ratioTitle: 'Соотношение сторон',
+      ratioDescription: 'Выберите соотношение сторон для разных целей.',
       ratioOriginalScreen: 'Исходный экран',
-      ratioCustom: 'Настройки',
+      ratioCustom: 'Свое',
       ratio4_3: '4:3',
       ratio16_9: '16:9',
       resolutionTitle: 'Разрешение',
-      resolutionDescription: 'Для печати лучше использовать высокое разрешение',
+      resolutionDescription: 'Для печати лучше использовать высокое разрешение.',
       resolutionPlaceholder: 'Выберите разрешение...',
       mapLegendTitle: 'Легенда карты',
       mapLegendAdd: 'Добавить легенду на карту',
@@ -515,36 +515,36 @@ export default {
       allDatasets: 'Все',
       dataTypeTitle: 'Тип данных',
       dataTypeSubtitle: 'Выберите тип данных, которые вы хотите экспортировать',
-      filterDataTitle: 'Отфильтрованные данные',
-      filterDataSubtitle: 'Вы можете выбрать экспорт исходных данных или отфильтрованных данных',
+      filterDataTitle: 'Фильтрация данных',
+      filterDataSubtitle: 'Вы можете экспортировать исходные или отфильтрованные данные',
       filteredData: 'Отфильтрованные данные',
       unfilteredData: 'Нефильтрованные данные',
-      fileCount: '{fileCount} Файлов',
-      rowCount: '{rowCount} Строк',
+      fileCount: 'Файлов: {fileCount}',
+      rowCount: 'Строк: {rowCount}',
       tiledDatasetWarning: '* Экспорт данных для тайловых наборов данных не поддерживается'
     },
     deleteData: {
-      warning: 'вы собираетесь удалить этот набор данных. Это повлияет на {length} слой'
+      warning: 'вы собираетесь удалить этот набор данных. Будет затронуто слоев: {length}'
     },
     addStyle: {
       publishTitle:
-        '2. Если вы указали URL-адрес файла mapbox на шаге 1, опубликуйте свой стиль на mapbox или предоставьте токен доступа. (Необязательно)',
-      publishSubtitle1: 'Вы можете создать свой собственный стиль карты',
+        '2. Если вы указали URL-адрес стиля Mapbox на шаге 1, опубликуйте свой стиль на Mapbox или предоставьте токен доступа. (Необязательно)',
+      publishSubtitle1: 'Вы можете создать свой собственный стиль карты на',
       publishSubtitle2: 'и',
       publishSubtitle3: 'опубликовать',
       publishSubtitle4: 'его.',
       publishSubtitle5: 'Чтобы использовать частный стиль, вставьте свой',
-      publishSubtitle6: 'token доступа',
+      publishSubtitle6: 'токен доступа',
       publishSubtitle7:
-        'прим. kepler.gl - это клиентское приложение, данные остаются в вашем браузере .',
+        'сюда. *kepler.gl — это клиентское приложение, данные остаются в вашем браузере.',
       exampleToken: 'например pk.abcdefg.xxxxxx',
-      pasteTitle: '1. Вставить URL стиля',
-      pasteSubtitle0: 'URL стиля может быть mapbox',
-      pasteSubtitle1: 'Или',
-      pasteSubtitle2: 'URL стиля',
-      pasteSubtitle3: 'style.json используя',
-      pasteSubtitle4: 'Mapbox GL Style Spec',
-      namingTitle: '3. Назови свой стиль'
+      pasteTitle: '1. Вставьте URL стиля',
+      pasteSubtitle0: 'Можно указать',
+      pasteSubtitle1: 'Что такое',
+      pasteSubtitle2: 'URL стиля Mapbox',
+      pasteSubtitle3: 'или файл style.json, соответствующий',
+      pasteSubtitle4: 'спецификации стилей Mapbox GL',
+      namingTitle: '3. Назовите свой стиль'
     },
     shareMap: {
       title: 'Поделиться картой',
@@ -553,8 +553,7 @@ export default {
       cloudTitle: 'Облачное хранилище',
       cloudSubtitle: 'Войдите и загрузите данные карты в свое личное облачное хранилище',
       shareDisclaimer:
-        'kepler.gl сохранит данные вашей карты в вашем личном облачном хранилище, только люди с URL-адресом могут получить доступ к вашей карте и данным. ' +
-        'Вы можете редактировать / удалить файл данных в своей облачной учетной записи в любое время.',
+        'kepler.gl сохранит данные вашей карты в вашем личном облачном хранилище, только люди с URL-адресом смогут получить доступ к вашей карте и данным. Вы можете изменить или удалить файл данных в своей облачной учетной записи в любое время.',
       gotoPage: 'Перейти на страницу Kepler.gl {currentProvider}'
     },
     statusPanel: {
@@ -575,31 +574,29 @@ export default {
       html: {
         selection: 'Экспорт карты в интерактивный файл HTML.',
         tokenTitle: 'Токен доступа к Mapbox',
-        tokenSubtitle: 'Используйте свой токен доступа Mapbox в html(необязательно)',
+        tokenSubtitle: 'Используйте свой токен доступа Mapbox в html (необязательно)',
         tokenPlaceholder: 'Вставьте токен доступа Mapbox',
         tokenMisuseWarning:
           '* Если вы не предоставите свой собственный токен, карта может перестать отображаться в любой момент, когда мы заменим наш токен во избежание неправильного использования. ',
         tokenSecurityWarning:
           '* Предупреждение: ваш токен Mapbox будет встроен в экспортированный HTML-файл. Любой, кто имеет доступ к этому файлу, сможет увидеть и использовать ваш токен. По возможности используйте токен с ограничением по URL. ',
-        tokenDisclaimer:
-          'Если вы не предоставите свой собственный токен, карта может не отображаться в любое время, когда мы заменяем наш, чтобы избежать неправильного использования.',
-        tokenUpdate: 'Как обновить существующий токен карты.',
+        tokenDisclaimer: 'Вы можете изменить токен Mapbox позже, следуя этим инструкциям: ',
+        tokenUpdate: 'Узнайте, как обновить токен.',
         modeTitle: 'Режим карты',
-        modeSubtitle1: 'Выберите режим приложения. Подробнее',
-        modeSubtitle2: 'Информация',
-        modeDescription: 'Разрешить пользователям {mode} карту',
-        read: 'чтение',
-        edit: 'редактирование'
+        modeSubtitle1: 'Выберите, что смогут делать зрители.',
+        modeSubtitle2: 'Подробнее',
+        modeDescription: 'Разрешить пользователям работу с картой: {mode}',
+        read: 'Только просмотр',
+        edit: 'Просмотр и редактирование'
       },
       json: {
         configTitle: 'Конфигурация карты',
         configDisclaimer:
-          'Конфигурация карты будет включена в файл Json. Если вы используете kepler.gl в своем собственном приложении. Вы можете скопировать этот конфиг и передать его ',
+          'Конфигурация карты будет включена в файл Json. Если вы используете kepler.gl в своем собственном приложении, вы можете скопировать эту конфигурацию и передать ее в ',
         selection:
           'Экспорт текущих данных карты и конфигурации в один файл Json. Позже вы сможете открыть ту же карту, загрузив этот файл на kepler.gl.',
         disclaimer:
-          '* Конфигурация карты связана с загруженными наборами данных. DataId используется для привязки слоев, фильтров и всплывающих подсказок к определенному набору данных. ' +
-          'При передаче этой конфигурации addDataToMap, убедитесь, что идентификатор набора данных совпадает с dataId / s в этой конфигурации.'
+          '* Конфигурация карты связана с загруженными наборами данных. ‘dataId’ используется для привязки слоев, фильтров и всплывающих подсказок к определенному набору данных. При передаче этой конфигурации в addDataToMap убедитесь, что идентификатор набора данных совпадает с dataId в этой конфигурации.'
       }
     },
     loadingDialog: {
@@ -612,17 +609,14 @@ export default {
       storage: 'Загрузить из хранилища'
     },
     tripInfo: {
-      title: 'Как включить анимацию поездки',
+      title: 'Создать поездки из GeoJson',
       titleTable: 'Создать поездки из списка точек',
       description1:
-        'Чтобы анимировать путь, данные geoJSON должны содержать LineString в своей геометрии объекта, а координаты в LineString должны иметь 4 элемента в форматах',
-      code: ' [longitude, latitude, altitude, timestamp] ',
-      description2:
-        'с последним элементом, являющимся отметкой времени. Допустимые форматы меток времени включают unix в секундах, например 1564184363, или в миллисекундах, например 1564184363000',
+        'Чтобы анимировать путь, данные GeoJSON должны содержать `LineString` в геометрии объекта, а координаты в LineString должны иметь 4 элемента в формате\n```json\n[longitude, latitude, altitude, timestamp]\n```\n4-й элемент — это временная метка. Допустимые форматы временной метки: unix-время в секундах, например `1564184363`, или в миллисекундах, например `1564184363000`.',
       descriptionTable1:
         'Поездки можно создать, соединив список точек по широте и долготе, отсортировав по временным меткам и сгруппировав по уникальным идентификаторам.',
-      example: ',Пример:',
-      exampleTable: 'Example Csv'
+      example: 'Пример GeoJSON',
+      exampleTable: 'Пример CSV'
     },
     polygonInfo: {
       title: 'Создать слой полигонов из объекта GeoJSON',
@@ -636,13 +630,13 @@ export default {
   - **alt**: - *необязательный*&nbsp;- Высота точки
   - **sort by**: - *необязательный*&nbsp;- Столбец \`sort by\` используется для сортировки точек; если не указан, точки будут отсортированы по индексу строки.
 `,
-      exampleTable: 'Example CSV'
+      exampleTable: 'Пример CSV'
     },
     iconInfo: {
       title: 'Как рисовать значки',
       description1:
-        'В вашем csv создайте столбец, поместите в него имя значка, который вы хотите нарисовать. Вы можете оставить ячейку пустой, если не хотите, чтобы значок отображался для некоторых точек. Когда столбец назван',
-      code: 'значек',
+        'В вашем csv создайте столбец и поместите в него имя значка, который вы хотите нарисовать. Вы можете оставить ячейку пустой, если не хотите, чтобы значок отображался для некоторых точек. Когда столбец называется',
+      code: 'icon',
       description2: ' kepler.gl автоматически создаст для вас слой значков.',
       example: 'Пример:',
       icons: 'Значки'
@@ -686,20 +680,20 @@ export default {
     legendHint: 'Выберите, какие слои видны в легенде. На карте слои остаются.',
     legendEmpty: 'Добавьте слой, чтобы выбрать, что видно в легенде.',
     legendHiddenByGroup: 'Скрыто, потому что группа исключена из легенды',
-    legendHideInvisible: 'Скрывать скрытые слои в легенде',
+    legendHideInvisible: 'Не показывать скрытые слои в легенде',
     legendAllLayers: 'Все слои'
   },
   layerBlending: {
     title: 'Смешивание слоев',
-    additive: 'добавление',
-    normal: 'нормальное',
-    subtractive: 'вычитание'
+    additive: 'аддитивное',
+    normal: 'обычное',
+    subtractive: 'субтрактивное'
   },
   overlayBlending: {
-    title: 'Наложение слоев карты',
-    description: 'Смешивание слоев с базовой картой, чтобы оба были видны.',
+    title: 'Смешивание наложения карты',
+    description: 'Смешивать слои с базовой картой, чтобы было видно и то, и другое.',
     screen: 'темная базовая карта',
-    normal: 'обычный',
+    normal: 'обычное',
     darken: 'светлая базовая карта'
   },
   columns: {
@@ -710,7 +704,7 @@ export default {
     alt: 'высота',
     id: 'id',
     timestamp: 'время',
-    icon: 'значек',
+    icon: 'значок',
     geojson: 'geojson',
     geoarrow: 'geoarrow',
     geoarrow0: 'geoarrow источник',
@@ -719,20 +713,20 @@ export default {
     sortBy: 'сортировать по',
     neighbors: 'соседи',
     arc: {
-      lat0: 'lat источника',
-      lng0: 'lng источника',
-      lat1: 'lat цели',
-      lng1: 'lng цели'
+      lat0: 'lat источника или hex id',
+      lng0: 'lng источника или hex id',
+      lat1: 'lat цели или hex id',
+      lng1: 'lng цели или hex id'
     },
     line: {
       alt0: 'высота источника',
       alt1: 'высота цели'
     },
     grid: {
-      worldUnitSize: 'Размер сетки (km)'
+      worldUnitSize: 'Размер сетки (км)'
     },
     hexagon: {
-      worldUnitSize: 'Hexagon радиус (km)'
+      worldUnitSize: 'Радиус шестиугольника (км)'
     },
     hex_id: 'hex id',
     flow: {
@@ -752,20 +746,20 @@ export default {
     }
   },
   color: {
-    customPalette: 'Ваша палитра',
-    steps: 'шагов',
+    customPalette: 'Пользовательская палитра',
+    steps: 'шаги',
     type: 'тип',
     colorBlindSafe: 'Для дальтоников',
-    reversed: 'перевернуть',
+    reversed: 'обратная',
     disableStepReason:
-      'Невозможно изменить количество шагов с пользовательскими цветовыми переходами, используйте пользовательскую палитру для редактирования шагов',
+      'Невозможно изменить количество шагов при пользовательских границах цветов, используйте пользовательскую палитру для редактирования шагов',
     preset: 'Предустановленные цвета',
     picker: 'Выбор цвета'
   },
   scale: {
     colorScale: 'Цветовая шкала',
     sizeScale: 'Масштаб размера',
-    strokeScale: 'Масштаб штриха',
+    strokeScale: 'Масштаб обводки',
     strokeColorScale: 'Шкала цвета обводки',
     scale: 'Масштаб'
   },
@@ -777,10 +771,10 @@ export default {
       '*kepler.gl - это клиентское приложение без серверной части. Данные живут только на вашем компьютере. ' +
       'Никакая информация или данные карты не отправляются ни на один сервер.',
     configUploadMessage:
-      'Загрузите поддерживаемый файл или сохраненную карту **Json**. Подробнее [**supported file formats**]',
-    browseFiles: 'Просматреть файлы',
+      'Загрузите поддерживаемый файл или сохраненную карту **Json**. Подробнее о [**поддерживаемых форматах файлов**]',
+    browseFiles: 'выберите файлы',
     uploading: 'Загрузка',
-    downloading: 'Загрузка',
+    downloading: 'Скачивание',
     fileNotSupported: 'Файл {errorFiles} не поддерживается.',
     or: 'или',
     dropMessage: 'Перетащите сюда ваши файлы, {browse} или',
@@ -811,11 +805,11 @@ export default {
     }
   },
   mapPopover: {
-    primary: 'Первичный'
+    primary: 'Основной'
   },
   density: 'плотность',
-  'Bug Report': 'Отчет об ошибках',
-  'User Guide': 'Инструкции',
+  'Bug Report': 'Сообщить об ошибке',
+  'User Guide': 'Руководство пользователя',
   Save: 'Сохранить',
   Share: 'Поделиться',
   flow: {
@@ -827,8 +821,8 @@ export default {
         internalCount: 'Внутренние'
       },
       flow: {
-        sourceName: 'Источник',
-        targetName: 'Назначение',
+        sourceName: 'Пункт отправления',
+        targetName: 'Пункт назначения',
         count: 'Количество'
       }
     }

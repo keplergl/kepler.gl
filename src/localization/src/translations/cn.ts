@@ -9,11 +9,11 @@ export default {
     label: '标签',
     fillColor: '填充色',
     color: '颜色',
-    coverage: '覆盖范围',
-    strokeColor: '线条颜色',
+    coverage: '覆盖率',
+    strokeColor: '描边颜色',
     radius: '半径',
     outline: '轮廓线',
-    stroke: '线条粗细',
+    stroke: '描边',
     density: '密度',
     height: '高度',
     elevationOffset: '海拔偏移',
@@ -22,12 +22,12 @@ export default {
   },
   placeholder: {
     search: '搜索',
-    selectField: '选择区域',
+    selectField: '选择字段',
     yAxis: 'Y轴',
     selectType: '选择类型',
     selectValue: '选择值',
     enterValue: '输入值',
-    empty: '未选择',
+    empty: '空',
     selectLayer: '选择图层',
     endTimeField: '选择结束时间'
   },
@@ -40,7 +40,7 @@ export default {
     empty: ' '
   },
   mapLayers: {
-    title: '图层',
+    title: '地图图层',
     label: '标签',
     road: '道路',
     border: '边界线',
@@ -104,19 +104,19 @@ export default {
     fillColor: '填充色',
     outline: '轮廓线',
     weight: '权重',
-    propertyBasedOn: '{property}的基准',
-    coverage: '覆盖范围',
-    stroke: '线条粗细',
-    strokeWidth: '线条宽度',
+    propertyBasedOn: '{property}基于',
+    coverage: '覆盖率',
+    stroke: '描边',
+    strokeWidth: '描边宽度',
     hoverOutlineWidth: '悬停时的轮廓宽度',
-    strokeColor: '线条颜色',
+    strokeColor: '描边颜色',
     basic: '基础设置',
     trailLength: '轨迹长度',
     trailLengthDescription: '轨迹淡出的秒数',
     newLayer: '新建图层',
     elevationByDescription: '关闭时，高度取决于点数',
     colorByDescription: '关闭时，颜色取决于点数',
-    aggregateBy: '{field}聚合如下: ',
+    aggregateBy: '{field}聚合方式',
     '3DModel': '3D模型',
     '3DModelOptions': '3D模型选项',
     service: '服务',
@@ -126,64 +126,64 @@ export default {
     hideNulls: '隐藏空值',
     hideNullsDescription: '开启后，没有填充颜色值的要素将被隐藏。关闭时，这些要素显示为灰色。',
     type: {
-      point: 'point',
-      arc: 'arc',
-      line: 'line',
-      grid: 'grid',
-      hexbin: 'hexbin',
-      polygon: 'polygon',
+      point: '点',
+      arc: '弧线',
+      line: '线',
+      grid: '网格',
+      hexbin: '六边形分箱',
+      polygon: '多边形',
       geojson: 'geojson',
-      cluster: 'cluster',
-      icon: 'icon',
-      heatmap: 'heatmap',
-      hexagon: 'hexagon',
+      cluster: '聚类',
+      icon: '图标',
+      heatmap: '热力图',
+      hexagon: '六边形',
       hexagonid: 'H3',
-      trip: 'trip',
+      trip: '行程',
       s2: 'S2',
       geohash: 'GeoHash',
-      flowfield: 'Flow Field',
+      flowfield: '流场',
       '3d': '3D',
-      flow: 'flow',
-      vectortile: 'vector tile',
-      rastertile: 'raster tile',
+      flow: '流向',
+      vectortile: '矢量瓦片',
+      rastertile: '栅格瓦片',
       wms: 'WMS',
-      tile3d: '3D tile'
+      tile3d: '3D 瓦片'
     },
     wms: {
       hover: '值:'
     },
     layerUpdateError: '图层更新时发生错误：{errorMessage}。请确保输入数据的格式有效。',
     interaction: '交互',
-    heatmap: 'Heatmap',
-    aggregation: 'Aggregation'
+    heatmap: '热力图',
+    aggregation: '聚合'
   },
   layerVisConfigs: {
     angle: '角度',
-    strokeWidth: '线条宽度',
-    strokeWidthRange: '线条宽度范围',
+    strokeWidth: '描边宽度（像素）',
+    strokeWidthRange: '描边宽度范围',
     radius: '半径',
     fixedRadius: '以米为单位固定半径',
     fixedRadiusDescription: '将半径映射到以米为单位的绝对半径（例: 5 → 5米）',
     radiusRange: '半径范围',
-    clusterRadius: '聚类半径',
+    clusterRadius: '聚类半径（像素）',
     radiusRangePixels: '半径范围[像素]',
     minClusterSize: '每个聚类的最少点数',
     minClusterSizeDescription: '隐藏点数少于该值的聚类，例如设为 2 可移除单点聚类',
     billboard: '公告板模式',
     billboardDescription: '将几何体朝向相机',
     fadeTrail: '渐隐轨迹',
-    opacity: '透明度',
+    opacity: '不透明度',
     pointSize: '点大小',
-    coverage: '覆盖范围',
+    coverage: '覆盖率',
     outline: '轮廓',
-    colorRange: '色彩范围',
-    stroke: '线',
-    strokeColor: '线条颜色',
-    strokeColorRange: '线条色彩范围',
+    colorRange: '颜色范围',
+    stroke: '描边',
+    strokeColor: '描边颜色',
+    strokeColorRange: '描边颜色范围',
     targetColor: '目标颜色',
     colorAggregation: '颜色聚合',
     heightAggregation: '高度聚合',
-    weightAggregation: 'Weight Aggregation',
+    weightAggregation: '权重聚合',
     resolutionRange: '分辨率范围',
     sizeScale: '大小比例',
     worldUnitSize: '世界单位大小',
@@ -191,24 +191,24 @@ export default {
     elevationOffset: '海拔偏移',
     elevationOffsetDescription: '将挤出的多边形抬离地面（单位与高度相同）',
     elevationOffsetRange: '海拔偏移范围',
-    enableElevationZoomFactor: '使用高程缩放系数',
-    enableElevationZoomFactorDescription: '根据当前缩放系数调整海拔',
-    enableHeightZoomFactor: '使用高度缩放因子',
+    enableElevationZoomFactor: '使用海拔缩放系数',
+    enableElevationZoomFactorDescription: '根据当前缩放系数调整高度/海拔',
+    enableHeightZoomFactor: '使用高度缩放系数',
     heightScale: '高度比例',
-    coverageRange: '覆盖范围',
+    coverageRange: '覆盖率范围',
     highPrecisionRendering: '高精度渲染',
     highPrecisionRenderingDescription: '高精度渲染会导致性能下降',
     height: '高度',
-    heightDescription: '点击屏幕右上角的按钮切换到3D视图',
+    heightDescription: '点击地图右上角的按钮切换到3D视图',
     fill: '填充',
     enablePolygonHeight: '启用多边形高度',
     showWireframe: '显示线框',
-    weightIntensity: '加权强度',
-    intensity: 'Intensity',
-    threshold: 'Threshold',
+    weightIntensity: '权重强度',
+    intensity: '强度',
+    threshold: '阈值',
     zoomScale: '缩放比例',
     heightRange: '高度范围',
-    heightMultiplier: '高度倍增器',
+    heightMultiplier: '高度倍数',
     fixedHeight: '固定高度',
     fixedHeightDescription: '使用未修改的高度',
     fixedElevation: '固定海拔',
@@ -233,7 +233,7 @@ export default {
       locationTotalsEnabled: '位置总量',
       maxTopFlowsDisplayNum: '最大显示流量数'
     },
-    showNeighborOnHover: '悬停时高亮邻居',
+    showNeighborOnHover: '悬停时高亮相邻要素',
     showHighlightColor: '显示高亮颜色',
     darkModeEnabled: '深色底图',
     transparentBackground: '透明背景'
@@ -241,7 +241,7 @@ export default {
   layerManager: {
     addData: '添加数据',
     addLayer: '添加图层',
-    layerBlending: '混合图层',
+    layerBlending: '图层混合',
     overlayBlending: '叠加混合'
   },
   mapManager: {
@@ -267,7 +267,7 @@ export default {
     lineWidth: '线宽',
     color: '颜色',
     textSide: '文本位置',
-    textPlacement: '对齐'
+    textPlacement: '放置位置'
   },
   effectDescription: {
     lightAndShadow:
@@ -294,7 +294,7 @@ export default {
       '将图像替换为六边形瓦片网格，每个瓦片填充其覆盖区域的平均颜色。调整瓦片缩放比例。',
     distanceFog:
       '根据物体到相机的深度将远处物体淡入雾色，增强纵深感。控制密度、起始距离、范围和雾色。',
-    surfaceFog: '在地形表面上方的特定高度渲染雾层。调整高度、过渡厚度、密度、颜色和可选的噪声图案。'
+    surfaceFog: '在设定的高度渲染雾或反光水面。可调整高度、过渡厚度、密度和颜色。'
   },
   layerConfiguration: {
     defaultDescription: '根据所选字段计算 {property}',
@@ -342,20 +342,20 @@ export default {
   tooltip: {
     hideLayer: '隐藏图层',
     showLayer: '显示图层',
-    hideFeature: '隐藏特征',
-    showFeature: '显示特征',
+    hideFeature: '隐藏要素',
+    showFeature: '显示要素',
     hide: '隐藏',
     show: '显示',
     removeLayer: '删除图层',
-    zoomToLayer: '缩放☞图层',
+    zoomToLayer: '缩放至图层',
     duplicateLayer: '复制图层',
     resetAfterError: '尝试在错误后启用图层',
     layerSettings: '图层设置',
     closePanel: '关闭当前面板',
     switchToDualView: '切换到双地图视图',
     selectSplitMode: '选择地图视图模式',
-    singleView: '单个',
-    dualView: '双屏',
+    singleView: '单视图',
+    dualView: '双视图',
     swipeView: '对比',
     showLegend: '显示图例',
     disable3DMap: '禁用 3D 地图',
@@ -365,7 +365,7 @@ export default {
     selectLocale: '选择语言',
     switchToLightTheme: '切换到浅色主题',
     switchToDarkTheme: '切换到深色主题',
-    switchToSpaceTheme: '切换到 Space 主题',
+    switchToSpaceTheme: '切换到太空主题',
     showAiAssistantPanel: '显示 AI 助手面板',
     hideAiAssistantPanel: '隐藏 AI 助手面板',
     hideLayerPanel: '隐藏图层面板',
@@ -374,8 +374,8 @@ export default {
     selectBaseMapStyle: '选择底图样式',
     removeBaseMapStyle: '移除底图样式',
     delete: '删除',
-    timePlayback: '时空回放',
-    timeFilterSync: '与另一个数据集中的列同步',
+    timePlayback: '时间回放',
+    timeFilterSync: '添加同步过滤器',
     cloudStorage: '云存储',
     '3DMap': '3D 地图',
     animationByWindow: '移动时间窗口',
@@ -407,7 +407,7 @@ export default {
     disableEffect: '禁用效果',
     effectSettings: '效果设置',
     editLayerJson: '编辑图层 JSON',
-    editFilterJson: '编辑筛选器 JSON',
+    editFilterJson: '编辑过滤器 JSON',
     editEffectJson: '编辑效果 JSON',
     editViewportJson: '编辑视口 JSON',
     editAnimationJson: '编辑动画 JSON',
@@ -423,8 +423,8 @@ export default {
     select: '选择',
     point: '点',
     line: '线',
-    polygon: 'polygon',
-    rectangle: 'rectangle',
+    polygon: '多边形',
+    rectangle: '矩形',
     circle: '圆形',
     lasso: '套索',
     copyAll: '复制全部',
@@ -459,14 +459,14 @@ export default {
       exportData: '导出数据',
       exportMap: '导出地图',
       exportVideo: '导出视频',
-      addCustomMapboxStyle: '添加自定义地图',
+      addCustomMapboxStyle: '添加自定义地图样式',
       saveMap: '保存地图',
       shareURL: '分享网址'
     },
     button: {
       delete: '删除',
       download: '下载',
-      export: '出口',
+      export: '导出',
       addStyle: '添加样式',
       save: '保存',
       defaultCancel: '取消',
@@ -499,14 +499,14 @@ export default {
       dataTypeSubtitle: '选择要导出的数据类型',
       filterDataTitle: '过滤数据',
       filterDataSubtitle: '可以选择导出原始数据或过滤后的数据',
-      filteredData: '过滤数据',
-      unfilteredData: '元数据',
+      filteredData: '过滤后的数据',
+      unfilteredData: '未过滤的数据',
       fileCount: '{fileCount} 个文件',
       rowCount: '{rowCount} 行',
       tiledDatasetWarning: '* 不支持导出瓦片数据集的数据'
     },
     deleteData: {
-      warning: '确认要删除这个数据集。它会影响 {length} 个层'
+      warning: '您将要删除这个数据集。这会影响 {length} 个图层'
     },
     addStyle: {
       publishTitle:
@@ -520,7 +520,7 @@ export default {
       publishSubtitle7: '。* Kepler.gl 是一个客户端应用程序，数据保留在您的浏览器中。',
       exampleToken: '例) pk.abcdefg.xxxxxx',
       pasteTitle: '1. 粘贴样式 url',
-      pasteSubtitle0: '样式 url 可以是 Mapbox 的',
+      pasteSubtitle0: '样式 URL 可以是 Mapbox 的',
       pasteSubtitle1: '什么是',
       pasteSubtitle2: '样式 URL，',
       pasteSubtitle3: '还可以使用遵从Mapbox GL样式的style.json的url：',
@@ -556,24 +556,24 @@ export default {
         selection: '将地图导出至交互式的html文件中。',
         tokenTitle: 'Mapbox的访问令牌（access token）',
         tokenSubtitle: '在 html 中使用自己的 Mapbox 访问令牌（access token）（可选）',
-        tokenPlaceholder: '粘贴个人的 Mapbox 访问令牌access token）',
+        tokenPlaceholder: '粘贴您的 Mapbox 访问令牌（access token）',
         tokenMisuseWarning:
-          '* 如果您不提供自己的令牌，则在我们更换令牌时，地图可能随时无法显示，以免被滥用。',
+          '* 如果您不提供自己的令牌，当我们为防止滥用而更换令牌时，地图可能随时无法显示。',
         tokenSecurityWarning:
           '* 警告：您的Mapbox令牌将嵌入导出的HTML文件中。任何有权访问此文件的人都可以看到并使用您的令牌。请尽可能使用带有URL限制的范围令牌。',
         tokenDisclaimer: '可以稍后使用以下说明更改 Mapbox 令牌：',
-        tokenUpdate: '如何更新现有的地图令牌。',
+        tokenUpdate: '了解如何更新令牌。',
         modeTitle: '地图模式',
-        modeSubtitle1: '选择地图模式。更多的',
-        modeSubtitle2: '信息',
+        modeSubtitle1: '选择查看者可以执行的操作。',
+        modeSubtitle2: '了解更多',
         modeDescription: '允许用户{mode}地图',
-        read: '阅读',
-        edit: '编辑'
+        read: '仅查看',
+        edit: '查看和编辑'
       },
       json: {
         configTitle: '地图配置',
         configDisclaimer:
-          '地图配置将包含在 Json 文件中。如果您在自己的应用程序中使用 kepler.gl。您可以复制此配置并将其传递给',
+          '地图配置将包含在 Json 文件中。如果您在自己的应用程序中使用 kepler.gl，可以复制此配置并将其传递给',
         selection:
           '将当前地图数据和配置导出到单个 Json 文件中。稍后您可以通过将此文件上传到 kepler.gl 来打开同一张地图。',
         disclaimer:
@@ -591,23 +591,20 @@ export default {
       storage: '从存储中加载'
     },
     tripInfo: {
-      title: '如何启用移动动画',
+      title: '从 GeoJson 创建行程',
       titleTable: '从点列表创建行程',
       description1:
-        '要路径设置动画，geoJSON 数据必须包含 `LineString` 作为要素几何。此外，LineString 的坐标有四个元素',
+        '要为路径设置动画，GeoJSON 数据的要素几何必须包含 `LineString`，并且 LineString 中的坐标需要包含 4 个元素，格式为\n```json\n[longitude, latitude, altitude, timestamp]\n```\n第 4 个元素是时间戳。有效的时间戳格式包括以秒为单位的 unix 时间（如 `1564184363`）或以毫秒为单位的 unix 时间（如 `1564184363000`）。',
       descriptionTable1: '行程可以通过连接经纬度点列表、按时间戳排序并按唯一标识符分组来创建。',
-      code: ' [经度，纬度，高程，时间戳] ',
-      description2:
-        '最后一个元素是时间戳。有效的时间戳格式包括以秒为单位的 unix，例如`1564184363`或以毫秒为单位的`1564184363000`。',
-      example: '例：',
-      exampleTable: 'Example Csv'
+      example: 'GeoJSON 示例',
+      exampleTable: 'CSV 示例'
     },
     iconInfo: {
       title: '如何绘制图标',
       description1:
         '在您的 csv 中，创建一列，将您要绘制的图标的名称放入其中。如果不想在某些点上显示图标，可以将单元格留空。当列被命名为',
-      code: '图标',
-      description2: '时，kepler.gl 会自动为你创建一个图标层。',
+      code: 'icon',
+      description2: '时，kepler.gl 会自动为您创建一个图标图层。',
       example: '例:',
       icons: '图标一览'
     },
@@ -623,7 +620,7 @@ export default {
   - **alt**: - *可选*&nbsp;- 点的高度
   - **sort by**: - *可选*&nbsp;- \`sort by\` 列用于对点进行排序；如果未指定，点将按行索引排序。
 `,
-      exampleTable: 'Example CSV'
+      exampleTable: 'CSV 示例'
     },
     storageMapViewer: {
       lastModified: '上次修改 {lastUpdated} 前',
@@ -631,12 +628,12 @@ export default {
     },
     overwriteMap: {
       title: '正在保存地图...',
-      alreadyExists: '已经存在于 {mapSaved} 中。你想覆盖吗？'
+      alreadyExists: '已经存在于 {mapSaved} 中。您想覆盖它吗？'
     },
     loadStorageMap: {
       back: '返回',
       goToPage: '跳转到 Kepler.gl 的 {displayName} 页面',
-      storageMaps: '存储 / 地図',
+      storageMaps: '存储 / 地图',
       noSavedMaps: '还没有保存的地图',
       foursquareStorageMessage: '仅显示使用 Kepler.gl > 保存 > Foursquare存储 选项保存的地图'
     }
@@ -649,7 +646,7 @@ export default {
   },
   interactions: {
     tooltip: '工具提示',
-    brush: '刷',
+    brush: '画笔',
     coordinate: '坐标',
     annotation: '注释',
     addAnnotation: '添加注释',
@@ -663,14 +660,14 @@ export default {
     legendHint: '选择哪些图层显示在图例中。图层仍会留在地图上。',
     legendEmpty: '添加图层后即可选择图例中显示的内容。',
     legendHiddenByGroup: '因图层组已从图例中排除而隐藏',
-    legendHideInvisible: '在图例中隐藏已隐藏的图层',
+    legendHideInvisible: '图例中不显示已隐藏的图层',
     legendAllLayers: '所有图层'
   },
   layerBlending: {
     title: '图层混合',
-    additive: 'additive',
-    normal: 'normal',
-    subtractive: 'subtractive'
+    additive: '相加',
+    normal: '正常',
+    subtractive: '相减'
   },
   overlayBlending: {
     title: '地图叠加混合',
@@ -684,7 +681,7 @@ export default {
     lat: '纬度',
     lng: '经度',
     altitude: '海拔',
-    alt: '高度',
+    alt: '海拔',
     id: 'id',
     timestamp: '时间',
     icon: '图标',
@@ -694,12 +691,12 @@ export default {
     geoarrow1: 'geoarrow 终点',
     token: '令牌',
     sortBy: '排序依据',
-    neighbors: '邻居',
+    neighbors: '相邻要素',
     arc: {
-      lat0: '起点 纬度',
-      lng0: '起点 经度',
-      lat1: '终点 纬度',
-      lng1: '终点 经度'
+      lat0: '起点纬度或六边形 ID',
+      lng0: '起点经度或六边形 ID',
+      lat1: '终点纬度或六边形 ID',
+      lng1: '终点经度或六边形 ID'
     },
     line: {
       alt0: '起点海拔',
@@ -711,7 +708,7 @@ export default {
     hexagon: {
       worldUnitSize: '六边形半径 (km)'
     },
-    hex_id: 'hex id',
+    hex_id: '六边形 ID',
     flow: {
       source: {
         lat: '起点纬度',
@@ -730,20 +727,20 @@ export default {
   },
   color: {
     customPalette: '自定义调色板',
-    steps: '步骤',
+    steps: '级数',
     type: '类型',
     colorBlindSafe: '色盲安全',
     reversed: '反转',
-    disableStepReason: '使用自定义颜色断点时无法更改步数，请使用自定义调色板编辑步数',
+    disableStepReason: '使用自定义颜色断点时无法更改级数，请使用自定义调色板编辑级数',
     preset: '预设颜色',
     picker: '颜色选择器'
   },
   scale: {
-    colorScale: '色阶',
-    sizeScale: '大小比例',
-    strokeScale: '描边比例',
-    strokeColorScale: '线条颜色比例',
-    scale: '规模'
+    colorScale: '颜色比例尺',
+    sizeScale: '大小比例尺',
+    strokeScale: '描边比例尺',
+    strokeColorScale: '描边颜色比例尺',
+    scale: '比例尺'
   },
   fileUploader: {
     message: '将您的文件拖放到此处（可多个）',
@@ -752,8 +749,8 @@ export default {
       '* kepler.gl 在客户端上工作。数据仅保留在您自己的设备/浏览器中。' +
       '没有信息或地图数据被发送到任何服务器。',
     configUploadMessage: '上传支持的文件或保存的地图 **Json**。阅读更多关于[**支持的文件格式**]',
-    browseFiles: '浏览你的文件',
-    uploading: '上传',
+    browseFiles: '浏览您的文件',
+    uploading: '上传中',
     downloading: '下载中',
     fileNotSupported: '不支持文件 {errorFiles}。',
     or: '或',

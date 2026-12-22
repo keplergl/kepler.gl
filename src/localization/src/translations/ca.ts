@@ -7,12 +7,12 @@ export default {
   property: {
     weight: 'pes',
     label: 'etiqueta',
-    fillColor: 'color fons',
+    fillColor: 'color de farciment',
     color: 'color',
     coverage: 'cobertura',
     strokeColor: 'color de traç',
     radius: 'radi',
-    outline: 'outline',
+    outline: 'contorn',
     stroke: 'traç',
     density: 'densitat',
     height: 'alçada',
@@ -26,14 +26,14 @@ export default {
     yAxis: 'Eix Y',
     selectType: 'Selecciona un Tipus',
     selectValue: 'Selecciona un Valor',
-    enterValue: 'Entra un valor',
+    enterValue: 'Introdueix un valor',
     empty: 'buit',
     selectLayer: 'Selecciona una capa',
     endTimeField: 'Selecciona hora de fi'
   },
   misc: {
     by: '',
-    valuesIn: 'Valors a',
+    valuesIn: 'Valors en',
     valueEquals: 'Valor igual a',
     dataSource: 'Font de dades',
     brushRadius: 'Radi del pinzell (km)',
@@ -101,21 +101,21 @@ export default {
     columnModesSeparator: 'O',
     radius: 'Radi',
     color: 'Color',
-    fillColor: 'Color fons',
+    fillColor: 'Color de farciment',
     outline: 'Contorn',
-    weight: 'Gruix',
+    weight: 'Pes',
     propertyBasedOn: '{property} basada en',
     coverage: 'Cobertura',
     stroke: 'Traç',
     strokeWidth: 'Amplada de traç',
     hoverOutlineWidth: 'Amplada del contorn en passar-hi el cursor',
     strokeColor: 'Color de traç',
-    basic: 'Basic',
-    trailLength: 'Longitud de pista',
-    trailLengthDescription: 'Nombre de segons fins que desapareix el camí',
+    basic: 'Bàsic',
+    trailLength: 'Longitud del rastre',
+    trailLengthDescription: 'Nombre de segons fins que el recorregut desapareix del tot',
     newLayer: 'nova capa',
-    elevationByDescription: "Si desactivat, l'alçada es basa en el recompte de punts",
-    colorByDescription: 'Si desactivat, el color es basa en el recompte de punts',
+    elevationByDescription: "Si està desactivat, l'alçada es basa en el recompte de punts",
+    colorByDescription: 'Si està desactivat, el color es basa en el recompte de punts',
     aggregateBy: '{field} agregat per',
     '3DModel': 'Model 3D',
     '3DModelOptions': 'Opcions del model 3D',
@@ -125,26 +125,26 @@ export default {
     uniqueIdField: 'Camp ID únic',
     hideNulls: 'Amaga els valors nuls',
     hideNullsDescription:
-      "Quan està activat, les entitats sense valor de color de fons s'amaguen. Quan està desactivat, es mostren en gris.",
+      "Quan està activat, les entitats sense valor de color de farciment s'amaguen. Quan està desactivat, es mostren en gris.",
     type: {
       point: 'punt',
       arc: 'arc',
       line: 'línia',
       grid: 'malla',
-      hexbin: 'hexbin',
+      hexbin: 'agrupació hexagonal',
       polygon: 'polígon',
       geojson: 'geojson',
-      cluster: 'cluster',
+      cluster: 'clúster',
       icon: 'icona',
-      heatmap: 'heatmap',
+      heatmap: 'mapa de calor',
       hexagon: 'hexàgon',
       hexagonid: 'H3',
       trip: 'viatge',
       s2: 'S2',
       geohash: 'GeoHash',
-      flowfield: 'Flow Field',
+      flowfield: 'camp de flux',
       '3d': '3D',
-      flow: 'flow',
+      flow: 'flux',
       vectortile: 'mosaic vectorial',
       rastertile: 'mosaic ràster',
       wms: 'WMS',
@@ -156,71 +156,71 @@ export default {
     layerUpdateError:
       "S'ha produït un error durant l'actualització de la capa: {errorMessage}. Assegureu-vos que el format de les dades d’entrada sigui vàlid.",
     interaction: 'Interacció',
-    heatmap: 'Heatmap',
-    aggregation: 'Aggregation'
+    heatmap: 'Mapa de calor',
+    aggregation: 'Agregació'
   },
   layerVisConfigs: {
     angle: 'Angle',
-    strokeWidth: 'Amplada traç',
-    strokeWidthRange: 'Rang amplada de traç',
+    strokeWidth: 'Amplada del traç (píxels)',
+    strokeWidthRange: "Rang d'amplada del traç",
     radius: 'Radi',
-    fixedRadius: 'Radi fixe a mesurar',
-    fixedRadiusDescription: 'Ajusta el radi al radi absolut en metres, p.ex 5 a 5 metres',
+    fixedRadius: 'Radi fix en metres',
+    fixedRadiusDescription: 'Converteix el radi en radi absolut en metres, p. ex. 5 a 5 metres',
     radiusRange: 'Rang de radi',
-    clusterRadius: 'Radi Cluster en Pixels',
-    radiusRangePixels: 'Rang del radi en pixels',
+    clusterRadius: 'Radi del clúster en píxels',
+    radiusRangePixels: 'Rang del radi en píxels',
     minClusterSize: 'Mínim de punts per clúster',
     minClusterSizeDescription:
       'Amaga els clústers amb menys punts que aquest valor, p. ex. 2 elimina els d’un sol punt',
-    billboard: 'Mode de cartellera',
-    billboardDescription: 'Orientar la geometria cap a la càmera',
-    fadeTrail: 'Rastre de desvaniment',
+    billboard: 'Mode de cartell',
+    billboardDescription: 'Orienta la geometria cap a la càmera',
+    fadeTrail: 'Esvaeix el rastre',
     opacity: 'Opacitat',
     pointSize: 'Mida del punt',
     coverage: 'Cobertura',
-    outline: 'Outline',
+    outline: 'Contorn',
     colorRange: 'Rang de color',
     stroke: 'Traç',
     strokeColor: 'Color de traç',
     strokeColorRange: 'Rang de color de traç',
     targetColor: 'Color destí',
     colorAggregation: 'Agregació de color',
-    heightAggregation: 'Agregació alçada',
-    weightAggregation: 'Weight Aggregation',
+    heightAggregation: "Agregació d'alçada",
+    weightAggregation: 'Agregació de pes',
     resolutionRange: 'Rang de resolució',
-    sizeScale: 'Mida escala',
-    worldUnitSize: 'Mida de la unitat mundial',
-    elevationScale: 'Escala elevació',
+    sizeScale: 'Escala de mida',
+    worldUnitSize: 'Mida de la unitat del món',
+    elevationScale: "Escala d'elevació",
     elevationOffset: "Desplaçament d'elevació",
     elevationOffsetDescription:
       "Aixeca els polígons extrudits del terra (mateixes unitats que l'alçada)",
     elevationOffsetRange: "Rang de desplaçament d'elevació",
-    enableElevationZoomFactor: 'Utilitzeu el factor de zoom d’elevació',
+    enableElevationZoomFactor: "Utilitza el factor de zoom d'elevació",
     enableElevationZoomFactorDescription:
-      "'Ajusteu l'alçada / elevació en funció del factor de zoom actual",
-    enableHeightZoomFactor: 'Utilitzeu el factor de zoom d’alçada',
-    heightScale: 'Escala alçada',
-    coverageRange: 'Rang ed cobertura',
-    highPrecisionRendering: 'Representació alta precisió',
-    highPrecisionRenderingDescription: 'La precisió alta tindrà rendiment més baix',
+      "Ajusta l'alçada / elevació en funció del factor de zoom actual",
+    enableHeightZoomFactor: "Utilitza el factor de zoom d'alçada",
+    heightScale: "Escala d'alçada",
+    coverageRange: 'Rang de cobertura',
+    highPrecisionRendering: "Representació d'alta precisió",
+    highPrecisionRenderingDescription: "L'alta precisió reduirà el rendiment",
     height: 'Alçada',
     heightDescription: 'Fes clic al botó a dalt a la dreta del mapa per canviar a vista 3D',
-    fill: 'Omple',
-    enablePolygonHeight: 'Activa alçada del polígon',
-    showWireframe: 'Mostra Wireframe',
+    fill: 'Farciment',
+    enablePolygonHeight: "Activa l'alçada del polígon",
+    showWireframe: 'Mostra la malla de filferro',
     weightIntensity: 'Intensitat de pes',
-    intensity: 'Intensity',
-    threshold: 'Threshold',
+    intensity: 'Intensitat',
+    threshold: 'Llindar',
     zoomScale: 'Escala de zoom',
-    heightRange: 'Rang alçada',
+    heightRange: "Rang d'alçada",
     heightMultiplier: "Multiplicador d'alçada",
     fixedHeight: 'Alçada fixa',
-    fixedHeightDescription: "Utilitzeu l'alçada sense modificacions",
+    fixedHeightDescription: "Utilitza l'alçada sense modificacions",
     fixedElevation: 'Elevació fixa',
-    fixedElevationDescription: "Utilitzeu el desplaçament d'elevació sense modificacions",
-    allowHover: "Mostra informació d'eina",
+    fixedElevationDescription: "Utilitza el desplaçament d'elevació sense modificacions",
+    allowHover: 'Mostra la informació emergent',
     allowHoverDescription:
-      "Mostra o oculta la informació d'eina en passar el cursor per sobre de les característiques de la capa",
+      'Mostra o amaga la informació emergent en passar el cursor per sobre de les entitats de la capa',
     flow: {
       fade: 'Esvaïment',
       fadeEnabled: 'Esvaïment',
@@ -246,14 +246,14 @@ export default {
   },
   layerManager: {
     addData: 'Afegeix Dades',
-    addLayer: 'Afegeix Capes',
-    layerBlending: 'Combinar capes',
+    addLayer: 'Afegeix Capa',
+    layerBlending: 'Combinació de capes',
     overlayBlending: 'Combinació de superposició'
   },
   mapManager: {
     mapStyle: 'Estil de mapa',
-    addMapStyle: 'Afegeix estils de mapa',
-    '3dBuildingColor': 'Color edifici 3D',
+    addMapStyle: 'Afegeix estil de mapa',
+    '3dBuildingColor': 'Color dels edificis 3D',
     backgroundColor: 'Color de fons'
   },
   effectManager: {
@@ -268,7 +268,7 @@ export default {
   },
   annotationManager: {
     title: 'Anotacions',
-    addAnnotation: 'Afegir',
+    addAnnotation: 'Afegeix',
     type: 'Tipus',
     lineWidth: 'Amplada de línia',
     color: 'Color',
@@ -310,7 +310,7 @@ export default {
     distanceFog:
       "Desvaneix els objectes llunyans en un color de boira basat en la seva profunditat respecte a la càmera, millorant la sensació de profunditat. Controla la densitat, la distància d'inici, l'abast i el color de la boira.",
     surfaceFog:
-      "Renderitza una capa de boira a una elevació específica sobre la superfície del terreny. Ajusta l'elevació, el gruix de transició, la densitat, el color i un patró de soroll opcional."
+      "Renderitza boira o aigua reflectora a una elevació determinada. Ajusta l'elevació, el gruix de la transició, la densitat i el color."
   },
   layerConfiguration: {
     defaultDescription: 'Calcula {property} segons el camp seleccionat',
@@ -336,7 +336,7 @@ export default {
     refreshDataset: 'Actualitza el conjunt de dades',
     refreshFailed: 'Error d’actualització',
     refreshSettings: 'Configuració d’actualització',
-    refreshOff: 'Off',
+    refreshOff: 'Desactivat',
     refresh10s: '10s',
     refresh15s: '15s',
     refresh1m: '1 min',
@@ -351,7 +351,7 @@ export default {
     wmsTile: 'Mosaic WMS',
     tile3d: 'Mosaic 3D',
     remoteFile: '{rowCount} files (remot)',
-    refreshInterval: 'Actualitza',
+    refreshInterval: 'Actualització',
     refreshCustomSeconds: 'Segons',
     refreshing: 'S’està actualitzant…',
     refreshingPercent: 'S’està actualitzant {percent}%'
@@ -359,16 +359,16 @@ export default {
   tooltip: {
     hideLayer: 'oculta la capa',
     showLayer: 'mostra la capa',
-    hideFeature: "Amaga l'objecte",
-    showFeature: "Mostra l'objecte",
+    hideFeature: "Amaga l'entitat",
+    showFeature: "Mostra l'entitat",
     hide: 'amaga',
     show: 'mostra',
     removeLayer: 'Elimina capa',
     duplicateLayer: 'Duplica capa',
-    zoomToLayer: 'Zoom a la capa',
-    resetAfterError: 'Intenteu habilitar la capa després dun error',
+    zoomToLayer: 'Apropa a la capa',
+    resetAfterError: "Intenta activar la capa després d'un error",
     layerSettings: 'Configuració de capa',
-    closePanel: 'Tanca panel actual',
+    closePanel: 'Tanca el panell actual',
     switchToDualView: 'Canvia a la vista de mapa dual',
     selectSplitMode: 'Selecciona el mode de vista del mapa',
     singleView: 'Únic',
@@ -379,20 +379,20 @@ export default {
     DrawOnMap: 'Dibuixa al mapa',
     copyAllSketches: 'Copia tots els esbossos al porta-retalls com a GeoJSON',
     convertToLayer: 'Converteix els esbossos en una capa GeoJSON i esborra el dibuix',
-    selectLocale: 'Selecciona configuració regional',
+    selectLocale: 'Selecciona idioma',
     switchToLightTheme: 'Canvia al tema clar',
     switchToDarkTheme: 'Canvia al tema fosc',
-    switchToSpaceTheme: 'Canvia al tema space',
-    showAiAssistantPanel: 'Mostra el tauler de AI Assistant',
-    hideAiAssistantPanel: 'Oculta el tauler de AI Assistant',
-    hideLayerPanel: 'Oculta el tauler de capes',
-    showLayerPanel: 'Mostra el tauler de capes',
-    moveToTop: 'Desplaça a dalt de tot de les capes de dades',
+    switchToSpaceTheme: 'Canvia al tema espacial',
+    showAiAssistantPanel: "Mostra l'assistent d'IA",
+    hideAiAssistantPanel: "Amaga l'assistent d'IA",
+    hideLayerPanel: 'Amaga el panell de capes',
+    showLayerPanel: 'Mostra el panell de capes',
+    moveToTop: 'Mou a dalt de tot de les capes de dades',
     selectBaseMapStyle: 'Selecciona estil de mapa base',
     removeBaseMapStyle: 'Elimina estil de mapa base',
     delete: 'Esborra',
     timePlayback: 'Reproducció de temps',
-    timeFilterSync: "Sincronitza amb una columna d'un altre conjunt de dades",
+    timeFilterSync: 'Afegeix un filtre sincronitzat',
     cloudStorage: 'Emmagatzematge al núvol',
     '3DMap': 'Mapa 3D',
     animationByWindow: 'Finestra Temporal Mòbil',
@@ -401,9 +401,9 @@ export default {
     previousInterval: 'Interval anterior',
     nextInterval: 'Interval següent',
     speed: 'velocitat',
-    play: 'iniciar',
+    play: 'reproduir',
     pause: 'pausar',
-    reset: 'reiniciar',
+    reset: 'restablir',
     export: 'exportar',
     timeLayerSync: 'Vincula amb la línia de temps de la capa',
     timeLayerUnsync: 'Desvincula de la línia de temps de la capa',
@@ -475,7 +475,7 @@ export default {
       exportImage: 'Exporta imatge',
       exportData: 'Exporta dades',
       exportMap: 'Exporta mapa',
-      addCustomMapboxStyle: 'Afegeix estil Mapbox propi',
+      addCustomMapboxStyle: 'Afegeix un estil de mapa personalitzat',
       saveMap: 'Desa mapa',
       shareURL: 'Comparteix URL',
       exportVideo: 'Exporta Vídeo'
@@ -491,7 +491,7 @@ export default {
     },
     exportImage: {
       ratioTitle: 'Ràtio',
-      ratioDescription: 'Escull ràtio per diversos usos.',
+      ratioDescription: 'Escull la ràtio per a diversos usos.',
       ratioOriginalScreen: 'Pantalla original',
       ratioCustom: 'Personalitzat',
       ratio4_3: '4:3',
@@ -500,9 +500,9 @@ export default {
       resolutionDescription: 'Alta resolució és millor per a les impressions.',
       resolutionPlaceholder: 'Selecciona resolució...',
       mapLegendTitle: 'Llegenda del mapa',
-      mapLegendAdd: 'Afegir llegenda al mapa',
+      mapLegendAdd: 'Afegeix la llegenda al mapa',
       chartsTitle: 'Gràfics',
-      chartsAdd: 'Afegir gràfics al mapa'
+      chartsAdd: 'Afegeix gràfics al mapa'
     },
     exportVideo: {
       animation: 'Animació',
@@ -513,7 +513,7 @@ export default {
       datasetSubtitle: 'Escull els conjunts de dades que vols exportar',
       allDatasets: 'Tots',
       dataTypeTitle: 'Tipus de dades',
-      dataTypeSubtitle: 'Escull els tipus de dades que vols exportar',
+      dataTypeSubtitle: 'Escull el tipus de dades que vols exportar',
       filterDataTitle: 'Filtra dades',
       filterDataSubtitle: 'Pots escollir exportar les dades originals o les filtrades',
       filteredData: 'Dades filtrades',
@@ -527,37 +527,37 @@ export default {
       warning: "estàs a punt d'esborrar aquest conjunt de dades. Afectarà {length} capes"
     },
     addStyle: {
-      publishTitle: "2. Publica el teu estil a Mapbox o proporciona el token d'accés",
+      publishTitle:
+        "2. Si has introduït una URL d'estil de Mapbox al pas 1, publica el teu estil a Mapbox o proporciona el token d'accés. (Opcional)",
       publishSubtitle1: 'Pots crear el teu propi estil de mapa a',
       publishSubtitle2: 'i',
-      publishSubtitle3: 'publicar',
-      publishSubtitle4: 'ho.',
+      publishSubtitle3: 'publicar-lo',
+      publishSubtitle4: '.',
       publishSubtitle5: 'Per utilitzar un estil privat, enganxa el teu',
       publishSubtitle6: "token d'accés",
       publishSubtitle7:
-        'aquí. *kepler.gl és una aplicació client, les dades romanen al teu navegador..',
+        'aquí. *kepler.gl és una aplicació client, les dades romanen al teu navegador.',
       exampleToken: 'p.ex. pk.abcdefg.xxxxxx',
       pasteTitle: "1. Enganxa la URL de l'estil",
-      pasteSubtitle0: "La URL de l'estil pot ser una URL de Mapbox",
-      pasteSubtitle1: 'Què és un',
-      pasteSubtitle2: "URL de l'estil",
-      pasteSubtitle3: "o un style.json que utilitzi l'",
+      pasteSubtitle0: "La URL de l'estil pot ser una",
+      pasteSubtitle1: 'Què és una',
+      pasteSubtitle2: "URL d'estil de Mapbox",
+      pasteSubtitle3: 'o un style.json que utilitzi la',
       pasteSubtitle4: "especificació d'estil de Mapbox GL",
       namingTitle: '3. Posa nom al teu estil'
     },
     shareMap: {
       title: 'Comparteix mapa',
       shareUriTitle: 'Comparteix URL del mapa',
-      shareUriSubtitle: 'Genera una URL del mapa per compartir amb altri',
+      shareUriSubtitle: 'Genera una URL del mapa per compartir amb altres persones',
       cloudTitle: 'Emmagatzematge al núvol',
       cloudSubtitle: 'Accedeix i carrega dades de mapa al teu emmagatzematge al núvol personal',
       shareDisclaimer:
-        'kepler.gl desarà les dades del mapa al teu emmagatzematge al núvol personal, només qui tingui la URL podrà accedir al mapa i a les dades . ' +
-        "Pots editar/esborrar l'arxiu de dades en el teu compte al núvol en qualsevol moment.",
-      gotoPage: 'Ves a la pàgina de {currentProvider} de Kepler.gl'
+        "kepler.gl desarà les dades del mapa al teu emmagatzematge personal al núvol, només qui tingui la URL podrà accedir al mapa i a les dades. Pots editar/esborrar l'arxiu de dades en el teu compte al núvol en qualsevol moment.",
+      gotoPage: 'Ves a la teva pàgina de {currentProvider} de Kepler.gl'
     },
     statusPanel: {
-      mapUploading: 'Carregar un mapa',
+      mapUploading: "S'està pujant el mapa",
       error: 'Error'
     },
     saveMap: {
@@ -566,7 +566,7 @@ export default {
     },
     providerSelect: {
       disclaimer:
-        'Inicieu la sessió amb el vostre compte. Els mapes es desen al vostre emmagatzematge personal del proveïdor que trieu, no a Kepler.gl.'
+        'Inicia la sessió amb el teu compte. Els mapes es desen al teu emmagatzematge personal del proveïdor que triïs, no a Kepler.gl.'
     },
     exportMap: {
       formatTitle: 'Format de mapa',
@@ -579,46 +579,42 @@ export default {
         tokenMisuseWarning:
           '* Si no proporciones el teu propi token, el mapa podria fallar en qualsevol moment quan reemplacem el nostre token per evitar abusos. ',
         tokenSecurityWarning:
-          "* Avís: el vostre token de Mapbox s'incrustarà al fitxer HTML exportat. Qualsevol persona amb accés a aquest fitxer podrà veure i utilitzar el vostre token. Utilitzeu un token amb restriccions d'URL quan sigui possible. ",
+          "* Avís: el teu token de Mapbox s'incrustarà a l'arxiu HTML exportat. Qualsevol persona amb accés a aquest arxiu podrà veure i utilitzar el teu token. Utilitza un token d'abast limitat amb restriccions d'URL quan sigui possible. ",
         tokenDisclaimer:
-          'Pots canviar el toke de Mapbox més endavant fent servir aquestes instruccions: ',
-        tokenUpdate: 'Com actualitzar un token preexistent.',
-        modeTitle: 'Mode mapa',
-        modeSubtitle1: 'Selecciona mode app. Més ',
-        modeSubtitle2: 'informació',
+          'Pots canviar el token de Mapbox més endavant fent servir aquestes instruccions: ',
+        tokenUpdate: 'Descobreix com actualitzar el token.',
+        modeTitle: 'Mode del mapa',
+        modeSubtitle1: 'Tria què poden fer els espectadors.',
+        modeSubtitle2: 'Més informació',
         modeDescription: 'Permet als usuaris {mode} el mapa',
-        read: 'llegir',
-        edit: 'editar'
+        read: 'Només veure',
+        edit: 'Veure i editar'
       },
       json: {
         configTitle: 'Configuració del mapa',
         configDisclaimer:
-          "La configuració del mapa s'inclourà a l'arxiu Json. Si utilitzes kepler.gl a la teva pròpia app pots copiar aquesta configuració i passar-la a  ",
+          "La configuració del mapa s'inclourà a l'arxiu Json. Si utilitzes kepler.gl a la teva pròpia app, pots copiar aquesta configuració i passar-la a ",
         selection:
           'Exporta les dades del mapa i la configuració en un sol arxiu Json. Més endavant pots obrir aquest mateix mapa carregant aquest mateix arxiu a kepler.gl.',
         disclaimer:
-          "* La configuració del mapa es combina amb els conjunts de dades carregats. ‘dataId’ s'utilitza per lligar capes, filtres i suggeriments a un conjunt de dades específic. " +
-          "Quan passis aquesta configuració a addDataToMap, assegura que l'identificador del conjunt de dades coincideixi amb els ‘dataId’ d'aquesta configuració."
+          "* La configuració del mapa està vinculada als conjunts de dades carregats. ‘dataId’ s'utilitza per lligar capes, filtres i informació emergent a un conjunt de dades específic. Quan passis aquesta configuració a addDataToMap, assegura't que l'identificador del conjunt de dades coincideixi amb els ‘dataId’ d'aquesta configuració."
       }
     },
     loadingDialog: {
       loading: 'Carregant...'
     },
     loadData: {
-      upload: 'Carregar arxius',
-      tileset: 'Conjunt de mosaic',
+      upload: 'Carrega arxius',
+      tileset: 'Conjunt de mosaics',
       storageShort: 'Des de l’emmagatzematge',
-      storage: "Carregar des d'emmagatzematge"
+      storage: "Carrega des de l'emmagatzematge"
     },
     tripInfo: {
-      title: 'Com habilitar l’animació de viatge',
+      title: 'Crea viatges a partir de GeoJson',
       description1:
-        'Per animar la ruta, les dades geoJSON han de contenir `LineString` en la seva geometria i les coordenades de LineString han de tenir 4 elements en els formats de ',
-      code: ' [longitude, latitude, altitude, timestamp] ',
-      description2:
-        'i el darrer element ha de ser la marca de temps. Els formats vàlids per a la marca de temps inclouen Unix en segons com `1564184363` o en milisegons com `1564184363000`.',
-      example: 'Exemple:',
-      titleTable: "Crear viatges a partir d'una llista de punts",
+        "Per animar la ruta, les dades GeoJSON han de contenir `LineString` en la geometria de l'entitat, i les coordenades de LineString han de tenir 4 elements amb el format\n```json\n[longitude, latitude, altitude, timestamp]\n```\nEl 4t element és una marca de temps. Els formats de marca de temps vàlids inclouen unix en segons, com `1564184363`, o en mil·lisegons, com `1564184363000`.",
+      example: 'Exemple de GeoJSON',
+      titleTable: "Crea viatges a partir d'una llista de punts",
       descriptionTable1:
         'Els viatges es poden crear unint una llista de punts de latitud i longitud, ordenant per marques de temps i agrupant per identificadors únics.'
     },
@@ -627,13 +623,13 @@ export default {
       description1:
         "En el teu CSV crea una columna i posa-hi el nom de la icona que vols dibuixar. Pots deixar la cel·la buida quan no vulguis que es mostri per a certs punts. Quan la columna s'anomena",
       code: 'icon',
-      description2: " kepler.gl automàticament crearà una capa d'icona.",
+      description2: " kepler.gl crearà automàticament una capa d'icones.",
       example: 'Exemple:',
       icons: 'Icones'
     },
     polygonInfo: {
-      title: 'Crear capa de polígons a partir de funcions GeoJSON',
-      titleTable: 'Crear camí a partir de punts',
+      title: "Crea una capa de polígons a partir d'entitats GeoJSON",
+      titleTable: 'Crea un camí a partir de punts',
       descriptionTable: `Els camins es poden crear unint una llista de punts de latitud i longitud, ordenant per un camp d'índex (p.ex. marca de temps) i agrupant per identificadors únics.
 
   ### Columnes de la capa:
@@ -643,7 +639,7 @@ export default {
   - **alt**: - *opcional*&nbsp;- L'altitud del punt
   - **sort by**: - *opcional*&nbsp;- Una columna \`sort by\` s'utilitza per ordenar els punts; si no s'especifica, els punts s'ordenaran per índex de fila.
 `,
-      exampleTable: 'Example CSV'
+      exampleTable: 'Exemple de CSV'
     },
     storageMapViewer: {
       lastModified: 'Darrera modificació fa {lastUpdated}',
@@ -655,7 +651,7 @@ export default {
     },
     loadStorageMap: {
       back: 'Enrere',
-      goToPage: 'Ves a la pàgina {displayName} de Kepler.gl',
+      goToPage: 'Ves a la teva pàgina {displayName} de Kepler.gl',
       storageMaps: 'Emmagatzematge / Mapes',
       noSavedMaps: 'Cap mapa desat encara',
       foursquareStorageMessage:
@@ -669,7 +665,7 @@ export default {
     charts: 'Gràfics'
   },
   interactions: {
-    tooltip: 'Suggeriment',
+    tooltip: 'Informació emergent',
     brush: 'Pinzell',
     coordinate: 'Coordenades',
     annotation: 'Anotacions',
@@ -684,14 +680,14 @@ export default {
     legendHint: 'Tria quines capes apareixen a la llegenda. Les capes segueixen al mapa.',
     legendEmpty: 'Afegeix una capa per triar què apareix a la llegenda.',
     legendHiddenByGroup: 'Oculta perquè un grup està exclòs de la llegenda',
-    legendHideInvisible: 'Amaga les capes ocultes a la llegenda',
+    legendHideInvisible: 'No mostris les capes ocultes a la llegenda',
     legendAllLayers: 'Totes les capes'
   },
   layerBlending: {
     title: 'Combinació de capes',
     additive: 'additiva',
     normal: 'normal',
-    subtractive: 'substractiva'
+    subtractive: 'sostractiva'
   },
   overlayBlending: {
     title: 'Combinació de superposició del mapa',
@@ -704,7 +700,7 @@ export default {
     title: 'Columnes',
     lat: 'lat',
     lng: 'lon',
-    altitude: 'alçada',
+    altitude: 'altitud',
     alt: 'altitud',
     id: 'id',
     timestamp: 'temps',
@@ -717,14 +713,14 @@ export default {
     sortBy: 'ordenar per',
     neighbors: 'veïns',
     arc: {
-      lat0: 'lat origen',
-      lng0: 'lng origen ',
-      lat1: 'lat destinació',
-      lng1: 'lng destinació'
+      lat0: 'lat origen o id hex',
+      lng0: 'lng origen o id hex',
+      lat1: 'lat destinació o id hex',
+      lng1: 'lng destinació o id hex'
     },
     line: {
-      alt0: 'alçada origen',
-      alt1: 'alçada destinació'
+      alt0: 'altitud origen',
+      alt1: 'altitud destinació'
     },
     grid: {
       worldUnitSize: 'Mida de malla (km)'
@@ -751,7 +747,7 @@ export default {
   },
   color: {
     customPalette: 'Paleta personalitzada',
-    steps: 'intervals',
+    steps: 'passos',
     type: 'tipus',
     colorBlindSafe: 'Segur per a daltònics',
     reversed: 'invertida',
@@ -762,42 +758,41 @@ export default {
   },
   scale: {
     colorScale: 'Escala de color',
-    sizeScale: 'Escala de mides',
+    sizeScale: 'Escala de mida',
     strokeScale: 'Escala de traç',
     strokeColorScale: 'Escala de color de traç',
     scale: 'Escala'
   },
   fileUploader: {
-    message: "Arrossega i deixa anar l'arxiu aquí",
+    message: 'Arrossega i deixa anar els teus arxius aquí',
     chromeMessage:
-      "*Els fitxers s'analitzen al navegador. Els fitxers grans poden esgotar la memòria; useu un tileset per a conjunts de dades molt grans.",
+      "*Els arxius s'analitzen al navegador. Els arxius grans poden esgotar la memòria; utilitza un conjunt de mosaics per a conjunts de dades molt grans.",
     disclaimer:
-      '*kepler.gl és una aplicació a la banda client que no es recolza en cap servidor. Les dades només existeixen a la teva màquina/navegador. ' +
-      "No s'envien dades ni mapes a cap servidor.",
+      "*kepler.gl és una aplicació del costat del client que no utilitza cap servidor. Les dades només existeixen a la teva màquina/navegador. No s'envien dades ni mapes a cap servidor.",
     configUploadMessage:
-      'Carrega un fitxer compatible o un mapa desat en **Json**. Més informació sobre [**supported file formats**]',
-    browseFiles: 'navega pels teus arxius',
+      "Carrega un arxiu compatible o un mapa desat en **Json**. Més informació sobre [**formats d'arxiu compatibles**]",
+    browseFiles: 'explora els teus arxius',
     uploading: 'Carregant',
     downloading: 'Descarregant',
     fileNotSupported: "L'arxiu {errorFiles} no és compatible.",
     or: 'o',
-    dropMessage: "Arrossega i deixa anar l'arxiu aquí, {browse}, o",
+    dropMessage: 'Arrossega i deixa anar els teus arxius aquí, {browse}, o',
     urlPlaceholder: 'Introdueix l’URL del conjunt de dades',
     fetch: 'Carrega',
     format: 'Format',
-    formatAuto: 'Auto',
+    formatAuto: 'Automàtic',
     cors: 'L’URL ha de permetre [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS).'
   },
   tilesetSetup: {
-    header: 'Configurar mosaics vectorials',
-    rasterTileHeader: 'Configurar mosaics ràster',
-    addTilesetText: 'Afegir conjunt de mosaic'
+    header: 'Configura mosaics vectorials',
+    rasterTileHeader: 'Configura mosaics ràster',
+    addTilesetText: 'Afegeix un conjunt de mosaics'
   },
   geocoder: {
-    title: 'Introdueix una adreça'
+    title: 'Introdueix una adreça o coordenades, ex. 37.79,-122.40'
   },
   fieldSelector: {
-    clearAll: 'Treure tots',
+    clearAll: 'Esborra-ho tot',
     formatting: 'Format'
   },
   compare: {
