@@ -23,10 +23,13 @@ import {IntlWrapper} from 'test/helpers/component-jest-utils';
 import MapControlPanelFactory from './map-control-panel';
 import {DraggableLegend} from './map-legend-panel';
 import MapLegendFactory, {
+  LayerColorLegendFactory,
   LayerLegendContentFactory,
   LayerLegendHeaderFactory,
-  LayerRadiusLegend
+  LayerRadiusLegend,
+  SingleColorLegendFactory
 } from './map-legend';
+import PanelHeaderActionFactory from '../side-panel/panel-header-action';
 
 const LayerLegendHeader = LayerLegendHeaderFactory();
 const MapLegend = MapLegendFactory(LayerLegendHeader, () => null);
@@ -145,6 +148,211 @@ test.each([
   );
   expect(hidden.container.querySelector('.legend--pattern-row')).toBeNull();
 });
+
+const COLORS = ['#111111', '#222222', '#333333', '#444444'];
+
+test.each([
+  [
+    'categories, with unpatterned values in the layer pattern',
+    {name: 'kind', type: 'string'},
+    {colorScale: 'ordinal', colorDomain: ['a', 'b', 'c', 'd']},
+    COLORS,
+    {fillPatternScale: 'customOrdinal', fillPatternDomain: ['a', 'b', 'c', 'd']},
+    {
+      patterns: ['dots'],
+      patternMap: [
+        [['a', 'c'], 'dots'],
+        [['b'], 'grid']
+      ]
+    },
+    ['dots', 'grid', 'dots', 'horizontal']
+  ],
+  [
+    'color groups that share a pattern',
+    {name: 'kind', type: 'string'},
+    {
+      colorScale: 'customOrdinal',
+      colorDomain: ['a', 'b', 'c']
+    },
+    {
+      colorMap: [
+        [['a', 'b'], COLORS[0]],
+        [['c'], COLORS[1]]
+      ]
+    },
+    {fillPatternScale: 'customOrdinal', fillPatternDomain: ['a', 'b', 'c']},
+    {
+      patterns: ['dots'],
+      patternMap: [
+        [['a', 'b'], 'dots'],
+        [['c'], 'grid']
+      ]
+    },
+    ['dots', 'grid']
+  ],
+  [
+    'ranges nested in pattern ranges',
+    {name: 'value', type: 'real'},
+    {colorScale: 'quantize', colorDomain: [0, 10]},
+    COLORS,
+    {fillPatternScale: 'quantize', fillPatternDomain: [0, 10]},
+    {patterns: ['diagonal', 'vertical'], patternMap: null},
+    ['diagonal', 'diagonal', 'vertical', 'vertical']
+  ],
+  [
+    // Quantiles of [0, 5, 5, 5] give color classes [0, 3.75], [3.75, 5], [5, 5], [5, 5]
+    // and pattern classes [0, 5], [5, 5]. A value of 5 takes the last class of each.
+    'zero-width quantile classes, by the value they hold',
+    {name: 'value', type: 'real'},
+    {colorScale: 'quantile', colorDomain: [0, 5, 5, 5]},
+    COLORS,
+    {fillPatternScale: 'quantile', fillPatternDomain: [0, 5, 5, 5]},
+    {patterns: ['diagonal', 'vertical'], patternMap: null},
+    ['diagonal', 'diagonal', 'vertical', 'vertical']
+  ]
+] as const)(
+  'one legend shows color and fill pattern by the same field: %s',
+  (_, field, colorConfig, colors, patternConfig, patternRange, expected) => {
+    const {container} = renderPatternedColorLegend({
+      colorField: field,
+      fillPatternField: field,
+      colorConfig,
+      colors,
+      patternConfig,
+      patternRange
+    });
+    // The pattern has no legend of its own, and the field is named once.
+    expect(container.querySelector('.legend--pattern-row')).toBeNull();
+    expect(screen.getAllByText(field.name)).toHaveLength(1);
+    const swatches = Array.from(container.querySelectorAll('.legend-row-color'));
+    expect(
+      swatches.map(swatch => swatch.querySelector('[data-pattern]')?.getAttribute('data-pattern'))
+    ).toEqual(expected);
+  }
+);
+
+test('merged legend draws patterns in the class color, over a lighter fill when enabled', () => {
+  const options = {
+    colorField: {name: 'kind', type: 'string'},
+    fillPatternField: {name: 'kind', type: 'string'},
+    colorConfig: {colorScale: 'ordinal', colorDomain: ['a']},
+    colors: ['#000000'],
+    patternConfig: {fillPatternScale: 'ordinal', fillPatternDomain: ['a']},
+    patternRange: {patterns: ['grid'], patternMap: null}
+  };
+  const swatch = (background: boolean) => {
+    const {container, unmount} = renderPatternedColorLegend({...options, background});
+    const row = container.querySelector('.legend-row-color') as HTMLElement;
+    const result = {
+      fill: row.style.backgroundColor,
+      lines: row.querySelector('pattern line')?.getAttribute('stroke')
+    };
+    unmount();
+    return result;
+  };
+  expect(swatch(false)).toEqual({fill: 'transparent', lines: '#000000'});
+  // 60% of the way to white, as the layer draws the background on the map.
+  expect(swatch(true)).toEqual({fill: 'rgb(153, 153, 153)', lines: '#000000'});
+});
+
+test.each([
+  [
+    'the fields differ',
+    {name: 'value', type: 'real'},
+    {name: 'other', type: 'real'},
+    COLORS.slice(0, 2),
+    [0, 10]
+  ],
+  [
+    'a color range spans two patterns',
+    {name: 'value', type: 'real'},
+    {name: 'value', type: 'real'},
+    COLORS.slice(0, 3),
+    [0, 10]
+  ],
+  [
+    'a color range spans two patterns, among large values',
+    {name: 'value', type: 'real'},
+    {name: 'value', type: 'real'},
+    COLORS.slice(0, 3),
+    [1e12, 1e12 + 300]
+  ]
+])(
+  'color and fill pattern legends stay apart when %s',
+  (_, colorField, patternField, colors, domain) => {
+    const {container} = renderPatternedColorLegend({
+      colorField,
+      fillPatternField: patternField,
+      colorConfig: {colorScale: 'quantize', colorDomain: domain},
+      colors,
+      patternConfig: {fillPatternScale: 'quantize', fillPatternDomain: domain},
+      patternRange: {patterns: ['diagonal', 'vertical'], patternMap: null}
+    });
+    expect(
+      Array.from(container.querySelectorAll('.legend--pattern-row [data-pattern]')).map(swatch =>
+        swatch.getAttribute('data-pattern')
+      )
+    ).toEqual(['diagonal', 'vertical', 'horizontal']);
+    expect(container.querySelectorAll('.legend-row-color')).toHaveLength(colors.length);
+    expect(container.querySelector('.legend-row-color [data-pattern]')).toBeNull();
+  }
+);
+
+function renderPatternedColorLegend({
+  colorField,
+  fillPatternField,
+  colorConfig,
+  colors,
+  patternConfig,
+  patternRange,
+  background = false
+}: {
+  colorField: {name: string; type: string};
+  fillPatternField: {name: string; type: string};
+  colorConfig: Record<string, unknown>;
+  colors: readonly string[] | {colorMap: unknown};
+  patternConfig: Record<string, unknown>;
+  patternRange: unknown;
+  background?: boolean;
+}) {
+  const layer: Layer = new LayerClasses.geojson({dataId: 'zones'});
+  layer.updateLayerConfig({colorField, fillPatternField, ...colorConfig, ...patternConfig} as any);
+  const colorRange = Array.isArray(colors)
+    ? {name: 'test', type: 'sequential', category: 'test', colors}
+    : {
+        name: 'test',
+        type: 'custom',
+        category: 'test',
+        colors: (colors as any).colorMap.map(([, color]) => color),
+        ...(colors as object)
+      };
+  layer.updateLayerVisConfig({
+    filled: true,
+    colorRange,
+    fillPattern: 'horizontal',
+    fillPatternRange: patternRange,
+    fillPatternBackground: background
+  } as any);
+  const LegendRow = LegendRowFactory(
+    LegendColorDisplayFactory(),
+    LegendRowEditorFactory(),
+    ResetColorLabelFactory()
+  );
+  const LayerColorLegend = LayerColorLegendFactory(
+    ColorLegendFactory(LegendRow),
+    SingleColorLegendFactory(LegendRow),
+    PanelHeaderActionFactory()
+  );
+  const LayerLegendContent = LayerLegendContentFactory(LayerColorLegend, () => null);
+  return renderLegend(
+    <LayerLegendContent
+      layer={layer}
+      containerW={240}
+      disableEdit
+      actionIcons={{expanded: () => null, collapsed: () => null}}
+    />
+  );
+}
 
 const layer = {
   id: 'points',

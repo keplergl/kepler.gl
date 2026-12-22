@@ -3,9 +3,10 @@
 
 import React, {useCallback, useContext, useEffect, useMemo} from 'react';
 import styled, {css} from 'styled-components';
+import {rgb} from 'd3-color';
 
 import {ALL_FIELD_TYPES, SCALE_TYPES} from '@kepler.gl/constants';
-import {Layer} from '@kepler.gl/layers';
+import {Layer, lightenFillPatternColor} from '@kepler.gl/layers';
 import {ColorRange, Field, HexColor, LegendRangeHighlight, MapState} from '@kepler.gl/types';
 import {
   getLayerColorScale,
@@ -17,6 +18,7 @@ import {
 } from '@kepler.gl/utils';
 
 import {Reset} from './icons';
+import {FillPatternSwatch} from './fill-pattern-swatch';
 import {Button, InlineInput} from './styled-components';
 import {isSameRange, LegendHighlightContext} from '../map/legend-highlight';
 
@@ -164,13 +166,53 @@ const LegendRowStyle = {
   height: `${ROW_H}px`
 };
 
+/** How a row's swatch draws a polygon fill pattern, as the layer draws it on the map. */
+export type LegendRowPattern = {
+  pattern: string;
+  /** Pattern rotation in degrees. */
+  rotation?: number;
+  /** Fill the space between pattern lines with a lighter shade of the color. */
+  background?: boolean;
+};
+
+function getPatternBackground(color: string, background?: boolean) {
+  const parsed = background ? rgb(color) : null;
+  if (!parsed) {
+    return 'transparent';
+  }
+  const [r, g, b] = lightenFillPatternColor([parsed.r, parsed.g, parsed.b]);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+export type LegendColorDisplayProps = {
+  color: string;
+  pattern?: LegendRowPattern;
+};
+
 export function LegendColorDisplayFactory() {
-  const LegendColorDisplay = ({color}) => {
+  const LegendColorDisplay: React.FC<LegendColorDisplayProps> = ({color, pattern}) => {
+    const isPatterned = Boolean(pattern && pattern.pattern !== 'solid');
     const style = useMemo(
-      () => ({...LegendRowStyle, backgroundColor: color, marginRight: `${GAP}px`}),
-      [color]
+      () => ({
+        ...LegendRowStyle,
+        backgroundColor: isPatterned ? getPatternBackground(color, pattern?.background) : color,
+        marginRight: `${GAP}px`
+      }),
+      [color, isPatterned, pattern?.background]
     );
-    return <div style={style} className="legend-row-color" />;
+    return (
+      <div style={style} className="legend-row-color">
+        {isPatterned && pattern ? (
+          <FillPatternSwatch
+            pattern={pattern.pattern}
+            color={color}
+            rotation={pattern.rotation}
+            width={RECT_W}
+            height={ROW_H}
+          />
+        ) : null}
+      </div>
+    );
   };
 
   return LegendColorDisplay;
@@ -214,6 +256,8 @@ export type LegendRowProps = {
   customLabel?: string;
   displayLabel?: boolean;
   color: string;
+  /** Fill pattern drawn over the swatch, when the layer patterns the same classes. */
+  pattern?: LegendRowPattern;
   onUpdateLabel?: (selectedColor: string, newLabel: string) => void;
   onResetLabel?: (color: string) => void;
   disableEdit?: boolean;
@@ -230,6 +274,7 @@ export function LegendRowFactory(
     displayLabel,
     selection,
     color,
+    pattern,
     onUpdateLabel,
     onResetLabel
   }) => {
@@ -263,10 +308,10 @@ export function LegendRowFactory(
             onBlur={() => highlight.focus(null)}
             onClick={toggle}
           >
-            <LegendColorDisplay color={color} />
+            <LegendColorDisplay color={color} pattern={pattern} />
           </SwatchButton>
         ) : (
-          <LegendColorDisplay color={color} />
+          <LegendColorDisplay color={color} pattern={pattern} />
         )}
         {onUpdateLabel ? (
           <LegendRowEditor disabled={!onUpdateLabel} label={value} color={color} onEdit={onEdit} />
@@ -431,6 +476,8 @@ export type ColorLegendProps = {
   onUpdateColorLegend?: (colorLegends: {[key: HexColor]: string}) => void;
   endpointLabels?: {min: string; max: string};
   orientation?: 'vertical' | 'horizontal';
+  /** Fill pattern of each color class, in legend order, when the layer patterns them too. */
+  rowPatterns?: LegendRowPattern[] | null;
 };
 
 export type Legend = {
@@ -456,7 +503,8 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
     displayLabel = true,
     disableEdit = false,
     endpointLabels,
-    orientation = 'vertical'
+    orientation = 'vertical',
+    rowPatterns
   }) => {
     const {colorLegends} = range || {};
 
@@ -588,6 +636,8 @@ function ColorLegendFactory(LegendRow: ReturnType<typeof LegendRowFactory>) {
               label={endpointLabel !== undefined ? endpointLabel : legend.label}
               displayLabel={displayLabel}
               color={legend.data}
+              // Rows added for custom labels past the scale's classes have no pattern.
+              pattern={i < count ? rowPatterns?.[i] : undefined}
               onUpdateLabel={!disableEdit ? onUpdateLabel : undefined}
               onResetLabel={legend.override && !disableEdit ? onResetLabel : undefined}
             />
