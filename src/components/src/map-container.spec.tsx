@@ -1814,7 +1814,7 @@ describe('map coordinate copying', () => {
   function setupCoordinateMenu(
     coordinateEnabled: boolean,
     enableAnnotations: boolean,
-    {readOnly = false, isExport = false} = {}
+    {readOnly = false, isExport = false, mapboxApiAccessToken = ''} = {}
   ) {
     initApplicationConfig({enableAnnotations});
     (MapContainer.prototype._renderMap as jest.Mock).mockReturnValue(<div />);
@@ -1824,6 +1824,7 @@ describe('map coordinate copying', () => {
           <MapContainer
             readOnly={readOnly}
             isExport={isExport}
+            mapboxApiAccessToken={mapboxApiAccessToken}
             mapState={{...INITIAL_MAP_STATE, width: 400, height: 300}}
             mapStyle={INITIAL_MAP_STYLE}
             visState={{
@@ -1894,6 +1895,14 @@ describe('map coordinate copying', () => {
     expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeVisible();
     expect(screen.queryByRole('menuitem', {name: 'Add Annotation'})).toBeNull();
     expect(screen.queryByRole('menuitem', {name: 'Measure Distance'})).toBeNull();
+  });
+
+  test.each([
+    ['pk.test.token', true],
+    ['', false]
+  ])('offers location info only with a Mapbox token (%j)', (mapboxApiAccessToken, offered) => {
+    setupCoordinateMenu(false, false, {readOnly: true, mapboxApiAccessToken});
+    expect(Boolean(screen.queryByRole('menuitem', {name: 'Location info'}))).toBe(offered);
   });
 
   test('keeps context menus out of image exports', () => {
