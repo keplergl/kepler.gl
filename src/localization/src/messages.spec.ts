@@ -39,6 +39,12 @@ describe('bundled locale messages', () => {
     }
   );
 
+  test.each(Object.keys(translations))('%s defines the same messages as English', locale => {
+    const translated = Object.keys(flattenMessages(translations[locale]));
+
+    expect(translated.sort()).toEqual(Object.keys(messages.en).sort());
+  });
+
   test.each(Object.keys(translations))(
     '%s only uses placeholders that English provides',
     locale => {
