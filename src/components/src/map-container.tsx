@@ -2608,16 +2608,15 @@ export default function MapContainerFactory(
               setSelectedAnnotation={visStateActions.setSelectedAnnotation}
             />
           ) : null}
-          {this.props.renderAnnotationOverlay !== false &&
-          this.state.rulerDraft &&
-          !this.props.readOnly &&
-          !this.props.isExport ? (
+          {this.state.rulerDraft && !this.props.readOnly && !this.props.isExport ? (
             <RulerDraftOverlay
               points={this.state.rulerDraft}
               stroke={this.state.rulerStroke}
               viewport={this._getAnnotationViewport(mapState, internalViewState)}
               mapIndex={index || 0}
               isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+              // A host that draws its own preview still needs Enter, Esc and Backspace.
+              showPreview={this.props.renderAnnotationOverlay !== false}
               onFinish={this._finishRulerDraft}
               onRemoveLastPoint={this._removeLastRulerDraftPoint}
             />

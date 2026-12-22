@@ -1524,6 +1524,52 @@ describe('annotation placement during map initialization', () => {
   });
   afterEach(() => jest.useRealTimers());
 
+  test('the ruler keys still work when a host opts out of annotation rendering', () => {
+    const mapState = {...INITIAL_MAP_STATE, width: 800, height: 600};
+    const first: [number, number] = [mapState.longitude, mapState.latitude];
+    const second: [number, number] = [mapState.longitude + 0.01, mapState.latitude];
+    const addAnnotationAction = jest.fn();
+    const ref = createRef<any>();
+    render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={mapState}>
+            <MapContainer
+              ref={ref}
+              mapState={mapState}
+              mapStyle={INITIAL_MAP_STYLE}
+              visState={INITIAL_VIS_STATE}
+              mapControls={INITIAL_UI_STATE.mapControls}
+              visStateActions={{addAnnotation: addAnnotationAction}}
+              uiStateActions={{}}
+              mapStateActions={{updateMap: jest.fn()}}
+              renderAnnotationOverlay={false}
+            />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    act(() => ref.current._handleResize({width: 800, height: 600}));
+    const draw = (points: [number, number][]) =>
+      act(() => ref.current.setState({rulerDraft: points, rulerStroke: null}));
+
+    draw([first, second]);
+    expect(screen.queryByTestId('ruler-draft-overlay')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, {key: 'Backspace'});
+    expect(ref.current.state.rulerDraft).toEqual([first]);
+    fireEvent.keyDown(window, {key: 'Escape'});
+    expect(ref.current.state.rulerDraft).toBeNull();
+    expect(addAnnotationAction).not.toHaveBeenCalled();
+
+    draw([first, second]);
+    fireEvent.keyDown(window, {key: 'Enter'});
+    expect(ref.current.state.rulerDraft).toBeNull();
+    expect(addAnnotationAction).toHaveBeenCalledTimes(1);
+    expect(addAnnotationAction).toHaveBeenCalledWith(
+      expect.objectContaining({kind: AnnotationKind.RULER, anchorPoint: first, endPoint: second})
+    );
+  });
+
   test('a host can opt out of annotation rendering while keeping annotations in the map', () => {
     const mapState = {...INITIAL_MAP_STATE, width: 800, height: 600};
     const ref = createRef<any>();
