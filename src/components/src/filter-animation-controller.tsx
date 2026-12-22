@@ -103,8 +103,7 @@ function FilterAnimationControllerFactory(
         steps={steps}
         minimumIncrement={numericAnimationIncrement}
         updateAnimation={updateAnimation}
-        // @ts-expect-error different function type, goes to TimeWidget setFilterAnimationTime()
-        setTimelineValue={setFilterAnimationTime}
+        setTimelineValue={updateAnimation}
         timeline={timeline}
         children={children}
       />

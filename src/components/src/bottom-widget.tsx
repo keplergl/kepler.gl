@@ -360,7 +360,7 @@ export default function BottomWidgetFactory(
             filterIdx={animatedFilterIdx > -1 ? animatedFilterIdx : enlargedFilterIdx}
             setFilterAnimationTime={visStateActions.setFilterAnimationTime}
           >
-            {(isAnimating, start, pause, resetAnimation, timeline, setTimelineValue) =>
+            {(isAnimating, start, pause, resetAnimation, timeline) =>
               showTimeWidget && timeline ? (
                 <TimeWidget
                   // TimeWidget uses React.memo, here we pass width
@@ -372,7 +372,7 @@ export default function BottomWidgetFactory(
                   readOnly={readOnly}
                   showTimeDisplay={showFloatingTimeDisplay}
                   setFilterPlot={visStateActions.setFilterPlot}
-                  setFilterAnimationTime={setTimelineValue}
+                  setFilterAnimationTime={visStateActions.setFilterAnimationTime}
                   setFilterAnimationTimeConfig={visStateActions.setFilterAnimationTimeConfig}
                   setFilterAnimationWindow={visStateActions.setFilterAnimationWindow}
                   setFilterSyncTimelineMode={visStateActions.setTimeFilterSyncTimelineMode}
