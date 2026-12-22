@@ -531,8 +531,8 @@ export default {
         "2. Si has introduït una URL d'estil de Mapbox al pas 1, publica el teu estil a Mapbox o proporciona el token d'accés. (Opcional)",
       publishSubtitle1: 'Pots crear el teu propi estil de mapa a',
       publishSubtitle2: 'i',
-      publishSubtitle3: 'publicar-lo',
-      publishSubtitle4: '.',
+      publishSubtitle3: 'publicar',
+      publishSubtitle4: "l'estil.",
       publishSubtitle5: 'Per utilitzar un estil privat, enganxa el teu',
       publishSubtitle6: "token d'accés",
       publishSubtitle7:

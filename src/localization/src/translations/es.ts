@@ -532,8 +532,8 @@ export default {
         '2. Si has introducido una URL de estilo de Mapbox en el paso 1, publica tu estilo en Mapbox o proporciona el token de acceso. (Opcional)',
       publishSubtitle1: 'Puedes crear tu propio estilo de mapa en',
       publishSubtitle2: 'y',
-      publishSubtitle3: 'publicarlo',
-      publishSubtitle4: '.',
+      publishSubtitle3: 'publicar',
+      publishSubtitle4: 'el estilo.',
       publishSubtitle5: 'Para utilizar un estilo privado, pega tu',
       publishSubtitle6: 'token de acceso',
       publishSubtitle7:
