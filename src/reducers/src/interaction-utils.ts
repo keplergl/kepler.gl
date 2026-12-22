@@ -18,13 +18,7 @@ import {
   ZoomOpacityController,
   ZoomOpacityStops
 } from '@kepler.gl/types';
-import {
-  parseFieldValue,
-  getFormatter,
-  isNumber,
-  defaultFormatter,
-  timeToUnixMilli
-} from '@kepler.gl/utils';
+import {parseFieldValue, getFormatter, isNumber, defaultFormatter} from '@kepler.gl/utils';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 
 /**
@@ -177,13 +171,7 @@ export function getTooltipDisplayValue({
     Number.isFinite(value)
   ) {
     const timezoneSuffix = timezone && timezone !== 'UTC' ? 'Z' : '[Z]';
-    // unix seconds and milliseconds are both stored as raw numbers, field.format tells them apart
-    const milliseconds = timeToUnixMilli(value, field.format);
-    return getFormatter(
-      `YYYY-MM-DD[T]HH:mm:ss.SSS${timezoneSuffix}`,
-      field,
-      timezone
-    )(milliseconds);
+    return getFormatter(`YYYY-MM-DD[T]HH:mm:ss.SSS${timezoneSuffix}`, field, timezone)(value);
   }
 
   return parseFieldValue(value, field.type);
