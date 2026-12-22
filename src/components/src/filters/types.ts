@@ -68,8 +68,19 @@ export type MultiSelectFilterProps = {
   ) => void;
 };
 
+/** Update the current filter's plot, optionally for a particular dataset in the filter. */
+export type TimeWidgetPlotUpdater = (
+  newProp: Parameters<typeof setFilterPlot>[1],
+  valueIndex?: number
+) => void;
+
 export type TimeWidgetTopProps = {
   filter: Filter;
+  /** Context provided by TimeWidget to injected headers. Optional for standalone headers. */
+  datasets?: Readonly<Datasets>;
+  index?: number;
+  /** Bound to the displayed filter, so no filter index is needed when updating its plot. */
+  setFilterPlot?: TimeWidgetPlotUpdater;
   readOnly: boolean;
   onClose: () => void;
   onToggleMinify: () => void;

@@ -814,6 +814,9 @@ function TimeWidgetFactory(
         ) : null}
         <TimeWidgetTop
           filter={filter}
+          datasets={datasets}
+          index={index}
+          setFilterPlot={_setFilterPlot}
           readOnly={readOnly}
           onClose={onClose}
           onToggleMinify={onToggleMinify}
