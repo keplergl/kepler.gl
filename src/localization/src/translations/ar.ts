@@ -1174,7 +1174,7 @@ export default {
       title: 'إنشاء رحلات من GeoJson',
       titleTable: 'إنشاء رحلات من قائمة نقاط',
       description1:
-        'لتحريك المسار، يجب أن تحتوي بيانات GeoJSON على `LineString` في الشكل الهندسي للعنصر، ويجب أن تحتوي إحداثيات LineString على 4 عناصر بالصيغة التالية\n```json\n[longitude, latitude, altitude, timestamp]\n```\nالعنصر الثالث هو طابع زمني. تشمل صيغ الطابع الزمني الصالحة توقيت يونكس بالثواني مثل `1564184363` أو بالملّي ثانية مثل `1564184363000`.',
+        'لتحريك المسار، يجب أن تحتوي بيانات GeoJSON على `LineString` في الشكل الهندسي للعنصر، ويجب أن تحتوي إحداثيات LineString على 4 عناصر بالصيغة التالية\n```json\n[longitude, latitude, altitude, timestamp]\n```\nالعنصر الرابع هو طابع زمني. تشمل صيغ الطابع الزمني الصالحة توقيت يونكس بالثواني مثل `1564184363` أو بالملّي ثانية مثل `1564184363000`.',
       descriptionTable1:
         'يمكن إنشاء الرحلات بدمج قائمة نقاط من خطوط العرض والطول، وفرزها حسب الطوابع الزمنية، وتجميعها حسب المعرّفات الفريدة.',
       example: 'مثال GeoJSON',
@@ -1234,6 +1234,11 @@ export default {
     hideAnnotations: 'إخفاء التعليقات التوضيحية',
     copyCoordinate: 'نسخ الإحداثيات',
     coordinateCopied: 'تم النسخ',
+    locationInfo: 'معلومات الموقع',
+    locationInfoLoading: 'جارٍ البحث عن الموقع…',
+    locationInfoEmpty: 'لم يتم العثور على موقع',
+    locationInfoError: 'فشل البحث. حاول مرة أخرى',
+    copyLocation: 'نسخ الموقع',
     geocoder: 'الترميز الجغرافي',
     mapInfo: 'معلومات الخريطة',
     additionalAttributions: 'الإسناد الإضافي',
@@ -1451,6 +1456,7 @@ export default {
   geocoder: {
     title: 'أدخل عنوانًا أو إحداثيات، مثال 37.79,-122.40',
     limitSearch: 'حصر البحث في منفذ العرض',
+    showLocationInfo: 'معلومات الموقع في قائمة الخريطة',
     pinColor: 'لون الدبوس',
     focusMode: 'تركيز النتيجة',
     focusModes: {

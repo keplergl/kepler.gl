@@ -388,6 +388,19 @@ If you extend `CustomDeckLightingEffect`, review the new lifecycle methods.
 
 The current map container no longer passes `legacyMeterSizes` to `MapView`. Do not copy that option from earlier 3.3-alpha integrations. Check custom meter-based sizing against the installed deck.gl version.
 
+### 13. Filter animation render-prop setter takes one argument
+
+The sixth argument that `FilterAnimationController` passes to its render prop, `setTimelineValue`, now takes only the new value. It previously forwarded the `setFilterAnimationTime(index, prop, value)` action.
+
+If you replaced `BottomWidgetFactory` or otherwise pass this setter to `TimeWidget`, pass the action directly instead. TypeScript may not report the mismatch, and an old three-argument call can overwrite the filter's value with its index.
+
+```diff
+- setFilterAnimationTime={setTimelineValue}
++ setFilterAnimationTime={visStateActions.setFilterAnimationTime}
+```
+
+To seek from the render prop, call `setTimelineValue([start, end])`. When the filter's animation window is `interval`, pass `[binStart, binIndex]` instead; the filter moves to the bin at `binIndex`.
+
 ---
 
 ## Runtime Patches

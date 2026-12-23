@@ -85,16 +85,10 @@ To disable both animations, set `initApplicationConfig({enableViewTransitions: f
 To keep the basemap and interactions coherent, globe view applies a few
 constraints that do not exist in the flat map:
 
-- __Zoom range is limited__ (roughly zoom `2`–`12`). You can pull the globe
-  further back than the flat map so the whole planet fits on screen, but
-  __zooming in past zoom level `12` is currently disabled.__ This cap is in place
-  because, past that level in the current deck.gl 9.x globe projection, the
-  vector basemap tileset (Mapbox Streets vector tiles) stops loading and renders
-  as empty rectangles, and the camera becomes unstable — it drifts while panning
-  and zooming, and zoom-to-cursor becomes inaccurate. Capping the zoom keeps the
-  basemap and interactions coherent until the underlying tile/controller issue is
-  resolved upstream. Satellite/raster basemaps hold up better at closer zoom, so
-  the cap may be relaxed as globe support matures.
+- __Zoom range is limited__ to zoom `2`–`16`. You can pull the globe further
+  back than the flat map so the whole planet fits on screen. Zooming in stops at
+  `16` because the globe projection loses precision beyond that, and layers
+  start to jitter and drift.
 - __The camera can't be centered on the poles.__ The center latitude is
   constrained to about ±85°, the edge of the basemap tiles, so you can't stare
   straight down at a pole.
@@ -118,6 +112,9 @@ The following layers render correctly in globe view:
 - Vector Tile
 - Raster Tile
 - Heatmap (see caveat below)
+- Donut
+- Contour
+- Flow
 
 > **Heatmap in globe view.** The heatmap layer is supported in globe view, but
 > works differently than on the flat map. Because a heatmap cannot be draped
@@ -131,10 +128,11 @@ The following layers render correctly in globe view:
 These layers are hidden or disabled in globe view because their geometry does
 not project onto the sphere correctly:
 
-- __Flow__ — flow arrows are flat quads in the equatorial plane and collapse to
-  nothing when viewed edge-on on the globe.
 - __S2__
 - __3D Tiles__ (Tile3D)
+- __Voronoi Mosaic__
+- __Flow Field__
+- __Zarr__
 
 If a layer is unsupported, kepler.gl will indicate that it is not available in
 globe view and keep it hidden until you return to the flat map.
@@ -170,12 +168,8 @@ slider:
 
 ### Known issues and limitations
 
-- __Basemap breakdown at high zoom.__ At high globe zoom the mapbox vector
-  basemap tileset can stop loading and render as empty rectangles. Zoom is capped
-  to avoid this. Satellite/raster basemaps generally hold up better at closer
-  zoom.
 - __Panning/zoom drift at high zoom.__ Near the zoom cap the camera may drift
-  while interacting. This is the primary reason for the zoom cap.
+  while interacting.
 - __Zoom-to-cursor behaves differently for zoom-in vs zoom-out.__ Zooming in
   keeps the point under the cursor fixed. Zooming out does not anchor to the
   cursor (exact anchoring is unstable near the globe's edge and tends to drift

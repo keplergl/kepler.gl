@@ -227,6 +227,60 @@ describe('edits made while replacing a dataset', () => {
     drainTasksForTesting();
   });
 
+  test('a failed replacement leaves existing layers and pending map configuration untouched', async () => {
+    const info = {id: 'places', label: 'Places'};
+    const data = {fields: ['lat', 'lng'].map(name => ({name, type: 'real'})), rows: [[40, -70]]};
+    const original = new KeplerTable({info, color: [1, 2, 3]});
+    await original.importData({data});
+
+    let state = mapState();
+    state.visState.datasets = {[info.id]: original};
+    state = core(
+      state,
+      layerConfigChange(state.visState.layers[0], {
+        columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+      })
+    );
+    state = core(
+      state,
+      receiveMapConfig(
+        {
+          visState: {
+            layers: [
+              {
+                id: 'pending-points',
+                type: 'point',
+                config: {
+                  dataId: 'not-loaded',
+                  label: 'Pending points',
+                  columns: {lat: 'lat', lng: 'lng'}
+                }
+              }
+            ]
+          }
+        },
+        {keepExistingConfig: true}
+      )
+    );
+    expect(state.visState.layerToBeMerged.map(layer => layer.id)).toEqual(['pending-points']);
+
+    state = core(
+      state,
+      replaceDataInMap({datasetToReplaceId: info.id, datasetToUse: {info, data}})
+    );
+    const [task] = drainTasksForTesting();
+    const before = state.visState;
+    const failed = core(state, errorTaskInTest(task, new Error('replacement failed'))).visState;
+
+    expect(failed.datasets).toBe(before.datasets);
+    expect(failed.layers).toBe(before.layers);
+    expect(failed.layerData).toBe(before.layerData);
+    expect(failed.layerToBeMerged).toBe(before.layerToBeMerged);
+    expect(failed.layerOrder).toBe(before.layerOrder);
+    expect(failed.pendingDatasetReplacements?.[info.id]).toBeUndefined();
+    expect(failed.loadingIndicatorValue).toBe(0);
+  });
+
   test.each(['committed', 'failed', 'superseded'])('%s replacement', async outcome => {
     const id = 'places';
     const info = {id, label: 'Places'};

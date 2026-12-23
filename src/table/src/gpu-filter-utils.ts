@@ -14,6 +14,16 @@ import {toArray, notNullorUndefined} from '@kepler.gl/common-utils';
 
 import {GpuFilter} from './kepler-table';
 
+// A filter can keep its subtype and host metadata when GPU allocation changes.
+// Widen only the fields the allocation is allowed to rewrite.
+type GpuFilterField = 'gpu' | 'gpuChannel' | 'gpuEndChannel';
+// `0 extends 1 & F` is only true for `any`, which would otherwise lose the required Filter fields.
+type UpdatedGpuFilter<F extends Filter, K extends GpuFilterField = GpuFilterField> = 0 extends 1 & F
+  ? Filter
+  : F extends Filter
+  ? Omit<F, K> & Pick<Filter, K>
+  : never;
+
 /**
  * Interval time filters occupy two GPU channels (start <= windowEnd AND end >= windowStart).
  * All other GPU filters still occupy one.
@@ -55,6 +65,7 @@ export function setFilterGpuMode(filter: Filter, filters: Filter[]) {
 /**
  * Scan though all filters and assign gpu chanel to gpu filter
  */
+export function assignGpuChannels<F extends Filter>(allFilters: F[]): UpdatedGpuFilter<F>[];
 export function assignGpuChannels(allFilters: Filter[]) {
   return allFilters.reduce((accu, f, index) => {
     let filters = accu;
@@ -71,6 +82,10 @@ export function assignGpuChannels(allFilters: Filter[]) {
 /**
  * Assign a new gpu filter a channel based on first availability
  */
+export function assignGpuChannel<F extends Filter>(
+  filter: F,
+  filters: Filter[]
+): UpdatedGpuFilter<F>;
 export function assignGpuChannel(filter: Filter, filters: Filter[]) {
   // find first available channel
   if (!filter.gpu) {
@@ -189,6 +204,7 @@ function assignGpuEndChannel(filter: Filter, filters: Filter[]): Filter {
  * Edit filter.gpu to ensure that only
  * X number of gpu filers can coexist.
  */
+export function resetFilterGpuMode<F extends Filter>(filters: F[]): UpdatedGpuFilter<F, 'gpu'>[];
 export function resetFilterGpuMode(filters: Filter[]): Filter[] {
   const gpuPerDataset = {};
 

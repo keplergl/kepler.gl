@@ -386,3 +386,74 @@ for (const minify of [false, true]) {
     {cwd: demo, stdio: 'pipe', timeout: 30000}
   );
 });
+
+// Fresh worktrees often reuse node_modules without running bootstrap, which is
+// the only other step that generates the Excel worker.
+test.each([
+  ['demo-app', '--start'],
+  ['demo-app', '--build'],
+  ['demo-app-sqlrooms', '--start'],
+  ['demo-app-sqlrooms', '--build']
+])(
+  '%s %s works from a checkout without a generated Excel worker',
+  (name, mode) => {
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-demo-'));
+    try {
+      const demo = path.join(checkout, 'examples', name);
+      const processors = path.join(checkout, 'src/processors');
+      const write = (file, contents, options) => {
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, contents, options);
+      };
+      fs.mkdirSync(demo, {recursive: true});
+      fs.mkdirSync(processors, {recursive: true});
+      fs.copyFileSync(path.join(root, 'package.json'), path.join(checkout, 'package.json'));
+      for (const file of ['esbuild.config.mjs', 'index.html']) {
+        fs.copyFileSync(path.join(root, 'examples', name, file), path.join(demo, file));
+      }
+      for (const file of ['src', 'package.json', 'build-excel.mjs']) {
+        fs.symlinkSync(path.join(root, 'src/processors', file), path.join(processors, file));
+      }
+      fs.symlinkSync(path.join(root, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
+
+      // Stub the demo's separately installed dependencies. When the config
+      // starts bundling, bundle only the worker import and exit before serving.
+      const modules = path.join(demo, 'node_modules');
+      const stub = (dependency, contents) => {
+        write(path.join(modules, dependency, 'package.json'), '{"main": "index.js"}');
+        write(path.join(modules, dependency, 'index.js'), contents);
+      };
+      stub('esbuild-plugin-replace', 'exports.replace = () => ({});');
+      stub('@dotenv-run/esbuild', 'exports.dotenvRun = () => ({});');
+      stub(
+        'esbuild',
+        `exports.build = exports.context = async () => {
+          await require(${JSON.stringify(require.resolve('esbuild'))}).build({
+            stdin: {
+              contents: "import '#excel-worker-url'",
+              resolveDir: ${JSON.stringify(processors)}
+            },
+            bundle: true,
+            write: false,
+            logLevel: 'silent'
+          });
+          console.log('worker bundled');
+          process.exit(0);
+        };`
+      );
+      write(path.join(modules, '.bin/tailwindcss'), '#!/bin/sh\n', {mode: 0o755});
+
+      const output = execFileSync(process.execPath, ['esbuild.config.mjs', mode], {
+        cwd: demo,
+        env: {...process.env, NODE_ENV: 'local'},
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 30000
+      });
+      expect(output).toContain('worker bundled');
+    } finally {
+      fs.rmSync(checkout, {recursive: true, force: true});
+    }
+  },
+  30000
+);

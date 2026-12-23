@@ -412,6 +412,8 @@ export type RulerDraftOverlayProps = {
   viewport: MapViewport;
   mapIndex: number;
   isGlobeEnabled?: boolean;
+  /** False draws nothing but keeps the drawing keys working. Defaults to true. */
+  showPreview?: boolean;
   /** Enter, or a click on the last point. */
   onFinish: () => void;
   /** Esc or Backspace: drop the stroke being dragged, or else the last point. */
@@ -428,6 +430,7 @@ export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
   viewport,
   mapIndex,
   isGlobeEnabled,
+  showPreview = true,
   onFinish,
   onRemoveLastPoint
 }) => {
@@ -477,6 +480,8 @@ export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
         : makeRulerDraftPreview(points, cursor, mapIndex),
     [points, stroke, cursor, mapIndex]
   );
+
+  if (!showPreview) return null;
 
   return (
     <DraftContainer ref={containerRef} data-testid="ruler-draft-overlay">

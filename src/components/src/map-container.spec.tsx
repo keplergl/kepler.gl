@@ -38,13 +38,16 @@ import MapContainerFactory from './map-container';
 import {TiltInterpolator, ViewModeTransition} from './map/view-mode-transition';
 import LayerHoverInfoFactory from './map/layer-hover-info';
 import {getFlatExportLayers} from './modals/hubble-utils';
-import {StateWFiles} from 'test/helpers/mock-state';
+import {mockKeplerProps, StateWFiles} from 'test/helpers/mock-state';
+import {plotContainerSelector} from './kepler-gl';
+import PlotContainerFactory from './plot-container';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
 import {MAX_RULER_DRAFT_POINTS, releaseRulerDraft} from './annotations/annotation-ruler-draft';
 import {DEFAULT_RULER_SMOOTHING} from '@kepler.gl/utils';
 import {
   computeDeckLayers,
+  getZoomOpacityAnnotationTargetId,
   INITIAL_MAP_STATE,
   INITIAL_MAP_STYLE,
   INITIAL_UI_STATE,
@@ -1524,6 +1527,188 @@ describe('annotation placement during map initialization', () => {
   });
   afterEach(() => jest.useRealTimers());
 
+  test('the ruler keys still work when a host opts out of annotation rendering', () => {
+    const mapState = {...INITIAL_MAP_STATE, width: 800, height: 600};
+    const first: [number, number] = [mapState.longitude, mapState.latitude];
+    const second: [number, number] = [mapState.longitude + 0.01, mapState.latitude];
+    const addAnnotationAction = jest.fn();
+    const ref = createRef<any>();
+    render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={mapState}>
+            <MapContainer
+              ref={ref}
+              mapState={mapState}
+              mapStyle={INITIAL_MAP_STYLE}
+              visState={INITIAL_VIS_STATE}
+              mapControls={INITIAL_UI_STATE.mapControls}
+              visStateActions={{addAnnotation: addAnnotationAction}}
+              uiStateActions={{}}
+              mapStateActions={{updateMap: jest.fn()}}
+              renderAnnotationOverlay={false}
+            />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    act(() => ref.current._handleResize({width: 800, height: 600}));
+    const draw = (points: [number, number][]) =>
+      act(() => ref.current.setState({rulerDraft: points, rulerStroke: null}));
+
+    draw([first, second]);
+    expect(screen.queryByTestId('ruler-draft-overlay')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, {key: 'Backspace'});
+    expect(ref.current.state.rulerDraft).toEqual([first]);
+    fireEvent.keyDown(window, {key: 'Escape'});
+    expect(ref.current.state.rulerDraft).toBeNull();
+    expect(addAnnotationAction).not.toHaveBeenCalled();
+
+    draw([first, second]);
+    fireEvent.keyDown(window, {key: 'Enter'});
+    expect(ref.current.state.rulerDraft).toBeNull();
+    expect(addAnnotationAction).toHaveBeenCalledTimes(1);
+    expect(addAnnotationAction).toHaveBeenCalledWith(
+      expect.objectContaining({kind: AnnotationKind.RULER, anchorPoint: first, endPoint: second})
+    );
+  });
+
+  test('a host can opt out of annotation rendering while keeping annotations in the map', () => {
+    const mapState = {...INITIAL_MAP_STATE, width: 800, height: 600};
+    const ref = createRef<any>();
+    const visState = visStateUpdaters.addAnnotationUpdater(
+      INITIAL_VIS_STATE,
+      addAnnotation({anchorPoint: [mapState.longitude, mapState.latitude]})
+    );
+    const pane = (renderAnnotationOverlay?: boolean) => (
+      <MapViewStateContextProvider mapState={mapState}>
+        <MapContainer
+          ref={ref}
+          mapState={mapState}
+          mapStyle={INITIAL_MAP_STYLE}
+          visState={visState}
+          mapControls={INITIAL_UI_STATE.mapControls}
+          visStateActions={{}}
+          uiStateActions={{}}
+          mapStateActions={{updateMap: jest.fn()}}
+          renderAnnotationOverlay={renderAnnotationOverlay}
+        >
+          {renderAnnotationOverlay === false ? <div>Host annotation</div> : null}
+        </MapContainer>
+      </MapViewStateContextProvider>
+    );
+    const {container, rerender} = render(pane(), {
+      wrapper: ({children}) => (
+        <ThemeProvider theme={theme}>
+          <IntlProvider locale="en" messages={messages.en}>
+            {children}
+          </IntlProvider>
+        </ThemeProvider>
+      )
+    });
+    act(() => ref.current._handleResize({width: 800, height: 600}));
+    act(() =>
+      ref.current.setState({
+        rulerDraft: [[mapState.longitude, mapState.latitude]],
+        rulerStroke: []
+      })
+    );
+    expect(container.querySelector('[data-annotation-part="shape"]')).toBeInTheDocument();
+    expect(screen.getByTestId('ruler-draft-overlay')).toBeInTheDocument();
+
+    rerender(pane(false));
+    expect(screen.getByText('Host annotation')).toBeInTheDocument();
+    expect(container.querySelector('[data-annotation-part="shape"]')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ruler-draft-overlay')).not.toBeInTheDocument();
+    expect(visState.annotations).toHaveLength(1);
+
+    rerender(pane(true));
+    expect(container.querySelector('[data-annotation-part="shape"]')).toBeInTheDocument();
+    expect(screen.getByTestId('ruler-draft-overlay')).toBeInTheDocument();
+  });
+
+  test.each([2, 0.5])(
+    'an image export at scale %s keeps the on-screen zoom fade of layers and annotations',
+    scale => {
+      const {longitude, latitude} = INITIAL_MAP_STATE;
+      const layer = StateWFiles.visState.layers.find(({type}) => type === 'point')!;
+      const annotated = visStateUpdaters.addAnnotationUpdater(
+        StateWFiles.visState,
+        addAnnotation({anchorPoint: [longitude, latitude]})
+      );
+      const stops = {appear: 4, full: 8, fade: 9, gone: 11};
+      const layerIds = [layer.id, getZoomOpacityAnnotationTargetId(annotated.annotations[0].id)];
+      const visState = {
+        ...annotated,
+        interactionConfig: {
+          ...annotated.interactionConfig,
+          zoomOpacity: {
+            id: 'zoomOpacity',
+            label: 'zoomOpacity',
+            enabled: true,
+            config: {controllers: [{id: 'fade', layerIds, stops}]}
+          }
+        }
+      };
+      let mapProps: any;
+      const Pane = props => {
+        mapProps = props;
+        return <MapContainer {...props} />;
+      };
+      const Plot = PlotContainerFactory(Pane as any, Empty as any);
+      const opacities = (zoom: number, exported: boolean) => {
+        const mapState = {...INITIAL_MAP_STATE, width: 800, height: 600, zoom};
+        const props = plotContainerSelector({...mockKeplerProps, mapState, visState} as any);
+        const {container, unmount} = render(
+          <ThemeProvider theme={theme}>
+            <IntlProvider locale="en" messages={messages.en}>
+              {exported ? (
+                <Plot
+                  {...props}
+                  splitMaps={[]}
+                  imageSize={{
+                    imageW: 800 * scale,
+                    imageH: 600 * scale,
+                    scale,
+                    zoomOffset: Math.log2(scale)
+                  }}
+                  setExportImageSetting={jest.fn()}
+                />
+              ) : (
+                <MapViewStateContextProvider mapState={mapState}>
+                  <Pane {...props.mapFields} index={0} />
+                </MapViewStateContextProvider>
+              )}
+            </IntlProvider>
+          </ThemeProvider>
+        );
+        const shape = container.querySelector<HTMLElement>('[data-annotation-part="shape"]');
+        const deckLayers: any[] = computeDeckLayers(mapProps, {
+          layersForDeck: {[layer.id]: true}
+        });
+        const deckLayer = deckLayers.find(({id}) => id === layer.id);
+        const result = {
+          zoom: mapProps.mapState.zoom,
+          annotation: Number(shape?.style.opacity),
+          layer: deckLayer.props.opacity,
+          layerVisible: deckLayer.props.visible
+        };
+        unmount();
+        return result;
+      };
+
+      // On screen: partly faded in, fully shown, partly faded out, then hidden.
+      const annotationOpacity = [5, 8, 10, 11].map(zoom => {
+        const live = opacities(zoom, false);
+        const exported = opacities(zoom, true);
+        // The projection keeps the export zoom; only the fade matches the screen.
+        expect(exported).toEqual({...live, zoom: zoom + Math.log2(scale)});
+        return live.annotation;
+      });
+      expect(annotationOpacity).toEqual([0.25, 1, 0.5, 0]);
+    }
+  );
+
   test.each([
     [0, 0],
     [1, 1],
@@ -1624,6 +1809,45 @@ describe('annotation placement during map initialization', () => {
       expect(position()[1]).toBeCloseTo(expected[1]);
     }
   );
+});
+
+describe('map size reporting', () => {
+  test.each([
+    {isExport: false, index: 0},
+    {isExport: false, index: 1},
+    {isExport: true, index: 0},
+    {isExport: true, index: 1}
+  ])('only the live map reports its size (export=$isExport, index=$index)', ({isExport, index}) => {
+    const mapState = {...INITIAL_MAP_STATE, width: 1024, height: 768};
+    const updateMapAction = jest.fn();
+    const ref = createRef<any>();
+    render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={mapState}>
+            <MapContainer
+              ref={ref}
+              primary
+              index={index}
+              isExport={isExport}
+              mapState={mapState}
+              mapStyle={INITIAL_MAP_STYLE}
+              visState={INITIAL_VIS_STATE}
+              mapControls={INITIAL_UI_STATE.mapControls}
+              visStateActions={{}}
+              uiStateActions={{}}
+              mapStateActions={{updateMap: updateMapAction}}
+            />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+
+    const dimensions = {width: 2048, height: 1536};
+    act(() => ref.current._handleResize(dimensions));
+
+    expect(updateMapAction.mock.calls).toEqual(isExport ? [] : [[dimensions, index]]);
+  });
 });
 
 describe('basemap camera bounds', () => {
@@ -1814,7 +2038,7 @@ describe('map coordinate copying', () => {
   function setupCoordinateMenu(
     coordinateEnabled: boolean,
     enableAnnotations: boolean,
-    {readOnly = false, isExport = false} = {}
+    {readOnly = false, isExport = false, mapboxApiAccessToken = '', geocoder = {}} = {}
   ) {
     initApplicationConfig({enableAnnotations});
     (MapContainer.prototype._renderMap as jest.Mock).mockReturnValue(<div />);
@@ -1824,6 +2048,7 @@ describe('map coordinate copying', () => {
           <MapContainer
             readOnly={readOnly}
             isExport={isExport}
+            mapboxApiAccessToken={mapboxApiAccessToken}
             mapState={{...INITIAL_MAP_STATE, width: 400, height: 300}}
             mapStyle={INITIAL_MAP_STYLE}
             visState={{
@@ -1833,7 +2058,8 @@ describe('map coordinate copying', () => {
                 coordinate: {
                   ...INITIAL_VIS_STATE.interactionConfig.coordinate,
                   enabled: coordinateEnabled
-                }
+                },
+                geocoder: {...INITIAL_VIS_STATE.interactionConfig.geocoder, ...geocoder}
               }
             }}
             mapStateActions={{updateMap: jest.fn()}}
@@ -1894,6 +2120,23 @@ describe('map coordinate copying', () => {
     expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeVisible();
     expect(screen.queryByRole('menuitem', {name: 'Add Annotation'})).toBeNull();
     expect(screen.queryByRole('menuitem', {name: 'Measure Distance'})).toBeNull();
+  });
+
+  test.each([
+    ['the switch is on', 'pk.test.token', true, {showLocationInfo: true}, true],
+    ['the switch was never set', 'pk.test.token', true, {}, false],
+    ['the geocoder is off', 'pk.test.token', false, {showLocationInfo: true}, false],
+    ['there is no Mapbox token', '', true, {showLocationInfo: true}, false]
+  ])('location info when %s', (_name, mapboxApiAccessToken, enabled, config, offered) => {
+    setupCoordinateMenu(false, false, {
+      readOnly: true,
+      mapboxApiAccessToken,
+      geocoder: {
+        enabled,
+        config: {...INITIAL_VIS_STATE.interactionConfig.geocoder.config, ...config}
+      }
+    });
+    expect(Boolean(screen.queryByRole('menuitem', {name: 'Location info'}))).toBe(offered);
   });
 
   test('keeps context menus out of image exports', () => {

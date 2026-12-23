@@ -718,21 +718,23 @@ export function getCategoricalColorScale(
     ? colorRange.colorMap
     : getCategoricalColorMap(colorRange.colors, colorDomain);
 
-  const range: number[][] = [];
-  const domain: string[] = [];
-  cMap.forEach(cm => {
-    if (Array.isArray(cm[0])) {
-      cm[0].forEach(val => {
-        domain.push(val);
-        range.push(useRgb ? hexToRgb(cm[1]) : cm[1]);
-      });
-    } else {
-      domain.push(cm[0]);
-      range.push(useRgb ? hexToRgb(cm[1]) : cm[1]);
-    }
+  // d3 drops repeated domain values (e.g. the null of each empty row) but not their colors,
+  // so keep only the first color of each value to align domain and range
+  const colorByValue = new Map();
+  cMap.forEach(([values, color]) => {
+    (Array.isArray(values) ? values : [values]).forEach(value => {
+      if (!colorByValue.has(value)) {
+        colorByValue.set(value, useRgb ? hexToRgb(color) : color);
+      }
+    });
   });
 
-  const scale = getScaleFunction(SCALE_TYPES.customOrdinal, range, domain, false);
+  const scale = getScaleFunction(
+    SCALE_TYPES.customOrdinal,
+    colorByValue.values(),
+    colorByValue.keys(),
+    false
+  );
   scale.unknown(NO_VALUE_COLOR);
   return scale as any;
 }

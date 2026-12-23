@@ -52,6 +52,7 @@ export type SavedInteractionConfig = {
     limitSearch?: boolean;
     color?: RGBColor;
     focusMode?: InteractionConfig['geocoder']['config']['focusMode'];
+    showLocationInfo?: boolean;
   };
   brush: InteractionConfig['brush']['config'] & {
     enabled: boolean;

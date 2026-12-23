@@ -923,6 +923,12 @@ test('disables the GeoJSON fill pattern when polygon fill is off', async () => {
   expect(spinbuttons).toHaveLength(3);
   spinbuttons.forEach(input => expect(input.closest('[inert]')).not.toBeNull());
   expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeDisabled();
+
+  const fillGroup = screen.getByText('Fill Color').closest('.layer-config-group') as HTMLElement;
+  fireEvent.click(within(fillGroup).getByRole('checkbox'));
+  expect(group).not.toHaveClass('disabled');
+  spinbuttons.forEach(input => expect(input.closest('[inert]')).toBeNull());
+  expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeEnabled();
 });
 
 async function renderPatternByFieldConfigurator(

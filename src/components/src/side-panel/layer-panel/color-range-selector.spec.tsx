@@ -385,6 +385,79 @@ test('editing another swatch keeps a lowercase categorical label on its legend r
   expect(result.current.map(row => row.label)).toEqual(['First', 'b', 'c']);
 });
 
+// JSDOM has no IntersectionObserver, which the category dropdown uses to load more options
+const originalIntersectionObserver = window.IntersectionObserver;
+
+beforeEach(() => {
+  window.IntersectionObserver = class {
+    observe = jest.fn();
+    unobserve = jest.fn();
+    disconnect = jest.fn();
+  } as unknown as typeof IntersectionObserver;
+});
+
+afterEach(() => {
+  window.IntersectionObserver = originalIntersectionObserver;
+});
+
+test('assigns categories to a color in the layer color dropdown palette editor', async () => {
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const dataset = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
+  layer.updateLayerConfig({colorScale: 'customOrdinal', colorDomain: ['a', 'b', 'c']});
+  layer.updateLayerVisConfig({
+    colorRange: {
+      name: 'color.customPalette.customOrdinal.category',
+      type: 'customOrdinal',
+      colors: ['#AA0000', '#00BB00'],
+      colorMap: [
+        ['a', '#AA0000'],
+        ['b', '#00BB00']
+      ]
+    }
+  });
+  layer.updateLayerColorUI('colorRange', {showDropdown: 0});
+  const LayerPicker = LayerColorRangeSelectorFactory(
+    ColorSelectorFactory(ColorRangeSelector, () => null)
+  );
+  function LayerPalette() {
+    const [, setRevision] = useState(0);
+    return (
+      <LayerPicker
+        layer={layer}
+        dataset={dataset}
+        setLayerVisualChannelConfig={jest.fn()}
+        onChange={config => layer.updateLayerVisConfig(config)}
+        setColorUI={(prop, patch) => {
+          layer.updateLayerColorUI(prop, patch);
+          setRevision(revision => revision + 1);
+        }}
+      />
+    );
+  }
+  const user = userEvent.setup();
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerPalette />
+    </IntlWrapper>
+  );
+  await user.click(screen.getByText('Custom Palette', {exact: true}));
+
+  await user.click(screen.getByText('b', {exact: true}));
+  await user.click(screen.getByRole('button', {name: 'Select the Rest'}));
+  await user.click(screen.getByRole('button', {name: 'Add Step'}));
+  expect(screen.getByText('Add Value', {exact: true})).toBeInTheDocument();
+  await user.click(screen.getByRole('button', {name: 'Confirm'}));
+
+  const {colorRange} = layer.config.visConfig;
+  expect(colorRange.colors).toHaveLength(3);
+  const scale = getCategoricalColorScale(['a', 'b', 'c'], colorRange);
+  expect(['a', 'b', 'c'].map(category => scale(category))).toEqual([
+    [170, 0, 0],
+    [0, 187, 0],
+    [0, 187, 0]
+  ]);
+});
+
 test.each(['bulk input', 'individual swatches'])(
   'keeps both band labels through a two-step color swap in %s',
   async control => {

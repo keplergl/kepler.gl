@@ -13,6 +13,7 @@ import FieldSelectorFactory from '../../common/field-selector';
 import InfoHelperFactory from '../../common/info-helper';
 import TippyTooltip from '../../common/tippy-tooltip';
 import Switch from '../../common/switch';
+import {getInertAttribute} from '../../common/inert-attribute';
 import {
   Button,
   ButtonGroup,
@@ -2202,7 +2203,7 @@ export default function LayerConfiguratorFactory(
             collapsible
             disabled={pointWidthDisabled || polygonStrokeDisabled}
           >
-            <div inert={pointWidthDisabled}>
+            <div inert={getInertAttribute(pointWidthDisabled)}>
               <VisConfigSlider
                 {...(layer.config.sizeField
                   ? layer.visConfigSettings.sizeRange
@@ -2252,7 +2253,7 @@ export default function LayerConfiguratorFactory(
                 />
               )}
               {/* The group only blocks the mouse; inert also keeps keyboard focus out. */}
-              <ConfigGroupCollapsibleContent inert={!visConfig.filled}>
+              <ConfigGroupCollapsibleContent inert={getInertAttribute(!visConfig.filled)}>
                 <ChannelByValueSelector
                   channel={layer.visualChannels.fillPattern}
                   {...layerChannelConfigProps}
@@ -3040,12 +3041,12 @@ export default function LayerConfiguratorFactory(
             {...visConfiguratorProps}
             label="layerVisConfigs.contour.fillGroup"
           >
-            <div inert={!config.visConfig.filled}>
+            <div inert={getInertAttribute(!config.visConfig.filled)}>
               <VisConfigSlider {...settings.fillOpacity} {...visConfiguratorProps} />
             </div>
           </LayerConfigGroup>
           <LayerConfigGroup {...settings.stroked} {...visConfiguratorProps} label="layer.outline">
-            <div inert={!config.visConfig.stroked}>
+            <div inert={getInertAttribute(!config.visConfig.stroked)}>
               <ContourOutlineColorRow>
                 <Switch
                   id={`${layer.id}-contourColor-switch`}
