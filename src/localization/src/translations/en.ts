@@ -1302,6 +1302,11 @@ ${'```'}
     hideAnnotations: 'Hide Annotations',
     copyCoordinate: 'Copy coordinates',
     coordinateCopied: 'Copied',
+    locationInfo: 'Location info',
+    locationInfoLoading: 'Looking up location…',
+    locationInfoEmpty: 'No location found',
+    locationInfoError: 'Lookup failed. Try again',
+    copyLocation: 'Copy location',
     geocoder: 'Geocoder',
     mapInfo: 'Map info',
     additionalAttributions: 'Additional attribution',
@@ -1519,6 +1524,7 @@ ${'```'}
   geocoder: {
     title: 'Enter an address or coordinates, ex 37.79,-122.40',
     limitSearch: 'Limit Search to Viewport',
+    showLocationInfo: 'Location Info in Map Menu',
     pinColor: 'Pin Color',
     focusMode: 'Result Focus',
     focusModes: {

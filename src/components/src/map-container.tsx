@@ -39,6 +39,7 @@ import {
   type ViewModeTransition
 } from './map/view-mode-transition';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
+import {isValidMapboxToken, reverseGeocode} from './geocoder/reverse-geocode';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
   coordinateMenuFromClick,
@@ -812,6 +813,27 @@ export default function MapContainerFactory(
         }
       }
     }
+
+    /** Location info is turned on in the Geocoder settings and needs a Mapbox token. */
+    _isLocationInfoEnabled(): boolean {
+      const {mapboxApiAccessToken, visState} = this.props;
+      const {geocoder} = visState.interactionConfig;
+      return Boolean(
+        geocoder?.enabled &&
+          geocoder.config?.showLocationInfo &&
+          isValidMapboxToken(mapboxApiAccessToken)
+      );
+    }
+
+    _onLookupLocation = (locale: string) => {
+      const menu = this.state.coordinateMenu;
+      return menu
+        ? reverseGeocode(menu.coordinate, {
+            accessToken: this.props.mapboxApiAccessToken,
+            locale
+          })
+        : Promise.resolve(null);
+    };
 
     _onAddAnnotation = () => {
       const menu = this.state.coordinateMenu;
@@ -2763,6 +2785,7 @@ export default function MapContainerFactory(
             visState.hoverInfo?.layer?.id
           ) ? (
             <MapCoordinateMenu
+              key={this.state.coordinateMenu.text}
               x={this.state.coordinateMenu.x}
               y={this.state.coordinateMenu.y}
               text={this.state.coordinateMenu.text}
@@ -2770,6 +2793,7 @@ export default function MapContainerFactory(
               onAddAnnotation={this._onAddAnnotation}
               onMeasureDistance={this._onMeasureDistance}
               onToggleAnnotations={this._onToggleAnnotations}
+              onLookupLocation={this._isLocationInfoEnabled() ? this._onLookupLocation : undefined}
               onClose={this._closeCoordinateMenu}
             />
           ) : null}

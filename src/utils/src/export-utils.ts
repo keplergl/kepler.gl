@@ -12,7 +12,7 @@ import {
   OneXResolutionOption,
   type ExportResolutionOption
 } from '@kepler.gl/constants';
-import {ExportImage} from '@kepler.gl/types';
+import {ExportImage, ExportImageCamera} from '@kepler.gl/types';
 import domtoimage from './dom-to-image';
 import {exportMapToHTML} from './export-map-html';
 import {getApplicationConfig} from './application-config';
@@ -50,6 +50,20 @@ export function isValidCustomPngSize(width: number, height: number) {
     height <= MAX_CUSTOM_PNG_EDGE &&
     width * height <= MAX_CUSTOM_PNG_PIXELS
   );
+}
+
+const EXPORT_IMAGE_CAMERA_FIELDS = ['latitude', 'longitude', 'zoom', 'bearing', 'pitch'] as const;
+
+/** Keep only the finite camera fields that an image export can override. */
+export function getExportImageCamera(customMapState?: ExportImageCamera): ExportImageCamera {
+  const camera: ExportImageCamera = {};
+  for (const key of EXPORT_IMAGE_CAMERA_FIELDS) {
+    const value = customMapState?.[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      camera[key] = value;
+    }
+  }
+  return camera;
 }
 
 export function calculateExportImageSize({

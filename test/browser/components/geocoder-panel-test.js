@@ -285,6 +285,15 @@ test('GeocoderConfig - change pin color', t => {
     'changing result focus preserves existing geocoder settings'
   );
 
+  const locationInfoSwitch = wrapper.find('input#location-info-toggle');
+  t.equal(locationInfoSwitch.props().checked, false, 'location info is off by default');
+  locationInfoSwitch.props().onChange();
+  t.deepEqual(
+    onChange.lastCall.args[0],
+    {limitSearch: false, color, showLocationInfo: true},
+    'turning on location info preserves existing geocoder settings'
+  );
+
   t.end();
 });
 

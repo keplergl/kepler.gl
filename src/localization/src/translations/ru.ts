@@ -1242,6 +1242,11 @@ export default {
     hideAnnotations: 'Скрыть аннотации',
     copyCoordinate: 'Копировать координаты',
     coordinateCopied: 'Скопировано',
+    locationInfo: 'Информация о месте',
+    locationInfoLoading: 'Поиск места…',
+    locationInfoEmpty: 'Место не найдено',
+    locationInfoError: 'Не удалось выполнить поиск. Повторите попытку',
+    copyLocation: 'Копировать место',
     geocoder: 'Геокодер',
     mapInfo: 'Сведения о карте',
     additionalAttributions: 'Дополнительные источники',
@@ -1463,6 +1468,7 @@ export default {
   geocoder: {
     title: 'Введите адрес или координаты, например 37.79, -122.40',
     limitSearch: 'Искать только в видимой области',
+    showLocationInfo: 'Информация о месте в меню карты',
     pinColor: 'Цвет метки',
     focusMode: 'Фокус на результате',
     focusModes: {fitBounds: 'Вписать область результата', centerPin: 'Центрировать на метке'}

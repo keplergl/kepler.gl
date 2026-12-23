@@ -1228,6 +1228,11 @@ export default {
     hideAnnotations: 'アノテーションを非表示',
     copyCoordinate: '座標をコピー',
     coordinateCopied: 'コピーしました',
+    locationInfo: '位置情報',
+    locationInfoLoading: '位置情報を検索中…',
+    locationInfoEmpty: '位置情報が見つかりません',
+    locationInfoError: '検索に失敗しました。もう一度お試しください',
+    copyLocation: '位置情報をコピー',
     geocoder: 'ジオコーダー',
     mapInfo: '地図情報',
     additionalAttributions: '追加の帰属表示',
@@ -1431,6 +1436,7 @@ export default {
   geocoder: {
     title: '住所または座標を入力（例： 37.79,-122.40）',
     limitSearch: '検索を表示範囲に限定',
+    showLocationInfo: '地図メニューに位置情報を表示',
     pinColor: 'ピンの色',
     focusMode: '検索結果の表示方法',
     focusModes: {fitBounds: '結果の範囲に合わせる', centerPin: 'ピンを中央に表示'}

@@ -1240,6 +1240,11 @@ export default {
     hideAnnotations: 'Piilota merkinnät',
     copyCoordinate: 'Kopioi koordinaatit',
     coordinateCopied: 'Kopioitu',
+    locationInfo: 'Sijainnin tiedot',
+    locationInfoLoading: 'Haetaan sijaintia…',
+    locationInfoEmpty: 'Sijaintia ei löytynyt',
+    locationInfoError: 'Haku epäonnistui. Yritä uudelleen',
+    copyLocation: 'Kopioi sijainti',
     geocoder: 'Geokoodaus',
     mapInfo: 'Kartan tiedot',
     additionalAttributions: 'Muut lähdemaininnat',
@@ -1480,6 +1485,7 @@ export default {
   geocoder: {
     title: 'Syötä osoite tai koordinaatit, esim. 37.79,-122.40',
     limitSearch: 'Rajaa haku näkymään',
+    showLocationInfo: 'Sijainnin tiedot kartan valikossa',
     pinColor: 'Karttaneulan väri',
     focusMode: 'Tuloksen kohdistus',
     focusModes: {fitBounds: 'Sovita tulosalueeseen', centerPin: 'Keskitä karttaneulaan'}
