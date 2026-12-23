@@ -352,6 +352,65 @@ test('independent export panes use the exported pane size and keep their own cam
   ]);
 });
 
+test.each([
+  {name: 'no camera override', customMapState: undefined, scale: 1, zooms: [3, 6]},
+  {name: 'no camera override', customMapState: undefined, scale: 2, zooms: [4, 7]},
+  {name: 'no camera override', customMapState: undefined, scale: 0.5, zooms: [2, 5]},
+  {name: 'an override without zoom', customMapState: {longitude: 12}, scale: 2, zooms: [4, 7]},
+  {name: 'an override with zoom', customMapState: {zoom: 8}, scale: 2, zooms: [9, 9]},
+  {
+    name: 'a pane without its own zoom',
+    customMapState: undefined,
+    secondPaneZoom: undefined,
+    scale: 2,
+    zooms: [4, 11]
+  }
+])(
+  'independent export panes apply the export scale to their zoom once ($name, scale $scale)',
+  ({customMapState, scale, zooms, ...pane}) => {
+    const secondPaneZoom = 'secondPaneZoom' in pane ? pane.secondPaneZoom : 6;
+    type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
+    const paneZooms: number[] = [];
+    const Plot = PlotContainerFactory(
+      ({index = 0}: MapProps) => {
+        paneZooms[index] = React.useContext(MapViewStateContext).getInternalViewState(index).zoom;
+        return <div />;
+      },
+      ({children}: React.PropsWithChildren) => <>{children}</>
+    );
+    const props = plotContainerSelector(mockKeplerProps);
+    render(
+      <Plot
+        {...props}
+        customMapState={customMapState}
+        mapFields={{
+          ...props.mapFields,
+          mapState: {
+            ...props.mapFields.mapState,
+            zoom: 10,
+            isSplit: true,
+            isViewportSynced: false,
+            splitMapViewports: [
+              {latitude: 1, longitude: 2, zoom: 3},
+              {latitude: 4, longitude: 5, zoom: secondPaneZoom}
+            ]
+          }
+        }}
+        splitMaps={[{layers: {}}, {layers: {}}]}
+        imageSize={{
+          imageW: 800 * scale,
+          imageH: 600 * scale,
+          scale,
+          zoomOffset: Math.log2(scale)
+        }}
+        setExportImageSetting={jest.fn()}
+      />,
+      {wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>}
+    );
+    expect(paneZooms).toEqual(zooms);
+  }
+);
+
 describe('export camera updates through the reducer', () => {
   type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
   type CustomMapState = ReturnType<typeof setExportImageSetting>['payload']['customMapState'];
