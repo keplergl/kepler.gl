@@ -68,7 +68,10 @@ export type MultiSelectFilterProps = {
   ) => void;
 };
 
-/** Update the current filter's plot, optionally for a particular dataset in the filter. */
+/**
+ * Update the current filter's plot. The update applies to every dataset in the filter:
+ * `valueIndex` is forwarded to the `setFilterPlot` action, but the default reducer ignores it.
+ */
 export type TimeWidgetPlotUpdater = (
   newProp: Parameters<typeof setFilterPlot>[1],
   valueIndex?: number
