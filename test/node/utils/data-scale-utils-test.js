@@ -26,7 +26,7 @@ import {
   selectRestCategoricalColorMapByIndex
 } from '@kepler.gl/utils';
 import {StateWFilesFiltersLayerColor} from 'test/helpers/mock-state';
-import {SCALE_FUNC, SCALE_TYPES} from '@kepler.gl/constants';
+import {NO_VALUE_COLOR, SCALE_FUNC, SCALE_TYPES} from '@kepler.gl/constants';
 
 function numberSort(a, b) {
   return a - b;
@@ -766,6 +766,40 @@ test('DataScaleUtils -> numeric categorical colors preserve explicit assignments
     ],
     'does not mutate saved assignments'
   );
+  t.end();
+});
+
+test('DataScaleUtils -> getCategoricalColorScale -> empty rows', t => {
+  const categoryRows = [
+    ['a', '#00ff00'],
+    [['b', 'c'], '#ff0000'],
+    ['d', '#0000ff']
+  ];
+  const emptyRows = [
+    [null, '#ffa500'],
+    [null, '#800080'],
+    [[], '#ff00ff'],
+    [null, '#ffff00']
+  ];
+  const [a, bc, d] = categoryRows;
+  const [e1, e2, e3, e4] = emptyRows;
+
+  for (const [colorMap, nullColor, message] of [
+    [categoryRows, NO_VALUE_COLOR, 'no empty rows'],
+    [[a, e1, bc, d], '#ffa500', 'one empty row'],
+    [[...emptyRows, ...categoryRows], '#ffa500', 'leading empty rows'],
+    [[a, e1, bc, e2, e3, e4, d], '#ffa500', 'interleaved empty rows'],
+    [[...categoryRows, ...emptyRows], '#ffa500', 'trailing empty rows']
+  ]) {
+    const scale = getCategoricalColorScale([], {colorMap}, false);
+    t.deepEqual(
+      ['a', 'b', 'c', 'd'].map(scale),
+      ['#00ff00', '#ff0000', '#ff0000', '#0000ff'],
+      `${message}: each category gets the color of its own row`
+    );
+    t.deepEqual(scale(null), nullColor, `${message}: null gets the first null row color, if any`);
+    t.deepEqual(scale('missing'), NO_VALUE_COLOR, `${message}: unknown category has no color`);
+  }
   t.end();
 });
 
