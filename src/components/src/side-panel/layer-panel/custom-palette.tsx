@@ -545,11 +545,11 @@ const StyledCategoricalValuePickerWrapper = styled.div.attrs({
   cursor: pointer;
 `;
 
-type StyledCategoricalValuePickerProps = {noBorder: boolean};
+type StyledCategoricalValuePickerProps = {$noBorder: boolean};
 const StyledCategoricalValuePicker = styled.div<StyledCategoricalValuePickerProps>`
   width: fit-content;
   font-size: 11px;
-  border-bottom: ${props => (props.noBorder ? '' : '1px dashed')};
+  border-bottom: ${props => (props.$noBorder ? '' : '1px dashed')};
   cursor: pointer;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -708,7 +708,7 @@ export const CategoricalSelector: React.FC<CategoricalSelectorProps> = ({
     <StyledCategoricalValuePickerWrapper>
       {editable && <Add height="12px" onClick={onOpenDropdown} />}
       <StyledCategoricalValuePicker
-        noBorder={selectedValues.length === 0 || !editable}
+        $noBorder={selectedValues.length === 0 || !editable}
         onClick={onOpenDropdown}
         data-tip
         data-for={`category-values-${index}`}

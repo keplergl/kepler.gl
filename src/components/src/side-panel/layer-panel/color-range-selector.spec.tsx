@@ -241,6 +241,92 @@ test('recolors a grouped categorical palette from the layer color picker', async
   expect(reopenedBreaks.colorMap).toEqual(colorRange.colorMap);
 });
 
+test('reopens a named categorical palette without reassigning its groups or labels', () => {
+  const range: ColorRange = {
+    name: 'Named categories',
+    type: 'customOrdinal',
+    colors: ['#AA0000', '#00AA00'],
+    colorMap: [
+      [['a', 'c'], '#AA0000'],
+      ['b', '#00AA00']
+    ],
+    colorLegends: {'#AA0000': 'Group 1'}
+  };
+  const reopened = initCustomPaletteByCustomScale({
+    scale: 'customOrdinal',
+    field: {name: 'category'} as Field,
+    ordinalDomain: ['a', 'b', 'c'],
+    range,
+    colorBreaks: null
+  });
+  expect(reopened).toMatchObject(range);
+});
+
+test('reversing a reopened named palette keeps its name and groups', () => {
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const reopened = initCustomPaletteByCustomScale({
+    scale: 'customOrdinal',
+    field: {name: 'category'} as Field,
+    ordinalDomain: ['a', 'b', 'c'],
+    range: {
+      name: 'Named categories',
+      type: 'customOrdinal',
+      category: 'Uber',
+      colors: ['#AA0000', '#00AA00'],
+      colorMap: [
+        [['a', 'c'], '#AA0000'],
+        ['b', '#00AA00']
+      ]
+    },
+    colorBreaks: null
+  });
+  layer.updateLayerVisConfig({colorRange: reopened});
+  layer.updateLayerColorUI('colorRange', {colorRangeConfig: {reversed: true}});
+  expect(layer.config.visConfig.colorRange).toMatchObject({
+    name: 'Named categories',
+    colors: ['#00AA00', '#AA0000'],
+    colorMap: [
+      [['a', 'c'], '#00AA00'],
+      ['b', '#AA0000']
+    ]
+  });
+});
+
+test.each([
+  {case: 'rebuilds for unrelated categories', ordinalDomain: ['x', 'y'], reused: false},
+  {case: 'keeps for partly matching categories', ordinalDomain: ['2', 'y'], reused: true},
+  {case: 'keeps for numeric categories', ordinalDomain: [2, 3], reused: true},
+  {case: 'keeps for an empty domain', ordinalDomain: [], reused: true}
+])('named categorical mapping $case', ({ordinalDomain, reused}) => {
+  const range: ColorRange = {
+    name: 'Named categories',
+    type: 'customOrdinal',
+    colors: ['#AA0000', '#00AA00'],
+    colorMap: [
+      [['1', '2'], '#AA0000'],
+      [null, '#00AA00']
+    ]
+  };
+  const reopened = initCustomPaletteByCustomScale({
+    scale: 'customOrdinal',
+    field: {name: 'other'} as Field,
+    ordinalDomain: ordinalDomain as string[],
+    range,
+    colorBreaks: null
+  });
+  if (reused) {
+    expect(reopened.colorMap).toEqual(range.colorMap);
+  } else {
+    expect(reopened).toMatchObject({
+      name: 'color.customPalette.customOrdinal.other',
+      colorMap: [
+        ['x', '#AA0000'],
+        ['y', '#00AA00']
+      ]
+    });
+  }
+});
+
 function openCategoricalPalette() {
   const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
   const categories = ['a', 'b', 'c'];
