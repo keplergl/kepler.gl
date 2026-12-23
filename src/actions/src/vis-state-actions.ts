@@ -1701,8 +1701,15 @@ export function updateFilterAnimationSpeed(
   };
 }
 
+/** Layer animation accepts partial updates; filter animation also needs its identifying fields. */
+export type FilterAnimationConfigUpdate = Partial<FilterAnimationConfig> &
+  Pick<FilterAnimationConfig, 'dataId' | 'animationWindow'>;
+export type AnimationConfigUpdate =
+  | (Partial<AnimationConfig> & {dataId?: never; animationWindow?: never})
+  | FilterAnimationConfigUpdate;
+
 export type SetAnimationConfigUpdaterAction = {
-  config: AnimationConfig | FilterAnimationConfig;
+  config: AnimationConfigUpdate;
 };
 /**
  * Set animation config: works with both layer animation and filter animation
@@ -1710,7 +1717,7 @@ export type SetAnimationConfigUpdaterAction = {
  * @returns action
  */
 export function setAnimationConfig(
-  config: AnimationConfig | FilterAnimationConfig
+  config: AnimationConfigUpdate
 ): Merge<SetAnimationConfigUpdaterAction, {type: typeof ActionTypes.SET_ANIMATION_CONFIG}> {
   return {
     type: ActionTypes.SET_ANIMATION_CONFIG,

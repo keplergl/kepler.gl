@@ -212,7 +212,6 @@ import {
   Feature,
   InteractionConfig,
   AnimationConfig,
-  FilterAnimationConfig,
   Editor,
   Field,
   LayerTextLabel,
@@ -2313,8 +2312,10 @@ export const toggleFilterAnimationUpdater = (
   filters: state.filters.map((f, i) => (i === action.idx ? {...f, isAnimating: !f.isAnimating} : f))
 });
 
-export function isFilterAnimationConfig(config: AnimationConfig | FilterAnimationConfig): boolean {
-  return 'dataId' in config && 'animationWindow' in config;
+export function isFilterAnimationConfig(
+  config: VisStateActions.AnimationConfigUpdate
+): config is VisStateActions.FilterAnimationConfigUpdate {
+  return config.dataId !== undefined && config.animationWindow !== undefined;
 }
 
 export function setAnimationConfigUpdater(
