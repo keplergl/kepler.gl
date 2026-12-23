@@ -7,7 +7,7 @@ import {dotenvRun} from '@dotenv-run/esbuild';
 
 import process from 'node:process';
 import fs from 'node:fs';
-import {execSync, spawn} from 'node:child_process';
+import {execFileSync, execSync, spawn} from 'node:child_process';
 import {join} from 'node:path';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -368,6 +368,14 @@ function openURL(url) {
   // Both builds and dev sessions must work after dist has been removed.
   fs.mkdirSync('dist', {recursive: true});
   fs.copyFileSync(join(__dirname, 'index.html'), 'dist/index.html');
+
+  // The demo bundles workspace sources directly, including the generated Excel
+  // worker. Fresh worktrees that reuse node_modules skip the bootstrap step
+  // that normally creates it.
+  execFileSync(process.execPath, ['build-excel.mjs', '--worker-only'], {
+    cwd: join(__dirname, SRC_DIR, 'processors'),
+    stdio: 'inherit'
+  });
 
   // local dev
 
