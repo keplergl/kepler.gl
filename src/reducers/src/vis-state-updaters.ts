@@ -677,6 +677,12 @@ export function applyLayerConfigUpdater(
   }
   if (!isEqual(serializedOldLayer, serializedNewLayer)) {
     const changed = pickChangedProps(serializedOldLayer.config, serializedNewLayer.config);
+    // Compare before the updates below, which may change the old layer in place.
+    const changedRanges = Object.values(oldLayer.visualChannels)
+      .map(({range}) => range)
+      .filter(
+        range => !isEqual(oldLayer.config.visConfig[range], newLayer.config.visConfig[range])
+      );
 
     if ('visConfig' in changed) {
       if (changed.visConfig) {
@@ -692,12 +698,18 @@ export function applyLayerConfigUpdater(
       const channel = oldLayer.visualChannels[channelName];
       const channelPropNames = VISUAL_CHANNEL_PROP_TYPES.map(prop => channel[prop]);
       if (channelPropNames.some(prop => prop in changed)) {
+        // A color range edited together with the field already describes the new field's values.
+        const hasNewColorRange =
+          channel.channelScaleType === CHANNEL_SCALES.color &&
+          channel.field in changed &&
+          changedRanges.includes(channel.range);
         nextState = layerVisualChannelChangeUpdater(
           nextState,
           layerVisualChannelConfigChange(
             oldLayer,
             pick(newLayer.config, channelPropNames),
-            channelName
+            channelName,
+            hasNewColorRange ? pick(newLayer.config.visConfig, [channel.range]) : undefined
           )
         );
         for (const prop of channelPropNames) {
@@ -1464,7 +1476,10 @@ export function layerVisualChannelChangeUpdater(
         ...newLayer.config.colorUI[visualChannel.range].colorRangeConfig,
         customBreaks: false
       },
-      ...(customPalette ? {customPalette} : {})
+      // colorUI merges customPalette into the previous draft: clear the old field's metadata
+      ...(customPalette
+        ? {customPalette: {colorLegends: undefined, reversed: undefined, ...customPalette}}
+        : {})
     });
 
     updatedState = {

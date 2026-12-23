@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import cloneDeep from 'lodash/cloneDeep';
+
 import {VisStateActions} from '@kepler.gl/actions';
 import {processCsvData} from '@kepler.gl/processors';
 import type {VisState} from '@kepler.gl/schemas';
@@ -8,6 +10,7 @@ import {KeplerTable} from '@kepler.gl/table';
 import type {ColorRange} from '@kepler.gl/types';
 
 import reducer from './vis-state';
+import {serializeLayer} from './vis-state-merger';
 import {INITIAL_VIS_STATE} from './vis-state-updaters';
 
 const reduce = reducer as (state: VisState, action: unknown) => VisState;
@@ -73,6 +76,19 @@ function selectField(state: VisState, {channel, prefix}, name: string | null) {
   );
 }
 
+function applyConfig(
+  state: VisState,
+  {prefix, range}: {prefix: string; range: string},
+  fieldName: string,
+  colorRange?: ColorRange
+) {
+  const [layer] = state.layers;
+  const saved = cloneDeep(serializeLayer(layer, state.schema)) as any;
+  saved.config[`${prefix}Field`] = {name: fieldName, type: 'string'};
+  if (colorRange) saved.config.visConfig[range] = colorRange;
+  return reduce(state, VisStateActions.applyLayerConfig(layer.id, saved));
+}
+
 function renderedColors(state: VisState, accessor: string) {
   const {data, [accessor]: getColor} = state.layerData[0] as any;
   return data.map(d => getColor(d));
@@ -134,5 +150,41 @@ describe.each(COLOR_CHANNELS)('custom ordinal $channel', channelProps => {
     );
     expect(next.layers[0].config.visConfig[range]).toEqual(supplied);
     expect(renderedColors(next, accessor)).toEqual([RED, GREEN, RED]);
+  });
+
+  test('drops the labels of the old field from the palette draft', () => {
+    const initial = createMap(channelProps);
+    const labeled = reduce(
+      initial,
+      VisStateActions.layerColorUIChange(initial.layers[0], range, {
+        customPalette: {...groupedRange, reversed: true}
+      })
+    );
+    const next = selectField(labeled, channelProps, 'zone');
+    const {colorUI, visConfig} = next.layers[0].config;
+    expect(colorUI[range].customPalette.colorLegends).toBeUndefined();
+    expect(colorUI[range].customPalette.reversed).toBeUndefined();
+    expect(colorUI[range].customPalette).toEqual(visConfig[range]);
+  });
+
+  test('applies a layer config with a new field and its own groups', () => {
+    const supplied: ColorRange = {
+      ...groupedRange,
+      colorMap: [
+        [['x', 'z'], '#AA0000'],
+        ['y', '#00AA00']
+      ],
+      colorLegends: {'#AA0000': 'Group XZ'}
+    };
+    const next = applyConfig(createMap(channelProps), channelProps, 'zone', supplied);
+    expect(next.layers[0].config[`${prefix}Field`].name).toBe('zone');
+    expect(next.layers[0].config.visConfig[range]).toEqual(supplied);
+    expect(renderedColors(next, accessor)).toEqual([RED, GREEN, RED]);
+  });
+
+  test('recolors when a layer config changes only the field', () => {
+    const next = applyConfig(createMap(channelProps), channelProps, 'zone');
+    expect(next.layers[0].config[`${prefix}Field`].name).toBe('zone');
+    expect(renderedColors(next, accessor)).toEqual([RED, GREEN, GREEN]);
   });
 });
