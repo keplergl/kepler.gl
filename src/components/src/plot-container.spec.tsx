@@ -357,10 +357,18 @@ test.each([
   {name: 'no camera override', customMapState: undefined, scale: 2, zooms: [4, 7]},
   {name: 'no camera override', customMapState: undefined, scale: 0.5, zooms: [2, 5]},
   {name: 'an override without zoom', customMapState: {longitude: 12}, scale: 2, zooms: [4, 7]},
-  {name: 'an override with zoom', customMapState: {zoom: 8}, scale: 2, zooms: [9, 9]}
+  {name: 'an override with zoom', customMapState: {zoom: 8}, scale: 2, zooms: [9, 9]},
+  {
+    name: 'a pane without its own zoom',
+    customMapState: undefined,
+    secondPaneZoom: undefined,
+    scale: 2,
+    zooms: [4, 11]
+  }
 ])(
   'independent export panes apply the export scale to their zoom once ($name, scale $scale)',
-  ({customMapState, scale, zooms}) => {
+  ({customMapState, scale, zooms, ...pane}) => {
+    const secondPaneZoom = 'secondPaneZoom' in pane ? pane.secondPaneZoom : 6;
     type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
     const paneZooms: number[] = [];
     const Plot = PlotContainerFactory(
@@ -379,11 +387,12 @@ test.each([
           ...props.mapFields,
           mapState: {
             ...props.mapFields.mapState,
+            zoom: 10,
             isSplit: true,
             isViewportSynced: false,
             splitMapViewports: [
               {latitude: 1, longitude: 2, zoom: 3},
-              {latitude: 4, longitude: 5, zoom: 6}
+              {latitude: 4, longitude: 5, zoom: secondPaneZoom}
             ]
           }
         }}
