@@ -738,6 +738,18 @@ export function getCategoricalColorScale(
 }
 
 /**
+ * Whether a categorical colorMap has at least one value of the domain.
+ * Values are compared as strings, since the palette editor can stringify numbers.
+ */
+function colorMapMatchesDomain(colorMap: ColorMap, domain?: number[] | string[]): boolean {
+  if (!domain?.length) return true;
+  const domainValues = new Set([...domain].filter(notNullorUndefined).map(String));
+  return colorMap.some(([values]) =>
+    toArray(values).some(value => notNullorUndefined(value) && domainValues.has(String(value)))
+  );
+}
+
+/**
  * initialize customPalette by custom scale or customOrdinal scale
  */
 export function initCustomPaletteByCustomScale({
@@ -754,11 +766,16 @@ export function initCustomPaletteByCustomScale({
   colorBreaks: ColorBreakOrdinal[] | null;
 }): ColorUI['customPalette'] {
   const customPaletteName = `color.customPalette.${scale}.${field?.name || 'point-count'}`;
-  // Generated names identify the field. Named palettes carry an explicit mapping
-  // and should retain it when editing the same scale.
+  // Generated names identify the field. Named palettes carry an explicit mapping, retained
+  // when editing the same scale unless none of its categories exist in the current field.
   const generatedName = range.name?.startsWith('color.customPalette.');
   const reuseColorMap =
-    range.colorMap && range.type === scale && (!generatedName || range.name === customPaletteName);
+    range.colorMap &&
+    range.type === scale &&
+    (range.name === customPaletteName ||
+      (!generatedName &&
+        (scale !== SCALE_TYPES.customOrdinal ||
+          colorMapMatchesDomain(range.colorMap, ordinalDomain))));
   const colorMap = reuseColorMap
     ? range.colorMap
     : scale === SCALE_TYPES.customOrdinal && ordinalDomain
@@ -771,7 +788,8 @@ export function initCustomPaletteByCustomScale({
   // update custom breaks
   const customPalette: ColorUI['customPalette'] = {
     ...(reuseColorMap ? range : {}),
-    category: reuseColorMap ? range.category ?? 'Custom' : 'Custom',
+    // layers only treat palettes in this category as custom, e.g. when reversing colors
+    category: 'Custom',
     name: reuseColorMap ? range.name ?? customPaletteName : customPaletteName,
     type: scale,
     colorMap,

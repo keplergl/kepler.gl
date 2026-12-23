@@ -113,6 +113,8 @@ export type ColorBreaksPanelProps = {
   colorBreaks: ColorBreak[] | ColorBreakOrdinal[] | null;
   colorUIConfig: ColorUI;
   range?: ColorRange;
+  /** Scale of the channel. A recolored range keeps its breaks but takes the preset's type. */
+  scaleType?: string;
   refreshAdditionalColorPaletteGroups?: RefreshAdditionalColorPaletteGroupsFunc;
   dataset: KeplerTable | undefined;
   colorField: Field;
@@ -139,6 +141,7 @@ function ColorBreaksPanelFactory(
     colorBreaks,
     colorUIConfig,
     range,
+    scaleType,
     refreshAdditionalColorPaletteGroups,
     dataset,
     colorField,
@@ -159,17 +162,22 @@ function ColorBreaksPanelFactory(
     // Once the editor is closed, the active range is the source of truth.
     // The temporary customPalette may be empty after loading a saved map.
     const activePalette = range ?? customPalette;
+    const activeType = isCustomBreaks && scaleType ? scaleType : activePalette.type;
     const currentBreaks = useMemo(() => {
-      const palette = isEditingCustomBreaks
-        ? customPalette
-        : isCustomBreaks && !colorBreaks?.length
-        ? activePalette
-        : undefined;
-      if (!palette) return colorBreaks;
-      return palette.type === SCALE_TYPES.customOrdinal
-        ? colorMapToCategoricalColorBreaks(palette.colorMap)
-        : colorMapToColorBreaks(palette.colorMap);
-    }, [activePalette, customPalette, isEditingCustomBreaks, isCustomBreaks, colorBreaks]);
+      if (!isEditingCustomBreaks && !(isCustomBreaks && !colorBreaks?.length)) return colorBreaks;
+      const {colorMap} = isEditingCustomBreaks ? customPalette : activePalette;
+      const type = isEditingCustomBreaks ? customPalette.type : activeType;
+      return type === SCALE_TYPES.customOrdinal
+        ? colorMapToCategoricalColorBreaks(colorMap)
+        : colorMapToColorBreaks(colorMap);
+    }, [
+      activePalette,
+      activeType,
+      customPalette,
+      isEditingCustomBreaks,
+      isCustomBreaks,
+      colorBreaks
+    ]);
 
     // Update layers on editing custom breaks
     useEffect(() => {
@@ -187,9 +195,21 @@ function ColorBreaksPanelFactory(
         colorRangeConfig: {
           customBreaks: true
         },
-        ...(range?.colorMap ? {customPalette: range} : {})
+        ...(range?.colorMap
+          ? {
+              customPalette: {
+                // customPalette is merged into the previous draft, so clear its optional keys
+                colorLegends: undefined,
+                reversed: undefined,
+                ...range,
+                category: 'Custom',
+                // Confirm applies this type as the channel scale
+                type: activeType
+              }
+            }
+          : {})
       });
-    }, [setColorUI, range]);
+    }, [setColorUI, range, activeType]);
 
     const closeEditor = useCallback(() => {
       setColorUI({
@@ -274,7 +294,7 @@ function ColorBreaksPanelFactory(
               onEdit={isCustomBreaks ? onClickEditCustomBreaks : null}
             />
           ) : isCustomBreaks &&
-            activePalette.type === SCALE_TYPES.customOrdinal &&
+            activeType === SCALE_TYPES.customOrdinal &&
             activePalette.colorMap ? (
             <CategoricalColorDisplay
               colorMap={activePalette.colorMap}

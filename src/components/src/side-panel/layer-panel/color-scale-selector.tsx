@@ -342,6 +342,7 @@ function ColorScaleSelectorFactory(
           dataset,
           colorUIConfig,
           range,
+          scaleType,
           colorBreaks,
           isCustomBreaks,
           allBins,
