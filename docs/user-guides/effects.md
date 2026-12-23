@@ -50,8 +50,9 @@ Simulates realistic sun lighting and shadow casting based on time of day and geo
 | --- | --- | --- | --- | --- |
 | timestamp | number | 0 – MAX | — | The point in time used to compute sun position. Controlled via the date/time picker and timezone selector in the UI. |
 | shadowIntensity | number | 0 – 1 | 0.5 | Opacity of cast shadows. `0` means invisible shadows, `1` means fully opaque black shadows. |
-| sunLightIntensity | number | 0 – 1 | 1 | Brightness of the directional sun light. Higher values produce stronger highlights on illuminated surfaces. |
-| ambientLightIntensity | number | 0 – 1 | 1 | Brightness of the non-directional ambient fill light. Raising this reduces the overall contrast between lit and shadowed areas. |
+| sunLightIntensity | number | 0 – 5 | 1 | Brightness of the directional sun light. Higher values produce stronger highlights on illuminated surfaces. |
+| shadowMapResolution | number | 0.5 – 1.5 | 1 | Shadow detail: `0.5` (low), `1` (auto), or `1.5` (high). Higher values give sharper shadows but take longer to render. |
+| ambientLightIntensity | number | 0 – 5 | 1 | Brightness of the non-directional ambient fill light. Raising this reduces the overall contrast between lit and shadowed areas. |
 | shadowColor | color | 0 – 255 per channel | `[0, 0, 0]` (black) | The RGB color tint applied to shadow regions. |
 | sunLightColor | color | 0 – 255 per channel | `[255, 255, 255]` (white) | The RGB color of the directional sun light. Use warm tones (e.g. orange) to simulate sunrise/sunset. |
 | ambientLightColor | color | 0 – 255 per channel | `[255, 255, 255]` (white) | The RGB color of the ambient fill light. |
@@ -246,10 +247,15 @@ Renders a fog layer at a specific elevation above the terrain surface. Unlike di
 | Parameter | Type | Range | Default | Description |
 | --- | --- | --- | --- | --- |
 | density | number | 0 – 1 | 0.6 | Overall opacity of the fog. `0` is fully transparent; `1` is fully opaque. |
-| height | number | -200 – 3000 | 50 | Elevation in meters at which the center of the fog band sits above the terrain surface. Negative values place the fog below sea level. |
+| height | number | -200 – 6000 | 50 | Elevation in meters at which the center of the fog band sits above the terrain surface. Negative values place the fog below sea level. |
+| animateHeight | checkbox | on / off | off | Animates elevation from `height` to `heightEnd` during video export preview and recording. |
+| heightEnd | number | -200 – 6000 | 100 | Final elevation in meters when `animateHeight` is on. |
+| linearEasing | checkbox | on / off | off | Uses constant speed instead of ease-in / ease-out during elevation animation. |
 | thickness | number | 0 – 1000 | 50 | Vertical transition distance in meters. Controls how quickly the fog fades above and below the center elevation. Larger values produce a softer, thicker fog band. |
 | fogColor | color | 0 – 255 per channel | `[230, 235, 242]` (light gray-blue) | The RGB color of the fog. |
-| pattern | checkbox | on / off | off | When enabled, applies a procedural noise pattern to the fog density, creating a more natural, cloud-like appearance instead of a uniform flat layer. |
+| pattern | checkbox | on / off | off | Shown as **Water**. Renders a reflective water surface instead of fog. |
+| rippleModifier | number | 0 – 1 | 0.3 | Strength of the water ripples. |
+| rippleSpeed | number | 0 – 5 | 1 | Speed of the water ripples, as a multiplier. |
 
 ---
 

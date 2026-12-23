@@ -128,7 +128,7 @@ On desktop, drag the title bar labeled **Bookmarks** to move the panel. Drag eit
 
 Saved map configurations retain bookmark names, order, and camera views when loaded in a version that supports Bookmarks. Configurations without bookmarks still load normally. The Bookmarks switch is a UI preference, separate from these saved views; loading views does not turn it on automatically or reset an explicitly enabled UI preference.
 
-Bookmark editing and navigation support a single 2D or 3D Mercator map. In globe or split-map mode, the floating panel is hidden and bookmark editing is unavailable. Return to a single Mercator map to use the saved views again.
+Bookmarks work in 2D, 3D, globe, and split-map views. When split viewports are unlocked, new bookmarks save the left map's camera.
 
 [Back to table of contents](README.md)
 

@@ -12,7 +12,7 @@
 - [Disable sketch tools](#disable-sketch-tools)
 <!-- /TOC -->
 
-Draw on Map lets you sketch points, lines, polygons, rectangles, and circles on the map. Sketches stay on the map until you delete them, convert them to a layer, or use a polygon, rectangle, or circle as a spatial filter.
+Draw on Map lets you sketch points, lines, polygons, rectangles, circles, and lassos on the map. Sketches stay on the map until you delete them, convert them to a layer, or use a closed shape as a spatial filter.
 
 ## Open the drawing tools
 
@@ -30,15 +30,16 @@ Press **Escape** while a draw tool is active to return to **Select**.
 | **Polygon**   | Click to add vertices, click the first vertex (or double-click) to close | Sketch only until you apply it as a filter                                                                                                 |
 | **Rectangle** | Click and drag, or click two opposite corners                            | Applied as a polygon filter when you finish drawing                                                                                        |
 | **Circle**    | Click the center, then click or drag to set the radius                   | Tessellated polygon. A radius label appears at the rim while you draw. Sketch only until you apply it as a filter or convert it to a layer |
+| **Lasso**     | Press and drag to trace an area, then release to close it                | Applied as a polygon filter when you finish drawing. Press **Escape** while dragging to cancel                                             |
 
 ## Select, move, and edit
 
 1. Choose **Select**, then click a sketch.
 2. Drag a **point** to move it.
 3. Drag the **body of a line** to move the whole line. Drag a vertex to reshape it. Click the line to insert a vertex.
-4. Drag the **interior of a polygon, rectangle, or circle** to move it. Drag a vertex to reshape it.
+4. Drag the **interior of a polygon, rectangle, circle, or lasso** to move it. Drag a vertex to reshape it.
 
-Right-click a selected sketch for **Edit Properties**, **Copy Geometry**, and **Delete**. **Filter Layers** and **Extract data** appear only for polygons, rectangles, and circles.
+Right-click a selected sketch for **Edit Properties**, **Copy Geometry**, and **Delete**. **Filter Layers** and **Extract data** appear only for polygons, rectangles, circles, and lassos.
 
 ## Edit properties
 
@@ -46,9 +47,9 @@ Right-click a sketch and choose **Edit Properties** to add, change, or remove na
 
 ## Filter layers
 
-Polygons, rectangles, and circles can filter other layers so that only features inside the shape remain visible.
+Polygons, rectangles, circles, and lassos can filter other layers so that only features inside the shape remain visible.
 
-- **Rectangle** becomes a filter as soon as you finish drawing it.
+- **Rectangle** and **Lasso** become filters as soon as you finish drawing them.
 - **Polygon** and **Circle** stay a sketch until you right-click and choose **Filter Layers**, then pick the layers to filter.
 
 For a Flow layer, both the origin and destination must fall inside the shape or on its boundary. In H3 mode, the filter uses the cell centers.
@@ -63,9 +64,9 @@ If you turn off every filtered layer, the polygon returns to a sketch.
 
 ## Extract data
 
-Polygons, rectangles, and circles can copy in-memory rows that fall inside the drawing into a **new dataset**. This is independent of **Convert to Layer**, which turns the drawing itself into GeoJSON.
+Polygons, rectangles, circles, and lassos can copy in-memory rows that fall inside the drawing into a **new dataset**. This is independent of **Convert to Layer**, which turns the drawing itself into GeoJSON.
 
-1. Draw a polygon, rectangle, or circle.
+1. Draw a polygon, rectangle, circle, or lasso.
 2. Right-click the shape and choose **Extract data**.
 3. Pick the layer to extract from. Only layers that can be spatially clipped (the same types as **Filter Layers**, plus vector tiles) are listed.
 
@@ -84,7 +85,7 @@ The drawing menu also includes:
 
 ## Disable sketch tools
 
-Point, Line, Copy all, Convert to Layer, and Edit Properties are enabled by default. Polygon, rectangle, and circle drawing stay available if you turn the extra tools off:
+Point, Line, Copy all, Convert to Layer, and Edit Properties are enabled by default. Polygon, rectangle, circle, and lasso drawing stay available if you turn the extra tools off:
 
 ```js
 import {initApplicationConfig} from '@kepler.gl/utils';
