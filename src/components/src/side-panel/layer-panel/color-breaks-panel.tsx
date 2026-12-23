@@ -10,6 +10,7 @@ import {
   ColorBreakOrdinal,
   colorBreaksToColorMap,
   colorMapToColorBreaks,
+  colorMapToCategoricalColorBreaks,
   isNumericColorBreaks as notOrdinalColorBreaks
 } from '@kepler.gl/utils';
 import React, {useCallback, useMemo, useEffect} from 'react';
@@ -112,6 +113,8 @@ export type ColorBreaksPanelProps = {
   colorBreaks: ColorBreak[] | ColorBreakOrdinal[] | null;
   colorUIConfig: ColorUI;
   range?: ColorRange;
+  /** Scale of the channel. A recolored range keeps its breaks but takes the preset's type. */
+  scaleType?: string;
   refreshAdditionalColorPaletteGroups?: RefreshAdditionalColorPaletteGroupsFunc;
   dataset: KeplerTable | undefined;
   colorField: Field;
@@ -138,6 +141,7 @@ function ColorBreaksPanelFactory(
     colorBreaks,
     colorUIConfig,
     range,
+    scaleType,
     refreshAdditionalColorPaletteGroups,
     dataset,
     colorField,
@@ -155,10 +159,25 @@ function ColorBreaksPanelFactory(
     const {customPalette, showSketcher, colorRangeConfig} = colorUIConfig;
     const isEditingCustomBreaks = Boolean(colorRangeConfig.customBreaks);
 
-    const currentBreaks = useMemo(
-      () => (isEditingCustomBreaks ? colorMapToColorBreaks(customPalette.colorMap) : colorBreaks),
-      [customPalette.colorMap, isEditingCustomBreaks, colorBreaks]
-    );
+    // Once the editor is closed, the active range is the source of truth.
+    // The temporary customPalette may be empty after loading a saved map.
+    const activePalette = range ?? customPalette;
+    const activeType = isCustomBreaks && scaleType ? scaleType : activePalette.type;
+    const currentBreaks = useMemo(() => {
+      if (!isEditingCustomBreaks && !(isCustomBreaks && !colorBreaks?.length)) return colorBreaks;
+      const {colorMap} = isEditingCustomBreaks ? customPalette : activePalette;
+      const type = isEditingCustomBreaks ? customPalette.type : activeType;
+      return type === SCALE_TYPES.customOrdinal
+        ? colorMapToCategoricalColorBreaks(colorMap)
+        : colorMapToColorBreaks(colorMap);
+    }, [
+      activePalette,
+      activeType,
+      customPalette,
+      isEditingCustomBreaks,
+      isCustomBreaks,
+      colorBreaks
+    ]);
 
     // Update layers on editing custom breaks
     useEffect(() => {
@@ -175,9 +194,22 @@ function ColorBreaksPanelFactory(
       setColorUI({
         colorRangeConfig: {
           customBreaks: true
-        }
+        },
+        ...(range?.colorMap
+          ? {
+              customPalette: {
+                // customPalette is merged into the previous draft, so clear its optional keys
+                colorLegends: undefined,
+                reversed: undefined,
+                ...range,
+                category: 'Custom',
+                // Confirm applies this type as the channel scale
+                type: activeType
+              }
+            }
+          : {})
       });
-    }, [setColorUI]);
+    }, [setColorUI, range, activeType]);
 
     const closeEditor = useCallback(() => {
       setColorUI({
@@ -230,7 +262,7 @@ function ColorBreaksPanelFactory(
 
     return (
       <ColorBreaksPanelWrapper>
-        {dataset && allBins.length > 1 && notOrdinalColorBreaks(colorBreaks) ? (
+        {dataset && allBins.length > 1 && notOrdinalColorBreaks(currentBreaks) ? (
           <ColumnStatsChart
             colorField={colorField}
             dataset={dataset}
@@ -256,17 +288,17 @@ function ColorBreaksPanelFactory(
               onApply={onApplyCustomPalette}
               onCancel={onClickCancel}
             />
-          ) : currentBreaks && allBins.length > 1 && notOrdinalColorBreaks(colorBreaks) ? (
+          ) : notOrdinalColorBreaks(currentBreaks) ? (
             <ColorBreaksDisplay
               currentBreaks={currentBreaks}
               onEdit={isCustomBreaks ? onClickEditCustomBreaks : null}
             />
-          ) : (isCustomBreaks || customPalette.type === SCALE_TYPES.customOrdinal) &&
-            customPalette.colorMap &&
-            customPalette.name?.endsWith(colorField.name) ? (
+          ) : isCustomBreaks &&
+            activeType === SCALE_TYPES.customOrdinal &&
+            activePalette.colorMap ? (
             <CategoricalColorDisplay
-              colorMap={customPalette.colorMap}
-              onEdit={isCustomBreaks ? onClickEditCustomBreaks : null}
+              colorMap={activePalette.colorMap}
+              onEdit={onClickEditCustomBreaks}
             />
           ) : null}
         </StyledColorBreaksPanel>
