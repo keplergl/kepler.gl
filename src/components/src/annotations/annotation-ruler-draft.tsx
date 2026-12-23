@@ -107,6 +107,11 @@ export function releaseRulerDraft(cancel: () => void): void {
   if (cancelActiveRulerDraft === cancel) cancelActiveRulerDraft = null;
 }
 
+/** Whether a ruler is being drawn on any map. */
+export function isRulerDraftActive(): boolean {
+  return cancelActiveRulerDraft !== null;
+}
+
 /** Drop the last placed point; null once nothing is left, which cancels drawing. */
 export function removeLastRulerDraftPoint(points: RulerDraftPoints): RulerDraftPoints | null {
   return points.length > 1 ? points.slice(0, -1) : null;
@@ -407,6 +412,8 @@ export type RulerDraftOverlayProps = {
   viewport: MapViewport;
   mapIndex: number;
   isGlobeEnabled?: boolean;
+  /** False draws nothing but keeps the drawing keys working. Defaults to true. */
+  showPreview?: boolean;
   /** Enter, or a click on the last point. */
   onFinish: () => void;
   /** Esc or Backspace: drop the stroke being dragged, or else the last point. */
@@ -423,6 +430,7 @@ export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
   viewport,
   mapIndex,
   isGlobeEnabled,
+  showPreview = true,
   onFinish,
   onRemoveLastPoint
 }) => {
@@ -472,6 +480,8 @@ export const RulerDraftOverlay: FC<RulerDraftOverlayProps> = ({
         : makeRulerDraftPreview(points, cursor, mapIndex),
     [points, stroke, cursor, mapIndex]
   );
+
+  if (!showPreview) return null;
 
   return (
     <DraftContainer ref={containerRef} data-testid="ruler-draft-overlay">

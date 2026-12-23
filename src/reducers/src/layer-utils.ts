@@ -719,7 +719,7 @@ export function computeDeckLayers(
   options?: ComputeDeckLayersProps,
   layerCallbacks?: LayerCallbacks,
   deckGlProps?: any
-): Layer[] {
+): DeckLayer<DeckLayerProps>[] {
   const {
     datasets,
     effects,

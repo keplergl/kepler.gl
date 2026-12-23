@@ -288,7 +288,11 @@ test('WMSLayer -> hover functionality', t => {
   const wmsArrayHoverData = layer.getHoverData(wmsFeatureInfoArrayObject, null, [], null, {
     index: 0
   });
-  t.equal(wmsArrayHoverData.wmsFeatureData.length, 3, 'should have 3 feature data items');
+  t.deepEqual(
+    wmsArrayHoverData.wmsFeatureData,
+    [{name: 'Color', value: '#FFC300', color: [255, 195, 0]}],
+    'folds display color channels into one color row'
+  );
   t.deepEqual(
     wmsArrayHoverData.wmsValues,
     [
@@ -298,12 +302,37 @@ test('WMSLayer -> hover functionality', t => {
     ],
     'charts numeric coverage values, including zero'
   );
-  t.equal(
-    wmsArrayHoverData.wmsFeatureData[0].name,
-    'RED BAND',
-    'should have correct attribute name'
-  );
 
+  t.end();
+});
+
+test('#WMSLayer -> hover data shows display color channels as one color', t => {
+  const layer = createWMSLayer({visConfig: {allowHover: true}});
+  const rowsFor = wmsFeatureInfo =>
+    layer.getHoverData({wmsFeatureInfo}, null, [], null, {index: 0}).wmsFeatureData;
+  const rgba = (r, g, b, a) => [
+    {name: 'RED BAND', value: r},
+    {name: 'GREEN BAND', value: g},
+    {name: 'BLUE BAND', value: b},
+    {name: 'ALPHA BAND', value: a}
+  ];
+
+  t.deepEqual(
+    rowsFor(rgba('30.0', '144.0', '255.0', '255.0')),
+    [{name: 'Color', value: '#1E90FF', color: [30, 144, 255]}],
+    'an opaque RGBA pixel becomes a color row'
+  );
+  t.deepEqual(
+    rowsFor(rgba('0.0', '0.0', '0.0', '0.0')),
+    [{name: 'Color', value: 'No data'}],
+    'a transparent pixel has no data'
+  );
+  const outOfRange = rgba('300', '0', '0', '255');
+  t.equal(rowsFor(outOfRange), outOfRange, 'values outside 0-255 are not display colors');
+  const partial = rgba('1', '2', '3', '255').slice(0, 2);
+  t.equal(rowsFor(partial), partial, 'red and green alone are not a color');
+  const withData = [...rgba('1', '2', '3', '255').slice(0, 3), {name: 'TEMPERATURE', value: '4'}];
+  t.equal(rowsFor(withData), withData, 'responses with other attributes stay a table');
   t.end();
 });
 

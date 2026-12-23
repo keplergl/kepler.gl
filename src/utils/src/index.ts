@@ -158,6 +158,7 @@ export {
 export {exportMapToHTML} from './export-map-html';
 export {
   calculateExportImageSize,
+  getExportImageCamera,
   isValidCustomPngSize,
   MAX_CUSTOM_PNG_EDGE,
   MAX_CUSTOM_PNG_PIXELS,
@@ -256,10 +257,15 @@ export {
   extractRowsInsideFeature,
   extractVectorTileFeaturesInsideFeature,
   extractRasterInsideFeature,
+  extractTile3DInsideFeature,
+  extractWMSInsideFeature,
   isExtractableDataset,
   isExtractableLayer,
+  isGoogle3DTilesDataset,
   isRasterTileExtractLayer,
-  isVectorTileExtractLayer
+  isTile3DExtractLayer,
+  isVectorTileExtractLayer,
+  isWMSExtractLayer
 } from './extract-dataset-utils';
 export type {
   ExtractableDataset,

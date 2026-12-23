@@ -577,7 +577,7 @@ export function mergeInteractions<S extends VisState>(
                 // These optional settings may be absent from legacy/default configs.
                 [
                   ...Object.keys(currentConfig),
-                  ...(key === 'geocoder' ? ['focusMode'] : []),
+                  ...(key === 'geocoder' ? ['focusMode', 'showLocationInfo'] : []),
                   ...(key === 'brush' ? ['endpoint', 'showBrush'] : [])
                 ]
               )
@@ -682,6 +682,9 @@ function combineInteractionConfigs(configs: SavedInteractionConfig[]): SavedInte
       const focusMode = toBeCombinedProps.find(p => p?.focusMode)?.focusMode;
       if (focusMode) {
         combined[key].focusMode = focusMode;
+      }
+      if (toBeCombinedProps.some(p => p?.showLocationInfo)) {
+        combined[key].showLocationInfo = true;
       }
       const color = toBeCombinedProps.find(p => p?.color)?.color;
       if (color) {

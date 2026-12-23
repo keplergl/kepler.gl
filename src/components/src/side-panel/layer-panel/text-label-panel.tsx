@@ -15,6 +15,7 @@ import {Add, Edit, Trash, VertThreeDots} from '../../common/icons';
 import {ItemSelector} from '../../common/item-selector/item-selector';
 import RangeSliderFactory from '../../common/range-slider';
 import {Button, ButtonGroup, PanelLabel, SidePanelSection} from '../../common/styled-components';
+import {getInertAttribute} from '../../common/inert-attribute';
 import Switch from '../../common/switch';
 import ColorSelectorFactory from './color-selector';
 import LayerConfigGroupFactory from './layer-config-group';
@@ -207,11 +208,13 @@ type TextLabelPanelProps = {
 const sections = ['panel.text.font', 'effectManager.effects', 'annotationManager.textPlacement'];
 const fieldTitle = (field: Field) => field.displayName || field.name;
 
-function searchFields(search: string, fields: Field[]) {
+function searchFields(search: string, fields: readonly Field[]) {
   const query = search.trim();
   if (!query) return fields;
-  const byTitle = fuzzy.filter(query, fields, {extract: fieldTitle});
-  const byName = fuzzy.filter(query, fields, {extract: field => field.name});
+  // fuzzy.filter only reads the input array, but its declaration requires a mutable array.
+  const searchableFields = fields as Field[];
+  const byTitle = fuzzy.filter(query, searchableFields, {extract: fieldTitle});
+  const byName = fuzzy.filter(query, searchableFields, {extract: field => field.name});
   return Array.from(new Set([...byTitle, ...byName].map(match => match.original)));
 }
 
@@ -398,7 +401,7 @@ function TextLabelPanelFactory(
           <PanelLabel id={captionId}>
             <FormattedMessage id={labelId} />
           </PanelLabel>
-          <ColorControl inert={disabled}>
+          <ColorControl inert={getInertAttribute(disabled)}>
             {/* Close the palette when the effect is turned off. */}
             <ColorSelector
               key={disabled ? 'disabled' : 'enabled'}

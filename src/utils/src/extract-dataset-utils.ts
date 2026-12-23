@@ -2,7 +2,12 @@
 // Copyright contributors to the kepler.gl project
 
 import {booleanIntersects} from '@turf/boolean-intersects';
-import {DatasetType, EDITOR_AVAILABLE_LAYERS, LAYER_TYPES} from '@kepler.gl/constants';
+import {
+  DatasetType,
+  EDITOR_AVAILABLE_LAYERS,
+  LAYER_TYPES,
+  TILE3D_PROVIDERS
+} from '@kepler.gl/constants';
 import {Feature, ProtoDatasetField} from '@kepler.gl/types';
 import type {Geometry} from 'geojson';
 
@@ -40,6 +45,7 @@ const VECTOR_TILE_ID_FIELDS = [
 export type ExtractableDataset = {
   type?: string;
   disableDataOperation?: boolean;
+  metadata?: Record<string, any>;
   fields: Array<{
     name: string;
     type: string;
@@ -72,6 +78,8 @@ export type ExtractedTable = {
   fields: ProtoDatasetField[];
   rows: any[][];
   rowCount: number;
+  /** Set when the source had more matching rows than were copied */
+  truncated?: boolean;
 };
 
 export type ExtractedGeojson = {
@@ -112,12 +120,53 @@ export function isRasterTileExtractLayer(layer?: ExtractableLayer | null): boole
   return Boolean(layer && layer.type === LAYER_TYPES.rasterTile);
 }
 
+/** WMS layers extract a GetMap PNG clip of the drawing's bbox, not rows. */
+export function isWMSExtractLayer(layer?: ExtractableLayer | null): boolean {
+  return Boolean(layer && layer.type === LAYER_TYPES.wms);
+}
+
+export function isTile3DExtractLayer(layer?: ExtractableLayer | null): boolean {
+  return Boolean(layer && layer.type === LAYER_TYPES.tile3d);
+}
+
+/**
+ * Google Photorealistic 3D Tiles terms prohibit extracting or exporting tile
+ * content, so these tilesets are never extractable. Matches the layer's own
+ * provider detection (URL contains the provider key).
+ */
+export function isGoogle3DTilesDataset(dataset?: ExtractableDataset | null): boolean {
+  const url = dataset?.metadata?.tile3dUrl;
+  return typeof url === 'string' && url.includes(TILE3D_PROVIDERS.google.urlKey);
+}
+
+function isExtractableTile3DLayer(
+  layer: ExtractableLayer,
+  dataset?: ExtractableDataset | null
+): boolean {
+  return Boolean(
+    isTile3DExtractLayer(layer) &&
+      dataset &&
+      dataset.type === DatasetType.TILE_3D &&
+      !isGoogle3DTilesDataset(dataset) &&
+      layer.canExtractData !== false &&
+      typeof layer.extractInsideFeature === 'function'
+  );
+}
+
 export function isExtractableLayer(
   layer: ExtractableLayer,
   datasets: Record<string, ExtractableDataset | undefined>
 ): boolean {
-  if (isVectorTileExtractLayer(layer) || isRasterTileExtractLayer(layer)) {
+  if (
+    isVectorTileExtractLayer(layer) ||
+    isRasterTileExtractLayer(layer) ||
+    isWMSExtractLayer(layer)
+  ) {
     return Boolean(layer.config?.dataId);
+  }
+  if (isTile3DExtractLayer(layer)) {
+    const dataId = layer.config?.dataId;
+    return Boolean(dataId && isExtractableTile3DLayer(layer, datasets[dataId]));
   }
   // getPolygonFilterFunctor returns true for unsupported types, which would copy
   // every filtered row. Only layers with a real spatial predicate can extract.
@@ -251,12 +300,50 @@ export function extractRasterInsideFeature({
   return null;
 }
 
+export function extractWMSInsideFeature({
+  layer,
+  feature
+}: {
+  layer: ExtractableLayer;
+  feature: Feature | null;
+}): ExtractedGeojson | null {
+  if (!feature || !canApplyFeatureFilter(feature) || !isWMSExtractLayer(layer)) {
+    return null;
+  }
+  if (typeof layer.extractInsideFeature === 'function') {
+    return layer.extractInsideFeature(feature);
+  }
+  return null;
+}
+
+/**
+ * Copy point cloud points from the 3D tiles currently loaded in the viewport.
+ * Google Photorealistic 3D Tiles are refused. For other sources, checking the
+ * provider's terms is left to the user.
+ */
+export function extractTile3DInsideFeature({
+  layer,
+  dataset,
+  feature
+}: {
+  layer: ExtractableLayer;
+  dataset: ExtractableDataset;
+  feature: Feature | null;
+}): ExtractedTable | null {
+  if (!feature || !canApplyFeatureFilter(feature) || !isExtractableTile3DLayer(layer, dataset)) {
+    return null;
+  }
+  return layer.extractInsideFeature(feature);
+}
+
 /**
  * Copy in-memory rows whose geometry falls inside a drawn polygon.
  * Existing table filters (range/select/time), including GPU-backed ones via
  * `filteredIdxCPU`, are applied; the polygon clip is extra.
  * Vector tiles use currently loaded viewport tiles instead of dataset.rows.
  * Raster tiles report whether any loaded pixels fall inside the drawing.
+ * WMS layers describe the GetMap clip of the drawing's bbox.
+ * 3D tiles copy loaded point cloud points (never Google 3D tiles).
  */
 export function extractRowsInsideFeature({
   layer,
@@ -272,6 +359,12 @@ export function extractRowsInsideFeature({
   }
   if (isRasterTileExtractLayer(layer)) {
     return extractRasterInsideFeature({layer, feature});
+  }
+  if (isWMSExtractLayer(layer)) {
+    return extractWMSInsideFeature({layer, feature});
+  }
+  if (isTile3DExtractLayer(layer)) {
+    return extractTile3DInsideFeature({layer, dataset, feature});
   }
 
   if (

@@ -153,7 +153,12 @@ function LayerPanelFactory(
       if (mapState && !mapState.isSplit && !mapState.globe?.enabled && !mapState.pitch) {
         const left = this.context?.() ?? 0;
         if (left > 0 && left < mapState.width) {
-          zoomToLayer(bounds, {left});
+          // Reserve vertical clearance on north-up maps without changing the rotated camera fit.
+          const verticalPadding = Math.min(48, mapState.height / 4);
+          zoomToLayer(
+            bounds,
+            mapState.bearing ? {left} : {left, top: verticalPadding, bottom: verticalPadding}
+          );
           return;
         }
       }
@@ -259,6 +264,7 @@ function LayerPanelFactory(
                 updateLayerTextLabel={this.updateLayerTextLabel}
                 updateLayerVisConfig={this.updateLayerVisConfig}
                 updateDatasetProps={this.props.updateDatasetProps}
+                mapState={mapState}
               />
             ))}
         </PanelWrapper>

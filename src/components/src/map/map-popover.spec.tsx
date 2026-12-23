@@ -27,7 +27,7 @@ import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {MVTLayer} from '../../../layers/src/vector-tile/mvt-layer';
 import LayerHoverInfoFactory from './layer-hover-info';
-import MapPopoverFactory, {getSelectedFeature} from './map-popover';
+import MapPopoverFactory, {getSelectedFeature, PinnedAnchor} from './map-popover';
 import MapPopoverContentFactory from './map-popover-content';
 import CoordinateInfoFactory from './coordinate-info';
 
@@ -204,6 +204,36 @@ describe('pinned WMS readings', () => {
     const chart = within(await screen.findByRole('group', {name: 'Reported values'}));
     expect(chart.getByLabelText('RED BAND: 255')).toBeInTheDocument();
     expect(chart.getByLabelText('GREEN BAND: 0')).toBeInTheDocument();
+  });
+});
+
+describe('WMS display colors', () => {
+  test('shows a picked image color as one swatch row instead of its channels', () => {
+    const layer: Layer = new KeplerGlLayers.WMSLayer({dataId: 'wms'});
+    layer.config.visConfig.allowHover = true;
+    const data = layer.getHoverData(
+      {
+        wmsFeatureInfo: [
+          {name: 'RED BAND', value: '255.0'},
+          {name: 'GREEN BAND', value: '195.0'},
+          {name: 'BLUE BAND', value: '0.0'},
+          {name: 'ALPHA BAND', value: '255.0'}
+        ]
+      },
+      dataContainer,
+      [],
+      undefined,
+      {index: 0}
+    );
+    renderPopover({layer, data, fields: [], fieldsToShow: []}, true, PopoverWithContent);
+    expect(screen.getByText('Color')).toBeInTheDocument();
+    const value = screen.getByText('#FFC300').closest('td') as HTMLElement;
+    // The swatch is decorative next to the hex text, so assistive tech skips it.
+    const swatch = value.querySelector('[aria-hidden="true"]');
+    expect(swatch).toBeInTheDocument();
+    expect(swatch).toHaveStyle({backgroundColor: 'rgb(255, 195, 0)'});
+    expect(screen.queryByText('RED BAND')).not.toBeInTheDocument();
+    expect(screen.queryByText('ALPHA BAND')).not.toBeInTheDocument();
   });
 });
 
@@ -711,4 +741,43 @@ test.each(['hexagonId', 'geojson'] as const)('preserves existing %s selection', 
   expect(feature.geometry.coordinates[0].length).toBe(type === 'hexagonId' ? 7 : 5);
   const polygonMatcher = {type: 'Polygon', coordinates: expect.any(Array)};
   expect(feature.geometry).toEqual(type === 'geojson' ? geometry : polygonMatcher);
+});
+
+describe('pinned anchor', () => {
+  const anchorDot = () => document.querySelector('.map-popover__anchor-dot');
+
+  test.each([
+    // placement, where the pinned point is relative to the leader box, the popover corner the line starts at
+    ['right-start', {cx: '0', cy: '0'}, {x1: '20', y1: '20'}],
+    ['right-end', {cx: '0', cy: '20'}, {x1: '20', y1: '0'}],
+    ['left-start', {cx: '20', cy: '0'}, {x1: '0', y1: '20'}],
+    ['left-end', {cx: '20', cy: '20'}, {x1: '0', y1: '0'}]
+  ] as const)('links a %s popover from its nearest corner to the point', (placement, dot, line) => {
+    render(
+      <ThemeProvider theme={theme}>
+        <PinnedAnchor placement={placement} />
+      </ThemeProvider>
+    );
+    for (const [name, value] of Object.entries(dot)) {
+      expect(anchorDot()).toHaveAttribute(name, value);
+    }
+    const leader = document.querySelector('.map-popover__anchor-line');
+    for (const [name, value] of Object.entries(line)) {
+      expect(leader).toHaveAttribute(name, value);
+    }
+    expect(leader).toHaveAttribute('x2', dot.cx);
+    expect(leader).toHaveAttribute('y2', dot.cy);
+  });
+
+  test('marks the pinned point and follows the popover to the other side', async () => {
+    renderPopover(null);
+    await waitFor(() => expect(anchorDot()).toHaveAttribute('cx', '0'));
+    fireEvent.click(document.querySelector('.popover-arrow-left')!);
+    await waitFor(() => expect(anchorDot()).toHaveAttribute('cx', '20'));
+  });
+
+  test('is not drawn while the tooltip follows the cursor', () => {
+    renderPopover(null, false);
+    expect(document.querySelector('.map-popover__anchor')).not.toBeInTheDocument();
+  });
 });

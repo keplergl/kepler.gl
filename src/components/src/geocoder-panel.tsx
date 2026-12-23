@@ -27,6 +27,7 @@ import {
 import {ActionHandler, removeDataset, updateMap, updateVisData} from '@kepler.gl/actions';
 
 import Geocoder, {Result} from './geocoder/geocoder';
+import {isValidMapboxToken} from './geocoder/reverse-geocode';
 type MapViewState = {
   latitude: number;
   longitude: number;
@@ -115,10 +116,6 @@ function generateGeocoderDataset(lat: number, lon: number, text?: string): Proto
       label: GEOCODER_DATASET_NAME
     }
   };
-}
-
-function isValid(key) {
-  return /pk\..*\..*/.test(key);
 }
 
 export function getUpdateVisDataPayload(
@@ -248,7 +245,7 @@ export default function GeocoderPanelFactory(): React.FC<GeocoderPanelProps> {
         unsyncedViewports={unsyncedViewports}
         style={{display: isGeocoderEnabled ? 'block' : 'none'}}
       >
-        {isValid(mapboxApiAccessToken) && (
+        {isValidMapboxToken(mapboxApiAccessToken) && (
           <Geocoder
             mapboxApiAccessToken={mapboxApiAccessToken}
             onSelected={onSelected}

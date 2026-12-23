@@ -66,6 +66,7 @@ export {default as MapsLayoutFactory} from './maps-layout';
 export {default as LayoutSplitter, LayoutSplitterMode} from './common/layout-splitter';
 export {default as ModalContainerFactory} from './modal-container';
 export {default as PlotContainerFactory} from './plot-container';
+export type {PlotContainerProps} from './plot-container';
 export {default as SidePanelFactory} from './side-panel';
 export {default as PanelTitleFactory} from './side-panel/panel-title';
 export type {PanelTitleProps} from './side-panel/panel-title';
@@ -219,6 +220,7 @@ export {
 export {default as DeleteDatasetModalFactory} from './modals/delete-data-modal';
 export {default as ExportDataModalFactory} from './modals/export-data-modal';
 export {default as ExportImageModalFactory} from './modals/export-image-modal';
+export type {ExportImageModalProps} from './modals/export-image-modal';
 export {default as ExportHtmlMapFactory} from './modals/export-map-modal/export-html-map';
 export {default as ExportJsonMapFactory} from './modals/export-map-modal/export-json-map';
 export {default as ExportMapModalFactory} from './modals/export-map-modal/export-map-modal';
@@ -385,6 +387,13 @@ export {default as LoadingDialog} from './modals/loading-dialog';
 export {default as ShareMapUrlModalFactory, SharingUrl} from './modals/share-map-modal';
 export {default as ColorRangeSelectorFactory} from './side-panel/layer-panel/color-range-selector';
 export {default as CustomPaletteFactory} from './side-panel/layer-panel/custom-palette';
+export type {
+  CustomPaletteProps,
+  CustomPaletteSaveButtonProps,
+  RefreshAdditionalColorPaletteGroupsFunc,
+  SetColorUIFunc
+} from './side-panel/layer-panel/custom-palette';
+export type {ColorSelectorProps} from './side-panel/layer-panel/color-selector';
 
 // side pane components
 export {default as StyledDropdownSelect} from './common/item-selector/item-selector';

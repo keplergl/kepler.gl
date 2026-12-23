@@ -2,16 +2,25 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useState} from 'react';
-import {fireEvent, renderHook, screen, within} from '@testing-library/react';
+import {act, fireEvent, renderHook, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {DEFAULT_COLOR_RANGE, DEFAULT_COLOR_UI} from '@kepler.gl/constants';
+import {DEFAULT_COLOR_RANGE, DEFAULT_COLOR_UI, KEPLER_COLOR_PALETTES} from '@kepler.gl/constants';
 import {LayerClasses} from '@kepler.gl/layers';
 import type {ColorRange, Field} from '@kepler.gl/types';
 import {getCategoricalColorScale, initCustomPaletteByCustomScale} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import {useLayerColorLegends} from '../../common/color-legend';
-import ColorRangeSelectorFactory from './color-range-selector';
-import CustomPaletteFactory from './custom-palette';
+import ColorRangeSelectorFactory, {
+  ColorPaletteItemProps,
+  ColorRangeSelectorProps
+} from './color-range-selector';
+import CustomPaletteFactory, {
+  CustomPaletteProps,
+  CustomPaletteSaveButtonProps
+} from './custom-palette';
+import ColorSelectorFactory from './color-selector';
+import {LayerColorRangeSelectorFactory} from './layer-color-selector';
+import {KeplerTable} from '@kepler.gl/table';
 
 const ColorRangeSelector = ColorRangeSelectorFactory(CustomPaletteFactory());
 
@@ -232,6 +241,92 @@ test('recolors a grouped categorical palette from the layer color picker', async
   expect(reopenedBreaks.colorMap).toEqual(colorRange.colorMap);
 });
 
+test('reopens a named categorical palette without reassigning its groups or labels', () => {
+  const range: ColorRange = {
+    name: 'Named categories',
+    type: 'customOrdinal',
+    colors: ['#AA0000', '#00AA00'],
+    colorMap: [
+      [['a', 'c'], '#AA0000'],
+      ['b', '#00AA00']
+    ],
+    colorLegends: {'#AA0000': 'Group 1'}
+  };
+  const reopened = initCustomPaletteByCustomScale({
+    scale: 'customOrdinal',
+    field: {name: 'category'} as Field,
+    ordinalDomain: ['a', 'b', 'c'],
+    range,
+    colorBreaks: null
+  });
+  expect(reopened).toMatchObject(range);
+});
+
+test('reversing a reopened named palette keeps its name and groups', () => {
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const reopened = initCustomPaletteByCustomScale({
+    scale: 'customOrdinal',
+    field: {name: 'category'} as Field,
+    ordinalDomain: ['a', 'b', 'c'],
+    range: {
+      name: 'Named categories',
+      type: 'customOrdinal',
+      category: 'Uber',
+      colors: ['#AA0000', '#00AA00'],
+      colorMap: [
+        [['a', 'c'], '#AA0000'],
+        ['b', '#00AA00']
+      ]
+    },
+    colorBreaks: null
+  });
+  layer.updateLayerVisConfig({colorRange: reopened});
+  layer.updateLayerColorUI('colorRange', {colorRangeConfig: {reversed: true}});
+  expect(layer.config.visConfig.colorRange).toMatchObject({
+    name: 'Named categories',
+    colors: ['#00AA00', '#AA0000'],
+    colorMap: [
+      [['a', 'c'], '#00AA00'],
+      ['b', '#AA0000']
+    ]
+  });
+});
+
+test.each([
+  {case: 'rebuilds for unrelated categories', ordinalDomain: ['x', 'y'], reused: false},
+  {case: 'keeps for partly matching categories', ordinalDomain: ['2', 'y'], reused: true},
+  {case: 'keeps for numeric categories', ordinalDomain: [2, 3], reused: true},
+  {case: 'keeps for an empty domain', ordinalDomain: [], reused: true}
+])('named categorical mapping $case', ({ordinalDomain, reused}) => {
+  const range: ColorRange = {
+    name: 'Named categories',
+    type: 'customOrdinal',
+    colors: ['#AA0000', '#00AA00'],
+    colorMap: [
+      [['1', '2'], '#AA0000'],
+      [null, '#00AA00']
+    ]
+  };
+  const reopened = initCustomPaletteByCustomScale({
+    scale: 'customOrdinal',
+    field: {name: 'other'} as Field,
+    ordinalDomain: ordinalDomain as string[],
+    range,
+    colorBreaks: null
+  });
+  if (reused) {
+    expect(reopened.colorMap).toEqual(range.colorMap);
+  } else {
+    expect(reopened).toMatchObject({
+      name: 'color.customPalette.customOrdinal.other',
+      colorMap: [
+        ['x', '#AA0000'],
+        ['y', '#00AA00']
+      ]
+    });
+  }
+});
+
 function openCategoricalPalette() {
   const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
   const categories = ['a', 'b', 'c'];
@@ -290,6 +385,79 @@ test('editing another swatch keeps a lowercase categorical label on its legend r
   expect(result.current.map(row => row.label)).toEqual(['First', 'b', 'c']);
 });
 
+// JSDOM has no IntersectionObserver, which the category dropdown uses to load more options
+const originalIntersectionObserver = window.IntersectionObserver;
+
+beforeEach(() => {
+  window.IntersectionObserver = class {
+    observe = jest.fn();
+    unobserve = jest.fn();
+    disconnect = jest.fn();
+  } as unknown as typeof IntersectionObserver;
+});
+
+afterEach(() => {
+  window.IntersectionObserver = originalIntersectionObserver;
+});
+
+test('assigns categories to a color in the layer color dropdown palette editor', async () => {
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const dataset = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
+  layer.updateLayerConfig({colorScale: 'customOrdinal', colorDomain: ['a', 'b', 'c']});
+  layer.updateLayerVisConfig({
+    colorRange: {
+      name: 'color.customPalette.customOrdinal.category',
+      type: 'customOrdinal',
+      colors: ['#AA0000', '#00BB00'],
+      colorMap: [
+        ['a', '#AA0000'],
+        ['b', '#00BB00']
+      ]
+    }
+  });
+  layer.updateLayerColorUI('colorRange', {showDropdown: 0});
+  const LayerPicker = LayerColorRangeSelectorFactory(
+    ColorSelectorFactory(ColorRangeSelector, () => null)
+  );
+  function LayerPalette() {
+    const [, setRevision] = useState(0);
+    return (
+      <LayerPicker
+        layer={layer}
+        dataset={dataset}
+        setLayerVisualChannelConfig={jest.fn()}
+        onChange={config => layer.updateLayerVisConfig(config)}
+        setColorUI={(prop, patch) => {
+          layer.updateLayerColorUI(prop, patch);
+          setRevision(revision => revision + 1);
+        }}
+      />
+    );
+  }
+  const user = userEvent.setup();
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerPalette />
+    </IntlWrapper>
+  );
+  await user.click(screen.getByText('Custom Palette', {exact: true}));
+
+  await user.click(screen.getByText('b', {exact: true}));
+  await user.click(screen.getByRole('button', {name: 'Select the Rest'}));
+  await user.click(screen.getByRole('button', {name: 'Add Step'}));
+  expect(screen.getByText('Add Value', {exact: true})).toBeInTheDocument();
+  await user.click(screen.getByRole('button', {name: 'Confirm'}));
+
+  const {colorRange} = layer.config.visConfig;
+  expect(colorRange.colors).toHaveLength(3);
+  const scale = getCategoricalColorScale(['a', 'b', 'c'], colorRange);
+  expect(['a', 'b', 'c'].map(category => scale(category))).toEqual([
+    [170, 0, 0],
+    [0, 187, 0],
+    [0, 187, 0]
+  ]);
+});
+
 test.each(['bulk input', 'individual swatches'])(
   'keeps both band labels through a two-step color swap in %s',
   async control => {
@@ -330,3 +498,145 @@ test.each(['bulk input', 'individual swatches'])(
     });
   }
 );
+
+test('host palette groups render through an injected item with layer context', async () => {
+  const palette = {...KEPLER_COLOR_PALETTES[0], name: 'Workspace palette'};
+  const layer = new LayerClasses.point({id: 'points', dataId: 'points'});
+  const dataset = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]});
+  layer.updateLayerColorUI('colorRange', {showDropdown: 0});
+  const applyRange = jest.fn();
+  const updateChannel = jest.fn();
+  const refresh = jest.fn();
+  const itemContext = jest.fn();
+  const Item = (props: ColorPaletteItemProps) => {
+    if (props.colorPalette.name !== palette.name) return null;
+    return (
+      <button
+        onClick={event => {
+          itemContext(
+            props.rangeProps,
+            props.setLayerVisualChannelConfig,
+            props.refreshAdditionalColorPaletteGroups
+          );
+          props.onSelect(props.colorPalette, event);
+        }}
+      >
+        {props.colorPalette.name}
+      </button>
+    );
+  };
+  const GroupSelector = ColorRangeSelectorFactory(CustomPaletteFactory(), Item);
+  function InjectedSelector(props: ColorRangeSelectorProps) {
+    const [isGroupOpen, setOpen] = useState(false);
+    return (
+      <GroupSelector
+        {...props}
+        additionalColorPaletteGroups={[
+          {
+            id: 'workspace',
+            title: 'Workspace palettes',
+            colorPalettes: [palette],
+            isGroupOpen,
+            onToggleGroupOpen: () => setOpen(open => !open),
+            secondaryTitleAction: <button>Manage</button>
+          }
+        ]}
+        refreshAdditionalColorPaletteGroups={refresh}
+      />
+    );
+  }
+  const LayerPicker = LayerColorRangeSelectorFactory(
+    ColorSelectorFactory(InjectedSelector, () => null)
+  );
+  renderWithTheme(
+    <IntlWrapper>
+      <LayerPicker
+        {...{
+          layer,
+          dataset,
+          setLayerVisualChannelConfig: updateChannel,
+          onChange: applyRange,
+          setColorUI: jest.fn()
+        }}
+      />
+    </IntlWrapper>
+  );
+  const group = screen.getByRole('button', {name: 'Workspace palettes'});
+  expect(group).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', {name: palette.name})).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Manage'})).toBeInTheDocument();
+  await userEvent.click(group);
+  expect(group).toHaveAttribute('aria-expanded', 'true');
+  await userEvent.click(screen.getByRole('button', {name: palette.name}));
+  expect(itemContext).toHaveBeenCalledWith(
+    {layer, dataset, channel: expect.objectContaining({key: 'color', range: 'colorRange'})},
+    updateChannel,
+    refresh
+  );
+  expect(applyRange).toHaveBeenCalledWith({
+    colorRange: expect.objectContaining({name: palette.name})
+  });
+  await userEvent.click(group);
+  expect(screen.queryByRole('button', {name: palette.name})).not.toBeInTheDocument();
+});
+
+test('a host editor can add content and defer applying the range until its custom save completes', async () => {
+  let finishSave!: () => void;
+  const save = new Promise<void>(resolve => {
+    finishSave = resolve;
+  });
+  const onSelect = jest.fn();
+  const setUI = jest.fn();
+  const refresh = jest.fn();
+  const CustomPalette = CustomPaletteFactory();
+  const customUI = {
+    ...DEFAULT_COLOR_UI,
+    customPalette: DEFAULT_COLOR_RANGE,
+    colorRangeConfig: {...DEFAULT_COLOR_UI.colorRangeConfig, custom: true}
+  };
+  const SaveButton = ({onClick, disabled}: CustomPaletteSaveButtonProps) => (
+    <button onClick={onClick} disabled={disabled}>
+      Save and apply
+    </button>
+  );
+  const editorContext = jest.fn();
+  const Editor = (props: CustomPaletteProps) => (
+    <CustomPalette
+      {...props}
+      SaveButton={SaveButton}
+      onApply={async event => {
+        editorContext(
+          props.colorPaletteUI,
+          props.selectedColorRange,
+          props.refreshAdditionalColorPaletteGroups
+        );
+        await save;
+        props.onApply(event);
+      }}
+    >
+      <div>Workspace save settings</div>
+    </CustomPalette>
+  );
+  const Selector = ColorRangeSelectorFactory(Editor);
+  renderWithTheme(
+    <IntlWrapper>
+      <Selector
+        {...{
+          colorPaletteUI: customUI,
+          selectedColorRange: DEFAULT_COLOR_RANGE,
+          onSelectColorRange: onSelect,
+          setColorPaletteUI: setUI,
+          refreshAdditionalColorPaletteGroups: refresh
+        }}
+      />
+    </IntlWrapper>
+  );
+  expect(screen.getByText('Workspace save settings')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', {name: 'Save and apply'}));
+  expect(editorContext).toHaveBeenCalledWith(customUI, DEFAULT_COLOR_RANGE, refresh);
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(setUI).not.toHaveBeenCalled();
+  await act(async () => finishSave());
+  expect(setUI).toHaveBeenCalledWith({showSketcher: false, colorRangeConfig: {custom: false}});
+  expect(onSelect).toHaveBeenCalledWith(customUI.customPalette, expect.anything());
+});

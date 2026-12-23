@@ -321,6 +321,70 @@ describe('MapCoordinateMenu', () => {
     expect(screen.queryByRole('menuitem', {name: 'Copy coordinates'})).toBeNull();
   });
 
+  describe('location info', () => {
+    function renderLookup(
+      onLookupLocation?: React.ComponentProps<typeof MapCoordinateMenu>['onLookupLocation']
+    ) {
+      return render(
+        <ThemeProvider theme={theme}>
+          <IntlProvider locale="en" messages={messages.en}>
+            <MapCoordinateMenu
+              x={20}
+              y={30}
+              text="37.774929, -122.419418"
+              onClose={jest.fn()}
+              onLookupLocation={onLookupLocation}
+            />
+          </IntlProvider>
+        </ThemeProvider>
+      );
+    }
+
+    test('is not offered without a lookup', () => {
+      renderLookup();
+      expect(screen.queryByRole('menuitem', {name: 'Location info'})).toBeNull();
+    });
+
+    test('looks up once on activation, then copies the result', async () => {
+      const lookup = jest
+        .fn()
+        .mockResolvedValue({name: '1 Main Street', area: 'San Francisco, California'});
+      renderLookup(lookup);
+      expect(lookup).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('menuitem', {name: 'Location info'}));
+      const loading = screen.getByRole('menuitem', {name: 'Looking up location…'});
+      fireEvent.click(loading);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup).toHaveBeenCalledWith('en');
+
+      fireEvent.click(await screen.findByRole('menuitem', {name: /1 Main Street/}));
+      expect(copyMock).toHaveBeenCalledWith('1 Main Street, San Francisco, California');
+      expect(screen.getByRole('menuitem', {name: 'Copied'})).toBeVisible();
+      expect(screen.getByRole('menuitem', {name: 'Copy coordinates'})).toBeVisible();
+      expect(lookup).toHaveBeenCalledTimes(1);
+    });
+
+    test('says when nothing is found and does not copy', async () => {
+      renderLookup(jest.fn().mockResolvedValue(null));
+      fireEvent.click(screen.getByRole('menuitem', {name: 'Location info'}));
+      fireEvent.click(await screen.findByRole('menuitem', {name: 'No location found'}));
+      expect(copyMock).not.toHaveBeenCalled();
+    });
+
+    test('can retry a failed lookup', async () => {
+      const lookup = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue({name: 'Main Street'});
+      renderLookup(lookup);
+      fireEvent.click(screen.getByRole('menuitem', {name: 'Location info'}));
+      fireEvent.click(await screen.findByRole('menuitem', {name: 'Lookup failed. Try again'}));
+      expect(await screen.findByRole('menuitem', {name: 'Main Street'})).toBeVisible();
+      expect(lookup).toHaveBeenCalledTimes(2);
+    });
+  });
+
   test('leaves the menu open when the clipboard write fails', () => {
     copyMock.mockReturnValue(false);
     const {onClose} = renderMenu();

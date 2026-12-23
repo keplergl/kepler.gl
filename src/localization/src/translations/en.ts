@@ -175,6 +175,7 @@ export default {
     dimensions: 'Dimensions',
     imageSource: 'Image Source',
     alignment: 'Alignment',
+    placement: 'Placement',
     uniqueIdField: 'Unique ID Field',
     hideNulls: 'Hide Null Values',
     hideNullsDescription:
@@ -301,12 +302,20 @@ export default {
     showBounds: 'Show Bounds',
     editBounds: 'Move / resize image',
     alignMode: 'Align to map',
-    bitmapRotation: 'Rotation (°)',
+    bitmapRotation: 'Rotation',
     editWarp: 'Edit warp grid',
     bitmapWarpHelp:
       'Drag a grid point to match a landmark. Drag the blue handle above the grid to rotate the image.',
     refineBitmapGrid: 'Refine to 5 × 5',
     resetBitmapGrid: 'Reset warp',
+    bitmapEditMode: 'Edit on map',
+    bitmapEditOff: 'Off',
+    bitmapEditMove: 'Move',
+    bitmapEditAlign: 'Align',
+    bitmapEditWarp: 'Warp',
+    bitmapMoveHelp: 'Drag a yellow corner to resize the image, or the center handle to move it.',
+    bitmapFitToView: 'Fit to view',
+    bitmapFitToHalfView: 'Fit to half view',
     boundsWest: 'West',
     boundsSouth: 'South',
     boundsEast: 'East',
@@ -1169,9 +1178,9 @@ export default {
 ${'```json'}
 [longitude, latitude, altitude, timestamp]
 ${'```'}
-The 3rd element is a timestamp. Valid timestamp formats include unix in seconds such as \`1564184363\` or in milliseconds such as \`1564184363000\`.`,
+The 4th element is a timestamp. Valid timestamp formats include unix in seconds such as \`1564184363\` or in milliseconds such as \`1564184363000\`.`,
       descriptionTable1:
-        'Trips can be created by joining a list of points from latitude and longitude, sort by timestamps and group by uniq ids.',
+        'Trips can be created by joining a list of points from latitude and longitude, sort by timestamps and group by unique ids.',
       example: 'Example GeoJSON',
       exampleTable: 'Example Csv'
     },
@@ -1218,7 +1227,7 @@ ${'```json'}
 ${'```'}
 
 ### 2. Create polygon from a Geometry column in Csv table
-Geometries (Polygons, Points, LindStrings etc) can be embedded into CSV as a \`GeoJSON\` or \`WKT\` formatted string.
+Geometries (Polygons, Points, LineStrings etc) can be embedded into CSV as a \`GeoJSON\` or \`WKT\` formatted string.
 
 #### 2.1 \`GeoJSON\` string
 Example data.csv with \`GeoJSON\` string
@@ -1237,7 +1246,7 @@ id,_geojson
 1,"POLYGON((0 0,10 0,10 10,0 10,0 0),(5 5,7 5,7 7,5 7, 5 5))"
 ${'```'}
 `,
-      descriptionTable: `Paths can be created by joining a list of points from latitude and longitude, sort by an index field (e.g. timestamp) and group by uniq ids.
+      descriptionTable: `Paths can be created by joining a list of points from latitude and longitude, sort by an index field (e.g. timestamp) and group by unique ids.
 
   ### Layer columns:
   - **id**: - *required*&nbsp;- A \`id\` column is used to group by points. Points with the same id will be joined into a single path.
@@ -1293,6 +1302,11 @@ ${'```'}
     hideAnnotations: 'Hide Annotations',
     copyCoordinate: 'Copy coordinates',
     coordinateCopied: 'Copied',
+    locationInfo: 'Location info',
+    locationInfoLoading: 'Looking up location…',
+    locationInfoEmpty: 'No location found',
+    locationInfoError: 'Lookup failed. Try again',
+    copyLocation: 'Copy location',
     geocoder: 'Geocoder',
     mapInfo: 'Map info',
     additionalAttributions: 'Additional attribution',
@@ -1510,6 +1524,7 @@ ${'```'}
   geocoder: {
     title: 'Enter an address or coordinates, ex 37.79,-122.40',
     limitSearch: 'Limit Search to Viewport',
+    showLocationInfo: 'Location Info in Map Menu',
     pinColor: 'Pin Color',
     focusMode: 'Result Focus',
     focusModes: {

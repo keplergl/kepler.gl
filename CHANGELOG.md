@@ -15,6 +15,29 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.43] - Dec 22 2026
+
+- 963a6c25c fix(components): show whole bytes and pick the unit after rounding in file size labels (#4920)
+- f3a198810 fix(item-selector): keep the value when Enter has no highlighted option (#4921)
+- 6bb87420c feat(legend): merge fill patterns into the color legend (#4906)
+- 6d8e2177c fix(tooltips): format timestamps without an explicit format (#4917)
+- e55571031 fix(components): reveal and mark required columns after dataset changes (#4918)
+- 97c619058 fix(layers): skip incompatible aggregation tooltip fields (#4916)
+- e72927ec9 fix(layers): name the H3 coverage renderer (#4915)
+- da96de34a fix(editor): restore polygon keyboard deletion with deck.gl focus (#4914)
+- 3e73a3bdb fix(layers): leave vertical clearance when zooming to a layer (#4913)
+- ebd83a3a9 fix(map-popover): keep pinned popover in step with the live camera (#4912)
+- 1e5b93b8f fix(map): follow locked zoom live in unsynced Dual view (#4908)
+- df348f142 chore(deps): Bump http-cache-semantics from 4.1.1 to 4.3.0 in /website (#4919)
+- 7d549f92c fix(layers): keep bitmap image with its outline while moving it (#4911)
+- 406f3eb31 feat(bitmap): add edit mode selector and fit to view (#4904)
+- 68c7dd730 feat(layers): extract GetMap image clips from WMS layers (#4910)
+- 4c65d7eff fix(charts): pick the compact unit after rounding in formatNumber (#4909)
+- f3dffe582 feat(map-popover): mark the pinned point with an anchor and leader line (#4907)
+- 72c261455 feat(wms): show picked image colors as a swatch (#4905)
+- b3e3af5f3 feat(layers): extract point clouds from 3D tile layers (#4902)
+- a1b5ba255 chore(ci): run checks and test suites in parallel jobs (#4903)
+
 ## [3.3.0-alpha.42] - Dec 20 2026
 
 - 1c5c7f5b4 feat(annotations): position annotations from typed coordinates (#4900)

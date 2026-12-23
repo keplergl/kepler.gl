@@ -4,7 +4,7 @@
 import React, {useEffect, useRef, useMemo} from 'react';
 import styled from 'styled-components';
 import truncate from 'es-toolkit/compat/truncate';
-import {CompareType, Field, Merge, TooltipField} from '@kepler.gl/types';
+import {CompareType, Field, Merge, RGBColor, TooltipField} from '@kepler.gl/types';
 import {CenterFlexbox} from '../common/styled-components';
 import {Layers} from '../common/icons';
 import PropTypes from 'prop-types';
@@ -22,6 +22,7 @@ import {useIntl} from 'react-intl';
 import {VisState} from '@kepler.gl/schemas';
 import {capitalizeFirstLetter} from '@kepler.gl/utils';
 import {DonutTooltip} from './donut-layer-info';
+import {ColorBlock} from '../side-panel/layer-panel/color-selector';
 
 export const StyledLayerName = styled(CenterFlexbox)`
   color: ${props => props.theme.textColorHl};
@@ -60,6 +61,19 @@ const StyledTable = styled.table`
   }
 `;
 
+const StyledColorValue = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+`;
+
+const StyledColorSwatch = styled(ColorBlock)`
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border: 1px solid ${props => props.theme.panelBorderColor};
+`;
+
 const StyledDivider = styled.div`
   // offset divider to reach popover edge
   margin-left: -14px;
@@ -73,6 +87,7 @@ interface RowProps {
   deltaValue?: string | null;
   url?: string;
   isComparing?: boolean;
+  color?: RGBColor;
 }
 
 const TOOLTIP_VALUE_MAX_LENGTH = 256;
@@ -104,7 +119,7 @@ const TooltipImage: React.FC<{src: string}> = ({src}) => {
   return <img ref={imgRef} src={src} />;
 };
 
-const Row: React.FC<RowProps> = ({name, value, deltaValue, url, isComparing}) => {
+const Row: React.FC<RowProps> = ({name, value, deltaValue, url, isComparing, color}) => {
   // Set 'url' to 'value' if it looks like a url
   if (!url && value && typeof value === 'string' && value.match(/^http/)) {
     url = value;
@@ -122,6 +137,11 @@ const Row: React.FC<RowProps> = ({name, value, deltaValue, url, isComparing}) =>
       <td className="row__value">
         {asImg ? (
           <TooltipImage src={value} />
+        ) : color ? (
+          <StyledColorValue>
+            <StyledColorSwatch backgroundcolor={color} aria-hidden="true" />
+            <span>{displayValue}</span>
+          </StyledColorValue>
         ) : url ? (
           <a target="_blank" rel="noopener noreferrer" href={url}>
             {displayValue}
@@ -221,7 +241,7 @@ const EntryInfoRow: React.FC<EntryInfoRowProps> = ({
 };
 
 const FeatureInfoRows: React.FC<{
-  rows: Array<{name: string; value: string}>;
+  rows: Array<{name: string; value: string; color?: RGBColor}>;
   primaryRows?: Array<{name: string; value: string}> | null;
   compareType?: CompareType;
   isComparing: boolean;
@@ -236,7 +256,7 @@ const FeatureInfoRows: React.FC<{
 
   return (
     <tbody>
-      {rows.map(({name, value}, i) => {
+      {rows.map(({name, value, color}, i) => {
         let deltaValue: string | null = null;
         if (isComparing) {
           const primaryValue = primaryByName.get(name);
@@ -258,6 +278,7 @@ const FeatureInfoRows: React.FC<{
             value={value}
             deltaValue={deltaValue}
             isComparing={isComparing}
+            color={color}
           />
         );
       })}

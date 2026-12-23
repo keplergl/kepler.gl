@@ -95,7 +95,9 @@ import {
   editorFeaturesToFeatureCollection,
   extractRowsInsideFeature,
   isRasterTileExtractLayer,
+  isTile3DExtractLayer,
   isVectorTileExtractLayer,
+  isWMSExtractLayer,
   mergeUserFeatureProperties,
   toSketchFeature,
   featureToFilterValue,
@@ -210,7 +212,7 @@ import {
   Feature,
   InteractionConfig,
   AnimationConfig,
-  FilterAnimationConfig,
+  ColorRange,
   Editor,
   Field,
   LayerTextLabel,
@@ -675,6 +677,12 @@ export function applyLayerConfigUpdater(
   }
   if (!isEqual(serializedOldLayer, serializedNewLayer)) {
     const changed = pickChangedProps(serializedOldLayer.config, serializedNewLayer.config);
+    // Compare before the updates below, which may change the old layer in place.
+    const changedRanges = Object.values(oldLayer.visualChannels)
+      .map(({range}) => range)
+      .filter(
+        range => !isEqual(oldLayer.config.visConfig[range], newLayer.config.visConfig[range])
+      );
 
     if ('visConfig' in changed) {
       if (changed.visConfig) {
@@ -690,12 +698,18 @@ export function applyLayerConfigUpdater(
       const channel = oldLayer.visualChannels[channelName];
       const channelPropNames = VISUAL_CHANNEL_PROP_TYPES.map(prop => channel[prop]);
       if (channelPropNames.some(prop => prop in changed)) {
+        // A color range edited together with the field already describes the new field's values.
+        const hasNewColorRange =
+          channel.channelScaleType === CHANNEL_SCALES.color &&
+          channel.field in changed &&
+          changedRanges.includes(channel.range);
         nextState = layerVisualChannelChangeUpdater(
           nextState,
           layerVisualChannelConfigChange(
             oldLayer,
             pick(newLayer.config, channelPropNames),
-            channelName
+            channelName,
+            hasNewColorRange ? pick(newLayer.config.visConfig, [channel.range]) : undefined
           )
         );
         for (const prop of channelPropNames) {
@@ -1408,11 +1422,13 @@ export function layerVisualChannelChangeUpdater(
   const idx = state.layers.findIndex(l => l.id === oldLayer.id);
   const visualChannel = oldLayer.visualChannels[channel];
   // Read the old field before updateLayerConfig, which may change the layer in place.
-  const patternFieldChanged =
-    visualChannel?.channelScaleType === CHANNEL_SCALES.pattern &&
+  const fieldChanged =
+    Boolean(visualChannel) &&
     !newVisConfig &&
     Object.prototype.hasOwnProperty.call(newConfig, visualChannel.field) &&
     newConfig[visualChannel.field]?.name !== oldLayer.config[visualChannel.field]?.name;
+  const patternFieldChanged =
+    fieldChanged && visualChannel.channelScaleType === CHANNEL_SCALES.pattern;
   let newLayer = oldLayer.updateLayerConfig(newConfig);
   if (newVisConfig) newLayer = newLayer.updateLayerVisConfig(newVisConfig);
   if (patternFieldChanged) {
@@ -1428,6 +1444,28 @@ export function layerVisualChannelChangeUpdater(
 
   newLayer.updateLayerVisualChannel(dataset, channel);
 
+  // A custom ordinal colorMap names the old field's values, and values without a color are
+  // transparent: assign the same colors to the new field's values.
+  let customPalette: ColorRange | undefined;
+  if (fieldChanged && visualChannel.channelScaleType === CHANNEL_SCALES.color) {
+    const {field, scale, domain, range} = visualChannel;
+    const colorRange = newLayer.config.visConfig[range];
+    if (
+      newLayer.config[field] &&
+      newLayer.config[scale] === SCALE_TYPES.customOrdinal &&
+      colorRange?.colorMap
+    ) {
+      customPalette = initCustomPaletteByCustomScale({
+        scale: SCALE_TYPES.customOrdinal,
+        field: newLayer.config[field],
+        ordinalDomain: newLayer.config[domain],
+        range: {...colorRange, colorMap: undefined},
+        colorBreaks: null
+      });
+      newLayer = newLayer.updateLayerVisConfig({[range]: customPalette});
+    }
+  }
+
   // calling update animation domain first to merge all layer animation domain
   let updatedState = updateAnimationDomain(state);
 
@@ -1437,7 +1475,11 @@ export function layerVisualChannelChangeUpdater(
       colorRangeConfig: {
         ...newLayer.config.colorUI[visualChannel.range].colorRangeConfig,
         customBreaks: false
-      }
+      },
+      // colorUI merges customPalette into the previous draft: clear the old field's metadata
+      ...(customPalette
+        ? {customPalette: {colorLegends: undefined, reversed: undefined, ...customPalette}}
+        : {})
     });
 
     updatedState = {
@@ -2311,8 +2353,10 @@ export const toggleFilterAnimationUpdater = (
   filters: state.filters.map((f, i) => (i === action.idx ? {...f, isAnimating: !f.isAnimating} : f))
 });
 
-export function isFilterAnimationConfig(config: AnimationConfig | FilterAnimationConfig): boolean {
-  return 'dataId' in config && 'animationWindow' in config;
+export function isFilterAnimationConfig(
+  config: VisStateActions.AnimationConfigUpdate
+): config is VisStateActions.FilterAnimationConfigUpdate {
+  return config.dataId !== undefined && config.animationWindow !== undefined;
 }
 
 export function setAnimationConfigUpdater(
@@ -2328,6 +2372,13 @@ export function setAnimationConfigUpdater(
       return state;
     }
     const newFilter = {...filter, ...config};
+    // Ignore updates meant for a filter on other datasets
+    const configDataIds = toArray(newFilter.dataId);
+    if (!toArray(filter.dataId).some(dataId => configDataIds.includes(dataId))) {
+      return state;
+    }
+    // An animation update must not reassign the datasets the filter applies to
+    newFilter.dataId = filter.dataId;
     return applyFilterConfigUpdater(state, applyFilterConfig(filter.id, newFilter));
   } else {
     return {
@@ -4896,27 +4947,22 @@ export const createNewDatasetSuccessUpdater = (
       return accu;
     }
   }, {} as Datasets);
-  // save new dataset entry to state
-  const mergedState = {
-    ...state,
-    datasets: mergeDatasetsByOrder(state, newDataEntries)
-  };
-
-  // merge state with config to be merged
-  const layerMergers = state.mergers.filter(m => m.waitForLayerData);
-  const datasetMergers = state.mergers.filter(m => !layerMergers.includes(m));
-
   const newDataIds = Object.keys(newDataEntries);
-  const postMergerPayload = {
-    newDataIds,
-    options: addToMapOptions,
-    layerMergers
-  };
+  let updatedState = state;
+  // A replacement that accepts no datasets must leave the existing map and pending config alone.
+  if (!replacement || newDataIds.length) {
+    const mergedState = {
+      ...state,
+      datasets: mergeDatasetsByOrder(state, newDataEntries)
+    };
+    const layerMergers = state.mergers.filter(m => m.waitForLayerData);
+    const datasetMergers = state.mergers.filter(m => !layerMergers.includes(m));
 
-  const updatedState = applyMergersUpdater(mergedState, {
-    mergers: datasetMergers,
-    postMergerPayload
-  });
+    updatedState = applyMergersUpdater(mergedState, {
+      mergers: datasetMergers,
+      postMergerPayload: {newDataIds, options: addToMapOptions, layerMergers}
+    });
+  }
 
   const onReplacementSuccess =
     replacementResult?.status === 'fulfilled' ? replacement?.onSuccess : undefined;
@@ -7233,9 +7279,11 @@ export function convertEditorFeaturesToLayerUpdater(
 }
 
 /**
- * Copy in-memory rows (or loaded vector-tile features) inside the selected
- * Draw on Map polygon into a new dataset. Raster tiles download a PNG clip and a
- * GeoJSON sidecar (bbox rectangle + stats) instead of creating a dataset.
+ * Copy in-memory rows (or loaded vector-tile features, or loaded 3D tile point
+ * cloud points) inside the selected Draw on Map polygon into a new dataset.
+ * Raster tiles download a PNG clip and a GeoJSON sidecar (bbox rectangle + stats)
+ * instead of creating a dataset. WMS layers download a GetMap PNG of the
+ * drawing's bbox and a GeoJSON sidecar.
  */
 export function extractDataFromFeatureUpdater(
   state: VisState,
@@ -7250,7 +7298,11 @@ export function extractDataFromFeatureUpdater(
     return state;
   }
 
-  const isTiledExtract = isVectorTileExtractLayer(layer) || isRasterTileExtractLayer(layer);
+  const isTiledExtract =
+    isVectorTileExtractLayer(layer) ||
+    isRasterTileExtractLayer(layer) ||
+    isWMSExtractLayer(layer) ||
+    isTile3DExtractLayer(layer);
 
   // GPU range/time filters are not reflected in filteredIndex; evaluate them on CPU
   // the same way export data does, then clip the result to the drawing.
@@ -7292,6 +7344,10 @@ export function extractDataFromFeatureUpdater(
           errorNotification({
             message: isRasterTileExtractLayer(layer)
               ? 'No loaded raster pixels found inside the selected drawing'
+              : isWMSExtractLayer(layer)
+              ? 'Select a WMS layer with a service URL before extracting an image clip'
+              : isTile3DExtractLayer(layer)
+              ? 'No loaded point cloud points found inside the selected drawing. Only point cloud 3D tiles can be extracted.'
               : isVectorTileExtractLayer(layer)
               ? 'No loaded vector tile features found inside the selected drawing'
               : 'No rows found inside the selected drawing',
@@ -7336,6 +7392,43 @@ export function extractDataFromFeatureUpdater(
     );
   }
 
+  if (isWMSExtractLayer(layer)) {
+    const download =
+      typeof (layer as any).downloadClip === 'function'
+        ? Promise.resolve((layer as any).downloadClip(feature))
+        : Promise.resolve({png: false, json: false});
+    return withTask(
+      state,
+      UNWRAP_TASK(download).bimap(
+        (result: {png?: boolean} | null) =>
+          addNotification(
+            result?.png
+              ? // WMS images come from third-party services with their own terms;
+                // the user has to check that copying them is allowed.
+                createNotification({
+                  type: 'warning',
+                  message:
+                    "Downloaded WMS clip image and request file. Check the WMS provider's terms of use before using or sharing this image.",
+                  id: 'extract-wms-clip'
+                })
+              : errorNotification({
+                  message: 'Failed to download WMS clip image: the server did not return an image',
+                  id: 'extract-wms-clip'
+                })
+          ),
+        err =>
+          addNotification(
+            errorNotification({
+              message: `Failed to download WMS clip: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+              id: 'extract-wms-clip'
+            })
+          )
+      )
+    );
+  }
+
   let data;
   try {
     data =
@@ -7360,7 +7453,7 @@ export function extractDataFromFeatureUpdater(
     );
   }
 
-  return updateVisDataUpdater(state, {
+  const nextState = updateVisDataUpdater(state, {
     datasets: {
       info: {
         id: `extract-${generateHashId(6)}`,
@@ -7374,6 +7467,30 @@ export function extractDataFromFeatureUpdater(
       autoCreateLayers: true
     }
   });
+
+  if (!isTile3DExtractLayer(layer)) {
+    return nextState;
+  }
+
+  // 3D tiles come from third-party services with their own terms. Google
+  // Photorealistic 3D Tiles are never extracted; for any other source the
+  // user has to check that copying the data is allowed.
+  const truncatedMessage =
+    extracted.kind === 'table' && extracted.truncated
+      ? ` Only the first ${extracted.rowCount.toLocaleString()} points were copied.`
+      : '';
+  return withTask(
+    nextState,
+    ACTION_TASK_ADD_NOTIFICATION().map(() =>
+      addNotification(
+        createNotification({
+          type: 'warning',
+          message: `Extracted ${extracted.rowCount.toLocaleString()} points from loaded 3D tiles.${truncatedMessage} Check the 3D tiles provider's terms of use before using or sharing this data.`,
+          id: 'extract-tile3d-data-policy'
+        })
+      )
+    )
+  );
 }
 
 export function setFilterAnimationTimeConfigUpdater(

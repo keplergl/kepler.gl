@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import isEqual from 'es-toolkit/compat/isEqual';
 import {
   ADD_DATA_ID,
   DATA_TABLE_ID,
@@ -19,6 +20,7 @@ import {
   createNotification,
   errorNotification,
   calculateExportImageSize,
+  getExportImageCamera,
   getApplicationConfig,
   getConfiguredThemes,
   getDefaultUiTheme,
@@ -189,7 +191,8 @@ export const DEFAULT_EXPORT_IMAGE: ExportImage = {
   error: false,
   // whether to apply fix for uglify error in dom-to-image (from application config, auto-detects build tool)
   escapeXhtmlForWebpack: getApplicationConfig().escapeXhtmlForWebpack,
-  fileName: ''
+  fileName: '',
+  customMapState: {}
 };
 
 export const DEFAULT_LOAD_FILES = {
@@ -638,11 +641,18 @@ export const setExportImageSettingUpdater = (
       imageSize.imageH !== state.exportImage.imageSize.imageH ||
       imageSize.scale !== state.exportImage.imageSize.scale);
 
+  const cameraChanged = !isEqual(
+    getExportImageCamera(state.exportImage.customMapState),
+    getExportImageCamera(updated.customMapState)
+  );
+
   return {
     ...state,
     exportImage: {
       ...updated,
-      ...(customSizeChanged ? {processing: true, imageDataUri: '', error: false} : {}),
+      ...(customSizeChanged || cameraChanged
+        ? {processing: true, imageDataUri: '', error: false}
+        : {}),
       imageSize
     }
   };
@@ -701,6 +711,7 @@ export const cleanupExportImageUpdater = (state: UiState): UiState => {
     ...state,
     exportImage: {
       ...exportImage,
+      customMapState: {},
       exporting: false,
       imageDataUri: '',
       error: false,

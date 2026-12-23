@@ -122,7 +122,7 @@ function InteractionPanelFactory(
 
     const onChange = useCallback(newConfig => _updateConfig({config: newConfig}), [_updateConfig]);
 
-    const IconComponent = interactionConfigIcons[config.id];
+    const IconComponent = interactionConfigIcons[config.id] ?? INTERACTION_CONFIG_ICONS[config.id];
 
     let template: ReactElement | null = null;
 

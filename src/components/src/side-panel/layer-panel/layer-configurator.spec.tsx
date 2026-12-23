@@ -16,11 +16,15 @@ import {
   layerVisConfigChangeUpdater,
   validateLayerWithData
 } from '@kepler.gl/reducers';
-import SchemaManager from '@kepler.gl/schemas';
+import SchemaManager, {type VisState} from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import type {LayerVisConfig} from '@kepler.gl/types';
-import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+import {
+  getApplicationConfig,
+  getBitmapBoundsFromMapState,
+  initApplicationConfig
+} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import LayerConfiguratorFactory from './layer-configurator';
 import ColorScaleSelectorFactory, {OnSelectFunc} from './color-scale-selector';
@@ -56,6 +60,7 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   layer.updateLayerVisConfig({
     colorRange: {...layer.config.visConfig.colorRange, colors: ['#ff0000', '#0000ff']}
   });
+  const onSelectScale = jest.fn();
   const options = [
     {label: 'Quantize', value: SCALE_TYPES.quantize},
     {label: 'Custom Breaks', value: SCALE_TYPES.custom}
@@ -65,6 +70,7 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
     const [, update] = React.useReducer(value => value + 1, 0);
     const {colorField, colorScale, colorDomain, visConfig, colorUI} = layer.config;
     const onSelect = React.useCallback<OnSelectFunc>((scale, range) => {
+      onSelectScale(scale, range);
       layer.updateLayerConfig({colorScale: scale});
       if (range) {
         layer.updateLayerVisConfig({colorRange: range});
@@ -118,6 +124,11 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   await user.tab({shift: true});
   expect(firstBoundary).toHaveFocus();
   expect(screen.getByRole('button', {name: 'Confirm'})).toBeVisible();
+  onSelectScale.mockClear();
+  await user.click(screen.getByRole('button', {name: 'Confirm'}));
+  expect(onSelectScale).toHaveBeenCalledWith(SCALE_TYPES.custom, expect.anything());
+  expect(onSelectScale).not.toHaveBeenCalledWith(SCALE_TYPES.quantize, expect.anything());
+  expect(layer.config.colorScale).toBe(SCALE_TYPES.custom);
 });
 
 test('opts into layer tooltip fields and can restore dataset defaults', async () => {
@@ -243,6 +254,107 @@ test('can change the data source without expanding the column settings', async (
   expect(Boolean(alternativeOption)).toBe(true);
   fireEvent.click(alternativeOption!);
   expect(updateLayerConfig).toHaveBeenCalledWith({dataId: alternative.id});
+});
+
+async function renderSwitchableDatasets(alternativeColumns: string[]) {
+  const makeTable = async (id: string, label: string, names: string[]) => {
+    const table = new KeplerTable({info: {id, label}, color: [0, 0, 0]});
+    await table.importData({
+      data: {
+        fields: names.map((name, fieldIdx) => ({
+          name,
+          displayName: name,
+          type: 'real',
+          format: '',
+          fieldIdx
+        })),
+        rows: [[40, -70]]
+      }
+    });
+    return table;
+  };
+  const primary = await makeTable('primary', 'Primary points', ['lat', 'lng']);
+  const alternative = await makeTable('alternative', 'Alternative points', alternativeColumns);
+  const datasets = {[primary.id]: primary, [alternative.id]: alternative};
+  const layer = new KeplerGlLayers.PointLayer({
+    dataId: primary.id,
+    columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+  });
+
+  function Configurator() {
+    const [state, setState] = React.useState<VisState>({...INITIAL_VIS_STATE, datasets, layers: [layer]});
+    return (
+      <LayerConfigurator
+        layer={state.layers[0]}
+        datasets={datasets}
+        layerTypeOptions={[]}
+        openModal={jest.fn()}
+        updateLayerConfig={config =>
+          setState(current =>
+            layerConfigChangeUpdater(current, layerConfigChange(current.layers[0], config))
+          )
+        }
+        updateLayerType={jest.fn()}
+        updateLayerVisConfig={jest.fn()}
+        updateLayerVisualChannelConfig={jest.fn()}
+        updateLayerColorUI={jest.fn()}
+        updateLayerTextLabel={jest.fn()}
+      />
+    );
+  }
+  renderWithTheme(
+    <IntlWrapper>
+      <Configurator />
+    </IntlWrapper>
+  );
+}
+
+test('switching datasets expands Basic and marks missing required columns invalid', async () => {
+  await renderSwitchableDatasets(['northing', 'easting']);
+  const source = screen.getByRole('button', {name: 'Primary points'});
+  expect(source.closest('.layer-config-group')).toHaveClass('collapsed');
+  fireEvent.keyDown(source, {key: 'Enter'});
+  fireEvent.click(screen.getByText('Alternative points'));
+
+  const group = screen
+    .getByRole('button', {name: 'Alternative points'})
+    .closest<HTMLElement>('.layer-config-group')!;
+  expect(group).not.toHaveClass('collapsed');
+  expect(screen.getByRole('button', {name: 'Alternative points'})).toHaveFocus();
+  const [latitude, longitude, altitude] = within(group).getAllByRole('button', {
+    name: 'Select a field'
+  });
+  for (const field of [latitude, longitude]) {
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    const dropdown = field.querySelector<HTMLElement>('.item-selector__dropdown')!;
+    expect(dropdown).toHaveStyle(`border: 1px solid ${theme.errorColor}`);
+  }
+  expect(altitude).not.toHaveAttribute('aria-invalid');
+
+  fireEvent.click(latitude.querySelector('.item-selector__dropdown')!);
+  fireEvent.click(screen.getByText('northing'));
+  expect(latitude).not.toHaveAttribute('aria-invalid');
+  fireEvent.click(longitude.querySelector('.item-selector__dropdown')!);
+  fireEvent.click(screen.getByText('easting'));
+  expect(longitude).not.toHaveAttribute('aria-invalid');
+});
+
+test.each([
+  {state: 'expanded', expand: true},
+  {state: 'collapsed', expand: false}
+])('switching to matching columns keeps Basic $state and focuses the source', async ({expand}) => {
+  await renderSwitchableDatasets(['lat', 'lng']);
+  const source = screen.getByRole('button', {name: 'Primary points'});
+  const group = source.closest<HTMLElement>('.layer-config-group')!;
+  if (expand) fireEvent.click(within(group).getByText('Basic'));
+  expect(group.classList.contains('collapsed')).toBe(!expand);
+
+  fireEvent.keyDown(source, {key: 'Enter'});
+  fireEvent.click(screen.getByText('Alternative points'));
+
+  const next = screen.getByRole('button', {name: 'Alternative points'});
+  expect(next).toHaveFocus();
+  expect(next.closest('.layer-config-group')!.classList.contains('collapsed')).toBe(!expand);
 });
 
 test.each([
@@ -811,6 +923,12 @@ test('disables the GeoJSON fill pattern when polygon fill is off', async () => {
   expect(spinbuttons).toHaveLength(3);
   spinbuttons.forEach(input => expect(input.closest('[inert]')).not.toBeNull());
   expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeDisabled();
+
+  const fillGroup = screen.getByText('Fill Color').closest('.layer-config-group') as HTMLElement;
+  fireEvent.click(within(fillGroup).getByRole('checkbox'));
+  expect(group).not.toHaveClass('disabled');
+  spinbuttons.forEach(input => expect(input.closest('[inert]')).toBeNull());
+  expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeEnabled();
 });
 
 async function renderPatternByFieldConfigurator(
@@ -1564,22 +1682,218 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
     );
   }
   renderWithTheme(<Controls />);
-  fireEvent.click(screen.getByText('Alignment'));
   const angle = within(
-    screen.getByText('Rotation (°)').closest('.side-panel-section') as HTMLElement
+    screen.getByText('Rotation').closest('.side-panel-section') as HTMLElement
   ).getByRole('spinbutton');
   fireEvent.change(angle, {target: {value: '-37.5'}});
   fireEvent.blur(angle);
   expect(layer.config.visConfig.rotation).toBe(-37.5);
-  fireEvent.click(screen.getByLabelText('Edit warp grid'));
+  const modes = screen.getByRole('group', {name: 'Edit on map'});
+  expect(within(modes).getByRole('button', {name: 'Off'})).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(within(modes).getByRole('button', {name: 'Warp'}));
+  expect(within(modes).getByRole('button', {name: 'Warp'})).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
   expect(other.config.visConfig.editBounds).toBe(false);
   fireEvent.click(screen.getByRole('button', {name: 'Refine to 5 × 5'}));
   expect(layer.config.visConfig.warpGrid.points).toHaveLength(25);
   fireEvent.click(screen.getByRole('button', {name: 'Reset warp'}));
   expect(layer.config.visConfig.warpGrid).toEqual({});
   expect(angle).toHaveValue(-37.5);
-  fireEvent.click(screen.getByLabelText('Align to map'));
-  expect(screen.getByLabelText('Edit warp grid')).not.toBeChecked();
+  fireEvent.click(within(modes).getByRole('button', {name: 'Align'}));
+  expect(layer.config.visConfig).toMatchObject({alignMode: true, editWarp: false});
+  expect(within(modes).getByRole('button', {name: 'Warp'})).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  );
+  expect(screen.queryByRole('button', {name: 'Reset warp'})).toBeNull();
+  fireEvent.click(within(modes).getByRole('button', {name: 'Move'}));
+  expect(layer.config.visConfig).toMatchObject({editBounds: true, alignMode: false});
+  fireEvent.click(within(modes).getByRole('button', {name: 'Off'}));
+  expect(layer.config.visConfig).toMatchObject({
+    editBounds: false,
+    alignMode: false,
+    editWarp: false
+  });
+});
+
+describe('bitmap Fit to view', () => {
+  const OriginalImage = window.Image;
+  const mapState = {latitude: 37.75, longitude: -122.4, zoom: 10, width: 1024, height: 512};
+  let imageSize: {width: number; height: number} | null;
+  // When set, images wait here until the test finishes loading them.
+  let deferred: {onload: (() => void) | null}[] | null;
+
+  beforeEach(() => {
+    imageSize = {width: 100, height: 100};
+    deferred = null;
+    // jsdom does not decode images; report the size, or an error, once src is set.
+    class FakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(_url: string) {
+        if (deferred) {
+          this.naturalWidth = 400;
+          this.naturalHeight = 100;
+          deferred.push(this);
+        } else if (imageSize) {
+          this.naturalWidth = imageSize.width;
+          this.naturalHeight = imageSize.height;
+          this.onload?.();
+        } else {
+          this.onerror?.();
+        }
+      }
+    }
+    window.Image = FakeImage as unknown as typeof Image;
+  });
+
+  afterEach(() => {
+    window.Image = OriginalImage;
+  });
+
+  function renderBitmap(props: {imageUrl?: string; mapState?: Record<string, any>}) {
+    const dataset = new KeplerTable({info: {id: 'scan', label: 'Scan'}, color: [0, 0, 0]});
+    dataset.metadata = {imageUrl: props.imageUrl} as any;
+    const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+    const updateLayerVisConfig = jest.fn();
+    const element = () => (
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={{[dataset.id]: dataset}}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerType={jest.fn()}
+          updateLayerConfig={jest.fn()}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+          updateLayerVisualChannelConfig={jest.fn()}
+          updateLayerVisConfig={updateLayerVisConfig}
+          mapState={props.mapState as any}
+        />
+      </IntlWrapper>
+    );
+    const {rerender} = render(element(), {
+      wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+    });
+    // The Image Source section replaces the image in the dataset metadata, then re-renders.
+    const replaceImage = (imageUrl: string) => {
+      dataset.metadata = {imageUrl} as any;
+      rerender(element());
+    };
+    return Object.assign(updateLayerVisConfig, {replaceImage});
+  }
+
+  test('places the image in the current view at its aspect ratio', () => {
+    const update = renderBitmap({imageUrl: 'https://example.com/scan.png', mapState});
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to view'}));
+    const fitted = getBitmapBoundsFromMapState(mapState as any, {width: 100, height: 100});
+    expect(fitted).not.toEqual(getBitmapBoundsFromMapState(mapState as any));
+    const [west, south, east, north] = fitted as number[];
+    expect(update).toHaveBeenCalledWith({
+      boundsWest: west,
+      boundsSouth: south,
+      boundsEast: east,
+      boundsNorth: north
+    });
+  });
+
+  test('places the image in half the current view, centered', () => {
+    const update = renderBitmap({imageUrl: 'https://example.com/scan.png', mapState});
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to half view'}));
+    const [fullWest, , fullEast] = getBitmapBoundsFromMapState(mapState as any, {
+      width: 100,
+      height: 100
+    }) as number[];
+    const {boundsWest, boundsSouth, boundsEast, boundsNorth} = update.mock.calls[0][0];
+    expect(boundsEast - boundsWest).toBeCloseTo((fullEast - fullWest) / 2, 6);
+    expect((boundsEast + boundsWest) / 2).toBeCloseTo(mapState.longitude, 6);
+    expect(boundsSouth).toBeLessThan(mapState.latitude);
+    expect(boundsNorth).toBeGreaterThan(mapState.latitude);
+  });
+
+  test('places the image in half of the first viewport of an unsynced split map', () => {
+    const viewport = {latitude: 40.7, longitude: -74, zoom: 9, width: 512, height: 512};
+    const splitMapState = {
+      ...mapState,
+      isSplit: true,
+      isViewportSynced: false,
+      splitMapViewports: [viewport, {...viewport, longitude: 2.35, latitude: 48.85}]
+    };
+    const update = renderBitmap({
+      imageUrl: 'https://example.com/scan.png',
+      mapState: splitMapState
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to half view'}));
+    const [fullWest, , fullEast] = getBitmapBoundsFromMapState(splitMapState as any, {
+      width: 100,
+      height: 100
+    }) as number[];
+    const {boundsWest, boundsEast} = update.mock.calls[0][0];
+    expect(boundsEast - boundsWest).toBeCloseTo((fullEast - fullWest) / 2, 6);
+    expect((boundsEast + boundsWest) / 2).toBeCloseTo(viewport.longitude, 6);
+  });
+
+  test('ignores a fit still loading when the image is replaced', () => {
+    deferred = [];
+    const update = renderBitmap({imageUrl: 'https://example.com/slow.png', mapState});
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to view'}));
+    expect(deferred).toHaveLength(1);
+    update.replaceImage('https://example.com/other.png');
+    deferred[0].onload?.();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test('fills the view when the image cannot be decoded', () => {
+    imageSize = null;
+    const update = renderBitmap({imageUrl: 'https://example.com/broken.png', mapState});
+    fireEvent.click(screen.getByRole('button', {name: 'Fit to view'}));
+    const [west, south, east, north] = getBitmapBoundsFromMapState(mapState as any) as number[];
+    expect(update).toHaveBeenCalledWith({
+      boundsWest: west,
+      boundsSouth: south,
+      boundsEast: east,
+      boundsNorth: north
+    });
+  });
+
+  test('is disabled without an image', () => {
+    renderBitmap({mapState});
+    expect(screen.getByRole('button', {name: 'Fit to view'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: 'Fit to half view'})).toBeDisabled();
+  });
+
+  test('is disabled without a map view', () => {
+    renderBitmap({imageUrl: 'https://example.com/scan.png'});
+    expect(screen.getByRole('button', {name: 'Fit to view'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: 'Fit to half view'})).toBeDisabled();
+  });
+
+  test('keeps typed bounds collapsed until the Bounds group is opened', () => {
+    const update = renderBitmap({imageUrl: 'https://example.com/scan.png', mapState});
+    const boundsLabel = screen.getByText('Bounds');
+    const group = boundsLabel.closest('.layer-config-group');
+    const west = within(
+      screen.getByText('West').closest('.side-panel-section') as HTMLElement
+    ).getByRole('spinbutton');
+    expect(group).toHaveClass('collapsed');
+    // jsdom does not apply the styled collapse; verify the inputs are inside it.
+    const collapsible = west.closest('.layer-config-group__content__collapsible');
+    expect(collapsible?.closest('.layer-config-group')).toBe(group);
+    expect(
+      screen.getByLabelText('Show Bounds').closest('.layer-config-group__content__collapsible')
+    ).toBeNull();
+
+    fireEvent.click(boundsLabel);
+    expect(group).not.toHaveClass('collapsed');
+    fireEvent.change(west, {target: {value: '-122.5'}});
+    fireEvent.blur(west);
+    expect(update).toHaveBeenLastCalledWith({boundsWest: -122.5});
+  });
 });
 
 test('Zarr layers keep hover off until Allow hover is switched on', () => {

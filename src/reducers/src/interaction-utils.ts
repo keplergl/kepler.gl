@@ -160,11 +160,21 @@ export function getTooltipDisplayValue({
     return '';
   }
 
-  return item?.format
-    ? getFormatter(item?.format, field, timezone)(value)
-    : field.displayFormat
-    ? getFormatter(field.displayFormat, field, timezone)(value)
-    : parseFieldValue(value, field.type);
+  const format = item?.format || field.displayFormat;
+  if (format) {
+    return getFormatter(format, field, timezone)(value);
+  }
+
+  if (
+    field.type === ALL_FIELD_TYPES.timestamp &&
+    typeof value === 'number' &&
+    Number.isFinite(value)
+  ) {
+    const timezoneSuffix = timezone && timezone !== 'UTC' ? 'Z' : '[Z]';
+    return getFormatter(`YYYY-MM-DD[T]HH:mm:ss.SSS${timezoneSuffix}`, field, timezone)(value);
+  }
+
+  return parseFieldValue(value, field.type);
 }
 
 export const ZOOM_OPACITY_RANGE: [number, number] = [0, 24];

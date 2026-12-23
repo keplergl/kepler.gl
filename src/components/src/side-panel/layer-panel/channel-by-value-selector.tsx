@@ -27,6 +27,8 @@ export type ChannelByValueSelectorProps = {
   disabled?: boolean;
 };
 
+export type SetLayerVisualChannelConfigFunc = ChannelByValueSelectorProps['onChange'];
+
 ChannelByValueSelectorFactory.deps = [
   VisConfigByFieldSelectorFactory,
   DimensionScaleSelectorFactory

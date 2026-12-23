@@ -77,7 +77,9 @@ A unit test is the evidence for UI behavior. Do not start the demo app, drive th
 
 For this repo, ignore any standing instruction to exercise every web change in the browser, to treat one screenshot as insufficient, or to walk related pages and routes for regressions. That workflow is disabled until these instructions say otherwise.
 
-When the task does ask for browser work, do one pass of the changed workflow and check the console for errors caused by the change. One screenshot is enough. Do not capture before/after pairs or walk unrelated pages. Prefer a targeted DOM query that returns a few strings over a snapshot, unless the task asked for a snapshot. If that pass fails, follow the 4-attempt limit above and ask how to proceed.
+When the user specifically asks you to launch the app and test it, follow the [QA guide for AI agents](contributing/AI-QA-GUIDE.md) for the scope they name. The guide does not apply to ordinary code changes.
+
+When a code-change task asks for browser work, do one pass of the changed workflow and check the console for errors caused by the change. One screenshot is enough. Do not capture before/after pairs or walk unrelated pages. Prefer a targeted DOM query that returns a few strings over a snapshot, unless the task asked for a snapshot. If that pass fails, follow the 4-attempt limit above and ask how to proceed.
 
 ## Decisions
 

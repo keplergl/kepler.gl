@@ -13,7 +13,8 @@ import {rgbToHex} from '@kepler.gl/utils';
 import RangeSliderFactory from '../../common/range-slider';
 import {PanelLabel, shouldForwardProp, StyledPanelDropdown} from '../../common/styled-components';
 import ColorPalette from './color-palette';
-import ColorRangeSelectorFactory from './color-range-selector';
+import ColorRangeSelectorFactory, {RangeProps} from './color-range-selector';
+import type {SetLayerVisualChannelConfigFunc} from './channel-by-value-selector';
 import SingleColorPalette from './single-color-palette';
 
 type ColorSelectorInputProps = {
@@ -29,13 +30,15 @@ export type ColorSet = {
   label?: string;
 };
 
-type ColorSelectorProps = {
+export type ColorSelectorProps = {
   colorSets: ColorSet[];
   colorUI?: ColorUI;
   inputTheme?: string;
   disabled?: boolean;
   useOpacity?: boolean;
   setColorUI?: (newConfig: NestedPartial<ColorUI>) => void;
+  rangeProps?: RangeProps;
+  setLayerVisualChannelConfig?: SetLayerVisualChannelConfigFunc;
 };
 
 const OpacitySliderWrapper = styled.div`
@@ -108,7 +111,9 @@ function ColorSelectorFactory(
     inputTheme,
     disabled,
     useOpacity,
-    setColorUI
+    setColorUI,
+    rangeProps,
+    setLayerVisualChannelConfig
   }: ColorSelectorProps) => {
     const [showDropdown, setShowDropdown] = useState(colorUI ? colorUI.showDropdown : false);
     const showSketcher = colorUI ? colorUI.showSketcher : false;
@@ -242,6 +247,8 @@ function ColorSelectorFactory(
                 onSelectColorRange={onSelectColor}
                 setColorPaletteUI={setColorUI}
                 colorPaletteUI={colorUI as ColorUI}
+                rangeProps={rangeProps}
+                setLayerVisualChannelConfig={setLayerVisualChannelConfig}
               />
             ) : (
               <SingleColorPalette

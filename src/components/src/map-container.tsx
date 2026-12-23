@@ -39,6 +39,7 @@ import {
   type ViewModeTransition
 } from './map/view-mode-transition';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
+import {isValidMapboxToken, reverseGeocode} from './geocoder/reverse-geocode';
 import MapCoordinateMenu, {
   annotationContextMenuItems,
   coordinateMenuFromClick,
@@ -350,6 +351,8 @@ export interface MapContainerProps {
   primary?: boolean; // primary one will be reporting its size to appState
   readOnly?: boolean;
   isExport?: boolean;
+  /** Set to false when the host renders its own annotations and ruler preview. Defaults to true. */
+  renderAnnotationOverlay?: boolean;
   /** Omit basemap/CSS fills while preserving transparent export pixels. */
   transparentBackground?: boolean;
   // onMapStyleLoaded?: (map: maplibregl.Map | ReturnType<MapRef['getMap']> | null) => void;
@@ -613,8 +616,10 @@ export default function MapContainerFactory(
     };
 
     _handleResize = dimensions => {
-      const {primary, index} = this.props;
-      if (primary) {
+      const {primary, index, isExport} = this.props;
+      // The image export map shares actions with the live map, so it must not
+      // report the exported image size as the size of the live map.
+      if (primary && !isExport) {
         const {mapStateActions} = this.props;
         if (dimensions && dimensions.width > 0 && dimensions.height > 0) {
           mapStateActions.updateMap(dimensions, index);
@@ -808,6 +813,27 @@ export default function MapContainerFactory(
         }
       }
     }
+
+    /** Location info is turned on in the Geocoder settings and needs a Mapbox token. */
+    _isLocationInfoEnabled(): boolean {
+      const {mapboxApiAccessToken, visState} = this.props;
+      const {geocoder} = visState.interactionConfig;
+      return Boolean(
+        geocoder?.enabled &&
+          geocoder.config?.showLocationInfo &&
+          isValidMapboxToken(mapboxApiAccessToken)
+      );
+    }
+
+    _onLookupLocation = (locale: string) => {
+      const menu = this.state.coordinateMenu;
+      return menu
+        ? reverseGeocode(menu.coordinate, {
+            accessToken: this.props.mapboxApiAccessToken,
+            locale
+          })
+        : Promise.resolve(null);
+    };
 
     _onAddAnnotation = () => {
       const menu = this.state.coordinateMenu;
@@ -1529,8 +1555,11 @@ export default function MapContainerFactory(
       let pinnedPosition = {x: 0, y: 0};
       let layerPinnedProp: LayerHoverProp | null = null;
       if (pinned || clicked) {
-        // project lnglat to screen so that tooltip follows the object on zoom
-        const viewport = getViewportFromMapState(mapState);
+        // Project with the live camera: the redux mapState is debounced and lags behind a pan.
+        const viewport = this._getAnnotationViewport(
+          mapState,
+          this.context?.getInternalViewState(this.props.index)
+        );
         const lngLat = clicked ? clicked.coordinate : pinned.coordinate;
         pinnedPosition = this._getHoverXY(viewport, lngLat);
         layerPinnedProp = getLayerHoverProp({
@@ -2544,6 +2573,7 @@ export default function MapContainerFactory(
           {this._renderMapboxOverlays()}
           <Editor
             index={index || 0}
+            mapRef={this._ref}
             datasets={datasets}
             editor={editor}
             filters={this.polygonFiltersSelector(this.props)}
@@ -2568,39 +2598,41 @@ export default function MapContainerFactory(
               onSelect={visStateActions.setSelectedFeature}
             />
           ) : null}
-          <AnnotationOverlay
-            annotations={visState.annotations}
-            readoutValues={getAnnotationReadoutValues(
-              visState.annotations,
-              visState,
-              this.props.animationTimeMs
-            )}
-            animationTimeMs={this.props.animationTimeMs}
-            showOpeningOpacity={Boolean(visState.cameraTour?.stops.length)}
-            getAnnotationOpacity={annotationId =>
-              getLayerZoomOpacityFactor(
-                getZoomOpacityAnnotationTargetId(annotationId),
-                annotationZoom,
-                interactionConfig
-              )
-            }
-            selectedAnnotationId={visState.selectedAnnotationId}
-            isEditingAnnotationText={visState.isEditingAnnotationText}
-            isAnnotationMode={
-              Boolean(mapControls?.annotation?.active) &&
-              !this.props.readOnly &&
-              !this.state.rulerDraft
-            }
-            // While drawing a ruler, clicks on existing annotations place points instead.
-            isInteractive={!this.state.rulerDraft}
-            mapIndex={index || 0}
-            viewport={this._getAnnotationViewport(mapState, internalViewState)}
-            isGlobeEnabled={Boolean(mapState.globe?.enabled)}
-            pickWorldPosition={this._pickWorldPosition}
-            pickElevation={this._pickAnnotationElevation}
-            updateAnnotation={visStateActions.updateAnnotation}
-            setSelectedAnnotation={visStateActions.setSelectedAnnotation}
-          />
+          {this.props.renderAnnotationOverlay !== false ? (
+            <AnnotationOverlay
+              annotations={visState.annotations}
+              readoutValues={getAnnotationReadoutValues(
+                visState.annotations,
+                visState,
+                this.props.animationTimeMs
+              )}
+              animationTimeMs={this.props.animationTimeMs}
+              showOpeningOpacity={Boolean(visState.cameraTour?.stops.length)}
+              getAnnotationOpacity={annotationId =>
+                getLayerZoomOpacityFactor(
+                  getZoomOpacityAnnotationTargetId(annotationId),
+                  annotationZoom,
+                  interactionConfig
+                )
+              }
+              selectedAnnotationId={visState.selectedAnnotationId}
+              isEditingAnnotationText={visState.isEditingAnnotationText}
+              isAnnotationMode={
+                Boolean(mapControls?.annotation?.active) &&
+                !this.props.readOnly &&
+                !this.state.rulerDraft
+              }
+              // While drawing a ruler, clicks on existing annotations place points instead.
+              isInteractive={!this.state.rulerDraft}
+              mapIndex={index || 0}
+              viewport={this._getAnnotationViewport(mapState, internalViewState)}
+              isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+              pickWorldPosition={this._pickWorldPosition}
+              pickElevation={this._pickAnnotationElevation}
+              updateAnnotation={visStateActions.updateAnnotation}
+              setSelectedAnnotation={visStateActions.setSelectedAnnotation}
+            />
+          ) : null}
           {this.state.rulerDraft && !this.props.readOnly && !this.props.isExport ? (
             <RulerDraftOverlay
               points={this.state.rulerDraft}
@@ -2608,6 +2640,8 @@ export default function MapContainerFactory(
               viewport={this._getAnnotationViewport(mapState, internalViewState)}
               mapIndex={index || 0}
               isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+              // A host that draws its own preview still needs Enter, Esc and Backspace.
+              showPreview={this.props.renderAnnotationOverlay !== false}
               onFinish={this._finishRulerDraft}
               onRemoveLastPoint={this._removeLastRulerDraftPoint}
             />
@@ -2752,6 +2786,7 @@ export default function MapContainerFactory(
             visState.hoverInfo?.layer?.id
           ) ? (
             <MapCoordinateMenu
+              key={this.state.coordinateMenu.text}
               x={this.state.coordinateMenu.x}
               y={this.state.coordinateMenu.y}
               text={this.state.coordinateMenu.text}
@@ -2759,6 +2794,7 @@ export default function MapContainerFactory(
               onAddAnnotation={this._onAddAnnotation}
               onMeasureDistance={this._onMeasureDistance}
               onToggleAnnotations={this._onToggleAnnotations}
+              onLookupLocation={this._isLocationInfoEnabled() ? this._onLookupLocation : undefined}
               onClose={this._closeCoordinateMenu}
             />
           ) : null}

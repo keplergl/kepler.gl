@@ -67,7 +67,16 @@ export type ActionIcons = {
 };
 
 export type EditColorMapFunc = (v: number, i: number) => void;
-export type SetColorUIFunc = (newConfig: NestedPartial<ColorUI>) => void;
+export type SetColorUIFunc<C extends ColorUI = ColorUI> = (newConfig: NestedPartial<C>) => void;
+export type RefreshAdditionalColorPaletteGroupsFunc = (
+  beforeRefresh?: () => Promise<void>
+) => void | Promise<void>;
+
+export type CustomPaletteSaveButtonProps = {
+  className?: string;
+  onClick: (event: React.MouseEvent) => void;
+  disabled: boolean;
+};
 
 /**
  * EditableColorRange
@@ -80,13 +89,23 @@ export type EditableColorRangeProps = {
   editable: boolean;
 };
 
-export type CustomPaletteProps = {
+export type CustomPaletteProps<C extends ColorUI = ColorUI> = {
   customPalette: ColorUI['customPalette'];
-  setColorPaletteUI: SetColorUIFunc;
+  setColorPaletteUI: SetColorUIFunc<C>;
+  /** State and selected range supplied by the parent picker to custom editors. */
+  colorPaletteUI?: C;
+  selectedColorRange?: ColorRange;
+  refreshAdditionalColorPaletteGroups?: RefreshAdditionalColorPaletteGroupsFunc;
+  /** Extra form content before the editor actions. */
+  children?: React.ReactNode;
+  /** Replace the confirm button while retaining the editor's validation. */
+  SaveButton?: React.ComponentType<CustomPaletteSaveButtonProps>;
+  /** Set to false when onApply owns the close step, such as after an async save. */
+  closeOnApply?: boolean;
   showSketcher: number | boolean;
   ordinalDomain?: string[] | number[];
   actionIcons?: ActionIcons;
-  onApply: (e: React.MouseEvent) => void;
+  onApply: (e: React.MouseEvent) => void | Promise<void>;
   onCancel: () => void;
 };
 
@@ -526,11 +545,11 @@ const StyledCategoricalValuePickerWrapper = styled.div.attrs({
   cursor: pointer;
 `;
 
-type StyledCategoricalValuePickerProps = {noBorder: boolean};
+type StyledCategoricalValuePickerProps = {$noBorder: boolean};
 const StyledCategoricalValuePicker = styled.div<StyledCategoricalValuePickerProps>`
   width: fit-content;
   font-size: 11px;
-  border-bottom: ${props => (props.noBorder ? '' : '1px dashed')};
+  border-bottom: ${props => (props.$noBorder ? '' : '1px dashed')};
   cursor: pointer;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -689,7 +708,7 @@ export const CategoricalSelector: React.FC<CategoricalSelectorProps> = ({
     <StyledCategoricalValuePickerWrapper>
       {editable && <Add height="12px" onClick={onOpenDropdown} />}
       <StyledCategoricalValuePicker
-        noBorder={selectedValues.length === 0 || !editable}
+        $noBorder={selectedValues.length === 0 || !editable}
         onClick={onOpenDropdown}
         data-tip
         data-for={`category-values-${index}`}
@@ -834,11 +853,34 @@ export const CategoricalCustomPaletteInput: React.FC<CategoricalCustomPaletteInp
   );
 };
 
-export const BottomAction = ({onCancel, onConfirm, confirmDisabled = false}) => (
+export const BottomAction = ({
+  onCancel,
+  onConfirm,
+  confirmDisabled = false,
+  SaveButton
+}: {
+  onCancel: () => void;
+  onConfirm: (event: React.MouseEvent) => void;
+  confirmDisabled?: boolean;
+  SaveButton?: React.ComponentType<CustomPaletteSaveButtonProps>;
+}) => (
   <StyledButtonContainer>
-    <Button className="confirm-apply__button" small onClick={onConfirm} disabled={confirmDisabled}>
-      Confirm
-    </Button>
+    {SaveButton ? (
+      <SaveButton
+        className="confirm-apply__button"
+        onClick={onConfirm}
+        disabled={confirmDisabled}
+      />
+    ) : (
+      <Button
+        className="confirm-apply__button"
+        small
+        onClick={onConfirm}
+        disabled={confirmDisabled}
+      >
+        Confirm
+      </Button>
+    )}
     <Button link small onClick={onCancel}>
       Cancel
     </Button>
@@ -915,7 +957,10 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
     showSketcher,
     actionIcons = defaultActionIcons,
     onCancel,
-    onApply
+    onApply,
+    children,
+    SaveButton,
+    closeOnApply = true
   }) => {
     const [isSorting, setIsSorting] = useState(false);
     const [paletteDraft, setPaletteDraft] = useState<{
@@ -1064,10 +1109,10 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
         event.stopPropagation();
         event.preventDefault();
         if (error) return;
-        onCancel();
+        if (closeOnApply) onCancel();
         onApply(event);
       },
-      [error, onCancel, onApply]
+      [error, closeOnApply, onCancel, onApply]
     );
 
     const onSortEnd = useCallback(
@@ -1237,9 +1282,15 @@ function CustomPaletteFactory(): React.FC<CustomPaletteProps> {
             </Button>
           </StyledAddStepContainer>
         )}
+        {children}
         <DividerLine />
         {/* Cancel or Confirm Buttons */}
-        <BottomAction onCancel={onCancel} onConfirm={onConfirm} confirmDisabled={Boolean(error)} />
+        <BottomAction
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+          confirmDisabled={Boolean(error)}
+          SaveButton={SaveButton}
+        />
         <Portaled isOpened={showSketcher !== false} left={280} top={-300} onClose={onSwatchClose}>
           <CustomPicker color={colors[Number(showSketcher)]} onChange={onPickerUpdate} />
         </Portaled>

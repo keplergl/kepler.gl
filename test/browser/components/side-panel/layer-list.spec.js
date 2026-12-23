@@ -269,7 +269,10 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
     });
     const [west, south, east, north] = bounds;
 
-    expect(fitBounds).toHaveBeenCalledWith(bounds, {left: sidebarEdge});
+    expect(fitBounds).toHaveBeenCalledWith(
+      bounds,
+      viewport.bearing ? {left: sidebarEdge} : {left: sidebarEdge, top: 48, bottom: 48}
+    );
     expect(fitted.bearing).toBe(viewport.bearing);
     // The basemap constrains the camera to the Mercator world at low zoom.
     expect(fitted.latitude).toBeCloseTo(normalizeViewportProps(fitted).latitude, 6);
@@ -286,6 +289,32 @@ describe('Components -> SidePanel -> LayerPanel -> LayerList', () => {
       expect(x).toBeLessThanOrEqual(viewport.width + 0.01);
       expect(y).toBeGreaterThanOrEqual(-0.01);
       expect(y).toBeLessThanOrEqual(viewport.height + 0.01);
+    }
+  });
+
+  it.each([
+    {name: 'six points', bounds: [-74.08, 40.67, -73.95, 40.78]},
+    {name: 'multipart polygon', bounds: [-74.08, 40.67, -74.03, 40.8]}
+  ])('leaves vertical clearance around $name', async ({bounds}) => {
+    const {viewport, fitBounds} = await zoomToLayer({
+      bounds,
+      sidebarWidth: 300,
+      camera: {width: 1728, height: 767}
+    });
+    const fitted = mapStateReducer(viewport, MapStateActions.fitBounds(...fitBounds.mock.calls[0]));
+    const fittedViewport = new MapView().makeViewport({
+      width: viewport.width,
+      height: viewport.height,
+      viewState: fitted
+    });
+    const [west, south, east, north] = bounds;
+    for (const coordinate of [
+      [west, south],
+      [east, north]
+    ]) {
+      const [, y] = fittedViewport.project(coordinate);
+      expect(y).toBeGreaterThanOrEqual(47.99);
+      expect(y).toBeLessThanOrEqual(viewport.height - 47.99);
     }
   });
 

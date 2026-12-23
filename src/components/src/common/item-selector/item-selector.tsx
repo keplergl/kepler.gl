@@ -86,13 +86,13 @@ export type ItemSelectorProps<Option> = {
   fixedOptions?: ReadonlyArray<Option> | null;
   erasable?: boolean;
   showArrow?: boolean;
-  searchOptions?: (value: any, opt: Option) => any;
+  searchOptions?: (query: string, options: ReadonlyArray<Option>) => ReadonlyArray<Option>;
   searchable?: boolean;
   /** Minimum input length for adding a value outside the suggestions. */
   allowCustomValues?: number;
   displayOption?: string | ((opt: Option) => string);
   getOptionValue?: string | ((opt: Option) => any);
-  filterOption?: string | ((opt: Option) => boolean);
+  filterOption?: string | ((query: string, option: Option) => boolean);
   placement?: string;
   disabled?: boolean;
   isError?: boolean;
@@ -222,6 +222,15 @@ class ItemSelectorUnmemoized extends Component<
 
   _selectItem = item => {
     if (this._preparingSelection) {
+      return;
+    }
+    if (item == null && !this.props.multiSelect) {
+      // Enter without a highlighted option closes the list and keeps the current value.
+      // Clearing a value goes through _onErase.
+      if (this.props.closeOnSelect) {
+        this._hideTypeahead();
+        this.root.current?.focus();
+      }
       return;
     }
     const getValue = Accessor.generateOptionToStringFor(
@@ -393,6 +402,7 @@ class ItemSelectorUnmemoized extends Component<
         aria-labelledby={this.props['aria-labelledby']}
         aria-expanded={this.props.multiSelect ? undefined : this.state.showTypeahead}
         aria-disabled={this.props.multiSelect ? undefined : Boolean(disabled)}
+        aria-invalid={this.props.isError || undefined}
         onKeyDown={this._handleKeyDown}
       >
         <div style={{position: 'relative'}}>
