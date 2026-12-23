@@ -350,6 +350,8 @@ export interface MapContainerProps {
   primary?: boolean; // primary one will be reporting its size to appState
   readOnly?: boolean;
   isExport?: boolean;
+  /** Set to false when the host renders its own annotations and ruler preview. Defaults to true. */
+  renderAnnotationOverlay?: boolean;
   /** Omit basemap/CSS fills while preserving transparent export pixels. */
   transparentBackground?: boolean;
   // onMapStyleLoaded?: (map: maplibregl.Map | ReturnType<MapRef['getMap']> | null) => void;
@@ -2572,38 +2574,40 @@ export default function MapContainerFactory(
               onSelect={visStateActions.setSelectedFeature}
             />
           ) : null}
-          <AnnotationOverlay
-            annotations={visState.annotations}
-            readoutValues={getAnnotationReadoutValues(
-              visState.annotations,
-              visState,
-              this.props.animationTimeMs
-            )}
-            animationTimeMs={this.props.animationTimeMs}
-            getAnnotationOpacity={annotationId =>
-              getLayerZoomOpacityFactor(
-                getZoomOpacityAnnotationTargetId(annotationId),
-                annotationZoom,
-                interactionConfig
-              )
-            }
-            selectedAnnotationId={visState.selectedAnnotationId}
-            isEditingAnnotationText={visState.isEditingAnnotationText}
-            isAnnotationMode={
-              Boolean(mapControls?.annotation?.active) &&
-              !this.props.readOnly &&
-              !this.state.rulerDraft
-            }
-            // While drawing a ruler, clicks on existing annotations place points instead.
-            isInteractive={!this.state.rulerDraft}
-            mapIndex={index || 0}
-            viewport={this._getAnnotationViewport(mapState, internalViewState)}
-            isGlobeEnabled={Boolean(mapState.globe?.enabled)}
-            pickWorldPosition={this._pickWorldPosition}
-            pickElevation={this._pickAnnotationElevation}
-            updateAnnotation={visStateActions.updateAnnotation}
-            setSelectedAnnotation={visStateActions.setSelectedAnnotation}
-          />
+          {this.props.renderAnnotationOverlay !== false ? (
+            <AnnotationOverlay
+              annotations={visState.annotations}
+              readoutValues={getAnnotationReadoutValues(
+                visState.annotations,
+                visState,
+                this.props.animationTimeMs
+              )}
+              animationTimeMs={this.props.animationTimeMs}
+              getAnnotationOpacity={annotationId =>
+                getLayerZoomOpacityFactor(
+                  getZoomOpacityAnnotationTargetId(annotationId),
+                  annotationZoom,
+                  interactionConfig
+                )
+              }
+              selectedAnnotationId={visState.selectedAnnotationId}
+              isEditingAnnotationText={visState.isEditingAnnotationText}
+              isAnnotationMode={
+                Boolean(mapControls?.annotation?.active) &&
+                !this.props.readOnly &&
+                !this.state.rulerDraft
+              }
+              // While drawing a ruler, clicks on existing annotations place points instead.
+              isInteractive={!this.state.rulerDraft}
+              mapIndex={index || 0}
+              viewport={this._getAnnotationViewport(mapState, internalViewState)}
+              isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+              pickWorldPosition={this._pickWorldPosition}
+              pickElevation={this._pickAnnotationElevation}
+              updateAnnotation={visStateActions.updateAnnotation}
+              setSelectedAnnotation={visStateActions.setSelectedAnnotation}
+            />
+          ) : null}
           {this.state.rulerDraft && !this.props.readOnly && !this.props.isExport ? (
             <RulerDraftOverlay
               points={this.state.rulerDraft}
@@ -2611,6 +2615,8 @@ export default function MapContainerFactory(
               viewport={this._getAnnotationViewport(mapState, internalViewState)}
               mapIndex={index || 0}
               isGlobeEnabled={Boolean(mapState.globe?.enabled)}
+              // A host that draws its own preview still needs Enter, Esc and Backspace.
+              showPreview={this.props.renderAnnotationOverlay !== false}
               onFinish={this._finishRulerDraft}
               onRemoveLastPoint={this._removeLastRulerDraftPoint}
             />
