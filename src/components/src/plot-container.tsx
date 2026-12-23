@@ -28,6 +28,7 @@ import {
   setExportImageSetting
 } from '@kepler.gl/actions';
 import {mapFieldsSelector} from './kepler-gl';
+import {scaleZoomOpacityForVideoExport} from './modals/hubble-utils';
 
 const CLASS_FILTER = [
   'maplibregl-control-container',
@@ -597,6 +598,11 @@ export default function PlotContainerFactory(
         deckRenderCallbacks,
         visState: {
           ...mapFields.visState,
+          // Layers and annotations fade by the export zoom, so move the stops with it.
+          interactionConfig: scaleZoomOpacityForVideoExport(
+            mapFields.visState.interactionConfig,
+            newMapState.zoomOffset
+          ),
           effects: plotEffects
         },
         // allow overriding the legend panel logo in export

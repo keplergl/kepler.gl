@@ -38,13 +38,16 @@ import MapContainerFactory from './map-container';
 import {TiltInterpolator, ViewModeTransition} from './map/view-mode-transition';
 import LayerHoverInfoFactory from './map/layer-hover-info';
 import {getFlatExportLayers} from './modals/hubble-utils';
-import {StateWFiles} from 'test/helpers/mock-state';
+import {mockKeplerProps, StateWFiles} from 'test/helpers/mock-state';
+import {plotContainerSelector} from './kepler-gl';
+import PlotContainerFactory from './plot-container';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
 import {MAX_RULER_DRAFT_POINTS, releaseRulerDraft} from './annotations/annotation-ruler-draft';
 import {DEFAULT_RULER_SMOOTHING} from '@kepler.gl/utils';
 import {
   computeDeckLayers,
+  getZoomOpacityAnnotationTargetId,
   INITIAL_MAP_STATE,
   INITIAL_MAP_STYLE,
   INITIAL_UI_STATE,
@@ -1623,6 +1626,88 @@ describe('annotation placement during map initialization', () => {
     expect(container.querySelector('[data-annotation-part="shape"]')).toBeInTheDocument();
     expect(screen.getByTestId('ruler-draft-overlay')).toBeInTheDocument();
   });
+
+  test.each([2, 0.5])(
+    'an image export at scale %s keeps the on-screen zoom fade of layers and annotations',
+    scale => {
+      const {longitude, latitude} = INITIAL_MAP_STATE;
+      const layer = StateWFiles.visState.layers.find(({type}) => type === 'point')!;
+      const annotated = visStateUpdaters.addAnnotationUpdater(
+        StateWFiles.visState,
+        addAnnotation({anchorPoint: [longitude, latitude]})
+      );
+      const stops = {appear: 4, full: 8, fade: 9, gone: 11};
+      const layerIds = [layer.id, getZoomOpacityAnnotationTargetId(annotated.annotations[0].id)];
+      const visState = {
+        ...annotated,
+        interactionConfig: {
+          ...annotated.interactionConfig,
+          zoomOpacity: {
+            id: 'zoomOpacity',
+            label: 'zoomOpacity',
+            enabled: true,
+            config: {controllers: [{id: 'fade', layerIds, stops}]}
+          }
+        }
+      };
+      let mapProps: any;
+      const Pane = props => {
+        mapProps = props;
+        return <MapContainer {...props} />;
+      };
+      const Plot = PlotContainerFactory(Pane as any, Empty as any);
+      const opacities = (zoom: number, exported: boolean) => {
+        const mapState = {...INITIAL_MAP_STATE, width: 800, height: 600, zoom};
+        const props = plotContainerSelector({...mockKeplerProps, mapState, visState} as any);
+        const {container, unmount} = render(
+          <ThemeProvider theme={theme}>
+            <IntlProvider locale="en" messages={messages.en}>
+              {exported ? (
+                <Plot
+                  {...props}
+                  splitMaps={[]}
+                  imageSize={{
+                    imageW: 800 * scale,
+                    imageH: 600 * scale,
+                    scale,
+                    zoomOffset: Math.log2(scale)
+                  }}
+                  setExportImageSetting={jest.fn()}
+                />
+              ) : (
+                <MapViewStateContextProvider mapState={mapState}>
+                  <Pane {...props.mapFields} index={0} />
+                </MapViewStateContextProvider>
+              )}
+            </IntlProvider>
+          </ThemeProvider>
+        );
+        const shape = container.querySelector<HTMLElement>('[data-annotation-part="shape"]');
+        const deckLayers: any[] = computeDeckLayers(mapProps, {
+          layersForDeck: {[layer.id]: true}
+        });
+        const deckLayer = deckLayers.find(({id}) => id === layer.id);
+        const result = {
+          zoom: mapProps.mapState.zoom,
+          annotation: Number(shape?.style.opacity),
+          layer: deckLayer.props.opacity,
+          layerVisible: deckLayer.props.visible
+        };
+        unmount();
+        return result;
+      };
+
+      // On screen: partly faded in, fully shown, partly faded out, then hidden.
+      const annotationOpacity = [5, 8, 10, 11].map(zoom => {
+        const live = opacities(zoom, false);
+        const exported = opacities(zoom, true);
+        // The projection keeps the export zoom; only the fade matches the screen.
+        expect(exported).toEqual({...live, zoom: zoom + Math.log2(scale)});
+        return live.annotation;
+      });
+      expect(annotationOpacity).toEqual([0.25, 1, 0.5, 0]);
+    }
+  );
 
   test.each([
     [0, 0],
