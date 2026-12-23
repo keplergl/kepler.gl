@@ -542,18 +542,16 @@ export default function PlotContainerFactory(
       };
 
       // Independent split panes read their own camera from the view-state context.
-      // Override only the requested fields in each pane and keep the export zoom scale.
-      if (
-        Object.keys(cameraOverride).length &&
-        mapState.isSplit &&
-        !mapState.isViewportSynced &&
-        mapState.splitMapViewports?.length
-      ) {
+      // Give each pane the exported size, which layers use to decide what is in view.
+      // Override only the requested camera fields and keep the export zoom scale.
+      if (mapState.isSplit && !mapState.isViewportSynced && mapState.splitMapViewports?.length) {
         return {
           ...baseMapState,
           splitMapViewports: mapState.splitMapViewports.map(viewport => ({
             ...viewport,
             ...cameraOverride,
+            width,
+            height,
             ...(cameraOverride.zoom === undefined ? {} : {zoom: baseMapState.zoom})
           }))
         };

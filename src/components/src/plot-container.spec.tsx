@@ -310,6 +310,48 @@ test('an explicit camera applies to both independent export panes without changi
   expect(splitMapViewports[1].longitude).toBe(5);
 });
 
+test('independent export panes use the exported pane size and keep their own cameras', () => {
+  type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
+  const cameras: Record<number, object> = {};
+  const Plot = PlotContainerFactory(
+    ({index = 0}: MapProps) => {
+      cameras[index] = React.useContext(MapViewStateContext).getInternalViewState(index);
+      return <div />;
+    },
+    ({children}: React.PropsWithChildren) => <>{children}</>
+  );
+  const splitMapViewports = [
+    {latitude: 1, longitude: 2, zoom: 3, width: 400, height: 600},
+    {latitude: 4, longitude: 5, zoom: 6, width: 400, height: 600}
+  ];
+  const props = plotContainerSelector(mockKeplerProps);
+  render(
+    <Plot
+      {...props}
+      mapFields={{
+        ...props.mapFields,
+        mapState: {
+          ...props.mapFields.mapState,
+          isSplit: true,
+          isViewportSynced: false,
+          splitMapViewports
+        }
+      }}
+      splitMaps={[{layers: {}}, {layers: {}}]}
+      imageSize={{imageW: 1600, imageH: 1200, scale: 2, zoomOffset: 1}}
+      setExportImageSetting={jest.fn()}
+    />,
+    {wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>}
+  );
+  // Layers such as clusters only cover this size, so the live pane size would cut them off.
+  expect(cameras[0]).toMatchObject({latitude: 1, longitude: 2, width: 800, height: 1200});
+  expect(cameras[1]).toMatchObject({latitude: 4, longitude: 5, width: 800, height: 1200});
+  expect(splitMapViewports.map(({width, height}) => [width, height])).toEqual([
+    [400, 600],
+    [400, 600]
+  ]);
+});
+
 describe('export camera updates through the reducer', () => {
   type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
   type CustomMapState = ReturnType<typeof setExportImageSetting>['payload']['customMapState'];
