@@ -389,9 +389,14 @@ for (const minify of [false, true]) {
 
 // Fresh worktrees often reuse node_modules without running bootstrap, which is
 // the only other step that generates the Excel worker.
-test.each(['demo-app', 'demo-app-sqlrooms'])(
-  '%s dev server starts from a checkout without a generated Excel worker',
-  name => {
+test.each([
+  ['demo-app', '--start'],
+  ['demo-app', '--build'],
+  ['demo-app-sqlrooms', '--start'],
+  ['demo-app-sqlrooms', '--build']
+])(
+  '%s %s works from a checkout without a generated Excel worker',
+  (name, mode) => {
     const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-demo-'));
     try {
       const demo = path.join(checkout, 'examples', name);
@@ -411,8 +416,8 @@ test.each(['demo-app', 'demo-app-sqlrooms'])(
       }
       fs.symlinkSync(path.join(root, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
 
-      // Stub the demo's separately installed dependencies. When the config asks
-      // for a dev context, bundle the worker import and exit before serving.
+      // Stub the demo's separately installed dependencies. When the config
+      // starts bundling, bundle only the worker import and exit before serving.
       const modules = path.join(demo, 'node_modules');
       const stub = (dependency, contents) => {
         write(path.join(modules, dependency, 'package.json'), '{"main": "index.js"}');
@@ -422,7 +427,7 @@ test.each(['demo-app', 'demo-app-sqlrooms'])(
       stub('@dotenv-run/esbuild', 'exports.dotenvRun = () => ({});');
       stub(
         'esbuild',
-        `exports.context = async () => {
+        `exports.build = exports.context = async () => {
           await require(${JSON.stringify(require.resolve('esbuild'))}).build({
             stdin: {
               contents: "import '#excel-worker-url'",
@@ -438,7 +443,7 @@ test.each(['demo-app', 'demo-app-sqlrooms'])(
       );
       write(path.join(modules, '.bin/tailwindcss'), '#!/bin/sh\n', {mode: 0o755});
 
-      const output = execFileSync(process.execPath, ['esbuild.config.mjs', '--start'], {
+      const output = execFileSync(process.execPath, ['esbuild.config.mjs', mode], {
         cwd: demo,
         env: {...process.env, NODE_ENV: 'local'},
         encoding: 'utf8',
