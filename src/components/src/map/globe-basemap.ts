@@ -39,5 +39,6 @@ export function getCustomGlobeBasemapLayers(
   const {mapState} = context;
   const {globe} = mapState;
   if (!customGlobeBasemap || !globe?.enabled || !globe.config?.basemap) return undefined;
-  return customGlobeBasemap.getLayers(context);
+  // Untyped hosts may return nothing. Undefined would restore the stock tiles without their credits.
+  return customGlobeBasemap.getLayers(context) ?? [];
 }

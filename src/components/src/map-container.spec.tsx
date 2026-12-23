@@ -315,6 +315,18 @@ describe('globe view transitions', () => {
     expect(getLayers).not.toHaveBeenCalled();
   });
 
+  test.each([undefined, null, []])(
+    'keeps the stock tiles hidden when a custom globe basemap returns %p',
+    layers => {
+      const map = setup({customGlobeBasemap: {getLayers: () => layers}}, {startOnGlobe: true});
+      const ids = map.props().layers.map(layer => layer.id);
+      expect(ids).toContain('globe-background');
+      expect(
+        ids.some(id => id.startsWith('globe-basemap-') || id.startsWith('globe-satellite-'))
+      ).toBe(false);
+    }
+  );
+
   test('omits custom basemaps in transparent exports and restores them in opaque exports', () => {
     const custom = new ScatterplotLayer({id: 'host-basemap'});
     const getLayers = jest.fn(() => [custom]);
