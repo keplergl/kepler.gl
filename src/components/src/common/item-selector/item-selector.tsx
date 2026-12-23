@@ -86,13 +86,13 @@ export type ItemSelectorProps<Option> = {
   fixedOptions?: ReadonlyArray<Option> | null;
   erasable?: boolean;
   showArrow?: boolean;
-  searchOptions?: (value: any, opt: Option) => any;
+  searchOptions?: (query: string, options: ReadonlyArray<Option>) => ReadonlyArray<Option>;
   searchable?: boolean;
   /** Minimum input length for adding a value outside the suggestions. */
   allowCustomValues?: number;
   displayOption?: string | ((opt: Option) => string);
   getOptionValue?: string | ((opt: Option) => any);
-  filterOption?: string | ((opt: Option) => boolean);
+  filterOption?: string | ((query: string, option: Option) => boolean);
   placement?: string;
   disabled?: boolean;
   isError?: boolean;
