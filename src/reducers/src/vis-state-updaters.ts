@@ -2330,6 +2330,13 @@ export function setAnimationConfigUpdater(
       return state;
     }
     const newFilter = {...filter, ...config};
+    // Ignore updates meant for a filter on other datasets
+    const configDataIds = toArray(newFilter.dataId);
+    if (!toArray(filter.dataId).some(dataId => configDataIds.includes(dataId))) {
+      return state;
+    }
+    // An animation update must not reassign the datasets the filter applies to
+    newFilter.dataId = filter.dataId;
     return applyFilterConfigUpdater(state, applyFilterConfig(filter.id, newFilter));
   } else {
     return {
