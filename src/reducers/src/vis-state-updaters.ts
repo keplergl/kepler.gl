@@ -212,6 +212,7 @@ import {
   Feature,
   InteractionConfig,
   AnimationConfig,
+  ColorRange,
   Editor,
   Field,
   LayerTextLabel,
@@ -676,6 +677,12 @@ export function applyLayerConfigUpdater(
   }
   if (!isEqual(serializedOldLayer, serializedNewLayer)) {
     const changed = pickChangedProps(serializedOldLayer.config, serializedNewLayer.config);
+    // Compare before the updates below, which may change the old layer in place.
+    const changedRanges = Object.values(oldLayer.visualChannels)
+      .map(({range}) => range)
+      .filter(
+        range => !isEqual(oldLayer.config.visConfig[range], newLayer.config.visConfig[range])
+      );
 
     if ('visConfig' in changed) {
       if (changed.visConfig) {
@@ -691,12 +698,18 @@ export function applyLayerConfigUpdater(
       const channel = oldLayer.visualChannels[channelName];
       const channelPropNames = VISUAL_CHANNEL_PROP_TYPES.map(prop => channel[prop]);
       if (channelPropNames.some(prop => prop in changed)) {
+        // A color range edited together with the field already describes the new field's values.
+        const hasNewColorRange =
+          channel.channelScaleType === CHANNEL_SCALES.color &&
+          channel.field in changed &&
+          changedRanges.includes(channel.range);
         nextState = layerVisualChannelChangeUpdater(
           nextState,
           layerVisualChannelConfigChange(
             oldLayer,
             pick(newLayer.config, channelPropNames),
-            channelName
+            channelName,
+            hasNewColorRange ? pick(newLayer.config.visConfig, [channel.range]) : undefined
           )
         );
         for (const prop of channelPropNames) {
@@ -1409,11 +1422,13 @@ export function layerVisualChannelChangeUpdater(
   const idx = state.layers.findIndex(l => l.id === oldLayer.id);
   const visualChannel = oldLayer.visualChannels[channel];
   // Read the old field before updateLayerConfig, which may change the layer in place.
-  const patternFieldChanged =
-    visualChannel?.channelScaleType === CHANNEL_SCALES.pattern &&
+  const fieldChanged =
+    Boolean(visualChannel) &&
     !newVisConfig &&
     Object.prototype.hasOwnProperty.call(newConfig, visualChannel.field) &&
     newConfig[visualChannel.field]?.name !== oldLayer.config[visualChannel.field]?.name;
+  const patternFieldChanged =
+    fieldChanged && visualChannel.channelScaleType === CHANNEL_SCALES.pattern;
   let newLayer = oldLayer.updateLayerConfig(newConfig);
   if (newVisConfig) newLayer = newLayer.updateLayerVisConfig(newVisConfig);
   if (patternFieldChanged) {
@@ -1429,6 +1444,28 @@ export function layerVisualChannelChangeUpdater(
 
   newLayer.updateLayerVisualChannel(dataset, channel);
 
+  // A custom ordinal colorMap names the old field's values, and values without a color are
+  // transparent: assign the same colors to the new field's values.
+  let customPalette: ColorRange | undefined;
+  if (fieldChanged && visualChannel.channelScaleType === CHANNEL_SCALES.color) {
+    const {field, scale, domain, range} = visualChannel;
+    const colorRange = newLayer.config.visConfig[range];
+    if (
+      newLayer.config[field] &&
+      newLayer.config[scale] === SCALE_TYPES.customOrdinal &&
+      colorRange?.colorMap
+    ) {
+      customPalette = initCustomPaletteByCustomScale({
+        scale: SCALE_TYPES.customOrdinal,
+        field: newLayer.config[field],
+        ordinalDomain: newLayer.config[domain],
+        range: {...colorRange, colorMap: undefined},
+        colorBreaks: null
+      });
+      newLayer = newLayer.updateLayerVisConfig({[range]: customPalette});
+    }
+  }
+
   // calling update animation domain first to merge all layer animation domain
   let updatedState = updateAnimationDomain(state);
 
@@ -1438,7 +1475,11 @@ export function layerVisualChannelChangeUpdater(
       colorRangeConfig: {
         ...newLayer.config.colorUI[visualChannel.range].colorRangeConfig,
         customBreaks: false
-      }
+      },
+      // colorUI merges customPalette into the previous draft: clear the old field's metadata
+      ...(customPalette
+        ? {customPalette: {colorLegends: undefined, reversed: undefined, ...customPalette}}
+        : {})
     });
 
     updatedState = {
