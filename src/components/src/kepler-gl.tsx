@@ -269,6 +269,7 @@ export const plotContainerSelector = (props: KeplerGLProps) => ({
   charts: props.uiState.exportImage.charts,
   transparentBackground: props.uiState.exportImage.transparentBackground,
   center: props.uiState.exportImage.center,
+  customMapState: props.uiState.exportImage.customMapState,
   imageSize: props.uiState.exportImage.imageSize,
   escapeXhtmlForWebpack: props.uiState.exportImage.escapeXhtmlForWebpack,
 

@@ -60,6 +60,7 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   layer.updateLayerVisConfig({
     colorRange: {...layer.config.visConfig.colorRange, colors: ['#ff0000', '#0000ff']}
   });
+  const onSelectScale = jest.fn();
   const options = [
     {label: 'Quantize', value: SCALE_TYPES.quantize},
     {label: 'Custom Breaks', value: SCALE_TYPES.custom}
@@ -69,6 +70,7 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
     const [, update] = React.useReducer(value => value + 1, 0);
     const {colorField, colorScale, colorDomain, visConfig, colorUI} = layer.config;
     const onSelect = React.useCallback<OnSelectFunc>((scale, range) => {
+      onSelectScale(scale, range);
       layer.updateLayerConfig({colorScale: scale});
       if (range) {
         layer.updateLayerVisConfig({colorRange: range});
@@ -122,6 +124,11 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   await user.tab({shift: true});
   expect(firstBoundary).toHaveFocus();
   expect(screen.getByRole('button', {name: 'Confirm'})).toBeVisible();
+  onSelectScale.mockClear();
+  await user.click(screen.getByRole('button', {name: 'Confirm'}));
+  expect(onSelectScale).toHaveBeenCalledWith(SCALE_TYPES.custom, expect.anything());
+  expect(onSelectScale).not.toHaveBeenCalledWith(SCALE_TYPES.quantize, expect.anything());
+  expect(layer.config.colorScale).toBe(SCALE_TYPES.custom);
 });
 
 test('opts into layer tooltip fields and can restore dataset defaults', async () => {
@@ -275,7 +282,11 @@ async function renderSwitchableDatasets(alternativeColumns: string[]) {
   });
 
   function Configurator() {
-    const [state, setState] = React.useState<VisState>({...INITIAL_VIS_STATE, datasets, layers: [layer]});
+    const [state, setState] = React.useState<VisState>({
+      ...INITIAL_VIS_STATE,
+      datasets,
+      layers: [layer]
+    });
     return (
       <LayerConfigurator
         layer={state.layers[0]}
@@ -916,6 +927,12 @@ test('disables the GeoJSON fill pattern when polygon fill is off', async () => {
   expect(spinbuttons).toHaveLength(3);
   spinbuttons.forEach(input => expect(input.closest('[inert]')).not.toBeNull());
   expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeDisabled();
+
+  const fillGroup = screen.getByText('Fill Color').closest('.layer-config-group') as HTMLElement;
+  fireEvent.click(within(fillGroup).getByRole('checkbox'));
+  expect(group).not.toHaveClass('disabled');
+  spinbuttons.forEach(input => expect(input.closest('[inert]')).toBeNull());
+  expect(within(group).getByRole('checkbox', {name: 'Fill behind pattern'})).toBeEnabled();
 });
 
 async function renderPatternByFieldConfigurator(
@@ -990,9 +1007,7 @@ async function renderPatternByFieldConfigurator(
 
 const pickPattern = (row: HTMLElement, current: string, next: string) => {
   fireEvent.click(within(row).getByText(current));
-  fireEvent.click(
-    within(document.querySelector('.list-selector') as HTMLElement).getByTitle(next)
-  );
+  fireEvent.click(within(document.querySelector('.list-selector') as HTMLElement).getByTitle(next));
 };
 
 test('Fill pattern offers a field to pick patterns from, even with a solid fill', async () => {
@@ -1021,9 +1036,9 @@ test('Fill pattern by a category lists patterns per value and saves edits as ass
       } as any)
   );
   // The layer-wide pattern becomes the pattern for values in no row.
-  const otherRow = within(group).getByText('Other values').closest(
-    '.fill-pattern-by-value__row'
-  ) as HTMLElement;
+  const otherRow = within(group)
+    .getByText('Other values')
+    .closest('.fill-pattern-by-value__row') as HTMLElement;
   expect(within(otherRow).getByText('Solid')).toBeInTheDocument();
   const rows = () =>
     Array.from(group.querySelectorAll('.fill-pattern-by-value__row')).slice(0, -1) as HTMLElement[];
@@ -1678,10 +1693,7 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
   const modes = screen.getByRole('group', {name: 'Edit on map'});
   expect(within(modes).getByRole('button', {name: 'Off'})).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(within(modes).getByRole('button', {name: 'Warp'}));
-  expect(within(modes).getByRole('button', {name: 'Warp'})).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  expect(within(modes).getByRole('button', {name: 'Warp'})).toHaveAttribute('aria-pressed', 'true');
   expect(other.config.visConfig.editBounds).toBe(false);
   fireEvent.click(screen.getByRole('button', {name: 'Refine to 5 × 5'}));
   expect(layer.config.visConfig.warpGrid.points).toHaveLength(25);

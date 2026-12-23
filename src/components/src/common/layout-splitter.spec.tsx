@@ -13,8 +13,8 @@ jest.mock('@kepler.gl/utils', () => ({
 
 // jsdom does not implement PointerEvent or pointer capture. Supply only the
 // missing browser surface; dispatch real DOM events through React's handlers.
-function pointer(target: HTMLElement, type: string, clientX: number, clientY: number) {
-  const event = new MouseEvent(type, {bubbles: true, cancelable: true, clientX, clientY});
+function pointer(target: HTMLElement, type: string, clientX: number, clientY: number, button = 0) {
+  const event = new MouseEvent(type, {bubbles: true, cancelable: true, clientX, clientY, button});
   Object.defineProperty(event, 'pointerId', {value: 7});
   fireEvent(target, event);
   return event;
@@ -102,6 +102,17 @@ describe('LayoutSplitter pointer interaction', () => {
       expect(props.onRelease).toHaveBeenCalledWith(100);
     }
   );
+
+  test.each([1, 2])('ignores a drag started with mouse button %s', button => {
+    const {splitter, props} = setup();
+    const down = pointer(splitter, 'pointerdown', 200, 100, button);
+    pointer(splitter, 'pointermove', 400, 100, button);
+    pointer(splitter, 'pointerup', 400, 100, button);
+    expect(down.defaultPrevented).toBe(false);
+    expect(splitter.setPointerCapture).not.toHaveBeenCalled();
+    expect(props.onMove).not.toHaveBeenCalled();
+    expect(props.onRelease).not.toHaveBeenCalled();
+  });
 
   test('ignores idle moves/releases and does not emit redundant controlled values', () => {
     const {splitter, props} = setup();

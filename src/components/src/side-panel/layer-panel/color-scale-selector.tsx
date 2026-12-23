@@ -341,6 +341,7 @@ function ColorScaleSelectorFactory(
           colorField: field,
           dataset,
           colorUIConfig,
+          range,
           colorBreaks,
           isCustomBreaks,
           allBins,

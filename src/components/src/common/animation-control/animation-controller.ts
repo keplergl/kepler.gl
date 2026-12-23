@@ -346,7 +346,7 @@ function AnimationControllerFactory(): typeof AnimationControllerType {
             this._pauseAnimation,
             this._resetAnimation,
             this.props.timeline,
-            this.props.setTimelineValue
+            this.props.updateAnimation || this.props.setTimelineValue
           )
         : null;
     }

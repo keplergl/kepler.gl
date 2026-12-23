@@ -797,7 +797,7 @@ class KeplerTable<F extends Field = Field> {
    * @param layers
    * @param opt
    */
-  filterTable(filters: Filter[], layers: Layer[], opt?: FilterDatasetOpt): KeplerTable<Field> {
+  filterTable(filters: Filter[], layers: Layer[], opt?: FilterDatasetOpt): this {
     const {dataContainer, id: dataId, filterRecord: oldFilterRecord, fields} = this;
 
     // if there is no filters
@@ -863,7 +863,7 @@ class KeplerTable<F extends Field = Field> {
    * @param filters
    * @param layers
    */
-  filterTableCPU(filters: Filter[], layers: Layer[]): KeplerTable<Field> {
+  filterTableCPU(filters: Filter[], layers: Layer[]): this {
     const opt = {
       cpuOnly: true,
       ignoreDomain: true
@@ -1285,7 +1285,7 @@ export function showAllTableColumns(dataset: KeplerTable<Field>): KeplerTable<Fi
   return copyTableAndUpdate(dataset, {hiddenColumns: []});
 }
 
-export function copyTable(original: KeplerTable<Field>): KeplerTable<Field> {
+export function copyTable<T extends KeplerTable<Field>>(original: T): T {
   return Object.assign(Object.create(Object.getPrototypeOf(original)), original);
 }
 
@@ -1293,12 +1293,12 @@ export function copyTable(original: KeplerTable<Field>): KeplerTable<Field> {
  * @type
  * @returns
  */
-export function copyTableAndUpdate(
-  original: KeplerTable<Field>,
-  options: Partial<KeplerTable<Field>> = {}
-): KeplerTable<Field> {
+export function copyTableAndUpdate<T extends KeplerTable<Field>>(
+  original: T,
+  options: Partial<T> = {}
+): T {
   return Object.entries(options).reduce((acc, entry) => {
-    acc[entry[0]] = entry[1];
+    (acc as KeplerTable<Field>)[entry[0]] = entry[1];
     return acc;
   }, copyTable(original));
 }

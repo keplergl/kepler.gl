@@ -24,7 +24,7 @@ const layerEnd = jest.fn();
 const effectStart = jest.fn();
 const effectEnd = jest.fn();
 const LayerHeader = jest.fn(() => null);
-const GroupHeader = jest.fn(() => null);
+const GroupHeader = jest.fn((_props: unknown) => null);
 const Context = DndContextFactory(LayerHeader, GroupHeader);
 const state = {
   datasets: {},
@@ -194,11 +194,9 @@ describe('core drag-and-drop context', () => {
       onDragStart: layerStart,
       onDragEnd: layerEnd
     } as never);
-    render(<Context visState={state} />);
-    expect(GroupHeader).toHaveBeenCalledWith(
-      expect.objectContaining({layerGroup: group}),
-      undefined
-    );
+    const {container} = render(<Context visState={state} />);
+    expect(container.querySelector('[aria-hidden="true"]')).toHaveAttribute('inert');
+    expect(GroupHeader.mock.calls[0][0]).toEqual(expect.objectContaining({layerGroup: group}));
     expect(LayerHeader).not.toHaveBeenCalled();
   });
 });

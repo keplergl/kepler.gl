@@ -4,9 +4,11 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import styled from 'styled-components';
 import copy from 'copy-to-clipboard';
+import {useIntl} from 'react-intl';
 import {FormattedMessage} from '@kepler.gl/localization';
 
 import {formatMapCoordinate} from './coordinate-info';
+import type {LocationInfo} from '../geocoder/reverse-geocode';
 import {
   AnnotationText,
   Base,
@@ -14,7 +16,8 @@ import {
   Checkmark,
   Copy,
   EyeSeen,
-  EyeUnseen
+  EyeUnseen,
+  MapPin
 } from '../common/icons';
 
 const RulerIcon = (props: Partial<BaseProps>) => (
@@ -197,6 +200,32 @@ export function coordinateMenuFromClick(
   return {x, y, text, coordinate: [lngLat[0], lngLat[1]]};
 }
 
+const LocationLabel = styled.span`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 240px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+`;
+
+const LocationArea = styled.span`
+  color: ${props => props.theme.subtextColor};
+  font-size: 11px;
+`;
+
+type LocationLookup =
+  | {status: 'idle' | 'loading' | 'empty' | 'error'}
+  | {status: 'found'; info: LocationInfo};
+
+const LOCATION_MESSAGE_IDS = {
+  idle: 'interactions.locationInfo',
+  loading: 'interactions.locationInfoLoading',
+  empty: 'interactions.locationInfoEmpty',
+  error: 'interactions.locationInfoError'
+};
+
 const StyledMenu = styled.div`
   position: absolute;
   z-index: 99;
@@ -247,6 +276,8 @@ export type MapCoordinateMenuProps = {
   onAddAnnotation?: () => void;
   onMeasureDistance?: () => void;
   onToggleAnnotations?: () => void;
+  /** Find what is at the clicked point. The item is hidden without it. */
+  onLookupLocation?: (locale: string) => Promise<LocationInfo | null>;
 };
 
 const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
@@ -261,12 +292,24 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
   annotationsVisible = true,
   onAddAnnotation,
   onMeasureDistance,
-  onToggleAnnotations
+  onToggleAnnotations,
+  onLookupLocation
 }) => {
+  const intl = useIntl();
   const menuRef = useRef<HTMLDivElement>(null);
   const [shift, setShift] = useState({x: MENU_OPEN_OFFSET_PX, y: MENU_OPEN_OFFSET_PX});
   const [interactive, setInteractive] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'coordinates' | 'location' | null>(null);
+  const [location, setLocation] = useState<LocationLookup>({status: 'idle'});
+  const mountedRef = useRef(true);
+  const canLookupLocation = Boolean(onLookupLocation);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const node = menuRef.current;
@@ -287,6 +330,8 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
     y,
     text,
     copied,
+    location,
+    canLookupLocation,
     showCopy,
     showAddAnnotation,
     showMeasureDistance,
@@ -335,7 +380,32 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
       return;
     }
     if (copy(text)) {
-      setCopied(true);
+      setCopied('coordinates');
+    }
+  };
+
+  const onLocationClick = async () => {
+    if (location.status === 'found') {
+      const {name, area} = location.info;
+      if (!copied && copy(area ? `${name}, ${area}` : name)) {
+        setCopied('location');
+      }
+      return;
+    }
+    // Only a failed lookup is worth repeating for the same point.
+    if (!onLookupLocation || location.status === 'loading' || location.status === 'empty') {
+      return;
+    }
+    setLocation({status: 'loading'});
+    let next: LocationLookup;
+    try {
+      const info = await onLookupLocation(intl.locale);
+      next = info ? {status: 'found', info} : {status: 'empty'};
+    } catch {
+      next = {status: 'error'};
+    }
+    if (mountedRef.current) {
+      setLocation(next);
     }
   };
 
@@ -357,14 +427,51 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
     >
       {showCopy && text ? (
         <button type="button" role="menuitem" onClick={onCopy}>
-          {copied ? (
+          {copied === 'coordinates' ? (
             <Checkmark height="14px" aria-hidden={true} />
           ) : (
             <Copy height="14px" aria-hidden={true} />
           )}
           <FormattedMessage
-            id={copied ? 'interactions.coordinateCopied' : 'interactions.copyCoordinate'}
+            id={
+              copied === 'coordinates'
+                ? 'interactions.coordinateCopied'
+                : 'interactions.copyCoordinate'
+            }
           />
+        </button>
+      ) : null}
+      {canLookupLocation ? (
+        <button
+          type="button"
+          role="menuitem"
+          aria-disabled={location.status === 'loading' || location.status === 'empty'}
+          title={
+            location.status === 'found'
+              ? intl.formatMessage({id: 'interactions.copyLocation'})
+              : undefined
+          }
+          onClick={onLocationClick}
+        >
+          {copied === 'location' ? (
+            <Checkmark height="14px" aria-hidden={true} />
+          ) : location.status === 'found' ? (
+            <Copy height="14px" aria-hidden={true} />
+          ) : (
+            <MapPin height="14px" aria-hidden={true} />
+          )}
+          <LocationLabel aria-live="polite">
+            {copied === 'location' ? (
+              <FormattedMessage id="interactions.coordinateCopied" />
+            ) : location.status === 'found' ? (
+              <>
+                <span>{location.info.name}</span>
+                {location.info.area ? <LocationArea>{location.info.area}</LocationArea> : null}
+              </>
+            ) : (
+              <FormattedMessage id={LOCATION_MESSAGE_IDS[location.status]} />
+            )}
+          </LocationLabel>
         </button>
       ) : null}
       {showAddAnnotation ? (

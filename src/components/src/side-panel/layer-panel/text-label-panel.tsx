@@ -15,6 +15,7 @@ import {Add, Edit, Trash, VertThreeDots} from '../../common/icons';
 import {ItemSelector} from '../../common/item-selector/item-selector';
 import RangeSliderFactory from '../../common/range-slider';
 import {Button, ButtonGroup, PanelLabel, SidePanelSection} from '../../common/styled-components';
+import {getInertAttribute} from '../../common/inert-attribute';
 import Switch from '../../common/switch';
 import ColorSelectorFactory from './color-selector';
 import LayerConfigGroupFactory from './layer-config-group';
@@ -398,7 +399,7 @@ function TextLabelPanelFactory(
           <PanelLabel id={captionId}>
             <FormattedMessage id={labelId} />
           </PanelLabel>
-          <ColorControl inert={disabled}>
+          <ColorControl inert={getInertAttribute(disabled)}>
             {/* Close the palette when the effect is turned off. */}
             <ColorSelector
               key={disabled ? 'disabled' : 'enabled'}

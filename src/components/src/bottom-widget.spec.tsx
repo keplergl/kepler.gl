@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useState} from 'react';
-import {screen, within} from '@testing-library/react';
+import {fireEvent, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {IntlProvider} from 'react-intl';
 import {ThemeProvider} from 'styled-components';
@@ -10,9 +10,12 @@ import {FILTER_TYPES, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {messages} from '@kepler.gl/localization';
 import {visStateUpdaters} from '@kepler.gl/reducers';
 import {theme} from '@kepler.gl/styles';
-import type {Filter} from '@kepler.gl/types';
+import {getDefaultFilter} from '@kepler.gl/utils';
+import type {Filter, RangeFilter} from '@kepler.gl/types';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import BottomWidgetFactory from './bottom-widget';
+import AnimationControllerFactory from './common/animation-control/animation-controller';
+import FilterAnimationControllerFactory from './filter-animation-controller';
 import type TimeWidgetFactory from './filters/time-widget';
 import MultiSelectFilterFactory from './filters/multi-select-filter';
 import MultiSelectFilterPanelFactory from './filters/filter-panels/multi-select-filter-panel';
@@ -177,6 +180,55 @@ test('pauses displaced playback when floating a category and preserves category 
   await user.click(screen.getByRole('button', {name: 'Toggle sidebar'}));
   expect(screen.getByText('Alpha')).toBeInTheDocument();
   expect(screen.getByLabelText('Time filter playback')).toHaveTextContent('Paused');
+});
+
+test('the time widget can change both the range and replay settings directly', () => {
+  const setFilterAnimationTime = jest.fn();
+  const Widget = BottomWidgetFactory(
+    React.memo(
+      ({
+        index,
+        setFilterAnimationTime: update
+      }: React.ComponentProps<ReturnType<typeof TimeWidgetFactory>>) => (
+        <>
+          <button onClick={() => update(index, 'value', [20, 40])}>Set range</button>
+          <button onClick={() => update(index, 'animationLoop', false)}>Stop looping</button>
+        </>
+      )
+    ),
+    () => null,
+    FilterAnimationControllerFactory(AnimationControllerFactory()),
+    () => null,
+    () => null,
+    MultiSelectFilter
+  );
+  const filter = {
+    ...getDefaultFilter({dataId: 'dataset', id: 'numeric-filter'}),
+    type: FILTER_TYPES.range,
+    fieldType: 'integer',
+    view: FILTER_VIEW_TYPES.enlarged,
+    domain: [0, 100],
+    value: [0, 10]
+  } as RangeFilter;
+  renderWithTheme(
+    <Widget
+      rootRef={null}
+      theme={theme}
+      containerW={900}
+      sidePanelWidth={300}
+      datasets={{dataset: {fields: []}} as any}
+      filters={[filter]}
+      layers={[]}
+      animationConfig={{} as any}
+      uiState={{activeSidePanel: 'filter'} as any}
+      toggleModal={jest.fn()}
+      visStateActions={{setFilterAnimationTime} as any}
+    />
+  );
+  fireEvent.click(screen.getByRole('button', {name: 'Set range'}));
+  expect(setFilterAnimationTime).toHaveBeenLastCalledWith(0, 'value', [20, 40]);
+  fireEvent.click(screen.getByRole('button', {name: 'Stop looping'}));
+  expect(setFilterAnimationTime).toHaveBeenLastCalledWith(0, 'animationLoop', false);
 });
 
 test('forwards the public ref and preserves the existing rootRef prop', () => {
