@@ -387,6 +387,13 @@ export {default as LoadingDialog} from './modals/loading-dialog';
 export {default as ShareMapUrlModalFactory, SharingUrl} from './modals/share-map-modal';
 export {default as ColorRangeSelectorFactory} from './side-panel/layer-panel/color-range-selector';
 export {default as CustomPaletteFactory} from './side-panel/layer-panel/custom-palette';
+export type {
+  CustomPaletteProps,
+  CustomPaletteSaveButtonProps,
+  RefreshAdditionalColorPaletteGroupsFunc,
+  SetColorUIFunc
+} from './side-panel/layer-panel/custom-palette';
+export type {ColorSelectorProps} from './side-panel/layer-panel/color-selector';
 
 // side pane components
 export {default as StyledDropdownSelect} from './common/item-selector/item-selector';

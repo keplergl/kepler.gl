@@ -120,7 +120,9 @@ test('Components -> LayerConfigurator.mount -> default prop 1', t => {
     visConfiguratorProps: {
       layer: expectedLayer,
       fields: expectedDataset.fields,
+      dataset: expectedDataset,
       onChange: updateLayerVisConfig,
+      setLayerVisualChannelConfig: updateLayerVisualChannelConfig,
       setColorUI: updateLayerColorUI
     },
     layerConfiguratorProps: {

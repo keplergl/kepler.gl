@@ -60,6 +60,7 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   layer.updateLayerVisConfig({
     colorRange: {...layer.config.visConfig.colorRange, colors: ['#ff0000', '#0000ff']}
   });
+  const onSelectScale = jest.fn();
   const options = [
     {label: 'Quantize', value: SCALE_TYPES.quantize},
     {label: 'Custom Breaks', value: SCALE_TYPES.custom}
@@ -69,6 +70,7 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
     const [, update] = React.useReducer(value => value + 1, 0);
     const {colorField, colorScale, colorDomain, visConfig, colorUI} = layer.config;
     const onSelect = React.useCallback<OnSelectFunc>((scale, range) => {
+      onSelectScale(scale, range);
       layer.updateLayerConfig({colorScale: scale});
       if (range) {
         layer.updateLayerVisConfig({colorRange: range});
@@ -122,6 +124,11 @@ test('Tab moves between custom break inputs and commits the edited boundary', as
   await user.tab({shift: true});
   expect(firstBoundary).toHaveFocus();
   expect(screen.getByRole('button', {name: 'Confirm'})).toBeVisible();
+  onSelectScale.mockClear();
+  await user.click(screen.getByRole('button', {name: 'Confirm'}));
+  expect(onSelectScale).toHaveBeenCalledWith(SCALE_TYPES.custom, expect.anything());
+  expect(onSelectScale).not.toHaveBeenCalledWith(SCALE_TYPES.quantize, expect.anything());
+  expect(layer.config.colorScale).toBe(SCALE_TYPES.custom);
 });
 
 test('opts into layer tooltip fields and can restore dataset defaults', async () => {
