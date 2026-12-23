@@ -616,8 +616,10 @@ export default function MapContainerFactory(
     };
 
     _handleResize = dimensions => {
-      const {primary, index} = this.props;
-      if (primary) {
+      const {primary, index, isExport} = this.props;
+      // The image export map shares actions with the live map, so it must not
+      // report the exported image size as the size of the live map.
+      if (primary && !isExport) {
         const {mapStateActions} = this.props;
         if (dimensions && dimensions.width > 0 && dimensions.height > 0) {
           mapStateActions.updateMap(dimensions, index);
