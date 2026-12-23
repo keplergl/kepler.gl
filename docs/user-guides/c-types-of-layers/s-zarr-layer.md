@@ -26,6 +26,10 @@ For the demo app, put `{"applicationConfig": {"enableZarrLayer": false}}` in its
 
 The store must allow browser requests through CORS. Metadata loading in Add Data times out after 30 seconds. Closing the modal, changing the URL, or switching tileset tabs cancels the pending request.
 
+## Globe view
+
+Zarr layers are not supported in [globe view](../m-map-settings.md#globe-view). They are not drawn there, and the layer panel shows a warning until you return to the flat map.
+
 ## Saved maps
 
 JSON and HTML exports save the store URL, default variable, and attribution instead of embedding the full variable metadata and coordinate lists. Layer settings retain the selected variable, timeline axis, frame, pinned dimensions, and color range.
