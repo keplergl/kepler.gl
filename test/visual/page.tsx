@@ -56,6 +56,9 @@ const store = createStore(
   applyMiddleware(...enhanceReduxMiddleware([]))
 );
 
+// The deck.gl instance of each map, by map index.
+const decks: any[] = [];
+
 const getMapId = (index: number) => `map-${index}`;
 
 const getMapState = ({mapState}: Variant) => ({
@@ -119,6 +122,9 @@ function Scene({variants}: {variants: Variant[]}) {
                 height={MAP_HEIGHT}
                 mapboxApiAccessToken=""
                 deckGlProps={{useDevicePixels: false, deviceProps: {debug: false}}}
+                onDeckInitialized={(deck: any) => {
+                  decks[index] = deck;
+                }}
               />
             </div>
           </div>
@@ -148,15 +154,25 @@ const sceneName = new URLSearchParams(window.location.search).get('scene');
 
 const visualTest = {
   sceneNames: Object.keys(scenes),
-  /** Names what is not loaded yet; empty once every layer of every map exists. */
+  /**
+   * Names what is not loaded yet; empty once deck.gl has every layer of every map and their
+   * images and models. Until then a map can look finished: the loading badge does not move.
+   */
   getMissing: (): string[] => {
     const variants = scenes[sceneName as string];
     const {keplerGl} = store.getState() as any;
     return variants.flatMap(({label, layers}, index) => {
       const loaded = keplerGl[getMapId(index)]?.visState.layers ?? [];
-      return loaded.length === layers.length
-        ? []
-        : [`"${label}" has ${loaded.length} of ${layers.length} layers`];
+      if (loaded.length !== layers.length) {
+        return [`"${label}" has ${loaded.length} of ${layers.length} layers`];
+      }
+      const deckLayers: any[] = decks[index]?.layerManager?.getLayers() ?? [];
+      return loaded
+        .filter(({id}) => {
+          const parts = deckLayers.filter(deckLayer => deckLayer.id.startsWith(id));
+          return !parts.length || !parts.every(({isLoaded}) => isLoaded);
+        })
+        .map(({id}) => `"${label}": ${id} did not finish loading`);
     });
   },
   /** Error notifications: kepler.gl reports layer and deck.gl errors there. */
