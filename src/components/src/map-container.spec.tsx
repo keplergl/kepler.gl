@@ -1726,6 +1726,45 @@ describe('annotation placement during map initialization', () => {
   );
 });
 
+describe('map size reporting', () => {
+  test.each([
+    {isExport: false, index: 0},
+    {isExport: false, index: 1},
+    {isExport: true, index: 0},
+    {isExport: true, index: 1}
+  ])('only the live map reports its size (export=$isExport, index=$index)', ({isExport, index}) => {
+    const mapState = {...INITIAL_MAP_STATE, width: 1024, height: 768};
+    const updateMapAction = jest.fn();
+    const ref = createRef<any>();
+    render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={mapState}>
+            <MapContainer
+              ref={ref}
+              primary
+              index={index}
+              isExport={isExport}
+              mapState={mapState}
+              mapStyle={INITIAL_MAP_STYLE}
+              visState={INITIAL_VIS_STATE}
+              mapControls={INITIAL_UI_STATE.mapControls}
+              visStateActions={{}}
+              uiStateActions={{}}
+              mapStateActions={{updateMap: updateMapAction}}
+            />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+
+    const dimensions = {width: 2048, height: 1536};
+    act(() => ref.current._handleResize(dimensions));
+
+    expect(updateMapAction.mock.calls).toEqual(isExport ? [] : [[dimensions, index]]);
+  });
+});
+
 describe('basemap camera bounds', () => {
   beforeEach(() => (MapContainer.prototype._renderMap as jest.Mock).mockRestore());
 
