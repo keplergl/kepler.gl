@@ -4898,27 +4898,22 @@ export const createNewDatasetSuccessUpdater = (
       return accu;
     }
   }, {} as Datasets);
-  // save new dataset entry to state
-  const mergedState = {
-    ...state,
-    datasets: mergeDatasetsByOrder(state, newDataEntries)
-  };
-
-  // merge state with config to be merged
-  const layerMergers = state.mergers.filter(m => m.waitForLayerData);
-  const datasetMergers = state.mergers.filter(m => !layerMergers.includes(m));
-
   const newDataIds = Object.keys(newDataEntries);
-  const postMergerPayload = {
-    newDataIds,
-    options: addToMapOptions,
-    layerMergers
-  };
+  let updatedState = state;
+  // A replacement that accepts no datasets must leave the existing map and pending config alone.
+  if (!replacement || newDataIds.length) {
+    const mergedState = {
+      ...state,
+      datasets: mergeDatasetsByOrder(state, newDataEntries)
+    };
+    const layerMergers = state.mergers.filter(m => m.waitForLayerData);
+    const datasetMergers = state.mergers.filter(m => !layerMergers.includes(m));
 
-  const updatedState = applyMergersUpdater(mergedState, {
-    mergers: datasetMergers,
-    postMergerPayload
-  });
+    updatedState = applyMergersUpdater(mergedState, {
+      mergers: datasetMergers,
+      postMergerPayload: {newDataIds, options: addToMapOptions, layerMergers}
+    });
+  }
 
   const onReplacementSuccess =
     replacementResult?.status === 'fulfilled' ? replacement?.onSuccess : undefined;
