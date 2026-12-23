@@ -202,6 +202,9 @@ export default function PlotContainerFactory(
     const renderedMapRef = useRef<{isStyleLoaded: () => boolean | void} | null>(null);
     const screenshotTakenRef = useRef(false);
     const captureGenerationRef = useRef(0);
+    const latestCaptureRef = useRef(0);
+    // True from a basemap render until the basemap has loaded and stopped rendering.
+    const mapRenderPendingRef = useRef(false);
     const renderedMapStylesRef = useRef<{
       bottomMapStyle: unknown;
       topMapStyle: unknown;
@@ -294,13 +297,22 @@ export default function PlotContainerFactory(
           if (captureGeneration !== captureGenerationRef.current) {
             return;
           }
-          // A camera change can request new basemap tiles after the style first loaded.
-          // Their render events schedule the capture again once they are ready.
-          if (renderedMapRef.current && !renderedMapRef.current.isStyleLoaded()) {
+          // After a camera change the basemap loads new tiles, then places and fades in labels.
+          // Its render events schedule the capture again once it settles.
+          if (
+            mapRenderPendingRef.current ||
+            (renderedMapRef.current && !renderedMapRef.current.isStyleLoaded())
+          ) {
             screenshotTakenRef.current = false;
             return;
           }
           if (plottingAreaRef.current) {
+            // Captures can overlap and finish out of order. Only the newest one counts.
+            latestCaptureRef.current += 1;
+            const captureId = latestCaptureRef.current;
+            const isCurrent = () =>
+              captureGeneration === captureGenerationRef.current &&
+              captureId === latestCaptureRef.current;
             const drawWidth = imageSize.imageW / (splitMaps.length > 1 ? 2 : 1);
             const exceedsDeckLimit =
               ratio === EXPORT_IMG_RATIOS.CUSTOM &&
@@ -316,7 +328,7 @@ export default function PlotContainerFactory(
                 });
             capture
               .then(dataUri => {
-                if (captureGeneration === captureGenerationRef.current) {
+                if (isCurrent()) {
                   if (dataUri === 'data:,') {
                     throw new Error(PNG_EXPORT_LIMIT_ERROR);
                   }
@@ -324,7 +336,7 @@ export default function PlotContainerFactory(
                 }
               })
               .catch(err => {
-                if (captureGeneration === captureGenerationRef.current) {
+                if (isCurrent()) {
                   setExportImageError(err);
                   if (enableErrorNotification) {
                     addNotification(exportImageError({err}));
@@ -376,22 +388,31 @@ export default function PlotContainerFactory(
     const debouncedMapRender = useMemo(
       () =>
         debounce((map, captureGeneration: number) => {
-          if (captureGeneration !== captureGenerationRef.current) {
+          if (!map.isStyleLoaded()) {
             return;
           }
-          if (map.isStyleLoaded()) {
+          mapRenderPendingRef.current = false;
+          // A render from before the latest change cannot vouch for a new map style.
+          if (captureGeneration === captureGenerationRef.current) {
             mapStyleLoadedRef.current = true;
-            tryScreenshot();
           }
+          tryScreenshot();
         }, 500),
       [tryScreenshot]
     );
 
-    useEffect(() => () => debouncedMapRender.cancel(), [debouncedMapRender]);
+    useEffect(
+      () => () => {
+        debouncedMapRender.cancel();
+        mapRenderPendingRef.current = false;
+      },
+      [debouncedMapRender]
+    );
 
     const onMapRender = useCallback(
       map => {
         renderedMapRef.current = map;
+        mapRenderPendingRef.current = true;
         debouncedMapRender(map, captureGenerationRef.current);
       },
       [debouncedMapRender]

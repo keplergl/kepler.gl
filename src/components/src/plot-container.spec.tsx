@@ -375,17 +375,17 @@ describe('export camera updates through the reducer', () => {
     return {
       exportImage: () => uiState.exportImage,
       setCamera: (camera: CustomMapState) => act(() => void onSetting({customMapState: camera})),
-      renderDeck: () =>
+      renderDeck: (wait = 1500) =>
         act(async () => {
           mapProps.deckRenderCallbacks?.onDeckAfterRender?.({layers: []});
-          jest.advanceTimersByTime(1500);
+          jest.advanceTimersByTime(wait);
         }),
-      renderMap: (isStyleLoaded: () => boolean) =>
+      renderMap: (isStyleLoaded: () => boolean, wait = 1500) =>
         act(async () => {
           mapProps.onMapRender!({isStyleLoaded} as Parameters<
             NonNullable<MapProps['onMapRender']>
           >[0]);
-          jest.advanceTimersByTime(1500);
+          jest.advanceTimersByTime(wait);
         })
     };
   }
@@ -423,6 +423,39 @@ describe('export camera updates through the reducer', () => {
     tilesLoaded = true;
     await view.renderMap(() => tilesLoaded);
     expect(toPng).toHaveBeenCalledTimes(2);
+    expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
+  });
+
+  test('waits for a loaded basemap to stop rendering at a new camera', async () => {
+    const view = renderExport({zoom: 8});
+    await view.renderDeck();
+    await view.renderMap(() => true);
+    expect(toPng).toHaveBeenCalledTimes(1);
+
+    view.setCamera({zoom: 8, longitude: 100});
+    await view.renderMap(() => true, 0);
+    await view.renderDeck(400);
+    // Labels keep fading in after the tiles have loaded.
+    for (let frame = 0; frame < 5; frame++) {
+      await view.renderMap(() => true, 400);
+    }
+    expect(toPng).toHaveBeenCalledTimes(1);
+
+    await view.renderMap(() => true);
+    expect(toPng).toHaveBeenCalledTimes(2);
+    expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
+  });
+
+  test('ignores an older capture that finishes after a newer one', async () => {
+    let resolveOlder!: (url: string) => void;
+    toPng.mockImplementationOnce(() => new Promise<string>(resolve => (resolveOlder = resolve)));
+    const view = renderExport({zoom: 8});
+    await view.renderDeck();
+    await view.renderMap(() => true);
+    await view.renderMap(() => true);
+    expect(toPng).toHaveBeenCalledTimes(2);
+
+    await act(async () => resolveOlder('data:image/png;base64,AQ=='));
     expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
   });
 
