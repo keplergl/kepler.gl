@@ -1476,6 +1476,7 @@ export default {
   geocoder: {
     title: 'Introdueix una adreça o coordenades, ex. 37.79,-122.40',
     limitSearch: 'Limita la cerca a la vista',
+    showLocationInfo: 'Informació de la ubicació al menú del mapa',
     pinColor: 'Color de l’agulla',
     focusMode: 'Enfocament del resultat',
     focusModes: {fitBounds: 'Ajusta a l’àrea del resultat', centerPin: 'Centra en l’agulla'}

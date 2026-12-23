@@ -810,6 +810,17 @@ export default function MapContainerFactory(
       }
     }
 
+    /** Location info is turned on in the Geocoder settings and needs a Mapbox token. */
+    _isLocationInfoEnabled(): boolean {
+      const {mapboxApiAccessToken, visState} = this.props;
+      const {geocoder} = visState.interactionConfig;
+      return Boolean(
+        geocoder?.enabled &&
+          geocoder.config?.showLocationInfo &&
+          isValidMapboxToken(mapboxApiAccessToken)
+      );
+    }
+
     _onLookupLocation = (locale: string) => {
       const menu = this.state.coordinateMenu;
       return menu
@@ -2774,11 +2785,7 @@ export default function MapContainerFactory(
               onAddAnnotation={this._onAddAnnotation}
               onMeasureDistance={this._onMeasureDistance}
               onToggleAnnotations={this._onToggleAnnotations}
-              onLookupLocation={
-                isValidMapboxToken(this.props.mapboxApiAccessToken)
-                  ? this._onLookupLocation
-                  : undefined
-              }
+              onLookupLocation={this._isLocationInfoEnabled() ? this._onLookupLocation : undefined}
               onClose={this._closeCoordinateMenu}
             />
           ) : null}

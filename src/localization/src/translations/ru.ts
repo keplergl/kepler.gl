@@ -1468,6 +1468,7 @@ export default {
   geocoder: {
     title: 'Введите адрес или координаты, например 37.79, -122.40',
     limitSearch: 'Искать только в видимой области',
+    showLocationInfo: 'Информация о месте в меню карты',
     pinColor: 'Цвет метки',
     focusMode: 'Фокус на результате',
     focusModes: {fitBounds: 'Вписать область результата', centerPin: 'Центрировать на метке'}

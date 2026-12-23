@@ -1456,6 +1456,7 @@ export default {
   geocoder: {
     title: 'أدخل عنوانًا أو إحداثيات، مثال 37.79,-122.40',
     limitSearch: 'حصر البحث في منفذ العرض',
+    showLocationInfo: 'معلومات الموقع في قائمة الخريطة',
     pinColor: 'لون الدبوس',
     focusMode: 'تركيز النتيجة',
     focusModes: {

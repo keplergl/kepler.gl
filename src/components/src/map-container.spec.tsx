@@ -1814,7 +1814,7 @@ describe('map coordinate copying', () => {
   function setupCoordinateMenu(
     coordinateEnabled: boolean,
     enableAnnotations: boolean,
-    {readOnly = false, isExport = false, mapboxApiAccessToken = ''} = {}
+    {readOnly = false, isExport = false, mapboxApiAccessToken = '', geocoder = {}} = {}
   ) {
     initApplicationConfig({enableAnnotations});
     (MapContainer.prototype._renderMap as jest.Mock).mockReturnValue(<div />);
@@ -1834,7 +1834,8 @@ describe('map coordinate copying', () => {
                 coordinate: {
                   ...INITIAL_VIS_STATE.interactionConfig.coordinate,
                   enabled: coordinateEnabled
-                }
+                },
+                geocoder: {...INITIAL_VIS_STATE.interactionConfig.geocoder, ...geocoder}
               }
             }}
             mapStateActions={{updateMap: jest.fn()}}
@@ -1898,10 +1899,19 @@ describe('map coordinate copying', () => {
   });
 
   test.each([
-    ['pk.test.token', true],
-    ['', false]
-  ])('offers location info only with a Mapbox token (%j)', (mapboxApiAccessToken, offered) => {
-    setupCoordinateMenu(false, false, {readOnly: true, mapboxApiAccessToken});
+    ['the switch is on', 'pk.test.token', true, {showLocationInfo: true}, true],
+    ['the switch was never set', 'pk.test.token', true, {}, false],
+    ['the geocoder is off', 'pk.test.token', false, {showLocationInfo: true}, false],
+    ['there is no Mapbox token', '', true, {showLocationInfo: true}, false]
+  ])('location info when %s', (_name, mapboxApiAccessToken, enabled, config, offered) => {
+    setupCoordinateMenu(false, false, {
+      readOnly: true,
+      mapboxApiAccessToken,
+      geocoder: {
+        enabled,
+        config: {...INITIAL_VIS_STATE.interactionConfig.geocoder.config, ...config}
+      }
+    });
     expect(Boolean(screen.queryByRole('menuitem', {name: 'Location info'}))).toBe(offered);
   });
 

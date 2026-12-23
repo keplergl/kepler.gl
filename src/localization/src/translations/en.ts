@@ -1524,6 +1524,7 @@ ${'```'}
   geocoder: {
     title: 'Enter an address or coordinates, ex 37.79,-122.40',
     limitSearch: 'Limit Search to Viewport',
+    showLocationInfo: 'Location Info in Map Menu',
     pinColor: 'Pin Color',
     focusMode: 'Result Focus',
     focusModes: {

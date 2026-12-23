@@ -440,6 +440,8 @@ export type Geocoder = BaseInteraction & {
     limitSearch: boolean;
     color: RGBColor;
     focusMode?: GeocoderFocusMode;
+    /** Offer Location info in the map context menu. Off when absent. */
+    showLocationInfo?: boolean;
   };
 };
 export type BrushEndpoint = 'source' | 'target' | 'source_target';

@@ -588,6 +588,22 @@ test('#visStateSchema -> preserves the geocoder result focus', t => {
   t.end();
 });
 
+test('#visStateSchema -> preserves the location info setting', t => {
+  const reopen = showLocationInfo => {
+    const state = cloneDeep(StateWFilesFiltersLayerColor);
+    if (showLocationInfo !== undefined) {
+      state.visState.interactionConfig.geocoder.config.showLocationInfo = showLocationInfo;
+    }
+    const parsed = SchemaManager.parseSavedConfig(SchemaManager.getConfigToSave(state));
+    return mergeInteractions(INITIAL_VIS_STATE, parsed.visState.interactionConfig).interactionConfig
+      .geocoder.config;
+  };
+  t.equal(reopen(true).showLocationInfo, true, 'reopens turned on');
+  t.equal(reopen(false).showLocationInfo, false, 'reopens turned off');
+  t.notOk('showLocationInfo' in reopen(), 'older maps keep it off');
+  t.end();
+});
+
 test('#visStateSchema -> brush visibility round trips and preserves legacy maps', t => {
   for (const showBrush of [true, false, undefined]) {
     const state = cloneDeep(StateWFilesFiltersLayerColor);

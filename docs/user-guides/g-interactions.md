@@ -88,7 +88,7 @@ Under **Brushing**, expand the settings and choose **Arc and line endpoints**. *
 
 Coordinates are hidden in tooltips by default. Turn on **Coordinates** in the Interactions panel to show the latitude and longitude as you move the pointer. Right-click an empty spot to open the context menu and choose **Copy coordinates**. This option is available whether the **Coordinates** switch is on or off, including when annotation actions are unavailable.
 
-Choose **Location info** in the same menu to look up the street address, street or area at that point, then click the result to copy it. The clicked coordinates are sent to Mapbox only when you choose this option. It requires a Mapbox access token, works whether the **Geocoder** switch is on or off, and does not return business or landmark names.
+To add **Location info** to the same menu, turn on **Geocoder** in the Interactions panel, expand its settings, and turn on **Location Info in Map Menu**. It is off by default. Choose **Location info** to look up the street address, street or area at that point, then click the result to copy it. The clicked coordinates are sent to Mapbox only when you choose this option. It requires a Mapbox access token and does not return business or landmark names.
 
 If your application provides its own map context menu, call `initApplicationConfig({enableMapContextMenu: false})` from `@kepler.gl/utils` before mounting Kepler.gl. The built-in menu is enabled by default.
 

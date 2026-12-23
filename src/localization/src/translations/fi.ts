@@ -1485,6 +1485,7 @@ export default {
   geocoder: {
     title: 'Syötä osoite tai koordinaatit, esim. 37.79,-122.40',
     limitSearch: 'Rajaa haku näkymään',
+    showLocationInfo: 'Sijainnin tiedot kartan valikossa',
     pinColor: 'Karttaneulan väri',
     focusMode: 'Tuloksen kohdistus',
     focusModes: {fitBounds: 'Sovita tulosalueeseen', centerPin: 'Keskitä karttaneulaan'}

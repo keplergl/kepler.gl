@@ -1436,6 +1436,7 @@ export default {
   geocoder: {
     title: '住所または座標を入力（例： 37.79,-122.40）',
     limitSearch: '検索を表示範囲に限定',
+    showLocationInfo: '地図メニューに位置情報を表示',
     pinColor: 'ピンの色',
     focusMode: '検索結果の表示方法',
     focusModes: {fitBounds: '結果の範囲に合わせる', centerPin: 'ピンを中央に表示'}

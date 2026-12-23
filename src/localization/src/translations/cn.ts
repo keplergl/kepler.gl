@@ -1384,6 +1384,7 @@ export default {
   geocoder: {
     title: '输入地址或坐标（例： 37.79,-122.40）',
     limitSearch: '将搜索限制在视口内',
+    showLocationInfo: '在地图菜单中显示位置信息',
     pinColor: '图钉颜色',
     focusMode: '结果聚焦',
     focusModes: {fitBounds: '适应结果区域', centerPin: '以图钉为中心'}

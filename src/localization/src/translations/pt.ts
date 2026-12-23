@@ -1480,6 +1480,7 @@ export default {
   geocoder: {
     title: 'Insira um endereço ou coordenadas, ex 37.79,-122.40',
     limitSearch: 'Limitar pesquisa à área visível',
+    showLocationInfo: 'Informações do local no menu do mapa',
     pinColor: 'Cor do marcador',
     focusMode: 'Foco do resultado',
     focusModes: {fitBounds: 'Ajustar à área do resultado', centerPin: 'Centralizar no marcador'}
