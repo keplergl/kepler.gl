@@ -354,8 +354,9 @@ function getExportLayerCallbacks(
       const layer = keplerState.visState.layers[index];
       onLayerError(
         new Error(
-          `Tileset for layer "${layer.config.label || layer.id}" could not load. ` +
-            (kind === 'token' ? 'Check its access token.' : 'Check its URL and connection.')
+          `Tileset for layer "${layer.config.label || layer.id}" could not load. ${
+            kind === 'token' ? 'Check its access token.' : 'Check its URL and connection.'
+          }`
         )
       );
     }
@@ -454,11 +455,11 @@ export function getFlatExportLayers(
   );
 }
 
-/** Match authored fade thresholds to the resized preview camera without changing saved settings. */
-export function scaleZoomOpacityForVideoExport(
-  interactionConfig: InteractionConfig | undefined,
+/** Match authored fade thresholds to a resized image or video export camera without changing saved settings. */
+export function scaleZoomOpacityForVideoExport<T extends InteractionConfig | undefined>(
+  interactionConfig: T,
   zoomOffset: number
-): InteractionConfig | undefined {
+): T {
   const zoomOpacity = interactionConfig?.zoomOpacity;
   if (!zoomOpacity || !Number.isFinite(zoomOffset) || zoomOffset === 0) return interactionConfig;
   return {
