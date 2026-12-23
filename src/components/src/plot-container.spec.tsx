@@ -584,3 +584,53 @@ test('a split export waits for the basemap of every pane', async () => {
     jest.useRealTimers();
   }
 });
+
+test.each([
+  ['TWO_X', {ratio: EXPORT_IMG_RATIOS.SCREEN, resolution: RESOLUTIONS.TWO_X}, 2],
+  [
+    'larger custom dimensions',
+    {ratio: EXPORT_IMG_RATIOS.CUSTOM, customDimensions: {width: 2400, height: 1800}},
+    3
+  ],
+  [
+    'smaller custom dimensions',
+    {ratio: EXPORT_IMG_RATIOS.CUSTOM, customDimensions: {width: 400, height: 300}},
+    0.5
+  ]
+])('a centered %s export frames the same area as ONE_X', (_, setting, scale) => {
+  type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
+  let mapState!: MapProps['mapState'];
+  const Plot = PlotContainerFactory(
+    props => {
+      mapState = props.mapState;
+      return <div />;
+    },
+    ({children}: React.PropsWithChildren) => <>{children}</>
+  );
+  const oneX = {
+    mapW: 800,
+    mapH: 600,
+    ratio: EXPORT_IMG_RATIOS.SCREEN,
+    resolution: RESOLUTIONS.ONE_X
+  };
+  const plot = (size: Parameters<typeof calculateExportImageSize>[0]) => (
+    <Plot
+      {...plotContainerSelector(mockKeplerProps)}
+      center
+      imageSize={calculateExportImageSize(size)!}
+      setExportImageSetting={jest.fn()}
+    />
+  );
+  const {rerender} = render(plot(oneX), {
+    wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+  });
+  const base = mapState;
+  rerender(plot({...oneX, ...setting}));
+
+  expect(mapState.width).toBe(base.width * scale);
+  expect(mapState.height).toBe(base.height * scale);
+  expect(mapState.latitude).toBeCloseTo(base.latitude);
+  expect(mapState.longitude).toBeCloseTo(base.longitude);
+  // The same area on a canvas that is `scale` times larger needs log2(scale) more zoom.
+  expect(mapState.zoom).toBeCloseTo(base.zoom + Math.log2(scale));
+});
