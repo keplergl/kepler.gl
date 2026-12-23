@@ -13,7 +13,13 @@ jest.mock('@kepler.gl/utils', () => ({
 
 // jsdom does not implement PointerEvent or pointer capture. Supply only the
 // missing browser surface; dispatch real DOM events through React's handlers.
-function pointer(target: HTMLElement, type: string, clientX: number, clientY: number, button = 0) {
+function pointer(
+  target: HTMLElement,
+  type: string,
+  clientX: number,
+  clientY: number,
+  button = 0
+) {
   const event = new MouseEvent(type, {bubbles: true, cancelable: true, clientX, clientY, button});
   Object.defineProperty(event, 'pointerId', {value: 7});
   fireEvent(target, event);
