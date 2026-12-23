@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {MAX_GPU_FILTERS} from '@kepler.gl/constants';
+import {Filter} from '@kepler.gl/types';
 import {getDefaultFilter} from '@kepler.gl/utils';
 import {assignGpuChannel, assignGpuChannels, resetFilterGpuMode} from './gpu-filter-utils';
 
@@ -25,4 +26,16 @@ test('preserves custom filter metadata while widening the GPU mode and channel f
     Array.from({length: MAX_GPU_FILTERS}, (_, index) => [index])
   );
   expect(filters.every(filter => filter.gpu && !filter.gpuChannel)).toBe(true);
+});
+
+test('returns complete filters for untyped input', () => {
+  // The Filter annotations are checked by tsc: `any` input must not drop required fields.
+  const untyped: any[] = [{...getDefaultFilter({id: 'a', dataId: 'points'}), gpu: true}];
+  const assigned: Filter[] = assignGpuChannels(untyped);
+  const single: Filter = assignGpuChannel(untyped[0], []);
+  const reset: Filter[] = resetFilterGpuMode(untyped);
+
+  expect(assigned[0]).toMatchObject({id: 'a', dataId: ['points'], gpu: true, gpuChannel: [0]});
+  expect(single).toEqual(assigned[0]);
+  expect(reset).toEqual(untyped);
 });

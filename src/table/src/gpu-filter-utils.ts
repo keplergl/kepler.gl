@@ -17,8 +17,12 @@ import {GpuFilter} from './kepler-table';
 // A filter can keep its subtype and host metadata when GPU allocation changes.
 // Widen only the fields the allocation is allowed to rewrite.
 type GpuFilterField = 'gpu' | 'gpuChannel' | 'gpuEndChannel';
-type UpdatedGpuFilter<F extends Filter, K extends GpuFilterField = GpuFilterField> =
-  F extends Filter ? Omit<F, K> & Pick<Filter, K> : never;
+// `0 extends 1 & F` is only true for `any`, which would otherwise lose the required Filter fields.
+type UpdatedGpuFilter<F extends Filter, K extends GpuFilterField = GpuFilterField> = 0 extends 1 & F
+  ? Filter
+  : F extends Filter
+  ? Omit<F, K> & Pick<Filter, K>
+  : never;
 
 /**
  * Interval time filters occupy two GPU channels (start <= windowEnd AND end >= windowStart).
