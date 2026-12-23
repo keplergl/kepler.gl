@@ -705,18 +705,17 @@ change to land in the existing dataset.
 - `3d` — the flat map tilted (pitch 50). For extruded buildings, 3D layers and a
   more dramatic camera; it is **not** a globe.
 - `globe` — the 3D globe with atmosphere. Use it when the data spans the world
-  (global trips, arcs, lines, points, clusters, hexagons, grids, GeoJSON), so
-  the user sees the whole planet instead of a distorted flat world.
+  (global trips, arcs, flows, lines, points, clusters, hexagons, grids,
+  GeoJSON), so the user sees the whole planet instead of a distorted flat world.
 
 Switching to `globe` clamps zoom into the globe's range; switching back to
 `2d`/`3d` restores the normal range. The camera mode is independent of the
 basemap, so set both when the user asks for a "dark globe" and the like.
 
-- **Keep `flow` and `flowField` layers off the globe.** Neither is supported
-  there yet — flow arrows collapse when seen edge-on, and the flow field's
-  clipping is mercator-only. Create a global flow field on the 2d map; if the
-  user wants a globe view of global movement, use `arc`, `line` or `trip`
-  instead, or tell them the field layer needs the flat map.
+- **Keep `flowField`, `voronoi`, `s2`, `tile3d` and `zarr` layers off the
+  globe.** They are not supported there. Create a global flow field on the 2d
+  map; if the user wants a globe view of global movement, use `flow`, `arc`,
+  `line` or `trip` instead, or tell them the field layer needs the flat map.
 - Do not switch modes unless the user asks for it or the data's global extent
   makes it clearly better; a map that suddenly becomes a globe is surprising.
 
