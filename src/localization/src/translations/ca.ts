@@ -1251,6 +1251,11 @@ export default {
     hideAnnotations: 'Amaga les anotacions',
     copyCoordinate: 'Copia les coordenades',
     coordinateCopied: 'Copiat',
+    locationInfo: 'Informació de la ubicació',
+    locationInfoLoading: 'Cercant la ubicació…',
+    locationInfoEmpty: "No s'ha trobat cap ubicació",
+    locationInfoError: 'La cerca ha fallat. Torna-ho a provar',
+    copyLocation: 'Copia la ubicació',
     geocoder: 'Geocodificador',
     mapInfo: 'Informació del mapa',
     additionalAttributions: 'Atribució addicional',
@@ -1471,6 +1476,7 @@ export default {
   geocoder: {
     title: 'Introdueix una adreça o coordenades, ex. 37.79,-122.40',
     limitSearch: 'Limita la cerca a la vista',
+    showLocationInfo: 'Informació de la ubicació al menú del mapa',
     pinColor: 'Color de l’agulla',
     focusMode: 'Enfocament del resultat',
     focusModes: {fitBounds: 'Ajusta a l’àrea del resultat', centerPin: 'Centra en l’agulla'}

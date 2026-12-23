@@ -1234,6 +1234,11 @@ export default {
     hideAnnotations: 'إخفاء التعليقات التوضيحية',
     copyCoordinate: 'نسخ الإحداثيات',
     coordinateCopied: 'تم النسخ',
+    locationInfo: 'معلومات الموقع',
+    locationInfoLoading: 'جارٍ البحث عن الموقع…',
+    locationInfoEmpty: 'لم يتم العثور على موقع',
+    locationInfoError: 'فشل البحث. حاول مرة أخرى',
+    copyLocation: 'نسخ الموقع',
     geocoder: 'الترميز الجغرافي',
     mapInfo: 'معلومات الخريطة',
     additionalAttributions: 'الإسناد الإضافي',
@@ -1451,6 +1456,7 @@ export default {
   geocoder: {
     title: 'أدخل عنوانًا أو إحداثيات، مثال 37.79,-122.40',
     limitSearch: 'حصر البحث في منفذ العرض',
+    showLocationInfo: 'معلومات الموقع في قائمة الخريطة',
     pinColor: 'لون الدبوس',
     focusMode: 'تركيز النتيجة',
     focusModes: {

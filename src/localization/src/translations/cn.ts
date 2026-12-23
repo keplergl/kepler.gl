@@ -1177,6 +1177,11 @@ export default {
     hideAnnotations: '隐藏注释',
     copyCoordinate: '复制坐标',
     coordinateCopied: '已复制',
+    locationInfo: '位置信息',
+    locationInfoLoading: '正在查询位置…',
+    locationInfoEmpty: '未找到位置',
+    locationInfoError: '查询失败，请重试',
+    copyLocation: '复制位置',
     geocoder: '地理编码器',
     mapInfo: '地图信息',
     additionalAttributions: '其他署名',
@@ -1379,6 +1384,7 @@ export default {
   geocoder: {
     title: '输入地址或坐标（例： 37.79,-122.40）',
     limitSearch: '将搜索限制在视口内',
+    showLocationInfo: '在地图菜单中显示位置信息',
     pinColor: '图钉颜色',
     focusMode: '结果聚焦',
     focusModes: {fitBounds: '适应结果区域', centerPin: '以图钉为中心'}

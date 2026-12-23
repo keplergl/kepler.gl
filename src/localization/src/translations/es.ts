@@ -1254,6 +1254,11 @@ export default {
     hideAnnotations: 'Ocultar anotaciones',
     copyCoordinate: 'Copiar coordenadas',
     coordinateCopied: 'Copiado',
+    locationInfo: 'Información de la ubicación',
+    locationInfoLoading: 'Buscando la ubicación…',
+    locationInfoEmpty: 'No se encontró ninguna ubicación',
+    locationInfoError: 'La búsqueda falló. Inténtalo de nuevo',
+    copyLocation: 'Copiar ubicación',
     geocoder: 'Geocodificador',
     mapInfo: 'Información del mapa',
     additionalAttributions: 'Atribución adicional',
@@ -1475,6 +1480,7 @@ export default {
   geocoder: {
     title: 'Introduce una dirección o coordenadas, ej. 37.79,-122.40',
     limitSearch: 'Limitar la búsqueda a la vista',
+    showLocationInfo: 'Información de la ubicación en el menú del mapa',
     pinColor: 'Color del pin',
     focusMode: 'Enfoque del resultado',
     focusModes: {fitBounds: 'Ajustar al área del resultado', centerPin: 'Centrar en el pin'}
