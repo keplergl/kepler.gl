@@ -6,6 +6,7 @@ import styled from 'styled-components';
 import {useIntl} from 'react-intl';
 
 import {InputLight} from '../../common/styled-components';
+import {getInertAttribute} from '../../common/inert-attribute';
 import {getLocalPMTilesFileStatus} from '../../common/local-pmtiles';
 import {
   EXPORT_HTML_MAP_MODES,
@@ -293,7 +294,7 @@ function ExportMapModalFactory(
             <StyledExportMapFormatPanel
               $active={options.format === EXPORT_MAP_FORMATS.HTML}
               aria-hidden={options.format !== EXPORT_MAP_FORMATS.HTML}
-              inert={options.format !== EXPORT_MAP_FORMATS.HTML ? true : undefined}
+              inert={getInertAttribute(options.format !== EXPORT_MAP_FORMATS.HTML)}
             >
               <ExportHtmlMap
                 onChangeExportMapHTMLMode={onChangeExportMapHTMLMode}

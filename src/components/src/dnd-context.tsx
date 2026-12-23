@@ -20,6 +20,7 @@ import LayerPanelHeaderFactory from './side-panel/layer-panel/layer-panel-header
 import LayerGroupHeaderFactory from './side-panel/layer-panel/layer-group-header';
 import useDndLayers from './hooks/use-dnd-layers';
 import useDndEffects from './hooks/use-dnd-effects';
+import {getInertAttribute} from './common/inert-attribute';
 
 import {
   DND_MODIFIERS,
@@ -199,7 +200,7 @@ function DndContextFactory(
             </DragItem>
           ) : null}
           {activeElementType === 'layerGroup' && activeElementObject ? (
-            <DragItem inert aria-hidden="true">
+            <DragItem inert={getInertAttribute(true)} aria-hidden="true">
               <LayerGroupHeader
                 layerGroup={activeElementObject as LayerOrderGroup}
                 updateLayerGroup={nop}
