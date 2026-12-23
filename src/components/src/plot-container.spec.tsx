@@ -8,6 +8,7 @@ import {ThemeProvider} from 'styled-components';
 import {EXPORT_IMG_RATIOS, RESOLUTIONS} from '@kepler.gl/constants';
 import {
   setExportImageDataUri,
+  setExportImageError,
   setExportImageSetting,
   startExportingImage
 } from '@kepler.gl/actions';
@@ -349,8 +350,15 @@ describe('export camera updates through the reducer', () => {
       update(state => uiStateUpdaters.setExportImageDataUriUpdater(state, action));
       return action;
     };
-    const onError = jest.fn();
+    const onError: typeof setExportImageError = error => {
+      const action = setExportImageError(error);
+      update(state => uiStateUpdaters.setExportImageErrorUpdater(state, action));
+      return action;
+    };
+    let setInlineCamera!: (camera: CustomMapState) => void;
     const Host = () => {
+      const [inline, setInline] = React.useState(inlineCamera);
+      setInlineCamera = setInline;
       const [state, setState] = React.useState(() =>
         uiStateUpdaters.setExportImageSettingUpdater(
           mockKeplerProps.uiState,
@@ -362,7 +370,7 @@ describe('export camera updates through the reducer', () => {
       return (
         <Plot
           {...plotContainerSelector({...mockKeplerProps, uiState: state})}
-          {...(inlineCamera ? {customMapState: {...inlineCamera}} : {})}
+          {...(inline ? {customMapState: {...inline}} : {})}
           setExportImageSetting={onSetting}
           setExportImageDataUri={onDataUri}
           setExportImageError={onError}
@@ -374,6 +382,7 @@ describe('export camera updates through the reducer', () => {
     });
     return {
       exportImage: () => uiState.exportImage,
+      setInlineCamera: (camera: CustomMapState) => act(() => setInlineCamera(camera)),
       setCamera: (camera: CustomMapState) => act(() => void onSetting({customMapState: camera})),
       renderDeck: (wait = 1500) =>
         act(async () => {
@@ -459,6 +468,20 @@ describe('export camera updates through the reducer', () => {
     expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
   });
 
+  test('a failed capture for a new camera prop does not bring back the old PNG', async () => {
+    const view = renderExport(undefined, {zoom: 8});
+    await view.renderDeck();
+    await view.renderMap(() => true);
+    expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: PNG});
+
+    toPng.mockRejectedValue(new Error('capture failed'));
+    view.setInlineCamera({zoom: 9});
+    await view.renderDeck();
+    await view.renderMap(() => true);
+    expect(view.exportImage()).toMatchObject({processing: false, imageDataUri: ''});
+    expect(view.exportImage().error).toBeTruthy();
+  });
+
   test('accepts an inline camera object without an update loop', async () => {
     const view = renderExport(undefined, {zoom: 8});
     await view.renderDeck();
@@ -502,4 +525,62 @@ test('centering fills in the camera fields that an export override leaves out', 
 
   rerender(plot({center: true, customMapState: {latitude: 1, longitude: 2, zoom: 8}}));
   expect(mapState).toMatchObject({latitude: 1, longitude: 2, zoom: 9});
+});
+
+test('a split export waits for the basemap of every pane', async () => {
+  jest.useFakeTimers();
+  const toPng = jest.spyOn(domtoimage, 'toPng').mockResolvedValue('data:image/png;base64,AA==');
+  type MapProps = React.ComponentProps<Parameters<typeof PlotContainerFactory>[0]>;
+  const panes: MapProps[] = [];
+  const Plot = PlotContainerFactory(
+    props => {
+      panes[props.index ?? 0] = props;
+      return <div />;
+    },
+    ({children}: React.PropsWithChildren) => <>{children}</>
+  );
+  const plot = (longitude: number) => (
+    <Plot
+      {...plotContainerSelector(mockKeplerProps)}
+      customMapState={{longitude}}
+      splitMaps={[{layers: {}}, {layers: {}}]}
+      imageSize={{imageW: 1600, imageH: 1200, scale: 2, zoomOffset: 1}}
+      setExportImageSetting={jest.fn()}
+      setExportImageDataUri={jest.fn()}
+    />
+  );
+  const loaded = [true, false];
+  const renderPanes = (...indexes: number[]) =>
+    act(async () => {
+      panes[0].deckRenderCallbacks?.onDeckAfterRender?.({layers: []});
+      indexes.forEach(index =>
+        panes[index].onMapRender!({isStyleLoaded: () => loaded[index]} as Parameters<
+          NonNullable<MapProps['onMapRender']>
+        >[0])
+      );
+      jest.advanceTimersByTime(1500);
+    });
+  try {
+    const {rerender} = render(plot(10), {
+      wrapper: ({children}) => <ThemeProvider theme={theme}>{children}</ThemeProvider>
+    });
+    await renderPanes(0);
+    await renderPanes(1, 0);
+    expect(toPng).not.toHaveBeenCalled();
+    loaded[1] = true;
+    await renderPanes(1);
+    expect(toPng).toHaveBeenCalledTimes(1);
+
+    // The ready pane renders last while the other one still loads tiles for the new camera.
+    loaded[1] = false;
+    rerender(plot(20));
+    await renderPanes(1, 0);
+    expect(toPng).toHaveBeenCalledTimes(1);
+    loaded[1] = true;
+    await renderPanes(1);
+    expect(toPng).toHaveBeenCalledTimes(2);
+  } finally {
+    toPng.mockRestore();
+    jest.useRealTimers();
+  }
 });

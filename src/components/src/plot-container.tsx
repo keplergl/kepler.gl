@@ -112,6 +112,16 @@ const StyledMapContainer = styled.div<StyledMapContainerProps>`
   display: flex;
 `;
 
+/** Basemap progress of one exported pane. */
+type PaneBasemap = {
+  map: {isStyleLoaded: () => boolean | void};
+  /** Capture generation of the latest render. */
+  generation: number;
+  /** True from a render until the basemap has loaded and stopped rendering. */
+  renderPending: boolean;
+  styleLoaded: boolean;
+};
+
 export interface PlotContainerProps {
   // Image export settings
   ratio?: string;
@@ -198,13 +208,18 @@ export default function PlotContainerFactory(
     );
 
     const deckLayersLoadingRef = useRef(true);
-    const mapStyleLoadedRef = useRef(false);
-    const renderedMapRef = useRef<{isStyleLoaded: () => boolean | void} | null>(null);
+    const paneCount = splitMaps.length > 1 ? splitMaps.length : 1;
+    const paneBasemapsRef = useRef<PaneBasemap[]>([]);
+    const everyPane = useCallback(
+      (isReady: (pane: PaneBasemap) => boolean) =>
+        Array.from({length: paneCount}, (_, index) => paneBasemapsRef.current[index]).every(
+          pane => Boolean(pane) && isReady(pane)
+        ),
+      [paneCount]
+    );
     const screenshotTakenRef = useRef(false);
     const captureGenerationRef = useRef(0);
     const latestCaptureRef = useRef(0);
-    // True from a basemap render until the basemap has loaded and stopped rendering.
-    const mapRenderPendingRef = useRef(false);
     const renderedMapStylesRef = useRef<{
       bottomMapStyle: unknown;
       topMapStyle: unknown;
@@ -274,7 +289,9 @@ export default function PlotContainerFactory(
       screenshotTakenRef.current = false;
       deckLayersLoadingRef.current = true;
       if (mapStyleChanged) {
-        mapStyleLoadedRef.current = false;
+        paneBasemapsRef.current.forEach(pane => {
+          pane.styleLoaded = false;
+        });
       }
       renderedMapStylesRef.current = {
         bottomMapStyle: effectiveBottomMapStyle,
@@ -299,10 +316,7 @@ export default function PlotContainerFactory(
           }
           // After a camera change the basemap loads new tiles, then places and fades in labels.
           // Its render events schedule the capture again once it settles.
-          if (
-            mapRenderPendingRef.current ||
-            (renderedMapRef.current && !renderedMapRef.current.isStyleLoaded())
-          ) {
+          if (!everyPane(pane => !pane.renderPending && Boolean(pane.map.isStyleLoaded()))) {
             screenshotTakenRef.current = false;
             return;
           }
@@ -350,6 +364,7 @@ export default function PlotContainerFactory(
         imageSize.imageH,
         ratio,
         splitMaps.length,
+        everyPane,
         escapeXhtmlForWebpack,
         transparentBackground,
         setExportImageDataUri,
@@ -367,11 +382,11 @@ export default function PlotContainerFactory(
     );
 
     const tryScreenshot = useCallback(() => {
-      if (mapStyleLoadedRef.current && !deckLayersLoadingRef.current) {
+      if (!deckLayersLoadingRef.current && everyPane(pane => pane.styleLoaded)) {
         screenshotTakenRef.current = true;
         retrieveNewScreenshot();
       }
-    }, [retrieveNewScreenshot]);
+    }, [retrieveNewScreenshot, everyPane]);
 
     // Fallback: if layers never finish loading, capture after timeout
     useEffect(() => {
@@ -384,18 +399,19 @@ export default function PlotContainerFactory(
       return () => clearTimeout(timer);
     }, [tryScreenshot, cameraOverride]);
 
-    // Memoize the onMapRender callback
+    // Runs once no pane has rendered for a while
     const debouncedMapRender = useMemo(
       () =>
-        debounce((map, captureGeneration: number) => {
-          if (!map.isStyleLoaded()) {
-            return;
-          }
-          mapRenderPendingRef.current = false;
-          // A render from before the latest change cannot vouch for a new map style.
-          if (captureGeneration === captureGenerationRef.current) {
-            mapStyleLoadedRef.current = true;
-          }
+        debounce(() => {
+          paneBasemapsRef.current.forEach(pane => {
+            if (pane.map.isStyleLoaded()) {
+              pane.renderPending = false;
+              // A render from before the latest change cannot vouch for a new map style.
+              if (pane.generation === captureGenerationRef.current) {
+                pane.styleLoaded = true;
+              }
+            }
+          });
           tryScreenshot();
         }, 500),
       [tryScreenshot]
@@ -404,18 +420,26 @@ export default function PlotContainerFactory(
     useEffect(
       () => () => {
         debouncedMapRender.cancel();
-        mapRenderPendingRef.current = false;
+        paneBasemapsRef.current.forEach(pane => {
+          pane.renderPending = false;
+        });
       },
       [debouncedMapRender]
     );
 
-    const onMapRender = useCallback(
-      map => {
-        renderedMapRef.current = map;
-        mapRenderPendingRef.current = true;
-        debouncedMapRender(map, captureGenerationRef.current);
-      },
-      [debouncedMapRender]
+    // Each pane reports its own basemap
+    const onPaneMapRender = useMemo(
+      () =>
+        Array.from({length: paneCount}, (_, index) => map => {
+          paneBasemapsRef.current[index] = {
+            map,
+            generation: captureGenerationRef.current,
+            renderPending: true,
+            styleLoaded: Boolean(paneBasemapsRef.current[index]?.styleLoaded)
+          };
+          debouncedMapRender();
+        }),
+      [paneCount, debouncedMapRender]
     );
 
     const deckRenderCallbacks = useMemo(
@@ -440,7 +464,10 @@ export default function PlotContainerFactory(
     }, [setExportImageSetting]);
 
     // Screenshot update effect
+    const requestedCameraRef = useRef(cameraOverride);
     useEffect(() => {
+      const cameraChanged = requestedCameraRef.current !== cameraOverride;
+      requestedCameraRef.current = cameraOverride;
       if (
         ratio !== undefined ||
         resolution !== undefined ||
@@ -448,7 +475,11 @@ export default function PlotContainerFactory(
         charts !== undefined ||
         transparentBackground !== undefined
       ) {
-        setExportImageSetting({processing: true});
+        // The reducer cannot see a camera passed directly as a prop, so drop the old PNG here.
+        setExportImageSetting({
+          processing: true,
+          ...(cameraChanged ? {imageDataUri: '', error: false} : {})
+        });
         tryScreenshot();
       }
     }, [
@@ -549,7 +580,6 @@ export default function PlotContainerFactory(
             active: Boolean(charts)
           }
         },
-        onMapRender,
         onDeckInitialized,
         isExport: true,
         deckGlProps: {
@@ -577,7 +607,6 @@ export default function PlotContainerFactory(
         legend,
         charts,
         transparentBackground,
-        onMapRender,
         onDeckInitialized,
         deckRenderCallbacks,
         plotEffects,
@@ -587,11 +616,17 @@ export default function PlotContainerFactory(
 
     const isSplit = splitMaps.length > 1;
     const mapContainers = !isSplit ? (
-      <MapContainer index={0} primary={true} {...mapProps} />
+      <MapContainer index={0} primary={true} {...mapProps} onMapRender={onPaneMapRender[0]} />
     ) : (
       <MapsLayout className="plot-container-maps" mapState={newMapState}>
         {splitMaps.map((settings, index) => (
-          <MapContainer key={index} index={index} primary={index === 1} {...mapProps} />
+          <MapContainer
+            key={index}
+            index={index}
+            primary={index === 1}
+            {...mapProps}
+            onMapRender={onPaneMapRender[index]}
+          />
         ))}
       </MapsLayout>
     );
