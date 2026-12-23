@@ -520,7 +520,11 @@ export default function PlotContainerFactory(
             layer.shouldRenderLayer(mapFields.visState.layerData[idx])
         );
         const bounds = findMapBounds(renderedLayers);
-        const centerAndZoom = getCenterAndZoomFromBounds(bounds, {width, height});
+        // Fit at the unscaled size: the export scale is applied once, through zoomOffset below.
+        const centerAndZoom = getCenterAndZoomFromBounds(bounds, {
+          width: width / scale,
+          height: height / scale
+        });
         if (centerAndZoom) {
           centeredCamera = getExportImageCamera({
             longitude: centerAndZoom.center[0],
