@@ -12,6 +12,7 @@ import {
   getSingleBandPresetOptions,
   isColormapAllowed,
   isFilterAllowed,
+  isRasterElevationAvailable,
   isRescalingAllowed,
   isSearchableStac,
   CompleteSTACObject,
@@ -24,7 +25,7 @@ import {
   DATA_SOURCE_COLOR_DEFAULTS
 } from '@kepler.gl/layers';
 import {FormattedMessage} from '@kepler.gl/localization';
-import {capitalizeFirstLetter, getApplicationConfig} from '@kepler.gl/utils';
+import {capitalizeFirstLetter} from '@kepler.gl/utils';
 import {KeplerTable as KeplerDataset} from '@kepler.gl/table';
 import type {StacTypes} from '@kepler.gl/types';
 
@@ -445,22 +446,20 @@ function RasterTileLayerConfiguratorFactory(
 
     const elevationUI = (
       <>
-        {(stac.rasterServerSupportsElevation ??
-          getApplicationConfig().rasterServerSupportsElevation) &&
-          stac.rasterTileServerUrls?.length && (
-            <LayerConfigGroup
-              {...(layer.visConfigSettings.enableTerrain || {label: 'layer.color'})}
-              {...visConfiguratorProps}
-              collapsible
-            >
-              <ConfigGroupCollapsibleContent>
-                <VisConfigSwitch
-                  {...visConfiguratorProps}
-                  {...layer.visConfigSettings.enableTerrainTopView}
-                />
-              </ConfigGroupCollapsibleContent>
-            </LayerConfigGroup>
-          )}
+        {isRasterElevationAvailable(stac) && (
+          <LayerConfigGroup
+            {...(layer.visConfigSettings.enableTerrain || {label: 'layer.color'})}
+            {...visConfiguratorProps}
+            collapsible
+          >
+            <ConfigGroupCollapsibleContent>
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.enableTerrainTopView}
+              />
+            </ConfigGroupCollapsibleContent>
+          </LayerConfigGroup>
+        )}
       </>
     );
 

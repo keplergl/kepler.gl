@@ -386,6 +386,12 @@ export const datasetAttributionSelector = createSelector(
   }
 );
 
+/** Credits for the layer data and for its optional elevation source */
+const getLayerAttributions = (layer: any): AttributionWithStyle[] =>
+  layer.config?.isVisible
+    ? [layer.meta?.attribution, layer.meta?.elevationAttribution].filter(Boolean)
+    : [];
+
 /**
  * Collect unique layer-level attributions from visible layers.
  * Builds a serialized cache key from attribution values so createSelector
@@ -396,8 +402,7 @@ const layerAttributionKeySelector = (state: any): string => {
   if (!layers) return '';
   let key = '';
   for (const layer of layers) {
-    if (layer.config?.isVisible && layer.meta?.attribution) {
-      const a = layer.meta.attribution;
+    for (const a of getLayerAttributions(layer)) {
       key += `${a.title}\0${a.url}\0${a.logoUrl ?? ''}\0`;
     }
   }
@@ -410,8 +415,7 @@ export const layerAttributionSelector = createSelector(
     const attributions: AttributionWithStyle[] = [];
     if (!layers) return attributions;
     for (const layer of layers) {
-      if (layer.config?.isVisible && layer.meta?.attribution) {
-        const attr = layer.meta.attribution;
+      for (const attr of getLayerAttributions(layer)) {
         if (attr.title && !attributions.find(a => a.title === attr.title && a.url === attr.url)) {
           attributions.push(attr);
         }

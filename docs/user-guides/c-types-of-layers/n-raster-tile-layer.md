@@ -7,8 +7,8 @@ Use Raster Tile layer to visualize satellite/aerial imagery from raster pmtiles 
 1. Open Add Data → Tilesets.
 2. Select Raster Tile tileset type.
 3. Paste URL to the tileset:
-   - pmtiles (raster format): provide a direct HTTPS URL to a .pmtiles file containing raster imagery. Raster pmtiles don't require dedicated raster tile servers, unless you want to use elevation meshes.
-   - COG: provide a direct HTTPS URL to a Cloud Optimized GeoTIFF (`.tif` / `.tiff`, or an extensionless endpoint such as NextGIS Web `/cog`). The public [TiTiler](https://titiler.xyz) service is used automatically for metadata and tile serving. Elevation is not supported in this mode.
+   - pmtiles (raster format): provide a direct HTTPS URL to a .pmtiles file containing raster imagery. Raster pmtiles don't require dedicated raster tile servers. For 3D terrain, see [Elevation](#elevation).
+   - COG: provide a direct HTTPS URL to a Cloud Optimized GeoTIFF (`.tif` / `.tiff`, or an extensionless endpoint such as NextGIS Web `/cog`). The public [TiTiler](https://titiler.xyz) service is used automatically for metadata and tile serving. TiTiler doesn't provide elevation; use DEM tiles instead, see [Elevation](#elevation).
    - STAC Item/Collection (COGs): provide a HTTPS URL to a STAC Item or Collection. Both STAC 1.0.x (with EO + Raster extensions) and STAC 1.1.0+ (with core `bands`) are supported. For this option you need to provide a [compatible raster tile server](https://github.com/igorDykhta/kepler-raster-server).
 4. Click Add.
 5. Style band selection and opacity as needed in Layers panel.
@@ -32,7 +32,7 @@ You can load a Cloud Optimized GeoTIFF directly by pasting its URL into the "Til
 When a COG URL is detected, kepler.gl automatically fetches STAC metadata from the public [TiTiler](https://titiler.xyz) service (`/cog/stac` endpoint) and sets `https://titiler.xyz` as the raster tile server.
 
 - **No self-hosted server required** — the public TiTiler instance handles both metadata and tile serving.
-- **Elevation is not available** when using the public TiTiler service.
+- The public TiTiler service doesn't provide elevation. Configure DEM tiles to use 3D terrain, see [Elevation](#elevation).
 - The COG file must be publicly accessible over HTTPS. Extensionless URLs that are not a `/cog` path also need CORS so kepler.gl can read `Content-Type`.
 - If the "Raster tile servers" field is empty when you paste a COG URL, it will be auto-filled with `https://titiler.xyz`.
 
@@ -44,10 +44,47 @@ In **Create Animation**, add a **Maximum band value** property track for the ras
 
 # Elevation
 
-To enable elevation rendering, you must provide one or more compatible raster tile servers when adding the tileset. Enter them in the "Raster tile servers" field of the Add Tileset form.
+Raster tiles can be draped over 3D terrain when the map is in 3D view, starting from zoom level 9. Elevation comes either from DEM tiles or from a raster tile server.
+
+## DEM tiles
+
+Kepler.gl can build terrain in the browser from DEM image tiles, for STAC, COG and raster PMTiles sources. No raster tile server with elevation support is needed. Applications that embed kepler.gl enable it with `rasterElevationSource`:
+
+```js
+import {initApplicationConfig, MAPTERHORN_ELEVATION_SOURCE} from '@kepler.gl/utils';
+
+initApplicationConfig({rasterElevationSource: MAPTERHORN_ELEVATION_SOURCE});
+```
+
+`MAPTERHORN_ELEVATION_SOURCE` uses the public [Mapterhorn](https://mapterhorn.com) tiles, which need no API key. The option is off by default, because the tile host can see which areas are viewed. Mapterhorn publishes no usage limits or availability guarantees, so consider hosting your own tiles for production.
+
+To use another source:
+
+```js
+initApplicationConfig({
+  rasterElevationSource: {
+    // tile URL template, or a URL of a raster .pmtiles archive
+    url: 'https://example.com/dem/{z}/{x}/{y}.png',
+    encoding: 'mapbox', // 'terrarium' by default
+    minZoom: 0,
+    maxZoom: 14,
+    attribution: {title: 'Example DEM', url: 'https://example.com'}
+  }
+});
+```
+
+- Supported encodings are Terrarium and Mapbox Terrain-RGB.
+- Where the source has no tile at the current zoom level, the closest available parent tile is used.
+- Tiles must be served with CORS headers.
+- The source is saved with tilesets added by URL. Don't put private access tokens in it.
+- When a DEM source is set, it's used instead of elevation from raster tile servers.
+
+## Raster tile servers
+
+Without a DEM source, provide one or more compatible raster tile servers when adding the tileset. Enter them in the "Raster tile servers" field of the Add Tileset form.
 
 - For STAC Items/Collections: compatible raster tile servers are required.
-- For raster .pmtiles: raster tile servers are optional for imagery, but required if you plan to use elevation.
+- For raster .pmtiles: raster tile servers are optional for imagery, but required if you plan to use elevation without a DEM source.
 - The server must expose COGs as XYZ tiles and support elevation/DEM tiles. Example implementation: [kepler-raster-server](https://github.com/igorDykhta/kepler-raster-server) (TiTiler-based).
 
 Example Raster .pmtiles:

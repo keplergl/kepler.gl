@@ -111,6 +111,32 @@ export type KeplerAcceptedFileFormat =
   | 'fgb'
   | 'flatgeobuf';
 
+/** Elevation source that serves DEM image tiles */
+export type RasterElevationSource = {
+  /** Tile URL template with {z}, {x} and {y}, or a URL of a raster .pmtiles archive */
+  url: string;
+  /** How elevation is stored in pixel colors. Default is 'terrarium'. */
+  encoding?: 'terrarium' | 'mapbox';
+  /** Lowest zoom level that has tiles. Default is 0. */
+  minZoom?: number;
+  /** Highest zoom level to request. Deeper zooms and gaps in coverage use parent tiles. Default is 15. */
+  maxZoom?: number;
+  /** Credit displayed on the map */
+  attribution?: {title: string; url: string};
+};
+
+/**
+ * Public global elevation tiles by Mapterhorn. No API key is needed.
+ * The project publishes no usage limits or availability guarantees.
+ */
+export const MAPTERHORN_ELEVATION_SOURCE: RasterElevationSource = {
+  url: 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp',
+  encoding: 'terrarium',
+  // Some regions have deeper tiles, but the extra detail isn't visible in a simplified mesh
+  maxZoom: 15,
+  attribution: {title: '© Mapterhorn', url: 'https://mapterhorn.com/attribution'}
+};
+
 export type KeplerApplicationConfig = {
   /** Default name of export HTML file, can be overridden by user */
   defaultHtmlName?: string;
@@ -164,6 +190,12 @@ export type KeplerApplicationConfig = {
   rasterServerUrls?: string[];
   /** If true then try to fetch quantized elevation meshes from raster servers */
   rasterServerSupportsElevation?: boolean;
+  /**
+   * DEM tiles used to elevate raster tile layers without a mesh server. Not set by default, because
+   * the tile host can see which areas are viewed. When set, it's used instead of raster servers.
+   * See MAPTERHORN_ELEVATION_SOURCE for a public global source.
+   */
+  rasterElevationSource?: RasterElevationSource | null;
   /** How many times to retry a request if case of rasterServerServerErrorsToRetry errors */
   rasterServerMaxRetries?: number;
   /** How long between retries */
@@ -535,6 +567,7 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   rasterServerShowServerInput: true,
   rasterServerUrls: [], // TODO: provide a default free server or leave blank
   rasterServerSupportsElevation: true,
+  rasterElevationSource: null,
   rasterServerMaxRetries: 1,
   rasterServerRetryDelay: 10000,
   rasterServerServerErrorsToRetry: [503],

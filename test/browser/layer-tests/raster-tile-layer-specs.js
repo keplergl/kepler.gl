@@ -3286,3 +3286,57 @@ test('#RasterTileLayer -> preserve saved stretches and isolate the opt-in mode',
   );
   t.end();
 });
+
+test('#RasterTileLayer -> elevation from DEM tiles without a raster tile server', async t => {
+  const rasterElevationSource = {
+    url: 'https://dem.test/{z}/{x}/{y}.png',
+    attribution: {title: 'DEM', url: 'https://dem.test'}
+  };
+  const metadata = {...MOCK_PMTILES_METADATA, rasterTileServerUrls: [], rasterElevationSource};
+  const dataset = {...MOCK_PMTILES_DATASET, metadata};
+  const view3d = {dragRotate: true, bearing: 0, pitch: 45};
+  const layer = new RasterTileLayer({id: 'dem-layer', dataId: 'pmtiles-data'});
+  layer.updateLayerMeta(dataset);
+  t.deepEqual(
+    layer.meta.elevationAttribution,
+    rasterElevationSource.attribution,
+    'should credit the elevation source'
+  );
+
+  const loadTerrain = sinon.stub(rasterImages, 'loadTerrain').resolves({mode: 4});
+  const tile = {
+    index: {x: 163, y: 395, z: 10},
+    bbox: {west: -122.7, south: 37.7, east: -122.3, north: 38}
+  };
+  const tileSource = {getTileData: async () => ({width: 1, height: 1})};
+  const getTerrain = async (source, mapState) => {
+    const opts = createRenderOpts(source, mapState);
+    const [tileLayer] = layer.renderLayer({
+      ...opts,
+      data: {...opts.data, dataset: source, tileSource}
+    });
+    return (await tileLayer.props.getTileData(tile)).terrain;
+  };
+
+  try {
+    t.ok(await getTerrain(dataset, view3d), 'should load terrain in 3D view');
+    t.equal(
+      loadTerrain.firstCall.args[0].rasterElevationSource,
+      rasterElevationSource,
+      'should pass the DEM source'
+    );
+    t.notOk(
+      await getTerrain(dataset, {...view3d, dragRotate: false}),
+      'should not load terrain in top view'
+    );
+    const withoutSource = {
+      ...dataset,
+      metadata: {...metadata, rasterElevationSource: undefined}
+    };
+    t.notOk(await getTerrain(withoutSource, view3d), 'should not load terrain without a source');
+    t.equal(loadTerrain.callCount, 1, 'should request terrain once');
+  } finally {
+    loadTerrain.restore();
+  }
+  t.end();
+});
