@@ -248,6 +248,36 @@ test('waits for committed export buffers, layers and basemap and normalizes boun
   expect(live.visState.animationConfig.currentTime).toBe(100);
 });
 
+test('draws the globe basemap credits onto the still before its annotations', async () => {
+  const live = fixture();
+  live.mapState.globe = {enabled: true, config: {basemap: true}};
+  const fillText = jest.fn();
+  jest.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({
+    drawImage: draw,
+    fillRect: jest.fn(),
+    save: jest.fn(),
+    restore: jest.fn(),
+    measureText: text => ({width: text.length}),
+    fillText
+  });
+  let result;
+  await act(async () => {
+    result = renderPreviewFrame(live, size, renderOptions);
+  });
+  const {canvas, panel} = frame();
+  panel.getAttributions = () => [{label: 'Host provider', href: 'https://example.com'}];
+  panel.previewRef = {current: {areLayersLoaded: () => true, getCanvas: () => canvas}};
+  await act(async () => {
+    mockModalProps.framePreview.onReady(panel);
+    mockModalProps.framePreview.onRender(panel);
+    await result;
+  });
+  expect(fillText.mock.calls.map(([text]) => text)).toEqual(['Host provider']);
+  expect(fillText.mock.invocationCallOrder[0]).toBeLessThan(
+    compositeVideoAnnotations.mock.invocationCallOrder[0]
+  );
+});
+
 test('captures the complete Dual View frame and both annotation cameras', async () => {
   const live = fixture();
   live.mapState = {...live.mapState, isSplit: true, mapSplitMode: MapSplitMode.DUAL_MAP};

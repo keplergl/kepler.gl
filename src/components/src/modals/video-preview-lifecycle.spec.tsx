@@ -3,7 +3,7 @@
 
 // @ts-nocheck
 import React from 'react';
-import {act, cleanup, render} from '@testing-library/react';
+import {act, cleanup, render, screen} from '@testing-library/react';
 import {SwipeExportVideoPreview} from './swipe-export-video-preview';
 import {GlobeExportVideoPreview} from './globe-export-video-preview';
 import {compositeSwipeFrame} from './swipe-composite-utils';
@@ -443,3 +443,24 @@ test.each(['globe', 'swipe'])(
     );
   }
 );
+
+test.each([
+  ['globe', GlobeExportVideoPreview, {}],
+  ['swipe', SwipeExportVideoPreview, {}],
+  ['dual', SwipeExportVideoPreview, {isDualView: true}]
+])('shows one set of basemap credits over the %s preview', (_mode, Preview, extra) => {
+  const attributions = [
+    {label: '© CARTO', href: 'https://carto.com'},
+    {label: '© OpenStreetMap', href: 'https://openstreetmap.org'}
+  ];
+  const input = props({...extra, attributions, outputSize: [1280, 720]});
+  const {rerender} = render(<Preview {...input} />);
+  const {fontSize, transform} = screen.getByText('© CARTO | © OpenStreetMap').style;
+
+  // Playback lowers the render resolution, which must not resize the credits.
+  rerender(<Preview {...input} resolution={[640, 360]} />);
+  expect(screen.getByText('© CARTO | © OpenStreetMap').style).toMatchObject({fontSize, transform});
+
+  rerender(<Preview {...input} attributions={[]} />);
+  expect(screen.queryByText(/CARTO/)).not.toBeInTheDocument();
+});

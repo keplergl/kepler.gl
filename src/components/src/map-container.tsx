@@ -78,6 +78,7 @@ import {getAnnotationReadoutValues} from './annotations/annotation-readout';
 import {getCameraTourPathLayers} from './map/camera-tour-path';
 import {getBrushLayers} from './map/brush-overlay';
 import CameraTourZoomControl from './map/camera-tour-zoom-control';
+import {ExportAttribution} from './map/export-attribution';
 import {CustomGlobeBasemap, getCustomGlobeBasemapLayers} from './map/globe-basemap';
 
 // utils
@@ -2483,6 +2484,18 @@ export default function MapContainerFactory(
         this._renderGlobe?.enabled && this.props.customGlobeBasemap
       );
 
+      const globeAttributions = getGlobeBasemapAttributions({
+        globe: this._renderGlobe,
+        mapboxApiAccessToken,
+        mapStyleType: mapStyle?.styleType,
+        customAttributions: this.props.customGlobeBasemap
+          ? this.props.transparentBackground
+            ? []
+            : this.props.customGlobeBasemap.attributions ?? []
+          : undefined,
+        basemapProvider: resolveGlobeBasemapProvider(baseMapLibraryName, mapboxApiAccessToken)
+      });
+
       const flatMapStyle = globeTransition
         ? {opacity: `var(--kepler-flat-opacity, ${globeTransition.nativeOpacity})`}
         : undefined;
@@ -2722,20 +2735,14 @@ export default function MapContainerFactory(
               basemapAttributions={hasCustomGlobeBasemap ? [] : this.state.basemapAttributions}
               datasetAttributions={datasetAttributions}
               baseMapLibraryConfig={baseMapLibraryConfig}
-              globeAttributions={getGlobeBasemapAttributions({
-                globe: this._renderGlobe,
-                mapboxApiAccessToken,
-                mapStyleType: mapStyle?.styleType,
-                customAttributions: this.props.customGlobeBasemap
-                  ? this.props.transparentBackground
-                    ? []
-                    : this.props.customGlobeBasemap.attributions ?? []
-                  : undefined,
-                basemapProvider: resolveGlobeBasemapProvider(
-                  baseMapLibraryName,
-                  mapboxApiAccessToken
-                )
-              })}
+              globeAttributions={globeAttributions}
+            />
+          ) : null}
+          {isExport && this.props.primary && !this.props.transparentBackground ? (
+            <ExportAttribution
+              attributions={globeAttributions}
+              outputWidth={mapState.width}
+              outputHeight={mapState.height}
             />
           ) : null}
           {this.props.primary ? (

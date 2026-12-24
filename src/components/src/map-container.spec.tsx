@@ -207,6 +207,7 @@ describe('globe view transitions', () => {
         view.rerender(current);
       },
       unmount: view.unmount,
+      current: () => current.props.children.props,
       props: () => props,
       projection: () => ref.current.state.globeTransition
     };
@@ -344,6 +345,46 @@ describe('globe view transitions', () => {
     );
     expect(map.props().layers).toContain(custom);
     expect(map.props().layers.some(layer => layer.id === 'atmosphere')).toBe(true);
+  });
+
+  test.each([
+    ['stock', undefined, '© CARTO | © OpenStreetMap'],
+    [
+      'custom',
+      {getLayers: () => [], attributions: [{label: 'Host provider', href: 'https://example.com'}]},
+      'Host provider'
+    ]
+  ])('adds %s basemap credits to opaque image exports only', (_name, customGlobeBasemap, text) => {
+    const map = setup(
+      {customGlobeBasemap, isExport: true, primary: true, theme},
+      {startOnGlobe: true, renderContent: true}
+    );
+    const credits = () => map.container.querySelector('.export-attribution');
+    expect(credits()).toHaveTextContent(text);
+
+    map.setProps({transparentBackground: true});
+    expect(credits()).toBeNull();
+    // Split exports mark one pane as primary, so the image is credited once.
+    map.setProps({transparentBackground: false, primary: false});
+    expect(credits()).toBeNull();
+    map.setProps({primary: true, isExport: false});
+    expect(credits()).toBeNull();
+    map.setProps({isExport: true});
+    expect(credits()).toHaveTextContent(text);
+
+    map.switchTo(false);
+    expect(credits()).toBeNull();
+  });
+
+  test('adds no credits to image exports when the globe basemap is off', () => {
+    const map = setup(
+      {isExport: true, primary: true, theme},
+      {startOnGlobe: true, renderContent: true}
+    );
+    const {mapState} = map.current();
+    const globe = {...mapState.globe, config: {...mapState.globe.config, basemap: false}};
+    map.setProps({mapState: {...mapState, globe}});
+    expect(map.container.querySelector('.export-attribution')).toBeNull();
   });
 
   test('moves the actual basemap and point with the same projection and reverses continuously into a pitched map', () => {

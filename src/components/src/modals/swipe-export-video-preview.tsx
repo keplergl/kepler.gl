@@ -11,7 +11,9 @@ import isEqual from 'es-toolkit/compat/isEqual';
 import styled from 'styled-components';
 
 import {DeckAdapter} from '@hubble.gl/core';
+import type {GlobeAttribution} from '@kepler.gl/deckgl-layers';
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
+import {ExportAttribution} from '../map/export-attribution';
 import {VideoAnnotationOverlay} from './video-annotation-overlay';
 import {
   compositeDualViewFrame,
@@ -91,6 +93,10 @@ export type SwipeExportVideoPreviewProps = {
   captureFrame?: number;
   animationTimeMs?: number;
   backgroundColor?: string;
+  /** Basemap credits, laid out for `outputSize` and scaled down to the preview. */
+  attributions?: GlobeAttribution[];
+  /** Encoded frame size. `resolution` drops to the preview size during playback. */
+  outputSize?: [number, number];
 };
 
 /**
@@ -429,7 +435,7 @@ export class SwipeExportVideoPreview extends Component<SwipeExportVideoPreviewPr
   }
 
   render() {
-    const {resolution, isDualView, mapData, viewState} = this.props;
+    const {resolution, isDualView, mapData, viewState, outputSize = resolution} = this.props;
     const {width, height} = this._getContainer();
 
     return (
@@ -445,6 +451,12 @@ export class SwipeExportVideoPreview extends Component<SwipeExportVideoPreviewPr
           height={resolution[1]}
           $width={width}
           $height={height}
+        />
+        <ExportAttribution
+          attributions={this.props.attributions ?? []}
+          outputWidth={outputSize[0]}
+          outputHeight={outputSize[1]}
+          displayWidth={width}
         />
         <VideoAnnotationOverlay
           frame={{
