@@ -570,17 +570,18 @@ function KeplerGlFactory(
       () => projectDataTimeFrame(props.visState, animationTimeMs),
       [props.visState, animationTimeMs]
     );
-    // Credit the layers drawn at the previewed frame, not the ones visible in the saved map.
-    const attribution =
-      typeof animationTimeMs === 'number' ? attributionSelector(props, animationTimeMs) : null;
+    // Credit the layers drawn at the previewed frame. Layers can update their credits in place
+    // without a parent render, and reselect caches by argument identity, so pass a new object
+    // to read the current metadata.
+    const attribution = attributionSelector({visState: props.visState}, animationTimeMs);
     return (
       <MapContainer
         {...props}
         animationSourceVisState={props.visState}
         animationSourceEffects={props.visState.effects}
         animationTimeMs={animationTimeMs}
-        datasetAttributions={attribution?.sources ?? props.datasetAttributions}
-        attributionLogos={attribution?.logos ?? props.attributionLogos}
+        datasetAttributions={attribution.sources}
+        attributionLogos={attribution.logos}
         visState={preview?.effects ? {...frame, effects: preview.effects} : frame}
       />
     );

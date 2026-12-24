@@ -117,6 +117,16 @@ test('drops the credit while a nested group switch hides the layer', () => {
   expect(shownCredits()).toEqual(HIDDEN);
 });
 
+test('keeps credits updated by the layer during a preview after it stops', () => {
+  const layer = creditedLayer({isVisible: true, propertyTransitions: switchAt(1000, true)});
+  renderMap(layer, ['imagery']);
+  press('after');
+  // Google 3D Tiles replaces its credits as tiles load, without a parent render.
+  layer.updateMeta({attribution: {...CREDIT, title: 'Updated provider'}});
+  press('stop');
+  expect(shownCredits()).toEqual(['Updated provider', CREDIT.logoUrl]);
+});
+
 test('layer credits follow saved visibility and live metadata without a preview', () => {
   const layer = creditedLayer({isVisible: true});
   const visState = {layers: [layer], layerOrder: ['imagery'] as LayerOrder};
