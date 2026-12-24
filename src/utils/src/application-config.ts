@@ -296,7 +296,7 @@ export type KeplerApplicationConfig = {
   /** Whether to enable the layer groups feature. Enabled by default. */
   enableLayerGroups?: boolean;
 
-  /** Whether to record layer edits and enable undo/redo keyboard shortcuts. Enabled by default. */
+  /** Whether to record layer, filter value and base map edits and enable undo/redo keyboard shortcuts. Enabled by default. */
   enableUndoRedo?: boolean;
 
   /**

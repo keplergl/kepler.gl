@@ -9,7 +9,15 @@ import {appInjector, KeplerGlFactory, SidePanelFactory} from '@kepler.gl/compone
 import {groupLayerEdit, keplerGlReducerCore} from '@kepler.gl/reducers';
 import {KeplerGlLayers, type Layer} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
-import {layerConfigChange, layerVisConfigChange, toggleModal, updateMap} from '@kepler.gl/actions';
+import {
+  addFilter,
+  layerConfigChange,
+  layerVisConfigChange,
+  setFilter,
+  toggleModal,
+  toggleSidePanel,
+  updateMap
+} from '@kepler.gl/actions';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -50,7 +58,15 @@ async function renderEditor(editedLayer?: Layer, Editor = MapEditor) {
     fieldIdx,
     format: ''
   }));
-  await dataset.importData({data: {fields, rows: [[40, -70]]}});
+  await dataset.importData({
+    data: {
+      fields,
+      rows: [
+        [40, -70],
+        [50, -60]
+      ]
+    }
+  });
   const layer =
     editedLayer ??
     new KeplerGlLayers.PointLayer({
@@ -121,6 +137,35 @@ test('one opacity drag can be undone and redone with keyboard shortcuts without 
   expect(fireEvent.keyDown(root, {key: 'Z', metaKey: true, shiftKey: true})).toBe(false);
   expect(layer.config.visConfig.opacity).toBe(0.3);
   expect(store.getState().mapState.longitude).toBe(42);
+});
+
+test('one filter slider drag is one undo step', async () => {
+  const {root, store} = await renderEditor();
+  act(() => {
+    store.dispatch(addFilter('places'));
+    store.dispatch(setFilter(0, 'name', 'lat'));
+    store.dispatch(toggleSidePanel('filter'));
+  });
+  const value = () => store.getState().visState.filters[0].value;
+  const original = value();
+  const slider = root.querySelector('.filter-panel__filter .kg-slider')!;
+  const handles = slider.querySelectorAll('.kg-range-slider__handle');
+  Object.defineProperty(slider, 'offsetWidth', {value: 1000});
+  const handle = handles[handles.length - 1];
+  fireEvent.pointerDown(handle);
+  fireEvent.mouseDown(handle, {clientX: 1000});
+  fireEvent.mouseMove(document, {clientX: 800});
+  const midway = value();
+  fireEvent.mouseMove(document, {clientX: 500});
+  fireEvent.pointerUp(document);
+  fireEvent.mouseUp(document);
+  const dragged = value();
+  expect(midway).not.toEqual(original);
+  expect(dragged).not.toEqual(midway);
+  fireEvent.keyDown(root, {key: 'z', ctrlKey: true});
+  expect(value()).toEqual(original);
+  fireEvent.keyDown(root, {key: 'Z', ctrlKey: true, shiftKey: true});
+  expect(value()).toEqual(dragged);
 });
 
 test('a focused rename stays grouped across host rerenders and separate from host edits', async () => {

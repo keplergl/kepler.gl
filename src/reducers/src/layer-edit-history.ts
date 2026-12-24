@@ -1,7 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {ActionTypes, layerConfigChange, layerVisConfigChange} from '@kepler.gl/actions';
+import {
+  ActionTypes,
+  layerColorUIChange,
+  layerConfigChange,
+  layerVisConfigChange,
+  layerVisualChannelConfigChange,
+  mapConfigChange,
+  mapStyleChange,
+  set3dBuildingColor,
+  setBackgroundColor,
+  setFilter,
+  updateLayerBlending,
+  updateOverlayBlending
+} from '@kepler.gl/actions';
+import {FILTER_TYPES, SCALE_TYPES} from '@kepler.gl/constants';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import type {VisState} from '@kepler.gl/schemas';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
@@ -10,42 +24,225 @@ import type {AnyAction} from 'redux';
 import type {KeplerGlState} from './core';
 
 type Layer = VisState['layers'][number];
-const tracked = {
-  [ActionTypes.LAYER_CONFIG_CHANGE]: {
-    patch: 'newConfig',
-    properties: new Set(['label', 'color']),
-    read: (layer: Layer): Record<string, unknown> => layer.config,
-    apply: layerConfigChange
-  },
-  [ActionTypes.LAYER_VIS_CONFIG_CHANGE]: {
-    patch: 'newVisConfig',
-    properties: new Set([
-      'strokeColor',
-      'targetColor',
-      'opacity',
-      'strokeOpacity',
-      'sourceOpacity',
-      'targetOpacity'
-    ]),
-    read: (layer: Layer) => layer.config.visConfig,
-    apply: layerVisConfigChange
-  }
+type Values = Record<string, any>;
+type EditKind = 'config' | 'visConfig' | 'channel' | 'filter' | 'visState' | 'mapStyle';
+// What an edit changed. `id` is the layer or filter, and `keys` are its properties.
+// A channel edit has the channel name as its only key.
+type Edit = {kind: EditKind; id?: string; keys: string[]};
+// State that an edit changes along with its own value.
+type SideEffects = {
+  // Palette settings by color range property.
+  palettes?: Record<string, Values>;
+  mapStyle?: Values;
+  overlayBlending?: VisState['overlayBlending'];
 };
-
-type LayerEditSnapshot = {
-  layerId: string;
-  type: keyof typeof tracked;
-  patch: Record<string, unknown>;
+type Entry = {
+  edit: Edit;
+  before: Values;
+  after: Values;
+  sideEffects: {before: SideEffects; after: SideEffects};
+  group?: string;
 };
-type Entry = {before: LayerEditSnapshot; after: LayerEditSnapshot; group?: string};
 type LayerEditHistory = {past: Entry[]; future: Entry[]};
 type HistoryVisState = VisState & {layerEditHistory?: LayerEditHistory};
 
 const limit = 50;
 const emptyHistory: LayerEditHistory = {past: [], future: []};
 
-function isTrackedLayerAction(type: string): type is keyof typeof tracked {
-  return Object.prototype.hasOwnProperty.call(tracked, type);
+const configKeys = new Set(['label', 'color', 'isVisible']);
+
+// Properties the user sets directly. Values that layers write back themselves, playback
+// frames and on-map editing modes must stay out of this list.
+const visConfigKeys = new Set([
+  'strokeColor',
+  'targetColor',
+  'colorRange',
+  'strokeColorRange',
+  'opacity',
+  'strokeOpacity',
+  'sourceOpacity',
+  'targetOpacity',
+  'radius',
+  'fixedRadius',
+  'radiusRange',
+  'clusterRadius',
+  'thickness',
+  'sizeRange',
+  'sizeScale',
+  'stroked',
+  'filled',
+  'outline',
+  'enable3d',
+  'wireframe',
+  'fixedHeight',
+  'heightRange',
+  'elevationScale',
+  'enableElevationZoomFactor',
+  'coverage',
+  'coverageRange',
+  'worldUnitSize',
+  'percentile',
+  'elevationPercentile',
+  'colorAggregation',
+  'sizeAggregation',
+  'intensity',
+  'weight',
+  'trailLength',
+  'fadeTrail'
+]);
+
+const filterTypes = new Set<unknown>([
+  FILTER_TYPES.range,
+  FILTER_TYPES.select,
+  FILTER_TYPES.multiSelect
+]);
+
+// Custom scales keep their breaks in the palette editor as well as in the layer.
+const customScales = new Set<unknown>([SCALE_TYPES.custom, SCALE_TYPES.customOrdinal]);
+
+function trackedKeys(patch: Values | undefined, allowed: Set<string>): string[] | undefined {
+  const keys = Object.keys(patch ?? {}).sort();
+  return keys.length && keys.every(key => allowed.has(key)) ? keys : undefined;
+}
+
+function layerEdit(kind: EditKind, action: AnyAction, keys?: string[]): Edit | undefined {
+  return keys && action.oldLayer ? {kind, id: action.oldLayer.id, keys} : undefined;
+}
+
+const mapStyleEdit = (...keys: string[]): Edit => ({kind: 'mapStyle', keys});
+
+// Per-map visibility lives in splitMaps, which a global toggle cannot restore.
+const canTrackVisibility = (state: KeplerGlState) => !state.visState.splitMaps?.length;
+
+const trackedActions: Record<
+  string,
+  (action: AnyAction, state: KeplerGlState) => Edit | undefined
+> = {
+  [ActionTypes.LAYER_CONFIG_CHANGE]: (action, state) => {
+    const keys = trackedKeys(action.newConfig, configKeys);
+    if (keys?.includes('isVisible') && !canTrackVisibility(state)) return;
+    return layerEdit('config', action, keys);
+  },
+  [ActionTypes.LAYER_TOGGLE_VISIBILITY]: (action, state) =>
+    canTrackVisibility(state)
+      ? {kind: 'config', id: action.layerId, keys: ['isVisible']}
+      : undefined,
+  [ActionTypes.LAYER_TEXT_LABEL_CHANGE]: action => layerEdit('config', action, ['textLabel']),
+  [ActionTypes.LAYER_VIS_CONFIG_CHANGE]: action =>
+    layerEdit('visConfig', action, trackedKeys(action.newVisConfig, visConfigKeys)),
+  // Reversing a palette or changing its steps writes the color range through the palette UI.
+  [ActionTypes.LAYER_COLOR_UI_CHANGE]: action =>
+    layerEdit('visConfig', action, visConfigKeys.has(action.prop) ? [action.prop] : undefined),
+  [ActionTypes.LAYER_VISUAL_CHANNEL_CHANGE]: action =>
+    layerEdit('channel', action, [action.channel]),
+  [ActionTypes.SET_FILTER]: (action, state) => {
+    const filter = state.visState.filters[action.idx];
+    return filter && action.prop === 'value' && filterTypes.has(filter.type)
+      ? {kind: 'filter', id: filter.id, keys: ['value']}
+      : undefined;
+  },
+  [ActionTypes.UPDATE_LAYER_BLENDING]: () => ({kind: 'visState', keys: ['layerBlending']}),
+  [ActionTypes.UPDATE_OVERLAY_BLENDING]: () => ({kind: 'visState', keys: ['overlayBlending']}),
+  [ActionTypes.MAP_STYLE_CHANGE]: () => mapStyleEdit('styleType'),
+  [ActionTypes.MAP_CONFIG_CHANGE]: action => {
+    const keys = trackedKeys(action.payload, new Set(['visibleLayerGroups', 'topLayerGroups']));
+    return keys && mapStyleEdit(...keys);
+  },
+  [ActionTypes.SET_BACKGROUND_COLOR]: () => mapStyleEdit('backgroundColor'),
+  [ActionTypes.SET_3D_BUILDING_COLOR]: () => mapStyleEdit('threeDBuildingColor')
+};
+
+// Switching the base map drops layer groups the new style lacks, and picking a building
+// color stops it from following the style.
+const paletteSettings = ['type', 'steps', 'reversed', 'colorBlindSafe'];
+const mapStyleSideEffects: Record<string, string[]> = {
+  styleType: ['visibleLayerGroups', 'backgroundColor'],
+  threeDBuildingColor: ['custom3DBuildingColor']
+};
+
+// Keeps absent properties as undefined, so that undo can unset an optional property.
+const pick = (source: Values, keys: string[]): Values =>
+  Object.fromEntries(keys.map(key => [key, source[key]]));
+
+const findLayer = (state: KeplerGlState, id?: string): Layer | undefined =>
+  state.visState.layers.find(layer => layer.id === id);
+
+function readChannel(layer: Layer, name: string): Values | undefined {
+  const channel = layer.visualChannels[name];
+  const config: Values = layer.config;
+  if (!channel || (channel.scale && customScales.has(config[channel.scale]))) return;
+  const field = config[channel.field];
+  return {
+    config: {
+      // The updater looks the field up in the dataset by name.
+      [channel.field]: field ? {name: field.name} : null,
+      ...pick(config, channel.scale ? [channel.scale] : [])
+    },
+    visConfig: pick(
+      layer.config.visConfig,
+      [channel.range, channel.aggregation].filter((key): key is string => Boolean(key))
+    )
+  };
+}
+
+function readEdit(state: KeplerGlState, {kind, id, keys}: Edit): Values | undefined {
+  let source: Values | undefined;
+  if (kind === 'visState') source = state.visState;
+  else if (kind === 'mapStyle') source = state.mapStyle;
+  else if (kind === 'filter') source = state.visState.filters.find(filter => filter.id === id);
+  else {
+    const layer = findLayer(state, id);
+    if (layer && kind === 'channel') return cloneDeep(readChannel(layer, keys[0]));
+    source = kind === 'config' ? layer?.config : layer?.config.visConfig;
+  }
+  return source && cloneDeep(pick(source, keys));
+}
+
+function readSideEffects(state: KeplerGlState, {kind, id, keys}: Edit): SideEffects {
+  if (kind === 'mapStyle' && mapStyleSideEffects[keys[0]]) {
+    return {
+      mapStyle: cloneDeep(pick(state.mapStyle, mapStyleSideEffects[keys[0]])),
+      // A switch between light and dark styles picks a matching overlay blending.
+      ...(keys[0] === 'styleType' ? {overlayBlending: state.visState.overlayBlending} : {})
+    };
+  }
+  if (kind !== 'visConfig') return {};
+  const config = findLayer(state, id)?.config;
+  const palettes: Record<string, Values> = {};
+  for (const key of keys) {
+    const settings = config?.colorUI?.[key]?.colorRangeConfig;
+    if (settings && config?.visConfig[key]?.colors) {
+      palettes[key] = pick(settings, paletteSettings);
+    }
+  }
+  return {palettes};
+}
+
+// Undo and redo replay ordinary actions, so every derived value goes through its own updater.
+function restoreAction(state: KeplerGlState, edit: Edit, saved: Values): AnyAction | undefined {
+  const {kind, id, keys} = edit;
+  const values = cloneDeep(saved);
+  const [key] = keys;
+  if (kind === 'filter') {
+    const idx = state.visState.filters.findIndex(filter => filter.id === id);
+    return idx < 0 ? undefined : setFilter(idx, 'value', values.value);
+  }
+  if (kind === 'visState') {
+    return key === 'layerBlending'
+      ? updateLayerBlending(values.layerBlending)
+      : updateOverlayBlending(values.overlayBlending);
+  }
+  if (kind === 'mapStyle') {
+    if (key === 'styleType') return mapStyleChange(values.styleType);
+    if (key === 'backgroundColor') return setBackgroundColor(values.backgroundColor);
+    if (key === 'threeDBuildingColor') return set3dBuildingColor(values.threeDBuildingColor);
+    return mapConfigChange(values);
+  }
+  const layer = findLayer(state, id);
+  if (!layer) return;
+  if (kind === 'config') return layerConfigChange(layer, values);
+  if (kind === 'visConfig') return layerVisConfigChange(layer, values);
+  return layerVisualChannelConfigChange(layer, values.config, key, values.visConfig);
 }
 
 // Only the map's bound UI actions pass through here; embedder dispatches stay independent.
@@ -53,8 +250,13 @@ export function groupLayerEdit<T extends AnyAction>(
   action: T,
   groups: {pointer?: string; rename?: string}
 ): T {
-  if ((!groups.pointer && !groups.rename) || !isTrackedLayerAction(action.type)) return action;
-  const group = action.newConfig?.label !== undefined ? groups.rename : groups.pointer;
+  if (
+    (!groups.pointer && !groups.rename) ||
+    !Object.prototype.hasOwnProperty.call(trackedActions, action.type)
+  )
+    return action;
+  const isRename = action.newConfig?.label !== undefined;
+  const group = isRename ? groups.rename : groups.pointer ?? groups.rename;
   return group ? {...action, meta: {...action.meta, layerEditGroup: group}} : action;
 }
 
@@ -64,22 +266,22 @@ export function canApplyLayerEdit(visState: VisState, direction: 'undo' | 'redo'
   return Boolean(state.layerEditHistory?.[stack].length);
 }
 
-function snapshot(state: VisState, action: AnyAction): LayerEditSnapshot | undefined {
-  const {type} = action;
-  if (!isTrackedLayerAction(type)) return;
-  const edit = tracked[type];
-  const keys = Object.keys(action[edit.patch] ?? {});
-  if (keys.length !== 1 || !edit.properties.has(keys[0])) return;
-  const [property] = keys;
-  const layer = state.layers.find(item => item.id === action.oldLayer?.id);
-  if (!layer) return;
-  return {layerId: layer.id, type, patch: {[property]: cloneDeep(edit.read(layer)[property])}};
-}
-
-function restoreAction(state: VisState, saved: LayerEditSnapshot) {
-  const layer = state.layers.find(item => item.id === saved.layerId);
-  if (!layer) return;
-  return tracked[saved.type].apply(layer, cloneDeep(saved.patch));
+// An untracked edit can change what an older value means, such as a palette after a switch
+// to a custom scale or a filter value after a switch to another field.
+function isInvalidatedBy(action: AnyAction, previous: VisState, {kind, id}: Edit): boolean {
+  if (action.type === ActionTypes.LAYER_VISUAL_CHANNEL_CHANGE) {
+    return (kind === 'channel' || kind === 'visConfig') && id === action.oldLayer?.id;
+  }
+  if (action.type === ActionTypes.SET_FILTER) {
+    return kind === 'filter' && id === previous.filters[action.idx]?.id;
+  }
+  if (action.type === ActionTypes.APPLY_FILTER_CONFIG) {
+    return kind === 'filter' && id === action.filterId;
+  }
+  if (action.type === ActionTypes.CREATE_OR_UPDATE_FILTER) {
+    return kind === 'filter' && id === action.id;
+  }
+  return false;
 }
 
 function setHistory(state: KeplerGlState, layerEditHistory: LayerEditHistory) {
@@ -114,6 +316,9 @@ const resetActions = new Set<string>([
   ActionTypes.APPLY_LAYER_CONFIG,
   ActionTypes.LAYER_TYPE_CHANGE
 ]);
+
+// Aggregation layers report their color domain after rendering, including after an undo.
+const passiveConfigKeys = new Set(['isConfigActive', 'colorDomain', 'aggregatedBins']);
 
 // Untracked authoring operations start a new branch after an undo. Navigation,
 // selection, playback, panel state and asynchronous progress leave redo available.
@@ -173,13 +378,44 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
       const source = redo ? history.future : history.past;
       const entry = source.at(-1);
       if (!entry) return state;
-      const restore = restoreAction(vis, redo ? entry.after : entry.before);
+      const restore = restoreAction(state, entry.edit, redo ? entry.after : entry.before);
       // An embedder or an untracked compound edit may have changed this target.
-      if (!restore || !isEqual(snapshot(vis, restore), redo ? entry.before : entry.after)) {
+      if (!restore || !isEqual(readEdit(state, entry.edit), redo ? entry.before : entry.after)) {
         return setHistory(state, emptyHistory);
       }
+      const {before: effectsBefore, after: effectsAfter} = entry.sideEffects;
+      let restored = state;
+      // Palette settings regenerate the color range, so the saved range has to come after them.
+      const {palettes = {}} = redo ? effectsAfter : effectsBefore;
+      for (const [key, colorRangeConfig] of Object.entries(palettes)) {
+        const layer = findLayer(restored, entry.edit.id);
+        if (layer) {
+          restored = reduce(restored, layerColorUIChange(layer, key, {colorRangeConfig}));
+        }
+      }
+      restored = reduce(restored, restore);
+      if (entry.edit.kind === 'channel') {
+        // The channel updater picks its own aggregation for the restored field.
+        const layer = findLayer(restored, entry.edit.id);
+        const {visConfig} = redo ? entry.after : entry.before;
+        if (layer && !isEqual(readEdit(restored, entry.edit)?.visConfig, visConfig)) {
+          restored = reduce(restored, layerVisConfigChange(layer, cloneDeep(visConfig)));
+        }
+      }
+      // Redo switches the base map again, which reproduces its side effects.
+      if (!redo && effectsBefore.mapStyle) {
+        restored = reduce(restored, mapConfigChange(cloneDeep(effectsBefore.mapStyle)));
+      }
+      if (!redo && effectsBefore.overlayBlending) {
+        restored = reduce(
+          restored,
+          updateOverlayBlending(
+            effectsBefore.overlayBlending as Parameters<typeof updateOverlayBlending>[0]
+          )
+        );
+      }
       return setHistory(
-        reduce(state, restore),
+        restored,
         redo
           ? {past: [...history.past, entry], future: source.slice(0, -1)}
           : {past: source.slice(0, -1), future: [...history.future, entry]}
@@ -187,35 +423,41 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
     }
 
     // Layer instances are mutable. Read the value before the real updater runs.
-    const before = snapshot(vis, action);
+    const edit = trackedActions[action.type]?.(action, state);
+    const before = edit && readEdit(state, edit);
+    const effectsBefore = edit ? readSideEffects(state, edit) : {};
     const next: KeplerGlState = reduce(state, action);
-    if (before) {
-      const after = snapshot(next.visState, action);
-      if (!after || isEqual(before, after)) return next;
+    const after = before && readEdit(next, edit);
+    if (before && after) {
+      if (isEqual(before, after)) return next;
       const last = history.past.at(-1);
       const group: string | undefined = action.meta?.layerEditGroup;
-      const merge = group && group === last?.group && isEqual(before, last.after);
+      const merge =
+        group &&
+        last &&
+        group === last.group &&
+        isEqual(edit, last.edit) &&
+        isEqual(before, last.after);
       const past = merge ? history.past.slice(0, -1) : history.past.slice(1 - limit);
-      const start = merge ? last.before : before;
-      if (!isEqual(start, after)) past.push({before: start, after, group});
+      const start = merge ? last : {before, sideEffects: {before: effectsBefore}};
+      if (!isEqual(start.before, after)) {
+        past.push({
+          edit,
+          before: start.before,
+          after,
+          sideEffects: {before: start.sideEffects.before, after: readSideEffects(next, edit)},
+          group
+        });
+      }
       return setHistory(next, {past, future: []});
     }
     if (next === state || (!history.past.length && !history.future.length)) return next;
     if (resetActions.has(action.type) || didCommitReplacement(action, vis, next.visState)) {
       return setHistory(next, emptyHistory);
     }
-    // A structural edit starts a new branch. Older property edits still apply to surviving layers.
-    if (
+    const changedOrder =
       vis.layerOrder !== next.visState.layerOrder &&
-      !isEqual(vis.layerOrder, next.visState.layerOrder)
-    ) {
-      const ids = new Set(next.visState.layers.map(layer => layer.id));
-      return setHistory(next, {
-        past: history.past.filter(({before}) => ids.has(before.layerId)),
-        future: []
-      });
-    }
-    if (!history.future.length) return next;
+      !isEqual(vis.layerOrder, next.visState.layerOrder);
     const changedDatasetColor =
       (action.type === ActionTypes.UPDATE_TABLE_COLOR ||
         action.type === ActionTypes.UPDATE_DATASET_PROPS) &&
@@ -223,9 +465,13 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
     const changedLayer =
       action.type === ActionTypes.LAYER_VIS_CONFIG_CHANGE ||
       (action.type === ActionTypes.LAYER_CONFIG_CHANGE &&
-        Object.keys(action.newConfig).some(key => key !== 'isConfigActive'));
-    if (changedLayer || changedDatasetColor || otherEdits.has(action.type)) {
-      return setHistory(next, {past: history.past, future: []});
+        Object.keys(action.newConfig).some(key => !passiveConfigKeys.has(key)));
+    if (changedOrder || changedLayer || changedDatasetColor || otherEdits.has(action.type)) {
+      // A new branch keeps the older edits that still apply to surviving layers and filters.
+      const past = history.past.filter(
+        entry => readEdit(next, entry.edit) && !isInvalidatedBy(action, vis, entry.edit)
+      );
+      return setHistory(next, {past, future: []});
     }
     return next;
   };

@@ -11,6 +11,9 @@ import {getApplicationConfig} from '@kepler.gl/utils';
 const editorSelector =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]';
 
+// Inputs that dispatch on every keystroke. One focus session is one undo step.
+const typedLabelSelector = '.layer__title__editor, [id$=":input-legend-label"]';
+
 type EditGroups = {pointer?: string; rename?: string};
 const EditGroupsContext = createContext<EditGroups | null>(null);
 
@@ -71,19 +74,17 @@ export const LayerHistoryMapRoot = forwardRef<HTMLDivElement, MapRootProps>(
       // Sliders and the canvas can prevent the browser's default focus change.
       const control = target.closest(`${editorSelector}, button, a[href], [tabindex]`);
       if (!control || control === root) root.focus({preventScroll: true});
-      if (target.closest('.layer-panel')) {
-        groups.pointer = generateHashId();
-        window.addEventListener('pointerup', endPointer);
-        window.addEventListener('pointercancel', endPointer);
-        window.addEventListener('blur', endPointer);
-      }
+      groups.pointer = generateHashId();
+      window.addEventListener('pointerup', endPointer);
+      window.addEventListener('pointercancel', endPointer);
+      window.addEventListener('blur', endPointer);
     };
 
     const onFocus = (event: React.FocusEvent<HTMLDivElement>) => {
       const target = event.target;
       if (
         target.closest('.kepler-gl') === event.currentTarget &&
-        target.matches('.layer__title__editor')
+        target.matches(typedLabelSelector)
       ) {
         groups.rename = generateHashId();
       }
