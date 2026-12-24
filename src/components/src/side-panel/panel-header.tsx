@@ -337,8 +337,11 @@ function PanelHeaderFactory<IconProps extends object = BaseProps>(
     }
   ];
 
+  const defaultProps = {logoComponent: KeplerGlLogo, actionItems: defaultActions};
+
   return class PanelHeader extends Component<PanelHeaderProps<IconProps>> {
-    static defaultProps = {logoComponent: KeplerGlLogo};
+    // Host headers read the stock actions from the factory's default props.
+    static defaultProps: Pick<PanelHeaderProps<IconProps>, 'logoComponent'> = defaultProps;
 
     render() {
       const {

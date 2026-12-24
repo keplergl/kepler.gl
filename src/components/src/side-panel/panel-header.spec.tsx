@@ -2,8 +2,10 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {screen} from '@testing-library/react';
+import {fireEvent, screen} from '@testing-library/react';
+import {BUG_REPORT_LINK, USER_GUIDE_DOC} from '@kepler.gl/constants';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
+import {CustomPanelHeaderFactory} from '../../../../examples/demo-app/src/factories/panel-header';
 import PanelHeaderFactory, {
   CloudStorageDropdownFactory,
   PanelHeaderDropdownFactory,
@@ -62,4 +64,29 @@ test('a stock header shows the share action when the host supplies no actions', 
     </IntlWrapper>
   );
   expect(screen.getByText('Share')).toBeInTheDocument();
+});
+
+test('the stock demo header extends the built-in actions and opens Share', () => {
+  const Header = CustomPanelHeaderFactory(saveDropdown, cloudDropdown);
+  const DemoHeader = () => {
+    const [visibleDropdown, showExportDropdown] = React.useState<string | null>(null);
+    return (
+      <Header
+        {...commonProps}
+        visibleDropdown={visibleDropdown}
+        showExportDropdown={showExportDropdown}
+      />
+    );
+  };
+
+  const {container} = renderWithTheme(
+    <IntlWrapper>
+      <DemoHeader />
+    </IntlWrapper>
+  );
+
+  expect(container.querySelector('#bug-action a')).toHaveAttribute('href', BUG_REPORT_LINK);
+  expect(container.querySelector('#docs-action a')).toHaveAttribute('href', USER_GUIDE_DOC);
+  fireEvent.click(container.querySelector('#save-action')!);
+  expect(screen.getByText('Export Image')).toBeVisible();
 });
