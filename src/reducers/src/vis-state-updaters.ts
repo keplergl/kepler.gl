@@ -3746,16 +3746,36 @@ function removeSingleDatasetUpdater<T extends VisState>(state: T, datasetKey: st
   });
 
   const filters: Filter[] = [];
+  const datasetIdsToFilter: string[] = [];
   for (const filter of newState.filters) {
     const valueIndex = filter.dataId.indexOf(datasetKey);
     if (valueIndex >= 0 && filter.dataId.length > 1) {
-      filters.push(_removeFilterDataIdAtValueIndex(filter, valueIndex, datasets));
+      const nextFilter = _removeFilterDataIdAtValueIndex(filter, valueIndex, datasets);
+      filters.push(nextFilter);
+      datasetIdsToFilter.push(...nextFilter.dataId);
     } else if (valueIndex < 0) {
       filters.push(filter);
     }
   }
 
   newState = {...newState, filters};
+
+  // Detaching a dataset can change the domain and value of a synced filter,
+  // so apply it again to the datasets that still use it.
+  const affectedDatasetIds = uniq(datasetIdsToFilter);
+  if (affectedDatasetIds.length) {
+    newState = {
+      ...newState,
+      datasets: applyFiltersToDatasets(
+        affectedDatasetIds,
+        newState.datasets,
+        filters,
+        newState.layers
+      )
+    };
+    newState = updateFilterPlotsAfterFiltering(newState, affectedDatasetIds);
+    newState = updateAllLayerDomainData(newState, affectedDatasetIds);
+  }
 
   return removeChartsAndFilters(
     removeDatasetFromInteractionConfig(newState, {dataId: datasetKey}),

@@ -5708,6 +5708,87 @@ test('#visStateReducer -> REMOVE_DATASET w synced filter', t => {
   t.end();
 });
 
+test('#visStateReducer -> REMOVE_DATASET refilters datasets left in a synced filter', async t => {
+  const makeDataset = async (id, rows) => {
+    const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
+    await dataset.importData({
+      data: processCsvData(['lat,lng,time,updated', ...rows].join('\n'))
+    });
+    return dataset;
+  };
+
+  for (const inverted of [false, true]) {
+    const mode = inverted ? 'CPU' : 'GPU';
+    const datasets = {
+      a: await makeDataset('a', [
+        '1,1,2020-01-01 00:00:00,2020-02-01 00:00:00',
+        '2,2,2020-01-05 00:00:00,2020-02-05 00:00:00',
+        '3,3,2020-01-08 00:00:00,2020-02-08 00:00:00'
+      ]),
+      b: await makeDataset('b', [
+        '4,4,2020-01-11 00:00:00,2020-02-11 00:00:00',
+        '5,5,2020-01-25 00:00:00,2020-02-25 00:00:00'
+      ])
+    };
+    const point = new PointLayer({id: 'point-a', dataId: 'a'});
+    point.config.columns.lat = {value: 'lat', fieldIdx: 0};
+    point.config.columns.lng = {value: 'lng', fieldIdx: 1};
+
+    let state = {
+      ...INITIAL_VIS_STATE,
+      datasets,
+      layers: [point],
+      layerOrder: [point.id],
+      layerData: [point.formatLayerData(datasets)]
+    };
+    const update = action => {
+      state = reducer(state, action);
+    };
+    const visibleRows = () => {
+      const {dataContainer, filteredIndex, gpuFilter} = state.datasets.a;
+      const getValue = gpuFilter.filterValueAccessor(dataContainer)();
+      return filteredIndex.filter(index =>
+        getValue({index}).every(
+          (value, i) => value >= gpuFilter.filterRange[i][0] && value <= gpuFilter.filterRange[i][1]
+        )
+      );
+    };
+    const plottedCount = () =>
+      Object.values(state.filters[1].timeBins.a)[0].reduce((sum, bin) => sum + bin.count, 0);
+
+    update(VisStateActions.addFilter('a'));
+    update(VisStateActions.setFilter(0, 'name', 'time'));
+    update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 1));
+    update(VisStateActions.setFilter(0, 'inverted', inverted));
+    // A second filter whose plot counts the rows kept by the synced filter.
+    update(VisStateActions.addFilter('a'));
+    update(VisStateActions.setFilter(1, 'name', 'updated'));
+    // Filter in hides every row of A. Filter out keeps every row of A.
+    update(VisStateActions.setFilter(0, 'value', [Date.UTC(2020, 0, 16), Date.UTC(2020, 0, 23)]));
+
+    const before = inverted ? [0, 1, 2] : [];
+    t.equal(state.filters[0].gpu, !inverted, `${mode}: filter runs on the expected path`);
+    t.deepEqual(visibleRows(), before, `${mode}: window applies before the removal`);
+    t.equal(plottedCount(), before.length, `${mode}: plot matches before the removal`);
+
+    update(VisStateActions.removeDataset('b'));
+
+    const after = inverted ? [] : [0, 1, 2];
+    const fullDomain = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 8)];
+    t.deepEqual(state.filters[0].dataId, ['a'], `${mode}: detaches the removed dataset`);
+    t.deepEqual(state.filters[0].value, fullDomain, `${mode}: window resets to the domain of A`);
+    t.deepEqual(visibleRows(), after, `${mode}: applies the new window to A`);
+    t.equal(plottedCount(), after.length, `${mode}: refreshes plots that share A`);
+    t.deepEqual(
+      state.layerData[0].data.map(d => d.index),
+      after,
+      `${mode}: rebuilds layer data from the filtered rows`
+    );
+  }
+
+  t.end();
+});
+
 test('#visStateReducer -> SPLIT_MAP: TOGGLE', t => {
   const layer0 = new ArcLayer({id: 'a', dataId: 'puppy_0', isVisible: true});
   const layer1 = new ArcLayer({id: 'b', dataId: 'puppy_0', isVisible: false});
