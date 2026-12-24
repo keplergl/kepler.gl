@@ -85,6 +85,10 @@ This guide will teach you how to perform data analysis in Kepler.gl by adding da
 
 #### [AI Assistant](./ai-assistant.md)
 
+#### [Kepler.gl MCP](./kepler-gl-mcp.md)
+
+Turn NOAA elevation data into a 3D map of the Hawaiian Ridge and animate a falling waterline in Codex or Claude Code.
+
 #### [Time playback](./h-playback.md)
 
 #### [Save and export](./k-save-and-export.md)
