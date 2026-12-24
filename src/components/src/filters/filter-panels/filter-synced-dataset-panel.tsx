@@ -7,6 +7,7 @@ import styled, {withTheme} from 'styled-components';
 
 import {FormattedMessage} from '@kepler.gl/localization';
 import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
+import {isTileDataset} from '@kepler.gl/table';
 import {areFilterFieldTypesCompatible, getAnimatableVisibleLayers} from '@kepler.gl/utils';
 
 import {
@@ -110,6 +111,8 @@ function getFieldsByType(dataset, fieldType) {
 
 /** Timestamp fields that can end the interval which starts at `startName`. */
 function getEndTimeFields(dataset, startName) {
+  // Interval filters need the end time of every row, and tile datasets have no rows.
+  if (isTileDataset(dataset)) return [];
   return getFieldsByType(dataset, ALL_FIELD_TYPES.timestamp).filter(
     field => field.name !== startName
   );

@@ -2,9 +2,9 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, screen} from '@testing-library/react';
+import {cleanup, fireEvent, screen} from '@testing-library/react';
 
-import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DatasetType, FILTER_TYPES} from '@kepler.gl/constants';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
 // Break DatasetTag's package-index cycle when testing these factories directly.
@@ -240,6 +240,19 @@ describe('FilterSyncedDatasetPanel with start and end times', () => {
 
     expect(screen.getByTestId('dataset-trips')).toHaveAttribute('data-end-fields', 'end');
     expect(screen.getByTestId('dataset-stops')).toHaveAttribute('data-end-fields', 'closed');
+  });
+
+  test('offers no end fields for a vector tile dataset', () => {
+    const tiles = {...timeDataset('tiles', 'start', 'end'), type: DatasetType.VECTOR_TILE};
+    const setFilter = renderPanel(tiles);
+
+    fireEvent.click(screen.getByRole('button', {name: 'Sync dataset'}));
+    expect(setFilter).toHaveBeenCalledWith(2, ['dataId', 'name'], ['tiles', 'start'], 1);
+    cleanup();
+
+    renderPanel(tiles, {...timeFilter, dataId: ['trips', 'tiles'], name: ['start', 'start']});
+    expect(screen.getByTestId('dataset-trips')).toHaveAttribute('data-end-fields', 'end');
+    expect(screen.getByTestId('dataset-tiles')).toHaveAttribute('data-end-fields', '');
   });
 });
 
