@@ -6,10 +6,17 @@ import {useIntl} from 'react-intl';
 import styled, {withTheme} from 'styled-components';
 
 import {FormattedMessage} from '@kepler.gl/localization';
-import {FILTER_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
 import {areFilterFieldTypesCompatible, getAnimatableVisibleLayers} from '@kepler.gl/utils';
 
-import {Button} from '../../common/styled-components';
+import {
+  Button,
+  PanelLabel,
+  PanelLabelWrapper,
+  SidePanelSection
+} from '../../common/styled-components';
+import FieldSelectorFactory from '../../common/field-selector';
+import InfoHelperFactory from '../../common/info-helper';
 import {Add, Trash} from '../../common/icons';
 import TippyTooltip from '../../common/tippy-tooltip';
 import PanelHeaderActionFactory from '../../side-panel/panel-header-action';
@@ -101,6 +108,23 @@ function getFieldsByType(dataset, fieldType) {
   );
 }
 
+/** Timestamp fields that can end the interval which starts at `startName`. */
+function getEndTimeFields(dataset, startName) {
+  return getFieldsByType(dataset, ALL_FIELD_TYPES.timestamp).filter(
+    field => field.name !== startName
+  );
+}
+
+/** Bind a new dataset, reusing the first dataset's end field when the new one has it too. */
+function getSyncedDatasetUpdate(datasets, filter, dataId, startName) {
+  const endName = filter.type === FILTER_TYPES.timeRange ? filter.endName?.[0] : null;
+  const hasEndField =
+    endName && getEndTimeFields(datasets[dataId], startName).some(field => field.name === endName);
+  return hasEndField
+    ? {props: ['dataId', 'name', 'endName'], values: [dataId, startName, endName]}
+    : {props: ['dataId', 'name'], values: [dataId, startName]};
+}
+
 function getDatasetsWithFieldType(datasets, fieldType) {
   const rv = {};
   for (const id of Object.keys(datasets)) {
@@ -127,7 +151,23 @@ function getSelectableDatasets(datasets, compatibleDatasets, filterDataIds, curr
   return selectableDatasets;
 }
 
-export function DatasetItemFactory(SourceSelector, PanelHeaderAction) {
+type DatasetItemProps = {
+  dataId: string;
+  datasets: Record<string, any>;
+  fields: any[];
+  filter: any;
+  index: number;
+  onRemoveSyncedFilter: (index: number) => void;
+  filterDatasetsNum: number;
+  compatibleDatasetsNum: number;
+  onSelectSyncedDataset: (datasetId: string, index: number) => void;
+  onFieldSelector: (field: any, index: number) => void;
+  endTimeFields?: any[];
+  onEndFieldSelector?: (field: any, index: number) => void;
+  addButton?: React.ReactNode;
+};
+
+export function DatasetItemFactory(SourceSelector, PanelHeaderAction, FieldSelector, InfoHelper) {
   const StyledDatasetItemHeader = styled.div`
     display: flex;
     width: 100%;
@@ -149,6 +189,10 @@ export function DatasetItemFactory(SourceSelector, PanelHeaderAction) {
     background-color: transparent;
   `;
 
+  const StyledEndTimeSection = styled(SidePanelSection)`
+    margin-top: 8px;
+  `;
+
   // Check if this component already exists
   const DatasetItem = ({
     dataId,
@@ -161,8 +205,10 @@ export function DatasetItemFactory(SourceSelector, PanelHeaderAction) {
     compatibleDatasetsNum,
     onSelectSyncedDataset,
     onFieldSelector,
+    endTimeFields = [],
+    onEndFieldSelector,
     addButton
-  }) => (
+  }: DatasetItemProps) => (
     <div>
       <StyledSeparator />
       <StyledDatasetItemHeader>
@@ -185,13 +231,40 @@ export function DatasetItemFactory(SourceSelector, PanelHeaderAction) {
           IconComponent={Trash}
         />
       </StyledDatasetItemHeader>
+      {onEndFieldSelector && endTimeFields.length ? (
+        <StyledEndTimeSection>
+          <PanelLabelWrapper>
+            <PanelLabel htmlFor={`filter-${filter.id}-${dataId}-end-time`}>
+              <FormattedMessage id="filterManager.timeIntervalEndField" />
+            </PanelLabel>
+            <InfoHelper
+              id={`filter-${filter.id}-${dataId}-end-time-hint`}
+              description="filterManager.timeIntervalEndFieldHint"
+              width={220}
+            />
+          </PanelLabelWrapper>
+          <FieldSelector
+            inputTheme="secondary"
+            fields={endTimeFields}
+            value={filter.endName?.[index]}
+            placeholder="placeholder.endTimeField"
+            erasable
+            onSelect={field => onEndFieldSelector(field, index)}
+          />
+        </StyledEndTimeSection>
+      ) : null}
     </div>
   );
 
   return DatasetItem;
 }
 
-DatasetItemFactory.deps = [SourceSelectorFactory, PanelHeaderActionFactory];
+DatasetItemFactory.deps = [
+  SourceSelectorFactory,
+  PanelHeaderActionFactory,
+  FieldSelectorFactory,
+  InfoHelperFactory
+];
 
 const StyledLayerTimeline = styled.div`
   display: flex;
@@ -284,6 +357,7 @@ type FilterSyncedDatasetPanelProps = {
   setFilter: (...args: any[]) => void;
   idx: number;
   onFieldSelector: (...args: any[]) => void;
+  onEndFieldSelector?: (...args: any[]) => void;
   onSourceDataSelector: (...args: any[]) => void;
   syncTimeFilterWithLayerTimeline?: (idx: number, enable: boolean) => void;
   showSourceDataSelector?: boolean;
@@ -303,6 +377,7 @@ function FilterSyncedDatasetPanelFactory(
     setFilter,
     idx,
     onFieldSelector,
+    onEndFieldSelector,
     onSourceDataSelector,
     syncTimeFilterWithLayerTimeline,
     showSourceDataSelector = true
@@ -340,26 +415,28 @@ function FilterSyncedDatasetPanelFactory(
       if (!fieldNames.length) return;
       const matchingName = fieldNames.find(fieldName => fieldName === filter.name[0]);
       if (matchingName || fieldNames.length === 1) {
-        setFilter(
-          idx,
-          ['dataId', 'name'],
-          [nextId, matchingName || fieldNames[0]],
-          filter.dataId.length
+        const {props, values} = getSyncedDatasetUpdate(
+          datasets,
+          filter,
+          nextId,
+          matchingName || fieldNames[0]
         );
+        setFilter(idx, props, values, filter.dataId.length);
       } else {
         setPendingDataId(nextId);
       }
-    }, [setFilter, idx, compatibleDatasets, datasets, fieldType, filter.dataId, filter.name]);
+    }, [setFilter, idx, compatibleDatasets, datasets, fieldType, filter]);
 
     const onSelectPendingDataset = useCallback(datasetId => setPendingDataId(datasetId), []);
 
     const onSelectPendingField = useCallback(
       field => {
         if (!pendingDataId) return;
-        setFilter(idx, ['dataId', 'name'], [pendingDataId, field.name], filter.dataId.length);
+        const {props, values} = getSyncedDatasetUpdate(datasets, filter, pendingDataId, field.name);
+        setFilter(idx, props, values, filter.dataId.length);
         setPendingDataId(null);
       },
-      [filter.dataId.length, idx, pendingDataId, setFilter]
+      [datasets, filter, idx, pendingDataId, setFilter]
     );
 
     const onCancelPendingDataset = useCallback(() => setPendingDataId(null), []);
@@ -413,6 +490,10 @@ function FilterSyncedDatasetPanelFactory(
                   compatibleDatasetsNum={compatibleDatasetsNum}
                   onSelectSyncedDataset={onSelectSyncedDataset}
                   onFieldSelector={onFieldSelector}
+                  endTimeFields={
+                    isTimeRange ? getEndTimeFields(datasets[dataId], filter.name[index]) : []
+                  }
+                  onEndFieldSelector={onEndFieldSelector}
                   addButton={
                     canAddSyncedDataset && index === filter.dataId.length - 1 ? (
                       <SyncedDatasetButton onAddSyncedFilter={onAddSyncedFilter} />

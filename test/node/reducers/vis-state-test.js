@@ -3591,6 +3591,76 @@ test('#visStateReducer -> SET_FILTER.dataId rebinds vector ranges after category
   t.end();
 });
 
+test('#visStateReducer -> SET_FILTER.endName keeps the synced layer timeline window', async t => {
+  const makeDataset = async (id, csv) =>
+    createNewDataEntryMock({info: {id, label: id}, data: processCsvData(csv)});
+  const events = await makeDataset(
+    'events',
+    'start,end\n2024-01-01T00:00:00Z,2024-01-10T00:00:00Z\n2024-01-08T00:00:00Z,2024-03-01T00:00:00Z'
+  );
+  const trips = await makeDataset(
+    'trips',
+    'id,lat,lng,ts\n1,37,-122,2024-01-01T00:00:00Z\n1,38,-122,2024-02-01T00:00:00Z'
+  );
+  const day = date => Date.parse(`${date}T00:00:00Z`);
+  const setWindow = value => VisStateActions.setFilter(0, 'value', value);
+  let state = [
+    VisStateActions.addLayer({
+      id: 'trip-layer',
+      type: 'trip',
+      config: {
+        dataId: 'trips',
+        isVisible: true,
+        columnMode: 'table',
+        columns: {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'ts', altitude: null}
+      }
+    }),
+    VisStateActions.addFilter('events'),
+    VisStateActions.setFilter(0, 'name', 'start'),
+    VisStateActions.syncTimeFilterWithLayerTimeline(0, true)
+  ].reduce(reducer, {...INITIAL_VIS_STATE, datasets: {...events, ...trips}});
+  t.deepEqual(
+    state.filters[0].value,
+    [day('2024-01-01'), day('2024-02-01')],
+    'starts with the merged filter and layer time span'
+  );
+
+  const expanded = reducer(state, VisStateActions.setFilter(0, 'endName', 'end'));
+  t.deepEqual(
+    expanded.filters[0].value,
+    [day('2024-01-01'), day('2024-03-01')],
+    'a full window grows with the end field'
+  );
+  t.equal(
+    expanded.animationConfig.currentTime,
+    day('2024-03-01'),
+    'moves the layer time with the window'
+  );
+
+  const partial = [day('2024-01-20'), day('2024-01-25')];
+  state = [setWindow(partial), VisStateActions.setFilter(0, 'endName', 'end')].reduce(
+    reducer,
+    state
+  );
+  t.deepEqual(state.filters[0].value, partial, 'keeps a window outside the start field domain');
+  t.equal(state.animationConfig.currentTime, partial[1], 'keeps the layer at the window end');
+
+  const late = [day('2024-02-20'), day('2024-02-25')];
+  state = [setWindow(late), VisStateActions.setFilter(0, 'endName', null)].reduce(reducer, state);
+  t.deepEqual(
+    state.filters[0].value,
+    [day('2024-01-01'), day('2024-02-01')],
+    'clearing the end field fits the window to the remaining time span'
+  );
+  t.equal(
+    state.animationConfig.currentTime,
+    state.filters[0].value[1],
+    'keeps the layer time and the filter window together'
+  );
+
+  t.end();
+});
+
 test('#visStateReducer -> SET_FILTER.dataId rebinds interval fields on replacement', async t => {
   const makeDataset = async (id, csv) => {
     const {fields, rows} = processCsvData(csv);
