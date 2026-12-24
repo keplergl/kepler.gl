@@ -20,7 +20,7 @@ export const classList = {
 
 export type ListItemProps<Option> = {
   value: Option;
-  displayOption: (opt: Option) => string;
+  displayOption: (opt: Option) => React.ReactNode;
   disabled?: boolean;
   light?: boolean;
 };
@@ -28,8 +28,12 @@ export type ListItemProps<Option> = {
 const defaultDisplay = d => d;
 export const ListItem = ({value, displayOption = defaultDisplay, disabled}: ListItemProps<any>) => {
   const displayValue = displayOption(value);
+  const title =
+    typeof displayValue === 'string' || typeof displayValue === 'number'
+      ? String(displayValue)
+      : undefined;
   return (
-    <span title={displayValue} className={classNames(classList.listItemAnchor, {disabled})}>
+    <span title={title} className={classNames(classList.listItemAnchor, {disabled})}>
       {displayValue}
     </span>
   );
@@ -67,7 +71,7 @@ interface DropdownListProps {
   customListHeaderComponent?: ElementType;
   selectionIndex?: number;
   onOptionSelected?: (option: Option, event: React.MouseEvent) => void;
-  displayOption?: (option: Option) => string;
+  displayOption?: (option: Option) => React.ReactNode;
   defaultClassNames?: boolean;
   areResultsTruncated?: boolean;
   resultsTruncatedMessage?: string;
