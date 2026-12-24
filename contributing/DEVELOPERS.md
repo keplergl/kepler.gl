@@ -221,6 +221,36 @@ To generate and merge Tape and Jest coverage reports:
 yarn cover
 ```
 
+### Visual tests
+
+The `Visual diff` workflow draws every layer type with a pull request and with its base commit,
+and compares the screenshots. Each scene is one screenshot of several maps side by side, one per
+set of layer options. No reference images are stored: the base branch is the reference, so
+merging a pull request updates it.
+
+When the job fails, open the summary of its run and click `View the images` to see the reference,
+actual and diff images side by side. You need to be signed in to GitHub, and the images are kept
+for 14 days. If the change is intended, a maintainer adds the `visual-change` label and re-runs
+the job. The label does not accept scenes that failed to render.
+
+Scenes are in `test/visual/scenes.ts`. Add a variant there when you add a layer option that
+changes how a layer looks. Scenes must not depend on the network, the clock or random numbers.
+Vector tile, raster tile, WMS, 3D tile and Zarr layers have no scene yet, because they need
+tile fixtures.
+
+To compare two versions on your computer:
+
+```sh
+# On the version to compare with. List scene names to capture only those.
+yarn test-visual:capture visual-diff/reference point arc
+
+# On your version
+yarn test-visual:capture visual-diff/actual point arc
+yarn test-visual:compare visual-diff/reference visual-diff/actual visual-diff/report
+```
+
+Then open `visual-diff/report/visual-diff.html`.
+
 ## Test React components
 
 Write new component tests with [React Testing Library](https://testing-library.com/docs/react-testing-library/intro)

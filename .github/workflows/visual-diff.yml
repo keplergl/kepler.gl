@@ -1,0 +1,128 @@
+# Renders every layer type with the pull request and with its base commit, then compares the
+# screenshots. Both run in one job, on the same machine and browser, so no reference images
+# are stored: the base branch is the reference, and merging a pull request updates it.
+#
+# For an intended change, add the `visual-change` label and re-run the job.
+
+name: Visual diff
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'test/visual/**'
+      - 'webpack/shared-webpack-configuration.js'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.yarnrc.yml'
+      - 'scripts/fix-dependencies.sh'
+      - '.github/workflows/visual-diff.yml'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  visual-diff:
+    name: visual diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The browser of the runner image, for both captures.
+      PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      HUSKY: 0
+
+    steps:
+      # A pull request is checked out as a merge commit: HEAD^1 is the base branch.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # use Volta to manage yarn/node versions
+      - uses: volta-cli/action@v4
+
+      - name: Install Dependencies
+        uses: ./.github/actions/install-dependencies
+
+      - name: Capture the pull request
+        run: node test/visual/capture.js visual-diff/actual
+
+      # Only the library goes back to the base commit. The scenes stay, so that a difference
+      # always comes from the library or its dependencies.
+      - name: Switch the library to the base commit
+        run: |
+          DEPENDENCIES="package.json yarn.lock .yarnrc.yml scripts/fix-dependencies.sh"
+          git restore --source=HEAD^1 --staged --worktree -- \
+            src webpack/shared-webpack-configuration.js $DEPENDENCIES
+          if ! git diff --cached --quiet HEAD -- $DEPENDENCIES 'src/*/package.json'; then
+            yarn install --immutable
+            yarn bootstrap:prepare
+          fi
+
+      # The base version of the scenes is only used to find the ones that were removed.
+      - name: Capture the base commit
+        run: |
+          PREVIOUS=""
+          if git cat-file -e HEAD^1:test/visual/page.tsx 2>/dev/null; then
+            mkdir -p visual-diff/base
+            git archive HEAD^1 test/visual | tar -x -C visual-diff/base
+            PREVIOUS="--previous-scenes=visual-diff/base/test/visual"
+          fi
+          node test/visual/capture.js visual-diff/reference $PREVIOUS
+
+      # The label is read now, not from the event, so that a re-run sees a new label.
+      - name: Compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          LABELS=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/labels" --jq '.[].name')
+          FLAGS=""
+          if grep -qx 'visual-change' <<< "$LABELS"; then FLAGS="--allow-changes"; fi
+          node test/visual/compare.js visual-diff/reference visual-diff/actual visual-diff/report $FLAGS
+
+      # One file that is not zipped, so that GitHub can open it in the browser.
+      - name: Save report page
+        id: page
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: visual-diff/report/visual-diff.html
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Save images
+        id: images
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-diff
+          path: visual-diff
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Write summary
+        if: ${{ !cancelled() && steps.images.outputs.artifact-url }}
+        env:
+          PAGE_URL: ${{ steps.page.outputs.artifact-url }}
+          IMAGES_URL: ${{ steps.images.outputs.artifact-url }}
+        run: |
+          if [ -f visual-diff/report/summary.md ]; then
+            cat visual-diff/report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo
+            if [ -n "$PAGE_URL" ]; then
+              echo "**[View the images]($PAGE_URL)** side by side in the browser."
+              echo
+            fi
+            echo "[Download all images]($IMAGES_URL) as a zip file."
+            echo
+            echo "If the changes are intended, add the \`visual-change\` label and re-run this job."
+          } >> "$GITHUB_STEP_SUMMARY"
