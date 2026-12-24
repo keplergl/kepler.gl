@@ -465,6 +465,30 @@ describe('GeoJSON column mode', () => {
     expect(layer.dataToFeature).toBe(positions);
   });
 
+  test('parses each data revision without retaining earlier ones', async () => {
+    const {layer, dataset, datasets} = await setupGeojson();
+    layer.formatLayerData(datasets);
+    const original = layer.dataToFeature;
+    const revised = copyTableAndUpdate(dataset, {dataRevision: dataset.dataRevision + 1});
+    layer.formatLayerData({[dataset.id]: revised});
+    expect(layer.dataToFeature).not.toBe(original);
+    layer.formatLayerData(datasets);
+    expect(layer.dataToFeature).not.toBe(original);
+  });
+
+  test('suggests only geometry columns', async () => {
+    const {dataset} = await setup({
+      fields: [
+        {name: 'geojson', type: 'string', format: '', analyzerType: 'STRING'},
+        {name: 'shape', type: 'geojson', format: '', analyzerType: 'GEOMETRY'}
+      ],
+      rows: [['a note', polygon]]
+    });
+    expect(DonutLayer.findDefaultLayerProps(dataset).altProps).toEqual([
+      expect.objectContaining({columns: {geojson: {value: 'shape', fieldIdx: 1}}})
+    ]);
+  });
+
   test('matches polygon filters before and after categories are chosen', async () => {
     const {layer, dataset, datasets} = await setupGeojson();
     const matches = () => {

@@ -5,7 +5,7 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {ScatterplotLayer, TextLayer} from '@deck.gl/layers';
 import {DataFilterExtensionProps} from '@deck.gl/extensions';
 import {EnhancedMultiIconLayer} from '@kepler.gl/deckgl-layers';
-import {createSelector} from 'reselect';
+import {createSelector, lruMemoize} from 'reselect';
 import {DATA_TYPES} from 'type-analyzer';
 import {
   GEOARROW_METADATA_KEY,
@@ -63,14 +63,10 @@ export default class DonutLayer extends Layer {
   dataToFeature: (number[] | null)[] = [];
 
   // Parse geometries once per data source, not on every filter or composition change.
-  private geojsonPositions = createSelector(
-    [
-      (dataContainer: DataContainerInterface) => dataContainer,
-      (_dataContainer: DataContainerInterface, geojson: LayerColumn) => geojson,
-      (_dataContainer: DataContainerInterface, _geojson: LayerColumn, dataRevision?: number) =>
-        dataRevision
-    ],
-    (dataContainer, geojson) => dataContainer.mapIndex(geojsonPosAccessor(dataContainer, geojson))
+  // Keep only the latest result, as live data can revise the same container many times.
+  private geojsonPositions = lruMemoize(
+    (dataContainer: DataContainerInterface, geojson: LayerColumn, _dataRevision?: number) =>
+      dataContainer.mapIndex(geojsonPosAccessor(dataContainer, geojson))
   );
 
   private filterAccessor = createSelector(
@@ -172,17 +168,16 @@ export default class DonutLayer extends Layer {
   }
 
   static findDefaultLayerProps(dataset: KeplerTable) {
-    const geometryFields = dataset.fields
-      .filter(
-        field =>
-          (field.type === 'geojson' || field.type === 'geoarrow') &&
-          SUPPORTED_ANALYZER_TYPES.includes(field.analyzerType)
-      )
+    const geometryFields = dataset.fields.filter(
+      field => field.type === 'geojson' || field.type === 'geoarrow'
+    );
+    const analyzedNames = geometryFields
+      .filter(field => SUPPORTED_ANALYZER_TYPES.includes(field.analyzerType))
       .map(field => field.name);
     const geojsonColumns =
       this.findDefaultColumnField(
-        {geojson: [...GEOJSON_FIELDS.geojson, ...geometryFields]},
-        dataset.fields
+        {geojson: [...GEOJSON_FIELDS.geojson, ...analyzedNames]},
+        geometryFields
       ) || [];
     return {
       props: [],
