@@ -65,6 +65,32 @@ test.each([true, false, undefined])('video export follows camera playback enable
   expect(screen.getByRole('status')).toHaveTextContent(String(Boolean(show)));
 });
 
+test('passes a basemap callback to the video modal', () => {
+  const transformRequest = (url: string) => ({url: `${url}?preview=1`});
+  const dependencies = ModalContainerFactory.deps.map(() => () => null) as unknown as Parameters<
+    typeof ModalContainerFactory
+  >;
+  dependencies[7] = (({transformRequest: request}) =>
+    React.createElement(
+      'div',
+      {role: 'status'},
+      request?.('https://example.com/style').url
+    )) as (typeof dependencies)[7];
+  dependencies[9] = (({children}) => children) as any;
+  const ModalContainer = ModalContainerFactory(...dependencies);
+  renderWithTheme(
+    React.createElement(ModalContainer, {
+      transformRequest,
+      rootNode: document.body,
+      uiState: {...INITIAL_UI_STATE, currentModal: EXPORT_VIDEO_ID},
+      visState: INITIAL_VIS_STATE,
+      visStateActions: {},
+      uiStateActions: {toggleModal: jest.fn()}
+    } as any)
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('https://example.com/style?preview=1');
+});
+
 describe('tileset filter eligibility', () => {
   const originalObserver = window.IntersectionObserver;
   beforeAll(() => {

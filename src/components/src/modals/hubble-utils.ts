@@ -21,6 +21,7 @@ import {transformTranslate} from '@turf/transform-translate';
 import {InteractionConfig, LayerCallbacks, MapState, TimeRangeFilter} from '@kepler.gl/types';
 
 import {projectDataTimeFrame} from '../animation/data-time-frame';
+import type {MapContainerProps} from '../map-container';
 import {
   CustomGlobeBasemap,
   getCustomGlobeBasemapLayers,
@@ -154,7 +155,8 @@ export function getStaticMapProps(
   keplerState: KeplerState,
   onViewChange: (viewState: Record<string, any>) => void,
   mapboxApiAccessToken: string,
-  mapboxApiUrl: string = DEFAULT_MAPBOX_API_URL
+  mapboxApiUrl: string = DEFAULT_MAPBOX_API_URL,
+  transformRequest?: MapContainerProps['transformRequest']
 ): Record<string, any> {
   const currentStyle = keplerState.mapStyle?.mapStyles?.[keplerState.mapStyle.styleType];
   const accessToken = currentStyle?.accessToken || mapboxApiAccessToken;
@@ -182,7 +184,7 @@ export function getStaticMapProps(
     preserveDrawingBuffer: true,
     mapboxApiAccessToken: accessToken,
     mapboxApiUrl,
-    transformRequest: mapboxTransformRequest,
+    transformRequest: transformRequest ?? mapboxTransformRequest,
     mapStyle: bottomMapStyle,
     onViewportChange: onViewChange,
     mapLib: import('maplibre-gl')

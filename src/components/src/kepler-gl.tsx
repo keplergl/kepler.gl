@@ -311,6 +311,7 @@ export const modalContainerSelector = (props: KeplerGLProps, rootNode) => ({
   mapboxApiAccessToken: props.mapboxApiAccessToken,
   mapboxApiUrl: props.mapboxApiUrl,
   customGlobeBasemap: props.customGlobeBasemap,
+  transformRequest: props.transformRequest,
   visStateActions: props.visStateActions,
   uiStateActions: props.uiStateActions,
   mapStyleActions: props.mapStyleActions,
@@ -525,7 +526,7 @@ type KeplerGLBasicProps = {
   topMapContainerProps?: object;
   bottomMapContainerProps?: object;
 
-  transformRequest?: (url: string) => {url: string};
+  transformRequest?: MapContainerProps['transformRequest'];
 
   /** Pass `false` to disable the remote RTL text plugin, or a URL string to self-host it. */
   RTLTextPlugin?: string | false;

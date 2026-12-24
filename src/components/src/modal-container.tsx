@@ -29,6 +29,7 @@ import ExportImageModalFactory from './modals/export-image-modal';
 import ExportDataModalFactory from './modals/export-data-modal';
 import ExportMapModalFactory from './modals/export-map-modal/export-map-modal';
 import ExportVideoModalFactory from './modals/export-video-modal';
+import type {MapContainerProps} from './map-container';
 import type {CustomGlobeBasemap} from './map/globe-basemap';
 import AddMapStyleModalFactory from './modals/add-map-style-modal';
 import SaveMapModalFactory from './modals/save-map-modal';
@@ -123,6 +124,7 @@ export type ModalContainerProps = {
   mapState: MapState;
   mapStyle: MapStyle;
   customGlobeBasemap?: CustomGlobeBasemap;
+  transformRequest?: MapContainerProps['transformRequest'];
   uiState: UiState;
   visState: VisState;
   providerState: ProviderState;
@@ -680,6 +682,7 @@ export default function ModalContainerFactory(
                 mapState={mapState}
                 mapStyle={mapStyle}
                 customGlobeBasemap={this.props.customGlobeBasemap}
+                transformRequest={this.props.transformRequest}
                 visState={visState}
                 exportVideo={uiState.exportVideo}
                 cameraAnimationEnabled={Boolean(uiState.mapControls?.cameraTour?.show)}
