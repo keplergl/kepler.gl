@@ -394,6 +394,14 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
         }
       }
       restored = reduce(restored, restore);
+      if (entry.edit.kind === 'channel') {
+        // The channel updater picks its own aggregation for the restored field.
+        const layer = findLayer(restored, entry.edit.id);
+        const {visConfig} = redo ? entry.after : entry.before;
+        if (layer && !isEqual(readEdit(restored, entry.edit)?.visConfig, visConfig)) {
+          restored = reduce(restored, layerVisConfigChange(layer, cloneDeep(visConfig)));
+        }
+      }
       // Redo switches the base map again, which reproduces its side effects.
       if (!redo && effectsBefore.mapStyle) {
         restored = reduce(restored, mapConfigChange(cloneDeep(effectsBefore.mapStyle)));

@@ -625,3 +625,38 @@ test.each(['applyFilterConfig', 'createOrUpdateFilter'])(
     expect(layer.config.label).toBe('Points');
   }
 );
+
+test.each(['color', 'size'])(
+  'undo and redo restore the aggregation of a hexbin %s field',
+  async channel => {
+    let state = await mapStateWithData();
+    const layer = new KeplerGlLayers.HexagonLayer({id: 'bins', label: 'Bins', dataId: 'places'});
+    layer.updateLayerConfig({columns: state.visState.layers[0].config.columns});
+    state.visState.layers = [layer];
+    state.visState.layerOrder = [layer.id];
+    const [lat, , size] = state.visState.datasets.places.fields;
+    const aggregation = `${channel}Aggregation`;
+    const read = () => [layer.config[`${channel}Field`]?.name, layer.config.visConfig[aggregation]];
+    const pickField = (field: typeof size) =>
+      layerVisualChannelConfigChange(layer, {[`${channel}Field`]: field} as any, channel);
+
+    const steps = [read()];
+    for (const edit of [
+      () => pickField(size),
+      () => layerVisConfigChange(layer, {[aggregation]: 'count'}),
+      () => pickField(lat)
+    ]) {
+      state = core(state, edit());
+      steps.push(read());
+    }
+    expect(steps[2]).toEqual(['size', 'count']);
+    for (const expected of steps.slice(0, -1).reverse()) {
+      state = core(state, undoLayerEdit());
+      expect(read()).toEqual(expected);
+    }
+    for (const expected of steps.slice(1)) {
+      state = core(state, redoLayerEdit());
+      expect(read()).toEqual(expected);
+    }
+  }
+);
