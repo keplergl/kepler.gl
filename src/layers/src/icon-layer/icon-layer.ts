@@ -23,7 +23,12 @@ import {assignPointPairToLayerColumn, FindDefaultLayerPropsReturnValue} from '..
 import {getCentroidFromGeometry, parseGeoJsonRawFeature} from '../geojson-layer/geojson-utils';
 import {isTest} from '@kepler.gl/utils';
 import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
-import {getSymbolRadiusProps} from '../symbol-radius';
+import {
+  getSymbolRadiusProps,
+  hasExplicitSizeUnits,
+  symbolSizeUnitsVisConfig,
+  SymbolSizeUnits
+} from '../symbol-radius';
 import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import {default as KeplerTable} from '@kepler.gl/table';
 import {createDataContainer, getApplicationConfig, DataContainerInterface} from '@kepler.gl/utils';
@@ -36,6 +41,7 @@ import {
   VisConfigColorRange,
   VisConfigNumber,
   VisConfigRange,
+  VisConfigSelection,
   Merge,
   LayerColumn,
   BindedLayerCallbacks
@@ -55,6 +61,7 @@ type IconGeometry = object | null;
 export type IconLayerVisConfigSettings = {
   radius: VisConfigNumber;
   fixedRadius: VisConfigBoolean;
+  sizeUnits: VisConfigSelection;
   opacity: VisConfigNumber;
   colorRange: VisConfigColorRange;
   radiusRange: VisConfigRange;
@@ -63,6 +70,7 @@ export type IconLayerVisConfigSettings = {
 export type IconLayerVisConfig = {
   radius: number;
   fixedRadius: boolean;
+  sizeUnits?: SymbolSizeUnits;
   opacity: number;
   colorRange: ColorRange;
   radiusRange: [number, number];
@@ -155,6 +163,7 @@ export const iconAngleAccessor =
 export const pointVisConfigs: {
   radius: 'radius';
   fixedRadius: 'fixedRadius';
+  sizeUnits: VisConfigSelection;
   opacity: 'opacity';
   colorRange: 'colorRange';
   radiusRange: 'radiusRange';
@@ -162,6 +171,7 @@ export const pointVisConfigs: {
 } = {
   radius: 'radius',
   fixedRadius: 'fixedRadius',
+  sizeUnits: symbolSizeUnitsVisConfig,
   opacity: 'opacity',
   colorRange: 'colorRange',
   radiusRange: 'radiusRange',
@@ -662,14 +672,17 @@ export default class IconLayer extends Layer {
     const {radiusScale, radiusUnits} = getSymbolRadiusProps(
       this.getRadiusScaleByZoom(mapState),
       this.config.visConfig.fixedRadius,
-      mapState
+      mapState,
+      this.config.visConfig.sizeUnits
     );
 
     const layerProps = {
       radiusScale,
       radiusUnits,
       billboard: this.config.visConfig.billboard,
-      ...(this.config.visConfig.fixedRadius ? {} : {radiusMaxPixels: 500})
+      ...(this.config.visConfig.fixedRadius || hasExplicitSizeUnits(this.config.visConfig.sizeUnits)
+        ? {}
+        : {radiusMaxPixels: 500})
     };
 
     const updateTriggers = {

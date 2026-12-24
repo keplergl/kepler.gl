@@ -82,6 +82,21 @@ function supportedOptions(layer: Layer) {
   );
 }
 
+const MAX_MAP_UNIT_RADIUS = 1e7;
+const sizeUnitsDescription =
+  'Units for point radii. auto: default zoom scaling. pixels: constant screen size. meters: ground size. ' +
+  'common: meters at the equator, constant relative to the flat map at every latitude; meters on a globe. ' +
+  'Applies to radius, or to radiusRange when a size field is set. ' +
+  `meters and common accept radii up to ${MAX_MAP_UNIT_RADIUS}.`;
+
+/** Radius limits are tuned for screen sizes; ground sizes need far larger values. */
+function numberRange(key: string, range: number[], sizeUnits: unknown) {
+  return ['radius', 'radiusRange'].includes(key) &&
+    (sizeUnits === 'meters' || sizeUnits === 'common')
+    ? [range[0], MAX_MAP_UNIT_RADIUS]
+    : range;
+}
+
 const h3Channels = {sizeField: 'size', elevationOffsetField: 'elevationOffset'} as const;
 function numericFields(dataset: KeplerTable) {
   return dataset.fields.filter(field => field.type === 'integer' || field.type === 'real');
@@ -96,30 +111,28 @@ export function validateLayerOptions(layer: Layer, dataset: KeplerTable, input: 
       if (!(key in options)) continue;
       const name = options[key];
       const field = name === null ? null : numericFields(dataset).find(f => f.name === name);
-      if (field === undefined) throw new Error(key + ' must name a numeric field in this dataset.');
+      if (field === undefined) throw new Error(`${key} must name a numeric field in this dataset.`);
       bindings.push({key, channel, field});
       delete options[key];
     }
   }
   const settings = supportedOptions(layer);
+  const sizeUnits = options.sizeUnits ?? layer.config.visConfig.sizeUnits;
   for (const [key, value] of Object.entries(options)) {
     const setting = Object.prototype.hasOwnProperty.call(settings, key) ? settings[key] : undefined;
     if (!setting)
       throw new Error(`Unsupported option "${key}" for ${layer.type}. Use map.get-layer-options.`);
     if (setting.type === 'number') {
+      const range = numberRange(key, setting.range, sizeUnits);
       if (setting.isRanged) {
         if (
           !Array.isArray(value) ||
-          value.some(endpoint => endpoint < setting.range[0] || endpoint > setting.range[1])
+          value.some(endpoint => endpoint < range[0] || endpoint > range[1])
         ) {
-          throw new Error(`${key} must be two numbers in [${setting.range.join(', ')}].`);
+          throw new Error(`${key} must be two numbers in [${range.join(', ')}].`);
         }
-      } else if (
-        typeof value !== 'number' ||
-        value < setting.range[0] ||
-        value > setting.range[1]
-      ) {
-        throw new Error(`${key} must be a number in [${setting.range.join(', ')}].`);
+      } else if (typeof value !== 'number' || value < range[0] || value > range[1]) {
+        throw new Error(`${key} must be a number in [${range.join(', ')}].`);
       }
     } else if (setting.type === 'boolean') {
       if (typeof value !== 'boolean') throw new Error(`${key} must be a boolean.`);
@@ -169,8 +182,11 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
               type: setting.type,
               value: layer.config.visConfig[key],
               ...(setting.type === 'number' && setting.isRanged ? {isRanged: true} : {}),
-              ...('range' in setting ? {range: setting.range} : {}),
+              ...('range' in setting
+                ? {range: numberRange(key, setting.range, layer.config.visConfig.sizeUnits)}
+                : {}),
               ...('options' in setting ? {options: setting.options} : {}),
+              ...(key === 'sizeUnits' ? {description: sizeUnitsDescription} : {}),
               ...(key === 'hillshadeField'
                 ? {
                     experimental: true,
@@ -254,7 +270,7 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
     name: 'Set layer options',
     group: 'Map',
     description:
-      'Patch visual settings using keys from map.get-layer-options. For H3, elevationOffsetField sets the base and sizeField sets the height when enable3d is true. Set either field to null to clear its binding. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
+      'Patch visual settings using keys from map.get-layer-options. For H3, elevationOffsetField sets the base and sizeField sets the height when enable3d is true. Set either field to null to clear its binding. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. For point, icon and GeoJSON point radii, sizeUnits selects auto, pixels, meters or common; set it together with radius. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
     metadata: {readOnly: false, riskLevel: 'low', idempotent: true},
     inputSchema,
     execute: (_execution, input) => {

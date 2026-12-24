@@ -1912,49 +1912,41 @@ describe('GeoJsonLayer numeric feature styles', () => {
   test.each([
     ['hatch', {fillPattern: 'diagonal'}, {type: 'hatch', angle: 135, strokeWidth: 4, gap: 12}],
     ['dots', {fillPattern: 'dots'}, {type: 'dots', angle: 0, radius: 2, gap: 12}]
-  ])(
-    'scales %s pattern sizes with the export zoom offset',
-    async (_name, visConfig, expected) => {
-      const {layer, dataset} = await initializeGeoJsonLayer([
-        {geometry: polygon(0), properties: {}}
-      ]);
-      layer.updateLayerVisConfig(visConfig as any);
-      const data = layer.formatLayerData({[dataset.id]: dataset}, {});
-      const getMapping = (zoomOffset?: number) => {
-        const deckLayer = layer.renderLayer({
-          data,
-          gpuFilter: dataset.gpuFilter,
-          idx: 0,
-          visible: true,
-          layerCallbacks: {},
-          interactionConfig: {tooltip: {enabled: false}},
-          mapState: {zoom: 8 + (zoomOffset ?? 0), zoomOffset, width: 1600, height: 1200}
-        })[0];
-        deckLayer.state = {binary: false};
-        return deckLayer.getSubLayerProps({id: 'polygons-fill'}).fillPatternMapping;
-      };
-      // A 2x export renders one zoom level deeper, so pattern sizes double.
-      const exported = getMapping(1);
-      expect(Object.values(exported)).toEqual([expected]);
-      // The screen keeps the configured pixel sizes.
-      const screen = getMapping();
-      expect(Object.values(screen)).toEqual([
-        {...expected, ...('radius' in expected ? {radius: 1} : {strokeWidth: 2}), gap: 6}
-      ]);
-      // The map and an open export preview render in turn. Each keeps its own
-      // pattern object, so deck.gl does not rebuild the pattern on every render.
-      expect(getMapping(1)).toBe(exported);
-      expect(getMapping()).toBe(screen);
-    }
-  );
+  ])('scales %s pattern sizes with the export zoom offset', async (_name, visConfig, expected) => {
+    const {layer, dataset} = await initializeGeoJsonLayer([{geometry: polygon(0), properties: {}}]);
+    layer.updateLayerVisConfig(visConfig as any);
+    const data = layer.formatLayerData({[dataset.id]: dataset}, {});
+    const getMapping = (zoomOffset?: number) => {
+      const deckLayer = layer.renderLayer({
+        data,
+        gpuFilter: dataset.gpuFilter,
+        idx: 0,
+        visible: true,
+        layerCallbacks: {},
+        interactionConfig: {tooltip: {enabled: false}},
+        mapState: {zoom: 8 + (zoomOffset ?? 0), zoomOffset, width: 1600, height: 1200}
+      })[0];
+      deckLayer.state = {binary: false};
+      return deckLayer.getSubLayerProps({id: 'polygons-fill'}).fillPatternMapping;
+    };
+    // A 2x export renders one zoom level deeper, so pattern sizes double.
+    const exported = getMapping(1);
+    expect(Object.values(exported)).toEqual([expected]);
+    // The screen keeps the configured pixel sizes.
+    const screen = getMapping();
+    expect(Object.values(screen)).toEqual([
+      {...expected, ...('radius' in expected ? {radius: 1} : {strokeWidth: 2}), gap: 6}
+    ]);
+    // The map and an open export preview render in turn. Each keeps its own
+    // pattern object, so deck.gl does not rebuild the pattern on every render.
+    expect(getMapping(1)).toBe(exported);
+    expect(getMapping()).toBe(screen);
+  });
 
   const renderPatternByField = async (
     properties: Record<string, unknown>[],
     fieldName: string,
-    {
-      scale,
-      visConfig
-    }: {scale?: string; visConfig?: Partial<GeoJsonLayerConfig['visConfig']>} = {}
+    {scale, visConfig}: {scale?: string; visConfig?: Partial<GeoJsonLayerConfig['visConfig']>} = {}
   ) => {
     const {layer, dataset} = await initializeGeoJsonLayer(
       properties.map((props, index) => ({geometry: polygon(index), properties: props}))
@@ -2353,6 +2345,29 @@ describe('GeoJsonLayer numeric feature styles', () => {
     }
     expect(equator.props.pointRadiusUnits).toBe('common');
   });
+
+  test.each([
+    ['pixels', {}, 'pixels', 25, 'common'],
+    ['meters', {}, 'meters', 25, undefined],
+    ['common', {}, 'common', 25 * unitsPerMeter(0), 'common'],
+    // Features with their own radius keep it and ignore the layer radius.
+    ['pixels', {radius: 7}, 'pixels', 1, 'common']
+  ])(
+    'draws points in %s with feature properties %j',
+    async (sizeUnits, properties, units, scale, strokeUnits) => {
+      const {layer, dataset} = await initializeGeoJsonLayer([
+        {geometry: {type: 'Point', coordinates: [0, 60]}, properties}
+      ]);
+      layer.updateLayerVisConfig({radius: 25, stroked: true, sizeUnits});
+      const data = layer.formatLayerData({[dataset.id]: dataset}, {}) as any;
+      for (const zoom of [4, 16]) {
+        const {props} = render(layer, dataset, data, zoom);
+        expect(props.pointRadiusUnits).toBe(units);
+        expect(props.pointRadiusScale).toBeCloseTo(scale as number, 10);
+        expect(props._subLayerProps['points-circle']?.lineWidthUnits).toBe(strokeUnits);
+      }
+    }
+  );
 
   test('preserves the fill inside outlined GeoJSON points at 60°N', async () => {
     const latitude = 60;

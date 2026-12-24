@@ -17,7 +17,7 @@ import PointLayer from './point-layer/point-layer';
 import IconLayer from './icon-layer/icon-layer';
 import GeoJsonLayer from './geojson-layer/geojson-layer';
 import HexagonIdLayer from './h3-hexagon-layer/h3-hexagon-layer';
-import {getSymbolRadiusProps} from './symbol-radius';
+import {equatorialUnitsPerMeter, getSymbolRadiusProps} from './symbol-radius';
 import {
   formatTextLabelData,
   getSingleTextLabelValue,
@@ -904,5 +904,73 @@ describe('latitude-stable point and icon sizing', () => {
       radiusScale: 3,
       radiusUnits: 'meters'
     });
+  });
+});
+
+describe('explicit point and icon size units', () => {
+  const north = {zoom: 6, latitude: 60, longitude: 0, globe: {enabled: false}};
+  const render = (layer, mapState) =>
+    layer.renderLayer({
+      data: {data: [], getRadius: 1, textLabels: []},
+      gpuFilter: {},
+      mapState,
+      interactionConfig: {brush: {config: {size: 0}}},
+      visible: true
+    })[0].props;
+
+  describe.each([PointLayer, IconLayer])('%p', Layer => {
+    test.each([
+      ['pixels', false, 'pixels', 25],
+      ['pixels', true, 'pixels', 25],
+      ['meters', false, 'meters', 25],
+      ['meters', true, 'meters', 25],
+      ['common', false, 'common', 25 * equatorialUnitsPerMeter],
+      ['common', true, 'meters', 25]
+    ])('%s with globe=%s', (sizeUnits, globe, radiusUnits, radiusScale) => {
+      const layer = new Layer({dataId: 'data'});
+      layer.updateLayerVisConfig({radius: 25, sizeUnits});
+      for (const zoom of [6, 17]) {
+        const props = render(layer, {...north, zoom, globe: {enabled: globe}});
+        expect(props.radiusUnits).toBe(radiusUnits);
+        expect(props.radiusScale).toBeCloseTo(radiusScale, 10);
+        // Explicit sizes are drawn as requested, without the default 500 px limit.
+        expect(props.radiusMaxPixels ?? Infinity).toBeGreaterThan(500);
+      }
+    });
+
+    test('takes the size from the field range instead of the radius', () => {
+      const layer = new Layer({dataId: 'data'});
+      layer.updateLayerConfig({sizeField: {name: 'size', type: 'real'} as any});
+      layer.updateLayerVisConfig({radius: 25, sizeUnits: 'pixels'});
+      expect(render(layer, north).radiusScale).toBe(1);
+    });
+
+    test('scales only pixel sizes with an image export', () => {
+      const layer = new Layer({dataId: 'data'});
+      const exported = {...north, zoom: north.zoom + 1, zoomOffset: 1};
+      layer.updateLayerVisConfig({radius: 25, sizeUnits: 'pixels'});
+      expect(render(layer, exported).radiusScale).toBe(50);
+      layer.updateLayerVisConfig({sizeUnits: 'meters'});
+      expect(render(layer, exported).radiusScale).toBe(25);
+    });
+
+    test('keeps the default sizing for auto, missing and unknown units', () => {
+      const layer = new Layer({dataId: 'data'});
+      expect(layer.config.visConfig.sizeUnits).toBe('auto');
+      const {radiusUnits, radiusScale, radiusMaxPixels} = render(layer, north);
+      expect([radiusUnits, radiusMaxPixels]).toEqual(['common', 500]);
+      for (const sizeUnits of [undefined, 'feet']) {
+        layer.updateLayerVisConfig({sizeUnits});
+        expect(render(layer, north)).toMatchObject({radiusUnits, radiusScale, radiusMaxPixels});
+      }
+    });
+  });
+
+  test('offsets labels by the pixel radius at every zoom', () => {
+    const label = {...DEFAULT_TEXT_LABEL, anchor: 'start'};
+    const offset = (radius: number, zoom: number) =>
+      getTextOffsetByRadius(1, radius, {...north, zoom}, undefined, 'pixels')(label)[0];
+    expect(offset(30, 6) - offset(0, 6)).toBe(30);
+    expect(offset(30, 12)).toBe(offset(30, 6));
   });
 });
