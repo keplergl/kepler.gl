@@ -101,6 +101,8 @@ jest.mock('../common', () => ({
 jest.mock('@kepler.gl/table', () => ({copyTable: jest.fn()}));
 jest.mock('@kepler.gl/utils', () => ({
   datetimeFormatter: jest.requireActual('../../../utils/src/data-utils').datetimeFormatter,
+  getBaseMapLibrary: jest.requireActual('../../../utils/src/map-style-utils/mapbox-utils')
+    .getBaseMapLibrary,
   getCameraTourDuration: () => 0,
   ...jest.requireActual('../../../utils/src/layer-visibility')
 }));
@@ -110,6 +112,8 @@ jest.mock('@kepler.gl/deckgl-layers', () => ({
   getGlobeClearColor: () => [12, 34, 56],
   getGlobeBasemapAttributions: jest.requireActual('../../../deckgl-layers/src/globe/globe-layers')
     .getGlobeBasemapAttributions,
+  resolveGlobeBasemapProvider: jest.requireActual('../../../deckgl-layers/src/globe/globe-layers')
+    .resolveGlobeBasemapProvider,
   getStarsBackgroundImage: () => 'stars'
 }));
 jest.mock('./hubble-utils', () => ({

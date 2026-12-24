@@ -589,6 +589,8 @@ jest.mock('@kepler.gl/reducers', () => ({computeDeckLayers: jest.fn()}));
 jest.mock('@kepler.gl/deckgl-layers', () => ({
   KeplerGlobeView: jest.requireActual('../../../deckgl-layers/src/globe/globe-view')
     .KeplerGlobeView,
+  resolveGlobeBasemapProvider: jest.requireActual('../../../deckgl-layers/src/globe/globe-layers')
+    .resolveGlobeBasemapProvider,
   getGlobeBaseLayers: jest.fn(),
   getGlobeTopLayers: jest.fn()
 }));
@@ -619,10 +621,35 @@ describe('globe export layer composition', () => {
     expect(getGlobeBaseLayers).toHaveBeenCalledWith({
       globe: state.mapState.globe,
       mapStyleType: 'dark',
+      basemapProvider: 'carto',
       mapboxApiAccessToken: 'export-token',
       latitude: 40,
       zoom: 2
     });
+  });
+
+  test.each([
+    ['MapLibre', 'https://basemaps.test/dark/style.json', 'token', 'carto'],
+    ['Mapbox', 'mapbox://styles/mapbox/dark-v11', 'token', 'mapbox'],
+    ['MapLibre', 'https://basemaps.test/dark/style.json', undefined, 'carto'],
+    ['Mapbox', 'mapbox://styles/mapbox/dark-v11', undefined, 'carto']
+  ])('draws %s style (%s) with token %s from %s tiles', (_library, url, token, basemapProvider) => {
+    const {getBaseMapLibrary} = require('@kepler.gl/utils');
+    const {getBaseMapLibrary: actual} = jest.requireActual(
+      '../../../utils/src/map-style-utils/mapbox-utils'
+    );
+    getBaseMapLibrary.mockImplementation(actual);
+    try {
+      const styled = {...state, mapStyle: {styleType: 'dark', mapStyles: {dark: {url}}}};
+      getHubbleDeckGlProps(styled, token);
+      getGlobeExportLayers(styled, {mapIndex: 1, mapboxApiAccessToken: token});
+    } finally {
+      getBaseMapLibrary.mockImplementation(() => 'maplibre');
+    }
+    expect(getGlobeBaseLayers.mock.calls.map(([options]) => options.basemapProvider)).toEqual([
+      basemapProvider,
+      basemapProvider
+    ]);
   });
 
   test('seeds a valid interactive globe camera even when pitch and bearing are absent', () => {

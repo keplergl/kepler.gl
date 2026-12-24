@@ -2,9 +2,14 @@
 // Copyright contributors to the kepler.gl project
 
 import type {Layer} from '@deck.gl/core';
-import type {GlobeAttribution} from '@kepler.gl/deckgl-layers';
+import {
+  resolveGlobeBasemapProvider,
+  type GlobeAttribution,
+  type GlobeBasemapProvider
+} from '@kepler.gl/deckgl-layers';
 import type {MapStyle} from '@kepler.gl/reducers';
 import type {MapState} from '@kepler.gl/types';
+import {getBaseMapLibrary} from '@kepler.gl/utils';
 
 export type GlobeBasemapContext = {
   /** The current camera and globe configuration, including the export viewport when applicable. */
@@ -33,6 +38,18 @@ export type CustomGlobeBasemap = {
    */
   attributions?: GlobeAttribution[];
 };
+
+/**
+ * The stock tile provider for the selected basemap style. The live globe, video exports
+ * and their credits must all use this, so that they show and name the same provider.
+ */
+export function getGlobeBasemapProvider(
+  mapStyle: Pick<MapStyle, 'styleType' | 'mapStyles'> | undefined,
+  mapboxApiAccessToken?: string
+): GlobeBasemapProvider {
+  const currentStyle = mapStyle?.mapStyles?.[mapStyle.styleType];
+  return resolveGlobeBasemapProvider(getBaseMapLibrary(currentStyle), mapboxApiAccessToken);
+}
 
 /** Avoid invoking host code when the globe or its basemap is hidden. */
 export function getCustomGlobeBasemapLayers(
