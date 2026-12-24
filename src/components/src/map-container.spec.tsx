@@ -376,6 +376,36 @@ describe('globe view transitions', () => {
     expect(credits()).toBeNull();
   });
 
+  test.each([
+    ['its own token', 'style-token', '', 'style-token'],
+    ['its own token before the app token', 'style-token', 'app-token', 'style-token'],
+    ['the app token', undefined, 'app-token', 'app-token'],
+    ['no token', undefined, '', undefined]
+  ])(
+    'draws and credits the globe for a Mapbox style with %s',
+    (_name, accessToken, mapboxApiAccessToken, usedToken) => {
+      const mapStyle = {
+        ...INITIAL_MAP_STYLE,
+        styleType: 'host',
+        mapStyles: {host: {id: 'host', url: 'mapbox://styles/host/style', accessToken}}
+      };
+      const map = setup(
+        {mapStyle, mapboxApiAccessToken, isExport: true, primary: true, theme},
+        {startOnGlobe: true, renderContent: true}
+      );
+      const provider = usedToken ? 'mapbox' : 'carto';
+      const tiles = map
+        .props()
+        .layers.find(layer => layer.id.startsWith(`globe-basemap-mvt-layer-${provider}`));
+      const url = String(tiles.props.data);
+      if (usedToken) expect(url).toContain(`access_token=${usedToken}`);
+      else expect(url).not.toContain('access_token');
+      expect(map.container.querySelector('.export-attribution')).toHaveTextContent(
+        usedToken ? '© Mapbox | © OpenStreetMap' : '© CARTO | © OpenStreetMap'
+      );
+    }
+  );
+
   test('adds no credits to image exports when the globe basemap is off', () => {
     const map = setup(
       {isExport: true, primary: true, theme},

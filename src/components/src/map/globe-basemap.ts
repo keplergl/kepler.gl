@@ -40,15 +40,20 @@ export type CustomGlobeBasemap = {
 };
 
 /**
- * The stock tile provider for the selected basemap style. The live globe, video exports
- * and their credits must all use this, so that they show and name the same provider.
+ * The stock tile provider and Mapbox token for the selected basemap style. A style's own
+ * token takes precedence, as on the flat map. The live globe, video exports and their
+ * credits must all use this, so that they show and name the same provider.
  */
-export function getGlobeBasemapProvider(
+export function getGlobeBasemapSource(
   mapStyle: Pick<MapStyle, 'styleType' | 'mapStyles'> | undefined,
   mapboxApiAccessToken?: string
-): GlobeBasemapProvider {
+): {basemapProvider: GlobeBasemapProvider; mapboxApiAccessToken: string} {
   const currentStyle = mapStyle?.mapStyles?.[mapStyle.styleType];
-  return resolveGlobeBasemapProvider(getBaseMapLibrary(currentStyle), mapboxApiAccessToken);
+  const token = currentStyle?.accessToken || mapboxApiAccessToken || '';
+  return {
+    basemapProvider: resolveGlobeBasemapProvider(getBaseMapLibrary(currentStyle), token),
+    mapboxApiAccessToken: token
+  };
 }
 
 /** Avoid invoking host code when the globe or its basemap is hidden. */
