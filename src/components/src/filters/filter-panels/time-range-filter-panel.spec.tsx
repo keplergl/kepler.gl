@@ -4,7 +4,7 @@
 import React from 'react';
 import {fireEvent, screen, within} from '@testing-library/react';
 
-import {ALL_FIELD_TYPES, FILTER_TYPES, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DatasetType, FILTER_TYPES, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
 // Break DatasetTag's package-index cycle when testing these factories directly.
@@ -71,6 +71,11 @@ const datasets = {
     id: 'remote',
     supportedFilterTypes: [ALL_FIELD_TYPES.timestamp],
     disableDataOperation: true
+  },
+  tiles: {
+    id: 'tiles',
+    type: DatasetType.VECTOR_TILE,
+    supportedFilterTypes: [ALL_FIELD_TYPES.timestamp]
   }
 };
 
@@ -164,6 +169,14 @@ describe('TimeRangeFilterPanel', () => {
     test('is hidden when the only timestamp field is the start field', () => {
       renderPanel({}, {allAvailableFields: [allAvailableFields[0], allAvailableFields[2]]});
 
+      expect(screen.queryByTestId('end-field')).toBeNull();
+      expect(screen.queryByText('End time')).toBeNull();
+    });
+
+    test('is hidden for vector tiles, which can still switch the start field', () => {
+      renderPanel({dataId: ['tiles']});
+
+      expect(fieldNames('start-field')).toEqual(['start', 'end']);
       expect(screen.queryByTestId('end-field')).toBeNull();
       expect(screen.queryByText('End time')).toBeNull();
     });

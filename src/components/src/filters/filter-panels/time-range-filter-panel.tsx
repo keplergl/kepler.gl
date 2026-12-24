@@ -21,6 +21,7 @@ import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
 import TimeSyncedFieldSelectorFactory from './time-synced-field-selector';
 import FilterSyncedDatasetPanelFactory from './filter-synced-dataset-panel';
 import {FormattedMessage} from '@kepler.gl/localization';
+import {isTileDataset} from '@kepler.gl/table';
 import FilterInvertToggle from '../filter-invert-toggle';
 
 const SYNC_FILTER_ID_LENGTH = 2;
@@ -105,11 +106,13 @@ function TimeRangeFilterPanelFactory(
       );
 
       const endTimeFields = useMemo(() => {
+        // Interval filters need the end time of every row, and tile datasets have no rows.
+        if (isTileDataset(dataset)) return [];
         const startName = Array.isArray(filter.name) ? filter.name[0] : filter.name;
         return supportedFields.filter(
           field => field.type === ALL_FIELD_TYPES.timestamp && field.name !== startName
         );
-      }, [supportedFields, filter.name]);
+      }, [dataset, supportedFields, filter.name]);
 
       const isSynced = useMemo(() => {
         return (
