@@ -176,6 +176,7 @@ describe('FilterSyncedDatasetPanel with start and end times', () => {
     dataId: ['trips'],
     name: ['start'],
     endName: ['end'],
+    value: [100, 200],
     fieldType: ALL_FIELD_TYPES.timestamp,
     type: FILTER_TYPES.timeRange
   };
@@ -194,15 +195,15 @@ describe('FilterSyncedDatasetPanel with start and end times', () => {
     return setFilter;
   }
 
-  test('reuses the end field when the added dataset has it', () => {
+  test('reuses the end field and keeps the window when the added dataset has it', () => {
     const setFilter = renderPanel(timeDataset('stops', 'start', 'end'));
 
     fireEvent.click(screen.getByRole('button', {name: 'Sync dataset'}));
 
     expect(setFilter).toHaveBeenCalledWith(
       2,
-      ['dataId', 'name', 'endName'],
-      ['stops', 'start', 'end'],
+      ['dataId', 'name', 'endName', 'value'],
+      ['stops', 'start', 'end', [100, 200]],
       1
     );
   });

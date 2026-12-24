@@ -120,8 +120,12 @@ function getSyncedDatasetUpdate(datasets, filter, dataId, startName) {
   const endName = filter.type === FILTER_TYPES.timeRange ? filter.endName?.[0] : null;
   const hasEndField =
     endName && getEndTimeFields(datasets[dataId], startName).some(field => field.name === endName);
+  // An end field expands a full window, so set the value last to keep the current selection.
   return hasEndField
-    ? {props: ['dataId', 'name', 'endName'], values: [dataId, startName, endName]}
+    ? {
+        props: ['dataId', 'name', 'endName', 'value'],
+        values: [dataId, startName, endName, filter.value]
+      }
     : {props: ['dataId', 'name'], values: [dataId, startName]};
 }
 

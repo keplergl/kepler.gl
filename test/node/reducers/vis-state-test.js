@@ -3591,6 +3591,48 @@ test('#visStateReducer -> SET_FILTER.dataId rebinds vector ranges after category
   t.end();
 });
 
+test('#visStateReducer -> SET_FILTER keeps the window when a synced dataset adds an end field', async t => {
+  const makeDataset = async (id, csv) =>
+    createNewDataEntryMock({info: {id, label: id}, data: processCsvData(csv)});
+  const first = await makeDataset(
+    'first',
+    'start,end\n2024-01-01T00:00:00Z,2024-01-05T00:00:00Z\n2024-01-08T00:00:00Z,2024-01-10T00:00:00Z'
+  );
+  // Starts fit the first dataset's domain, but one end is much later.
+  const second = await makeDataset(
+    'second',
+    'start,end\n2024-01-02T00:00:00Z,2024-01-03T00:00:00Z\n2024-01-04T00:00:00Z,2024-03-01T00:00:00Z'
+  );
+  const day = date => Date.parse(`${date}T00:00:00Z`);
+  const fullWindow = [day('2024-01-01'), day('2024-01-10')];
+  let state = [
+    VisStateActions.addFilter('first'),
+    VisStateActions.setFilter(0, 'name', 'start'),
+    VisStateActions.setFilter(0, 'endName', 'end')
+  ].reduce(reducer, {...INITIAL_VIS_STATE, datasets: {...first, ...second}});
+  t.deepEqual(state.filters[0].value, fullWindow, 'starts with a full window');
+
+  // The compound update that the filter panel dispatches.
+  state = reducer(
+    state,
+    VisStateActions.setFilter(
+      0,
+      ['dataId', 'name', 'endName', 'value'],
+      ['second', 'start', 'end', state.filters[0].value],
+      1
+    )
+  );
+  t.deepEqual(state.filters[0].endName, ['end', 'end'], 'binds the added end field');
+  t.deepEqual(
+    state.filters[0].domain,
+    [day('2024-01-01'), day('2024-03-01')],
+    'extends the timeline to the added ends'
+  );
+  t.deepEqual(state.filters[0].value, fullWindow, 'keeps the selected window');
+
+  t.end();
+});
+
 test('#visStateReducer -> SET_FILTER.endName keeps the synced layer timeline window', async t => {
   const makeDataset = async (id, csv) =>
     createNewDataEntryMock({info: {id, label: id}, data: processCsvData(csv)});
