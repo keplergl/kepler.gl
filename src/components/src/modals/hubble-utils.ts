@@ -24,7 +24,7 @@ import {projectDataTimeFrame} from '../animation/data-time-frame';
 import {
   CustomGlobeBasemap,
   getCustomGlobeBasemapLayers,
-  getGlobeBasemapProvider
+  getGlobeBasemapSource
 } from '../map/globe-basemap';
 
 type KeplerState = {
@@ -346,10 +346,9 @@ function getGlobeExportBaseLayers(
   });
   return scaleGlobeExportTileLayers(
     getGlobeBaseLayers({
-      mapboxApiAccessToken,
+      ...getGlobeBasemapSource(keplerState.mapStyle, mapboxApiAccessToken),
       globe,
       mapStyleType: keplerState.mapStyle?.styleType,
-      basemapProvider: getGlobeBasemapProvider(keplerState.mapStyle, mapboxApiAccessToken),
       latitude,
       zoom: zoom - zoomOffset,
       basemapLayers

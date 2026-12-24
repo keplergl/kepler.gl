@@ -82,7 +82,7 @@ import {ExportAttribution} from './map/export-attribution';
 import {
   CustomGlobeBasemap,
   getCustomGlobeBasemapLayers,
-  getGlobeBasemapProvider
+  getGlobeBasemapSource
 } from './map/globe-basemap';
 
 // utils
@@ -1917,7 +1917,7 @@ export default function MapContainerFactory(
       // Follow the selected basemap style's library so the globe uses the same
       // provider as the flat 2D map (CARTO tiles for MapLibre styles, Mapbox
       // tiles for Mapbox styles).
-      const globeBasemapProvider = getGlobeBasemapProvider(mapStyle, mapboxApiAccessToken);
+      const globeBasemapSource = getGlobeBasemapSource(mapStyle, mapboxApiAccessToken);
 
       // A secondary Deck overlay (such as geocoder markers) needs globe depth,
       // but the custom basemap and atmosphere are already drawn by the main Deck.
@@ -1929,10 +1929,9 @@ export default function MapContainerFactory(
           ? globeDepthOnly
             ? [getGlobeDepthDiskLayer({fillColor: [0, 0, 0, 0] as any})]
             : getGlobeBaseLayers({
-                mapboxApiAccessToken: mapboxApiAccessToken || '',
+                ...globeBasemapSource,
                 globe: internalMapState.globe,
                 mapStyleType: mapStyle?.styleType,
-                basemapProvider: globeBasemapProvider,
                 basemapLayers: getCustomGlobeBasemapLayers(this.props.customGlobeBasemap, {
                   mapState: internalMapState,
                   mapStyle,
@@ -2486,14 +2485,13 @@ export default function MapContainerFactory(
 
       const globeAttributions = getGlobeBasemapAttributions({
         globe: this._renderGlobe,
-        mapboxApiAccessToken,
+        ...getGlobeBasemapSource(mapStyle, mapboxApiAccessToken),
         mapStyleType: mapStyle?.styleType,
         customAttributions: this.props.customGlobeBasemap
           ? this.props.transparentBackground
             ? []
             : this.props.customGlobeBasemap.attributions ?? []
-          : undefined,
-        basemapProvider: getGlobeBasemapProvider(mapStyle, mapboxApiAccessToken)
+          : undefined
       });
 
       const flatMapStyle = globeTransition

@@ -4,7 +4,7 @@
 import React from 'react';
 import {getGlobeBasemapAttributions, type GlobeAttribution} from '@kepler.gl/deckgl-layers';
 import {fontFamily} from '@kepler.gl/styles';
-import {getGlobeBasemapProvider, type CustomGlobeBasemap} from './globe-basemap';
+import {getGlobeBasemapSource, type CustomGlobeBasemap} from './globe-basemap';
 
 const TEXT_COLOR = '#ffffff';
 const BACKGROUND_COLOR = 'rgba(0, 0, 0, 0.6)';
@@ -39,8 +39,7 @@ export function getVideoExportAttributions(
   return getGlobeBasemapAttributions({
     globe: mapData.mapState?.globe,
     mapStyleType: mapData.mapStyle?.styleType,
-    mapboxApiAccessToken,
-    basemapProvider: getGlobeBasemapProvider(mapData.mapStyle, mapboxApiAccessToken),
+    ...getGlobeBasemapSource(mapData.mapStyle, mapboxApiAccessToken),
     customAttributions:
       mapData.customGlobeBasemap && (mapData.customGlobeBasemap.attributions ?? [])
   });

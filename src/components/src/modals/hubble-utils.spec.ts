@@ -629,27 +629,29 @@ describe('globe export layer composition', () => {
   });
 
   test.each([
-    ['MapLibre', 'https://basemaps.test/dark/style.json', 'token', 'carto'],
-    ['Mapbox', 'mapbox://styles/mapbox/dark-v11', 'token', 'mapbox'],
-    ['MapLibre', 'https://basemaps.test/dark/style.json', undefined, 'carto'],
-    ['Mapbox', 'mapbox://styles/mapbox/dark-v11', undefined, 'carto']
-  ])('draws %s style (%s) with token %s from %s tiles', (_library, url, token, basemapProvider) => {
+    ['MapLibre', {url: 'https://basemaps.test/style.json'}, 'token', 'carto', 'token'],
+    ['Mapbox', {url: 'mapbox://styles/dark'}, 'token', 'mapbox', 'token'],
+    ['MapLibre', {url: 'https://basemaps.test/style.json'}, undefined, 'carto', ''],
+    ['Mapbox', {url: 'mapbox://styles/dark'}, undefined, 'carto', ''],
+    ['Mapbox', {url: 'mapbox://styles/dark', accessToken: 'own'}, undefined, 'mapbox', 'own'],
+    ['Mapbox', {url: 'mapbox://styles/dark', accessToken: 'own'}, 'token', 'mapbox', 'own']
+  ])('draws %s style %j with token %s from %s tiles', (_library, style, token, provider, used) => {
     const {getBaseMapLibrary} = require('@kepler.gl/utils');
     const {getBaseMapLibrary: actual} = jest.requireActual(
       '../../../utils/src/map-style-utils/mapbox-utils'
     );
     getBaseMapLibrary.mockImplementation(actual);
     try {
-      const styled = {...state, mapStyle: {styleType: 'dark', mapStyles: {dark: {url}}}};
+      const styled = {...state, mapStyle: {styleType: 'dark', mapStyles: {dark: style}}};
       getHubbleDeckGlProps(styled, token);
       getGlobeExportLayers(styled, {mapIndex: 1, mapboxApiAccessToken: token});
     } finally {
       getBaseMapLibrary.mockImplementation(() => 'maplibre');
     }
-    expect(getGlobeBaseLayers.mock.calls.map(([options]) => options.basemapProvider)).toEqual([
-      basemapProvider,
-      basemapProvider
-    ]);
+    expect(getGlobeBaseLayers).toHaveBeenCalledTimes(2);
+    getGlobeBaseLayers.mock.calls.forEach(([options]) =>
+      expect(options).toMatchObject({basemapProvider: provider, mapboxApiAccessToken: used})
+    );
   });
 
   test('seeds a valid interactive globe camera even when pitch and bearing are absent', () => {

@@ -51,9 +51,9 @@ test.each([[[]], [['']], [['  ']]])('draws nothing for empty credits: %j', label
 describe('video export credits', () => {
   const mapLibreStyle = 'https://basemaps.test/dark/style.json';
   const mapboxStyle = 'mapbox://styles/mapbox/dark-v11';
-  const mapData = (url: string) => ({
+  const mapData = (url: string, accessToken?: string) => ({
     mapState: {globe: {enabled: true, config: {basemap: true}}},
-    mapStyle: {styleType: 'dark', mapStyles: {dark: {url}}}
+    mapStyle: {styleType: 'dark', mapStyles: {dark: {url, accessToken}}}
   });
   const labels = (data: Parameters<typeof getVideoExportAttributions>[0], token?: string) =>
     getVideoExportAttributions(data, token).map(({label}) => label);
@@ -65,6 +65,10 @@ describe('video export credits', () => {
     ['Mapbox', mapboxStyle, undefined, '© CARTO']
   ])('credits a %s style (%s) with token %s to %s', (_library, url, token, provider) => {
     expect(labels(mapData(url), token)).toEqual([provider, '© OpenStreetMap']);
+  });
+
+  test('credits Mapbox for a Mapbox style that has its own token', () => {
+    expect(labels(mapData(mapboxStyle, 'style-token'))).toEqual(['© Mapbox', '© OpenStreetMap']);
   });
 
   test('credits a custom globe basemap whatever the selected style', () => {
