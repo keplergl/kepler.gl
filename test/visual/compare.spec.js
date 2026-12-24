@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PNG} from 'pngjs';
-import {compareFolders, isPassing} from './compare';
+import {compareFolders, createHtml, isPassing} from './compare';
 
 const WIDTH = 20;
 const VARIANTS = [
@@ -64,6 +64,19 @@ describe('visual test comparison', () => {
     expect(existsSync(join(folder, 'report', results[0].images.diff))).toBe(true);
     expect(isPassing(results, false)).toBe(false);
     expect(isPassing(results, true)).toBe(true);
+  });
+
+  test('writes a page that needs no other files', () => {
+    const results = compare({point: createImage()}, {point: createImage([[15, 4]])});
+    const report = join(folder, 'report');
+    const page = new DOMParser().parseFromString(createHtml(results, report), 'text/html');
+    const sources = [...page.querySelectorAll('img')].map(image => image.getAttribute('src'));
+    const {reference, actual, diff} = results[0].images;
+    expect(sources).toEqual(
+      [reference, actual, diff].map(
+        file => `data:image/png;base64,${readFileSync(join(report, file)).toString('base64')}`
+      )
+    );
   });
 
   test('reports a changed image size', () => {

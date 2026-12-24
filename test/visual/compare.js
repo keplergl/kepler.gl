@@ -3,7 +3,8 @@
 
 // Usage: node test/visual/compare.js <reference folder> <actual folder> <report folder>
 //          [--allow-changes]
-// Compares two outputs of capture.js and writes index.html, summary.md and the images.
+// Compares two outputs of capture.js and writes visual-diff.html, summary.md and
+// the images. The page has the images inside, so that CI can upload it as one file.
 // Exits with 1 when a scene changed or failed. --allow-changes accepts changes, not failures.
 
 const {copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} = require('node:fs');
@@ -114,14 +115,16 @@ function compareFolders(referenceFolder, actualFolder, reportFolder) {
 
 const escapeHtml = text => String(text).replace(/[&<>"]/g, char => `&#${char.charCodeAt(0)};`);
 
-function createHtml(results) {
+function createHtml(results, reportFolder) {
+  const embed = image =>
+    `data:image/png;base64,${readFileSync(join(reportFolder, image)).toString('base64')}`;
   const sections = results.map(({name, status, details, images}) => {
     const figures = ['reference', 'actual', 'diff']
       .filter(kind => images[kind])
       .map(
         kind =>
-          `<figure><figcaption>${kind}</figcaption>` +
-          `<a href="${images[kind]}"><img src="${images[kind]}" loading="lazy"></a></figure>`
+          `<figure><label><input type="checkbox"> ${kind}` +
+          `<img src="${embed(images[kind])}" alt="${escapeHtml(name)} ${kind}"></label></figure>`
       );
     const title = `${STATUS_TITLES[status]}: ${escapeHtml(name)}`;
     const list = details.map(detail => `<li>${escapeHtml(detail)}</li>`).join('');
@@ -138,9 +141,12 @@ function createHtml(results) {
   summary {font-size: 18px; margin: 16px 0; cursor: pointer}
   .images {display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px}
   figure {margin: 0}
-  img {width: 100%; border: 1px solid #ccc}
+  figure:has(:checked) {grid-column: 1 / -1}
+  label {cursor: pointer}
+  img {display: block; width: 100%; margin-top: 4px; border: 1px solid #ccc}
 </style>
 <h1>kepler.gl visual diff</h1>
+<p>Click an image to show it at full width.</p>
 ${sections.join('\n')}
 `;
 }
@@ -177,7 +183,7 @@ function main() {
   }
   const results = compareFolders(reference, actual, report);
   const summary = createSummary(results);
-  writeFileSync(join(report, 'index.html'), createHtml(results));
+  writeFileSync(join(report, 'visual-diff.html'), createHtml(results, report));
   writeFileSync(join(report, 'summary.md'), summary);
   console.log(summary);
   if (!isPassing(results, allowChanges)) process.exitCode = 1;
@@ -185,4 +191,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = {compareFolders, isPassing};
+module.exports = {compareFolders, createHtml, isPassing};

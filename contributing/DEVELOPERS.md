@@ -228,9 +228,10 @@ and compares the screenshots. Each scene is one screenshot of several maps side 
 set of layer options. No reference images are stored: the base branch is the reference, so
 merging a pull request updates it.
 
-When the job fails, open its summary, download the images and open `report/index.html`. If the
-change is intended, a maintainer adds the `visual-change` label and re-runs the job. The label
-does not accept scenes that failed to render.
+When the job fails, open the summary of its run and click `View the images` to see the reference,
+actual and diff images side by side. You need to be signed in to GitHub, and the images are kept
+for 14 days. If the change is intended, a maintainer adds the `visual-change` label and re-runs
+the job. The label does not accept scenes that failed to render.
 
 Scenes are in `test/visual/scenes.ts`. Add a variant there when you add a layer option that
 changes how a layer looks. Scenes must not depend on the network, the clock or random numbers.
@@ -247,6 +248,8 @@ yarn test-visual:capture visual-diff/reference point arc
 yarn test-visual:capture visual-diff/actual point arc
 yarn test-visual:compare visual-diff/reference visual-diff/actual visual-diff/report
 ```
+
+Then open `visual-diff/report/visual-diff.html`.
 
 ## Test React components
 
