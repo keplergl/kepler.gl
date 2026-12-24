@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-// Usage: node test/visual/capture.js <output folder> [scene ...]
+// Usage: node test/visual/capture.js <output folder> [scene ...] [--previous-scenes=<folder>]
 // Bundles the scenes with the kepler.gl source of this checkout and saves one PNG per scene,
 // plus a manifest.json for compare.js.
+// --previous-scenes names an older copy of this folder. Its scenes that no longer exist here
+// are captured too, so that compare.js can report them as removed.
 
 const {createServer} = require('node:http');
 const {mkdirSync, writeFileSync} = require('node:fs');
@@ -14,15 +16,16 @@ const puppeteer = require('puppeteer');
 const {RESOLVE_ALIASES} = require('../../webpack/shared-webpack-configuration');
 
 const ROOT = resolve(__dirname, '../..');
+const START_TIMEOUT = 30000;
 const SCENE_TIMEOUT = 90000;
 // A scene is done when this many screenshots in a row are the same.
 const STABLE_SHOTS = 3;
 const SHOT_INTERVAL = 500;
 
-async function buildBundle() {
+async function buildBundle(folder) {
   const result = await esbuild.build({
     absWorkingDir: ROOT,
-    entryPoints: [join(__dirname, 'page.tsx')],
+    entryPoints: [resolve(folder, 'page.tsx')],
     outfile: 'bundle.js',
     write: false,
     bundle: true,
@@ -161,29 +164,46 @@ async function captureScene(browser, origin, name) {
   }
 }
 
-async function main() {
-  const [output, ...selected] = process.argv.slice(2);
-  if (!output) throw new Error('Usage: capture.js <output folder> [scene ...]');
+/** Serves the scenes of one folder and passes their names and address to `callback`. */
+async function withScenes(browser, folder, callback) {
+  const server = await startServer(await buildBundle(folder));
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(origin);
+    // `goto` can return before the script has run.
+    await page
+      .waitForFunction(() => window.visualTest, {timeout: START_TIMEOUT})
+      .catch(error => {
+        throw new Error(`The scenes did not load: ${errors.join('; ') || error.message}`);
+      });
+    const names = await page.evaluate(() => window.visualTest.sceneNames);
+    await page.close();
+    return await callback(names, origin);
+  } finally {
+    server.close();
+  }
+}
 
-  const server = await startServer(await buildBundle());
-  const origin = `http://127.0.0.1:${server.address().port}`;
+async function main() {
+  const PREVIOUS = '--previous-scenes=';
+  const args = process.argv.slice(2);
+  const previousFolder = args.find(arg => arg.startsWith(PREVIOUS))?.slice(PREVIOUS.length);
+  const [output, ...selected] = args.filter(arg => !arg.startsWith(PREVIOUS));
+  if (!output) {
+    throw new Error('Usage: capture.js <output folder> [scene ...] [--previous-scenes=<folder>]');
+  }
+
   const browser = await puppeteer.launch({
     headless: true,
     // Software rendering gives the same pixels on every run.
     args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
   });
-  try {
-    const page = await browser.newPage();
-    await page.goto(origin);
-    const allScenes = await page.evaluate(() => window.visualTest.sceneNames);
-    await page.close();
-
-    const unknown = selected.filter(name => !allScenes.includes(name));
-    if (unknown.length) throw new Error(`Unknown scenes: ${unknown.join(', ')}`);
-
-    mkdirSync(output, {recursive: true});
-    const scenes = {};
-    for (const name of selected.length ? selected : allScenes) {
+  const scenes = {};
+  const captureScenes = async (names, origin) => {
+    for (const name of names) {
       const start = Date.now();
       const {png, variants = [], errors} = await captureScene(browser, origin, name);
       if (png) writeFileSync(join(output, `${name}.png`), png);
@@ -191,10 +211,27 @@ async function main() {
       console.log(`${errors.length ? 'FAILED' : 'ok'} ${name} (${Date.now() - start} ms)`);
       scenes[name].errors.forEach(error => console.log(`  ${error}`));
     }
+  };
+
+  try {
+    mkdirSync(output, {recursive: true});
+    const currentNames = await withScenes(browser, __dirname, async (names, origin) => {
+      const unknown = selected.filter(name => !names.includes(name));
+      if (unknown.length) throw new Error(`Unknown scenes: ${unknown.join(', ')}`);
+      await captureScenes(selected.length ? selected : names, origin);
+      return names;
+    });
+    if (previousFolder) {
+      await withScenes(browser, previousFolder, (names, origin) =>
+        captureScenes(
+          names.filter(name => !currentNames.includes(name)),
+          origin
+        )
+      );
+    }
     writeFileSync(join(output, 'manifest.json'), JSON.stringify({scenes}, null, 2));
   } finally {
     await browser.close();
-    server.close();
   }
 }
 
