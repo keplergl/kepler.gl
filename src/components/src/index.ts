@@ -471,6 +471,7 @@ export type {FeatureActionPanelProps} from './editor/feature-action-panel';
 export type {TimeWidgetTopProps, TimeWidgetPlotUpdater} from './filters/types';
 export type {PlaybackControlsProps} from './common/animation-control/playback-controls';
 export type {MapContainerProps} from './map-container';
+export type {CustomGlobeBasemap, GlobeBasemapContext} from './map/globe-basemap';
 export type {MapControlProps} from './map/map-control';
 export type {MapNavigationControlProps} from './map/map-navigation-control';
 export type {MapDrawPanelProps} from './map/map-draw-panel';

@@ -39,7 +39,7 @@ import {TiltInterpolator, ViewModeTransition} from './map/view-mode-transition';
 import LayerHoverInfoFactory from './map/layer-hover-info';
 import {getFlatExportLayers} from './modals/hubble-utils';
 import {mockKeplerProps, StateWFiles} from 'test/helpers/mock-state';
-import {plotContainerSelector} from './kepler-gl';
+import {mapFieldsSelector, modalContainerSelector, plotContainerSelector} from './kepler-gl';
 import PlotContainerFactory from './plot-container';
 import {sampleAnnotationTerrain} from './annotations/annotation-terrain';
 import {isPointVisibleOnGlobe} from './annotations/annotation-utils';
@@ -102,6 +102,15 @@ beforeEach(() => {
   jest.spyOn(MapContainer.prototype, '_renderMap').mockReturnValue(null);
 });
 afterEach(() => jest.restoreAllMocks());
+
+test('forwards a custom globe basemap from Kepler to both map and export renderers', () => {
+  const customGlobeBasemap = {getLayers: () => []};
+  const props = {...mockKeplerProps, customGlobeBasemap};
+  expect(mapFieldsSelector(props, 0).customGlobeBasemap).toBe(customGlobeBasemap);
+  expect(mapFieldsSelector(props, 1).customGlobeBasemap).toBe(customGlobeBasemap);
+  expect(plotContainerSelector(props).mapFields.customGlobeBasemap).toBe(customGlobeBasemap);
+  expect(modalContainerSelector(props, null).customGlobeBasemap).toBe(customGlobeBasemap);
+});
 
 describe('globe view transitions', () => {
   const originalConfig = {...getApplicationConfig()};
@@ -202,6 +211,140 @@ describe('globe view transitions', () => {
       projection: () => ref.current.state.globeTransition
     };
   }
+
+  test('renders a custom globe basemap below data layers and credits only its provider', () => {
+    const custom = new ScatterplotLayer({id: 'host-basemap'});
+    const bottom = new ScatterplotLayer({id: 'host-bottom-overlay'});
+    const top = new ScatterplotLayer({id: 'host-top-overlay'});
+    const getLayers = jest.fn(() => [custom]);
+    const customGlobeBasemap = {
+      getLayers,
+      attributions: [{label: 'Host provider', href: 'https://example.com/credits'}]
+    };
+    const map = setup(
+      {
+        customGlobeBasemap,
+        deckGlProps: {layers: [bottom], topLayers: [top]},
+        generateDeckGLLayers: undefined,
+        index: 0,
+        primary: true,
+        theme
+      },
+      {renderContent: true}
+    );
+    expect(getLayers).not.toHaveBeenCalled();
+    map.switchTo(true);
+    expect(map.projection()).toBeNull();
+    expect(getLayers).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mapIndex: 0,
+        isExport: false,
+        mapState: expect.objectContaining({latitude: 32, longitude: 179}),
+        mapStyle: INITIAL_MAP_STYLE
+      })
+    );
+    const layers = map.props().layers;
+    const ids = layers.map(layer => layer.id);
+    expect(ids).toContain('globe-depth-disk-layer');
+    expect(ids).toContain('globe-background');
+    expect(ids).toContain('atmosphere');
+    expect(
+      ids.some(id => id.startsWith('globe-basemap-') || id.startsWith('globe-satellite-'))
+    ).toBe(false);
+    expect(layers).toContain(custom);
+    expect(layers).toContain(bottom);
+    expect(layers).toContain(top);
+    expect(ids.indexOf(custom.id)).toBeLessThan(ids.indexOf(bottom.id));
+    expect(ids.indexOf(bottom.id)).toBeLessThan(ids.indexOf(top.id));
+    expect(ids.indexOf(top.id)).toBeLessThan(ids.indexOf('atmosphere'));
+    expect(screen.getByRole('link', {name: 'Host provider'})).toHaveAttribute(
+      'href',
+      'https://example.com/credits'
+    );
+    expect(screen.queryByRole('link', {name: '© CARTO'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', {name: /logo/i})).not.toBeInTheDocument();
+
+    getLayers.mockClear();
+    map.switchTo(false);
+    expect(getLayers).not.toHaveBeenCalled();
+    expect(map.props().layers).toContain(bottom);
+    expect(map.props().layers).toContain(top);
+    expect(map.props().layers).not.toContain(custom);
+    expect(screen.queryByRole('link', {name: 'Host provider'})).not.toBeInTheDocument();
+  });
+
+  test('only builds the custom basemap on the main Deck while the basemap is enabled', () => {
+    const mapState = {
+      ...INITIAL_MAP_STATE,
+      width: 640,
+      height: 480,
+      globe: {...INITIAL_MAP_STATE.globe!, enabled: true}
+    };
+    const custom = new ScatterplotLayer({id: 'host-basemap'});
+    const getLayers = jest.fn(() => [custom]);
+    const map = new MapContainer({
+      mapState,
+      mapStyle: INITIAL_MAP_STYLE,
+      visState: INITIAL_VIS_STATE,
+      mapControls: INITIAL_UI_STATE.mapControls,
+      visStateActions: {},
+      generateDeckGLLayers: () => [],
+      customGlobeBasemap: {getLayers}
+    });
+    const layers = (primaryMap: boolean) => {
+      const overlay = map._renderDeckOverlay([], {primaryMap, isInteractive: primaryMap});
+      return (React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>).props
+        .layers;
+    };
+    expect(layers(false).map(layer => layer.id)).toEqual(['globe-depth-disk-layer']);
+    expect(getLayers).not.toHaveBeenCalled();
+    expect(layers(true)).toContain(custom);
+    expect(getLayers).toHaveBeenCalledTimes(1);
+
+    getLayers.mockClear();
+    map.props = {
+      ...map.props,
+      mapState: {
+        ...mapState,
+        globe: {...mapState.globe, config: {...mapState.globe.config, basemap: false}}
+      }
+    };
+    const hidden = layers(true);
+    expect(hidden).not.toContain(custom);
+    expect(hidden.some(layer => layer.id === 'globe-background')).toBe(true);
+    expect(getLayers).not.toHaveBeenCalled();
+  });
+
+  test.each([undefined, null, []])(
+    'keeps the stock tiles hidden when a custom globe basemap returns %p',
+    layers => {
+      const map = setup({customGlobeBasemap: {getLayers: () => layers}}, {startOnGlobe: true});
+      const ids = map.props().layers.map(layer => layer.id);
+      expect(ids).toContain('globe-background');
+      expect(
+        ids.some(id => id.startsWith('globe-basemap-') || id.startsWith('globe-satellite-'))
+      ).toBe(false);
+    }
+  );
+
+  test('omits custom basemaps in transparent exports and restores them in opaque exports', () => {
+    const custom = new ScatterplotLayer({id: 'host-basemap'});
+    const getLayers = jest.fn(() => [custom]);
+    const map = setup(
+      {customGlobeBasemap: {getLayers}, isExport: true, transparentBackground: true, index: 1},
+      {startOnGlobe: true}
+    );
+    expect(getLayers).not.toHaveBeenCalled();
+    expect(map.props().layers.map(layer => layer.id)).toContain('globe-depth-disk-layer');
+    expect(map.props().layers).not.toContain(custom);
+    expect(map.props().layers.some(layer => layer.id === 'atmosphere')).toBe(false);
+    map.setProps({transparentBackground: false});
+    expect(getLayers).toHaveBeenLastCalledWith(
+      expect.objectContaining({mapIndex: 1, isExport: true})
+    );
+    expect(map.props().layers).toContain(custom);
+    expect(map.props().layers.some(layer => layer.id === 'atmosphere')).toBe(true);
+  });
 
   test('moves the actual basemap and point with the same projection and reverses continuously into a pitched map', () => {
     expect(getApplicationConfig().enableViewTransitions).toBe(true);

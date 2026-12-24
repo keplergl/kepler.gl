@@ -3,6 +3,7 @@
 
 // @ts-nocheck
 import {TileLayer, MVTLayer, _Tileset2D} from '@deck.gl/geo-layers';
+import {ScatterplotLayer} from '@deck.gl/layers';
 import {KeplerFilterKeyframes} from '@hubble.gl/core';
 import {
   FILTER_TYPES,
@@ -723,6 +724,42 @@ describe('globe export layer composition', () => {
     expect(props.layers).toBeUndefined();
     expect(computeDeckLayers).not.toHaveBeenCalled();
     expect(getGlobeBaseLayers).not.toHaveBeenCalled();
+  });
+
+  test('uses custom globe basemaps for the preview and each animated export pane', () => {
+    const getLayers = jest.fn(({mapIndex}) => [new ScatterplotLayer({id: `host-${mapIndex}`})]);
+    getGlobeBaseLayers.mockImplementation(({basemapLayers}) => basemapLayers ?? [{id: 'base'}]);
+    const customState = {
+      ...state,
+      mapState: {...state.mapState, globe: {...state.mapState.globe, config: {basemap: true}}},
+      customGlobeBasemap: {getLayers}
+    };
+    const preview = getHubbleDeckGlProps(customState, 'token');
+    expect(preview.layers.map(layer => layer.id)).toEqual(['host-0', 'data', 'top']);
+    const left = getGlobeExportLayers(customState, {
+      mapIndex: 0,
+      viewState: {longitude: 30, zoom: 3}
+    });
+    const right = getGlobeExportLayers(customState, {
+      mapIndex: 1,
+      viewState: {longitude: 60, zoom: 4}
+    });
+    expect(left.map(layer => layer.id)).toEqual(['host-0', 'data', 'top']);
+    expect(right.map(layer => layer.id)).toEqual(['host-1', 'data', 'top']);
+    expect(left[0]).not.toBe(preview.layers[0]);
+    expect(right[0]).not.toBe(left[0]);
+    expect(getLayers).toHaveBeenNthCalledWith(2, {
+      mapIndex: 0,
+      isExport: true,
+      mapState: {...customState.mapState, longitude: 30, zoom: 3},
+      mapStyle: state.mapStyle
+    });
+    expect(getLayers).toHaveBeenNthCalledWith(3, {
+      mapIndex: 1,
+      isExport: true,
+      mapState: {...customState.mapState, longitude: 60, zoom: 4},
+      mapStyle: state.mapStyle
+    });
   });
 
   test('builds separate layer instances and split visibility for each export deck', () => {

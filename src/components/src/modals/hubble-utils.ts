@@ -21,11 +21,13 @@ import {transformTranslate} from '@turf/transform-translate';
 import {InteractionConfig, LayerCallbacks, MapState, TimeRangeFilter} from '@kepler.gl/types';
 
 import {projectDataTimeFrame} from '../animation/data-time-frame';
+import {CustomGlobeBasemap, getCustomGlobeBasemapLayers} from '../map/globe-basemap';
 
 type KeplerState = {
   visState: any;
   mapState: any;
   mapStyle: any;
+  customGlobeBasemap?: CustomGlobeBasemap;
 };
 
 export function isDualViewMode(mapState: Pick<MapState, 'isSplit' | 'mapSplitMode'>): boolean {
@@ -326,15 +328,26 @@ function scaleGlobeExportTileLayers(layers: any[], zoomOffset: number): any[] {
 }
 
 /** Preserve source-map tile detail and atmosphere fades in the smaller export viewport. */
-function getGlobeExportBaseLayers(keplerState: KeplerState, mapboxApiAccessToken = '') {
+function getGlobeExportBaseLayers(
+  keplerState: KeplerState,
+  mapboxApiAccessToken = '',
+  mapIndex = 0
+) {
   const {globe, latitude, zoom, zoomOffset = 0} = keplerState.mapState;
+  const basemapLayers = getCustomGlobeBasemapLayers(keplerState.customGlobeBasemap, {
+    mapState: keplerState.mapState,
+    mapStyle: keplerState.mapStyle,
+    mapIndex,
+    isExport: true
+  });
   return scaleGlobeExportTileLayers(
     getGlobeBaseLayers({
       mapboxApiAccessToken,
       globe,
       mapStyleType: keplerState.mapStyle?.styleType,
       latitude,
-      zoom: zoom - zoomOffset
+      zoom: zoom - zoomOffset,
+      basemapLayers
     }),
     zoomOffset
   );
@@ -395,7 +408,7 @@ export function getGlobeExportLayers(
     animationTimeMs,
     mapState: {...keplerState.mapState, ...viewState}
   };
-  const globeBaseLayers = getGlobeExportBaseLayers(frameState, mapboxApiAccessToken);
+  const globeBaseLayers = getGlobeExportBaseLayers(frameState, mapboxApiAccessToken, mapIndex);
   const globeTopLayers = getGlobeTopLayers({
     globe,
     zoom: frameState.mapState.zoom - (frameState.mapState.zoomOffset || 0)
