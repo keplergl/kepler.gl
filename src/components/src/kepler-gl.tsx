@@ -78,6 +78,7 @@ import {
   unobserveDimensions,
   hasPortableWidth,
   normalizeAdditionalAttributions,
+  getAnimatedVisibility,
   getApplicationConfig,
   getConfiguredThemes
 } from '@kepler.gl/utils';
@@ -89,7 +90,7 @@ import {
   themeSpace,
   breakPointValues
 } from '@kepler.gl/styles';
-import {canApplyLayerEdit, KeplerGlState} from '@kepler.gl/reducers';
+import {canApplyLayerEdit, getLayersHiddenByGroup, KeplerGlState} from '@kepler.gl/reducers';
 import {Provider} from '@kepler.gl/cloud-providers';
 
 // Maybe we should think about exporting this or creating a variable
@@ -387,34 +388,36 @@ export const datasetAttributionSelector = createSelector(
 );
 
 /**
- * Collect unique layer-level attributions from visible layers.
- * Builds a serialized cache key from attribution values so createSelector
- * can detect in-place mutations to layer.meta.
+ * Serialize the attributions of the layers drawn at `animationTimeMs`, or in the saved
+ * state when no time is given. Comparing values lets createSelector detect in-place
+ * mutations to layer.meta.
  */
-const layerAttributionKeySelector = (state: any): string => {
-  const layers: any[] = state.visState?.layers;
-  if (!layers) return '';
-  let key = '';
-  for (const layer of layers) {
-    if (layer.config?.isVisible && layer.meta?.attribution) {
-      const a = layer.meta.attribution;
-      key += `${a.title}\0${a.url}\0${a.logoUrl ?? ''}\0`;
-    }
-  }
-  return key;
+const layerAttributionKeySelector = (state: any, animationTimeMs?: number | null): string => {
+  const layers: any[] = state.visState?.layers ?? [];
+  const hiddenByGroup = getLayersHiddenByGroup(state.visState?.layerOrder, animationTimeMs);
+  return JSON.stringify(
+    layers
+      .filter(
+        layer =>
+          layer.meta?.attribution?.title &&
+          layer.config &&
+          !hiddenByGroup.has(layer.id) &&
+          getAnimatedVisibility(layer.config, animationTimeMs)
+      )
+      .map(layer => layer.meta.attribution)
+  );
 };
 
+/**
+ * Collect unique layer-level attributions from visible layers.
+ */
 export const layerAttributionSelector = createSelector(
-  [(state: any) => state.visState?.layers, layerAttributionKeySelector],
-  (layers: any[]): AttributionWithStyle[] => {
+  [layerAttributionKeySelector],
+  (key: string): AttributionWithStyle[] => {
     const attributions: AttributionWithStyle[] = [];
-    if (!layers) return attributions;
-    for (const layer of layers) {
-      if (layer.config?.isVisible && layer.meta?.attribution) {
-        const attr = layer.meta.attribution;
-        if (attr.title && !attributions.find(a => a.title === attr.title && a.url === attr.url)) {
-          attributions.push(attr);
-        }
+    for (const attr of JSON.parse(key) as AttributionWithStyle[]) {
+      if (!attributions.find(a => a.title === attr.title && a.url === attr.url)) {
+        attributions.push(attr);
       }
     }
     return attributions;
@@ -425,7 +428,7 @@ export const attributionSelector = createSelector(
   [
     datasetAttributionSelector,
     layerAttributionSelector,
-    (state: KeplerGLProps) => state.visState.additionalAttributions
+    (state: Pick<KeplerGLProps, 'visState'>) => state.visState.additionalAttributions
   ],
   (
     datasetAttributions: DatasetAttribution[],
@@ -562,16 +565,23 @@ function KeplerGlFactory(
 ): React.ComponentType<KeplerGLBasicProps & {selector: (...args: any[]) => KeplerGlState}> {
   const PreviewMapContainer = (props: MapContainerProps) => {
     const preview = useContext(EffectAnimationPreviewContext);
+    const animationTimeMs = preview?.animationTimeMs;
     const frame = useMemo(
-      () => projectDataTimeFrame(props.visState, preview?.animationTimeMs),
-      [props.visState, preview?.animationTimeMs]
+      () => projectDataTimeFrame(props.visState, animationTimeMs),
+      [props.visState, animationTimeMs]
     );
+    // Credit the layers drawn at the previewed frame. Layers can update their credits in place
+    // without a parent render, and reselect caches by argument identity, so pass a new object
+    // to read the current metadata.
+    const attribution = attributionSelector({visState: props.visState}, animationTimeMs);
     return (
       <MapContainer
         {...props}
         animationSourceVisState={props.visState}
         animationSourceEffects={props.visState.effects}
-        animationTimeMs={preview?.animationTimeMs}
+        animationTimeMs={animationTimeMs}
+        datasetAttributions={attribution.sources}
+        attributionLogos={attribution.logos}
         visState={preview?.effects ? {...frame, effects: preview.effects} : frame}
       />
     );
