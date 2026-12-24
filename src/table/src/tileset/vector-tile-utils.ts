@@ -26,7 +26,15 @@ import {
 } from '@kepler.gl/constants';
 
 import {Feature, Field as KeplerField, KeplerLayer} from '@kepler.gl/types';
-import {clamp, formatNumberByStep, getNumericStepSize, timeToUnixMilli} from '@kepler.gl/utils';
+import {
+  clamp,
+  createDataContainer,
+  formatNumberByStep,
+  getFilterProps as getFieldFilterProps,
+  getNumericStepSize,
+  getTimestampFieldDomain,
+  timeToUnixMilli
+} from '@kepler.gl/utils';
 
 import {
   FilterProps,
@@ -816,6 +824,39 @@ export const getFieldsFromTile = async (props: GetFieldsFromTileProps) => {
 };
 
 /**
+ * Read a raw tile property of a timestamp field as unix milliseconds.
+ * @internal
+ * @param value Raw property value.
+ * @param format Time format of the field.
+ * @returns Unix milliseconds, or null when the value is missing or not a valid time.
+ */
+export function tileValueToUnixMilli(value: unknown, format = ''): number | null {
+  // Tile properties can store epoch numbers as strings.
+  const isEpochString =
+    (format === 'x' || format === 'X') && typeof value === 'string' && value.trim() !== '';
+  const time = timeToUnixMilli(isEpochString ? Number(value) : (value as string | number), format);
+  return Number.isFinite(time) ? time : null;
+}
+
+/**
+ * Tile datasets have no rows, so the time filter range comes from the sampled features.
+ */
+function getSampledTimeFilterProps(field: KeplerField, features: Feature[]): FilterProps {
+  const times = features.map(({properties}) => [
+    tileValueToUnixMilli(properties?.[field.name], field.format)
+  ]);
+  // Sampled values do not correspond to dataset rows, so mappedValue is left out.
+  const {mappedValue: _mappedValue, ...domain} = getTimestampFieldDomain(
+    createDataContainer(times),
+    d => times[d.index][0]
+  );
+  return getFieldFilterProps(
+    field,
+    domain as Parameters<typeof getFieldFilterProps>[1]
+  ) as FilterProps;
+}
+
+/**
  * Converts tile features into Kepler fields.
  * @param tile The tile object containing features.
  * @returns An array of Kepler fields derived from the tile's features.
@@ -844,6 +885,10 @@ const tileToFields = (tile: {features: Feature[]}): KeplerField[] => {
         if (domain[0] !== undefined) {
           return {...f, metadata: {...f.metadata, tileVisualDomain: domain}};
         }
+      }
+
+      if (f.type === ALL_FIELD_TYPES.timestamp) {
+        return {...f, filterProps: getSampledTimeFilterProps(f, tile.features)};
       }
 
       const forceString =
