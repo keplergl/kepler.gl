@@ -253,6 +253,10 @@ function isEndGpuChannel(filter: Filter, dataId: string, channelIndex: number): 
 // A finite float32 that deck.gl can upload for missing or unrepresentable values.
 const NO_EXACT_MATCH = Math.fround(Number.MIN_SAFE_INTEGER);
 
+// Null end timestamps mean "still active". This float32 value does not depend on the filter domain,
+// so uploaded attributes stay valid when a synced dataset or layer timeline extends the timeline.
+const OPEN_INTERVAL_END = Math.fround(Number.MAX_SAFE_INTEGER);
+
 function getExactOffset(value: number, origin: number): number {
   if (!Number.isFinite(value)) return NO_EXACT_MATCH;
   const offset = Math.fround(value - origin);
@@ -306,9 +310,8 @@ const getFilterValueAccessor =
       }
 
       if (!notNullorUndefined(value)) {
-        // Null end timestamps mean "still active": map to domain max so end >= windowStart always holds.
         if (useEndField) {
-          return (filter.domain?.[1] ?? 0) - (filter.domain?.[0] ?? 0);
+          return OPEN_INTERVAL_END;
         }
         return Number.MIN_SAFE_INTEGER;
       }
@@ -396,8 +399,9 @@ export function getGpuFilterProps(
     let exactOrigin: number | undefined;
 
     if (endFilter) {
+      // end >= windowStart
       filterRange[i][0] = endFilter.value[0] - endFilter.domain?.[0];
-      filterRange[i][1] = endFilter.domain?.[1] - endFilter.domain?.[0];
+      filterRange[i][1] = OPEN_INTERVAL_END;
     } else if (isIntervalStart && filter) {
       // start <= windowEnd
       filterRange[i][0] = 0;

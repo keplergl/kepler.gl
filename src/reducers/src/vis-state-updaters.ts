@@ -1878,11 +1878,33 @@ export function setFilterUpdater<S extends VisState>(
   );
 
   // If time range filter value was updated, adjust animation config
-  if (newFilter.type === FILTER_TYPES.timeRange && props.includes('value')) {
+  if (
+    newFilter.type === FILTER_TYPES.timeRange &&
+    (props.includes('value') || props.includes(FILTER_UPDATER_PROPS.endName))
+  ) {
     newState = adjustAnimationConfigWithFilter(newState, action.idx);
   }
 
   return newState;
+}
+
+/**
+ * An end field changes the filter's own domain. While the filter is linked to the layer timeline,
+ * its window can also cover the layers' time span, so fit the window to the merged domain.
+ */
+function _keepLayerTimelineWindow(
+  previousFilter: TimeRangeFilter,
+  filter: TimeRangeFilter,
+  layerDomain: [number, number] | null
+): TimeRangeFilter {
+  const previousDomain = mergeTimeDomains([previousFilter.domain, layerDomain]);
+  const domain = mergeTimeDomains([filter.domain, layerDomain]);
+  return {
+    ...filter,
+    value: isEqual(previousFilter.value, previousDomain)
+      ? domain
+      : adjustValueToFilterDomain(previousFilter.value, {...filter, domain})
+  };
 }
 
 function _updateFilterDataIdAtValueIndex(filter, valueIndex, value, datasets, filters) {
@@ -2086,7 +2108,13 @@ function _updateFilterProp(state, filter, prop, value, valueIndex, datasetIds?) 
         valueIndex
       );
       if (updatedFilter) {
-        filter = updatedFilter;
+        filter = filter.syncedWithLayerTimeline
+          ? _keepLayerTimelineWindow(
+              filter,
+              updatedFilter as TimeRangeFilter,
+              state.animationConfig.domain
+            )
+          : updatedFilter;
         filter = setFilterGpuMode(filter, state.filters);
         filter = filter.gpu
           ? assignGpuChannel(filter, state.filters)

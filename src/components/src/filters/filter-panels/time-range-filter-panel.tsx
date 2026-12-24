@@ -165,6 +165,7 @@ function TimeRangeFilterPanelFactory(
               filter={filter}
               idx={idx}
               onFieldSelector={onFieldSelector}
+              onEndFieldSelector={onEndFieldSelector}
               onSourceDataSelector={onSourceDataSelector}
               setFilter={setFilter}
               syncTimeFilterWithLayerTimeline={syncTimeFilterWithLayerTimeline}

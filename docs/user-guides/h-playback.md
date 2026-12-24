@@ -55,7 +55,7 @@ By default, playback uses a single timestamp field: a feature is visible only wh
 
 To keep features visible for a whole time span (service coverage, deployments, availability windows), add a time filter on the **start** timestamp, then optionally choose an **End time** field in the filter panel. A feature stays on the map while the playback window overlaps `[start, end]`. Rows with a missing end time are treated as still active. The timeline histogram counts a feature in every bin that overlaps its start–end range.
 
-**End time** is available only on a time filter that is not synced across datasets. If you use Time Filter Sync, clear the extra datasets first, then set End time.
+When one time filter is synced across several datasets, each dataset has its own **End time** field. A dataset without an End time keeps using its single timestamp. Adding a dataset that has a timestamp field with the same name as the first dataset's End time selects that field automatically.
 
 **Incremental Time Window** and **End time** solve different problems: use Incremental when each feature is a single instant and you want them to accumulate; use End time when each feature has its own start–end duration.
 
