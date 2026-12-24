@@ -19,21 +19,22 @@ type StyledPanelActionProps = {
   active?: boolean;
 };
 
-type ActionItem = {
+export type PanelHeaderActionItem<IconProps extends object = BaseProps> = {
   id: string;
-  label?: string;
+  label?: string | null;
   blank?: boolean;
   href?: string;
   tooltip?: string;
-  iconComponent: React.ComponentType<Partial<BaseProps>>;
-  iconComponentProps?: BaseProps;
+  iconComponent: React.ComponentType<IconProps & Pick<BaseProps, 'height'>>;
   dropdownComponent?: React.ComponentType<DropdownComponentProps>;
   onClick?: () => void;
-};
+} & (Record<never, never> extends IconProps
+  ? {iconComponentProps?: IconProps}
+  : {iconComponentProps: IconProps});
 
-type PanelActionProps = {
-  item: ActionItem;
-  showExportDropdown: (string) => void;
+type PanelActionProps<IconProps extends object> = {
+  item: PanelHeaderActionItem<IconProps>;
+  showExportDropdown: (id: string) => void;
 };
 
 type PanelHeaderDropdownProps = {
@@ -75,12 +76,12 @@ type DropdownComponentProps = {
   items?: Item[];
 } & DropdownCallbacks;
 
-export type PanelHeaderProps = {
+export type PanelHeaderProps<IconProps extends object = BaseProps> = {
   appName: string;
   appWebsite: string;
   version: string;
   visibleDropdown: UiState['visibleDropdown'];
-  actionItems?: ActionItem[];
+  actionItems?: PanelHeaderActionItem<IconProps>[];
   showExportDropdown: (i: string) => void;
   hideExportDropdown: () => void;
 } & DropdownCallbacks;
@@ -141,7 +142,10 @@ const StyledToolbar = styled(Toolbar)<ToolbarProps>`
   position: absolute;
 `;
 
-const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDropdown}) => {
+function PanelActionComponent<IconProps extends object>({
+  item,
+  showExportDropdown
+}: PanelActionProps<IconProps>) {
   const onClick = useCallback(() => {
     if (item.dropdownComponent) {
       showExportDropdown(item.id);
@@ -150,6 +154,8 @@ const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDro
     }
   }, [item, showExportDropdown]);
 
+  // Optional icon props are allowed only when the icon has no required custom props.
+  const iconProps = {height: '18px', ...item.iconComponentProps} as IconProps & {height: string};
   return (
     <StyledPanelAction
       id={`${item.id}-action`}
@@ -159,7 +165,7 @@ const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDro
     >
       {item.label ? <p>{item.label}</p> : null}
       <a target={item.blank ? '_blank' : ''} href={item.href} rel="noreferrer">
-        <item.iconComponent height="18px" {...item.iconComponentProps} />
+        <item.iconComponent {...iconProps} />
       </a>
       {item.tooltip ? (
         <Tooltip id={`${item.id}-action`} place="bottom" delayShow={500} effect="solid">
@@ -168,9 +174,11 @@ const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDro
       ) : null}
     </StyledPanelAction>
   );
-});
-PanelAction.displayName = 'PanelAction';
-export {PanelAction};
+}
+
+export const PanelAction = Object.assign(React.memo(PanelActionComponent), {
+  displayName: 'PanelAction'
+}) as typeof PanelActionComponent;
 
 export const PanelHeaderDropdownFactory = () => {
   const PanelHeaderDropdown: React.FC<PanelHeaderDropdownProps> = ({items, show, onClose, id}) => {
@@ -310,34 +318,27 @@ CloudStorageDropdownFactory.deps = [PanelHeaderDropdownFactory];
 
 PanelHeaderFactory.deps = [SaveExportDropdownFactory, CloudStorageDropdownFactory];
 
-function PanelHeaderFactory(
+function PanelHeaderFactory<IconProps extends object = BaseProps>(
   SaveExportDropdown: ReturnType<typeof SaveExportDropdownFactory>,
   CloudStorageDropdown: ReturnType<typeof CloudStorageDropdownFactory>
-): React.ComponentType<PanelHeaderProps> {
-  return class PanelHeader extends Component<PanelHeaderProps> {
-    static defaultProps = {
-      logoComponent: KeplerGlLogo,
-      actionItems: [
-        {
-          id: 'storage',
-          iconComponent: Db,
-          tooltip: 'tooltip.cloudStorage',
-          onClick: () => {
-            return;
-          },
-          dropdownComponent: CloudStorageDropdown
-        },
-        {
-          id: 'save',
-          iconComponent: Save,
-          onClick: () => {
-            return;
-          },
-          label: 'Share',
-          dropdownComponent: SaveExportDropdown
-        }
-      ]
-    };
+): React.ComponentType<PanelHeaderProps<IconProps>> {
+  const defaultActions: PanelHeaderActionItem[] = [
+    {
+      id: 'storage',
+      iconComponent: Db,
+      tooltip: 'tooltip.cloudStorage',
+      dropdownComponent: CloudStorageDropdown
+    },
+    {
+      id: 'save',
+      iconComponent: Save,
+      label: 'Share',
+      dropdownComponent: SaveExportDropdown
+    }
+  ];
+
+  return class PanelHeader extends Component<PanelHeaderProps<IconProps>> {
+    static defaultProps = {logoComponent: KeplerGlLogo};
 
     render() {
       const {
@@ -350,12 +351,25 @@ function PanelHeaderFactory(
         hideExportDropdown,
         ...dropdownCallbacks
       } = this.props;
-      let items = actionItems || [];
-
-      // don't render cloud storage icon if onSaveToStorage is not provided
-      if (typeof this.props.onSaveToStorage !== 'function') {
-        items = items.filter(ai => ai.id !== 'storage');
-      }
+      const renderActions = <Props extends object>(items: PanelHeaderActionItem<Props>[]) =>
+        items
+          .filter(item => item.id !== 'storage' || typeof this.props.onSaveToStorage === 'function')
+          .map(item => (
+            <div
+              className="side-panel__panel-header__right"
+              key={item.id}
+              style={{position: 'relative'}}
+            >
+              <PanelAction item={item} showExportDropdown={showExportDropdown} />
+              {item.dropdownComponent ? (
+                <item.dropdownComponent
+                  onClose={hideExportDropdown}
+                  show={visibleDropdown === item.id}
+                  {...dropdownCallbacks}
+                />
+              ) : null}
+            </div>
+          ));
 
       return (
         <StyledPanelHeader className="side-panel__panel-header">
@@ -368,22 +382,9 @@ function PanelHeaderFactory(
               />
             )}
             <StyledPanelTopActions>
-              {items.map(item => (
-                <div
-                  className="side-panel__panel-header__right"
-                  key={item.id}
-                  style={{position: 'relative'}}
-                >
-                  <PanelAction item={item} showExportDropdown={showExportDropdown} />
-                  {item.dropdownComponent ? (
-                    <item.dropdownComponent
-                      onClose={hideExportDropdown}
-                      show={visibleDropdown === item.id}
-                      {...dropdownCallbacks}
-                    />
-                  ) : null}
-                </div>
-              ))}
+              {actionItems === undefined
+                ? renderActions(defaultActions)
+                : renderActions(actionItems ?? [])}
             </StyledPanelTopActions>
           </StyledPanelHeaderTop>
         </StyledPanelHeader>
