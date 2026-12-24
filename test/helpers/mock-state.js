@@ -948,6 +948,7 @@ export const expectedSavedLayer1 = {
       showNeighborOnHover: false,
       showHighlightColor: true,
       drawOrderEnabled: false,
+      sizeUnits: 'auto',
       drawOrderField: '',
       glowEnabled: false,
       glowExtent: 2,
@@ -1005,6 +1006,7 @@ export const expectedLoadedLayer1 = {
       showNeighborOnHover: false,
       showHighlightColor: true,
       drawOrderEnabled: false,
+      sizeUnits: 'auto',
       drawOrderField: '',
       glowEnabled: false,
       glowExtent: 2,
@@ -1069,6 +1071,7 @@ export const expectedSavedLayer2 = {
       elevationOffset: 0,
       elevationOffsetRange: [0, 500],
       fixedElevation: true,
+      sizeUnits: 'auto',
       stroked: true,
       filled: true,
       enable3d: false,
@@ -1083,7 +1086,15 @@ export const expectedSavedLayer2 = {
       fillPatternAngle: 0,
       fillPatternBackground: false,
       fillPatternRange: {
-        patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+        patterns: [
+          'diagonal',
+          'backDiagonal',
+          'crossHatch',
+          'horizontal',
+          'vertical',
+          'grid',
+          'dots'
+        ],
         patternMap: null
       },
       allowHover: true
@@ -1138,7 +1149,15 @@ export const expectedLoadedLayer2 = {
       fillPatternAngle: 0,
       fillPatternBackground: false,
       fillPatternRange: {
-        patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+        patterns: [
+          'diagonal',
+          'backDiagonal',
+          'crossHatch',
+          'horizontal',
+          'vertical',
+          'grid',
+          'dots'
+        ],
         patternMap: null
       },
       radius: 10,
@@ -1151,6 +1170,7 @@ export const expectedLoadedLayer2 = {
       elevationOffset: 0,
       elevationOffsetRange: [0, 500],
       fixedElevation: true,
+      sizeUnits: 'auto',
       stroked: true,
       filled: true,
       enable3d: false,

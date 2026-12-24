@@ -5,14 +5,21 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {ScatterplotLayer, TextLayer} from '@deck.gl/layers';
 import {DataFilterExtensionProps} from '@deck.gl/extensions';
 import {EnhancedMultiIconLayer} from '@kepler.gl/deckgl-layers';
-import {createSelector} from 'reselect';
-import {LAYER_VIS_CONFIGS, MAX_GPU_FILTERS} from '@kepler.gl/constants';
+import {createSelector, lruMemoize} from 'reselect';
+import {DATA_TYPES} from 'type-analyzer';
+import {
+  GEOARROW_METADATA_KEY,
+  GEOJSON_FIELDS,
+  LAYER_VIS_CONFIGS,
+  MAX_GPU_FILTERS
+} from '@kepler.gl/constants';
 import {Datasets, GpuFilter, KeplerTable} from '@kepler.gl/table';
 import {DataContainerInterface} from '@kepler.gl/utils';
-import {Field} from '@kepler.gl/types';
+import {Field, LayerColumn} from '@kepler.gl/types';
 import Layer from '../base-layer';
 import {getFilterDataFunc} from '../aggregation-layer';
 import {assignPointPairToLayerColumn} from '../layer-utils';
+import {getCentroidFromGeometry, parseGeoJsonRawFeature} from '../geojson-layer/geojson-utils';
 import DonutExtension, {DonutExtensionProps} from './donut-extension';
 import DonutLayerIcon from './donut-layer-icon';
 import {aggregateDonutPoints, DonutPoint, prepareDonutAggregation} from './donut-aggregation';
@@ -22,12 +29,46 @@ type DonutLayerData = {
   data: DonutPoint[];
   getFilterValue?: (point: {index: number}) => (number | number[])[];
 };
+
+const COLUMN_MODE_POINTS = 'points';
+const COLUMN_MODE_GEOJSON = 'geojson';
+
+const SUPPORTED_COLUMN_MODES = [
+  {key: COLUMN_MODE_POINTS, label: 'Point Columns', requiredColumns: ['lat', 'lng']},
+  {key: COLUMN_MODE_GEOJSON, label: 'GeoJSON', requiredColumns: ['geojson']}
+];
+
+const SUPPORTED_ANALYZER_TYPES = [
+  DATA_TYPES.GEOMETRY,
+  DATA_TYPES.GEOMETRY_FROM_STRING,
+  DATA_TYPES.PAIR_GEOMETRY_FROM_STRING
+];
+
+/** Position of a feature's donut: its point, or the centroid of any other geometry. */
+const geojsonPosAccessor = (dataContainer: DataContainerInterface, {fieldIdx}: LayerColumn) => {
+  const encoding = dataContainer.getField?.(fieldIdx)?.metadata?.get?.(GEOARROW_METADATA_KEY);
+  return ({index}: {index: number}) =>
+    getCentroidFromGeometry(
+      parseGeoJsonRawFeature(dataContainer.valueAt(index, fieldIdx), encoding)?.geometry
+    );
+};
+
 const donutExtension = new DonutExtension();
 const unfilteredValues = Array(MAX_GPU_FILTERS).fill(0);
 const getUnfilteredValue = () => unfilteredValues;
 const totalFormatter = new Intl.NumberFormat('en', {notation: 'compact', maximumFractionDigits: 1});
 
 export default class DonutLayer extends Layer {
+  // Donut position per source row in GeoJSON mode. Polygon filters read it too.
+  dataToFeature: (number[] | null)[] = [];
+
+  // Parse geometries once per data source, not on every filter or composition change.
+  // Keep only the latest result, as live data can revise the same container many times.
+  private geojsonPositions = lruMemoize(
+    (dataContainer: DataContainerInterface, geojson: LayerColumn, _dataRevision?: number) =>
+      dataContainer.mapIndex(geojsonPosAccessor(dataContainer, geojson))
+  );
+
   private filterAccessor = createSelector(
     [
       (factory: GpuFilter['filterValueAccessor']) => factory,
@@ -120,20 +161,38 @@ export default class DonutLayer extends Layer {
     return {};
   }
   get supportedColumnModes() {
-    return [{key: 'points', label: 'Point Columns', requiredColumns: ['lat', 'lng']}];
+    return SUPPORTED_COLUMN_MODES;
   }
   get columnPairs() {
     return this.defaultPointColumnPairs;
   }
 
   static findDefaultLayerProps(dataset: KeplerTable) {
+    const geometryFields = dataset.fields.filter(
+      field => field.type === 'geojson' || field.type === 'geoarrow'
+    );
+    const analyzedNames = geometryFields
+      .filter(field => SUPPORTED_ANALYZER_TYPES.includes(field.analyzerType))
+      .map(field => field.name);
+    const geojsonColumns =
+      this.findDefaultColumnField(
+        {geojson: [...GEOJSON_FIELDS.geojson, ...analyzedNames]},
+        geometryFields
+      ) || [];
     return {
       props: [],
-      altProps: (dataset.fieldPairs || []).map(pair => ({
-        label: 'Donut',
-        columns: assignPointPairToLayerColumn(pair, false),
-        columnMode: 'points'
-      }))
+      altProps: [
+        ...(dataset.fieldPairs || []).map(pair => ({
+          label: 'Donut',
+          columns: assignPointPairToLayerColumn(pair, false),
+          columnMode: COLUMN_MODE_POINTS
+        })),
+        ...geojsonColumns.map(columns => ({
+          label: 'Donut',
+          columns,
+          columnMode: COLUMN_MODE_GEOJSON
+        }))
+      ]
     };
   }
 
@@ -143,6 +202,10 @@ export default class DonutLayer extends Layer {
 
   getPositionAccessor(dataContainer?: DataContainerInterface) {
     if (!dataContainer || !this.hasAllColumns()) return () => [NaN, NaN];
+    if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
+      const getCentroid = geojsonPosAccessor(dataContainer, this.config.columns.geojson);
+      return (row: {index: number}) => getCentroid(row) || [NaN, NaN];
+    }
     const {lng, lat} = this.config.columns;
     return ({index}: {index: number}) =>
       [lng, lat].map(({fieldIdx}) => {
@@ -188,6 +251,7 @@ export default class DonutLayer extends Layer {
     for (const key of ['getData', 'getMeta']) {
       triggers[key] = {
         ...triggers[key],
+        columnMode: this.config.columnMode,
         compositionFields,
         fields: dataset.fields
       };
@@ -195,7 +259,26 @@ export default class DonutLayer extends Layer {
     return triggers;
   }
 
+  private getParsedPositionAccessor(getPosition) {
+    return this.config.columnMode === COLUMN_MODE_GEOJSON
+      ? ({index}: {index: number}) => this.dataToFeature[index] || [NaN, NaN]
+      : getPosition;
+  }
+
+  private updateGeojsonPositions(dataset?: KeplerTable) {
+    this.dataToFeature =
+      dataset && this.config.columnMode === COLUMN_MODE_GEOJSON && this.hasAllColumns()
+        ? this.geojsonPositions(
+            dataset.dataContainer,
+            this.config.columns.geojson,
+            dataset.dataRevision
+          )
+        : [];
+  }
+
   updateLayerMeta(dataset: KeplerTable, getPosition) {
+    this.updateGeojsonPositions(dataset);
+    getPosition = this.getParsedPositionAccessor(getPosition);
     let bounds: [number, number, number, number] | null = null;
     for (let index = 0; index < dataset.dataContainer.numRows(); index++) {
       const position = getPosition({index});
@@ -225,6 +308,7 @@ export default class DonutLayer extends Layer {
     getPosition
   ): DonutPoint[] {
     const getComposition = this.getCompositionAccessor(dataContainer, fields);
+    getPosition = this.getParsedPositionAccessor(getPosition);
     const points: DonutPoint[] = [];
     for (const index of filteredIndex) {
       const position = getPosition({index});
@@ -240,6 +324,8 @@ export default class DonutLayer extends Layer {
     if (!dataset || !this.hasAllColumns() || this.getCategories().length === 0) {
       // Clear triggers as well, so restoring a removed field/dataset rebuilds the points.
       this._oldDataUpdateTriggers = {};
+      // Polygon filters still need positions while no category is selected.
+      this.updateGeojsonPositions(dataset);
       this.updateMeta({bounds: null});
       return {data: []};
     }

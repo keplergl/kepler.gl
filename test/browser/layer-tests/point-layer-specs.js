@@ -13,6 +13,7 @@ import PulseRippleExtension, {
 } from '../../../src/layers/src/point-layer/pulse-ripple-extension';
 import PointGlowExtension from '../../../src/layers/src/point-layer/point-glow-extension';
 import {getOrderedArrowPointChunks} from '../../../src/layers/src/point-layer/point-draw-order';
+import {getCentroidFromGeometry} from '../../../src/layers/src/geojson-layer/geojson-utils';
 import {LABEL_FEATURE_GAP} from '../../../src/layers/src/layer-text-label';
 import moment from 'moment';
 import {
@@ -38,7 +39,7 @@ import {
   renderDeckGlLayer
 } from '@kepler.gl/reducers';
 import {copyTableAndUpdate, KeplerTable} from '@kepler.gl/table';
-import {hexToRgb} from '@kepler.gl/utils';
+import {getPolygonFilterFunctor, hexToRgb} from '@kepler.gl/utils';
 
 import {geoJsonWithStyle, geojsonData} from 'test/fixtures/geojson';
 import testArcData, {pointFromNeighbor} from 'test/fixtures/test-arc-data';
@@ -814,18 +815,18 @@ test('#PointLayer -> ordered Arrow excludes invalid coordinates from the positio
         return core.getSubLayers()[0];
       };
       const child = render();
-      t.equal(child.getNumInstances(), 2, layout + ': only valid points generate instances');
+      t.equal(child.getNumInstances(), 2, `${layout}: only valid points generate instances`);
       const positions = child.getAttributeManager().getAttributes().instancePositions.value;
       t.deepEqual(
         Array.from(positions.subarray(0, 6)),
         [0, 0, 9, 12, 43, 6],
-        layout + ': the sole origin in the GPU attribute is the real source point'
+        `${layout}: the sole origin in the GPU attribute is the real source point`
       );
       dataset.filteredIndex = [1, 2, 3, 5];
       t.equal(
         render().getNumInstances(),
         0,
-        layout + ': an all-invalid selection renders no points'
+        `${layout}: an all-invalid selection renders no points`
       );
     }
   } finally {
@@ -2340,29 +2341,52 @@ test('#PointLayer -> formatLayerData -> Geojson column mode', async t => {
       }),
       assert: result => {
         const {layerData, layer} = result;
-        t.equal(layer.meta.bounds, null, 'unsupported polygon geometry has no zoom bounds');
-        const expectedLayerData = {
-          data: [],
-          getFilterValue: () => {},
-          getLineColor: () => {},
-          getFillColor: () => {},
-          getRadius: () => {},
-          getPosition: () => {},
-          textLabels: []
-        };
-        t.deepEqual(
-          Object.keys(layerData).sort,
-          Object.keys(expectedLayerData).sort,
-          'layerData should have 7 keys'
+        const centroids = geojsonData.features.map(({geometry}) =>
+          getCentroidFromGeometry(geometry)
         );
-        // data
         t.deepEqual(
           layerData.data,
-          expectedLayerData.data,
-          'should format correct geojson layerData'
+          centroids.map((position, index) => ({index, position})),
+          'should draw one point per polygon at its centroid'
         );
-        // empty data since Point layer only supports GeoJson column with Point geometries
-        t.equal(layerData.data.length, 0, 'geojson layerData.data should be empty');
+        t.deepEqual(
+          layer.meta.bounds,
+          [
+            Math.min(...centroids.map(([lng]) => lng)),
+            Math.min(...centroids.map(([, lat]) => lat)),
+            Math.max(...centroids.map(([lng]) => lng)),
+            Math.max(...centroids.map(([, lat]) => lat))
+          ],
+          'zoom bounds include every centroid'
+        );
+        const [lng, lat] = centroids[0];
+        const isInArea = getPolygonFilterFunctor(
+          layer,
+          {
+            value: {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [lng - 1e-6, lat - 1e-6],
+                    [lng + 1e-6, lat - 1e-6],
+                    [lng + 1e-6, lat + 1e-6],
+                    [lng - 1e-6, lat + 1e-6],
+                    [lng - 1e-6, lat - 1e-6]
+                  ]
+                ]
+              }
+            }
+          },
+          geojsonPolygonDataset
+        );
+        t.deepEqual(
+          layerData.data.filter(isInArea).map(d => d.index),
+          [0],
+          'polygon filter matches centroids'
+        );
       }
     },
     {
@@ -3839,7 +3863,7 @@ test('#PointLayer -> globe rotation preserves point size at constant camera dist
     const rotated = render(latitude, zoom);
     t.ok(
       Math.abs(rotated.props.radiusScale - equator.props.radiusScale) < 1e-9,
-      'rotation preserves the radius uniform at latitude ' + latitude
+      `rotation preserves the radius uniform at latitude ${latitude}`
     );
     t.equal(rotated.props.data, equator.props.data, 'rotation reuses point data');
     t.deepEqual(

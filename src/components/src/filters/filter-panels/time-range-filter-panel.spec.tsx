@@ -38,8 +38,11 @@ const MockPanelHeaderAction = ({onClick, active}) => (
   </button>
 );
 const MockTimeSyncedFieldSelector = () => <div data-testid="synced-field-selector" />;
-const MockFilterSyncedDatasetPanel = ({onSourceDataSelector}) => (
-  <button onClick={() => onSourceDataSelector('other')}>Change source</button>
+const MockFilterSyncedDatasetPanel = ({onSourceDataSelector, onEndFieldSelector}) => (
+  <>
+    <button onClick={() => onSourceDataSelector('other')}>Change source</button>
+    <button onClick={() => onEndFieldSelector({name: 'closed'}, 1)}>Set synced end</button>
+  </>
 );
 const MockInfoHelper = () => null;
 
@@ -182,12 +185,15 @@ describe('TimeRangeFilterPanel', () => {
     });
   });
 
-  test('uses the synced field selector and hides the end field for a multi-dataset filter', () => {
-    renderPanel({dataId: ['trips', 'stops'], name: ['start', 'start']});
+  test('sets the end field per dataset for a multi-dataset filter', () => {
+    const {setFilter} = renderPanel({dataId: ['trips', 'stops'], name: ['start', 'start']});
 
     expect(screen.getByTestId('synced-field-selector')).toBeTruthy();
     expect(screen.queryByTestId('start-field')).toBeNull();
     expect(screen.queryByTestId('end-field')).toBeNull();
+
+    fireEvent.click(screen.getByText('Set synced end'));
+    expect(setFilter).toHaveBeenCalledWith(3, 'endName', 'closed', 1);
   });
 
   test('changes the source dataset of the first filter slot', () => {

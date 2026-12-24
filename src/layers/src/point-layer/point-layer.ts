@@ -45,10 +45,16 @@ import {
   CHANNEL_SCALES,
   FILTER_TYPES,
   DEFAULT_COLOR_UI,
-  ALL_FIELD_TYPES
+  ALL_FIELD_TYPES,
+  GEOARROW_METADATA_KEY
 } from '@kepler.gl/constants';
 import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
-import {getSymbolRadiusProps} from '../symbol-radius';
+import {
+  getSymbolRadiusProps,
+  hasExplicitSizeUnits,
+  symbolSizeUnitsVisConfig,
+  SymbolSizeUnits
+} from '../symbol-radius';
 import {
   assignPointPairToLayerColumn,
   isLayerHoveredFromArrow,
@@ -82,6 +88,7 @@ import {
 export type PointLayerVisConfigSettings = {
   radius: VisConfigNumber;
   fixedRadius: VisConfigBoolean;
+  sizeUnits: VisConfigSelection;
   opacity: VisConfigNumber;
   outline: VisConfigBoolean;
   thickness: VisConfigNumber;
@@ -116,6 +123,7 @@ export type PointLayerColumnsConfig = {
 export type PointLayerVisConfig = {
   radius: number;
   fixedRadius: boolean;
+  sizeUnits?: SymbolSizeUnits;
   opacity: number;
   fillOpacityField?: string;
   fillOpacityScale?: 'linear' | 'identity';
@@ -256,6 +264,7 @@ function pushPointPosition(data: any[], pos: number[], index: number, neighbors?
 export const pointVisConfigs: {
   radius: 'radius';
   fixedRadius: 'fixedRadius';
+  sizeUnits: VisConfigSelection;
   opacity: 'opacity';
   outline: 'outline';
   thickness: 'thickness';
@@ -379,6 +388,7 @@ export const pointVisConfigs: {
   } as VisConfigNumber,
   radius: 'radius',
   fixedRadius: 'fixedRadius',
+  sizeUnits: symbolSizeUnitsVisConfig,
   opacity: 'opacity',
   outline: 'outline',
   thickness: 'thickness',
@@ -995,7 +1005,11 @@ export default class PointLayer extends Layer {
 
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
       const getFeature = this.getPositionAccessor();
-      this.dataToFeature = getGeojsonPointDataMaps(dataContainer, getFeature);
+      const geoArrowEncoding =
+        dataset.fields[this.config.columns.geojson.fieldIdx]?.metadata?.get?.(
+          GEOARROW_METADATA_KEY
+        );
+      this.dataToFeature = getGeojsonPointDataMaps(dataContainer, getFeature, geoArrowEncoding);
       const positions = this.dataToFeature.flatMap<number[]>(coordinates =>
         !coordinates
           ? []
@@ -1108,7 +1122,8 @@ export default class PointLayer extends Layer {
     const {radiusScale, radiusUnits} = getSymbolRadiusProps(
       this.getRadiusScaleByZoom(mapState, fixedRadius),
       fixedRadius,
-      mapState
+      mapState,
+      this.config.visConfig.sizeUnits
     );
     const {pulseEnabled, pulseMode, pulseSpeed, pulseExpansion, pulseTrigger, pulseDurationMs} =
       this.config.visConfig;
@@ -1132,7 +1147,9 @@ export default class PointLayer extends Layer {
       billboard: this.config.visConfig.billboard,
       radiusScale,
       radiusUnits,
-      ...(this.config.visConfig.fixedRadius ? {} : {radiusMaxPixels: 500})
+      ...(this.config.visConfig.fixedRadius || hasExplicitSizeUnits(this.config.visConfig.sizeUnits)
+        ? {}
+        : {radiusMaxPixels: 500})
     };
 
     const visualChannelUpdateTriggers = this.getVisualChannelUpdateTriggers(opts);

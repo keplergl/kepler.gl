@@ -40,13 +40,17 @@ export function getTextOffsetByRadius(
   getRadius,
   mapState,
   radiusMaxPixels?: number,
-  radiusUnits: 'meters' | 'common' = 'meters',
+  radiusUnits: 'pixels' | 'meters' | 'common' = 'meters',
   aboveAlignment: 'top' | 'bottom' = 'top'
 ) {
   return textLabel => {
     const scale = mapState.scale ?? zoomToScale(mapState.zoom);
     const pixelsPerUnit =
-      radiusUnits === 'common' ? scale : getDistanceScales(mapState).unitsPerMeter[0] * scale;
+      radiusUnits === 'pixels'
+        ? 1
+        : radiusUnits === 'common'
+        ? scale
+        : getDistanceScales(mapState).unitsPerMeter[0] * scale;
     const xMult = textLabel.anchor === 'middle' ? 0 : textLabel.anchor === 'start' ? 1 : -1;
     const yMult =
       textLabel.alignment === 'center' ? 0 : textLabel.alignment === aboveAlignment ? -1 : 1;

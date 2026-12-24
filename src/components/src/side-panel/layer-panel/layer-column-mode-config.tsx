@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {Fragment, useCallback, useMemo} from 'react';
+import {useIntl} from 'react-intl';
 import styled from 'styled-components';
 
 import {
@@ -112,6 +113,7 @@ export function ColumnModeConfigFactory(
     selectColumnMode,
     getHelpHandler = () => null
   }: ColumnModeConfigProps) => {
+    const intl = useIntl();
     const columnModes = useMemo(
       () =>
         supportedColumnModes
@@ -192,6 +194,9 @@ export function ColumnModeConfigFactory(
                             id={`${id}-help-button`}
                             className="layer__help-button"
                             tooltip={'layerConfiguration.howTo'}
+                            ariaLabel={`${intl.formatMessage({
+                              id: 'layerConfiguration.howTo'
+                            })}: ${label}`}
                             onClick={helpHandler}
                             IconComponent={Help}
                           />

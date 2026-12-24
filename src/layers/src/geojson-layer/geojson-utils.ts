@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {Buffer} from 'buffer';
-import {Feature, Geometry, Position, BBox} from 'geojson';
+import {Feature, Geometry, GeometryCollection, Position, BBox} from 'geojson';
 import normalize from '@mapbox/geojson-normalize';
 import {ascending} from 'd3-array';
 import {parseSync} from '@loaders.gl/core';
@@ -165,7 +165,7 @@ const positionDepth = {
 export function getAllPositions(geometry: any): number[][] {
   if (!geometry) return [];
   if (geometry.type === 'GeometryCollection') {
-    return (geometry.geometries || []).flatMap(getAllPositions);
+    return Array.isArray(geometry.geometries) ? geometry.geometries.flatMap(getAllPositions) : [];
   }
   const positions: number[][] = [];
   visitPositions(geometry.coordinates, positionDepth[geometry.type], (lng, lat) =>
@@ -438,36 +438,44 @@ export function getGeojsonDataMaps(
 }
 
 /**
- * Parse raw data to GeoJson point feature coordinates
+ * Coordinates to draw a geometry as points: every position of points and multipoints,
+ * the point members of a collection, or one centroid for any other geometry.
+ */
+function getPointCoordinates(geometry: Geometry): number[] | number[][] | null {
+  if (geometry.type === 'Point' || geometry.type === 'MultiPoint') {
+    return geometry.coordinates;
+  }
+  if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
+    const members = (flattenGeometryCollection(geometry) as GeometryCollection).geometries;
+    const points = members.flatMap(member =>
+      member?.type === 'Point'
+        ? [member.coordinates]
+        : member?.type === 'MultiPoint'
+        ? member.coordinates
+        : []
+    );
+    if (points.length) return points;
+  }
+  return getCentroidFromGeometry(geometry);
+}
+
+/**
+ * Parse raw data to point coordinates. Lines and polygons are reduced to their centroid.
+ * @param geoArrowEncoding Optional ARROW:extension:name of the geometry column
  */
 export function getGeojsonPointDataMaps(
   dataContainer: DataContainerInterface,
-  getFeature: GetFeature
+  getFeature: GetFeature,
+  geoArrowEncoding?: string | null
 ): GeojsonPointDataMaps {
-  const acceptableTypes = ['Point', 'MultiPoint', 'GeometryCollection'];
-
   const dataToFeature: GeojsonPointDataMaps = [];
 
   for (let index = 0; index < dataContainer.numRows(); index++) {
-    const feature = parseGeoJsonRawFeature(getFeature(dataContainer.rowAsArray(index)));
-
-    if (feature && feature.geometry && acceptableTypes.includes(feature.geometry.type)) {
-      dataToFeature[index] =
-        feature.geometry.type === 'Point' || feature.geometry.type === 'MultiPoint'
-          ? feature.geometry.coordinates
-          : // @ts-expect-error Property 'geometries' does not exist on type 'LineString'
-            (feature.geometry.geometries || []).reduce((accu, f) => {
-              if (f.type === 'Point') {
-                accu.push(f.coordinates);
-              } else if (f.type === 'MultiPoint') {
-                accu.push(...f.coordinates);
-              }
-
-              return accu;
-            }, []);
-    } else {
-      dataToFeature[index] = null;
-    }
+    const feature = parseGeoJsonRawFeature(
+      getFeature(dataContainer.rowAsArray(index)),
+      geoArrowEncoding
+    );
+    dataToFeature[index] = feature?.geometry ? getPointCoordinates(feature.geometry) : null;
   }
 
   return dataToFeature;
