@@ -66,7 +66,7 @@ import {
   AnimationConfig,
   RGBColor
 } from '@kepler.gl/types';
-import {default as KeplerTable, Datasets} from '@kepler.gl/table';
+import {default as KeplerTable, Datasets, type GpuFilter} from '@kepler.gl/table';
 import {DataContainerInterface} from '@kepler.gl/utils';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {ScenegraphLayer as DeckScenegraphLayer} from '@deck.gl/mesh-layers';
@@ -788,13 +788,40 @@ export default class TripLayer extends Layer {
       valueAccessor
     );
 
+    const hasVertexFilter =
+      this.config.columnMode === COLUMN_MODE_TABLE &&
+      Object.values(gpuFilter.filterValueUpdateTriggers).some(Boolean);
+
     return {
       data,
       getFilterValue,
+      ...(hasVertexFilter && {
+        getModelFilterValue: this._getModelFilterValueGetter(gpuFilter, dataContainer)
+      }),
       getPath: d => d.geometry.coordinates,
       getTimestamps: d => this._getTimestamps(d),
       textLabels,
       ...accessors
+    };
+  }
+
+  private _getModelFilterValueGetter(gpuFilter: GpuFilter, dataContainer: DataContainerInterface) {
+    // A trail needs a value for each vertex. Each model instance only needs
+    // the row at the playhead, even when the source trip has many vertices.
+    const getVertexFilterValue = gpuFilter.filterValueAccessor(dataContainer)(
+      undefined,
+      (_container, {feature, index}) =>
+        (field: Field) =>
+          field.fieldIdx === this.config.columns.timestamp?.fieldIdx
+            ? this._getTimestamps(feature)?.[index]
+            : field.valueAccessor(feature.properties.values[index])
+    );
+
+    return (feature, animationConfig: AnimationConfig) => {
+      const {idx, advancement} = this._findDatumForFeatureByTime(feature, animationConfig, false);
+      // The lookup uses the segment end. At its start, use that exact source vertex.
+      const index = idx > 0 && advancement === 0 ? idx - 1 : Math.max(0, idx);
+      return getVertexFilterValue({feature, index});
     };
   }
 
@@ -991,10 +1018,12 @@ export default class TripLayer extends Layer {
       layers.push(
         new DeckScenegraphLayer({
           ...baseLayerProps,
-          // gpu data filtering is not supported at the moment in scenegraphLayer https://github.com/visgl/deck.gl/issues/8099
-          extensions: [],
           id: `${layerProps.id}-scenegraph`,
           ...data,
+          onFilteredItemsChange: undefined,
+          getFilterValue: data.getModelFilterValue
+            ? feature => data.getModelFilterValue(feature, animationConfig)
+            : data.getFilterValue,
           wrapLongitude: !useShortestPath,
           opacity: 1.0,
           fetch: fetchGltf,
@@ -1042,7 +1071,10 @@ export default class TripLayer extends Layer {
               useShortestPath,
               currentTime: animationConfig.currentTime
             },
-            getFilterValue: gpuFilter.filterValueUpdateTriggers
+            getFilterValue: {
+              ...gpuFilter.filterValueUpdateTriggers,
+              ...(data.getModelFilterValue && {currentTime: animationConfig.currentTime})
+            }
           }
         })
       );

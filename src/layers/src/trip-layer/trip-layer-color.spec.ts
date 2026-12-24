@@ -329,13 +329,14 @@ describe('TripLayer saved maps', () => {
       ...visState.animationConfig,
       currentTime: (start + elapsedSeconds) * 1000
     };
+    const data = visState.layerData[idx];
     const [trail, ...models] = layer.renderLayer({
-      data: visState.layerData[idx],
+      data,
       gpuFilter: dataset.gpuFilter,
       mapState,
       animationConfig
     });
-    return {trail: trail.props, deckTrail: trail, models, layer, dataset, animationConfig};
+    return {trail: trail.props, deckTrail: trail, models, layer, dataset, data, animationConfig};
   }
 
   function renderedGlobeVertices(deckTrail) {
@@ -714,6 +715,44 @@ describe('TripLayer saved maps', () => {
     expect(vertices.map(v => [v.longitude, v.filter])).toEqual(
       globeLongitudes.map((lng, i) => [lng, sourceVertices[i]])
     );
+  });
+
+  test('updates the GPU filter on a Trip model as the playhead moves between rows', () => {
+    const map = savedSpeedRoute([20, 21, 22, 23]);
+    enableModel(map);
+    map.config.config.visState.filters[0].value = [1, 2];
+    const {layer, dataset, data, animationConfig, models} = reopen(map, 1);
+    const [model] = models;
+    const view = new KeplerGlobeView({resolution: 5}).makeViewport({
+      width: 800,
+      height: 600,
+      viewState: {longitude: 20, latitude: 0, zoom: 1}
+    });
+    const manager = new LayerManager(device, {viewport: view});
+
+    try {
+      const filterValue = scenegraph => {
+        const localModel = scenegraph.clone({scenegraph: null});
+        manager.setLayers([localModel]);
+        const filter = localModel.getAttributeManager().getAttributes().filterValues;
+        expect(filter).toBeDefined();
+        return filter.value[0];
+      };
+
+      // The active row has speed 1 and passes the filter.
+      expect(filterValue(model)).toBe(1);
+
+      const [, laterModel] = layer.renderLayer({
+        data,
+        gpuFilter: dataset.gpuFilter,
+        mapState: {zoom: 1, latitude: 0, longitude: 20},
+        animationConfig: {...animationConfig, currentTime: (start + 3) * 1000}
+      });
+      // Speed 3 falls outside the same range, with the same model and filter.
+      expect(filterValue(laterModel)).toBe(3);
+    } finally {
+      manager.finalize();
+    }
   });
 
   test('reads each source filter value once across repeated crossings', () => {
