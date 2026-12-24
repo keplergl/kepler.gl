@@ -5,7 +5,7 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 
 import Window from 'global/window';
 import {BrushingExtension} from '@deck.gl/extensions';
-import {createSelector} from 'reselect';
+import {lruMemoize} from 'reselect';
 import {DATA_TYPES} from 'type-analyzer';
 
 import {SvgIconLayer} from '@kepler.gl/deckgl-layers';
@@ -225,18 +225,25 @@ export default class IconLayer extends Layer {
   // Icon position per source row in GeoJSON mode. Polygon filters read it too.
   dataToFeature: (number[] | null)[] = [];
 
-  // Parse geometries once per data source, not on every filter change.
-  private geojsonPositions = createSelector(
-    [
-      (dataContainer: DataContainerInterface) => dataContainer,
-      (_dataContainer: DataContainerInterface, geojson?: LayerColumn) => geojson,
-      (_dataContainer: DataContainerInterface, _geojson?: LayerColumn, dataRevision?: number) =>
-        dataRevision
-    ],
-    (dataContainer, geojson) =>
-      dataContainer
+  // Whether any GeoJSON point is above the ground, so icons need depth testing.
+  private hasGeojsonAltitude = false;
+
+  // Parse geometries once per data source, not on every filter change. Keep only
+  // the latest result, as live data can revise the same container many times.
+  private getGeojsonPositions = lruMemoize(
+    (dataContainer: DataContainerInterface, geojson?: LayerColumn, _dataRevision?: number) => {
+      const positions = dataContainer
         .mapIndex(iconGeojsonPosAccessor({geojson})(dataContainer))
-        .map(position => (position.every(Number.isFinite) ? position : null))
+        .map(position => (position.every(Number.isFinite) ? position : null));
+      const valid = positions.filter((position): position is number[] => position !== null);
+      return {
+        positions,
+        bounds: this.getPointsBounds(createDataContainer(valid), ({index}, dc) =>
+          dc.rowAsArray(index)
+        ),
+        hasAltitude: valid.some(position => position[2] !== 0)
+      };
+    }
   );
 
   onRedrawNeeded: BindedLayerCallbacks['onRedrawNeeded'];
@@ -489,17 +496,14 @@ export default class IconLayer extends Layer {
         isVisible: true
       }));
 
-    const geometryFields = fields
-      .filter(
-        f =>
-          (f.type === 'geojson' || f.type === 'geoarrow') &&
-          SUPPORTED_ANALYZER_TYPES.includes(f.analyzerType)
-      )
+    const geometryFields = fields.filter(f => f.type === 'geojson' || f.type === 'geoarrow');
+    const analyzedNames = geometryFields
+      .filter(f => SUPPORTED_ANALYZER_TYPES.includes(f.analyzerType))
       .map(f => f.name);
     const geojsonColumns: {geojson: LayerColumn}[] =
       this.findDefaultColumnField(
-        {geojson: [...GEOJSON_FIELDS.geojson, ...geometryFields]},
-        fields
+        {geojson: [...GEOJSON_FIELDS.geojson, ...analyzedNames]},
+        geometryFields
       ) || [];
 
     return {
@@ -599,15 +603,14 @@ export default class IconLayer extends Layer {
   updateLayerMeta(dataset: KeplerTable, getPosition) {
     const {dataContainer, dataRevision} = dataset;
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
-      this.dataToFeature = this.geojsonPositions(
+      const {positions, bounds, hasAltitude} = this.getGeojsonPositions(
         dataContainer,
         this.config.columns.geojson,
         dataRevision
       );
-      const positions = createDataContainer(this.dataToFeature.filter(Boolean) as number[][]);
-      this.updateMeta({
-        bounds: this.getPointsBounds(positions, ({index}, dc) => dc.rowAsArray(index))
-      });
+      this.dataToFeature = positions;
+      this.hasGeojsonAltitude = hasAltitude;
+      this.updateMeta({bounds});
       return;
     }
     this.dataToFeature = [];
@@ -682,11 +685,17 @@ export default class IconLayer extends Layer {
         opts
       )
     ];
-    const hoveredObject = this.hasHoveredObject(objectHovered);
+    // A pinned icon can lose its position when the columns or column mode change.
+    const pickedObject = this.hasHoveredObject(objectHovered);
+    const hoveredObject =
+      pickedObject && data.getPosition(pickedObject)?.every(Number.isFinite) ? pickedObject : null;
 
     const parameters = {
-      // icons will be flat on the map when the altitude column is not used
-      depthTest: this.config.columns.altitude?.fieldIdx > -1,
+      // icons will be flat on the map when there is no altitude
+      depthTest:
+        this.config.columnMode === COLUMN_MODE_GEOJSON
+          ? this.hasGeojsonAltitude
+          : this.config.columns.altitude?.fieldIdx > -1,
       cullMode: CULL_MODE.FRONT
     };
 

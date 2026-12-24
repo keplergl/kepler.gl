@@ -165,7 +165,7 @@ const positionDepth = {
 export function getAllPositions(geometry: any): number[][] {
   if (!geometry) return [];
   if (geometry.type === 'GeometryCollection') {
-    return (geometry.geometries || []).flatMap(getAllPositions);
+    return Array.isArray(geometry.geometries) ? geometry.geometries.flatMap(getAllPositions) : [];
   }
   const positions: number[][] = [];
   visitPositions(geometry.coordinates, positionDepth[geometry.type], (lng, lat) =>

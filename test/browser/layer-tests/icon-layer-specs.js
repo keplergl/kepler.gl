@@ -489,11 +489,99 @@ test('#IconLayer -> GeoJSON column mode', async t => {
   );
 
   const positions = layer.dataToFeature;
+  const {bounds} = layer.meta;
   layer.formatLayerData({[dataId]: copyTableAndUpdate(dataset, {filteredIndex: [2]})}, layerData);
   t.equal(layer.dataToFeature, positions, 'filtering should not parse the geometries again');
+  t.equal(layer.meta.bounds, bounds, 'filtering should not recalculate bounds');
 
   layer.updateLayerConfig({columnMode: 'points'});
   t.notOk(layer.hasAllColumns(), 'point columns should still be required in points mode');
+  t.end();
+});
+
+test('#IconLayer -> GeoJSON column mode handles malformed and changing data', async t => {
+  const malformed = {type: 'GeometryCollection', geometries: {}};
+  const line = {
+    type: 'LineString',
+    coordinates: [
+      [0, 0],
+      [4, 2]
+    ]
+  };
+  const setup = async geometries => {
+    const datasets = await createNewDataEntryMock({
+      info: {id: dataId},
+      data: {
+        fields: [
+          {name: 'geojson', type: 'string', format: '', analyzerType: 'STRING'},
+          {name: 'icon', type: 'string', format: '', analyzerType: 'STRING'},
+          {name: 'shape', type: 'geojson', format: '', analyzerType: 'GEOMETRY'}
+        ],
+        rows: geometries.map(geometry => ['a note', 'accel', geometry])
+      }
+    });
+    const [defaults] = IconLayer.findDefaultLayerProps(datasets[dataId]).altProps;
+    const layer = new IconLayer({dataId, ...defaults});
+    layer.iconGeometry = iconGeometry;
+    const render = (layerData, objectHovered) =>
+      layer.renderLayer({
+        data: layerData,
+        idx: 0,
+        visible: true,
+        gpuFilter: datasets[dataId].gpuFilter,
+        mapState: INITIAL_MAP_STATE,
+        interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+        objectHovered
+      });
+    return {datasets, layer, render};
+  };
+
+  const ground = await setup([
+    malformed,
+    {type: 'GeometryCollection', geometries: [line, malformed]},
+    line
+  ]);
+  t.equal(
+    ground.layer.config.columns.geojson.value,
+    'shape',
+    'should suggest the geometry column over a text column named geojson'
+  );
+  let layerData = ground.layer.formatLayerData(ground.datasets);
+  t.deepEqual(
+    layerData.data.map(layerData.getPosition),
+    [
+      [2, 1, 0],
+      [2, 1, 0]
+    ],
+    'should skip malformed collections and keep valid rows'
+  );
+  const [groundIcons] = ground.render(layerData);
+  t.equal(groundIcons.props.parameters.depthTest, false, 'should draw ground icons flat');
+
+  const pinned = {picked: true, layer: groundIcons, index: 0, object: layerData.data[0]};
+  const hasOverlay = layers => layers.some(({id}) => id.endsWith('-hover'));
+  t.ok(hasOverlay(ground.render(layerData, pinned)), 'should highlight a pinned icon');
+  t.notOk(
+    hasOverlay(ground.render(layerData, {...pinned, object: {index: 0, icon: 'accel'}})),
+    'should not highlight a pinned row that has no position'
+  );
+
+  const raised = await setup([{type: 'Point', coordinates: [1, 2, 30]}, line]);
+  layerData = raised.layer.formatLayerData(raised.datasets);
+  t.equal(
+    raised.render(layerData)[0].props.parameters.depthTest,
+    true,
+    'should depth test icons placed above the ground'
+  );
+
+  const dataset = raised.datasets[dataId];
+  const original = raised.layer.dataToFeature;
+  raised.layer.formatLayerData({
+    [dataId]: copyTableAndUpdate(dataset, {dataRevision: dataset.dataRevision + 1})
+  });
+  t.notEqual(raised.layer.dataToFeature, original, 'should parse a new data revision');
+  raised.layer.formatLayerData(raised.datasets);
+  t.notEqual(raised.layer.dataToFeature, original, 'should not retain earlier revisions');
   t.end();
 });
 

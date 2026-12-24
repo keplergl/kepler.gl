@@ -229,6 +229,9 @@ function buildAdditionalLayer(
       }
     }
     if (input.geometryColumn) names.geojson = input.geometryColumn;
+    if (names.geojson && (names.lat || names.lng)) {
+      throw new Error('Choose geometry or latitude/longitude columns.');
+    }
   }
   const columnMode = isPositionLayer
     ? names.geojson
