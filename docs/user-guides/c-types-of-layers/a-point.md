@@ -10,6 +10,7 @@ __Layer Attributes__
     - Latitude
     - Longitude
     - Altitude (optional)
+    - or a GeoJSON column (see [GeoJSON features](#geojson-features))
 - Fill Color
   - Enable fill - enabled by default
   - Single color / color based on
@@ -30,6 +31,10 @@ __Layer Attributes__
  - Font Size
  - Font Color
  - Text Anchor
+
+## GeoJSON features
+
+Choose **GeoJSON Feature** in the layer's columns to draw points from a geometry column. Points are drawn where they are, and a multipoint draws every one of its points. Lines and polygons draw one point at their centroid, the average of all vertices, as in the Heatmap and Grid layers. A geometry collection draws its points, or one centroid if it has none.
 
 ## Opacity based on a field
 

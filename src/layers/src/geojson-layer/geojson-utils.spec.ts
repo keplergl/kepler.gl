@@ -15,6 +15,7 @@ import GridLayer from '../grid-layer/grid-layer';
 import HexagonLayer from '../hexagon-layer/hexagon-layer';
 import ClusterLayer from '../cluster-layer/cluster-layer';
 import HeatmapLayer from '../heatmap-layer/heatmap-layer';
+import PointLayer from '../point-layer/point-layer';
 import ScenegraphLayer from '../scenegraph-layer/scenegraph-layer';
 import {
   featureToHoverOutline,
@@ -24,6 +25,7 @@ import {
   parseGeoJsonRawFeature,
   getGeojsonFeatureTypes,
   getGeojsonBounds,
+  getGeojsonPointDataMaps,
   groupColumnsAsGeoJson
 } from './geojson-utils';
 
@@ -454,6 +456,111 @@ describe('WKB GeometryCollection', () => {
     expect(
       layer._getHoverOverlayData({picked: true, index: 1, layer: {props: {id: layer.id}}})
     ).toBeNull();
+  });
+});
+
+describe('getGeojsonPointDataMaps', () => {
+  const toPoints = (cells: unknown[]) =>
+    getGeojsonPointDataMaps(createDataContainer(cells.map(cell => [cell])), row => row[0]);
+  const line = {
+    type: 'LineString',
+    coordinates: [
+      [0, 0],
+      [4, 2]
+    ]
+  };
+  const ring = [
+    [0, 0],
+    [4, 0],
+    [4, 4],
+    [0, 4]
+  ];
+
+  test.each([
+    ['Point with altitude', {type: 'Point', coordinates: [1, 2, 30]}, [1, 2, 30]],
+    ['MultiPoint', {type: 'MultiPoint', coordinates: ring}, ring],
+    ['LineString', line, [2, 1]],
+    ['MultiLineString', {type: 'MultiLineString', coordinates: [ring, ring]}, [2, 2]],
+    ['Polygon', {type: 'Polygon', coordinates: [ring]}, [2, 2]],
+    ['MultiPolygon', {type: 'MultiPolygon', coordinates: [[ring], [ring]]}, [2, 2]],
+    ['collection without points', {type: 'GeometryCollection', geometries: [line]}, [2, 1]],
+    [
+      'collection with points',
+      {
+        type: 'GeometryCollection',
+        geometries: [
+          line,
+          {type: 'Point', coordinates: [9, 9]},
+          {
+            type: 'GeometryCollection',
+            geometries: [{type: 'MultiPoint', coordinates: [[8, 8]]}]
+          }
+        ]
+      },
+      [
+        [9, 9],
+        [8, 8]
+      ]
+    ]
+  ])('converts %s', (_name, geometry, expected) => {
+    expect(toPoints([geometry, JSON.stringify(geometry)])).toEqual([expected, expected]);
+  });
+
+  test('keeps rows without usable coordinates empty', () => {
+    expect(
+      toPoints([
+        null,
+        '',
+        'not a geometry',
+        {type: 'Polygon', coordinates: []},
+        {type: 'LineString', coordinates: [[null, null]]},
+        {type: 'GeometryCollection', geometries: []}
+      ])
+    ).toEqual([null, null, null, null, null, null]);
+  });
+
+  test.each([
+    [
+      GEOARROW_EXTENSIONS.MULTIPOINT,
+      [
+        [0, 0],
+        [4, 2]
+      ]
+    ],
+    [GEOARROW_EXTENSIONS.LINESTRING, [[2, 1]]]
+  ])('draws native %s columns in the Point layer', (encoding, positions) => {
+    const dataset = new KeplerTable({
+      info: {id: 'native-geometry'},
+      color: [0, 0, 0]
+    }).updateSchema({
+      fields: [
+        {
+          name: 'geometry',
+          type: 'geoarrow',
+          analyzerType: 'GEOMETRY',
+          metadata: new Map([[GEOARROW_METADATA_KEY, encoding]])
+        }
+      ],
+      cols: [
+        arrow.vectorFromArray(
+          [line.coordinates],
+          new arrow.List(
+            new arrow.Field(
+              'vertices',
+              new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()))
+            )
+          )
+        )
+      ],
+      rows: []
+    });
+    const layer = new PointLayer({
+      dataId: dataset.id,
+      columnMode: 'geojson',
+      columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+    });
+    const {data} = layer.formatLayerData({[dataset.id]: dataset}, {}) as any;
+    expect(data).toEqual(positions.map(position => ({index: 0, position})));
   });
 });
 
