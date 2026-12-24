@@ -63,19 +63,16 @@ export const getMapLayersFromSplitMaps = (
  * @param mapState
  * @returns A viewport.
  */
-export const getViewportFromMapState = (mapState: MapState): Viewport => {
-  let viewPort;
+export const getViewportFromMapState = (
+  mapState: MapState
+): WebMercatorViewport | GlobeViewport => {
   try {
-    if (mapState.globe?.enabled) {
-      viewPort = new GlobeViewport(mapState);
-    } else {
-      viewPort = new WebMercatorViewport(mapState);
-    }
+    return mapState.globe?.enabled
+      ? new GlobeViewport(mapState)
+      : new WebMercatorViewport(mapState);
   } catch {
-    viewPort = new WebMercatorViewport(validateViewPort(mapState));
+    return new WebMercatorViewport(validateViewPort(mapState));
   }
-
-  return viewPort;
 };
 
 // Web Mercator world size at zoom 0, in the units used by lngLatToWorld.
