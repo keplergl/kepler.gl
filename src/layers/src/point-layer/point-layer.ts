@@ -45,7 +45,8 @@ import {
   CHANNEL_SCALES,
   FILTER_TYPES,
   DEFAULT_COLOR_UI,
-  ALL_FIELD_TYPES
+  ALL_FIELD_TYPES,
+  GEOARROW_METADATA_KEY
 } from '@kepler.gl/constants';
 import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
 import {getSymbolRadiusProps} from '../symbol-radius';
@@ -995,7 +996,11 @@ export default class PointLayer extends Layer {
 
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
       const getFeature = this.getPositionAccessor();
-      this.dataToFeature = getGeojsonPointDataMaps(dataContainer, getFeature);
+      const geoArrowEncoding =
+        dataset.fields[this.config.columns.geojson.fieldIdx]?.metadata?.get?.(
+          GEOARROW_METADATA_KEY
+        );
+      this.dataToFeature = getGeojsonPointDataMaps(dataContainer, getFeature, geoArrowEncoding);
       const positions = this.dataToFeature.flatMap<number[]>(coordinates =>
         !coordinates
           ? []
