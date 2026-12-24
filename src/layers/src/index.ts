@@ -214,7 +214,14 @@ export {
   default as ScenegraphLayer,
   scenegraphVisConfigs,
   toCorsSafeGcsUrl,
-  migrateLegacyScenegraphVisConfig
+  migrateLegacyScenegraphVisConfig,
+  fetchGltf
+} from './scenegraph-layer/scenegraph-layer';
+export type {
+  ScenegraphFetchOptions,
+  ScenegraphLayerColumnsConfig,
+  ScenegraphLayerVisConfig,
+  ScenegraphLayerVisConfigSettings
 } from './scenegraph-layer/scenegraph-layer';
 export {default as ScenegraphLayerIcon} from './scenegraph-layer/scenegraph-layer-icon';
 
