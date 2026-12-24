@@ -251,6 +251,22 @@ yarn test-visual:compare visual-diff/reference visual-diff/actual visual-diff/re
 
 Then open `visual-diff/report/visual-diff.html`.
 
+### Benchmark data loading and processing
+
+`yarn benchmark` compares the working tree with another commit. It covers loading CSV,
+GeoJSON and Arrow files, adding datasets to the map, filtering and sorting.
+
+```bash
+# Compare with the previous commit
+yarn benchmark
+
+# Compare with another revision, with fewer rounds for a quicker, noisier result
+yarn benchmark master --rounds=3
+```
+
+CI runs it when data packages change and shows a warning for any case that is more than
+30% slower. It does not block a pull request. Add new cases in `test/benchmark/cases.js`.
+
 ## Test React components
 
 Write new component tests with [React Testing Library](https://testing-library.com/docs/react-testing-library/intro)
