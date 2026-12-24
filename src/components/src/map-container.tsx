@@ -2022,7 +2022,8 @@ export default function MapContainerFactory(
         views,
         layers: finalDeckGlLayers,
         effects,
-        parameters: isGlobeMode ? {cull: true} : getLayerBlendingParameters(visState.layerBlending)
+        // GlobeView supplies its own face-culling parameters.
+        parameters: isGlobeMode ? {} : getLayerBlendingParameters(visState.layerBlending)
       };
 
       if (typeof deckRenderCallbacks?.onDeckRender === 'function') {

@@ -4277,6 +4277,22 @@ test('the final idle event resolves tiles inside the retry interval and unregist
   expect(map.off).toHaveBeenCalledWith('idle', idle);
 });
 
+test('the polygon editor depth-tests against the globe while keeping flat defaults', () => {
+  const viewport = new WebMercatorViewport({width: 400, height: 400});
+  const options = {
+    editorMenuActive: true,
+    editor: INITIAL_VIS_STATE.editor,
+    onSetFeatures: jest.fn(),
+    setSelectedFeature: jest.fn(),
+    featureCollection: {type: 'FeatureCollection', features: []},
+    selectedFeatureIndexes: [],
+    viewport
+  };
+  expect(getEditorLayer(options).props.parameters).toEqual({});
+  const globe = getEditorLayer({...options, mapState: {globe: {enabled: true}}});
+  expect(globe.props.parameters?.depthCompare).toBe('less-equal');
+});
+
 test('deleting a polygon by key only affects the map that has focus', () => {
   const EditorMap = MapContainerFactory(
     Empty as any,
