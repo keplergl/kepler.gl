@@ -663,6 +663,61 @@ describe('map.add-layer (additional layers)', () => {
     }
   );
 
+  it.each(['icon', '3D'])('creates %s from a geometry column', async layerType => {
+    const table = new KeplerTable({info: {id: 'shapes', label: 'Shapes'}} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson},
+          {name: 'symbol', type: ALL_FIELD_TYPES.string}
+        ],
+        rows: [[{type: 'Point', coordinates: [1, 2]}, 'place']]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    const result = (await getAddLayerCommand(ctx as any).execute({} as any, {
+      datasetName: table.id,
+      layerType,
+      geometryColumn: 'shape',
+      ...(layerType === 'icon'
+        ? {columns: {icon: 'symbol'}}
+        : {options: {scenegraph: 'https://example.com/tree.glb'}})
+    })) as CommandResult;
+    expect(result).toMatchObject({success: true});
+    expect(getDispatched().config).toMatchObject({
+      type: layerType,
+      config: {columnMode: 'geojson', columns: {geojson: 'shape'}}
+    });
+  });
+
+  it.each([
+    {geometryColumn: 'shape', columns: {lat: 'y', lng: 'x', icon: 'symbol'}},
+    {latitudeColumn: 'y', longitudeColumn: 'x', columns: {geojson: 'shape', icon: 'symbol'}},
+    {columns: {geojson: 'shape', lat: 'y', lng: 'x', icon: 'symbol'}}
+  ])('rejects icons positioned by both geometry and coordinates: %j', async args => {
+    const table = new KeplerTable({info: {id: 'shapes', label: 'Shapes'}} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson},
+          {name: 'symbol', type: ALL_FIELD_TYPES.string},
+          {name: 'y', type: ALL_FIELD_TYPES.real},
+          {name: 'x', type: ALL_FIELD_TYPES.real}
+        ],
+        rows: [[{type: 'Point', coordinates: [1, 2]}, 'place', 2, 1]]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'icon',
+        ...args
+      })
+    ).toMatchObject({success: false, error: expect.stringContaining('Choose geometry or')});
+    expect(getDispatched()).toBeNull();
+  });
+
   it.each([
     [
       'bitmap',
