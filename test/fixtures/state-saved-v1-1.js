@@ -979,6 +979,7 @@ mergedLayer0.config = {
     elevationOffset: 0,
     elevationOffsetRange: [0, 500],
     fixedElevation: true,
+    sizeUnits: 'auto',
     stroked: true,
     filled: true,
     strokeColor: [181, 18, 65],
@@ -992,7 +993,15 @@ mergedLayer0.config = {
     fillPatternAngle: 0,
     fillPatternBackground: false,
     fillPatternRange: {
-      patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+      patterns: [
+        'diagonal',
+        'backDiagonal',
+        'crossHatch',
+        'horizontal',
+        'vertical',
+        'grid',
+        'dots'
+      ],
       patternMap: null
     },
     enable3d: true,
@@ -2796,6 +2805,7 @@ mergedLayer1.config = {
     elevationOffset: 0,
     elevationOffsetRange: [0, 500],
     fixedElevation: true,
+    sizeUnits: 'auto',
     stroked: true,
     filled: false,
     enable3d: false,
@@ -2811,7 +2821,15 @@ mergedLayer1.config = {
     fillPatternAngle: 0,
     fillPatternBackground: false,
     fillPatternRange: {
-      patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+      patterns: [
+        'diagonal',
+        'backDiagonal',
+        'crossHatch',
+        'horizontal',
+        'vertical',
+        'grid',
+        'dots'
+      ],
       patternMap: null
     },
     allowHover: true

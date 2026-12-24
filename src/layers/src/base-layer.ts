@@ -28,7 +28,7 @@ import {getPatternMap} from './layer-pattern-utils';
 import {diffUpdateTriggers} from './layer-update';
 import {getMultilinePointOffset, textLabelDeckLayerId} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
-import {usesMercatorSymbolSizing} from './symbol-radius';
+import {hasExplicitSizeUnits, usesMercatorSymbolSizing} from './symbol-radius';
 import {getEndpointBrushingTarget} from './brushing';
 import {getSatisfiedColumnMode, FindDefaultLayerPropsReturnValue} from './layer-utils';
 
@@ -1837,7 +1837,7 @@ class Layer implements KeplerLayer {
     return objectInfo?.picked && objectInfo?.layer?.props?.id === this.id;
   }
 
-  getRadiusScaleByZoom(mapState: MapState, fixedRadius?: boolean) {
+  getRadiusScaleByZoom(mapState: MapState & {zoomOffset?: number}, fixedRadius?: boolean) {
     const radiusChannel = Object.values(this.visualChannels).find(vc => vc.property === 'radius');
 
     if (!radiusChannel) {
@@ -1846,7 +1846,14 @@ class Layer implements KeplerLayer {
 
     const field = radiusChannel.field;
     const fixed = fixedRadius === undefined ? this.config.visConfig.fixedRadius : fixedRadius;
-    const {radius} = this.config.visConfig;
+    const {radius, sizeUnits} = this.config.visConfig;
+
+    if (hasExplicitSizeUnits(sizeUnits)) {
+      // Only the caller knows whether the data has its own radii; visConfig.fixedRadius is not enough.
+      const scale = this.config[field] || fixedRadius ? 1 : radius;
+      // Image export renders at a higher zoom (zoomOffset): scale pixel sizes to match.
+      return sizeUnits === 'pixels' ? scale * 2 ** (mapState.zoomOffset ?? 0) : scale;
+    }
 
     return fixed ? 1 : (this.config[field] ? 1 : radius) * this.getZoomFactor(mapState);
   }
@@ -2083,6 +2090,7 @@ class Layer implements KeplerLayer {
                       scale: mapState.scale
                     }),
                 radius: this.config.visConfig.radius,
+                sizeUnits: this.config.visConfig.sizeUnits,
                 fixedRadius: this.meta.fixedRadius ?? this.config.visConfig.fixedRadius,
                 size: textLabel[i].size,
                 offset: textLabel[i].offset,

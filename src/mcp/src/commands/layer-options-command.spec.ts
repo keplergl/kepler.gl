@@ -289,6 +289,54 @@ describe('layer visual options', () => {
     expect(state().layers[0].config.visConfig).toEqual(previous);
   });
 
+  describe.each(['point', 'icon', 'geojson'])('%s sizeUnits', type => {
+    const settings = async ctx =>
+      (
+        (await getLayerOptionsCommand(ctx).execute({} as any, {
+          layerId: 'layer'
+        })) as RoomCommandResult<any>
+      ).data.settings;
+
+    it('discovers the choices and widens radius limits for map units', async () => {
+      const {set, state, ctx} = setup(type);
+      expect(await settings(ctx)).toMatchObject({
+        sizeUnits: {
+          type: 'select',
+          value: 'auto',
+          options: ['auto', 'pixels', 'meters', 'common'],
+          description: expect.any(String)
+        },
+        radius: {range: [0, 100]}
+      });
+      expect(
+        await set({
+          layerId: 'layer',
+          options: {radius: 2000, radiusRange: [10, 5000], sizeUnits: 'meters'}
+        })
+      ).toMatchObject({success: true});
+      expect(state().layers[0].config.visConfig).toMatchObject({
+        radius: 2000,
+        radiusRange: [10, 5000],
+        sizeUnits: 'meters'
+      });
+      expect((await settings(ctx)).radius.range[1]).toBeGreaterThan(2000);
+      // Later edits use the units already set on the layer.
+      expect(await set({layerId: 'layer', options: {radius: 3000}})).toMatchObject({success: true});
+    });
+
+    it.each([
+      {radius: 2000},
+      {radius: 2000, sizeUnits: 'pixels'},
+      {radius: -1, sizeUnits: 'meters'},
+      {opacity: 0.2, sizeUnits: 'feet'},
+      {sizeUnits: null}
+    ])('rejects %j without changing any settings', async options => {
+      const {set, dispatch} = setup(type);
+      expect(await set({layerId: 'layer', options})).toMatchObject({success: false});
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
+
   it.each([
     ['point', 'opacity', [0.1, 0.9]],
     ['point', 'glowEnabled', [0, 1]],
