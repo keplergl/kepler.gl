@@ -4,7 +4,7 @@
 import React from 'react';
 import {getGlobeBasemapAttributions, type GlobeAttribution} from '@kepler.gl/deckgl-layers';
 import {fontFamily} from '@kepler.gl/styles';
-import type {CustomGlobeBasemap} from './globe-basemap';
+import {getGlobeBasemapProvider, type CustomGlobeBasemap} from './globe-basemap';
 
 const TEXT_COLOR = '#ffffff';
 const BACKGROUND_COLOR = 'rgba(0, 0, 0, 0.6)';
@@ -30,7 +30,7 @@ function getCreditText(attributions: GlobeAttribution[]): string {
 
 /**
  * Credits for the globe basemap drawn by video exports. The tile provider follows
- * the token alone, matching the layers that `getGlobeExportLayers` builds.
+ * the selected style, matching the live globe and the layers that `getGlobeExportLayers` builds.
  */
 export function getVideoExportAttributions(
   mapData: {mapState?: any; mapStyle?: any; customGlobeBasemap?: CustomGlobeBasemap},
@@ -40,6 +40,7 @@ export function getVideoExportAttributions(
     globe: mapData.mapState?.globe,
     mapStyleType: mapData.mapStyle?.styleType,
     mapboxApiAccessToken,
+    basemapProvider: getGlobeBasemapProvider(mapData.mapStyle, mapboxApiAccessToken),
     customAttributions:
       mapData.customGlobeBasemap && (mapData.customGlobeBasemap.attributions ?? [])
   });

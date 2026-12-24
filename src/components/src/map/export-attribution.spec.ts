@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {drawExportAttribution} from './export-attribution';
+import {drawExportAttribution, getVideoExportAttributions} from './export-attribution';
 
 const credit = (label: string) => ({label, href: 'https://example.com'});
 
@@ -46,4 +46,31 @@ test.each([[[]], [['']], [['  ']]])('draws nothing for empty credits: %j', label
   const {fillText, fillRect} = draw(labels, 1280, 720);
   expect(fillText).not.toHaveBeenCalled();
   expect(fillRect).not.toHaveBeenCalled();
+});
+
+describe('video export credits', () => {
+  const mapLibreStyle = 'https://basemaps.test/dark/style.json';
+  const mapboxStyle = 'mapbox://styles/mapbox/dark-v11';
+  const mapData = (url: string) => ({
+    mapState: {globe: {enabled: true, config: {basemap: true}}},
+    mapStyle: {styleType: 'dark', mapStyles: {dark: {url}}}
+  });
+  const labels = (data: Parameters<typeof getVideoExportAttributions>[0], token?: string) =>
+    getVideoExportAttributions(data, token).map(({label}) => label);
+
+  test.each([
+    ['MapLibre', mapLibreStyle, 'token', '© CARTO'],
+    ['Mapbox', mapboxStyle, 'token', '© Mapbox'],
+    ['MapLibre', mapLibreStyle, undefined, '© CARTO'],
+    ['Mapbox', mapboxStyle, undefined, '© CARTO']
+  ])('credits a %s style (%s) with token %s to %s', (_library, url, token, provider) => {
+    expect(labels(mapData(url), token)).toEqual([provider, '© OpenStreetMap']);
+  });
+
+  test('credits a custom globe basemap whatever the selected style', () => {
+    const customGlobeBasemap = {getLayers: () => [], attributions: [credit('Host provider')]};
+    expect(labels({...mapData(mapboxStyle), customGlobeBasemap}, 'token')).toEqual([
+      'Host provider'
+    ]);
+  });
 });

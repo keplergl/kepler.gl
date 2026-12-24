@@ -21,7 +21,11 @@ import {transformTranslate} from '@turf/transform-translate';
 import {InteractionConfig, LayerCallbacks, MapState, TimeRangeFilter} from '@kepler.gl/types';
 
 import {projectDataTimeFrame} from '../animation/data-time-frame';
-import {CustomGlobeBasemap, getCustomGlobeBasemapLayers} from '../map/globe-basemap';
+import {
+  CustomGlobeBasemap,
+  getCustomGlobeBasemapLayers,
+  getGlobeBasemapProvider
+} from '../map/globe-basemap';
 
 type KeplerState = {
   visState: any;
@@ -345,6 +349,7 @@ function getGlobeExportBaseLayers(
       mapboxApiAccessToken,
       globe,
       mapStyleType: keplerState.mapStyle?.styleType,
+      basemapProvider: getGlobeBasemapProvider(keplerState.mapStyle, mapboxApiAccessToken),
       latitude,
       zoom: zoom - zoomOffset,
       basemapLayers

@@ -79,7 +79,11 @@ import {getCameraTourPathLayers} from './map/camera-tour-path';
 import {getBrushLayers} from './map/brush-overlay';
 import CameraTourZoomControl from './map/camera-tour-zoom-control';
 import {ExportAttribution} from './map/export-attribution';
-import {CustomGlobeBasemap, getCustomGlobeBasemapLayers} from './map/globe-basemap';
+import {
+  CustomGlobeBasemap,
+  getCustomGlobeBasemapLayers,
+  getGlobeBasemapProvider
+} from './map/globe-basemap';
 
 // utils
 import {
@@ -151,7 +155,6 @@ import {
   getGlobeDepthDiskLayer,
   getGlobeClearColor,
   getGlobeBasemapAttributions,
-  resolveGlobeBasemapProvider,
   getStarsBackgroundImage,
   getStarsBackgroundStyle,
   KeplerGlobeView
@@ -1914,10 +1917,7 @@ export default function MapContainerFactory(
       // Follow the selected basemap style's library so the globe uses the same
       // provider as the flat 2D map (CARTO tiles for MapLibre styles, Mapbox
       // tiles for Mapbox styles).
-      const globeBasemapProvider = resolveGlobeBasemapProvider(
-        getBaseMapLibrary(mapStyle?.mapStyles?.[mapStyle?.styleType]),
-        mapboxApiAccessToken || ''
-      );
+      const globeBasemapProvider = getGlobeBasemapProvider(mapStyle, mapboxApiAccessToken);
 
       // A secondary Deck overlay (such as geocoder markers) needs globe depth,
       // but the custom basemap and atmosphere are already drawn by the main Deck.
@@ -2493,7 +2493,7 @@ export default function MapContainerFactory(
             ? []
             : this.props.customGlobeBasemap.attributions ?? []
           : undefined,
-        basemapProvider: resolveGlobeBasemapProvider(baseMapLibraryName, mapboxApiAccessToken)
+        basemapProvider: getGlobeBasemapProvider(mapStyle, mapboxApiAccessToken)
       });
 
       const flatMapStyle = globeTransition
