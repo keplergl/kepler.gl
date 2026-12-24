@@ -18,6 +18,8 @@ import {
   getVerticalScaleGeometry,
   hasAnnotationLabel,
   getRulerLineMarkerGeometry,
+  getRulerArrowSize,
+  getArrowsAlongPolyline,
   getPolylineEndAngle,
   trimPolyline,
   hasRulerDimensionLine,
@@ -257,6 +259,28 @@ export const RulerEndpointHandles: FC<RulerEndpointHandlesProps> = ({
   );
 };
 
+/** Arrows along every visible stretch of a ruler, whose points are relative to x/y on screen. */
+function getRulerArrowsPath(
+  paths: [number, number][][],
+  size: NonNullable<ReturnType<typeof getRulerArrowSize>>,
+  viewport: MapViewport,
+  x: number,
+  y: number
+): string {
+  // An arrow is drawn while any part of it can be on screen.
+  const reach = Math.hypot(size.length, size.half);
+  const bounds = [
+    -x - reach,
+    -y - reach,
+    viewport.width - x + reach,
+    viewport.height - y + reach
+  ] as const;
+  return paths
+    .map(path => getArrowsAlongPolyline(path, size, bounds))
+    .filter(Boolean)
+    .join(' ');
+}
+
 const AnnotationNode: FC<AnnotationNodeProps> = ({
   isGlobeEnabled,
   annotation,
@@ -394,9 +418,16 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
         const [px, py] = end === 'start' ? path[0] : path[path.length - 1];
         return [{end, geometry, x: px, y: py, angle: getPolylineEndAngle(path, end)}];
       });
-      const startInset = lineMarkers.find(m => m.end === 'start')?.geometry.inset ?? 0;
-      const endInset = lineMarkers.find(m => m.end === 'end')?.geometry.inset ?? 0;
-      const linePath =
+      const arrowSize = getRulerArrowSize(lineWidth, lineStyle);
+      // Arrows along the path stop clear of an end marker; a line runs up to it.
+      const insetFor = (end: 'start' | 'end') => {
+        const geometry = lineMarkers.find(m => m.end === end)?.geometry;
+        if (!geometry) return 0;
+        return arrowSize ? geometry.extent + arrowSize.gap / 2 : geometry.inset;
+      };
+      const startInset = insetFor('start');
+      const endInset = insetFor('end');
+      const drawnPaths =
         startInset || endInset
           ? paths
               .map((path, index) =>
@@ -407,6 +438,10 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
                 )
               )
               .filter(path => path.length)
+          : paths;
+      const linePath =
+        startInset || endInset
+          ? drawnPaths
               .map(path =>
                 path.map(([px, py], index) => `${index ? 'L' : 'M'}${px},${py}`).join(' ')
               )
@@ -424,15 +459,24 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
             />
           ) : null}
           <g transform={`translate(${dx},${dy})`}>
-            <path
-              data-annotation-part="ruler-line"
-              d={linePath}
-              stroke={lineColor}
-              fill="none"
-              strokeWidth={lineWidth}
-              strokeLinecap={lineStyle?.cap ?? 'round'}
-              strokeDasharray={getAnnotationLineDashArray(lineStyle, lineWidth)}
-            />
+            {arrowSize ? (
+              <path
+                data-annotation-part="ruler-arrows"
+                d={getRulerArrowsPath(drawnPaths, arrowSize, viewport, x + dx, y + dy)}
+                stroke="none"
+                fill={lineColor}
+              />
+            ) : (
+              <path
+                data-annotation-part="ruler-line"
+                d={linePath}
+                stroke={lineColor}
+                fill="none"
+                strokeWidth={lineWidth}
+                strokeLinecap={lineStyle?.cap ?? 'round'}
+                strokeDasharray={getAnnotationLineDashArray(lineStyle, lineWidth)}
+              />
+            )}
             {lineMarkers.map(({end, geometry, x: px, y: py, angle}) => (
               <path
                 key={end}

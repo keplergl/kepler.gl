@@ -72,7 +72,8 @@ export type RulerStyle = {
   endLabel: string;
 };
 
-export type AnnotationLineDash = 'solid' | 'dashed' | 'dotted' | 'dashDot' | 'longDash';
+/** `arrows` draws no stroke: a row of arrowheads points along the path, from start to end. */
+export type AnnotationLineDash = 'solid' | 'dashed' | 'dotted' | 'dashDot' | 'longDash' | 'arrows';
 
 /** A solid decoration at a line end; arrows point away from the line. */
 export type AnnotationLineMarker = 'none' | 'arrow' | 'openArrow' | 'tick' | 'dot';
@@ -89,6 +90,12 @@ export type AnnotationLineStyle = {
   endMarker?: AnnotationLineMarker;
   /** Multiplies marker size, which otherwise scales with lineWidth. Omitted means 1. */
   markerScale?: number;
+  /** Multiplies the size of `arrows`, which otherwise scales with lineWidth. Omitted means 1. */
+  arrowScale?: number;
+  /** Multiplies the breadth of `arrows` across the path, not their length. Omitted means 1. */
+  arrowWidth?: number;
+  /** Gap between `arrows`, in arrow lengths. Omitted means 1. */
+  arrowSpacing?: number;
 };
 
 export type BaseAnnotation = {

@@ -1064,6 +1064,31 @@ test('bends ruler segments into arcs, lists them and straightens them with an em
   ).toMatchObject({success: false});
 });
 
+test('draws a ruler as arrows and drops their settings with the arrows', async () => {
+  let {context} = setup();
+  const lineStyle = {dash: 'arrows', arrowScale: 2, arrowWidth: 0.5, arrowSpacing: 3};
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [1, 0],
+      lineStyle
+    })
+  ).toMatchObject({success: true, data: {lineStyle}});
+  ({context} = roundTrip(context));
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {
+      id: text.id,
+      lineStyle: {arrowScale: 100}
+    })
+  ).toMatchObject({success: false});
+  const dashed = await execute(getUpdateAnnotationCommand(context), {
+    id: text.id,
+    lineStyle: {dash: 'dashed'}
+  });
+  expect(dashed.data.lineStyle).toEqual({dash: 'dashed', dashScale: 1, cap: 'round'});
+});
+
 test('adds ruler end markers, keeps them through partial patches and removes them', async () => {
   let {context} = setup();
   expect(
