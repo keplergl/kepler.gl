@@ -163,6 +163,14 @@ describe('AnnotationManager placement', () => {
     bearing: 30
   };
 
+  test('keeps right and left dashboard captions visible across the swipe divider', () => {
+    const {store} = renderSplitPanel({...swipeMap, swipeComparePercentage: 50});
+    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Dashboard'}));
+    const items = store.getActions().map(action => action.config);
+    expect(items).toHaveLength(4);
+    expect(items.every(item => item.showOnBothMaps)).toBe(true);
+  });
   test.each([
     [25, 200],
     [75, 600]
@@ -580,15 +588,25 @@ describe('AnnotationManager line width slider', () => {
 });
 
 describe('AnnotationManager selectors', () => {
-  const renderCaption = (changes: Partial<Annotation> = {}, withDatasets = true) => {
+  const renderCaption = (
+    changes: Partial<Annotation> = {},
+    withDatasets = true,
+    layers: any[] = [],
+    filters: any[] = []
+  ) => {
     const state = makeState(true, true);
     const store = mockStore({
       ...state,
       visState: {
         ...state.visState,
         annotations: [{...state.visState.annotations[0], kind: AnnotationKind.TEXT, ...changes}],
+        layers,
+        filters,
         datasets: withDatasets
-          ? {first: {id: 'first', label: 'Monarchs'}, second: {id: 'second', label: 'Sightings'}}
+          ? {
+              first: {id: 'first', label: 'Monarchs', fields: [{name: 'income', type: 'integer'}]},
+              second: {id: 'second', label: 'Sightings'}
+            }
           : {}
       }
     });
@@ -717,6 +735,99 @@ describe('AnnotationManager selectors', () => {
     fireEvent.blur(input);
     expect(input).toHaveValue('MMM YYYY');
     expect(store.getActions()).toEqual([]);
+  });
+
+  test.each([
+    ['Minimal', 2],
+    ['Editorial', 6],
+    ['Dashboard', 4],
+    ['Cinematic', 3]
+  ] as const)('adds editable %s annotations without replacing existing ones', (template, n) => {
+    const store = renderCaption();
+    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
+    fireEvent.click(screen.getByRole('button', {name: template}));
+    const actions = store.getActions();
+    expect(actions).toHaveLength(n);
+    for (const action of actions) {
+      expect(action.type).toEqual(VisStateActions.addAnnotation().type);
+      expect(action.config).toMatchObject({
+        kind: AnnotationKind.TEXT,
+        viewport: {anchor: expect.any(String)},
+        editorState: {root: {type: 'root'}}
+      });
+    }
+    if (template === 'Dashboard')
+      expect(actions.some(action => action.config.readout?.dataId === 'first')).toBe(true);
+  });
+  test('manual and template progress use the layer-only export duration', () => {
+    const layers = [
+      {
+        id: 'l',
+        config: {
+          label: 'Ridge',
+          isVisible: true,
+          propertyTransitions: {
+            opacity: [
+              {
+                id: 'fade',
+                startTimeMs: 0,
+                endTimeMs: 10000,
+                startValue: 0,
+                endValue: 1,
+                easing: 'linear'
+              }
+            ]
+          }
+        }
+      }
+    ];
+    const store = renderCaption({viewport}, true, layers);
+    fireEvent.keyDown(screen.getByRole('button', {name: 'Content'}), {key: 'Enter'});
+    fireEvent.click(screen.getByText('Progress'));
+    expect(store.getActions()[0]).toEqual(
+      VisStateActions.updateAnnotation('ruler-1', {readout: {type: 'progress', durationMs: 10000}})
+    );
+    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Dashboard'}));
+    expect(
+      store
+        .getActions()
+        .slice(1)
+        .find(action => action.config.readout?.type === 'progress')?.config.readout.durationMs
+    ).toBe(10000);
+  });
+
+  test('choosing a numeric aggregation keeps its dataset and field', () => {
+    const readout = {
+      type: 'aggregate' as const,
+      dataId: 'first',
+      field: 'income',
+      operation: 'sum' as const
+    };
+    const store = renderCaption({viewport, readout});
+    for (const name of ['Field', 'Operation', 'Scope', 'Format']) {
+      expect(screen.getByRole('button', {name})).toHaveAttribute('tabindex', '0');
+    }
+    fireEvent.click(screen.getByText('sum'));
+    fireEvent.click(screen.getByText('average'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {readout: {...readout, operation: 'average'}})
+    ]);
+  });
+
+  test('selects the other bound of the same numeric filter', () => {
+    const readout = {type: 'range', filterId: 'depth', property: 'rangeMin'} as const;
+    const store = renderCaption(
+      {viewport, readout},
+      true,
+      [],
+      [{id: 'depth', type: 'range', name: ['elevation'], value: [0, 4], domain: [-5, 4]}]
+    );
+    fireEvent.click(screen.getByText('elevation / Lower bound'));
+    fireEvent.click(screen.getByText('elevation / Upper bound'));
+    expect(store.getActions()).toEqual([
+      VisStateActions.updateAnnotation('ruler-1', {readout: {...readout, property: 'rangeMax'}})
+    ]);
   });
 
   test('changes the dataset used by a filtered count', () => {

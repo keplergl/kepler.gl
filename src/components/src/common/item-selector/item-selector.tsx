@@ -118,6 +118,7 @@ export type ItemSelectorProps<Option> = {
   CustomChickletComponent?: ComponentType<any>;
   intl: IntlShape;
   className?: string;
+  'aria-labelledby'?: string;
   reorderItems?: (newOrder: any) => void;
   showDropdownOnMount?: boolean;
 };
@@ -398,6 +399,7 @@ class ItemSelectorUnmemoized extends Component<
         ref={this.root}
         role={this.props.multiSelect ? undefined : 'button'}
         tabIndex={!this.props.multiSelect && !disabled ? 0 : undefined}
+        aria-labelledby={this.props['aria-labelledby']}
         aria-expanded={this.props.multiSelect ? undefined : this.state.showTypeahead}
         aria-disabled={this.props.multiSelect ? undefined : Boolean(disabled)}
         aria-invalid={this.props.isError || undefined}

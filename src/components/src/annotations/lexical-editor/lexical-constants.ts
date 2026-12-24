@@ -3,17 +3,10 @@
 
 export const LOW_PRIORITY_COMMAND = 1;
 
-export const FONT_FAMILY_OPTIONS = [
-  'Arial',
-  'Courier New',
-  'Georgia',
-  'Inter',
-  'Times New Roman',
-  'Trebuchet MS',
-  'Verdana'
-];
-
-export const DEFAULT_FONT_FAMILY = 'Inter';
+export {
+  ANNOTATION_FONT_FAMILIES as FONT_FAMILY_OPTIONS,
+  DEFAULT_ANNOTATION_FONT_FAMILY as DEFAULT_FONT_FAMILY
+} from '@kepler.gl/constants';
 
 export const FONT_SIZE_OPTIONS = [
   '10px',

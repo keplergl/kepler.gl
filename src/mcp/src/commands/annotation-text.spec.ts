@@ -71,6 +71,7 @@ const linkNode = (text: string, style = '', type = 'link') => ({
 test('builds native multiline rich text and describes its effective settings', () => {
   const annotation = {label: 'Hawaiʻi\nBig Island'};
   const state = buildAnnotationEditorState(annotation, {
+    fontFamily: 'Georgia',
     fontSize: 48,
     textColor: '#80CAFF',
     textAlign: 'right'
@@ -78,12 +79,14 @@ test('builds native multiline rich text and describes its effective settings', (
   expect(read(state).text).toBe(annotation.label);
   expect(describeAnnotationText({...annotation, editorState: state})).toEqual({
     fontWeight: 'normal',
+    fontFamily: 'Georgia',
     fontSize: 48,
     textColor: '#80CAFF',
     textAlign: 'right'
   });
   expect(describeAnnotationText(annotation)).toEqual({
     fontWeight: 'normal',
+    fontFamily: 'Inter',
     fontSize: 14,
     textColor: '#FFFFFF',
     textAlign: 'left'
@@ -124,6 +127,7 @@ test('style edits preserve rich text, links and unrelated CSS without mutating t
   ]);
   expect(describeAnnotationText({label: '', editorState: updated})).toEqual({
     fontWeight: null,
+    fontFamily: null,
     fontSize: 48,
     textColor: null,
     textAlign: 'center'
@@ -180,6 +184,7 @@ test('reports mixed sizes and alignment without claiming one effective value', (
   ]);
   expect(describeAnnotationText({label: '', editorState: saved})).toEqual({
     fontWeight: 'normal',
+    fontFamily: 'Inter',
     fontSize: null,
     textColor: '#FFFFFF',
     textAlign: null
@@ -204,6 +209,7 @@ test('styles empty paragraphs using native text nodes and reports their saved se
   expect(read(restored).text).toBe('');
   expect(describeAnnotationText({label: '', editorState: restored})).toEqual({
     fontWeight: 'normal',
+    fontFamily: 'Inter',
     fontSize: 36,
     textColor: '#80CAFF',
     textAlign: 'center'
@@ -217,6 +223,7 @@ test('styles empty paragraphs using native text nodes and reports their saved se
   ]);
   expect(describeAnnotationText({label: '', editorState: mixed})).toEqual({
     fontWeight: 'normal',
+    fontFamily: 'Inter',
     fontSize: null,
     textColor: null,
     textAlign: 'center'
@@ -230,6 +237,7 @@ test('reads saved empty paragraph styling and includes it when detecting mixed v
   ]);
   expect(describeAnnotationText({label: '', editorState: saved})).toEqual({
     fontWeight: 'normal',
+    fontFamily: 'Inter',
     fontSize: null,
     textColor: null,
     textAlign: 'center'
@@ -238,6 +246,7 @@ test('reads saved empty paragraph styling and includes it when detecting mixed v
   expect(updated.root.children[0].textStyle).toBe(saved.root.children[0].textStyle);
   expect(describeAnnotationText({label: '', editorState: updated})).toEqual({
     fontWeight: 'normal',
+    fontFamily: 'Inter',
     fontSize: 48,
     textColor: null,
     textAlign: 'center'

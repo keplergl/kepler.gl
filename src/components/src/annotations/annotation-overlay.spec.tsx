@@ -170,6 +170,53 @@ test('dragging a caption changes its margins without moving its geographic ancho
 });
 
 describe('AnnotationOverlay opacity animation', () => {
+  test('shows only the opening caption before playback and keeps faded captions editable', () => {
+    const captions: Annotation[] = ['first', 'next'].map((id, index) => ({
+      ...makeLegacyAnnotation(AnnotationKind.TEXT),
+      id,
+      label: id,
+      viewport: {anchor: 'bottom-left', margin: [12, 12]},
+      propertyTransitions: {
+        opacity: [
+          {
+            id: 'fade',
+            startTimeMs: 1000,
+            endTimeMs: 2000,
+            startValue: 1 - index,
+            endValue: index,
+            easing: 'linear'
+          }
+        ]
+      }
+    }));
+    const props = {
+      annotations: captions,
+      showOpeningOpacity: true,
+      selectedAnnotationId: null,
+      isEditingAnnotationText: false,
+      isAnnotationMode: false,
+      mapIndex: 0,
+      viewport,
+      updateAnnotation: jest.fn(),
+      setSelectedAnnotation: jest.fn()
+    };
+    const {container, rerender} = renderWithTheme(<AnnotationOverlay {...props} />);
+    const caption = (id: string) => container.querySelector(`[data-annotation-id="${id}"]`);
+    expect(caption('first')).toBeVisible();
+    expect(caption('next')).not.toBeVisible();
+    rerender(<AnnotationOverlay {...props} animationTimeMs={2100} />);
+    expect(caption('first')).not.toBeVisible();
+    expect(caption('next')).toBeVisible();
+    rerender(<AnnotationOverlay {...props} animationTimeMs={null} />);
+    expect(caption('next')).not.toBeVisible();
+    rerender(<AnnotationOverlay {...props} showOpeningOpacity={false} />);
+    expect(caption('first')).toBeVisible();
+    expect(caption('next')).toBeVisible();
+    rerender(<AnnotationOverlay {...props} isAnnotationMode />);
+    expect(caption('first')).toBeVisible();
+    expect(caption('next')).toBeVisible();
+  });
+
   test.each([
     AnnotationKind.TEXT,
     AnnotationKind.POINT,

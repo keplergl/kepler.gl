@@ -65,6 +65,8 @@ export type AnnotationOverlayProps = {
   getAnnotationOpacity?: (annotationId: string) => number;
   /** Elapsed presentation time; omitted outside animation preview or export. */
   animationTimeMs?: number | null;
+  /** Preview the first fade values on a map with a tour before playback starts. */
+  showOpeningOpacity?: boolean;
   selectedAnnotationId: string | null;
   isEditingAnnotationText: boolean;
   isAnnotationMode: boolean;
@@ -84,6 +86,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   readoutValues,
   getAnnotationOpacity = () => 1,
   animationTimeMs,
+  showOpeningOpacity = false,
   selectedAnnotationId,
   isEditingAnnotationText,
   isAnnotationMode,
@@ -96,10 +99,15 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   updateAnnotation: onUpdateAnnotation,
   setSelectedAnnotation: onSetSelectedAnnotation
 }) => {
+  // Before playback, overlapping captions should match the opening frame.
+  // Keep faded annotations selectable while authoring outside a preview.
+  const opacityTime =
+    animationTimeMs ??
+    (showOpeningOpacity && !isAnnotationMode && !isEditingAnnotationText ? 0 : null);
   const getOpacity = useCallback(
     (annotation: Annotation) =>
-      getAnnotationOpacity(annotation.id) * getLayerOpacityFactor(annotation, animationTimeMs),
-    [getAnnotationOpacity, animationTimeMs]
+      getAnnotationOpacity(annotation.id) * getLayerOpacityFactor(annotation, opacityTime),
+    [getAnnotationOpacity, opacityTime]
   );
   const annotationsToRender = useMemo(
     () =>

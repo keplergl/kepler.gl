@@ -906,15 +906,18 @@ function replaceAnnotationDatasetIds(
   dataIdToUse: string
 ): Annotation[] | null {
   const replaced = annotations?.flatMap(annotation => {
+    const {readout} = annotation;
     const replaceReadout =
-      annotation.readout?.type === 'count' && annotation.readout.dataId === dataId;
+      (readout?.type === 'count' || readout?.type === 'aggregate') && readout.dataId === dataId
+        ? {...readout, dataId: dataIdToUse}
+        : undefined;
     const elevation = annotation.kind === AnnotationKind.POINT ? annotation.elevation : undefined;
     const field = elevation?.field;
     if (!replaceReadout && field?.dataId !== dataId) return [];
     return [
       {
         ...annotation,
-        ...(replaceReadout ? {readout: {type: 'count' as const, dataId: dataIdToUse}} : {}),
+        ...(replaceReadout ? {readout: replaceReadout} : {}),
         ...(elevation && field?.dataId === dataId
           ? {elevation: {...elevation, field: {...field, dataId: dataIdToUse}}}
           : {})

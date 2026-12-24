@@ -3,6 +3,12 @@
 
 // UTILS
 export {
+  buildAnnotationEditorState,
+  describeAnnotationText,
+  getAnnotationText
+} from './annotation-text';
+export {presentationTemplates, makePresentation, legacyReliefCaptions} from './presentation';
+export {
   DEFAULT_RULER_STYLE,
   normalizeRulerStyle,
   normalizeRulerWaypoints,
