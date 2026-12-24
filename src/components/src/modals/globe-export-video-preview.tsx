@@ -6,11 +6,12 @@ import DeckGL from '@deck.gl/react';
 import type {Deck, DeckProps, MapViewState} from '@deck.gl/core';
 import styled from 'styled-components';
 
-import {getStarsBackgroundStyle} from '@kepler.gl/deckgl-layers';
+import {getStarsBackgroundStyle, type GlobeAttribution} from '@kepler.gl/deckgl-layers';
 import {DeckAdapter} from '@hubble.gl/core';
 import {EXPORT_DECK_DEVICE_PROPS, getGlobeExportLayers} from './hubble-utils';
 
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
+import {ExportAttribution} from '../map/export-attribution';
 import {VideoAnnotationOverlay} from './video-annotation-overlay';
 
 const PreviewContainer = styled.div<{
@@ -46,6 +47,10 @@ export type GlobeExportVideoPreviewProps = {
   mapProps?: Record<string, any>;
   /** Tileable star-field data URL, matching the live globe map CSS background. */
   starsImage?: string | null;
+  /** Basemap credits, laid out for `outputSize` and scaled down to the preview. */
+  attributions?: GlobeAttribution[];
+  /** Encoded frame size. `resolution` drops to the preview size during playback. */
+  outputSize?: [number, number];
 };
 
 /**
@@ -99,7 +104,8 @@ export class GlobeExportVideoPreview extends Component<GlobeExportVideoPreviewPr
       backgroundColor,
       mapData,
       mapProps,
-      starsImage
+      starsImage,
+      outputSize = resolution
     } = this.props;
     const {width, height} = this._getContainer();
     const deck = this.deckRef.current;
@@ -157,6 +163,12 @@ export class GlobeExportVideoPreview extends Component<GlobeExportVideoPreviewPr
           useDevicePixels={pixelRatio}
           width={width}
           height={height}
+        />
+        <ExportAttribution
+          attributions={this.props.attributions ?? []}
+          outputWidth={outputSize[0]}
+          outputHeight={outputSize[1]}
+          displayWidth={width}
         />
         <VideoAnnotationOverlay
           frame={{

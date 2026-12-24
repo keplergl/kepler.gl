@@ -26,6 +26,7 @@ import {getDataTimeTracks} from '../animation/data-time';
 import ExportVideoModalFactory from './export-video-modal';
 import {getAnimatableFilters, isDualViewMode} from './hubble-utils';
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
+import {drawExportAttribution} from '../map/export-attribution';
 import {compositeVideoAnnotations} from './video-annotation-overlay';
 
 export type PreviewFrameOptions = {
@@ -301,6 +302,13 @@ export async function renderPreviewFrame(
           // Freeze the WebGL buffer synchronously inside the native render callback.
           context.drawImage(source, 0, 0, options.width, options.height);
           const frameData = panel.props.mapData;
+          drawExportAttribution(
+            context,
+            // Hubble's flat-map panel has no basemap credits.
+            panel.getAttributions?.() ?? [],
+            canvas.width,
+            canvas.height
+          );
           void compositeVideoAnnotations(
             canvas,
             isSplitCapture

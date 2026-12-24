@@ -30,6 +30,7 @@ import {FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {parseSetCameraType, scaleToVideoExport, getResolutionSetting} from './hubble-utils';
 import {getCameraTourDuration} from '@kepler.gl/utils';
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
+import {drawExportAttribution, getVideoExportAttributions} from '../map/export-attribution';
 import {createAnnotationVideoEncoder} from './video-annotation-encoder';
 import {
   CAMERA_TOUR_PRESET,
@@ -264,6 +265,12 @@ export class GlobeExportVideoPanelContainer extends Component<
       {start: 0, end: durationMs, framerate: 30},
       this.props.programmaticExport
     );
+  }
+
+  /** Credits for the basemap in the preview and in every encoded frame. */
+  getAttributions() {
+    const {mapData, mapProps} = this.props;
+    return getVideoExportAttributions(mapData, mapProps?.mapboxApiAccessToken);
   }
 
   getEncoder() {
@@ -540,6 +547,7 @@ export class GlobeExportVideoPanelContainer extends Component<
                 drawStarsBackground(offCtx, width, height, this.state.viewState!);
               }
               offCtx.drawImage(deckCanvas, 0, 0, width, height);
+              drawExportAttribution(offCtx, this.getAttributions(), width, height);
             }
 
             encoder
@@ -631,7 +639,8 @@ export class GlobeExportVideoPanelContainer extends Component<
     } = this.state;
 
     const timecode = this.getTimecode();
-    let canvasSize = this.getCanvasSize();
+    const outputSize = this.getCanvasSize();
+    let canvasSize = outputSize;
     if (previewing) {
       canvasSize = this._getContainer();
     }
@@ -657,6 +666,8 @@ export class GlobeExportVideoPanelContainer extends Component<
             setViewState={this.setViewState}
             exportVideoWidth={exportVideoWidth}
             resolution={[canvasSize.width, canvasSize.height]}
+            outputSize={[outputSize.width, outputSize.height]}
+            attributions={this.getAttributions()}
             viewState={viewState!}
             rendering={rendering}
             saving={saving}

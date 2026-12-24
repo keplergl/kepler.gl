@@ -27,7 +27,10 @@ export type CustomGlobeBasemap = {
    * Kepler renders the globe depth disk, surface, atmosphere and regular data layers.
    */
   getLayers: (context: GlobeBasemapContext) => readonly Layer[];
-  /** Attribution links for the custom data provider, displayed instead of the stock tile credits. */
+  /**
+   * Attribution links for the custom data provider, displayed instead of the stock tile credits.
+   * Image and video exports show the labels as text.
+   */
   attributions?: GlobeAttribution[];
 };
 
