@@ -270,15 +270,19 @@ export default class DonutLayer extends Layer {
       : getPosition;
   }
 
-  updateLayerMeta(dataset: KeplerTable, getPosition) {
+  private updateGeojsonPositions(dataset?: KeplerTable) {
     this.dataToFeature =
-      this.config.columnMode === COLUMN_MODE_GEOJSON
+      dataset && this.config.columnMode === COLUMN_MODE_GEOJSON && this.hasAllColumns()
         ? this.geojsonPositions(
             dataset.dataContainer,
             this.config.columns.geojson,
             dataset.dataRevision
           )
         : [];
+  }
+
+  updateLayerMeta(dataset: KeplerTable, getPosition) {
+    this.updateGeojsonPositions(dataset);
     getPosition = this.getParsedPositionAccessor(getPosition);
     let bounds: [number, number, number, number] | null = null;
     for (let index = 0; index < dataset.dataContainer.numRows(); index++) {
@@ -325,7 +329,8 @@ export default class DonutLayer extends Layer {
     if (!dataset || !this.hasAllColumns() || this.getCategories().length === 0) {
       // Clear triggers as well, so restoring a removed field/dataset rebuilds the points.
       this._oldDataUpdateTriggers = {};
-      this.dataToFeature = [];
+      // Polygon filters still need positions while no category is selected.
+      this.updateGeojsonPositions(dataset);
       this.updateMeta({bounds: null});
       return {data: []};
     }

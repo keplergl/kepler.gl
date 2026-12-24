@@ -37,6 +37,7 @@ import {
 } from '@kepler.gl/reducers';
 import {StateWFiles} from 'test/helpers/mock-state';
 import {LayerClasses} from '../index';
+import {getCentroidFromGeometry} from '../geojson-layer/geojson-utils';
 import DonutLayer from './donut-layer';
 import DonutExtension from './donut-extension';
 import {
@@ -358,10 +359,13 @@ describe('GeoJSON column mode', () => {
         [0, 0],
         [4, 0],
         [4, 4],
-        [0, 4]
+        [0, 4],
+        [0, 0]
       ]
     ]
   };
+  // Same centroid as the Heatmap, Grid and other position layers.
+  const polygonCentroid = getCentroidFromGeometry(polygon);
   const line = {
     type: 'LineString',
     coordinates: [
@@ -404,9 +408,9 @@ describe('GeoJSON column mode', () => {
     expect(data.map(({index, position, values}) => ({index, position, values}))).toEqual([
       {index: 0, position: [1, 2], values: [30, 70]},
       {index: 1, position: [12, 11], values: [10, 15]},
-      {index: 2, position: [2, 2], values: [1, 9]}
+      {index: 2, position: polygonCentroid, values: [1, 9]}
     ]);
-    expect(layer.meta.bounds).toEqual([1, 2, 12, 11]);
+    expect(layer.meta.bounds).toEqual([1, polygonCentroid?.[1], 12, 11]);
   });
 
   test('reads native GeoArrow geometries', () => {
@@ -469,11 +473,16 @@ describe('GeoJSON column mode', () => {
     };
     layer.updateLayerVisConfig({composition: {categories: []}});
     layer.formatLayerData(datasets);
+    // Later filters and category changes reuse the parsed positions.
+    const readCell = jest.spyOn(dataset.dataContainer, 'valueAt');
     expect(matches()).toEqual([0, 2]);
+    expect(readCell).not.toHaveBeenCalled();
+    const positions = layer.dataToFeature;
 
     layer.updateLayerVisConfig({composition: {categories}});
     layer.formatLayerData(datasets);
     expect(matches()).toEqual([0, 2]);
+    expect(layer.dataToFeature).toBe(positions);
   });
 
   test('keeps the geometry column when switching from a Polygon layer', async () => {
@@ -510,7 +519,7 @@ describe('GeoJSON column mode', () => {
 
     layer.updateLayerConfig({columnMode: 'geojson'});
     layerData = layer.formatLayerData(datasets, layerData);
-    expect(layerData.data[0].position).toEqual([2, 2]);
+    expect(layerData.data[0].position).toEqual(polygonCentroid);
 
     layer.updateLayerConfig({columnMode: 'points'});
     layerData = layer.formatLayerData(datasets, layerData);
