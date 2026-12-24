@@ -468,6 +468,7 @@ export type {
 } from './common/data-table/option-dropdown';
 export type {DndContextComponent, DndContextProps} from './dnd-context';
 export type {FeatureActionPanelProps} from './editor/feature-action-panel';
+export type {TimeWidgetTopProps, TimeWidgetPlotUpdater} from './filters/types';
 export type {PlaybackControlsProps} from './common/animation-control/playback-controls';
 export type {MapContainerProps} from './map-container';
 export type {MapControlProps} from './map/map-control';
