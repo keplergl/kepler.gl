@@ -119,10 +119,12 @@ export type ColorBreaksPanelProps = {
   dataset: KeplerTable | undefined;
   colorField: Field;
   isCustomBreaks: boolean;
-  allBins: Bin[];
-  filteredBins: Bin[];
-  isFiltered: boolean;
-  histogramDomain: number[];
+  /** Shows the breaks and available histogram without editing controls. */
+  readOnly?: boolean;
+  allBins?: Bin[];
+  filteredBins?: Bin[];
+  isFiltered?: boolean;
+  histogramDomain?: number[];
   ordinalDomain: number[] | string[];
   setColorUI: SetColorUIFunc;
   onScaleChange: (v: string, visConfg?: Record<string, any>) => void;
@@ -146,9 +148,10 @@ function ColorBreaksPanelFactory(
     dataset,
     colorField,
     isCustomBreaks,
+    readOnly = false,
     allBins,
     filteredBins,
-    isFiltered,
+    isFiltered = false,
     histogramDomain,
     ordinalDomain,
     setColorUI,
@@ -157,7 +160,7 @@ function ColorBreaksPanelFactory(
     onCancel
   }) => {
     const {customPalette, showSketcher, colorRangeConfig} = colorUIConfig;
-    const isEditingCustomBreaks = Boolean(colorRangeConfig.customBreaks);
+    const isEditingCustomBreaks = !readOnly && Boolean(colorRangeConfig.customBreaks);
 
     // Once the editor is closed, the active range is the source of truth.
     // The temporary customPalette may be empty after loading a saved map.
@@ -211,6 +214,8 @@ function ColorBreaksPanelFactory(
       });
     }, [setColorUI, range, activeType]);
 
+    const onEdit = !readOnly && isCustomBreaks ? onClickEditCustomBreaks : null;
+
     const closeEditor = useCallback(() => {
       setColorUI({
         showSketcher: false,
@@ -262,16 +267,20 @@ function ColorBreaksPanelFactory(
 
     return (
       <ColorBreaksPanelWrapper>
-        {dataset && allBins.length > 1 && notOrdinalColorBreaks(currentBreaks) ? (
+        {dataset &&
+        allBins &&
+        allBins.length > 1 &&
+        histogramDomain &&
+        notOrdinalColorBreaks(currentBreaks) ? (
           <ColumnStatsChart
             colorField={colorField}
             dataset={dataset}
             colorBreaks={currentBreaks}
             allBins={allBins}
-            filteredBins={filteredBins}
+            filteredBins={filteredBins ?? allBins}
             isFiltered={isFiltered}
             histogramDomain={histogramDomain}
-            onChangedUpdater={onColumnStatsChartChanged}
+            onChangedUpdater={readOnly ? undefined : onColumnStatsChartChanged}
           />
         ) : null}
         <StyledColorBreaksPanel>
@@ -289,17 +298,11 @@ function ColorBreaksPanelFactory(
               onCancel={onClickCancel}
             />
           ) : notOrdinalColorBreaks(currentBreaks) ? (
-            <ColorBreaksDisplay
-              currentBreaks={currentBreaks}
-              onEdit={isCustomBreaks ? onClickEditCustomBreaks : null}
-            />
+            <ColorBreaksDisplay currentBreaks={currentBreaks} onEdit={onEdit} />
           ) : isCustomBreaks &&
             activeType === SCALE_TYPES.customOrdinal &&
             activePalette.colorMap ? (
-            <CategoricalColorDisplay
-              colorMap={activePalette.colorMap}
-              onEdit={onClickEditCustomBreaks}
-            />
+            <CategoricalColorDisplay colorMap={activePalette.colorMap} onEdit={onEdit} />
           ) : null}
         </StyledColorBreaksPanel>
       </ColorBreaksPanelWrapper>

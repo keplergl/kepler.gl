@@ -209,7 +209,7 @@ export type ColumnStatsChartWLoadingProps = {
   filteredBins: Bin[];
   isFiltered: boolean;
   histogramDomain: number[];
-  onChangedUpdater: (ticks: ColorBreak[]) => void;
+  onChangedUpdater?: (ticks: ColorBreak[]) => void;
 };
 
 export type ColumnStatsChartProps = {
@@ -218,7 +218,7 @@ export type ColumnStatsChartProps = {
   isFiltered: boolean;
   histogramDomain: number[];
   colorBreaks: ColorBreak[];
-  onChangedUpdater: (ticks: ColorBreak[]) => void;
+  onChangedUpdater?: (ticks: ColorBreak[]) => void;
 };
 function ColumnStatsChartFactory(
   HistogramPlot: ReturnType<typeof HistogramPlotFactory>
@@ -316,7 +316,7 @@ function ColumnStatsChartFactory(
 
     // update parent and sibling components when tick dragging ended
     const onTickChangedHandler = useCallback(() => {
-      onChangedUpdater(ticks);
+      onChangedUpdater?.(ticks);
     }, [onChangedUpdater, ticks]);
 
     return (
@@ -347,13 +347,15 @@ function ColumnStatsChartFactory(
             />
           </HistogramWrapper>
         </ColorChartWrapper>
-        <ColorChartTick
-          colors={domainColors.slice(0, -1)}
-          positions={tickPositions}
-          histogramWidth={histogramWidth}
-          onTickMoving={onTickMovingHandler}
-          onTickChanged={onTickChangedHandler}
-        />
+        {onChangedUpdater ? (
+          <ColorChartTick
+            colors={domainColors.slice(0, -1)}
+            positions={tickPositions}
+            histogramWidth={histogramWidth}
+            onTickMoving={onTickMovingHandler}
+            onTickChanged={onTickChangedHandler}
+          />
+        ) : null}
       </ColorChartContainer>
     );
   };
