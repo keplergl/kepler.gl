@@ -58,6 +58,7 @@ import {
   INITIAL_VIS_STATE,
   layerClickUpdater,
   layerHoverUpdater,
+  layerTypeChangeUpdater,
   mapClickUpdater,
   renderDeckGlLayer
 } from '@kepler.gl/reducers';
@@ -670,6 +671,79 @@ test('#IconLayer -> switching column mode moves the icons', async t => {
   layerData = layer.formatLayerData(datasets, layerData);
   t.deepEqual(layerData.getPosition(layerData.data[0]), [6, 5, 0], 'should use point columns');
   t.deepEqual(layer.meta.bounds, [6, 5, 6, 5], 'should restore bounds');
+  t.end();
+});
+
+test('#IconLayer -> changing layer type keeps the current position', async t => {
+  const real = {type: 'real', format: '', analyzerType: 'FLOAT'};
+  const changeToIcon = async ({type, columnMode, columns: names, iconName = 'icon'}) => {
+    const datasets = await createNewDataEntryMock({
+      info: {id: 'trips'},
+      data: {
+        fields: [
+          {name: 'pickup_lat', ...real},
+          {name: 'pickup_lng', ...real},
+          {name: 'dropoff_lat', ...real},
+          {name: 'dropoff_lng', ...real},
+          {name: iconName, type: 'string', format: '', analyzerType: 'STRING'},
+          {name: '_geojson', type: 'geojson', format: '', analyzerType: 'GEOMETRY'}
+        ],
+        rows: [[1, 2, 11, 12, 'place', {type: 'Point', coordinates: [30, 20]}]]
+      }
+    });
+    const {fields} = datasets.trips;
+    const oldLayer = new INITIAL_VIS_STATE.layerClasses[type]({
+      id: 'old',
+      dataId: 'trips',
+      ...(columnMode ? {columnMode} : {})
+    });
+    oldLayer.updateLayerConfig({
+      columns: {
+        ...oldLayer.config.columns,
+        ...Object.fromEntries(
+          Object.entries(names).map(([key, value]) => [
+            key,
+            {value, fieldIdx: fields.findIndex(field => field.name === value)}
+          ])
+        )
+      }
+    });
+    const {layers} = layerTypeChangeUpdater(
+      {...INITIAL_VIS_STATE, datasets, layers: [oldLayer], layerOrder: ['old'], layerData: [{}]},
+      {oldLayer, newType: 'icon'}
+    );
+    const {columnMode: mode, columns: cols} = layers[0].config;
+    return [mode, cols.lat.value, cols.lng.value, cols.geojson.value, cols.icon.value];
+  };
+  const dropoff = {lat: 'dropoff_lat', lng: 'dropoff_lng'};
+
+  for (const type of ['point', 'heatmap', 'hexagon']) {
+    t.deepEqual(
+      await changeToIcon({type, columns: dropoff}),
+      ['points', 'dropoff_lat', 'dropoff_lng', null, 'icon'],
+      `${type} should keep its coordinates instead of the first pair in the dataset`
+    );
+  }
+  t.deepEqual(
+    await changeToIcon({type: 'geojson', columns: {geojson: '_geojson'}}),
+    ['geojson', null, null, '_geojson', 'icon'],
+    'GeoJSON layer should keep its geometry column'
+  );
+  t.deepEqual(
+    await changeToIcon({type: 'hexagonId', columns: {}}),
+    ['points', 'pickup_lat', 'pickup_lng', null, 'icon'],
+    'a layer without a usable position should get the default columns'
+  );
+  t.deepEqual(
+    await changeToIcon({
+      type: 'point',
+      columnMode: 'neighbors',
+      columns: dropoff,
+      iconName: 'marker'
+    }),
+    ['points', 'dropoff_lat', 'dropoff_lng', null, null],
+    'should use a supported column mode when no icon column is found'
+  );
   t.end();
 });
 

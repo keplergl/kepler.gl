@@ -355,6 +355,30 @@ export default class IconLayer extends Layer {
     return this;
   }
 
+  assignConfigToLayer(
+    ...args: Parameters<Layer['assignConfigToLayer']>
+  ): ReturnType<Layer['assignConfigToLayer']> {
+    const [configToCopy, visConfigSettings, datasets, defaultLayerProps] = args;
+    // Other layers have no icon column. Fill it in, so that the position columns
+    // are kept instead of being replaced with the default ones of the dataset.
+    const defaultColumns = [
+      ...(defaultLayerProps?.props || []),
+      ...(defaultLayerProps?.altProps || [])
+    ][0]?.columns;
+    const columns = configToCopy.columns || {};
+    const icon = columns.icon?.value ? columns.icon : defaultColumns?.icon;
+    super.assignConfigToLayer(
+      icon ? {...configToCopy, columns: {...columns, icon}} : configToCopy,
+      visConfigSettings,
+      datasets,
+      defaultLayerProps
+    );
+    // The previous layer can use a column mode that icons do not have.
+    if (!SUPPORTED_COLUMN_MODES.some(({key}) => key === this.config.columnMode)) {
+      this.updateLayerConfig({columnMode: COLUMN_MODE_POINTS});
+    }
+  }
+
   get layerInfoModal() {
     const modal = {
       id: 'iconInfo',
