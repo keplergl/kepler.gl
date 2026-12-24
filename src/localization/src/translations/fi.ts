@@ -809,6 +809,8 @@ export default {
     switchToLightTheme: 'Vaihda vaaleaan teemaan',
     switchToDarkTheme: 'Vaihda tummaan teemaan',
     switchToSpaceTheme: 'Vaihda Space-teemaan',
+    enterFullscreen: 'Siirry koko näytön tilaan',
+    exitFullscreen: 'Poistu koko näytön tilasta',
     showAiAssistantPanel: 'Näytä AI-apuohjelman paneeli',
     hideAiAssistantPanel: 'Piilota AI-apuohjelman paneeli',
     hideLayerPanel: 'Piilota tasopaneeli',

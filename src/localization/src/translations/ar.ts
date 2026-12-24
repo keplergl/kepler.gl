@@ -816,6 +816,8 @@ export default {
     switchToLightTheme: 'التبديل إلى السمة الفاتحة',
     switchToDarkTheme: 'التبديل إلى السمة الداكنة',
     switchToSpaceTheme: 'التبديل إلى سمة الفضاء',
+    enterFullscreen: 'دخول وضع ملء الشاشة',
+    exitFullscreen: 'الخروج من وضع ملء الشاشة',
     showAiAssistantPanel: 'إظهار المساعد الذكي',
     hideAiAssistantPanel: 'إخفاء المساعد الذكي',
     hideLayerPanel: 'إخفاء لوحة الطبقات',

@@ -798,6 +798,8 @@ export default {
     switchToLightTheme: 'ライトテーマに切り替え',
     switchToDarkTheme: 'ダークテーマに切り替え',
     switchToSpaceTheme: 'スペーステーマに切り替え',
+    enterFullscreen: '全画面表示にする',
+    exitFullscreen: '全画面表示を終了',
     showAiAssistantPanel: 'AI アシスタントを表示',
     hideAiAssistantPanel: 'AI アシスタントを非表示',
     hideLayerPanel: 'レイヤパネルを非表示',

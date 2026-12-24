@@ -820,6 +820,8 @@ export default {
     switchToLightTheme: 'Canvia al tema clar',
     switchToDarkTheme: 'Canvia al tema fosc',
     switchToSpaceTheme: 'Canvia al tema espacial',
+    enterFullscreen: 'Entra a pantalla completa',
+    exitFullscreen: 'Surt de la pantalla completa',
     showAiAssistantPanel: "Mostra l'assistent d'IA",
     hideAiAssistantPanel: "Amaga l'assistent d'IA",
     hideLayerPanel: 'Amaga el panell de capes',

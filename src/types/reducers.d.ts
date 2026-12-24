@@ -670,6 +670,7 @@ export type MapControls = {
   annotation?: MapControlItem;
   chart?: MapControlItem;
   viewportJson?: MapControlItem;
+  fullscreen?: MapControlItem;
   mapInfo?: MapControlItem;
   sqlPanel?: MapControlItem;
   aiAssistant?: MapControlItem;

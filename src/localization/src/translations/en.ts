@@ -812,6 +812,8 @@ export default {
     switchToLightTheme: 'Switch to light theme',
     switchToDarkTheme: 'Switch to dark theme',
     switchToSpaceTheme: 'Switch to space theme',
+    enterFullscreen: 'Enter full screen',
+    exitFullscreen: 'Exit full screen',
     showAiAssistantPanel: 'Show AI Assistant',
     hideAiAssistantPanel: 'Hide AI Assistant',
     hideLayerPanel: 'Hide layer panel',

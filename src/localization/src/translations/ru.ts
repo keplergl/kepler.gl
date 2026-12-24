@@ -811,6 +811,8 @@ export default {
     switchToLightTheme: 'Переключить на светлую тему',
     switchToDarkTheme: 'Переключить на тёмную тему',
     switchToSpaceTheme: 'Переключить на космическую тему',
+    enterFullscreen: 'Во весь экран',
+    exitFullscreen: 'Выйти из полноэкранного режима',
     showAiAssistantPanel: 'Показать ИИ-ассистента',
     hideAiAssistantPanel: 'Скрыть ИИ-ассистента',
     hideLayerPanel: 'Скрыть панель слоев',
