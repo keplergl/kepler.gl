@@ -5789,6 +5789,74 @@ test('#visStateReducer -> REMOVE_DATASET refilters datasets left in a synced fil
   t.end();
 });
 
+test('#visStateReducer -> REMOVE_DATASET w synced filter keeps valid state', async t => {
+  const makeDataset = async (id, rows) => {
+    const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
+    await dataset.importData({data: processCsvData(['lat,lng,time,value', ...rows].join('\n'))});
+    return dataset;
+  };
+  const datasets = {
+    a: await makeDataset('a', ['1,1,2020-01-01 00:00:00,5', '2,2,2020-01-08 00:00:00,25']),
+    b: await makeDataset('b', ['4,4,2020-01-11 00:00:00,1', '5,5,2020-01-25 00:00:00,2'])
+  };
+  const point = new PointLayer({id: 'point-a', dataId: 'a'});
+  point.config.columns.lat = {value: 'lat', fieldIdx: 0};
+  point.config.columns.lng = {value: 'lng', fieldIdx: 1};
+
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [point],
+    layerOrder: [point.id],
+    layerData: [point.formatLayerData(datasets)]
+  };
+  const update = action => {
+    state = reducer(state, action);
+  };
+
+  update(
+    VisStateActions.layerVisualChannelConfigChange(
+      state.layers[0],
+      {colorField: datasets.a.getColumnField('value')},
+      'color'
+    )
+  );
+  update(VisStateActions.layerConfigChange(state.layers[0], {colorDomain: [0, 999]}));
+
+  update(VisStateActions.addFilter('a'));
+  update(VisStateActions.setFilter(0, 'name', 'time'));
+  // The panel hides datasets that are already synced, but actions can add one twice.
+  update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 1));
+  update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 2));
+  // A filter that lists only the removed dataset.
+  update(VisStateActions.addFilter('b'));
+  update(VisStateActions.setFilter(1, 'name', 'time'));
+  update(VisStateActions.setFilter(1, ['dataId', 'name'], ['b', 'time'], 1));
+  t.deepEqual(
+    state.filters.map(f => f.dataId),
+    [
+      ['a', 'b', 'b'],
+      ['b', 'b']
+    ],
+    'filters list the dataset more than once'
+  );
+
+  update(VisStateActions.removeDataset('b'));
+
+  t.deepEqual(
+    state.filters.map(f => [f.dataId, f.name]),
+    [[['a'], ['time']]],
+    'removes every reference to the dataset'
+  );
+  t.deepEqual(state.layers[0].config.colorDomain, [0, 999], 'keeps a custom color domain');
+
+  const value = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 4)];
+  update(VisStateActions.setFilter(0, 'value', value));
+  t.deepEqual(state.filters[0].value, value, 'the filter can still be edited');
+
+  t.end();
+});
+
 test('#visStateReducer -> SPLIT_MAP: TOGGLE', t => {
   const layer0 = new ArcLayer({id: 'a', dataId: 'puppy_0', isVisible: true});
   const layer1 = new ArcLayer({id: 'b', dataId: 'puppy_0', isVisible: false});
