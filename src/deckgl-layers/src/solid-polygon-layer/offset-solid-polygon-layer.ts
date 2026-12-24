@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {UpdateParameters} from '@deck.gl/core';
 import {SolidPolygonLayer, SolidPolygonLayerProps} from '@deck.gl/layers';
 
 import {editShader, insertBefore} from '../layer-utils/shader-utils';
@@ -59,6 +60,37 @@ export default class OffsetSolidPolygonLayer<DataT = any> extends SolidPolygonLa
         accessor: 'getElevationOffset'
       }
     });
+    this.setState({tessellationResolution: this.context.viewport.resolution});
+  }
+
+  /**
+   * The globe view cuts polygons along a grid and the flat map does not. deck.gl only notices
+   * the switch in PathLayer. Binary polygons are already triangulated, so they have no work here.
+   */
+  private isTessellationOutdated(): boolean {
+    const {tessellationResolution} = this.state as {tessellationResolution?: number};
+    return this.props._normalize && tessellationResolution !== this.context.viewport.resolution;
+  }
+
+  shouldUpdateState(params: UpdateParameters<this>): boolean {
+    return super.shouldUpdateState(params) || this.isTessellationOutdated();
+  }
+
+  protected updateGeometry(params: UpdateParameters<this>): void {
+    if (!this.isTessellationOutdated()) {
+      super.updateGeometry(params);
+      return;
+    }
+    // Rebuild every polygon, even when only some of the data changed.
+    super.updateGeometry({
+      ...params,
+      changeFlags: {
+        ...params.changeFlags,
+        dataChanged: false,
+        updateTriggersChanged: {all: true}
+      }
+    });
+    this.setState({tessellationResolution: this.context.viewport.resolution});
   }
 }
 
