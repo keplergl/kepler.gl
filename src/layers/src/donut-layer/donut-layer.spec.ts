@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {Float64, Int64, Table, vectorFromArray} from 'apache-arrow';
+import {
+  Field as ArrowField,
+  FixedSizeList,
+  Float64,
+  Int64,
+  List,
+  Table,
+  vectorFromArray
+} from 'apache-arrow';
 import Supercluster from 'supercluster';
 import {TextLayer} from '@deck.gl/layers';
 import {
@@ -12,7 +20,13 @@ import {
 } from '@kepler.gl/table';
 import {processArrowBatches} from '@kepler.gl/processors';
 import {EnhancedMultiIconLayer} from '@kepler.gl/deckgl-layers';
-import {EDITOR_AVAILABLE_LAYERS, FILTER_TYPES, MAX_GPU_FILTERS} from '@kepler.gl/constants';
+import {
+  EDITOR_AVAILABLE_LAYERS,
+  FILTER_TYPES,
+  GEOARROW_EXTENSIONS,
+  GEOARROW_METADATA_KEY,
+  MAX_GPU_FILTERS
+} from '@kepler.gl/constants';
 import {getDefaultFilter, getPolygonFilterFunctor} from '@kepler.gl/utils';
 import SchemaManager, {VisState} from '@kepler.gl/schemas';
 import {
@@ -51,7 +65,7 @@ const categories = ['bus', 'car'].map((field, index) => ({
   color: DONUT_COLORS[index]
 }));
 
-async function setup(data = {fields, rows}) {
+async function setup(data: {fields: any[]; rows: any[][]} = {fields, rows}) {
   const dataset = new KeplerTable({info: {id: 'donut-test'}, color: [0, 0, 0]});
   await dataset.importData({data});
   dataset.gpuFilter = getGpuFilterProps([], dataset.id, dataset.fields);
@@ -334,6 +348,174 @@ test('CPU, polygon and GPU filtering preserve original indices, category colors 
   );
   expect(contains({index: 0})).toBe(true);
   expect(contains({index: 1})).toBe(false);
+});
+
+describe('GeoJSON column mode', () => {
+  const polygon = {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4]
+      ]
+    ]
+  };
+  const line = {
+    type: 'LineString',
+    coordinates: [
+      [10, 10],
+      [14, 12]
+    ]
+  };
+  const geojsonData = {
+    fields: [
+      {name: '_geojson', type: 'geojson', analyzerType: 'GEOMETRY'},
+      {name: 'bus', type: 'real'},
+      {name: 'car', type: 'real'}
+    ],
+    rows: [
+      [{type: 'Point', coordinates: [1, 2, 30]}, 30, 70],
+      [JSON.stringify(line), 10, 15],
+      [polygon, 1, 9],
+      [null, 5, 5],
+      [{type: 'Polygon', coordinates: []}, 5, 5]
+    ]
+  };
+  const inPolygon = {
+    value: {type: 'Feature', properties: {}, geometry: polygon}
+  };
+
+  async function setupGeojson() {
+    const {dataset, datasets} = await setup(geojsonData);
+    const [defaults] = DonutLayer.findDefaultLayerProps(dataset).altProps;
+    const layer = new DonutLayer({dataId: dataset.id, ...defaults});
+    layer.updateLayerVisConfig({composition: {categories}});
+    return {layer, dataset, datasets};
+  }
+
+  test('draws one donut per feature at its point or centroid', async () => {
+    const {layer, datasets} = await setupGeojson();
+    expect(layer.config.columnMode).toBe('geojson');
+    expect(layer.hasAllColumns()).toBe(true);
+
+    const {data} = layer.formatLayerData(datasets);
+    expect(data.map(({index, position, values}) => ({index, position, values}))).toEqual([
+      {index: 0, position: [1, 2], values: [30, 70]},
+      {index: 1, position: [12, 11], values: [10, 15]},
+      {index: 2, position: [2, 2], values: [1, 9]}
+    ]);
+    expect(layer.meta.bounds).toEqual([1, 2, 12, 11]);
+  });
+
+  test('reads native GeoArrow geometries', () => {
+    const dataset = new KeplerTable({
+      info: {id: 'native-geometry'},
+      color: [0, 0, 0]
+    }).updateSchema({
+      fields: [
+        {
+          name: 'geometry',
+          type: 'geoarrow',
+          analyzerType: 'GEOMETRY',
+          metadata: new Map([[GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.LINESTRING]])
+        },
+        {name: 'bus', type: 'real'},
+        {name: 'car', type: 'real'}
+      ],
+      cols: [
+        vectorFromArray(
+          [
+            [
+              [10, 10],
+              [14, 12]
+            ]
+          ],
+          new List(
+            new ArrowField('vertices', new FixedSizeList(2, new ArrowField('xy', new Float64())))
+          )
+        ),
+        vectorFromArray([30], new Float64()),
+        vectorFromArray([70], new Float64())
+      ],
+      rows: []
+    });
+    const layer = new DonutLayer({
+      dataId: dataset.id,
+      columnMode: 'geojson',
+      columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+    });
+    layer.updateLayerVisConfig({composition: {categories}});
+    const {data} = layer.formatLayerData({[dataset.id]: dataset});
+    expect(data.map(({position}) => position)).toEqual([[12, 11]]);
+  });
+
+  test('filters without parsing the geometries again', async () => {
+    const {layer, dataset, datasets} = await setupGeojson();
+    const original = layer.formatLayerData(datasets);
+    const positions = layer.dataToFeature;
+    const filtered = copyTableAndUpdate(dataset, {filteredIndex: [2]});
+    const {data} = layer.formatLayerData({[dataset.id]: filtered}, original);
+    expect(data.map(({index}) => index)).toEqual([2]);
+    expect(layer.dataToFeature).toBe(positions);
+  });
+
+  test('matches polygon filters before and after categories are chosen', async () => {
+    const {layer, dataset, datasets} = await setupGeojson();
+    const matches = () => {
+      const contains = getPolygonFilterFunctor(layer, inPolygon, dataset.dataContainer);
+      return geojsonData.rows.map((_, index) => index).filter(index => contains({index}));
+    };
+    layer.updateLayerVisConfig({composition: {categories: []}});
+    layer.formatLayerData(datasets);
+    expect(matches()).toEqual([0, 2]);
+
+    layer.updateLayerVisConfig({composition: {categories}});
+    layer.formatLayerData(datasets);
+    expect(matches()).toEqual([0, 2]);
+  });
+
+  test('keeps the geometry column when switching from a Polygon layer', async () => {
+    const {dataset, datasets} = await setupGeojson();
+    const geojson = new LayerClasses.geojson({
+      dataId: dataset.id,
+      columnMode: 'geojson',
+      columns: {geojson: {value: '_geojson', fieldIdx: 0}}
+    });
+    const state = {
+      ...INITIAL_VIS_STATE,
+      datasets,
+      layers: [geojson],
+      layerData: [{}],
+      layerOrder: [geojson.id]
+    };
+    const [donut] = layerTypeChangeUpdater(state, {oldLayer: geojson, newType: 'donut'}).layers;
+    expect(donut.type).toBe('donut');
+    expect(donut.config.columnMode).toBe('geojson');
+    expect(donut.config.columns.geojson).toMatchObject({value: '_geojson', fieldIdx: 0});
+    expect(donut.hasAllColumns()).toBe(true);
+  });
+
+  test('moves donuts when the column mode changes', async () => {
+    const {layer, datasets} = await setup({
+      fields: [...fields, {name: '_geojson', type: 'geojson'}],
+      rows: [[-1, 0, 30, 70, polygon]]
+    });
+    layer.updateLayerConfig({
+      columns: {...layer.config.columns, geojson: {value: '_geojson', fieldIdx: 4}}
+    });
+    let layerData = layer.formatLayerData(datasets);
+    expect(layerData.data[0].position).toEqual([-1, 0]);
+
+    layer.updateLayerConfig({columnMode: 'geojson'});
+    layerData = layer.formatLayerData(datasets, layerData);
+    expect(layerData.data[0].position).toEqual([2, 2]);
+
+    layer.updateLayerConfig({columnMode: 'points'});
+    layerData = layer.formatLayerData(datasets, layerData);
+    expect(layerData.data[0].position).toEqual([-1, 0]);
+  });
 });
 
 test('one composition field fills the ring with its selected color in clusters', async () => {
