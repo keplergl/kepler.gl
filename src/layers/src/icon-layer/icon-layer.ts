@@ -5,19 +5,28 @@ import type {LayerAnimatableProp} from '@kepler.gl/types';
 
 import Window from 'global/window';
 import {BrushingExtension} from '@deck.gl/extensions';
+import {createSelector} from 'reselect';
+import {DATA_TYPES} from 'type-analyzer';
 
 import {SvgIconLayer} from '@kepler.gl/deckgl-layers';
 import IconLayerIcon from './icon-layer-icon';
-import {ICON_FIELDS, CULL_MODE, GEOCODER_LAYER_ID} from '@kepler.gl/constants';
+import {
+  ICON_FIELDS,
+  CULL_MODE,
+  GEOARROW_METADATA_KEY,
+  GEOCODER_LAYER_ID,
+  GEOJSON_FIELDS
+} from '@kepler.gl/constants';
 import IconInfoModalFactory from './icon-info-modal';
 import Layer, {LayerBaseConfig, LayerBaseConfigPartial} from '../base-layer';
 import {assignPointPairToLayerColumn, FindDefaultLayerPropsReturnValue} from '../layer-utils';
+import {getCentroidFromGeometry, parseGeoJsonRawFeature} from '../geojson-layer/geojson-utils';
 import {isTest} from '@kepler.gl/utils';
 import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
 import {getSymbolRadiusProps} from '../symbol-radius';
 import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import {default as KeplerTable} from '@kepler.gl/table';
-import {getApplicationConfig, DataContainerInterface} from '@kepler.gl/utils';
+import {createDataContainer, getApplicationConfig, DataContainerInterface} from '@kepler.gl/utils';
 import type {SvgIcon} from '@kepler.gl/utils';
 import GEOCODER_PLACE_ICON from './geocoder-icon';
 import {applyDefaultColorField} from '../layer-color-utils';
@@ -38,6 +47,7 @@ export type IconLayerColumnsConfig = {
   altitude: LayerColumn;
   icon: LayerColumn;
   angle?: LayerColumn;
+  geojson?: LayerColumn;
 };
 
 type IconGeometry = object | null;
@@ -86,6 +96,48 @@ export const iconAccessor =
 
 export const iconRequiredColumns: ['lat', 'lng', 'icon'] = ['lat', 'lng', 'icon'];
 export const iconOptionalColumns: ['altitude', 'angle'] = ['altitude', 'angle'];
+export const iconGeojsonRequiredColumns: ['geojson', 'icon'] = ['geojson', 'icon'];
+export const iconGeojsonOptionalColumns: ['angle'] = ['angle'];
+
+export const COLUMN_MODE_POINTS = 'points';
+export const COLUMN_MODE_GEOJSON = 'geojson';
+
+const SUPPORTED_COLUMN_MODES = [
+  {
+    key: COLUMN_MODE_POINTS,
+    label: 'Point Columns',
+    requiredColumns: iconRequiredColumns,
+    optionalColumns: iconOptionalColumns
+  },
+  {
+    key: COLUMN_MODE_GEOJSON,
+    label: 'GeoJSON',
+    requiredColumns: iconGeojsonRequiredColumns,
+    optionalColumns: iconGeojsonOptionalColumns
+  }
+];
+
+const SUPPORTED_ANALYZER_TYPES = [
+  DATA_TYPES.GEOMETRY,
+  DATA_TYPES.GEOMETRY_FROM_STRING,
+  DATA_TYPES.PAIR_GEOMETRY_FROM_STRING
+];
+
+/** Points keep their altitude; other geometries use their centroid at ground level. */
+export const iconGeojsonPosAccessor =
+  ({geojson}: Pick<IconLayerColumnsConfig, 'geojson'>) =>
+  (dc: DataContainerInterface) => {
+    const fieldIdx = geojson?.fieldIdx ?? -1;
+    if (fieldIdx < 0) return () => [NaN, NaN, 0];
+    const encoding = dc.getField?.(fieldIdx)?.metadata?.get?.(GEOARROW_METADATA_KEY);
+    return (d: {index: number}): number[] => {
+      const geometry = parseGeoJsonRawFeature(dc.valueAt(d.index, fieldIdx), encoding)?.geometry;
+      const centroid = getCentroidFromGeometry(geometry);
+      if (!centroid) return [NaN, NaN, 0];
+      const altitude = geometry?.type === 'Point' ? geometry.coordinates[2] : 0;
+      return [centroid[0], centroid[1], Number.isFinite(altitude) ? altitude : 0];
+    };
+  };
 
 /** Raw degrees, counter-clockwise. Do not scale angles by the dataset domain. */
 export const iconAngleAccessor =
@@ -170,6 +222,22 @@ export default class IconLayer extends Layer {
   _layerInfoModal: () => JSX.Element;
   iconGeometry: IconGeometry;
   iconGeometryVersion: number;
+  // Icon position per source row in GeoJSON mode. Polygon filters read it too.
+  dataToFeature: (number[] | null)[] = [];
+
+  // Parse geometries once per data source, not on every filter change.
+  private geojsonPositions = createSelector(
+    [
+      (dataContainer: DataContainerInterface) => dataContainer,
+      (_dataContainer: DataContainerInterface, geojson?: LayerColumn) => geojson,
+      (_dataContainer: DataContainerInterface, _geojson?: LayerColumn, dataRevision?: number) =>
+        dataRevision
+    ],
+    (dataContainer, geojson) =>
+      dataContainer
+        .mapIndex(iconGeojsonPosAccessor({geojson})(dataContainer))
+        .map(position => (position.every(Number.isFinite) ? position : null))
+  );
 
   onRedrawNeeded: BindedLayerCallbacks['onRedrawNeeded'];
 
@@ -187,7 +255,9 @@ export default class IconLayer extends Layer {
 
     this.registerVisConfig(pointVisConfigs);
     this.getPositionAccessor = (dataContainer: DataContainerInterface) =>
-      iconPosAccessor(this.config.columns)(dataContainer);
+      this.config.columnMode === COLUMN_MODE_GEOJSON
+        ? iconGeojsonPosAccessor(this.config.columns)(dataContainer)
+        : iconPosAccessor(this.config.columns)(dataContainer);
     this.getIconAccessor = dataContainer => iconAccessor(this.config.columns)(dataContainer);
 
     this._layerInfoModal = IconInfoModalFactory(props.svgIcons);
@@ -243,12 +313,8 @@ export default class IconLayer extends Layer {
     return 'icon';
   }
 
-  get requiredLayerColumns() {
-    return iconRequiredColumns;
-  }
-
-  get optionalColumns() {
-    return iconOptionalColumns;
+  get supportedColumnModes() {
+    return SUPPORTED_COLUMN_MODES;
   }
 
   get columnPairs() {
@@ -283,12 +349,16 @@ export default class IconLayer extends Layer {
   }
 
   get layerInfoModal() {
-    return {
+    const modal = {
       id: 'iconInfo',
       template: this._layerInfoModal,
       modalProps: {
         title: 'modal.iconInfo.title'
       }
+    };
+    return {
+      [COLUMN_MODE_POINTS]: modal,
+      [COLUMN_MODE_GEOJSON]: modal
     };
   }
 
@@ -393,11 +463,6 @@ export default class IconLayer extends Layer {
     fieldPairs = [],
     fields = []
   }: KeplerTable): FindDefaultLayerPropsReturnValue {
-    const notFound: FindDefaultLayerPropsReturnValue = {props: []};
-    if (!fieldPairs.length || !fields.length) {
-      return notFound;
-    }
-
     const iconFields = fields.filter(({name}) =>
       name
         .replace(/[_,.]+/g, ' ')
@@ -407,26 +472,54 @@ export default class IconLayer extends Layer {
     );
 
     if (!iconFields.length) {
-      return notFound;
+      return {props: []};
     }
 
-    // create icon layers for first point pair
-    const ptPair = fieldPairs[0];
-    const columns = assignPointPairToLayerColumn(ptPair, true);
+    const createProps = (columns, columnMode: string) =>
+      iconFields.map(iconField => ({
+        label: iconField.name.replace(/[_,.]+/g, ' ').trim(),
+        columns: {
+          ...columns,
+          icon: {
+            value: iconField.name,
+            fieldIdx: iconField.fieldIdx
+          }
+        },
+        columnMode,
+        isVisible: true
+      }));
 
-    const props = iconFields.map(iconField => ({
-      label: iconField.name.replace(/[_,.]+/g, ' ').trim(),
-      columns: {
-        ...columns,
-        icon: {
-          value: iconField.name,
-          fieldIdx: iconField.fieldIdx
-        }
-      },
-      isVisible: true
-    }));
+    const geometryFields = fields
+      .filter(
+        f =>
+          (f.type === 'geojson' || f.type === 'geoarrow') &&
+          SUPPORTED_ANALYZER_TYPES.includes(f.analyzerType)
+      )
+      .map(f => f.name);
+    const geojsonColumns: {geojson: LayerColumn}[] =
+      this.findDefaultColumnField(
+        {geojson: [...GEOJSON_FIELDS.geojson, ...geometryFields]},
+        fields
+      ) || [];
 
-    return {props};
+    return {
+      // create icon layers for first point pair
+      props: fieldPairs.length
+        ? createProps(assignPointPairToLayerColumn(fieldPairs[0], true), COLUMN_MODE_POINTS)
+        : [],
+      // offered when changing layer type, not created on import
+      altProps: geojsonColumns.flatMap(columns => createProps(columns, COLUMN_MODE_GEOJSON))
+    };
+  }
+
+  getDataUpdateTriggers(dataset: KeplerTable) {
+    const triggers = super.getDataUpdateTriggers(dataset);
+    const {columnMode} = this.config;
+    return {
+      ...triggers,
+      getData: {...triggers.getData, columnMode},
+      getMeta: {...triggers.getMeta, columnMode}
+    };
   }
 
   getFilteredItemCount() {
@@ -443,17 +536,18 @@ export default class IconLayer extends Layer {
 
   calculateDataAttribute({dataContainer, filteredIndex}: KeplerTable, getPosition) {
     const getIcon = this.getIconAccessor(dataContainer);
+    const isGeojsonMode = this.config.columnMode === COLUMN_MODE_GEOJSON;
     const data: IconLayerData[] = [];
 
     for (let i = 0; i < filteredIndex.length; i++) {
       const index = filteredIndex[i];
       const rowIndex = {index};
-      const pos = getPosition(rowIndex);
+      const pos = isGeojsonMode ? this.dataToFeature[index] : getPosition(rowIndex);
       const icon = getIcon(rowIndex);
 
       // if doesn't have point lat or lng, do not add the point
       // deck.gl can't handle position = null
-      if (pos.every(Number.isFinite) && typeof icon === 'string') {
+      if (pos?.every(Number.isFinite) && typeof icon === 'string') {
         data.push({
           index,
           icon
@@ -471,9 +565,13 @@ export default class IconLayer extends Layer {
     const {textLabel} = this.config;
     const {gpuFilter, dataContainer} = datasets[this.config.dataId];
 
-    const getPosition = this.getPositionAccessor(dataContainer);
-
     const {data, triggerChanged} = this.updateData(datasets, oldLayerData);
+
+    const positions = this.dataToFeature;
+    const getPosition =
+      this.config.columnMode === COLUMN_MODE_GEOJSON
+        ? (d: {index: number}) => positions[d.index]
+        : this.getPositionAccessor(dataContainer);
 
     // get all distinct characters in the text labels
     const textLabels = formatTextLabelData({
@@ -499,9 +597,21 @@ export default class IconLayer extends Layer {
   }
 
   updateLayerMeta(dataset: KeplerTable, getPosition) {
-    const {dataContainer} = dataset;
-    const bounds = this.getPointsBounds(dataContainer, getPosition);
-    this.updateMeta({bounds});
+    const {dataContainer, dataRevision} = dataset;
+    if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
+      this.dataToFeature = this.geojsonPositions(
+        dataContainer,
+        this.config.columns.geojson,
+        dataRevision
+      );
+      const positions = createDataContainer(this.dataToFeature.filter(Boolean) as number[][]);
+      this.updateMeta({
+        bounds: this.getPointsBounds(positions, ({index}, dc) => dc.rowAsArray(index))
+      });
+      return;
+    }
+    this.dataToFeature = [];
+    this.updateMeta({bounds: this.getPointsBounds(dataContainer, getPosition)});
   }
 
   isLayerHovered(objectInfo): boolean {

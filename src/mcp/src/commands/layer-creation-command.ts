@@ -230,14 +230,13 @@ function buildAdditionalLayer(
     }
     if (input.geometryColumn) names.geojson = input.geometryColumn;
   }
-  const columnMode =
-    type === '3D'
-      ? names.geojson
-        ? 'geojson'
-        : names.lat
-        ? 'points'
-        : props.columnMode
-      : props.columnMode;
+  const columnMode = isPositionLayer
+    ? names.geojson
+      ? 'geojson'
+      : names.lat
+      ? 'points'
+      : props.columnMode
+    : props.columnMode;
   const layer = new LayerClass({...props, dataId: dataset.id, ...(columnMode ? {columnMode} : {})});
   const allowed = Object.keys(layer.config.columns);
   for (const [key, name] of Object.entries(names)) {
@@ -565,7 +564,7 @@ LAYER TYPES:
 - trip: Animated trip (flights, deliveries, vessels)
 - s2: S2 geometry cells
 - a5/geohash: Indexed cells (columns.token)
-- icon: Markers with named icons (columns.lat/lng/icon)
+- icon: Markers with named icons at points or geometry centroids (columns.lat/lng/icon or geojson/icon)
 - 3D: glTF models at points or geometry centroids (columns, options.scenegraph)
 - bitmap/vectorTile/rasterTile/wms/tile3d: Matching datasets imported with map.load-tileset
 - contour: Density contours or a scalar surface (lat/lng or geometry; optional contour.weightColumn)
@@ -630,7 +629,7 @@ For geojson datasets:
       columns: explicitColumns
         .optional()
         .describe(
-          'Explicit mappings for a5/geohash (token), icon (lat/lng/icon), or 3D (lat/lng/altitude or geojson).'
+          'Explicit mappings for a5/geohash (token), icon (lat/lng/icon or geojson/icon), or 3D (lat/lng/altitude or geojson).'
         ),
       options: layerOptionsSchema
         .optional()

@@ -663,6 +663,33 @@ describe('map.add-layer (additional layers)', () => {
     }
   );
 
+  it.each(['icon', '3D'])('creates %s from a geometry column', async layerType => {
+    const table = new KeplerTable({info: {id: 'shapes', label: 'Shapes'}} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson},
+          {name: 'symbol', type: ALL_FIELD_TYPES.string}
+        ],
+        rows: [[{type: 'Point', coordinates: [1, 2]}, 'place']]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    const result = (await getAddLayerCommand(ctx as any).execute({} as any, {
+      datasetName: table.id,
+      layerType,
+      geometryColumn: 'shape',
+      ...(layerType === 'icon'
+        ? {columns: {icon: 'symbol'}}
+        : {options: {scenegraph: 'https://example.com/tree.glb'}})
+    })) as CommandResult;
+    expect(result).toMatchObject({success: true});
+    expect(getDispatched().config).toMatchObject({
+      type: layerType,
+      config: {columnMode: 'geojson', columns: {geojson: 'shape'}}
+    });
+  });
+
   it.each([
     [
       'bitmap',
