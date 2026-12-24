@@ -519,6 +519,13 @@ describe('getGeojsonPointDataMaps', () => {
     ).toEqual([null, null, null, null, null, null]);
   });
 
+  test('ignores malformed collections without affecting other geometries', () => {
+    const malformed = {type: 'GeometryCollection', geometries: {}};
+    expect(
+      toPoints([malformed, {type: 'GeometryCollection', geometries: [line, malformed]}, line])
+    ).toEqual([null, [2, 1], [2, 1]]);
+  });
+
   test.each([
     [
       GEOARROW_EXTENSIONS.MULTIPOINT,
