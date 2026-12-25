@@ -193,6 +193,7 @@ test('layerUtils -> built-in layers expose usable scalar and color transitions',
       'saturationValue'
     ],
     wms: [],
+    arcgisImage: [],
     tile3d: ['pointSize', 'color'],
     bitmap: ['elevationOffset'],
     zarr: []
