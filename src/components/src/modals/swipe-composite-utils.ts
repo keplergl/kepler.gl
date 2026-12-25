@@ -118,10 +118,15 @@ export function compositeSwipeFrame(
     drawStarsBackground(ctx, w, h, starCamera);
   }
 
-  // Draw right (background) canvas fully
+  // Clip each view to its own side of the divider. A globe canvas is transparent
+  // around the planet, so an unclipped right view would show through the left one.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(splitX, 0, w - splitX, h);
+  ctx.clip();
   ctx.drawImage(rightCanvas, 0, 0, w, h);
+  ctx.restore();
 
-  // Draw left (foreground) canvas clipped to 0..splitX
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, splitX, h);

@@ -134,7 +134,7 @@ describe('swipe export composition', () => {
     [33, 33],
     [50, 51],
     [100, 101]
-  ])('clips the left view at %i percent of the output width', (percentage, splitX) => {
+  ])('clips each view to its own side at %i percent of the output width', (percentage, splitX) => {
     const ctx = mockCompositeCtx();
     const left = mockCanvas(400, 200, null);
     const right = mockCanvas(800, 600, null);
@@ -148,21 +148,25 @@ describe('swipe export composition', () => {
       [right, 0, 0, 101, 60],
       [left, 0, 0, 101, 60]
     ]);
-    expect(ctx.rect).toHaveBeenCalledWith(0, 0, splitX, 60);
-    // The right view must remain unclipped; the left view replaces only its side.
-    const drawOrder = [
-      ctx.clearRect.mock.invocationCallOrder[0],
-      ctx.drawImage.mock.invocationCallOrder[0],
-      ctx.save.mock.invocationCallOrder[0],
-      ctx.beginPath.mock.invocationCallOrder[0],
-      ctx.rect.mock.invocationCallOrder[0],
-      ctx.clip.mock.invocationCallOrder[0],
-      ctx.drawImage.mock.invocationCallOrder[1],
-      ctx.restore.mock.invocationCallOrder[0]
-    ];
+    // Globe canvases are transparent around the planet, so neither view may
+    // reach the other side of the divider.
+    expect(ctx.rect.mock.calls).toEqual([
+      [splitX, 0, 101 - splitX, 60],
+      [0, 0, splitX, 60]
+    ]);
+    const orderOf = (name: 'save' | 'beginPath' | 'rect' | 'clip' | 'drawImage' | 'restore') =>
+      ctx[name].mock.invocationCallOrder;
+    const drawOrder = [0, 1].flatMap(view => [
+      orderOf('save')[view],
+      orderOf('beginPath')[view],
+      orderOf('rect')[view],
+      orderOf('clip')[view],
+      orderOf('drawImage')[view],
+      orderOf('restore')[view]
+    ]);
     expect(drawOrder).toEqual([...drawOrder].sort((a, b) => a - b));
-    expect(ctx.save).toHaveBeenCalledTimes(1);
-    expect(ctx.restore).toHaveBeenCalledTimes(1);
+    expect(ctx.save).toHaveBeenCalledTimes(2);
+    expect(ctx.restore).toHaveBeenCalledTimes(2);
     expect(ctx.stroke).not.toHaveBeenCalled();
     expect(ctx.arc).not.toHaveBeenCalled();
   });
@@ -176,14 +180,14 @@ describe('swipe export composition', () => {
     expect(ctx.moveTo).toHaveBeenNthCalledWith(1, 51, 0);
     expect(ctx.lineTo).toHaveBeenNthCalledWith(1, 51, 60);
     expect(ctx.arc.mock.calls[0].slice(0, 2)).toEqual([51, 30]);
-    expect(ctx.restore.mock.invocationCallOrder[0]).toBeGreaterThan(
+    expect(ctx.restore.mock.invocationCallOrder[1]).toBeGreaterThan(
       ctx.drawImage.mock.invocationCallOrder[1]
     );
     expect(ctx.stroke.mock.invocationCallOrder[0]).toBeGreaterThan(
-      ctx.restore.mock.invocationCallOrder[0]
+      ctx.restore.mock.invocationCallOrder[1]
     );
-    expect(ctx.save).toHaveBeenCalledTimes(2);
-    expect(ctx.restore).toHaveBeenCalledTimes(2);
+    expect(ctx.save).toHaveBeenCalledTimes(3);
+    expect(ctx.restore).toHaveBeenCalledTimes(3);
   });
 
   test('does nothing if the output has no 2D context', () => {
