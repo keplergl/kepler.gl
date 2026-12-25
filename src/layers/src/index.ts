@@ -214,7 +214,14 @@ export {
   default as ScenegraphLayer,
   scenegraphVisConfigs,
   toCorsSafeGcsUrl,
-  migrateLegacyScenegraphVisConfig
+  migrateLegacyScenegraphVisConfig,
+  fetchGltf
+} from './scenegraph-layer/scenegraph-layer';
+export type {
+  ScenegraphFetchOptions,
+  ScenegraphLayerColumnsConfig,
+  ScenegraphLayerVisConfig,
+  ScenegraphLayerVisConfigSettings
 } from './scenegraph-layer/scenegraph-layer';
 export {default as ScenegraphLayerIcon} from './scenegraph-layer/scenegraph-layer-icon';
 
@@ -245,4 +252,4 @@ export {
 export * from './layer-update';
 export * from './layer-utils';
 export * from './layer-pattern-utils';
-export {usesMercatorSymbolSizing} from './symbol-radius';
+export {getSymbolRadiusProps, usesMercatorSymbolSizing} from './symbol-radius';

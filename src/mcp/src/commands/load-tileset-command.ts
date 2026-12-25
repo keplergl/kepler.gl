@@ -283,7 +283,9 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
                         ALL_FIELD_TYPES.real,
                         ALL_FIELD_TYPES.integer,
                         ALL_FIELD_TYPES.boolean,
-                        ...(args.type === 'vectorTile' ? [ALL_FIELD_TYPES.string] : [])
+                        ...(args.type === 'vectorTile'
+                          ? [ALL_FIELD_TYPES.string, ALL_FIELD_TYPES.timestamp]
+                          : [])
                       ],
                       disableDataOperation: true
                     }

@@ -90,12 +90,44 @@ test.each([
 );
 
 test.each([
+  ['point', 'size', 'pixels', () => 100],
+  ['icon', 'size', 'pixels', () => 100],
+  ['geojson', 'radius', 'pixels', () => 100],
+  ['point', 'size', 'meters', viewport => 100 / viewport(60).metersPerPixel],
+  ['point', 'size', 'common', viewport => 100 / viewport(0).metersPerPixel]
+] as const)('%s radius legend by %s in %s', (type, key, sizeUnits, expected) => {
+  const layer: Layer = new LayerClasses[type]({dataId: 'observations'});
+  const channel = layer.getLegendVisualChannels()[key];
+  layer.updateLayerConfig({
+    [channel.field]: {name: 'quantity', type: 'real'},
+    [channel.domain]: [0, 100],
+    [channel.scale]: 'sqrt'
+  });
+  layer.updateLayerVisConfig({[channel.range]: [0, 100], sizeUnits});
+  const camera = {...INITIAL_MAP_STATE, zoom: 15, latitude: 60};
+  const {container} = renderLegend(
+    <LayerRadiusLegend layer={layer} visualChannel={channel} width={240} mapState={camera} />
+  );
+  const circles = Array.from(container.querySelectorAll('svg circle'));
+  const largest = Math.max(...circles.map(circle => Number(circle.getAttribute('r'))));
+  const viewport = (latitude: number) => new WebMercatorViewport({...camera, latitude});
+  // The legend leaves one pixel of the outer radius for the circle's stroke.
+  expect(largest + 1).toBeCloseTo((expected as (v: typeof viewport) => number)(viewport), 5);
+});
+
+test.each([
   [
     'categories',
     {name: 'kind', type: 'string'},
     'customOrdinal',
     ['a', 'b', 'c'],
-    {patterns: ['dots'], patternMap: [[['a', 'c'], 'dots'], [['b'], 'grid']]},
+    {
+      patterns: ['dots'],
+      patternMap: [
+        [['a', 'c'], 'dots'],
+        [['b'], 'grid']
+      ]
+    },
     [
       ['dots', 'a, c'],
       ['grid', 'b'],
@@ -114,40 +146,53 @@ test.each([
       ['horizontal', 'Other values']
     ]
   ]
-])('fill pattern legend lists a swatch per %s and one for other values', (_, field, scale, domain, range, expected) => {
-  const layer: Layer = new LayerClasses.geojson({dataId: 'zones'});
-  layer.updateLayerConfig({
-    fillPatternField: field,
-    fillPatternScale: scale,
-    fillPatternDomain: domain
-  } as any);
-  layer.updateLayerVisConfig({filled: true, fillPattern: 'horizontal', fillPatternRange: range} as any);
-  // Color and contour legends are not under test here.
-  const LayerLegendContent = LayerLegendContentFactory(React.memo(() => null), () => null);
-  const {container} = renderLegend(
-    <LayerLegendContent
-      layer={layer}
-      containerW={240}
-      actionIcons={{expanded: () => null, collapsed: () => null}}
-    />
-  );
-  const rows = Array.from(container.querySelectorAll('.legend--pattern-row'));
-  expect(
-    rows.map(row => [row.querySelector('[data-pattern]')?.getAttribute('data-pattern'), row.textContent])
-  ).toEqual(expected);
-  expect(screen.getByText(field.name)).toBeInTheDocument();
+])(
+  'fill pattern legend lists a swatch per %s and one for other values',
+  (_, field, scale, domain, range, expected) => {
+    const layer: Layer = new LayerClasses.geojson({dataId: 'zones'});
+    layer.updateLayerConfig({
+      fillPatternField: field,
+      fillPatternScale: scale,
+      fillPatternDomain: domain
+    } as any);
+    layer.updateLayerVisConfig({
+      filled: true,
+      fillPattern: 'horizontal',
+      fillPatternRange: range
+    } as any);
+    // Color and contour legends are not under test here.
+    const LayerLegendContent = LayerLegendContentFactory(
+      React.memo(() => null),
+      () => null
+    );
+    const {container} = renderLegend(
+      <LayerLegendContent
+        layer={layer}
+        containerW={240}
+        actionIcons={{expanded: () => null, collapsed: () => null}}
+      />
+    );
+    const rows = Array.from(container.querySelectorAll('.legend--pattern-row'));
+    expect(
+      rows.map(row => [
+        row.querySelector('[data-pattern]')?.getAttribute('data-pattern'),
+        row.textContent
+      ])
+    ).toEqual(expected);
+    expect(screen.getByText(field.name)).toBeInTheDocument();
 
-  // Without fill there is nothing to pattern.
-  layer.updateLayerVisConfig({filled: false});
-  const hidden = renderLegend(
-    <LayerLegendContent
-      layer={layer}
-      containerW={240}
-      actionIcons={{expanded: () => null, collapsed: () => null}}
-    />
-  );
-  expect(hidden.container.querySelector('.legend--pattern-row')).toBeNull();
-});
+    // Without fill there is nothing to pattern.
+    layer.updateLayerVisConfig({filled: false});
+    const hidden = renderLegend(
+      <LayerLegendContent
+        layer={layer}
+        containerW={240}
+        actionIcons={{expanded: () => null, collapsed: () => null}}
+      />
+    );
+    expect(hidden.container.querySelector('.legend--pattern-row')).toBeNull();
+  }
+);
 
 const COLORS = ['#111111', '#222222', '#333333', '#444444'];
 
@@ -604,7 +649,7 @@ describe('floating legend bounds', () => {
       new LayerClasses.point({
         id: String(i),
         dataId: 'points',
-        label: 'Layer ' + (i + 1),
+        label: `Layer ${i + 1}`,
         isVisible: true,
         columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
       })

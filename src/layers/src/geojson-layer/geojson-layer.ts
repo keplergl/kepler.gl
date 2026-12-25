@@ -46,7 +46,13 @@ import {
   getHoveredObjectFromArrow
 } from '../layer-utils';
 import {formatTextLabelData, getTextOffsetByRadius} from '../layer-text-label';
-import {equatorialUnitsPerMeter, getSymbolRadiusProps} from '../symbol-radius';
+import {
+  equatorialUnitsPerMeter,
+  getSymbolRadiusProps,
+  symbolSizeUnitsVisConfig,
+  SymbolSizeUnits,
+  usesMercatorSymbolSizing
+} from '../symbol-radius';
 import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import GeojsonLayerIcon from './geojson-layer-icon';
 import {
@@ -124,6 +130,7 @@ export const geojsonVisConfigs: {
   colorRange: 'colorRange';
   strokeColorRange: 'strokeColorRange';
   radius: 'radius';
+  sizeUnits: VisConfigSelection;
 
   sizeRange: 'strokeWidthRange';
   radiusRange: 'radiusRange';
@@ -236,6 +243,7 @@ export const geojsonVisConfigs: {
   colorRange: 'colorRange',
   strokeColorRange: 'strokeColorRange',
   radius: 'radius',
+  sizeUnits: symbolSizeUnitsVisConfig,
 
   sizeRange: 'strokeWidthRange',
   radiusRange: 'radiusRange',
@@ -314,6 +322,7 @@ export type GeoJsonLayerVisConfig = {
   colorRange: ColorRange;
   strokeColorRange: ColorRange;
   radius: number;
+  sizeUnits?: SymbolSizeUnits;
 
   sizeRange: [number, number];
   radiusRange: [number, number];
@@ -1387,7 +1396,8 @@ export default class GeoJsonLayer extends Layer {
     const {radiusScale, radiusUnits} = getSymbolRadiusProps(
       this.getRadiusScaleByZoom(mapState, useFixedRadius),
       useFixedRadius,
-      mapState
+      mapState,
+      this.config.visConfig.sizeUnits
     );
     // Stroke widths are in meters, so keep compensating beyond the point-radius cutoff.
     const strokeZoomFactor = 2 ** (14 - getVisualZoom(mapState) + (mapState.zoomOffset ?? 0));
@@ -1407,10 +1417,10 @@ export default class GeoJsonLayer extends Layer {
 
     // Only the circle stroke follows the symbol radius. Paths keep their width in meters.
     const pointSublayerProps =
-      radiusUnits === 'common'
+      radiusUnits !== 'meters' && usesMercatorSymbolSizing(mapState)
         ? {
             'points-circle': {
-              lineWidthUnits: radiusUnits,
+              lineWidthUnits: 'common' as const,
               lineWidthScale: layerProps.lineWidthScale * equatorialUnitsPerMeter
             }
           }

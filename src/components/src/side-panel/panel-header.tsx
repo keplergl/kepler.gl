@@ -33,21 +33,28 @@ type StyledPanelActionProps = {
   active?: boolean;
 };
 
-type ActionItem = {
+export type PanelHeaderActionItem<IconProps extends object = BaseProps> = {
   id: string;
-  label?: string;
+  label?: string | null;
   blank?: boolean;
   href?: string;
   tooltip?: string;
-  iconComponent: React.ComponentType<Partial<BaseProps>>;
-  iconComponentProps?: BaseProps;
+  iconComponent: React.ComponentType<IconProps & Pick<BaseProps, 'height'>>;
   dropdownComponent?: React.ComponentType<DropdownComponentProps>;
   onClick?: () => void;
-};
+} & (Record<never, never> extends IconProps
+  ? {iconComponentProps?: NoInfer<IconProps>}
+  : {iconComponentProps: NoInfer<IconProps>});
 
-type PanelActionProps = {
-  item: ActionItem;
-  showExportDropdown: (string) => void;
+// Each member of an icon props union describes its own action, and stock actions are always allowed.
+type PanelHeaderActionItems<IconProps extends object> = (
+  | PanelHeaderActionItem
+  | (IconProps extends object ? PanelHeaderActionItem<IconProps> : never)
+)[];
+
+type PanelActionProps<IconProps extends object> = {
+  item: PanelHeaderActionItem<IconProps>;
+  showExportDropdown: (id: string) => void;
 };
 
 type PanelHeaderDropdownProps = {
@@ -89,12 +96,12 @@ type DropdownComponentProps = {
   items?: Item[];
 } & DropdownCallbacks;
 
-export type PanelHeaderProps = {
+export type PanelHeaderProps<IconProps extends object = BaseProps> = {
   appName: string;
   appWebsite: string;
   version: string;
   visibleDropdown: UiState['visibleDropdown'];
-  actionItems?: ActionItem[];
+  actionItems?: PanelHeaderActionItems<IconProps>;
   showExportDropdown: (i: string) => void;
   hideExportDropdown: () => void;
 } & DropdownCallbacks;
@@ -160,7 +167,10 @@ const StyledToolbar = styled(Toolbar)<ToolbarProps>`
   position: absolute;
 `;
 
-const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDropdown}) => {
+function PanelActionComponent<IconProps extends object>({
+  item,
+  showExportDropdown
+}: PanelActionProps<IconProps>) {
   const onClick = useCallback(() => {
     if (item.dropdownComponent) {
       showExportDropdown(item.id);
@@ -169,6 +179,8 @@ const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDro
     }
   }, [item, showExportDropdown]);
 
+  // Optional icon props are allowed only when the icon has no required custom props.
+  const iconProps = {height: '18px', ...item.iconComponentProps} as IconProps & {height: string};
   return (
     <StyledPanelAction
       id={`${item.id}-action`}
@@ -178,7 +190,7 @@ const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDro
     >
       {item.label ? <p>{item.label}</p> : null}
       <a target={item.blank ? '_blank' : ''} href={item.href} rel="noreferrer">
-        <item.iconComponent height="18px" {...item.iconComponentProps} />
+        <item.iconComponent {...iconProps} />
       </a>
       {item.tooltip ? (
         <Tooltip id={`${item.id}-action`} place="bottom" delayShow={500} effect="solid">
@@ -187,9 +199,11 @@ const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDro
       ) : null}
     </StyledPanelAction>
   );
-});
-PanelAction.displayName = 'PanelAction';
-export {PanelAction};
+}
+
+export const PanelAction = Object.assign(React.memo(PanelActionComponent), {
+  displayName: 'PanelAction'
+}) as typeof PanelActionComponent & {displayName?: string};
 
 export function FullscreenButtonFactory() {
   const FullscreenButton: React.FC = () => {
@@ -365,35 +379,29 @@ PanelHeaderFactory.deps = [
   FullscreenButtonFactory
 ];
 
-function PanelHeaderFactory(
+function PanelHeaderFactory<IconProps extends object = BaseProps>(
   SaveExportDropdown: ReturnType<typeof SaveExportDropdownFactory>,
   CloudStorageDropdown: ReturnType<typeof CloudStorageDropdownFactory>,
   FullscreenButton?: ReturnType<typeof FullscreenButtonFactory>
-): React.ComponentType<PanelHeaderProps> {
-  return class PanelHeader extends Component<PanelHeaderProps> {
-    static defaultProps = {
-      logoComponent: KeplerGlLogo,
-      actionItems: [
-        {
-          id: 'storage',
-          iconComponent: Db,
-          tooltip: 'tooltip.cloudStorage',
-          onClick: () => {
-            return;
-          },
-          dropdownComponent: CloudStorageDropdown
-        },
-        {
-          id: 'save',
-          iconComponent: Save,
-          onClick: () => {
-            return;
-          },
-          label: 'Share',
-          dropdownComponent: SaveExportDropdown
-        }
-      ]
-    };
+): React.ComponentType<PanelHeaderProps<IconProps>> {
+  const defaultActions: PanelHeaderActionItem[] = [
+    {
+      id: 'storage',
+      iconComponent: Db,
+      tooltip: 'tooltip.cloudStorage',
+      dropdownComponent: CloudStorageDropdown
+    },
+    {
+      id: 'save',
+      iconComponent: Save,
+      label: 'Share',
+      dropdownComponent: SaveExportDropdown
+    }
+  ];
+
+  return class PanelHeader extends Component<PanelHeaderProps<IconProps>> {
+    // Host headers read the stock actions from the factory's default props.
+    static defaultProps = {logoComponent: KeplerGlLogo, actionItems: defaultActions};
 
     render() {
       const {
@@ -406,7 +414,8 @@ function PanelHeaderFactory(
         hideExportDropdown,
         ...dropdownCallbacks
       } = this.props;
-      let items = actionItems || [];
+      // Each item already pairs its icon with matching props, so rendering doesn't need the prop type.
+      let items = (actionItems || []) as PanelHeaderActionItem<any>[];
 
       // don't render cloud storage icon if onSaveToStorage is not provided
       if (typeof this.props.onSaveToStorage !== 'function') {

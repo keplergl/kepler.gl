@@ -169,13 +169,17 @@ function HistogramPlotFactory() {
   }: HistogramPlotProps) => {
     const svgRef = useRef<SVGSVGElement | null>(null);
     const [hoveredBin, setHoveredBin] = useState<HoveredBin | null>(null);
-    const groupKeys = useMemo(
-      () =>
-        Object.keys(histogramsByGroup)
-          // only keep non-empty groups
-          .filter(key => histogramsByGroup[key]?.length > 0),
-      [histogramsByGroup]
-    );
+    const groupKeys = useMemo(() => {
+      // only keep non-empty groups
+      const groups = Object.keys(histogramsByGroup).filter(
+        key => histogramsByGroup[key]?.length > 0
+      );
+      // Groups without counts, such as tile datasets, must not take space from the others.
+      const countedGroups = groups.filter(key =>
+        histogramsByGroup[key].some(bin => bin[countProp] > 0)
+      );
+      return countedGroups.length ? countedGroups : groups;
+    }, [histogramsByGroup, countProp]);
 
     const domain = useMemo(
       () =>

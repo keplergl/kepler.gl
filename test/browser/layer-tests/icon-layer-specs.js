@@ -21,16 +21,20 @@ import Window from 'global/window';
 import sinon from 'sinon';
 import sinonStubPromise from 'sinon-stub-promise';
 import {getDistanceScales, zoomToScale} from '@math.gl/web-mercator';
-import {copyTableAndUpdate} from '@kepler.gl/table';
+import {copyTableAndUpdate, KeplerTable} from '@kepler.gl/table';
 import {KeplerGlLayers} from '@kepler.gl/layers';
+import {processGeojson} from '@kepler.gl/processors';
 import {
   getApplicationConfig,
   initApplicationConfig,
   createDataContainer,
-  DataForm
+  DataForm,
+  getPolygonFilterFunctor
 } from '@kepler.gl/utils';
 import {
   DEFAULT_TEXT_LABEL,
+  GEOARROW_EXTENSIONS,
+  GEOARROW_METADATA_KEY,
   GEOCODER_LAYER_ID,
   PROJECTED_PIXEL_SIZE_MULTIPLIER
 } from '@kepler.gl/constants';
@@ -54,10 +58,12 @@ import {
   INITIAL_VIS_STATE,
   layerClickUpdater,
   layerHoverUpdater,
+  layerTypeChangeUpdater,
   mapClickUpdater,
   renderDeckGlLayer
 } from '@kepler.gl/reducers';
 import {IntlWrapper} from '../../helpers/component-utils';
+import {createNewDataEntryMock} from 'test/helpers/table-utils';
 
 const equatorialUnitsPerMeter = getDistanceScales({longitude: 0, latitude: 0}).unitsPerMeter[0];
 
@@ -408,6 +414,339 @@ test('#IconLayer -> formatLayerData', t => {
   t.end();
 });
 
+test('#IconLayer -> GeoJSON column mode', async t => {
+  const polygon = {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4]
+      ]
+    ]
+  };
+  const line = {
+    type: 'LineString',
+    coordinates: [
+      [10, 10],
+      [14, 12]
+    ]
+  };
+  const feature = (geometry, icon) => ({type: 'Feature', properties: {icon}, geometry});
+  const datasets = await createNewDataEntryMock({
+    info: {id: dataId},
+    data: processGeojson({
+      type: 'FeatureCollection',
+      features: [
+        feature({type: 'Point', coordinates: [1, 2, 30]}, 'place'),
+        feature(line, 'alert'),
+        feature(polygon, 'home'),
+        feature({type: 'Polygon', coordinates: []}, 'home'),
+        feature({type: 'Point', coordinates: [50, 50]}, null)
+      ]
+    })
+  });
+  const dataset = datasets[dataId];
+
+  const {props, altProps} = IconLayer.findDefaultLayerProps(dataset);
+  t.deepEqual(props, [], 'should not create an icon layer on import without coordinate columns');
+  t.equal(altProps.length, 1, 'should offer the geometry and icon columns');
+
+  const layer = new IconLayer({dataId, ...altProps[0]});
+  t.equal(layer.config.columnMode, 'geojson', 'should use geojson column mode');
+  t.ok(layer.hasAllColumns(), 'should not require coordinate columns');
+
+  const layerData = layer.formatLayerData(datasets);
+  t.deepEqual(
+    layerData.data,
+    [
+      {index: 0, icon: 'place'},
+      {index: 1, icon: 'alert'},
+      {index: 2, icon: 'home'}
+    ],
+    'should skip features without coordinates or an icon'
+  );
+  t.deepEqual(
+    layerData.data.map(layerData.getPosition),
+    [
+      [1, 2, 30],
+      [12, 11, 0],
+      [2, 2, 0]
+    ],
+    'should keep points and place lines and polygons at their centroid'
+  );
+  t.deepEqual(layer.meta.bounds, [1, 2, 50, 50], 'should fit the icon positions');
+
+  const inArea = getPolygonFilterFunctor(
+    layer,
+    {value: {type: 'Feature', properties: {}, geometry: polygon}},
+    dataset.dataContainer
+  );
+  t.deepEqual(
+    [0, 1, 2, 3, 4].filter(index => inArea({index})),
+    [0, 2],
+    'polygon filter should match icon positions'
+  );
+
+  const positions = layer.dataToFeature;
+  const {bounds} = layer.meta;
+  layer.formatLayerData({[dataId]: copyTableAndUpdate(dataset, {filteredIndex: [2]})}, layerData);
+  t.equal(layer.dataToFeature, positions, 'filtering should not parse the geometries again');
+  t.equal(layer.meta.bounds, bounds, 'filtering should not recalculate bounds');
+
+  layer.updateLayerConfig({columnMode: 'points'});
+  t.notOk(layer.hasAllColumns(), 'point columns should still be required in points mode');
+  t.end();
+});
+
+test('#IconLayer -> GeoJSON column mode handles malformed and changing data', async t => {
+  const malformed = {type: 'GeometryCollection', geometries: {}};
+  const line = {
+    type: 'LineString',
+    coordinates: [
+      [0, 0],
+      [4, 2]
+    ]
+  };
+  const setup = async geometries => {
+    const datasets = await createNewDataEntryMock({
+      info: {id: dataId},
+      data: {
+        fields: [
+          {name: 'geojson', type: 'string', format: '', analyzerType: 'STRING'},
+          {name: 'icon', type: 'string', format: '', analyzerType: 'STRING'},
+          {name: 'shape', type: 'geojson', format: '', analyzerType: 'GEOMETRY'}
+        ],
+        rows: geometries.map(geometry => ['a note', 'accel', geometry])
+      }
+    });
+    const [defaults] = IconLayer.findDefaultLayerProps(datasets[dataId]).altProps;
+    const layer = new IconLayer({dataId, ...defaults});
+    layer.iconGeometry = iconGeometry;
+    const render = (layerData, objectHovered) =>
+      layer.renderLayer({
+        data: layerData,
+        idx: 0,
+        visible: true,
+        gpuFilter: datasets[dataId].gpuFilter,
+        mapState: INITIAL_MAP_STATE,
+        interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+        objectHovered
+      });
+    return {datasets, layer, render};
+  };
+
+  const ground = await setup([
+    malformed,
+    {type: 'GeometryCollection', geometries: [line, malformed]},
+    line
+  ]);
+  t.equal(
+    ground.layer.config.columns.geojson.value,
+    'shape',
+    'should suggest the geometry column over a text column named geojson'
+  );
+  let layerData = ground.layer.formatLayerData(ground.datasets);
+  t.deepEqual(
+    layerData.data.map(layerData.getPosition),
+    [
+      [2, 1, 0],
+      [2, 1, 0]
+    ],
+    'should skip malformed collections and keep valid rows'
+  );
+  const [groundIcons] = ground.render(layerData);
+  t.equal(groundIcons.props.parameters.depthTest, false, 'should draw ground icons flat');
+
+  const pinned = {picked: true, layer: groundIcons, index: 0, object: layerData.data[0]};
+  const hasOverlay = layers => layers.some(({id}) => id.endsWith('-hover'));
+  t.ok(hasOverlay(ground.render(layerData, pinned)), 'should highlight a pinned icon');
+  t.notOk(
+    hasOverlay(ground.render(layerData, {...pinned, object: {index: 0, icon: 'accel'}})),
+    'should not highlight a pinned row that has no position'
+  );
+
+  const raised = await setup([{type: 'Point', coordinates: [1, 2, 30]}, line]);
+  layerData = raised.layer.formatLayerData(raised.datasets);
+  t.equal(
+    raised.render(layerData)[0].props.parameters.depthTest,
+    true,
+    'should depth test icons placed above the ground'
+  );
+
+  const dataset = raised.datasets[dataId];
+  const original = raised.layer.dataToFeature;
+  raised.layer.formatLayerData({
+    [dataId]: copyTableAndUpdate(dataset, {dataRevision: dataset.dataRevision + 1})
+  });
+  t.notEqual(raised.layer.dataToFeature, original, 'should parse a new data revision');
+  raised.layer.formatLayerData(raised.datasets);
+  t.notEqual(raised.layer.dataToFeature, original, 'should not retain earlier revisions');
+  t.end();
+});
+
+test('#IconLayer -> GeoJSON column mode reads native GeoArrow geometries', t => {
+  const dataset = new KeplerTable({
+    info: {id: 'native-geometry'},
+    color: [0, 0, 0]
+  }).updateSchema({
+    fields: [
+      {
+        name: 'geometry',
+        type: 'geoarrow',
+        analyzerType: 'GEOMETRY',
+        metadata: new Map([[GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.LINESTRING]])
+      },
+      {name: 'icon', type: 'string'}
+    ],
+    cols: [
+      arrow.vectorFromArray(
+        [
+          [
+            [10, 10],
+            [14, 12]
+          ]
+        ],
+        new arrow.List(
+          new arrow.Field(
+            'vertices',
+            new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()))
+          )
+        )
+      ),
+      arrow.vectorFromArray(['place'], new arrow.Utf8())
+    ],
+    rows: []
+  });
+  const layer = new IconLayer({
+    dataId: dataset.id,
+    columnMode: 'geojson',
+    columns: {
+      geojson: {value: 'geometry', fieldIdx: 0},
+      icon: {value: 'icon', fieldIdx: 1}
+    }
+  });
+  const {data, getPosition} = layer.formatLayerData({[dataset.id]: dataset});
+  t.deepEqual(data.map(getPosition), [[12, 11, 0]], 'should place a line at its centroid');
+  t.end();
+});
+
+test('#IconLayer -> switching column mode moves the icons', async t => {
+  const datasets = await createNewDataEntryMock({
+    info: {id: dataId},
+    data: processGeojson({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {icon: 'place', lat: 5, lng: 6},
+          geometry: {type: 'Point', coordinates: [1, 2]}
+        }
+      ]
+    })
+  });
+  const column = name => ({value: name, fieldIdx: datasets[dataId].getColumnFieldIdx(name)});
+  // Saved maps from before column modes only have coordinate columns.
+  const layer = new IconLayer({
+    dataId,
+    columns: {
+      lat: column('lat'),
+      lng: column('lng'),
+      icon: column('icon'),
+      geojson: column('_geojson')
+    }
+  });
+  t.equal(layer.config.columnMode, 'points', 'should default to point columns');
+
+  let layerData = layer.formatLayerData(datasets);
+  t.deepEqual(layerData.getPosition(layerData.data[0]), [6, 5, 0], 'should use point columns');
+
+  layer.updateLayerConfig({columnMode: 'geojson'});
+  layerData = layer.formatLayerData(datasets, layerData);
+  t.deepEqual(layerData.getPosition(layerData.data[0]), [1, 2, 0], 'should use the geometry');
+  t.deepEqual(layer.meta.bounds, [1, 2, 1, 2], 'should refresh bounds');
+
+  layer.updateLayerConfig({columnMode: 'points'});
+  layerData = layer.formatLayerData(datasets, layerData);
+  t.deepEqual(layerData.getPosition(layerData.data[0]), [6, 5, 0], 'should use point columns');
+  t.deepEqual(layer.meta.bounds, [6, 5, 6, 5], 'should restore bounds');
+  t.end();
+});
+
+test('#IconLayer -> changing layer type keeps the current position', async t => {
+  const real = {type: 'real', format: '', analyzerType: 'FLOAT'};
+  const changeToIcon = async ({type, columnMode, columns: names, iconName = 'icon'}) => {
+    const datasets = await createNewDataEntryMock({
+      info: {id: 'trips'},
+      data: {
+        fields: [
+          {name: 'pickup_lat', ...real},
+          {name: 'pickup_lng', ...real},
+          {name: 'dropoff_lat', ...real},
+          {name: 'dropoff_lng', ...real},
+          {name: iconName, type: 'string', format: '', analyzerType: 'STRING'},
+          {name: '_geojson', type: 'geojson', format: '', analyzerType: 'GEOMETRY'}
+        ],
+        rows: [[1, 2, 11, 12, 'place', {type: 'Point', coordinates: [30, 20]}]]
+      }
+    });
+    const {fields} = datasets.trips;
+    const oldLayer = new INITIAL_VIS_STATE.layerClasses[type]({
+      id: 'old',
+      dataId: 'trips',
+      ...(columnMode ? {columnMode} : {})
+    });
+    oldLayer.updateLayerConfig({
+      columns: {
+        ...oldLayer.config.columns,
+        ...Object.fromEntries(
+          Object.entries(names).map(([key, value]) => [
+            key,
+            {value, fieldIdx: fields.findIndex(field => field.name === value)}
+          ])
+        )
+      }
+    });
+    const {layers} = layerTypeChangeUpdater(
+      {...INITIAL_VIS_STATE, datasets, layers: [oldLayer], layerOrder: ['old'], layerData: [{}]},
+      {oldLayer, newType: 'icon'}
+    );
+    const {columnMode: mode, columns: cols} = layers[0].config;
+    return [mode, cols.lat.value, cols.lng.value, cols.geojson.value, cols.icon.value];
+  };
+  const dropoff = {lat: 'dropoff_lat', lng: 'dropoff_lng'};
+
+  for (const type of ['point', 'heatmap', 'hexagon']) {
+    t.deepEqual(
+      await changeToIcon({type, columns: dropoff}),
+      ['points', 'dropoff_lat', 'dropoff_lng', null, 'icon'],
+      `${type} should keep its coordinates instead of the first pair in the dataset`
+    );
+  }
+  t.deepEqual(
+    await changeToIcon({type: 'geojson', columns: {geojson: '_geojson'}}),
+    ['geojson', null, null, '_geojson', 'icon'],
+    'GeoJSON layer should keep its geometry column'
+  );
+  t.deepEqual(
+    await changeToIcon({type: 'hexagonId', columns: {}}),
+    ['points', 'pickup_lat', 'pickup_lng', null, 'icon'],
+    'a layer without a usable position should get the default columns'
+  );
+  t.deepEqual(
+    await changeToIcon({
+      type: 'point',
+      columnMode: 'neighbors',
+      columns: dropoff,
+      iconName: 'marker'
+    }),
+    ['points', 'dropoff_lat', 'dropoff_lng', null, null],
+    'should use a supported column mode when no icon column is found'
+  );
+  t.end();
+});
+
 test('#IconLayer -> renderLayer', t => {
   const filteredIndex = [0, 2, 4, 5];
 
@@ -659,7 +998,7 @@ test('#IconLayer -> svg icons as constructor props -> renderIconModal', t => {
   t.doesNotThrow(() => {
     wrapper = mount(
       <IntlWrapper>
-        <iconLayer.layerInfoModal.template />
+        <iconLayer.layerInfoModal.points.template />
       </IntlWrapper>
     );
   }, 'mount layer info modal with icons should not fail');

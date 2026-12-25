@@ -28,7 +28,8 @@ import {
   CULL_MODE,
   NO_VALUE_COLOR,
   MISSING_VALUE_COLOR,
-  FILTER_TYPES
+  FILTER_TYPES,
+  ALL_FIELD_TYPES
 } from '@kepler.gl/constants';
 import {
   getTileUrl,
@@ -36,7 +37,8 @@ import {
   Datasets as KeplerDatasets,
   GpuFilter,
   VectorTileMetadata,
-  getDatasetFieldIndexForFilter
+  getDatasetFieldIndexForFilter,
+  tileValueToUnixMilli
 } from '@kepler.gl/table';
 import {
   AnimationConfig,
@@ -77,6 +79,13 @@ import TileDataset from './common-tile/tile-dataset';
 import {isDomainStops, isDomainQuantiles, isIndexedField} from './common-tile/tile-utils';
 
 export {getNumVectorTilesBeingLoaded} from './loading-counter';
+
+/** Timestamps are read as unix milliseconds, like the value accessors of table datasets. */
+function readTileProperty(field: KeplerField | undefined, value: any): any {
+  return field?.type === ALL_FIELD_TYPES.timestamp
+    ? tileValueToUnixMilli(value, field.format)
+    : value;
+}
 
 const FILTER_CATEGORIES = [1];
 const NO_CATEGORY_FILTER = () => 1;
@@ -405,7 +414,15 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
         // with the same time-aware property accessor used by tile styling and numeric filters.
         return [
           getFilterFunction(
-            {...field, valueAccessor: (feature: any) => valueAccessor(field, feature)},
+            {
+              ...field,
+              // The accessor already returns timestamps in milliseconds, and there are no
+              // table rows to look up in mappedValue.
+              ...(field.type === ALL_FIELD_TYPES.timestamp
+                ? {format: '', filterProps: undefined}
+                : {}),
+              valueAccessor: (feature: any) => valueAccessor(field, feature)
+            },
             dataId,
             filter,
             [],
@@ -663,7 +680,11 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     dataContainer: DataContainerInterface,
     fields: KeplerField[]
   ): (Record<string, unknown> | null)[] {
-    return fields.map(f => object.properties?.[f.name] ?? null);
+    return fields.map(f => {
+      const value = object.properties?.[f.name] ?? null;
+      // Keep showing the original text of values that are not valid times.
+      return readTileProperty(f, value) ?? value;
+    });
   }
 
   getSelectionFeature(object: Feature | null) {
@@ -747,7 +768,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       if (fieldName) {
         return (f, datum) => {
           if (datum.properties) {
-            return datum.properties[fieldName];
+            return readTileProperty(f, datum.properties[fieldName]);
           }
           // TODO debug this with indexed tiled dataset
           return datum[fieldName];
@@ -758,7 +779,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     // default
     return (f, datum) => {
       if (f && datum.properties) {
-        return datum.properties[f.name];
+        return readTileProperty(f, datum.properties[f.name]);
       }
       // support picking & highlighting
       return f ? datum[f.fieldIdx] : null;
@@ -813,7 +834,8 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       filter =>
         filter.type === FILTER_TYPES.multiSelect ||
         filter.type === FILTER_TYPES.select ||
-        filter.type === FILTER_TYPES.range
+        filter.type === FILTER_TYPES.range ||
+        filter.type === FILTER_TYPES.timeRange
     );
     // Large spans and shifting the origin of real values can collapse neighbors in float32.
     for (const filter of dataset.filterRecord?.gpu || []) {

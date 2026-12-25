@@ -1074,6 +1074,7 @@ mergedLayer0.config = {
     showNeighborOnHover: false,
     showHighlightColor: true,
     drawOrderEnabled: false,
+    sizeUnits: 'auto',
     drawOrderField: '',
     glowEnabled: false,
     glowExtent: 2,
@@ -1240,6 +1241,7 @@ mergedLayer2.config = {
     showNeighborOnHover: false,
     showHighlightColor: true,
     drawOrderEnabled: false,
+    sizeUnits: 'auto',
     drawOrderField: '',
     glowEnabled: false,
     glowExtent: 2,
@@ -1454,6 +1456,7 @@ mergedLayer4.config = {
     elevationOffset: 0,
     elevationOffsetRange: [0, 500],
     fixedElevation: true,
+    sizeUnits: 'auto',
     stroked: false,
     filled: true,
     enable3d: false,
@@ -1468,7 +1471,15 @@ mergedLayer4.config = {
     fillPatternAngle: 0,
     fillPatternBackground: false,
     fillPatternRange: {
-      patterns: ['diagonal', 'backDiagonal', 'crossHatch', 'horizontal', 'vertical', 'grid', 'dots'],
+      patterns: [
+        'diagonal',
+        'backDiagonal',
+        'crossHatch',
+        'horizontal',
+        'vertical',
+        'grid',
+        'dots'
+      ],
       patternMap: null
     },
     allowHover: true

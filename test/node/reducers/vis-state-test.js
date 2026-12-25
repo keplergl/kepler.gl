@@ -3591,6 +3591,118 @@ test('#visStateReducer -> SET_FILTER.dataId rebinds vector ranges after category
   t.end();
 });
 
+test('#visStateReducer -> SET_FILTER keeps the window when a synced dataset adds an end field', async t => {
+  const makeDataset = async (id, csv) =>
+    createNewDataEntryMock({info: {id, label: id}, data: processCsvData(csv)});
+  const first = await makeDataset(
+    'first',
+    'start,end\n2024-01-01T00:00:00Z,2024-01-05T00:00:00Z\n2024-01-08T00:00:00Z,2024-01-10T00:00:00Z'
+  );
+  // Starts fit the first dataset's domain, but one end is much later.
+  const second = await makeDataset(
+    'second',
+    'start,end\n2024-01-02T00:00:00Z,2024-01-03T00:00:00Z\n2024-01-04T00:00:00Z,2024-03-01T00:00:00Z'
+  );
+  const day = date => Date.parse(`${date}T00:00:00Z`);
+  const fullWindow = [day('2024-01-01'), day('2024-01-10')];
+  let state = [
+    VisStateActions.addFilter('first'),
+    VisStateActions.setFilter(0, 'name', 'start'),
+    VisStateActions.setFilter(0, 'endName', 'end')
+  ].reduce(reducer, {...INITIAL_VIS_STATE, datasets: {...first, ...second}});
+  t.deepEqual(state.filters[0].value, fullWindow, 'starts with a full window');
+
+  // The compound update that the filter panel dispatches.
+  state = reducer(
+    state,
+    VisStateActions.setFilter(
+      0,
+      ['dataId', 'name', 'endName', 'value'],
+      ['second', 'start', 'end', state.filters[0].value],
+      1
+    )
+  );
+  t.deepEqual(state.filters[0].endName, ['end', 'end'], 'binds the added end field');
+  t.deepEqual(
+    state.filters[0].domain,
+    [day('2024-01-01'), day('2024-03-01')],
+    'extends the timeline to the added ends'
+  );
+  t.deepEqual(state.filters[0].value, fullWindow, 'keeps the selected window');
+
+  t.end();
+});
+
+test('#visStateReducer -> SET_FILTER.endName keeps the synced layer timeline window', async t => {
+  const makeDataset = async (id, csv) =>
+    createNewDataEntryMock({info: {id, label: id}, data: processCsvData(csv)});
+  const events = await makeDataset(
+    'events',
+    'start,end\n2024-01-01T00:00:00Z,2024-01-10T00:00:00Z\n2024-01-08T00:00:00Z,2024-03-01T00:00:00Z'
+  );
+  const trips = await makeDataset(
+    'trips',
+    'id,lat,lng,ts\n1,37,-122,2024-01-01T00:00:00Z\n1,38,-122,2024-02-01T00:00:00Z'
+  );
+  const day = date => Date.parse(`${date}T00:00:00Z`);
+  const setWindow = value => VisStateActions.setFilter(0, 'value', value);
+  let state = [
+    VisStateActions.addLayer({
+      id: 'trip-layer',
+      type: 'trip',
+      config: {
+        dataId: 'trips',
+        isVisible: true,
+        columnMode: 'table',
+        columns: {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'ts', altitude: null}
+      }
+    }),
+    VisStateActions.addFilter('events'),
+    VisStateActions.setFilter(0, 'name', 'start'),
+    VisStateActions.syncTimeFilterWithLayerTimeline(0, true)
+  ].reduce(reducer, {...INITIAL_VIS_STATE, datasets: {...events, ...trips}});
+  t.deepEqual(
+    state.filters[0].value,
+    [day('2024-01-01'), day('2024-02-01')],
+    'starts with the merged filter and layer time span'
+  );
+
+  const expanded = reducer(state, VisStateActions.setFilter(0, 'endName', 'end'));
+  t.deepEqual(
+    expanded.filters[0].value,
+    [day('2024-01-01'), day('2024-03-01')],
+    'a full window grows with the end field'
+  );
+  t.equal(
+    expanded.animationConfig.currentTime,
+    day('2024-03-01'),
+    'moves the layer time with the window'
+  );
+
+  const partial = [day('2024-01-20'), day('2024-01-25')];
+  state = [setWindow(partial), VisStateActions.setFilter(0, 'endName', 'end')].reduce(
+    reducer,
+    state
+  );
+  t.deepEqual(state.filters[0].value, partial, 'keeps a window outside the start field domain');
+  t.equal(state.animationConfig.currentTime, partial[1], 'keeps the layer at the window end');
+
+  const late = [day('2024-02-20'), day('2024-02-25')];
+  state = [setWindow(late), VisStateActions.setFilter(0, 'endName', null)].reduce(reducer, state);
+  t.deepEqual(
+    state.filters[0].value,
+    [day('2024-01-01'), day('2024-02-01')],
+    'clearing the end field fits the window to the remaining time span'
+  );
+  t.equal(
+    state.animationConfig.currentTime,
+    state.filters[0].value[1],
+    'keeps the layer time and the filter window together'
+  );
+
+  t.end();
+});
+
 test('#visStateReducer -> SET_FILTER.dataId rebinds interval fields on replacement', async t => {
   const makeDataset = async (id, csv) => {
     const {fields, rows} = processCsvData(csv);
@@ -5592,6 +5704,155 @@ test('#visStateReducer -> REMOVE_DATASET w synced filter', t => {
     }
   };
   cmpFilters(t, expectedFilter, resultState.filters[0]);
+
+  t.end();
+});
+
+test('#visStateReducer -> REMOVE_DATASET refilters datasets left in a synced filter', async t => {
+  const makeDataset = async (id, rows) => {
+    const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
+    await dataset.importData({
+      data: processCsvData(['lat,lng,time,updated', ...rows].join('\n'))
+    });
+    return dataset;
+  };
+
+  for (const inverted of [false, true]) {
+    const mode = inverted ? 'CPU' : 'GPU';
+    const datasets = {
+      a: await makeDataset('a', [
+        '1,1,2020-01-01 00:00:00,2020-02-01 00:00:00',
+        '2,2,2020-01-05 00:00:00,2020-02-05 00:00:00',
+        '3,3,2020-01-08 00:00:00,2020-02-08 00:00:00'
+      ]),
+      b: await makeDataset('b', [
+        '4,4,2020-01-11 00:00:00,2020-02-11 00:00:00',
+        '5,5,2020-01-25 00:00:00,2020-02-25 00:00:00'
+      ])
+    };
+    const point = new PointLayer({id: 'point-a', dataId: 'a'});
+    point.config.columns.lat = {value: 'lat', fieldIdx: 0};
+    point.config.columns.lng = {value: 'lng', fieldIdx: 1};
+
+    let state = {
+      ...INITIAL_VIS_STATE,
+      datasets,
+      layers: [point],
+      layerOrder: [point.id],
+      layerData: [point.formatLayerData(datasets)]
+    };
+    const update = action => {
+      state = reducer(state, action);
+    };
+    const visibleRows = () => {
+      const {dataContainer, filteredIndex, gpuFilter} = state.datasets.a;
+      const getValue = gpuFilter.filterValueAccessor(dataContainer)();
+      return filteredIndex.filter(index =>
+        getValue({index}).every(
+          (value, i) => value >= gpuFilter.filterRange[i][0] && value <= gpuFilter.filterRange[i][1]
+        )
+      );
+    };
+    const plottedCount = () =>
+      Object.values(state.filters[1].timeBins.a)[0].reduce((sum, bin) => sum + bin.count, 0);
+
+    update(VisStateActions.addFilter('a'));
+    update(VisStateActions.setFilter(0, 'name', 'time'));
+    update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 1));
+    update(VisStateActions.setFilter(0, 'inverted', inverted));
+    // A second filter whose plot counts the rows kept by the synced filter.
+    update(VisStateActions.addFilter('a'));
+    update(VisStateActions.setFilter(1, 'name', 'updated'));
+    // Filter in hides every row of A. Filter out keeps every row of A.
+    update(VisStateActions.setFilter(0, 'value', [Date.UTC(2020, 0, 16), Date.UTC(2020, 0, 23)]));
+
+    const before = inverted ? [0, 1, 2] : [];
+    t.equal(state.filters[0].gpu, !inverted, `${mode}: filter runs on the expected path`);
+    t.deepEqual(visibleRows(), before, `${mode}: window applies before the removal`);
+    t.equal(plottedCount(), before.length, `${mode}: plot matches before the removal`);
+
+    update(VisStateActions.removeDataset('b'));
+
+    const after = inverted ? [] : [0, 1, 2];
+    const fullDomain = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 8)];
+    t.deepEqual(state.filters[0].dataId, ['a'], `${mode}: detaches the removed dataset`);
+    t.deepEqual(state.filters[0].value, fullDomain, `${mode}: window resets to the domain of A`);
+    t.deepEqual(visibleRows(), after, `${mode}: applies the new window to A`);
+    t.equal(plottedCount(), after.length, `${mode}: refreshes plots that share A`);
+    t.deepEqual(
+      state.layerData[0].data.map(d => d.index),
+      after,
+      `${mode}: rebuilds layer data from the filtered rows`
+    );
+  }
+
+  t.end();
+});
+
+test('#visStateReducer -> REMOVE_DATASET w synced filter keeps valid state', async t => {
+  const makeDataset = async (id, rows) => {
+    const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
+    await dataset.importData({data: processCsvData(['lat,lng,time,value', ...rows].join('\n'))});
+    return dataset;
+  };
+  const datasets = {
+    a: await makeDataset('a', ['1,1,2020-01-01 00:00:00,5', '2,2,2020-01-08 00:00:00,25']),
+    b: await makeDataset('b', ['4,4,2020-01-11 00:00:00,1', '5,5,2020-01-25 00:00:00,2'])
+  };
+  const point = new PointLayer({id: 'point-a', dataId: 'a'});
+  point.config.columns.lat = {value: 'lat', fieldIdx: 0};
+  point.config.columns.lng = {value: 'lng', fieldIdx: 1};
+
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [point],
+    layerOrder: [point.id],
+    layerData: [point.formatLayerData(datasets)]
+  };
+  const update = action => {
+    state = reducer(state, action);
+  };
+
+  update(
+    VisStateActions.layerVisualChannelConfigChange(
+      state.layers[0],
+      {colorField: datasets.a.getColumnField('value')},
+      'color'
+    )
+  );
+  update(VisStateActions.layerConfigChange(state.layers[0], {colorDomain: [0, 999]}));
+
+  update(VisStateActions.addFilter('a'));
+  update(VisStateActions.setFilter(0, 'name', 'time'));
+  // The panel hides datasets that are already synced, but actions can add one twice.
+  update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 1));
+  update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 2));
+  // A filter that lists only the removed dataset.
+  update(VisStateActions.addFilter('b'));
+  update(VisStateActions.setFilter(1, 'name', 'time'));
+  update(VisStateActions.setFilter(1, ['dataId', 'name'], ['b', 'time'], 1));
+  t.deepEqual(
+    state.filters.map(f => f.dataId),
+    [
+      ['a', 'b', 'b'],
+      ['b', 'b']
+    ],
+    'filters list the dataset more than once'
+  );
+
+  update(VisStateActions.removeDataset('b'));
+
+  t.deepEqual(
+    state.filters.map(f => [f.dataId, f.name]),
+    [[['a'], ['time']]],
+    'removes every reference to the dataset'
+  );
+  t.deepEqual(state.layers[0].config.colorDomain, [0, 999], 'keeps a custom color domain');
+
+  const value = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 4)];
+  update(VisStateActions.setFilter(0, 'value', value));
+  t.deepEqual(state.filters[0].value, value, 'the filter can still be edited');
 
   t.end();
 });

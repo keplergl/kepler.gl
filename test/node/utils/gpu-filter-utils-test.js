@@ -470,6 +470,60 @@ test('gpuFilterUtils -> point playback reuses the uploaded time filter buffer', 
   t.end();
 });
 
+test('gpuFilterUtils -> open-ended intervals survive a longer timeline', t => {
+  const filter = {
+    id: 'f1',
+    gpu: true,
+    type: FILTER_TYPES.timeRange,
+    dataId: ['ds'],
+    name: ['start'],
+    endName: ['end'],
+    fieldIdx: [0],
+    endFieldIdx: [1],
+    gpuChannel: [0],
+    gpuEndChannel: [1],
+    domain: [1000, 5000],
+    value: [2000, 3000]
+  };
+  const fields = [
+    {name: 'start', filterProps: {mappedValue: [1000, 2000]}, valueAccessor: d => d.start},
+    {name: 'end', filterProps: {mappedValue: [3000, null]}, valueAccessor: d => d.end}
+  ];
+  const visibleRows = (values, ranges) =>
+    values.map(row => row.every((value, i) => value >= ranges[i][0] && value <= ranges[i][1]));
+
+  const initial = getGpuFilterProps([filter], 'ds', fields);
+  const accessor = initial.filterValueAccessor(null)();
+  // deck.gl uploads these once and keeps them until an update trigger changes.
+  const uploaded = [accessor({index: 0}), accessor({index: 1})];
+
+  const extended = getGpuFilterProps(
+    [{...filter, domain: [1000, 9000], value: [8000, 9000]}],
+    'ds',
+    fields,
+    initial
+  );
+  t.equal(
+    extended.filterValueUpdateTriggers.gpuFilter_1,
+    initial.filterValueUpdateTriggers.gpuFilter_1,
+    'a later domain end keeps the uploaded attribute'
+  );
+  t.deepEqual(
+    visibleRows(uploaded, extended.filterRange),
+    [false, true],
+    'only the open-ended row is visible after the old domain end'
+  );
+
+  const pastDomain = getGpuFilterProps([{...filter, value: [8000, 9000]}], 'ds', fields, initial);
+  t.deepEqual(
+    visibleRows(uploaded, pastDomain.filterRange),
+    [false, true],
+    'an open-ended row stays visible when the layer timeline moves past the filter domain'
+  );
+
+  t.end();
+});
+
 test('gpuFilterUtils -> getGpuFilterProps interval overlap ranges', t => {
   const filters = [
     {
@@ -495,11 +549,8 @@ test('gpuFilterUtils -> getGpuFilterProps interval overlap ranges', t => {
   const gpu = getGpuFilterProps(filters, 'ds', fields);
 
   t.deepEqual(gpu.filterRange[0], [0, 2000], 'start channel should be [0, windowEnd - domain0]');
-  t.deepEqual(
-    gpu.filterRange[1],
-    [1000, 4000],
-    'end channel should be [windowStart - domain0, domain1 - domain0]'
-  );
+  t.equal(gpu.filterRange[1][0], 1000, 'end channel should start at windowStart - domain0');
+  t.ok(gpu.filterRange[1][1] >= 4000, 'end channel should keep every end in the domain');
   t.equal(
     gpu.filterValueUpdateTriggers.gpuFilter_0.name,
     'start',

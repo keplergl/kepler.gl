@@ -149,7 +149,8 @@ interface TypeaheadProps {
   onBlur?: (event: React.FocusEvent<HTMLInputElement>) => void;
   filterOption?: string | ((query: string, option: Option) => boolean);
   searchOptions?: (query: string, options: ReadonlyArray<Option>) => ReadonlyArray<Option>;
-  displayOption?: string | ((o: Option) => string);
+  /** Renders a dropdown option. Input and search accessors continue to use text. */
+  displayOption?: string | ((o: Option) => React.ReactNode);
   inputDisplayOption?: string | ((o: Option) => string);
   formInputOption?: string | ((o: Option) => string);
   defaultClassNames?: boolean;
