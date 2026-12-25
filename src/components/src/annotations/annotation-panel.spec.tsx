@@ -520,6 +520,118 @@ test('a long annotation list scrolls instead of squashing its rows', () => {
   expect(rows[0].parentElement).toHaveStyle({overflowY: 'auto'});
 });
 
+describe('Scrolling the selected annotation into view', () => {
+  const LIST_TOP = 100;
+  const LIST_HEIGHT = 200;
+  const HEADER_HEIGHT = 40;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** Renders 15 rows with a stand-in for layout, which jsdom does not have. */
+  function renderList(settingsHeight = 100) {
+    const [ruler] = makeState(true, true).visState.annotations;
+    const initialState = {
+      visState: {
+        ...INITIAL_VIS_STATE,
+        annotations: Array.from({length: 15}, (_, index) => ({
+          ...ruler,
+          id: `ruler-${index + 1}`,
+          label: `Annotation ${index + 1}`
+        }))
+      } as ReturnType<typeof visStateReducer>,
+      mapState: INITIAL_MAP_STATE
+    };
+    const store = createStore(
+      (state: typeof initialState = initialState, action: AnyAction): typeof initialState => ({
+        ...state,
+        visState: visStateReducer(state.visState, action as Parameters<typeof visStateReducer>[1])
+      })
+    );
+    const {container} = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    const list = container.querySelector('.annotation-panel__header__actions')?.parentElement
+      ?.parentElement?.parentElement as HTMLElement;
+
+    const makeRect = (top: number, height: number) =>
+      ({top, height, bottom: top + height} as DOMRect);
+    const rowHeight = (row: Element) =>
+      HEADER_HEIGHT + (row.childElementCount > 1 ? settingsHeight : 0);
+    jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this === list) return makeRect(LIST_TOP, LIST_HEIGHT);
+        const rows = Array.from(list.children);
+        const index = rows.findIndex(row => row.contains(this));
+        if (index < 0) return makeRect(0, 0);
+        const top = rows
+          .slice(0, index)
+          .reduce((y, row) => y + rowHeight(row), LIST_TOP - list.scrollTop);
+        const height = this === rows[index] ? rowHeight(rows[index]) : HEADER_HEIGHT;
+        return makeRect(top, height);
+      });
+
+    const dispatch = (action: AnyAction) => act(() => void store.dispatch(action));
+    return {list, dispatch};
+  }
+
+  test.each([
+    ['added', () => VisStateActions.addAnnotation({anchorPoint: [0, 0]})],
+    ['duplicated', () => VisStateActions.duplicateAnnotation('ruler-12')]
+  ])('scrolls up to the %s annotation', (_, makeAction) => {
+    const {list, dispatch} = renderList();
+    list.scrollTop = 400;
+    dispatch(makeAction());
+    expect(list.scrollTop).toBe(0);
+  });
+
+  test('scrolls down until the row and its settings fit', () => {
+    const {list, dispatch} = renderList();
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-10'));
+    // Nine headers, then the 140px selected row, end at the bottom of the 200px list.
+    expect(list.scrollTop).toBe(9 * HEADER_HEIGHT + 140 - LIST_HEIGHT);
+  });
+
+  test('keeps the header visible when the row is taller than the list', () => {
+    const {list, dispatch} = renderList(500);
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-10'));
+    expect(list.scrollTop).toBe(9 * HEADER_HEIGHT);
+  });
+
+  test('stays put when the row is already visible or the selection is cleared', () => {
+    const {list, dispatch} = renderList();
+    list.scrollTop = 110;
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-5'));
+    expect(list.scrollTop).toBe(110);
+    dispatch(VisStateActions.setSelectedAnnotation(null));
+    expect(list.scrollTop).toBe(110);
+  });
+
+  test('does not scroll again when the selected annotation is edited', () => {
+    const {list, dispatch} = renderList();
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-10'));
+    list.scrollTop = 0;
+    dispatch(VisStateActions.updateAnnotation('ruler-10', {label: 'Renamed'}));
+    expect(screen.getByText('Renamed')).toBeInTheDocument();
+    expect(list.scrollTop).toBe(0);
+  });
+
+  test('moves only the list, not the containers around it', () => {
+    const {list, dispatch} = renderList();
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-10'));
+    expect(list.scrollTop).toBeGreaterThan(0);
+    for (let element = list.parentElement; element; element = element.parentElement) {
+      expect(element.scrollTop).toBe(0);
+    }
+  });
+});
+
 test('text annotations do not offer unused line styling', () => {
   const state = makeState(true, true);
   Object.assign(state.visState.annotations[0], {kind: AnnotationKind.TEXT});
