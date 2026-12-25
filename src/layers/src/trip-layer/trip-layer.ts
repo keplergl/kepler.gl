@@ -1034,7 +1034,7 @@ export default class TripLayer extends Layer {
           getColor: this._getColorGetter(data, animationConfig),
           getPosition,
           getTranslation: SCENEGRAPH_DEFAULT_TRANSITION,
-          getTransformMatrix: this._getTransformMatrixGetter(animationConfig),
+          getTransformMatrix: this._getTransformMatrixGetter(animationConfig, globe),
           _lighting: 'pbr',
           _animations: {
             '*': {speed: 5}
@@ -1042,6 +1042,7 @@ export default class TripLayer extends Layer {
           parameters: {depthTest: true, blend: false, ...(mapState?.layerParameters ?? {})},
           updateTriggers: {
             getTransformMatrix: {
+              globe,
               currentTime: animationConfig.currentTime,
               useShortestPath,
               rollField,
@@ -1126,7 +1127,7 @@ export default class TripLayer extends Layer {
     return scenegraph;
   }
 
-  _getTransformMatrixGetter(animationConfig: AnimationConfig) {
+  _getTransformMatrixGetter(animationConfig: AnimationConfig, globe = false) {
     const scenegraph = this._getScenegraph();
     const {
       visConfig: {adjustRoll = 0, adjustPitch = 0, adjustYaw = 0, sizeScale = 1}
@@ -1150,7 +1151,9 @@ export default class TripLayer extends Layer {
         yaw = this._getYaw(dataForTime, feature.geometry.coordinates);
       }
 
-      const q2 = toQuaternion(roll, -pitch, yaw);
+      // In globe view deck.gl points a model's local x west and y south, instead of east and north.
+      // Yaw is the outermost rotation, so half a turn here corrects the heading and keeps z up.
+      const q2 = toQuaternion(roll, -pitch, yaw + (globe ? 180 : 0));
       // @ts-ignore
       q2.multiply(q);
 

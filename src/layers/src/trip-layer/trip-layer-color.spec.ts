@@ -3,6 +3,7 @@
 
 import {LayerManager} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
+import {Matrix3, Vector3} from '@math.gl/core';
 import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
 import TripLayer from './trip-layer';
 import {
@@ -888,6 +889,128 @@ async function makeFilteredModelTrip() {
   });
   return {table, layer};
 }
+
+/** Column-major rotation deck.gl applies to models on the globe (project_get_orientation_matrix) */
+function getGlobeModelRotation(position: number[]) {
+  const up = new Vector3(position).normalize();
+  const x = new Vector3(up.y, -up.x, 0).normalize();
+  return new Matrix3([...x, ...new Vector3(up).cross(x), ...up]);
+}
+
+describe('TripLayer model heading', () => {
+  const start = Date.UTC(2024, 0, 1);
+  const lat = 37.79;
+  const lng = -122.46;
+  const globeViewport = new KeplerGlobeView({resolution: 5}).makeViewport({
+    width: 800,
+    height: 600,
+    viewState: {latitude: lat, longitude: lng, zoom: 10}
+  })!;
+  const project = (lngLat: number[]) => new Vector3(globeViewport.projectPosition(lngLat));
+
+  async function makeHeadingTrip(dLat: number, dLng: number) {
+    const {table, layer} = await makeFilteredModelTrip();
+    await table.update({
+      fields: table.fields,
+      rows: [
+        ['trip', lat, lng, '2024-01-01 00:00:00', 'Uber', 0, 200],
+        ['trip', lat + dLat, lng + dLng, '2024-01-01 00:00:10', 'Lyft', 0, 200]
+      ]
+    });
+    const data = layer.formatLayerData({[table.id]: table}, null);
+    const animationConfig = {
+      domain: layer.config.animation.domain,
+      currentTime: start + 5000
+    } as any;
+    const render = (globe: boolean) =>
+      layer.renderLayer({
+        data,
+        gpuFilter: table.gpuFilter,
+        mapState: {zoom: 10, latitude: lat, longitude: lng, globe: {enabled: globe}},
+        animationConfig
+      })[1];
+    // A model vector on the map: x east, y north, z up
+    const toMap = (vector: number[]) =>
+      new Vector3(vector)
+        .transformAsVector(render(false).props.getTransformMatrix(data.data[0]))
+        .normalize();
+    // The same vector in the globe's 3D space
+    const toGlobe = (vector: number[]) => {
+      const model = render(true);
+      const feature = data.data[0];
+      return new Vector3(vector)
+        .transformAsVector(model.props.getTransformMatrix(feature))
+        .transformByMatrix3(getGlobeModelRotation(project(model.props.getPosition(feature))))
+        .normalize();
+    };
+    return {table, layer, render, animationConfig, feature: data.data[0], toMap, toGlobe};
+  }
+
+  test.each([
+    ['east', 0, 0.01],
+    ['north', 0.01, 0],
+    ['west', 0, -0.01],
+    ['south', -0.01, 0],
+    ['northeast', 0.01, 0.01],
+    ['southwest', -0.01, -0.01]
+  ])('leads with the nose and stays upright heading %s', async (_, dLat, dLng) => {
+    const {toMap, toGlobe} = await makeHeadingTrip(dLat, dLng);
+
+    const cosLat = Math.cos((lat * Math.PI) / 180);
+    const mapHeading = new Vector3(dLng * cosLat, dLat, 0).normalize();
+    expect(toMap([1, 0, 0]).dot(mapHeading)).toBeCloseTo(1, 4);
+    expect(toMap([0, 0, 1]).z).toBeCloseTo(1);
+
+    const from = project([lng, lat, 0]);
+    const globeHeading = project([lng + dLng, lat + dLat, 0])
+      .subtract(from)
+      .normalize();
+    expect(toGlobe([1, 0, 0]).dot(globeHeading)).toBeCloseTo(1, 4);
+    expect(toGlobe([0, 0, 1]).dot(from.normalize())).toBeCloseTo(1, 4);
+  });
+
+  test('keeps a yaw field and manual roll, pitch and yaw the same as on the map', async () => {
+    const {table, layer, toMap, toGlobe} = await makeHeadingTrip(0, 0.01);
+    layer.config.yawField = table.fields[6];
+    layer.config.rollField = table.fields[6];
+    layer.config.pitchField = table.fields[6];
+    layer.updateLayerVisConfig({adjustRoll: 20, adjustPitch: -35, adjustYaw: 50});
+
+    const center = [lng + 0.005, lat, 0];
+    const up = project(center).normalize();
+    const east = project([center[0] + 0.001, lat, 0])
+      .subtract(project([center[0] - 0.001, lat, 0]))
+      .normalize();
+    const north = new Vector3(up).cross(east);
+    for (const axis of [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1]
+    ]) {
+      const onMap = toMap(axis);
+      const onGlobe = toGlobe(axis);
+      expect(onGlobe.dot(east)).toBeCloseTo(onMap.x, 4);
+      expect(onGlobe.dot(north)).toBeCloseTo(onMap.y, 4);
+      expect(onGlobe.dot(up)).toBeCloseTo(onMap.z, 4);
+    }
+  });
+
+  test('refreshes the model matrix, but not the reported orientation, when globe mode toggles', async () => {
+    const {layer, render, animationConfig, feature} = await makeHeadingTrip(0, 0.01);
+    const before = layer.getDeckRenderCallbackData(animationConfig);
+    const triggers = [false, true, false].map(
+      globe => render(globe).props.updateTriggers.getTransformMatrix
+    );
+    expect(triggers[1]).not.toEqual(triggers[0]);
+    expect(triggers[2]).toEqual(triggers[0]);
+    const [east, west] = [false, true].map(
+      globe => render(globe).props.getTransformMatrix(feature)[0]
+    );
+    expect(west).toBeCloseTo(-east);
+    expect(layer.getDeckRenderCallbackData(animationConfig)).toEqual(before);
+    expect(before?.data[0].orientation.yaw).toBeCloseTo(0);
+  });
+});
 
 describe('TripLayer models follow filtered vertices', () => {
   test('positions, headings, labels, hover rows and vertex colors share the retained trajectory', async () => {
