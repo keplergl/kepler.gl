@@ -19,13 +19,53 @@ export type BinaryPolygonFillData = {
 };
 
 /** Triangulate each polygon, for data whose loader could not provide the triangles. */
-function triangulate(positions: NumericArray, size: number, starts: ArrayLike<number>): number[] {
+function triangulate(
+  positions: NumericArray,
+  size: number,
+  starts: ArrayLike<number>,
+  vertexValid?: ArrayLike<number>
+): number[] {
   const indices: number[] = [];
   for (let i = 0; i < starts.length - 1; i++) {
-    const polygon = positions.subarray(starts[i] * size, starts[i + 1] * size);
-    for (const index of earcut(polygon, undefined, size)) indices.push(starts[i] + index);
+    const [start, end] = [starts[i], starts[i + 1]];
+    // The last vertex of each ring is not valid, so the next one starts a hole.
+    const holes: number[] = [];
+    for (let j = start; vertexValid && j < end - 1; j++) {
+      if (!vertexValid[j]) holes.push(j + 1 - start);
+    }
+    const polygon = positions.subarray(start * size, end * size);
+    for (const index of earcut(polygon, holes, size)) indices.push(start + index);
   }
   return indices;
+}
+
+/** The points where the edge between two vertices crosses the grid, in order. */
+function getGridCrossings(
+  positions: NumericArray,
+  size: number,
+  from: number,
+  to: number,
+  gridResolution: number
+): number[][] {
+  const crossings: {t: number; point: number[]}[] = [];
+  for (const axis of [0, 1]) {
+    const start = positions[from * size + axis];
+    const end = positions[to * size + axis];
+    const last = Math.max(start, end);
+    let line = (Math.floor(Math.min(start, end) / gridResolution) + 1) * gridResolution;
+    for (; line < last; line += gridResolution) {
+      const t = (line - start) / (end - start);
+      const point = Array.from({length: size}, (_, i) => {
+        const value = positions[from * size + i];
+        return i === axis ? line : value + t * (positions[to * size + i] - value);
+      });
+      crossings.push({t, point});
+    }
+  }
+  return crossings
+    .sort((a, b) => a.t - b.t)
+    .filter(({t}, i, sorted) => !i || t !== sorted[i - 1].t)
+    .map(({point}) => point);
 }
 
 /**
@@ -34,8 +74,9 @@ function triangulate(positions: NumericArray, size: number, starts: ArrayLike<nu
  * deck.gl does this for the polygons it triangulates itself, but draws binary data as is. Large flat
  * triangles then sink below the surface, or face away from the camera and get culled.
  *
- * New vertices are appended after the outline of their polygon and are not marked as valid outline
- * vertices, so extruded walls are unaffected. They take per-vertex values from the triangle they split.
+ * Outline edges are cut at the same grid lines, so extruded walls meet the edge of the fill. Vertices
+ * added for the fill go after the outline of their polygon and are not marked as valid outline
+ * vertices. Added vertices take per-vertex values from the edge or triangle they split.
  */
 export function cutPolygonFillByGrid(
   data: BinaryPolygonFillData,
@@ -49,11 +90,13 @@ export function cutPolygonFillByGrid(
   const size: number = getPolygon.size;
   const vertexCount = positions.length / size;
   const triangles: ArrayLike<number> =
-    sourceIndices?.value ?? sourceIndices ?? triangulate(positions, size, startIndices);
+    sourceIndices?.value ??
+    sourceIndices ??
+    triangulate(positions, size, startIndices, instanceVertexValid?.value);
 
   const indices: number[] = [];
   // Added vertices, numbered from vertexCount until they are moved next to their polygon.
-  const added: number[] = [];
+  const added: number[][] = [];
   const addedSource: number[] = [];
   const addedPolygon: number[] = [];
   const addedCount = new Uint32Array(data.length);
@@ -99,7 +142,7 @@ export function cutPolygonFillByGrid(
         if (vertex === undefined) {
           vertex = vertexCount + addedSource.length;
           shared.set(key, vertex);
-          added.push(...point);
+          added.push(point);
           addedSource.push(corners[0]);
           addedPolygon.push(polygonIndex);
           addedCount[polygonIndex]++;
@@ -115,13 +158,27 @@ export function cutPolygonFillByGrid(
     }
   }
 
-  if (!addedSource.length) {
+  // Points to insert after an outline vertex, where its edge crosses the grid.
+  const outlinePoints = new Map<number, number[][]>();
+  for (let i = 0; i < data.length; i++) {
+    for (let j = startIndices[i]; j < startIndices[i + 1] - 1; j++) {
+      if (!instanceVertexValid?.value[j]) continue;
+      const points = getGridCrossings(positions, size, j, j + 1, gridResolution);
+      if (points.length) {
+        outlinePoints.set(j, points);
+        addedCount[i] += points.length;
+      }
+    }
+  }
+
+  if (!addedSource.length && !outlinePoints.size) {
     return sourceIndices
       ? data
       : {...data, attributes: {...attributes, indices: new Uint32Array(indices)}};
   }
 
-  // Lay out every polygon as its original vertices followed by its added ones.
+  // Lay out every polygon as its original vertices with its outline points in between,
+  // followed by the vertices added for its fill.
   const newStartIndices = new Uint32Array(data.length + 1);
   for (let i = 0; i < data.length; i++) {
     newStartIndices[i + 1] =
@@ -132,18 +189,24 @@ export function cutPolygonFillByGrid(
   const newIndex = new Uint32Array(vertexCount + addedSource.length);
   // New vertex number to the original vertex its values come from.
   const source = new Uint32Array(newVertexCount);
+  const newPoints: [vertex: number, point: number[]][] = [];
   const nextFree = new Uint32Array(data.length);
   for (let i = 0; i < data.length; i++) {
     let vertex = newStartIndices[i];
     for (let j = startIndices[i]; j < startIndices[i + 1]; j++) {
       newIndex[j] = vertex;
       source[vertex++] = j;
+      for (const point of outlinePoints.get(j) ?? []) {
+        newPoints.push([vertex, point]);
+        source[vertex++] = j;
+      }
     }
     nextFree[i] = vertex;
   }
   addedSource.forEach((sourceVertex, i) => {
     const vertex = nextFree[addedPolygon[i]]++;
     newIndex[vertexCount + i] = vertex;
+    newPoints.push([vertex, added[i]]);
     source[vertex] = sourceVertex;
   });
 
@@ -162,10 +225,9 @@ export function cutPolygonFillByGrid(
 
   const newPolygon = expand(getPolygon as VertexAttribute);
   const newVertexValid = instanceVertexValid && expand(instanceVertexValid as VertexAttribute);
-  for (let i = 0; i < addedSource.length; i++) {
-    const vertex = newIndex[vertexCount + i];
-    for (let j = 0; j < size; j++) newPolygon.value[vertex * size + j] = added[i * size + j];
-    if (newVertexValid) newVertexValid.value[vertex] = 0;
+  for (const [vertex, point] of newPoints) newPolygon.value.set(point, vertex * size);
+  for (let i = 0; newVertexValid && i < addedSource.length; i++) {
+    newVertexValid.value[newIndex[vertexCount + i]] = 0;
   }
 
   return {

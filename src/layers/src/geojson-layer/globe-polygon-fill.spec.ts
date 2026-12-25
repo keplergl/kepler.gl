@@ -87,21 +87,8 @@ describe('cutPolygonFillByGrid', () => {
     expect(area[1]).toBeCloseTo(1, 6);
   });
 
-  test('keeps the outlines and row values that walls, colors and picking read', () => {
-    const outline = ({startIndices, attributes}: BinaryPolygonFillData, polygon: number) => {
-      const {getPolygon, instanceVertexValid} = attributes;
-      const segments: number[][] = [];
-      for (let i = startIndices[polygon]; i < startIndices[polygon + 1]; i++) {
-        if (instanceVertexValid.value[i]) {
-          segments.push(
-            Array.from(getPolygon.value.slice(i * getPolygon.size, (i + 2) * getPolygon.size))
-          );
-        }
-      }
-      return segments;
-    };
+  test('keeps the row values that colors and picking read', () => {
     for (const polygon of [0, 1]) {
-      expect(outline(result, polygon)).toEqual(outline(source, polygon));
       for (let i = result.startIndices[polygon]; i < result.startIndices[polygon + 1]; i++) {
         expect(result.attributes.rowIndexes.value[i]).toBe(polygon);
         expect(result.featureIds?.value[i]).toBe(polygon);
@@ -113,6 +100,62 @@ describe('cutPolygonFillByGrid', () => {
     );
   });
 
+  test('cuts the outline where the fill edge is cut, so extruded walls meet it', () => {
+    // Slanted edges, with a hole.
+    const data = getFillData([
+      feature(
+        [
+          [
+            [31, 51],
+            [149, 57],
+            [123, 73],
+            [31, 51]
+          ],
+          [
+            [101, 58],
+            [118, 66],
+            [122, 59],
+            [101, 58]
+          ]
+        ],
+        0
+      )
+    ]);
+    const cut = cutPolygonFillByGrid(data, RESOLUTION);
+    const {getPolygon, instanceVertexValid} = cut.attributes;
+    const toKey = (points: number[][]) =>
+      points
+        .map(point => point.map(value => value.toFixed(6)).join())
+        .sort()
+        .join(' ');
+
+    const walls: string[] = [];
+    for (let i = 0; i < cut.startIndices[1]; i++) {
+      if (instanceVertexValid.value[i]) {
+        const point = (vertex: number) =>
+          Array.from<number>(
+            getPolygon.value.slice(vertex * getPolygon.size, (vertex + 1) * getPolygon.size)
+          );
+        walls.push(toKey([point(i), point(i + 1)]));
+      }
+    }
+    // Only the edges on the border of the fill belong to a single triangle.
+    const edges = new Map<string, number>();
+    for (const {points} of getTriangles(cut)) {
+      for (const [a, b] of [
+        [0, 1],
+        [1, 2],
+        [2, 0]
+      ]) {
+        const key = toKey([points[a], points[b]]);
+        edges.set(key, (edges.get(key) || 0) + 1);
+      }
+    }
+    const border = [...edges].filter(([, count]) => count === 1).map(([key]) => key);
+    expect(walls.length).toBeGreaterThan(50);
+    expect(walls.sort()).toEqual(border.sort());
+  });
+
   test('interpolates altitude at the added vertices', () => {
     const ring = box(0, 0, 20, 4).map(([x, y]) => [x, y, x * 10]);
     const {attributes} = cutPolygonFillByGrid(getFillData([feature([ring], 0)]), RESOLUTION);
@@ -121,13 +164,13 @@ describe('cutPolygonFillByGrid', () => {
     for (let i = 0; i < value.length; i += 3) expect(value[i + 2]).toBeCloseTo(value[i] * 10);
   });
 
-  test('triangulates data that arrives without triangles', () => {
-    const data = getFillData([feature([box(31, 51, 149, 72)], 0)]);
+  test('triangulates data that arrives without triangles, keeping its holes', () => {
+    const data = getFillData([wide]);
     const {indices, ...attributes} = data.attributes;
     expect(indices.length).toBeGreaterThan(0);
     const triangles = getTriangles(cutPolygonFillByGrid({...data, attributes}, RESOLUTION));
     const area = triangles.reduce((sum, {points}) => sum + Math.abs(signedArea(points)), 0);
-    expect(area).toBeCloseTo(118 * 21, 6);
+    expect(area).toBeCloseTo(wideArea, 6);
   });
 
   test('returns small and empty data unchanged', () => {
