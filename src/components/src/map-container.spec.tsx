@@ -924,6 +924,8 @@ describe('globe view transitions', () => {
 
       const firstFrame = onDeckRender.mock.calls[0][0];
       expect(firstFrame.views).toBeInstanceOf(globe ? KeplerGlobeView : MapView);
+      // The far side must stay hidden even when the view does not cull on its own.
+      expect(firstFrame.parameters.cull).toBe(globe ? true : undefined);
       expect(firstFrame.layers.some(layer => layer.id === 'globe-background')).toBe(globe);
       expect(generateDeckGLLayers.mock.calls[0][0].mapState.globe?.enabled).toBe(globe);
       expect(firstFrame.layers.find(layer => layer.id === model.id)).toBe(model);

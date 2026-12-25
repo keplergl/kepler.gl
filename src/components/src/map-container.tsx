@@ -2022,8 +2022,9 @@ export default function MapContainerFactory(
         views,
         layers: finalDeckGlLayers,
         effects,
-        // GlobeView supplies its own face-culling parameters.
-        parameters: isGlobeMode ? {} : getLayerBlendingParameters(visState.layerBlending)
+        // Hides the far side of the globe. Recent versions of GlobeView cull on their own, but
+        // deck.gl 9.3.1, which host apps can pin, and custom views rely on this.
+        parameters: isGlobeMode ? {cull: true} : getLayerBlendingParameters(visState.layerBlending)
       };
 
       if (typeof deckRenderCallbacks?.onDeckRender === 'function') {
