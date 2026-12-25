@@ -62,6 +62,20 @@ test.each([false, true])(
   }
 );
 
+test.each([false, true])('typeahead highlights only the selected option (rich=%s)', rich => {
+  const renderOption = option => (rich ? <strong>{option}</strong> : option);
+  renderWithTheme(
+    <Typeahead
+      options={['Airports', 'Stations']}
+      selectedItems={['Airports']}
+      displayOption={renderOption}
+    />
+  );
+
+  expect(screen.getByText('Airports').closest('.list__item')).toHaveClass('selected');
+  expect(screen.getByText('Stations').closest('.list__item')).not.toHaveClass('selected');
+});
+
 describe('ItemSelector', () => {
   test('field dropdowns skip callback-only renders but select and clear through the latest callback', async () => {
     const FieldItem = jest.fn(({value, displayOption}) => <span>{displayOption(value)}</span>);

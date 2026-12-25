@@ -268,8 +268,9 @@ export default class DropdownList extends Component<DropdownListProps, DropdownL
               classList.listItem,
               {
                 hover: this.props.selectionIndex === i + valueOffset,
+                // rich labels are new elements on every call, so match the option itself first
                 selected: (this.props.selectedItems || []).find(
-                  item => display(item) === display(value)
+                  item => item === value || display(item) === display(value)
                 )
               },
               this.props.customClasses?.listItem
