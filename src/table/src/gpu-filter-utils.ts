@@ -2,7 +2,12 @@
 // Copyright contributors to the kepler.gl project
 
 import moment from 'moment';
-import {ALL_FIELD_TYPES, MAX_GPU_FILTERS, FILTER_TYPES} from '@kepler.gl/constants';
+import {
+  ALL_FIELD_TYPES,
+  ANIMATION_WINDOW,
+  MAX_GPU_FILTERS,
+  FILTER_TYPES
+} from '@kepler.gl/constants';
 import {Field, Filter, TimeRangeFilter} from '@kepler.gl/types';
 import {
   set,
@@ -265,7 +270,46 @@ function getExactOffset(value: number, origin: number): number {
   return normalOrZero && origin + offset === value ? offset : NO_EXACT_MATCH;
 }
 
-type GpuChannel = {filter: Filter | undefined; exactOrigin?: number};
+const DAY_MS = 24 * 60 * 60 * 1000;
+const float32View = new Float32Array(1);
+const float32Bits = new Int32Array(float32View.buffer);
+
+/** Largest float32 that is not greater than the value. */
+function floorToFloat32(value: number): number {
+  float32View[0] = value;
+  if (float32View[0] > value) {
+    // Stepping the bits moves to the neighboring float32. Negative values grow in magnitude.
+    float32Bits[0] += value > 0 ? -1 : 1;
+  }
+  return float32View[0];
+}
+
+/**
+ * "Step by interval" selects whole time bins as [binStart, nextBinStart - 1]. Rounded to the nearest
+ * float32, the last millisecond of a bin can become the start of the next bin, which then passes the
+ * filter too. Timestamps rounded down stay in their own bin, as long as both bin edges are exact.
+ * Returns an origin that makes the edges exact, or undefined when the filter does not need one.
+ */
+function getBinOrigin(filter: Filter | undefined, uploadedOrigin?: number): number | undefined {
+  if (
+    filter?.type !== FILTER_TYPES.timeRange ||
+    (filter as TimeRangeFilter).animationWindow !== ANIMATION_WINDOW.interval
+  ) {
+    return undefined;
+  }
+  const binStart = filter.value[0];
+  const nextBinStart = filter.value[1] + 1;
+  // Whole days from the bin start also keep the edges of a year exact.
+  const midDay = binStart + Math.floor((nextBinStart - binStart) / 2 / DAY_MS) * DAY_MS;
+  // Prefer the uploaded origin, so that playback mostly updates a uniform and not the attributes.
+  return [uploadedOrigin, filter.domain?.[0], midDay].find(
+    origin =>
+      Number.isFinite(origin) &&
+      [binStart, nextBinStart].every(edge => Math.fround(edge - origin) === edge - origin)
+  );
+}
+
+type GpuChannel = {filter: Filter | undefined; exactOrigin?: number; binOrigin?: number};
 
 const getFilterValueAccessor =
   (channels: GpuChannel[], dataId: string, fields: any[]) =>
@@ -276,7 +320,7 @@ const getFilterValueAccessor =
   ) =>
   (d, objectInfo?: {index: number}) => {
     // for empty channel, value is 0 and min max would be [0, 0]
-    const channelValues = channels.map(({filter, exactOrigin}, channelIndex) => {
+    const channelValues = channels.map(({filter, exactOrigin, binOrigin}, channelIndex) => {
       if (!filter) {
         return 0;
       }
@@ -316,6 +360,12 @@ const getFilterValueAccessor =
         return Number.MIN_SAFE_INTEGER;
       }
 
+      if (binOrigin !== undefined) {
+        return Array.isArray(value)
+          ? value.map(v => floorToFloat32(v - binOrigin))
+          : floorToFloat32(value - binOrigin);
+      }
+
       return Array.isArray(value)
         ? value.map(v => v - filter.domain?.[0])
         : value - filter.domain?.[0];
@@ -337,7 +387,13 @@ const getFilterValueAccessor =
   };
 
 function isFilterTriggerEqual(a, b) {
-  return a === b || (a?.name === b?.name && a?.domain0 === b?.domain0 && a?.exact === b?.exact);
+  return (
+    a === b ||
+    (a?.name === b?.name &&
+      a?.domain0 === b?.domain0 &&
+      a?.exact === b?.exact &&
+      a?.binned === b?.binned)
+  );
 }
 
 function findFilterOnGpuChannel(
@@ -397,15 +453,18 @@ export function getGpuFilterProps(
 
     const oldFilterTrigger = oldGpuFilter?.filterValueUpdateTriggers?.[`gpuFilter_${i}`] || null;
     let exactOrigin: number | undefined;
+    let binOrigin = getBinOrigin(assigned, oldFilterTrigger?.domain0);
+    const toOffset = (value: number) =>
+      binOrigin === undefined ? value - assigned?.domain?.[0] : floorToFloat32(value - binOrigin);
 
     if (endFilter) {
       // end >= windowStart
-      filterRange[i][0] = endFilter.value[0] - endFilter.domain?.[0];
+      filterRange[i][0] = toOffset(endFilter.value[0]);
       filterRange[i][1] = OPEN_INTERVAL_END;
     } else if (isIntervalStart && filter) {
       // start <= windowEnd
-      filterRange[i][0] = 0;
-      filterRange[i][1] = filter.value[1] - filter.domain?.[0];
+      filterRange[i][0] = toOffset(filter.domain?.[0]);
+      filterRange[i][1] = toOffset(filter.value[1]);
     } else if (
       filter &&
       filter.fieldType !== ALL_FIELD_TYPES.boolean &&
@@ -418,10 +477,11 @@ export function getGpuFilterProps(
       const offset = getExactOffset(selected, origin);
       const rebase = offset === NO_EXACT_MATCH;
       exactOrigin = rebase ? selected : origin;
+      binOrigin = undefined;
       filterRange[i] = rebase ? [0, 0] : [offset, offset];
     } else {
-      filterRange[i][0] = filter ? filter.value[0] - filter.domain?.[0] : 0;
-      filterRange[i][1] = filter ? filter.value[1] - filter.domain?.[0] : 0;
+      filterRange[i][0] = filter ? toOffset(filter.value[0]) : 0;
+      filterRange[i][1] = filter ? toOffset(filter.value[1]) : 0;
     }
 
     const triggerName = endFilter
@@ -430,15 +490,16 @@ export function getGpuFilterProps(
     const trigger = assigned
       ? {
           name: triggerName || assigned.name[datasetIdx],
-          domain0: exactOrigin ?? assigned.domain?.[0],
-          ...(exactOrigin !== undefined && {exact: true})
+          domain0: exactOrigin ?? binOrigin ?? assigned.domain?.[0],
+          ...(exactOrigin !== undefined && {exact: true}),
+          ...(binOrigin !== undefined && {binned: true})
         }
       : null;
     // don't create a new object, cause deck.gl use shallow compare
     triggers[`gpuFilter_${i}`] = isFilterTriggerEqual(trigger, oldFilterTrigger)
       ? oldFilterTrigger
       : trigger;
-    channels.push({filter: assigned, exactOrigin});
+    channels.push({filter: assigned, exactOrigin, binOrigin});
   }
 
   const filterValueAccessor = getFilterValueAccessor(channels, dataId, fields);
