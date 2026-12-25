@@ -9,8 +9,10 @@ import {
   addFilter,
   setFilter,
   setFilterAnimationTime,
-  setFilterAnimationWindow
+  setFilterAnimationWindow,
+  setFilterPlot
 } from '@kepler.gl/actions';
+import {getBinThresholds, getDefaultTimeFormat} from '@kepler.gl/utils';
 import type {KeplerContext} from './types';
 
 export type IntervalKey =
@@ -228,7 +230,20 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
             );
           }
 
-          ctx.dispatch(setFilter(filterIdx, 'plotType', {interval: resolvedInterval}));
+          // setFilterPlot merges into the current plotType. Replacing plotType
+          // with only an interval makes the reducer fall back to its defaults.
+          ctx.dispatch(
+            setFilterPlot(filterIdx, {
+              plotType: {
+                interval: resolvedInterval,
+                defaultTimeFormat: getDefaultTimeFormat(resolvedInterval)
+              }
+            })
+          );
+          // The reducer coarsens intervals that would create too many bins, so
+          // use the interval it settled on from here on.
+          resolvedInterval =
+            ctx.getVisState().filters?.[filterIdx]?.plotType?.interval ?? resolvedInterval;
           ctx.dispatch(setFilterAnimationWindow({id: filterId, animationWindow: 'free'}));
 
           // Poll for timeBins to become available (kepler computes them async).
@@ -260,7 +275,14 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
               );
             } else {
               const domainStart = (finalFilter.domain as number[])[0];
-              const windowSize = INTERVAL_MILLIS[resolvedInterval as IntervalKey] ?? MILLIS_YEAR;
+              // A coarsened interval (e.g. '5-minute') is not in INTERVAL_MILLIS.
+              const [binStart, binEnd] = getBinThresholds(
+                resolvedInterval as string,
+                finalFilter.domain
+              );
+              const windowSize =
+                INTERVAL_MILLIS[resolvedInterval as IntervalKey] ??
+                (binEnd > binStart ? binEnd - binStart : MILLIS_YEAR);
               ctx.dispatch(
                 setFilterAnimationTime(filterIdx, 'value', [domainStart, domainStart + windowSize])
               );

@@ -2,9 +2,10 @@
 // Copyright contributors to the kepler.gl project
 
 import {getAddTimeFilterCommand} from './time-filter-command';
-import {ActionTypes} from '@kepler.gl/actions';
+import {ActionTypes, addFilter, setFilter, setFilterPlot} from '@kepler.gl/actions';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
 
 async function makeTimestampTable(type: string = ALL_FIELD_TYPES.timestamp) {
   const table = new KeplerTable({color: [255, 0, 0]} as any);
@@ -28,6 +29,8 @@ async function makeTimestampTable(type: string = ALL_FIELD_TYPES.timestamp) {
 // 2024-01-01 .. 2024-01-03 (three daily timestamps → auto-detected '1-day')
 const DOMAIN = [1704067200000, 1704326400000];
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const MINUTE = 60_000;
 
 /**
  * Mock KeplerContext whose dispatch simulates just enough of the kepler filter
@@ -68,6 +71,9 @@ function makeCtx(table: KeplerTable, opts: {existingFilter?: boolean} = {}) {
       } else if (action.type === ActionTypes.SET_FILTER) {
         const f = filters[action.idx];
         if (f) f[action.prop] = action.value;
+      } else if (action.type === ActionTypes.SET_FILTER_PLOT) {
+        const f = filters[action.idx];
+        if (f) f.plotType = {...f.plotType, ...action.newProp.plotType};
       }
     },
     getValuesFromDataset: () => [],
@@ -76,6 +82,23 @@ function makeCtx(table: KeplerTable, opts: {existingFilter?: boolean} = {}) {
     getDatasetContext: () => ''
   };
   return {ctx, getDispatched: () => dispatched};
+}
+
+/** KeplerContext backed by the real visState reducer, with evenly spaced timestamps. */
+function makeReducerCtx(count: number, stepMs: number) {
+  const table = new KeplerTable({info: {id: 'events'}, color: [1, 2, 3]} as any);
+  table.updateSchema({
+    fields: [{name: 'ts', type: 'timestamp', analyzerType: 'TIME', format: 'X'}],
+    rows: Array.from({length: count}, (_, i) => [DOMAIN[0] + i * stepMs])
+  } as any);
+  let state: any = {...INITIAL_VIS_STATE, datasets: {events: table}};
+  const ctx = {
+    getVisState: () => state,
+    dispatch: (action: any) => {
+      state = visStateReducer(state, action);
+    }
+  };
+  return {ctx, getFilter: () => state.filters[0]};
 }
 
 type CommandResult = {success: boolean; error?: string; data?: Record<string, unknown>};
@@ -116,6 +139,61 @@ describe('map.add-time-filter', () => {
     expect(types).not.toContain(ActionTypes.ADD_FILTER);
     expect(types).toContain(ActionTypes.SET_FILTER_ANIMATION_WINDOW);
     expect(types).toContain(ActionTypes.SET_FILTER_ANIMATION_TIME);
+  });
+
+  it('applies an explicit interval that differs from the default one', async () => {
+    const {ctx, getFilter} = makeReducerCtx(7, HOUR);
+
+    const result = (await getAddTimeFilterCommand(ctx as any).execute({} as any, {
+      datasetName: 'events',
+      dateTimeColumn: 'ts',
+      interval: '1-minute'
+    })) as CommandResult;
+
+    expect(result.success).toBe(true);
+    expect(result.data?.interval).toBe('1-minute');
+    const filter = getFilter();
+    expect(filter.plotType).toMatchObject({
+      interval: '1-minute',
+      type: 'histogram',
+      aggregation: 'average'
+    });
+    expect(filter.timeBins.events['1-minute']).toHaveLength(7);
+    // the animation window covers the first one-minute bin
+    expect(filter.value).toEqual([DOMAIN[0], DOMAIN[0] + MINUTE]);
+  });
+
+  it('applies the detected interval and keeps other plot settings of an existing filter', async () => {
+    const {ctx, getFilter} = makeReducerCtx(7, HOUR);
+    ctx.dispatch(addFilter('events'));
+    ctx.dispatch(setFilter(0, 'name', 'ts'));
+    ctx.dispatch(setFilterPlot(0, {plotType: {interval: '1-minute', aggregation: 'sum'}}));
+
+    const result = (await getAddTimeFilterCommand(ctx as any).execute({} as any, {
+      datasetName: 'events',
+      dateTimeColumn: 'ts'
+    })) as CommandResult;
+
+    expect(result.data?.interval).toBe('1-hour');
+    expect(getFilter().plotType).toMatchObject({interval: '1-hour', aggregation: 'sum'});
+  });
+
+  it('reports the effective interval when the requested one creates too many bins', async () => {
+    const {ctx, getFilter} = makeReducerCtx(7, HOUR);
+
+    const result = (await getAddTimeFilterCommand(ctx as any).execute({} as any, {
+      datasetName: 'events',
+      dateTimeColumn: 'ts',
+      interval: '1-second'
+    })) as CommandResult;
+
+    const filter = getFilter();
+    const effective = filter.plotType.interval;
+    expect(effective).not.toBe('1-second');
+    expect(result.data?.interval).toBe(effective);
+    expect(result.data?.details).toContain(`interval: ${effective}`);
+    const [firstBin] = filter.timeBins.events[effective];
+    expect(filter.value).toEqual([firstBin.x0, firstBin.x1]);
   });
 
   it('rejects an invalid interval at runtime (bridge path skips zod)', async () => {
