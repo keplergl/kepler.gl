@@ -1020,6 +1020,23 @@ describe('ExportVideoModal', () => {
     expect(panelProps.mapProps.mapLib).toBeDefined();
   });
 
+  test('uses the host basemap request hook for the flat video preview', async () => {
+    const transformRequest = jest.fn(() => ({
+      url: 'https://example.com/host-tiles/0/0/0',
+      headers: {'x-map-source': 'preview'}
+    }));
+    const {getStaticMapProps} = jest.requireMock('./hubble-utils');
+    await getStaticMapProps.withImplementation(actualHubbleUtils.getStaticMapProps, async () => {
+      await renderAndWaitForPanel({...DEFAULT_PROPS, transformRequest});
+      const {mapProps} = mockExportVideoPanelContainer.mock.lastCall[0];
+      expect(mapProps.transformRequest('https://example.com/tiles/0/0/0', 'Tile')).toEqual({
+        url: 'https://example.com/host-tiles/0/0/0',
+        headers: {'x-map-source': 'preview'}
+      });
+      expect(transformRequest).toHaveBeenCalledWith('https://example.com/tiles/0/0/0', 'Tile');
+    });
+  });
+
   test('passes empty animatableFilters when no matching filters', async () => {
     await renderAndWaitForPanel();
 
