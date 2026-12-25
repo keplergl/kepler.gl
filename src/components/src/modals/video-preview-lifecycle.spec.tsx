@@ -319,6 +319,15 @@ describe('swipe preview frame lifecycle', () => {
     expect(window.devicePixelRatio).toBe(3);
   });
 
+  test('renders both deck canvases at the full output size when export resolution changes', () => {
+    const input = props();
+    const bufferWidths = () => mockDecks.map(({props: deck}) => deck.useDevicePixels * deck.width);
+    const {rerender} = render(<SwipeExportVideoPreview {...input} />);
+    expect(bufferWidths()).toEqual([1280, 1280]);
+    rerender(<SwipeExportVideoPreview {...input} resolution={[1920, 1080]} />);
+    expect(bufferWidths()).toEqual([1920, 1920]);
+  });
+
   test('creates independent globe layers per split side and passes star settings to composition', () => {
     const input = props({
       mapData: {mapState: {globe: {enabled: true, config: {stars: true}}}},
