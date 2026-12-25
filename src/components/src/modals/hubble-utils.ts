@@ -230,6 +230,21 @@ function getHubbleParameters(keplerState: KeplerState): Record<string, any> {
   return getLayerBlendingParameters(keplerState.visState.layerBlending);
 }
 
+/**
+ * Same rule as the live globe in map-container: deck-wide blending would also
+ * apply to the globe's own layers (atmosphere, surface, depth disk), so only the
+ * data layers receive it, through `mapState.layerParameters`. `normal` is omitted
+ * because it would override intentional `blend: false` settings.
+ */
+function getGlobeDataLayerState(keplerState: KeplerState): KeplerState {
+  const {layerBlending} = keplerState.visState;
+  if (!layerBlending || layerBlending === 'normal') return keplerState;
+  return {
+    ...keplerState,
+    mapState: {...keplerState.mapState, layerParameters: getHubbleParameters(keplerState)}
+  };
+}
+
 export function getHubbleDeckGlProps(
   keplerState: KeplerState,
   mapboxApiAccessToken: string,
@@ -261,7 +276,7 @@ export function getHubbleDeckGlProps(
     globe,
     zoom: keplerState.mapState.zoom - (keplerState.mapState.zoomOffset || 0)
   });
-  const dataLayers = computeDeckLayers(keplerState, {
+  const dataLayers = computeDeckLayers(getGlobeDataLayerState(keplerState), {
     primaryMap: true,
     mapboxApiAccessToken,
     mapboxApiUrl
@@ -289,10 +304,8 @@ export function getHubbleDeckGlProps(
   };
 
   return {
-    parameters: {
-      ...getHubbleParameters(keplerState),
-      cull: true
-    },
+    // Blending goes to the data layers only, see getGlobeDataLayerState.
+    parameters: {cull: true},
     // Match the interactive globe controller bounds so panning/zoom feels the
     // same in the preview as on the main map.
     controller: {
@@ -422,7 +435,7 @@ export function getGlobeExportLayers(
   // Same as hubble createKeplerLayers: fold the animated camera into mapState so
   // zoom-dependent props (scatterplot radiusScale) update each frame.
   const dataLayers = computeDeckLayers(
-    frameState,
+    getGlobeDataLayerState(frameState),
     {
       mapIndex,
       primaryMap: mapIndex === 0,
