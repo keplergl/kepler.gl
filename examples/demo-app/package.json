@@ -65,7 +65,7 @@
     "dropbox": "^4.0.12",
     "echarts": "^5.5.1",
     "echarts-for-react": "^3.0.2",
-    "es-toolkit": "^1.39.10",
+    "es-toolkit": "^1.53.1",
     "esbuild": "^0.28.1",
     "global": "^4.3.0",
     "keymirror": "^0.1.1",
