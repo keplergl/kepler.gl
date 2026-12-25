@@ -1701,11 +1701,26 @@ export function setFilterAnimationWindowUpdater<S extends VisState>(
     }
   }
 
+  const filterIndex = state.filters.indexOf(filter);
   if (filter.type === FILTER_TYPES.range) {
-    const filterIndex = state.filters.indexOf(filter);
     return setFilterUpdater(
       state,
       setFilter(filterIndex, ['animationWindow', 'value'], [animationWindow, nextFilter.value])
+    );
+  }
+
+  if (filter.type === FILTER_TYPES.timeRange && nextFilter.value !== filter.value) {
+    // The window was snapped to a bin, so the filter's datasets have to be filtered again.
+    // This also moves a linked layer timeline to the new window.
+    const {plotType, value} = nextFilter;
+    const syncTimelineMode = getSyncAnimationMode(nextFilter as TimeRangeFilter);
+    return setFilterUpdater(
+      state,
+      setFilter(
+        filterIndex,
+        ['animationWindow', 'plotType', 'syncTimelineMode', 'value'],
+        [animationWindow, plotType, syncTimelineMode, value]
+      )
     );
   }
 

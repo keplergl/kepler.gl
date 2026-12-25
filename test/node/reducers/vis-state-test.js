@@ -4392,6 +4392,97 @@ test('#visStateReducer -> SET_FILTER_ANIMATION_WINDOW interval snaps to one hist
   t.end();
 });
 
+test('#visStateReducer -> SET_FILTER_ANIMATION_WINDOW refilters every dataset of a time filter', async t => {
+  const HOUR = 3600000;
+  const start = Date.UTC(2026, 0, 1);
+  const makeDataset = id => {
+    const rows = Array.from({length: 7}, (_, i) => new Date(start + i * HOUR).toISOString());
+    return createNewDataEntryMock({
+      info: {id, label: id},
+      data: processCsvData(['time', ...rows].join('\n'))
+    });
+  };
+
+  for (const inverted of [false, true]) {
+    const mode = inverted ? 'CPU' : 'GPU';
+    let state = {
+      ...INITIAL_VIS_STATE,
+      datasets: {...(await makeDataset('a')), ...(await makeDataset('b'))}
+    };
+    const update = action => {
+      state = reducer(state, action);
+    };
+    const checkFiltered = (hoursInWindow, message) => {
+      const {value, domain} = state.filters[0];
+      const expected = [0, 1, 2, 3, 4, 5, 6].filter(
+        hour => hoursInWindow.includes(hour) !== inverted
+      );
+      for (const dataId of ['a', 'b']) {
+        const {dataContainer, filteredIndex, gpuFilter} = state.datasets[dataId];
+        const getValue = gpuFilter.filterValueAccessor(dataContainer)();
+        const visible = filteredIndex.filter(index =>
+          getValue({index}).every(
+            (v, i) => v >= gpuFilter.filterRange[i][0] && v <= gpuFilter.filterRange[i][1]
+          )
+        );
+        t.deepEqual(visible, expected, `${mode}: ${message} filters dataset ${dataId}`);
+        if (!inverted) {
+          t.deepEqual(
+            gpuFilter.filterRange[
+              state.filters[0].gpuChannel[state.filters[0].dataId.indexOf(dataId)]
+            ],
+            value.map(v => v - domain[0]),
+            `${mode}: ${message} keeps the GPU range of ${dataId} equal to the filter value`
+          );
+        }
+      }
+    };
+
+    update(VisStateActions.addFilter('a'));
+    update(VisStateActions.setFilter(0, 'name', 'time'));
+    update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 1));
+    update(VisStateActions.setFilter(0, 'inverted', inverted));
+    update(VisStateActions.setFilterPlot(0, {plotType: {interval: '1-hour'}}));
+    update(VisStateActions.setFilter(0, 'value', [start + HOUR, start + 5 * HOUR]));
+    update(
+      VisStateActions.setTimeFilterSyncTimelineMode({
+        id: state.filters[0].id,
+        mode: SYNC_TIMELINE_MODES.start
+      })
+    );
+    const {id, speed} = state.filters[0];
+    t.equal(state.filters[0].gpu, !inverted, `${mode}: filter runs on the expected path`);
+    checkFiltered([1, 2, 3, 4, 5], 'the free window');
+
+    update(
+      VisStateActions.setFilterAnimationWindow({id, animationWindow: ANIMATION_WINDOW.interval})
+    );
+    t.deepEqual(
+      state.filters[0].value,
+      [start + 5 * HOUR, start + 6 * HOUR - 1],
+      `${mode}: entering interval mode selects one bin`
+    );
+    t.equal(
+      state.filters[0].syncTimelineMode,
+      SYNC_TIMELINE_MODES.end,
+      `${mode}: interval mode follows the end of the window`
+    );
+    t.equal(state.filters[0].plotType.interval, '1-hour', `${mode}: keeps the bin size`);
+    t.equal(state.filters[0].speed, speed, `${mode}: keeps the animation speed`);
+    checkFiltered([5], 'entering interval mode');
+
+    update(VisStateActions.setFilterAnimationWindow({id, animationWindow: ANIMATION_WINDOW.free}));
+    t.deepEqual(
+      state.filters[0].value,
+      [start + 5 * HOUR, start + 6 * HOUR],
+      `${mode}: leaving interval mode widens the window to the next bin`
+    );
+    checkFiltered([5, 6], 'leaving interval mode');
+  }
+
+  t.end();
+});
+
 test('#visStateReducer -> sparse datetime interval uses the cached bin end', t => {
   const initialState = CloneDeep(StateWFilters.visState);
   const filter = initialState.filters[0];
