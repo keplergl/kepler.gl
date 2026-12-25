@@ -139,7 +139,11 @@ function MapStyleSelectorFactory(PanelHeaderAction: ReturnType<typeof PanelHeade
                   id="map-enable-config"
                   IconComponent={actionIcons.arrowDown}
                   tooltip={'tooltip.selectBaseMapStyle'}
-                  onClick={toggleActive}
+                  onClick={e => {
+                    // the row also toggles on click
+                    e.stopPropagation();
+                    toggleActive();
+                  }}
                 />
               ) : null}
               {isSelecting && custom ? (

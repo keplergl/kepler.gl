@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
+import {fireEvent} from '@testing-library/react';
 
 import {MapStateActions, MapStyleActions} from '@kepler.gl/actions';
 import {appInjector} from '@kepler.gl/components';
@@ -29,6 +30,10 @@ const defaultProps = {
   panelMetadata
 };
 
+const getStyleRows = container => [...container.querySelectorAll('.map-dropdown-option')];
+const getVisibleStyleRows = container =>
+  getStyleRows(container).filter(row => !row.classList.contains('collapsed'));
+
 describe('MapManager', () => {
   test('shows one background color picker for a selected basemap style', () => {
     const {container} = renderWithTheme(<MapManager {...defaultProps} />);
@@ -54,5 +59,37 @@ describe('MapManager', () => {
     expect(container.querySelectorAll('[data-for="update-color-globe-background"]')).toHaveLength(
       1
     );
+  });
+
+  test.each([
+    ['arrow', '.map-dropdown-option:not(.collapsed) .panel--header__action__component'],
+    ['row', '.map-dropdown-option:not(.collapsed)']
+  ])('opens the map style list with one click on the %s', (_, selector) => {
+    const {container} = renderWithTheme(<MapManager {...defaultProps} />);
+    expect(getStyleRows(container).length).toBeGreaterThan(1);
+    expect(getVisibleStyleRows(container)).toHaveLength(1);
+
+    fireEvent.click(container.querySelector(selector) as Element);
+
+    expect(getVisibleStyleRows(container)).toEqual(getStyleRows(container));
+  });
+
+  test('selects a map style and closes the list opened from the arrow', () => {
+    const mapStyleChange = jest.fn();
+    const {container, getByText} = renderWithTheme(
+      <MapManager {...defaultProps} mapStyleActions={{...MapStyleActions, mapStyleChange}} />
+    );
+    fireEvent.click(
+      container.querySelector(
+        '.map-dropdown-option:not(.collapsed) .panel--header__action__component'
+      ) as Element
+    );
+
+    const {id, label} = INITIAL_MAP_STYLE.mapStyles[NO_MAP_ID];
+    fireEvent.click(getByText(label));
+
+    expect(mapStyleChange).toHaveBeenCalledTimes(1);
+    expect(mapStyleChange).toHaveBeenCalledWith(id);
+    expect(getVisibleStyleRows(container)).toHaveLength(1);
   });
 });
