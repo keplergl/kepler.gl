@@ -2,7 +2,6 @@
 // Copyright contributors to the kepler.gl project
 
 import {WebMercatorViewport, lngLatToWorld, worldToLngLat} from '@math.gl/web-mercator';
-// @ts-ignore GlobeViewport is an experimental, underscore-prefixed deck.gl export whose named type binding isn't reliably resolvable through the package barrel under this project's module resolution. Access it off the namespace with a loose type.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 
 import {TRANSITION_DURATION} from '@kepler.gl/constants';
@@ -63,19 +62,16 @@ export const getMapLayersFromSplitMaps = (
  * @param mapState
  * @returns A viewport.
  */
-export const getViewportFromMapState = (mapState: MapState): Viewport => {
-  let viewPort;
+export const getViewportFromMapState = (
+  mapState: MapState
+): WebMercatorViewport | GlobeViewport => {
   try {
-    if (mapState.globe?.enabled) {
-      viewPort = new GlobeViewport(mapState);
-    } else {
-      viewPort = new WebMercatorViewport(mapState);
-    }
+    return mapState.globe?.enabled
+      ? new GlobeViewport(mapState)
+      : new WebMercatorViewport(mapState);
   } catch {
-    viewPort = new WebMercatorViewport(validateViewPort(mapState));
+    return new WebMercatorViewport(validateViewPort(mapState));
   }
-
-  return viewPort;
 };
 
 // Web Mercator world size at zoom 0, in the units used by lngLatToWorld.

@@ -34,7 +34,6 @@ import {
   moveRulerVertex,
   removeRulerVertex
 } from './annotation-utils';
-// @ts-ignore Experimental export is missing from the repository's deck.gl type augmentation.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 
 const annotation: Annotation = {
