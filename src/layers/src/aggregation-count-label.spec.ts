@@ -17,6 +17,9 @@ describe('formatPointCount', () => {
     expect(formatPointCount(9940)).toBe('9.9k');
     expect(formatPointCount(9950)).toBe('10k');
     expect(formatPointCount(15000)).toBe('15k');
+    expect(formatPointCount(999_499)).toBe('999k');
+    expect(formatPointCount(999_500)).toBe('1m');
+    expect(formatPointCount(999_999)).toBe('1m');
     expect(formatPointCount(1_500_000)).toBe('1.5m');
     expect(formatPointCount(12_000_000)).toBe('12m');
     expect(formatPointCount(Number.NaN)).toBe('');
