@@ -3746,16 +3746,42 @@ function removeSingleDatasetUpdater<T extends VisState>(state: T, datasetKey: st
   });
 
   const filters: Filter[] = [];
+  const detachedFilters: Filter[] = [];
   for (const filter of newState.filters) {
-    const valueIndex = filter.dataId.indexOf(datasetKey);
-    if (valueIndex >= 0 && filter.dataId.length > 1) {
-      filters.push(_removeFilterDataIdAtValueIndex(filter, valueIndex, datasets));
-    } else if (valueIndex < 0) {
+    if (!filter.dataId.includes(datasetKey)) {
       filters.push(filter);
+    } else if (filter.dataId.some(id => id !== datasetKey)) {
+      // A malformed filter can list the same dataset more than once.
+      const nextFilter = filter.dataId.reduceRight(
+        (accu, id, valueIndex) =>
+          id === datasetKey ? _removeFilterDataIdAtValueIndex(accu, valueIndex, datasets) : accu,
+        filter
+      );
+      filters.push(nextFilter);
+      detachedFilters.push(nextFilter);
     }
   }
 
   newState = {...newState, filters};
+
+  // Detaching a dataset can change the domain and value of a synced filter,
+  // so apply it again to the datasets that still use it.
+  const affectedDatasetIds = uniq(detachedFilters.flatMap(filter => filter.dataId));
+  if (affectedDatasetIds.length) {
+    newState = {
+      ...newState,
+      datasets: applyFiltersToDatasets(
+        affectedDatasetIds,
+        newState.datasets,
+        filters,
+        newState.layers
+      )
+    };
+    newState = updateFilterPlotsAfterFiltering(newState, affectedDatasetIds);
+    for (const filter of detachedFilters) {
+      newState = updateAllLayerDomainData(newState, filter.dataId, filter);
+    }
+  }
 
   return removeChartsAndFilters(
     removeDatasetFromInteractionConfig(newState, {dataId: datasetKey}),
