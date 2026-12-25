@@ -755,6 +755,87 @@ describe('TripLayer saved maps', () => {
     }
   });
 
+  function passesGpuFilter({props}) {
+    const values = props.getFilterValue(props.data[0]).map(Math.fround);
+    return values.every(
+      (value, i) =>
+        value >= Math.fround(props.filterRange[i][0]) &&
+        value <= Math.fround(props.filterRange[i][1])
+    );
+  }
+
+  test.each([
+    {elapsedSeconds: 1, visible: true},
+    // The trail leaving speed 1 stays visible until the playhead reaches speed 2.
+    {elapsedSeconds: 1.5, visible: true},
+    {elapsedSeconds: 2, visible: false},
+    {elapsedSeconds: 2.5, visible: false},
+    {elapsedSeconds: 3, visible: false}
+  ])(
+    'filters a Trip model by the row it last reached at $elapsedSeconds s',
+    ({elapsedSeconds, visible}) => {
+      const map = savedSpeedRoute([20, 21, 22, 23]);
+      enableModel(map);
+      map.config.config.visState.filters[0].value = [0, 1];
+      const {
+        models: [model]
+      } = reopen(map, elapsedSeconds);
+      expect(passesGpuFilter(model)).toBe(visible);
+    }
+  );
+
+  test.each([
+    {name: 'ends', syncTimelineMode: 1, window: t => [0, t]},
+    {name: 'starts', syncTimelineMode: 0, window: t => [t, 3]}
+  ])(
+    'keeps a Trip model visible while a synced time filter $name at the playhead',
+    ({syncTimelineMode, window}) => {
+      for (const elapsedSeconds of [0.5, 1, 1.5, 2, 2.5]) {
+        const map = savedSpeedRoute([20, 21, 22, 23]);
+        enableModel(map);
+        const {visState} = map.config.config;
+        visState.filters = [
+          {
+            ...visState.filters[0],
+            id: 'time',
+            name: ['timestamp'],
+            type: 'timeRange',
+            value: window(elapsedSeconds).map(t => (start + t) * 1000),
+            animationWindow: 'free',
+            syncedWithLayerTimeline: true,
+            syncTimelineMode
+          }
+        ];
+        const {
+          dataset,
+          models: [model]
+        } = reopen(map, elapsedSeconds);
+        expect(Object.values(dataset.gpuFilter.filterValueUpdateTriggers).some(Boolean)).toBe(true);
+        expect(passesGpuFilter(model)).toBe(true);
+      }
+    }
+  );
+
+  test('hides a Trip model when the playhead is outside a time filter', () => {
+    const map = savedSpeedRoute([20, 21, 22, 23]);
+    enableModel(map);
+    const {visState} = map.config.config;
+    visState.filters = [
+      {
+        ...visState.filters[0],
+        id: 'time',
+        name: ['timestamp'],
+        type: 'timeRange',
+        value: [start * 1000, (start + 1) * 1000],
+        animationWindow: 'free'
+      }
+    ];
+    const {
+      models: [model]
+    } = reopen(map, 1.5);
+    expect(passesGpuFilter(model)).toBe(false);
+  });
+
   test('reads each source filter value once across repeated crossings', () => {
     const count = 64;
     const map = savedSpeedRoute(Array.from({length: count}, (_, i) => (i % 2 ? -179.2 : 179.2)));
