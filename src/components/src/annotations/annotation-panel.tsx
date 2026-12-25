@@ -233,6 +233,8 @@ const StyledAnnotationPanelContent = styled.div`
 `;
 
 const StyledAnnotationItemWrapper = styled.div`
+  /* Keep the full row height so a long list scrolls instead of squashing its items. */
+  flex-shrink: 0;
   font-size: 12px;
   border-radius: 1px;
   margin: 3px 16px;
@@ -1317,7 +1319,7 @@ function CaptionSettings({
           .filter(field => field.type === 'integer' || field.type === 'real')
           .map(field => ({
             id: JSON.stringify([table.id, field.name]),
-            label: table.label + ' / ' + field.name,
+            label: `${table.label} / ${field.name}`,
             field: field.name,
             dataId: table.id
           }))
@@ -1325,7 +1327,7 @@ function CaptionSettings({
   const metrics = layers.flatMap(layer =>
     (layer.getPresentationMetrics?.() ?? []).map(metric => ({
       id: JSON.stringify([layer.id, metric.id]),
-      label: layer.config.label + ' / ' + metric.label,
+      label: `${layer.config.label} / ${metric.label}`,
       layerId: layer.id,
       metric: metric.id
     }))
@@ -1337,7 +1339,7 @@ function CaptionSettings({
             ? [
                 {
                   id: JSON.stringify([filter.id, name]),
-                  label: label + ' / ' + bound,
+                  label: `${label} / ${bound}`,
                   readout: {type: 'range', filterId: filter.id, property: name} as const
                 }
               ]
@@ -1376,7 +1378,7 @@ function CaptionSettings({
     options: readonly T[],
     patch: (id: T) => void
   ) {
-    const id = annotation.id + '-readout-' + key;
+    const id = `${annotation.id}-readout-${key}`;
     return (
       <StyledConfigRow>
         <StyledConfigLabel id={id}>{title}</StyledConfigLabel>
@@ -1451,11 +1453,11 @@ function CaptionSettings({
       {annotation.kind !== AnnotationKind.RULER || annotation.showCustomText ? (
         <>
           <StyledConfigRow>
-            <StyledConfigLabel id={annotation.id + '-readout-content'}>
+            <StyledConfigLabel id={`${annotation.id}-readout-content`}>
               {label('content', 'Content')}
             </StyledConfigLabel>
             <StyledSelect
-              aria-labelledby={annotation.id + '-readout-content'}
+              aria-labelledby={`${annotation.id}-readout-content`}
               {...selectProps}
               options={sources}
               selectedItems={sources.find(
@@ -1488,11 +1490,11 @@ function CaptionSettings({
           {source?.type === 'aggregate' ? (
             <>
               <StyledConfigRow>
-                <StyledConfigLabel id={annotation.id + '-readout-field'}>
+                <StyledConfigLabel id={`${annotation.id}-readout-field`}>
                   {label('field', 'Field')}
                 </StyledConfigLabel>
                 <StyledSelect
-                  aria-labelledby={annotation.id + '-readout-field'}
+                  aria-labelledby={`${annotation.id}-readout-field`}
                   {...selectProps}
                   searchable
                   options={numeric}
@@ -1530,11 +1532,11 @@ function CaptionSettings({
             </>
           ) : source?.type === 'range' ? (
             <StyledConfigRow>
-              <StyledConfigLabel id={annotation.id + '-readout-range'}>
+              <StyledConfigLabel id={`${annotation.id}-readout-range`}>
                 {label('range', 'Filter bound')}
               </StyledConfigLabel>
               <StyledSelect
-                aria-labelledby={annotation.id + '-readout-range'}
+                aria-labelledby={`${annotation.id}-readout-range`}
                 {...selectProps}
                 searchable
                 options={ranges}
@@ -1550,11 +1552,11 @@ function CaptionSettings({
             </StyledConfigRow>
           ) : source?.type === 'layer' ? (
             <StyledConfigRow>
-              <StyledConfigLabel id={annotation.id + '-readout-metric'}>
+              <StyledConfigLabel id={`${annotation.id}-readout-metric`}>
                 {label('metric', 'Layer value')}
               </StyledConfigLabel>
               <StyledSelect
-                aria-labelledby={annotation.id + '-readout-metric'}
+                aria-labelledby={`${annotation.id}-readout-metric`}
                 {...selectProps}
                 searchable
                 options={metrics}
