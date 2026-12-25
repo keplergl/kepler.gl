@@ -21,6 +21,7 @@ import {
   getRulerArrowSize,
   getArrowsAlongPolyline,
   getPolylineEndAngle,
+  getPolylineLength,
   trimPolyline,
   hasRulerDimensionLine,
   getRulerVertices,
@@ -267,8 +268,9 @@ function getRulerArrowsPath(
   x: number,
   y: number
 ): string {
-  // An arrow is drawn while any part of it can be on screen.
-  const reach = Math.hypot(size.length, size.half);
+  // An arrow is drawn while any part of it can be on screen. One at an endpoint can lie up to
+  // half its length from its place along a path that turns.
+  const reach = size.length / 2 + Math.hypot(size.length, size.half);
   const bounds = [
     -x - reach,
     -y - reach,
@@ -430,13 +432,15 @@ const AnnotationNode: FC<AnnotationNodeProps> = ({
       const drawnPaths =
         startInset || endInset
           ? paths
-              .map((path, index) =>
-                trimPolyline(
-                  path,
-                  index === 0 ? startInset : 0,
-                  index === paths.length - 1 ? endInset : 0
-                )
-              )
+              .map((path, index) => {
+                const start = index === 0 ? startInset : 0;
+                const end = index === paths.length - 1 ? endInset : 0;
+                const trimmed = trimPolyline(path, start, end);
+                // An arrow longer than what is left would run into the end marker.
+                return arrowSize && (start || end) && getPolylineLength(trimmed) < arrowSize.length
+                  ? []
+                  : trimmed;
+              })
               .filter(path => path.length)
           : paths;
       const linePath =

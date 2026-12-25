@@ -581,6 +581,27 @@ describe('ruler line style', () => {
     expect(drawn[drawn.length - 1].tip[0]).toBeLessThan(100 - 9);
   });
 
+  test('draws no arrow that would not fit beside an end marker', () => {
+    const container = renderLine({
+      ...ruler,
+      endPoint: [0.2, 0],
+      lineStyle: {...arrowStyle, arrowScale: 5, arrowSpacing: 0, endMarker: 'arrow'}
+    });
+    expect(part(container, 'ruler-end-marker')).not.toBeNull();
+    expect(arrows(container)).toHaveLength(0);
+  });
+
+  test('ends on the last point, along a last segment shorter than an arrow', () => {
+    const drawn = arrows(
+      renderLine({...ruler, waypoints: [[1, 0]], endPoint: [0.96, 0], lineStyle: arrowStyle})
+    );
+    const last = drawn[drawn.length - 1];
+    expect(last.tip).toEqual([96, 0]);
+    expect(Math.abs(last.angle)).toBe(180);
+    expect(drawn[0].tail).toEqual([0, 0]);
+    expect(drawn[0].angle).toBe(0);
+  });
+
   test('draws one arrow on a very short ruler and none on coincident points', () => {
     expect(arrows(renderLine({...ruler, endPoint: [0.02, 0], lineStyle: arrowStyle}))).toHaveLength(
       1

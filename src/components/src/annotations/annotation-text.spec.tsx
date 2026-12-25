@@ -466,6 +466,20 @@ describe('AnnotationText ruler labels', () => {
     expect(-Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1])).toBeGreaterThan(28);
   });
 
+  test('lifts the midpoint label clear of a long, narrow arrow turned at a corner', () => {
+    const {container} = renderRulerText(
+      makeRuler({
+        endPoint: [10, 10],
+        waypoints: [[10, 0]],
+        lineStyle: {dash: 'arrows', cap: 'round', dashScale: 1, arrowScale: 4, arrowWidth: 0.25}
+      } as Partial<Annotation>)
+    );
+    const transform =
+      container.querySelector<HTMLElement>('[data-annotation-part="text"]')?.style.transform ?? '';
+    // Arrows of this ruler are 36px long and 14px wide, so one reaches over 18px from its middle.
+    expect(-Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1])).toBeGreaterThan(18);
+  });
+
   test('ignores a saved dimension line on a multi-segment ruler, which never draws one', () => {
     const liftFor = (dimensionLine: boolean) => {
       const {container, unmount} = renderRulerText(

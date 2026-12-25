@@ -395,6 +395,16 @@ export function getRulerArrowSize(
   };
 }
 
+/** Length of a polyline on screen. */
+export function getPolylineLength(points: readonly [number, number][]): number {
+  return points
+    .slice(1)
+    .reduce(
+      (total, [x, y], index) => total + Math.hypot(x - points[index][0], y - points[index][1]),
+      0
+    );
+}
+
 /** The share of a segment inside [minX, minY, maxX, maxY], as a start and end from 0 to 1. */
 function clipSegment(
   [x0, y0]: readonly [number, number],
@@ -421,8 +431,8 @@ function clipSegment(
 
 /**
  * SVG path of arrowheads spread evenly along a polyline, each pointing toward its end. The first
- * starts at the first point and the last one's tip is the last point; a line too short for two
- * has one at its middle. Only arrows inside `bounds` are built, since a zoomed-in line can be
+ * starts at the first point and the last one's tip is the last point, along the line's first and
+ * last segments; a line too short for two has one at its middle. Only arrows inside `bounds` are built, since a zoomed-in line can be
  * millions of pixels long.
  */
 export function getArrowsAlongPolyline(
@@ -472,7 +482,7 @@ export function getArrowsAlongPolyline(
       : -1;
     for (let index = Math.max(next, from); index <= Math.min(count - 1, to); index++) {
       const middle = first + index * step;
-      const [cx, cy] = pointAt(middle, segment);
+      let [cx, cy] = pointAt(middle, segment);
       // Point along the chord the arrow covers, so it turns smoothly through a curve or corner.
       const [bx, by] = pointAt(Math.max(0, middle - length / 2), segment);
       const [ax, ay] = pointAt(Math.min(total, middle + length / 2), segment);
@@ -482,6 +492,20 @@ export function getArrowsAlongPolyline(
         // The path doubles back under the arrow; follow its own segment instead.
         dx = points[segment + 1][0] - points[segment][0];
         dy = points[segment + 1][1] - points[segment][1];
+      }
+      const isFirst = count > 1 && index === 0;
+      const isLast = count > 1 && index === count - 1;
+      if (isFirst || isLast) {
+        // A chord across a corner would miss the endpoint, or even point away from it.
+        const angle = degreesToRadians(
+          isFirst ? getPolylineEndAngle(points, 'start') + 180 : getPolylineEndAngle(points, 'end')
+        );
+        dx = Math.cos(angle);
+        dy = Math.sin(angle);
+        const [px, py] = isFirst ? points[0] : points[points.length - 1];
+        const toCenter = isFirst ? length / 2 : -length / 2;
+        cx = px + dx * toCenter;
+        cy = py + dy * toCenter;
       }
       const norm = Math.hypot(dx, dy);
       const ux = dx / norm;
@@ -1250,8 +1274,14 @@ export function getAnnotationTextBoxStyle(
     const below = rulerStyle?.placement === 'below';
     // Keep the label clear of the taller end marker or arrow, which move with a dimension line.
     const {lineStyle} = annotation as RulerAnnotation;
+    const arrowSize = getRulerArrowSize(lineWidth, lineStyle);
+    // On a path that turns, an arrow can sit at any angle to the segment the label follows.
+    const turns = (marker as RulerAnnotationMarker).paths.some(path => path.length > 2);
+    const arrowHalfHeight = arrowSize
+      ? Math.hypot(turns ? arrowSize.length / 2 : 0, arrowSize.half)
+      : 0;
     const markerHalfHeight = Math.max(
-      getRulerArrowSize(lineWidth, lineStyle)?.half ?? 0,
+      arrowHalfHeight,
       ...[lineStyle?.startMarker, lineStyle?.endMarker].map(
         end => getRulerLineMarkerGeometry(end, lineWidth, lineStyle)?.halfHeight ?? 0
       )
