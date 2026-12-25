@@ -73,9 +73,14 @@ const click = (button: HTMLElement | null) =>
     fireEvent.click(button as HTMLElement);
   });
 
-test('is opt-in', () => {
-  expect(defaultEnabled).toBe(false);
+test('is shown by default', () => {
   initApplicationConfig({enableFullscreenControl: defaultEnabled});
+  setup();
+  expect(enterButton()).toBeInTheDocument();
+});
+
+test('is hidden when disabled in the application config', () => {
+  initApplicationConfig({enableFullscreenControl: false});
   setup();
   expect(enterButton()).not.toBeInTheDocument();
 });

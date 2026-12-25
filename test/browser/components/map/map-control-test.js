@@ -221,7 +221,7 @@ test('MapControlFactory - display all options', t => {
   t.equal(
     $.find('.toggle-fullscreen').length,
     0,
-    'Should not show the full screen button by default'
+    'Should not show the full screen button without browser support'
   );
   t.equal(
     $.find('.toggle-chart-panel').length,

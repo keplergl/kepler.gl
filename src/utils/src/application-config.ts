@@ -256,13 +256,13 @@ export type KeplerApplicationConfig = {
 
   /**
    * Whether to show a map control button that toggles full screen for the kepler.gl UI.
-   * Disabled by default because application UI rendered outside of kepler.gl is hidden in
-   * full screen. The button is not shown where the browser does not allow full screen, such as
-   * an iframe without `allow="fullscreen"`.
+   * Enabled by default. Application UI rendered outside of kepler.gl is hidden in full screen.
+   * The button is not shown where the browser does not allow full screen, such as an iframe
+   * without `allow="fullscreen"`.
    *
    * @example
    * ```
-   * initApplicationConfig({enableFullscreenControl: true});
+   * initApplicationConfig({enableFullscreenControl: false});
    * ```
    */
   enableFullscreenControl?: boolean;
@@ -601,7 +601,7 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableMapNavigationControl: true,
 
-  enableFullscreenControl: false,
+  enableFullscreenControl: true,
 
   enableMapContextMenu: true,
 
