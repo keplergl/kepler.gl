@@ -507,7 +507,7 @@ export type {MapManagerProps} from './side-panel/map-manager';
 export type {LayerGroupColorPickerProps} from './side-panel/map-style-panel/map-layer-group-color-picker';
 export type {LayerGroupSelectorProps} from './side-panel/map-style-panel/map-layer-selector';
 export type {MapStyleSelectorProps} from './side-panel/map-style-panel/map-style-selector';
-export type {PanelHeaderProps} from './side-panel/panel-header';
+export type {PanelHeaderActionItem, PanelHeaderProps} from './side-panel/panel-header';
 export type {PanelTabProps} from './side-panel/panel-tab';
 export type {CollapseButtonProps, SideBarProps} from './side-panel/side-bar';
 
