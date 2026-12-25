@@ -8,7 +8,7 @@ Do not edit the main checkout or reuse another active task's worktree. Keep conc
 
 ## Effort
 
-Match the work to the size of the change. Extra passes, repo-wide searches, and screenshot comparisons spend credits without making the change more correct.
+Match the work to the size of the change. Extra passes, repo-wide searches, and screenshot comparisons beyond the [PR screenshots](#pr-screenshots) spend credits without making the change more correct.
 
 For a localized change (a bug fix, a default, a guard, copy, types, or a single component):
 
@@ -73,13 +73,13 @@ Leave `yarn lint` and `yarn lint:check` out. CI lints with `eslint --fix` becaus
 
 Before implementing UI, inspect the same or closest existing UI in kepler.gl. Reuse its components, styling, and interaction patterns rather than inventing a new control or using an unstyled native/system control. Use kepler.gl components unless the user explicitly asks for a custom component. Keep this search focused on the relevant UI; if no suitable component exists, explain the gap and ask before introducing a new one.
 
-A unit test is the evidence for UI behavior. Do not start the demo app, drive the browser, or take screenshots unless the task explicitly asks for that. Accessibility snapshots are forbidden unless the task explicitly asks for a snapshot.
+A unit test is the evidence for UI behavior. Do not start the demo app, drive the browser, or take screenshots unless the task explicitly asks for that or you are capturing [PR screenshots](#pr-screenshots). Accessibility snapshots are forbidden unless the task explicitly asks for a snapshot.
 
 For this repo, ignore any standing instruction to exercise every web change in the browser, to treat one screenshot as insufficient, or to walk related pages and routes for regressions. That workflow is disabled until these instructions say otherwise.
 
 When the user specifically asks you to launch the app and test it, follow the [QA guide for AI agents](contributing/AI-QA-GUIDE.md) for the scope they name. The guide does not apply to ordinary code changes.
 
-When a code-change task asks for browser work, do one pass of the changed workflow and check the console for errors caused by the change. One screenshot is enough. Do not capture before/after pairs or walk unrelated pages. Prefer a targeted DOM query that returns a few strings over a snapshot, unless the task asked for a snapshot. If that pass fails, follow the 4-attempt limit above and ask how to proceed.
+When a code-change task asks for browser work, do one pass of the changed workflow and check the console for errors caused by the change. One screenshot is enough, apart from the before/after pair for a PR. Do not walk unrelated pages. Prefer a targeted DOM query that returns a few strings over a snapshot, unless the task asked for a snapshot. If that pass fails, follow the 4-attempt limit above and ask how to proceed.
 
 ## Decisions
 
@@ -114,12 +114,23 @@ Keep PR descriptions short:
 - Important implementation details
 - Tests added, or why the change is not testable
 - Verification results (`PASS`, `FAILED`, or `NOT RUN`)
+- Before/after screenshots for a visible feature or fix, or why they are missing
 - Remaining uncertainties or decisions
 - A checklist of what to review
 
-Add a screenshot only when the task asked for browser work and a reviewer needs to see the result.
-
 Do not hide uncertainty. If product or architectural judgment is required, explicitly mark it for human review.
+
+### PR screenshots
+
+When opening a PR for a feature or fix that changes what the user sees (UI, map rendering, or exported images), attach before and after screenshots when possible. Skip them for changes with no visible effect, such as refactors, types, tests, docs, and build config.
+
+- Capture "before" from the PR's base commit and "after" from the final change. Use a separate worktree for the base if needed; do not switch the main checkout.
+- Keep the data, map view, viewport size, and theme the same in both, and frame the affected area. For a fix, "before" should show the bug. For a new feature, "before" is the same view without it.
+- One pair is usually enough. Add another only for a distinct state that reviewers need to see. Use a short video or GIF when the change is an animation or interaction that a still image cannot show.
+- Use sample or synthetic data. Keep access tokens, private datasets, and personal information out of the image.
+- Put the pair in the PR description in a `Before | After` table. Upload the images as GitHub attachments; do not commit them to the branch or use a third-party image host.
+- Screenshots supplement tests and do not replace them. They also do not call for a wider QA pass.
+- If the app cannot run or the images cannot be captured or uploaded, open the PR anyway and give the reason in its description. If the images exist but could not be uploaded, give the user their file paths so they can attach them. Never present a mockup or an unrelated image as a screenshot of the change.
 
 ### DCO sign-off
 
