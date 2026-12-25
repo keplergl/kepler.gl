@@ -350,6 +350,9 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         }
       }
 
+      // processCsvData has already parsed csv into rows. Pasted CSV and maps saved from it use this tag.
+      if (format === DATASET_FORMATS.csv) format = DATASET_FORMATS.row;
+
       const hasSavedGeoJsonRows = format === DATASET_FORMATS.geojson && Array.isArray(data.rows);
       let importDetails: ImportDataToDuckResult | undefined;
       if (data.duckdbTableName) {
