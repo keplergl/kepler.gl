@@ -37,7 +37,6 @@ import {
   isAnnotationWithArm
 } from '@kepler.gl/constants';
 import {VisState} from '@kepler.gl/schemas';
-import {makePresentation, presentationTemplates} from '@kepler.gl/utils';
 import {getDataTimeTargets} from '../animation/data-time';
 import {getAnimationExportDuration} from '../modals/camera-tour-export';
 import {MapState} from '@kepler.gl/types';
@@ -1317,7 +1316,7 @@ function CaptionSettings({
           .filter(field => field.type === 'integer' || field.type === 'real')
           .map(field => ({
             id: JSON.stringify([table.id, field.name]),
-            label: table.label + ' / ' + field.name,
+            label: `${table.label} / ${field.name}`,
             field: field.name,
             dataId: table.id
           }))
@@ -1325,7 +1324,7 @@ function CaptionSettings({
   const metrics = layers.flatMap(layer =>
     (layer.getPresentationMetrics?.() ?? []).map(metric => ({
       id: JSON.stringify([layer.id, metric.id]),
-      label: layer.config.label + ' / ' + metric.label,
+      label: `${layer.config.label} / ${metric.label}`,
       layerId: layer.id,
       metric: metric.id
     }))
@@ -1337,7 +1336,7 @@ function CaptionSettings({
             ? [
                 {
                   id: JSON.stringify([filter.id, name]),
-                  label: label + ' / ' + bound,
+                  label: `${label} / ${bound}`,
                   readout: {type: 'range', filterId: filter.id, property: name} as const
                 }
               ]
@@ -1376,7 +1375,7 @@ function CaptionSettings({
     options: readonly T[],
     patch: (id: T) => void
   ) {
-    const id = annotation.id + '-readout-' + key;
+    const id = `${annotation.id}-readout-${key}`;
     return (
       <StyledConfigRow>
         <StyledConfigLabel id={id}>{title}</StyledConfigLabel>
@@ -1451,11 +1450,11 @@ function CaptionSettings({
       {annotation.kind !== AnnotationKind.RULER || annotation.showCustomText ? (
         <>
           <StyledConfigRow>
-            <StyledConfigLabel id={annotation.id + '-readout-content'}>
+            <StyledConfigLabel id={`${annotation.id}-readout-content`}>
               {label('content', 'Content')}
             </StyledConfigLabel>
             <StyledSelect
-              aria-labelledby={annotation.id + '-readout-content'}
+              aria-labelledby={`${annotation.id}-readout-content`}
               {...selectProps}
               options={sources}
               selectedItems={sources.find(
@@ -1488,11 +1487,11 @@ function CaptionSettings({
           {source?.type === 'aggregate' ? (
             <>
               <StyledConfigRow>
-                <StyledConfigLabel id={annotation.id + '-readout-field'}>
+                <StyledConfigLabel id={`${annotation.id}-readout-field`}>
                   {label('field', 'Field')}
                 </StyledConfigLabel>
                 <StyledSelect
-                  aria-labelledby={annotation.id + '-readout-field'}
+                  aria-labelledby={`${annotation.id}-readout-field`}
                   {...selectProps}
                   searchable
                   options={numeric}
@@ -1530,11 +1529,11 @@ function CaptionSettings({
             </>
           ) : source?.type === 'range' ? (
             <StyledConfigRow>
-              <StyledConfigLabel id={annotation.id + '-readout-range'}>
+              <StyledConfigLabel id={`${annotation.id}-readout-range`}>
                 {label('range', 'Filter bound')}
               </StyledConfigLabel>
               <StyledSelect
-                aria-labelledby={annotation.id + '-readout-range'}
+                aria-labelledby={`${annotation.id}-readout-range`}
                 {...selectProps}
                 searchable
                 options={ranges}
@@ -1550,11 +1549,11 @@ function CaptionSettings({
             </StyledConfigRow>
           ) : source?.type === 'layer' ? (
             <StyledConfigRow>
-              <StyledConfigLabel id={annotation.id + '-readout-metric'}>
+              <StyledConfigLabel id={`${annotation.id}-readout-metric`}>
                 {label('metric', 'Layer value')}
               </StyledConfigLabel>
               <StyledSelect
-                aria-labelledby={annotation.id + '-readout-metric'}
+                aria-labelledby={`${annotation.id}-readout-metric`}
                 {...selectProps}
                 searchable
                 options={metrics}
@@ -1777,26 +1776,6 @@ export default function AnnotationManagerFactory(): React.FC<any> {
     }, [mapState, getInternalViewState]);
 
     const durationMs = getAnimationExportDuration(visState) || 20000;
-    const [templatesOpen, setTemplatesOpen] = React.useState(false);
-    const applyTemplate = (template: (typeof presentationTemplates)[number]) => {
-      const dataset = Object.values(visState.datasets || {}).find(
-        table => !table.disableDataOperation
-      );
-      const items = makePresentation(
-        template,
-        dataset?.label || 'Map title',
-        dataset?.id,
-        durationMs
-      );
-      for (const item of items.reverse())
-        visStateActions.addAnnotation({
-          ...item,
-          ...(mapState.isSplit && mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE
-            ? {showOnBothMaps: true}
-            : {mapIndex: addPlacement?.mapIndex})
-        });
-      setTemplatesOpen(false);
-    };
 
     // Fly to a typed position that is off screen or near the edge of its map pane.
     const revealPoint = useCallback(
@@ -1948,35 +1927,6 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                 {intl.formatMessage({id: 'annotationManager.addAnnotation', defaultMessage: 'Add'})}
               </StyledAddButton>
             </StyledPanelHeaderRow>
-            <StyledAddButton
-              type="button"
-              aria-expanded={templatesOpen}
-              onClick={() => setTemplatesOpen(!templatesOpen)}
-            >
-              <FormattedMessage id="annotationManager.presentation" defaultMessage="Presentation" />
-            </StyledAddButton>
-            {templatesOpen ? (
-              <>
-                <StyledConfigRow>
-                  <StyledConfigLabel>
-                    <FormattedMessage
-                      id="annotationManager.templateHelp"
-                      defaultMessage="Add editable captions to this map"
-                    />
-                  </StyledConfigLabel>
-                </StyledConfigRow>
-                {presentationTemplates.map(template => (
-                  <StyledAddButton
-                    key={template}
-                    type="button"
-                    disabled={!addPlacement}
-                    onClick={() => applyTemplate(template)}
-                  >
-                    {template}
-                  </StyledAddButton>
-                ))}
-              </>
-            ) : null}
           </StyledAnnotationPanelHeader>
           <StyledAnnotationPanelContent>
             {annotations.map(annotation => {

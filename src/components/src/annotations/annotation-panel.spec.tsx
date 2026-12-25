@@ -4,7 +4,8 @@
 import {
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION,
-  getViewportFromMapState
+  getViewportFromMapState,
+  presentationTemplates
 } from '@kepler.gl/utils';
 
 import React, {useContext} from 'react';
@@ -163,14 +164,6 @@ describe('AnnotationManager placement', () => {
     bearing: 30
   };
 
-  test('keeps right and left dashboard captions visible across the swipe divider', () => {
-    const {store} = renderSplitPanel({...swipeMap, swipeComparePercentage: 50});
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: 'Dashboard'}));
-    const items = store.getActions().map(action => action.config);
-    expect(items).toHaveLength(4);
-    expect(items.every(item => item.showOnBothMaps)).toBe(true);
-  });
   test.each([
     [25, 200],
     [75, 600]
@@ -737,29 +730,15 @@ describe('AnnotationManager selectors', () => {
     expect(store.getActions()).toEqual([]);
   });
 
-  test.each([
-    ['Minimal', 2],
-    ['Editorial', 6],
-    ['Dashboard', 4],
-    ['Cinematic', 3]
-  ] as const)('adds editable %s annotations without replacing existing ones', (template, n) => {
-    const store = renderCaption();
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: template}));
-    const actions = store.getActions();
-    expect(actions).toHaveLength(n);
-    for (const action of actions) {
-      expect(action.type).toEqual(VisStateActions.addAnnotation().type);
-      expect(action.config).toMatchObject({
-        kind: AnnotationKind.TEXT,
-        viewport: {anchor: expect.any(String)},
-        editorState: {root: {type: 'root'}}
-      });
+  test('does not offer presentation templates', () => {
+    renderCaption();
+    expect(screen.getByRole('button', {name: 'Add'})).toBeInTheDocument();
+    for (const name of ['Presentation', ...presentationTemplates]) {
+      expect(screen.queryByRole('button', {name})).not.toBeInTheDocument();
     }
-    if (template === 'Dashboard')
-      expect(actions.some(action => action.config.readout?.dataId === 'first')).toBe(true);
   });
-  test('manual and template progress use the layer-only export duration', () => {
+
+  test('progress uses the layer-only export duration', () => {
     const layers = [
       {
         id: 'l',
@@ -787,14 +766,6 @@ describe('AnnotationManager selectors', () => {
     expect(store.getActions()[0]).toEqual(
       VisStateActions.updateAnnotation('ruler-1', {readout: {type: 'progress', durationMs: 10000}})
     );
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: 'Dashboard'}));
-    expect(
-      store
-        .getActions()
-        .slice(1)
-        .find(action => action.config.readout?.type === 'progress')?.config.readout.durationMs
-    ).toBe(10000);
   });
 
   test('choosing a numeric aggregation keeps its dataset and field', () => {
