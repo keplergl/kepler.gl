@@ -134,7 +134,8 @@ describe('loadDemTerrain', () => {
     const mesh = await load(source);
     expect(mesh?.header.boundingBox[1][2]).toBe(100);
     await load(source);
-    expect(requestedTiles()).toEqual(['12/40/80']);
+    // The tile itself, and its neighbors that share the east and south edges
+    expect(requestedTiles()).toEqual(['12/40/80', '12/41/80', '12/40/81', '12/41/81']);
   });
 
   test('falls back to the closest available ancestor and remembers missing tiles', async () => {
@@ -159,11 +160,11 @@ describe('loadDemTerrain', () => {
   });
 
   test('keeps imagery without elevation on errors and retries later', async () => {
-    mockFetch.mockResolvedValueOnce(response(500)).mockResolvedValueOnce(response(200));
+    mockFetch.mockResolvedValueOnce(response(500)).mockResolvedValue(response(200));
     const source = createSource();
     expect(await load(source)).toBeNull();
     expect(await load(source)).not.toBeNull();
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(requestedTiles().slice(0, 2)).toEqual(['12/40/80', '12/40/80']);
   });
 
   test('rejects aborted tiles so that they are requested again', async () => {
@@ -176,12 +177,103 @@ describe('loadDemTerrain', () => {
 
   test('reads tiles from a PMTiles archive', async () => {
     const getTile = jest.fn(async ({z}) => (z === 11 ? new ArrayBuffer(8) : null));
-    const spy = jest.spyOn(PMTilesSource, 'createDataSource').mockReturnValue({getTile} as any);
+    const spy = jest.spyOn(PMTilesSource, 'createDataSource').mockReturnValue({
+      getTile,
+      metadata: Promise.resolve({})
+    } as any);
     const mesh = await load(createSource({url: 'https://dem.test/region.pmtiles'}));
     expect(mesh).not.toBeNull();
     expect(getTile.mock.calls.map(([{z}]) => z)).toEqual([12, 11]);
     expect(mockFetch).not.toHaveBeenCalled();
     spy.mockRestore();
+  });
+
+  test('handles a PMTiles archive that fails to load and opens it again later', async () => {
+    const getTile = jest.fn(async () => new ArrayBuffer(8));
+    const failed = {getTile, metadata: Promise.reject(new Error('unavailable'))};
+    const recovered = {getTile, metadata: Promise.resolve({})};
+    const spy = jest
+      .spyOn(PMTilesSource, 'createDataSource')
+      .mockReturnValueOnce(failed as any)
+      .mockReturnValueOnce(recovered as any);
+    const source = createSource({url: 'https://dem.test/recovering.pmtiles'});
+
+    // Concurrent failures must not evict the source opened by a later request
+    expect(await Promise.all([load(source), load(source, {x: 9, y: 9, z: 12})])).toEqual([
+      null,
+      null
+    ]);
+    expect(getTile).not.toHaveBeenCalled();
+    expect(await load(source)).not.toBeNull();
+    expect(await load(source, {x: 9, y: 9, z: 12})).not.toBeNull();
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
+  describe('edges between DEM tiles', () => {
+    const steepElevation = (x: number, y: number) => 1000 + ((x * 7 + y * 13) % 11) * 10;
+
+    beforeEach(() => {
+      // Each DEM tile is a part of one continuous surface
+      mockFetch.mockImplementation(async url => {
+        const [x, y] = url.replace('.png', '').split('/').slice(-2).map(Number);
+        return {...response(200), arrayBuffer: async () => new Uint32Array([x, y]).buffer};
+      });
+      mockParse.mockImplementation(async buffer => {
+        const [tileX, tileY] = new Uint32Array(buffer);
+        return terrarium(32, (x, y) => steepElevation(tileX * 32 + x, tileY * 32 + y));
+      });
+    });
+
+    /** Heights at even steps along a tile edge, as meshes can split a straight edge differently */
+    const edgeHeights = (mesh, axis: 0 | 1, value: number) => {
+      const {POSITION, TEXCOORD_0} = mesh.attributes;
+      const points = new Map<number, number>();
+      for (let i = 0; i < TEXCOORD_0.value.length / 2; i++) {
+        const height = POSITION.value[i * 3 + 2];
+        if (TEXCOORD_0.value[i * 2 + axis] === value && height >= 1000) {
+          points.set(TEXCOORD_0.value[i * 2 + 1 - axis], height);
+        }
+      }
+      const edge = [...points.entries()].sort((a, b) => a[0] - b[0]);
+      return Array.from({length: 33}, (_, step) => {
+        const position = step / 32;
+        const end = Math.max(
+          1,
+          edge.findIndex(([t]) => t >= position)
+        );
+        const [[t0, z0], [t1, z1]] = [edge[end - 1], edge[end]];
+        return Number((z0 + ((position - t0) / (t1 - t0)) * (z1 - z0)).toFixed(2));
+      });
+    };
+
+    // Tiles 39 and 40 use different DEM tiles both without and with overzooming by 2 levels
+    test.each([12, 10])('match when neighbors use different tiles of zoom %i', async maxZoom => {
+      const source = createSource({maxZoom});
+      const loadTile = (x: number, y: number) =>
+        loadDemTerrain({source, index: {x, y, z: 12}, meshMaxError: 0, skirtHeight: 1000});
+      const [center, east, south] = await Promise.all([
+        loadTile(39, 79),
+        loadTile(40, 79),
+        loadTile(39, 80)
+      ]);
+      expect(new Set(edgeHeights(center, 0, 1)).size).toBeGreaterThan(2);
+      expect(edgeHeights(center, 0, 1)).toEqual(edgeHeights(east, 0, 0));
+      expect(edgeHeights(center, 1, 1)).toEqual(edgeHeights(south, 1, 0));
+    });
+  });
+
+  test('keeps the skirt height of the DEM zoom level when overzooming', async () => {
+    mockFetch.mockResolvedValue(response(200));
+    const mesh = await load(createSource({maxZoom: 10}));
+    const heights = Array.from(mesh?.attributes.POSITION.value ?? []).filter((_, i) => i % 3 === 2);
+    // 10 meters at zoom 12 is 40 meters at zoom 10
+    expect(Math.min(...heights)).toBe(100 - 40);
+  });
+
+  test('keeps terrain when a neighboring tile fails to load', async () => {
+    mockFetch.mockImplementation(async url => response(url.endsWith('/12/40/80.png') ? 200 : 500));
+    expect((await load(createSource()))?.header.boundingBox[1][2]).toBe(100);
   });
 
   test('is used by loadTerrain without a raster tile server', async () => {

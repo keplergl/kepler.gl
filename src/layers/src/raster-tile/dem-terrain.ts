@@ -29,6 +29,8 @@ export type DemGrid = {
   elevations: Float32Array;
   width: number;
   height: number;
+  /** Number of extra columns and rows copied from the tiles to the east and south */
+  border?: number;
 };
 
 const DEFAULT_MAX_ZOOM = 15;
@@ -95,6 +97,41 @@ export function decodeDemImage(
     }
   }
   return {elevations, width, height};
+}
+
+/**
+ * Extend a DEM tile with the first column and row of the tiles to the east and south, so that
+ * meshes on both sides of the tile edge use the same elevations there. Where a neighbor isn't
+ * available, the last pixels of the tile are repeated.
+ */
+export function addDemBorder(
+  dem: DemGrid,
+  neighbors: {east?: DemGrid | null; south?: DemGrid | null; southEast?: DemGrid | null}
+): DemGrid {
+  const {width, height} = dem;
+  const isCompatible = (grid?: DemGrid | null): grid is DemGrid =>
+    grid?.width === width && grid.height === height;
+  const {east, south, southEast} = neighbors;
+  const stride = width + 1;
+  const elevations = new Float32Array(stride * (height + 1));
+
+  for (let y = 0; y < height; y++) {
+    const row = dem.elevations.subarray(y * width, (y + 1) * width);
+    elevations.set(row, y * stride);
+    elevations[y * stride + width] = isCompatible(east)
+      ? east.elevations[y * width]
+      : row[width - 1];
+  }
+
+  const lastRow = isCompatible(south)
+    ? south.elevations.subarray(0, width)
+    : dem.elevations.subarray((height - 1) * width);
+  elevations.set(lastRow, height * stride);
+  elevations[height * stride + width] = isCompatible(southEast)
+    ? southEast.elevations[0]
+    : lastRow[width - 1];
+
+  return {elevations, width: stride, height: height + 1, border: 1};
 }
 
 function sampleElevation({elevations, width, height}: DemGrid, x: number, y: number): number {
@@ -169,8 +206,8 @@ export function createDemMesh(
 ): TerrainData {
   // Part of the DEM tile covered by the requested tile
   const scale = Math.pow(2, index.z - demIndex.z);
-  const cropWidth = dem.width / scale;
-  const cropHeight = dem.height / scale;
+  const cropWidth = (dem.width - (dem.border ?? 0)) / scale;
+  const cropHeight = (dem.height - (dem.border ?? 0)) / scale;
   const cropX = (index.x - demIndex.x * scale) * cropWidth;
   const cropY = (index.y - demIndex.y * scale) * cropHeight;
 
@@ -262,7 +299,18 @@ function getPMTilesSource(url: string): PMTilesTileSource {
 
 async function fetchDemTile(url: string, {x, y, z}: TileIndex): Promise<ArrayBuffer | null> {
   if (isPMTilesUrl(url)) {
-    return getPMTilesSource(url).getTile({x, y, z, layers: []});
+    const source = getPMTilesSource(url);
+    try {
+      // The source starts loading metadata on creation, so its failure has to be handled here
+      await source.metadata;
+      return await source.getTile({x, y, z, layers: []});
+    } catch (error) {
+      // Let the next tile open the archive again, unless another request has already done so
+      if (pmtilesSources.get(url) === source) {
+        pmtilesSources.delete(url);
+      }
+      throw error;
+    }
   }
   const response = await fetch(
     url.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
@@ -304,6 +352,37 @@ function loadDemTile(source: RasterElevationSource, index: TileIndex): Promise<D
   return request;
 }
 
+/**
+ * Add elevations from neighboring DEM tiles when the requested tile reaches the edge of its DEM tile
+ */
+async function loadDemBorder(
+  source: RasterElevationSource,
+  dem: DemGrid,
+  demIndex: TileIndex,
+  index: TileIndex
+): Promise<DemGrid> {
+  const {x, y, z} = demIndex;
+  const scale = Math.pow(2, index.z - z);
+  const tileCount = Math.pow(2, z);
+  const hasEast = (index.x + 1) % scale === 0;
+  const hasSouth = (index.y + 1) % scale === 0 && y + 1 < tileCount;
+  if (!hasEast && !hasSouth) {
+    return dem;
+  }
+
+  // Neighbors only refine the edge, so the tile is still usable without them
+  const loadNeighbor = (isNeeded: boolean, dx: number, dy: number) =>
+    isNeeded
+      ? loadDemTile(source, {x: (x + dx) % tileCount, y: y + dy, z}).catch(() => null)
+      : null;
+  const [east, south, southEast] = await Promise.all([
+    loadNeighbor(hasEast, 1, 0),
+    loadNeighbor(hasSouth, 0, 1),
+    loadNeighbor(hasEast && hasSouth, 1, 1)
+  ]);
+  return addDemBorder(dem, {east, south, southEast});
+}
+
 function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw new DOMException('Elevation tile request was aborted', 'AbortError');
@@ -320,6 +399,7 @@ export async function loadDemTerrain(props: {
   index: TileIndex;
   signal?: AbortSignal;
   meshMaxError: number;
+  /** Skirt height in meters for a DEM tile of the same zoom level as the requested tile */
   skirtHeight: number;
 }): Promise<TerrainData | null> {
   const {source, index, signal, meshMaxError, skirtHeight} = props;
@@ -340,7 +420,11 @@ export async function loadDemTerrain(props: {
     // Aborted tiles have to be requested again, instead of being kept without elevation
     throwIfAborted(signal);
     if (dem) {
-      return createDemMesh(dem, demIndex, index, meshMaxError, skirtHeight);
+      const demWithBorder = await loadDemBorder(source, dem, demIndex, index);
+      throwIfAborted(signal);
+      // Neighbors can use DEM tiles of another zoom level. The gap depends on the DEM resolution,
+      // so skirts must not get shorter when a parent tile is stretched.
+      return createDemMesh(demWithBorder, demIndex, index, meshMaxError, skirtHeight * scale);
     }
   }
   return null;
