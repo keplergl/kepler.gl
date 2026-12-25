@@ -755,6 +755,59 @@ describe('globe export layer composition', () => {
     expect(getGlobeBaseLayers).not.toHaveBeenCalled();
   });
 
+  describe('layer blending', () => {
+    const {getLayerBlendingParameters} = require('@kepler.gl/utils');
+    const {getLayerBlendingParameters: actual} = jest.requireActual('../../../utils/src/gl-utils');
+    const withBlending = (layerBlending, enabled = true) => ({
+      ...state,
+      visState: {layerBlending},
+      mapState: {...state.mapState, globe: {enabled}}
+    });
+    beforeEach(() => getLayerBlendingParameters.mockImplementation(actual));
+    afterEach(() => getLayerBlendingParameters.mockImplementation(() => ({blend: true})));
+
+    test.each(['additive', 'subtractive'])(
+      'applies %s blending to globe data layers but not to the globe itself',
+      layerBlending => {
+        const blended = withBlending(layerBlending);
+        expect(getHubbleDeckGlProps(blended, 'token').parameters).toEqual({cull: true});
+        getGlobeExportLayers(blended, {mapIndex: 0, viewState: {zoom: 3}});
+        getGlobeExportLayers(blended, {mapIndex: 1, viewState: {zoom: 3}});
+
+        const layerParameters = actual(layerBlending);
+        expect(layerParameters).toMatchObject({blend: true});
+        expect(computeDeckLayers.mock.calls.map(([{mapState}]) => mapState)).toEqual([
+          {...blended.mapState, layerParameters},
+          {...blended.mapState, zoom: 3, layerParameters},
+          {...blended.mapState, zoom: 3, layerParameters}
+        ]);
+        expect(blended.mapState).not.toHaveProperty('layerParameters');
+      }
+    );
+
+    test.each(['normal', undefined])(
+      'leaves globe data layer parameters alone for %s blending',
+      layerBlending => {
+        const blended = withBlending(layerBlending);
+        expect(getHubbleDeckGlProps(blended, 'token').parameters).toEqual({cull: true});
+        getGlobeExportLayers(blended, {mapIndex: 0});
+        expect(computeDeckLayers).toHaveBeenCalledTimes(2);
+        computeDeckLayers.mock.calls.forEach(([{mapState}]) =>
+          expect(mapState).not.toHaveProperty('layerParameters')
+        );
+      }
+    );
+
+    test.each(['normal', 'additive', 'subtractive'])(
+      'keeps %s blending deck-wide for flat maps',
+      layerBlending => {
+        expect(
+          getHubbleDeckGlProps(withBlending(layerBlending, false), 'token').parameters
+        ).toEqual(actual(layerBlending));
+      }
+    );
+  });
+
   test('uses custom globe basemaps for the preview and each animated export pane', () => {
     const getLayers = jest.fn(({mapIndex}) => [new ScatterplotLayer({id: `host-${mapIndex}`})]);
     getGlobeBaseLayers.mockImplementation(({basemapLayers}) => basemapLayers ?? [{id: 'base'}]);
