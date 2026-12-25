@@ -196,6 +196,33 @@ describe('map.add-time-filter', () => {
     expect(filter.value).toEqual([firstBin.x0, firstBin.x1]);
   });
 
+  it('sizes the window to one coarsened interval when no bins are available', async () => {
+    const {ctx, getFilter} = makeReducerCtx(7, HOUR);
+    const withoutBins = {
+      ...ctx,
+      getVisState: () => {
+        const state = ctx.getVisState();
+        return {...state, filters: state.filters.map((f: any) => ({...f, timeBins: undefined}))};
+      }
+    };
+
+    jest.useFakeTimers();
+    try {
+      const pending = getAddTimeFilterCommand(withoutBins as any).execute({} as any, {
+        datasetName: 'events',
+        dateTimeColumn: 'ts',
+        interval: '1-second'
+      });
+      await jest.runAllTimersAsync();
+      const result = (await pending) as CommandResult;
+
+      expect(result.data?.interval).toBe('5-minute');
+      expect(getFilter().value).toEqual([DOMAIN[0], DOMAIN[0] + 5 * MINUTE]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('rejects an invalid interval at runtime (bridge path skips zod)', async () => {
     const table = await makeTimestampTable();
     const {ctx} = makeCtx(table);
