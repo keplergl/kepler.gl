@@ -38,7 +38,6 @@ import AnnotationControlFactory from './annotations/annotation-control';
 import MapInfoPanelFactory from './map-info-panel';
 import ViewportJsonEditorControlFactory from './viewport-json-editor';
 import MapAnimationControlFactory from './animation-control';
-import FullscreenButtonFactory from './fullscreen-button';
 
 interface StyledMapControlProps {
   $top?: number;
@@ -139,8 +138,7 @@ MapControlFactory.deps = [
   MapNavigationControlFactory,
   ViewportJsonEditorControlFactory,
   MapInfoPanelFactory,
-  MapAnimationControlFactory,
-  FullscreenButtonFactory
+  MapAnimationControlFactory
 ];
 
 function MapControlFactory(
@@ -154,8 +152,7 @@ function MapControlFactory(
   MapNavigationControl: ReturnType<typeof MapNavigationControlFactory>,
   ViewportJsonEditorControl: ReturnType<typeof ViewportJsonEditorControlFactory>,
   MapInfoPanel: ReturnType<typeof MapInfoPanelFactory>,
-  AnimationControl?: ReturnType<typeof MapAnimationControlFactory>,
-  FullscreenButton?: ReturnType<typeof FullscreenButtonFactory>
+  AnimationControl?: ReturnType<typeof MapAnimationControlFactory>
 ) {
   const DEFAULT_ACTIONS = [
     MapInfoPanel,
@@ -167,8 +164,7 @@ function MapControlFactory(
     ThemeToggleButton,
     ViewportJsonEditorControl,
     MapLegendPanel,
-    ...(AnimationControl ? [AnimationControl] : []),
-    ...(FullscreenButton ? [FullscreenButton] : [])
+    ...(AnimationControl ? [AnimationControl] : [])
   ];
 
   const MapControl: React.FC<MapControlProps> & {

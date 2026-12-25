@@ -255,7 +255,7 @@ export type KeplerApplicationConfig = {
   enableMapNavigationControl?: boolean;
 
   /**
-   * Whether to show a map control button that toggles full screen for the kepler.gl UI.
+   * Whether to show a side panel header button that toggles full screen for the kepler.gl UI.
    * Enabled by default. Application UI rendered outside of kepler.gl is hidden in full screen.
    * The button is not shown where the browser does not allow full screen, such as an iframe
    * without `allow="fullscreen"`.

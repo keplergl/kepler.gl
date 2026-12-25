@@ -1441,7 +1441,6 @@ export const MAP_CONTROLS = keyMirror({
   annotation: null,
   chart: null,
   viewportJson: null,
-  fullscreen: null,
   mapInfo: null
 });
 

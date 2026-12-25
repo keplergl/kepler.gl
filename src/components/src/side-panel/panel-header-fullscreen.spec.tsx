@@ -4,14 +4,18 @@
 import React, {createRef} from 'react';
 import {createPortal} from 'react-dom';
 import {act, cleanup, fireEvent, screen, within} from '@testing-library/react';
-import {INITIAL_UI_STATE} from '@kepler.gl/reducers';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import {RootContext} from '../context';
-import FullscreenButtonFactory, {FullscreenButtonProps} from './fullscreen-button';
-import MapControlTooltipFactory from './map-control-tooltip';
+import {CustomPanelHeaderFactory} from '../../../../examples/demo-app/src/factories/panel-header';
+import {
+  CloudStorageDropdownFactory,
+  FullscreenButtonFactory,
+  PanelHeaderDropdownFactory,
+  SaveExportDropdownFactory
+} from './panel-header';
 
-const FullscreenButton = FullscreenButtonFactory(MapControlTooltipFactory());
+const FullscreenButton = FullscreenButtonFactory();
 const defaultEnabled = getApplicationConfig().enableFullscreenControl;
 
 // jsdom does not implement the Fullscreen API
@@ -52,14 +56,12 @@ afterAll(() => {
   Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen');
 });
 
-function setup(props: Partial<FullscreenButtonProps> = {}) {
+function setup(children: React.ReactNode = <FullscreenButton />) {
   const root = createRef<HTMLDivElement>();
   renderWithTheme(
     <IntlWrapper>
       <RootContext.Provider value={root}>
-        <div ref={root}>
-          <FullscreenButton mapControls={INITIAL_UI_STATE.mapControls} {...props} />
-        </div>
+        <div ref={root}>{children}</div>
       </RootContext.Provider>
     </IntlWrapper>,
     undefined
@@ -92,13 +94,16 @@ test('is hidden when the browser does not allow full screen', () => {
   expect(enterButton()).not.toBeInTheDocument();
 });
 
-test.each([
-  ['in exports', {isExport: true}],
-  ['when the map control is hidden', {mapControls: {fullscreen: {show: false, active: false}}}],
-  ['when map controls are missing', {mapControls: undefined}]
-])('is hidden %s', (_, props) => {
-  setup(props as Partial<FullscreenButtonProps>);
-  expect(enterButton()).not.toBeInTheDocument();
+test('is next to the bug report action of the demo header', () => {
+  const PanelHeaderDropdown = PanelHeaderDropdownFactory();
+  const DemoHeader = CustomPanelHeaderFactory(
+    SaveExportDropdownFactory(PanelHeaderDropdown),
+    CloudStorageDropdownFactory(PanelHeaderDropdown),
+    FullscreenButton
+  ) as React.ComponentType<any>;
+  setup(<DemoHeader />);
+  const action = enterButton()?.closest('.side-panel__panel-header__right');
+  expect(action?.nextElementSibling?.querySelector('#bug-action')).toBeInTheDocument();
 });
 
 test('toggles full screen of the kepler.gl root', async () => {
@@ -146,7 +151,7 @@ test('does not submit an enclosing form', async () => {
     <IntlWrapper>
       <RootContext.Provider value={root as any}>
         <form ref={root} onSubmit={onSubmit}>
-          <FullscreenButton mapControls={INITIAL_UI_STATE.mapControls} />
+          <FullscreenButton />
         </form>
       </RootContext.Provider>
     </IntlWrapper>,
@@ -185,7 +190,7 @@ describe('in an iframe portal', () => {
         <RootContext.Provider value={root}>
           {createPortal(
             <div ref={root}>
-              <FullscreenButton mapControls={INITIAL_UI_STATE.mapControls} />
+              <FullscreenButton />
             </div>,
             iframeDocument.body
           )}

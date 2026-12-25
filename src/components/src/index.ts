@@ -75,6 +75,7 @@ export type {SidePanelProps} from './types';
 // // side panel factories
 export {
   CloudStorageDropdownFactory,
+  FullscreenButtonFactory,
   PanelAction,
   PanelHeaderDropdownFactory,
   default as PanelHeaderFactory,
@@ -176,7 +177,6 @@ export {default as CoordinateInfoFactory} from './map/coordinate-info';
 export {default as LayerHoverInfoFactory} from './map/layer-hover-info';
 export {default as LazyTippy} from './map/lazy-tippy';
 export {default as LocalePanelFactory} from './map/locale-panel';
-export {default as FullscreenButtonFactory} from './map/fullscreen-button';
 export {default as ThemeToggleButtonFactory} from './map/theme-toggle-button';
 export {default as ChartControlFactory} from './map/charts/chart-control';
 export {default as ViewportJsonEditorControlFactory} from './map/viewport-json-editor';
@@ -474,7 +474,6 @@ export type {PlaybackControlsProps} from './common/animation-control/playback-co
 export type {MapContainerProps} from './map-container';
 export type {CustomGlobeBasemap, GlobeBasemapContext} from './map/globe-basemap';
 export type {MapControlProps} from './map/map-control';
-export type {FullscreenButtonProps} from './map/fullscreen-button';
 export type {MapNavigationControlProps} from './map/map-navigation-control';
 export type {MapDrawPanelProps} from './map/map-draw-panel';
 export type {MapLegendPanelFactoryDeps, MapLegendPanelProps} from './map/map-legend-panel';

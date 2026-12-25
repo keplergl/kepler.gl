@@ -217,12 +217,7 @@ test('MapControlFactory - display all options', t => {
       </MapViewStateContextProvider>
     </IntlWrapper>
   );
-  t.equal($.find('.map-control-action').length, 12, 'Should show 12 action panels');
-  t.equal(
-    $.find('.toggle-fullscreen').length,
-    0,
-    'Should not show the full screen button without browser support'
-  );
+  t.equal($.find('.map-control-action').length, 11, 'Should show 11 action panels');
   t.equal(
     $.find('.toggle-chart-panel').length,
     0,

@@ -203,7 +203,7 @@ Display a legend for visible layers on the map.
 ![Sample Legend](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/image14.png "Sample Legend")
 
 ## Full Screen
-Click the full screen button in the map controls to fill the screen with kepler.gl. Click it again or press __Esc__ to exit.
+Click the full screen button at the top of the side panel to fill the screen with kepler.gl. Click it again or press __Esc__ to exit.
 
 The button is shown by default. Application developers can hide it by setting
 `enableFullscreenControl: false` in the application configuration before mounting kepler.gl:
@@ -215,6 +215,7 @@ initApplicationConfig({enableFullscreenControl: false});
 ```
 
 - Only the kepler.gl UI is shown in full screen. Panels that your application renders outside of kepler.gl are hidden until the user exits.
+- The button is part of the side panel, so it is not available in read-only maps.
 - The button does not appear when the browser does not allow full screen. If kepler.gl is in an iframe, add `allow="fullscreen"` to the iframe.
 
 [Back to table of contents](README.md)

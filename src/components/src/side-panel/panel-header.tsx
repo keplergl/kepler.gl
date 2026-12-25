@@ -5,14 +5,28 @@ import React, {Component, useCallback} from 'react';
 import styled from 'styled-components';
 import classnames from 'classnames';
 import {createSelector} from 'reselect';
+import {useIntl} from 'react-intl';
 import {StyledPanelDropdown, Tooltip} from '../common/styled-components';
 import KeplerGlLogo from '../common/logo';
-import {Save, DataTable, Save2, Picture, Db, BaseMap, Share, Play} from '../common/icons';
+import {
+  Save,
+  DataTable,
+  Save2,
+  Picture,
+  Db,
+  BaseMap,
+  Share,
+  Play,
+  Expand,
+  Collapse
+} from '../common/icons';
 import Toolbar, {ToolbarProps} from '../common/toolbar';
 import ToolbarItem, {ToolbarItemProps} from '../common/toolbar-item';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {UiState} from '@kepler.gl/types';
+import {getApplicationConfig} from '@kepler.gl/utils';
 import {BaseProps} from '../common/icons';
+import useFullscreen from '../hooks/use-fullscreen';
 import useOnClickOutside from '../hooks/use-on-click-outside';
 
 type StyledPanelActionProps = {
@@ -137,6 +151,11 @@ const StyledPanelAction = styled.div.attrs({
   }
 `;
 
+const StyledFullscreenButton = styled(StyledPanelAction).attrs({as: 'button', type: 'button'})`
+  background: none;
+  border: 0;
+`;
+
 const StyledToolbar = styled(Toolbar)<ToolbarProps>`
   position: absolute;
 `;
@@ -171,6 +190,38 @@ const PanelAction: React.FC<PanelActionProps> = React.memo(({item, showExportDro
 });
 PanelAction.displayName = 'PanelAction';
 export {PanelAction};
+
+export function FullscreenButtonFactory() {
+  const FullscreenButton: React.FC = () => {
+    const intl = useIntl();
+    const {isSupported, isFullscreen, toggleFullscreen} = useFullscreen();
+
+    if (!getApplicationConfig().enableFullscreenControl || !isSupported) {
+      return null;
+    }
+
+    const Icon = isFullscreen ? Collapse : Expand;
+    const message = isFullscreen ? 'tooltip.exitFullscreen' : 'tooltip.enterFullscreen';
+
+    return (
+      <div className="side-panel__panel-header__right" style={{position: 'relative'}}>
+        <StyledFullscreenButton
+          data-tip
+          data-for="fullscreen-action"
+          onClick={toggleFullscreen}
+          aria-label={intl.formatMessage({id: message})}
+        >
+          <Icon height="18px" />
+        </StyledFullscreenButton>
+        <Tooltip id="fullscreen-action" place="bottom" delayShow={500} effect="solid">
+          <FormattedMessage id={message} />
+        </Tooltip>
+      </div>
+    );
+  };
+
+  return FullscreenButton;
+}
 
 export const PanelHeaderDropdownFactory = () => {
   const PanelHeaderDropdown: React.FC<PanelHeaderDropdownProps> = ({items, show, onClose, id}) => {
@@ -308,11 +359,16 @@ export const CloudStorageDropdownFactory = (
 };
 CloudStorageDropdownFactory.deps = [PanelHeaderDropdownFactory];
 
-PanelHeaderFactory.deps = [SaveExportDropdownFactory, CloudStorageDropdownFactory];
+PanelHeaderFactory.deps = [
+  SaveExportDropdownFactory,
+  CloudStorageDropdownFactory,
+  FullscreenButtonFactory
+];
 
 function PanelHeaderFactory(
   SaveExportDropdown: ReturnType<typeof SaveExportDropdownFactory>,
-  CloudStorageDropdown: ReturnType<typeof CloudStorageDropdownFactory>
+  CloudStorageDropdown: ReturnType<typeof CloudStorageDropdownFactory>,
+  FullscreenButton?: ReturnType<typeof FullscreenButtonFactory>
 ): React.ComponentType<PanelHeaderProps> {
   return class PanelHeader extends Component<PanelHeaderProps> {
     static defaultProps = {
@@ -368,6 +424,7 @@ function PanelHeaderFactory(
               />
             )}
             <StyledPanelTopActions>
+              {FullscreenButton ? <FullscreenButton /> : null}
               {items.map(item => (
                 <div
                   className="side-panel__panel-header__right"

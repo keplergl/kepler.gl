@@ -116,7 +116,6 @@ const DEFAULT_MAP_LEGEND_CONTROL = {
  * @property mapLocale Default: `{show: true, active: false}`
  * @property mapTheme Default: `{show: true, active: false}`
  * @property viewportJson Default: `{show: true, active: false}`
- * @property fullscreen Default: `{show: true, active: false}`
  * @property mapInfo Default: `{show: true, active: true}`. `show` hides the on-map name and description.
  * @public
  */
