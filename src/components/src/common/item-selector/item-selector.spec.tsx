@@ -34,6 +34,48 @@ beforeAll(() => {
   } as unknown as typeof IntersectionObserver;
 });
 
+test.each([false, true])(
+  'typeahead keeps search and selection independent of the option display (rich=%s)',
+  async rich => {
+    const user = userEvent.setup();
+    const onOptionSelected = jest.fn();
+    const renderOption = option => (rich ? <strong>{option}</strong> : option);
+    renderWithTheme(
+      <Typeahead
+        options={['Airports', 'Stations']}
+        displayOption={renderOption}
+        onOptionSelected={onOptionSelected}
+      />
+    );
+
+    await user.type(screen.getByRole('textbox'), 'Air');
+    const label = await screen.findByText('Airports');
+    expect(screen.queryByText('Stations')).not.toBeInTheDocument();
+    if (rich) {
+      expect(label.tagName).toBe('STRONG');
+      expect(label.closest('span')).not.toHaveAttribute('title');
+    } else {
+      expect(label).toHaveAttribute('title', 'Airports');
+    }
+    await user.click(label);
+    expect(onOptionSelected).toHaveBeenCalledWith('Airports', expect.anything());
+  }
+);
+
+test.each([false, true])('typeahead highlights only the selected option (rich=%s)', rich => {
+  const renderOption = option => (rich ? <strong>{option}</strong> : option);
+  renderWithTheme(
+    <Typeahead
+      options={['Airports', 'Stations']}
+      selectedItems={['Airports']}
+      displayOption={renderOption}
+    />
+  );
+
+  expect(screen.getByText('Airports').closest('.list__item')).toHaveClass('selected');
+  expect(screen.getByText('Stations').closest('.list__item')).not.toHaveClass('selected');
+});
+
 describe('ItemSelector', () => {
   test('field dropdowns skip callback-only renders but select and clear through the latest callback', async () => {
     const FieldItem = jest.fn(({value, displayOption}) => <span>{displayOption(value)}</span>);
