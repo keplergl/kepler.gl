@@ -329,10 +329,17 @@ export function getTimeBins(
 export function binByTime(indexes, dataset, interval, filter) {
   // gpuFilters need to be apply to filteredIndex
   const mappedValue = getFilterMappedValue(dataset, filter);
-  if (!mappedValue) {
+  if (!mappedValue && !dataset.disableDataOperation) {
     return null;
   }
   const intervalBins = getBinThresholds(interval, filter.domain);
+  if (!mappedValue) {
+    // Tile datasets have no rows to count, but the timeline still needs bins
+    // to draw its handles and to step by interval.
+    return intervalBins
+      .slice(0, -1)
+      .map((x0, i) => ({count: 0, indexes: [], x0, x1: intervalBins[i + 1]}));
+  }
   const endMapped = getEndMappedValue(dataset, filter);
   if (Array.isArray(endMapped)) {
     return histogramFromTimeIntervals(

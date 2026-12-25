@@ -26,6 +26,9 @@ test('dataUtils -> timeToUnixMilli preserves explicit numeric ISO offsets', t =>
   t.equal(timeToUnixMilli('2024-01-02T05:30:00.125+05:30', format), midnight + 125);
   t.equal(timeToUnixMilli('2024-01-01T20:30:00-0330', format), midnight);
   t.equal(timeToUnixMilli('2024-01-02 02:00:00+02:00', 'YYYY-M-D H:m:s'), midnight);
+  // Postgres writes whole-hour offsets without minutes.
+  t.equal(timeToUnixMilli('2024-01-01 16:00:00-08', 'YYYY-M-D H:m:s'), midnight);
+  t.equal(timeToUnixMilli('2024-01-02 00:00:00.5+00', 'YYYY-M-D H:m:s'), midnight + 500);
   t.equal(timeToUnixMilli('2024-01-02T02:00+02:00', 'YYYY-MM-DD[T]HH:mm'), midnight);
   t.equal(timeToUnixMilli('2024-01-02T02:00:00.12+02:00', format), midnight + 120);
   t.ok(Number.isNaN(timeToUnixMilli('2024-01-02T24:01:00+02:00', format)));

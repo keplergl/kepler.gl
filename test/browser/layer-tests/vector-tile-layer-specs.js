@@ -90,7 +90,11 @@ test('#VectorTileLayer -> quantile options follow the selected channel', t => {
   layer.updateLayerVisConfig({dynamicColor: true});
   layer.updateLayerConfig({colorScale: 'quantile'});
   layer.updateLayerVisConfig({dynamicColor: false});
-  t.equal(layer.config.colorScale, 'quantile', 'disabling Dynamic preserves Quantile while loading');
+  t.equal(
+    layer.config.colorScale,
+    'quantile',
+    'disabling Dynamic preserves Quantile while loading'
+  );
   layer.updateLayerConfig({colorField: quantileField});
   layer.updateLayerVisualChannel(undefined, 'color');
   t.deepEqual(
@@ -739,6 +743,97 @@ test('#VectorTileLayer -> categorical filters refresh cached tile attributes', t
     check([], [0, 1, 2, 3, 4, 5], 'removing all filters restores cached features');
   } finally {
     manager.finalize();
+  }
+  t.end();
+});
+
+test('#VectorTileLayer -> timestamps filter, scale and display as milliseconds', async t => {
+  const day = 86400000;
+  const start = Date.UTC(2024, 0, 1);
+  const iso = time => new Date(time).toISOString().replace('.000Z', 'Z');
+  for (const [name, encode] of [
+    ['ISO strings', iso],
+    ['Postgres strings', time => iso(time).replace('T', ' ').replace('Z', '+00')],
+    ['epoch seconds', time => time / 1000],
+    ['epoch milliseconds', time => time]
+  ]) {
+    const id = 'vector-times';
+    const features = [
+      {time: encode(start)},
+      {time: encode(start + day)},
+      {time: encode(start + 4 * day)},
+      {time: null},
+      {}
+    ].map(properties => ({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [0, 0]},
+      properties
+    }));
+    const metadata = parseVectorMetadata({minZoom: 0, layers: []});
+    await getFieldsFromTile({metadata, tileSource: {getTileData: async () => features}});
+    const table = new KeplerTable({
+      info: {id, type: 'vector-tile'},
+      color: [0, 0, 0],
+      disableDataOperation: true
+    });
+    table.updateSchema({fields: metadata.fields, rows: []});
+    const layer = new VectorTileLayer({id, dataId: id});
+
+    let state = {
+      ...INITIAL_VIS_STATE,
+      datasets: {[id]: table},
+      layers: [layer],
+      layerData: [{}],
+      filters: [getDefaultFilter({dataId: id})]
+    };
+    state = setFilterUpdater(state, {idx: 0, prop: 'name', value: 'time'});
+    t.deepEqual(state.filters[0].domain, [start, start + 4 * day], `${name}: slider range`);
+    state = setFilterUpdater(state, {idx: 0, prop: 'value', value: [start + day / 2, start + day]});
+
+    const dataset = state.datasets[id];
+    const [{gpu: isGpu}] = state.filters;
+    t.ok(isGpu, `${name}: time filter runs on the GPU`);
+    const getFilterValue = layer.getGpuFilterValueAccessor({
+      gpuFilter: dataset.gpuFilter,
+      animationConfig: {}
+    });
+    const [min, max] = dataset.gpuFilter.filterRange[0];
+    t.deepEqual(
+      features.map(feature => getFilterValue(feature)[0]).map(v => v >= min && v <= max),
+      [false, true, false, false, false],
+      `${name}: GPU filter keeps the selected day`
+    );
+
+    dataset.filterTable([{...state.filters[0], gpu: false}], [layer]);
+    const {getFilterCategory} = layer.formatLayerData({[id]: dataset}, undefined, {});
+    t.deepEqual(
+      features.map(getFilterCategory),
+      [0, 1, 0, 0, 0],
+      `${name}: CPU filter keeps the same features`
+    );
+
+    const [field] = dataset.fields;
+    layer.updateLayerConfig({colorField: field});
+    t.deepEqual(
+      layer.calculateLayerDomain(dataset, layer.visualChannels.color),
+      [start, start + 4 * day],
+      `${name}: color domain`
+    );
+    t.equal(
+      layer.accessVSFieldValue(field)(field, features[1]),
+      start + day,
+      `${name}: styling reads the same unit as its domain`
+    );
+    t.deepEqual(
+      features.slice(1).map(feature => layer.getHoverData(feature, null, [field])[0]),
+      [start + day, start + 4 * day, null, null],
+      `${name}: tooltip value`
+    );
+    t.deepEqual(
+      layer.getHoverData({properties: {time: 'unknown'}}, null, [field]),
+      ['unknown'],
+      `${name}: tooltip keeps text that is not a time`
+    );
   }
   t.end();
 });
@@ -2376,10 +2471,18 @@ const BOUNDS_WORLD = [-180, -85.0511287798066, 180, 85.0511287798066];
 
 test('#VectorTileLayer -> PMTiles minimum zoom reads only the first index branch', async t => {
   const source = indexedBoundsSource([storedBoundsEntry(9, 454, 201), storedBoundsEntry(12, 1, 1)]);
-  t.equal(await getPMTilesMinZoom(source), 9, 'uses the first stored zoom, independent of the header');
+  t.equal(
+    await getPMTilesMinZoom(source),
+    9,
+    'uses the first stored zoom, independent of the header'
+  );
   t.equal(source.pmtiles.cache.getDirectory.callCount, 2, 'reads only root and first leaf');
   t.equal(await getPMTilesMinZoom(source), 9, 'reuses the result');
-  t.equal(source.pmtiles.cache.getDirectory.callCount, 2, 'cached result requires no directory reads');
+  t.equal(
+    source.pmtiles.cache.getDirectory.callCount,
+    2,
+    'cached result requires no directory reads'
+  );
   t.equal(source.getTileData.callCount, 0, 'never requests tile content');
   const empty = indexedBoundsSource([]);
   empty.pmtiles.cache.getDirectory = async () => [];
@@ -2392,7 +2495,11 @@ test('#VectorTileLayer -> PMTiles minimum zoom reads only the first index branch
   const oversized = indexedBoundsSource([]);
   oversized.pmtiles.getHeader = async () => ({specVersion: 3, rootDirectoryLength: 262145});
   t.equal(await getPMTilesMinZoom(oversized), null, 'caps compressed index bytes');
-  t.equal(oversized.pmtiles.cache.getDirectory.callCount, 0, 'does not fetch an oversized directory');
+  t.equal(
+    oversized.pmtiles.cache.getDirectory.callCount,
+    0,
+    'does not fetch an oversized directory'
+  );
   const cyclic = indexedBoundsSource([]);
   cyclic.pmtiles.cache.getDirectory = sinon.spy(async () => [
     {tileId: 0, offset: 0, length: 32, runLength: 0}
@@ -2414,12 +2521,19 @@ test('#VectorTileLayer -> extent tile zoom handles viewport size and wrapped bou
     t.equal(getBoundsTileZoom(bounds, 800, 600), null, 'invalid extent does not enable the helper');
   }
   t.equal(getBoundsTileZoom(BOUNDS_WORLD, 0, 0), null, 'waits for a sized viewport');
-  t.equal(getBoundsTileZoom([0, 86, 10, 90], 512, 512), null, 'ignores extents beyond tile latitudes');
+  t.equal(
+    getBoundsTileZoom([0, 86, 10, 90], 512, 512),
+    null,
+    'ignores extents beyond tile latitudes'
+  );
   t.end();
 });
 
 test('#VectorTileLayer -> new PMTiles layers default bounds only below stored zooms', async t => {
-  const table = new KeplerTable({info: {id: 'default-bounds', type: 'vector-tile'}, color: [0, 0, 0]});
+  const table = new KeplerTable({
+    info: {id: 'default-bounds', type: 'vector-tile'},
+    color: [0, 0, 0]
+  });
   table.updateSchema({fields: [], rows: []});
   table.metadata = {
     remoteTileFormat: RemoteTileFormat.PMTILES,
@@ -2631,20 +2745,25 @@ test('#VectorTileLayer -> PMTiles coverage fades before its first stored zoom an
   const layer = new VectorTileLayer({id: 'fading-bounds', dataId: 'tiles'});
   layer.updateLayerVisConfig({showBounds: true});
   const render = zoom =>
-    layer.renderLayer({
-      data: {tileSource: source, bounds: BOUNDS_WORLD, minZoom: 0, maxZoom: 8},
-      mapState: {...INITIAL_MAP_STATE, zoom},
-      animationConfig: {},
-      gpuFilter: {filterRange: [], filterValueAccessor: () => () => () => []},
-      layerCallbacks: {},
-      visible: true
-    }).slice(1);
+    layer
+      .renderLayer({
+        data: {tileSource: source, bounds: BOUNDS_WORLD, minZoom: 0, maxZoom: 8},
+        mapState: {...INITIAL_MAP_STATE, zoom},
+        animationConfig: {},
+        gpuFilter: {filterRange: [], filterValueAccessor: () => () => () => []},
+        layerCallbacks: {},
+        visible: true
+      })
+      .slice(1);
   const manager = new LayerManager(device, {
     viewport: new WebMercatorViewport({width: 64, height: 64, zoom: 8})
   });
   const alpha = () =>
-    manager.getLayers().find(item => item.id.includes('occupied-tile-bounds'))
-      .getAttributeManager().getAttributes().instanceColors.value[3];
+    manager
+      .getLayers()
+      .find(item => item.id.includes('occupied-tile-bounds'))
+      .getAttributeManager()
+      .getAttributes().instanceColors.value[3];
   try {
     manager.setLayers(render(8));
     const search = getPMTilesBounds(source, BOUNDS_WORLD, 0, 8);
@@ -2668,7 +2787,11 @@ test('#VectorTileLayer -> PMTiles coverage fades before its first stored zoom an
       t.equal(alpha(), expectedAlpha, `coverage alpha follows map zoom ${zoom}`);
     }
     t.equal(layer.config.visConfig.showBounds, true, 'zooming preserves the bounds toggle');
-    t.equal(source.pmtiles.cache.getDirectory.callCount, directoryReads, 'zooming reuses the index');
+    t.equal(
+      source.pmtiles.cache.getDirectory.callCount,
+      directoryReads,
+      'zooming reuses the index'
+    );
     t.equal(source.getTileData.callCount, 0, 'fading never fetches tile contents');
     layer.updateLayerVisConfig({showBounds: false});
     t.deepEqual(render(1), [], 'manually disabled bounds stay off when zooming out');

@@ -966,7 +966,9 @@ export function filesToDataPayload(
                   ALL_FIELD_TYPES.real,
                   ALL_FIELD_TYPES.integer,
                   ALL_FIELD_TYPES.boolean,
-                  ...(info.type === DatasetType.VECTOR_TILE ? [ALL_FIELD_TYPES.string] : [])
+                  ...(info.type === DatasetType.VECTOR_TILE
+                    ? [ALL_FIELD_TYPES.string, ALL_FIELD_TYPES.timestamp]
+                    : [])
                 ],
                 disableDataOperation: true
               }

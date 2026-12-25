@@ -23,7 +23,7 @@ import {
   toggleSplitMap as toggleSplitMapAction,
   wrapTo
 } from '@kepler.gl/actions';
-import {ALL_FIELD_TYPES, VectorTileDatasetMetadata} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DatasetType, VectorTileDatasetMetadata} from '@kepler.gl/constants';
 import {
   castDuckDBTypesForKepler,
   getDuckDBColumnTypes,
@@ -955,7 +955,11 @@ export function createKeplerSlice({
                 ...tileset.metadata
               },
               // vector tile layer only supports gpu filtering for now
-              supportedFilterTypes: [ALL_FIELD_TYPES.real, ALL_FIELD_TYPES.integer],
+              supportedFilterTypes: [
+                ALL_FIELD_TYPES.real,
+                ALL_FIELD_TYPES.integer,
+                ...(tileset.type === DatasetType.VECTOR_TILE ? [ALL_FIELD_TYPES.timestamp] : [])
+              ],
               disableDataOperation: true
             };
             get().kepler.dispatchAction(

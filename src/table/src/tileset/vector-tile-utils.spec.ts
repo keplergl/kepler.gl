@@ -638,7 +638,12 @@ test('getFieldsFromTile fills missing integer bounds from one import-time sample
   expect(getTileData).toHaveBeenCalledTimes(1);
 });
 
-test.each([['int', false], ['int', true], ['float64', false], ['float64', true]] as const)(
+test.each([
+  ['int', false],
+  ['int', true],
+  ['float64', false],
+  ['float64', true]
+] as const)(
   'a complete %s source and an unbounded integer source share one sampled range (reverse %s)',
   async (type, reverse) => {
     const layers = [
@@ -654,3 +659,32 @@ test.each([['int', false], ['int', true], ['float64', false], ['float64', true]]
     expect(metadata?.fields[0].filterProps).toMatchObject({domain: [-5, 42], value: [-5, 42]});
   }
 );
+
+test.each([
+  ['ISO strings', '2024-01-01T00:00:00Z', '2024-01-03T00:00:00Z'],
+  ['Postgres strings', '2024-01-01 00:00:00+00', '2024-01-02 16:00:00-08'],
+  ['epoch seconds', 1704067200, 1704240000],
+  ['epoch seconds stored as strings', '1704067200', '1704240000'],
+  ['epoch milliseconds', 1704067200000, 1704240000000]
+])('getFieldsFromTile gives a sampled time field its real range: %s', async (_name, start, end) => {
+  const metadata = parseMetadata({minZoom: 0, layers: []} as any);
+  const getTileData = jest
+    .fn()
+    .mockResolvedValue([
+      {properties: {time: end}},
+      {properties: {time: start}},
+      {properties: {time: null}},
+      {properties: {}}
+    ]);
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  const domain = [Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 3)];
+  expect(metadata?.fields).toMatchObject([
+    {
+      name: 'time',
+      type: ALL_FIELD_TYPES.timestamp,
+      filterProps: {type: FILTER_TYPES.timeRange, domain, value: domain, gpu: true}
+    }
+  ]);
+  // Sampled features are not dataset rows.
+  expect(metadata?.fields[0].filterProps).not.toHaveProperty('mappedValue');
+});
