@@ -2004,20 +2004,16 @@ class Layer implements KeplerLayer {
         const labelDepthParameters = isGlobeMode
           ? {
               // Globe far-side occlusion is the depth disk (see globe-layers.ts),
-              // not GPU face culling. Labels used to force depthTest off so they
-              // always drew on top; with cull also disabled they then showed
-              // through the planet when the parent object was on the back side.
-              // Match the editor overlay: depth-test against the disk, don't write
-              // depth, and keep cull off so billboard glyph quads are not discarded.
-              depthTest: true,
-              depthMask: false,
-              cull: false,
-              // Override GlobeView's cullMode; legacy cull alone loses at draw time.
+              // so depth-test against the disk without writing label depth.
+              // Billboard glyphs and their backgrounds must remain double-sided.
+              depthCompare: 'less-equal',
+              depthWriteEnabled: false,
               cullMode: 'none'
             }
           : {
               // text will always show on top of all layers
-              depthTest: false
+              depthCompare: 'always',
+              depthWriteEnabled: false
             };
 
         accu.push(
@@ -2116,7 +2112,7 @@ class Layer implements KeplerLayer {
                         // Flat mode leaves parent culling alone; the background quad
                         // is camera-facing and must not be discarded if a parent
                         // parameter enables cull.
-                        ...(isGlobeMode ? null : {cull: false}),
+                        ...(isGlobeMode ? null : {cullMode: 'none'}),
                         ...(mapState?.layerParameters ?? {})
                       }
                     }
