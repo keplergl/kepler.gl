@@ -75,6 +75,7 @@ export type {SidePanelProps} from './types';
 // // side panel factories
 export {
   CloudStorageDropdownFactory,
+  FullscreenButtonFactory,
   PanelAction,
   PanelHeaderDropdownFactory,
   default as PanelHeaderFactory,

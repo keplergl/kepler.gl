@@ -764,6 +764,8 @@ export default {
     switchToLightTheme: '切换到浅色主题',
     switchToDarkTheme: '切换到深色主题',
     switchToSpaceTheme: '切换到太空主题',
+    enterFullscreen: '进入全屏',
+    exitFullscreen: '退出全屏',
     showAiAssistantPanel: '显示 AI 助手面板',
     hideAiAssistantPanel: '隐藏 AI 助手面板',
     hideLayerPanel: '隐藏图层面板',

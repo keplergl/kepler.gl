@@ -824,6 +824,8 @@ export default {
     switchToLightTheme: 'Mudar para tema claro',
     switchToDarkTheme: 'Mudar para tema escuro',
     switchToSpaceTheme: 'Mudar para tema espacial',
+    enterFullscreen: 'Entrar em tela cheia',
+    exitFullscreen: 'Sair da tela cheia',
     showAiAssistantPanel: 'Mostrar assistente de IA',
     hideAiAssistantPanel: 'Ocultar assistente de IA',
     hideLayerPanel: 'Ocultar painel de camadas',
