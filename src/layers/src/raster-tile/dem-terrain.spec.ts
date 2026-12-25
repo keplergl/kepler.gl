@@ -143,8 +143,22 @@ describe('loadDemTerrain', () => {
     const source = createSource();
     expect(await load(source)).not.toBeNull();
     expect(requestedTiles()).toEqual(['12/40/80', '11/20/40', '10/10/20']);
+    // Tiles below the missing 11/20/40 are not requested, at any zoom
     expect(await load(source, {x: 41, y: 80, z: 12})).not.toBeNull();
-    expect(requestedTiles().slice(3)).toEqual(['12/41/80']);
+    expect(await load(source, {x: 163, y: 321, z: 14})).not.toBeNull();
+    expect(requestedTiles()).toHaveLength(3);
+    // Another branch can have more detailed tiles
+    expect(await load(source, {x: 42, y: 80, z: 12})).not.toBeNull();
+    expect(requestedTiles().slice(3)).toEqual(['12/42/80', '11/21/40']);
+  });
+
+  test('finds detailed tiles of a source without low zooms after leaving its area', async () => {
+    mockFetch.mockImplementation(async url => response(url.endsWith('/12/40/80.png') ? 200 : 404));
+    const source = createSource();
+    // Every ancestor is missing here, down to 0/0/0 that also contains the available tile
+    expect(await load(source, {x: 3000, y: 80, z: 12})).toBeNull();
+    expect(requestedTiles()).toContain('0/0/0');
+    expect(await load(source)).not.toBeNull();
   });
 
   test('does not request tiles deeper than the source provides', async () => {

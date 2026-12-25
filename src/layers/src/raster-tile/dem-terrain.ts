@@ -46,6 +46,10 @@ const MAX_CACHED_TILES = 96;
 // Statuses that tile hosts use for tiles outside of their coverage
 const MISSING_TILE_STATUSES = [204, 404];
 
+const MAX_COVERAGE_ENDS = 4096;
+
+// Missing tiles whose parent exists. The source has no more detailed tiles below them.
+const coverageEnds = new Set<string>();
 const demTileCache = new Map<string, Promise<DemGrid | null>>();
 const pmtilesSources = new Map<string, PMTilesTileSource>();
 const martiniBySize = new Map<number, Martini>();
@@ -324,13 +328,42 @@ async function fetchDemTile(url: string, {x, y, z}: TileIndex): Promise<ArrayBuf
   return response.arrayBuffer();
 }
 
+function getTileKey(source: RasterElevationSource, {x, y, z}: TileIndex): string {
+  return `${source.encoding}|${source.url}|${z}/${x}/${y}`;
+}
+
+function getAncestor({x, y, z}: TileIndex, ancestorZ: number): TileIndex {
+  const scale = Math.pow(2, z - ancestorZ);
+  return {x: Math.floor(x / scale), y: Math.floor(y / scale), z: ancestorZ};
+}
+
+function markCoverageEnd(source: RasterElevationSource, index: TileIndex) {
+  coverageEnds.add(getTileKey(source, index));
+  if (coverageEnds.size > MAX_COVERAGE_ENDS) {
+    coverageEnds.delete(coverageEnds.values().next().value as string);
+  }
+}
+
+/** True when the tile, or one of its ancestors, is known to be past the detail of the source */
+function isPastCoverage(source: RasterElevationSource, index: TileIndex): boolean {
+  for (let z = index.z; z >= 0; z--) {
+    if (coverageEnds.has(getTileKey(source, getAncestor(index, z)))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Load and decode a DEM tile. Neighboring tiles share ancestors, so requests are cached and
  * are not tied to the abort signal of a single tile.
  * @returns null when the source has no such tile
  */
 function loadDemTile(source: RasterElevationSource, index: TileIndex): Promise<DemGrid | null> {
-  const key = `${source.encoding}|${source.url}|${index.z}/${index.x}/${index.y}`;
+  if (isPastCoverage(source, index)) {
+    return Promise.resolve(null);
+  }
+  const key = getTileKey(source, index);
   let request = demTileCache.get(key);
   if (!request) {
     request = fetchDemTile(source.url, index).then(async buffer => {
@@ -405,9 +438,11 @@ export async function loadDemTerrain(props: {
   const {source, index, signal, meshMaxError, skirtHeight} = props;
   const minZoom = source.minZoom ?? 0;
 
-  for (let z = Math.min(index.z, source.maxZoom ?? DEFAULT_MAX_ZOOM); z >= minZoom; z--) {
+  const maxZoom = Math.min(index.z, source.maxZoom ?? DEFAULT_MAX_ZOOM);
+
+  for (let z = maxZoom; z >= minZoom; z--) {
     const scale = Math.pow(2, index.z - z);
-    const demIndex = {x: Math.floor(index.x / scale), y: Math.floor(index.y / scale), z};
+    const demIndex = getAncestor(index, z);
 
     let dem: DemGrid | null;
     try {
@@ -420,6 +455,11 @@ export async function loadDemTerrain(props: {
     // Aborted tiles have to be requested again, instead of being kept without elevation
     throwIfAborted(signal);
     if (dem) {
+      if (z < maxZoom) {
+        // Only a missing tile with an existing parent marks the end of coverage. Otherwise, the
+        // empty low zooms of an archive that starts at a higher zoom would hide all of its tiles.
+        markCoverageEnd(source, getAncestor(index, z + 1));
+      }
       const demWithBorder = await loadDemBorder(source, dem, demIndex, index);
       throwIfAborted(signal);
       // Neighbors can use DEM tiles of another zoom level. The gap depends on the DEM resolution,
