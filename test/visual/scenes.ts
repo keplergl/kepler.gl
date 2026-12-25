@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {DEFAULT_GLOBE_CONFIG} from '@kepler.gl/constants';
+
 import {
   SceneData,
   TRIP_START,
@@ -10,6 +12,9 @@ import {
   fewPoints,
   flows,
   geohashCells,
+  globeH3Cells,
+  globePoints,
+  globePolygons,
   h3Cells,
   mixedGeometries,
   points,
@@ -61,8 +66,38 @@ const TILTED = {pitch: 50, bearing: 24, dragRotate: true};
 const LAT_LNG = {lat: 'lat', lng: 'lng'};
 const LAT_LNG_PAIR = {lat0: 'lat', lng0: 'lng', lat1: 'lat2', lng1: 'lng2'};
 
+// The data of the globe scenes goes around the planet, so that a map always has something on the
+// far side that must stay hidden. No basemap: its tiles come from the network.
+const createGlobe = (config: Partial<typeof DEFAULT_GLOBE_CONFIG> = {}) => ({
+  longitude: 60,
+  latitude: 25,
+  zoom: 0.6,
+  globe: {
+    enabled: true,
+    config: {...DEFAULT_GLOBE_CONFIG, basemap: false, surfaceColor: [30, 40, 60], ...config}
+  }
+});
+const GLOBE = createGlobe();
+const GLOBE_NO_ATMOSPHERE = createGlobe({atmosphere: false, terminator: false});
+
 const byValue = {colorField: VALUE, colorScale: 'quantile'};
 const byCategory = {colorField: CATEGORY, colorScale: 'ordinal'};
+
+const createTextLabel = (label: Record<string, unknown>) => [
+  {
+    field: CATEGORY,
+    color: [255, 255, 255],
+    size: 14,
+    offset: [0, 0],
+    anchor: 'start',
+    alignment: 'center',
+    outlineWidth: 0,
+    outlineColor: [200, 0, 0, 255],
+    background: false,
+    backgroundColor: [0, 0, 120, 255],
+    ...label
+  }
+];
 
 const customModel = {scenegraph: 'custom', scenegraphCustomModelUrl: createModelUrl()};
 
@@ -133,6 +168,76 @@ const createAggregationVariants = (type: string) =>
     }
   );
 
+const globePointLayer = (label: Record<string, unknown> = {}): SceneLayer => ({
+  type: 'point',
+  columns: LAT_LNG,
+  visConfig: {colorRange: COLOR_RANGE, radius: 30},
+  channels: byCategory,
+  config: {textLabel: createTextLabel(label)}
+});
+const globeArcLayer: SceneLayer = {
+  type: 'arc',
+  columns: LAT_LNG_PAIR,
+  visConfig: {targetColor: [255, 90, 0], thickness: 2}
+};
+const globeLineLayer: SceneLayer = {...globeArcLayer, type: 'line'};
+const globeHexagonLayer: SceneLayer = {
+  type: 'hexagon',
+  columns: LAT_LNG,
+  visConfig: {
+    colorRange: COLOR_RANGE,
+    worldUnitSize: 800,
+    enable3d: true,
+    elevationScale: 30
+  },
+  channels: {...byValue, sizeField: HEIGHT, sizeScale: 'linear'},
+  config: {
+    textLabel: createTextLabel({
+      field: {name: 'pointCount', type: 'integer'},
+      anchor: 'middle',
+      // The counts are on the ground: move them out of the columns.
+      offset: [0, 18]
+    })
+  }
+};
+const globePolygonLayer: SceneLayer = {
+  type: 'geojson',
+  columns: {geojson: '_geojson'},
+  visConfig: {
+    colorRange: COLOR_RANGE,
+    filled: true,
+    thickness: 1,
+    strokeColor: [255, 255, 255]
+  },
+  channels: byValue
+};
+
+const globeEditor = {
+  visible: true,
+  // One polygon in front, one across the edge of the globe and one on the far side.
+  features: [
+    [40, 5],
+    [130, 10],
+    [-130, -30]
+  ].map(([west, south], i) => ({
+    id: `drawn-${i}`,
+    type: 'Feature',
+    properties: {isVisible: true},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [west, south],
+          [west + 40, south],
+          [west + 40, south + 40],
+          [west, south + 40],
+          [west, south]
+        ]
+      ]
+    }
+  }))
+};
+
 /**
  * One screenshot per key, one map per variant. Each map can take two WebGL contexts and
  * Chrome keeps 16 per page, so a scene can have up to 6 variants.
@@ -175,20 +280,7 @@ export const createScenes = (): Record<string, Variant[]> => ({
         data: fewPoints,
         visConfig: {radius: 12},
         config: {
-          textLabel: [
-            {
-              field: CATEGORY,
-              color: [255, 255, 255],
-              size: 14,
-              offset: [0, 0],
-              anchor: 'start',
-              alignment: 'center',
-              outlineWidth: 1,
-              outlineColor: [200, 0, 0, 255],
-              background: true,
-              backgroundColor: [0, 0, 120, 255]
-            }
-          ]
+          textLabel: createTextLabel({outlineWidth: 1, background: true})
         }
       }
     }
@@ -482,5 +574,75 @@ export const createScenes = (): Record<string, Variant[]> => ({
       },
       {type: 'heatmap', columns: LAT_LNG, visConfig: {colorRange: STROKE_RANGE}}
     ]
+  })),
+  globePoint: [
+    {label: 'labels', layers: [globePointLayer()], mapState: GLOBE},
+    {
+      label: 'label backgrounds',
+      layers: [globePointLayer({background: true, outlineWidth: 1})],
+      mapState: GLOBE
+    },
+    {
+      label: 'label backgrounds, no atmosphere',
+      layers: [globePointLayer({background: true})],
+      mapState: GLOBE_NO_ATMOSPHERE
+    },
+    {
+      label: 'drawn polygons',
+      layers: [globePointLayer()],
+      mapState: GLOBE,
+      visState: {editor: globeEditor}
+    }
+  ].map(variant => ({...variant, data: globePoints})),
+  globeLine: [
+    {label: 'arcs', layers: [globeArcLayer], mapState: GLOBE},
+    {label: 'lines', layers: [globeLineLayer], mapState: GLOBE},
+    {
+      label: 'arcs and lines, no atmosphere',
+      layers: [globeArcLayer, globeLineLayer],
+      mapState: GLOBE_NO_ATMOSPHERE
+    }
+  ].map(variant => ({...variant, data: globePoints})),
+  globeArea: [
+    {
+      label: 'filled polygons',
+      data: globePolygons,
+      layers: [globePolygonLayer],
+      mapState: GLOBE
+    },
+    {
+      label: 'filled polygons, no atmosphere',
+      data: globePolygons,
+      layers: [globePolygonLayer],
+      mapState: GLOBE_NO_ATMOSPHERE
+    },
+    {
+      label: 'H3 cells',
+      data: globeH3Cells,
+      layers: [
+        {
+          type: 'hexagonId',
+          columns: {hex_id: 'id'},
+          visConfig: {colorRange: COLOR_RANGE},
+          channels: byValue
+        }
+      ],
+      mapState: GLOBE
+    },
+    {
+      label: '3D hexagons with counts',
+      data: globePoints,
+      layers: [globeHexagonLayer],
+      mapState: GLOBE
+    }
+  ],
+  // Layers of different types on one globe: layer order, depth and blending.
+  globeCombined: [
+    {label: 'normal blending', mapState: GLOBE},
+    {label: 'additive blending', mapState: GLOBE, visState: {layerBlending: 'additive'}}
+  ].map(variant => ({
+    ...variant,
+    data: globePoints,
+    layers: [globePointLayer({background: true}), globeArcLayer, globeHexagonLayer]
   }))
 });
