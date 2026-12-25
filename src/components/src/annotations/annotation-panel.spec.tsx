@@ -511,7 +511,7 @@ test('a long annotation list scrolls instead of squashing its rows', () => {
   // jsdom has no layout, so check the styles that decide between shrinking and scrolling.
   const rows = Array.from(
     container.querySelectorAll('.annotation-panel__header__actions'),
-    actions => actions.parentElement?.parentElement as HTMLElement
+    (actions: Element) => actions.parentElement?.parentElement as HTMLElement
   );
   expect(rows).toHaveLength(15);
   for (const row of rows) {
