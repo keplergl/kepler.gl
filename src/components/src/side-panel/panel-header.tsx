@@ -29,8 +29,8 @@ export type PanelHeaderActionItem<IconProps extends object = BaseProps> = {
   dropdownComponent?: React.ComponentType<DropdownComponentProps>;
   onClick?: () => void;
 } & (Record<never, never> extends IconProps
-  ? {iconComponentProps?: IconProps}
-  : {iconComponentProps: IconProps});
+  ? {iconComponentProps?: NoInfer<IconProps>}
+  : {iconComponentProps: NoInfer<IconProps>});
 
 type PanelActionProps<IconProps extends object> = {
   item: PanelHeaderActionItem<IconProps>;
@@ -178,7 +178,7 @@ function PanelActionComponent<IconProps extends object>({
 
 export const PanelAction = Object.assign(React.memo(PanelActionComponent), {
   displayName: 'PanelAction'
-}) as typeof PanelActionComponent;
+}) as typeof PanelActionComponent & {displayName?: string};
 
 export const PanelHeaderDropdownFactory = () => {
   const PanelHeaderDropdown: React.FC<PanelHeaderDropdownProps> = ({items, show, onClose, id}) => {
