@@ -24,8 +24,6 @@ export type FullscreenButtonProps = {
   actionIcons?: Partial<FullscreenButtonIcons>;
 };
 
-const isFullscreenSupported = () => typeof document !== 'undefined' && document.fullscreenEnabled;
-
 // Inside a shadow root, `document.fullscreenElement` is the shadow host, so ask the closest root.
 const isElementFullscreen = (element?: HTMLElement | null) =>
   Boolean(element) &&
@@ -46,14 +44,18 @@ function FullscreenButtonFactory(MapControlTooltip: ReturnType<typeof MapControl
   }) => {
     const intl = useIntl();
     const root = useContext(RootContext);
+    const [isSupported, setIsSupported] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
 
-    // Full screen can also end outside of this button, for example with the Esc key.
     useEffect(() => {
+      // The root can be in another document than this script, for example in an iframe portal.
+      const ownerDocument = root?.current?.ownerDocument;
+      setIsSupported(Boolean(ownerDocument?.fullscreenEnabled));
+      // Full screen can also end outside of this button, for example with the Esc key.
       const update = () => setIsFullscreen(isElementFullscreen(root?.current));
       update();
-      document.addEventListener('fullscreenchange', update);
-      return () => document.removeEventListener('fullscreenchange', update);
+      ownerDocument?.addEventListener('fullscreenchange', update);
+      return () => ownerDocument?.removeEventListener('fullscreenchange', update);
     }, [root]);
 
     const onClick = useCallback(async () => {
@@ -63,7 +65,7 @@ function FullscreenButtonFactory(MapControlTooltip: ReturnType<typeof MapControl
       }
       try {
         if (isElementFullscreen(element)) {
-          await document.exitFullscreen();
+          await element.ownerDocument.exitFullscreen();
         } else {
           await element.requestFullscreen();
         }
@@ -76,7 +78,7 @@ function FullscreenButtonFactory(MapControlTooltip: ReturnType<typeof MapControl
       !getApplicationConfig().enableFullscreenControl ||
       !mapControls?.fullscreen?.show ||
       isExport ||
-      !isFullscreenSupported()
+      !isSupported
     ) {
       return null;
     }
@@ -88,6 +90,7 @@ function FullscreenButtonFactory(MapControlTooltip: ReturnType<typeof MapControl
     return (
       <MapControlTooltip id="toggle-fullscreen" message={message}>
         <MapControlButton
+          type="button"
           className="toggle-fullscreen"
           onClick={onClick}
           active={isFullscreen}

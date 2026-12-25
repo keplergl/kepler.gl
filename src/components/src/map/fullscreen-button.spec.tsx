@@ -2,7 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {createRef} from 'react';
-import {act, fireEvent, screen} from '@testing-library/react';
+import {createPortal} from 'react-dom';
+import {act, cleanup, fireEvent, screen, within} from '@testing-library/react';
 import {INITIAL_UI_STATE} from '@kepler.gl/reducers';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
@@ -136,4 +137,82 @@ test('stays usable when the browser rejects the request', async () => {
   expect(enterButton()).toBeInTheDocument();
   expect(warn).toHaveBeenCalled();
   warn.mockRestore();
+});
+
+test('does not submit an enclosing form', async () => {
+  const onSubmit = jest.fn(event => event.preventDefault());
+  const root = createRef<HTMLFormElement>();
+  renderWithTheme(
+    <IntlWrapper>
+      <RootContext.Provider value={root as any}>
+        <form ref={root} onSubmit={onSubmit}>
+          <FullscreenButton mapControls={INITIAL_UI_STATE.mapControls} />
+        </form>
+      </RootContext.Provider>
+    </IntlWrapper>,
+    undefined
+  );
+
+  await click(enterButton());
+  expect(requestFullscreen).toHaveBeenCalledTimes(1);
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
+describe('in an iframe portal', () => {
+  let iframe: HTMLIFrameElement;
+  let iframeDocument: Document;
+  beforeEach(() => {
+    iframe = document.body.appendChild(document.createElement('iframe'));
+    iframeDocument = iframe.contentDocument as Document;
+  });
+  afterEach(() => {
+    // unmount the portal before its container goes away
+    cleanup();
+    iframe.remove();
+  });
+
+  function setupPortal(fullscreenEnabled: boolean) {
+    let iframeFullscreenElement: Element | null = null;
+    const iframeExit = jest.fn(async () => undefined);
+    Object.defineProperties(iframeDocument, {
+      fullscreenEnabled: {value: fullscreenEnabled},
+      fullscreenElement: {get: () => iframeFullscreenElement},
+      exitFullscreen: {value: iframeExit}
+    });
+    const root = createRef<HTMLDivElement>();
+    renderWithTheme(
+      <IntlWrapper>
+        <RootContext.Provider value={root}>
+          {createPortal(
+            <div ref={root}>
+              <FullscreenButton mapControls={INITIAL_UI_STATE.mapControls} />
+            </div>,
+            iframeDocument.body
+          )}
+        </RootContext.Provider>
+      </IntlWrapper>,
+      undefined
+    );
+    const enter = () => {
+      iframeFullscreenElement = root.current;
+      iframeDocument.dispatchEvent(new Event('fullscreenchange'));
+    };
+    return {enter, iframeExit, inIframe: within(iframeDocument.body)};
+  }
+
+  test('is hidden when only the parent document allows full screen', () => {
+    const {inIframe} = setupPortal(false);
+    expect(inIframe.queryByRole('button', {name: 'Enter full screen'})).toBeNull();
+  });
+
+  test('follows and exits full screen of the iframe document', async () => {
+    mockFullscreenApi(false);
+    const {enter, iframeExit, inIframe} = setupPortal(true);
+    expect(inIframe.queryByRole('button', {name: 'Enter full screen'})).not.toBeNull();
+
+    act(enter);
+    await click(inIframe.getByRole('button', {name: 'Exit full screen'}));
+    expect(iframeExit).toHaveBeenCalledTimes(1);
+    expect(exitFullscreen).not.toHaveBeenCalled();
+  });
 });
