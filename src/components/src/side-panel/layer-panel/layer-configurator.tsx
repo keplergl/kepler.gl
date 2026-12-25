@@ -716,6 +716,7 @@ function getSourceColumnModes({type, supportedColumnModes}: Layer) {
 
 // Specialized tooltips use picking metadata or composition rather than dataset fields.
 const NON_FIELD_TOOLTIP_LAYERS = new Set<string>([
+  LAYER_TYPES.arcgisImage,
   LAYER_TYPES.bitmap,
   LAYER_TYPES.contour,
   LAYER_TYPES.donut,
@@ -2805,6 +2806,47 @@ export default function LayerConfiguratorFactory(
           >
             <VisConfigSwitch {...visConfiguratorProps} {...layer.visConfigSettings.allowHover} />
           </LayerConfigGroup>
+        </StyledLayerVisualConfigurator>
+      );
+    }
+
+    _renderArcgisImageLayerConfig({layer, dataset, visConfiguratorProps}) {
+      const {layers = [], queryable} = dataset?.metadata ?? {};
+      const selectedName = layer.config.visConfig.arcgisLayer?.name ?? '';
+
+      return (
+        <StyledLayerVisualConfigurator>
+          {layers.length > 1 ? (
+            <LayerConfigGroup label={'layer.service'}>
+              <PanelLabel>
+                <FormattedMessage id={'layer.layer'} />
+              </PanelLabel>
+              <ItemSelector
+                selectedItems={layers.find(({name}) => name === selectedName) ?? null}
+                options={layers}
+                displayOption="title"
+                getOptionValue="name"
+                multiSelect={false}
+                searchable={layers.length > 10}
+                onChange={value => {
+                  // The default view has an empty name.
+                  const arcgisLayer = layers.find(({name}) => name === value);
+                  if (arcgisLayer) {
+                    visConfiguratorProps.onChange({arcgisLayer});
+                  }
+                }}
+              />
+            </LayerConfigGroup>
+          ) : null}
+          <LayerConfigGroup label={'layer.appearance'}>
+            <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
+            <VisConfigSwitch {...layer.visConfigSettings.transparent} {...visConfiguratorProps} />
+          </LayerConfigGroup>
+          {queryable ? (
+            <LayerConfigGroup label={'layer.interaction'}>
+              <VisConfigSwitch {...layer.visConfigSettings.allowHover} {...visConfiguratorProps} />
+            </LayerConfigGroup>
+          ) : null}
         </StyledLayerVisualConfigurator>
       );
     }

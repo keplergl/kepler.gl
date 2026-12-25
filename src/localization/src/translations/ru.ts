@@ -203,6 +203,7 @@ export default {
       vectortile: 'векторный тайл',
       rastertile: 'растровый тайл',
       wms: 'WMS',
+      arcgisimage: 'Изображение ArcGIS',
       tile3d: '3D-тайл',
       bitmap: 'растровое изображение',
       zarr: 'Zarr'
@@ -760,6 +761,7 @@ export default {
     vectorTile: 'Векторный тайл',
     rasterTile: 'Растровый тайл',
     wmsTile: 'WMS тайл',
+    arcgisImage: 'Изображение ArcGIS',
     tile3d: '3D-тайл',
     bitmap: 'Растровое изображение',
     zarr: 'Zarr',

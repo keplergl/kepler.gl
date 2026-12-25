@@ -185,6 +185,10 @@ Examples of supported WMS Tiles:
 
 For step-by-step instructions, see [WMS Layer — How to add](./o-wms-layer.md).
 
+## ArcGIS Image Layer
+
+ArcGIS Image layers show maps and imagery rendered by public ArcGIS `MapServer` and `ImageServer` services. See [ArcGIS Image Layer](./u-arcgis-image-layer.md).
+
 ## Flow Layer (experimental)
 
 Flow layers visualize movement between locations as aggregated origin-destination flows. They are useful for displaying migration patterns, commute data, trade routes, and any dataset that represents movement between geographic points.

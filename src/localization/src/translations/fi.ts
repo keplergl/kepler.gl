@@ -202,6 +202,7 @@ export default {
       vectortile: 'vektoritiili',
       rastertile: 'rasteritiili',
       wms: 'WMS',
+      arcgisimage: 'ArcGIS-kuva',
       tile3d: '3D-tiili',
       bitmap: 'bittikartta',
       zarr: 'Zarr'
@@ -756,6 +757,7 @@ export default {
     vectorTile: 'Vektoritiili',
     rasterTile: 'Rasteritiili',
     wmsTile: 'WMS-tiili',
+    arcgisImage: 'ArcGIS-kuva',
     tile3d: '3D-tiili',
     bitmap: 'Bittikarttakuva',
     zarr: 'Zarr',

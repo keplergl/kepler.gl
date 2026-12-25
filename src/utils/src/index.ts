@@ -312,6 +312,15 @@ export {DataRow} from './data-row';
 // Application config
 export {getApplicationConfig, initApplicationConfig} from './application-config';
 export {
+  parseArcGISServiceUrl,
+  arcGISExtentToBounds,
+  arcGISServiceToDatasetMetadata,
+  fetchArcGISJson,
+  getArcGISError,
+  getArcGISImageMetadata
+} from './arcgis-utils';
+export type {ArcGISServiceUrl} from './arcgis-utils';
+export {
   getConfiguredThemes,
   shouldShowThemeSwitcher,
   getDefaultUiTheme,

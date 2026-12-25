@@ -21,6 +21,7 @@ import {
 const NON_EXTRACTABLE_DATASET_TYPES = new Set<string>([
   DatasetType.RASTER_TILE,
   DatasetType.WMS_TILE,
+  DatasetType.ARCGIS_IMAGE,
   DatasetType.TILE_3D,
   DatasetType.BITMAP,
   DatasetType.ZARR

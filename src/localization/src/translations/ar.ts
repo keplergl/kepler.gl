@@ -206,6 +206,7 @@ export default {
       vectortile: 'بلاطات متجهة',
       rastertile: 'بلاطات نقطية',
       wms: 'WMS',
+      arcgisimage: 'صورة ArcGIS',
       tile3d: 'بلاطات ثلاثية الأبعاد',
       bitmap: 'صورة نقطية',
       zarr: 'Zarr'
@@ -763,6 +764,7 @@ export default {
     vectorTile: 'بلاطات متجهة',
     rasterTile: 'بلاطات نقطية',
     wmsTile: 'بلاطات WMS',
+    arcgisImage: 'صورة ArcGIS',
     tile3d: 'بلاطات ثلاثية الأبعاد',
     bitmap: 'صورة نقطية',
     zarr: 'Zarr',

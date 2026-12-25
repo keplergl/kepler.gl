@@ -205,6 +205,7 @@ export default {
       vectortile: 'vector tile',
       rastertile: 'raster tile',
       wms: 'WMS',
+      arcgisimage: 'ArcGIS image',
       tile3d: '3D tile',
       bitmap: 'bitmap',
       zarr: 'Zarr'
@@ -759,6 +760,7 @@ export default {
     vectorTile: 'Vector tile',
     rasterTile: 'Raster tile',
     wmsTile: 'WMS tile',
+    arcgisImage: 'ArcGIS image',
     tile3d: '3D tile',
     bitmap: 'Bitmap image',
     zarr: 'Zarr',

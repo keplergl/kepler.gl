@@ -695,6 +695,7 @@ export const LAYER_TYPES = keyMirror({
   vectorTile: null,
   rasterTile: null,
   wms: null,
+  arcgisImage: null,
   tile3d: null,
   bitmap: null,
   zarr: null

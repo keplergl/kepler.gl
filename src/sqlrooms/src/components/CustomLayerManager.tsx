@@ -201,6 +201,7 @@ export const CustomLayerManager: React.FC<CustomLayerManagerProps> = ({
 
   const enableRasterTileLayer = getApplicationConfig().enableRasterTileLayer;
   const enableWMSLayer = getApplicationConfig().enableWMSLayer;
+  const enableArcGISLayer = getApplicationConfig().enableArcGISLayer;
   const enableZarrLayer = getApplicationConfig().enableZarrLayer;
 
   const filteredLayerClasses = useMemo(() => {
@@ -213,12 +214,22 @@ export const CustomLayerManager: React.FC<CustomLayerManagerProps> = ({
       const {wms: _wms, ...rest} = filteredClasses;
       filteredClasses = rest as LayerClassesType;
     }
+    if (!enableArcGISLayer && 'arcgisImage' in filteredClasses) {
+      const {arcgisImage: _arcgisImage, ...rest} = filteredClasses;
+      filteredClasses = rest as LayerClassesType;
+    }
     if (!enableZarrLayer && 'zarr' in filteredClasses) {
       const {zarr: _zarr, ...rest} = filteredClasses;
       filteredClasses = rest as LayerClassesType;
     }
     return filteredClasses as LayerClassesType;
-  }, [enableRasterTileLayer, enableWMSLayer, enableZarrLayer, keplerState?.visState.layerClasses]);
+  }, [
+    enableRasterTileLayer,
+    enableWMSLayer,
+    enableArcGISLayer,
+    enableZarrLayer,
+    keplerState?.visState.layerClasses
+  ]);
 
   if (!keplerState || !keplerActions) {
     return null;

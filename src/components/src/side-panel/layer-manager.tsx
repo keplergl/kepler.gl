@@ -205,6 +205,7 @@ function LayerManagerFactory(
     // temp patch to hide layers that are in development
     const enableRasterTileLayer = getApplicationConfig().enableRasterTileLayer;
     const enableWMSLayer = getApplicationConfig().enableWMSLayer;
+    const enableArcGISLayer = getApplicationConfig().enableArcGISLayer;
     const enableFlowLayer = getApplicationConfig().enableFlowLayer;
     const enableA5Layer = getApplicationConfig().enableA5Layer;
     const enableGeohashLayer = getApplicationConfig().enableGeohashLayer;
@@ -223,6 +224,10 @@ function LayerManagerFactory(
       }
       if (!enableWMSLayer) {
         const {wms: _wms, ...rest} = filteredClasses;
+        filteredClasses = rest as LayerClassesType;
+      }
+      if (!enableArcGISLayer) {
+        const {arcgisImage: _arcgisImage, ...rest} = filteredClasses;
         filteredClasses = rest as LayerClassesType;
       }
       if (!enableFlowLayer) {
@@ -261,6 +266,7 @@ function LayerManagerFactory(
     }, [
       enableRasterTileLayer,
       enableWMSLayer,
+      enableArcGISLayer,
       enableFlowLayer,
       enableA5Layer,
       enableGeohashLayer,
