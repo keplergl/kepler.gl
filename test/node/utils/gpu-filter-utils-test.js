@@ -491,6 +491,7 @@ test('gpuFilterUtils -> Step by Interval excludes the start of the next time bin
     ['daily over two years', steps(730, i => start + i * 24 * HOUR), 5],
     ['monthly over ten years', steps(120, i => Date.UTC(2024, i, 1)), 20],
     ['yearly over fifty years', steps(50, i => Date.UTC(1990 + i, 0, 1)), 30],
+    ['5-year over a century', steps(20, i => Date.UTC(1950 + 5 * i, 0, 1)), 20],
     // the first timestamp, and so the filter domain, is not aligned with the bins
     ['daily, unaligned domain', steps(400, i => start + i * 24 * HOUR), 5]
   ];

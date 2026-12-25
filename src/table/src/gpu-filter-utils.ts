@@ -299,10 +299,14 @@ function getBinOrigin(filter: Filter | undefined, uploadedOrigin?: number): numb
   }
   const binStart = filter.value[0];
   const nextBinStart = filter.value[1] + 1;
-  // Whole days from the bin start also keep the edges of a year exact.
-  const midDay = binStart + Math.floor((nextBinStart - binStart) / 2 / DAY_MS) * DAY_MS;
+  const binLength = nextBinStart - binStart;
+  // Whole days from the bin start keep the edges of a year exact, and often those of the next one.
+  const midDay = binStart + Math.floor(binLength / 2 / DAY_MS) * DAY_MS;
+  // Works for any length, such as 5 years. The next bin starts at a float32 offset, and the bin
+  // start is off by only the few seconds that the length loses in float32.
+  const nearStart = nextBinStart - floorToFloat32(binLength);
   // Prefer the uploaded origin, so that playback mostly updates a uniform and not the attributes.
-  return [uploadedOrigin, filter.domain?.[0], midDay].find(
+  return [uploadedOrigin, filter.domain?.[0], midDay, nearStart].find(
     origin =>
       Number.isFinite(origin) &&
       [binStart, nextBinStart].every(edge => Math.fround(edge - origin) === edge - origin)
