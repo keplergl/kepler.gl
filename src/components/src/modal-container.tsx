@@ -336,12 +336,14 @@ export default function ModalContainerFactory(
             ...processedMetadata,
             ...tileset.metadata
           },
-          // Numeric/boolean ranges use GPU filtering; vector tiles also support string categories.
+          // Numeric/boolean ranges use GPU filtering; vector tiles also filter strings and times.
           supportedFilterTypes: [
             ALL_FIELD_TYPES.real,
             ALL_FIELD_TYPES.integer,
             ALL_FIELD_TYPES.boolean,
-            ...(tileset.type === DatasetType.VECTOR_TILE ? [ALL_FIELD_TYPES.string] : [])
+            ...(tileset.type === DatasetType.VECTOR_TILE
+              ? [ALL_FIELD_TYPES.string, ALL_FIELD_TYPES.timestamp]
+              : [])
           ],
           disableDataOperation: true
         },

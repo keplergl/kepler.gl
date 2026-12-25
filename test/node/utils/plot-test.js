@@ -7,6 +7,7 @@ import * as arrow from 'apache-arrow';
 import {TIME_INTERVALS} from '@kepler.gl/constants';
 import {KeplerTable} from '@kepler.gl/table';
 import {
+  adjustValueToAnimationWindow,
   getBinThresholds,
   getTimeBins,
   histogramFromThreshold,
@@ -253,6 +254,49 @@ test('Utils -> time bins reuse validated boundaries and invalidate changed domai
   } finally {
     every.restore();
   }
+  t.end();
+});
+
+test('Utils -> time filters of tile datasets get bins without counts', t => {
+  const hour = 3600000;
+  const tiles = {
+    ...mockGpuPlotDataset([], []),
+    disableDataOperation: true,
+    getColumnField: () => ({filterProps: {domain: [0, 3 * hour]}})
+  };
+  const filter = {
+    type: 'timeRange',
+    dataId: ['tiles'],
+    name: ['time'],
+    domain: [0, 3 * hour],
+    value: [0, 1.5 * hour],
+    animationWindow: 'interval',
+    plotType: {interval: '1-hour', type: 'histogram'}
+  };
+
+  const bins = getTimeBins(filter, {tiles}, '1-hour').tiles['1-hour'];
+  t.deepEqual(
+    bins.map(bin => [bin.x0, bin.x1, bin.count]),
+    [
+      [0, hour, 0],
+      [hour, 2 * hour, 0],
+      [2 * hour, 3 * hour, 0],
+      [3 * hour, 4 * hour, 0]
+    ],
+    'should cover the domain with zero-count bins'
+  );
+  t.deepEqual(
+    adjustValueToAnimationWindow({datasets: {tiles}}, filter).value,
+    [hour, 2 * hour - 1],
+    'should snap the window to an interval'
+  );
+
+  const table = {...tiles, disableDataOperation: undefined};
+  t.equal(
+    getTimeBins(filter, {tiles: table}, '1-hour').tiles['1-hour'],
+    null,
+    'should not make up bins for a table whose time values are missing'
+  );
   t.end();
 });
 

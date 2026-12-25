@@ -282,7 +282,11 @@ async function renderSwitchableDatasets(alternativeColumns: string[]) {
   });
 
   function Configurator() {
-    const [state, setState] = React.useState<VisState>({...INITIAL_VIS_STATE, datasets, layers: [layer]});
+    const [state, setState] = React.useState<VisState>({
+      ...INITIAL_VIS_STATE,
+      datasets,
+      layers: [layer]
+    });
     return (
       <LayerConfigurator
         layer={state.layers[0]}
@@ -1003,9 +1007,7 @@ async function renderPatternByFieldConfigurator(
 
 const pickPattern = (row: HTMLElement, current: string, next: string) => {
   fireEvent.click(within(row).getByText(current));
-  fireEvent.click(
-    within(document.querySelector('.list-selector') as HTMLElement).getByTitle(next)
-  );
+  fireEvent.click(within(document.querySelector('.list-selector') as HTMLElement).getByTitle(next));
 };
 
 test('Fill pattern offers a field to pick patterns from, even with a solid fill', async () => {
@@ -1034,9 +1036,9 @@ test('Fill pattern by a category lists patterns per value and saves edits as ass
       } as any)
   );
   // The layer-wide pattern becomes the pattern for values in no row.
-  const otherRow = within(group).getByText('Other values').closest(
-    '.fill-pattern-by-value__row'
-  ) as HTMLElement;
+  const otherRow = within(group)
+    .getByText('Other values')
+    .closest('.fill-pattern-by-value__row') as HTMLElement;
   expect(within(otherRow).getByText('Solid')).toBeInTheDocument();
   const rows = () =>
     Array.from(group.querySelectorAll('.fill-pattern-by-value__row')).slice(0, -1) as HTMLElement[];
@@ -1593,6 +1595,13 @@ test.each([
   }
 );
 
+test('Icon help is a named button in each column mode', async () => {
+  const dataset = await makeTripDataset();
+  renderColumnConfigurator(new KeplerGlLayers.IconLayer({dataId: dataset.id}), dataset);
+  expect(screen.getByRole('button', {name: 'How to: Point Columns'})).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'How to: GeoJSON'})).toBeInTheDocument();
+});
+
 test('a custom layer can assign its own count column from the source panel', async () => {
   class CustomFlowLayer extends KeplerGlLayers.FlowLayer {
     get type() {
@@ -1691,10 +1700,7 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
   const modes = screen.getByRole('group', {name: 'Edit on map'});
   expect(within(modes).getByRole('button', {name: 'Off'})).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(within(modes).getByRole('button', {name: 'Warp'}));
-  expect(within(modes).getByRole('button', {name: 'Warp'})).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  expect(within(modes).getByRole('button', {name: 'Warp'})).toHaveAttribute('aria-pressed', 'true');
   expect(other.config.visConfig.editBounds).toBe(false);
   fireEvent.click(screen.getByRole('button', {name: 'Refine to 5 × 5'}));
   expect(layer.config.visConfig.warpGrid.points).toHaveLength(25);

@@ -159,9 +159,15 @@ function fetchModel(url: string, init?: RequestInit): Promise<Response> {
   return fetch(toCorsSafeGcsUrl(url), init);
 }
 
-export function fetchGltf(url, {propName, layer}: {propName?: string; layer?: any} = {}) {
+export type ScenegraphFetchOptions = {
+  propName?: string;
+  layer?: Pick<DeckScenegraphLayer, 'getLoadOptions'>;
+};
+
+/** Fetch a deck.gl ScenegraphLayer model or one of its JSON resources. */
+export function fetchGltf(url: string, {propName, layer}: ScenegraphFetchOptions = {}) {
   if (propName === 'scenegraph') {
-    const loadOptions = layer.getLoadOptions() || {};
+    const loadOptions = layer?.getLoadOptions() ?? {};
     return load(url, GLTFLoader, {...loadOptions, fetch: fetchModel}).then(gltfWithBuffers =>
       postProcessGLTF(gltfWithBuffers)
     );

@@ -1878,11 +1878,33 @@ export function setFilterUpdater<S extends VisState>(
   );
 
   // If time range filter value was updated, adjust animation config
-  if (newFilter.type === FILTER_TYPES.timeRange && props.includes('value')) {
+  if (
+    newFilter.type === FILTER_TYPES.timeRange &&
+    (props.includes('value') || props.includes(FILTER_UPDATER_PROPS.endName))
+  ) {
     newState = adjustAnimationConfigWithFilter(newState, action.idx);
   }
 
   return newState;
+}
+
+/**
+ * An end field changes the filter's own domain. While the filter is linked to the layer timeline,
+ * its window can also cover the layers' time span, so fit the window to the merged domain.
+ */
+function _keepLayerTimelineWindow(
+  previousFilter: TimeRangeFilter,
+  filter: TimeRangeFilter,
+  layerDomain: [number, number] | null
+): TimeRangeFilter {
+  const previousDomain = mergeTimeDomains([previousFilter.domain, layerDomain]);
+  const domain = mergeTimeDomains([filter.domain, layerDomain]);
+  return {
+    ...filter,
+    value: isEqual(previousFilter.value, previousDomain)
+      ? domain
+      : adjustValueToFilterDomain(previousFilter.value, {...filter, domain})
+  };
 }
 
 function _updateFilterDataIdAtValueIndex(filter, valueIndex, value, datasets, filters) {
@@ -2086,7 +2108,13 @@ function _updateFilterProp(state, filter, prop, value, valueIndex, datasetIds?) 
         valueIndex
       );
       if (updatedFilter) {
-        filter = updatedFilter;
+        filter = filter.syncedWithLayerTimeline
+          ? _keepLayerTimelineWindow(
+              filter,
+              updatedFilter as TimeRangeFilter,
+              state.animationConfig.domain
+            )
+          : updatedFilter;
         filter = setFilterGpuMode(filter, state.filters);
         filter = filter.gpu
           ? assignGpuChannel(filter, state.filters)
@@ -3718,16 +3746,42 @@ function removeSingleDatasetUpdater<T extends VisState>(state: T, datasetKey: st
   });
 
   const filters: Filter[] = [];
+  const detachedFilters: Filter[] = [];
   for (const filter of newState.filters) {
-    const valueIndex = filter.dataId.indexOf(datasetKey);
-    if (valueIndex >= 0 && filter.dataId.length > 1) {
-      filters.push(_removeFilterDataIdAtValueIndex(filter, valueIndex, datasets));
-    } else if (valueIndex < 0) {
+    if (!filter.dataId.includes(datasetKey)) {
       filters.push(filter);
+    } else if (filter.dataId.some(id => id !== datasetKey)) {
+      // A malformed filter can list the same dataset more than once.
+      const nextFilter = filter.dataId.reduceRight(
+        (accu, id, valueIndex) =>
+          id === datasetKey ? _removeFilterDataIdAtValueIndex(accu, valueIndex, datasets) : accu,
+        filter
+      );
+      filters.push(nextFilter);
+      detachedFilters.push(nextFilter);
     }
   }
 
   newState = {...newState, filters};
+
+  // Detaching a dataset can change the domain and value of a synced filter,
+  // so apply it again to the datasets that still use it.
+  const affectedDatasetIds = uniq(detachedFilters.flatMap(filter => filter.dataId));
+  if (affectedDatasetIds.length) {
+    newState = {
+      ...newState,
+      datasets: applyFiltersToDatasets(
+        affectedDatasetIds,
+        newState.datasets,
+        filters,
+        newState.layers
+      )
+    };
+    newState = updateFilterPlotsAfterFiltering(newState, affectedDatasetIds);
+    for (const filter of detachedFilters) {
+      newState = updateAllLayerDomainData(newState, filter.dataId, filter);
+    }
+  }
 
   return removeChartsAndFilters(
     removeDatasetFromInteractionConfig(newState, {dataId: datasetKey}),

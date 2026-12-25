@@ -4,6 +4,8 @@
 
 Icon layers are a type of point layer. They allow you to differentiate between points by assigning icons to points based on a field. For example, you might use icons to differentiate between types of venues and points of interest.
 
+Icons can be placed in two ways. **Point Columns** reads latitude and longitude from separate columns, plus an optional altitude. **GeoJSON** reads a geometry column and draws one icon per feature: points stay where they are, and lines, polygons and multi-part geometries use their centroid, the average of all vertices. Both need an icon column.
+
 To rotate individual icons, choose a numeric column in the optional **angle (degrees)** selector. Values are used directly as degrees, counter-clockwise around each icon’s center, without rescaling. Negative angles rotate clockwise. Missing or invalid values use zero rotation. With no angle column selected, icons keep their original orientation. Rotation follows the map when billboard is off and the screen when billboard is on.
 
 To see the icon menu, create a new icon layer and click how to draw an icon layer:
@@ -56,6 +58,6 @@ Save this as `custom-marker.geojson` and load it into your app:
 }
 ```
 
-The Icon layer reads latitude and longitude from separate fields, so include both in `properties` even though the Point geometry already has coordinates. If the Icon layer is not created automatically, add an **Icon** layer, select the dataset, and choose `latitude`, `longitude`, and `icon` for its fields. The `icon` value must match the registered ID exactly.
+The `latitude` and `longitude` properties let kepler.gl create the Icon layer automatically. Without them, add an **Icon** layer, select the dataset, choose **GeoJSON**, and pick `_geojson` and `icon` for its fields. The `icon` value must match the registered ID exactly.
 
 [Back to table of contents](../README.md)

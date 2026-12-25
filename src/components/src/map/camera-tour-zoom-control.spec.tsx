@@ -4,7 +4,6 @@
 import React from 'react';
 import {fireEvent, render, screen} from '@testing-library/react';
 import {WebMercatorViewport} from '@deck.gl/core';
-// @ts-ignore Experimental export is missing from the repository's deck.gl type augmentation.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import CameraTourZoomControl from './camera-tour-zoom-control';
 

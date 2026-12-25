@@ -18,7 +18,6 @@ import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
 import AnnotationOverlay from './annotation-overlay';
 import {MapViewport} from './annotation-utils';
-// @ts-ignore Experimental export is missing from the repository's deck.gl type augmentation.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 
 const ruler: RulerAnnotation = {

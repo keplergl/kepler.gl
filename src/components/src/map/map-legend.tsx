@@ -23,7 +23,7 @@ import {
   VisualChannel,
   VisualChannelDescription,
   KeplerGlLayers,
-  usesMercatorSymbolSizing,
+  getSymbolRadiusProps,
   getPatternClasses,
   getPatternsOfLegendClasses,
   LegendClass
@@ -350,11 +350,14 @@ function getLegendRadiusScale(layer: Layer, mapState: MapState) {
     isGeoJson ||
     layer instanceof KeplerGlLayers.PointLayer ||
     layer instanceof KeplerGlLayers.IconLayer;
-  // Flat-map symbols are calibrated at the equator. Meter radii use the camera latitude.
-  const latitude =
-    isSymbolLayer && !fixedRadius && usesMercatorSymbolSizing(mapState) ? 0 : mapState.latitude;
+  const zoomRadiusScale = layer.getRadiusScaleByZoom(mapState, fixedRadius);
+  const {radiusScale, radiusUnits} = isSymbolLayer
+    ? getSymbolRadiusProps(zoomRadiusScale, fixedRadius, mapState, layer.config.visConfig.sizeUnits)
+    : {radiusScale: zoomRadiusScale, radiusUnits: 'meters'};
+  if (radiusUnits === 'pixels') return radiusScale;
   const scale = mapState.scale ?? zoomToScale(mapState.zoom);
-  return layer.getRadiusScaleByZoom(mapState, fixedRadius) * unitsPerMeter(latitude) * scale;
+  // Common units ignore latitude. Meter radii use the camera latitude.
+  return radiusScale * (radiusUnits === 'common' ? 1 : unitsPerMeter(mapState.latitude)) * scale;
 }
 
 export type MapLegendIcons = {

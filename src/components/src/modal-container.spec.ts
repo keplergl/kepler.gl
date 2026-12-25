@@ -283,7 +283,8 @@ describe('tileset filter eligibility', () => {
       'boolean',
       'integer',
       'real',
-      'string'
+      'string',
+      'timestamp'
     ]);
     const raster = importTileset(DatasetType.RASTER_TILE);
     expect(getSupportedFilterFields(raster.supportedFilterTypes, fields).map(f => f.type)).toEqual([

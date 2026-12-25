@@ -269,6 +269,23 @@ Other supported ranges, such as GeoJSON `sizeRange`/`heightRange`, grid
 `percentile`, and H3 `coverageRange`, are discovered from the layer's own settings.
 Invalid options reject the whole update and preserve the previous values.
 
+### Point Size Units
+
+Point, Icon and GeoJSON point layers accept `sizeUnits` in `map.set-layer-options`
+or `map.add-layer.options`. The layer panel has no control for it.
+
+- `auto` (default): the layer's own zoom scaling.
+- `pixels`: constant screen size at every zoom.
+- `meters`: ground size, for example a 2 km radius.
+- `common`: meters at the equator. Sizes stay constant relative to the flat map at
+  every latitude. On a globe this is the same as `meters`.
+
+Set the radius in the same call, for example `{"sizeUnits": "meters", "radius": 2000}`.
+The units also apply to `radiusRange` when a size field is set. `meters` and
+`common` accept radii up to 10,000,000. Set a radius in the normal range again when
+returning to `auto` or `pixels`. Prefer `sizeUnits` over `fixedRadius`, which needs a
+size field. Stroke widths are not affected.
+
 ### Point Glow and Pulse / Ripple
 
 Use `map.set-layer-options` with `layerId` and `options`, for example

@@ -4,7 +4,7 @@
 import React from 'react';
 import {fireEvent, screen, within} from '@testing-library/react';
 
-import {ALL_FIELD_TYPES, FILTER_TYPES, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, DatasetType, FILTER_TYPES, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
 // Break DatasetTag's package-index cycle when testing these factories directly.
@@ -38,8 +38,11 @@ const MockPanelHeaderAction = ({onClick, active}) => (
   </button>
 );
 const MockTimeSyncedFieldSelector = () => <div data-testid="synced-field-selector" />;
-const MockFilterSyncedDatasetPanel = ({onSourceDataSelector}) => (
-  <button onClick={() => onSourceDataSelector('other')}>Change source</button>
+const MockFilterSyncedDatasetPanel = ({onSourceDataSelector, onEndFieldSelector}) => (
+  <>
+    <button onClick={() => onSourceDataSelector('other')}>Change source</button>
+    <button onClick={() => onEndFieldSelector({name: 'closed'}, 1)}>Set synced end</button>
+  </>
 );
 const MockInfoHelper = () => null;
 
@@ -71,6 +74,11 @@ const datasets = {
     id: 'remote',
     supportedFilterTypes: [ALL_FIELD_TYPES.timestamp],
     disableDataOperation: true
+  },
+  tiles: {
+    id: 'tiles',
+    type: DatasetType.VECTOR_TILE,
+    supportedFilterTypes: [ALL_FIELD_TYPES.timestamp]
   }
 };
 
@@ -167,14 +175,25 @@ describe('TimeRangeFilterPanel', () => {
       expect(screen.queryByTestId('end-field')).toBeNull();
       expect(screen.queryByText('End time')).toBeNull();
     });
+
+    test('is hidden for vector tiles, which can still switch the start field', () => {
+      renderPanel({dataId: ['tiles']});
+
+      expect(fieldNames('start-field')).toEqual(['start', 'end']);
+      expect(screen.queryByTestId('end-field')).toBeNull();
+      expect(screen.queryByText('End time')).toBeNull();
+    });
   });
 
-  test('uses the synced field selector and hides the end field for a multi-dataset filter', () => {
-    renderPanel({dataId: ['trips', 'stops'], name: ['start', 'start']});
+  test('sets the end field per dataset for a multi-dataset filter', () => {
+    const {setFilter} = renderPanel({dataId: ['trips', 'stops'], name: ['start', 'start']});
 
     expect(screen.getByTestId('synced-field-selector')).toBeTruthy();
     expect(screen.queryByTestId('start-field')).toBeNull();
     expect(screen.queryByTestId('end-field')).toBeNull();
+
+    fireEvent.click(screen.getByText('Set synced end'));
+    expect(setFilter).toHaveBeenCalledWith(3, 'endName', 'closed', 1);
   });
 
   test('changes the source dataset of the first filter slot', () => {

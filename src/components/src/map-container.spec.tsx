@@ -924,6 +924,8 @@ describe('globe view transitions', () => {
 
       const firstFrame = onDeckRender.mock.calls[0][0];
       expect(firstFrame.views).toBeInstanceOf(globe ? KeplerGlobeView : MapView);
+      // The far side must stay hidden even when the view does not cull on its own.
+      expect(firstFrame.parameters.cull).toBe(globe ? true : undefined);
       expect(firstFrame.layers.some(layer => layer.id === 'globe-background')).toBe(globe);
       expect(generateDeckGLLayers.mock.calls[0][0].mapState.globe?.enabled).toBe(globe);
       expect(firstFrame.layers.find(layer => layer.id === model.id)).toBe(model);
@@ -4275,6 +4277,22 @@ test('the final idle event resolves tiles inside the retry interval and unregist
   expect(update).toHaveBeenCalledTimes(1);
   container.componentWillUnmount();
   expect(map.off).toHaveBeenCalledWith('idle', idle);
+});
+
+test('the polygon editor depth-tests against the globe while keeping flat defaults', () => {
+  const viewport = new WebMercatorViewport({width: 400, height: 400});
+  const options = {
+    editorMenuActive: true,
+    editor: INITIAL_VIS_STATE.editor,
+    onSetFeatures: jest.fn(),
+    setSelectedFeature: jest.fn(),
+    featureCollection: {type: 'FeatureCollection', features: []},
+    selectedFeatureIndexes: [],
+    viewport
+  };
+  expect(getEditorLayer(options).props.parameters).toEqual({});
+  const globe = getEditorLayer({...options, mapState: {globe: {enabled: true}}});
+  expect(globe.props.parameters?.depthCompare).toBe('less-equal');
 });
 
 test('deleting a polygon by key only affects the map that has focus', () => {
