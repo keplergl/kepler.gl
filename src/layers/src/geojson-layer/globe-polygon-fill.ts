@@ -3,6 +3,7 @@
 
 import {UpdateParameters} from '@deck.gl/core';
 import {GeoJsonLayer} from '@deck.gl/layers';
+import {canCutByGlobeGrid} from '@kepler.gl/deckgl-layers';
 import {cutPolygonByGrid, earcut} from '@math.gl/polygon';
 
 type NumericArray = Float32Array | Float64Array | Uint8Array | Uint16Array | Uint32Array;
@@ -77,6 +78,8 @@ function getGridCrossings(
  * Outline edges are cut at the same grid lines, so extruded walls meet the edge of the fill. Vertices
  * added for the fill go after the outline of their polygon and are not marked as valid outline
  * vertices. Added vertices take per-vertex values from the edge or triangle they split.
+ *
+ * Polygons whose coordinates are not usable longitudes and latitudes are left as they are.
  */
 export function cutPolygonFillByGrid(
   data: BinaryPolygonFillData,
@@ -94,6 +97,9 @@ export function cutPolygonFillByGrid(
     sourceIndices ??
     triangulate(positions, size, startIndices, instanceVertexValid?.value);
 
+  const canCut = Array.from({length: data.length}, (_, i) =>
+    canCutByGlobeGrid(positions, size, startIndices[i], startIndices[i + 1])
+  );
   const indices: number[] = [];
   // Added vertices, numbered from vertexCount until they are moved next to their polygon.
   const added: number[][] = [];
@@ -122,6 +128,10 @@ export function cutPolygonFillByGrid(
 
     if (corners[0] < startIndices[polygonIndex]) polygonIndex = 0;
     while (corners[0] >= startIndices[polygonIndex + 1]) polygonIndex++;
+    if (!canCut[polygonIndex]) {
+      indices.push(...corners);
+      continue;
+    }
     if (polygonIndex !== sharedPolygon) {
       shared = new Map();
       sharedPolygon = polygonIndex;
@@ -161,6 +171,7 @@ export function cutPolygonFillByGrid(
   // Points to insert after an outline vertex, where its edge crosses the grid.
   const outlinePoints = new Map<number, number[][]>();
   for (let i = 0; i < data.length; i++) {
+    if (!canCut[i]) continue;
     for (let j = startIndices[i]; j < startIndices[i + 1] - 1; j++) {
       if (!instanceVertexValid?.value[j]) continue;
       const points = getGridCrossings(positions, size, j, j + 1, gridResolution);

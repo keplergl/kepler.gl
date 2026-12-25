@@ -173,6 +173,49 @@ describe('cutPolygonFillByGrid', () => {
     expect(area).toBeCloseTo(wideArea, 6);
   });
 
+  test.each([
+    ['projected', box(500000, 4000000, 600000, 4100000)],
+    [
+      'infinite',
+      [
+        [0, 0],
+        [Infinity, 0],
+        [20, 20],
+        [0, 20],
+        [0, 0]
+      ]
+    ],
+    [
+      'NaN',
+      [
+        [0, 0],
+        [20, 0],
+        [NaN, 20],
+        [0, 20],
+        [0, 0]
+      ]
+    ]
+  ])('leaves a polygon with %s coordinates whole and still cuts the others', (_, ring) => {
+    const data = getFillData([wide, feature([box(0, 0, 20, 20)], 1), small]);
+    const start = data.startIndices[1];
+    const {value, size} = data.attributes.getPolygon;
+    ring.forEach((point, i) => value.set(point, (start + i) * size));
+
+    const cut = cutPolygonFillByGrid(data, RESOLUTION);
+    const triangles = getTriangles(cut);
+    const ofRow = (row: number, all: typeof triangles) => all.filter(item => item.row === row);
+    expect(ofRow(1, triangles)).toEqual(ofRow(1, getTriangles(data)));
+    expect(cut.startIndices[2] - cut.startIndices[1]).toBe(ring.length);
+    expect(ofRow(0, triangles).length).toBeGreaterThan(200);
+    const area = ofRow(0, triangles).reduce((sum, t) => sum + Math.abs(signedArea(t.points)), 0);
+    expect(area).toBeCloseTo(wideArea, 6);
+  });
+
+  test('cuts polygons that continue past the antimeridian', () => {
+    const data = getFillData([feature([box(170, 50, 200, 70)], 0)]);
+    expect(getTriangles(cutPolygonFillByGrid(data, RESOLUTION)).length).toBeGreaterThan(40);
+  });
+
   test('returns small and empty data unchanged', () => {
     const data = getFillData([small]);
     expect(cutPolygonFillByGrid(data, RESOLUTION)).toBe(data);
@@ -217,6 +260,36 @@ describe('GlobeGeoJsonLayer', () => {
     expect(flatCount).toBeLessThan(20);
     expect(getTriangleCount(globe)).toBeGreaterThan(200);
     expect(getTriangleCount(flat)).toBe(flatCount);
+    expect(errors).toEqual([]);
+    manager.finalize();
+  });
+
+  test('draws GeoJSON features with projected coordinates whole on the globe', () => {
+    const errors: Error[] = [];
+    const manager = new LayerManager(new NullDevice({}) as any, {viewport: globe});
+    manager.setProps({onError: error => errors.push(error)} as any);
+    const projected = feature(
+      [box(500000, 4000000, 600000, 4100000), box(520000, 4020000, 540000, 4040000).reverse()],
+      1
+    );
+    const getTriangleCount = (features: ReturnType<typeof feature>[]) => {
+      manager.setLayers([
+        new GlobeGeoJsonLayer({
+          id: 'geojson',
+          data: features as any,
+          stroked: false,
+          _subLayerProps: {'polygons-fill': {type: OffsetSolidPolygonLayer}}
+        })
+      ]);
+      manager.updateLayers();
+      const fill = manager.getLayers().find(({id}) => id === 'geojson-polygons-fill');
+      return (fill?.state as any).polygonTesselator.vertexCount / 3;
+    };
+
+    const wideCount = getTriangleCount([wide]);
+    expect(wideCount).toBeGreaterThan(200);
+    // A square with a square hole takes 8 triangles.
+    expect(getTriangleCount([wide, projected])).toBe(wideCount + 8);
     expect(errors).toEqual([]);
     manager.finalize();
   });

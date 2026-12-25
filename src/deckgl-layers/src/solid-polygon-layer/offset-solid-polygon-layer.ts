@@ -29,6 +29,33 @@ export function injectElevationOffsetShader(vs: string): string {
   );
 }
 
+// Leaves room for polygons that continue past the antimeridian.
+const MAX_GRID_COORDINATE = 360;
+
+/**
+ * Whether a polygon can be cut along the globe's grid. The number of grid cells explodes for
+ * coordinates that are not in degrees, such as projected meters, and is endless for Infinity.
+ */
+export function canCutByGlobeGrid(
+  positions: ArrayLike<number>,
+  size: number,
+  start = 0,
+  end = positions.length / size
+): boolean {
+  for (let i = start * size; i < end * size; i += size) {
+    // Written so that NaN fails too.
+    if (
+      !(
+        Math.abs(positions[i]) <= MAX_GRID_COORDINATE &&
+        Math.abs(positions[i + 1]) <= MAX_GRID_COORDINATE
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export type OffsetSolidPolygonLayerProps<DataT = any> = {
   getElevationOffset?: ((d: DataT) => number) | number;
 } & SolidPolygonLayerProps<DataT>;
@@ -61,6 +88,30 @@ export default class OffsetSolidPolygonLayer<DataT = any> extends SolidPolygonLa
       }
     });
     this.setState({tessellationResolution: this.context.viewport.resolution});
+    this.guardGridCut();
+  }
+
+  /** Keep polygons whole when their coordinates are not usable longitudes and latitudes. */
+  private guardGridCut(): void {
+    const {polygonTesselator} = this.state as {polygonTesselator: any};
+    const normalizeGeometry = polygonTesselator.normalizeGeometry.bind(polygonTesselator);
+    polygonTesselator.normalizeGeometry = (polygon: unknown) => {
+      const {opts, normalize, positionSize} = polygonTesselator;
+      const {resolution, wrapLongitude} = opts;
+      if (!normalize || !resolution) return normalizeGeometry(polygon);
+
+      // deck.gl does not export its polygon normalization, so run it with the cuts turned off.
+      Object.assign(opts, {resolution: undefined, wrapLongitude: false});
+      let whole;
+      try {
+        whole = normalizeGeometry(polygon);
+      } finally {
+        Object.assign(opts, {resolution, wrapLongitude});
+      }
+      return canCutByGlobeGrid(whole.positions ?? whole, positionSize)
+        ? normalizeGeometry(polygon)
+        : whole;
+    };
   }
 
   /**
