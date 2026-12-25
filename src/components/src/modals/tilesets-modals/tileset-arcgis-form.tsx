@@ -37,22 +37,33 @@ const ExampleTabs = styled.div`
   margin-bottom: 6px;
 `;
 
-const ExampleTab = styled.div<{active: boolean}>`
+const ExampleTab = styled.button<{$active: boolean}>`
+  font-family: inherit;
   padding: 3px 8px;
   border-radius: 3px;
   cursor: pointer;
   font-size: 11px;
   white-space: nowrap;
-  background: ${props => (props.active ? props.theme.AZURE400 : 'transparent')};
-  color: ${props => (props.active ? props.theme.WHITE : props.theme.AZURE200)};
-  border: 1px solid ${props => (props.active ? props.theme.AZURE400 : props.theme.AZURE400)};
+  background: ${props => (props.$active ? props.theme.AZURE400 : 'transparent')};
+  color: ${props => (props.$active ? props.theme.WHITE : props.theme.AZURE200)};
+  border: 1px solid ${props => (props.$active ? props.theme.AZURE400 : props.theme.AZURE400)};
 
   &:hover {
-    background: ${props => (props.active ? props.theme.AZURE400 : props.theme.AZURE500)};
+    background: ${props => (props.$active ? props.theme.AZURE400 : props.theme.AZURE500)};
+  }
+
+  &:focus-visible {
+    outline: 1px solid ${props => props.theme.activeColor};
+    outline-offset: 1px;
   }
 `;
 
-const ExampleUrl = styled.div`
+const ExampleUrl = styled.button`
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
   word-break: break-all;
   cursor: pointer;
   color: ${props => props.theme.AZURE200};
@@ -60,6 +71,11 @@ const ExampleUrl = styled.div`
 
   &:hover {
     color: ${props => props.theme.AZURE100};
+  }
+
+  &:focus-visible {
+    outline: 1px solid ${props => props.theme.activeColor};
+    outline-offset: 1px;
   }
 `;
 
@@ -172,14 +188,16 @@ const TilesetArcGISForm: React.FC<TilesetArcGISFormProps> = ({setResponse}) => {
               {ARCGIS_EXAMPLES.map((example, i) => (
                 <ExampleTab
                   key={example.label}
-                  active={exampleTab === i}
+                  type="button"
+                  aria-pressed={exampleTab === i}
+                  $active={exampleTab === i}
                   onClick={() => onExampleClick(i)}
                 >
                   {example.label}
                 </ExampleTab>
               ))}
             </ExampleTabs>
-            <ExampleUrl onClick={() => onExampleClick(exampleTab)}>
+            <ExampleUrl type="button" onClick={() => onExampleClick(exampleTab)}>
               {ARCGIS_EXAMPLES[exampleTab].url}
             </ExampleUrl>
           </ExampleUrlsContainer>

@@ -8,6 +8,8 @@ import type {GetImageParameters, ImageSourceMetadata} from '@loaders.gl/loader-u
 import type {ArcGISImageServiceType} from '@kepler.gl/constants';
 import {fetchArcGISJson, getArcGISError} from '@kepler.gl/utils';
 
+import {WGS84ToPseudoMercator} from './wms-layer';
+
 // Limits of ArcGIS services that do not report their own.
 const DEFAULT_MAX_IMAGE_SIZE = 4096;
 // Pixels around a click that still select a point or line.
@@ -32,14 +34,19 @@ export type ArcGISImageParameters = Pick<GetImageParameters, 'width' | 'height'>
   transparent?: boolean;
 };
 
-export type ArcGISIdentifyParameters = {
+/** The clicked point, and the parameters the displayed image was requested with. */
+export type ArcGISIdentifyParameters = Pick<
+  ArcGISImageParameters,
+  'bbox' | 'srs' | 'width' | 'height'
+> & {
+  /** Longitude and latitude. */
   coordinate: [number, number];
-  /** Longitude and latitude bounds of the displayed image. */
-  bounds: Bounds;
-  width: number;
-  height: number;
   layer: string;
 };
+
+// Servers older than 10 only know Web Mercator by its Esri id.
+const getSpatialReference = (srs: ArcGISImageParameters['srs']) =>
+  srs === 'EPSG:4326' ? '4326' : '102100';
 
 /**
  * Image size with the same proportions as the bounds and about as many pixels as the
@@ -82,11 +89,14 @@ export default class ArcGISImageSource extends ImageSource {
     return {name: this.props.serviceUrl, keywords: [], layers: []};
   }
 
+  _getImageSize(bbox: Bounds, size: {width: number; height: number}) {
+    return getArcGISImageSize(bbox, size, this.props.maxImageWidth, this.props.maxImageHeight);
+  }
+
   getImageUrl({bbox, srs, layers, transparent = true, ...size}: ArcGISImageParameters): string {
-    const {serviceUrl, serviceType, maxImageWidth, maxImageHeight} = this.props;
-    const {width, height} = getArcGISImageSize(bbox, size, maxImageWidth, maxImageHeight);
-    // Servers older than 10 only know Web Mercator by its Esri id.
-    const spatialReference = srs === 'EPSG:4326' ? '4326' : '102100';
+    const {serviceUrl, serviceType} = this.props;
+    const {width, height} = this._getImageSize(bbox, size);
+    const spatialReference = getSpatialReference(srs);
     const params = new URLSearchParams({
       bbox: bbox.join(','),
       bboxSR: spatialReference,
@@ -132,14 +142,19 @@ export default class ArcGISImageSource extends ImageSource {
       : this._identifyFeature(parameters);
   }
 
-  async _identifyFeature({coordinate, bounds, width, height, layer}: ArcGISIdentifyParameters) {
+  async _identifyFeature({coordinate, bbox, srs, layer, ...size}: ArcGISIdentifyParameters) {
+    // ArcGIS derives the map scale and click tolerance from the extent and size, so both must
+    // match the displayed image.
+    const {width, height} = this._getImageSize(bbox, size);
+    const [lng, lat] = coordinate;
+    const point = srs === 'EPSG:4326' ? [lng, lat] : WGS84ToPseudoMercator([lng, lat]);
     const params = new URLSearchParams({
-      geometry: coordinate.slice(0, 2).join(','),
+      geometry: point.join(','),
       geometryType: 'esriGeometryPoint',
-      sr: '4326',
+      sr: getSpatialReference(srs),
       tolerance: String(IDENTIFY_TOLERANCE),
-      mapExtent: bounds.join(','),
-      imageDisplay: `${Math.round(width)},${Math.round(height)},${IDENTIFY_DPI}`,
+      mapExtent: bbox.join(','),
+      imageDisplay: `${width},${height},${IDENTIFY_DPI}`,
       // `visible` skips sublayers hidden by default, even when one was picked by the user.
       layers: layer ? `all:${layer}` : 'visible',
       returnGeometry: 'false',

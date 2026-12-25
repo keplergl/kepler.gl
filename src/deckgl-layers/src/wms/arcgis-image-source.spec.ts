@@ -16,7 +16,8 @@ const view = {
 };
 const click = {
   coordinate: [-122.4, 37.6] as [number, number],
-  bounds: [-123, 36, -121, 38] as [number, number, number, number],
+  bbox: [-124, 37, -120, 39] as [number, number, number, number],
+  srs: 'EPSG:4326' as const,
   width: 800,
   height: 400,
   layer: ''
@@ -126,8 +127,34 @@ describe('ArcGISImageSource.identify', () => {
       {name: 'NAME', value: 'California'}
     ]);
     expect(requested().searchParams.get('geometry')).toBe('-122.4,37.6');
-    expect(requested().searchParams.get('mapExtent')).toBe('-123,36,-121,38');
+    expect(requested().searchParams.get('mapExtent')).toBe('-124,37,-120,39');
+    expect(requested().searchParams.get('sr')).toBe('4326');
     expect(requested().searchParams.get('layers')).toBe('all:2');
+  });
+
+  it('describes the image that was drawn, so the map scale and tolerance match', async () => {
+    const source = new ArcGISImageSource({
+      serviceUrl: MAP_SERVICE,
+      serviceType: 'MapServer',
+      maxImageWidth: 1000
+    });
+    const drawn = {
+      bbox: [-14000000, 4000000, -12000000, 5000000] as [number, number, number, number],
+      srs: 'EPSG:3857' as const,
+      width: 4000,
+      height: 2000
+    };
+    const image = new URL(source.getImageUrl({...drawn, layers: ['']})).searchParams;
+    respond({results: []});
+    await source.identify({...drawn, coordinate: [-120, 38], layer: ''});
+    const query = requested().searchParams;
+    expect(image.get('size')).toBe('1000,500');
+    expect(query.get('imageDisplay')).toBe('1000,500,96');
+    expect(query.get('mapExtent')).toBe(image.get('bbox'));
+    expect(query.get('sr')).toBe(image.get('imageSR'));
+    const [x, y] = (query.get('geometry') || '').split(',').map(Number);
+    expect(x).toBeCloseTo(-13358338.9, 0);
+    expect(y).toBeCloseTo(4579425.8, 0);
   });
 
   it('returns pixel values by band', async () => {

@@ -28,7 +28,7 @@ function makeDataset(overrides: Partial<ArcGISImageDatasetMetadata> = {}, type?:
   return table.updateSchema({fields: [], rows: []});
 }
 
-function render(layer: ArcGISImageLayer, dataset = makeDataset(), callbacks = {}) {
+function render(layer: ArcGISImageLayer, dataset = makeDataset(), callbacks = {}, mapState = {}) {
   const datasets = {[dataset.id]: dataset};
   const data = layer.formatLayerData(datasets, undefined, {} as any);
   return layer.renderLayer({
@@ -36,7 +36,7 @@ function render(layer: ArcGISImageLayer, dataset = makeDataset(), callbacks = {}
     idx: 0,
     gpuFilter: {filterRange: [], filterValueUpdateTriggers: {}},
     interactionConfig: {tooltip: {enabled: true, config: {}}, brush: {enabled: false, config: {}}},
-    mapState: {},
+    mapState,
     animationConfig: {},
     layerCallbacks: callbacks,
     visible: true
@@ -76,6 +76,13 @@ describe('ArcGISImageLayer', () => {
     expect(render(layer, other).props.data).not.toBe(data);
   });
 
+  it('uses the layer blending mode that the globe passes to each layer', () => {
+    const additive = {blend: true, blendColorSrcFactor: 'src-alpha', blendColorDstFactor: 'one'};
+    const mapState = {globe: {enabled: true}, layerParameters: additive};
+    const deckLayer = render(makeLayer(), makeDataset(), {}, mapState);
+    expect(deckLayer.props.parameters).toMatchObject(additive);
+  });
+
   it('renders nothing without service metadata', () => {
     expect(makeLayer().renderLayer({data: {metadata: null}})).toEqual([]);
   });
@@ -95,19 +102,20 @@ describe('ArcGISImageLayer', () => {
     const rows = [{name: 'NAME', value: 'California'}];
     const identify = jest.spyOn(data as ArcGISImageSource, 'identify').mockResolvedValue(rows);
     const coordinate = [-122, 37];
+    const bbox = [-123, 36, -121, 38];
     const picked: any = {
       coordinate,
       layer: {
         state: {
-          bounds: [-123, 36, -121, 38],
-          lastRequestParameters: {width: 800, height: 400, layers: ['2']}
+          lastRequestParameters: {bbox, srs: 'EPSG:4326', width: 800, height: 400, layers: ['2']}
         }
       }
     };
     await layer._onClick({onWMSFeatureInfo}, picked);
     expect(identify).toHaveBeenCalledWith({
       coordinate,
-      bounds: [-123, 36, -121, 38],
+      bbox,
+      srs: 'EPSG:4326',
       width: 800,
       height: 400,
       layer: '2'

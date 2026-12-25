@@ -580,6 +580,19 @@ describe('ArcGIS import', () => {
     expect(lastResponse(setResponse)).toMatchObject({error: null, dataset: {name: 'New'}});
   });
 
+  it('offers the examples as buttons that show which one is selected', async () => {
+    initApplicationConfig({showInlineTilesetExamples: true});
+    jest.mocked(fetch).mockResolvedValue(response({capabilities: 'Image'}));
+    const setResponse = jest.fn();
+    const {getByRole} = renderWithTheme(<TilesetArcGISForm setResponse={setResponse} />);
+    const landsat = getByRole('button', {name: 'Landsat 8'});
+    expect(landsat).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(landsat);
+    expect(landsat).toHaveAttribute('aria-pressed', 'true');
+    expect(getByRole('button', {name: /Landsat8_Views\/ImageServer$/})).toBeInTheDocument();
+    await waitFor(() => expect(lastResponse(setResponse).dataset?.name).toBe('Landsat 8'));
+  });
+
   it('blocks adding a service that needs a token', async () => {
     jest.mocked(fetch).mockResolvedValue(response({error: {code: 499, message: 'Token Required'}}));
     const setResponse = jest.fn();

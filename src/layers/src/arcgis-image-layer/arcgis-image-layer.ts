@@ -223,7 +223,7 @@ export default class ArcGISImageLayer extends AbstractTileLayer<{id: string}, an
       return [];
     }
     const {opacity, transparent, allowHover, arcgisLayer} = this.config.visConfig;
-    const {idx, visible} = this.getDefaultDeckLayerProps(opts);
+    const {idx, visible, parameters} = this.getDefaultDeckLayerProps(opts);
     const pickable = Boolean(
       interactionConfig?.tooltip?.enabled && metadata.queryable && allowHover
     );
@@ -240,6 +240,8 @@ export default class ArcGISImageLayer extends AbstractTileLayer<{id: string}, an
         opacity,
         transparent,
         visible,
+        // Carries the layer blending mode on the globe.
+        parameters,
         pickable,
         // @ts-ignore
         onClick: pickable
@@ -257,15 +259,16 @@ export default class ArcGISImageLayer extends AbstractTileLayer<{id: string}, an
     {coordinate, layer}: Pick<PickingInfo, 'coordinate' | 'layer'>
   ): Promise<FeatureInfo | null> {
     // The picked deck layer belongs to the clicked panel, so it has the right extent.
-    const {bounds, lastRequestParameters} = (layer as DeckWMSLayer | null)?.state ?? {};
-    if (!coordinate || !bounds || !lastRequestParameters || !this._imageSource) {
+    const {lastRequestParameters} = (layer as DeckWMSLayer | null)?.state ?? {};
+    if (!coordinate || !lastRequestParameters || !this._imageSource) {
       return null;
     }
     let featureInfo: FeatureInfo | null = null;
     try {
       featureInfo = await this._imageSource.identify({
         coordinate: coordinate as [number, number],
-        bounds,
+        bbox: lastRequestParameters.bbox,
+        srs: lastRequestParameters.srs,
         width: lastRequestParameters.width,
         height: lastRequestParameters.height,
         layer: lastRequestParameters.layers[0] ?? ''
