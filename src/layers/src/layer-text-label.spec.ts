@@ -160,7 +160,10 @@ describe('renderTextLabelLayer', () => {
             );
           } else {
             expect(parameters.cullMode).toBe(id === 'background' ? 'none' : undefined);
-            expect(parameters.depthCompare).toBe('always');
+            expect(parameters).toMatchObject({
+              depthCompare: 'always',
+              depthWriteEnabled: false
+            });
             expect(props.type).toBeUndefined();
           }
         }

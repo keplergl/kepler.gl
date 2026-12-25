@@ -2005,7 +2005,8 @@ class Layer implements KeplerLayer {
             }
           : {
               // text will always show on top of all layers
-              depthCompare: 'always'
+              depthCompare: 'always',
+              depthWriteEnabled: false
             };
 
         accu.push(
