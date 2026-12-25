@@ -3,7 +3,7 @@
 
 import test from 'tape';
 import * as arrow from 'apache-arrow';
-import {processKeplerglJSON} from '@kepler.gl/processors';
+import {processCsvData, processKeplerglJSON} from '@kepler.gl/processors';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 
 import {KeplerGlDuckDbTable} from '../../../src/duckdb/src/table/duckdb-table';
@@ -371,6 +371,38 @@ test('KeplerGlDuckDbTable -> row-table creation preserves provided field semanti
     t.deepEqual(Array.from(result.cols[0]), [0, 2], 'returns imported values');
   });
   t.equal(fixture.getClosed(), 1, 'closes connection after import');
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> imports processed data tagged as csv', async t => {
+  const fixture = queryFixture();
+  const data = processCsvData('value\n0\n2');
+  // Pasted CSV, and maps saved from it, carry the csv format.
+  const table = new KeplerGlDuckDbTable({
+    info: {id: 'pasted', label: 'Pasted CSV'},
+    metadata: {format: 'csv'}
+  });
+  let registered;
+  await withDatabase(
+    {
+      connect: async () => fixture.connection,
+      registerFileText: async (_id, contents) => {
+        registered = JSON.parse(contents);
+      }
+    },
+    () => table.importData({data})
+  );
+  t.deepEqual(registered, [{value: 0}, {value: 2}], 'registers the parsed rows');
+  t.ok(
+    fixture.queries.some(sql => sql.includes('CREATE TABLE "Pasted CSV"')),
+    'creates the DuckDB table'
+  );
+  t.deepEqual(
+    [0, 1].map(row => table.dataContainer.valueAt(row, 0)),
+    [0, 2],
+    'loads the imported values'
+  );
+  t.equal(table.metadata.format, 'csv', 'keeps the original format tag');
   t.end();
 });
 
