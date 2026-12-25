@@ -25,9 +25,21 @@ function createRandom(seed: number) {
 const CATEGORIES = ['alpha', 'beta', 'gamma', 'delta'];
 export const ICON_IDS = ['visual-square', 'visual-triangle'];
 
-function createPoints(count: number, seed: number): SceneData {
-  const random = createRandom(seed);
+type GetPosition = (random: () => number) => [lat: number, lng: number];
+
+const nearCenter: GetPosition = random => {
   const offset = (scale: number) => (random() + random() - 1) * scale;
+  return [CENTER.latitude + offset(0.045), CENTER.longitude + offset(0.06)];
+};
+
+// Even over the sphere, without the poles.
+const aroundPlanet: GetPosition = random => [
+  (Math.asin(1.8 * random() - 0.9) * 180) / Math.PI,
+  random() * 360 - 180
+];
+
+function createPoints(count: number, seed: number, getPosition = nearCenter): SceneData {
+  const random = createRandom(seed);
   return {
     fields: [
       field('lat', 'real'),
@@ -43,10 +55,8 @@ function createPoints(count: number, seed: number): SceneData {
       field('cars', 'integer')
     ],
     rows: Array.from({length: count}, (_, i) => [
-      CENTER.latitude + offset(0.045),
-      CENTER.longitude + offset(0.06),
-      CENTER.latitude + offset(0.045),
-      CENTER.longitude + offset(0.06),
+      ...getPosition(random),
+      ...getPosition(random),
       Math.round(random() * 1000) / 10,
       Math.round(random() * 1500),
       CATEGORIES[i % CATEGORIES.length],
@@ -60,6 +70,7 @@ function createPoints(count: number, seed: number): SceneData {
 
 export const points = createPoints(150, 7);
 export const fewPoints = createPoints(16, 11);
+export const globePoints = createPoints(40, 11, aroundPlanet);
 
 // Routes between a few shared stops, so that the flow layer can add them up.
 export const flows: SceneData = (() => {
@@ -155,6 +166,19 @@ export const polygons: SceneData = {
   )
 };
 
+export const globePolygons: SceneData = {
+  fields: geojsonFields,
+  rows: [-160, -120, -80, -40, 0, 40, 80, 120, 160].flatMap((lng, i) =>
+    [-40, 0, 40].map((lat, j) =>
+      feature(
+        {type: 'Polygon', coordinates: [ring(lng, lat, 12, 4 + ((i + j) % 4))]},
+        ((i * 3 + j) * 37) % 100,
+        CATEGORIES[(i + j) % CATEGORIES.length]
+      )
+    )
+  )
+};
+
 export const mixedGeometries: SceneData = {
   fields: geojsonFields,
   rows: [
@@ -237,6 +261,10 @@ export const h3Cells = cells([
   '88283082c7fffff',
   '88283082c5fffff'
 ]);
+// Every second one of the 122 largest cells, which cover the planet.
+export const globeH3Cells = cells(
+  Array.from({length: 61}, (_, i) => `80${(i * 4 + 1).toString(16).padStart(2, '0')}fffffffffff`)
+);
 export const s2Cells = cells([
   '808f7e44',
   '808f7e4c',
