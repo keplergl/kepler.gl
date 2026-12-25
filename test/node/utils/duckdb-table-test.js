@@ -189,6 +189,61 @@ test('KeplerGlDuckDbTable -> importRowData rejects unsupported field types', asy
   t.end();
 });
 
+test('KeplerGlDuckDbTable -> importRowData stores H3, geometry and nested values as text', async t => {
+  let query;
+  let registered;
+  await importRowData(
+    {
+      fields: [
+        {name: 'hex_id', type: 'h3'},
+        {name: 'geom', type: 'geojson'},
+        {name: 'tags', type: 'array'},
+        {name: 'details', type: 'object'},
+        {name: 'position', type: 'point'},
+        {name: 'native', type: 'geojson', duckDBColumnType: 'GEOMETRY'}
+      ],
+      rows: [
+        ['8a2a1072b59ffff', 'POINT (1 2)', [1, 2], {a: 1}, [1, 2], 'POINT (3 4)'],
+        [null, null, null, null, null, null]
+      ]
+    },
+    {
+      db: {
+        registerFileText: async (_name, contents) => {
+          registered = JSON.parse(contents);
+        }
+      },
+      c: {
+        query: async sql => {
+          query = sql;
+        }
+      }
+    }
+  );
+
+  for (const name of ['hex_id', 'geom', 'tags', 'details', 'position']) {
+    t.ok(query.includes(`'${name}': 'VARCHAR'`), `imports ${name} as text`);
+  }
+  t.ok(query.includes("'native': 'GEOMETRY'"), 'keeps an explicit DuckDB geometry type');
+  t.deepEqual(
+    registered[0],
+    {
+      hex_id: '8a2a1072b59ffff',
+      geom: 'POINT (1 2)',
+      tags: [1, 2],
+      details: {a: 1},
+      position: [1, 2],
+      native: 'POINT (3 4)'
+    },
+    'passes values through unchanged'
+  );
+  t.ok(
+    Object.values(registered[1]).every(value => value === null),
+    'keeps empty values'
+  );
+  t.end();
+});
+
 test('KeplerGlDuckDbTable -> GeoJSON import retains geometry metadata and quoted label', async t => {
   const rows = {type: 'FeatureCollection', features: []};
   const registered = [];

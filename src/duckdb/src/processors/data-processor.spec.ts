@@ -119,6 +119,10 @@ it('maps supported field types and applies overrides without mutating field desc
   expect(fields.every(field => !('duckDBColumnType' in field))).toBe(true);
 });
 
+it.each(['h3', 'array', 'object', 'point'])('stores %s fields as text', type => {
+  expect(fieldTypeToColumnType(type)).toBe('VARCHAR');
+});
+
 it('returns null for unsupported type mappings rather than inventing a database type', () => {
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   expect(fieldTypeToColumnType('unsupported')).toBeNull();
