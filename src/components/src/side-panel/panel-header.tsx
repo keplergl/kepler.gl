@@ -32,6 +32,12 @@ export type PanelHeaderActionItem<IconProps extends object = BaseProps> = {
   ? {iconComponentProps?: NoInfer<IconProps>}
   : {iconComponentProps: NoInfer<IconProps>});
 
+// Each member of an icon props union describes its own action, and stock actions are always allowed.
+type PanelHeaderActionItems<IconProps extends object> = (
+  | PanelHeaderActionItem
+  | (IconProps extends object ? PanelHeaderActionItem<IconProps> : never)
+)[];
+
 type PanelActionProps<IconProps extends object> = {
   item: PanelHeaderActionItem<IconProps>;
   showExportDropdown: (id: string) => void;
@@ -81,7 +87,7 @@ export type PanelHeaderProps<IconProps extends object = BaseProps> = {
   appWebsite: string;
   version: string;
   visibleDropdown: UiState['visibleDropdown'];
-  actionItems?: PanelHeaderActionItem<IconProps>[];
+  actionItems?: PanelHeaderActionItems<IconProps>;
   showExportDropdown: (i: string) => void;
   hideExportDropdown: () => void;
 } & DropdownCallbacks;
@@ -337,11 +343,9 @@ function PanelHeaderFactory<IconProps extends object = BaseProps>(
     }
   ];
 
-  const defaultProps = {logoComponent: KeplerGlLogo, actionItems: defaultActions};
-
   return class PanelHeader extends Component<PanelHeaderProps<IconProps>> {
     // Host headers read the stock actions from the factory's default props.
-    static defaultProps: Pick<PanelHeaderProps<IconProps>, 'logoComponent'> = defaultProps;
+    static defaultProps = {logoComponent: KeplerGlLogo, actionItems: defaultActions};
 
     render() {
       const {
@@ -354,25 +358,13 @@ function PanelHeaderFactory<IconProps extends object = BaseProps>(
         hideExportDropdown,
         ...dropdownCallbacks
       } = this.props;
-      const renderActions = <Props extends object>(items: PanelHeaderActionItem<Props>[]) =>
-        items
-          .filter(item => item.id !== 'storage' || typeof this.props.onSaveToStorage === 'function')
-          .map(item => (
-            <div
-              className="side-panel__panel-header__right"
-              key={item.id}
-              style={{position: 'relative'}}
-            >
-              <PanelAction item={item} showExportDropdown={showExportDropdown} />
-              {item.dropdownComponent ? (
-                <item.dropdownComponent
-                  onClose={hideExportDropdown}
-                  show={visibleDropdown === item.id}
-                  {...dropdownCallbacks}
-                />
-              ) : null}
-            </div>
-          ));
+      // Each item already pairs its icon with matching props, so rendering doesn't need the prop type.
+      let items = (actionItems || []) as PanelHeaderActionItem<any>[];
+
+      // don't render cloud storage icon if onSaveToStorage is not provided
+      if (typeof this.props.onSaveToStorage !== 'function') {
+        items = items.filter(ai => ai.id !== 'storage');
+      }
 
       return (
         <StyledPanelHeader className="side-panel__panel-header">
@@ -385,9 +377,22 @@ function PanelHeaderFactory<IconProps extends object = BaseProps>(
               />
             )}
             <StyledPanelTopActions>
-              {actionItems === undefined
-                ? renderActions(defaultActions)
-                : renderActions(actionItems ?? [])}
+              {items.map(item => (
+                <div
+                  className="side-panel__panel-header__right"
+                  key={item.id}
+                  style={{position: 'relative'}}
+                >
+                  <PanelAction item={item} showExportDropdown={showExportDropdown} />
+                  {item.dropdownComponent ? (
+                    <item.dropdownComponent
+                      onClose={hideExportDropdown}
+                      show={visibleDropdown === item.id}
+                      {...dropdownCallbacks}
+                    />
+                  ) : null}
+                </div>
+              ))}
             </StyledPanelTopActions>
           </StyledPanelHeaderTop>
         </StyledPanelHeader>

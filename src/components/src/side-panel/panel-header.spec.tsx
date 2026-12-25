@@ -58,6 +58,27 @@ test('a host panel header passes custom props to its action icon', () => {
   expect(screen.getByRole('img', {name: 'Workspace'})).toBeInTheDocument();
 });
 
+test('a host panel header mixes stock actions with custom icons of different props', () => {
+  const Header = PanelHeaderFactory<{badge: string} | {count: number}>(saveDropdown, cloudDropdown);
+  const BadgeIcon = ({badge}: {badge: string}) => <svg aria-label={badge} role="img" />;
+  const CountIcon = ({count}: {count: number}) => <svg aria-label={`${count} alerts`} role="img" />;
+  const {container} = renderWithTheme(
+    <IntlWrapper>
+      <Header
+        {...commonProps}
+        actionItems={[
+          {id: 'workspace', iconComponent: BadgeIcon, iconComponentProps: {badge: 'Workspace'}},
+          {id: 'alerts', iconComponent: CountIcon, iconComponentProps: {count: 3}},
+          {id: 'database', iconComponent: Db}
+        ]}
+      />
+    </IntlWrapper>
+  );
+  expect(screen.getByRole('img', {name: 'Workspace'})).toBeInTheDocument();
+  expect(screen.getByRole('img', {name: '3 alerts'})).toBeInTheDocument();
+  expect(container.querySelector('#database-action svg')).toHaveAttribute('height', '18px');
+});
+
 test('a stock header shows the share action when the host supplies no actions', () => {
   const Header = PanelHeaderFactory(saveDropdown, cloudDropdown);
   renderWithTheme(
