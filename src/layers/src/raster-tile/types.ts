@@ -13,6 +13,7 @@ type Texture2DProps = Partial<TextureProps> & Record<string, any>;
 
 import {KeplerTable as KeplerDataset} from '@kepler.gl/table';
 import type {ColorMap, StacTypes} from '@kepler.gl/types';
+import type {RasterElevationSource} from '@kepler.gl/utils';
 
 export type STACObject = StacTypes.STACObject;
 export type CompleteSTACItem = StacTypes.CompleteSTACItem;
@@ -110,6 +111,8 @@ export type CategoricalColormapOptions = {
 
 export type ExtendedKeplerSTAC = {
   rasterTileServerUrls?: string[];
+  /** Optional per-dataset DEM tiles, overrides the application config */
+  rasterElevationSource?: RasterElevationSource | null;
   /** Optional per-layer override for max retries when fetching raster data */
   rasterServerMaxRetries?: number;
   /** Optional per-layer override for retry delay between attempts (ms) */

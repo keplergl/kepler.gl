@@ -311,7 +311,11 @@ export type {ColorBreak, ColorBreakOrdinal, DomainQuantiles, DomainStops} from '
 export {DataRow} from './data-row';
 
 // Application config
-export {getApplicationConfig, initApplicationConfig} from './application-config';
+export {
+  getApplicationConfig,
+  initApplicationConfig,
+  MAPTERHORN_ELEVATION_SOURCE
+} from './application-config';
 export {
   getConfiguredThemes,
   shouldShowThemeSwitcher,
@@ -325,7 +329,8 @@ export type {
   MapLibInstance,
   GetMapRef,
   SvgIcon,
-  ReduxLogLevel
+  ReduxLogLevel,
+  RasterElevationSource
 } from './application-config';
 export type {DatabaseAdapter, DatabaseConnection} from './application-config-types';
 

@@ -88,7 +88,10 @@ test('the footer shows manual and detected credits inline', async t => {
     const list = footer.getByRole('region', {name: 'Source credits'});
     const credits = within(list);
     t.notOk(footer.queryByRole('button'), 'reading credits requires no toggle');
-    t.ok(credits.getByText(manual.title, {exact: false}), 'shows the full label-only manual credit');
+    t.ok(
+      credits.getByText(manual.title, {exact: false}),
+      'shows the full label-only manual credit'
+    );
     t.ok(footer.getByText('Basemap provider'), 'basemap attribution remains in the footer');
 
     const detectedLink = credits.getByRole('link', {name: detected.title});
@@ -545,5 +548,32 @@ test('dedupeBasemapAttributions -> whitespace-only entries are dropped as empty 
   // exact-dup path keeps the first; a second identical whitespace entry is a
   // duplicate string so it is removed
   t.deepEqual(dedupeBasemapAttributions(['   ', '   ']), ['   '], 'duplicate blank collapses');
+  t.end();
+});
+
+test('map footer credits data and elevation sources of visible layers', t => {
+  const data = {title: 'Imagery', url: 'https://imagery.test'};
+  const elevation = {title: 'DEM', url: 'https://dem.test'};
+  const createLayer = (isVisible, meta) => ({config: {isVisible}, meta});
+  const select = layers =>
+    mapFieldsSelector({
+      visState: {datasets: {}, layers, additionalAttributions: []},
+      uiState: {},
+      mapState: {}
+    }).datasetAttributions;
+
+  t.deepEqual(
+    select([
+      createLayer(true, {attribution: data, elevationAttribution: elevation}),
+      createLayer(true, {elevationAttribution: elevation})
+    ]),
+    [data, elevation],
+    'should list both credits once'
+  );
+  t.deepEqual(
+    select([createLayer(false, {elevationAttribution: elevation}), createLayer(true, {})]),
+    [],
+    'should skip hidden layers and layers without credits'
+  );
   t.end();
 });
