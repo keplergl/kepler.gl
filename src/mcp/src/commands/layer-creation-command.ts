@@ -61,6 +61,16 @@ export function guessDefaultLayer(
       const layer = new LayerClasses.hexagon(props[0]);
       return layer;
     }
+  } else if (layerType === 'grid') {
+    // Like hexagon, grid never appears among the auto-detected default layers.
+    if (dataset.fieldPairs && dataset.fieldPairs.length > 0) {
+      const layer = new LayerClasses.grid({
+        isVisible: true,
+        label: 'Grid',
+        columns: dataset.fieldPairs[0].pair
+      });
+      return layer;
+    }
   } else if (layerType === 'cluster') {
     if (dataset.fieldPairs && dataset.fieldPairs.length > 0) {
       const props = dataset.fieldPairs.map(fieldPair => ({
