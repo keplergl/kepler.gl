@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {h3DefaultElevation} from '@kepler.gl/layers';
+import {DONUT_COLORS, h3DefaultElevation} from '@kepler.gl/layers';
 import {visStateSchema} from '@kepler.gl/schemas';
 import {getAddLayerCommand} from './layer-creation-command';
 import KeplerTable from '@kepler.gl/table';
@@ -676,6 +676,108 @@ describe('map.add-layer (colorMap validation)', () => {
   });
 });
 
+describe('map.add-layer (donut)', () => {
+  async function donutContext() {
+    const table = new KeplerTable({info: {id: 'mix', label: 'Mix'}} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'lat', type: ALL_FIELD_TYPES.real},
+          {name: 'lng', type: ALL_FIELD_TYPES.real},
+          {name: 'solar', type: ALL_FIELD_TYPES.integer},
+          {name: 'wind', type: ALL_FIELD_TYPES.real},
+          {name: 'name', type: ALL_FIELD_TYPES.string},
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson}
+        ],
+        rows: [[37, -122, 3, 1.5, 'a', {type: 'Point', coordinates: [1, 2]}]]
+      } as any
+    });
+    let state: any = {...INITIAL_VIS_STATE, datasets: {mix: table}};
+    const dispatch = jest.fn(action => {
+      state = visStateReducer(state, action);
+    });
+    const ctx = {...makeCtx(table).ctx, getVisState: () => state, dispatch} as any;
+    const run = async (command, input) => (await command.execute({}, input)) as CommandResult;
+    return {
+      dispatch,
+      layers: () => state.layers,
+      add: input =>
+        run(getAddLayerCommand(ctx), {datasetName: 'mix', layerType: 'donut', ...input}),
+      set: input => run(getSetLayerOptionsCommand(ctx), input),
+      read: layerId => run(getLayerOptionsCommand(ctx), {layerId})
+    };
+  }
+  const donut = {categories: [{field: 'solar', color: [255, 200, 0]}, {field: 'wind'}]};
+
+  it.each([
+    [{}, 'points', {lat: {value: 'lat'}, lng: {value: 'lng'}}],
+    [{geometryColumn: 'shape'}, 'geojson', {geojson: {value: 'shape'}}]
+  ])('creates donuts positioned by %j', async (position, columnMode, columns) => {
+    const {add, layers} = await donutContext();
+    expect(await add({...position, donut, options: {radius: 40}})).toMatchObject({success: true});
+    expect(layers()).toHaveLength(1);
+    expect(layers()[0]).toMatchObject({type: 'donut', config: {columnMode, columns}});
+    expect(layers()[0].config.visConfig.radius).toBe(40);
+    expect(layers()[0].getCategories()).toMatchObject([
+      {field: 'solar', label: 'solar', color: [255, 200, 0]},
+      {field: 'wind', label: 'wind'}
+    ]);
+  });
+
+  it.each([
+    ['earlier', [{field: 'solar', color: DONUT_COLORS[1]}, {field: 'wind'}]],
+    ['later', [{field: 'solar'}, {field: 'wind', color: DONUT_COLORS[0]}]]
+  ])('does not default to a color used by the %s segment', async (_, categories) => {
+    const {add, set, read} = await donutContext();
+    const layerId = (await add({donut})).data?.layerId;
+    const added = (await add({donut: {categories}})).data?.layerId;
+    await set({layerId, donut: {categories}});
+    for (const id of [added, layerId]) {
+      const colors = ((await read(id)).data?.donut as any).categories.map(({color}) => color);
+      expect(colors).toHaveLength(2);
+      expect(colors[0]).not.toEqual(colors[1]);
+      categories.forEach(({color}: any, index) => {
+        if (color) expect(colors[index]).toEqual(color);
+      });
+    }
+  });
+
+  it('replaces the segments and reads them back', async () => {
+    const {add, set, read} = await donutContext();
+    const {data} = await add({donut});
+    const layerId = data?.layerId;
+    const categories = [{field: 'wind', label: 'Wind (MW)', color: [0, 120, 255]}];
+    expect(await set({layerId, donut: {categories}})).toMatchObject({success: true});
+    expect((await read(layerId)).data?.donut).toEqual({categories});
+  });
+
+  it.each([
+    [{}, 'requires donut.categories'],
+    [{donut: {categories: []}}, 'categories'],
+    [{donut: {categories: [{field: 'name'}]}}, 'numeric field'],
+    [{donut: {categories: [{field: 'missing'}]}}, 'numeric field'],
+    [{donut: {categories: [{field: 'solar'}, {field: 'solar'}]}}, 'different field'],
+    [{donut, colorBy: 'solar'}, 'donut.categories[].color']
+  ])('rejects %j without creating a layer', async (input, error) => {
+    const {add, dispatch} = await donutContext();
+    expect(await add(input)).toMatchObject({
+      success: false,
+      error: expect.stringContaining(error)
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid segment edits and keeps the current ones', async () => {
+    const {add, set, read} = await donutContext();
+    const layerId = (await add({donut})).data?.layerId;
+    const before = (await read(layerId)).data?.donut;
+    expect(await set({layerId, donut: {categories: [{field: 'name'}]}})).toMatchObject({
+      success: false
+    });
+    expect((await read(layerId)).data?.donut).toEqual(before);
+  });
+});
+
 describe('map.add-layer (additional layers)', () => {
   it.each(['a5', 'geohash', 'icon', '3D'])(
     'creates %s with explicit field mappings',
@@ -760,6 +862,45 @@ describe('map.add-layer (additional layers)', () => {
       })
     ).toMatchObject({success: false, error: expect.stringContaining('Choose geometry or')});
     expect(getDispatched()).toBeNull();
+  });
+
+  describe.each([
+    ['donut', {donut: {categories: [{field: 'count'}]}}],
+    ['icon', {columns: {icon: 'count'}}],
+    ['3D', {options: {scenegraph: 'https://example.com/tree.glb'}}]
+  ])('%s with one mapped coordinate', (layerType, args: any) => {
+    const add = async columns => {
+      const table = await makeTwoPairTable();
+      const {ctx, getDispatched} = makeCtx(table);
+      const result = await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType,
+        ...args,
+        columns: {...args.columns, ...columns}
+      });
+      return {result, layer: getDispatched()};
+    };
+
+    it.each([{lat: 'dest_lat'}, {lng: 'dest_lng'}])(
+      'completes %j from the same coordinate pair',
+      async columns => {
+        const {result, layer} = await add(columns);
+        expect(result).toMatchObject({success: true});
+        expect(layer.config.config.columns).toMatchObject({lat: 'dest_lat', lng: 'dest_lng'});
+      }
+    );
+
+    it.each([{lat: 'count'}, {lng: 'count'}])(
+      'rejects %j, which belongs to no coordinate pair',
+      async columns => {
+        const {result, layer} = await add(columns);
+        expect(result).toMatchObject({
+          success: false,
+          error: expect.stringContaining('Provide both columns.lat and columns.lng')
+        });
+        expect(layer).toBeNull();
+      }
+    );
   });
 
   it.each([

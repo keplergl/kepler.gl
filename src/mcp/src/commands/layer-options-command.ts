@@ -3,9 +3,11 @@
 
 import {z} from 'zod';
 import {layerVisConfigChange, layerVisualChannelConfigChange} from '@kepler.gl/actions';
+import {getDonutCategories} from '@kepler.gl/layers';
 import type {Layer} from '@kepler.gl/layers';
 import type KeplerTable from '@kepler.gl/table';
 import type {KeplerContext, RoomCommand} from './types';
+import {buildDonutComposition, donutOptions} from './donut-options';
 import {buildZarrLayer, zarrOptions} from './surface-layer-options';
 
 const h3FieldBinding = z
@@ -61,6 +63,9 @@ const inputSchema = z.object({
         'Opacity multiplies existing alpha; omitted channels keep the base style. Null clears the style.'
     ),
   zarr: zarrOptions.strict().optional(),
+  donut: donutOptions
+    .optional()
+    .describe('For donut layers: replaces the complete ordered category list.'),
   wmsLayer: z
     .string()
     .min(1)
@@ -225,6 +230,9 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
               ? {presentationMetrics: layer.getPresentationMetrics()}
               : {}),
             ...(layer.supportsAgeStyle ? {ageStyle: layer.config.visConfig.ageStyle ?? null} : {}),
+            ...(layer.type === 'donut'
+              ? {donut: {categories: getDonutCategories(layer.config.visConfig.composition)}}
+              : {}),
             ...(layer.type === 'zarr'
               ? {
                   zarr: {
@@ -270,7 +278,7 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
     name: 'Set layer options',
     group: 'Map',
     description:
-      'Patch visual settings using keys from map.get-layer-options. For H3, elevationOffsetField sets the base and sizeField sets the height when enable3d is true. Set either field to null to clear its binding. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. For point, icon and GeoJSON point radii, sizeUnits selects auto, pixels, meters or common; set it together with radius. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
+      'Patch visual settings using keys from map.get-layer-options. For H3, elevationOffsetField sets the base and sizeField sets the height when enable3d is true. Set either field to null to clear its binding. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. For point, icon and GeoJSON point radii, sizeUnits selects auto, pixels, meters or common; set it together with radius. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes, and donut to replace the segments of a donut layer.',
     metadata: {readOnly: false, riskLevel: 'low', idempotent: true},
     inputSchema,
     execute: (_execution, input) => {
@@ -313,6 +321,10 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
           }
           options.ageStyle = style ?? {};
         }
+        if (args.donut) {
+          if (layer.type !== 'donut') throw new Error('donut options require a donut layer.');
+          options.composition = buildDonutComposition(dataset, args.donut);
+        }
         if (args.zarr) {
           if (layer.type !== 'zarr') throw new Error('zarr options require a Zarr layer.');
           const previous = layer.config.visConfig;
@@ -346,7 +358,7 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
           options.wmsLayer = serviceLayer;
         }
         if (!bindings.length && !Object.keys(options).length)
-          throw new Error('Provide options, ageStyle or zarr settings to update.');
+          throw new Error('Provide options, ageStyle, donut or zarr settings to update.');
         if (bindings.length) {
           for (const {key, channel, field} of bindings) {
             ctx.dispatch(layerVisualChannelConfigChange(layer, {[key]: field}, channel, options));

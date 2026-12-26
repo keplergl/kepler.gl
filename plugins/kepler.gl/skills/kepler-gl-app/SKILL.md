@@ -122,7 +122,7 @@ Once connected, the page supplies the actual catalog. The demo omits the DuckDB-
 `map.create-table`, `map.add-column`, and `map.save-data` in both browser WebMCP
 and the bridged demo session.
 
-`map.add-layer` also accepts `contour`, `voronoi`, and `zarr`, with their
+`map.add-layer` also accepts `contour`, `donut`, `voronoi`, and `zarr`, with their
 options described below. The stdio bridge replaces the namespace dot with
 an underscore: for example, `map.camera-bookmarks` becomes
 `map_camera-bookmarks`. Dispatchers use the dotted command IDs.
@@ -142,6 +142,7 @@ an underscore: for example, `map.camera-bookmarks` becomes
   geometryColumn `"_geojson"`.
 - Time-animated movement → `trip`.
 - Scalar levels or point-count contours → `contour` with optional `contour.weightColumn`.
+- Composition of several numeric fields per location → `donut` with `donut.categories`.
 - Nearest-site cells → `voronoi` with optional `voronoi.boundsPadding`.
 - Multidimensional raster slices → `map.load-zarr`, then a `zarr` layer.
 
@@ -539,6 +540,22 @@ axis rather than a table time filter. To revise a layer, use
 `map.set-layer-options` with its `layerId` and the same `zarr` options.
 The store must allow browser access
 (CORS); exports retain its URL and settings, not the remote raster data.
+
+### Donut layer (`layerType: "donut"`)
+
+Each ring shows how 1 to 6 nonnegative numeric fields add up at a location. Nearby
+rings merge as you zoom out, and their values are summed. Position columns are
+detected, or pass `latitudeColumn`/`longitudeColumn` or `geometryColumn`:
+
+```json
+{"datasetName": "plants", "layerType": "donut", "donut": {"categories": [
+  {"field": "solar", "label": "Solar", "color": [246, 201, 62]}, {"field": "wind"}]}}
+```
+
+`label` defaults to the field name and `color` (RGB 0–255) to a built-in palette.
+`simpleColor`, `colorBy` and `colorMap` do not apply. Set `radius`, `clusterRadius`
+and `showTotal` through `options`. To change the segments later, pass the complete
+list as `donut` to `map.set-layer-options`; `map.get-layer-options` returns it.
 
 ### Voronoi Mosaic layer (`layerType: "voronoi"`)
 
