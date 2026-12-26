@@ -900,7 +900,8 @@ describe('AnnotationManager selectors', () => {
   test.each([
     [undefined, 'rgb(255, 255, 255)'],
     ['font-size: 20px; background-color: #000000; color: #ff8800;', 'rgb(255, 136, 0)'],
-    ['color: rgb(1, 2, 3)', 'rgb(1, 2, 3)']
+    ['color: rgb(1, 2, 3)', 'rgb(1, 2, 3)'],
+    ['color: rgba(255, 0, 0, 0.25)', 'rgba(255, 0, 0, 0.25)']
   ])('shows the current text color for style %s', (style, backgroundColor) => {
     const children = [{type: 'text', version: 1, text: 'Label', style}];
     renderCaption({
@@ -911,6 +912,17 @@ describe('AnnotationManager selectors', () => {
     expect(screen.getByRole('button', {name: 'Text Color'}).firstChild).toHaveStyle({
       backgroundColor
     });
+  });
+
+  test('starts the palette from the default when a text color cannot be converted', () => {
+    const style = 'color: rgb(255 128 0)';
+    const children = [{type: 'text', version: 1, text: 'Label', style}];
+    renderCaption({
+      editorState: {root: {type: 'root', children: [{type: 'paragraph', children}]}}
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Text Color'}));
+    fireEvent.click(screen.getByText('Color Picker'));
+    expect((screen.getByLabelText('hex') as HTMLInputElement).value).toMatch(/^#?ffffff$/i);
   });
 
   test('does not offer a count without a dataset', () => {

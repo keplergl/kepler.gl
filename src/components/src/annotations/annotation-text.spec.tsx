@@ -556,24 +556,57 @@ describe('AnnotationText ruler labels', () => {
     }
   );
 
-  test('keeps a color chosen for an empty label once text is typed', async () => {
-    const point = makeRuler({kind: AnnotationKind.POINT, label: '', armLength: 40, angle: 0});
-    const editorState = buildAnnotationEditorState(point, {textColor: '#ff8800'});
-    const {container} = renderRulerText({...point, editorState}, true);
-    const input = container.querySelector<HTMLElement>('[contenteditable="true"]');
-    if (!input) throw new Error('Expected an editable label');
-    const editor = (input as HTMLElement & {__lexicalEditor: LexicalEditor}).__lexicalEditor;
-    await act(async () =>
-      editor.update(
-        () => {
-          // A new caret has no style of its own, as after a click in the browser.
-          $getRoot().selectEnd();
-          editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, 'Typed');
-        },
-        {discrete: true, tag: 'skip-scroll-into-view'}
-      )
-    );
-    expect(screen.getByText('Typed')).toHaveStyle({color: '#ff8800'});
+  describe('typing after a color was chosen outside the editor', () => {
+    const renderColored = (paragraphs: string[]) => {
+      const point = makeRuler({kind: AnnotationKind.POINT, label: '', armLength: 40, angle: 0});
+      const root = captionEditorState('', '').root;
+      const children = paragraphs.map(text => ({
+        ...root.children[0],
+        children: text ? [{...root.children[0].children[0], text, format: 0}] : []
+      }));
+      const editorState = buildAnnotationEditorState(
+        {label: '', editorState: {root: {...root, children}}},
+        {textColor: '#ff8800'}
+      );
+      const {container} = renderRulerText({...point, editorState}, true);
+      const input = container.querySelector<HTMLElement>('[contenteditable="true"]');
+      if (!input) throw new Error('Expected an editable label');
+      return (input as HTMLElement & {__lexicalEditor: LexicalEditor}).__lexicalEditor;
+    };
+    // A new caret has no style of its own, as after a click in the browser.
+    const typeAt = (editor: LexicalEditor, placeCaret: () => void) =>
+      act(async () =>
+        editor.update(
+          () => {
+            placeCaret();
+            editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, 'Typed');
+          },
+          {discrete: true, tag: 'skip-scroll-into-view'}
+        )
+      );
+
+    test('keeps the color in an empty label', async () => {
+      const editor = renderColored(['']);
+      await typeAt(editor, () => void $getRoot().selectEnd());
+      expect(screen.getByText('Typed')).toHaveStyle({color: '#ff8800'});
+    });
+
+    test('keeps the color in a blank paragraph next to other text', async () => {
+      const editor = renderColored(['First', '']);
+      await typeAt(editor, () => void $getRoot().selectEnd());
+      expect(screen.getByText('Typed')).toHaveStyle({color: '#ff8800'});
+    });
+
+    test('keeps both the color and bold turned on before typing', async () => {
+      const editor = renderColored(['']);
+      await typeAt(editor, () => {
+        $getRoot().selectEnd();
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) selection.toggleFormat('bold');
+      });
+      expect(screen.getByText('Typed')).toHaveStyle({color: '#ff8800'});
+      expect(screen.getByText('Typed')).toHaveClass('lexical-text-bold');
+    });
   });
 
   test('applies annotation zoom fading to the combined ruler label', () => {

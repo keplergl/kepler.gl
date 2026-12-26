@@ -16,6 +16,7 @@ import {
   $createTextNode,
   $getRoot,
   $getSelection,
+  $isElementNode,
   $isRangeSelection,
   COMMAND_PRIORITY_HIGH,
   CONTROLLED_TEXT_INSERTION_COMMAND,
@@ -162,31 +163,37 @@ const EditorStateSync: FC<{
 };
 
 /**
- * Formatting set outside this editor on an empty label is stored on an empty text
- * node. A caret placed there starts unstyled, and typing would reset the node, so
- * hand its formatting to the caret first.
+ * Formatting set outside this editor on an empty paragraph is stored on an empty
+ * text node. A caret placed there starts unstyled, and typing would reset the node,
+ * so hand its formatting to the caret first.
  */
-function restoreEmptyLabelFormatting(): boolean {
-  const root = $getRoot();
+function restoreEmptyParagraphFormatting(): boolean {
   const selection = $getSelection();
-  if ($isRangeSelection(selection) && !selection.style && !selection.format) {
-    const node = root.getTextContent() === '' ? root.getAllTextNodes()[0] : undefined;
+  if ($isRangeSelection(selection) && selection.isCollapsed() && !selection.style) {
+    const anchorNode = selection.anchor.getNode();
+    // A caret on the root has no paragraph of its own; typing starts in the first one.
+    const paragraph = anchorNode.getTopLevelElement() ?? $getRoot().getFirstChild();
+    const node =
+      $isElementNode(paragraph) && paragraph.getTextContent() === ''
+        ? paragraph.getAllTextNodes()[0]
+        : undefined;
     if (node) {
       selection.setStyle(node.getStyle());
-      selection.format = node.getFormat();
+      // Keep a format already chosen for this caret, such as bold from a shortcut.
+      if (!selection.format) selection.format = node.getFormat();
     }
   }
   // Let Lexical insert the text.
   return false;
 }
 
-const EmptyLabelFormattingPlugin: FC = () => {
+const EmptyParagraphFormattingPlugin: FC = () => {
   const [editor] = useLexicalComposerContext();
   useEffect(
     () =>
       editor.registerCommand(
         CONTROLLED_TEXT_INSERTION_COMMAND,
-        restoreEmptyLabelFormatting,
+        restoreEmptyParagraphFormatting,
         COMMAND_PRIORITY_HIGH
       ),
     [editor]
@@ -231,7 +238,7 @@ const LexicalEditorInner: FC<LexicalRichTextEditorProps> = ({isEditable, onChang
       <LinkPlugin />
       <ClickableLinkPlugin newTab={true} />
       <HistoryPlugin />
-      <EmptyLabelFormattingPlugin />
+      <EmptyParagraphFormattingPlugin />
       <OnChangePlugin onChange={handleChange} ignoreSelectionChange={true} />
       <FloatingLinkEditorPlugin />
     </div>

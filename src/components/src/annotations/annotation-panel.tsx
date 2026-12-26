@@ -4,7 +4,7 @@
 import React, {useCallback, useContext} from 'react';
 import classnames from 'classnames';
 import styled from 'styled-components';
-import {rgb as d3Rgb} from 'd3-color';
+import {color as parseColor} from 'd3-color';
 import {injectIntl, IntlShape} from 'react-intl';
 import {
   addAnnotation,
@@ -895,14 +895,17 @@ function TextColorSettings({
     id: 'annotationManager.textColor',
     defaultMessage: 'Text Color'
   });
-  // Formatted text can hold any CSS color, such as rgb() from pasted content.
-  const color = d3Rgb(getAnnotationTextColor(annotation) ?? DEFAULT_FONT_COLOR).formatHex();
+  // Formatted text can hold any CSS color, such as rgba() from pasted content. The
+  // swatch shows it as is, while the palette needs an opaque hex color to start from.
+  const cssColor = getAnnotationTextColor(annotation) ?? DEFAULT_FONT_COLOR;
+  const hexColor = parseColor(cssColor)?.formatHex() ?? DEFAULT_FONT_COLOR;
   return (
     <StyledConfigRow>
       <StyledConfigLabel>{label}</StyledConfigLabel>
       <InlineColorPicker
         label={label}
-        color={hexToRgb(color)}
+        color={hexToRgb(hexColor)}
+        swatchColor={cssColor}
         onSetColor={rgb =>
           onChange({
             editorState: buildAnnotationEditorState(annotation, {textColor: rgbToHex(rgb)})
@@ -1750,12 +1753,14 @@ const InlineColorPicker: React.FC<{
   onSetColor: (value: [number, number, number]) => void;
   disabled?: boolean;
   label?: string;
-}> = ({color, onSetColor, disabled = false, label}) => {
+  /** CSS color of the swatch, when it can differ from the palette's color. */
+  swatchColor?: string;
+}> = ({color, onSetColor, disabled = false, label, swatchColor}) => {
   const [isOpen, setIsOpen] = React.useState(false);
   const hexColor = React.useMemo(() => rgbToHex(color), [color]);
   const colorBlockStyle = React.useMemo(
-    () => ({width: 16, height: 16, backgroundColor: hexColor, borderRadius: 2}),
-    [hexColor]
+    () => ({width: 16, height: 16, backgroundColor: swatchColor ?? hexColor, borderRadius: 2}),
+    [hexColor, swatchColor]
   );
   const handleSelectColor = React.useCallback(
     (v: any) => {
