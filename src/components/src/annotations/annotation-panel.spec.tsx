@@ -1077,6 +1077,39 @@ describe('AnnotationManager selectors', () => {
     ]);
   });
 
+  test('switches a ruler to arrows and adjusts them', async () => {
+    const state = makeState(false, true);
+    const store = mockStore(state);
+    const panel = (
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    const {unmount} = renderWithTheme(panel);
+    expect(screen.queryByLabelText('Arrow size')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Solid'));
+    await userEvent.click(screen.getByText('Arrows'));
+    const lineStyle = {dash: 'arrows', dashScale: 1, cap: 'round'} as const;
+    expect(store.getActions()).toEqual([VisStateActions.updateAnnotation('ruler-1', {lineStyle})]);
+    unmount();
+    store.clearActions();
+
+    Object.assign(state.visState.annotations[0], {lineStyle});
+    renderWithTheme(panel);
+    expect(screen.queryByLabelText('Dash scale')).not.toBeInTheDocument();
+    for (const name of ['Arrow size', 'Arrow width', 'Arrow spacing']) {
+      fireEvent.change(screen.getByLabelText(name), {target: {value: '2'}});
+      fireEvent.blur(screen.getByLabelText(name));
+    }
+    expect(store.getActions()).toEqual(
+      ['arrowScale', 'arrowWidth', 'arrowSpacing'].map(key =>
+        VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, [key]: 2}})
+      )
+    );
+  });
+
   test('adds an end marker to a solid line without dropping the line style', async () => {
     const store = mockStore(makeState(false, true));
     renderWithTheme(

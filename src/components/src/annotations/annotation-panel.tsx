@@ -85,6 +85,7 @@ import {
   DEFAULT_ANNOTATION_LINE_STYLE,
   ANNOTATION_LINE_DASH_SCALE_RANGE,
   ANNOTATION_LINE_MARKER_SCALE_RANGE,
+  ANNOTATION_LINE_ARROW_RANGES,
   isDefaultAnnotationLineStyle,
   hasAnnotationLineMarker,
   DEFAULT_ANNOTATION_ELEVATION,
@@ -594,11 +595,32 @@ function RulerSettings({
           {id: 'dashed', label: label('lineDashed', 'Dashed')},
           {id: 'dotted', label: label('lineDotted', 'Dotted')},
           {id: 'dashDot', label: label('lineDashDot', 'Dash-dot')},
-          {id: 'longDash', label: label('lineLongDash', 'Long dash')}
+          {id: 'longDash', label: label('lineLongDash', 'Long dash')},
+          {id: 'arrows', label: label('lineArrows', 'Arrows')}
         ],
         dash => patchLineStyle({dash: dash as AnnotationLineStyle['dash']})
       )}
-      {lineStyle.dash !== 'solid' ? (
+      {lineStyle.dash === 'arrows'
+        ? (
+            [
+              ['arrowScale', 'Arrow size'],
+              ['arrowWidth', 'Arrow width'],
+              ['arrowSpacing', 'Arrow spacing']
+            ] as const
+          ).map(([key, fallback]) =>
+            row(`line.${key}`, fallback, name => (
+              <CaptionMarginInput
+                label={name}
+                value={lineStyle[key] ?? 1}
+                min={ANNOTATION_LINE_ARROW_RANGES[key][0]}
+                max={ANNOTATION_LINE_ARROW_RANGES[key][1]}
+                step={0.25}
+                onChange={value => patchLineStyle({[key]: value})}
+              />
+            ))
+          )
+        : null}
+      {lineStyle.dash !== 'solid' && lineStyle.dash !== 'arrows' ? (
         <>
           {row('lineDashScale', 'Dash scale', name => (
             <CaptionMarginInput

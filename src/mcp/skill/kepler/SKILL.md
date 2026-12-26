@@ -894,7 +894,10 @@ or `bottom`. Leader settings apply to point, arrow and circle annotations.
 For a distance ruler, use `kind: "ruler"` and provide both `anchorPoint` and
 `endPoint`. The distance is shown by default; an optional `label` adds a
 caption. For a dashed or dotted line, set `lineStyle`, e.g.
-`{"dash":"dashed"}`; it does not change the distance format. Specify `mapIndex` (0 or 1) only to pin the annotation to a split-map
+`{"dash":"dashed"}`; it does not change the distance format. To show movement
+from `anchorPoint` to `endPoint`, use `{"dash":"arrows"}`: arrowheads along the
+path replace the line. `arrowScale`, `arrowWidth` and `arrowSpacing` adjust them,
+and `lineColor` colors them. Specify `mapIndex` (0 or 1) only to pin the annotation to a split-map
 pane. `isVisible` controls visibility.
 
 Use `map.get-annotations` with `{}` to find existing ids and inspect effective
