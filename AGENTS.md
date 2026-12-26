@@ -122,15 +122,17 @@ Do not hide uncertainty. If product or architectural judgment is required, expli
 
 ### PR screenshots
 
-When opening a PR for a feature or fix that changes what the user sees (UI, map rendering, or exported images), attach before and after screenshots when possible. Skip them for changes with no visible effect, such as refactors, types, tests, docs, and build config.
+When opening a PR for a feature or fix that changes what the user sees (UI, map rendering, or exported images), attach before and after screenshots to the PR description. Uploading them is part of opening the PR, not a step to leave to the user. Skip them for changes with no visible effect, such as refactors, types, tests, docs, and build config.
 
 - Capture "before" from the PR's base commit and "after" from the final change. Use a separate worktree for the base if needed; do not switch the main checkout.
 - Keep the data, map view, viewport size, and theme the same in both, and frame the affected area. For a fix, "before" should show the bug. For a new feature, "before" is the same view without it.
 - One pair is usually enough. Add another only for a distinct state that reviewers need to see. Use a short video or GIF when the change is an animation or interaction that a still image cannot show.
 - Use sample or synthetic data. Keep access tokens, private datasets, and personal information out of the image.
-- Put the pair in the PR description in a `Before | After` table. Upload the images as GitHub attachments; do not commit them to the branch or use a third-party image host.
+- Put the pair in the PR description, not only in a comment or the chat, in a `Before | After` table. Upload the images as GitHub attachments; do not commit them to the branch or use a third-party image host.
+- If your other tools cannot upload GitHub attachments, use a Chrome extension that controls the user's signed-in browser: Claude or Codex, whichever is available. Try this before asking the user to attach anything. Open the PR, add the image files to the description editor or an unsent comment box, and wait for GitHub to replace each upload placeholder with an attachment URL. Put those URLs in the description, and leave no draft comment behind.
+- After saving, reload the PR and check that both images render in the description.
 - Screenshots supplement tests and do not replace them. They also do not call for a wider QA pass.
-- If the app cannot run or the images cannot be captured or uploaded, open the PR anyway and give the reason in its description. If the images exist but could not be uploaded, give the user their file paths so they can attach them. Never present a mockup or an unrelated image as a screenshot of the change.
+- If the app cannot run or the images cannot be captured or uploaded, open the PR anyway and give the reason in its description. If the images exist but could not be uploaded, including through a Chrome extension (none connected, not signed in to GitHub, or the upload failed), tell the user what you tried and give them the file paths so they can attach them. Never present a mockup or an unrelated image as a screenshot of the change.
 
 ### DCO sign-off
 
