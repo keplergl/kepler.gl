@@ -1062,7 +1062,8 @@ describe('AnnotationManager selectors', () => {
     await user.keyboard('{Enter}');
     const dialog = screen.getByRole('dialog', {name: 'Color'});
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
-    const [swatch] = within(dialog).getAllByRole('option');
+    // The palette has hundreds of swatches; checking each one's visibility can time out in CI.
+    const [swatch] = within(dialog).getAllByRole('option', {hidden: true});
     act(() => swatch.focus());
     await user.keyboard('{Enter}');
     expect(store.getActions()[0].config).toEqual({
