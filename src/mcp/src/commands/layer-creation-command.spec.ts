@@ -802,6 +802,45 @@ describe('map.add-layer (additional layers)', () => {
     expect(getDispatched()).toBeNull();
   });
 
+  describe.each([
+    ['donut', {donut: {categories: [{field: 'count'}]}}],
+    ['icon', {columns: {icon: 'count'}}],
+    ['3D', {options: {scenegraph: 'https://example.com/tree.glb'}}]
+  ])('%s with one mapped coordinate', (layerType, args: any) => {
+    const add = async columns => {
+      const table = await makeTwoPairTable();
+      const {ctx, getDispatched} = makeCtx(table);
+      const result = await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType,
+        ...args,
+        columns: {...args.columns, ...columns}
+      });
+      return {result, layer: getDispatched()};
+    };
+
+    it.each([{lat: 'dest_lat'}, {lng: 'dest_lng'}])(
+      'completes %j from the same coordinate pair',
+      async columns => {
+        const {result, layer} = await add(columns);
+        expect(result).toMatchObject({success: true});
+        expect(layer.config.config.columns).toMatchObject({lat: 'dest_lat', lng: 'dest_lng'});
+      }
+    );
+
+    it.each([{lat: 'count'}, {lng: 'count'}])(
+      'rejects %j, which belongs to no coordinate pair',
+      async columns => {
+        const {result, layer} = await add(columns);
+        expect(result).toMatchObject({
+          success: false,
+          error: expect.stringContaining('Provide both columns.lat and columns.lng')
+        });
+        expect(layer).toBeNull();
+      }
+    );
+  });
+
   it.each([
     [
       'bitmap',

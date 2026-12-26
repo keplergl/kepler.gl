@@ -224,10 +224,17 @@ function buildAdditionalLayer(
       names.lat = input.latitudeColumn;
       names.lng = input.longitudeColumn;
     } else if (!input.geometryColumn && !names.geojson) {
-      const pair = dataset.fieldPairs?.[0]?.pair;
+      // Complete a single mapped coordinate from its own pair, never another one.
+      const pair = dataset.fieldPairs?.find(
+        ({pair: {lat, lng}}) =>
+          (!names.lat || names.lat === lat.value) && (!names.lng || names.lng === lng.value)
+      )?.pair;
       if (pair) {
         names.lat ??= pair.lat.value;
         names.lng ??= pair.lng.value;
+      }
+      if (Boolean(names.lat) !== Boolean(names.lng)) {
+        throw new Error('Provide both columns.lat and columns.lng.');
       }
     }
     if (input.geometryColumn) names.geojson = input.geometryColumn;
