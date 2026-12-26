@@ -89,6 +89,7 @@ import {
   OffsetSolidPolygonLayer
 } from '@kepler.gl/deckgl-layers';
 import GeojsonInfoModalFactory from './geojson-info-modal';
+import GlobeGeoJsonLayer from './globe-polygon-fill';
 import {lightenFillPatternColor} from '../layer-pattern-utils';
 
 const SUPPORTED_ANALYZER_TYPES = {
@@ -529,7 +530,7 @@ export function getValidFillPatternType(type: unknown): FillPatternType {
   return FILL_PATTERN_TYPES.includes(type as FillPatternType) ? (type as FillPatternType) : 'solid';
 }
 
-class StyledGeoJsonLayer extends DeckGLGeoJsonLayer {
+class StyledGeoJsonLayer extends GlobeGeoJsonLayer {
   protected getSubLayerProps(props?: {id?: string; [key: string]: unknown}) {
     const sublayer = super.getSubLayerProps(props);
     const {_keplerDashedLines, _keplerFillPattern} = this.props as StyledGeoJsonLayerProps;
@@ -1505,8 +1506,7 @@ export default class GeoJsonLayer extends Layer {
             getDashArray: dashPattern
           }
         : opaOverwrite;
-      const GeoJsonLayerClass =
-        dashedLines || fillPattern ? StyledGeoJsonLayer : DeckGLGeoJsonLayer;
+      const GeoJsonLayerClass = dashedLines || fillPattern ? StyledGeoJsonLayer : GlobeGeoJsonLayer;
       const styleProps: StyledGeoJsonLayerProps =
         GeoJsonLayerClass === StyledGeoJsonLayer
           ? {_keplerDashedLines: dashedLines, _keplerFillPattern: fillPattern}

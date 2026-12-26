@@ -12,6 +12,7 @@ export {
 export {default as EnhancedColumnLayer} from './column-layer/enhanced-column-layer';
 export {
   default as OffsetSolidPolygonLayer,
+  canCutByGlobeGrid,
   injectElevationOffsetShader
 } from './solid-polygon-layer/offset-solid-polygon-layer';
 
