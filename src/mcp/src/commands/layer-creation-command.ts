@@ -16,6 +16,7 @@ import type {Datasets} from '@kepler.gl/table';
 import {findDefaultLayer, findMapBounds} from '@kepler.gl/reducers';
 import {addLayer as addLayerAction, fitBounds} from '@kepler.gl/actions';
 import type {KeplerContext} from './types';
+import {buildDonutComposition, donutOptions} from './donut-options';
 import {layerOptionsSchema, validateLayerOptions} from './layer-options-command';
 import {
   buildSurfaceLayer,
@@ -179,6 +180,7 @@ const additionalLayerTypes = [
   'geohash',
   'icon',
   '3D',
+  'donut',
   'bitmap',
   'vectorTile',
   'rasterTile',
@@ -216,7 +218,7 @@ function buildAdditionalLayer(
   }
   if (input.geometryColumn && input.latitudeColumn)
     throw new Error('Choose geometry or latitude/longitude columns.');
-  const isPositionLayer = ['icon', '3D'].includes(type);
+  const isPositionLayer = ['icon', '3D', 'donut'].includes(type);
   if (isPositionLayer) {
     if (input.latitudeColumn && input.longitudeColumn) {
       names.lat = input.latitudeColumn;
@@ -568,6 +570,7 @@ LAYER TYPES:
 - s2: S2 geometry cells
 - a5/geohash: Indexed cells (columns.token)
 - icon: Markers with named icons at points or geometry centroids (columns.lat/lng/icon or geojson/icon)
+- donut: Clustered composition rings at points or geometry centroids; each segment sums a numeric field (columns.lat/lng or geojson; required donut.categories)
 - 3D: glTF models at points or geometry centroids (columns, options.scenegraph)
 - bitmap/vectorTile/rasterTile/wms/tile3d: Matching datasets imported with map.load-tileset
 - contour: Density contours or a scalar surface (lat/lng or geometry; optional contour.weightColumn)
@@ -632,7 +635,7 @@ For geojson datasets:
       columns: explicitColumns
         .optional()
         .describe(
-          'Explicit mappings for a5/geohash (token), icon (lat/lng/icon or geojson/icon), or 3D (lat/lng/altitude or geojson).'
+          'Explicit mappings for a5/geohash (token), icon (lat/lng/icon or geojson/icon), donut (lat/lng or geojson), or 3D (lat/lng/altitude or geojson).'
         ),
       options: layerOptionsSchema
         .optional()
@@ -642,6 +645,9 @@ For geojson datasets:
       contour: contourOptions.optional(),
       voronoi: voronoiOptions.optional(),
       zarr: zarrOptions.optional(),
+      donut: donutOptions
+        .optional()
+        .describe('Required for layerType "donut": the numeric fields that form its segments.'),
       layerName: z
         .string()
         .optional()
@@ -723,6 +729,7 @@ For geojson datasets:
         contour?: z.infer<typeof contourOptions>;
         voronoi?: z.infer<typeof voronoiOptions>;
         zarr?: z.infer<typeof zarrOptions>;
+        donut?: z.infer<typeof donutOptions>;
       };
       const {
         datasetName,
@@ -805,6 +812,18 @@ For geojson datasets:
           );
         }
 
+        if (layerType === 'donut') {
+          if (simpleColor || colorBy || colorMap || colorType) {
+            throw new Error(
+              'donut colors its segments; use donut.categories[].color instead of ' +
+                'simpleColor/colorBy/colorMap/colorType.'
+            );
+          }
+          layer.config.visConfig = {
+            ...layer.config.visConfig,
+            composition: buildDonutComposition(dataset, args.donut)
+          };
+        }
         if (args.options !== undefined) {
           const {options, bindings} = validateLayerOptions(layer, dataset, args.options);
           layer.config.visConfig = {...layer.config.visConfig, ...options};

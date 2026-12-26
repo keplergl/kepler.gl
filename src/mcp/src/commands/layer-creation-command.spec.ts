@@ -632,6 +632,90 @@ describe('map.add-layer (colorMap validation)', () => {
   });
 });
 
+describe('map.add-layer (donut)', () => {
+  async function donutContext() {
+    const table = new KeplerTable({info: {id: 'mix', label: 'Mix'}} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'lat', type: ALL_FIELD_TYPES.real},
+          {name: 'lng', type: ALL_FIELD_TYPES.real},
+          {name: 'solar', type: ALL_FIELD_TYPES.integer},
+          {name: 'wind', type: ALL_FIELD_TYPES.real},
+          {name: 'name', type: ALL_FIELD_TYPES.string},
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson}
+        ],
+        rows: [[37, -122, 3, 1.5, 'a', {type: 'Point', coordinates: [1, 2]}]]
+      } as any
+    });
+    let state: any = {...INITIAL_VIS_STATE, datasets: {mix: table}};
+    const dispatch = jest.fn(action => {
+      state = visStateReducer(state, action);
+    });
+    const ctx = {...makeCtx(table).ctx, getVisState: () => state, dispatch} as any;
+    const run = async (command, input) => (await command.execute({}, input)) as CommandResult;
+    return {
+      dispatch,
+      layers: () => state.layers,
+      add: input =>
+        run(getAddLayerCommand(ctx), {datasetName: 'mix', layerType: 'donut', ...input}),
+      set: input => run(getSetLayerOptionsCommand(ctx), input),
+      read: layerId => run(getLayerOptionsCommand(ctx), {layerId})
+    };
+  }
+  const donut = {categories: [{field: 'solar', color: [255, 200, 0]}, {field: 'wind'}]};
+
+  it.each([
+    [{}, 'points', {lat: {value: 'lat'}, lng: {value: 'lng'}}],
+    [{geometryColumn: 'shape'}, 'geojson', {geojson: {value: 'shape'}}]
+  ])('creates donuts positioned by %j', async (position, columnMode, columns) => {
+    const {add, layers} = await donutContext();
+    expect(await add({...position, donut, options: {radius: 40}})).toMatchObject({success: true});
+    expect(layers()).toHaveLength(1);
+    expect(layers()[0]).toMatchObject({type: 'donut', config: {columnMode, columns}});
+    expect(layers()[0].config.visConfig.radius).toBe(40);
+    expect(layers()[0].getCategories()).toMatchObject([
+      {field: 'solar', label: 'solar', color: [255, 200, 0]},
+      {field: 'wind', label: 'wind'}
+    ]);
+  });
+
+  it('replaces the segments and reads them back', async () => {
+    const {add, set, read} = await donutContext();
+    const {data} = await add({donut});
+    const layerId = data?.layerId;
+    const categories = [{field: 'wind', label: 'Wind (MW)', color: [0, 120, 255]}];
+    expect(await set({layerId, donut: {categories}})).toMatchObject({success: true});
+    expect((await read(layerId)).data?.donut).toEqual({categories});
+  });
+
+  it.each([
+    [{}, 'requires donut.categories'],
+    [{donut: {categories: []}}, 'categories'],
+    [{donut: {categories: [{field: 'name'}]}}, 'numeric field'],
+    [{donut: {categories: [{field: 'missing'}]}}, 'numeric field'],
+    [{donut: {categories: [{field: 'solar'}, {field: 'solar'}]}}, 'different field'],
+    [{donut, colorBy: 'solar'}, 'donut.categories[].color']
+  ])('rejects %j without creating a layer', async (input, error) => {
+    const {add, dispatch} = await donutContext();
+    expect(await add(input)).toMatchObject({
+      success: false,
+      error: expect.stringContaining(error)
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid segment edits and keeps the current ones', async () => {
+    const {add, set, read} = await donutContext();
+    const layerId = (await add({donut})).data?.layerId;
+    const before = (await read(layerId)).data?.donut;
+    expect(await set({layerId, donut: {categories: [{field: 'name'}]}})).toMatchObject({
+      success: false
+    });
+    expect((await read(layerId)).data?.donut).toEqual(before);
+  });
+});
+
 describe('map.add-layer (additional layers)', () => {
   it.each(['a5', 'geohash', 'icon', '3D'])(
     'creates %s with explicit field mappings',
