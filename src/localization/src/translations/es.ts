@@ -573,6 +573,7 @@ export default {
     type: 'Tipo',
     lineWidth: 'Ancho de línea',
     color: 'Color',
+    textColor: 'Color del texto',
     customText: 'Texto personalizado',
     distance: 'Distancia',
     textSide: 'Lado del texto',

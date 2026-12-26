@@ -235,6 +235,8 @@ the job. The label does not accept scenes that failed to render.
 
 Scenes are in `test/visual/scenes.ts`. Add a variant there when you add a layer option that
 changes how a layer looks. Scenes must not depend on the network, the clock or random numbers.
+The `globe` scenes draw the globe without a basemap, because its tiles come from the network. Their
+data goes around the planet, so that they also show when the far side is no longer hidden.
 Vector tile, raster tile, WMS, 3D tile and Zarr layers have no scene yet, because they need
 tile fixtures.
 

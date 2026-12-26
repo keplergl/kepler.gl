@@ -561,6 +561,7 @@ export default {
     type: 'Type',
     lineWidth: 'Line Width',
     color: 'Color',
+    textColor: 'Text Color',
     customText: 'Custom Text',
     distance: 'Distance',
     textSide: 'Text Side',

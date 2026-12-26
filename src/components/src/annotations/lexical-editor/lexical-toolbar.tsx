@@ -2,7 +2,9 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {FC, useCallback, useEffect, useRef, useState} from 'react';
+import {flushSync} from 'react-dom';
 import styled from 'styled-components';
+import {activeElement, contains} from '@floating-ui/react/utils';
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
 
 import {FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS} from './lexical-constants';
@@ -72,6 +74,10 @@ const ToolbarButton = styled.button<{$active?: boolean}>`
   &:hover {
     background: rgba(255, 255, 255, 0.15);
   }
+  &&:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
+  }
   &:disabled {
     opacity: 0.4;
     cursor: default;
@@ -105,10 +111,15 @@ const ColorPickerPopover = styled.div`
   min-width: 120px;
 `;
 
-const ColorPresetRow = styled.div`
+const ColorPresetRow = styled.button.attrs({type: 'button'})`
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  background: none;
+  border: none;
+  font-family: inherit;
+  line-height: inherit;
   padding: 4px 4px;
   border-radius: 3px;
   cursor: pointer;
@@ -116,6 +127,10 @@ const ColorPresetRow = styled.div`
   color: #fff;
   &:hover {
     background: rgba(255, 255, 255, 0.1);
+  }
+  &&:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
   }
 `;
 
@@ -171,6 +186,34 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [showCustom, setShowCustom] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const paletteRef = useRef<HTMLDivElement>(null);
+  // The custom palette returns lowercase hex values, while the presets are uppercase.
+  const isSelected = (preset: string) => color.toLowerCase() === preset.toLowerCase();
+
+  // Mouse users keep focus in the text editor, so only move focus that is already in the picker.
+  const hasFocus = () => contains(wrapperRef.current, activeElement(document));
+
+  const close = useCallback(() => {
+    if (hasFocus()) triggerRef.current?.focus();
+    setIsOpen(false);
+    setShowCustom(false);
+  }, []);
+
+  const handleShowCustom = useCallback(() => {
+    const moveFocus = hasFocus();
+    flushSync(() => setShowCustom(true));
+    if (moveFocus) paletteRef.current?.querySelector('button')?.focus();
+  }, []);
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key !== 'Escape' || !isOpen) return;
+      e.stopPropagation();
+      close();
+    },
+    [isOpen, close]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -192,10 +235,9 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
   const handlePresetSelect = useCallback(
     (c: string) => {
       onSelectColor(c);
-      setIsOpen(false);
-      setShowCustom(false);
+      close();
     },
-    [onSelectColor]
+    [onSelectColor, close]
   );
 
   const handleCustomSelect = useCallback(
@@ -204,20 +246,24 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
         const hex = `#${color.map(v => v.toString(16).padStart(2, '0')).join('')}`;
         onSelectColor(hex);
       }
-      setIsOpen(false);
-      setShowCustom(false);
+      close();
     },
-    [onSelectColor]
+    [onSelectColor, close]
   ) as (color: any, e?: any) => void;
 
   return (
-    <ColorPickerWrapper ref={wrapperRef}>
+    <ColorPickerWrapper ref={wrapperRef} onKeyDown={handleKeyDown}>
       <TippyTooltip
         placement="top"
         delay={[500, 0]}
         render={() => <span role="tooltip">{title}</span>}
       >
-        <ToolbarButton onClick={handleToggle} aria-label={title}>
+        <ToolbarButton
+          ref={triggerRef}
+          onClick={handleToggle}
+          aria-label={title}
+          aria-expanded={isOpen}
+        >
           {renderIcon ? renderIcon() : <span style={{fontSize: '10px'}}>{label}</span>}
           <ColorSwatch
             $color={color === 'transparent' ? 'rgba(255,255,255,0.1)' : color}
@@ -228,14 +274,18 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
       {isOpen && !showCustom && (
         <ColorPickerPopover onMouseDown={e => e.preventDefault()}>
           {presets.map(p => (
-            <ColorPresetRow key={p.color} onClick={() => handlePresetSelect(p.color)}>
+            <ColorPresetRow
+              key={p.color}
+              aria-pressed={isSelected(p.color)}
+              onClick={() => handlePresetSelect(p.color)}
+            >
               <ColorPresetSwatch
                 $color={
                   p.color === 'transparent'
                     ? 'repeating-conic-gradient(#808080 0% 25%, transparent 0% 50%) 50% / 8px 8px'
                     : p.color
                 }
-                $isSelected={color === p.color}
+                $isSelected={isSelected(p.color)}
                 style={
                   p.color === 'transparent'
                     ? {
@@ -249,7 +299,7 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
             </ColorPresetRow>
           ))}
           <CustomPickerWrapper>
-            <ColorPresetRow onClick={() => setShowCustom(true)}>
+            <ColorPresetRow onClick={handleShowCustom}>
               <ColorPresetSwatch
                 $color="linear-gradient(135deg, #f00, #0f0, #00f)"
                 style={{background: 'linear-gradient(135deg, #f44, #4f4, #44f)'}}
@@ -260,7 +310,7 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
         </ColorPickerPopover>
       )}
       {isOpen && showCustom && (
-        <SingleColorPaletteWrapper onMouseDown={e => e.preventDefault()}>
+        <SingleColorPaletteWrapper ref={paletteRef} onMouseDown={e => e.preventDefault()}>
           <SingleColorPalette
             selectedColor={color === 'transparent' ? '#000000' : color}
             onSelectColor={handleCustomSelect}

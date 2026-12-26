@@ -1415,9 +1415,10 @@ export default class GeoJsonLayer extends Layer {
       lineMiterLimit: 4
     };
 
-    // Only the circle stroke follows the symbol radius. Paths keep their width in meters.
+    // Only the circle stroke follows the default symbol sizing, whatever units `sizeUnits` gives
+    // the radius. Paths keep their width in meters.
     const pointSublayerProps =
-      radiusUnits !== 'meters' && usesMercatorSymbolSizing(mapState)
+      !useFixedRadius && usesMercatorSymbolSizing(mapState)
         ? {
             'points-circle': {
               lineWidthUnits: 'common' as const,

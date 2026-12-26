@@ -4,7 +4,8 @@
 import {
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION,
-  getViewportFromMapState
+  getViewportFromMapState,
+  presentationTemplates
 } from '@kepler.gl/utils';
 
 import React, {useContext} from 'react';
@@ -18,6 +19,8 @@ import {FlyToInterpolator} from '@deck.gl/core';
 
 import {AnnotationKind, MapSplitMode} from '@kepler.gl/constants';
 import {
+  describeAnnotationText,
+  getAnnotationText,
   DEFAULT_RULER_STYLE,
   DEFAULT_RULER_SMOOTHING,
   DEFAULT_RULER_CURVATURE
@@ -163,14 +166,6 @@ describe('AnnotationManager placement', () => {
     bearing: 30
   };
 
-  test('keeps right and left dashboard captions visible across the swipe divider', () => {
-    const {store} = renderSplitPanel({...swipeMap, swipeComparePercentage: 50});
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: 'Dashboard'}));
-    const items = store.getActions().map(action => action.config);
-    expect(items).toHaveLength(4);
-    expect(items.every(item => item.showOnBothMaps)).toBe(true);
-  });
   test.each([
     [25, 200],
     [75, 600]
@@ -877,29 +872,15 @@ describe('AnnotationManager selectors', () => {
     expect(store.getActions()).toEqual([]);
   });
 
-  test.each([
-    ['Minimal', 2],
-    ['Editorial', 6],
-    ['Dashboard', 4],
-    ['Cinematic', 3]
-  ] as const)('adds editable %s annotations without replacing existing ones', (template, n) => {
-    const store = renderCaption();
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: template}));
-    const actions = store.getActions();
-    expect(actions).toHaveLength(n);
-    for (const action of actions) {
-      expect(action.type).toEqual(VisStateActions.addAnnotation().type);
-      expect(action.config).toMatchObject({
-        kind: AnnotationKind.TEXT,
-        viewport: {anchor: expect.any(String)},
-        editorState: {root: {type: 'root'}}
-      });
+  test('does not offer presentation templates', () => {
+    renderCaption();
+    expect(screen.getByRole('button', {name: 'Add'})).toBeInTheDocument();
+    for (const name of ['Presentation', ...presentationTemplates]) {
+      expect(screen.queryByRole('button', {name})).not.toBeInTheDocument();
     }
-    if (template === 'Dashboard')
-      expect(actions.some(action => action.config.readout?.dataId === 'first')).toBe(true);
   });
-  test('manual and template progress use the layer-only export duration', () => {
+
+  test('progress uses the layer-only export duration', () => {
     const layers = [
       {
         id: 'l',
@@ -927,14 +908,6 @@ describe('AnnotationManager selectors', () => {
     expect(store.getActions()[0]).toEqual(
       VisStateActions.updateAnnotation('ruler-1', {readout: {type: 'progress', durationMs: 10000}})
     );
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: 'Dashboard'}));
-    expect(
-      store
-        .getActions()
-        .slice(1)
-        .find(action => action.config.readout?.type === 'progress')?.config.readout.durationMs
-    ).toBe(10000);
   });
 
   test('choosing a numeric aggregation keeps its dataset and field', () => {
@@ -1046,6 +1019,71 @@ describe('AnnotationManager selectors', () => {
     ]);
   });
 
+  test.each(backgroundKinds)('sets the text color of %s without changing its line color', kind => {
+    const store = renderCaption({kind, label: 'Measured span', lineColor: '#112233'});
+    fireEvent.click(screen.getByRole('button', {name: 'Text Color'}));
+    fireEvent.click(screen.getByText('Color Picker'));
+    fireEvent.change(screen.getByLabelText('hex'), {target: {value: '#FF8800'}});
+    const [action] = store.getActions();
+    expect(Object.keys(action.config)).toEqual(['editorState']);
+    expect(
+      describeAnnotationText({
+        label: 'Measured span',
+        editorState: action.config.editorState
+      }).textColor?.toLowerCase()
+    ).toBe('#ff8800');
+    expect(getAnnotationText({label: '', editorState: action.config.editorState})).toBe(
+      'Measured span'
+    );
+  });
+
+  test.each([
+    [undefined, 'rgb(255, 255, 255)'],
+    ['font-size: 20px; background-color: #000000; color: #ff8800;', 'rgb(255, 136, 0)'],
+    ['color: rgb(1, 2, 3)', 'rgb(1, 2, 3)'],
+    ['color: rgba(255, 0, 0, 0.25)', 'rgba(255, 0, 0, 0.25)']
+  ])('shows the current text color for style %s', (style, backgroundColor) => {
+    const children = [{type: 'text', version: 1, text: 'Label', style}];
+    renderCaption({
+      ...(style && {
+        editorState: {root: {type: 'root', children: [{type: 'paragraph', children}]}}
+      })
+    });
+    expect(screen.getByRole('button', {name: 'Text Color'}).firstChild).toHaveStyle({
+      backgroundColor
+    });
+  });
+
+  test('picks a line color from the keyboard and returns focus to its button', async () => {
+    const user = userEvent.setup();
+    const store = renderCaption({kind: AnnotationKind.POINT, lineColor: '#112233'});
+    const button = screen.getByRole('button', {name: 'Color', expanded: false});
+    act(() => button.focus());
+    await user.keyboard('{Enter}');
+    const dialog = screen.getByRole('dialog', {name: 'Color'});
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    const [swatch] = within(dialog).getAllByRole('option');
+    act(() => swatch.focus());
+    await user.keyboard('{Enter}');
+    expect(store.getActions()[0].config).toEqual({
+      lineColor: swatch.getAttribute('aria-label')
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  test('starts the palette from the default when a text color cannot be converted', () => {
+    const style = 'color: rgb(255 128 0)';
+    const children = [{type: 'text', version: 1, text: 'Label', style}];
+    renderCaption({
+      editorState: {root: {type: 'root', children: [{type: 'paragraph', children}]}}
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Text Color'}));
+    fireEvent.click(screen.getByText('Color Picker'));
+    expect((screen.getByLabelText('hex') as HTMLInputElement).value).toMatch(/^#?ffffff$/i);
+  });
+
   test('does not offer a count without a dataset', () => {
     renderCaption({viewport}, false);
     fireEvent.click(screen.getByText('Static text'));
@@ -1096,7 +1134,7 @@ describe('AnnotationManager selectors', () => {
       </IntlWrapper>
     );
     const selector = container.querySelector('.item-selector');
-    const colorButton = screen.getByRole('button', {name: ''});
+    const colorButton = screen.getByRole('button', {name: 'Color'});
 
     expect(selector).toHaveStyle({width: '100px'});
     for (const dropdown of container.querySelectorAll('.item-selector__dropdown')) {
@@ -1244,6 +1282,39 @@ describe('AnnotationManager selectors', () => {
       VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, cap: 'butt'}}),
       VisStateActions.updateAnnotation('ruler-1', {lineStyle: undefined})
     ]);
+  });
+
+  test('switches a ruler to arrows and adjusts them', async () => {
+    const state = makeState(false, true);
+    const store = mockStore(state);
+    const panel = (
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    const {unmount} = renderWithTheme(panel);
+    expect(screen.queryByLabelText('Arrow size')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Solid'));
+    await userEvent.click(screen.getByText('Arrows'));
+    const lineStyle = {dash: 'arrows', dashScale: 1, cap: 'round'} as const;
+    expect(store.getActions()).toEqual([VisStateActions.updateAnnotation('ruler-1', {lineStyle})]);
+    unmount();
+    store.clearActions();
+
+    Object.assign(state.visState.annotations[0], {lineStyle});
+    renderWithTheme(panel);
+    expect(screen.queryByLabelText('Dash scale')).not.toBeInTheDocument();
+    for (const name of ['Arrow size', 'Arrow width', 'Arrow spacing']) {
+      fireEvent.change(screen.getByLabelText(name), {target: {value: '2'}});
+      fireEvent.blur(screen.getByLabelText(name));
+    }
+    expect(store.getActions()).toEqual(
+      ['arrowScale', 'arrowWidth', 'arrowSpacing'].map(key =>
+        VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, [key]: 2}})
+      )
+    );
   });
 
   test('adds an end marker to a solid line without dropping the line style', async () => {

@@ -2347,24 +2347,34 @@ describe('GeoJsonLayer numeric feature styles', () => {
   });
 
   test.each([
-    ['pixels', {}, 'pixels', 25, 'common'],
-    ['meters', {}, 'meters', 25, undefined],
-    ['common', {}, 'common', 25 * unitsPerMeter(0), 'common'],
+    ['pixels', {}, 'pixels', 25],
+    ['meters', {}, 'meters', 25],
+    ['common', {}, 'common', 25 * unitsPerMeter(0)],
     // Features with their own radius keep it and ignore the layer radius.
-    ['pixels', {radius: 7}, 'pixels', 1, 'common']
+    ['pixels', {radius: 7}, 'pixels', 1],
+    ['meters', {radius: 7}, 'meters', 1],
+    ['common', {radius: 7}, 'common', unitsPerMeter(0)]
   ])(
-    'draws points in %s with feature properties %j',
-    async (sizeUnits, properties, units, scale, strokeUnits) => {
+    'draws points in %s with feature properties %j and keeps the default stroke width',
+    async (sizeUnits, properties, units, scale) => {
       const {layer, dataset} = await initializeGeoJsonLayer([
         {geometry: {type: 'Point', coordinates: [0, 60]}, properties}
       ]);
-      layer.updateLayerVisConfig({radius: 25, stroked: true, sizeUnits});
+      layer.updateLayerVisConfig({radius: 25, stroked: true});
       const data = layer.formatLayerData({[dataset.id]: dataset}, {}) as any;
+      const getStroke = ({lineWidthScale, lineWidthUnits, _subLayerProps}: any) => ({
+        lineWidthScale,
+        lineWidthUnits,
+        circle: _subLayerProps['points-circle']
+      });
       for (const zoom of [4, 16]) {
+        layer.updateLayerVisConfig({sizeUnits: 'auto'});
+        const defaultStroke = getStroke(render(layer, dataset, data, zoom).props);
+        layer.updateLayerVisConfig({sizeUnits});
         const {props} = render(layer, dataset, data, zoom);
         expect(props.pointRadiusUnits).toBe(units);
         expect(props.pointRadiusScale).toBeCloseTo(scale as number, 10);
-        expect(props._subLayerProps['points-circle']?.lineWidthUnits).toBe(strokeUnits);
+        expect(getStroke(props)).toEqual(defaultStroke);
       }
     }
   );

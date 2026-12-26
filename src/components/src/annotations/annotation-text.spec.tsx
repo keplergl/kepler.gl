@@ -9,6 +9,7 @@ import {
   $getSelection,
   $isRangeSelection,
   $isTextNode,
+  CONTROLLED_TEXT_INSERTION_COMMAND,
   LexicalEditor,
   SerializedEditorState,
   SerializedElementNode,
@@ -16,7 +17,11 @@ import {
 } from 'lexical';
 
 import {AnnotationKind} from '@kepler.gl/constants';
-import {DEFAULT_RULER_STYLE, DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
+import {
+  buildAnnotationEditorState,
+  DEFAULT_RULER_STYLE,
+  DEFAULT_ANNOTATION_ELEVATION
+} from '@kepler.gl/utils';
 import {Annotation} from '@kepler.gl/types';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -453,6 +458,33 @@ describe('AnnotationText ruler labels', () => {
     expect(lift).toBeGreaterThan(markerShift + 28);
   });
 
+  test('lifts the midpoint label clear of arrows drawn along the ruler', () => {
+    const {container} = renderRulerText(
+      makeRuler({
+        endPoint: [10, 0],
+        lineStyle: {dash: 'arrows', cap: 'round', dashScale: 1, arrowScale: 4}
+      } as Partial<Annotation>)
+    );
+    const transform =
+      container.querySelector<HTMLElement>('[data-annotation-part="text"]')?.style.transform ?? '';
+    // Arrows of this ruler reach 28px to each side of the path.
+    expect(-Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1])).toBeGreaterThan(28);
+  });
+
+  test('lifts the midpoint label clear of a long, narrow arrow turned at a corner', () => {
+    const {container} = renderRulerText(
+      makeRuler({
+        endPoint: [10, 10],
+        waypoints: [[10, 0]],
+        lineStyle: {dash: 'arrows', cap: 'round', dashScale: 1, arrowScale: 4, arrowWidth: 0.25}
+      } as Partial<Annotation>)
+    );
+    const transform =
+      container.querySelector<HTMLElement>('[data-annotation-part="text"]')?.style.transform ?? '';
+    // Arrows of this ruler are 36px long and 14px wide, so one reaches over 18px from its middle.
+    expect(-Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1])).toBeGreaterThan(18);
+  });
+
   test('ignores a saved dimension line on a multi-segment ruler, which never draws one', () => {
     const liftFor = (dimensionLine: boolean) => {
       const {container, unmount} = renderRulerText(
@@ -512,6 +544,69 @@ describe('AnnotationText ruler labels', () => {
 
     const hidden = renderRulerText(makeRuler({showCustomText: false, showDistance: false}), true);
     expect(hidden.container.querySelector('[data-annotation-part="text"]')).toBeNull();
+  });
+
+  test.each(['', 'Hidden caption'])(
+    'colors the plain distance of a ruler with %j text and keeps its number format',
+    label => {
+      const ruler = makeRuler({label, showCustomText: false});
+      const editorState = buildAnnotationEditorState(ruler, {textColor: '#ff8800'});
+      renderRulerText({...ruler, editorState});
+      expect(screen.getByText('Length: 111.20 km')).toHaveStyle({color: '#ff8800'});
+    }
+  );
+
+  describe('typing after a color was chosen outside the editor', () => {
+    const renderColored = (paragraphs: string[]) => {
+      const point = makeRuler({kind: AnnotationKind.POINT, label: '', armLength: 40, angle: 0});
+      const root = captionEditorState('', '').root;
+      const children = paragraphs.map(text => ({
+        ...root.children[0],
+        children: text ? [{...root.children[0].children[0], text, format: 0}] : []
+      }));
+      const editorState = buildAnnotationEditorState(
+        {label: '', editorState: {root: {...root, children}}},
+        {textColor: '#ff8800'}
+      );
+      const {container} = renderRulerText({...point, editorState}, true);
+      const input = container.querySelector<HTMLElement>('[contenteditable="true"]');
+      if (!input) throw new Error('Expected an editable label');
+      return (input as HTMLElement & {__lexicalEditor: LexicalEditor}).__lexicalEditor;
+    };
+    // A new caret has no style of its own, as after a click in the browser.
+    const typeAt = (editor: LexicalEditor, placeCaret: () => void) =>
+      act(async () =>
+        editor.update(
+          () => {
+            placeCaret();
+            editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, 'Typed');
+          },
+          {discrete: true, tag: 'skip-scroll-into-view'}
+        )
+      );
+
+    test('keeps the color in an empty label', async () => {
+      const editor = renderColored(['']);
+      await typeAt(editor, () => void $getRoot().selectEnd());
+      expect(screen.getByText('Typed')).toHaveStyle({color: '#ff8800'});
+    });
+
+    test('keeps the color in a blank paragraph next to other text', async () => {
+      const editor = renderColored(['First', '']);
+      await typeAt(editor, () => void $getRoot().selectEnd());
+      expect(screen.getByText('Typed')).toHaveStyle({color: '#ff8800'});
+    });
+
+    test('keeps both the color and bold turned on before typing', async () => {
+      const editor = renderColored(['']);
+      await typeAt(editor, () => {
+        $getRoot().selectEnd();
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) selection.toggleFormat('bold');
+      });
+      expect(screen.getByText('Typed')).toHaveStyle({color: '#ff8800'});
+      expect(screen.getByText('Typed')).toHaveClass('lexical-text-bold');
+    });
   });
 
   test('applies annotation zoom fading to the combined ruler label', () => {

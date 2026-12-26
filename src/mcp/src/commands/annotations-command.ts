@@ -8,6 +8,7 @@ import {
   normalizeAnnotationLineStyle,
   ANNOTATION_LINE_DASH_SCALE_RANGE,
   ANNOTATION_LINE_MARKER_SCALE_RANGE,
+  ANNOTATION_LINE_ARROW_RANGES,
   normalizeRulerWaypoints,
   MAX_RULER_WAYPOINTS,
   normalizeAnnotationElevation,
@@ -142,7 +143,11 @@ const rulerStyle = z
 const lineMarker = z.enum(['none', 'arrow', 'openArrow', 'tick', 'dot']);
 const lineStyle = z
   .object({
-    dash: z.enum(['solid', 'dashed', 'dotted', 'dashDot', 'longDash']),
+    dash: z
+      .enum(['solid', 'dashed', 'dotted', 'dashDot', 'longDash', 'arrows'])
+      .describe(
+        'arrows replaces the line with arrowheads along the path, showing movement from start to end.'
+      ),
     dashScale: z
       .number()
       .min(ANNOTATION_LINE_DASH_SCALE_RANGE[0])
@@ -157,7 +162,22 @@ const lineStyle = z
       .number()
       .min(ANNOTATION_LINE_MARKER_SCALE_RANGE[0])
       .max(ANNOTATION_LINE_MARKER_SCALE_RANGE[1])
-      .describe('Multiplies marker size, which otherwise scales with lineWidth.')
+      .describe('Multiplies marker size, which otherwise scales with lineWidth.'),
+    arrowScale: z
+      .number()
+      .min(ANNOTATION_LINE_ARROW_RANGES.arrowScale[0])
+      .max(ANNOTATION_LINE_ARROW_RANGES.arrowScale[1])
+      .describe('With dash arrows: multiplies arrow size, which otherwise scales with lineWidth.'),
+    arrowWidth: z
+      .number()
+      .min(ANNOTATION_LINE_ARROW_RANGES.arrowWidth[0])
+      .max(ANNOTATION_LINE_ARROW_RANGES.arrowWidth[1])
+      .describe('With dash arrows: multiplies arrow breadth across the path, not its length.'),
+    arrowSpacing: z
+      .number()
+      .min(ANNOTATION_LINE_ARROW_RANGES.arrowSpacing[0])
+      .max(ANNOTATION_LINE_ARROW_RANGES.arrowSpacing[1])
+      .describe('With dash arrows: gap between arrows, in arrow lengths.')
   })
   .partial()
   .strict();
@@ -270,7 +290,7 @@ const annotationFields = z.object({
     'Opt in to styled live distance. Defaults: auto metric units, one decimal, above, zero offset. Partial updates preserve other settings.'
   ),
   lineStyle: lineStyle.describe(
-    'Ruler line dash pattern and end markers, independent of rulerStyle. Defaults: solid, dash scale 1, round ends, no markers. Partial updates preserve other settings.'
+    'Ruler line dash pattern or arrows along the path, and end markers, independent of rulerStyle. Defaults: solid, dash scale 1, round ends, no markers. Partial updates preserve other settings.'
   ),
   labelBackground: labelBackground.describe(
     'Shared label background; opacity affects only the background. Padding is in composition CSS pixels.'

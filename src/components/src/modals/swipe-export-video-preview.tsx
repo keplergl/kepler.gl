@@ -390,7 +390,9 @@ export class SwipeExportVideoPreview extends Component<SwipeExportVideoPreviewPr
             }}
             width={width}
             height={height}
-            {...(isDualView ? {useDevicePixels: this._getPixelRatio()} : {})}
+            // By default the buffer follows the screen's pixel density, not the
+            // overridden window.devicePixelRatio, so exports would be upscaled.
+            useDevicePixels={this._getPixelRatio()}
           />
         </MapLayer>
       );
