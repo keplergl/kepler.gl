@@ -13,6 +13,7 @@ import {
 } from '@kepler.gl/utils';
 import {
   getAnnotationTextBoxStyle,
+  getAnnotationTextColor,
   getRulerDistanceLabel,
   getVerticalScaleGeometry,
   firstTextNode,
@@ -453,7 +454,10 @@ const AnnotationText: FC<AnnotationTextProps> = ({
             </LexicalRichTextEditor>
           ) : null}
           {distanceText ? (
-            <StyledRulerDistance data-annotation-part="distance">
+            <StyledRulerDistance
+              data-annotation-part="distance"
+              style={{color: getAnnotationTextColor(annotation)}}
+            >
               {styledRuler ? (
                 <LexicalRichTextEditor
                   key={JSON.stringify([distanceText, formattedDistance])}

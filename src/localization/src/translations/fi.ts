@@ -562,6 +562,7 @@ export default {
     type: 'Tyyppi',
     lineWidth: 'Viivan leveys',
     color: 'Väri',
+    textColor: 'Tekstin väri',
     customText: 'Mukautettu teksti',
     distance: 'Etäisyys',
     textSide: 'Tekstin puoli',

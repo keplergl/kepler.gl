@@ -58,6 +58,8 @@ The **Custom Text** and **Distance** switches control the two parts of a ruler's
 | Off | On | The calculated distance |
 | Off | Off | No label; the ruler line remains visible |
 
+Use **Text Color** in the annotation's settings to color the label. It applies to all of the annotation's text, including the calculated distance. **Color** changes only the ruler line. Text, Point, Arrow, and Circle annotations have the same **Text Color** control.
+
 With **Custom Text** on, click the text on the map to edit it and use the formatting toolbar. The distance updates automatically as you move either endpoint.
 
 The label stays at the midpoint between the projected endpoints. Move the endpoints to reposition a ruler; its midpoint label stays attached to the line.

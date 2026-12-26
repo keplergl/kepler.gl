@@ -15,6 +15,10 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
+  $isRangeSelection,
+  COMMAND_PRIORITY_HIGH,
+  CONTROLLED_TEXT_INSERTION_COMMAND,
   EditorState,
   SerializedEditorState
 } from 'lexical';
@@ -157,6 +161,39 @@ const EditorStateSync: FC<{
   return null;
 };
 
+/**
+ * Formatting set outside this editor on an empty label is stored on an empty text
+ * node. A caret placed there starts unstyled, and typing would reset the node, so
+ * hand its formatting to the caret first.
+ */
+function restoreEmptyLabelFormatting(): boolean {
+  const root = $getRoot();
+  const selection = $getSelection();
+  if ($isRangeSelection(selection) && !selection.style && !selection.format) {
+    const node = root.getTextContent() === '' ? root.getAllTextNodes()[0] : undefined;
+    if (node) {
+      selection.setStyle(node.getStyle());
+      selection.format = node.getFormat();
+    }
+  }
+  // Let Lexical insert the text.
+  return false;
+}
+
+const EmptyLabelFormattingPlugin: FC = () => {
+  const [editor] = useLexicalComposerContext();
+  useEffect(
+    () =>
+      editor.registerCommand(
+        CONTROLLED_TEXT_INSERTION_COMMAND,
+        restoreEmptyLabelFormatting,
+        COMMAND_PRIORITY_HIGH
+      ),
+    [editor]
+  );
+  return null;
+};
+
 const LexicalEditorInner: FC<LexicalRichTextEditorProps> = ({isEditable, onChange}) => {
   const [editor] = useLexicalComposerContext();
 
@@ -194,6 +231,7 @@ const LexicalEditorInner: FC<LexicalRichTextEditorProps> = ({isEditable, onChang
       <LinkPlugin />
       <ClickableLinkPlugin newTab={true} />
       <HistoryPlugin />
+      <EmptyLabelFormattingPlugin />
       <OnChangePlugin onChange={handleChange} ignoreSelectionChange={true} />
       <FloatingLinkEditorPlugin />
     </div>

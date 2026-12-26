@@ -4,6 +4,7 @@
 import React, {useCallback, useContext} from 'react';
 import classnames from 'classnames';
 import styled from 'styled-components';
+import {rgb as d3Rgb} from 'd3-color';
 import {injectIntl, IntlShape} from 'react-intl';
 import {
   addAnnotation,
@@ -74,6 +75,7 @@ import {
   StyledLayerConfigGroupAction
 } from '../side-panel/layer-panel/layer-config-group';
 import {
+  buildAnnotationEditorState,
   getCameraSnapshot,
   getViewportFromMapState,
   hexToRgb,
@@ -94,11 +96,13 @@ import {
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
   angleForTextPlacement,
+  getAnnotationTextColor,
   getSwipeAnnotationAnchor,
   isPointNearViewCenter,
   getTextPlacement,
   MapViewport
 } from './annotation-utils';
+import {DEFAULT_FONT_COLOR} from './lexical-editor/lexical-constants';
 import {MapViewStateContext} from '../map-view-state-context';
 import {cameraTransition} from '../camera-navigation';
 import {
@@ -875,6 +879,37 @@ function AnnotationConfigGroup({
         {open ? <ConfigGroupCollapsibleContent>{children}</ConfigGroupCollapsibleContent> : null}
       </ConfigGroupContent>
     </StyledLayerConfigGroup>
+  );
+}
+
+function TextColorSettings({
+  annotation,
+  intl,
+  onChange
+}: {
+  annotation: Annotation;
+  intl: IntlShape;
+  onChange: (changes: Partial<Annotation>) => void;
+}) {
+  const label = intl.formatMessage({
+    id: 'annotationManager.textColor',
+    defaultMessage: 'Text Color'
+  });
+  // Formatted text can hold any CSS color, such as rgb() from pasted content.
+  const color = d3Rgb(getAnnotationTextColor(annotation) ?? DEFAULT_FONT_COLOR).formatHex();
+  return (
+    <StyledConfigRow>
+      <StyledConfigLabel>{label}</StyledConfigLabel>
+      <InlineColorPicker
+        label={label}
+        color={hexToRgb(color)}
+        onSetColor={rgb =>
+          onChange({
+            editorState: buildAnnotationEditorState(annotation, {textColor: rgbToHex(rgb)})
+          })
+        }
+      />
+    </StyledConfigRow>
   );
 }
 
@@ -1714,7 +1749,8 @@ const InlineColorPicker: React.FC<{
   color: [number, number, number];
   onSetColor: (value: [number, number, number]) => void;
   disabled?: boolean;
-}> = ({color, onSetColor, disabled = false}) => {
+  label?: string;
+}> = ({color, onSetColor, disabled = false, label}) => {
   const [isOpen, setIsOpen] = React.useState(false);
   const hexColor = React.useMemo(() => rgbToHex(color), [color]);
   const colorBlockStyle = React.useMemo(
@@ -1730,7 +1766,7 @@ const InlineColorPicker: React.FC<{
 
   return (
     <StyledColorButtonWrapper>
-      <Button disabled={disabled} onClick={() => setIsOpen(!isOpen)}>
+      <Button disabled={disabled} aria-label={label} onClick={() => setIsOpen(!isOpen)}>
         <div style={colorBlockStyle} />
         <ArrowDownSmall />
       </Button>
@@ -2168,6 +2204,13 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                           </StyledConfigRow>
                         </>
                       ) : null}
+                      <TextColorSettings
+                        annotation={annotation}
+                        intl={intl}
+                        onChange={changes =>
+                          visStateActions.updateAnnotation(annotation.id, changes)
+                        }
+                      />
                       {annotation.kind === AnnotationKind.RULER ? (
                         <>
                           <StyledConfigRow>

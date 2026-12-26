@@ -536,6 +536,7 @@ export default {
     type: '类型',
     lineWidth: '线宽',
     color: '颜色',
+    textColor: '文本颜色',
     customText: '自定义文本',
     distance: '距离',
     textSide: '文本位置',

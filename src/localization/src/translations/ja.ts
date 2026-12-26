@@ -556,6 +556,7 @@ export default {
     type: 'タイプ',
     lineWidth: '線幅',
     color: '色',
+    textColor: 'テキストの色',
     customText: 'カスタムテキスト',
     distance: '距離',
     textSide: 'テキストの位置',

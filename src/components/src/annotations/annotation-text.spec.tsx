@@ -9,6 +9,7 @@ import {
   $getSelection,
   $isRangeSelection,
   $isTextNode,
+  CONTROLLED_TEXT_INSERTION_COMMAND,
   LexicalEditor,
   SerializedEditorState,
   SerializedElementNode,
@@ -16,7 +17,11 @@ import {
 } from 'lexical';
 
 import {AnnotationKind} from '@kepler.gl/constants';
-import {DEFAULT_RULER_STYLE, DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
+import {
+  buildAnnotationEditorState,
+  DEFAULT_RULER_STYLE,
+  DEFAULT_ANNOTATION_ELEVATION
+} from '@kepler.gl/utils';
 import {Annotation} from '@kepler.gl/types';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -539,6 +544,36 @@ describe('AnnotationText ruler labels', () => {
 
     const hidden = renderRulerText(makeRuler({showCustomText: false, showDistance: false}), true);
     expect(hidden.container.querySelector('[data-annotation-part="text"]')).toBeNull();
+  });
+
+  test.each(['', 'Hidden caption'])(
+    'colors the plain distance of a ruler with %j text and keeps its number format',
+    label => {
+      const ruler = makeRuler({label, showCustomText: false});
+      const editorState = buildAnnotationEditorState(ruler, {textColor: '#ff8800'});
+      renderRulerText({...ruler, editorState});
+      expect(screen.getByText('Length: 111.20 km')).toHaveStyle({color: '#ff8800'});
+    }
+  );
+
+  test('keeps a color chosen for an empty label once text is typed', async () => {
+    const point = makeRuler({kind: AnnotationKind.POINT, label: '', armLength: 40, angle: 0});
+    const editorState = buildAnnotationEditorState(point, {textColor: '#ff8800'});
+    const {container} = renderRulerText({...point, editorState}, true);
+    const input = container.querySelector<HTMLElement>('[contenteditable="true"]');
+    if (!input) throw new Error('Expected an editable label');
+    const editor = (input as HTMLElement & {__lexicalEditor: LexicalEditor}).__lexicalEditor;
+    await act(async () =>
+      editor.update(
+        () => {
+          // A new caret has no style of its own, as after a click in the browser.
+          $getRoot().selectEnd();
+          editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, 'Typed');
+        },
+        {discrete: true, tag: 'skip-scroll-into-view'}
+      )
+    );
+    expect(screen.getByText('Typed')).toHaveStyle({color: '#ff8800'});
   });
 
   test('applies annotation zoom fading to the combined ruler label', () => {
