@@ -84,13 +84,47 @@ function makeCtx(table: KeplerTable, opts: {existingFilter?: boolean} = {}) {
   return {ctx, getDispatched: () => dispatched};
 }
 
-/** KeplerContext backed by the real visState reducer, with evenly spaced timestamps. */
-function makeReducerCtx(count: number, stepMs: number) {
+function makeEvenTable(count: number, stepMs: number) {
   const table = new KeplerTable({info: {id: 'events'}, color: [1, 2, 3]} as any);
   table.updateSchema({
     fields: [{name: 'ts', type: 'timestamp', analyzerType: 'TIME', format: 'X'}],
     rows: Array.from({length: count}, (_, i) => [DOMAIN[0] + i * stepMs])
   } as any);
+  return table;
+}
+
+/** Vector tile datasets have a timestamp domain but no rows. */
+function makeTileTable(spanMs: number) {
+  const domain = [DOMAIN[0], DOMAIN[0] + spanMs];
+  const table = new KeplerTable({
+    info: {id: 'events'},
+    color: [1, 2, 3],
+    disableDataOperation: true
+  } as any);
+  table.updateSchema({
+    fields: [
+      {
+        name: 'ts',
+        type: 'timestamp',
+        analyzerType: 'TIME',
+        format: 'X',
+        filterProps: {
+          domain,
+          value: domain,
+          type: 'timeRange',
+          view: 'enlarged',
+          fieldType: 'timestamp',
+          gpu: true
+        }
+      }
+    ],
+    rows: []
+  } as any);
+  return table;
+}
+
+/** KeplerContext backed by the real visState reducer. */
+function makeReducerCtx(table: KeplerTable) {
   let state: any = {...INITIAL_VIS_STATE, datasets: {events: table}};
   const ctx = {
     getVisState: () => state,
@@ -142,7 +176,7 @@ describe('map.add-time-filter', () => {
   });
 
   it('applies an explicit interval that differs from the default one', async () => {
-    const {ctx, getFilter} = makeReducerCtx(7, HOUR);
+    const {ctx, getFilter} = makeReducerCtx(makeEvenTable(7, HOUR));
 
     const result = (await getAddTimeFilterCommand(ctx as any).execute({} as any, {
       datasetName: 'events',
@@ -164,7 +198,7 @@ describe('map.add-time-filter', () => {
   });
 
   it('applies the detected interval and keeps other plot settings of an existing filter', async () => {
-    const {ctx, getFilter} = makeReducerCtx(7, HOUR);
+    const {ctx, getFilter} = makeReducerCtx(makeEvenTable(7, HOUR));
     ctx.dispatch(addFilter('events'));
     ctx.dispatch(setFilter(0, 'name', 'ts'));
     ctx.dispatch(setFilterPlot(0, {plotType: {interval: '1-minute', aggregation: 'sum'}}));
@@ -178,8 +212,45 @@ describe('map.add-time-filter', () => {
     expect(getFilter().plotType).toMatchObject({interval: '1-hour', aggregation: 'sum'});
   });
 
+  it('detects the interval of a new filter from its timestamps', async () => {
+    const {ctx, getFilter} = makeReducerCtx(makeEvenTable(365, DAY));
+
+    const result = (await getAddTimeFilterCommand(ctx as any).execute({} as any, {
+      datasetName: 'events',
+      dateTimeColumn: 'ts'
+    })) as CommandResult;
+
+    expect(result.data?.interval).toBe('1-day');
+    expect(getFilter().plotType.interval).toBe('1-day');
+    expect(getFilter().timeBins.events['1-day']).toHaveLength(365);
+  });
+
+  it('keeps the default interval when a tile dataset has no timestamps to read', async () => {
+    const setup = makeReducerCtx(makeTileTable(365 * DAY));
+    setup.ctx.dispatch(addFilter('events'));
+    setup.ctx.dispatch(setFilter(0, 'name', 'ts'));
+    const defaultInterval = setup.getFilter().plotType.interval;
+    expect(defaultInterval).not.toBe('1-year');
+
+    const {ctx, getFilter} = makeReducerCtx(makeTileTable(365 * DAY));
+    jest.useFakeTimers();
+    try {
+      const pending = getAddTimeFilterCommand(ctx as any).execute({} as any, {
+        datasetName: 'events',
+        dateTimeColumn: 'ts'
+      });
+      await jest.runAllTimersAsync();
+      const result = (await pending) as CommandResult;
+
+      expect(result.data?.interval).toBe(defaultInterval);
+      expect(getFilter().plotType.interval).toBe(defaultInterval);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('reports the effective interval when the requested one creates too many bins', async () => {
-    const {ctx, getFilter} = makeReducerCtx(7, HOUR);
+    const {ctx, getFilter} = makeReducerCtx(makeEvenTable(7, HOUR));
 
     const result = (await getAddTimeFilterCommand(ctx as any).execute({} as any, {
       datasetName: 'events',
@@ -197,7 +268,7 @@ describe('map.add-time-filter', () => {
   });
 
   it('sizes the window to one coarsened interval when no bins are available', async () => {
-    const {ctx, getFilter} = makeReducerCtx(7, HOUR);
+    const {ctx, getFilter} = makeReducerCtx(makeEvenTable(7, HOUR));
     const withoutBins = {
       ...ctx,
       getVisState: () => {

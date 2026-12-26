@@ -207,7 +207,9 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
         if (targetFilter?.domain && targetFilter.domain.length === 2) {
           if (!resolvedInterval) {
             let mappedValues: number[] | undefined;
-            const fieldIdx = dataset.fields?.indexOf(filterField) ?? -1;
+            // Look up by name: creating the filter replaces the field objects,
+            // so filterField is no longer in dataset.fields.
+            const fieldIdx = dataset.fields?.findIndex(f => f.name === dateTimeColumn) ?? -1;
             if (fieldIdx >= 0 && dataset.dataContainer) {
               const rows = dataset.dataContainer.numRows();
               mappedValues = [];
@@ -224,10 +226,11 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
                 }
               }
             }
-            resolvedInterval = detectIntervalFromDomain(
-              targetFilter.domain as [number, number],
-              mappedValues
-            );
+            // Without timestamps to read (e.g. vector tiles), the domain alone
+            // gives a one-bin interval, so keep the one the filter already has.
+            resolvedInterval =
+              (mappedValues?.length ? undefined : targetFilter.plotType?.interval) ??
+              detectIntervalFromDomain(targetFilter.domain as [number, number], mappedValues);
           }
 
           // setFilterPlot merges into the current plotType. Replacing plotType
