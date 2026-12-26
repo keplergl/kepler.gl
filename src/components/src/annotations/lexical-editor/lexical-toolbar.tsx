@@ -188,6 +188,8 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const paletteRef = useRef<HTMLDivElement>(null);
+  // The custom palette returns lowercase hex values, while the presets are uppercase.
+  const isSelected = (preset: string) => color.toLowerCase() === preset.toLowerCase();
 
   // Mouse users keep focus in the text editor, so only move focus that is already in the picker.
   const hasFocus = () => contains(wrapperRef.current, activeElement(document));
@@ -274,7 +276,7 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
           {presets.map(p => (
             <ColorPresetRow
               key={p.color}
-              aria-pressed={color === p.color}
+              aria-pressed={isSelected(p.color)}
               onClick={() => handlePresetSelect(p.color)}
             >
               <ColorPresetSwatch
@@ -283,7 +285,7 @@ const ColorPickerButton: FC<ColorPickerButtonProps> = ({
                     ? 'repeating-conic-gradient(#808080 0% 25%, transparent 0% 50%) 50% / 8px 8px'
                     : p.color
                 }
-                $isSelected={color === p.color}
+                $isSelected={isSelected(p.color)}
                 style={
                   p.color === 'transparent'
                     ? {

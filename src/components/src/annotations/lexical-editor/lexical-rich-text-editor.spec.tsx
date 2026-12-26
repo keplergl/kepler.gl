@@ -506,6 +506,26 @@ describe('annotation toolbar and link editing', () => {
     expect(trigger).toHaveFocus();
   });
 
+  it('marks a preset as selected whatever the case of the current color', () => {
+    const {editor, getByRole} = mountToolbar();
+    act(() =>
+      editor.update(() => $getRoot().getAllTextNodes()[0].setStyle('color: #000000'), {
+        discrete: true
+      })
+    );
+    fireEvent.click(getByRole('button', {name: 'Text Color'}));
+    expect(getByRole('button', {name: 'Black'})).toHaveAttribute('aria-pressed', 'true');
+    expect(getByRole('button', {name: 'White'})).toHaveAttribute('aria-pressed', 'false');
+
+    act(() =>
+      editor.update(() => $getRoot().getAllTextNodes()[0].setStyle('color: #ffffff'), {
+        discrete: true
+      })
+    );
+    expect(getByRole('button', {name: 'White'})).toHaveAttribute('aria-pressed', 'true');
+    expect(getByRole('button', {name: 'Black'})).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('closes the color picker with Escape and returns focus to the toolbar', async () => {
     const user = userEvent.setup();
     const {getByRole, queryByRole} = mountToolbar();
