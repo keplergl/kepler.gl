@@ -21,6 +21,7 @@ const SCENE_TIMEOUT = 90000;
 // A scene is done when this many screenshots in a row are the same.
 const STABLE_SHOTS = 3;
 const SHOT_INTERVAL = 500;
+const START_DATE = Date.UTC(2026, 0, 1, 12);
 
 async function buildBundle(folder) {
   const result = await esbuild.build({
@@ -79,6 +80,29 @@ async function startServer(bundle) {
   return server;
 }
 
+/**
+ * Runs in the page before its scripts. Every page starts at the same time, because the globe
+ * reads the position of the sun while the code loads. After that the clock runs as usual:
+ * debounced code needs it.
+ */
+function setStartDate(startDate) {
+  const RealDate = Date;
+  let offset;
+  const now = () => {
+    if (!window.visualTest) return startDate;
+    offset ??= startDate - RealDate.now();
+    return RealDate.now() + offset;
+  };
+  window.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [now()]));
+    }
+    static now() {
+      return now();
+    }
+  };
+}
+
 const delay = ms => new Promise(done => setTimeout(done, ms));
 
 /** Labels of the maps that show nothing but one flat color. */
@@ -103,6 +127,7 @@ async function captureScene(browser, origin, name) {
   try {
     await page.setViewport({width: 1100, height: 700, deviceScaleFactor: 1});
     await page.emulateTimezone('UTC');
+    await page.evaluateOnNewDocument(setStartDate, START_DATE);
     await page.setRequestInterception(true);
     page.on('request', request => {
       const url = request.url();

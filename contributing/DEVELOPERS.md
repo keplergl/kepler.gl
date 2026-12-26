@@ -235,6 +235,8 @@ the job. The label does not accept scenes that failed to render.
 
 Scenes are in `test/visual/scenes.ts`. Add a variant there when you add a layer option that
 changes how a layer looks. Scenes must not depend on the network, the clock or random numbers.
+The `globe` scenes draw the globe without a basemap, because its tiles come from the network. Their
+data goes around the planet, so that they also show when the far side is no longer hidden.
 Vector tile, raster tile, WMS, 3D tile and Zarr layers have no scene yet, because they need
 tile fixtures.
 
@@ -250,6 +252,22 @@ yarn test-visual:compare visual-diff/reference visual-diff/actual visual-diff/re
 ```
 
 Then open `visual-diff/report/visual-diff.html`.
+
+### Benchmark data loading and processing
+
+`yarn benchmark` compares the working tree with another commit. It covers loading CSV,
+GeoJSON and Arrow files, adding datasets to the map, filtering and sorting.
+
+```bash
+# Compare with the previous commit
+yarn benchmark
+
+# Compare with another revision, with fewer rounds for a quicker, noisier result
+yarn benchmark master --rounds=3
+```
+
+CI runs it when data packages change and shows a warning for any case that is more than
+30% slower. It does not block a pull request. Add new cases in `test/benchmark/cases.js`.
 
 ## Test React components
 

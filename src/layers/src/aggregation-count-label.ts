@@ -81,7 +81,8 @@ export function formatPointCount(count: number): string {
   if (abs < 10000) {
     return `${trimTrailingZero(Math.round(n / 100) / 10)}k`;
   }
-  if (abs < 1000000) {
+  // 999,500 and up round to 1000k, which reads as 1m
+  if (abs < 999500) {
     return `${Math.round(n / 1000)}k`;
   }
   if (abs < 10000000) {

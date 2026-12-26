@@ -46,6 +46,7 @@ import {
   scaleZoomOpacityForVideoExport
 } from './hubble-utils';
 import type {CustomGlobeBasemap} from '../map/globe-basemap';
+import type {MapContainerProps} from '../map-container';
 import {useEffectAnimation} from './effect-animation';
 import {getCameraTourDuration} from '@kepler.gl/utils';
 import {
@@ -239,6 +240,7 @@ export interface ExportVideoModalProps {
   mapState: any;
   mapStyle: MapStyle;
   customGlobeBasemap?: CustomGlobeBasemap;
+  transformRequest?: MapContainerProps['transformRequest'];
   visState: any;
   exportVideo: ExportVideo;
   cameraAnimationEnabled?: boolean;
@@ -262,6 +264,7 @@ const ExportVideoModalFactory = () => {
     mapState,
     mapStyle,
     customGlobeBasemap,
+    transformRequest,
     visState: savedVisState,
     exportVideo,
     cameraAnimationEnabled = true,
@@ -613,7 +616,13 @@ const ExportVideoModalFactory = () => {
 
     const staticMapProps = useMemo(
       () => ({
-        ...getStaticMapProps(keplerState, onViewChange, mapboxApiAccessToken, mapboxApiUrl),
+        ...getStaticMapProps(
+          keplerState,
+          onViewChange,
+          mapboxApiAccessToken,
+          mapboxApiUrl,
+          transformRequest
+        ),
         ...(framePreview
           ? {
               onRender: (event: any) =>
@@ -622,7 +631,14 @@ const ExportVideoModalFactory = () => {
             }
           : {})
       }),
-      [keplerState, onViewChange, mapboxApiAccessToken, mapboxApiUrl, framePreview]
+      [
+        keplerState,
+        onViewChange,
+        mapboxApiAccessToken,
+        mapboxApiUrl,
+        transformRequest,
+        framePreview
+      ]
     );
 
     // In globe mode the deck.gl GlobeView renders the planet (and basemap tiles)

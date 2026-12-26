@@ -27,6 +27,7 @@ export {default as Close} from './close';
 export {default as Cloud} from './cloud';
 export {default as Copy} from './copy';
 export {default as Cube3d} from './cube-3d';
+export {default as Collapse} from './collapse';
 export {default as DataTable} from './data-table';
 export {default as Db} from './db';
 export {default as Delete} from './delete';

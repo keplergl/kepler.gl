@@ -14,6 +14,7 @@ import {
   updateColorRangeBySelectedPalette
 } from '@kepler.gl/utils';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
+import ColumnStatsChartFactory from '../../common/column-stats-chart';
 import ColorBreaksPanelFactory from './color-breaks-panel';
 import ColorScaleSelectorFactory, {OnSelectFunc} from './color-scale-selector';
 import CustomPaletteFactory, {SetColorUIFunc} from './custom-palette';
@@ -76,6 +77,77 @@ test.each([
     colorRangeConfig: {customBreaks: true},
     customPalette: expect.objectContaining(range)
   });
+});
+
+test.each([
+  {range: numericRange, label: 'Less'},
+  {range: categoricalRange, label: '2 selected'}
+])('previews $range.name without histogram inputs or edits', ({range, label}) => {
+  const dataset = new KeplerTable({info: {id: 'values', label: 'Values'}, color: [0, 0, 0]});
+  const onScaleChange = jest.fn();
+  const setColorUI = jest.fn();
+  renderWithTheme(
+    <IntlWrapper>
+      <ColorBreaksPanel
+        readOnly
+        isCustomBreaks
+        colorBreaks={null}
+        colorUIConfig={{
+          ...DEFAULT_COLOR_UI,
+          customPalette: {...categoricalRange, name: 'Unsaved draft'},
+          colorRangeConfig: {...DEFAULT_COLOR_UI.colorRangeConfig, customBreaks: true}
+        }}
+        range={range}
+        dataset={dataset}
+        colorField={{name: 'value', type: 'string'} as Field}
+        ordinalDomain={['a', 'b', 'c']}
+        onScaleChange={onScaleChange}
+        setColorUI={setColorUI}
+        onApply={jest.fn()}
+        onCancel={jest.fn()}
+      />
+    </IntlWrapper>
+  );
+
+  expect(screen.getByText(label)).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Confirm'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Edit'})).not.toBeInTheDocument();
+  expect(onScaleChange).not.toHaveBeenCalled();
+  expect(setColorUI).not.toHaveBeenCalled();
+});
+
+test('read-only numeric breaks keep their histogram and omit drag handles', () => {
+  const Preview = ColorBreaksPanelFactory(
+    CustomPaletteFactory(),
+    ColumnStatsChartFactory(() => <div aria-label="Histogram" role="img" />)
+  );
+  const dataset = new KeplerTable({info: {id: 'values', label: 'Values'}, color: [0, 0, 0]});
+  const {container} = renderWithTheme(
+    <IntlWrapper>
+      <Preview
+        readOnly
+        isCustomBreaks
+        colorBreaks={colorMapToColorBreaks(numericRange.colorMap)}
+        colorUIConfig={DEFAULT_COLOR_UI}
+        range={numericRange}
+        dataset={dataset}
+        colorField={{name: 'value', type: 'real'} as Field}
+        histogramDomain={[0, 10]}
+        allBins={[
+          {x0: 0, x1: 5, count: 2, indexes: [0, 1]},
+          {x0: 5, x1: 10, count: 4, indexes: [2, 3, 4, 5]}
+        ]}
+        ordinalDomain={[]}
+        onScaleChange={jest.fn()}
+        setColorUI={jest.fn()}
+        onApply={jest.fn()}
+        onCancel={jest.fn()}
+      />
+    </IntlWrapper>
+  );
+
+  expect(screen.getByRole('img', {name: 'Histogram'})).toBeInTheDocument();
+  expect(container.querySelector('[draggable="true"]')).toBeNull();
 });
 
 test.each([

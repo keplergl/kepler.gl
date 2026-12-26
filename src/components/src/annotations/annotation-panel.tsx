@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useContext} from 'react';
+import React, {useCallback, useContext, useLayoutEffect, useRef} from 'react';
 import classnames from 'classnames';
 import styled from 'styled-components';
+import {color as parseColor} from 'd3-color';
 import {injectIntl, IntlShape} from 'react-intl';
 import {
   addAnnotation,
@@ -37,7 +38,6 @@ import {
   isAnnotationWithArm
 } from '@kepler.gl/constants';
 import {VisState} from '@kepler.gl/schemas';
-import {makePresentation, presentationTemplates} from '@kepler.gl/utils';
 import {getDataTimeTargets} from '../animation/data-time';
 import {getAnimationExportDuration} from '../modals/camera-tour-export';
 import {MapState} from '@kepler.gl/types';
@@ -75,6 +75,7 @@ import {
   StyledLayerConfigGroupAction
 } from '../side-panel/layer-panel/layer-config-group';
 import {
+  buildAnnotationEditorState,
   getCameraSnapshot,
   getViewportFromMapState,
   hexToRgb,
@@ -86,6 +87,7 @@ import {
   DEFAULT_ANNOTATION_LINE_STYLE,
   ANNOTATION_LINE_DASH_SCALE_RANGE,
   ANNOTATION_LINE_MARKER_SCALE_RANGE,
+  ANNOTATION_LINE_ARROW_RANGES,
   isDefaultAnnotationLineStyle,
   hasAnnotationLineMarker,
   DEFAULT_ANNOTATION_ELEVATION,
@@ -94,11 +96,13 @@ import {
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
   angleForTextPlacement,
+  getAnnotationTextColor,
   getSwipeAnnotationAnchor,
   isPointNearViewCenter,
   getTextPlacement,
   MapViewport
 } from './annotation-utils';
+import {DEFAULT_FONT_COLOR} from './lexical-editor/lexical-constants';
 import {MapViewStateContext} from '../map-view-state-context';
 import {cameraTransition} from '../camera-navigation';
 import {
@@ -233,6 +237,8 @@ const StyledAnnotationPanelContent = styled.div`
 `;
 
 const StyledAnnotationItemWrapper = styled.div`
+  /* Keep the full row height so a long list scrolls instead of squashing its items. */
+  flex-shrink: 0;
   font-size: 12px;
   border-radius: 1px;
   margin: 3px 16px;
@@ -595,11 +601,32 @@ function RulerSettings({
           {id: 'dashed', label: label('lineDashed', 'Dashed')},
           {id: 'dotted', label: label('lineDotted', 'Dotted')},
           {id: 'dashDot', label: label('lineDashDot', 'Dash-dot')},
-          {id: 'longDash', label: label('lineLongDash', 'Long dash')}
+          {id: 'longDash', label: label('lineLongDash', 'Long dash')},
+          {id: 'arrows', label: label('lineArrows', 'Arrows')}
         ],
         dash => patchLineStyle({dash: dash as AnnotationLineStyle['dash']})
       )}
-      {lineStyle.dash !== 'solid' ? (
+      {lineStyle.dash === 'arrows'
+        ? (
+            [
+              ['arrowScale', 'Arrow size'],
+              ['arrowWidth', 'Arrow width'],
+              ['arrowSpacing', 'Arrow spacing']
+            ] as const
+          ).map(([key, fallback]) =>
+            row(`line.${key}`, fallback, name => (
+              <CaptionMarginInput
+                label={name}
+                value={lineStyle[key] ?? 1}
+                min={ANNOTATION_LINE_ARROW_RANGES[key][0]}
+                max={ANNOTATION_LINE_ARROW_RANGES[key][1]}
+                step={0.25}
+                onChange={value => patchLineStyle({[key]: value})}
+              />
+            ))
+          )
+        : null}
+      {lineStyle.dash !== 'solid' && lineStyle.dash !== 'arrows' ? (
         <>
           {row('lineDashScale', 'Dash scale', name => (
             <CaptionMarginInput
@@ -857,6 +884,40 @@ function AnnotationConfigGroup({
   );
 }
 
+function TextColorSettings({
+  annotation,
+  intl,
+  onChange
+}: {
+  annotation: Annotation;
+  intl: IntlShape;
+  onChange: (changes: Partial<Annotation>) => void;
+}) {
+  const label = intl.formatMessage({
+    id: 'annotationManager.textColor',
+    defaultMessage: 'Text Color'
+  });
+  // Formatted text can hold any CSS color, such as rgba() from pasted content. The
+  // swatch shows it as is, while the palette needs an opaque hex color to start from.
+  const cssColor = getAnnotationTextColor(annotation) ?? DEFAULT_FONT_COLOR;
+  const hexColor = parseColor(cssColor)?.formatHex() ?? DEFAULT_FONT_COLOR;
+  return (
+    <StyledConfigRow>
+      <StyledConfigLabel>{label}</StyledConfigLabel>
+      <InlineColorPicker
+        label={label}
+        color={hexToRgb(hexColor)}
+        swatchColor={cssColor}
+        onSetColor={rgb =>
+          onChange({
+            editorState: buildAnnotationEditorState(annotation, {textColor: rgbToHex(rgb)})
+          })
+        }
+      />
+    </StyledConfigRow>
+  );
+}
+
 function AnnotationBackgroundSettings({
   annotation,
   intl,
@@ -899,8 +960,9 @@ function AnnotationBackgroundSettings({
         })
       }
     >
-      {row('backgroundColor', 'Background color', () => (
+      {row('backgroundColor', 'Background color', name => (
         <InlineColorPicker
+          label={name}
           color={hexToRgb(background.color)}
           disabled={!enabled}
           onSetColor={rgb => patch({color: rgbToHex(rgb)})}
@@ -1317,7 +1379,7 @@ function CaptionSettings({
           .filter(field => field.type === 'integer' || field.type === 'real')
           .map(field => ({
             id: JSON.stringify([table.id, field.name]),
-            label: table.label + ' / ' + field.name,
+            label: `${table.label} / ${field.name}`,
             field: field.name,
             dataId: table.id
           }))
@@ -1325,7 +1387,7 @@ function CaptionSettings({
   const metrics = layers.flatMap(layer =>
     (layer.getPresentationMetrics?.() ?? []).map(metric => ({
       id: JSON.stringify([layer.id, metric.id]),
-      label: layer.config.label + ' / ' + metric.label,
+      label: `${layer.config.label} / ${metric.label}`,
       layerId: layer.id,
       metric: metric.id
     }))
@@ -1337,7 +1399,7 @@ function CaptionSettings({
             ? [
                 {
                   id: JSON.stringify([filter.id, name]),
-                  label: label + ' / ' + bound,
+                  label: `${label} / ${bound}`,
                   readout: {type: 'range', filterId: filter.id, property: name} as const
                 }
               ]
@@ -1376,7 +1438,7 @@ function CaptionSettings({
     options: readonly T[],
     patch: (id: T) => void
   ) {
-    const id = annotation.id + '-readout-' + key;
+    const id = `${annotation.id}-readout-${key}`;
     return (
       <StyledConfigRow>
         <StyledConfigLabel id={id}>{title}</StyledConfigLabel>
@@ -1451,11 +1513,11 @@ function CaptionSettings({
       {annotation.kind !== AnnotationKind.RULER || annotation.showCustomText ? (
         <>
           <StyledConfigRow>
-            <StyledConfigLabel id={annotation.id + '-readout-content'}>
+            <StyledConfigLabel id={`${annotation.id}-readout-content`}>
               {label('content', 'Content')}
             </StyledConfigLabel>
             <StyledSelect
-              aria-labelledby={annotation.id + '-readout-content'}
+              aria-labelledby={`${annotation.id}-readout-content`}
               {...selectProps}
               options={sources}
               selectedItems={sources.find(
@@ -1488,11 +1550,11 @@ function CaptionSettings({
           {source?.type === 'aggregate' ? (
             <>
               <StyledConfigRow>
-                <StyledConfigLabel id={annotation.id + '-readout-field'}>
+                <StyledConfigLabel id={`${annotation.id}-readout-field`}>
                   {label('field', 'Field')}
                 </StyledConfigLabel>
                 <StyledSelect
-                  aria-labelledby={annotation.id + '-readout-field'}
+                  aria-labelledby={`${annotation.id}-readout-field`}
                   {...selectProps}
                   searchable
                   options={numeric}
@@ -1530,11 +1592,11 @@ function CaptionSettings({
             </>
           ) : source?.type === 'range' ? (
             <StyledConfigRow>
-              <StyledConfigLabel id={annotation.id + '-readout-range'}>
+              <StyledConfigLabel id={`${annotation.id}-readout-range`}>
                 {label('range', 'Filter bound')}
               </StyledConfigLabel>
               <StyledSelect
-                aria-labelledby={annotation.id + '-readout-range'}
+                aria-labelledby={`${annotation.id}-readout-range`}
                 {...selectProps}
                 searchable
                 options={ranges}
@@ -1550,11 +1612,11 @@ function CaptionSettings({
             </StyledConfigRow>
           ) : source?.type === 'layer' ? (
             <StyledConfigRow>
-              <StyledConfigLabel id={annotation.id + '-readout-metric'}>
+              <StyledConfigLabel id={`${annotation.id}-readout-metric`}>
                 {label('metric', 'Layer value')}
               </StyledConfigLabel>
               <StyledSelect
-                aria-labelledby={annotation.id + '-readout-metric'}
+                aria-labelledby={`${annotation.id}-readout-metric`}
                 {...selectProps}
                 searchable
                 options={metrics}
@@ -1671,6 +1733,10 @@ const StyledColorButtonWrapper = styled.div`
       color: ${props => props.theme.effectPanelTextMain};
       background-color: ${props => props.theme.inputBgdHover};
     }
+    &:focus-visible {
+      outline: 2px solid ${props => props.theme.textColorHl};
+      outline-offset: -2px;
+    }
     & > svg {
       margin-right: 0;
     }
@@ -1693,12 +1759,15 @@ const InlineColorPicker: React.FC<{
   color: [number, number, number];
   onSetColor: (value: [number, number, number]) => void;
   disabled?: boolean;
-}> = ({color, onSetColor, disabled = false}) => {
+  label?: string;
+  /** CSS color of the swatch, when it can differ from the palette's color. */
+  swatchColor?: string;
+}> = ({color, onSetColor, disabled = false, label, swatchColor}) => {
   const [isOpen, setIsOpen] = React.useState(false);
   const hexColor = React.useMemo(() => rgbToHex(color), [color]);
   const colorBlockStyle = React.useMemo(
-    () => ({width: 16, height: 16, backgroundColor: hexColor, borderRadius: 2}),
-    [hexColor]
+    () => ({width: 16, height: 16, backgroundColor: swatchColor ?? hexColor, borderRadius: 2}),
+    [hexColor, swatchColor]
   );
   const handleSelectColor = React.useCallback(
     (v: any) => {
@@ -1709,11 +1778,23 @@ const InlineColorPicker: React.FC<{
 
   return (
     <StyledColorButtonWrapper>
-      <Button disabled={disabled} onClick={() => setIsOpen(!isOpen)}>
+      <Button
+        disabled={disabled}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen && !disabled}
+        onClick={() => setIsOpen(!isOpen)}
+      >
         <div style={colorBlockStyle} />
         <ArrowDownSmall />
       </Button>
-      <Portaled top={0} left={0} isOpened={isOpen && !disabled} onClose={() => setIsOpen(false)}>
+      <Portaled
+        top={0}
+        left={0}
+        isOpened={isOpen && !disabled}
+        onClose={() => setIsOpen(false)}
+        modalProps={{contentLabel: label}}
+      >
         <StyledColorDropdown>
           <SingleColorPalette selectedColor={hexColor} onSelectColor={handleSelectColor} />
         </StyledColorDropdown>
@@ -1721,6 +1802,20 @@ const InlineColorPicker: React.FC<{
     </StyledColorButtonWrapper>
   );
 };
+
+/**
+ * Scroll `list` just enough to show `row`, unless the row's header is already fully visible.
+ * Sets the list's own scroll position because `scrollIntoView` also moves its ancestors.
+ */
+function scrollRowIntoList(list: HTMLElement, row: HTMLElement, header: HTMLElement) {
+  const listRect = list.getBoundingClientRect();
+  const headerRect = header.getBoundingClientRect();
+  if (headerRect.top >= listRect.top && headerRect.bottom <= listRect.bottom) return;
+  const rowRect = row.getBoundingClientRect();
+  const toTop = rowRect.top - listRect.top;
+  // Scrolling down stops once the whole row fits, or at its top if it is taller than the list.
+  list.scrollTop += toTop < 0 ? toTop : Math.min(toTop, rowRect.bottom - listRect.bottom);
+}
 
 // Types
 export type AnnotationManagerState = {
@@ -1753,6 +1848,15 @@ export default function AnnotationManagerFactory(): React.FC<any> {
     mapStateActions
   }) => {
     const {annotations, selectedAnnotationId} = visState;
+    const listRef = useRef<HTMLDivElement>(null);
+    const selectedRowRef = useRef<HTMLDivElement>(null);
+    const selectedHeaderRef = useRef<HTMLDivElement>(null);
+    // Depends on the id alone, so that editing the selected annotation does not scroll the list.
+    useLayoutEffect(() => {
+      if (listRef.current && selectedRowRef.current && selectedHeaderRef.current) {
+        scrollRowIntoList(listRef.current, selectedRowRef.current, selectedHeaderRef.current);
+      }
+    }, [selectedAnnotationId]);
     const {getInternalViewState} = useContext(MapViewStateContext);
     const addPlacement = React.useMemo((): Pick<Annotation, 'anchorPoint' | 'mapIndex'> | null => {
       const camera =
@@ -1777,26 +1881,6 @@ export default function AnnotationManagerFactory(): React.FC<any> {
     }, [mapState, getInternalViewState]);
 
     const durationMs = getAnimationExportDuration(visState) || 20000;
-    const [templatesOpen, setTemplatesOpen] = React.useState(false);
-    const applyTemplate = (template: (typeof presentationTemplates)[number]) => {
-      const dataset = Object.values(visState.datasets || {}).find(
-        table => !table.disableDataOperation
-      );
-      const items = makePresentation(
-        template,
-        dataset?.label || 'Map title',
-        dataset?.id,
-        durationMs
-      );
-      for (const item of items.reverse())
-        visStateActions.addAnnotation({
-          ...item,
-          ...(mapState.isSplit && mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE
-            ? {showOnBothMaps: true}
-            : {mapIndex: addPlacement?.mapIndex})
-        });
-      setTemplatesOpen(false);
-    };
 
     // Fly to a typed position that is off screen or near the edge of its map pane.
     const revealPoint = useCallback(
@@ -1948,43 +2032,18 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                 {intl.formatMessage({id: 'annotationManager.addAnnotation', defaultMessage: 'Add'})}
               </StyledAddButton>
             </StyledPanelHeaderRow>
-            <StyledAddButton
-              type="button"
-              aria-expanded={templatesOpen}
-              onClick={() => setTemplatesOpen(!templatesOpen)}
-            >
-              <FormattedMessage id="annotationManager.presentation" defaultMessage="Presentation" />
-            </StyledAddButton>
-            {templatesOpen ? (
-              <>
-                <StyledConfigRow>
-                  <StyledConfigLabel>
-                    <FormattedMessage
-                      id="annotationManager.templateHelp"
-                      defaultMessage="Add editable captions to this map"
-                    />
-                  </StyledConfigLabel>
-                </StyledConfigRow>
-                {presentationTemplates.map(template => (
-                  <StyledAddButton
-                    key={template}
-                    type="button"
-                    disabled={!addPlacement}
-                    onClick={() => applyTemplate(template)}
-                  >
-                    {template}
-                  </StyledAddButton>
-                ))}
-              </>
-            ) : null}
           </StyledAnnotationPanelHeader>
-          <StyledAnnotationPanelContent>
+          <StyledAnnotationPanelContent ref={listRef}>
             {annotations.map(annotation => {
               const isSelected = annotation.id === selectedAnnotationId;
               const textPlacement = getTextPlacement(annotation);
               return (
-                <StyledAnnotationItemWrapper key={annotation.id}>
+                <StyledAnnotationItemWrapper
+                  key={annotation.id}
+                  ref={isSelected ? selectedRowRef : undefined}
+                >
                   <StyledAnnotationItemHeader
+                    ref={isSelected ? selectedHeaderRef : undefined}
                     $active={isSelected}
                     onClick={() => handleSelectAnnotation(annotation.id)}
                   >
@@ -2190,12 +2249,23 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                               })}
                             </StyledConfigLabel>
                             <InlineColorPicker
+                              label={intl.formatMessage({
+                                id: 'annotationManager.color',
+                                defaultMessage: 'Color'
+                              })}
                               color={hexToRgb(annotation.lineColor)}
                               onSetColor={rgb => handleChangeLineColor(annotation.id, rgb)}
                             />
                           </StyledConfigRow>
                         </>
                       ) : null}
+                      <TextColorSettings
+                        annotation={annotation}
+                        intl={intl}
+                        onChange={changes =>
+                          visStateActions.updateAnnotation(annotation.id, changes)
+                        }
+                      />
                       {annotation.kind === AnnotationKind.RULER ? (
                         <>
                           <StyledConfigRow>

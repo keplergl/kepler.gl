@@ -21,6 +21,7 @@ import {transformTranslate} from '@turf/transform-translate';
 import {InteractionConfig, LayerCallbacks, MapState, TimeRangeFilter} from '@kepler.gl/types';
 
 import {projectDataTimeFrame} from '../animation/data-time-frame';
+import type {MapContainerProps} from '../map-container';
 import {
   CustomGlobeBasemap,
   getCustomGlobeBasemapLayers,
@@ -131,7 +132,10 @@ export function getTimeRangeFilterKeyframes({
         // Hubble's interval evaluator returns the start of the current segment.
         // A terminal hold gives the last bin its own segment instead of leaving
         // the animation on the penultimate bin through the end of the recording.
-        keyframes: [...bins, bins[bins.length - 1]].map(bin => ({value: [bin.x0, bin.x1]})),
+        // Time filters include both endpoints; histogram bins exclude x1.
+        keyframes: [...bins, bins[bins.length - 1]].map(bin => ({
+          value: [bin.x0, Math.max(bin.x0, bin.x1 - 1)]
+        })),
         easings: hold
       };
     }
@@ -154,7 +158,8 @@ export function getStaticMapProps(
   keplerState: KeplerState,
   onViewChange: (viewState: Record<string, any>) => void,
   mapboxApiAccessToken: string,
-  mapboxApiUrl: string = DEFAULT_MAPBOX_API_URL
+  mapboxApiUrl: string = DEFAULT_MAPBOX_API_URL,
+  transformRequest?: MapContainerProps['transformRequest']
 ): Record<string, any> {
   const currentStyle = keplerState.mapStyle?.mapStyles?.[keplerState.mapStyle.styleType];
   const accessToken = currentStyle?.accessToken || mapboxApiAccessToken;
@@ -182,7 +187,7 @@ export function getStaticMapProps(
     preserveDrawingBuffer: true,
     mapboxApiAccessToken: accessToken,
     mapboxApiUrl,
-    transformRequest: mapboxTransformRequest,
+    transformRequest: transformRequest ?? mapboxTransformRequest,
     mapStyle: bottomMapStyle,
     onViewportChange: onViewChange,
     mapLib: import('maplibre-gl')
@@ -228,6 +233,21 @@ function getHubbleParameters(keplerState: KeplerState): Record<string, any> {
   return getLayerBlendingParameters(keplerState.visState.layerBlending);
 }
 
+/**
+ * Same rule as the live globe in map-container: deck-wide blending would also
+ * apply to the globe's own layers (atmosphere, surface, depth disk), so only the
+ * data layers receive it, through `mapState.layerParameters`. `normal` is omitted
+ * because it would override intentional `blend: false` settings.
+ */
+function getGlobeDataLayerState(keplerState: KeplerState): KeplerState {
+  const {layerBlending} = keplerState.visState;
+  if (!layerBlending || layerBlending === 'normal') return keplerState;
+  return {
+    ...keplerState,
+    mapState: {...keplerState.mapState, layerParameters: getHubbleParameters(keplerState)}
+  };
+}
+
 export function getHubbleDeckGlProps(
   keplerState: KeplerState,
   mapboxApiAccessToken: string,
@@ -259,7 +279,7 @@ export function getHubbleDeckGlProps(
     globe,
     zoom: keplerState.mapState.zoom - (keplerState.mapState.zoomOffset || 0)
   });
-  const dataLayers = computeDeckLayers(keplerState, {
+  const dataLayers = computeDeckLayers(getGlobeDataLayerState(keplerState), {
     primaryMap: true,
     mapboxApiAccessToken,
     mapboxApiUrl
@@ -287,10 +307,8 @@ export function getHubbleDeckGlProps(
   };
 
   return {
-    parameters: {
-      ...getHubbleParameters(keplerState),
-      cull: true
-    },
+    // Blending goes to the data layers only, see getGlobeDataLayerState.
+    parameters: {cull: true},
     // Match the interactive globe controller bounds so panning/zoom feels the
     // same in the preview as on the main map.
     controller: {
@@ -420,7 +438,7 @@ export function getGlobeExportLayers(
   // Same as hubble createKeplerLayers: fold the animated camera into mapState so
   // zoom-dependent props (scatterplot radiusScale) update each frame.
   const dataLayers = computeDeckLayers(
-    frameState,
+    getGlobeDataLayerState(frameState),
     {
       mapIndex,
       primaryMap: mapIndex === 0,

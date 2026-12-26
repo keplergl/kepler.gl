@@ -34,7 +34,6 @@ import {
   moveRulerVertex,
   removeRulerVertex
 } from './annotation-utils';
-// @ts-ignore Experimental export is missing from the repository's deck.gl type augmentation.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 
 const annotation: Annotation = {
@@ -520,6 +519,105 @@ describe('ruler line style', () => {
     expect(part(container, 'ruler-start-marker')).not.toBeNull();
     expect(part(container, 'ruler-end-marker')).not.toBeNull();
     expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
+  });
+
+  /** Tip, base corners and middle of each arrow drawn in place of a line. */
+  const arrows = (container: HTMLElement) =>
+    (part(container, 'ruler-arrows')?.getAttribute('d') ?? '')
+      .split('Z')
+      .filter(d => d.trim())
+      .map(d => {
+        const [tx, ty, ax, ay, bx, by] = (d.match(/-?[\d.]+/g) ?? []).map(Number);
+        const tail = [(ax + bx) / 2, (ay + by) / 2];
+        return {
+          tip: [tx, ty],
+          tail,
+          breadth: Math.hypot(ax - bx, ay - by),
+          angle: Math.round((Math.atan2(ty - tail[1], tx - tail[0]) * 180) / Math.PI)
+        };
+      });
+  const arrowStyle = {dash: 'arrows', cap: 'round', dashScale: 1} as const;
+
+  test('replaces the line with arrows pointing from the first point to the last', () => {
+    const container = renderLine({...ruler, lineStyle: arrowStyle});
+    expect(line(container)).toBeNull();
+    expect(part(container, 'ruler-arrows')).toHaveAttribute('fill', '#ffffff');
+    const drawn = arrows(container);
+    // 9px arrows with 9px gaps on a 100px line.
+    expect(drawn).toHaveLength(6);
+    expect(drawn.every(({angle}) => angle === 0)).toBe(true);
+    expect(drawn[0].tail).toEqual([0, 0]);
+    expect(drawn[5].tip).toEqual([100, 0]);
+  });
+
+  test('sizes, widens and spaces arrows independently', () => {
+    const draw = (style: object) =>
+      arrows(renderLine({...ruler, lineStyle: {...arrowStyle, ...style}}));
+    const [base] = draw({});
+    const [large] = draw({arrowScale: 2});
+    const [wide] = draw({arrowWidth: 2});
+    expect(large.tip[0]).toBeCloseTo(base.tip[0] * 2);
+    expect(large.breadth).toBeCloseTo(base.breadth * 2);
+    expect(wide.tip[0]).toBeCloseTo(base.tip[0]);
+    expect(wide.breadth).toBeCloseTo(base.breadth * 2);
+    expect(draw({arrowSpacing: 4}).length).toBeLessThan(draw({}).length);
+    expect(draw({arrowSpacing: 0}).length).toBeGreaterThan(draw({}).length);
+  });
+
+  test('turns arrows with a multi-segment path', () => {
+    const drawn = arrows(
+      renderLine({...ruler, waypoints: [[1, 0]], endPoint: [1, 1], lineStyle: arrowStyle})
+    );
+    expect(drawn[0].angle).toBe(0);
+    expect(drawn[drawn.length - 1].angle).toBe(90);
+    expect(drawn[drawn.length - 1].tip).toEqual([100, 100]);
+  });
+
+  test('keeps arrows clear of an end marker', () => {
+    const container = renderLine({...ruler, lineStyle: {...arrowStyle, endMarker: 'arrow'}});
+    const drawn = arrows(container);
+    expect(part(container, 'ruler-end-marker')).not.toBeNull();
+    expect(drawn[drawn.length - 1].tip[0]).toBeLessThan(100 - 9);
+  });
+
+  test('draws no arrow that would not fit beside an end marker', () => {
+    const container = renderLine({
+      ...ruler,
+      endPoint: [0.2, 0],
+      lineStyle: {...arrowStyle, arrowScale: 5, arrowSpacing: 0, endMarker: 'arrow'}
+    });
+    expect(part(container, 'ruler-end-marker')).not.toBeNull();
+    expect(arrows(container)).toHaveLength(0);
+  });
+
+  test('ends on the last point, along a last segment shorter than an arrow', () => {
+    const drawn = arrows(
+      renderLine({...ruler, waypoints: [[1, 0]], endPoint: [0.96, 0], lineStyle: arrowStyle})
+    );
+    const last = drawn[drawn.length - 1];
+    expect(last.tip).toEqual([96, 0]);
+    expect(Math.abs(last.angle)).toBe(180);
+    expect(drawn[0].tail).toEqual([0, 0]);
+    expect(drawn[0].angle).toBe(0);
+  });
+
+  test('draws one arrow on a very short ruler and none on coincident points', () => {
+    expect(arrows(renderLine({...ruler, endPoint: [0.02, 0], lineStyle: arrowStyle}))).toHaveLength(
+      1
+    );
+    const coincident = renderLine({...ruler, endPoint: [0, 0], lineStyle: arrowStyle});
+    expect(arrows(coincident)).toHaveLength(0);
+    expect(coincident.innerHTML).not.toMatch(/NaN|Infinity/);
+  });
+
+  test('draws only on-screen arrows of a line far longer than the view', () => {
+    const zoomed: MapViewport = {
+      ...projected,
+      project: ([lng, lat]) => [(lng - 0.5) * 1e8, lat * 1e8 + 100]
+    };
+    const drawn = arrows(renderLine({...ruler, lineStyle: arrowStyle}, zoomed));
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.length).toBeLessThan(200);
   });
 
   test('marks only the visible end of a globe ruler, along its surface arc', () => {

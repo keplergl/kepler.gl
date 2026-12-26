@@ -133,8 +133,17 @@ export const ANNOTATION_LINE_MARKERS: readonly AnnotationLineMarker[] = [
 
 export const ANNOTATION_LINE_MARKER_SCALE_RANGE: readonly [number, number] = [0.5, 4];
 
+/** Allowed values of the settings that apply only to a line drawn as arrows. */
+export const ANNOTATION_LINE_ARROW_RANGES: Readonly<
+  Record<'arrowScale' | 'arrowWidth' | 'arrowSpacing', readonly [number, number]>
+> = {
+  arrowScale: [0.5, 5],
+  arrowWidth: [0.25, 3],
+  arrowSpacing: [0, 10]
+};
+
 /** Visible dash and gap lengths, in multiples of the line width. */
-const DASH_PATTERNS: Record<Exclude<AnnotationLineStyle['dash'], 'solid'>, number[]> = {
+const DASH_PATTERNS: Record<Exclude<AnnotationLineStyle['dash'], 'solid' | 'arrows'>, number[]> = {
   dashed: [4, 2],
   dotted: [1, 1.5],
   dashDot: [4, 2, 1, 2],
@@ -148,7 +157,9 @@ export function normalizeAnnotationLineStyle(value: unknown): AnnotationLineStyl
   const dash = input.dash;
   if (
     typeof dash === 'string' &&
-    (dash === 'solid' || Object.prototype.hasOwnProperty.call(DASH_PATTERNS, dash))
+    (dash === 'solid' ||
+      dash === 'arrows' ||
+      Object.prototype.hasOwnProperty.call(DASH_PATTERNS, dash))
   )
     style.dash = dash;
   const [minScale, maxScale] = ANNOTATION_LINE_DASH_SCALE_RANGE;
@@ -174,6 +185,14 @@ export function normalizeAnnotationLineStyle(value: unknown): AnnotationLineStyl
     input.markerScale! <= maxMarkerScale
   )
     style.markerScale = input.markerScale;
+  if (style.dash === 'arrows') {
+    for (const key of ['arrowScale', 'arrowWidth', 'arrowSpacing'] as const) {
+      const value = input[key];
+      const [min, max] = ANNOTATION_LINE_ARROW_RANGES[key];
+      if (Number.isFinite(value) && value !== 1 && value! >= min && value! <= max)
+        style[key] = value;
+    }
+  }
   return style;
 }
 
@@ -188,7 +207,7 @@ export function isDefaultAnnotationLineStyle(style: AnnotationLineStyle | undefi
 }
 
 /**
- * SVG stroke-dasharray for a line style, or undefined for a solid line. Round caps
+ * SVG stroke-dasharray for a line style, or undefined for a solid line or arrows. Round caps
  * extend each dash by half the line width at both ends, so dashes are shortened and
  * gaps lengthened by one width to keep the visible pattern; a dotted line with
  * round caps becomes round dots.
@@ -197,7 +216,7 @@ export function getAnnotationLineDashArray(
   style: AnnotationLineStyle | undefined,
   lineWidth: number
 ): string | undefined {
-  if (!style || style.dash === 'solid') return undefined;
+  if (!style || style.dash === 'solid' || style.dash === 'arrows') return undefined;
   const pattern = DASH_PATTERNS[style.dash];
   if (!pattern) return undefined;
   // A zero or invalid width has no visible stroke; keep a usable pattern for it.

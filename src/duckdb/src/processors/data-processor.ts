@@ -84,6 +84,11 @@ export function fieldTypeToColumnType(fieldType: string): string | null {
       return COLUMN_TYPES.INTEGER;
     case ALL_FIELD_TYPES.real:
       return COLUMN_TYPES.FLOAT;
+    // Stored as text, the same as DuckDB detects them in an uploaded CSV.
+    case ALL_FIELD_TYPES.h3:
+    case ALL_FIELD_TYPES.array:
+    case ALL_FIELD_TYPES.object:
+    case ALL_FIELD_TYPES.point:
     case ALL_FIELD_TYPES.string:
       return COLUMN_TYPES.VARCHAR;
     case ALL_FIELD_TYPES.timestamp:

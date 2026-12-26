@@ -5,7 +5,6 @@ import React from 'react';
 import {act, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {WebMercatorViewport} from '@deck.gl/core';
-// @ts-ignore Experimental export is missing from the repository's deck.gl type augmentation.
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {AnnotationKind} from '@kepler.gl/constants';
 import {theme} from '@kepler.gl/styles';

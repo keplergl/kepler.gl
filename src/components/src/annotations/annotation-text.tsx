@@ -13,6 +13,7 @@ import {
 } from '@kepler.gl/utils';
 import {
   getAnnotationTextBoxStyle,
+  getAnnotationTextColor,
   getRulerDistanceLabel,
   getVerticalScaleGeometry,
   firstTextNode,
@@ -20,6 +21,7 @@ import {
   makeMarker,
   RulerAnnotationMarker,
   getRulerLineMarkerGeometry,
+  getRulerArrowSize,
   getRulerDimensionOffset,
   isPointVisibleOnGlobe,
   MapViewport
@@ -322,12 +324,15 @@ const AnnotationText: FC<AnnotationTextProps> = ({
           const {lineStyle, lineWidth} = annotation;
           // A dimension line moves the markers off the endpoint the label stays attached to.
           const {dy} = getRulerDimensionOffset(annotation as RulerAnnotation, marker);
-          // Lift a label above an end marker, whichever way the marker points.
+          // Lift a label above an end marker or arrow, whichever way the marker points.
           const clearance = (end: AnnotationLineMarker | undefined) => {
             const geometry = getRulerLineMarkerGeometry(end, lineWidth, lineStyle);
-            return geometry
-              ? Math.max(ENDPOINT_LABEL_GAP, geometry.extent + 4 - dy)
-              : ENDPOINT_LABEL_GAP;
+            const arrow = getRulerArrowSize(lineWidth, lineStyle);
+            const extent = Math.max(
+              geometry?.extent ?? 0,
+              arrow ? Math.hypot(arrow.length, arrow.half) : 0
+            );
+            return extent ? Math.max(ENDPOINT_LABEL_GAP, extent + 4 - dy) : ENDPOINT_LABEL_GAP;
           };
           return [
             {
@@ -449,7 +454,10 @@ const AnnotationText: FC<AnnotationTextProps> = ({
             </LexicalRichTextEditor>
           ) : null}
           {distanceText ? (
-            <StyledRulerDistance data-annotation-part="distance">
+            <StyledRulerDistance
+              data-annotation-part="distance"
+              style={{color: getAnnotationTextColor(annotation)}}
+            >
               {styledRuler ? (
                 <LexicalRichTextEditor
                   key={JSON.stringify([distanceText, formattedDistance])}

@@ -336,6 +336,9 @@ MapContainerFactory.deps = [MapPopoverFactory, MapControlFactory, EditorFactory,
 type MapboxStyle = string | object | undefined;
 type PropSelector<R> = Selector<MapContainerProps, R>;
 
+/** The computed deck.gl props supplied to an embedder before rendering. */
+export type MapDeckRenderProps = Record<string, unknown> & {layers: DeckLayer[]};
+
 export interface MapContainerProps {
   visState: VisState;
   mapState: MapState;
@@ -401,7 +404,7 @@ export interface MapContainerProps {
   children?: React.ReactNode;
   deckRenderCallbacks?: {
     onDeckLoad?: () => void;
-    onDeckRender?: (deckProps: Record<string, unknown>) => Record<string, unknown> | null;
+    onDeckRender?: (deckProps: MapDeckRenderProps) => Record<string, unknown> | null;
     onDeckAfterRender?: (deckProps: Record<string, unknown>) => any;
   };
 
@@ -2022,6 +2025,8 @@ export default function MapContainerFactory(
         views,
         layers: finalDeckGlLayers,
         effects,
+        // Hides the far side of the globe. Recent versions of GlobeView cull on their own, but
+        // deck.gl 9.3.1, which host apps can pin, and custom views rely on this.
         parameters: isGlobeMode ? {cull: true} : getLayerBlendingParameters(visState.layerBlending)
       };
 

@@ -66,7 +66,7 @@ import {
   AnimationConfig,
   RGBColor
 } from '@kepler.gl/types';
-import {default as KeplerTable, Datasets} from '@kepler.gl/table';
+import {default as KeplerTable, Datasets, type GpuFilter} from '@kepler.gl/table';
 import {DataContainerInterface} from '@kepler.gl/utils';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {ScenegraphLayer as DeckScenegraphLayer} from '@deck.gl/mesh-layers';
@@ -788,13 +788,43 @@ export default class TripLayer extends Layer {
       valueAccessor
     );
 
+    const hasVertexFilter =
+      this.config.columnMode === COLUMN_MODE_TABLE &&
+      Object.values(gpuFilter.filterValueUpdateTriggers).some(Boolean);
+
     return {
       data,
       getFilterValue,
+      ...(hasVertexFilter && {
+        getModelFilterValue: this._getModelFilterValueGetter(gpuFilter, dataContainer)
+      }),
       getPath: d => d.geometry.coordinates,
       getTimestamps: d => this._getTimestamps(d),
       textLabels,
       ...accessors
+    };
+  }
+
+  private _getModelFilterValueGetter(gpuFilter: GpuFilter, dataContainer: DataContainerInterface) {
+    // A trail needs a value for each vertex. Each model instance only needs one value:
+    // the playhead itself for the trip's timestamp, or the row it last reached for other fields.
+    const getVertexFilterValue = gpuFilter.filterValueAccessor(dataContainer)(
+      undefined,
+      (_container, {feature, index, currentTime}) =>
+        (field: Field) =>
+          // A time filter synced with the layer timeline starts or ends exactly at the playhead,
+          // so the timestamp of either neighboring row can fall outside of it.
+          field.fieldIdx === this.config.columns.timestamp?.fieldIdx
+            ? currentTime
+            : field.valueAccessor(feature.properties.values[index])
+    );
+
+    return (feature, animationConfig: AnimationConfig) => {
+      const {idx, advancement} = this._findDatumForFeatureByTime(feature, animationConfig, false);
+      // The lookup returns the segment end. Trail segments are filtered by their start vertex,
+      // so use the same row until the playhead reaches the end.
+      const index = idx > 0 && advancement !== 1 ? idx - 1 : Math.max(0, idx);
+      return getVertexFilterValue({feature, index, currentTime: animationConfig.currentTime});
     };
   }
 
@@ -991,10 +1021,12 @@ export default class TripLayer extends Layer {
       layers.push(
         new DeckScenegraphLayer({
           ...baseLayerProps,
-          // gpu data filtering is not supported at the moment in scenegraphLayer https://github.com/visgl/deck.gl/issues/8099
-          extensions: [],
           id: `${layerProps.id}-scenegraph`,
           ...data,
+          onFilteredItemsChange: undefined,
+          getFilterValue: data.getModelFilterValue
+            ? feature => data.getModelFilterValue(feature, animationConfig)
+            : data.getFilterValue,
           wrapLongitude: !useShortestPath,
           opacity: 1.0,
           fetch: fetchGltf,
@@ -1002,7 +1034,7 @@ export default class TripLayer extends Layer {
           getColor: this._getColorGetter(data, animationConfig),
           getPosition,
           getTranslation: SCENEGRAPH_DEFAULT_TRANSITION,
-          getTransformMatrix: this._getTransformMatrixGetter(animationConfig),
+          getTransformMatrix: this._getTransformMatrixGetter(animationConfig, globe),
           _lighting: 'pbr',
           _animations: {
             '*': {speed: 5}
@@ -1010,6 +1042,7 @@ export default class TripLayer extends Layer {
           parameters: {depthTest: true, blend: false, ...(mapState?.layerParameters ?? {})},
           updateTriggers: {
             getTransformMatrix: {
+              globe,
               currentTime: animationConfig.currentTime,
               useShortestPath,
               rollField,
@@ -1042,7 +1075,10 @@ export default class TripLayer extends Layer {
               useShortestPath,
               currentTime: animationConfig.currentTime
             },
-            getFilterValue: gpuFilter.filterValueUpdateTriggers
+            getFilterValue: {
+              ...gpuFilter.filterValueUpdateTriggers,
+              ...(data.getModelFilterValue && {currentTime: animationConfig.currentTime})
+            }
           }
         })
       );
@@ -1091,7 +1127,7 @@ export default class TripLayer extends Layer {
     return scenegraph;
   }
 
-  _getTransformMatrixGetter(animationConfig: AnimationConfig) {
+  _getTransformMatrixGetter(animationConfig: AnimationConfig, globe = false) {
     const scenegraph = this._getScenegraph();
     const {
       visConfig: {adjustRoll = 0, adjustPitch = 0, adjustYaw = 0, sizeScale = 1}
@@ -1115,7 +1151,9 @@ export default class TripLayer extends Layer {
         yaw = this._getYaw(dataForTime, feature.geometry.coordinates);
       }
 
-      const q2 = toQuaternion(roll, -pitch, yaw);
+      // In globe view deck.gl points a model's local x west and y south, instead of east and north.
+      // Yaw is the outermost rotation, so half a turn here corrects the heading and keeps z up.
+      const q2 = toQuaternion(roll, -pitch, yaw + (globe ? 180 : 0));
       // @ts-ignore
       q2.multiply(q);
 

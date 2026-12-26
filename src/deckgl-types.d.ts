@@ -20,6 +20,7 @@ declare module '@deck.gl/core' {
   export {default as LayerExtension} from '@deck.gl/core/dist/lib/layer-extension';
   export {default as Viewport} from '@deck.gl/core/dist/viewports/viewport';
   export {default as WebMercatorViewport} from '@deck.gl/core/dist/viewports/web-mercator-viewport';
+  export {default as _GlobeViewport} from '@deck.gl/core/dist/viewports/globe-viewport';
   export {default as MapView} from '@deck.gl/core/dist/views/map-view';
   export {default as View} from '@deck.gl/core/dist/views/view';
   export {default as LinearInterpolator} from '@deck.gl/core/dist/transitions/linear-interpolator';

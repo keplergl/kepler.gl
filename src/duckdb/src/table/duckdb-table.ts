@@ -161,11 +161,16 @@ export class KeplerGlDuckDbTable extends KeplerTable {
           field.type === ALL_FIELD_TYPES.timestamp &&
           field.format === 'X' &&
           explicitDuckDBColumnType === 'VARCHAR';
-        const duckDBColumnType = savedGeometryColumn
-          ? 'VARCHAR'
-          : savedArrowTimestamp
-          ? 'TIMESTAMP'
-          : explicitDuckDBColumnType ?? fieldTypeToColumnType(field.type);
+        // Keep WKT and GeoJSON values as text, the same as an uploaded CSV. A GEOMETRY
+        // column needs the spatial extension and can't be read from GeoJSON.
+        const textGeometry =
+          field.type === ALL_FIELD_TYPES.geojson && explicitDuckDBColumnType === undefined;
+        const duckDBColumnType =
+          savedGeometryColumn || textGeometry
+            ? 'VARCHAR'
+            : savedArrowTimestamp
+            ? 'TIMESTAMP'
+            : explicitDuckDBColumnType ?? fieldTypeToColumnType(field.type);
 
         if (!duckDBColumnType) {
           throw new Error(
@@ -349,6 +354,9 @@ export class KeplerGlDuckDbTable extends KeplerTable {
           format = DATASET_FORMATS.arrow;
         }
       }
+
+      // processCsvData has already parsed csv into rows. Pasted CSV and maps saved from it use this tag.
+      if (format === DATASET_FORMATS.csv) format = DATASET_FORMATS.row;
 
       const hasSavedGeoJsonRows = format === DATASET_FORMATS.geojson && Array.isArray(data.rows);
       let importDetails: ImportDataToDuckResult | undefined;

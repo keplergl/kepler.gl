@@ -4,7 +4,8 @@
 import {
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION,
-  getViewportFromMapState
+  getViewportFromMapState,
+  presentationTemplates
 } from '@kepler.gl/utils';
 
 import React, {useContext} from 'react';
@@ -18,6 +19,8 @@ import {FlyToInterpolator} from '@deck.gl/core';
 
 import {AnnotationKind, MapSplitMode} from '@kepler.gl/constants';
 import {
+  describeAnnotationText,
+  getAnnotationText,
   DEFAULT_RULER_STYLE,
   DEFAULT_RULER_SMOOTHING,
   DEFAULT_RULER_CURVATURE
@@ -163,14 +166,6 @@ describe('AnnotationManager placement', () => {
     bearing: 30
   };
 
-  test('keeps right and left dashboard captions visible across the swipe divider', () => {
-    const {store} = renderSplitPanel({...swipeMap, swipeComparePercentage: 50});
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: 'Dashboard'}));
-    const items = store.getActions().map(action => action.config);
-    expect(items).toHaveLength(4);
-    expect(items.every(item => item.showOnBothMaps)).toBe(true);
-  });
   test.each([
     [25, 200],
     [75, 600]
@@ -492,6 +487,146 @@ describe('AnnotationManager type icons', () => {
   });
 });
 
+test('a long annotation list scrolls instead of squashing its rows', () => {
+  const state = makeState(true, true);
+  const [ruler] = state.visState.annotations;
+  state.visState.annotations = Array.from({length: 15}, (_, index) => ({
+    ...ruler,
+    id: `ruler-${index + 1}`,
+    label: `Annotation ${index + 1}`
+  }));
+  const {container} = renderWithTheme(
+    <IntlWrapper>
+      <Provider store={mockStore(state)}>
+        <AnnotationManager />
+      </Provider>
+    </IntlWrapper>
+  );
+
+  // jsdom has no layout, so check the styles that decide between shrinking and scrolling.
+  const rows = Array.from(
+    container.querySelectorAll('.annotation-panel__header__actions'),
+    (actions: Element) => actions.parentElement?.parentElement as HTMLElement
+  );
+  expect(rows).toHaveLength(15);
+  for (const row of rows) {
+    expect(row).toHaveStyle({flexShrink: '0'});
+  }
+  expect(rows[0].parentElement).toHaveStyle({overflowY: 'auto'});
+});
+
+describe('Scrolling the selected annotation into view', () => {
+  const LIST_TOP = 100;
+  const LIST_HEIGHT = 200;
+  const HEADER_HEIGHT = 40;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** Renders 15 rows with a stand-in for layout, which jsdom does not have. */
+  function renderList(settingsHeight = 100) {
+    const [ruler] = makeState(true, true).visState.annotations;
+    const initialState = {
+      visState: {
+        ...INITIAL_VIS_STATE,
+        annotations: Array.from({length: 15}, (_, index) => ({
+          ...ruler,
+          id: `ruler-${index + 1}`,
+          label: `Annotation ${index + 1}`
+        }))
+      } as ReturnType<typeof visStateReducer>,
+      mapState: INITIAL_MAP_STATE
+    };
+    const store = createStore(
+      (state: typeof initialState = initialState, action: AnyAction): typeof initialState => ({
+        ...state,
+        visState: visStateReducer(state.visState, action as Parameters<typeof visStateReducer>[1])
+      })
+    );
+    const {container} = renderWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    const list = container.querySelector('.annotation-panel__header__actions')?.parentElement
+      ?.parentElement?.parentElement as HTMLElement;
+
+    const makeRect = (top: number, height: number) =>
+      ({top, height, bottom: top + height} as DOMRect);
+    const rowHeight = (row: Element) =>
+      HEADER_HEIGHT + (row.childElementCount > 1 ? settingsHeight : 0);
+    jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this === list) return makeRect(LIST_TOP, LIST_HEIGHT);
+        const rows = Array.from(list.children);
+        const index = rows.findIndex(row => row.contains(this));
+        if (index < 0) return makeRect(0, 0);
+        const top = rows
+          .slice(0, index)
+          .reduce((y, row) => y + rowHeight(row), LIST_TOP - list.scrollTop);
+        const height = this === rows[index] ? rowHeight(rows[index]) : HEADER_HEIGHT;
+        return makeRect(top, height);
+      });
+
+    const dispatch = (action: AnyAction) => act(() => void store.dispatch(action));
+    return {list, dispatch};
+  }
+
+  test.each([
+    ['added', () => VisStateActions.addAnnotation({anchorPoint: [0, 0]})],
+    ['duplicated', () => VisStateActions.duplicateAnnotation('ruler-12')]
+  ])('scrolls up to the %s annotation', (_, makeAction) => {
+    const {list, dispatch} = renderList();
+    list.scrollTop = 400;
+    dispatch(makeAction());
+    expect(list.scrollTop).toBe(0);
+  });
+
+  test('scrolls down until the row and its settings fit', () => {
+    const {list, dispatch} = renderList();
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-10'));
+    // Nine headers, then the 140px selected row, end at the bottom of the 200px list.
+    expect(list.scrollTop).toBe(9 * HEADER_HEIGHT + 140 - LIST_HEIGHT);
+  });
+
+  test('keeps the header visible when the row is taller than the list', () => {
+    const {list, dispatch} = renderList(500);
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-10'));
+    expect(list.scrollTop).toBe(9 * HEADER_HEIGHT);
+  });
+
+  test('stays put when the row is already visible or the selection is cleared', () => {
+    const {list, dispatch} = renderList();
+    list.scrollTop = 110;
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-5'));
+    expect(list.scrollTop).toBe(110);
+    dispatch(VisStateActions.setSelectedAnnotation(null));
+    expect(list.scrollTop).toBe(110);
+  });
+
+  test('does not scroll again when the selected annotation is edited', () => {
+    const {list, dispatch} = renderList();
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-10'));
+    list.scrollTop = 0;
+    dispatch(VisStateActions.updateAnnotation('ruler-10', {label: 'Renamed'}));
+    expect(screen.getByText('Renamed')).toBeInTheDocument();
+    expect(list.scrollTop).toBe(0);
+  });
+
+  test('moves only the list, not the containers around it', () => {
+    const {list, dispatch} = renderList();
+    dispatch(VisStateActions.setSelectedAnnotation('ruler-10'));
+    expect(list.scrollTop).toBeGreaterThan(0);
+    for (let element = list.parentElement; element; element = element.parentElement) {
+      expect(element.scrollTop).toBe(0);
+    }
+  });
+});
+
 test('text annotations do not offer unused line styling', () => {
   const state = makeState(true, true);
   Object.assign(state.visState.annotations[0], {kind: AnnotationKind.TEXT});
@@ -737,29 +872,15 @@ describe('AnnotationManager selectors', () => {
     expect(store.getActions()).toEqual([]);
   });
 
-  test.each([
-    ['Minimal', 2],
-    ['Editorial', 6],
-    ['Dashboard', 4],
-    ['Cinematic', 3]
-  ] as const)('adds editable %s annotations without replacing existing ones', (template, n) => {
-    const store = renderCaption();
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: template}));
-    const actions = store.getActions();
-    expect(actions).toHaveLength(n);
-    for (const action of actions) {
-      expect(action.type).toEqual(VisStateActions.addAnnotation().type);
-      expect(action.config).toMatchObject({
-        kind: AnnotationKind.TEXT,
-        viewport: {anchor: expect.any(String)},
-        editorState: {root: {type: 'root'}}
-      });
+  test('does not offer presentation templates', () => {
+    renderCaption();
+    expect(screen.getByRole('button', {name: 'Add'})).toBeInTheDocument();
+    for (const name of ['Presentation', ...presentationTemplates]) {
+      expect(screen.queryByRole('button', {name})).not.toBeInTheDocument();
     }
-    if (template === 'Dashboard')
-      expect(actions.some(action => action.config.readout?.dataId === 'first')).toBe(true);
   });
-  test('manual and template progress use the layer-only export duration', () => {
+
+  test('progress uses the layer-only export duration', () => {
     const layers = [
       {
         id: 'l',
@@ -787,14 +908,6 @@ describe('AnnotationManager selectors', () => {
     expect(store.getActions()[0]).toEqual(
       VisStateActions.updateAnnotation('ruler-1', {readout: {type: 'progress', durationMs: 10000}})
     );
-    fireEvent.click(screen.getByRole('button', {name: 'Presentation'}));
-    fireEvent.click(screen.getByRole('button', {name: 'Dashboard'}));
-    expect(
-      store
-        .getActions()
-        .slice(1)
-        .find(action => action.config.readout?.type === 'progress')?.config.readout.durationMs
-    ).toBe(10000);
   });
 
   test('choosing a numeric aggregation keeps its dataset and field', () => {
@@ -906,6 +1019,71 @@ describe('AnnotationManager selectors', () => {
     ]);
   });
 
+  test.each(backgroundKinds)('sets the text color of %s without changing its line color', kind => {
+    const store = renderCaption({kind, label: 'Measured span', lineColor: '#112233'});
+    fireEvent.click(screen.getByRole('button', {name: 'Text Color'}));
+    fireEvent.click(screen.getByText('Color Picker'));
+    fireEvent.change(screen.getByLabelText('hex'), {target: {value: '#FF8800'}});
+    const [action] = store.getActions();
+    expect(Object.keys(action.config)).toEqual(['editorState']);
+    expect(
+      describeAnnotationText({
+        label: 'Measured span',
+        editorState: action.config.editorState
+      }).textColor?.toLowerCase()
+    ).toBe('#ff8800');
+    expect(getAnnotationText({label: '', editorState: action.config.editorState})).toBe(
+      'Measured span'
+    );
+  });
+
+  test.each([
+    [undefined, 'rgb(255, 255, 255)'],
+    ['font-size: 20px; background-color: #000000; color: #ff8800;', 'rgb(255, 136, 0)'],
+    ['color: rgb(1, 2, 3)', 'rgb(1, 2, 3)'],
+    ['color: rgba(255, 0, 0, 0.25)', 'rgba(255, 0, 0, 0.25)']
+  ])('shows the current text color for style %s', (style, backgroundColor) => {
+    const children = [{type: 'text', version: 1, text: 'Label', style}];
+    renderCaption({
+      ...(style && {
+        editorState: {root: {type: 'root', children: [{type: 'paragraph', children}]}}
+      })
+    });
+    expect(screen.getByRole('button', {name: 'Text Color'}).firstChild).toHaveStyle({
+      backgroundColor
+    });
+  });
+
+  test('picks a line color from the keyboard and returns focus to its button', async () => {
+    const user = userEvent.setup();
+    const store = renderCaption({kind: AnnotationKind.POINT, lineColor: '#112233'});
+    const button = screen.getByRole('button', {name: 'Color', expanded: false});
+    act(() => button.focus());
+    await user.keyboard('{Enter}');
+    const dialog = screen.getByRole('dialog', {name: 'Color'});
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    const [swatch] = within(dialog).getAllByRole('option');
+    act(() => swatch.focus());
+    await user.keyboard('{Enter}');
+    expect(store.getActions()[0].config).toEqual({
+      lineColor: swatch.getAttribute('aria-label')
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  test('starts the palette from the default when a text color cannot be converted', () => {
+    const style = 'color: rgb(255 128 0)';
+    const children = [{type: 'text', version: 1, text: 'Label', style}];
+    renderCaption({
+      editorState: {root: {type: 'root', children: [{type: 'paragraph', children}]}}
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Text Color'}));
+    fireEvent.click(screen.getByText('Color Picker'));
+    expect((screen.getByLabelText('hex') as HTMLInputElement).value).toMatch(/^#?ffffff$/i);
+  });
+
   test('does not offer a count without a dataset', () => {
     renderCaption({viewport}, false);
     fireEvent.click(screen.getByText('Static text'));
@@ -956,7 +1134,7 @@ describe('AnnotationManager selectors', () => {
       </IntlWrapper>
     );
     const selector = container.querySelector('.item-selector');
-    const colorButton = screen.getByRole('button', {name: ''});
+    const colorButton = screen.getByRole('button', {name: 'Color'});
 
     expect(selector).toHaveStyle({width: '100px'});
     for (const dropdown of container.querySelectorAll('.item-selector__dropdown')) {
@@ -1104,6 +1282,39 @@ describe('AnnotationManager selectors', () => {
       VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, cap: 'butt'}}),
       VisStateActions.updateAnnotation('ruler-1', {lineStyle: undefined})
     ]);
+  });
+
+  test('switches a ruler to arrows and adjusts them', async () => {
+    const state = makeState(false, true);
+    const store = mockStore(state);
+    const panel = (
+      <IntlWrapper>
+        <Provider store={store}>
+          <AnnotationManager />
+        </Provider>
+      </IntlWrapper>
+    );
+    const {unmount} = renderWithTheme(panel);
+    expect(screen.queryByLabelText('Arrow size')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Solid'));
+    await userEvent.click(screen.getByText('Arrows'));
+    const lineStyle = {dash: 'arrows', dashScale: 1, cap: 'round'} as const;
+    expect(store.getActions()).toEqual([VisStateActions.updateAnnotation('ruler-1', {lineStyle})]);
+    unmount();
+    store.clearActions();
+
+    Object.assign(state.visState.annotations[0], {lineStyle});
+    renderWithTheme(panel);
+    expect(screen.queryByLabelText('Dash scale')).not.toBeInTheDocument();
+    for (const name of ['Arrow size', 'Arrow width', 'Arrow spacing']) {
+      fireEvent.change(screen.getByLabelText(name), {target: {value: '2'}});
+      fireEvent.blur(screen.getByLabelText(name));
+    }
+    expect(store.getActions()).toEqual(
+      ['arrowScale', 'arrowWidth', 'arrowSpacing'].map(key =>
+        VisStateActions.updateAnnotation('ruler-1', {lineStyle: {...lineStyle, [key]: 2}})
+      )
+    );
   });
 
   test('adds an end marker to a solid line without dropping the line style', async () => {

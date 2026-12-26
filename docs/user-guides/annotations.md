@@ -6,6 +6,7 @@ Annotations add text, points, arrows, circles, and rulers to your map. You can k
 
 - [Open the annotations panel](#open-the-annotations-panel)
 - [Create a ruler](#create-a-ruler)
+- [Show movement with arrows](#show-movement-with-arrows)
 - [Edit ruler labels](#edit-ruler-labels)
 - [3D placement and distance](#3d-placement-and-distance)
 - [Dateline and globe views](#dateline-and-globe-views)
@@ -35,6 +36,17 @@ You can also right-click a map location and choose **Add Annotation**, then clic
 
 Repeat these steps to add more rulers. For very short rulers or coincident endpoints, the handles are spaced apart so you can reach both endpoints.
 
+## Show movement with arrows
+
+Set a ruler's **Line style** to **Arrows** to replace the line with a row of arrowheads pointing from its first point to its last. The arrows follow multi-segment, curved, and smoothed rulers. To reverse them, swap the two ends of the ruler.
+
+- **Line Width** and **Arrow size** scale the whole arrow.
+- **Arrow width** makes arrows narrower or broader without changing their length.
+- **Arrow spacing** sets the gap between arrows, in arrow lengths.
+- **Color** sets the arrow color.
+
+Turn off **Custom Text** and **Distance** to show only the arrows. Older kepler.gl versions draw a saved arrows ruler as a solid line.
+
 ## Edit ruler labels
 
 The **Custom Text** and **Distance** switches control the two parts of a ruler's label independently. Both are on by default.
@@ -45,6 +57,8 @@ The **Custom Text** and **Distance** switches control the two parts of a ruler's
 | On | Off | Your text |
 | Off | On | The calculated distance |
 | Off | Off | No label; the ruler line remains visible |
+
+Use **Text Color** in the annotation's settings to color the label. It applies to all of the annotation's text, including the calculated distance. **Color** changes only the ruler line. Text, Point, Arrow, and Circle annotations have the same **Text Color** control.
 
 With **Custom Text** on, click the text on the map to edit it and use the formatting toolbar. The distance updates automatically as you move either endpoint.
 

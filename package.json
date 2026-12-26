@@ -59,6 +59,7 @@
     "test-jest": "jest",
     "test-visual:capture": "node ./test/visual/capture.js",
     "test-visual:compare": "node ./test/visual/compare.js",
+    "benchmark": "node ./test/benchmark/compare.js",
     "test-tape": "yarn test-node && yarn test-browser",
     "test": "yarn test-jest && yarn test-tape",
     "agent:check": "node ./scripts/assert-node-engine.js && yarn typescript && yarn test-jest --watchAll=false",

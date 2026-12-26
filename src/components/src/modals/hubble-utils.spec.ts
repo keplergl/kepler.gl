@@ -117,10 +117,10 @@ describe('hubble-utils', () => {
       });
 
       expect(result.keyframes).toEqual([
-        {value: [100, 200]},
-        {value: [200, 300]},
-        {value: [300, 400]},
-        {value: [300, 400]}
+        {value: [100, 199]},
+        {value: [200, 299]},
+        {value: [300, 399]},
+        {value: [300, 399]}
       ]);
       expect(result.timings).toEqual([0, 300, 600, 900]);
       // hold easing: returns 0 unless p === 1
@@ -151,12 +151,56 @@ describe('hubble-utils', () => {
         });
         bins.forEach((bin, index) => {
           frames.setTime(((index + 0.5) * 2000) / count);
-          expect(frames.getFrame()).toEqual([bin.x0, bin.x1]);
+          expect(frames.getFrame()).toEqual([bin.x0, bin.x1 - 1]);
         });
         frames.setTime(1999);
-        expect(frames.getFrame()).toEqual([bins[count - 1].x0, bins[count - 1].x1]);
+        expect(frames.getFrame()).toEqual([bins[count - 1].x0, bins[count - 1].x1 - 1]);
       }
     );
+
+    test('shows a value on a bin boundary only in the bin it starts', () => {
+      const HOUR = 3600000;
+      const hours = [0, 1, 2];
+      const {keyframes} = getTimeRangeFilterKeyframes({
+        filter: {
+          ...baseFilter,
+          domain: [0, 2 * HOUR],
+          animationWindow: 'interval',
+          plotType: {interval: '1-hour'},
+          timeBins: {
+            dataset1: {'1-hour': hours.map(hour => ({x0: hour * HOUR, x1: (hour + 1) * HOUR}))}
+          }
+        },
+        timings: [0, 900]
+      });
+
+      // Time filters include both endpoints. The last keyframe repeats the last bin.
+      const visible = keyframes.map(({value: [start, end]}) =>
+        hours.filter(hour => hour * HOUR >= start && hour * HOUR <= end)
+      );
+      expect(visible).toEqual([[0], [1], [2], [2]]);
+    });
+
+    test('never ends an interval keyframe before its start', () => {
+      const {keyframes} = getTimeRangeFilterKeyframes({
+        filter: {
+          ...baseFilter,
+          animationWindow: 'interval',
+          plotType: {interval: '1-millisecond'},
+          timeBins: {
+            dataset1: {
+              '1-millisecond': [
+                {x0: 100, x1: 101},
+                {x0: 101, x1: 101}
+              ]
+            }
+          }
+        },
+        timings: [0, 900]
+      });
+
+      expect(keyframes).toEqual([{value: [100, 100]}, {value: [101, 101]}, {value: [101, 101]}]);
+    });
 
     test('falls back to free keyframes when interval has no bins', () => {
       const filter = {
@@ -753,6 +797,59 @@ describe('globe export layer composition', () => {
     expect(props.layers).toBeUndefined();
     expect(computeDeckLayers).not.toHaveBeenCalled();
     expect(getGlobeBaseLayers).not.toHaveBeenCalled();
+  });
+
+  describe('layer blending', () => {
+    const {getLayerBlendingParameters} = require('@kepler.gl/utils');
+    const {getLayerBlendingParameters: actual} = jest.requireActual('../../../utils/src/gl-utils');
+    const withBlending = (layerBlending, enabled = true) => ({
+      ...state,
+      visState: {layerBlending},
+      mapState: {...state.mapState, globe: {enabled}}
+    });
+    beforeEach(() => getLayerBlendingParameters.mockImplementation(actual));
+    afterEach(() => getLayerBlendingParameters.mockImplementation(() => ({blend: true})));
+
+    test.each(['additive', 'subtractive'])(
+      'applies %s blending to globe data layers but not to the globe itself',
+      layerBlending => {
+        const blended = withBlending(layerBlending);
+        expect(getHubbleDeckGlProps(blended, 'token').parameters).toEqual({cull: true});
+        getGlobeExportLayers(blended, {mapIndex: 0, viewState: {zoom: 3}});
+        getGlobeExportLayers(blended, {mapIndex: 1, viewState: {zoom: 3}});
+
+        const layerParameters = actual(layerBlending);
+        expect(layerParameters).toMatchObject({blend: true});
+        expect(computeDeckLayers.mock.calls.map(([{mapState}]) => mapState)).toEqual([
+          {...blended.mapState, layerParameters},
+          {...blended.mapState, zoom: 3, layerParameters},
+          {...blended.mapState, zoom: 3, layerParameters}
+        ]);
+        expect(blended.mapState).not.toHaveProperty('layerParameters');
+      }
+    );
+
+    test.each(['normal', undefined])(
+      'leaves globe data layer parameters alone for %s blending',
+      layerBlending => {
+        const blended = withBlending(layerBlending);
+        expect(getHubbleDeckGlProps(blended, 'token').parameters).toEqual({cull: true});
+        getGlobeExportLayers(blended, {mapIndex: 0});
+        expect(computeDeckLayers).toHaveBeenCalledTimes(2);
+        computeDeckLayers.mock.calls.forEach(([{mapState}]) =>
+          expect(mapState).not.toHaveProperty('layerParameters')
+        );
+      }
+    );
+
+    test.each(['normal', 'additive', 'subtractive'])(
+      'keeps %s blending deck-wide for flat maps',
+      layerBlending => {
+        expect(
+          getHubbleDeckGlProps(withBlending(layerBlending, false), 'token').parameters
+        ).toEqual(actual(layerBlending));
+      }
+    );
   });
 
   test('uses custom globe basemaps for the preview and each animated export pane', () => {
