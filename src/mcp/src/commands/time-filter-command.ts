@@ -9,8 +9,10 @@ import {
   addFilter,
   setFilter,
   setFilterAnimationTime,
-  setFilterAnimationWindow
+  setFilterAnimationWindow,
+  setFilterPlot
 } from '@kepler.gl/actions';
+import {getBinThresholds, getDefaultTimeFormat} from '@kepler.gl/utils';
 import type {KeplerContext} from './types';
 
 export type IntervalKey =
@@ -205,7 +207,9 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
         if (targetFilter?.domain && targetFilter.domain.length === 2) {
           if (!resolvedInterval) {
             let mappedValues: number[] | undefined;
-            const fieldIdx = dataset.fields?.indexOf(filterField) ?? -1;
+            // Look up by name: creating the filter replaces the field objects,
+            // so filterField is no longer in dataset.fields.
+            const fieldIdx = dataset.fields?.findIndex(f => f.name === dateTimeColumn) ?? -1;
             if (fieldIdx >= 0 && dataset.dataContainer) {
               const rows = dataset.dataContainer.numRows();
               mappedValues = [];
@@ -222,13 +226,27 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
                 }
               }
             }
-            resolvedInterval = detectIntervalFromDomain(
-              targetFilter.domain as [number, number],
-              mappedValues
-            );
+            // Without timestamps to read (e.g. vector tiles), the domain alone
+            // gives a one-bin interval, so keep the one the filter already has.
+            resolvedInterval =
+              (mappedValues?.length ? undefined : targetFilter.plotType?.interval) ??
+              detectIntervalFromDomain(targetFilter.domain as [number, number], mappedValues);
           }
 
-          ctx.dispatch(setFilter(filterIdx, 'plotType', {interval: resolvedInterval}));
+          // setFilterPlot merges into the current plotType. Replacing plotType
+          // with only an interval makes the reducer fall back to its defaults.
+          ctx.dispatch(
+            setFilterPlot(filterIdx, {
+              plotType: {
+                interval: resolvedInterval,
+                defaultTimeFormat: getDefaultTimeFormat(resolvedInterval)
+              }
+            })
+          );
+          // The reducer coarsens intervals that would create too many bins, so
+          // use the interval it settled on from here on.
+          resolvedInterval =
+            ctx.getVisState().filters?.[filterIdx]?.plotType?.interval ?? resolvedInterval;
           ctx.dispatch(setFilterAnimationWindow({id: filterId, animationWindow: 'free'}));
 
           // Poll for timeBins to become available (kepler computes them async).
@@ -260,7 +278,14 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
               );
             } else {
               const domainStart = (finalFilter.domain as number[])[0];
-              const windowSize = INTERVAL_MILLIS[resolvedInterval as IntervalKey] ?? MILLIS_YEAR;
+              // A coarsened interval (e.g. '5-minute') is not in INTERVAL_MILLIS.
+              const [binStart, binEnd] = getBinThresholds(
+                resolvedInterval as string,
+                finalFilter.domain
+              );
+              const windowSize =
+                INTERVAL_MILLIS[resolvedInterval as IntervalKey] ??
+                (binEnd > binStart ? binEnd - binStart : MILLIS_YEAR);
               ctx.dispatch(
                 setFilterAnimationTime(filterIdx, 'value', [domainStart, domainStart + windowSize])
               );
