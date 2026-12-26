@@ -4431,7 +4431,8 @@ test('#visStateReducer -> SET_FILTER_ANIMATION_WINDOW refilters every dataset of
             gpuFilter.filterRange[
               state.filters[0].gpuChannel[state.filters[0].dataId.indexOf(dataId)]
             ],
-            value.map(v => v - domain[0]),
+            // An interval's end is rounded down to a float32, so it stays below the next bin
+            value.map(v => (v === start + 6 * HOUR - 1 ? v - 1 : v) - domain[0]),
             `${mode}: ${message} keeps the GPU range of ${dataId} equal to the filter value`
           );
         }

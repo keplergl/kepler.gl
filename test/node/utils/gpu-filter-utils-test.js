@@ -13,7 +13,7 @@ import {
   getDatasetFieldIndexForFilter,
   getGpuFilterProps
 } from '@kepler.gl/table';
-import {FILTER_TYPES} from '@kepler.gl/constants';
+import {ANIMATION_WINDOW, FILTER_TYPES} from '@kepler.gl/constants';
 
 test('gpuFilterUtils -> resetFilterGpuMode', t => {
   const testFilters = [
@@ -467,6 +467,110 @@ test('gpuFilterUtils -> point playback reuses the uploaded time filter buffer', 
     manager.finalize();
     device.destroy();
   }
+  t.end();
+});
+
+// Rows that pass every GPU channel, compared as float32 like the shader does.
+function getGpuVisibleRows(gpu, count) {
+  const getValue = gpu.filterValueAccessor(null)();
+  return Array.from({length: count}, (_, index) => index).filter(index =>
+    getValue({index}).every((value, channel) => {
+      const [min, max] = gpu.filterRange[channel].map(Math.fround);
+      return Math.fround(value) >= min && Math.fround(value) <= max;
+    })
+  );
+}
+
+test('gpuFilterUtils -> Step by Interval excludes the start of the next time bin', t => {
+  const HOUR = 60 * 60 * 1000;
+  const start = Date.UTC(2024, 0, 1);
+  const steps = (count, getStart) => Array.from({length: count + 1}, (_, i) => getStart(i));
+  // name, bin edges, most uploads of the filter values allowed while stepping through all bins
+  const cases = [
+    ['hourly over two months', steps(1440, i => start + i * HOUR), 5],
+    ['daily over two years', steps(730, i => start + i * 24 * HOUR), 5],
+    ['monthly over ten years', steps(120, i => Date.UTC(2024, i, 1)), 20],
+    ['yearly over fifty years', steps(50, i => Date.UTC(1990 + i, 0, 1)), 30],
+    ['5-year over a century', steps(20, i => Date.UTC(1950 + 5 * i, 0, 1)), 20],
+    // the first timestamp, and so the filter domain, is not aligned with the bins
+    ['daily, unaligned domain', steps(400, i => start + i * 24 * HOUR), 5]
+  ];
+
+  for (const [name, edges, maxUploads] of cases) {
+    // every bin has its first and last millisecond, plus a row without a time
+    const times = edges.slice(0, -1).flatMap((edge, i) => [edge, edges[i + 1] - 1]);
+    if (name.includes('unaligned')) times[0] += 12345678;
+    times.push(null);
+    const fields = [
+      {name: 'time', valueAccessor: d => times[d.index], filterProps: {mappedValue: times}}
+    ];
+    const filter = {
+      type: FILTER_TYPES.timeRange,
+      animationWindow: ANIMATION_WINDOW.interval,
+      gpu: true,
+      gpuChannel: [0],
+      dataId: ['ds'],
+      name: ['time'],
+      fieldIdx: [0],
+      domain: [times[0], times[times.length - 2]]
+    };
+
+    let gpu;
+    let uploads = 0;
+    const wrong = [];
+    edges.slice(0, -1).forEach((edge, i) => {
+      const previous = gpu?.filterValueUpdateTriggers.gpuFilter_0;
+      gpu = getGpuFilterProps([{...filter, value: [edge, edges[i + 1] - 1]}], 'ds', fields, gpu);
+      uploads += gpu.filterValueUpdateTriggers.gpuFilter_0 === previous ? 0 : 1;
+      const visible = getGpuVisibleRows(gpu, times.length);
+      if (visible.join() !== [2 * i, 2 * i + 1].join()) wrong.push([i, visible]);
+    });
+
+    t.deepEqual(wrong, [], `${name}: each interval shows only its own rows`);
+    t.ok(uploads <= maxUploads, `${name}: reuses the uploaded filter values (${uploads} uploads)`);
+  }
+  t.end();
+});
+
+test('gpuFilterUtils -> Step by Interval keeps interval edges exact for end times', t => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const start = Date.UTC(2024, 0, 1);
+  const day = n => start + n * DAY;
+  // the selected bin is day 300
+  const rows = [
+    {start: day(0), end: day(300) - 1}, // ends just before the bin
+    {start: day(0), end: day(300)},
+    {start: day(300), end: day(301) - 1},
+    {start: day(301) - 1, end: day(400)},
+    {start: day(301), end: day(400)}, // starts with the next bin
+    {start: day(299), end: null} // still active
+  ];
+  const fields = ['start', 'end'].map(name => ({
+    name,
+    valueAccessor: d => rows[d.index][name],
+    filterProps: {mappedValue: rows.map(row => row[name])}
+  }));
+  const gpu = getGpuFilterProps(
+    [
+      {
+        type: FILTER_TYPES.timeRange,
+        animationWindow: ANIMATION_WINDOW.interval,
+        gpu: true,
+        gpuChannel: [0],
+        gpuEndChannel: [1],
+        dataId: ['ds'],
+        name: ['start'],
+        endName: ['end'],
+        fieldIdx: [0],
+        endFieldIdx: [1],
+        domain: [day(0), day(400)],
+        value: [day(300), day(301) - 1]
+      }
+    ],
+    'ds',
+    fields
+  );
+  t.deepEqual(getGpuVisibleRows(gpu, rows.length), [1, 2, 3, 5], 'shows the overlapping rows');
   t.end();
 });
 
