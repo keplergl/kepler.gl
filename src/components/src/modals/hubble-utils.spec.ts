@@ -117,10 +117,10 @@ describe('hubble-utils', () => {
       });
 
       expect(result.keyframes).toEqual([
-        {value: [100, 200]},
-        {value: [200, 300]},
-        {value: [300, 400]},
-        {value: [300, 400]}
+        {value: [100, 199]},
+        {value: [200, 299]},
+        {value: [300, 399]},
+        {value: [300, 399]}
       ]);
       expect(result.timings).toEqual([0, 300, 600, 900]);
       // hold easing: returns 0 unless p === 1
@@ -151,12 +151,56 @@ describe('hubble-utils', () => {
         });
         bins.forEach((bin, index) => {
           frames.setTime(((index + 0.5) * 2000) / count);
-          expect(frames.getFrame()).toEqual([bin.x0, bin.x1]);
+          expect(frames.getFrame()).toEqual([bin.x0, bin.x1 - 1]);
         });
         frames.setTime(1999);
-        expect(frames.getFrame()).toEqual([bins[count - 1].x0, bins[count - 1].x1]);
+        expect(frames.getFrame()).toEqual([bins[count - 1].x0, bins[count - 1].x1 - 1]);
       }
     );
+
+    test('shows a value on a bin boundary only in the bin it starts', () => {
+      const HOUR = 3600000;
+      const hours = [0, 1, 2];
+      const {keyframes} = getTimeRangeFilterKeyframes({
+        filter: {
+          ...baseFilter,
+          domain: [0, 2 * HOUR],
+          animationWindow: 'interval',
+          plotType: {interval: '1-hour'},
+          timeBins: {
+            dataset1: {'1-hour': hours.map(hour => ({x0: hour * HOUR, x1: (hour + 1) * HOUR}))}
+          }
+        },
+        timings: [0, 900]
+      });
+
+      // Time filters include both endpoints. The last keyframe repeats the last bin.
+      const visible = keyframes.map(({value: [start, end]}) =>
+        hours.filter(hour => hour * HOUR >= start && hour * HOUR <= end)
+      );
+      expect(visible).toEqual([[0], [1], [2], [2]]);
+    });
+
+    test('never ends an interval keyframe before its start', () => {
+      const {keyframes} = getTimeRangeFilterKeyframes({
+        filter: {
+          ...baseFilter,
+          animationWindow: 'interval',
+          plotType: {interval: '1-millisecond'},
+          timeBins: {
+            dataset1: {
+              '1-millisecond': [
+                {x0: 100, x1: 101},
+                {x0: 101, x1: 101}
+              ]
+            }
+          }
+        },
+        timings: [0, 900]
+      });
+
+      expect(keyframes).toEqual([{value: [100, 100]}, {value: [101, 101]}, {value: [101, 101]}]);
+    });
 
     test('falls back to free keyframes when interval has no bins', () => {
       const filter = {

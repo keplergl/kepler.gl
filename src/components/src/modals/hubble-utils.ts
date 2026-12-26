@@ -132,7 +132,10 @@ export function getTimeRangeFilterKeyframes({
         // Hubble's interval evaluator returns the start of the current segment.
         // A terminal hold gives the last bin its own segment instead of leaving
         // the animation on the penultimate bin through the end of the recording.
-        keyframes: [...bins, bins[bins.length - 1]].map(bin => ({value: [bin.x0, bin.x1]})),
+        // Time filters include both endpoints; histogram bins exclude x1.
+        keyframes: [...bins, bins[bins.length - 1]].map(bin => ({
+          value: [bin.x0, Math.max(bin.x0, bin.x1 - 1)]
+        })),
         easings: hold
       };
     }
