@@ -1929,6 +1929,53 @@ test('Zarr layers keep hover off until Allow hover is switched on', () => {
   expect(updateLayerVisConfig).toHaveBeenLastCalledWith({allowHover: true});
 });
 
+test('ArcGIS layers can switch to a sublayer and back to the default view', () => {
+  const defaultView = {name: '', title: 'Default view'};
+  const states = {name: '2', title: 'States'};
+  const table = new KeplerTable({
+    info: {id: 'arcgis', type: 'arcgis-image', label: 'USA'},
+    color: [0, 0, 0],
+    metadata: {queryable: false, layers: [defaultView, states]}
+  });
+  const layer = new KeplerGlLayers.ArcGISImageLayer({dataId: 'arcgis'});
+  const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
+  const Panel = () => {
+    const [, setRevision] = React.useState(0);
+    return (
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={{arcgis: table}}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerConfig={jest.fn()}
+          updateLayerType={jest.fn()}
+          updateLayerVisConfig={config => {
+            updateLayerVisConfig(config);
+            setRevision(revision => revision + 1);
+          }}
+          updateLayerVisualChannelConfig={jest.fn()}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+        />
+      </IntlWrapper>
+    );
+  };
+  renderWithTheme(<Panel />);
+  // The service cannot be queried, so there is no hover switch to offer.
+  expect(screen.queryByText('Interaction')).not.toBeInTheDocument();
+
+  const pick = (current: string, next: string) => {
+    const selector = screen.getByText(current).closest('.item-selector') as HTMLElement;
+    fireEvent.keyDown(selector, {key: 'Enter'});
+    fireEvent.click(screen.getByText(next));
+  };
+  pick('Default view', 'States');
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({arcgisLayer: states});
+  pick('States', 'Default view');
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({arcgisLayer: defaultView});
+});
+
 test('H3 offset by field can switch to a scaled range with extrusion off', async () => {
   const table = new KeplerTable({info: {id: 'terrain', label: 'Terrain'}, color: [0, 0, 0]});
   await table.importData({

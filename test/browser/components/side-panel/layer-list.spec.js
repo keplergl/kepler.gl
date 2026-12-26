@@ -533,6 +533,7 @@ describe('LayerList dataset-aware layer type picker', () => {
     [DatasetType.VECTOR_TILE, 'vectorTile'],
     [DatasetType.RASTER_TILE, 'rasterTile'],
     [DatasetType.WMS_TILE, 'wms'],
+    [DatasetType.ARCGIS_IMAGE, 'arcgisImage'],
     [DatasetType.ZARR, 'zarr'],
     [DatasetType.BITMAP, 'bitmap'],
     [DatasetType.TILE_3D, 'tile3d']

@@ -198,6 +198,7 @@ export default {
       vectortile: '矢量瓦片',
       rastertile: '栅格瓦片',
       wms: 'WMS',
+      arcgisimage: 'ArcGIS影像',
       tile3d: '3D 瓦片',
       bitmap: '位图',
       zarr: 'Zarr'
@@ -712,6 +713,7 @@ export default {
     vectorTile: '矢量瓦片',
     rasterTile: '栅格瓦片',
     wmsTile: 'WMS瓦片',
+    arcgisImage: 'ArcGIS影像',
     tile3d: '3D瓦片',
     bitmap: '位图图像',
     zarr: 'Zarr',
