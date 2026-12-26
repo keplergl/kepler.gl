@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useContext} from 'react';
+import React, {useCallback, useContext, useLayoutEffect, useRef} from 'react';
 import classnames from 'classnames';
 import styled from 'styled-components';
 import {color as parseColor} from 'd3-color';
@@ -1803,6 +1803,20 @@ const InlineColorPicker: React.FC<{
   );
 };
 
+/**
+ * Scroll `list` just enough to show `row`, unless the row's header is already fully visible.
+ * Sets the list's own scroll position because `scrollIntoView` also moves its ancestors.
+ */
+function scrollRowIntoList(list: HTMLElement, row: HTMLElement, header: HTMLElement) {
+  const listRect = list.getBoundingClientRect();
+  const headerRect = header.getBoundingClientRect();
+  if (headerRect.top >= listRect.top && headerRect.bottom <= listRect.bottom) return;
+  const rowRect = row.getBoundingClientRect();
+  const toTop = rowRect.top - listRect.top;
+  // Scrolling down stops once the whole row fits, or at its top if it is taller than the list.
+  list.scrollTop += toTop < 0 ? toTop : Math.min(toTop, rowRect.bottom - listRect.bottom);
+}
+
 // Types
 export type AnnotationManagerState = {
   visState: VisState;
@@ -1834,6 +1848,15 @@ export default function AnnotationManagerFactory(): React.FC<any> {
     mapStateActions
   }) => {
     const {annotations, selectedAnnotationId} = visState;
+    const listRef = useRef<HTMLDivElement>(null);
+    const selectedRowRef = useRef<HTMLDivElement>(null);
+    const selectedHeaderRef = useRef<HTMLDivElement>(null);
+    // Depends on the id alone, so that editing the selected annotation does not scroll the list.
+    useLayoutEffect(() => {
+      if (listRef.current && selectedRowRef.current && selectedHeaderRef.current) {
+        scrollRowIntoList(listRef.current, selectedRowRef.current, selectedHeaderRef.current);
+      }
+    }, [selectedAnnotationId]);
     const {getInternalViewState} = useContext(MapViewStateContext);
     const addPlacement = React.useMemo((): Pick<Annotation, 'anchorPoint' | 'mapIndex'> | null => {
       const camera =
@@ -2010,13 +2033,17 @@ export default function AnnotationManagerFactory(): React.FC<any> {
               </StyledAddButton>
             </StyledPanelHeaderRow>
           </StyledAnnotationPanelHeader>
-          <StyledAnnotationPanelContent>
+          <StyledAnnotationPanelContent ref={listRef}>
             {annotations.map(annotation => {
               const isSelected = annotation.id === selectedAnnotationId;
               const textPlacement = getTextPlacement(annotation);
               return (
-                <StyledAnnotationItemWrapper key={annotation.id}>
+                <StyledAnnotationItemWrapper
+                  key={annotation.id}
+                  ref={isSelected ? selectedRowRef : undefined}
+                >
                   <StyledAnnotationItemHeader
+                    ref={isSelected ? selectedHeaderRef : undefined}
                     $active={isSelected}
                     onClick={() => handleSelectAnnotation(annotation.id)}
                   >
