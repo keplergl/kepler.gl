@@ -147,6 +147,50 @@ describe('map.add-layer (range options)', () => {
   );
 });
 
+describe('map.add-layer (aggregation layers)', () => {
+  it.each(['grid', 'hexagon', 'cluster', 'heatmap'])(
+    'creates %s from detected coordinates',
+    async layerType => {
+      const table = await makeTwoPairTable();
+      const {ctx, getDispatched} = makeCtx(table);
+      expect(
+        await getAddLayerCommand(ctx as any).execute({} as any, {
+          datasetName: table.id,
+          layerType,
+          layerName: 'Density'
+        })
+      ).toMatchObject({success: true});
+      const state = visStateReducer(
+        {...INITIAL_VIS_STATE, datasets: {[table.id]: table}},
+        getDispatched()
+      );
+      expect(state.layers).toHaveLength(1);
+      expect(state.layers[0]).toMatchObject({
+        type: layerType,
+        config: {
+          label: 'Density',
+          columns: {lat: {value: 'origin_lat'}, lng: {value: 'origin_lng'}}
+        }
+      });
+    }
+  );
+
+  it('rejects grid without coordinates', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {fields: [{name: 'count', type: ALL_FIELD_TYPES.integer}], rows: [[1]]} as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'grid'
+      })
+    ).toMatchObject({success: false, error: expect.stringContaining('required columns')});
+    expect(getDispatched()).toBeNull();
+  });
+});
+
 describe('map.add-layer (surface layers)', () => {
   it('creates weighted contours from explicit coordinates instead of the first detected pair', async () => {
     const table = await makeTwoPairTable();
