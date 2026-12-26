@@ -3,7 +3,7 @@
 
 import type {RoomCommand} from './types';
 import {z} from 'zod';
-import {layerVisualChannelConfigChange} from '@kepler.gl/actions';
+import {layerVisConfigChange, layerVisualChannelConfigChange} from '@kepler.gl/actions';
 import type {KeplerContext} from './types';
 
 export const updateLayerColorCommandId = 'map.update-layer-color' as const;
@@ -68,10 +68,10 @@ export function getUpdateLayerColorCommand(ctx: KeplerContext): RoomCommand {
           throw new Error(`customColors array must contain exactly ${numberOfColors} colors`);
         }
 
-        const channel = 'color';
-        const newConfig = {};
-
         const oldColorRange = layer.config.visConfig.colorRange;
+        if (!oldColorRange) {
+          throw new Error(`${layer.type} layers do not use a color palette.`);
+        }
         if (oldColorRange.colorMap && customColors.length !== oldColorRange.colorMap.length) {
           throw new Error(
             `Layer ${layerId} has ${oldColorRange.colorMap.length} classes (custom colorMap); provide exactly ${oldColorRange.colorMap.length} colors, got ${customColors.length}.`
@@ -91,10 +91,19 @@ export function getUpdateLayerColorCommand(ctx: KeplerContext): RoomCommand {
 
         const newVisConfig = {
           colorRange: newColorRange,
-          strokeColorRange: newColorRange
+          ...(layer.config.visConfig.strokeColorRange ? {strokeColorRange: newColorRange} : {})
         };
 
-        ctx.dispatch(layerVisualChannelConfigChange(layer, newConfig, channel, newVisConfig));
+        // The channel that uses the palette is not always named "color": arc and line
+        // call it "sourceColor", while heatmap and contour have no color channel.
+        const channel = Object.keys(layer.visualChannels).find(
+          key => layer.visualChannels[key].range === 'colorRange'
+        );
+        ctx.dispatch(
+          channel
+            ? layerVisualChannelConfigChange(layer, {}, channel, newVisConfig)
+            : layerVisConfigChange(layer, newVisConfig)
+        );
 
         return {
           success: true,

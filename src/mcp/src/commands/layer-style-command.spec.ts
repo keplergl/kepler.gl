@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {LayerClasses} from '@kepler.gl/layers';
+import {INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
+import KeplerTable from '@kepler.gl/table';
 import {getUpdateLayerColorCommand} from './layer-style-command';
 
 // A box-map layer's colorRange, exactly as applyColorConfig builds it: 6
@@ -23,12 +26,14 @@ const boxMapColorRange = {
 
 const boxMapLayer = {
   id: 'oa48cne',
+  visualChannels: {color: {range: 'colorRange'}},
   config: {dataId: 'rxv7za', visConfig: {colorRange: boxMapColorRange}}
 };
 
 // A plain layer with no colorMap (default quantile scale).
 const plainLayer = {
   id: 'plain',
+  visualChannels: {color: {range: 'colorRange'}},
   config: {dataId: 'rxv7za', visConfig: {colorRange: {colors: ['#1f77b4', '#ff7f0e']}}}
 };
 
@@ -59,7 +64,51 @@ async function runUpdateColor(
   return {result, getDispatched};
 }
 
+async function updateNativeLayer(type: string) {
+  const table = new KeplerTable({info: {id: 'data'}} as any);
+  await table.importData({
+    data: {fields: [{name: 'value', type: 'integer'}], rows: [[1], [2]]} as any
+  });
+  const layer = new LayerClasses[type]({id: 'layer', dataId: 'data'});
+  let state: any = {
+    ...INITIAL_VIS_STATE,
+    layers: [layer],
+    layerData: [{}],
+    datasets: {data: table}
+  };
+  const dispatch = jest.fn(action => {
+    state = visStateReducer(state, action);
+  });
+  const result = (await getUpdateLayerColorCommand({
+    getVisState: () => state,
+    dispatch
+  } as any).execute({} as any, {
+    layerId: 'layer',
+    numberOfColors: 3,
+    customColors: ['#ff0000', '#00ff00', '#0000ff']
+  })) as CommandResult;
+  return {result, dispatch, visConfig: state.layers[0].config.visConfig};
+}
+
 describe('map.update-layer-color', () => {
+  it.each(['point', 'geojson', 'arc', 'line', 'heatmap', 'contour'])(
+    'updates the palette of a native %s layer',
+    async type => {
+      const {result, visConfig} = await updateNativeLayer(type);
+      expect(result).toMatchObject({success: true});
+      expect(visConfig.colorRange.colors).toEqual(['#ff0000', '#00ff00', '#0000ff']);
+    }
+  );
+
+  it.each(['donut', 'bitmap'])('explains that %s layers have no palette', async type => {
+    const {result, dispatch} = await updateNativeLayer(type);
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining('do not use a color palette')
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it('rejects a palette whose color count does not match the layer class count', async () => {
     const {result} = await runUpdateColor(boxMapLayer, {
       layerId: 'oa48cne',
