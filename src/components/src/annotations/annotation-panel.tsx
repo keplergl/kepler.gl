@@ -960,8 +960,9 @@ function AnnotationBackgroundSettings({
         })
       }
     >
-      {row('backgroundColor', 'Background color', () => (
+      {row('backgroundColor', 'Background color', name => (
         <InlineColorPicker
+          label={name}
           color={hexToRgb(background.color)}
           disabled={!enabled}
           onSetColor={rgb => patch({color: rgbToHex(rgb)})}
@@ -1732,6 +1733,10 @@ const StyledColorButtonWrapper = styled.div`
       color: ${props => props.theme.effectPanelTextMain};
       background-color: ${props => props.theme.inputBgdHover};
     }
+    &:focus-visible {
+      outline: 2px solid ${props => props.theme.textColorHl};
+      outline-offset: -2px;
+    }
     & > svg {
       margin-right: 0;
     }
@@ -1773,11 +1778,23 @@ const InlineColorPicker: React.FC<{
 
   return (
     <StyledColorButtonWrapper>
-      <Button disabled={disabled} aria-label={label} onClick={() => setIsOpen(!isOpen)}>
+      <Button
+        disabled={disabled}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen && !disabled}
+        onClick={() => setIsOpen(!isOpen)}
+      >
         <div style={colorBlockStyle} />
         <ArrowDownSmall />
       </Button>
-      <Portaled top={0} left={0} isOpened={isOpen && !disabled} onClose={() => setIsOpen(false)}>
+      <Portaled
+        top={0}
+        left={0}
+        isOpened={isOpen && !disabled}
+        onClose={() => setIsOpen(false)}
+        modalProps={{contentLabel: label}}
+      >
         <StyledColorDropdown>
           <SingleColorPalette selectedColor={hexColor} onSelectColor={handleSelectColor} />
         </StyledColorDropdown>
@@ -2205,6 +2222,10 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                               })}
                             </StyledConfigLabel>
                             <InlineColorPicker
+                              label={intl.formatMessage({
+                                id: 'annotationManager.color',
+                                defaultMessage: 'Color'
+                              })}
                               color={hexToRgb(annotation.lineColor)}
                               onSetColor={rgb => handleChangeLineColor(annotation.id, rgb)}
                             />

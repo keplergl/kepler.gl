@@ -59,6 +59,10 @@ const StyledDropdownButtonWrapper = styled.div`
       color: ${props => props.theme.effectPanelTextMain};
       background-color: ${props => props.theme.inputBgdHover};
     }
+    &:focus-visible {
+      outline: 2px solid ${props => props.theme.textColorHl};
+      outline-offset: -2px;
+    }
     & > svg {
       margin-right: 0;
     }

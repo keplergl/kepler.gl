@@ -942,6 +942,25 @@ describe('AnnotationManager selectors', () => {
     });
   });
 
+  test('picks a line color from the keyboard and returns focus to its button', async () => {
+    const user = userEvent.setup();
+    const store = renderCaption({kind: AnnotationKind.POINT, lineColor: '#112233'});
+    const button = screen.getByRole('button', {name: 'Color', expanded: false});
+    act(() => button.focus());
+    await user.keyboard('{Enter}');
+    const dialog = screen.getByRole('dialog', {name: 'Color'});
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    const [swatch] = within(dialog).getAllByRole('option');
+    act(() => swatch.focus());
+    await user.keyboard('{Enter}');
+    expect(store.getActions()[0].config).toEqual({
+      lineColor: swatch.getAttribute('aria-label')
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
   test('starts the palette from the default when a text color cannot be converted', () => {
     const style = 'color: rgb(255 128 0)';
     const children = [{type: 'text', version: 1, text: 'Label', style}];
@@ -1003,7 +1022,7 @@ describe('AnnotationManager selectors', () => {
       </IntlWrapper>
     );
     const selector = container.querySelector('.item-selector');
-    const colorButton = screen.getByRole('button', {name: ''});
+    const colorButton = screen.getByRole('button', {name: 'Color'});
 
     expect(selector).toHaveStyle({width: '100px'});
     for (const dropdown of container.querySelectorAll('.item-selector__dropdown')) {
