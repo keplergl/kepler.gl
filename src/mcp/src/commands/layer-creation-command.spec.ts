@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {h3DefaultElevation} from '@kepler.gl/layers';
+import {DONUT_COLORS, h3DefaultElevation} from '@kepler.gl/layers';
 import {visStateSchema} from '@kepler.gl/schemas';
 import {getAddLayerCommand} from './layer-creation-command';
 import KeplerTable from '@kepler.gl/table';
@@ -678,6 +678,24 @@ describe('map.add-layer (donut)', () => {
       {field: 'solar', label: 'solar', color: [255, 200, 0]},
       {field: 'wind', label: 'wind'}
     ]);
+  });
+
+  it.each([
+    ['earlier', [{field: 'solar', color: DONUT_COLORS[1]}, {field: 'wind'}]],
+    ['later', [{field: 'solar'}, {field: 'wind', color: DONUT_COLORS[0]}]]
+  ])('does not default to a color used by the %s segment', async (_, categories) => {
+    const {add, set, read} = await donutContext();
+    const layerId = (await add({donut})).data?.layerId;
+    const added = (await add({donut: {categories}})).data?.layerId;
+    await set({layerId, donut: {categories}});
+    for (const id of [added, layerId]) {
+      const colors = ((await read(id)).data?.donut as any).categories.map(({color}) => color);
+      expect(colors).toHaveLength(2);
+      expect(colors[0]).not.toEqual(colors[1]);
+      categories.forEach(({color}: any, index) => {
+        if (color) expect(colors[index]).toEqual(color);
+      });
+    }
   });
 
   it('replaces the segments and reads them back', async () => {

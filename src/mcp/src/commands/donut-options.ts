@@ -42,5 +42,15 @@ export function buildDonutComposition(dataset: KeplerTable, input: unknown) {
       throw new Error(`Donut category "${name}" must name a numeric field in this dataset.`);
     }
   }
-  return {categories: getDonutCategories({categories})};
+  // Like the layer panel, never default to a color another segment already uses.
+  const chosen = categories.map(({color}) => String(color));
+  const unused = DONUT_COLORS.filter(color => !chosen.includes(String(color)));
+  return {
+    categories: getDonutCategories({
+      categories: categories.map(category => ({
+        ...category,
+        color: category.color ?? unused.shift()
+      }))
+    })
+  };
 }
