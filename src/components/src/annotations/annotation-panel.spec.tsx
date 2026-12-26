@@ -485,6 +485,34 @@ describe('AnnotationManager type icons', () => {
   });
 });
 
+test('a long annotation list scrolls instead of squashing its rows', () => {
+  const state = makeState(true, true);
+  const [ruler] = state.visState.annotations;
+  state.visState.annotations = Array.from({length: 15}, (_, index) => ({
+    ...ruler,
+    id: `ruler-${index + 1}`,
+    label: `Annotation ${index + 1}`
+  }));
+  const {container} = renderWithTheme(
+    <IntlWrapper>
+      <Provider store={mockStore(state)}>
+        <AnnotationManager />
+      </Provider>
+    </IntlWrapper>
+  );
+
+  // jsdom has no layout, so check the styles that decide between shrinking and scrolling.
+  const rows = Array.from(
+    container.querySelectorAll('.annotation-panel__header__actions'),
+    (actions: Element) => actions.parentElement?.parentElement as HTMLElement
+  );
+  expect(rows).toHaveLength(15);
+  for (const row of rows) {
+    expect(row).toHaveStyle({flexShrink: '0'});
+  }
+  expect(rows[0].parentElement).toHaveStyle({overflowY: 'auto'});
+});
+
 test('text annotations do not offer unused line styling', () => {
   const state = makeState(true, true);
   Object.assign(state.visState.annotations[0], {kind: AnnotationKind.TEXT});

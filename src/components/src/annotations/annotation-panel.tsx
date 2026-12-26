@@ -233,6 +233,8 @@ const StyledAnnotationPanelContent = styled.div`
 `;
 
 const StyledAnnotationItemWrapper = styled.div`
+  /* Keep the full row height so a long list scrolls instead of squashing its items. */
+  flex-shrink: 0;
   font-size: 12px;
   border-radius: 1px;
   margin: 3px 16px;
