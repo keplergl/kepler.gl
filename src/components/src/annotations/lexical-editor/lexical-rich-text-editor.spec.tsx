@@ -3,6 +3,8 @@
 
 import React, {useEffect} from 'react';
 import {act, fireEvent, render, waitFor} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {IntlWrapper} from 'test/helpers/component-jest-utils';
 import {
   $createParagraphNode,
   $createTextNode,
@@ -193,7 +195,8 @@ function mountToolbar(editable = true, extra: React.JSX.Element = <></>) {
       <LexicalToolbar isEditingText={editable} />
       <FloatingLinkEditorPlugin />
       {extra}
-    </LexicalComposer>
+    </LexicalComposer>,
+    {wrapper: IntlWrapper}
   );
   act(() =>
     editor.update(
@@ -473,6 +476,60 @@ describe('annotation toolbar and link editing', () => {
     expect(queryByText('White')).toBeNull();
     fireEvent.click(getByRole('button', {name: 'Text Color'}));
     expect(getByText('White')).toBeTruthy();
+  });
+
+  it('picks a custom color from the keyboard and returns focus to the toolbar', async () => {
+    const user = userEvent.setup();
+    const {editor, getByRole, queryByRole} = mountToolbar(false);
+    const trigger = getByRole('button', {name: 'Text Color'});
+    act(() => trigger.focus());
+    await user.keyboard('{Enter}');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    // White, Black, Custom...
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(getByRole('button', {name: 'Custom...'})).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(getByRole('button', {name: 'Preset Colors'})).toHaveFocus();
+
+    await user.tab();
+    await user.tab();
+    const swatch = document.activeElement as HTMLElement;
+    expect(swatch).toHaveAttribute('role', 'option');
+    await user.keyboard('{Enter}');
+    expect(readText(editor)[0].style.toUpperCase()).toContain(
+      `COLOR: ${swatch.getAttribute('aria-label')}`
+    );
+    expect(queryByRole('listbox')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('closes the color picker with Escape and returns focus to the toolbar', async () => {
+    const user = userEvent.setup();
+    const {getByRole, queryByRole} = mountToolbar();
+    const trigger = getByRole('button', {name: 'Text Color'});
+    act(() => trigger.focus());
+    await user.keyboard('{Enter}');
+    await user.tab();
+    await user.keyboard('{Escape}');
+    expect(queryByRole('button', {name: 'Custom...'})).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('keeps focus and selection in the text editor when a color is picked with a mouse', async () => {
+    const user = userEvent.setup();
+    const {editor, getAllByRole, getByRole} = mountToolbar();
+    const root = required(editor.getRootElement());
+    act(() => root.focus());
+    await selectTextInDom(editor, 0);
+    await user.click(getByRole('button', {name: 'Text Color'}));
+    await user.click(getByRole('button', {name: 'Custom...'}));
+    expect(root).toHaveFocus();
+    await user.click(getAllByRole('option')[0]);
+    expect(root).toHaveFocus();
+    expect(String(window.getSelection())).toBe('First');
   });
 
   it('adds and removes links through the toolbar', async () => {
