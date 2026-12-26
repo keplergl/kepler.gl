@@ -572,6 +572,7 @@ export default {
     type: 'Tipus',
     lineWidth: 'Amplada de línia',
     color: 'Color',
+    textColor: 'Color del text',
     customText: 'Text personalitzat',
     distance: 'Distància',
     textSide: 'Costat del text',

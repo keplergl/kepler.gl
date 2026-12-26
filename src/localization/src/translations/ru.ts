@@ -566,6 +566,7 @@ export default {
     type: 'Тип',
     lineWidth: 'Толщина линии',
     color: 'Цвет',
+    textColor: 'Цвет текста',
     customText: 'Свой текст',
     distance: 'Расстояние',
     textSide: 'Сторона текста',

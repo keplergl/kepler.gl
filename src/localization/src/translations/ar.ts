@@ -565,6 +565,7 @@ export default {
     type: 'النوع',
     lineWidth: 'عرض الخط',
     color: 'اللون',
+    textColor: 'لون النص',
     customText: 'نص مخصص',
     distance: 'المسافة',
     textSide: 'جانب النص',

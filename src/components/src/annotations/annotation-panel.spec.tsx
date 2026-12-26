@@ -19,6 +19,8 @@ import {FlyToInterpolator} from '@deck.gl/core';
 
 import {AnnotationKind, MapSplitMode} from '@kepler.gl/constants';
 import {
+  describeAnnotationText,
+  getAnnotationText,
   DEFAULT_RULER_STYLE,
   DEFAULT_RULER_SMOOTHING,
   DEFAULT_RULER_CURVATURE
@@ -903,6 +905,52 @@ describe('AnnotationManager selectors', () => {
     expect(store.getActions()).toEqual([
       VisStateActions.updateAnnotation('ruler-1', {labelBackground: undefined})
     ]);
+  });
+
+  test.each(backgroundKinds)('sets the text color of %s without changing its line color', kind => {
+    const store = renderCaption({kind, label: 'Measured span', lineColor: '#112233'});
+    fireEvent.click(screen.getByRole('button', {name: 'Text Color'}));
+    fireEvent.click(screen.getByText('Color Picker'));
+    fireEvent.change(screen.getByLabelText('hex'), {target: {value: '#FF8800'}});
+    const [action] = store.getActions();
+    expect(Object.keys(action.config)).toEqual(['editorState']);
+    expect(
+      describeAnnotationText({
+        label: 'Measured span',
+        editorState: action.config.editorState
+      }).textColor?.toLowerCase()
+    ).toBe('#ff8800');
+    expect(getAnnotationText({label: '', editorState: action.config.editorState})).toBe(
+      'Measured span'
+    );
+  });
+
+  test.each([
+    [undefined, 'rgb(255, 255, 255)'],
+    ['font-size: 20px; background-color: #000000; color: #ff8800;', 'rgb(255, 136, 0)'],
+    ['color: rgb(1, 2, 3)', 'rgb(1, 2, 3)'],
+    ['color: rgba(255, 0, 0, 0.25)', 'rgba(255, 0, 0, 0.25)']
+  ])('shows the current text color for style %s', (style, backgroundColor) => {
+    const children = [{type: 'text', version: 1, text: 'Label', style}];
+    renderCaption({
+      ...(style && {
+        editorState: {root: {type: 'root', children: [{type: 'paragraph', children}]}}
+      })
+    });
+    expect(screen.getByRole('button', {name: 'Text Color'}).firstChild).toHaveStyle({
+      backgroundColor
+    });
+  });
+
+  test('starts the palette from the default when a text color cannot be converted', () => {
+    const style = 'color: rgb(255 128 0)';
+    const children = [{type: 'text', version: 1, text: 'Label', style}];
+    renderCaption({
+      editorState: {root: {type: 'root', children: [{type: 'paragraph', children}]}}
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Text Color'}));
+    fireEvent.click(screen.getByText('Color Picker'));
+    expect((screen.getByLabelText('hex') as HTMLInputElement).value).toMatch(/^#?ffffff$/i);
   });
 
   test('does not offer a count without a dataset', () => {

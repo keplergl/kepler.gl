@@ -4,6 +4,7 @@
 import React, {useCallback, useContext} from 'react';
 import classnames from 'classnames';
 import styled from 'styled-components';
+import {color as parseColor} from 'd3-color';
 import {injectIntl, IntlShape} from 'react-intl';
 import {
   addAnnotation,
@@ -74,6 +75,7 @@ import {
   StyledLayerConfigGroupAction
 } from '../side-panel/layer-panel/layer-config-group';
 import {
+  buildAnnotationEditorState,
   getCameraSnapshot,
   getViewportFromMapState,
   hexToRgb,
@@ -94,11 +96,13 @@ import {
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
   angleForTextPlacement,
+  getAnnotationTextColor,
   getSwipeAnnotationAnchor,
   isPointNearViewCenter,
   getTextPlacement,
   MapViewport
 } from './annotation-utils';
+import {DEFAULT_FONT_COLOR} from './lexical-editor/lexical-constants';
 import {MapViewStateContext} from '../map-view-state-context';
 import {cameraTransition} from '../camera-navigation';
 import {
@@ -877,6 +881,40 @@ function AnnotationConfigGroup({
         {open ? <ConfigGroupCollapsibleContent>{children}</ConfigGroupCollapsibleContent> : null}
       </ConfigGroupContent>
     </StyledLayerConfigGroup>
+  );
+}
+
+function TextColorSettings({
+  annotation,
+  intl,
+  onChange
+}: {
+  annotation: Annotation;
+  intl: IntlShape;
+  onChange: (changes: Partial<Annotation>) => void;
+}) {
+  const label = intl.formatMessage({
+    id: 'annotationManager.textColor',
+    defaultMessage: 'Text Color'
+  });
+  // Formatted text can hold any CSS color, such as rgba() from pasted content. The
+  // swatch shows it as is, while the palette needs an opaque hex color to start from.
+  const cssColor = getAnnotationTextColor(annotation) ?? DEFAULT_FONT_COLOR;
+  const hexColor = parseColor(cssColor)?.formatHex() ?? DEFAULT_FONT_COLOR;
+  return (
+    <StyledConfigRow>
+      <StyledConfigLabel>{label}</StyledConfigLabel>
+      <InlineColorPicker
+        label={label}
+        color={hexToRgb(hexColor)}
+        swatchColor={cssColor}
+        onSetColor={rgb =>
+          onChange({
+            editorState: buildAnnotationEditorState(annotation, {textColor: rgbToHex(rgb)})
+          })
+        }
+      />
+    </StyledConfigRow>
   );
 }
 
@@ -1716,12 +1754,15 @@ const InlineColorPicker: React.FC<{
   color: [number, number, number];
   onSetColor: (value: [number, number, number]) => void;
   disabled?: boolean;
-}> = ({color, onSetColor, disabled = false}) => {
+  label?: string;
+  /** CSS color of the swatch, when it can differ from the palette's color. */
+  swatchColor?: string;
+}> = ({color, onSetColor, disabled = false, label, swatchColor}) => {
   const [isOpen, setIsOpen] = React.useState(false);
   const hexColor = React.useMemo(() => rgbToHex(color), [color]);
   const colorBlockStyle = React.useMemo(
-    () => ({width: 16, height: 16, backgroundColor: hexColor, borderRadius: 2}),
-    [hexColor]
+    () => ({width: 16, height: 16, backgroundColor: swatchColor ?? hexColor, borderRadius: 2}),
+    [hexColor, swatchColor]
   );
   const handleSelectColor = React.useCallback(
     (v: any) => {
@@ -1732,7 +1773,7 @@ const InlineColorPicker: React.FC<{
 
   return (
     <StyledColorButtonWrapper>
-      <Button disabled={disabled} onClick={() => setIsOpen(!isOpen)}>
+      <Button disabled={disabled} aria-label={label} onClick={() => setIsOpen(!isOpen)}>
         <div style={colorBlockStyle} />
         <ArrowDownSmall />
       </Button>
@@ -2170,6 +2211,13 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                           </StyledConfigRow>
                         </>
                       ) : null}
+                      <TextColorSettings
+                        annotation={annotation}
+                        intl={intl}
+                        onChange={changes =>
+                          visStateActions.updateAnnotation(annotation.id, changes)
+                        }
+                      />
                       {annotation.kind === AnnotationKind.RULER ? (
                         <>
                           <StyledConfigRow>

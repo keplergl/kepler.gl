@@ -68,6 +68,16 @@ export function firstTextNode(
   return undefined;
 }
 
+/**
+ * CSS color of the first text run, whose formatting computed ruler, elevation and
+ * readout labels share. Undefined when the text has no explicit color.
+ */
+export function getAnnotationTextColor(annotation: Annotation): string | undefined {
+  const {root} = (annotation.editorState as SerializedEditorState | undefined) ?? {};
+  const style = root && firstTextNode(root)?.style;
+  return style?.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)?.[1].trim();
+}
+
 /** Match Lexical's precedence: a saved editor state overrides the plain-text fallback. */
 export function hasAnnotationLabel(annotation: Annotation): boolean {
   const blocks = (annotation.editorState as SerializedEditorState | undefined)?.root?.children;
