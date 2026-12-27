@@ -87,13 +87,13 @@ function tryParseJsonString(str) {
 }
 
 // The type analyzer accepts grouped numbers, but parseInt and parseFloat stop at the first comma.
-const GROUPED_NUMBER = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+// Allow padding, which the analyzer's sample trims and number parsing ignores.
+const GROUPED_NUMBER = /^\s*[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*$/;
 
-/** Trims text, as the type analyzer's sample does, and removes digit grouping. */
-function normalizeNumberText(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  const text = value.trim();
-  return GROUPED_NUMBER.test(text) ? text.replace(/,/g, '') : text;
+function removeDigitGrouping(value: unknown): unknown {
+  return typeof value === 'string' && value.includes(',') && GROUPED_NUMBER.test(value)
+    ? value.replace(/,/g, '')
+    : value;
 }
 
 export const PARSE_FIELD_VALUE_FROM_STRING = {
@@ -107,7 +107,7 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
   [ALL_FIELD_TYPES.integer]: {
     // @ts-ignore
     valid: (d: unknown): boolean => parseInt(d, 10) === d,
-    parse: (d: unknown): number => parseInt(normalizeNumberText(d) as string, 10)
+    parse: (d: unknown): number => parseInt(removeDigitGrouping(d) as string, 10)
   },
   [ALL_FIELD_TYPES.timestamp]: {
     valid: (d: unknown, field: Field): boolean =>
@@ -118,7 +118,7 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
     // @ts-ignore
     valid: (d: unknown): boolean => parseFloat(d) === d,
     // Note this will result in NaN for some string
-    parse: (d: unknown): number => parseFloat(normalizeNumberText(d) as string)
+    parse: (d: unknown): number => parseFloat(removeDigitGrouping(d) as string)
   },
   [ALL_FIELD_TYPES.object]: {
     valid: isPlainObject,
@@ -137,18 +137,18 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
 };
 
 // Require complete decimal/scientific values so parseFloat won't accept text prefixes or hex.
-const COMPLETE_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const COMPLETE_DECIMAL = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 
 /** Returns undefined unless the whole value is a finite number. */
 function toCompleteNumber(value: unknown): number | undefined {
-  const normalized = normalizeNumberText(value);
+  const ungrouped = removeDigitGrouping(value);
   if (
-    typeof normalized !== 'number' &&
-    (typeof normalized !== 'string' || !COMPLETE_DECIMAL.test(normalized))
+    typeof ungrouped !== 'number' &&
+    (typeof ungrouped !== 'string' || !COMPLETE_DECIMAL.test(ungrouped))
   ) {
     return undefined;
   }
-  const number = Number(normalized);
+  const number = Number(ungrouped);
   return Number.isFinite(number) ? number : undefined;
 }
 
@@ -169,8 +169,10 @@ function widenFractionalIntegerFields(
         ({[field.name]: value}) =>
           !notNullorUndefined(value) || toCompleteNumber(value) !== undefined
       ) &&
-      rows.some(row => {
-        const number = toCompleteNumber(row[i]);
+      rows.some(({[i]: value}) => {
+        // Text without a decimal point or exponent has no fraction, so skip parsing it.
+        if (typeof value === 'string' && !/[.e]/i.test(value)) return false;
+        const number = toCompleteNumber(value);
         return number !== undefined && !Number.isInteger(number);
       })
     ) {
