@@ -399,6 +399,31 @@ test('DataScaleUtils -> getQuantLegends preserves zero boundaries', t => {
   t.end();
 });
 
+test('DataScaleUtils -> getQuantLegends reads back negative breaks written by d3-format', t => {
+  // a field displayFormat reaches the legend as d3Format(displayFormat), which writes '−' (U+2212)
+  const scale = SCALE_FUNC[SCALE_TYPES.threshold]()
+    .domain([-2500, -1000, 1500])
+    .range(['#ff0000', '#00ff00', '#0000ff', '#ffffff']);
+  scale.scaleType = SCALE_TYPES.threshold;
+  const legends = getQuantLegends(scale, d3Format('.2s'));
+  t.deepEqual(
+    legends.map(({label}) => label),
+    ['Less than \u22122.5k', '\u22122.5k to \u22121.0k', '\u22121.0k to 1.5k', '1.5k or more'],
+    'labels use the d3 minus sign'
+  );
+  t.deepEqual(
+    legends.map(({inputs}) => inputs),
+    [
+      [null, -2500],
+      [-2500, -1000],
+      [-1000, 1500],
+      [1500, null]
+    ],
+    'inputs are the negative break values, not NaN'
+  );
+  t.end();
+});
+
 test('DataScaleUtils -> getQuantLegends handles missing and invalid boundaries', t => {
   [SCALE_TYPES.threshold, SCALE_TYPES.custom, SCALE_TYPES.jenks].forEach(scaleType => {
     [null, undefined, NaN, ''].forEach(boundary => {
