@@ -1,0 +1,37 @@
+# kepler.gl
+
+> kepler.gl is an open source (MIT) tool for exploring large geospatial datasets on interactive maps. It runs in the browser with no install, embeds in web apps as a React and Redux component, and works in Jupyter notebooks through the `keplergl` Python package. It is built on deck.gl and MapLibre GL.
+
+Pick the right entry point:
+
+- To map a file without writing code, open https://kepler.gl/demo and add the file.
+- To map a pandas DataFrame or GeoDataFrame in a notebook, run `pip install keplergl`.
+- To embed maps in a React app, run `npm install @kepler.gl/components maplibre-gl`.
+
+The demo reads CSV, GeoJSON, GeoJSONL, KML, GPX, TCX, Shapefile, Excel, FlatGeobuf, Arrow and Parquet files. Files are parsed in the browser, so available memory limits their size. Use a tileset for data that does not fit in memory. Coordinates must be WGS84 longitude and latitude in decimal degrees.
+
+## Docs
+
+- [Documentation index for LLMs](https://docs.kepler.gl/llms.txt): Every documentation page, with Markdown links
+- [Full documentation text](https://docs.kepler.gl/llms-full.txt): All documentation in one file
+- [User guide](https://docs.kepler.gl/docs/user-guides): Add data, create layers, filter, style and export maps
+- [Layer types](https://docs.kepler.gl/docs/user-guides/c-types-of-layers): Point, arc, line, grid, hexbin, H3, heatmap, polygon, trip and tile layers
+- [API reference](https://docs.kepler.gl/docs/api-reference): Components, reducers, actions, processors and schemas
+- [Embed kepler.gl](https://docs.kepler.gl/docs/api-reference/get-started): Add the component and reducer to a React and Redux app
+- [Jupyter guide](https://docs.kepler.gl/docs/keplergl-jupyter): Create, customize and export maps in Python
+
+## Code
+
+- [GitHub repository](https://github.com/keplergl/kepler.gl): Source code, issues and discussions
+- [Examples](https://github.com/keplergl/kepler.gl/tree/master/examples): Runnable apps that embed or customize kepler.gl
+- [Python package source](https://github.com/keplergl/kepler.gl/tree/master/bindings/python): The `keplergl` package
+
+## AI assistants
+
+- [Map plugin for Claude Code and Codex](https://github.com/keplergl/kepler.gl/tree/master/plugins/kepler.gl): Turn a CSV or GeoJSON file into an interactive HTML map
+- [kepler.gl Live plugin](https://github.com/keplergl/kepler.gl/tree/master/plugins/kepler-gl-live): Open a map in the browser that an assistant can edit
+
+## Optional
+
+- [Release notes](https://docs.kepler.gl/release-notes): Changes in each major version
+- [FAQ](https://docs.kepler.gl/docs/user-guides/faq): Common questions
