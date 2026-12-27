@@ -86,6 +86,13 @@ function tryParseJsonString(str) {
   }
 }
 
+// The type analyzer accepts grouped numbers, but parseInt and parseFloat stop at the first comma.
+const GROUPED_NUMBER = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+
+function removeDigitGrouping(value: unknown): unknown {
+  return typeof value === 'string' && GROUPED_NUMBER.test(value) ? value.replace(/,/g, '') : value;
+}
+
 export const PARSE_FIELD_VALUE_FROM_STRING = {
   [ALL_FIELD_TYPES.boolean]: {
     valid: (d: unknown): boolean => typeof d === 'boolean',
@@ -97,8 +104,7 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
   [ALL_FIELD_TYPES.integer]: {
     // @ts-ignore
     valid: (d: unknown): boolean => parseInt(d, 10) === d,
-    // @ts-ignore
-    parse: (d: unknown): number => parseInt(d, 10)
+    parse: (d: unknown): number => parseInt(removeDigitGrouping(d) as string, 10)
   },
   [ALL_FIELD_TYPES.timestamp]: {
     valid: (d: unknown, field: Field): boolean =>
@@ -109,7 +115,7 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
     // @ts-ignore
     valid: (d: unknown): boolean => parseFloat(d) === d,
     // Note this will result in NaN for some string
-    parse: parseFloat
+    parse: (d: unknown): number => parseFloat(removeDigitGrouping(d) as string)
   },
   [ALL_FIELD_TYPES.object]: {
     valid: isPlainObject,
@@ -128,22 +134,48 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
 };
 
 // Require complete decimal/scientific values so parseFloat won't accept text prefixes or hex.
-const CSV_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const COMPLETE_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
-/** Inspect the existing sample only; never rescan the imported rows. */
-function hasFractionalCsvSample(sample: readonly Record<string, unknown>[], name: string): boolean {
-  let hasFraction = false;
-  for (const row of sample) {
-    const value = row[name];
-    if (!notNullorUndefined(value)) continue;
-    if (typeof value !== 'number' && (typeof value !== 'string' || !CSV_DECIMAL.test(value))) {
-      return false;
-    }
-    const number = Number(value);
-    if (!Number.isFinite(number)) return false;
-    hasFraction ||= !Number.isInteger(number);
+/** Returns undefined unless the whole value is a finite number. */
+function toCompleteNumber(value: unknown): number | undefined {
+  const ungrouped = removeDigitGrouping(value);
+  if (
+    typeof ungrouped !== 'number' &&
+    (typeof ungrouped !== 'string' || !COMPLETE_DECIMAL.test(ungrouped))
+  ) {
+    return undefined;
   }
-  return hasFraction;
+  const number = Number(ungrouped);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+/**
+ * The analyzer still picks integer when up to two sampled values have a fraction, and it cannot
+ * see values after the sample. Parsing such a column as integer would drop the fractions.
+ * Use real when an otherwise numeric column has a fraction anywhere, not only in the sample.
+ */
+function widenFractionalIntegerFields(
+  rows: unknown[][],
+  sample: readonly Record<string, unknown>[],
+  fields: Field[]
+): void {
+  fields.forEach((field, i) => {
+    if (
+      field.type === ALL_FIELD_TYPES.integer &&
+      sample.every(
+        ({[field.name]: value}) =>
+          !notNullorUndefined(value) || toCompleteNumber(value) !== undefined
+      ) &&
+      rows.some(row => {
+        const number = toCompleteNumber(row[i]);
+        return number !== undefined && !Number.isInteger(number);
+      })
+    ) {
+      field.type = ALL_FIELD_TYPES.real;
+      field.analyzerType = AnalyzerDATA_TYPES.FLOAT;
+      field.format = '';
+    }
+  });
 }
 
 /**
@@ -216,20 +248,14 @@ function processRowsWithHeader(
   // here we get a list of none null values to run analyze on
   const sample = getSampleForTypeAnalyze({fields: headerRow, rows});
   const fields = getFieldsFromData(sample, headerRow);
+  widenFractionalIntegerFields(rows, sample, fields);
   if (isCsv) {
     for (const field of fields) {
       // The analyzer tolerates some non-date samples; keep reporting labels as text.
       const {name, type} = field;
-      const override =
-        type === ALL_FIELD_TYPES.integer && hasFractionalCsvSample(sample, name)
-          ? ALL_FIELD_TYPES.real
-          : type === ALL_FIELD_TYPES.date && sample.some(row => isNonDateCsvSample(row[name]))
-          ? ALL_FIELD_TYPES.string
-          : undefined;
-      if (override) {
-        field.type = override;
-        field.analyzerType =
-          override === ALL_FIELD_TYPES.real ? AnalyzerDATA_TYPES.FLOAT : AnalyzerDATA_TYPES.STRING;
+      if (type === ALL_FIELD_TYPES.date && sample.some(row => isNonDateCsvSample(row[name]))) {
+        field.type = ALL_FIELD_TYPES.string;
+        field.analyzerType = AnalyzerDATA_TYPES.STRING;
         field.format = '';
       }
     }
@@ -427,7 +453,9 @@ function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorR
     }
   }
 
-  const fields = getFieldsFromData(getSampleForTypeAnalyze({fields: keys, rows}), keys);
+  const sample = getSampleForTypeAnalyze({fields: keys, rows});
+  const fields = getFieldsFromData(sample, keys);
+  widenFractionalIntegerFields(rows, sample, fields);
   for (const [i, literalType] of columns) {
     const field = fields[i];
     if (literalType === 'wkb' && field.type === ALL_FIELD_TYPES.geojson) continue;
