@@ -30,6 +30,7 @@ import {
   MapViewMode
 } from '@kepler.gl/constants';
 import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
+import {createEffect} from '@kepler.gl/effects';
 import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers, type Layer} from '@kepler.gl/layers';
 import {processCsvData} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
@@ -415,6 +416,20 @@ describe('globe view transitions', () => {
     const globe = {...mapState.globe, config: {...mapState.globe.config, basemap: false}};
     map.setProps({mapState: {...mapState, globe}});
     expect(map.container.querySelector('.export-attribution')).toBeNull();
+  });
+
+  test('adds effects once deck.gl has viewports, without waiting for another map update', () => {
+    const effects = [createEffect({type: 'ink', id: 'ink'})];
+    const map = setup({
+      isExport: true,
+      visState: {...INITIAL_VIS_STATE, effects, effectOrder: ['ink']}
+    });
+    act(() => map.props().onAfterRender());
+    expect(map.props().effects).toEqual([]);
+
+    Object.assign(map.deck, {viewManager: {_viewports: [{}]}});
+    act(() => map.props().onAfterRender());
+    expect(map.props().effects).toEqual([effects[0].deckEffect]);
   });
 
   test('moves the actual basemap and point with the same projection and reverses continuously into a pitched map', () => {
