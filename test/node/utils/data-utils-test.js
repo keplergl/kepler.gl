@@ -377,5 +377,17 @@ test('dataUtils -> reverseFormatNumber', t => {
   t.equal(reverseFormatNumber('-4.123M'), -4123000, 'should parse negative values');
   t.equal(reverseFormatNumber('7.7µ'), 0.0000077, 'should not add float noise to µ');
   t.ok(Number.isNaN(reverseFormatNumber('NaN')), 'should keep NaN');
+  // d3-format writes negative numbers with U+2212, e.g. a legend that uses a field's displayFormat
+  t.equal(
+    reverseFormatNumber('\u22121.5k'),
+    -1500,
+    'should parse the minus sign written by d3-format'
+  );
+  t.equal(
+    reverseFormatNumber('\u22122,500.00'),
+    -2500,
+    'should parse d3 minus sign without a prefix'
+  );
+  t.equal(reverseFormatNumber('\u221212m'), -0.012, 'should parse d3 minus sign with m');
   t.end();
 });

@@ -609,7 +609,11 @@ function shiftDecimal(value: number, exponent: number): number {
  */
 export function reverseFormatNumber(str: string): number {
   let returnValue: number | null = null;
-  const strNum = str.trim().replace(/,/g, '');
+  // d3-format writes negative numbers with the minus sign U+2212 ('−1.5k'), which parseFloat rejects
+  const strNum = str
+    .trim()
+    .replace(/,/g, '')
+    .replace(/\u2212/g, '-');
   Object.entries(transformation).forEach(d => {
     if (strNum.includes(d[0])) {
       returnValue = shiftDecimal(parseFloat(strNum), d[1]);
