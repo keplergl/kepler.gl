@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useState} from 'react';
-import {screen} from '@testing-library/react';
+import {isInaccessible, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
@@ -17,8 +17,13 @@ import SingleColorPalette from './single-color-palette';
 const swatchName = (column: number, row: number) =>
   ColorsByTheme[Themes[column]][row + 1].toUpperCase();
 // Matching the role by name computes the name of every swatch, which can time out in CI.
-const swatch = (column: number, row: number) =>
-  screen.getByLabelText(swatchName(column, row), {selector: '[role="option"]'});
+const swatch = (column: number, row: number) => {
+  const name = swatchName(column, row);
+  const element = screen.getByLabelText(name, {selector: '[role="option"]'});
+  expect(isInaccessible(element)).toBe(false);
+  expect(element).toHaveAccessibleName(name);
+  return element;
+};
 
 const renderWithProviders = (children: React.ReactElement) =>
   renderWithTheme(<IntlWrapper>{children}</IntlWrapper>);
