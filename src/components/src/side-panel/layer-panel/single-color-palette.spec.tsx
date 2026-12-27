@@ -16,8 +16,9 @@ import SingleColorPalette from './single-color-palette';
 
 const swatchName = (column: number, row: number) =>
   ColorsByTheme[Themes[column]][row + 1].toUpperCase();
+// Matching the role by name computes the name of every swatch, which can time out in CI.
 const swatch = (column: number, row: number) =>
-  screen.getByRole('option', {name: swatchName(column, row)});
+  screen.getByLabelText(swatchName(column, row), {selector: '[role="option"]'});
 
 const renderWithProviders = (children: React.ReactElement) =>
   renderWithTheme(<IntlWrapper>{children}</IntlWrapper>);
