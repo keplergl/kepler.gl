@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {Int32, Int64, Table, vectorFromArray} from 'apache-arrow';
+import {Int32, Int64, Table, Utf8, vectorFromArray} from 'apache-arrow';
 import {DataFilterExtension} from '@deck.gl/extensions';
 import {LayerManager} from '@deck.gl/core';
 import {NullDevice} from '@luma.gl/test-utils';
@@ -110,6 +110,31 @@ describe('formatTextLabelData', () => {
     expect(getText({index: 0})).toBe(first);
     expect(getText({index: 1})).toBe(second);
     expect(characterSet).toEqual(expect.arrayContaining([...first]));
+  });
+
+  test.each([
+    ['date', 'MM/DD/YYYY', '01/31/2021'],
+    ['timestamp', 'YYYY-MM-DD HH:mm', '2021-01-31 00:00'],
+    ['date', undefined, '2021-01-31']
+  ])('labels an Arrow %s column stored as text with format %s', (type, displayFormat, expected) => {
+    const column = vectorFromArray(['2021-01-31', '2020-12-05'], new Utf8());
+    const arrowTable = new Table({day: column});
+    const table = new KeplerTable({color: [0, 0, 0]}).updateSchema({
+      fields: [{name: 'day', type, format: 'YYYY-M-D', displayFormat}],
+      rows: [],
+      cols: [column],
+      arrowTable
+    } as any);
+    const [{getText, characterSet}] = formatTextLabelData({
+      textLabel: [{field: table.fields[0]}],
+      oldLayerData: null,
+      data: arrowTable,
+      dataContainer: table.dataContainer
+    });
+
+    expect(getText.get(0)).toBe(expected);
+    // Every drawn character needs a glyph in the font atlas.
+    expect(characterSet).toEqual(expect.arrayContaining([...getText.get(0), ...getText.get(1)]));
   });
 
   test('keeps the raw value for labels of other field types', async () => {
